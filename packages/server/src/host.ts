@@ -48,7 +48,7 @@ import { LeadConversationCorpus, leadMemoryRank, type LeadMemoryDoc } from './le
 import { createLeadMemoryTidier, runLeadMemoryTidy } from './lead/memory-tidy.js'
 import { phoneLinkOff } from './phone-link.js'
 import { PhoneWorkspace } from './phone-workspace.js'
-import { PhoneWork, phoneProjectRoots, phoneSessionValues } from './phone-work.js'
+import { PhoneWork, deskPhoneProjectRoots, phoneSessionValues } from './phone-work.js'
 import { folderName } from './phone-redact.js'
 import { pacingPort } from './lead/pacing.js'
 import { leadContainsSecret } from './lead/secrets.js'
@@ -14687,7 +14687,7 @@ export class Host {
         return ((typeof preferred === 'string' ? this.#runtimes.get(preferred) : undefined) ?? this.#runtimes.values().next().value)?.info.id ?? null
       },
       readyRuntimes: () => this.#readyRuntimes(),
-      projectRoots: () => phoneProjectRoots(this.#state.state.workspaces.filter(workspace => !isManagedChatFolder(this.#state, workspace.path))),
+      projectRoots: () => deskPhoneProjectRoots(this.#state),
       projectName: root => folderName(this.#sessionIndex.repo(root)?.repo?.root ?? root),
       canDelete: runtime => this.#runtimes.get(runtime)?.info.capabilities.deleteHistory === 'trash',
       canInterrupt: runtime => this.#runtimes.get(runtime)?.info.capabilities.interrupt === true,

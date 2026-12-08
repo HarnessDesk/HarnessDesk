@@ -7,7 +7,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
-- **A phone can start a session in a project again after a session has run in a worktree of it.** The desk records a session's worktree as an opened folder that takes its project's name, so the project's name had two folders and the phone was offered no folder at all; New session on the phone showed "No folder" and could not be changed. A worktree of a project that is open is now left out of the phone's list, and the project is offered and picked.
+- **A phone can start a session in a project again after a session has run in a worktree of it.** The desk records a session's worktree as an opened folder that takes its project's name, so the project's name had two folders and the phone was offered no folder at all; New session on the phone showed "No folder" and could not be changed. The phone's project list now leaves out a worktree whose project is also open, so the project is offered and picked.
 - **Settings › Mobile is easier to find.** It sits in Preferences after Notifications, settings search finds it by "iPhone", "connect a phone" and "use apps", and ⌘K offers **Connect a phone**.
 - **Pairing reads plainly.** The pairing link's copy is a labelled **Copy link** button, and **Allow this phone?** says what the phone may do without the tier names in brackets.
 - **The apps switch says what an allowed phone sees.** Settings › Mobile › **Use this computer's apps from a phone** now says the phone sees your open windows by title.

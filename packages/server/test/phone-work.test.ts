@@ -3,8 +3,9 @@ import { test } from 'node:test'
 import {
   deskContextContent, HOST_APPROVALS_FOLDERS_PREFERENCE, HOST_APPROVALS_OPTION_ID, hostApprovalsOption, leadMessageEnvelope, leadTeamKey, leadWorkOpenCount, leadWorkWaiting, type LeadInbox, type LeadWorkBoard, type LeadWorkCard, leadMessageKey, approvalId, itemId, runtimeId, sessionId, turnId, type Approval, type ApprovalOption, type PhoneWorkSnapshot, type Session, type SessionSummary, type Turn,
 } from '@harnessdesk/protocol'
-import { PhoneWork, phoneProjectRoots, phoneSessionValues, WorkspaceFeed, type PhoneWorkPorts } from '../src/phone-work.js'
+import { PhoneWork, deskPhoneProjectRoots, phoneProjectRoots, phoneSessionValues, WorkspaceFeed, type PhoneWorkPorts } from '../src/phone-work.js'
 import { boundLeadChatRead } from '../src/lead/chat-read.js'
+import type { StateStore } from '../src/state.js'
 import { assessApproval, isLowRiskCommand, phoneApprovalId } from '../src/phone-thread.js'
 
 const RT = runtimeId('agent-a')
@@ -267,6 +268,35 @@ test('a session worktree is not offered beside its open project, so the project 
   assert.ok((await work.snapshot()).projects.includes('lantern-drift'))
   const both = rig({ projectRoots: () => [worktree, project], projectName: () => 'lantern-drift' })
   assert.deepEqual((await both.work.snapshot()).projects, [], 'the shape the phone was sent before')
+})
+
+test('on macOS a worktree is left out when its project is open under another case', () => {
+  const identity = { project: '/Users/jane/Lantern-Drift', checkoutRoot: '/Users/jane/wt/session-1', gitCommonDir: '/Users/jane/Lantern-Drift/.git' }
+  const workspaces = [
+    { path: '/Users/jane/wt/session-1', shellIdentity: identity },
+    { path: '/Users/jane/lantern-drift' },
+    // The main checkout recorded with a different case is still the main checkout, not a worktree.
+    { path: '/Users/jane/lantern-drift/app', shellIdentity: { ...identity, checkoutRoot: '/Users/jane/LANTERN-DRIFT' } },
+  ]
+  assert.deepEqual(phoneProjectRoots(workspaces, 'darwin'), ['/Users/jane/lantern-drift', '/Users/jane/lantern-drift/app'])
+  // A case-sensitive file system keeps the names apart, so nothing there is the open project.
+  assert.deepEqual(phoneProjectRoots(workspaces, 'linux'), workspaces.map(workspace => workspace.path))
+})
+
+test('the desk offers the phone its opened folders without the host chat folders or a worktree of an open project', () => {
+  const project = '/Users/jane/lantern-drift', worktree = '/Users/jane/.harnessdesk/worktrees/lantern-drift-1/session-1'
+  const chat = '/Users/jane/Chats/chat-1'
+  const state = {
+    state: {
+      workspaces: [
+        { path: worktree, name: 'lantern-drift', lastOpenedAt: 3, realPath: worktree, shellIdentity: { project, checkoutRoot: worktree, gitCommonDir: `${project}/.git` } },
+        { path: chat, name: 'chat-1', lastOpenedAt: 2 },
+        { path: project, name: 'lantern-drift', lastOpenedAt: 1 },
+      ],
+      preferences: { managedChatFolders: ['/Users/jane/Chats'] },
+    },
+  } as unknown as StateStore
+  assert.deepEqual(deskPhoneProjectRoots(state, 'linux'), [project])
 })
 
 test('admitted project names are scrubbed before collision checks, sorted and capped at fifty', async () => {

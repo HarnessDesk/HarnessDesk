@@ -9,6 +9,8 @@ import {
 import { assessApproval, buildThread, phoneApprovalId, type PhoneApprovalTurn, type ThreadContext } from './phone-thread.js'
 import { folderName, phoneAppliesAtDesk, phoneProposalLine, scrub, scrubText } from './phone-redact.js'
 import { isShellProjectIdentity } from './shell-project.js'
+import { isManagedChatFolder } from './chats.js'
+import type { StateStore } from './state.js'
 import type { PhoneWorkspace } from './phone-workspace.js'
 
 /**
@@ -23,15 +25,24 @@ import type { PhoneWorkspace } from './phone-workspace.js'
  * may not start in, so neither was offered and the phone had no folder to pick. A worktree of a project that is itself
  * open belongs to that project and is left out.
  */
-export const phoneProjectRoots = (workspaces: readonly { readonly path: string; readonly realPath?: string; readonly shellIdentity?: unknown }[]): string[] => {
-  const opened = new Set(workspaces.flatMap(workspace => [workspace.path, workspace.realPath ?? workspace.path]))
+export const phoneProjectRoots = (
+  workspaces: readonly { readonly path: string; readonly realPath?: string; readonly shellIdentity?: unknown }[],
+  platform: NodeJS.Platform = process.platform,
+): string[] => {
+  // macOS volumes are case-insensitive by default: /Users/jane/Proj and /Users/jane/proj are one folder there.
+  const key = (path: string): string => (platform === 'darwin' ? path.toLowerCase() : path)
+  const opened = new Set(workspaces.flatMap(workspace => [key(workspace.path), key(workspace.realPath ?? workspace.path)]))
   return workspaces.filter(workspace => {
     const identity = workspace.shellIdentity
     // A linked worktree's checkout is not its project's; a folder inside the main checkout shares the checkout's.
-    if (!isShellProjectIdentity(identity) || identity.checkoutRoot === identity.project) return true
-    return !opened.has(identity.project)
+    if (!isShellProjectIdentity(identity) || key(identity.checkoutRoot) === key(identity.project)) return true
+    return !opened.has(key(identity.project))
   }).map(workspace => workspace.path)
 }
+
+/** The desk's folders a phone may start a session in: every opened folder but the host's own chat folders. */
+export const deskPhoneProjectRoots = (state: StateStore, platform: NodeJS.Platform = process.platform): string[] =>
+  phoneProjectRoots(state.state.workspaces.filter(workspace => !isManagedChatFolder(state, workspace.path)), platform)
 
 export interface PhoneWorkPorts {
   /** Cancel a host-owned recovery wait; no native interrupt capability is needed. */

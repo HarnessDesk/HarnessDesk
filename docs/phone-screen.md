@@ -62,9 +62,19 @@ System Settings › Privacy & Security on the computer), or the screen is locked
 When both switches are off, it names both, in the order they are turned on.
 Only a state the phone could not read at all says the computer is unreachable,
 and the phone reads it again whenever its link to the desk comes back. While
-**Use apps** is open on a reason, the phone reads `screen/state` again every
-three seconds, so a switch turned on at the desk shows without closing the
-page: the desk sends a phone without the `screen` tier no event about it.
+**Use apps** is open on a reason, the phone reads `screen/state` again after 3,
+then 10, then every 30 seconds, so a switch turned on at the desk shows without
+closing the page: the desk sends a phone without the `screen` tier no event
+about it. Only that page watches, one watch at a time, and it stops while the
+link is down and for a reason the desk cannot fix while the page is open (an
+older macOS, a missing grant, a locked screen).
+
+Turning on **Use this computer's apps from a phone** never turns on **Use apps
+for this phone**, even with only one phone paired: a phone that sees and drives
+the screen is an explicit choice, phone by phone.
+
+The phone's project list (New session) leaves out a worktree whose project is
+also open, so the project is offered once, under its own name.
 
 ## Why it is part of the desk, not a plugin
 
