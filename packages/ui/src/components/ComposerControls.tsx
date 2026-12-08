@@ -1121,7 +1121,7 @@ const useSeatAttachmentsHint = (session: ReturnType<typeof useActiveSession>, se
  * The agents installed on this Mac that the desk has not added yet, each one
  * Add away (the welcome's and Settings › Runtimes' own detection and add).
  * On a draft the one added also starts the draft, since that is why it was
- * pressed; in a conversation it joins the list "Switch agent" offers. The
+ * pressed; in a conversation it joins the list "Switch this chat to" offers. The
  * menu stays open while it is added, so the row the person pressed turns into
  * the runtime they wanted in place.
  */
@@ -1133,14 +1133,16 @@ const InstalledOfferRows = ({ draft }: { draft: boolean }) => {
   return (
     <>
       <MenuSeparator />
-      <MenuLabel>Installed on this Mac</MenuLabel>
+      <MenuLabel>Installed on this Mac, not added yet</MenuLabel>
       {installed.offers.map((offer) => (
         <MenuItem
           key={offer.key}
           icon={<RuntimeMark runtime={{ id: runtimeId(offer.key), presentation: offer }} />}
           label={offer.name}
           value={<Text role="meta">{installed.busy === offer.key ? 'Adding…' : 'Add'}</Text>}
-          title={draft ? `Adds ${offer.name} to HarnessDesk and starts this conversation with it.` : `Adds ${offer.name} to HarnessDesk.`}
+          title={draft
+            ? `Adds ${offer.name} to the agents HarnessDesk can start, and starts this conversation with it. Nothing on this Mac is installed or changed.`
+            : `Adds ${offer.name} to the agents HarnessDesk can start. Nothing on this Mac is installed or changed.`}
           disabled={installed.busy !== null && installed.busy !== offer.key}
           keepOpen
           onSelect={() => {
@@ -1233,11 +1235,11 @@ export const AgentControl = () => {
                   <MenuItem
                     icon={<RuntimeMark runtime={owner} />}
                     selected
-                    label={seated ? `As ${seated.name ?? 'an Agent'}, on ${seat}` : `Reply here with ${owner.presentation.name}`}
+                    label={seated ? `As ${seated.name ?? 'an Agent'}, on ${seat}` : `This chat: ${owner.presentation.name}`}
                     title={[
                       seated
                         ? 'The seat it took, as read back when it opened. Replies continue it.'
-                        : 'This agent receives your next message.',
+                        : 'This conversation is with this agent, and it receives your next message.',
                       attachmentsHintText,
                     ].filter(Boolean).join('\n')}
                     onSelect={() => undefined}
@@ -1246,7 +1248,7 @@ export const AgentControl = () => {
                       another agent, carrying nothing. Handing this one off
                       is the narrower thing, and sits below it. */}
                   {others.length > 0 && <Submenu
-                    label="New chat with"
+                    label="New empty chat with"
                     icon={<PlusIcon size={16} />}
                     title="Starts an empty conversation in this project. Nothing from here is carried."
                     wide
@@ -1263,9 +1265,10 @@ export const AgentControl = () => {
                     ))}
                   </Submenu>}
                   {others.length > 0 && canSwitchConversation(snapshot, session) && <Submenu
-                    label="Switch agent"
+                    label="Switch this chat to"
                     icon={<SwapIcon size={16} />}
                     hint="Your next message shares recent conversation context with the agent you choose."
+                    title="This conversation goes on with the agent you choose, in the same sidebar entry."
                     wide
                     icons="all"
                   >
@@ -1281,9 +1284,9 @@ export const AgentControl = () => {
                       height and none of the information. One runtime has
                       nowhere to hand off to. */}
                   {others.length > 0 && <Submenu
-                    label="Hand off to"
+                    label="Hand off to a new chat with"
                     icon={<HandoffIcon size={16} />}
-                    title="Starts a new conversation there with what happened here."
+                    title="Starts a new conversation with the agent you choose, carrying what happened here. This one stays as it is."
                     wide
                     icons="all"
                   >

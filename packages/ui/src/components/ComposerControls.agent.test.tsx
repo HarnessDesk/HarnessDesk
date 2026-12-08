@@ -114,16 +114,16 @@ it('offers hand-off once as a submenu whose recipient rows keep their agent mark
   const trigger = document.querySelector<HTMLButtonElement>('button[title="This conversation is with Current"]')!
   click(trigger)
   const handoff = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
-    .find(one => one.querySelector('[data-menu-label]')?.textContent?.trim() === 'Hand off to')
+    .find(one => one.querySelector('[data-menu-label]')?.textContent?.trim() === 'Hand off to a new chat with')
   expect(handoff).toBeDefined()
   expect(document.querySelectorAll('[role="menuitemradio"]')).toHaveLength(1)
-  // New chat with, Switch agent, Hand off to, and the way to Settings › Runtimes —
+  // New empty chat with, Switch this chat to, Hand off to a new chat with, and the way to Settings › Runtimes —
   // the plain new conversation first, the hand-off after it.
   expect([...document.querySelectorAll('[role="menuitem"]')].map(one => one.querySelector('[data-menu-label]')?.textContent?.trim()))
-    .toEqual(['New chat with', 'Switch agent', 'Hand off to', 'Add a runtime…'])
-  expect(document.body.textContent).toContain('Switch agent')
+    .toEqual(['New empty chat with', 'Switch this chat to', 'Hand off to a new chat with', 'Add a runtime…'])
+  expect(document.body.textContent).toContain('Switch this chat to')
   const switchRow = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
-    .find(one => one.querySelector('[data-menu-label]')?.textContent?.trim() === 'Switch agent')!
+    .find(one => one.querySelector('[data-menu-label]')?.textContent?.trim() === 'Switch this chat to')!
   expect(switchRow.querySelector('[data-menu-hint]')?.textContent).toBe('Your next message shares recent conversation context with the agent you choose.')
   expect(document.body.textContent).not.toContain('Hand off to Target…')
   click(handoff!)
@@ -339,7 +339,7 @@ it('offers an agent installed on this Mac in the draft picker, and one Add start
   const offer = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
     .find(row => row.querySelector('[data-menu-label]')?.textContent === 'Other')
   expect(offer).toBeDefined()
-  expect(offer?.title).toBe('Adds Other to HarnessDesk and starts this conversation with it.')
+  expect(offer?.title).toBe('Adds Other to the agents HarnessDesk can start, and starts this conversation with it. Nothing on this Mac is installed or changed.')
   // The verb is the value, not a second line (rule 9).
   expect(offer?.querySelector('[data-menu-hint]')).toBeNull()
   expect(offer?.textContent).toContain('Add')
@@ -393,7 +393,7 @@ it('starts a new chat with another agent, carrying nothing, from a conversation 
   act(() => root.render(<StoreProvider store={store}><AgentControl /></StoreProvider>))
   click(document.querySelector<HTMLButtonElement>('button[title="This conversation is with Current"]')!)
   const newChat = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
-    .find(one => one.querySelector('[data-menu-label]')?.textContent?.trim() === 'New chat with')!
+    .find(one => one.querySelector('[data-menu-label]')?.textContent?.trim() === 'New empty chat with')!
   expect(newChat.title).toBe('Starts an empty conversation in this project. Nothing from here is carried.')
   click(newChat)
   const targetRow = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]

@@ -1314,7 +1314,12 @@ it('keeps template offers when the registry answers after the deadline', async (
     vi.mocked(store.acpRegistry).mockReturnValue(new Promise(() => {}))
     render(store, null)
     await act(async () => { await vi.advanceTimersByTimeAsync(8_000) })
-    expect(container.querySelector('[aria-label="Installed on this Mac"]')?.textContent).toContain('Beta')
+    const offered = container.querySelector('[aria-label="Installed on this Mac"]')
+    expect(offered?.textContent).toContain('Beta')
+    // An installed agent's Add says what it adds to, and that the Mac is left alone.
+    expect(offered?.textContent).toContain('Installed on this Mac, not added yet')
+    expect(offered?.querySelector('[aria-label="Add Beta"]')?.getAttribute('title'))
+      .toBe('Adds Beta to the agents HarnessDesk can start. Nothing on this Mac is installed or changed.')
   } finally { vi.useRealTimers() }
 })
 

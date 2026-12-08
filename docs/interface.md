@@ -1680,11 +1680,17 @@ folder is unknown use the open project. An explicit No folder start uses folderl
 even while another project is open. Non-repository conversations
 use the existing repository-state checks to omit Git and worktree controls.
 
-In a conversation with turns, the composer’s agent menu offers **New chat with**
-first: an empty conversation with another agent in the same project, which
-carries nothing from this one. **Switch agent** and **Hand off to** follow it.
+In a conversation with turns, the composer’s agent menu names the agent first
+(**This chat:** and its name), then offers **New empty chat with**: an empty
+conversation with another agent in the same project, which carries nothing from
+this one. **Switch this chat to** and **Hand off to a new chat with** follow it.
+Each label says in a word how it differs from the others — empty, this chat, a
+new chat carrying what happened — and its hover gives the full sentence.
+Agents installed on this Mac but not added yet are listed under **Installed on
+this Mac, not added yet**; their **Add** adds the agent to the ones HarnessDesk
+can start and changes nothing on the Mac.
 
-In an idle ordinary chat, the composer’s agent menu offers **Switch agent**.
+In an idle ordinary chat, the composer’s agent menu offers **Switch this chat to**.
 Choose an available agent to continue in the same folder and sidebar entry.
 The new agent receives a summary with your next message. Each switch marker shows the number of recent turns and characters in the handoff.
 **View context** opens the actual text prepared for that agent. The marker records when

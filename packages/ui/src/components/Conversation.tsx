@@ -199,10 +199,11 @@ const ConversationEmpty = ({
   const installedOffer = installed.offers.length > 0 ? (
     <ConversationEmptyAside>
     <InlineParts role="group" aria-label="Installed on this Mac">
-      <Text as="span" role="meta">Installed on this Mac</Text>
+      <Text as="span" role="meta">Installed on this Mac, not added yet</Text>
       {installed.offers.map(template => (
         <InlineParts key={template.key}><Text as="span" role="row">{template.name}</Text><Button type="button" variant="secondary" size="sm"
           aria-label={`Add ${template.name}`} disabled={installed.busy !== null}
+          title={`Adds ${template.name} to the agents HarnessDesk can start. Nothing on this Mac is installed or changed.`}
           onClick={() => void installed.add(template.key)}>
           {installed.busy === template.key ? 'Adding…' : 'Add'}
         </Button></InlineParts>
