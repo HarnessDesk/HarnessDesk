@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, rm, symlink } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { runtimeId } from '@harnessdesk/protocol'
+import { runtimeId, type UserContent } from '@harnessdesk/protocol'
 import { Host } from '../src/host.js'
+import { saveProjectRepositories } from '../src/project-repositories.js'
 import { StateStore } from '../src/state.js'
 import { FakeRuntime } from './fixtures/fake-runtime.js'
 import { silent } from './fixtures/harness.js'
@@ -22,8 +23,10 @@ const desk = async (t: { after: (fn: () => unknown) => void }) => {
   const web = join(anchor, 'web'), api = join(anchor, 'api')
   for (const repository of [web, api]) await mkdir(join(repository, '.git'), { recursive: true })
   const outside = await makeRepo()
+  // Neither keeps the fixture's own id: every fake session claims it, so two fakes that both mint `fake-session-1` would
+  // be one conversation to a host that is asked to carry a chat from one to the other.
   const takes = new FakeRuntime({ id: runtimeId('fake-roots'), capabilities: { workspaceRoots: true } })
-  const refuses = new FakeRuntime()
+  const refuses = new FakeRuntime({ id: runtimeId('fake-plain') })
   const host = new Host({ state: new StateStore(join(scratch, 'state', 'state.json')), logger: silent, version: 'test' })
   host.register(takes)
   host.register(refuses)
@@ -88,4 +91,138 @@ test('folders a caller asks for stay between the working folder and the linked r
   // Where nothing is added, what the caller asked for goes through as it came.
   await host.call('session/create', { runtime: refuses.info.id, options: { cwd: anchor, workspaceRoots: [notes] } })
   assert.deepEqual(refuses.lastCreateOptions?.workspaceRoots, [notes])
+})
+
+const typed = (text: string): UserContent[] => [{ type: 'text', text }]
+
+test('a conversation holding its project\'s linked repositories can be switched to an agent that takes no extra folders', async t => {
+  const { host, anchor, outside, takes, refuses } = await desk(t)
+  // Like Codex, it reports the folders it was given, so the host sees them on the live conversation.
+  takes.echoesAtCreate = true
+  const original = await host.call('session/create', { runtime: takes.info.id, options: { cwd: anchor } })
+  assert.deepEqual(takes.sessions.get(original.id)?.settings().workspaceRoots, [anchor, outside])
+  const line = await host.call('session/switchAgent', { runtime: takes.info.id, sessionId: original.id, targetRuntime: refuses.info.id, attemptId: 'out' })
+  assert.equal(line.segments.length, 2)
+  assert.equal(line.segments[1]?.runtime, refuses.info.id)
+  // The agent that takes no extra folders is handed none.
+  assert.equal(refuses.lastCreateOptions?.workspaceRoots, undefined)
+})
+
+test('a conversation switched to an agent that takes extra folders is given its project\'s linked repositories there, and can send', async t => {
+  const { host, anchor, outside, takes, refuses } = await desk(t)
+  takes.echoesAtCreate = true
+  const original = await host.call('session/create', { runtime: refuses.info.id, options: { cwd: anchor } })
+  const line = await host.call('session/switchAgent', { runtime: refuses.info.id, sessionId: original.id, targetRuntime: takes.info.id, attemptId: 'into' })
+  const active = line.segments[1]!
+  // The new agent is told what a new conversation there would be: the folder it is in, then the repository outside it.
+  assert.deepEqual(takes.lastCreateOptions?.workspaceRoots, [await realpath(anchor), outside])
+  // Its first message is not refused for the folders it holds: they are the project's.
+  const live = takes.sessions.get(active.sessionId)!
+  const sent: (readonly UserContent[])[] = []
+  const send = live.send.bind(live)
+  live.send = input => { sent.push(input); return send(input) }
+  await host.call('turn/send', { ...active, input: typed('Carry on') })
+  assert.equal(sent.length, 1)
+})
+
+test('a conversation given folders by its caller still cannot be switched, whether or not the agent reports them', async t => {
+  const { host, work, anchor, takes, refuses } = await desk(t)
+  const notes = join(work, 'notes')
+  // This one does not report what it was given: only what the host recorded when it was created can refuse it.
+  const silent = await host.call('session/create', { runtime: takes.info.id, options: { cwd: anchor, workspaceRoots: [notes] } })
+  await assert.rejects(host.call('session/switchAgent', { runtime: takes.info.id, sessionId: silent.id, targetRuntime: refuses.info.id, attemptId: 'silent' }), /ordinary, unarchived chat/)
+  takes.echoesAtCreate = true
+  const reporting = await host.call('session/create', { runtime: takes.info.id, options: { cwd: anchor, workspaceRoots: [notes] } })
+  await assert.rejects(host.call('session/switchAgent', { runtime: takes.info.id, sessionId: reporting.id, targetRuntime: refuses.info.id, attemptId: 'reporting' }), /ordinary, unarchived chat/)
+  assert.equal(refuses.sessions.size, 0)
+})
+
+test('a conversation whose agent reports a folder the project does not link is refused, and goes once it reports only the project\'s', async t => {
+  const { host, anchor, outside, takes, refuses } = await desk(t)
+  takes.echoesAtCreate = true
+  const original = await host.call('session/create', { runtime: takes.info.id, options: { cwd: anchor } })
+  const live = takes.sessions.get(original.id)!
+  const request = { runtime: takes.info.id, sessionId: original.id, targetRuntime: refuses.info.id, attemptId: 'reported' }
+  await live.updateSettings({ workspaceRoots: [anchor, outside, '/'] })
+  await assert.rejects(host.call('session/switchAgent', request), /ordinary, unarchived chat/)
+  assert.equal(refuses.sessions.size, 0)
+  await live.updateSettings({ workspaceRoots: [anchor, outside] })
+  assert.equal((await host.call('session/switchAgent', request)).segments.length, 2)
+})
+
+test('a repository unlinked after a conversation began is no longer the project\'s, and the conversation holding it is refused', async t => {
+  const { host, anchor, web, api, takes, refuses } = await desk(t)
+  takes.echoesAtCreate = true
+  const original = await host.call('session/create', { runtime: takes.info.id, options: { cwd: anchor } })
+  await host.call('workspace/repositories/set', { root: anchor, paths: [web, api] })
+  await assert.rejects(host.call('session/switchAgent', { runtime: takes.info.id, sessionId: original.id, targetRuntime: refuses.info.id, attemptId: 'unlinked' }), /ordinary, unarchived chat/)
+})
+
+test('a switch is refused when the new agent holds a folder beyond its project\'s links, and nothing is linked', async t => {
+  const { host, anchor, takes, refuses } = await desk(t)
+  takes.echoesAtCreate = true
+  const original = await host.call('session/create', { runtime: refuses.info.id, options: { cwd: anchor } })
+  const allocate = takes.createSession.bind(takes)
+  takes.createSession = async options => {
+    const session = await allocate(options)
+    await session.updateSettings({ workspaceRoots: [...(options.workspaceRoots ?? []), '/'] })
+    return session
+  }
+  const source = { runtime: refuses.info.id, sessionId: original.id }
+  await assert.rejects(host.call('session/switchAgent', { ...source, targetRuntime: takes.info.id, attemptId: 'beyond' }), /extra workspace folders/)
+  assert.equal(await host.call('session/conversation', source), null)
+})
+
+test('a new agent that takes another folder after the switch cannot send until the project is opened again', async t => {
+  const { host, anchor, outside, takes, refuses } = await desk(t)
+  takes.echoesAtCreate = true
+  const original = await host.call('session/create', { runtime: refuses.info.id, options: { cwd: anchor } })
+  const line = await host.call('session/switchAgent', { runtime: refuses.info.id, sessionId: original.id, targetRuntime: takes.info.id, attemptId: 'later' })
+  const active = line.segments[1]!
+  const live = takes.sessions.get(active.sessionId)!
+  await live.updateSettings({ workspaceRoots: [...live.settings().workspaceRoots!, '/'] })
+  await assert.rejects(host.call('turn/send', { ...active, input: typed('Carry on') }), /changed its working folder/)
+  // Back to the project's own, the first message goes.
+  await live.updateSettings({ workspaceRoots: [await realpath(anchor), outside] })
+  await host.call('turn/send', { ...active, input: typed('Carry on') })
+})
+
+test('a linked repository that is no longer a folder is not handed to an agent', async t => {
+  const { host, work, anchor, web, api, outside, takes } = await desk(t)
+  const gone = join(work, 'gone'), swapped = join(work, 'swapped')
+  for (const dir of [gone, swapped]) await mkdir(join(dir, '.git'), { recursive: true })
+  await host.call('workspace/repositories/set', { root: anchor, paths: [web, api, outside, gone, swapped] })
+  await rm(gone, { recursive: true })
+  await rm(swapped, { recursive: true })
+  await writeFile(swapped, 'a file where the repository was')
+  await host.call('session/create', { runtime: takes.info.id, options: { cwd: anchor } })
+  assert.deepEqual(takes.lastCreateOptions?.workspaceRoots, [anchor, outside])
+})
+
+test('a project remembered only by its path carries its links, as it admits them as open folders', async t => {
+  const scratch = await mkdtemp(join(tmpdir(), 'hd-linked-path-'))
+  const anchor = join(scratch, 'acme'), other = join(scratch, 'other')
+  await mkdir(anchor)
+  await mkdir(other)
+  const outside = await makeRepo()
+  await outside.git('commit', '--allow-empty', '-m', 'Initial fixture')
+  const state = new StateStore(join(scratch, 'state', 'state.json'))
+  await state.load()
+  // As a folder opened before the host noted where it really is is kept: its path, and nothing else. A later
+  // folder takes the place at the top of the list, where the host would fill the physical folder in.
+  const named = await realpath(anchor)
+  await state.touchWorkspace({ path: named, name: 'acme', lastOpenedAt: 1 })
+  await state.touchWorkspace({ path: other, name: 'other', lastOpenedAt: 2 })
+  await saveProjectRepositories(state, named, [outside.dir])
+  const takes = new FakeRuntime({ id: runtimeId('fake-roots'), capabilities: { workspaceRoots: true } })
+  const host = new Host({ state, logger: silent, version: 'test' })
+  host.register(takes)
+  await host.start()
+  t.after(() => host.dispose())
+  t.after(() => rm(scratch, { recursive: true, force: true }))
+  assert.equal(state.state.workspaces.find(entry => entry.path === named)?.realPath, undefined)
+  await host.call('session/create', { runtime: takes.info.id, options: { cwd: named } })
+  assert.deepEqual(takes.lastCreateOptions?.workspaceRoots, [named, outside.dir])
+  // The host admits the linked repository as an open folder under the same record.
+  assert.ok(await host.call('git/status', { root: outside.dir }))
 })

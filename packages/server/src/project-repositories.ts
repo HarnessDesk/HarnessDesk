@@ -1,7 +1,11 @@
-import { lstat, readFile, readdir } from 'node:fs/promises'
+import { lstat, readFile, readdir, stat } from 'node:fs/promises'
 import { basename, isAbsolute, join, relative, sep } from 'node:path'
 import type { FoundRepository, ProjectRepositories, ProjectRepository } from '@harnessdesk/protocol'
-import type { StateStore } from './state.js'
+import { pathWithin } from './path-identity.js'
+import { within } from './seat-reads.js'
+import { savedWorkspaceFolder, type StateStore, type WorkspaceRecord } from './state.js'
+import { samePath } from './worktree.js'
+import { CONFINE_DEADLINE_MS, directFolderPath, holdRoots, rootHeld } from './workspace.js'
 
 export const MAX_MEMBERS = 64
 const KEY = 'projectRepositories'
@@ -83,3 +87,91 @@ export const saveProjectRepositories = async (state: StateStore, anchor: string,
 /** Every linked member of every remembered anchor; the host admits these as open roots. */
 export const linkedMembers = (state: StateStore): { anchor: string; path: string }[] =>
   Object.keys(record(state.state.preferences[KEY])).flatMap(anchor => savedMembers(state, anchor).members.map(member => ({ anchor, path: member.path })))
+
+/**
+ * The spellings a remembered workspace is known by: the physical folder the host noted when it was opened, and the
+ * path as it was opened when that is absolute. A record from before the host noted the folder has its path and nothing
+ * else, and is as much a project as any other.
+ */
+export const rememberedSpellings = (entry: WorkspaceRecord | undefined): string[] => {
+  if (typeof entry?.path !== 'string') return []
+  const folder = savedWorkspaceFolder(entry)
+  return [...(folder ? [folder] : []), ...(isAbsolute(entry.path) ? [entry.path] : [])]
+}
+
+/**
+ * The linked repositories of the projects the person has open: a link counts only under a folder that is remembered
+ * (`remembered`, as `rememberedSpellings` gives them). A project forgotten since, or a linked repository that has links
+ * recorded under its own path, is not one. This is the one rule for which links count: the host admits them as open
+ * folders by it (`Host#folderRoots`), and an agent is handed them as its own by it (`projectRootsFor`).
+ */
+export const openProjectLinks = (state: StateStore, remembered: readonly string[]): { anchor: string; path: string }[] =>
+  linkedMembers(state).filter(({ anchor }) => remembered.some(root => samePath(root, anchor)))
+
+/** A repository linked into a project, as it was linked (the spelling an agent is told) and where that leads now. */
+export interface ProjectRoot {
+  readonly path: string
+  readonly real: string
+}
+
+/**
+ * Where `path` leads, as `lead` answers, within `deadlineMs`; `undefined` when it does not answer in time, or fails.
+ *
+ * A volume that has stopped answering never says, and the call cannot be taken back: it keeps a thread of the pool until
+ * the volume does. The path is held (`holdRoots`) until that call has come back, and is not asked about again meanwhile,
+ * as confinement does for a root of its own (`workspace.ts`).
+ */
+const leads = async (path: string, lead: () => Promise<string | undefined>, deadlineMs: number): Promise<string | undefined> => {
+  if (rootHeld(path)) return undefined
+  let call: Promise<string | undefined> | undefined
+  const answered = await within(() => (call = lead()), deadlineMs)
+  if (answered.settled === 'late') holdRoots([path], [call!])
+  return answered.settled === 'value' ? answered.value : undefined
+}
+
+/**
+ * The repositories linked into the project that `cwd` is, or is inside, which lie outside `cwd`: the folders the host
+ * gives an agent working there as its own, after its working folder. A folder that merely holds the project is not the
+ * project, and does not carry its links; a repository already inside `cwd` is reachable from it and is not repeated.
+ *
+ * The anchors are recorded as the host resolved them (`realPath`), so the folder and each repository are resolved the
+ * same way before they are compared; a repository is answered under the spelling it was linked with. One that is not a
+ * folder now, or that the disk does not answer for within `deadlineMs`, is left out: nothing here waits for a volume
+ * that has stopped answering, and nothing here is refused for one. Disk is not asked at all while no project has links.
+ */
+export const projectRootsFor = async (
+  state: StateStore,
+  realPath: (path: string) => Promise<string>,
+  cwd: string,
+  deadlineMs: number = CONFINE_DEADLINE_MS,
+): Promise<ProjectRoot[]> => {
+  // A relative spelling is read against wherever the app was started, which is no folder anybody opened.
+  if (!isAbsolute(cwd)) return []
+  const links = openProjectLinks(state, state.state.workspaces.flatMap(rememberedSpellings))
+  if (!links.length) return []
+  const here = await leads(cwd, () => realPath(cwd), deadlineMs)
+  if (here === undefined) return []
+  const members = links.filter(({ anchor }) => pathWithin(anchor, here))
+  const found = await Promise.all(members.map(async ({ path }) => ({
+    path,
+    real: await leads(path, async () => {
+      const real = await realPath(path)
+      return (await stat(real)).isDirectory() ? real : undefined
+    }, deadlineMs),
+  })))
+  return found.flatMap(({ path, real }) => real !== undefined && !pathWithin(here, real) ? [{ path, real }] : [])
+}
+
+/** The folders in `roots` other than the working folder itself. */
+export const extraRoots = (roots: readonly string[] | undefined, cwd: string): string[] =>
+  (roots ?? []).filter(root => !samePath(directFolderPath(root), directFolderPath(cwd)))
+
+/**
+ * The folders in `roots`, beyond the working folder, that the host did not give from the project's links (`derived`):
+ * the ones a caller asked for. Only what is the same folder as a derived repository, under the spelling it was linked
+ * with or where it leads, is the project's; a folder inside one, or one that holds it, is not. With nothing derived
+ * every folder beyond the working one is the caller's, so a repository that is no longer linked is no longer the project's.
+ */
+export const requestedRoots = (roots: readonly string[] | undefined, cwd: string, derived: readonly ProjectRoot[]): string[] =>
+  extraRoots(roots, cwd).filter(root => !derived.some(member =>
+    samePath(directFolderPath(root), directFolderPath(member.path)) || samePath(directFolderPath(root), directFolderPath(member.real))))

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import { rmdir } from 'node:fs/promises'
-import { isAbsolute, resolve } from 'node:path'
+import { resolve } from 'node:path'
 import {
   folderGoneOf,
   isBusy,
@@ -26,13 +26,10 @@ import {
 
 import { createChatFolder, rememberChatFolder } from '../chats.js'
 import * as gitOps from '../git-ops.js'
-import { pathWithin } from '../path-identity.js'
-import { linkedMembers } from '../project-repositories.js'
+import { projectRootsFor } from '../project-repositories.js'
 import { resumeSeatSession } from '../session-resume.js'
-import { savedWorkspaceFolder } from '../state.js'
 import { OpenUnavailableError } from '../open-coordinator.js'
 import { laneEnvironmentFor } from '../goals/lane-environment.js'
-import { samePath } from '../worktree.js'
 import { assertAbsoluteCwd, CONFINE_DEADLINE_MS, workspaceActionPath } from '../workspace.js'
 import type { HostContext, MethodsUnder } from './context.js'
 import { checkOption } from './runtimes.js'
@@ -172,35 +169,14 @@ export const archiveConversation = async (ctx: HostContext, params: { runtime: R
 }
 
 /**
- * The linked repositories of the projects the person has open. A link counts only under a folder remembered as a
- * project, as the host admits one as an open root (`Host#folderRoots`): a project forgotten since, or a linked
- * repository that has links recorded under its own path, is not one, and an agent is not given its links.
- */
-const linkedMembersOfOpenProjects = (ctx: HostContext) => {
-  const opened = ctx.state.state.workspaces.flatMap(entry =>
-    typeof entry?.path === 'string' ? [savedWorkspaceFolder(entry), isAbsolute(entry.path) ? entry.path : undefined] : [])
-  return linkedMembers(ctx.state).filter(({ anchor }) => opened.some(root => root !== undefined && samePath(root, anchor)))
-}
-
-/**
  * A conversation in a project's folder, or inside it, can reach every repository linked into the project: the agent is
- * told them as extra roots, after its own folder, which its convention lists first. A folder that merely holds the
- * project is not the project, and does not carry its links.
- *
- * The anchors are recorded as the host resolved them, so the folder and the repositories are resolved the same way
- * before they are compared, and the spelling the caller gave stays the working folder. A repository already inside the
- * folder is reachable from it and is not repeated. Where nothing is added the answer is `undefined`, and what the caller
- * asked for goes on as it came.
+ * told them as extra roots, after its own folder, which its convention lists first (`projectRootsFor` says which
+ * repositories those are). A repository already inside the folder is reachable from it and is not repeated. Where
+ * nothing is added the answer is `undefined`, and what the caller asked for goes on as it came.
  */
-const linkedRootsFor = async (ctx: HostContext, cwd: string, given: readonly string[] | undefined): Promise<string[] | undefined> => {
-  const linked = linkedMembersOfOpenProjects(ctx)
-  if (!linked.length) return undefined
-  const here = await ctx.workspaces.realPath(cwd)
-  const members = linked.filter(({ anchor }) => pathWithin(anchor, here))
-  const outside = (await Promise.all(members.map(async ({ path }) => ({ path, real: await ctx.workspaces.realPath(path) }))))
-    .filter(({ real }) => !pathWithin(here, real))
-    .map(({ path }) => path)
-  return outside.length ? [...new Set([cwd, ...(given ?? []), ...outside])] : undefined
+const rootsWithProject = async (ctx: HostContext, cwd: string, given: readonly string[] | undefined): Promise<string[] | undefined> => {
+  const project = await projectRootsFor(ctx.state, path => ctx.workspaces.realPath(path), cwd)
+  return project.length ? [...new Set([cwd, ...(given ?? []), ...project.map(({ path }) => path)])] : undefined
 }
 
 /** Shared allocation path; the optional receipt is host-only and marks the runtime effect. */
@@ -234,7 +210,7 @@ export async function createConversation(ctx: HostContext, params: HostParams<'s
     // An explicit start can wait for the disk longer than the passive folder status shown in a menu.
     const cwd = await workspaceActionPath(rest.cwd ?? allocated!, params.expectedFolder, CONFINE_DEADLINE_MS)
     // Asked only now that the runtime has started: one that is not up yet reports no capabilities.
-    const roots = runtime.info.capabilities.workspaceRoots ? await linkedRootsFor(ctx, cwd, rest.workspaceRoots) : undefined
+    const roots = runtime.info.capabilities.workspaceRoots ? await rootsWithProject(ctx, cwd, rest.workspaceRoots) : undefined
     // A person's own chat is never offered the Flow seat's ask_agent tool.
     const options: SessionOptions = { ...rest, cwd, ...(roots ? { workspaceRoots: roots } : {}), ...(route ? { route } : {}), withheldTools: ['ask_agent'] }
     const environment = laneEnvironmentFor(runtime, ctx.laneEnvironment.forCheckout(cwd))

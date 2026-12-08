@@ -241,7 +241,7 @@ import * as gitOps from './git-ops.js'
 import { mergeVerified, verifyMerge } from './git-actions.js'
 import { canonicalDestination } from './git-worktree.js'
 import { canonicalPath, pathWithin, withCanonicalPaths } from './path-identity.js'
-import { linkedMembers } from './project-repositories.js'
+import { extraRoots, openProjectLinks, projectRootsFor, rememberedSpellings, requestedRoots, type ProjectRoot } from './project-repositories.js'
 import { dropFlowBase, fetchFlowBase } from './flow-base.js'
 import { samePath, shellCheckoutIdentity, Worktrees, createDetached, hasRegisteredCheckout, managedWorktreePath, openRepositoryRoot, remove as removeWorktree, removeCheckoutsLeftBehind, repositoryOf } from './worktree.js'
 import { commitCardWork } from './card-commit.js'
@@ -3163,10 +3163,15 @@ export class Host {
             const initialFolder = requestedCwd ? await readWorkspaceFolder(requestedCwd).catch(() => undefined) : undefined
             if (held) this.#creatingTranscripts.set(id, (this.#creatingTranscripts.get(id) ?? 0) + 1)
             try {
+              const requested = () => (key === 'createSession' ? args[0] : key === 'resumeSession' || key === 'forkSession' ? args[1] : undefined) as Partial<SessionOptions> | undefined
+              // Folders the caller asked for are told apart from the project's own before the session exists, so that nothing
+              // waits between its creation and its being recorded as restricted.
+              const asking = requested()
+              const askedRoots = asking?.workspaceRoots?.length ? (await this.#askedRoots(asking.workspaceRoots, asking.cwd)).length : 0
               const result = await Reflect.apply(member, target, args)
-              const creation = (key === 'createSession' ? args[0] : key === 'resumeSession' || key === 'forkSession' ? args[1] : undefined) as Partial<SessionOptions> | undefined
+              const creation = requested()
               if (creation && (creation.route || creation.ephemeral || creation.requestedCeiling || creation.attachments || creation.runtimeServers ||
-                  creation.environment || creation.workspaceRoots?.some(root => !creation.cwd || !samePath(directFolderPath(root), directFolderPath(creation.cwd))))) {
+                  creation.environment || askedRoots)) {
                 this.#sessionIndex.conversations.restrict(id, (result as AgentSession).id)
               }
               if (held) {
@@ -7139,6 +7144,9 @@ export class Host {
     const cwd = live.settings().cwd
     const lastTurn = source.session.turns.at(-1)?.id
     const turnCount = source.session.turns.length
+    // The folders beyond its own that the host itself gives a conversation here. Read once, before the first check, which
+    // then sees the conversation as it is: whatever is added after this is not among them.
+    const projectRoots = await this.#projectRoots(live.settings().workspaceRoots, cwd)
     const check = () => {
       if (this.#disposed || !this.ownsRuntime(from) || !this.ownsRuntime(to) || source !== this.registry.get(runtime, sessionId) || live !== source.live ||
           !samePath(live.settings().cwd, cwd) || source.session.turns.length !== turnCount || source.session.turns.at(-1)?.id !== lastTurn) throw new Error('The conversation changed while switching. Open it again.')
@@ -7151,7 +7159,7 @@ export class Host {
       if (!this.#sessionIndex.isOwn(runtime, sessionId) ||
           source.session.archived || source.session.deskCopy || this.#indexTeamOf(runtime, sessionId) || this.#evidence.seats.latestOf(runtime, sessionId) ||
           source.session.settings?.agent || source.session.settings?.ceiling || source.session.goal && source.session.goal.status !== 'complete' ||
-          live.settings().workspaceRoots?.some(root => !samePath(directFolderPath(root), directFolderPath(live.settings().cwd))) || this.#sessionIndex.conversations.restricted(request))
+          requestedRoots(live.settings().workspaceRoots, live.settings().cwd, projectRoots).length || this.#sessionIndex.conversations.restricted(request))
         throw new Error('Agent switching is available in an ordinary, unarchived chat with its own folder permissions.')
       if (this.#leadOwnsWorker?.(runtime, sessionId, false) || this.#leadChatProject && this.#leadChatControl?.current(this.#leadChatProject.path).chats.some(chat => chat.id === `${runtime}:${sessionId}` && chat.holder === 'lead'))
         throw new Error('The Lead currently manages this conversation.')
@@ -7192,13 +7200,17 @@ export class Host {
       if (!target?.live || known.has(created.id) || target.session.turns.some(turn => !isNoticeTurn(turn)) || this.#queueBusy(target) || target.running.size || target.approvals.size ||
           target.queue.messages.length || this.#dispatching.has(recordKey(target))) throw new Error('The new agent did not return an unused idle chat.')
       await readWorkspaceFolder(target.live.settings().cwd, folder)
+      // What the host itself gave the new agent: its extra folders may be only these, and are judged below as they are then.
+      const targetProject = await this.#projectRoots(target.live.settings().workspaceRoots, target.live.settings().cwd)
       check()
       if (!target.live || target.session.turns.some(turn => !isNoticeTurn(turn)) || this.#queueBusy(target) || this.#dispatching.has(recordKey(target)))
         throw new Error('The new conversation changed before the switch finished.')
-      if (target.live.settings().workspaceRoots?.some(root => !samePath(directFolderPath(root), directFolderPath(target.live!.settings().cwd))))
+      if (requestedRoots(target.live.settings().workspaceRoots, target.live.settings().cwd, targetProject).length)
         throw new Error('The new agent opened extra workspace folders. The original chat remains active.')
       verifySwitchPermissions(target.live.options(), switchPermissions(live.options(), sourceDefaults, targetDefaults, sameAgent))
-      return store.link(request, created.id, packet, { folder, permissions: picks })
+      // Its first message is judged against these folders and no others: they were shown to be the project's here.
+      const roots = extraRoots(target.live.settings().workspaceRoots, target.live.settings().cwd)
+      return store.link(request, created.id, packet, { folder, permissions: picks, ...(roots.length ? { roots } : {}) })
     } catch (error) { throw store.failure(request, error) }
   }
 
@@ -7825,6 +7837,27 @@ export class Host {
   }
 
   /**
+   * The repositories of its project the host would hand an agent working in `cwd` as extra folders. Asked only when
+   * there is a folder beyond `cwd` to judge, so an ordinary conversation costs no disk; with none derived, every
+   * folder beyond `cwd` is a caller's.
+   */
+  async #projectRoots(roots: readonly string[] | undefined, cwd: string): Promise<readonly ProjectRoot[]> {
+    if (!extraRoots(roots, cwd).length) return []
+    return projectRootsFor(this.#state, path => this.#realPath(path), cwd)
+  }
+
+  /**
+   * The extra folders of a conversation that its caller asked for, as against those the host derived from its
+   * project's links (`projectRoots`). Only the first can make a conversation unlike an ordinary one: the second are
+   * recomputed for any agent the conversation is carried to. Nothing is known to be the host's unless it is shown now:
+   * a folder the host cannot place is the caller's, and a repository unlinked since is no longer the project's.
+   */
+  async #askedRoots(roots: readonly string[] | undefined, cwd: string | undefined): Promise<string[]> {
+    if (!cwd) return [...(roots ?? [])]
+    return requestedRoots(roots, cwd, await this.#projectRoots(roots, cwd))
+  }
+
+  /**
    * Where the renderer may read: the workspaces the user opened and the
    * working directories of sessions it is looking at. Everything else is
    * refused before any reader is asked.
@@ -7845,16 +7878,13 @@ export class Host {
       if (typeof entry?.path !== 'string') continue
       const folder = savedWorkspaceBinding(entry)
       if (folder) captured.push(folder)
-      const path = savedWorkspaceFolder(entry)
-      if (path) remembered.push(path)
-      if (isAbsolute(entry.path)) remembered.push(entry.path)
+      remembered.push(...rememberedSpellings(entry))
     }
     // A repository the person linked into a remembered project is part of that project, wherever it lives on disk.
     // Only a project the person opened can link: judged against the folders as they stood before any link joined
-    // them, so a linked repository cannot vouch for links recorded under its own path.
-    const opened = [...remembered]
-    for (const { anchor, path } of linkedMembers(this.#state)) {
-      if (!opened.some(root => samePath(root, anchor))) continue
+    // them, so a linked repository cannot vouch for links recorded under its own path. An agent is handed the same
+    // links as its own by the same rule (`projectRootsFor`).
+    for (const { path } of openProjectLinks(this.#state, remembered)) {
       captured.push({ path })
       remembered.push(path)
     }
@@ -11039,8 +11069,11 @@ export class Host {
     const settings = live.settings()
     if (this.#indexTeamOf(record.runtime, record.session.id) || this.#evidence.seats.latestOf(record.runtime, record.session.id))
       throw new Error('The new session belongs to a Seat. The handoff requires an ordinary chat.')
+    // The folders the switch showed to be the project's are the only ones the agent may hold beyond its own.
+    const shown = Array.isArray(scope.roots) ? scope.roots.filter((root): root is string => typeof root === 'string') : []
     if (record.live !== live || !samePath(directFolderPath(settings.cwd), scope.folder.path) ||
-        settings.workspaceRoots?.some(root => !samePath(directFolderPath(root), scope.folder.path)))
+        settings.workspaceRoots?.some(root => !samePath(directFolderPath(root), scope.folder.path) &&
+          !shown.some(held => samePath(directFolderPath(held), directFolderPath(root)))))
       throw new Error('The new agent changed its working folder. Open the original project before sending.')
     verifySwitchPermissions(live.options(), scope.permissions, 'delivery')
     return this.#sessionIndex.conversations.beginSend({ runtime: record.runtime, sessionId: record.session.id }, record.session.turns)

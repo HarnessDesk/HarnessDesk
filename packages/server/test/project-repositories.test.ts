@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { clientTierFor, parseClientMessage, ValidationError } from '@harnessdesk/protocol'
-import { StateStore } from '../src/state.js'
-import { discoverRepositories, linkedMembers, readProjectRepositories, saveProjectRepositories } from '../src/project-repositories.js'
+import { StateStore, type WorkspaceRecord } from '../src/state.js'
+import { discoverRepositories, extraRoots, linkedMembers, openProjectLinks, projectRootsFor, readProjectRepositories, rememberedSpellings, requestedRoots, saveProjectRepositories } from '../src/project-repositories.js'
 import { workspaceMethods } from '../src/methods/workspace.js'
 import type { HostContext } from '../src/methods/context.js'
 import { confine } from '../src/workspace.js'
@@ -122,4 +122,143 @@ test('stored links read back only absolute paths, at most 64, whatever a backup 
   assert.equal(read.members.length, 64)
   assert.ok(read.members.every(member => member.path.startsWith(anchor)))
   assert.equal(linkedMembers(state).length, 64)
+})
+
+const record = (path: string, extra: Partial<WorkspaceRecord> = {}): WorkspaceRecord => ({ path, name: 'acme', lastOpenedAt: 1, ...extra })
+
+test('a remembered project is known by the folder it was opened at and by its path, and its path alone is enough', () => {
+  assert.deepEqual(rememberedSpellings(record('/opened/acme', { realPath: '/real/acme' })), ['/real/acme', '/opened/acme'])
+  // A record from before the host noted where the folder really is: its path is all it has.
+  assert.deepEqual(rememberedSpellings(record('/opened/acme')), ['/opened/acme'])
+  // Only an absolute spelling is a folder: a relative one is read against wherever the app was started.
+  assert.deepEqual(rememberedSpellings(record('acme', { realPath: '/real/acme' })), ['/real/acme'])
+  assert.deepEqual(rememberedSpellings(record('/opened/acme', { realPath: 'real/acme' })), ['/opened/acme'])
+  assert.deepEqual(rememberedSpellings(record('acme')), [])
+  // Whatever a damaged state file holds.
+  for (const damaged of [undefined, null, {}, { path: 42 }]) assert.deepEqual(rememberedSpellings(damaged as unknown as WorkspaceRecord), [])
+})
+
+test('links count only under a project the person has open, however it is remembered', async t => {
+  const { root, anchor, state } = await fixture(t)
+  const away = join(root, 'away'); await repo(away)
+  const stranger = join(root, 'stranger'); await mkdir(stranger)
+  await saveProjectRepositories(state, anchor, [join(anchor, 'web'), away])
+  await saveProjectRepositories(state, stranger, [join(anchor, 'api')])
+  const links = [{ anchor, path: join(anchor, 'web') }, { anchor, path: away }]
+  assert.deepEqual(openProjectLinks(state, []), [])
+  assert.deepEqual(openProjectLinks(state, rememberedSpellings(record('/opened/acme', { realPath: anchor }))), links)
+  // A record that has only its path is as much a project as any other.
+  assert.deepEqual(openProjectLinks(state, rememberedSpellings(record(anchor))), links)
+  // A linked repository is an open folder, but it does not vouch for links recorded under its own path.
+  assert.deepEqual(openProjectLinks(state, [away, join(anchor, 'web')]), [])
+  // Nor does a folder that holds the project, or a folder inside it.
+  assert.deepEqual(openProjectLinks(state, [root, join(anchor, 'web')]), [])
+})
+
+/** A project at its physical folder, remembered as a folder the host opened, with `web` and `api` inside it and `away` beside it. */
+const project = async (t: { after: (fn: () => Promise<void>) => void }) => {
+  const made = await fixture(t)
+  const anchor = await realpath(made.anchor)
+  const away = join(await realpath(made.root), 'away'); await repo(away)
+  await made.state.touchWorkspace(record(anchor, { realPath: anchor }))
+  return { ...made, anchor, away, web: join(anchor, 'web'), api: join(anchor, 'api') }
+}
+
+test('a folder in a project reaches the repositories linked into it that lie outside the folder, as they lead', async t => {
+  const { root, anchor, away, web, api, state } = await project(t)
+  // The link is saved under a spelling that leads elsewhere.
+  const alias = join(await realpath(root), 'alias'); await symlink(away, alias, 'dir')
+  await saveProjectRepositories(state, anchor, [web, api, alias])
+  // Inside the project folder the repositories are reachable already, so only the one outside is told.
+  assert.deepEqual(await projectRootsFor(state, realpath, anchor), [{ path: alias, real: away }])
+  // From one repository, the others are outside it.
+  assert.deepEqual(await projectRootsFor(state, realpath, web), [{ path: api, real: api }, { path: alias, real: away }])
+  // A folder that holds the project, or a folder that is not in it, belongs to no project.
+  assert.deepEqual(await projectRootsFor(state, realpath, root), [])
+  assert.deepEqual(await projectRootsFor(state, realpath, away), [])
+})
+
+test('a project nobody has open reaches nothing, and the disk is not asked', async t => {
+  const { anchor, away, web, state } = await project(t)
+  await saveProjectRepositories(state, anchor, [web, away])
+  await state.forgetWorkspace(anchor)
+  const asked: string[] = []
+  assert.deepEqual(await projectRootsFor(state, async path => { asked.push(path); return path }, anchor), [])
+  assert.deepEqual(asked, [])
+})
+
+test('a working folder that is not spelled absolutely is in no project, and the disk is not asked', async t => {
+  const { anchor, away, web, state } = await project(t)
+  await saveProjectRepositories(state, anchor, [web, away])
+  const asked: string[] = []
+  // Whatever the process was started in, a relative spelling must not lead into the project from there.
+  const here = async (path: string) => { asked.push(path); return anchor }
+  for (const cwd of ['', '.', 'acme', '../acme']) assert.deepEqual(await projectRootsFor(state, here, cwd), [])
+  assert.deepEqual(asked, [])
+})
+
+test('a linked repository that is no longer a folder is left out', async t => {
+  const { root, anchor, away, web, state } = await project(t)
+  const gone = join(await realpath(root), 'gone'), swapped = join(await realpath(root), 'swapped')
+  for (const path of [gone, swapped]) await repo(path)
+  await saveProjectRepositories(state, anchor, [web, away, gone, swapped])
+  await rm(gone, { recursive: true })
+  await rm(swapped, { recursive: true })
+  await writeFile(swapped, 'a file where the repository was')
+  assert.deepEqual(await projectRootsFor(state, realpath, anchor), [{ path: away, real: away }])
+  // Whatever answers for the path, a failure leaves the repository out as well.
+  const failing = async (path: string) => { if (path === away) throw new Error('unreadable'); return path }
+  assert.deepEqual(await projectRootsFor(state, failing, anchor), [])
+})
+
+test('a linked repository whose volume does not answer is left out when the deadline comes, and is not asked again while the call is out', async t => {
+  const { root, anchor, away, web, state } = await project(t)
+  const slow = join(await realpath(root), 'slow'); await repo(slow)
+  await saveProjectRepositories(state, anchor, [web, away, slow])
+  let calls = 0
+  let release!: () => void
+  const hung = new Promise<string>(resolve => { release = () => resolve(slow) })
+  const realPath = (path: string): Promise<string> => { if (path !== slow) return realpath(path); calls += 1; return hung }
+  t.after(async () => release())
+  const started = Date.now()
+  assert.deepEqual(await projectRootsFor(state, realPath, anchor, 50), [{ path: away, real: away }])
+  assert.ok(Date.now() - started < 5_000, 'the answer waited for the volume')
+  assert.equal(calls, 1)
+  // A volume that has not come back is not asked again: this answers at once rather than at its deadline.
+  const again = Date.now()
+  assert.deepEqual(await projectRootsFor(state, realPath, anchor, 2_000), [{ path: away, real: away }])
+  assert.equal(calls, 1, 'a volume that had not answered was asked again')
+  assert.ok(Date.now() - again < 1_500, 'the answer waited for a volume that was already known to be silent')
+  // Once the call has come back the repository is asked about again.
+  release()
+  await new Promise(done => setTimeout(done, 50))
+  assert.deepEqual(await projectRootsFor(state, realPath, anchor, 50), [{ path: away, real: away }, { path: slow, real: slow }])
+  assert.equal(calls, 2)
+})
+
+test('a folder whose volume does not answer is in no project', async t => {
+  const { anchor, away, web, state } = await project(t)
+  await saveProjectRepositories(state, anchor, [web, away])
+  let release!: () => void
+  const hung = new Promise<string>(resolve => { release = () => resolve(anchor) })
+  t.after(async () => release())
+  const started = Date.now()
+  assert.deepEqual(await projectRootsFor(state, path => path === anchor ? hung : realpath(path), anchor, 50), [])
+  assert.ok(Date.now() - started < 5_000, 'the answer waited for the volume')
+})
+
+test('the folders asked for are those beyond the working folder that the host would not have given itself', () => {
+  const cwd = '/w/acme'
+  const derived = [{ path: '/shared/link', real: '/shared/ui' }, { path: '/shared/api', real: '/shared/api' }]
+  assert.deepEqual(extraRoots(undefined, cwd), [])
+  assert.deepEqual(extraRoots([cwd, '/shared/api', '/'], cwd), ['/shared/api', '/'])
+  assert.deepEqual(requestedRoots(undefined, cwd, derived), [])
+  assert.deepEqual(requestedRoots([cwd], cwd, derived), [])
+  // The project's own, as it was linked and as it leads.
+  assert.deepEqual(requestedRoots([cwd, '/shared/link', '/shared/ui', '/shared/api'], cwd, derived), [])
+  // Anything else is a caller's: a folder beyond them, one inside a linked repository, one that holds it, a relative one.
+  assert.deepEqual(requestedRoots([cwd, '/shared/api', '/'], cwd, derived), ['/'])
+  assert.deepEqual(requestedRoots([cwd, '/shared/ui/inner', '/shared', 'shared/api'], cwd, derived), ['/shared/ui/inner', '/shared', 'shared/api'])
+  // With nothing derived, every folder beyond the working one is asked for.
+  assert.deepEqual(requestedRoots([cwd, '/shared/api'], cwd, []), ['/shared/api'])
 })

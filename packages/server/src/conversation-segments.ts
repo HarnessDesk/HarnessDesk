@@ -6,7 +6,15 @@ import type { HandoffPacket } from './carry-on/handoff.js'
 import { transaction } from './session-database.js'
 
 type Address = HostParams<'session/conversation'>
-export interface HandoffScope { readonly folder: WorkspaceFolderBinding; readonly permissions: Readonly<Record<string, OptionValue>> }
+/**
+ * What a handoff was confirmed against: the folder, the permissions, and the folders beyond its own that the new agent
+ * held when the switch checked them (its project's linked repositories, which the host gave it); none when it held none.
+ */
+export interface HandoffScope {
+  readonly folder: WorkspaceFolderBinding
+  readonly permissions: Readonly<Record<string, OptionValue>>
+  readonly roots?: readonly string[]
+}
 type Switch = HostParams<'session/switchAgent'>
 const closed = () => new Error('This conversation switched agents. Open the active segment to continue.')
 
