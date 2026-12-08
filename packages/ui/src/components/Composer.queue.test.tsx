@@ -559,6 +559,31 @@ describe('the composer while a turn is running', () => {
     expect(textarea().value).toBe('belongs to a new conversation')
   })
 
+  it('sends a new draft’s first message while the last draft is still starting', async () => {
+    let finish!: (delivered: boolean) => void
+    calls.queue.mockImplementationOnce(() => new Promise<boolean>((resolve) => { finish = resolve }))
+    mount({ busy: false, key: null })
+    type('Say hello')
+    await act(async () => {
+      enter()
+      await Promise.resolve()
+    })
+    expect(calls.queue).toHaveBeenCalledTimes(1)
+
+    // "New session": another draft, while the first is still making its conversation.
+    mountedSnapshot = { ...mountedSnapshot, draftEpoch: mountedSnapshot.draftEpoch + 1 }
+    mountedListeners.forEach((listener) => listener())
+    type('Say goodbye')
+    await act(async () => {
+      enter()
+      await Promise.resolve()
+    })
+
+    expect(calls.queue).toHaveBeenCalledTimes(2)
+    expect(calls.queue.mock.calls[1]?.[0]).toEqual([{ type: 'text', text: 'Say goodbye' }])
+    await act(async () => { finish(true) })
+  })
+
   it('shows an inline queue refusal as a recoverable draft without replacing the composer', () => {
     mount({ busy: false })
     type('my current composer draft')

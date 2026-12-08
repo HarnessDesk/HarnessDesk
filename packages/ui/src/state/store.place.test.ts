@@ -434,6 +434,41 @@ describe('where a draft starts', () => {
     expect(calls('session/create')).toHaveLength(1)
   })
 
+  it('lets a new draft opened while the last one is still starting send its own first message', async () => {
+    let started!: () => void
+    const gate = new Promise<void>(resolve => { started = resolve })
+    let made = 0
+    answers['session/create'] = async () => {
+      made += 1
+      if (made === 1) { await gate; return conversation('hello', REPO.path) }
+      return conversation('goodbye', REPO.path)
+    }
+    store.newDraft()
+    store.startDraftIn(null)
+    const first = store.queue([{ type: 'text', text: 'Say hello' }])
+    await vi.waitFor(() => expect(calls('session/create')).toHaveLength(1))
+
+    // "New session" while the first is still making its conversation: a
+    // second draft, which is not the one starting.
+    store.newDraft()
+    store.startDraftIn(null)
+    expect(store.getSnapshot().draftStarting).toBeNull()
+
+    // Its first message is taken, not refused and not lost.
+    expect(await store.queue([{ type: 'text', text: 'Say goodbye' }])).toBe(true)
+    const goodbye = sessionKey(AGENT, sessionId('goodbye'))
+    expect(store.getSnapshot().activeSessionKey).toBe(goodbye)
+
+    // The first one finishes in the background and does not take the pane.
+    started()
+    expect(await first).toBe(true)
+    expect(store.getSnapshot().activeSessionKey).toBe(goodbye)
+    expect(calls('turn/queue')).toEqual([
+      expect.objectContaining({ sessionId: 'goodbye', input: [{ type: 'text', text: 'Say goodbye' }] }),
+      expect.objectContaining({ sessionId: 'hello', input: [{ type: 'text', text: 'Say hello' }] }),
+    ])
+  })
+
   it('reports a first send whose conversation could not be made, and lets the next one try again', async () => {
     answers['session/create'] = async () => { throw new Error('The agent could not start a conversation.') }
     store.startDraftIn({ kind: 'existing', path: TREE, branch: null })

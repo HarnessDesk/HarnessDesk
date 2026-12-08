@@ -5025,6 +5025,12 @@ export class AppStore {
        * one; every other start begins where the agent's own defaults do.
        */
       readonly approvals?: { readonly runtime: RuntimeId; readonly value: HostApprovals }
+      /**
+       * The draft this start was sent from. When the person has opened another
+       * one since, the conversation opens in the sidebar rather than in the
+       * pane, which now holds the new draft and whatever is typed in it.
+       */
+      readonly draft?: number
     } = {},
   ): Promise<SessionKey | null> {
     const navigation = this.#navigationEpoch
@@ -5102,7 +5108,7 @@ export class AppStore {
       if (!cwd && !this.#chatRootsVersion) this.#patch({ chatsFolderRoots: [...new Set([...this.#snapshot.chatsFolderRoots, session.cwd])] })
       this.#setSession(session)
       const key = sessionKey(runtime, session.id)
-      let reveal = options.reveal !== false
+      let reveal = options.reveal !== false && (options.draft === undefined || options.draft === this.#snapshot.draftEpoch)
       // A conversation's view state is saved under its own folder, the one a
       // later open of it restores. One started in a worktree, or in a folder
       // the host chose, moves the window there now with the draft's tools, so
@@ -5366,7 +5372,11 @@ export class AppStore {
     this.#parkedHandoff = null
     // And it starts in the open folder: a worktree chosen for the last draft
     // is a decision about that one, and "New session" is asked to be empty.
-    this.#patch({ draftHandoff: parked, draftPlace: startsInChats ? { kind: 'chats' } : this.#rememberedPlace(this.#snapshot.workspace), promptLinkDraft: null, sidebarFloating: false })
+    // A draft still making its conversation is left to finish on its own: it
+    // lands in the sidebar, and this new draft is free to send its own first
+    // message rather than holding it behind the last one.
+    this.#patch({ draftHandoff: parked, draftPlace: startsInChats ? { kind: 'chats' } : this.#rememberedPlace(this.#snapshot.workspace), promptLinkDraft: null, sidebarFloating: false,
+      draftStarting: null, draftEpoch: this.#snapshot.draftEpoch + 1 })
     // Hand the keyboard to the composer, the only thing to do in an empty pane.
     window.dispatchEvent(new CustomEvent('harnessdesk:compose', { detail: '' }))
   }
@@ -5440,12 +5450,13 @@ export class AppStore {
   async #startDraft(input: readonly UserContent[]): Promise<SessionKey | null> {
     if (this.#snapshot.draftStarting) return null
     const mine = { text: messageText(input) }
+    const draft = this.#snapshot.draftEpoch
     this.#patch({ draftStarting: mine })
     try {
       const approvals = this.#composerApprovals()
       const place = await this.#draftStart(mine.text)
       if (!place) return null
-      return await this.newSession({ ...place, ...approvals })
+      return await this.newSession({ ...place, ...approvals, draft })
     } finally {
       if (this.#snapshot.draftStarting === mine) this.#patch({ draftStarting: null })
     }

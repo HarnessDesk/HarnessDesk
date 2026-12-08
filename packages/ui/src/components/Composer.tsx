@@ -305,9 +305,11 @@ const usePendingPlan = (key: ReturnType<typeof useSessionKey>, session: ReturnTy
     return { currentPlan, pendingPlanNote: planEditNote(currentPlan ?? [], planEdits[key] ?? []) }
   }, [key, session, planEdits])
 
+/** A send in flight; a draft's names the draft it was typed in. */
+type SendHold = { readonly draft: number | null }
 // Folder selection can replace the composer before its send has settled.
 // Every incarnation of the new-session draft shares one submission hold.
-const draftSubmissions = new WeakMap<ReturnType<typeof useStore>, object>()
+const draftSubmissions = new WeakMap<ReturnType<typeof useStore>, SendHold>()
 
 /** How long ⌘ is held alone before the corner shows what ⌘↵ would do. */
 const CHORD_PREVIEW_MS = 150
@@ -968,12 +970,16 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
      message twice, and on a draft with a new worktree armed, cut two. The
      hold ends when the box is cleared: what is typed after that is a new
      message, and a steer on ⌘Enter behind a queued one must still go — in a
-     conversation that exists. A draft holds until its first send has made one. */
-  const sending = useRef<object | null>(null)
+     conversation that exists. A draft holds until its first send has made one
+     — that draft, not the next: "New session" while it is still starting
+     opens another draft, whose first message must go, not vanish. */
+  const sending = useRef<SendHold | null>(null)
   const submit = useCallback(
     async (mode: 'auto' | 'now' = 'auto') => {
-      if (sending.current || (key === null && draftSubmissions.has(store))) return
-      const mine = {}
+      const epoch = store.getSnapshot().draftEpoch
+      const holds = (hold: SendHold | null | undefined): boolean => Boolean(hold) && (hold!.draft === null || hold!.draft === epoch)
+      if (holds(sending.current) || (key === null && holds(draftSubmissions.get(store)))) return
+      const mine: SendHold = { draft: key === null ? epoch : null }
       sending.current = mine
       if (key === null) draftSubmissions.set(store, mine)
       const release = (): void => {

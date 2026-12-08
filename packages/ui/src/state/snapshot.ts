@@ -579,8 +579,16 @@ export interface AppSnapshot {
    * A draft's first message while its conversation is being made — the
    * worktree cut, the agent started, the window moved to its folder. Shown in
    * the draft's place so the send reads as taken, and a second send waits.
+   * It belongs to one draft: "New session" opens another, which is not
+   * starting and takes its own first message.
    */
   readonly draftStarting: { readonly text: string } | null
+  /**
+   * Which draft the composer is on. "New session" counts it up, so a send
+   * still making the last draft's conversation can tell it has been left and
+   * does not take over the draft the person is now typing in.
+   */
+  readonly draftEpoch: number
   /** What the desk observed on each room's cards, newest host read by stamp. */
   readonly boardEvidence: ReadonlyMap<string, BoardEvidence>
   /** Rooms whose first evidence read failed before any facts could be established. */
@@ -1083,6 +1091,7 @@ const EMPTY: AppSnapshot = {
   flowStopProblems: new Map(),
   raceStart: null,
   draftStarting: null,
+  draftEpoch: 0,
   boardEvidence: new Map(),
   boardEvidenceFailed: new Set(),
   closedTurnFiles: new Set(),
