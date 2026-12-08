@@ -40,7 +40,7 @@ const optionsFor = (shape: number): ConfigOption[] => {
 const SHAPES = ['Assistant A', 'Assistant B', 'Assistant C', 'Assistant D'] as const
 
 const SlotToolbar = ({ shape, live, extensionAction = false, contentBoxProbe = false }: { shape: number; live: boolean; extensionAction?: boolean; contentBoxProbe?: boolean }) => {
-  const name = shape === 5 ? 'Assistant E' : shape === 6 ? 'Assistant F' : SHAPES[shape]
+  const name = shape === 5 ? 'Assistant E' : shape === 6 ? 'Assistant F' : SHAPES[shape] ?? 'Assistant'
   const runtime = { id: runtimeId(`preview-${shape}`), name, capabilities: { metered: false }, presentation: { name } } as unknown as RuntimeInfo
   const key = sessionKey(runtime.id, sessionId(`composer-slots-${shape}`))
   const options = optionsFor(shape).map(option => contentBoxProbe && option.type === 'select' && ['mode', '_permissions'].includes(option.category ?? '')
