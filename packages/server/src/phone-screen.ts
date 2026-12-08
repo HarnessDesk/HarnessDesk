@@ -247,6 +247,9 @@ export class PhoneScreen {
   readonly #endings = new Set<Promise<boolean>>()
   #starting: Promise<ScreenStarted> | null = null
   #locked = false
+  /** The grants read under way: every read that comes meanwhile shares it, so the switch, the window and a phone asking
+   * at once wait on macOS once rather than one after another (each read can take the helper's whole timeout). */
+  #asking: Promise<{ screenRecording: boolean; accessibility: boolean }> | null = null
   #nextStream = 1 + Math.floor(Math.random() * 0xffff)
   #timer: ReturnType<typeof setInterval> | null = null
   #disposed = false
@@ -685,7 +688,15 @@ export class PhoneScreen {
     return live
   }
 
-  async #permissions(): Promise<{ screenRecording: boolean; accessibility: boolean }> {
+  #permissions(): Promise<{ screenRecording: boolean; accessibility: boolean }> {
+    if (this.#asking) return this.#asking
+    const asking = this.#askPermissions()
+    this.#asking = asking
+    void asking.finally(() => { if (this.#asking === asking) this.#asking = null })
+    return asking
+  }
+
+  async #askPermissions(): Promise<{ screenRecording: boolean; accessibility: boolean }> {
     try {
       const p = await this.options.lease.permissions()
       return { screenRecording: p.screenRecording === true, accessibility: p.accessibility === true }

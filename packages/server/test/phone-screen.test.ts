@@ -125,6 +125,30 @@ test('off, the state answers without asking macOS: the grants wait for the switc
   assert.ok(r.asked.includes('permissions'))
 })
 
+test('reads of the grants at the same moment ask macOS once, and a later read asks again', async t => {
+  let calls = 0
+  let gate: Promise<void> = Promise.resolve()
+  const screen = new PhoneScreen({
+    stateDir: tempDir('hd-phone-screen-'), logger: new Logger('test', { console: false }), now: () => 0, timers: false,
+    streams: { supported: () => true, once: async () => ({}), open: () => { throw new Error('not in this test') } } as never,
+    lease: { holder: () => null, claimExternal: () => { throw new Error('not in this test') }, releaseExternal: () => {},
+      permissions: async () => { calls++; await gate; return { accessibility: true, screenRecording: false } } } as never,
+    takeOver: async () => {},
+  })
+  t.after(() => screen.dispose())
+  await screen.setEnabled(true)
+  let release!: () => void
+  gate = new Promise(resolve => { release = resolve })
+  const before = calls
+  const reads = [screen.state(), screen.state(), screen.state()]
+  await new Promise(resolve => setTimeout(resolve, 10))
+  release()
+  for (const state of await Promise.all(reads)) assert.equal(state.reason, 'permissions')
+  assert.equal(calls, before + 1)
+  await screen.state()
+  assert.equal(calls, before + 2)
+})
+
 test('below macOS 14 and without both grants, the state says why and every call is refused', async t => {
   const old = await rig(t, { streams: new ScreenStreams({ executable: process.execPath, platform: 'darwin', release: '22.6.0' }) })
   const state = await old.screen.state()

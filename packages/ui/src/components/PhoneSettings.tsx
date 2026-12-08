@@ -3,7 +3,7 @@ import { HarnessDeskMobileSection } from './HarnessDeskAccount'
 import { useSnapshot } from '../state/context'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { PHONE_REFUSALS_COUNTED, PHONE_REFUSAL_TTL_MS, type PhoneDeviceView, type PhoneLinkState, type PhoneRefusalReason, type PhoneRefusalView, type PhonePairing, type PhonePendingView, type PhoneTier, type ScreenState } from '@harnessdesk/protocol'
-import { Banner, Button, Chip, ConfirmDialog, CopyButton, InlineParts, QrCode, Row, Rows, Section, SectionHead, Switch, Text } from '../design'
+import { Banner, Button, Chip, ConfirmDialog, CopyButton, InlineParts, QrCode, Row, Rows, Section, SectionHead, Spinner, Switch, Text } from '../design'
 
 import { useStore } from '../state/context'
 import { sanitizeText } from '../lib/sanitize'
@@ -98,9 +98,19 @@ type ScreenPermission = keyof ScreenState['permissions']
 const PERMISSION_NAMES: Readonly<Record<ScreenPermission, string>> = { screenRecording: 'Screen Recording', accessibility: 'Accessibility' }
 const SWITCH_LABEL = 'Use this computer\'s apps from a phone'
 const SWITCH_DESC = 'A phone you allow shows one app\'s window and operates it. Press Esc at the desk to stop it.'
+/** While the switch goes on the desk asks macOS for its grants, which can take seconds; the row says so meanwhile. */
+const SWITCH_TURNING_ON = 'Turning on: checking Screen Recording and Accessibility with macOS. This can take a few seconds.'
+const SWITCH_TURNING_OFF = 'Turning off.'
+/**
+ * What a phone may do once allowed, in the words of the chips on its row. Read, Run and Answer are what Allow gives;
+ * Use apps is never part of it.
+ */
+export const PHONE_ALLOW_WORDS = 'Once allowed, it can see your sessions, Teams and the Lead\'s conversation (Read), start, reply to and stop sessions and write to the Lead (Run), and answer permission requests and the Lead\'s cards (Answer). Using this computer\'s apps stays off until you turn it on for this phone.'
 
 export interface PhoneScreenActions {
   readonly onEnable: (enabled: boolean) => void
+  /** The switch's new position while the desk is still turning it there; null when nothing is under way. */
+  readonly turning?: boolean | null
   /** Asks macOS for the grant, or opens its pane in System Settings once macOS has asked before. */
   readonly onAllowPermission: (permission: ScreenPermission) => void
   readonly onUseApps: (device: PhoneDeviceView, allowed: boolean) => void
@@ -121,12 +131,14 @@ const PhoneScreenSettings = ({ screen, devices, busy, actions }: {
   if (!screen) return <Section title="This computer's apps">
     <Rows><Row title={SWITCH_LABEL} desc={SWITCH_DESC} control={<Switch aria-label={SWITCH_LABEL} checked={false} disabled />} /></Rows>
   </Section>
+  const turning = actions.turning ?? null
   const missing = !screen.permissions.screenRecording || !screen.permissions.accessibility
   const session = screen.session
   return <Section title="This computer's apps">
     <Rows>
-      <Row title={SWITCH_LABEL} desc={SWITCH_DESC}
-        control={<Switch aria-label={SWITCH_LABEL} checked={screen.enabled} disabled={busy} onCheckedChange={enabled => actions.onEnable(enabled)} />} />
+      <Row title={SWITCH_LABEL} desc={turning === true ? SWITCH_TURNING_ON : turning === false ? SWITCH_TURNING_OFF : SWITCH_DESC}
+        control={<InlineParts>{turning != null && <Spinner size="sm" aria-hidden />}
+          <Switch aria-label={SWITCH_LABEL} aria-busy={turning != null} checked={turning ?? screen.enabled} disabled={busy} onCheckedChange={enabled => actions.onEnable(enabled)} /></InlineParts>} />
       {session && <Row title={`${session.deviceName} is using ${session.app}`} desc={session.title || undefined} truncateDesc
         control={<Button variant="outline" disabled={busy} onClick={actions.onStop}>Stop</Button>} />}
     </Rows>
@@ -186,7 +198,7 @@ export const PhoneSettings = ({ state, pairing, error, busy, onPair, onAllow, on
     </Section>
     {state.pending.length > 0 && <Section title="Waiting for you">
       <Rows>{state.pending.map(pending => <Row key={pending.id} title={`Allow ${pending.name}?`}
-        desc="It showed this desk's code. It can read the Lead's conversation, send to it and answer its cards."
+        desc="It showed this desk's code. Allowing gives it Read, Run and Answer; Use apps stays off."
         control={<InlineParts><Button disabled={busy} onClick={() => onAllow(pending)}>Allow</Button><Button variant="quiet" disabled={busy} onClick={() => onDeny(pending)}>Not now</Button></InlineParts>} />)}</Rows>
     </Section>}
     <Section title="Phones">
@@ -220,6 +232,7 @@ const usePhone = () => {
 
 const EnabledPhoneSettingsSection = () => {
   const { store, state, screen, error, setError, busy, pairing, setPairing, run, generation } = usePhone(), active = useDestinationActive()
+  const [turning, setTurning] = useState<boolean | null>(null)
   // Reads, unlike actions, never hold the page busy: the screen state waits on macOS's grants and can take seconds,
   // and a read still out must not disable what can already be pressed. A reset (the link went away, Mobile turned
   // off and on) discards whatever was in flight, so the page reads again in the new generation rather than keep
@@ -242,7 +255,8 @@ const EnabledPhoneSettingsSection = () => {
     onAllow={pending => void run(() => store.phone.allow(pending.id))} onDeny={pending => void run(() => store.phone.deny(pending.id))}
     onRevoke={device => void run(() => store.phone.revoke(device.id))}
     screen={screen} screenActions={{
-      onEnable: enabled => void run(() => store.phone.setScreenEnabled(enabled)),
+      turning,
+      onEnable: enabled => { setTurning(enabled); void run(() => store.phone.setScreenEnabled(enabled)).finally(() => setTurning(null)) },
       onAllowPermission: permission => void run(async () => {
         const asked = await store.requestComputerPermissions()
         if (!asked.permissions[permission]) await store.openComputerPermissionSettings(permission)
@@ -261,7 +275,7 @@ export const PhoneAsk = () => {
   if (!ask) return null
   return <ConfirmDialog title="Allow this phone?" confirmLabel="Allow" cancelLabel="Not now" busy={busy}
     onConfirm={() => void run(() => store.phone.allow(ask.id))} onCancel={() => void run(() => store.phone.deny(ask.id))}>
-    <Text role="prose">{ask.name} showed this desk's pairing code. Once allowed, it can read the Lead's conversation, send to it and answer its cards.</Text>
+    <Text role="prose">{ask.name} showed this desk's pairing code. {PHONE_ALLOW_WORDS}</Text>
     {error && <Banner role="alert" tone="warning">{error}</Banner>}
   </ConfirmDialog>
 }
