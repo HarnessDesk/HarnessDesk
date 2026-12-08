@@ -42,6 +42,8 @@ interface Setup {
   refuse?: Record<string, string>
   /** Roots whose commit waits until the test lets it go. */
   hold?: readonly string[]
+  /** Roots with a merge (or another operation) waiting for its commit. */
+  concluding?: Record<string, 'merge' | 'cherry-pick' | 'revert'>
   /** The folder the person opened. */
   opened?: string
   /** Where the conversation works. */
@@ -54,6 +56,7 @@ interface Setup {
 
 const open = async (setup: Setup) => {
   const trees = new Map(Object.entries(setup.trees))
+  const concludes = new Map(Object.entries(setup.concluding ?? {}))
   const opened = setup.opened ?? '/acme'
   const members = setup.members ?? []
   const key = sessionKey('fixture', 'one')
@@ -83,7 +86,8 @@ const open = async (setup: Setup) => {
         const files = trees.get(params.root)
         if (!files) throw new Error('This folder is not a git repository.')
         const [ahead, behind] = setup.aheadBehind?.[params.root] ?? [0, 0]
-        return { root: params.root, branch: setup.branches?.[params.root] ?? 'main', ahead, behind, files }
+        const concluding = concludes.get(params.root)
+        return { root: params.root, branch: setup.branches?.[params.root] ?? 'main', ahead, behind, files, ...(concluding ? { concluding } : {}) }
       }
       case 'git/commitAll': {
         if (setup.hold?.includes(params.root)) await new Promise<void>(resolve => releases.set(params.root, resolve))
@@ -128,7 +132,7 @@ const open = async (setup: Setup) => {
     })
   }
   const escape = () => act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
-  return { host, group, header, calls, strip, dialog, inDialog, typeMessage, escape, store, askCommit, request, trees, releases, root, commitFor }
+  return { host, group, header, calls, strip, dialog, inDialog, typeMessage, escape, store, askCommit, request, trees, concludes, releases, root, commitFor }
 }
 
 describe('Changes grouped by repository', () => {
@@ -147,7 +151,7 @@ describe('Changes grouped by repository', () => {
     expect(roots).toContain('/acme/api')
     const web = view.header('web')!
     expect(web.textContent).toContain('web')
-    expect(web.textContent).toContain('2')
+    expect(web.textContent).toContain('2 changed')
     expect(view.header('api')!.textContent).toContain('api')
     expect(view.header('api')!.textContent).not.toMatch(/\d changed/)
     // The changed repository lists its files; the clean one is folded and says nothing under its header.
@@ -235,6 +239,35 @@ describe('Changes grouped by repository', () => {
     lineNotes.add(sessionKey('fixture', 'one'), 'src/a.ts\n+b', 'Check this one')
     const view = await open({ members: [WEB, API], trees: { '/acme/web': changed('src/a.ts'), '/acme/api': changed('src/b.ts') } })
     expect(view.host.textContent!.match(/1 note on this diff/g)).toHaveLength(1)
+  })
+
+  it('counts a path once when it is staged and then changed again, in the header and in the footer', async () => {
+    const view = await open({
+      members: [WEB, API],
+      trees: {
+        // git lists a path twice when it is staged and has changed since: one file, two lines.
+        '/acme/web': [{ path: 'a.ts', status: 'modified', staged: true }, { path: 'a.ts', status: 'modified', staged: false }, ...changed('b.ts')],
+        '/acme/api': changed('c.ts'),
+      },
+    })
+    expect(view.header('web')!.textContent).toContain('2 changed')
+    expect(view.header('web')!.textContent).not.toContain('3 changed')
+    expect(view.host.textContent).toContain('3 files')
+    expect(view.host.textContent).not.toContain('4 files')
+  })
+
+  it('names one repository in the singular in the footer', async () => {
+    const view = await open({ members: [WEB], trees: { '/acme/web': changed('a.ts') } })
+    expect(view.host.textContent).toContain('1 repository')
+    expect(view.host.textContent).not.toContain('1 repositories')
+    const two = await open({ members: [WEB, API], trees: { '/acme/web': changed('a.ts'), '/acme/api': [] } })
+    expect(two.host.textContent).toContain('2 repositories')
+  })
+
+  it('still offers Commit… on a repository whose merge waits for its commit with no file listed', async () => {
+    const view = await open({ members: [WEB, API], trees: { '/acme/web': [], '/acme/api': [] }, concluding: { '/acme/web': 'merge' } })
+    expect(view.header('web')!.querySelector<HTMLButtonElement>('button[aria-label="Commit web…"]')!.disabled).toBe(false)
+    expect(view.header('api')!.querySelector<HTMLButtonElement>('button[aria-label="Commit api…"]')!.disabled).toBe(true)
   })
 
   it('starts the groups after the eighth with changes folded, and opens one on click', async () => {
@@ -406,6 +439,74 @@ describe('Commit all…', () => {
     expect(view.dialog()!.textContent).toContain('Nothing was left to commit.')
   })
 
+  it('commits only the repositories the dialog counted, even when another has changed since', async () => {
+    const view = await open({
+      members: [WEB, API, BILLING],
+      trees: { '/acme/web': changed('a.ts'), '/acme/api': [], '/acme/billing': [] },
+    })
+    await act(async () => view.strip()!.click())
+    expect(view.dialog()!.textContent).toContain('Commit 1 repository')
+    await view.typeMessage('Ship login')
+    // billing picks up a change after the dialog said one repository: it was not part of what was agreed to.
+    view.trees.set('/acme/billing', changed('z.ts'))
+    await act(async () => view.inDialog('Commit all')!.click())
+    await frame()
+    expect(view.calls('git/commitAll')).toEqual([{ root: '/acme/web', message: 'Ship login' }])
+    expect(view.dialog()!.textContent).not.toContain('billing')
+    expect(view.trees.get('/acme/billing')).toEqual(changed('z.ts'))
+  })
+
+  it('does not commit a repository that has files in conflict, and says how many', async () => {
+    const view = await threeWithTwoDirty()
+    await act(async () => view.strip()!.click())
+    await view.typeMessage('Ship login')
+    // web runs into a conflict between the dialog opening and the confirm.
+    view.trees.set('/acme/web', [
+      { path: 'a.ts', status: 'conflicted', staged: false },
+      { path: 'b.ts', status: 'conflicted', staged: false },
+      ...changed('c.ts'),
+    ])
+    await act(async () => view.inDialog('Commit all')!.click())
+    await frame()
+    expect(view.calls('git/commitAll')).toEqual([{ root: '/acme/api', message: 'Ship login' }])
+    const rows = [...view.dialog()!.querySelectorAll<HTMLElement>('[data-slot="row"]')]
+    expect(rows[0]!.textContent).toContain('web')
+    expect(rows[0]!.textContent).toContain('Not committed')
+    expect(rows[0]!.textContent).toContain('2 files in conflict')
+    expect(rows[1]!.textContent).toContain('api')
+    expect(rows[1]!.textContent).toContain('Committed')
+    expect(rows[1]!.textContent).not.toContain('Not committed')
+  })
+
+  it('names one file in conflict in the singular', async () => {
+    const view = await threeWithTwoDirty()
+    await act(async () => view.strip()!.click())
+    await view.typeMessage('Ship login')
+    view.trees.set('/acme/api', [{ path: 'c.ts', status: 'conflicted', staged: false }])
+    await act(async () => view.inDialog('Commit all')!.click())
+    await frame()
+    const rows = [...view.dialog()!.querySelectorAll<HTMLElement>('[data-slot="row"]')]
+    expect(rows[1]!.textContent).toContain('1 file in conflict')
+    expect(rows[1]!.textContent).not.toContain('1 files')
+  })
+
+  it('skips a merge that waits for its commit with no file listed, and says so', async () => {
+    const view = await threeWithTwoDirty()
+    await act(async () => view.strip()!.click())
+    await view.typeMessage('Ship login')
+    // The last conflict in web was settled to what is already committed: nothing is listed, the merge still waits.
+    view.trees.set('/acme/web', [])
+    view.concludes.set('/acme/web', 'merge')
+    await act(async () => view.inDialog('Commit all')!.click())
+    await frame()
+    expect(view.calls('git/commitAll')).toEqual([{ root: '/acme/api', message: 'Ship login' }])
+    const rows = [...view.dialog()!.querySelectorAll<HTMLElement>('[data-slot="row"]')]
+    expect(rows[0]!.textContent).toContain('web')
+    expect(rows[0]!.textContent).toContain('Not committed')
+    expect(rows[0]!.textContent).toContain('merge')
+    expect(rows[1]!.textContent).toContain('Committed')
+  })
+
   it('refreshes every group afterwards: a committed repository shows clean', async () => {
     const view = await threeWithTwoDirty({ refuse: { '/acme/api': 'The pre-commit hook failed.' } })
     expect(view.header('web')!.textContent).toContain('2 changed')
@@ -437,8 +538,6 @@ describe('Commit all…', () => {
     expect(view.strip()!.disabled).toBe(true)
     await view.escape()
     expect(view.dialog()).not.toBeNull()
-    // One run at a time: a second confirm would commit web twice.
-    await act(async () => view.inDialog('Committing…')!.click())
     await act(async () => view.releases.get('/acme/web')!())
     await frame()
     expect(view.calls('git/commitAll')).toEqual([
@@ -448,6 +547,20 @@ describe('Commit all…', () => {
     expect(view.inDialog('Done')).toBeTruthy()
     await act(async () => view.inDialog('Done')!.click())
     expect(view.dialog()).toBeNull()
+  })
+
+  it('runs once when it is confirmed twice before the first confirm has started', async () => {
+    const view = await threeWithTwoDirty()
+    await act(async () => view.strip()!.click())
+    await view.typeMessage('Ship login')
+    const confirm = view.inDialog('Commit all')!
+    // Both land in one batch, before the first one's first await has resolved and before the button is disabled.
+    await act(async () => { confirm.click(); confirm.click() })
+    await frame()
+    expect(view.calls('git/commitAll')).toEqual([
+      { root: '/acme/web', message: 'Ship login' },
+      { root: '/acme/api', message: 'Ship login' },
+    ])
   })
 
   it('closes on Escape and Cancel before it has run, and commits nothing', async () => {

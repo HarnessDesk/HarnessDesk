@@ -389,7 +389,7 @@ const Changes = ({
   }, [committing])
 
   // The group above reads how much each repository holds: all of it, not the part this view and filter show.
-  const held = git === undefined ? undefined : git === null ? null : git.files.length
+  const held = git === undefined ? undefined : git === null ? null : distinctFiles(git.files)
   const report = useRef(onCount)
   report.current = onCount
   useEffect(() => { if (held !== undefined) report.current?.(held) }, [held])
@@ -720,6 +720,9 @@ const Changes = ({
   )
 }
 
+/** How many files a status lists: git lists a path twice when it is staged and has changed since, and it is one file. */
+const distinctFiles = (files: readonly GitFileStatus[]): number => new Set(files.map((file) => file.path)).size
+
 /**
  * One linked repository's part of the Changes view: its own header — name, branch, how much has changed and how far
  * it is from its upstream, all on the header's own line — and Commit…, over its list, which folds.
@@ -742,7 +745,7 @@ const RepositoryGroup = ({
   const [chosen, setChosen] = useState<boolean | null>(null)
   const open = chosen ?? !folded
   const bodyId = useId()
-  const changed = git?.files.length ?? 0
+  const changed = git ? distinctFiles(git.files) : 0
   // A merge whose last conflict was settled to what is already committed lists no file, and still waits for its commit.
   const committable = changed > 0 || (git?.concluding ?? null) !== null
   const apart = git ? [git.ahead > 0 ? `↑${git.ahead}` : null, git.behind > 0 ? `↓${git.behind}` : null].filter((part) => part !== null) : []
@@ -796,11 +799,11 @@ const RepositoryChanges = ({
   const changed = members.filter((member) => (held[member.path] ?? 0) > 0)
   const total = changed.reduce((sum, member) => sum + (held[member.path] ?? 0), 0)
   useEffect(() => {
-    onFoot(total > 0 ? `${total} file${total === 1 ? '' : 's'}` : '', `${members.length} repositories`)
+    onFoot(total > 0 ? `${total} file${total === 1 ? '' : 's'}` : '', `${members.length} ${members.length === 1 ? 'repository' : 'repositories'}`)
   }, [total, members.length, onFoot])
   return (
     <>
-      <CommitAll members={members} changed={changed.length} onRan={() => setCommitted((count) => count + 1)} />
+      <CommitAll members={members} changed={changed} onRan={() => setCommitted((count) => count + 1)} />
       {members.map((member, index) => {
         const count = held[member.path]
         return (
@@ -834,13 +837,16 @@ interface CommitResult {
  * Commits the whole working tree of every repository that has changes, with one message, one after another. There is
  * no undoing it, and each repository's commit stands on its own: one that is refused is reported and the rest go on.
  *
- * Which repositories have changes is read again for each one as its turn comes, not taken from when the dialog opened:
- * one committed meanwhile has nothing left to commit, and an empty commit is an error nobody asked for.
+ * It commits the repositories the dialog counted when it opened, and only those: one that has changes since was not
+ * agreed to, and a repository that was clean then is left alone however it looks now. Each of them is read again as
+ * its turn comes. One committed meanwhile has nothing left to commit, and an empty commit is an error nobody asked
+ * for. One with files in conflict is not committed, and a merge that waits for its commit with no file listed is
+ * reported rather than finished here: both are the person's to settle from the repository's own Commit….
  */
-const CommitAll = ({ members, changed, onRan }: { members: readonly ProjectRepository[]; changed: number; onRan: () => void }) => {
+const CommitAll = ({ members, changed, onRan }: { members: readonly ProjectRepository[]; changed: readonly ProjectRepository[]; onRan: () => void }) => {
   const store = useStore()
-  // The dialog keeps the count it opened with: once the run is over there are no repositories with changes left to count.
-  const [opened, setOpened] = useState<number | null>(null)
+  // The dialog keeps the repositories it opened with: once the run is over there are none with changes left to count.
+  const [opened, setOpened] = useState<readonly ProjectRepository[] | null>(null)
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
   const running = useRef(false)
@@ -853,11 +859,16 @@ const CommitAll = ({ members, changed, onRan }: { members: readonly ProjectRepos
     setBusy(true)
     const done: CommitResult[] = []
     try {
-      for (const member of members) {
+      for (const member of opened ?? []) {
         try {
           const status = await store.transport.request('git/status', { root: member.path })
           if (!status) throw new Error('This folder is not a git repository.')
-          if (status.files.length === 0) continue
+          const conflicted = distinctFiles(status.files.filter((file) => file.status === 'conflicted'))
+          if (conflicted > 0) throw new Error(`${conflicted} file${conflicted === 1 ? '' : 's'} in conflict. Resolve ${conflicted === 1 ? 'it' : 'them'} first.`)
+          if (status.files.length === 0) {
+            if (status.concluding) throw new Error(`A ${status.concluding} waits for its commit, with no file left to add to it. Commit it from its own Commit….`)
+            continue
+          }
           await store.transport.request('git/commitAll', { root: member.path, message: text })
           done.push({ ...member, error: null })
         } catch (thrown) {
@@ -878,14 +889,14 @@ const CommitAll = ({ members, changed, onRan }: { members: readonly ProjectRepos
       <GroupLine
         left={`Repositories · ${members.length}`}
         actions={
-          <Button type="button" variant="ghost" size="xs" disabled={changed === 0 || busy}
+          <Button type="button" variant="ghost" size="xs" disabled={changed.length === 0 || busy}
             title="Commit every repository that has changes, with one message"
             onClick={() => { setMessage(''); setResults(null); setOpened(changed) }}>Commit all…</Button>
         }
       />
       {opened !== null && (
         <Dialog
-          title={results ? 'Commit results' : `Commit ${opened} ${opened === 1 ? 'repository' : 'repositories'}`}
+          title={results ? 'Commit results' : `Commit ${opened.length} ${opened.length === 1 ? 'repository' : 'repositories'}`}
           {...(results ? {} : { description: 'Each repository gets its own commit with this message.' })}
           onClose={() => { if (!busy) setOpened(null) }}
           footer={results && !busy
