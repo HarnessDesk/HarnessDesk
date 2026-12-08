@@ -434,6 +434,20 @@ describe('where a draft starts', () => {
     expect(calls('session/create')).toHaveLength(1)
   })
 
+  it('reports a first send whose conversation could not be made, and lets the next one try again', async () => {
+    answers['session/create'] = async () => { throw new Error('The agent could not start a conversation.') }
+    store.startDraftIn({ kind: 'existing', path: TREE, branch: null })
+
+    // A refused send returns false, which is what puts the typed text back in the composer's hands.
+    expect(await store.queue([{ type: 'text', text: 'Fix the parser' }])).toBe(false)
+    expect(store.getSnapshot().draftStarting).toBeNull()
+    expect(store.getSnapshot().notices.at(-1)).toMatchObject({ level: 'error', message: expect.stringContaining('could not start a conversation') })
+
+    answers['session/create'] = conversation('s-4', TREE)
+    expect(await store.queue([{ type: 'text', text: 'Fix the parser' }])).toBe(true)
+    expect(calls('session/create')).toHaveLength(2)
+  })
+
   it('leaves nothing behind when the draft is abandoned', async () => {
     await store.armWorktree(REPO.path, 'parser fix')
     store.newDraft()
