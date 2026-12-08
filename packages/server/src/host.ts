@@ -579,6 +579,13 @@ export const reportedProvider = async (runtime: AgentRuntime, cwd: string, throu
 /** The timers an unattended Seat's question deadline is set and cleared on. */
 export type QuestionTimers = Pick<QuestionPort, 'setTimer' | 'clearTimer'>
 
+/** What a native directory dialog is asked: where it opens, and what the choice is called. */
+export interface DirectoryPickOptions {
+  readonly start?: string
+  readonly title?: string
+  readonly buttonLabel?: string
+}
+
 export interface HostOptions {
   readonly computer?: ComputerControl
   /** This computer's apps on a paired phone; the phone link attaches to it while Mobile is on. */
@@ -627,8 +634,12 @@ export interface HostOptions {
   readonly state?: StateStore
   /** Bootstrap starts the shared tool socket only after this host owns the home. */
   readonly startToolGateway?: () => void
-  /** Opens a native directory picker, in `start` when it is given. Supplied by the desktop shell. */
-  readonly pickDirectory?: (start?: string) => Promise<string | null>
+  /**
+   * Opens a native directory picker. `start` is the folder it opens in, and `title` and
+   * `buttonLabel` say what the choice is for (the dialog asks for a project folder otherwise).
+   * Supplied by the desktop shell.
+   */
+  readonly pickDirectory?: (options?: DirectoryPickOptions) => Promise<string | null>
   /** Shows a folder in the OS file browser. Supplied by the desktop shell. */
   readonly revealPath?: (path: string) => Promise<void>
   /**

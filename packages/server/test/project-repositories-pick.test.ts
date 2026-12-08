@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { ExtensionKernel } from '@harnessdesk/cordis-host'
-import { Host } from '../src/host.js'
+import { Host, type DirectoryPickOptions } from '../src/host.js'
 import { StateStore } from '../src/state.js'
 import { FakeRuntime } from './fixtures/fake-runtime.js'
 import { silent } from './fixtures/harness.js'
@@ -14,21 +14,21 @@ type After = { after: (fn: () => unknown) => void }
 
 /**
  * A started host with `acme`, an ordinary folder, open as its project, and a native folder picker that answers what the
- * test says (`answer`, null for "cancelled") and remembers where each dialog was asked to start. `picker: false` is a
+ * test says (`answer`, null for "cancelled") and remembers how each dialog was asked for (`asked`: where to start, what to say). `picker: false` is a
  * build with no native dialog. The extension kernel is real, and the calls that re-point it at a workspace are counted.
  */
 const desk = async (t: After, picker = true) => {
   const scratch = await realpath(await mkdtemp(join(tmpdir(), 'hd-repository-pick-')))
   const anchor = join(scratch, 'acme')
   await mkdir(anchor)
-  const picks = { answer: null as string | null, starts: [] as (string | undefined)[] }
+  const picks = { answer: null as string | null, asked: [] as (DirectoryPickOptions | undefined)[] }
   const kernel = new ExtensionKernel()
   const scopes: unknown[] = []
   const setWorkspace = kernel.setWorkspace.bind(kernel)
   kernel.setWorkspace = state => { scopes.push(state); setWorkspace(state) }
   const host = new Host({
     state: new StateStore(join(scratch, 'state.json')), logger: silent, version: 'test', extensions: kernel,
-    ...(picker ? { pickDirectory: async (start?: string) => { picks.starts.push(start); return picks.answer } } : {}),
+    ...(picker ? { pickDirectory: async (options?: DirectoryPickOptions) => { picks.asked.push(options); return picks.answer } } : {}),
   })
   host.register(new FakeRuntime())
   await host.start()
@@ -50,8 +50,8 @@ test('the picked folder is returned as it really is, and nothing is opened, reme
 
   picks.answer = outside.dir
   assert.deepEqual(await host.call('workspace/repositories/pick', { root: anchor }), { path: await realpath(outside.dir) })
-  // The dialog opened in the project's folder.
-  assert.deepEqual(picks.starts, [anchor])
+  // The dialog opened in the project's folder, and says what it is for.
+  assert.deepEqual(picks.asked, [{ start: anchor, title: 'Choose a repository to link', buttonLabel: 'Link' }])
 
   // Not opened: the recent list is what it was, the plugins' scope was not moved, and the folder is still outside every
   // open workspace, so Git will not read it. Not linked either: that is what `set` is for.
@@ -73,7 +73,7 @@ test('a cancelled dialog answers null and changes nothing', async t => {
   const scoped = scopes.length
   picks.answer = null
   assert.equal(await host.call('workspace/repositories/pick', { root: anchor }), null)
-  assert.deepEqual(picks.starts, [anchor])
+  assert.equal(picks.asked.length, 1)
   assert.deepEqual(await host.call('workspace/recent', {}), recent)
   assert.equal(scopes.length, scoped)
 })
@@ -95,7 +95,7 @@ test('a folder that is not an open project is refused before any dialog is shown
   await mkdir(stranger)
   picks.answer = stranger
   await assert.rejects(host.call('workspace/repositories/pick', { root: stranger }), /outside every open workspace/)
-  assert.deepEqual(picks.starts, [])
+  assert.deepEqual(picks.asked, [])
 })
 
 test('workspace/pick still opens what it picks', async t => {
@@ -105,6 +105,8 @@ test('workspace/pick still opens what it picks', async t => {
   const scoped = scopes.length
   picks.answer = other
   assert.equal((await host.call('workspace/pick', {}))?.path, other)
+  // Its dialog is the one it always was: no folder to start in, and the words of opening a project.
+  assert.deepEqual(picks.asked, [undefined])
   assert.equal((await host.call('workspace/recent', {})).some(entry => entry.path === other), true)
   assert.equal(scopes.length, scoped + 1)
 })

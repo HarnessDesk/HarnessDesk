@@ -149,7 +149,7 @@ export const workspaceMethods = {
     // where the chosen folder really is, so a caller can tell it from one already linked. Nothing is opened: the
     // folder does not join the workspaces, the host's workspace stays, and it is not linked until `set` links it.
     const start = await ctx.workspaces.realPath(await ctx.workspaces.confineProjectRoot(params.root))
-    const picked = await ctx.options.pickDirectory(start)
+    const picked = await ctx.options.pickDirectory({ start, title: 'Choose a repository to link', buttonLabel: 'Link' })
     if (!picked) return null
     assertAbsolute(picked)
     return { path: await ctx.workspaces.realPath(picked) }

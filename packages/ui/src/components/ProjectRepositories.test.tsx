@@ -7,6 +7,7 @@ import { DestinationPageScope } from '../panels/destination-page'
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppStore } from '../state/store'
 import { ProjectRepositories as Repositories } from './ProjectRepositories'
+import { useProjectRepositories } from './useProjectRepositories'
 
 /** The project folder `/acme` holds three repositories; the person linked two of them, web first. */
 const member = (path: string): ProjectRepository => ({ path, folder: path.replace('/acme/', '') })
@@ -128,6 +129,21 @@ it('adds a picked folder with Add repository…', async () => {
   expect(titles()).toEqual(['web', 'api', 'tools', 'services/billing'])
 })
 
+it('links the picked folder to what is linked when the dialog closes, not to what was before it opened', async () => {
+  // Another part of the window (the sidebar's header, a first-open question) saves while the dialog is open.
+  let other: ReturnType<typeof useProjectRepositories> | null = null
+  const Other = () => { other = useProjectRepositories('/acme'); return null }
+  const { request, store } = fakeStore({
+    pick: async () => { await other!.save([...LINKED, '/acme/services/billing']); return chosen('/acme/tools') },
+  })
+  await act(async () => root.render(<StoreProvider store={store}><Repositories root="/acme" /><Other /></StoreProvider>))
+  await settle()
+  await press(button(host, 'Add repository…'))
+  expect(request).toHaveBeenLastCalledWith('workspace/repositories/set',
+    { root: '/acme', paths: ['/acme/web', '/acme/api', '/acme/services/billing', '/acme/tools'] })
+  expect(titles()).toEqual(['web', 'api', 'services/billing', 'tools'])
+})
+
 it('does nothing when the picker is cancelled or the picked folder is already linked', async () => {
   let picked: { path: string } | null = null
   const { request, store } = fakeStore({ pick: () => picked })
@@ -174,6 +190,9 @@ it('says why the picker could not open', async () => {
   expect(button(host, 'Add repository…').disabled).toBe(false)
 })
 
+/** A control that does nothing now: really disabled, or held by the save while it stays where focus can rest. */
+const held = (one: HTMLButtonElement) => one.disabled || one.getAttribute('aria-disabled') === 'true'
+
 it('holds every control while a change is being saved', async () => {
   let finish: (value: ProjectRepositories) => void = () => {}
   const { request, store } = fakeStore({ set: () => new Promise(resolve => { finish = resolve }) })
@@ -183,12 +202,68 @@ it('holds every control while a change is being saved', async () => {
   expect(writes(request)).toHaveLength(1)
   const controls = [...host.querySelectorAll<HTMLButtonElement>('button')]
   expect(controls.length).toBeGreaterThan(0)
-  expect(controls.every(one => one.disabled)).toBe(true)
+  expect(controls.every(held)).toBe(true)
   await act(async () => { button(rowOf('api'), 'Remove').click() })
   expect(writes(request)).toHaveLength(1)
   await act(async () => finish(answer(['/acme/api', '/acme/web'])))
   expect(titles()).toEqual(['api', 'web', 'services/billing'])
-  expect(button(rowOf('api'), 'Remove').disabled).toBe(false)
+  expect(held(button(rowOf('api'), 'Remove'))).toBe(false)
+})
+
+const focused = () => document.activeElement as HTMLElement | null
+
+it('keeps focus on the control that was pressed, through the save and the new order', async () => {
+  let finish: (value: ProjectRepositories) => void = () => {}
+  const { store } = fakeStore({
+    read: () => answer(['/acme/web', '/acme/api', '/acme/services/billing']),
+    set: () => new Promise(resolve => { finish = resolve }),
+  })
+  await show(store)
+  await settle()
+  const down = button(rowOf('web'), 'Move web down')
+  down.focus()
+  await act(async () => { down.click() })
+  // While the host is answering the control is held, and focus has not left it: held, not disabled, which would drop focus.
+  expect(down.getAttribute('aria-disabled')).toBe('true')
+  expect(down.disabled).toBe(false)
+  expect(focused()).toBe(down)
+  // The rows come back in the new order, and focus is on the same button of the row that moved.
+  await act(async () => finish(answer(['/acme/api', '/acme/web', '/acme/services/billing'])))
+  expect(titles()).toEqual(['api', 'web', 'services/billing'])
+  expect(focused()).toBe(button(rowOf('web'), 'Move web down'))
+  expect(held(focused() as HTMLButtonElement)).toBe(false)
+
+  // Down again takes it to the end, where it can go no further: focus goes to its other arrow, not out of the section.
+  await press(button(rowOf('web'), 'Move web down'))
+  await act(async () => finish(answer(['/acme/api', '/acme/services/billing', '/acme/web'])))
+  expect(titles()).toEqual(['api', 'services/billing', 'web'])
+  expect(focused()).toBe(button(rowOf('web'), 'Move web up'))
+})
+
+it('keeps focus on the row that was changed when it is removed or added', async () => {
+  const { store } = fakeStore()
+  await show(store)
+  await settle()
+  button(rowOf('api'), 'Remove').focus()
+  await press(button(rowOf('api'), 'Remove'))
+  // api is a found folder again, with an Add where its Remove was.
+  expect(focused()).toBe(button(rowOf('api'), 'Add'))
+  await press(button(rowOf('api'), 'Add'))
+  expect(focused()).toBe(button(rowOf('api'), 'Remove'))
+})
+
+it('does not take focus back from where the person has gone while the change was saved', async () => {
+  let finish: (value: ProjectRepositories) => void = () => {}
+  const { store } = fakeStore({ set: () => new Promise(resolve => { finish = resolve }) })
+  await show(store)
+  await settle()
+  button(rowOf('web'), 'Move web down').focus()
+  await act(async () => { button(rowOf('web'), 'Move web down').click() })
+  const elsewhere = document.createElement('input')
+  document.body.append(elsewhere)
+  elsewhere.focus()
+  await act(async () => finish(answer(['/acme/api', '/acme/web'])))
+  expect(focused()).toBe(elsewhere)
 })
 
 it('shows an empty project as a row of its own, still with a way to add', async () => {
@@ -213,6 +288,20 @@ it('is hidden when the project folder is itself a repository, and says nothing w
   expect(host.textContent).toBe('')
   await act(async () => finish(answer(LINKED)))
   expect(host.querySelector('section')?.getAttribute('aria-label')).toBe('Repositories')
+})
+
+it('stays hidden for a repository when a later read of it fails', async () => {
+  let reads = 0
+  const { request, store } = fakeStore({
+    read: () => { if (reads++ > 0) throw new Error('This folder is not open.'); return answer([], { kind: 'repository', found: [] }) },
+  })
+  await show(store, '/acme', true)
+  await settle()
+  await show(store, '/acme', false)
+  await show(store, '/acme', true)
+  await settle()
+  expect(request.mock.calls.filter(([method]) => method === 'workspace/repositories/read')).toHaveLength(2)
+  expect(host.textContent).toBe('')
 })
 
 it('names the problem under its own heading when the folder could not be read at all', async () => {
