@@ -88,6 +88,16 @@ test('starting the runtime reports Codex as ready with a version', async (t) => 
   assert.equal(runtime.info.name, 'Codex')
 })
 
+test('Codex says it takes extra folders, and a thread starts with the ones it is given', async (t) => {
+  const runtime = makeRuntime()
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  assert.equal(runtime.info.capabilities.workspaceRoots, true)
+  // The scripted Codex answers a start with the roots it was sent, so what the session reports is what reached it.
+  const session = await runtime.createSession({ cwd: '/w', workspaceRoots: ['/w', '/lib'] })
+  assert.deepEqual(session.settings().workspaceRoots, ['/w', '/lib'])
+})
+
 test('a missing Codex reports actionable first-run guidance', async () => {
   const runtime = new CodexRuntime({ binaryPath: '/definitely/not/real' })
   await assert.rejects(() => runtime.start())

@@ -200,6 +200,7 @@ const CAPABILITIES = {
   sessionEnvironment: true,
   resume: true,
   fork: true,
+  workspaceRoots: true,
   steer: true,
   interrupt: true,
   listHistory: true,

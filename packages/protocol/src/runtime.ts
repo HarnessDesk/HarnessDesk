@@ -225,6 +225,8 @@ export interface RuntimeCapabilities {
   readonly sessionEnvironment: boolean
   readonly resume: boolean
   readonly fork: boolean
+  /** Accepts extra folders the agent may read and write beyond its working folder (`SessionSettings.workspaceRoots`). */
+  readonly workspaceRoots?: boolean
   readonly steer: boolean
   readonly interrupt: boolean
   readonly listHistory: boolean
