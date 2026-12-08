@@ -399,6 +399,8 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
   const errors = (flow?.problems ?? []).filter((one) => one.level === 'error')
   /** Each unreadable role gets its own confirmation. */
   const asks = [...new Set(errors.flatMap(one => one.confirm?.kind === 'independent' ? [one.confirm.role] : []))]
+  /** Every refusal is a question the person can answer here, so it reads as one, not as a failure. */
+  const onlyAsks = errors.length > 0 && errors.every(one => one.confirm?.kind === 'independent')
   const confirmIndependent = (role: string): void => {
     store.confirmFrontDoorIndependent(role)
     void runPreview(source, vars)
@@ -704,7 +706,7 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
           </Rows></section>}
           {problem && failure(problem)}
           {/* Refusals sit over the plan they are about, never under its graph. */}
-          {errors.length > 0 && <Banner measure="container" tone="danger" title="This will not run yet" actions={recovery(errors.map(one => one.text).join(' ')) ?? (asks.length > 0 ? <>{asks.map(role => <Button key={role} variant="secondary" disabled={starting} onClick={() => confirmIndependent(role)}>Treat {role} as independent</Button>)}</> : undefined)}><ul>{errors.map(one => <li key={`${one.at}-${one.text}`} className="whitespace-pre-line">{one.text}</li>)}</ul></Banner>}
+          {errors.length > 0 && <Banner measure="container" tone={onlyAsks ? 'warning' : 'danger'} title={onlyAsks ? 'One question before it starts' : 'This will not run yet'} actions={recovery(errors.map(one => one.text).join(' ')) ?? (asks.length > 0 ? <>{asks.map(role => <Button key={role} variant="secondary" disabled={starting} onClick={() => confirmIndependent(role)}>Treat {role} as independent</Button>)}</> : undefined)}><ul>{errors.map(one => <li key={`${one.at}-${one.text}`} className="whitespace-pre-line">{one.text}</li>)}</ul></Banner>}
           {compiled?.format === 'legacy' && <Banner measure="container" tone="warning">Update this Flow from its Flows page before it can start a Team here.</Banner>}
           {compiled?.format === 'agents' && flow && <FlowStart root={root} onChange={() => {}} team={{ flow: compiled.flow, template: templates.current ?? compiled.flow, preview: flow, roster, vars, primary: primary?.id, disabled: starting || policyPending, editingDisabled: starting, onVar: setVar, onReadingChange: setBriefReading, onPolicy: policy => void editPolicy(policy),
             details: <>

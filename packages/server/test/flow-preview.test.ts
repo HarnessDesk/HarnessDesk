@@ -847,7 +847,7 @@ test('a person’s dry run asks once whether to treat an unreadable reviewer as 
   assert.equal(question.length, 1, 'one question for the role, however many candidates read unknown')
   assert.equal(question[0]!.level, 'error')
   assert.deepEqual(question[0]!.confirm, { kind: 'independent', role: 'reviewer' })
-  assert.match(question[0]!.text, /Treat reviewer as independent of writer\?/)
+  assert.match(question[0]!.text, /choose Treat reviewer as independent; otherwise sign the agent in, or choose a different agent for reviewer\./, 'the question says what the person can do')
   assert.equal(asked.token, null, 'without an answer nothing starts')
 
   const confirmed = await previews.preview('/repo', UNREADABLE_WRITER, {}, undefined, undefined, { independent: ['reviewer'] })

@@ -119,6 +119,16 @@ it('shows the empty desk and keeps New Team in the body',async()=>{
  await act(async()=>button('New Team').click())
  expect(onNew).toHaveBeenCalledOnce()
 })
+it('points an empty Teams page at Flows, where a Team with set roles starts',async()=>{
+ const {teamsPageStore}=await import('../preview/teams-page-fixture')
+ const open=vi.fn()
+ const fixture=teamsPageStore('empty')
+ const store=new Proxy(fixture,{get:(target,key)=>key==='openDestination'?open:Reflect.get(target,key)})
+ await act(async()=>root.render(<StoreProvider store={store}><PageScope><TestPage/></PageScope></StoreProvider>))
+ expect(container.textContent).toContain('one agent writing and another reviewing')
+ await act(async()=>button('Start from a Flow').click())
+ expect(open).toHaveBeenCalledWith(expect.objectContaining({kind:'flows',id:null,origin:null}))
+})
 it('keeps the empty state behind a successful desk-wide read and retries a failed first list',async()=>{
  const store=new AppStore('ws://localhost:0/')
  const request=vi.spyOn(store.transport,'request').mockRejectedValueOnce(new Error('Team storage is unavailable.'))

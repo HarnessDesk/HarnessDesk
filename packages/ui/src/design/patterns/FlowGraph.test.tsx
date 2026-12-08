@@ -561,6 +561,17 @@ it.each([500, 900])('reserves compact toolbar space for a configuration summary 
   const layout = flowLayout(model)
   const extent = Math.ceil(layout.height * ((cardHeight + FLOW_ROW_GAP) / (FLOW_CARD_H + FLOW_ROW_GAP)) + FLOW_MARGIN)
   const drawing = container.querySelector<HTMLElement>('[data-slot="flow-drawing"]')!
-  expect(width < 608 ? drawing.style.minHeight : drawing.style.height).toBe(`calc(${extent}px + var(--hd-space-8))`)
+  if (width < 608) expect(drawing.style.minHeight).toBe(`calc(${extent}px + var(--hd-space-8))`)
+  else {
+    // Wide, the drawing is as tall as the plan, not the scaled layout: the
+    // lanes above and below the cards keep their size, and a plan wider than
+    // the form is drawn smaller, never below the canvas's least zoom.
+    const scale = (cardHeight + FLOW_ROW_GAP) / (FLOW_CARD_H + FLOW_ROW_GAP)
+    const tops = layout.nodes.map(node => node.box.y)
+    const plan = Math.ceil(Math.min(...tops) + (Math.max(...tops) - Math.min(...tops)) * scale + cardHeight
+      + layout.height - Math.max(...layout.nodes.map(node => node.box.y + node.box.h)))
+    expect(plan).toBeLessThan(extent)
+    expect(drawing.style.height).toMatch(new RegExp(`^calc\\(clamp\\(${Math.ceil(plan * 0.8)}px, 100cqw \\* [0-9.]+, ${plan}px\\) \\+ var\\(--hd-space-8\\)\\)$`))
+  }
   expect(container.querySelector('[aria-label="Center plan"]')).not.toBeNull()
 })

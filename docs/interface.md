@@ -2615,9 +2615,13 @@ two or three reviews. Its writer may edit and commit locally. An approve that st
 branch context to you; you decide whether to push the branch, open a pull
 request and merge it after checks, or drop it.
 
-When the reviewer's provider, or the writer's, cannot be read, **This will not
-run yet** asks once whether to treat the reviewer as independent of the
-writer, with a separate **Treat {role} as independent** control for each role. Answering checks the
+When the reviewer's provider, or the writer's, cannot be read — often because
+that agent is not signed in yet — **One question before it starts** asks once
+whether to treat the reviewer as independent of the writer, with a separate
+**Treat {role} as independent** control for each role. The question names the
+other ways out: sign the agent in, or choose a different agent for the role in
+**Who does what**. It is a warning, not a failure, and Start Team waits for
+the answer. Answering checks the
 seats again and lets the Team start; the Run keeps the answer, so it is not
 asked again on a restart. A failed start refreshes its token and keeps these
 confirmations for a retry; changing the source or Seat choices asks again.

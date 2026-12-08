@@ -260,6 +260,8 @@ const FlowStartContents = ({ root, disabled, onChange, initial, continues, onSta
   const warnings = (preview?.problems ?? []).filter((one) => one.level === 'warning')
   /** Each unreadable role gets its own confirmation. */
   const asks = [...new Set(errors.flatMap(one => one.confirm?.kind === 'independent' ? [one.confirm.role] : []))]
+  /** Every refusal is a question the person can answer here, so it reads as one, not as a failure. */
+  const onlyAsks = errors.length > 0 && errors.every(one => one.confirm?.kind === 'independent')
   const confirmIndependent = (role: string): void => {
     independent.current = [...new Set([...independent.current, role])]
     void runPreview(source, vars)
@@ -302,7 +304,7 @@ const FlowStartContents = ({ root, disabled, onChange, initial, continues, onSta
       )}
 
       {errors.length > 0 && !legacy && (
-        <Banner tone="danger" title="This flow will not run yet" actions={asks.length > 0 ? <>{asks.map(role => <Button key={role} variant="secondary" disabled={disabled} onClick={() => confirmIndependent(role)}>Treat {role} as independent</Button>)}</> : undefined}>
+        <Banner tone={onlyAsks ? 'warning' : 'danger'} title={onlyAsks ? 'One question before it starts' : 'This flow will not run yet'} actions={asks.length > 0 ? <>{asks.map(role => <Button key={role} variant="secondary" disabled={disabled} onClick={() => confirmIndependent(role)}>Treat {role} as independent</Button>)}</> : undefined}>
           <NoteList>
             {errors.map((one) => (
               <li key={`${one.at}-${one.text}`} className="whitespace-pre-line">

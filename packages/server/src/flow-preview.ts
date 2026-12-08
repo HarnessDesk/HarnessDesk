@@ -418,13 +418,13 @@ export class FlowPreviews {
             at: `roles.${role.id}`,
             text: `Can’t read which provider ${writers} uses here, so independence is checked when this step is reached.`,
           })
-          else if (!canJudgeIndependence && ask) askOnce(`Can’t read which provider ${writers} uses here, so ${role.id} can’t be shown to be independent of it. Treat ${role.id} as independent of ${writers}?`)
+          else if (!canJudgeIndependence && ask) askOnce(`Can’t read which provider ${writers} uses here — often because its agent isn’t signed in yet — so ${role.id} can’t be shown to be independent of it. If you know they use different providers, choose Treat ${role.id} as independent; otherwise sign the agent in, or choose a different agent for ${role.id}.`)
           else if (!canJudgeIndependence) noteConfirmed()
           const knownWriters = new Set<string | null>(writerProviders.length === 0 ? [null] : writerProviders)
           const warned = new Set<string>()
           const warnUnknown = (label: string) => {
             if (confirmed?.has(role.id)) return noteConfirmed()
-            if (ask) return askOnce(`Can’t read which provider ${label} uses, so ${role.id} can’t be shown to be independent of ${writers}. Treat ${role.id} as independent of ${writers}?`)
+            if (ask) return askOnce(`Can’t read which provider ${label} uses — often because it isn’t signed in yet — so ${role.id} can’t be shown to be independent of ${writers}. If you know they use different providers, choose Treat ${role.id} as independent; otherwise sign ${label} in, or choose a different agent for ${role.id}.`)
             if (warned.has(label)) return
             warned.add(label)
             problems.push({

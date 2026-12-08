@@ -308,7 +308,7 @@ it('asks once whether to treat a reviewer as independent and starts only after t
   expect(document.body.textContent).toContain(question)
   // The footer names the refusal itself, and the list sits over the plan, not under its graph.
   expect(document.getElementById('team-start-reason')?.textContent).toBe(question)
-  const refusal = [...document.querySelectorAll('[data-slot="banner"], [role="alert"], section, div')].find(one => one.textContent?.startsWith('This will not run yet'))!
+  const refusal = [...document.querySelectorAll('[data-slot="banner"], [role="alert"], section, div')].find(one => one.textContent?.startsWith('One question before it starts'))!
   const plan = document.querySelector('[aria-label="Who does what"]')
   if (plan) expect(refusal.compareDocumentPosition(plan) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   await act(async () => button('Treat reviewer as independent').click())
