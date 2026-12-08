@@ -118,3 +118,102 @@ export const planStatus = (value: unknown): PlanStatus | null => {
   if (words.some((word) => OPEN.has(word))) return 'pending'
   return null
 }
+
+/** One step of a plan, as every reader draws and counts it. */
+export interface PlanTodo {
+  readonly label: string
+  readonly done: boolean
+  readonly active: boolean
+  /** ACP's own word for the step's urgency, when the agent sent one. */
+  readonly priority?: string | null
+}
+
+const isPlanRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null
+
+/** One entry of a plan, in whichever shape an agent wrote it. */
+export const planTodoOf = (entry: unknown): PlanTodo | null => {
+  // A bare string is a task with nothing said about its state, which is what
+  // `todo_write` documents and what a model sends when it is only listing.
+  if (typeof entry === 'string') {
+    const label = entry.trim()
+    return label ? { label, done: false, active: false } : null
+  }
+  if (!isPlanRecord(entry)) return null
+  const label = planLabel(entry)
+  if (label === null) return null
+  const status = planStatus(entry['status'])
+  // A task the agent abandoned is off the plan, not an open one.
+  if (status === 'cancelled') return null
+  return { label, done: status === 'done', active: status === 'inProgress' }
+}
+
+/** Every array a value carries under a plan-naming key, at any depth. */
+const planArrays = (value: unknown, found: unknown[][] = []): unknown[][] => {
+  if (Array.isArray(value)) {
+    for (const entry of value) planArrays(entry, found)
+    return found
+  }
+  if (!isPlanRecord(value)) return found
+  for (const [key, entry] of Object.entries(value)) {
+    if (Array.isArray(entry) && (PLAN_ARRAY_KEYS as readonly string[]).includes(key)) {
+      found.push(entry)
+    }
+    planArrays(entry, found)
+  }
+  return found
+}
+
+/**
+ * The plan a tool call is *setting*, as opposed to a list it happens to be
+ * carrying.
+ *
+ * Two things the renderer's `findTodos` alone gets wrong about a conversation's plan, both
+ * found by review and both reproduced:
+ *
+ *   - **A clear cannot clear.** An agent that finishes its work sends the
+ *     plan tool an empty list. the renderer's `findTodos` answers "no todos here", which is
+ *     indistinguishable from a tool call that was never about a plan — so the
+ *     finished plan stayed on screen and in every hand-off, permanently.
+ *   - **Anything list-shaped could take the plan over.** A tool returning
+ *     GitHub issues or pipeline steps sends exactly `[{title, status}]`, and
+ *     that replaced whatever the agent had actually planned.
+ *
+ * Both are answered by anchoring on the *key*: a plan is what an agent put
+ * under `todos`, `tasks` or `plan`, and nothing else is. Returning
+ * `[]` says the agent cleared it, where `null` says this call said nothing
+ * about the plan at all.
+ *
+ * A call can carry more than one such key — Cursor's `CreatePlan` sends its
+ * `todos` beside an empty `phases`, and until this was measured against real
+ * transcripts a plainer reading of "an empty plan array means cleared" would
+ * have blanked the panel on the very call that set the plan. A list with
+ * entries wins; only when every plan key it carries is empty is it a clear.
+ */
+export const planOf = (args: unknown): PlanTodo[] | null => {
+  const arrays = planArrays(args)
+  if (arrays.length === 0) return null
+  for (const array of arrays) {
+    if (array.length === 0) continue
+    // Inside a plan key the reading is permissive, where the renderer's `findTodos` — asked
+    // of arbitrary arguments — has to stay strict. A status is optional here
+    // and a bare string is a task, because both are what `todo_write`
+    // documents and accepts; requiring one meant an agent writing
+    // `{tasks: [{task: "design"}]}` updated its own list and the turn's
+    // context while the panel and every hand-off kept showing the plan
+    // before it.
+    const todos = array.map(planTodoOf).filter((todo): todo is PlanTodo => todo !== null)
+    if (todos.length > 0) return todos
+    /* Every task it could read was cancelled: the agent put the plan down by
+       cancelling what was left, which is a clear, as an empty list is. Read
+       as a call that said nothing about the plan, it walked back to the plan
+       before, and the panel and every hand-off showed the cancelled tasks as
+       still to do (#58, found in review). */
+    if (array.some(isCancelled)) return []
+  }
+  return arrays.every((array) => array.length === 0) ? [] : null
+}
+
+/** A plan entry the agent cancelled — readable, and marked so. */
+const isCancelled = (entry: unknown): boolean =>
+  isPlanRecord(entry) && planLabel(entry) !== null && planStatus(entry['status']) === 'cancelled'

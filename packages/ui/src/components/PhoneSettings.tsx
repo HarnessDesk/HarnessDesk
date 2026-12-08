@@ -103,6 +103,11 @@ export const SWITCH_DESC = 'A phone you allow sees your open windows by title, a
 const SWITCH_TURNING_ON = 'Turning on: checking Screen Recording and Accessibility with macOS.'
 const SWITCH_TURNING_OFF = 'Turning off.'
 /**
+ * The switch is the desk's, not a phone's, so removing the last phone leaves it on; with no phone paired the row says
+ * so (a fact that varies), so On does not read as a phone still using this computer's apps.
+ */
+export const SWITCH_NO_PHONE = 'No phone is paired, so none can use this computer\'s apps. It stays on for the next phone you allow.'
+/**
  * What a phone may do once allowed, in plain words. Read, Run and Answer are what Allow gives, and the chips on the
  * phone's row name them; the question says what they let the phone do instead. Use apps is never part of it.
  */
@@ -137,7 +142,8 @@ const PhoneScreenSettings = ({ screen, devices, busy, actions }: {
   const session = screen.session
   return <Section title="This computer's apps">
     <Rows>
-      <Row title={SWITCH_LABEL} desc={turning === true ? SWITCH_TURNING_ON : turning === false ? SWITCH_TURNING_OFF : SWITCH_DESC}
+      <Row title={SWITCH_LABEL} desc={turning === true ? SWITCH_TURNING_ON : turning === false ? SWITCH_TURNING_OFF
+        : screen.enabled && devices.length === 0 ? SWITCH_NO_PHONE : SWITCH_DESC}
         control={<InlineParts>{turning != null && <Spinner size="sm" aria-hidden />}
           <Switch aria-label={SWITCH_LABEL} aria-busy={turning != null} checked={turning ?? screen.enabled} disabled={busy} onCheckedChange={enabled => actions.onEnable(enabled)} /></InlineParts>} />
       {session && <Row title={`${session.deviceName} is using ${session.app}`} desc={session.title || undefined} truncateDesc

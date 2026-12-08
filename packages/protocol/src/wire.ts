@@ -970,8 +970,12 @@ export interface HostMethods {
     params: { readonly archived?: boolean; readonly cursor?: string; readonly limit?: number }
     result: { readonly items: readonly PhoneWorkItem[]; readonly nextCursor: string | null }
   }
-  /** Start with the desk's ordinary runtime and settings; a project is a displayed, admitted name. */
-  'workspace/session/start': { params: { readonly text: string; readonly project?: string; readonly agent?: string; readonly model?: string; readonly effort?: 'low' | 'medium' | 'high' | 'extra' }; result: { readonly id: string; readonly problem?: string } }
+  /**
+   * Start with the desk's ordinary runtime and settings; a project is a displayed, admitted name. `permissions` sets
+   * one or more of the permission controls the snapshot's `startDefaults.permissions` lists (option id to a listed
+   * choice's value), for a start on the default agent only. A high-risk choice is never accepted from a phone.
+   */
+  'workspace/session/start': { params: { readonly text: string; readonly project?: string; readonly agent?: string; readonly model?: string; readonly effort?: 'low' | 'medium' | 'high' | 'extra'; readonly permissions?: Readonly<Record<string, string>> }; result: { readonly id: string; readonly problem?: string } }
   'workspace/session/opened': { params: { readonly id: string }; result: null }
   'workspace/session/send': { params: { readonly id: string; readonly text: string }; result: { readonly queued?: boolean } }
   'workspace/session/rename': { params: { readonly id: string; readonly title: string }; result: HostMethods['session/setTitle']['result'] }

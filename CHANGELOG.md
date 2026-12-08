@@ -7,6 +7,9 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **The phone and the desktop describe a turn the same way.** A finished turn's work line on the phone now counts what the agent did, and how long it took, exactly as the desktop's turn line does.
+- **A phone's new session starts on the desk's defaults.** The effort and model a phone start begins on are the ones the desk would use, instead of always High, and the new-session sheet can set the agent's permission mode (starting on the desk's default; modes that let the agent run unchecked are not offered from a phone).
+- **Settings › Mobile says when no phone can use the apps.** With the apps switch on and no phone paired, its line says no phone is paired yet; the switch stays on for the next phone you allow.
 - **A phone can start a session in a project again after a session has run in a worktree of it.** The desk records a session's worktree as an opened folder that takes its project's name, so the project's name had two folders and the phone was offered no folder at all; New session on the phone showed "No folder" and could not be changed. The phone's project list now leaves out a worktree whose project is also open, so the project is offered and picked.
 - **Settings › Mobile is easier to find.** It sits in Preferences after Notifications, settings search finds it by "iPhone", "connect a phone" and "use apps", and ⌘K offers **Connect a phone**.
 - **Pairing reads plainly.** The pairing link's copy is a labelled **Copy link** button, and **Allow this phone?** says what the phone may do without the tier names in brackets.

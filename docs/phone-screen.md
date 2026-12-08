@@ -73,6 +73,12 @@ Turning on **Use this computer's apps from a phone** never turns on **Use apps
 for this phone**, even with only one phone paired: a phone that sees and drives
 the screen is an explicit choice, phone by phone.
 
+With no phone paired, the switch stays on (it is the computer's choice, kept for
+the next phone allowed), and its line says so: no phone is paired, so none can
+use this computer's apps. On the phone, Settings › Computer opens the paired
+computer's details (name, status, when it was last heard from, Disconnect), and
+**Connect a computer** is its own row.
+
 The phone's project list (New session) leaves out a worktree whose project is
 also open, so the project is offered once, under its own name.
 
