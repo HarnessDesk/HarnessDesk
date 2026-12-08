@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { mock, test } from 'node:test'
 import {
   deskContextContent, turnWorkCounts, HOST_APPROVALS_FOLDERS_PREFERENCE, HOST_APPROVALS_OPTION_ID, hostApprovalsOption, leadMessageEnvelope, leadTeamKey, leadWorkOpenCount, leadWorkWaiting, type LeadInbox, type LeadWorkBoard, type LeadWorkCard, leadMessageKey, approvalId, itemId, runtimeId, sessionId, turnId, type Approval, type ApprovalOption, type PhoneWorkSnapshot, type Session, type SessionSummary, type Turn,
 } from '@harnessdesk/protocol'
@@ -1104,4 +1104,108 @@ test('the snapshot carries the desk’s start defaults, read again only after a 
   assert.equal(reads, 2)
   const failing = rig({ startDefaults: async () => { throw new Error('agent stopped') } }).work
   assert.equal((await failing.snapshot()).startDefaults, undefined)
+})
+
+/** A desk with two permission lists that each keep two safe choices, and a high-risk one in each. */
+const wideOptions = (values: Record<string, unknown> = {}, over: { approvals?: { current?: string; recommended?: string; disabled?: boolean } } = {}) => [
+  ...permissionOptions(values).filter(option => option.id !== 'approvals' && option.id !== 'sandbox'),
+  { id: 'approvals', type: 'select' as const, category: '_permissions' as const, label: 'Approvals',
+    currentValue: (values['approvals'] ?? over.approvals?.current ?? 'on-request') as string, recommendedValue: over.approvals?.recommended ?? 'on-request',
+    ...(over.approvals?.disabled ? { disabled: true } : {}),
+    choices: [{ value: 'untrusted', label: 'Ask for everything' }, { value: 'on-request', label: 'Agent decides' }, { value: 'never', label: 'Never ask', risk: 'high' as const }] },
+  { id: 'sandbox', type: 'select' as const, category: '_permissions' as const, label: 'Permissions', currentValue: (values['sandbox'] ?? 'workspace') as string, recommendedValue: 'workspace',
+    choices: [{ value: 'read-only', label: 'Read only' }, { value: 'workspace', label: 'Workspace write' }, { value: 'full', label: 'Full access', risk: 'high' as const }] },
+]
+
+test('a phone start is cautious: an agent that recommends a high-risk permission starts on the safest offered choice, and the phone is offered it', async () => {
+  // Nothing saved; the agent itself would start on Never ask.
+  const resolve = async (params: { values?: Record<string, unknown> }) => wideOptions(params.values, { approvals: { current: 'never', recommended: 'never' } })
+  const created: any[] = []
+  const { work } = rig({
+    newSessionValues: (runtime, cwd, choices, cautious) => phoneSessionValues(runtime, cwd, {}, resolve, choices, cautious),
+    create: async params => { created.push(params); return session([]) },
+  })
+  await work.sessionStart({ text: 'Hello' })
+  assert.equal(created[0].options.options.approvals, 'untrusted', 'the first choice that is not high risk, never Never ask')
+  const defaults = await phoneStartDefaults(RT, {}, resolve)
+  assert.equal(defaults.permissions?.find(one => one.id === 'approvals')?.value, 'untrusted', 'offered on the value the start takes')
+  // Even read before the start resolves, the list is offered on that safe value rather than dropped.
+  assert.equal(phonePermissionControls(wideOptions({}, { approvals: { current: 'never' } })).find(one => one.id === 'approvals')?.value, 'untrusted')
+})
+
+test('a saved high-risk default is dropped while the phone’s pick on another control is kept', async () => {
+  const resolve = async (params: { values?: Record<string, unknown> }) => wideOptions(params.values)
+  const values = await phoneSessionValues(RT, undefined, { draftValues: { [RT]: { approvals: 'never' } } }, resolve, { permissions: { sandbox: 'read-only' } }, true)
+  assert.equal(values['sandbox'], 'read-only')
+  assert.notEqual(values['approvals'], 'never')
+})
+
+test('permission picks are refused for another agent, a disabled control, a high-risk mode, a case variant and a __proto__ key', async () => {
+  const resolve = async (params: { values?: Record<string, unknown> }) => wideOptions(params.values)
+  const created: unknown[] = []
+  const other = rig({
+    seatName: runtime => runtime === RT ? 'Agent A' : runtime === RT2 ? 'Agent B' : null,
+    readyRuntimes: () => [RT, RT2],
+    newSessionValues: (runtime, cwd, choices, cautious) => phoneSessionValues(runtime, cwd, {}, resolve, choices, cautious),
+    create: async params => { created.push(params); return session([]) },
+  }).work
+  const refused = await other.sessionStart({ text: 'Hello', agent: String(RT2), permissions: { approvals: 'untrusted' } })
+  assert.equal(refused.id, '')
+  assert.match(refused.problem ?? '', /default agent/)
+  assert.equal(created.length, 0, 'nothing started')
+
+  const disabled = async (params: { values?: Record<string, unknown> }) => wideOptions(params.values, { approvals: { disabled: true } })
+  assert.deepEqual(phonePermissionControls(await disabled({})).map(one => one.id), ['sandbox'])
+  await assert.rejects(phoneSessionValues(RT, undefined, {}, disabled, { permissions: { approvals: 'untrusted' } }, true), /not available/)
+
+  const modes = async (params: { values?: Record<string, unknown> }) => [{ id: 'mode', type: 'select' as const, category: 'mode' as const, label: 'Mode', currentValue: (params.values?.['mode'] ?? 'default') as string, recommendedValue: 'default',
+    choices: [{ value: 'default', label: 'Ask first' }, { value: 'acceptEdits', label: 'Accept edits' }, { value: 'bypassPermissions', label: 'Bypass', risk: 'high' as const }] }]
+  assert.equal((await phoneSessionValues(RT, undefined, {}, modes, { permissions: { mode: 'acceptEdits' } }, true))['mode'], 'acceptEdits')
+  await assert.rejects(phoneSessionValues(RT, undefined, {}, modes, { permissions: { mode: 'bypassPermissions' } }, true), /not available/)
+
+  await assert.rejects(phoneSessionValues(RT, undefined, {}, resolve, { permissions: { approvals: 'Never' } }, true), /not available/, 'values match exactly')
+  await assert.rejects(phoneSessionValues(RT, undefined, {}, resolve, { permissions: JSON.parse('{"__proto__":"never"}') }, true), /not available/)
+  assert.equal(Object.getPrototypeOf(await phoneSessionValues(RT, undefined, {}, resolve, {}, true)), Object.prototype)
+})
+
+test('start defaults: one read shared by snapshots that arrive together, keyed by the saved choices, and a hung read is waited for once, for two seconds', async () => {
+  let reads = 0, saved = '{}', clock = 1_000
+  const pending: Array<(value: { effort: 'medium' | 'high' }) => void> = []
+  const { work } = rig({
+    now: () => clock, savedStartChoices: () => saved,
+    startDefaults: () => { reads++; return new Promise(resolve => { pending.push(resolve) }) },
+  })
+  mock.timers.enable({ apis: ['setTimeout'] })
+  try {
+    const first = work.snapshot(), second = work.snapshot()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(reads, 1, 'two snapshots together share one read')
+    mock.timers.tick(2_000)
+    assert.equal((await first).startDefaults, undefined, 'given up on after two seconds')
+    assert.equal((await second).startDefaults, undefined)
+    // The read still hangs: a later snapshot neither waits nor reads again.
+    const third = work.snapshot()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(reads, 1)
+    assert.equal((await third).startDefaults, undefined, 'answered without waiting on the timer')
+    pending[0]!({ effort: 'medium' })
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual((await work.snapshot()).startDefaults, { effort: 'medium' }, 'the late answer is kept for the next snapshot')
+
+    // Stale: the cached value comes back at once and a refresh runs behind it.
+    clock += 20_000
+    assert.deepEqual((await work.snapshot()).startDefaults, { effort: 'medium' })
+    assert.equal(reads, 2)
+    pending[1]!({ effort: 'high' })
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual((await work.snapshot()).startDefaults, { effort: 'high' })
+
+    // New saved choices are new defaults: read again rather than served from the old ones.
+    saved = '{"effort":"low"}'
+    const changed = work.snapshot()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(reads, 3)
+    pending[2]!({ effort: 'medium' })
+    assert.deepEqual((await changed).startDefaults, { effort: 'medium' })
+  } finally { mock.timers.reset() }
 })

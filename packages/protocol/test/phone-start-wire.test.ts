@@ -18,3 +18,10 @@ test('phone start takes permission picks as option ids to choice values, bounded
     assert.throws(() => start({ text: 'Hello', permissions }), ValidationError)
   }
 })
+
+test('phone start refuses a permission pick keyed __proto__ rather than letting it vanish', () => {
+  // The shape a phone's JSON arrives in: `__proto__` is an own key here, as JSON.parse leaves it.
+  const permissions = JSON.parse('{"__proto__":"never","approvals":"untrusted"}')
+  assert.throws(() => start({ text: 'Hello', permissions }), ValidationError)
+  assert.throws(() => start({ text: 'Hello', permissions: JSON.parse('{"constructor":"never"}') }), ValidationError)
+})

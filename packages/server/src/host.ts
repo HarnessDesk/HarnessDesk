@@ -14709,6 +14709,11 @@ export class Host {
         await this.#ensureStarted(this.#runtime({ runtime }))
         return phoneStartDefaults(runtime, this.#state.state.preferences, params => this.call('runtime/sessionDefaults', params))
       },
+      savedStartChoices: runtime => {
+        const drafts = this.#state.state.preferences['draftValues']
+        const saved = drafts && typeof drafts === 'object' && !Array.isArray(drafts) ? (drafts as Record<string, unknown>)[runtime] : undefined
+        return JSON.stringify(saved ?? null) ?? ''
+      },
       create: (params, effectStarted) => createConversation(this.#context, params, effectStarted),
       send: async (params, admitCwd, effectStarted) => {
         this.#noteReach(params)

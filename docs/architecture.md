@@ -1218,10 +1218,16 @@ models), and may select a model and effort from that agent's reported
 catalogue. The snapshot's `startDefaults` names what a start on the default
 agent begins with when the phone picks nothing: the model, the effort step and
 the agent's permission controls (`_permissions`, or a `mode` control) with
-their high-risk choices left out, read through `runtime/sessionDefaults` and
-cached for 15 seconds. A start may carry `permissions` for those controls on
-the default agent only; a pick that is not offered there, or is high-risk, is
-refused. Project names resolve
+their high-risk choices left out, read through `runtime/sessionDefaults`
+without a project (the phone picks one afterwards, and sends only what the
+person changed, so the project's own defaults still apply at the start). The
+read is keyed by the agent's saved new-session choices; a snapshot takes the
+last read at once and refreshes one older than 15 seconds behind it, waiting
+at most 2 seconds only for the first. A phone start is cautious: a high-risk
+recommendation, like a high-risk saved default, gives way to the first safe
+choice, and the control is offered on that value. A start may carry
+`permissions` for those controls on the default agent only; a pick that is not
+offered there, or is high-risk, is refused. Project names resolve
 only to admitted folders, and ambiguous names are refused. Archived sessions
 are readable. The four Run methods `workspace/session/rename`,
 `workspace/session/archive`, `workspace/session/pin` and `workspace/session/delete`

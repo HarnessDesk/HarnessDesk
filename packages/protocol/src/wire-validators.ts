@@ -106,6 +106,9 @@ const phoneText = (max: number): Validator<string> => (value, path = '') => {
 
 /** A phone start's permission picks: at most eight option ids, each set to one listed choice's value. */
 const phonePermissionPicks: Validator<Record<string, string>> = (value, path = '') => {
+  // Read the keys as sent: a `__proto__` key would otherwise vanish on the way into a plain object rather than be refused.
+  const sent = value !== null && typeof value === 'object' && !Array.isArray(value) ? Object.keys(value) : []
+  if (sent.some(id => id === '__proto__' || id === 'constructor' || id === 'prototype')) throw new ValidationError(path, 'expected permission control ids')
   const picks = recordOf(phoneText(120))(value, path)
   const ids = Object.keys(picks)
   if (ids.length > 8 || ids.some(id => !id.trim() || id.length > 120)) throw new ValidationError(path, 'expected at most 8 permission choices')
