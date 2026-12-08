@@ -117,6 +117,8 @@
 }
 
 .metaLabel {
+  flex: none;
+  white-space: nowrap;
   font-weight: var(--hd-weight-medium);
 }
 
@@ -134,7 +136,9 @@
 
 .meta[data-wrap] .metaValue {
   white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  /* Breaks at the separators the value offers (<wbr> after each "/"), and
+     inside a segment only when one is wider than the line. */
+  overflow-wrap: break-word;
   overflow: visible;
   text-overflow: clip;
 }
