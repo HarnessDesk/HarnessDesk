@@ -336,6 +336,8 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
     pending: service.pending().map(({ id, name, deviceId, requestedAt }) => ({ id, name, deviceId, requestedAt })),
     usedCodes: [...service.usedCodes()],
     replacedCodes: [...service.replacedCodes()],
+    refusals: service.refusals().map(({ reason, at, name }) => ({ reason, at, name })),
+    refusalsMore: service.refusalsMore(),
   })
   const control: PhoneLinkControl = {
     state,
@@ -492,6 +494,6 @@ const MAX_UNLINKS = 256
 const RELAY_RUNNING: ReadonlySet<PhoneRelayState> = new Set(['connecting', 'connected', 'unreachable'])
 
 /** What the window sees when the phone link is not running. */
-export const phoneLinkOff: PhoneLinkState = { enabled: false, deskName: '', deskId: '', port: null, relay: 'off', devices: [], pending: [], usedCodes: [], replacedCodes: [] }
+export const phoneLinkOff: PhoneLinkState = { enabled: false, deskName: '', deskId: '', port: null, relay: 'off', devices: [], pending: [], usedCodes: [], replacedCodes: [], refusals: [], refusalsMore: 0 }
 
 export type { HostParams }

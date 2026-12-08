@@ -68,10 +68,18 @@ const PHONE_LINK_FIXTURE = {
   pending: [{ id: 'p1', name: 'Jane Doe’s tablet', deviceId: 'd2', requestedAt: 2 }],
   usedCodes: [],
   replacedCodes: [],
+  refusals: [],
+  refusalsMore: 0,
 } as const satisfies PhoneLinkState
 const PHONE_PAIRING_FIXTURE = { id: 'code-preview', url: 'harnessdesk://pair?c=preview-frame', expiresAt: Date.now() + 600_000, addresses: [], away: true } as const satisfies PhonePairing
 /** The same page once the waiting tablet has used the code: the code goes, and the row says why. */
 const PHONE_LINK_CODE_USED = { ...PHONE_LINK_FIXTURE, usedCodes: [PHONE_PAIRING_FIXTURE.id] } as const satisfies PhoneLinkState
+
+/** A phone that was turned away with no one paired: the notice, with a placeholder name. */
+const PHONE_LINK_REFUSED = {
+  ...PHONE_LINK_FIXTURE, devices: [], pending: [],
+  refusals: [{ reason: 'not-paired', at: Date.now() - 120_000, name: 'Jane Doe’s phone' }],
+} as const satisfies PhoneLinkState
 
 const DIALOG_OPTIONS = ['off', 'new agent', 'update ceiling', 'install plugin', 'MCP detail', 'plugins'] as const
 type DialogOption = (typeof DIALOG_OPTIONS)[number]
@@ -132,6 +140,12 @@ export const SettingsFrames = () => {
       <Frame id="settings-phone-code-used" title="Settings › Phone — a used code">
         <div className="p-4">
           <PhoneSettings state={PHONE_LINK_CODE_USED} pairing={PHONE_PAIRING_FIXTURE} error={null} busy={false}
+            onPair={() => {}} onAllow={() => {}} onDeny={() => {}} onRevoke={() => {}} />
+        </div>
+      </Frame>
+      <Frame id="settings-phone-refused" title="Settings › Phone — a device was refused">
+        <div className="p-4">
+          <PhoneSettings state={PHONE_LINK_REFUSED} pairing={null} error={null} busy={false}
             onPair={() => {}} onAllow={() => {}} onDeny={() => {}} onRevoke={() => {}} />
         </div>
       </Frame>

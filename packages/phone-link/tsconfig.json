@@ -7,5 +7,5 @@
     "lib": ["ES2023", "DOM"]
   },
   "include": ["src/**/*.ts", "test/**/*.ts"],
-  "references": [{ "path": "../contract" }, { "path": "../crypto" }]
+  "references": [{ "path": "../contract" }, { "path": "../crypto" }, { "path": "../protocol" }]
 }

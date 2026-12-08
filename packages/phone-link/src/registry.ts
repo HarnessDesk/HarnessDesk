@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 
@@ -29,6 +29,10 @@ export const MAX_DEVICES = 8
  * until its ten minutes end; that takes eight other codes used, or replaced, within those ten minutes.
  */
 export const USED_OFFERS_KEPT = 8
+/** How many spent, expired or retired secrets are remembered (as digests, in memory) to say why a code was refused. */
+const SPENT_KEPT = 32
+export type SpentKind = 'used' | 'expired' | 'replaced'
+const digest = (secret: string): string => createHash('sha256').update(secret).digest('base64url')
 
 export class DeviceRegistry {
   #devices = new Map<string, Device>()
@@ -39,6 +43,8 @@ export class DeviceRegistry {
   #used: string[] = []
   /** Ids of the codes a newer code retired before they were used or expired, oldest first. */
   #replaced: string[] = []
+  /** Digests of secrets that no longer work, newest last: only to tell "used" from "expired" from "never issued". */
+  #spent = new Map<string, SpentKind>()
   #write: Promise<void> = Promise.resolve()
 
   private constructor(private readonly path: string) {}
@@ -113,6 +119,7 @@ export class DeviceRegistry {
   issueOffer(ttlMs: number, now: number): { id: string; secret: Uint8Array<ArrayBuffer>; expiresAt: number; replaced: number } {
     this.#sweepOffers(now)
     const retired = [...this.#offers.values()].map(offer => offer.id)
+    for (const secret of this.#offers.keys()) this.#spend(secret, 'replaced')
     this.#offers.clear()
     if (retired.length > 0) this.#replaced = [...this.#replaced, ...retired].slice(-USED_OFFERS_KEPT)
     const secret = randomBytes(16)
@@ -136,8 +143,22 @@ export class DeviceRegistry {
     if (found === null) return false
     const { id } = this.#offers.get(found)!
     this.#offers.delete(found)
+    this.#spend(found, 'used')
     this.#used = [...this.#used, id].slice(-USED_OFFERS_KEPT)
     return true
+  }
+
+  /**
+   * Why `takeOffer` just said no: the secret was spent, was past its time or was replaced by a newer code (`expired`
+   * and `replaced` are one answer to a phone), or is not one this desk issued. Call it right after a refused take.
+   */
+  whyNotOffered(secret: string): SpentKind | 'unknown' { return this.#spent.get(digest(secret)) ?? 'unknown' }
+
+  #spend(secret: string, kind: SpentKind): void {
+    const key = digest(secret)
+    this.#spent.delete(key)
+    this.#spent.set(key, kind)
+    while (this.#spent.size > SPENT_KEPT) this.#spent.delete(this.#spent.keys().next().value!)
   }
 
   get liveOffers(): number { return this.#offers.size }
@@ -147,7 +168,7 @@ export class DeviceRegistry {
   get replacedOffers(): readonly string[] { return this.#replaced }
 
   #sweepOffers(now: number): void {
-    for (const [secret, { expiresAt }] of this.#offers) if (expiresAt <= now) this.#offers.delete(secret)
+    for (const [secret, { expiresAt }] of this.#offers) if (expiresAt <= now) { this.#offers.delete(secret); this.#spend(secret, 'expired') }
   }
 
   #mutate<T>(change: (devices: Map<string, Device>, revoked: Map<string, number>) => T): Promise<T> {

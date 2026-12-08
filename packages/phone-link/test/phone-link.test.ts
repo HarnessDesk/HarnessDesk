@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, test } from 'node:test'
+import { afterEach, beforeEach, describe, mock, test } from 'node:test'
 import { b64u } from '@harnessdesk/crypto'
 import {
   DeviceRegistry, EventRing, PhoneCallError, PhoneLinkService, USED_OFFERS_KEPT, loadOrCreateDeskIdentity,
@@ -335,6 +335,236 @@ describe('the LAN link', () => {
     await unknown.auth()
     assert.equal((await unknown.next(m => m.t === 'error')).code, 4401)
     back.close()
+  })
+
+  describe('refused attempts', () => {
+    const settle = async (service: PhoneLinkService, count: number) => {
+      for (let i = 0; i < 100 && service.refusals().length < count; i++) await new Promise(r => setTimeout(r, 10))
+    }
+    const enrollWith = async (url: string, name: string) => {
+      const phone = await PhoneSim.fromCode(url)
+      await phone.open(service.port, service.deskPub)
+      await phone.enroll(phone.offer!.enroll, name)
+      return phone
+    }
+
+    test('a device that is not paired is recorded, and told only that it is not paired', async () => {
+      await start()
+      const changes: PhoneLinkChange[] = []
+      service.onChange(change => changes.push(change))
+      const stranger = await PhoneSim.create()
+      await stranger.open(service.port, service.deskPub)
+      await stranger.auth()
+      const error = await stranger.next(m => m.t === 'error')
+      assert.equal(error.reason, 'not-paired')
+      await settle(service, 1)
+      assert.deepEqual(service.refusals().map(({ reason, name }) => ({ reason, name })), [{ reason: 'not-paired', name: null }])
+      assert.ok(changes.includes('refusals'))
+    })
+
+    test('a code that was replaced or already used is recorded with the name the phone gave, and the phone is told only "rejected"', async () => {
+      await start()
+      const older = service.createPairingCode()
+      const live = service.createPairingCode()
+      const stale = await enrollWith(older.url, 'Jane Doe’s phone')
+      assert.equal((await stale.next(m => m.t === 'error')).reason, 'code-rejected')
+      const first = await enrollWith(live.url, 'First phone')
+      await allowNext()
+      await first.next(m => m.t === 'enroll.ok')
+      // Pairing clears the notice, so the second attempt starts a fresh one.
+      assert.deepEqual(service.refusals(), [])
+      const again = await enrollWith(live.url, 'Jane Doe’s tablet')
+      assert.equal((await again.next(m => m.t === 'error')).reason, 'code-rejected')
+      await settle(service, 1)
+      assert.deepEqual(service.refusals().map(({ reason, name }) => ({ reason, name })), [{ reason: 'code-used', name: 'Jane Doe’s tablet' }])
+    })
+
+    test('an expired code is recorded as expired', async () => {
+      let t = 1_000_000
+      await start({ now: () => t })
+      const code = service.createPairingCode(60)
+      t += 61_000
+      await enrollWith(code.url, 'Jane Doe’s phone')
+      await settle(service, 1)
+      assert.deepEqual(service.refusals().map(({ reason }) => reason), ['code-expired'])
+    })
+
+    test('a removed phone and a wrong key are recorded', async () => {
+      await start()
+      const phone = await pair()
+      await allowNext()
+      await phone.next(m => m.t === 'enroll.ok')
+      const wrong = await PhoneSim.create()
+      await wrong.open(service.port, service.deskPub)
+      await wrong.send({ t: 'auth', dev: phone.id, sig: b64u(new Uint8Array(64)) })
+      assert.equal((await wrong.next(m => m.t === 'error')).code, 4401)
+      await service.revoke(phone.id)
+      const back = await PhoneSim.create(phone.key)
+      await back.open(service.port, service.deskPub)
+      await back.auth()
+      assert.equal((await back.next(m => m.t === 'error')).reason, 'removed')
+      await settle(service, 2)
+      assert.deepEqual(service.refusals().map(({ reason }) => reason), ['removed', 'unknown-key'])
+    })
+
+    test('the list is capped, folds repeats, expires and keeps no code, key or address', async () => {
+      let t = 5_000_000
+      await start({ now: () => t })
+      // Seven codes in a row: each retires the one before, so the first six are dead when their phones show them.
+      const codes = Array.from({ length: 7 }, () => service.createPairingCode())
+      const secrets = codes.flatMap(code => [code.url, code.offer.enroll])
+      for (let i = 0; i < 6; i++) {
+        const phone = await enrollWith(codes[i]!.url, `Phone ${i}\u0007  ${'x'.repeat(60)}`)
+        await phone.next(m => m.t === 'error')
+        t += 1000
+      }
+      const list = service.refusals()
+      assert.equal(list.length, 5)
+      assert.equal(list[0]!.at > list[4]!.at, true)
+      assert.equal(list.some(entry => entry.name?.startsWith('Phone 0')), false)
+      assert.ok(list.every(entry => entry.name === null || (entry.name.length <= 40 && !/[\u0000-\u001f]/.test(entry.name))))
+      const text = JSON.stringify(list)
+      for (const secret of secrets) assert.equal(text.includes(secret), false)
+      assert.equal(text.includes('127.0.0.1'), false)
+      assert.equal(text.includes(service.deskPub), false)
+      assert.deepEqual(Object.keys(list[0]!).sort(), ['at', 'name', 'reason'])
+      t += 10 * 60_000 + 1
+      assert.deepEqual(service.refusals(), [])
+    })
+
+    test('a code the desk never issued records no name and says so apart from an expired one', async () => {
+      await start()
+      const code = service.createPairingCode()
+      // A secret the desk never issued: the same shape, different bytes.
+      const phone = await PhoneSim.fromCode(code.url)
+      await phone.open(service.port, service.deskPub)
+      await phone.enroll('A'.repeat(22), 'Mallory “the desk”')
+      assert.equal((await phone.next(m => m.t === 'error')).reason, 'code-rejected')
+      await settle(service, 1)
+      assert.deepEqual(service.refusals().map(({ reason, name }) => ({ reason, name })), [{ reason: 'code-unknown', name: null }])
+    })
+
+    test('a full desk is recorded as full, with the name the phone gave', async () => {
+      await start()
+      for (let i = 0; i < 8; i++) {
+        const phone = await pair(`Phone ${i}`)
+        await allowNext()
+        await phone.next(m => m.t === 'enroll.ok')
+      }
+      const code = service.createPairingCode()
+      const ninth = await enrollWith(code.url, 'Ninth phone')
+      await ninth.next(m => m.t === 'error')
+      await settle(service, 1)
+      assert.deepEqual(service.refusals().map(({ reason, name }) => ({ reason, name })), [{ reason: 'desk-full', name: 'Ninth phone' }])
+    })
+
+    test('names lose bidi, zero-width, combining and double-quote characters on the way in', async () => {
+      await start()
+      const older = service.createPairingCode()
+      service.createPairingCode()
+      await enrollWith(older.url, 'Jane\u202e Doe\u200b “x” "y" «z» Jane’s')
+      await settle(service, 1)
+      const [entry] = service.refusals()
+      assert.equal(entry!.name, "Jane Doe 'x' 'y' 'z' Jane’s")
+    })
+
+    test('attempts past the cap are counted, not lost without a trace', async () => {
+      let t = 9_000_000
+      await start({ now: () => t })
+      const codes = Array.from({ length: 9 }, () => service.createPairingCode())
+      for (let i = 0; i < 8; i++) {
+        const phone = await enrollWith(codes[i]!.url, `Phone ${i}`)
+        await phone.next(m => m.t === 'error')
+        t += 1000
+      }
+      assert.equal(service.refusals().length, 5)
+      assert.equal(service.refusalsMore(), 3)
+      t += 10 * 60_000
+      assert.equal(service.refusalsMore(), 0)
+    })
+
+    test('expiry tells listeners, and the timer ends with the list', async () => {
+      let t = 7_000_000
+      await start({ now: () => t })
+      const code = service.createPairingCode()
+      service.createPairingCode()
+      const changes: PhoneLinkChange[] = []
+      const recorded = new Promise<void>(resolve => service.onChange(change => { changes.push(change); if (change === 'refusals') resolve() }))
+      mock.timers.enable({ apis: ['setTimeout'] })
+      try {
+        const phone = await PhoneSim.fromCode(code.url)
+        await phone.open(service.port, service.deskPub)
+        await phone.enroll(phone.offer!.enroll, 'Jane Doe’s phone')
+        await recorded
+        assert.equal(service.refusals().length, 1)
+        t += 10 * 60_000
+        mock.timers.tick(10 * 60_000 + 100)
+        assert.deepEqual(changes, ['refusals', 'refusals'])
+        assert.deepEqual(service.refusals(), [])
+      } finally { mock.timers.reset() }
+    })
+
+    test('a refusal that lands after the desk is sealed is neither kept nor announced', async () => {
+      await start()
+      const code = service.createPairingCode()
+      service.createPairingCode()
+      const phone = await PhoneSim.fromCode(code.url)
+      await phone.open(service.port, service.deskPub)
+      const changes: PhoneLinkChange[] = []
+      service.onChange(change => changes.push(change))
+      service.seal()
+      await phone.enroll(phone.offer!.enroll, 'Jane Doe’s phone').catch(() => undefined)
+      await new Promise(r => setTimeout(r, 100))
+      assert.deepEqual(service.refusals(), [])
+      assert.equal(changes.includes('refusals'), false)
+    })
+
+    test('the dropped count has a hard cap that a flood cannot pass', async () => {
+      let t = 3_000_000
+      await start({ now: () => t })
+      for (let i = 0; i < 1010; i++) { service.recordRefusal('not-paired', `Device ${i}`); t += 1 }
+      assert.equal(service.refusals().length, 5)
+      assert.equal(service.refusalsMore(), 999)
+    })
+
+    test('the count expires on the timer of whichever is oldest, the kept line or the counted attempt', async () => {
+      let t = 4_000_000
+      const start0 = t
+      await start({ now: () => t })
+      mock.timers.enable({ apis: ['setTimeout'] })
+      try {
+        // Six attempts: the first falls off the list and is only counted, and it is older than every line kept.
+        for (let i = 0; i < 6; i++) { service.recordRefusal('not-paired', `Device ${i}`); t += 1000 }
+        assert.equal(service.refusalsMore(), 1)
+        const changes: PhoneLinkChange[] = []
+        service.onChange(change => changes.push(change))
+        t = start0 + 10 * 60_000
+        mock.timers.tick(10 * 60_000)
+        assert.equal(service.refusalsMore(), 0)
+        assert.equal(service.refusals().length, 5)
+        assert.deepEqual(changes, ['refusals'])
+      } finally { mock.timers.reset() }
+    })
+
+    test('a Vietnamese name survives whole, even decomposed, and a run of stacked combining marks is cut', async () => {
+      await start()
+      const older = service.createPairingCode()
+      service.createPairingCode()
+      await enrollWith(older.url, 'Nguye\u0302\u0303n Va\u0306n ' + 'a\u0301'.repeat(1) + 'z' + '\u0300\u0301\u0302\u0303\u0304\u0305')
+      await settle(service, 1)
+      assert.equal(service.refusals()[0]!.name, 'Nguyễn Văn áz\u0300\u0301')
+    })
+
+    test('the same kind from the same name moves up rather than adding a line', async () => {
+      await start()
+      const code = service.createPairingCode()
+      service.createPairingCode()
+      await enrollWith(code.url, 'Jane Doe’s phone')
+      await settle(service, 1)
+      await enrollWith(code.url, 'Jane Doe’s phone')
+      await new Promise(r => setTimeout(r, 100))
+      assert.equal(service.refusals().length, 1)
+    })
   })
 
   test('only what the table lists is answered, each at its tier', async () => {

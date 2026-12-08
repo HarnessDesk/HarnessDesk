@@ -223,6 +223,36 @@ test('the window learns a code was used when a phone shows it, before it is aske
   } finally { await s.done() }
 })
 
+test('a refused phone shows in the window\'s state, with its name and why, and never in a phone\'s reach', async () => {
+  const s = await rig()
+  try {
+    assert.deepEqual((await dispatch(s.ctx, 'phone/state', {})).refusals, [])
+    const states: PhoneLinkState[] = []
+    s.running.control.onChange(() => states.push(s.running.control.state()))
+    const code = await dispatch(s.ctx, 'phone/pairing', {})
+    await dispatch(s.ctx, 'phone/pairing', {})
+    const stale = await PhoneSim.fromCode(code.url)
+    await stale.open(s.running.service.port, stale.offer!.deskPub)
+    await stale.enroll(stale.offer!.enroll, 'Jane Doe’s phone')
+    assert.equal((await stale.next(m => m.t === 'error')).reason, 'code-rejected')
+    for (let i = 0; i < 100 && (await dispatch(s.ctx, 'phone/state', {})).refusals.length === 0; i++) await new Promise(r => setTimeout(r, 10))
+    const state = await dispatch(s.ctx, 'phone/state', {})
+    assert.deepEqual(state.refusals.map(({ reason, name }) => ({ reason, name })), [{ reason: 'code-expired', name: 'Jane Doe’s phone' }])
+    assert.ok(states.some(entry => entry.refusals.length === 1))
+    const text = JSON.stringify(state.refusals)
+    assert.equal(text.includes(code.url), false)
+    assert.equal(text.includes(stale.offer!.enroll), false)
+    assert.equal(text.includes('127.0.0.1'), false)
+    // A paired phone cannot read the list, and the table has no method for it.
+    const phone = await s.pair()
+    assert.equal(PHONE_POLICY.methods['phone/state'], undefined)
+    assert.equal((await phone.request('phone/state', {})).error.code, 'notOnPhoneSurface')
+    // Pairing cleared it.
+    assert.deepEqual((await dispatch(s.ctx, 'phone/state', {})).refusals, [])
+    phone.close()
+  } finally { await s.done() }
+})
+
 test('a new code retires the older one on the host, and every window hears it', async () => {
   const s = await rig()
   try {

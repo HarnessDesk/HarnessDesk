@@ -55,6 +55,29 @@ export interface PhoneLinkState {
    * ends every other live one, which pairs nothing from then on; a phone already asking to be allowed is not affected.
    */
   readonly replacedCodes: readonly string[]
+  /**
+   * Recent connection attempts the desk refused, newest first (a few, and none older than `PHONE_REFUSAL_TTL_MS`). They
+   * live in memory only and hold no code, key or address. Empty once a phone pairs.
+   */
+  readonly refusals: readonly PhoneRefusalView[]
+  /** How many more attempts the cap pushed off `refusals` within the same ten minutes. */
+  readonly refusalsMore: number
+}
+
+/** Why the desk turned a phone away. A closed set, so the page can word each one. */
+export type PhoneRefusalReason = 'not-paired' | 'removed' | 'code-expired' | 'code-used' | 'code-unknown' | 'unknown-key' | 'desk-full'
+
+/** `PhoneLinkState.refusalsMore` stops counting here; the page shows it as "999+". */
+export const PHONE_REFUSALS_COUNTED = 999
+/** How long a refusal stays on the list. */
+export const PHONE_REFUSAL_TTL_MS = 10 * 60_000
+
+export interface PhoneRefusalView {
+  readonly reason: PhoneRefusalReason
+  /** Epoch milliseconds of the latest attempt of this kind from this name. */
+  readonly at: number
+  /** The name the phone claimed, cleaned and cut short; null when it gave none. Untrusted text: sanitise before rendering. */
+  readonly name: string | null
 }
 
 export interface PhonePairing {

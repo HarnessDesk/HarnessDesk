@@ -22,7 +22,13 @@ export const EnrollOk = z.object({
   kid: z.number().int().min(1),
   ...Position,
 })
-export const ErrorMessage = z.object({ t: z.literal('error'), code: z.number().int(), message: z.string().max(200).optional() })
+/**
+ * Why a sign-in was refused, for a phone to word: it is not on this desk's list, it was removed, or its pairing code is
+ * not accepted (expired, used or replaced: the desk does not say which). Left out for every other refusal.
+ */
+export const RefusalReason = z.enum(['not-paired', 'removed', 'code-rejected'])
+export type RefusalReason = z.infer<typeof RefusalReason>
+export const ErrorMessage = z.object({ t: z.literal('error'), code: z.number().int(), message: z.string().max(200).optional(), reason: RefusalReason.optional() })
 
 export const Request = z.object({ t: z.literal('req'), id: z.string().min(1).max(64), method: z.string().min(1).max(128), params: z.unknown().optional() })
 export const Response = z.discriminatedUnion('ok', [

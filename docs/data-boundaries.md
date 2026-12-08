@@ -157,7 +157,16 @@ the paired phone and this desk. The desk keeps, in memory only, a random id for
 each code, the ids of the last eight codes spent and the ids of the last eight
 that a newer code replaced (making a code ends every other live one), so its own
 window can say why a code no longer works; neither the id nor those lists are in
-the code or ever sent to a phone.
+the code or ever sent to a phone. It also keeps, in memory only, up to five
+connection attempts it refused in the last ten minutes: when, one of seven reasons
+(not paired, removed, code expired or replaced, code used, code not matched, key
+not proven, desk full) and the name the phone gave itself, cleaned (markup,
+control, format and double-quote characters removed, names composed to NFC, runs of more than two combining marks cut) and cut to forty
+characters; a code the desk never issued records no name. A count of attempts the
+cap pushed off is kept for the same ten minutes. No code, key or
+address is kept, and the list is read only through the window's `phone/state`,
+never by a phone. A refused phone is told only the coarse reason (not paired,
+removed, or code not accepted) over its encrypted session.
 
 A paired phone can receive the Lead thread and redacted work projections,
 page active and archived session metadata, and read their redacted transcripts.

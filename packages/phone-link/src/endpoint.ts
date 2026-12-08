@@ -1,4 +1,5 @@
-import { FirstPhoneMessage, PhoneToDesk, CloseCode } from '@harnessdesk/contract'
+import type { PhoneRefusalReason } from '@harnessdesk/protocol'
+import { FirstPhoneMessage, PhoneToDesk, CloseCode, type RefusalReason } from '@harnessdesk/contract'
 import {
   E2eeError, HELLO_LENGTH, FRAME_HELLO, KIND_MEDIA, acceptHandshake, b64u, fromB64u, generatePushKey, handshakeDeviceMessage, handshakeEnrollMessage,
   idFromPub, utf8, verifyEd25519, type Session,
@@ -41,7 +42,11 @@ export interface EndpointDeps {
    */
   readonly expectDevice?: string
   onFailure?(reason: string): void
+  /** A phone was turned away at sign-in for a reason the person at the desk can be told. `name` is what it claimed. */
+  onRefused?(refusal: { readonly reason: PhoneRefusalReason; readonly name: string | null }): void
   onAuthenticated?(device: Device): void
+  /** A phone was allowed and added to the list. */
+  onPaired?(device: Device): void
   /** A phone showed a valid pairing code, which is now spent. */
   onCodeUsed?(): void
 }
@@ -191,11 +196,11 @@ export class PhoneEndpoint {
     if (parsed.data.t === 'auth') {
       const id = parsed.data.dev
       if (!this.#expected(id)) return this.#refuse(CloseCode.UNAUTHORIZED, 'not the phone this account linked')
-      if (registry.isRevoked(id)) return this.#refuse(CloseCode.REVOKED, 'this phone was removed')
+      if (registry.isRevoked(id)) return this.#refuse(CloseCode.REVOKED, 'this phone was removed', 'removed')
       const device = registry.get(id)
-      if (!device) return this.#refuse(CloseCode.UNAUTHORIZED, 'unknown phone')
+      if (!device) return this.#refuse(CloseCode.UNAUTHORIZED, 'unknown phone', 'not-paired')
       const proven = await verifyEd25519(fromB64u(device.pub), fromB64u(parsed.data.sig), handshakeDeviceMessage(th))
-      if (!proven) return this.#refuse(CloseCode.UNAUTHORIZED, 'bad signature')
+      if (!proven) return this.#refuse(CloseCode.UNAUTHORIZED, 'bad signature', 'unknown-key')
       await registry.touch(id, this.deps.now())
       if (this.closed) return
       this.#device = registry.get(id)
@@ -212,9 +217,14 @@ export class PhoneEndpoint {
     if (this.closed) return
     // Checked before the code is spent, so a wrong key on the relay leaves the code for the right phone.
     if (!this.#expected(deviceId)) return this.#refuse(CloseCode.UNAUTHORIZED, 'not the phone this account linked')
-    if (!registry.takeOffer(parsed.data.secret, this.deps.now())) return this.#refuse(CloseCode.UNAUTHORIZED, 'pairing code not accepted')
+    if (!registry.takeOffer(parsed.data.secret, this.deps.now())) {
+      // Used, expired, replaced and never-issued codes read alike to the phone; the desk's own notice tells them apart.
+      // A code the desk never issued records no name: the caller chose it and has shown nothing the desk can vouch for.
+      const why = registry.whyNotOffered(parsed.data.secret)
+      return this.#refuse(CloseCode.UNAUTHORIZED, 'pairing code not accepted', why === 'used' ? 'code-used' : why === 'unknown' ? 'code-unknown' : 'code-expired', why === 'unknown' ? null : parsed.data.name)
+    }
     this.deps.onCodeUsed?.()
-    if (registry.full) return this.#refuse(CloseCode.UNAUTHORIZED, 'this desk has the most phones it allows')
+    if (registry.full) return this.#refuse(CloseCode.UNAUTHORIZED, 'this desk has the most phones it allows', 'desk-full', parsed.data.name)
     // Waiting here is the point: the phone has shown a valid code, and a person decides whether it is theirs.
     this.#disarm()
     this.#confirming = true
@@ -230,6 +240,7 @@ export class PhoneEndpoint {
     }
     await registry.add(device)
     if (this.closed) return
+    this.deps.onPaired?.(device)
     this.#device = device
     this.#signedIn()
     await this.#send({ t: 'enroll.ok', deviceId, pushKey: device.pushKey, kid: device.kid, epoch: ring.epoch, seq: ring.seq })
@@ -312,9 +323,11 @@ export class PhoneEndpoint {
     } catch (error) { this.#fail(error) }
   }
 
-  async #refuse(code: number, reason: string): Promise<void> {
+  async #refuse(code: number, reason: string, why?: PhoneRefusalReason, name: string | null = null): Promise<void> {
     this.deps.onFailure?.(reason)
-    await this.#send({ t: 'error', code, message: reason })
+    if (why) this.deps.onRefused?.({ reason: why, name })
+    const toPhone: RefusalReason | undefined = why === 'not-paired' || why === 'removed' ? why : why === 'code-used' || why === 'code-expired' || why === 'code-unknown' ? 'code-rejected' : undefined
+    await this.#send({ t: 'error', code, message: reason, ...(toPhone ? { reason: toPhone } : {}) })
     this.#close(code, reason)
   }
 

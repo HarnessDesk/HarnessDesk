@@ -43,7 +43,7 @@ const LeadAndPhoneCoverage = () => {
     teams.set('coverage-check', { intents: [{ id: 1, role: 'implement', state: 'done' }] } as never)
     evidence.set('coverage-check', { checks: ['verify'], cards: [{ card: 2, facts: [{ record: { fact: { kind: 'review', verdict: 'approve', at: 'a'.repeat(40) } } }] }] } as never)
     Object.assign(snapshot, { teams, boardEvidence: evidence })
-    const phone = { enabled: true, deskName: 'Demo desk', deskId: 'demo', port: 3000, devices: [], pending: [{ id: 'demo-phone', name: 'Jane Doe’s phone', requestedAt: Date.now() }], usedCodes: [], replacedCodes: [] }
+    const phone = { enabled: true, deskName: 'Demo desk', deskId: 'demo', port: 3000, devices: [], pending: [{ id: 'demo-phone', name: 'Jane Doe’s phone', requestedAt: Date.now() }], usedCodes: [], replacedCodes: [], refusals: [], refusalsMore: 0 }
     const request = fixture.transport.request.bind(fixture.transport)
     // The conversation's facts as Settings shows them once the latest messages alone fill the Lead's room.
     fixture.transport.request = (async (method, params) => method === 'phone/state' ? phone : method === 'lead/context/read' ? { ...leadContextFacts, full: true }

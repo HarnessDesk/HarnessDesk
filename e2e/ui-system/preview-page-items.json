@@ -91,6 +91,11 @@
       "title": "Settings \u203a Phone \u2014 a used code"
     },
     {
+      "selector": "[data-frame-id=\"settings-phone-refused\"] > div",
+      "id": "settings-phone-refused",
+      "title": "Settings \u203a Phone \u2014 a device was refused"
+    },
+    {
       "selector": "[data-frame-id=\"settings-archive\"] > div",
       "id": "settings-archive",
       "title": "Settings \u203a Archive"

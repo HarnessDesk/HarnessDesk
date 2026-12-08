@@ -1103,7 +1103,11 @@ moment a phone shows it, before Allow this phone? and whatever the answer, and
 `phone/pairing` gave each, so the window drops a used code on the host's word
 rather than guessing it from the question. Making a code retires every other live
 one, and `replacedCodes` lists the latest eight of those the same way (a phone
-already asking to be allowed is not affected). The person
+already asking to be allowed is not affected). `refusals` lists the last few
+connection attempts the desk turned away (at most five, none older than ten
+minutes, memory only, no code, key or address), each with its reason and the
+name the phone claimed; Settings › Mobile shows them as one notice until they
+expire or a phone pairs. The person
 approves the phone before its Read, Run and Answer grants take effect.
 `PHONE_POLICY` allowlists the phone's methods and event topics; renderer file
 and general settings methods are outside that surface. Turning Mobile off

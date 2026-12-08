@@ -2,10 +2,11 @@ import { FeatureSettings } from './FeatureSettings'
 import { HarnessDeskMobileSection } from './HarnessDeskAccount'
 import { useSnapshot } from '../state/context'
 import { useEffect, useState, useSyncExternalStore } from 'react'
-import type { PhoneDeviceView, PhoneLinkState, PhonePairing, PhonePendingView, PhoneTier, ScreenState } from '@harnessdesk/protocol'
+import { PHONE_REFUSALS_COUNTED, PHONE_REFUSAL_TTL_MS, type PhoneDeviceView, type PhoneLinkState, type PhoneRefusalReason, type PhoneRefusalView, type PhonePairing, type PhonePendingView, type PhoneTier, type ScreenState } from '@harnessdesk/protocol'
 import { Banner, Button, Chip, ConfirmDialog, CopyButton, InlineParts, QrCode, Row, Rows, Section, SectionHead, Switch, Text } from '../design'
 
 import { useStore } from '../state/context'
+import { sanitizeText } from '../lib/sanitize'
 import { useDestinationActive } from '../panels/destination-page'
 
 const TIER_WORDS: Readonly<Record<PhoneTier, string>> = { read: 'Read', run: 'Run', answer: 'Answer', screen: 'Use apps' }
@@ -39,6 +40,53 @@ const usePassed = (at: number | null): boolean => {
  * phone?" up), a newer code replaced it, or its time ran out. Either way it pairs nothing now, so the page stops offering it.
  */
 const CODE_GONE = { used: 'A phone used this code.', expired: 'This code expired.', replaced: 'A newer code replaced this one.' } as const
+
+const REFUSAL_WHY: Readonly<Record<PhoneRefusalReason, string>> = {
+  'not-paired': 'it is not paired. Pair it with a new code.',
+  removed: 'it was removed from this desk. Pair it again with a new code.',
+  'code-expired': 'its pairing code had expired or been replaced. Show a new code and try again.',
+  'code-used': 'its pairing code had already been used. Show a new code and try again.',
+  'code-unknown': 'its pairing code is not one this desk can match.',
+  'unknown-key': 'it could not prove it is the phone it claims to be.',
+  'desk-full': 'this desk is already at its limit of paired phones. Remove one to add another.',
+}
+/** A name a phone chose, made safe to put between quotes: markup and terminal sequences out, then format (bidi, ZWSP), surrogate and double-quote characters. */
+const plainName = (name: string) => sanitizeText(name).replace(/[\p{Cf}\p{Cs}]/gu, '').replace(/["“”„‟«»]/gu, "'").trim()
+const agoText = (ms: number) => {
+  const minutes = Math.floor(ms / 60_000)
+  return minutes < 1 ? 'a moment ago' : minutes === 1 ? '1 minute ago' : `${minutes} minutes ago`
+}
+/** `Date.now()`, read again every half minute and when the oldest refusal is due to go, so "ago" and the notice stay true. */
+const useClock = (due: number | null): number => {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    setNow(Date.now())
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000)
+    const expiry = due === null ? null : window.setTimeout(() => setNow(Date.now()), Math.max(0, due - Date.now()) + 50)
+    return () => { window.clearInterval(timer); if (expiry !== null) window.clearTimeout(expiry) }
+  }, [due])
+  return now
+}
+
+/**
+ * One notice for the phones the desk turned away lately. The name is whatever the phone claimed, so it is cleaned
+ * before it is shown; no code, key or address is ever part of it. It goes when the entries expire or a phone pairs.
+ */
+const RefusedDevices = ({ refusals, more }: { readonly refusals: readonly PhoneRefusalView[]; readonly more: number }) => {
+  const oldest = refusals.reduce<number | null>((at, entry) => at === null ? entry.at : Math.min(at, entry.at), null)
+  const now = useClock(oldest === null ? null : oldest + PHONE_REFUSAL_TTL_MS)
+  const recent = refusals.filter(entry => now - entry.at < PHONE_REFUSAL_TTL_MS)
+  if (recent.length === 0) return null
+  return <Banner role="status" tone="warning" title="A device tried to connect">
+    {recent.map(entry => {
+      const name = entry.name === null ? '' : plainName(entry.name)
+      return <Text key={`${entry.reason}:${entry.name ?? ''}`} role="prose">
+        {name === '' ? 'A device' : `“${name}”`} tried to connect {agoText(Math.max(0, now - entry.at))}, but {REFUSAL_WHY[entry.reason]}
+      </Text>
+    })}
+    {more > 0 && <Text role="prose">and {more >= PHONE_REFUSALS_COUNTED ? `${PHONE_REFUSALS_COUNTED}+` : more} more</Text>}
+  </Banner>
+}
 
 const refusal = (error: unknown): string => {
   const code = (error as { wireCode?: string })?.wireCode
@@ -127,6 +175,7 @@ export const PhoneSettings = ({ state, pairing, error, busy, onPair, onAllow, on
   const live = pairing && !gone ? pairing : null
   return <>
     {error && <Banner role="alert" tone="warning">{error}</Banner>}
+    <RefusedDevices refusals={state.refusals} more={state.refusalsMore} />
     <Section title="Add a phone">
       <Rows>
         <Row title="Pairing code" desc={gone ? CODE_GONE[gone] : live ? pairingText(live) : 'Shows a code that works once, for ten minutes.'}

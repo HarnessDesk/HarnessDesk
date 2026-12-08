@@ -6,6 +6,7 @@ import { CloseCode, encodePairingOffer, type PairingOffer } from '@harnessdesk/c
 import { b64u } from '@harnessdesk/crypto'
 import { WebSocketServer, type WebSocket } from 'ws'
 import { PhoneEndpoint, type EndpointTransport, type Enrollment, type PhonePolicy } from './endpoint.js'
+import { PHONE_REFUSALS_COUNTED, PHONE_REFUSAL_TTL_MS, type PhoneRefusalReason } from '@harnessdesk/protocol'
 import { PHONE_SEND_BYTES } from './send-budget.js'
 import { loadOrCreateDeskIdentity, type DeskIdentity } from './identity.js'
 import { DeviceRegistry, PHONE_TIERS, type Device, type PhoneTier } from './registry.js'
@@ -60,7 +61,28 @@ export interface PairingCode {
 }
 
 /** `codes`: a phone used a pairing code, or a new code replaced a live one. */
-export type PhoneLinkChange = 'devices' | 'pending' | 'codes'
+export type PhoneLinkChange = 'devices' | 'pending' | 'codes' | 'refusals'
+
+/** A turned-away connection, as the desk keeps it for a few minutes. It holds no code, key or address. */
+export interface PhoneRefusal {
+  readonly reason: PhoneRefusalReason
+  readonly at: number
+  readonly name: string | null
+}
+/** How many refusals are kept, and for how long. */
+export const REFUSALS_KEPT = 5
+const REFUSAL_NAME_CHARS = 40
+/**
+ * Untrusted text from a phone: composed to NFC first (decomposed Vietnamese and the like come out whole), then control,
+ * format (this also splits ZWJ emoji, which is accepted) and surrogate characters out, any run of more than two combining
+ * marks cut to two (real scripts keep theirs; stacked-mark noise does not), double-quote marks turned into apostrophes so the name cannot close the quotes it is shown in, runs
+ * of space folded, cut short.
+ */
+const cleanName = (name: string | null): string | null => {
+  if (name === null) return null
+  const text = [...name.normalize('NFC').replace(/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/gu, ' ').replace(/(\p{Mn}{2})\p{Mn}+/gu, '$1').replace(/["“”„‟«»]/gu, "'").replace(/\s+/g, ' ').trim()].slice(0, REFUSAL_NAME_CHARS).join('').trim()
+  return text === '' ? null : text
+}
 
 const PATH = '/phone'
 const FAILURES_PER_MINUTE = 10
@@ -85,6 +107,10 @@ export class PhoneLinkService {
   readonly #pending = new Map<string, PendingEnrollment & { settle(tiers: readonly PhoneTier[] | null): void }>()
   readonly #listeners = new Set<(change: PhoneLinkChange) => void>()
   readonly #failures = new Map<string, { count: number; resetAt: number }>()
+  #refusals: PhoneRefusal[] = []
+  /** When each refusal the cap pushed off the list was made. */
+  #dropped: number[] = []
+  #refusalTimer: ReturnType<typeof setTimeout> | null = null
 
   private constructor(
     readonly identity: DeskIdentity,
@@ -138,6 +164,44 @@ export class PhoneLinkService {
 
   devices(): readonly Device[] { return this.registry.list() }
   pending(): readonly PendingEnrollment[] { return [...this.#pending.values()].map(({ settle: _settle, ...request }) => request) }
+  /** Connections the desk turned away in the last ten minutes, newest first (at most five). Gone once a phone pairs. */
+  refusals(): readonly PhoneRefusal[] {
+    const now = this.#now()
+    return this.#refusals.filter(entry => now - entry.at < PHONE_REFUSAL_TTL_MS)
+  }
+  /** How many refusals the cap pushed off the list within the last ten minutes. */
+  refusalsMore(): number {
+    const now = this.#now()
+    return this.#dropped.filter(at => now - at < PHONE_REFUSAL_TTL_MS).length
+  }
+  /** Records one turned-away attempt: for the endpoints, and for tests that cannot make a thousand sockets. */
+  recordRefusal(reason: PhoneRefusalReason, name: string | null): void {
+    // A sealed service records and announces nothing.
+    if (this.#closed) return
+    const now = this.#now(), clean = cleanName(name)
+    // One line per kind and name: a phone that retries moves its line up rather than filling the list.
+    const next = [{ reason, at: now, name: clean }, ...this.refusals().filter(entry => entry.reason !== reason || entry.name !== clean)]
+    this.#dropped = [...this.#dropped.filter(at => now - at < PHONE_REFUSAL_TTL_MS), ...next.slice(REFUSALS_KEPT).map(entry => entry.at)].slice(-PHONE_REFUSALS_COUNTED)
+    this.#refusals = next.slice(0, REFUSALS_KEPT)
+    this.#armRefusals()
+    this.#changed('refusals')
+  }
+  #armRefusals(): void {
+    if (this.#refusalTimer) clearTimeout(this.#refusalTimer)
+    this.#refusalTimer = null
+    // Whichever is due first: the oldest line kept or the oldest attempt only counted.
+    const dues = [this.#refusals[this.#refusals.length - 1]?.at, ...this.#dropped].filter((at): at is number => at !== undefined)
+    if (dues.length === 0 || this.#closed) return
+    const oldest = { at: dues.reduce((least, at) => Math.min(least, at)) }
+    this.#refusalTimer = setTimeout(() => {
+      this.#refusalTimer = null
+      this.#refusals = [...this.refusals()]
+      this.#dropped = this.#dropped.filter(at => this.#now() - at < PHONE_REFUSAL_TTL_MS)
+      this.#armRefusals()
+      this.#changed('refusals')
+    }, Math.max(1, oldest.at + PHONE_REFUSAL_TTL_MS - this.#now()) + 50)
+    this.#refusalTimer.unref?.()
+  }
   /** The latest pairing codes a phone has used, by id, oldest first. A code is used once a phone shows it, before "Allow this phone?". */
   usedCodes(): readonly string[] { return this.registry.usedOffers }
   /** The latest pairing codes a newer code retired, by id, oldest first. Such a code pairs nothing from then on. */
@@ -280,6 +344,7 @@ export class PhoneLinkService {
   /** Stop admission immediately, even while already-admitted controls still drain. */
   seal(): void {
     this.#closed = true
+    if (this.#refusalTimer) { clearTimeout(this.#refusalTimer); this.#refusalTimer = null }
     for (const id of [...this.#pending.keys()]) this.#settle(id, null)
     for (const socket of this.wss.clients) socket.close(1001, 'desk-closed')
     for (const endpoint of [...this.#endpoints]) this.#gone(endpoint)
@@ -326,6 +391,8 @@ export class PhoneLinkService {
       call: this.options.call, now: () => this.#now(), ...(expectDevice === undefined ? {} : { expectDevice }),
       confirm: enrollment => this.#ask(enrollment),
       onCodeUsed: () => this.#changed('codes'),
+      onPaired: () => { if (this.#refusals.length > 0) { this.#refusals = []; this.#dropped = []; this.#armRefusals(); this.#changed('refusals') } },
+      onRefused: ({ reason, name }) => this.recordRefusal(reason, name),
       onFailure: reason => { this.#noteFailure(remote); this.options.log?.('phone link refused', { reason, route }) },
       onAuthenticated: device => {
         this.#signedIn.set(endpoint, ++this.#signIns)

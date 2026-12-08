@@ -261,6 +261,9 @@ importers:
       '@harnessdesk/crypto':
         specifier: workspace:*
         version: link:../crypto
+      '@harnessdesk/protocol':
+        specifier: workspace:*
+        version: link:../protocol
       ws:
         specifier: ^8.22.0
         version: 8.22.0

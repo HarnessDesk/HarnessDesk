@@ -739,6 +739,18 @@ prints, for pasting on the phone's Connect screen (Universal Clipboard carries
 it). Once a phone has used the code, which happens the moment it shows it, or
 the ten minutes are up, the QR code and the copy go, and the row says **A phone
 used this code.** or **This code expired.**; New code stays.
+When a device tried to connect and the desk turned it away (not paired, removed,
+a code that had expired, been replaced or been used, a code this desk cannot
+match, a device that could not prove it is the phone it claims to be, or a desk
+already at its phone limit), an **A device tried to connect** notice tops the page
+for ten minutes. Each line says how long ago and why in plain words. Only the
+reasons the person can act on say what to do next (show a new code, remove a
+phone); the unrecognised-code and could-not-prove ones say nothing about what to
+do and accuse no one. The device is named only by what it called itself, with
+markup, control, format, quote characters removed, runs of more than two combining marks cut, and cut to forty
+characters (so a joined emoji in a name comes apart); a code the desk never issued
+records no name. Past five lines the notice ends with "and N more" (the count stops at "999+"). It goes when
+its ten minutes are up or a phone pairs.
 Then choose Allow or Not now on the desk. The global **Allow this phone?**
 confirmation also appears when another page is open. Phones lists the name,
 Read/Run/Answer grants (and Use apps, below), and **Connected on this network**,

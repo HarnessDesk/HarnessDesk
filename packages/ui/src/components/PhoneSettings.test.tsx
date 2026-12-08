@@ -17,6 +17,8 @@ const linked: PhoneLinkState = {
   pending: [{ id: 'p1', name: 'Jane Doe’s tablet', deviceId: 'd2', requestedAt: 2 }],
   usedCodes: [],
   replacedCodes: [],
+  refusals: [],
+  refusalsMore: 0,
 }
 const code = (expiresAt: number, away = false): PhonePairing => ({ id: 'code-1', url: 'harnessdesk://pair?c=abc', expiresAt, addresses: [], away })
 const mount = (state: PhoneLinkState, pairing: PhonePairing | null = null) => {
@@ -336,4 +338,60 @@ it('a read the store discarded is read again: a reset while the page is open doe
   expect(reads.mock.calls.length).toBeGreaterThanOrEqual(2)
   expect(box.textContent).not.toContain('Mobile settings changed')
   expect(held(box)).toBe(false)
+})
+
+it('says a device tried to connect, why it was refused and how long ago, and drops the notice when it expires or a phone pairs', () => {
+  vi.useFakeTimers()
+  try {
+    const at = Date.now() - 120_000
+    const refused = { ...linked, devices: [], pending: [], refusals: [{ reason: 'not-paired', at, name: 'Jane Doe’s phone' } as const] }
+    const { box, render } = mount(refused)
+    expect(box.textContent).toContain('A device tried to connect')
+    expect(box.textContent).toContain('“Jane Doe’s phone” tried to connect 2 minutes ago, but it is not paired. Pair it with a new code.')
+    // An unnamed device and each other reason read in their own words.
+    render({ ...refused, refusals: [
+      { reason: 'code-used', at, name: null }, { reason: 'code-expired', at, name: null }, { reason: 'removed', at, name: null }, { reason: 'unknown-key', at, name: null },
+    ] })
+    expect(box.textContent).toContain('A device tried to connect 2 minutes ago, but its pairing code had already been used.')
+    expect(box.textContent).toContain('its pairing code had expired or been replaced')
+    expect(box.textContent).toContain('it was removed from this desk')
+    expect(box.textContent).toContain('it could not prove it is the phone it claims to be')
+    // Ten minutes on, with no word from the host, the notice is gone.
+    render(refused)
+    act(() => { vi.advanceTimersByTime(7 * 60_000) })
+    expect(box.textContent).toContain('9 minutes ago')
+    act(() => { vi.advanceTimersByTime(2 * 60_000) })
+    expect(box.textContent).not.toContain('A device tried to connect')
+    // A pairing empties the list host-side, and the notice goes with it.
+    render({ ...refused, refusals: [{ reason: 'not-paired', at: Date.now(), name: null }] })
+    expect(box.textContent).toContain('A device tried to connect')
+    render({ ...refused, refusals: [] })
+    expect(box.textContent).not.toContain('A device tried to connect')
+  } finally { vi.useRealTimers() }
+})
+
+it('shows a refused device\'s name as text, cleaned of control sequences and markup', () => {
+  const { box } = mount({ ...linked, refusals: [{ reason: 'not-paired', at: Date.now(), name: '\u001b[31m<img src=x onerror=alert(1)>Evil' }] })
+  expect(box.querySelector('img')).toBeNull()
+  expect(box.textContent).not.toContain('\u001b')
+  expect(box.textContent).toContain('Evil')
+})
+
+it('words the unmatched code, the full desk and the overflow without a call to action where none is earned, and strips bidi and quote characters from a name', () => {
+  const at = Date.now()
+  const { box } = mount({ ...linked, refusalsMore: 3, refusals: [
+    { reason: 'code-unknown', at, name: null }, { reason: 'unknown-key', at, name: null }, { reason: 'desk-full', at, name: 'Eve‮​ “x”' },
+  ] })
+  expect(box.textContent).toContain('its pairing code is not one this desk can match.')
+  expect(box.textContent).toContain('it could not prove it is the phone it claims to be.')
+  expect(box.textContent).not.toContain('could not prove it is the phone it claims to be. Pair')
+  expect(box.textContent).toContain('this desk is already at its limit of paired phones. Remove one to add another.')
+  expect(box.textContent).toContain("“Eve 'x'” tried to connect")
+  expect(box.textContent).not.toMatch(/[‮​]/)
+  expect(box.textContent).toContain('and 3 more')
+})
+
+it('shows "999+" once the count has reached its cap', () => {
+  const { box } = mount({ ...linked, refusalsMore: 999, refusals: [{ reason: 'not-paired', at: Date.now(), name: null }] })
+  expect(box.textContent).toContain('and 999+ more')
 })
