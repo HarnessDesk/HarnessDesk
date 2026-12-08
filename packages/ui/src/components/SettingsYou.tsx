@@ -537,9 +537,14 @@ export const NotificationsSection = () => {
  * The page promises "every key the window answers to", and a hard-coded list
  * quietly breaks that promise the first time a shortcut is filed under a new
  * group: the chord works, and the only place that documents it does not
- * mention it. Insertion order keeps the grouping the table already implies.
+ * mention it. Insertion order keeps the grouping the table already implies,
+ * except that Finding things comes first.
  */
 const GROUPS: readonly Shortcut['group'][] = [...new Set(SHORTCUTS.map((s) => s.group))]
+  // Finding things leads: ⌘K reaches every other action, and filed last it
+  // sat below the fold, where a reader took the page to say it did not exist
+  // (blind test round 6, G15).
+  .sort((a, b) => Number(b === 'Finding things') - Number(a === 'Finding things'))
 
 const ChordRow = ({ shortcut }: { shortcut: Shortcut }) => (
   <Row
