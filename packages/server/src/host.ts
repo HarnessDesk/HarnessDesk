@@ -242,7 +242,7 @@ import { mergeVerified, verifyMerge } from './git-actions.js'
 import { canonicalDestination } from './git-worktree.js'
 import { canonicalPath, pathWithin, withCanonicalPaths } from './path-identity.js'
 import { dropFlowBase, fetchFlowBase } from './flow-base.js'
-import { samePath, shellCheckoutIdentity, Worktrees, createDetached, hasRegisteredCheckout, managedWorktreePath, openRepositoryRoot, remove as removeWorktree, removeCheckoutsLeftBehind, repositoryOf } from './worktree.js'
+import { samePath, shellCheckoutIdentity, Worktrees, createDetached, hasRegisteredCheckout, managedWorktreePath, worktreeHomePath, openRepositoryRoot, remove as removeWorktree, removeCheckoutsLeftBehind, repositoryOf } from './worktree.js'
 import { commitCardWork } from './card-commit.js'
 import type { InventoryAgent } from '@harnessdesk/agent-inventory'
 import { LibrarySources, type LibrarySourcesOptions } from './library-sources.js'
@@ -8192,10 +8192,12 @@ export class Host {
       // A linked checkout of an open repository — the one the desk cuts for a
       // new conversation, read before any session reports it — belongs to that
       // project. The main checkout's own worktree list says so; git is never
-      // run inside the candidate.
+      // run inside the candidate. An entry counts only when it is the candidate
+      // itself or sits in the desk's managed folder for that repository.
       const signal = AbortSignal.timeout(WORKSPACE_FOLDER_TIMEOUT_MS)
       for (const main of repositories) {
-        if (await hasRegisteredCheckout(main, real, signal)) return main
+        const container = await worktreeHomePath(main, this.#state.directory)
+        if (await hasRegisteredCheckout(main, real, signal, container)) return main
       }
       throw refusal
     }

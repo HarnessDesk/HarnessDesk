@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, realpath, rename, rm, symlink, unlink } from 'node:fs/promises'
-import { join } from 'node:path'
+import { mkdir, mkdtemp, realpath, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 
 import { sessionId, type Session, type WorkspaceEntry } from '@harnessdesk/protocol'
@@ -351,4 +351,28 @@ test('a worktree the desk just made reads its project commands before any sessio
   // A folder that is no checkout of an open repository stays refused.
   const stranger = await makeRepo()
   await assert.rejects(host.call('workspace/commands/read', { root: await realpath(stranger.dir) }), /outside every open workspace/)
+})
+
+test('a worktree entry the repository lists for a broad folder does not admit what lies beneath it', async t => {
+  const project = await makeRepo(), main = await realpath(project.dir)
+  const stranger = await makeRepo(), elsewhere = await realpath(stranger.dir)
+  // Worktree metadata travels with a repository's .git folder, so it can name any directory.
+  const broad = dirname(elsewhere), meta = join(main, '.git', 'worktrees', 'broad')
+  await mkdir(meta, { recursive: true })
+  await writeFile(join(meta, 'gitdir'), `${join(broad, '.git')}\n`)
+  await writeFile(join(meta, 'HEAD'), 'ref: refs/heads/main\n')
+  await writeFile(join(meta, 'commondir'), '../..\n')
+  const listed = await project.git('worktree', 'list', '--porcelain')
+  assert.ok(listed.split('\n').includes(`worktree ${broad}`), 'git lists the broad entry')
+  const home = await realpath(tempDir('hd-broad-worktree-entry-'))
+  const state = new StateStore(join(home, 'state.json'))
+  await state.load()
+  const host = new Host({ state, logger: silent, catalogRefreshMs: 0 })
+  t.after(() => host.dispose())
+  await host.start()
+  await host.call('workspace/open', { path: main })
+  await assert.rejects(host.call('workspace/commands/read', { root: elsewhere }), /outside every open workspace/)
+  const created = await host.call('worktree/create', { root: main, name: 'still admitted' })
+  const commands = await host.call('workspace/commands/read', { root: created.path })
+  assert.equal(commands.setup ?? null, null)
 })
