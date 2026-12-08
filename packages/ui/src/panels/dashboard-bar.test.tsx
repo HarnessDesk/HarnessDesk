@@ -36,3 +36,24 @@ test('five Dashboard views start the body; the permanent bar holds only its titl
     expect(node.querySelector('[data-topbar="view"] button')).toBeNull()
   } finally { await act(async () => root.unmount()); node.remove() }
 })
+
+test('Plans keeps the width of its "low" count while a refresh hides it, so later tabs stay put', async () => {
+  const node = document.createElement('div'); document.body.append(node)
+  const root = createRoot(node)
+  const draw = (attention: number) => root.render(<StoreProvider store={previewStore()}><TopBarProvider>
+    <DestinationPageScope owner="destination:dashboard" active>
+      <DashboardBar view="overview" attention={attention} changeView={() => {}} />
+    </DestinationPageScope>
+  </TopBarProvider></StoreProvider>)
+  const plans = () => [...node.querySelectorAll('[role="tab"]')].find(tab => tab.textContent?.startsWith('Plans'))!
+  try {
+    await act(async () => draw(0))
+    expect(plans().textContent).toBe('Plans')
+    await act(async () => draw(1))
+    expect(plans().textContent).toBe('Plans1 low')
+    await act(async () => draw(0))
+    const held = plans().querySelector('[aria-hidden]')!
+    expect(held.textContent).toBe('1 low')
+    expect(held.className).toContain('invisible')
+  } finally { await act(async () => root.unmount()); node.remove() }
+})
