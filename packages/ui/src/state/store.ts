@@ -5621,12 +5621,15 @@ export class AppStore {
       const key = sessionKey(owner, id)
       const pane = panes(this.#snapshot.layout.root).find((entry) => sessionOf(entry) === key)
       if (pane) {
+        const wasFocused = focusedPane(this.#snapshot.layout).id === pane.id
         this.closePane(pane.id)
-        // Closing it leaves a new-session page in the folder the conversation
-        // ran in. When that was a worktree, the page lands in the project
-        // instead, the same place "New session" starts.
-        const drafted = panes(this.#snapshot.layout.root).some((entry) => entry.view.kind === 'conversation' && !sessionOf(entry))
-        if (drafted && this.#snapshot.workspace?.repo?.worktree) this.newProjectDraft()
+        // Closing the conversation you were in leaves a new-session page in
+        // the folder it ran in. When that was a worktree, the page lands in
+        // the project instead, the same place "New session" starts. A draft
+        // some other split already held is not this page, so it is left be.
+        const left = findPane(this.#snapshot.layout, pane.id)
+        const drafted = left !== undefined && left.view.kind === 'conversation' && !sessionOf(left)
+        if (wasFocused && drafted && this.#snapshot.workspace?.repo?.worktree) this.newProjectDraft()
       }
       this.resultNotice('info', [label ? `Archived "${label}".` : 'Archived.', result?.warning].filter(Boolean).join(' '), {
         label: 'Undo',

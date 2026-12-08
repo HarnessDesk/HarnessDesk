@@ -475,3 +475,22 @@ it('lands in the project, not the worktree, after archiving the conversation in 
   await vi.waitFor(() => expect(store.getSnapshot().workspace?.path).toBe(project.path))
   expect(store.getSnapshot().activeSessionKey).toBeNull()
 })
+
+it('leaves a split\'s own new-session page alone when the archived worktree conversation was not the pane in front', async () => {
+  const project: WorkspaceEntry = { path: '/work/storefront', name: 'storefront', lastOpenedAt: 3 }
+  open = path => path === project.path ? project : { ...TREE, path }
+  await store.openSession(sessionId('beside'), { runtime: AGENT })
+  expect(store.getSnapshot().workspace?.path).toBe(TREE.path)
+  // Two panes side by side: the conversation, and a new-session page that holds the focus.
+  const held = focusedPane(store.getSnapshot().layout)
+  Object.assign(store.getSnapshot(), { layout: { root: { kind: 'split', id: 'split-1', direction: 'row', ratio: 0.5, first: held,
+    second: { kind: 'pane', id: 'draft-beside', view: { kind: 'conversation', session: null } } }, focused: 'draft-beside', expanded: null } })
+  const base = vi.mocked(store.transport.request).getMockImplementation()!
+  vi.mocked(store.transport.request).mockImplementation(((method: HostMethodName, params: never) =>
+    method === 'session/archive' ? Promise.resolve({ warning: null }) : base(method, params)) as never)
+  const toProject = vi.spyOn(store, 'newProjectDraft')
+  await store.archiveSession(sessionId('beside'), AGENT, 'Beside')
+  expect(toProject).not.toHaveBeenCalled()
+  expect(focusedPane(store.getSnapshot().layout).id).toBe('draft-beside')
+  expect(store.getSnapshot().workspace?.path).toBe(TREE.path)
+})
