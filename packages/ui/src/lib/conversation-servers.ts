@@ -12,7 +12,9 @@ const isLoopback = (url: URL): boolean =>
  * never read short.
  */
 export const firstLocalUrl = (output: string): string | null => {
-  for (const match of sanitizeText(output).matchAll(/(?:https?:\/\/)?(?:localhost|127\.\d+\.\d+\.\d+|\[::1\]):\d{2,5}[^\s<>"']*(?=\s)/gi)) {
+  // An address starts a word: `https://evil.com/localhost:80` has a
+  // loopback-looking path, not a loopback host, and is never read as one.
+  for (const match of sanitizeText(output).matchAll(/(?<![^\s<>"'(])(?:https?:\/\/)?(?:localhost|127\.\d+\.\d+\.\d+|\[::1\]):\d{2,5}[^\s<>"']*(?=\s)/gi)) {
     try {
       const text = match[0].replace(/[.,;)]+$/, '')
       const url = new URL(/^https?:\/\//i.test(text) ? text : `http://${text}`)

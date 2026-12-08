@@ -4,6 +4,7 @@ import { runtimeId, sessionId, sessionKey, type HostMethodName, type Session } f
 
 import { AppStore } from './store'
 import { dockViews, terminals as terminalsIn } from './workbench'
+import { BLANK, type BrowserView, type PaneId } from './layout'
 import type { TransportEvents } from '../lib/transport'
 
 const RUNTIME = runtimeId('codex')
@@ -459,21 +460,86 @@ it('uses the bound conversation and its runtime for shell restart, and keeps an 
   expect(opened[1]).not.toHaveProperty('sessionId')
 })
 
+/** A blank browser tab to press Run in, and a way to read where that tab is now. */
+const blankBrowser = () => {
+  store.openBrowser()
+  const workbench = store.getSnapshot().workbench
+  const mount = [...dockViews(workbench.right), ...dockViews(workbench.bottom)].find(one => one.view.kind === 'browser')!
+  const view = mount.view as BrowserView
+  const paneId = mount.id as PaneId, tabId = view.active
+  expect(view.tabs.find(tab => tab.id === tabId)?.url).toBe(BLANK)
+  const url = () => {
+    const now = store.getSnapshot().workbench
+    const found = [...dockViews(now.right), ...dockViews(now.bottom)].find(one => one.id === mount.id)!.view as BrowserView
+    return found.tabs.find(tab => tab.id === tabId)?.url
+  }
+  return { paneId, tabId, url }
+}
+const output = (text: string, terminalId = 'fixture-pty') => {
+  const handlers = (store.transport as unknown as { handlers: TransportEvents }).handlers
+  handlers.onNotification({ method: 'terminal/output', params: { terminalId, data: btoa(text) } } as never)
+}
+
 it('runs the project from a blank browser and loads the first local address it prints into that tab', async () => {
   await store.selectRuntime(RUNTIME)
   await store.openWorkspace(PROJECT)
   store.setWindowSize(1280, 800)
-  const navigate = vi.spyOn(store, 'navigateBrowserTab').mockImplementation(() => {})
-  await store.runProjectInBrowser({ cwd: PROJECT, command: 'pnpm dev', paneId: 'browser-1', tabId: 'tab-1' })
+  const tab = blankBrowser()
+  await store.runProjectInBrowser({ cwd: PROJECT, command: 'pnpm dev', paneId: tab.paneId, tabId: tab.tabId })
   expect(store.transport.request).toHaveBeenCalledWith('terminal/open', expect.objectContaining({ cwd: PROJECT, command: 'pnpm dev' }))
-  const handlers = (store.transport as unknown as { handlers: TransportEvents }).handlers
-  const output = (text: string) => handlers.onNotification({ method: 'terminal/output', params: { terminalId: 'fixture-pty', data: btoa(text) } } as never)
   // Vite bolds the port, and a chunk can end mid-address: neither is read short.
   output('  VITE ready\n  Local:   \x1b[36mhttp://localhost:\x1b[1m51')
-  expect(navigate).not.toHaveBeenCalled()
+  expect(tab.url()).toBe(BLANK)
   output('73\x1b[22m/\x1b[39m\n')
-  expect(navigate).toHaveBeenCalledWith('browser-1', 'tab-1', 'http://localhost:5173/')
+  expect(tab.url()).toBe('http://localhost:5173/')
   // One shot: a second address later is the server's business, not the tab's.
   output('  Network: http://127.0.0.1:5174/\n')
-  expect(navigate).toHaveBeenCalledTimes(1)
+  expect(tab.url()).toBe('http://localhost:5173/')
+})
+
+it('catches an address the server prints before the terminal has answered with its id', async () => {
+  await store.selectRuntime(RUNTIME)
+  await store.openWorkspace(PROJECT)
+  store.setWindowSize(1280, 800)
+  const tab = blankBrowser()
+  const request = vi.mocked(store.transport.request)
+  const fallback = request.getMockImplementation()!
+  let answer!: () => void
+  request.mockImplementation(((method: HostMethodName, params: unknown) => method === 'terminal/open'
+    ? new Promise(resolve => { answer = () => resolve({ terminalId: 'quick-pty', runtime: RUNTIME }) })
+    : fallback(method as never, params as never)) as never)
+  const running = store.runProjectInBrowser({ cwd: PROJECT, command: 'pnpm dev', paneId: tab.paneId, tabId: tab.tabId })
+  await vi.waitFor(() => expect(request).toHaveBeenCalledWith('terminal/open', expect.anything()))
+  // A fast server: its address is out before `terminal/open` answers.
+  output('  Local:   http://localhost:4321/\n', 'quick-pty')
+  answer()
+  await running
+  expect(tab.url()).toBe('http://localhost:4321/')
+})
+
+for (const [label, printed] of [
+  ['an address whose host is past an @', '  Local: http://localhost:3000@evil.com\n'],
+  ['a remote address with a local-looking path', '  Local: https://evil.com/localhost:80\n'],
+] as const) {
+  it(`never loads ${label} into the tab`, async () => {
+    await store.selectRuntime(RUNTIME)
+    await store.openWorkspace(PROJECT)
+    store.setWindowSize(1280, 800)
+    const tab = blankBrowser()
+    await store.runProjectInBrowser({ cwd: PROJECT, command: 'pnpm dev', paneId: tab.paneId, tabId: tab.tabId })
+    output(printed)
+    expect(tab.url()).toBe(BLANK)
+  })
+}
+
+it('leaves a tab the person has since taken somewhere else', async () => {
+  await store.selectRuntime(RUNTIME)
+  await store.openWorkspace(PROJECT)
+  store.setWindowSize(1280, 800)
+  const tab = blankBrowser()
+  await store.runProjectInBrowser({ cwd: PROJECT, command: 'pnpm dev', paneId: tab.paneId, tabId: tab.tabId })
+  // The server is slow; meanwhile the person typed an address of their own.
+  store.navigateBrowserTab(tab.paneId, tab.tabId, 'https://example.com/docs')
+  output('  Local: http://localhost:5173/\n')
+  expect(tab.url()).toBe('https://example.com/docs')
 })

@@ -211,6 +211,8 @@ describe('BrowserPane blank page', () => {
     expect(request).toHaveBeenCalledWith('workspace/commands/read', { root: '/work/lantern' })
     const button = [...container.querySelectorAll('button')].find((one) => one.textContent?.trim() === 'Run pnpm dev')
     expect(button).toBeDefined()
+    // The press runs code from the project itself, and the hover says so.
+    expect(button!.title).toContain('this project’s own scripts')
     // Reading what the project would run starts nothing.
     expect(runProjectInBrowser).not.toHaveBeenCalled()
     click(button)

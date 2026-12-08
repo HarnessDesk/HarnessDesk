@@ -79,7 +79,7 @@ export const BrowserRunCommand = ({ cwd, session, paneId, tabId }: { readonly cw
   if (!command) return null
   const shown = sanitizeText(command)
   return <Button type="button" variant="default" disabled={busy}
-    title={`Runs ${shown} in a terminal below and opens the address it prints here.`}
+    title={`Runs ${shown} in a terminal below, which runs this project’s own scripts, and opens the address it prints here.`}
     onClick={() => {
       setBusy(true)
       void store.runProjectInBrowser({ cwd, command, ...(session ? { session } : {}), paneId, tabId }).finally(() => setBusy(false))

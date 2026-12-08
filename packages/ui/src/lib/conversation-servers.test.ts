@@ -19,4 +19,9 @@ it('reads the first loopback address a dev server printed, once it is printed wh
   // A port cut across two chunks is not an address yet, and nothing external ever is.
   expect(firstLocalUrl('Local: http://localhost:51')).toBeNull()
   expect(firstLocalUrl('see https://example.com:443/ and http://localhost@evil.example:80/\n')).toBeNull()
+  // A loopback name inside someone else's address is not a loopback address.
+  expect(firstLocalUrl('  Local: http://localhost:3000@evil.com\n')).toBeNull()
+  expect(firstLocalUrl('  Local: https://evil.com/localhost:80\n')).toBeNull()
+  expect(firstLocalUrl('open https://evil.com/?next=127.0.0.1:8080 now\n')).toBeNull()
+  expect(firstLocalUrl('(http://[::1]:5734/)\n')).toBe('http://[::1]:5734/')
 })

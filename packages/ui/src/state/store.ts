@@ -2281,6 +2281,15 @@ export class AppStore {
           for (const listener of this.#terminalListeners.get(notification.params.terminalId) ?? []) {
             listener(notification)
           }
+          // A press of the browser's Run is waiting for its terminal's id;
+          // whatever is printed meanwhile is kept for it, bounded.
+          if (this.#earlyOutputHolds > 0 && notification.method === 'terminal/output') {
+            const id = notification.params.terminalId
+            const held = this.#earlyOutput.get(id)
+            if (held !== undefined || this.#earlyOutput.size < 8) {
+              this.#earlyOutput.set(id, ((held ?? '') + atob(notification.params.data)).slice(-16_384))
+            }
+          }
         }
       },
       onStatus: (status) => {
@@ -6511,12 +6520,36 @@ export class AppStore {
    * it into the tab the button was in. Only ever from that press; nothing
    * runs on its own. A server that never prints an address keeps running in
    * the dock, and the tab stays where it was.
+   *
+   * The watch starts before the terminal does: a server can print its
+   * address before `terminal/open` answers with the terminal's id, so output
+   * is held from the moment of the press and handed to the watcher. And the
+   * address only ever fills a tab that is still blank: a person who went
+   * somewhere in the meantime keeps the page they chose.
    */
   async runProjectInBrowser(options: { readonly cwd: string; readonly command: string; readonly session?: SessionKey; readonly paneId: PaneId; readonly tabId: string }): Promise<void> {
-    const terminalId = await this.#openTerminal({ cwd: options.cwd, command: options.command, ...(options.session ? { session: options.session } : {}) })
+    this.#earlyOutputHolds += 1
+    let terminalId: string | undefined
+    try {
+      terminalId = await this.#openTerminal({ cwd: options.cwd, command: options.command, ...(options.session ? { session: options.session } : {}) })
+    } finally {
+      this.#earlyOutputHolds -= 1
+    }
+    const early = terminalId ? this.#earlyOutput.get(terminalId) ?? '' : ''
+    if (this.#earlyOutputHolds === 0) this.#earlyOutput.clear()
+    else if (terminalId) this.#earlyOutput.delete(terminalId)
     if (!terminalId) return
-    this.#watchLocalUrl(terminalId, (url) => this.navigateBrowserTab(options.paneId, options.tabId, url))
+    this.#watchLocalUrl(terminalId, (url) => {
+      this.#patchBrowser(options.paneId, (view) =>
+        view.tabs.find((tab) => tab.id === options.tabId)?.url === BLANK
+          ? claimBrowser(patchBrowserTab(view, options.tabId, { url }))
+          : view)
+    }, early)
   }
+
+  /** How many presses are waiting on a terminal's id; while any is, output is held by terminal. */
+  #earlyOutputHolds = 0
+  readonly #earlyOutput = new Map<string, string>()
 
   async #openTerminal(options: TerminalOpenOptions, door?: symbol): Promise<string | undefined> {
     if (this.#snapshot.windowHeight < FRAME.bottomPanel.min * 2) {
@@ -6689,8 +6722,13 @@ export class AppStore {
   }
 
   /** One shot, with a deadline: the first loopback address a terminal prints, colour codes and all. */
-  #watchLocalUrl(terminalId: string, found: (url: string) => void): void {
-    let buffer = ''
+  #watchLocalUrl(terminalId: string, found: (url: string) => void, early = ''): void {
+    const already = firstLocalUrl(early)
+    if (already) {
+      found(already)
+      return
+    }
+    let buffer = early
     const off = this.onTerminal(terminalId, (notification) => {
       if (notification.method !== 'terminal/output') return
       // Bounded: a chatty server that never names an address is not kept whole.
