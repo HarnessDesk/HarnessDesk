@@ -344,6 +344,38 @@ test('a repository unlinked after a conversation began is no longer told as the 
   assert.deepEqual(heard.latest(original.id)?.projectRoots, [outside])
 })
 
+test('a conversation says nothing of its project\'s folders from when the links change until the host has judged them again', async t => {
+  const { host, anchor, web, api, outside, takes } = await desk(t)
+  const heard = heardSettings(host, takes.info.id)
+  takes.echoesAtCreate = true
+  const original = await host.call('session/create', { runtime: takes.info.id, options: { cwd: anchor } })
+  await until(() => heard.latest(original.id)?.projectRoots?.length === 1, 5_000, 'the host to judge the conversation')
+  await host.call('workspace/repositories/set', { root: anchor, paths: [web, api] })
+  await until(() => heard.latest(original.id)?.projectRoots?.length === 0, 5_000, 'the host to judge again once a repository was unlinked')
+  // What the project had given it is taken off as the links change, not left standing until the disk has said it no longer holds.
+  const said = heard.all.filter(({ id }) => id === original.id).map(({ settings }) => settings.projectRoots)
+  assert.deepEqual(said.slice(-3), [[outside], undefined, []])
+})
+
+test('a project admitted by starting a Team in it is judged again, as one opened is', async t => {
+  const { host, anchor, web, api, takes } = await desk(t)
+  const heard = heardSettings(host, takes.info.id)
+  takes.echoesAtCreate = true
+  // A repository linked into the project is an open folder, not a project the person opened, so links recorded under
+  // its own path do not count.
+  const team = await makeRepo(), stranger = await makeRepo()
+  await team.git('commit', '--allow-empty', '-m', 'Initial fixture')
+  await host.call('workspace/repositories/set', { root: anchor, paths: [web, api, team.dir] })
+  await host.call('workspace/repositories/set', { root: team.dir, paths: [stranger.dir] })
+  const original = await host.call('session/create', { runtime: takes.info.id, options: { cwd: team.dir, workspaceRoots: [stranger.dir] } })
+  await until(() => Boolean(heard.latest(original.id)?.projectRoots), 5_000, 'the host to judge the conversation')
+  assert.deepEqual(heard.latest(original.id)?.projectRoots, [])
+  // Starting a Team in it makes it one the person has open, and the links recorded under it count from then on.
+  await host.call('goal/start', { root: team.dir, sentence: 'Inspect the repository' })
+  await until(() => heard.latest(original.id)?.projectRoots?.length === 1, 5_000, 'the host to judge again once the project was admitted')
+  assert.deepEqual(heard.latest(original.id)?.projectRoots, [stranger.dir])
+})
+
 test('a folder an agent reports as the project\'s is not told as the project\'s unless the project links it', async t => {
   const { host, anchor, outside, takes } = await desk(t)
   const heard = heardSettings(host, takes.info.id)

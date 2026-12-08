@@ -128,25 +128,66 @@ test('folders already judged, or being judged, are not asked of again', async ()
   assert.equal(told.length, 1)
 })
 
-test('asking again is asked of the disk whatever was judged, and the windows are told only when the answer differs', async () => {
+test('asking again is asked of the disk whatever was judged, and what the answer gives is laid again whether or not it differs', async () => {
   const { asked, told, judge, open, said } = desk()
   const record = open(WITH_API)
   asked[0]?.answer(['/api'])
   await landed()
   assert.equal(told.length, 1)
-  // The project's links may have changed: the folders are the same, and are asked of once more.
+  // The project's links may have changed: the folders are the same, and are asked of once more. What was judged is taken
+  // off, and told so, until the answer is in, and the same answer is laid again and told as any other.
   judge.judge(record, true)
   assert.equal(asked.length, 2)
+  assert.equal(told.length, 2)
   asked[1]?.answer(['/api'])
   await landed()
-  assert.equal(told.length, 1)
+  assert.deepEqual(said(record), ['/api'])
+  assert.equal(told.length, 3)
   judge.judge(record, true)
   assert.equal(asked.length, 3)
   asked[2]?.answer([])
   await landed()
   assert.deepEqual(said(record), [])
+  assert.equal(told.length, 5)
+  assert.deepEqual(told[4]?.projectRoots, [])
+})
+
+test('what was judged is taken off the conversation, and the windows told so, while its folders are asked of once more', async () => {
+  const { asked, told, judge, open, said } = desk()
+  const record = open(WITH_API)
+  asked[0]?.answer(['/api'])
+  await landed()
+  assert.deepEqual(said(record), ['/api'])
+  assert.equal(told.length, 1)
+  // The project's links may have changed, and what they now allow may be less than what was judged: until the disk has
+  // said, the conversation says nothing of its folders, to a reader here and to the windows alike.
+  judge.judge(record, true)
+  assert.equal(asked.length, 2)
+  assert.equal(said(record), undefined)
+  assert.equal(record.rootsJudged, null)
   assert.equal(told.length, 2)
-  assert.deepEqual(told[1]?.projectRoots, [])
+  assert.equal(told[1]?.projectRoots, undefined)
+  // Asked again while that question is out, there is nothing more to take off, and nothing more to tell.
+  judge.judge(record, true)
+  assert.equal(asked.length, 3)
+  assert.equal(told.length, 2)
+  asked[2]?.answer([])
+  await landed()
+  assert.deepEqual(said(record), [])
+  assert.equal(told.length, 3)
+  assert.deepEqual(told[2]?.projectRoots, [])
+})
+
+test('a window that cannot be told what was taken off is reported, and the folders are still asked of again', async () => {
+  const { asked, failed, judge, open, said } = desk({ windowGone: true })
+  const record = open(WITH_API)
+  asked[0]?.answer(['/api'])
+  await landed()
+  assert.equal(failed.length, 1)
+  judge.judge(record, true)
+  assert.equal(failed.length, 2)
+  assert.equal(said(record), undefined)
+  assert.equal(asked.length, 2)
 })
 
 test('an answer overtaken by a newer question is dropped, whichever lands first', async () => {

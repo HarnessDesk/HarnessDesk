@@ -6186,6 +6186,8 @@ export class Host {
     const described = await captureWorkspace(folder, expected)
     await this.#state.touchWorkspace({ ...described, lastOpenedAt: Date.now(), shellIdentity })
     this.#boardRoots.clear()
+    // The folder is a project the person has open now, and a link counts under one: as when a folder is opened.
+    this.#rejudgeRoots()
     void this.#watchProjects()
   }
 

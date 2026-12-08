@@ -513,12 +513,13 @@ test('forgetting a judgement takes it off the conversation, and off what a runti
   const record = registry.upsert(session([], { settings: held }), null)
   registry.judgeRoots(record, judged)
   assert.deepEqual(record.session.settings?.projectRoots, ['/api'])
-  registry.forgetRootsJudged(record)
+  // It says whether what the conversation says of itself changed, which the caller tells the windows holding it.
+  assert.equal(registry.forgetRootsJudged(record), true)
   assert.equal(record.rootsJudged, null)
   assert.equal(record.session.settings?.projectRoots, undefined)
   registry.apply(RUNTIME, { type: 'session/settings', sessionId: ID, settings: held })
   assert.equal(record.session.settings?.projectRoots, undefined)
   // Forgetting what was not judged changes nothing.
-  registry.forgetRootsJudged(record)
+  assert.equal(registry.forgetRootsJudged(record), false)
   assert.equal(record.rootsJudged, null)
 })

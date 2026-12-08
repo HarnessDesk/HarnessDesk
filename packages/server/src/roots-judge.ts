@@ -37,8 +37,9 @@ export class RootsJudge {
 
   /**
    * Judges the conversation's extra folders unless they are judged, or being judged, already. `again` asks whatever was
-   * judged before, for when the project's links may have changed: what was judged of folders the conversation no longer
-   * has is let go too, so it is not laid over them if they come back.
+   * judged before, for when the project's links may have changed: what was judged then no longer stands for them, and
+   * is taken off the conversation, and the windows told so, until the disk has said what the links now give. What was
+   * judged of folders the conversation no longer has is let go too, so it is not laid over them if they come back.
    */
   judge(record: SessionRecord, again = false): void {
     if (this.host.stopped()) return
@@ -54,6 +55,9 @@ export class RootsJudge {
     if (!again && (judgementHolds(record.rootsJudged, settings) || judgementHolds(this.#asking.get(record), settings))) return
     const mine = { cwd: settings.cwd, workspaceRoots: roots }
     this.#asking.set(record, mine)
+    // What the links gave may be more than they give now, and is not left standing while the disk is read to find out.
+    // The question is out first: taking it off changes the conversation, which is not a reason to ask a second one.
+    if (again && this.host.registry.forgetRootsJudged(record)) this.#tell(record)
     void this.host.given(roots, settings.cwd).then(projectRoots => {
       if (this.#asking.get(record) !== mine) return
       this.#asking.delete(record)
@@ -63,5 +67,14 @@ export class RootsJudge {
       if (this.#asking.get(record) === mine) this.#asking.delete(record)
       this.host.failed(error)
     })
+  }
+
+  /** Tells the windows from where nobody is waiting on it: a window that cannot be told is reported, not thrown at the caller. */
+  #tell(record: SessionRecord): void {
+    try {
+      this.host.tell(record)
+    } catch (error) {
+      this.host.failed(error)
+    }
   }
 }

@@ -848,12 +848,14 @@ export class SessionRegistry {
   /**
    * Drops what the host judged of a conversation's extra folders, for when it can no longer stand for them: the
    * conversation says nothing of them again, and nothing is laid over what a runtime announces until they are judged
-   * afresh.
+   * afresh. Answers whether what the conversation says of itself changed, which the caller tells the windows holding it.
    */
-  forgetRootsJudged(record: SessionRecord): void {
+  forgetRootsJudged(record: SessionRecord): boolean {
     record.rootsJudged = null
     const next = seatedSession(record.session, record.seatedAs, null)
-    if (next !== record.session) record.session = next
+    if (next === record.session) return false
+    record.session = next
+    return true
   }
 
   /**
