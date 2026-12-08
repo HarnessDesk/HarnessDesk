@@ -58,7 +58,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { action: 'conversation-next', label: 'Next conversation', key: 'arrowdown', code: 'ArrowDown', alt: true, group: 'Sessions' },
   ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n): Shortcut => ({ action: `conversation-${n}`, label: `Go to conversation ${n}`, key: String(n), group: 'Sessions' })),
   { action: 'toggle-terminal', label: 'Show or hide Terminal', key: '`', controlOnly: true, group: 'Window' },
-  { action: 'ask-in-chat', label: 'Ask in chat', key: 'l', group: 'Window' },
+  { action: 'ask-in-chat', label: 'Quote in message', key: 'l', group: 'Window' },
   { action: 'toggle-editor-mode', label: 'Switch Conversation and Editor mode', key: 'g', group: 'Window' },
   { action: 'toggle-sidebar', label: 'Show or hide the sidebar', key: 'b', group: 'Window' },
   /* Back and forward through what the middle has shown. The lead's arrows

@@ -211,7 +211,7 @@ The right panel adds **Conversation** first in its tool row and selects it
 on entry, with the same transcript and composer. Details, Changes, Activity
 and Browser continue to follow that conversation. The conversation title in
 the main breadcrumb returns to Conversation mode. Selecting text in Source,
-Changes or Markdown Preview offers **Ask in chat ⌘L**, which inserts a plain
+Changes or Markdown Preview offers **Quote in message ⌘L**, which inserts a plain
 text quote with its file and known line range into that composer's draft,
 opens Conversation and focuses the draft without sending it. In the editor a
 line number picks its line, and Shift-click extends the pick, as in the

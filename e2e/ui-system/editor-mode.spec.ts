@@ -76,7 +76,7 @@ for (const theme of ['light', 'dark'] as const) {
   test(`Ask inserts a quote without sending, and Review and Pop out enter Editor in ${theme}`, async ({ page }) => {
     await openFrame(page, 'frame-wall=conversation&frame-editor-mode=ask', theme)
     const main = page.locator('[data-slot="editor-main"]'), right = page.locator('[data-frame-region="right"]')
-    const composer = right.locator('textarea'), action = page.getByRole('button', { name: 'Ask in chat ⌘L', exact: true })
+    const composer = right.locator('textarea'), action = page.getByRole('button', { name: 'Quote in message ⌘L', exact: true })
     await expect(action).toBeVisible()
     const transcript = await right.locator('[data-live-transcript]').textContent()
     await action.click()

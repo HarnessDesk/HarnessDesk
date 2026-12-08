@@ -189,7 +189,7 @@ desktop app) and passes them to the agent environment at startup.
 | `⇧⌘D` | Show changes |
 | `⌘G` | Switch Conversation and Editor mode |
 | `⌘P` | Go to file, in Editor mode |
-| `⌘L` | Ask in chat |
+| `⌘L` | Quote in message |
 | `` ⌃` `` | Show or hide Terminal |
 | `⌥⌘↑` / `⌥⌘↓` | Previous or next conversation, in the sidebar's order |
 | `⌘1`–`⌘9` | Go to the nth conversation in the sidebar's order |

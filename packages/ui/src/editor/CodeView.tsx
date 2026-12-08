@@ -61,7 +61,7 @@ import { rebaseFileChange } from './rebase'
  *   into the editor after a save marks the pane dirty again immediately.
  */
 
-// The window owns mode switching, Ask in chat, the Command palette and Go to file.
+// The window owns mode switching, Quote in message, the Command palette and Go to file.
 // Remove their chords, including palette prefixes, from the editing and
 // search-panel maps so neither claims the DOM event.
 // Search still advances on Enter in its field and F3 in either scope.
