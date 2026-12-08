@@ -350,3 +350,29 @@ it('offers an agent installed on this Mac in the draft picker, and one Add start
   expect(rows).toEqual(['Current', 'Other'])
   expect(document.body.textContent).not.toContain('Installed on this Mac')
 })
+
+it('leaves the draft on its agent and offers Add again when adding fails', async () => {
+  const only = runtime('current', 'Current', 'The current agent.')
+  const snapshot: AppSnapshot = { ...emptySnapshot(), status: 'open', runtimes: [only], activeRuntime: only.id }
+  const store = {
+    transport: { request: vi.fn(async () => null) },
+    subscribe: () => () => {},
+    getSnapshot: () => snapshot,
+    agentCatalog: vi.fn(async () => [{ key: 'other', name: 'Other', available: true, requires: { found: true }, registered: false }]),
+    acpRegistry: vi.fn(async () => ({ agents: [] })),
+    addAgent: vi.fn(async () => { throw new Error('Could not add Other') }),
+    selectRuntime: vi.fn(async () => {}),
+  } as unknown as AppStore
+
+  act(() => root.render(<StoreProvider store={store}><AgentControl /></StoreProvider>))
+  click(document.querySelector<HTMLButtonElement>('button[title="Which runtime starts this conversation"]')!)
+  await act(async () => { await Promise.resolve(); await new Promise(resolve => setTimeout(resolve, 0)) })
+  const offer = () => [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+    .find(row => row.querySelector('[data-menu-label]')?.textContent === 'Other')
+  await act(async () => { offer()!.dispatchEvent(new MouseEvent('click', { bubbles: true })); await new Promise(resolve => setTimeout(resolve, 0)) })
+
+  expect(store.addAgent).toHaveBeenCalledWith({ template: 'other' })
+  expect(store.selectRuntime).not.toHaveBeenCalled()
+  expect(offer()?.textContent).toContain('Add')
+  expect(offer()?.textContent).not.toContain('Adding')
+})

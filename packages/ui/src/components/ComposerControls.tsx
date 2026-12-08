@@ -1047,6 +1047,9 @@ const InstalledOfferRows = ({ draft }: { draft: boolean }) => {
                 // As choosing it under Start with: an idle agent loads its draft controls.
                 if (store.getSnapshot().activeRuntime === added && store.getSnapshot().health?.state === 'idle') void store.loadDraftOptions()
               })
+            }).catch(() => {
+              // The add says why it failed where adding an agent always does;
+              // the row goes back to Add and the draft keeps its agent.
             })
           }}
         />
