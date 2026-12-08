@@ -690,6 +690,21 @@ export class FakeRuntime implements AgentRuntime {
    */
   echoesAtCreate = false
 
+  /**
+   * Keeps the folders a conversation was opened with when the agent itself restarts, as an agent that stores them with
+   * the conversation does: a reopen or a branch that is handed none finds the ones the conversation held, and one that
+   * is handed some replaces them. Off, the agent keeps none, as one that is told its folders on every open does, and
+   * as every suite but the ones that ask for this expects: what it reports after a reopen is then what the reopen sent.
+   * What it keeps is reported only where `echoesAtCreate` has it report what it holds.
+   */
+  keepsFolders = false
+  readonly #folders = new Map<string, readonly string[]>()
+
+  /** The folders this agent holds for a conversation, as `keepsFolders` keeps them. */
+  foldersOf(id: SessionId): readonly string[] | undefined {
+    return this.#folders.get(String(id))
+  }
+
   /** Whether its conversations offer the host's Approvals control (Ask me / Allow without asking). */
   hostApprovalsOffered = false
 
@@ -712,6 +727,7 @@ export class FakeRuntime implements AgentRuntime {
     const session = new FakeSession(this, id, settings, values)
     this.sessions.set(id, session)
     this.minted.set(String(id), options.cwd)
+    if (this.keepsFolders && options.workspaceRoots) this.#folders.set(String(id), [...options.workspaceRoots])
     this.attachmentsGiven.set(String(id), options.attachments)
     this.emit({ type: 'session/started', session: session.snapshot() })
     return session
@@ -812,9 +828,12 @@ export class FakeRuntime implements AgentRuntime {
     if (options?.attachments) this.attachmentsGiven.set(String(id), options.attachments)
     // An agent that reports the folders it was opened with (`echoesAtCreate`) reports the ones a reopen hands it too, in
     // the folder it was minted in. It keeps no folders of its own across its restart, which is what a reopen is handed
-    // them for; one handed none reports none, as it always has.
-    const handed = this.echoesAtCreate && options?.workspaceRoots
-      ? { cwd: options.cwd ?? this.minted.get(String(id)) ?? SETTINGS.cwd, workspaceRoots: options.workspaceRoots } : {}
+    // them for; one handed none reports none, as it always has. One that keeps them (`keepsFolders`) finds them again
+    // where it is handed none, and holds the ones it is handed instead.
+    const roots = options?.workspaceRoots ?? (this.keepsFolders ? this.#folders.get(String(id)) : undefined)
+    if (this.keepsFolders && options?.workspaceRoots) this.#folders.set(String(id), [...options.workspaceRoots])
+    const handed = this.echoesAtCreate && roots
+      ? { cwd: options?.cwd ?? this.minted.get(String(id)) ?? SETTINGS.cwd, workspaceRoots: roots } : {}
     const session = new FakeSession(this, id, { ...SETTINGS, ...handed }, defaultValues())
     this.sessions.set(id, session)
     if (!this.minted.has(String(id))) this.minted.set(String(id), SETTINGS.cwd)
@@ -826,9 +845,11 @@ export class FakeRuntime implements AgentRuntime {
 
   async forkSession(id: SessionId, options: Partial<SessionOptions> = {}): Promise<AgentSession> {
     this.lastForkOptions = options
+    // An agent that keeps its conversations' folders (`keepsFolders`) gives a branch the folders its source held, where it is handed none.
+    const roots = options.workspaceRoots ?? (this.keepsFolders ? this.#folders.get(String(id)) : undefined)
     return this.createSession({
       cwd: options.cwd ?? this.sessions.get(id)?.settings().cwd ?? this.minted.get(String(id)) ?? '/w',
-      ...(options.workspaceRoots ? { workspaceRoots: options.workspaceRoots } : {}),
+      ...(roots ? { workspaceRoots: roots } : {}),
       ...(options.model ? { model: options.model } : {}),
       ...(options.route ? { route: options.route } : {}),
       ...(options.options ? { options: options.options } : {}),

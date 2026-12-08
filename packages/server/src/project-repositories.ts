@@ -1,6 +1,7 @@
 import { lstat, readFile, readdir, realpath } from 'node:fs/promises'
 import { basename, isAbsolute, join, relative, sep } from 'node:path'
 import type { FoundRepository, ProjectRepositories, ProjectRepository, WorkspaceFolderBinding } from '@harnessdesk/protocol'
+import { NOTHING_HERE, errnoOf } from './errno.js'
 import { pathWithin } from './path-identity.js'
 import { within, type Within } from './seat-reads.js'
 import { savedWorkspaceFolder, type StateStore, type WorkspaceRecord } from './state.js'
@@ -13,10 +14,20 @@ const SKIP = new Set(['node_modules'])
 
 const record = (value: unknown): Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
 
-/** A repository here is a folder with a `.git` directory; a `.git` file (a linked worktree or a submodule) is not one. */
-const isRepository = async (path: string): Promise<boolean> => {
-  try { return (await lstat(join(path, '.git'))).isDirectory() } catch { return false }
+/**
+ * Whether `path` is a repository, which is a folder with a `.git` directory; a `.git` file (a linked worktree or a
+ * submodule) is not one. A `.git` that is not there, or whose parent is not a folder, answers no. A disk that fails to
+ * say (a mode, a mount, an input error) is no answer, and throws, so that it is not taken for no.
+ */
+const repositoryAt = async (path: string): Promise<boolean> => {
+  try { return (await lstat(join(path, '.git'))).isDirectory() } catch (error) {
+    if (NOTHING_HERE.has(errnoOf(error))) return false
+    throw error
+  }
 }
+
+/** Whether `path` is a repository, where a disk that fails to say is taken for no: a link is refused or left out then. */
+const isRepository = (path: string): Promise<boolean> => repositoryAt(path).catch(() => false)
 
 const branchOf = async (path: string): Promise<string | null> => {
   try {
@@ -141,6 +152,15 @@ export const rememberedSpellings = (entry: WorkspaceRecord | undefined): string[
 export const openProjectLinks = (state: StateStore, remembered: readonly string[]): { anchor: string; path: string }[] =>
   linkedMembers(state).filter(({ anchor }) => remembered.some(root => samePath(root, anchor)))
 
+/**
+ * The projects the person has open (`remembered`, as `rememberedSpellings` gives them) whose links were ever decided,
+ * with none left or some: a project that had links and has none now is still a project, and a folder in it was given
+ * the links it had. A project nobody decided anything for, or one that is closed, is not among them.
+ */
+const openProjectAnchors = (state: StateStore, remembered: readonly string[]): string[] =>
+  Object.keys(record(state.state.preferences[KEY])).filter(anchor =>
+    savedMembers(state, anchor).decided && remembered.some(root => samePath(root, anchor)))
+
 /** A repository linked into a project, as it was linked (the spelling an agent is told) and where that leads now. */
 export interface ProjectRoot {
   readonly path: string
@@ -148,17 +168,27 @@ export interface ProjectRoot {
 }
 
 /**
- * Whether a linked repository is still the folder that was linked, given where its spelling leads now (`real`): the
- * folder it names itself, not another one the spelling now leads to, and still a repository, as a link must be when it
- * is saved. Anything else is left out of what the host gives an agent and admits as an open folder.
+ * Where a linked repository leads now, when it is still the folder that was linked, and `undefined` when it plainly is
+ * not: the folder it names itself, not another one the spelling now leads to, and still a repository, as a link must be
+ * when it is saved. Anything else is left out of what the host gives an agent and admits as an open folder.
  *
  * A link is kept where the repository really was when it was saved (`saveProjectRepositories`), so a spelling that now
  * leads somewhere else no longer names the folder that was linked; nor does one that was never resolved, as a backup
  * or an earlier version can hold. macOS's system folders (`/var`, `/tmp`, `/etc`) are reached under two names that are
  * one place, and count as one here, as they do wherever the host compares folders.
+ *
+ * Only a folder that is not there is an answer. The disk failing to say where a spelling leads, or whether it is a
+ * repository, throws, and is for the caller to take as no answer: a repository that could not be read is not one that
+ * is known to be gone.
  */
-const stillLinked = async (path: string, real: string): Promise<boolean> =>
-  samePath(directFolderPath(path), directFolderPath(real)) && await isRepository(real)
+const stillLinked = async (path: string, realPath: (path: string) => Promise<string>): Promise<string | undefined> => {
+  let real: string
+  try { real = await realPath(path) } catch (error) {
+    if (NOTHING_HERE.has(errnoOf(error))) return undefined
+    throw error
+  }
+  return samePath(directFolderPath(path), directFolderPath(real)) && await repositoryAt(real) ? real : undefined
+}
 
 /**
  * Reads a linked repository's folder as any open folder is read, and refuses it where it is no longer a repository,
@@ -193,6 +223,24 @@ const leads = async (path: string, lead: () => Promise<string | undefined>, dead
   return answered.settled === 'value' ? answered.value : undefined
 }
 
+/** What the host read of the project a folder is in, and how far the disk answered for it. */
+export interface ProjectRootsRead {
+  /** The repositories the project links that lie outside the folder, as it reached them: what an agent there is handed. */
+  readonly project: ProjectRoot[]
+  /**
+   * Whether the disk said all that this answer rests on: where the folder is, and for each link of its project where it
+   * leads and whether it is a repository. Where something was not read, in time or at all, `project` is what could be
+   * read and nothing of what was left out is known to be gone, so no conclusion is drawn from its being absent.
+   */
+  readonly settled: boolean
+  /**
+   * Whether the folder is in a project that the person has open and decided links for, with none left or some. Such a
+   * conversation may have been handed repositories that are not linked now, and a project that never had links, or one
+   * that is closed, is not known to have.
+   */
+  readonly anchored: boolean
+}
+
 /**
  * The repositories linked into the project that `cwd` is, or is inside, which lie outside `cwd`: the folders the host
  * gives an agent working there as its own, after its working folder. A folder that merely holds the project is not the
@@ -201,38 +249,52 @@ const leads = async (path: string, lead: () => Promise<string | undefined>, dead
  * The anchors are recorded as the host resolved them (`realPath`), so the folder and each repository are resolved the
  * same way before they are compared; a repository is answered under the spelling it was linked with. One that is not
  * still the repository that was linked (`stillLinked`), or that the disk does not answer for within `deadlineMs`, is
- * left out: nothing here waits for a volume that has stopped answering, and nothing here is refused for one. Disk is
- * not asked at all while no project has links.
+ * left out: nothing here waits for a volume that has stopped answering, and nothing here is refused for one. What is
+ * left out because the disk would not say, rather than because it plainly is not there or not a repository, is told
+ * apart: `settled` is false then. Disk is not asked at all while no open project has had its links decided.
  */
+export const readProjectRoots = async (
+  state: StateStore,
+  realPath: (path: string) => Promise<string>,
+  cwd: string,
+  deadlineMs: number = CONFINE_DEADLINE_MS,
+): Promise<ProjectRootsRead> => {
+  // A relative spelling is read against wherever the app was started, which is no folder anybody opened.
+  if (!isAbsolute(cwd)) return { project: [], settled: false, anchored: false }
+  const remembered = state.state.workspaces.flatMap(rememberedSpellings)
+  const anchors = openProjectAnchors(state, remembered)
+  if (!anchors.length) return { project: [], settled: true, anchored: false }
+  const here = await leads(cwd, () => realPath(cwd), deadlineMs)
+  if (here === undefined) return { project: [], settled: false, anchored: false }
+  const members = openProjectLinks(state, remembered).filter(({ anchor }) => pathWithin(anchor, here))
+  const found = await Promise.all(members.map(async ({ path }) => ({ path, answer: await bounded(path, () => stillLinked(path, realPath), deadlineMs) })))
+  const project: ProjectRoot[] = []
+  let settled = true
+  for (const { path, answer } of found) {
+    if (answer.settled !== 'value') settled = false
+    else if (answer.value !== undefined && !pathWithin(here, answer.value)) project.push({ path, real: answer.value })
+  }
+  return { project, settled, anchored: anchors.some(anchor => pathWithin(anchor, here)) }
+}
+
+/** The repositories a project links that an agent working in `cwd` is handed as its own (`readProjectRoots`). */
 export const projectRootsFor = async (
   state: StateStore,
   realPath: (path: string) => Promise<string>,
   cwd: string,
   deadlineMs: number = CONFINE_DEADLINE_MS,
-): Promise<ProjectRoot[]> => {
-  // A relative spelling is read against wherever the app was started, which is no folder anybody opened.
-  if (!isAbsolute(cwd)) return []
-  const links = openProjectLinks(state, state.state.workspaces.flatMap(rememberedSpellings))
-  if (!links.length) return []
-  const here = await leads(cwd, () => realPath(cwd), deadlineMs)
-  if (here === undefined) return []
-  const members = links.filter(({ anchor }) => pathWithin(anchor, here))
-  const found = await Promise.all(members.map(async ({ path }) => ({
-    path,
-    real: await leads(path, async () => {
-      const real = await realPath(path)
-      return await stillLinked(path, real) ? real : undefined
-    }, deadlineMs),
-  })))
-  return found.flatMap(({ path, real }) => real !== undefined && !pathWithin(here, real) ? [{ path, real }] : [])
-}
+): Promise<ProjectRoot[]> => (await readProjectRoots(state, realPath, cwd, deadlineMs)).project
 
 /**
- * The extra folders an agent is given in `cwd`: one rule, which a creation, a reopen and a branch all follow. They are
- * the repositories its project links (`projectRootsFor` says which), after the working folder, which an agent's
- * convention lists first, and after any a caller asked for (`given`). A repository already inside the folder is
- * reachable from it and is not repeated. Where nothing is added `roots` is `undefined`, and what the caller asked for
- * goes on as it came. `project` is the repositories that were read, which are the host's to give and no caller's.
+ * The extra folders an agent is given in `cwd`, with what was read to give them (`readProjectRoots`). A creation gives
+ * the working folder first, which an agent's convention lists first, then any a caller asked for (`given`), then the
+ * repositories its project links. A repository already inside the folder is reachable from it and is not repeated.
+ * Where nothing is added `roots` is `undefined`, and what the caller asked for goes on as it came. `project` is the
+ * repositories that were read, which are the host's to give and no caller's.
+ *
+ * A conversation opened again, or branched, is given the same repositories by the same reading, but not the same merge:
+ * folders its caller names are passed as they came and nothing is added to them (`Host#withProjectRoots`), which is
+ * narrower than a creation, and never wider.
  */
 export const projectRootsWith = async (
   state: StateStore,
@@ -240,9 +302,9 @@ export const projectRootsWith = async (
   cwd: string,
   given: readonly string[] | undefined,
   deadlineMs: number = CONFINE_DEADLINE_MS,
-): Promise<{ roots: string[] | undefined; project: readonly ProjectRoot[] }> => {
-  const project = await projectRootsFor(state, realPath, cwd, deadlineMs)
-  return { roots: project.length ? [...new Set([cwd, ...(given ?? []), ...project.map(({ path }) => path)])] : undefined, project }
+): Promise<ProjectRootsRead & { roots: string[] | undefined }> => {
+  const read = await readProjectRoots(state, realPath, cwd, deadlineMs)
+  return { ...read, roots: read.project.length ? [...new Set([cwd, ...(given ?? []), ...read.project.map(({ path }) => path)])] : undefined }
 }
 
 /** The folders in `roots` other than the working folder itself. */

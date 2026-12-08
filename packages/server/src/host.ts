@@ -3191,6 +3191,9 @@ export class Host {
               const asking = requested()
               const derived = asking ? this.#derivedRoots.get(asking) : undefined
               const askedRoots = asking?.workspaceRoots?.length ? (await this.#askedRoots(asking.workspaceRoots, asking.cwd, derived)).length : 0
+              // A branch of a restricted conversation is restricted as it is: an agent may give it what its source held, which
+              // the host cannot tell from what a caller asked for, and so fails closed.
+              const branchOfRestricted = key === 'forkSession' && this.#sessionIndex.conversations.restricted({ runtime: id, sessionId: makeSessionId(String(args[0])) })
               // A conversation opened again, or branched from another, is told its project's repositories as a new one is.
               // That is after the caller's own folders were judged, so what is added here is never taken for theirs.
               if (key === 'resumeSession' || key === 'forkSession') {
@@ -3199,8 +3202,8 @@ export class Host {
               }
               const result = await Reflect.apply(member, target, args)
               const creation = requested()
-              if (creation && (creation.route || creation.ephemeral || creation.requestedCeiling || creation.attachments || creation.runtimeServers ||
-                  creation.environment || askedRoots)) {
+              if (branchOfRestricted || (creation && (creation.route || creation.ephemeral || creation.requestedCeiling || creation.attachments || creation.runtimeServers ||
+                  creation.environment || askedRoots))) {
                 this.#sessionIndex.conversations.restrict(id, (result as AgentSession).id)
               }
               if (held) {
@@ -7912,25 +7915,37 @@ export class Host {
 
   /**
    * The options a conversation is opened again with, or branched with: the ones it came with, and its project's linked
-   * repositories as the folders it works across, by the rule a creation follows (`projectRootsWith`). An agent is told
+   * repositories as the folders it works across, read as a creation reads them (`projectRootsWith`). An agent is told
    * its folders each time a conversation is opened and keeps them only as far as it chooses to, so one opened again
    * without being told would reach its working folder alone, and the host would no longer see it holding what it gave
    * it. The links are read as they stand now: a repository linked since is among them, one unlinked since is not.
    *
-   * What comes back is `options` itself wherever nothing is to be added, and is never wider than a creation in the same
-   * folder would have given:
+   * What an agent does with a conversation's folders when it is told none is also what keeps a repository that is no
+   * longer linked: one that holds on to what it had would go on reaching every repository ever given it. So where none
+   * is linked now, a conversation that was given them is told its own folder alone, which takes the rest away. That is
+   * said only where there may be something to take away, and only where the project was read to the end:
+   * - the conversation's folder is in a project the person has open and decided links for, with none left; or
+   * - the conversation is known to hold folders beyond its own, whatever its folder is in now: the project was closed
+   *   since, or the agent added one itself, which the host cannot tell from one it gave.
+   *
+   * What comes back is `options` itself wherever nothing is to be added or taken away, and is never wider than a creation
+   * in the same folder would have given:
    * - a runtime that takes no extra folders is told none;
    * - folders the caller names are the caller's: they are passed as they came, the conversation holding them is
-   *   restricted as it always has been, and nothing is added to them;
+   *   restricted as it always has been, and nothing is added to them or taken from them. A creation, which merges the
+   *   project's repositories into them, is wider than this, and is not what a reopen or a branch follows;
    * - a conversation already restricted is opened as it was started, with the folders it persisted, whatever its
    *   project links now: the restriction records that it began with something an ordinary conversation does not (a
-   *   caller's folders among them), and not which;
-   * - a Seat, or a conversation of a Team, was never given its project's repositories, and is not by being opened again;
-   * - a conversation whose folder is not known, and a project that cannot be read in time or at all, add none:
-   *   a conversation that cannot be told its project's repositories is still opened, and holds no more than it did.
+   *   caller's folders among them), and not which. A branch of one is restricted too, since an agent may give it what
+   *   its source held: it is given its project's repositories where there are any, and is never told its own folder
+   *   alone, for what it holds beyond that may be a caller's;
+   * - a Seat, or a conversation of a Team, was never given its project's repositories, and is not by being opened again.
+   *   Nor is a branch of one, which the agent treats as the same Seat's or Team's: this is judged by the conversation
+   *   it is taken from, and nothing is added to the branch or taken from it;
+   * - a conversation whose folder is not known, and a project that cannot be read in time or at all, add none and take
+   *   none: a conversation that cannot be told its project's repositories is still opened, and holds what it did.
    *
-   * A branch is a conversation of its own, taken from another's history: it is judged as a new one is, by its folder
-   * alone, and neither the source's restriction nor its being a Seat's carries to it.
+   * A branch of any other conversation is judged as a new one is, by its folder alone.
    */
   async #withProjectRoots(runtime: AgentRuntime, key: 'resumeSession' | 'forkSession', session: SessionId,
     options: Partial<SessionOptions> | undefined): Promise<Partial<SessionOptions> | undefined> {
@@ -7938,12 +7953,18 @@ export class Host {
     if (!runtime.info.capabilities.workspaceRoots || options?.workspaceRoots?.length) return options
     const id = runtime.info.id
     try {
-      if (key === 'resumeSession' && (this.#sessionIndex.conversations.restricted({ runtime: id, sessionId: session }) ||
-          this.#indexTeamOf(id, session) || this.#evidence.seats.latestOf(id, session))) return options
-      const cwd = options?.cwd ?? this.registry.get(id, session)?.session.cwd ?? this.#sessionIndex.get(id, session)?.cwd
+      if (this.#indexTeamOf(id, session) || this.#evidence.seats.latestOf(id, session)) return options
+      const restricted = this.#sessionIndex.conversations.restricted({ runtime: id, sessionId: session })
+      if (restricted && key === 'resumeSession') return options
+      const known = this.registry.get(id, session)
+      const cwd = options?.cwd ?? known?.session.cwd ?? this.#sessionIndex.get(id, session)?.cwd
       if (!cwd) return options
-      const { roots } = await projectRootsWith(this.#state, path => this.#realPath(path), cwd, undefined)
-      return roots ? { ...options, workspaceRoots: roots } : options
+      const read = await projectRootsWith(this.#state, path => this.#realPath(path), cwd, undefined)
+      if (read.roots) return { ...options, workspaceRoots: read.roots }
+      // None is linked now. An agent that keeps what it held is told its own folder alone, where there may be something
+      // to take away and the project was read to the end: a project that could not be is not one with nothing in it.
+      if (restricted || !read.settled) return options
+      return read.anchored || extraRoots(known?.session.settings?.workspaceRoots, cwd).length ? { ...options, workspaceRoots: [cwd] } : options
     } catch (error) {
       this.#logger.warn('the repositories linked to a conversation\'s project could not be read; it was opened without them', { runtime: id, session: String(session), error: String(error) })
       return options

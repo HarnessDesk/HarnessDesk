@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import fsPromises, { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -8,6 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { AcpRuntime } from '@harnessdesk/adapter-acp'
 import { CodexRuntime } from '@harnessdesk/adapter-codex'
 import { itemId, runtimeId, turnId, type AgentSession, type RuntimeId, type Session, type SessionId, type SessionSettings, type UserContent } from '@harnessdesk/protocol'
+import { ConversationSegments } from '../src/conversation-segments.js'
 import { SeatBook } from '../src/evidence/seats.js'
 import { EvidenceStore } from '../src/evidence/store.js'
 import { Host } from '../src/host.js'
@@ -678,10 +680,13 @@ test('a fork of a conversation in a folder that is no project is given no extra 
   assert.equal(refuses.lastResumeOptions?.workspaceRoots, undefined)
 })
 
-test('a repository unlinked since a conversation was created is not handed to it when it is reopened, and with none left nothing is', async t => {
+test('a repository unlinked since a conversation was created is not handed to it when it is reopened, and with none left the agent is told its own folder alone', async t => {
   const { host, scratch, anchor, web, api, outside, takes } = await desk(t)
   const second = await library(scratch)
   await host.call('workspace/repositories/set', { root: anchor, paths: [web, api, outside, second] })
+  // An agent that keeps the folders a conversation held keeps what it is not told otherwise: a reopen that said nothing
+  // would leave it holding every repository that was ever given.
+  takes.keepsFolders = true
   takes.echoesAtCreate = true
   const original = await host.call('session/create', { runtime: takes.info.id, options: { cwd: anchor } })
   assert.deepEqual(takes.lastCreateOptions?.workspaceRoots, [anchor, outside, second])
@@ -693,8 +698,131 @@ test('a repository unlinked since a conversation was created is not handed to it
   await host.call('workspace/repositories/set', { root: anchor, paths: [web, api] })
   restart(host, takes, original.id)
   await host.call('session/resume', { runtime: takes.info.id, sessionId: original.id })
+  // None is linked now, so there is nothing to add; but the agent still holds the last it was given, and is told what it
+  // holds is its own folder.
+  assert.deepEqual(takes.lastResumeOptions?.workspaceRoots, [anchor])
+  assert.deepEqual(takes.foldersOf(original.id), [anchor])
+  assert.deepEqual(takes.sessions.get(original.id)?.settings().workspaceRoots, [anchor])
+})
+
+test('a conversation is told its own folder alone when it is opened again after the host itself restarted and its project has none left', async t => {
+  const { host, scratch, anchor, outside } = await desk(t)
+  const agent = reporting(host)
+  agent.keepsFolders = true
+  const original = await host.call('session/create', { runtime: agent.info.id, options: { cwd: anchor } })
+  assert.deepEqual(agent.foldersOf(original.id), [anchor, outside])
+  await host.call('workspace/repositories/set', { root: anchor, paths: [] })
+  // Nothing of what the conversation held is in memory here: the host knows only that its folder is in a project
+  // that was given links, and has none now.
+  await host.dispose()
+  agent.sessions.delete(original.id)
+  const second = new Host({ state: new StateStore(join(scratch, 'state', 'state.json')), logger: silent, version: 'test' })
+  second.register(agent)
+  await second.start()
+  try {
+    assert.equal(settingsOf(second, agent.info.id, original.id), undefined)
+    await second.call('session/resume', { runtime: agent.info.id, sessionId: original.id })
+    assert.deepEqual(agent.lastResumeOptions?.workspaceRoots, [anchor])
+    assert.deepEqual(agent.foldersOf(original.id), [anchor])
+  } finally { await second.dispose() }
+})
+
+test('a project that was closed no longer reaches the repositories it gave a conversation, and the agent is told its own folder alone', async t => {
+  const { host, anchor, outside } = await desk(t)
+  const agent = reporting(host)
+  agent.keepsFolders = true
+  const original = await host.call('session/create', { runtime: agent.info.id, options: { cwd: anchor } })
+  assert.deepEqual(agent.foldersOf(original.id), [anchor, outside])
+  // Closing a project keeps its links, but nothing is reached through them while it is closed: the conversation is not
+  // in a project, and what it held is known only from what it reported.
+  await host.call('workspace/forget', { path: anchor })
+  restart(host, agent, original.id)
+  await host.call('session/resume', { runtime: agent.info.id, sessionId: original.id })
+  assert.deepEqual(agent.lastResumeOptions?.workspaceRoots, [anchor])
+  assert.deepEqual(agent.foldersOf(original.id), [anchor])
+  assert.deepEqual(settingsOf(host, agent.info.id, original.id)?.workspaceRoots, [anchor])
+})
+
+test('a branch is told its own folder alone when its project no longer links what its source held, and when its project was closed', async t => {
+  const { host, anchor, outside } = await desk(t)
+  const agent = reporting(host)
+  agent.keepsFolders = true
+  const source = await host.call('session/create', { runtime: agent.info.id, options: { cwd: anchor } })
+  assert.deepEqual(agent.foldersOf(source.id), [anchor, outside])
+  await host.call('workspace/repositories/set', { root: anchor, paths: [] })
+  const unlinked = await host.call('session/fork', { runtime: agent.info.id, sessionId: source.id })
+  assert.deepEqual(agent.lastForkOptions?.workspaceRoots, [anchor])
+  assert.deepEqual(agent.foldersOf(unlinked.id), [anchor])
+  await host.call('workspace/forget', { path: anchor })
+  const closed = await host.call('session/fork', { runtime: agent.info.id, sessionId: source.id })
+  assert.deepEqual(agent.lastForkOptions?.workspaceRoots, [anchor])
+  assert.deepEqual(agent.foldersOf(closed.id), [anchor])
+})
+
+test('nothing is taken from a conversation that is in no project, however it is opened', async t => {
+  const { host, work } = await desk(t)
+  const agent = reporting(host)
+  agent.keepsFolders = true
+  // `work` holds the project and is not in it; nobody decided links for `elsewhere`, which is open as a folder.
+  const elsewhere = join(work, 'elsewhere')
+  await mkdir(elsewhere)
+  await host.call('workspace/open', { path: elsewhere })
+  for (const cwd of [work, elsewhere]) {
+    const original = await host.call('session/create', { runtime: agent.info.id, options: { cwd } })
+    restart(host, agent, original.id)
+    await host.call('session/resume', { runtime: agent.info.id, sessionId: original.id })
+    assert.equal(agent.lastResumeOptions?.workspaceRoots, undefined, `reopened in ${cwd}`)
+    await host.call('session/fork', { runtime: agent.info.id, sessionId: original.id })
+    assert.equal(agent.lastForkOptions?.workspaceRoots, undefined, `branched in ${cwd}`)
+  }
+})
+
+test('a conversation a caller asked folders for has nothing taken from it when its project has none left, nor does a branch of it', async t => {
+  const { host, work, anchor, outside } = await desk(t)
+  const agent = reporting(host)
+  agent.keepsFolders = true
+  const notes = join(work, 'notes')
+  const asked = await host.call('session/create', { runtime: agent.info.id, options: { cwd: anchor, workspaceRoots: [notes] } })
+  assert.deepEqual(agent.foldersOf(asked.id), [anchor, notes, outside])
+  await host.call('workspace/repositories/set', { root: anchor, paths: [] })
+  restart(host, agent, asked.id)
+  await host.call('session/resume', { runtime: agent.info.id, sessionId: asked.id })
+  // Which of what it holds is the caller's is not known, and what a caller asked for is not the host's to take.
+  assert.equal(agent.lastResumeOptions?.workspaceRoots, undefined)
+  assert.deepEqual(agent.foldersOf(asked.id), [anchor, notes, outside])
+  await host.call('session/fork', { runtime: agent.info.id, sessionId: asked.id })
+  assert.equal(agent.lastForkOptions?.workspaceRoots, undefined)
+})
+
+test('an agent that takes no extra folders is told nothing when its project has none left', async t => {
+  const { host, anchor, refuses } = await desk(t)
+  const original = await host.call('session/create', { runtime: refuses.info.id, options: { cwd: anchor } })
+  await host.call('workspace/repositories/set', { root: anchor, paths: [] })
+  restart(host, refuses, original.id)
+  await host.call('session/resume', { runtime: refuses.info.id, sessionId: original.id })
+  assert.equal(refuses.lastResumeOptions?.workspaceRoots, undefined)
+  await host.call('session/fork', { runtime: refuses.info.id, sessionId: original.id })
+  assert.equal(refuses.lastForkOptions?.workspaceRoots, undefined)
+})
+
+test('nothing is taken from a conversation because the disk failed for its project\'s repository, and it still opens', async t => {
+  const { host, anchor, outside, takes } = await desk(t)
+  takes.keepsFolders = true
+  takes.echoesAtCreate = true
+  const original = await host.call('session/create', { runtime: takes.info.id, options: { cwd: anchor } })
+  restart(host, takes, original.id)
+  // The repository is linked still, and the disk fails for it as a volume can while it is busy: it is not known to be gone.
+  const lstat = fsPromises.lstat
+  const hook = t.mock.method(fsPromises, 'lstat', async (...args: Parameters<typeof lstat>) => {
+    if (String(args[0]) === join(outside, '.git')) throw Object.assign(new Error('input/output error'), { code: 'EIO' })
+    return lstat(...args)
+  })
+  syncBuiltinESMExports()
+  t.after(() => { hook.mock.restore(); syncBuiltinESMExports() })
+  const reopened = await host.call('session/resume', { runtime: takes.info.id, sessionId: original.id })
+  assert.equal(reopened.id, original.id)
   assert.equal(takes.lastResumeOptions?.workspaceRoots, undefined)
-  assert.equal(takes.sessions.get(original.id)?.settings().workspaceRoots, undefined)
+  assert.deepEqual(takes.foldersOf(original.id), [anchor, outside])
 })
 
 test('a conversation a caller asked folders for is reopened as it was, with none added, and stays one that cannot be switched', async t => {
@@ -729,20 +857,36 @@ for (const mode of ['coordinated', 'direct'] as const) {
   })
 }
 
-test('a fork of a conversation a caller asked folders for is a conversation of its own, given its project\'s linked repositories and not held from other agents', async t => {
+test('a fork of a conversation a caller asked folders for is given its project\'s linked repositories, and cannot be switched, as its source cannot', async t => {
   const { host, work, anchor, outside, refuses } = await desk(t)
   const agent = reporting(host)
   const asked = await host.call('session/create', { runtime: agent.info.id, options: { cwd: anchor, workspaceRoots: [join(work, 'notes')] } })
   const fork = await host.call('session/fork', { runtime: agent.info.id, sessionId: asked.id })
+  // It is told what a new conversation in the project is told, which replaces what its source held where the agent lets it.
   assert.deepEqual(agent.lastForkOptions?.workspaceRoots, [anchor, outside])
   await until(() => settingsOf(host, agent.info.id, fork.id)?.projectRoots?.length === 1, 5_000, 'the host to judge the fork')
   assert.deepEqual(heldBeyondProject(settingsOf(host, agent.info.id, fork.id)), [])
   await host.call('session/read', { runtime: agent.info.id, sessionId: fork.id })
-  const line = await host.call('session/switchAgent', { runtime: agent.info.id, sessionId: fork.id, targetRuntime: refuses.info.id, attemptId: 'asked-fork' })
+  // What the agent reports holds nothing beyond the project's; it is the source's restriction that holds the branch.
+  await assert.rejects(host.call('session/switchAgent', { runtime: agent.info.id, sessionId: fork.id, targetRuntime: refuses.info.id, attemptId: 'asked-fork' }), /ordinary, unarchived chat/)
+  assert.equal(refuses.sessions.size, 0)
+})
+
+test('a branch of a conversation a caller asked folders for is restricted whether or not the agent reports what the branch holds, and one of an ordinary conversation is not', async t => {
+  const { host, work, anchor, takes, refuses } = await desk(t)
+  // This one reports nothing of what it holds: only what the host recorded can refuse the branch.
+  const asked = await host.call('session/create', { runtime: takes.info.id, options: { cwd: anchor, workspaceRoots: [join(work, 'notes')] } })
+  const fork = await host.call('session/fork', { runtime: takes.info.id, sessionId: asked.id })
+  assert.notEqual(fork.id, asked.id)
+  await assert.rejects(host.call('session/switchAgent', { runtime: takes.info.id, sessionId: fork.id, targetRuntime: refuses.info.id, attemptId: 'silent-fork' }), /ordinary, unarchived chat/)
+  // A branch of one that was not restricted is an ordinary conversation, whatever its folders.
+  const plain = await host.call('session/create', { runtime: takes.info.id, options: { cwd: anchor } })
+  const branch = await host.call('session/fork', { runtime: takes.info.id, sessionId: plain.id })
+  const line = await host.call('session/switchAgent', { runtime: takes.info.id, sessionId: branch.id, targetRuntime: refuses.info.id, attemptId: 'plain-fork' })
   assert.equal(line.segments.length, 2)
 })
 
-test('a Seat is not given its project\'s linked repositories by being opened again, though a branch taken from it is a conversation of its own and is', async t => {
+test('a Seat is given nothing of its project\'s linked repositories, and has none taken from it, by being opened again or branched', async t => {
   const { host, scratch, anchor, outside } = await desk(t)
   const agent = reporting(host)
   const original = await host.call('session/create', { runtime: agent.info.id, options: { cwd: anchor } })
@@ -762,11 +906,42 @@ test('a Seat is not given its project\'s linked repositories by being opened aga
     await second.call('session/resume', { runtime: agent.info.id, sessionId: original.id })
     assert.equal(agent.lastResumeOptions?.workspaceRoots, undefined)
     assert.equal(agent.sessions.get(original.id)?.settings().workspaceRoots, undefined)
-    // A branch is a person's conversation, whatever it was taken from, and is given what any conversation there is given.
+    // A branch of a Seat is still the Seat's: it keeps the ceilings and the one folder its work was given, and is not
+    // carried across repositories either.
     const fork = await second.call('session/fork', { runtime: agent.info.id, sessionId: original.id })
-    assert.deepEqual(agent.lastForkOptions?.workspaceRoots, [anchor, outside])
-    assert.deepEqual(agent.sessions.get(fork.id)?.settings().workspaceRoots, [anchor, outside])
+    assert.equal(agent.lastForkOptions?.workspaceRoots, undefined)
+    assert.equal(agent.sessions.get(fork.id)?.settings().workspaceRoots, undefined)
+    // With no repository left to give, nothing is taken from it either: the Seat is opened as it was started.
+    await second.call('workspace/repositories/set', { root: anchor, paths: [] })
+    restart(second, agent, original.id)
+    await second.call('session/resume', { runtime: agent.info.id, sessionId: original.id })
+    assert.equal(agent.lastResumeOptions?.workspaceRoots, undefined)
+    await second.call('session/fork', { runtime: agent.info.id, sessionId: original.id })
+    assert.equal(agent.lastForkOptions?.workspaceRoots, undefined)
   } finally { await second.dispose() }
+})
+
+test('a conversation of a Team is given nothing of its project\'s linked repositories, and has none taken from it, by being opened again or branched', async t => {
+  const { host, anchor, outside } = await desk(t)
+  const agent = reporting(host)
+  const original = await host.call('session/create', { runtime: agent.info.id, options: { cwd: anchor } })
+  assert.deepEqual(agent.lastCreateOptions?.workspaceRoots, [anchor, outside])
+  // It is a member of a Team, and not a Seat: only the Team's own record says so.
+  const room = await host.teamPlane.createRoom(anchor, 'Jane Doe\'s team')
+  await host.teamPlane.joinRoom(room.id, agent.info.id, String(original.id))
+  restart(host, agent, original.id)
+  await host.call('session/resume', { runtime: agent.info.id, sessionId: original.id })
+  assert.equal(agent.lastResumeOptions?.workspaceRoots, undefined)
+  const fork = await host.call('session/fork', { runtime: agent.info.id, sessionId: original.id })
+  assert.equal(agent.lastForkOptions?.workspaceRoots, undefined)
+  assert.equal(agent.sessions.get(fork.id)?.settings().workspaceRoots, undefined)
+  // With no repository left to give, nothing is taken from it either.
+  await host.call('workspace/repositories/set', { root: anchor, paths: [] })
+  restart(host, agent, original.id)
+  await host.call('session/resume', { runtime: agent.info.id, sessionId: original.id })
+  assert.equal(agent.lastResumeOptions?.workspaceRoots, undefined)
+  await host.call('session/fork', { runtime: agent.info.id, sessionId: original.id })
+  assert.equal(agent.lastForkOptions?.workspaceRoots, undefined)
 })
 
 test('a conversation whose project\'s repositories cannot be read in time is reopened with none of them, and still opens', async t => {
@@ -785,23 +960,19 @@ test('a conversation whose project\'s repositories cannot be read in time is reo
 })
 
 test('a conversation whose project\'s links cannot be derived at all is reopened with no extra folders, and still opens', async t => {
-  const { host, state, anchor, takes } = await desk(t)
+  const { host, anchor, takes } = await desk(t)
   takes.echoesAtCreate = true
   const original = await host.call('session/create', { runtime: takes.info.id, options: { cwd: anchor } })
   restart(host, takes, original.id)
-  // The remembered folders will not answer for the derivation, as a store that cannot be read would not.
-  const workspaces = state.state.workspaces
-  let refused = 0
-  Object.defineProperty(workspaces, 'flatMap', { configurable: true, value: function(this: unknown[], ...args: Parameters<unknown[]['flatMap']>) {
-    if (new Error().stack?.includes('projectRootsFor')) { refused += 1; throw new Error('the remembered folders could not be read') }
-    return Array.prototype.flatMap.apply(this, args)
-  } })
-  t.after(() => { Reflect.deleteProperty(workspaces, 'flatMap') })
+  // What the host reads about a conversation before it is told its project's repositories cannot be read, as a store
+  // that is damaged cannot. Only the reopen reads it, and the count says that it did.
+  const asked = t.mock.method(ConversationSegments.prototype, 'restricted', () => { throw new Error('the conversation store could not be read') })
+  t.after(() => asked.mock.restore())
   const reopened = await host.call('session/resume', { runtime: takes.info.id, sessionId: original.id })
   assert.equal(reopened.id, original.id)
   assert.equal(takes.lastResumeOptions?.workspaceRoots, undefined)
   assert.ok(takes.sessions.get(original.id), 'the agent opened the conversation')
-  assert.ok(refused > 0, 'the derivation was asked, and could not answer')
+  assert.ok(asked.mock.callCount() > 0, 'the host asked, and could not be answered')
 })
 
 /** What an ACP agent was sent when it opened one conversation, by the verb it came by, off its own record. */
@@ -869,4 +1040,52 @@ test('a conversation over the thread adapter is given its project\'s linked repo
   assert.deepEqual(settingsOf(host, threads.info.id, fork.id)?.workspaceRoots, [anchor, outside, added])
   await until(() => settingsOf(host, threads.info.id, fork.id)?.projectRoots?.length === 2, 5_000, 'the host to judge the fork')
   assert.deepEqual(heldBeyondProject(settingsOf(host, threads.info.id, fork.id)), [])
+})
+
+/**
+ * The scripted thread agent as the real one is for folders: it keeps each thread's in a store of its own, and a thread
+ * opened or branched with none named finds the ones it held. Under a name of its own, so that its threads are the
+ * ones the host holds under it.
+ */
+const keepingThreads = async (t: { after: (fn: () => unknown) => void }, host: Host, scratch: string): Promise<CodexRuntime> => {
+  const home = join(scratch, 'thread-keeps-home')
+  await mkdir(home, { recursive: true })
+  const group = randomUUID()
+  t.after(() => rm(join(tmpdir(), `hd-fake-codex-${group}`), { recursive: true, force: true }))
+  const threads = new CodexRuntime({
+    id: runtimeId('thread-keeps'), codexHome: home, binaryPath: THREAD_PEER,
+    env: { HARNESSDESK_CODEX_PROCESS_GROUP: group, HARNESSDESK_CODEX_GENERATION: '0' },
+  })
+  host.register(threads)
+  return threads
+}
+
+test('a thread that held its project\'s repositories is told its own folder alone when it is opened again or branched after they were unlinked', async t => {
+  const { host, scratch, anchor, outside } = await desk(t)
+  const threads = await keepingThreads(t, host, scratch)
+  const original = await host.call('session/create', { runtime: threads.info.id, options: { cwd: anchor } })
+  assert.deepEqual(settingsOf(host, threads.info.id, original.id)?.workspaceRoots, [anchor, outside])
+  await host.call('workspace/repositories/set', { root: anchor, paths: [] })
+  await host.call('session/close', { runtime: threads.info.id, sessionId: original.id })
+  await host.call('session/resume', { runtime: threads.info.id, sessionId: original.id })
+  // Told nothing, it would hold the repository still: it keeps what it was given.
+  assert.deepEqual(settingsOf(host, threads.info.id, original.id)?.workspaceRoots, [anchor])
+  // It holds nothing beyond its own folder, so there is nothing for a window to count against a switch.
+  assert.deepEqual(heldBeyondProject(settingsOf(host, threads.info.id, original.id)), [])
+  const fork = await host.call('session/fork', { runtime: threads.info.id, sessionId: original.id })
+  assert.deepEqual(settingsOf(host, threads.info.id, fork.id)?.workspaceRoots, [anchor])
+})
+
+test('a thread that held its project\'s repositories is told its own folder alone when it is opened again or branched after the project was closed', async t => {
+  const { host, scratch, anchor, outside } = await desk(t)
+  const threads = await keepingThreads(t, host, scratch)
+  const original = await host.call('session/create', { runtime: threads.info.id, options: { cwd: anchor } })
+  assert.deepEqual(settingsOf(host, threads.info.id, original.id)?.workspaceRoots, [anchor, outside])
+  // The links are kept with the project, which reaches none of them while it is closed.
+  await host.call('workspace/forget', { path: anchor })
+  await host.call('session/close', { runtime: threads.info.id, sessionId: original.id })
+  await host.call('session/resume', { runtime: threads.info.id, sessionId: original.id })
+  assert.deepEqual(settingsOf(host, threads.info.id, original.id)?.workspaceRoots, [anchor])
+  const fork = await host.call('session/fork', { runtime: threads.info.id, sessionId: original.id })
+  assert.deepEqual(settingsOf(host, threads.info.id, fork.id)?.workspaceRoots, [anchor])
 })
