@@ -288,16 +288,17 @@ const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = tru
                 )}
                 <td className={styles.code}>
                   {!inline && quote?.addNote && quotable(line) && (
-                    <Button
-                      variant="default"
-                      size="content"
-                      className={styles.noteHere}
-                      aria-label={line.newNumber === null ? `Add a note on removed line ${line.oldNumber}` : `Add a note on line ${line.newNumber}`}
-                      title="Add a note on this line for the agent"
-                      onClick={() => noteHere(index)}
-                    >
-                      <PlusIcon size={11} />
-                    </Button>
+                    <span className={styles.noteHere}>
+                      <Button
+                        variant="default"
+                        size="content"
+                        aria-label={line.newNumber === null ? `Add a note on removed line ${line.oldNumber}` : `Add a note on line ${line.newNumber}`}
+                        title="Add a note on this line for the agent"
+                        onClick={() => noteHere(index)}
+                      >
+                        <PlusIcon size={11} />
+                      </Button>
+                    </span>
                   )}
                   <span className={styles.marker}>
                     {line.kind === 'add' ? '+' : line.kind === 'remove' ? '−' : ''}
