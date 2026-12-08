@@ -534,6 +534,10 @@ export const PermissionControl = () => {
   const moved = options.find((option) => option.type === 'select' && option.recommendedValue !== undefined && option.currentValue !== option.recommendedValue)
   const first = moved ?? options[0]
   const current = preset?.name ?? (first?.type === 'select' ? (selectedChoice(first)?.label ?? (first.currentValue === first.collaboration?.planValue ? 'Permissions' : currentLabel(first))) : first?.label)
+  // What the chosen mode does, on hover: a chip reading "Auto" said nothing
+  // about what Auto lets through until the menu was opened (blind test round
+  // 6, G5). The runtime's own words, in `title` rather than a second line.
+  const meaning = preset?.description ?? (first?.type === 'select' ? selectedChoice(first)?.description : first?.description)
 
   return (
     <OptionTrack name="permissions" folded={folded} tight={tight} contentSized={!folded && !tight}>
@@ -542,7 +546,8 @@ export const PermissionControl = () => {
           fullWidth
           tightTrigger={tight}
           aria-label={`Permissions${current && current !== 'Permissions' ? ` — ${current}` : ''}`}
-          title={folded && current ? `Permissions — ${current} — what the runtime may do` : 'Permissions — what the runtime may do'}
+          title={current && current !== 'Permissions' && meaning ? `Permissions — ${current}: ${meaning}`
+            : folded && current ? `Permissions — ${current} — what the runtime may do` : 'Permissions — what the runtime may do'}
           drop="up"
           align="left"
           tone={tone}

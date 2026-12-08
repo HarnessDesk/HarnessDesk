@@ -7,6 +7,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **The permission chip says what its mode does on hover.** Pointing at **Auto** (or any mode) shows the agent's own description of it, such as what Auto lets through, without opening the menu.
 - **The Dashboard's tabs stay put while it reads.** Plans' **1 low** used to vanish during a refresh and pull Spend, Activity and Projects left under the pointer; its space is now kept.
 - **Settings › History is now Settings › Imported.** The page only ever held conversations imported from a runtime's own history, so its name sent people looking there for their own; it now says your conversations are in the sidebar under their project, and archived ones in Archive. Searching settings or ⌘K for "history" still finds it.
 - **Keyboard shortcuts opens on ⌘K.** The page listed the command palette last, below the fold; Finding things (⌘K, ⌘F, ⌘P) is now its first group.

@@ -220,7 +220,10 @@ it('keeps every Permissions description on hover, the risky ones too', () => {
   const state = { ...snapshot(), draftOptions: [permissions] }
   const store = { subscribe: () => () => {}, getSnapshot: () => state } as unknown as AppStore
   act(() => root.render(<StoreProvider store={store}><PermissionControl /></StoreProvider>))
-  act(() => container.querySelector<HTMLButtonElement>('[title="Permissions — what the runtime may do"]')!.click())
+  // The chip says on hover what the chosen mode does, before its menu is opened.
+  const chip = container.querySelector<HTMLButtonElement>('[title="Permissions — Workspace: Can work in this project."]')!
+  expect(chip).not.toBeNull()
+  act(() => chip.click())
   const menu = document.querySelector<HTMLElement>('[role="menu"]')!
   expect(menu.closest('[data-popup-kind]')?.getAttribute('data-menu-icons')).toBe('none')
   expect(menu.querySelector('[data-menu-icon]')).toBeNull()
