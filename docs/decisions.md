@@ -6807,6 +6807,8 @@ The rule stays: an unknown provider is never independent on its own. What change
 
 Asking is the caller's to opt into: the dialogs send `independent` on every dry run, and a call without it (a Lead's plan, a trigger, the command line) keeps the warning and the step's own check, unchanged, so no client that cannot show the question is left with a start it cannot answer.
 
+*Round 8 (2026-12-08).* The answer was renamed **They use different providers**: "Treat reviewer as independent" named the rule's word, not the fact the person knows. The rule and the token are unchanged; the button's hover carries the rule.
+
 Rejected: treating two different runtimes on different model families as independent when a provider is unreadable (a runtime's name decides nothing here, and a gateway can route either anywhere), and asking at the step instead of at the start (the writer's work is already paid for by then).
 
 

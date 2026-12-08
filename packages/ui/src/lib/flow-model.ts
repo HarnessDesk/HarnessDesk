@@ -70,6 +70,18 @@ export const stepName = (id: string): string => {
   return words === '' ? '' : `${words[0]!.toUpperCase()}${words.slice(1)}`
 }
 
+/**
+ * Where a dry-run problem is, for a person starting the flow: a role's path
+ * (`roles.reviewer`, `roles.reviewer.seat[0]`) reads as the role's name, and
+ * a seat as its number. Anything else is the file's own path, which an author
+ * needs and a starter rarely sees. Null when there is no role to name.
+ */
+export const flowProblemRole = (at: string): string | null => {
+  const role = /^roles\.([^.[\]]+)(?:\.seats?(?:\[(\d+)\])?)?/.exec(at)
+  if (!role) return null
+  return role[2] === undefined ? stepName(role[1]!) : `${stepName(role[1]!)} · Seat ${Number(role[2]) + 1}`
+}
+
 /** A round as wide as the list that sets it, else as many as it counts: the host's own reading. */
 const widthOf = (listed: number, count: number | undefined): number => (listed > 1 ? listed : Math.max(1, count ?? 1))
 

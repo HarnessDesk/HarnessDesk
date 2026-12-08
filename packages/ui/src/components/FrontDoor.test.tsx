@@ -288,7 +288,7 @@ it('names the first of several dry-run refusals and counts the others', async ()
 // #2316: the dry run asks once whether to treat an unreadable reviewer as independent;
 // the answer goes with every later dry run of this door, and another shape asks again.
 it('asks once whether to treat a reviewer as independent and starts only after the answer', async () => {
-  const question = 'Can’t read which provider fixer uses here, so reviewer can’t be shown to be independent of it. Treat reviewer as independent of fixer?'
+  const question = 'Can’t read which provider fixer uses here, so it can’t be shown that reviewer uses a different one. If you know it does, say so.'
   const store = new AppStore('ws://localhost:0/')
   const asked: (readonly string[] | undefined)[] = []
   requestSpy(store, {
@@ -306,12 +306,13 @@ it('asks once whether to treat a reviewer as independent and starts only after t
   await act(async () => rowFor('Review').click())
   await settle()
   expect(document.body.textContent).toContain(question)
-  // The footer names the refusal itself, and the list sits over the plan, not under its graph.
-  expect(document.getElementById('team-start-reason')?.textContent).toBe(question)
+  // The footer points at the question rather than repeating it, and the
+  // question sits over the plan, not under its graph.
+  expect(document.getElementById('team-start-reason')?.textContent).toBe('Answer “One question before it starts” first.')
   const refusal = [...document.querySelectorAll('[data-slot="banner"], [role="alert"], section, div')].find(one => one.textContent?.startsWith('One question before it starts'))!
   const plan = document.querySelector('[aria-label="Who does what"]')
   if (plan) expect(refusal.compareDocumentPosition(plan) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-  await act(async () => button('Treat reviewer as independent').click())
+  await act(async () => button('They use different providers').click())
   await settle()
   expect(asked.at(-1)).toEqual(['reviewer'])
   expect(document.body.textContent).not.toContain(question)
@@ -1976,9 +1977,9 @@ it('confirms every unreadable role separately and keeps those answers on a start
   await settle()
   await act(async () => rowFor('Review').click())
   await settle()
-  const answers = () => [...document.querySelectorAll<HTMLButtonElement>('button')].filter(one => one.textContent?.startsWith('Treat '))
+  const answers = () => [...document.querySelectorAll<HTMLButtonElement>('button')].filter(one => one.title.startsWith('Vouch that '))
   expect(answers()).toHaveLength(2)
-  await act(async () => answers().find(one => one.textContent?.includes('reviewer'))!.click())
+  await act(async () => answers().find(one => one.textContent === 'Reviewer uses a different provider')!.click())
   await settle()
   expect(asked.at(-1)).toEqual(['reviewer'])
   expect(button('Start Team').disabled).toBe(true)

@@ -179,7 +179,14 @@ export const DialogFooter = ({
   </div>
 )
 
-type DialogHeight = boolean | 'available'
+/**
+ * `true` reserves a fixed height while choices populate; `available` fills
+ * the shared ceiling; `window` keeps the content's own height but lets it
+ * grow to the window's bound (`--hd-dialog-max-height`) instead of stopping
+ * at 720px — for a form that ends in a drawing, which a short window would
+ * otherwise cut off under the footer.
+ */
+type DialogHeight = boolean | 'available' | 'window'
 
 /**
  * The application dialog pattern: Base UI owns focus, dismissal, stacking,
@@ -203,6 +210,7 @@ export const modalSurfaceClass = (size: keyof typeof DIALOG_WIDTH = 'sm', tall: 
   'flex max-h-[min(80vh,720px)] flex-col gap-0 overflow-hidden rounded-(--hd-surface-radius) bg-(--hd-surface-fill) p-0 text-(--hd-popover-foreground) shadow-(--hd-surface-shadow)',
   tall === true && 'h-[min(62vh,560px)] max-h-[min(62vh,560px)]',
   tall === 'available' && 'h-full',
+  tall === 'window' && 'max-h-(--hd-dialog-max-height)',
 )
 
 export const Dialog = ({

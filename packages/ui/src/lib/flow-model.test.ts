@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { CeilingLevel, Flow, FlowAgentRole, FlowPolicy, FlowPolicyRole, FlowPolicyRule, SeatCeiling } from '@harnessdesk/protocol'
 
-import { ceilingsOfRun, flowModel, stepName } from './flow-model'
+import { ceilingsOfRun, flowModel, flowProblemRole, stepName } from './flow-model'
 
 /**
  * What a drawing of a Flow says in words: a step's name and its one earned
@@ -39,6 +39,13 @@ describe('a step', () => {
     expect(stepName('test_review')).toBe('Test review')
     expect(stepName('back-to-build')).toBe('Back to build')
     expect(stepName('  ')).toBe('')
+  })
+
+  it('names the role a dry-run problem is about, never its key', () => {
+    expect(flowProblemRole('roles.reviewer')).toBe('Reviewer')
+    expect(flowProblemRole('roles.test_review.seat[1]')).toBe('Test review · Seat 2')
+    expect(flowProblemRole('roles.reviewer.seat')).toBe('Reviewer')
+    expect(flowProblemRole('inputs.brief')).toBeNull()
   })
 
   it('says a grant in the words the rest of the app says a ceiling in', () => {

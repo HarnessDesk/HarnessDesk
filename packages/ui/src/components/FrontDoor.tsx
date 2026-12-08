@@ -13,7 +13,7 @@ import { boundInputValues } from '../lib/shapes'
 import { workspaceFolderAt } from '../lib/chats'
 import { projectNeedsOpening } from '../lib/workspace-recovery'
 import { useSnapshot, useStore } from '../state/context'
-import { FlowPreviewReport, FlowStart, previewAgentName } from './FlowStart'
+import { FlowPreviewReport, FlowStart, IndependentAnswers, previewAgentName } from './FlowStart'
 import { TriggerCreate } from './TriggerCreate'
 
 /**
@@ -422,6 +422,9 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
     // The refusal itself, not a pointer to it: the list can sit out of view
     // under a tall plan, and a footer that says "above" sent people looking.
     // Several refusals: the first, and a count of the rest the list holds.
+    // A question is the exception: it sits right under the Flow, and
+    // repeating its paragraph here took the dialog's height from the plan.
+    : onlyAsks ? 'Answer “One question before it starts” first.'
     : errors.length ? `${errors[0]!.text.split('\n').join(' ')}${errors.length > 1 ? ` (and ${errors.length - 1} more above)` : ''}`
     : !startable ? 'Resolve the dry-run requirements first.' : null
   const choosePlainTeam = (): void => {
@@ -620,7 +623,9 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
   const budget = compiled?.format === 'agents' ? compiled.flow.budget ?? DEFAULT_FLOW_BUDGET : null
   return (
     <Dialog title={conversationReview ? 'Request independent review' : 'New Team'} titleAside={<Chip tone="neutral">{project}</Chip>}
-      size="wide" tall={pickerOpen ? 'available' : false} onClose={onClose}
+      // A chosen Flow ends in its plan: let the dialog reach the window's
+      // bound, so a short window still shows who does what (round 8).
+      size="wide" tall={pickerOpen ? 'available' : chosen ? 'window' : false} onClose={onClose}
       footer={<>
         <Button variant="default" aria-describedby={reason ? 'team-start-reason' : undefined} disabled={!canStart} onClick={() => void (plainTeam ? submitPlain() : start())}>{starting ? 'Starting…' : created ? 'Retry unfinished' : conversationReview ? 'Start review' : 'Start Team'}</Button>
         <Button variant="secondary" disabled={starting} onClick={onClose}>Cancel</Button>
@@ -706,7 +711,7 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
           </Rows></section>}
           {problem && failure(problem)}
           {/* Refusals sit over the plan they are about, never under its graph. */}
-          {errors.length > 0 && <Banner measure="container" tone={onlyAsks ? 'warning' : 'danger'} title={onlyAsks ? 'One question before it starts' : 'This will not run yet'} actions={recovery(errors.map(one => one.text).join(' ')) ?? (asks.length > 0 ? <>{asks.map(role => <Button key={role} variant="secondary" disabled={starting} onClick={() => confirmIndependent(role)}>Treat {role} as independent</Button>)}</> : undefined)}><ul>{errors.map(one => <li key={`${one.at}-${one.text}`} className="whitespace-pre-line">{one.text}</li>)}</ul></Banner>}
+          {errors.length > 0 && <Banner measure="container" tone={onlyAsks ? 'warning' : 'danger'} title={onlyAsks ? 'One question before it starts' : 'This will not run yet'} actions={recovery(errors.map(one => one.text).join(' ')) ?? (asks.length > 0 ? <IndependentAnswers roles={asks} disabled={starting} onAnswer={confirmIndependent} /> : undefined)}><ul>{errors.map(one => <li key={`${one.at}-${one.text}`} className="whitespace-pre-line">{one.text}</li>)}</ul></Banner>}
           {compiled?.format === 'legacy' && <Banner measure="container" tone="warning">Update this Flow from its Flows page before it can start a Team here.</Banner>}
           {compiled?.format === 'agents' && flow && <FlowStart root={root} onChange={() => {}} team={{ flow: compiled.flow, template: templates.current ?? compiled.flow, preview: flow, roster, vars, primary: primary?.id, disabled: starting || policyPending, editingDisabled: starting, onVar: setVar, onReadingChange: setBriefReading, onPolicy: policy => void editPolicy(policy),
             details: <>

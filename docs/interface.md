@@ -2617,8 +2617,10 @@ request and merge it after checks, or drop it.
 
 When the reviewer's provider, or the writer's, cannot be read — often because
 that agent is not signed in yet — **One question before it starts** asks once
-whether to treat the reviewer as independent of the writer, with a separate
-**Treat {role} as independent** control for each role. The question names the
+whether the reviewer uses a different provider from the writer. The answer,
+**They use different providers** (**{Role} uses a different provider** when
+several roles ask), says what the person vouches for; its hover gives the rule.
+A note that follows names the role, never its key. The question names the
 other ways out: sign the agent in, or choose a different agent for the role in
 **Who does what**. It is a warning, not a failure, and Start Team waits for
 the answer. Answering checks the

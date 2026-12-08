@@ -1,6 +1,6 @@
 import { CurrentPagePreview } from './page-preview'
 import { useMemo, useState } from 'react'
-import type { FlowEntry, FlowPolicy, FlowPreview, FlowPreviewSeat, FrontDoorPreviewInput, ShapeLayout } from '@harnessdesk/protocol'
+import type { FlowEntry, FlowPolicy, FlowPreview, FlowPreviewSeat, FlowProblem, FrontDoorPreviewInput, ShapeLayout } from '@harnessdesk/protocol'
 import { FrontDoor } from '../components/FrontDoor'
 import { Sidebar } from '../components/Sidebar'
 import { Button, Text } from '../design'
@@ -100,12 +100,21 @@ export const teamStartStore = (): AppStore => {
         } }
       }))
       // The problems list repeats a declaration's own sentence with where it is about, as the host writes both (#1582).
-      const problems: FlowPreview['problems'] = seats.flatMap(seat => (seat.attachments?.declarations ?? [])
+      const problems: FlowProblem[] = seats.flatMap(seat => (seat.attachments?.declarations ?? [])
         .filter(one => one.problem !== null).map(one => ({
           level: 'warning' as const, at: `roles.${seat.role}.seat`,
           text: `${seat.role}[${seat.index + 1}] ${one.kind === 'mcp' ? 'server' : 'skill'} “${one.name}”: ${one.problem}`,
         })))
-      const flow: FlowPreview = { token: 'synthetic-team-start', compiled: { document: { format: 'agents', flow: policy }, bindings: [], problems: [] }, seats, // hd-secrets-ok: invented preview token, never a host credential.
+      // `ask=independent`: the host could not read the reviewer's provider, so
+      // a person's dry run asks once, then notes the answer (#2316), in the
+      // host's own words.
+      if (new URLSearchParams(location.search).get('ask') === 'independent' && policy.roles.some(role => role.id === 'reviewer')) {
+        problems.push((input.independent ?? target.getSnapshot().frontDoor?.independent ?? []).includes('reviewer')
+          ? { level: 'warning', at: 'roles.reviewer', text: 'You said reviewer uses a different provider from fixer. That can’t be checked, because a provider here can’t be read.' }
+          : { level: 'error', at: 'roles.reviewer', confirm: { kind: 'independent', role: 'reviewer' },
+            text: 'Can’t read which provider Runtime 2 uses — often because it isn’t signed in yet — so it can’t be shown that reviewer uses a different one from fixer. If you know it does, say so; otherwise sign Runtime 2 in, or choose a different agent for reviewer.' })
+      }
+      const flow: FlowPreview = { token: problems.some(one => one.level === 'error') ? null : 'synthetic-team-start', compiled: { document: { format: 'agents', flow: policy }, bindings: [], problems: [] }, seats, // hd-secrets-ok: invented preview token, never a host credential.
         commands: policy.roles.flatMap(role => role.kind === 'check' ? [{ role: role.id, run: role.check.run, cwd: TEAM_ROOT, timeout: role.check.timeout, permission: 'read' as const }] : []),
         guards: [], messaging: 'board-only', problems }
       const preview = { flow, source: input.source, vars: input.vars, sentence: policy.name, goal: input.goal ?? null,

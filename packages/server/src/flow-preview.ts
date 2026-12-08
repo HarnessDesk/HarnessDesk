@@ -411,20 +411,20 @@ export class FlowPreviews {
           const noteConfirmed = (): void => {
             if (asked.has(role.id)) return
             asked.add(role.id)
-            problems.push({ level: 'warning', at: `roles.${role.id}`, text: `You chose to treat ${role.id} as independent of ${writers}, although a provider here can’t be read.` })
+            problems.push({ level: 'warning', at: `roles.${role.id}`, text: `You said ${role.id} uses a different provider from ${writers}. That can’t be checked, because a provider here can’t be read.` })
           }
           if (!canJudgeIndependence && confirmed === null) problems.push({
             level: 'warning',
             at: `roles.${role.id}`,
             text: `Can’t read which provider ${writers} uses here, so independence is checked when this step is reached.`,
           })
-          else if (!canJudgeIndependence && ask) askOnce(`Can’t read which provider ${writers} uses here — often because its agent isn’t signed in yet — so ${role.id} can’t be shown to be independent of it. If you know they use different providers, choose Treat ${role.id} as independent; otherwise sign the agent in, or choose a different agent for ${role.id}.`)
+          else if (!canJudgeIndependence && ask) askOnce(`Can’t read which provider ${writers} uses here — often because its agent isn’t signed in yet — so it can’t be shown that ${role.id} uses a different one. If you know it does, say so; otherwise sign the agent in, or choose a different agent for ${role.id}.`)
           else if (!canJudgeIndependence) noteConfirmed()
           const knownWriters = new Set<string | null>(writerProviders.length === 0 ? [null] : writerProviders)
           const warned = new Set<string>()
           const warnUnknown = (label: string) => {
             if (confirmed?.has(role.id)) return noteConfirmed()
-            if (ask) return askOnce(`Can’t read which provider ${label} uses — often because it isn’t signed in yet — so ${role.id} can’t be shown to be independent of ${writers}. If you know they use different providers, choose Treat ${role.id} as independent; otherwise sign ${label} in, or choose a different agent for ${role.id}.`)
+            if (ask) return askOnce(`Can’t read which provider ${label} uses — often because it isn’t signed in yet — so it can’t be shown that ${role.id} uses a different one from ${writers}. If you know it does, say so; otherwise sign ${label} in, or choose a different agent for ${role.id}.`)
             if (warned.has(label)) return
             warned.add(label)
             problems.push({

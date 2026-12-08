@@ -7,7 +7,7 @@ import { agentName, firstReason, fixWords, markFor, matchesAgentDefinition, reas
 import { boundInputValues } from '../lib/shapes'
 import { supportsAttemptCheck, supportsComparisonJudge, withAttemptCheck, withComparisonJudge, withReviewHandoff } from '../lib/team-start'
 import { evidenceGuardsWords, messagingWords } from '../lib/flows'
-import { flowModel, stepName } from '../lib/flow-model'
+import { flowModel, flowProblemRole, stepName } from '../lib/flow-model'
 import { useSnapshot, useStore } from '../state/context'
 import { RuntimeMark } from './BrandIcons'
 import { AgentIcon, AlertIcon, CaretIcon, CheckIcon } from './Icons'
@@ -304,11 +304,12 @@ const FlowStartContents = ({ root, disabled, onChange, initial, continues, onSta
       )}
 
       {errors.length > 0 && !legacy && (
-        <Banner tone={onlyAsks ? 'warning' : 'danger'} title={onlyAsks ? 'One question before it starts' : 'This flow will not run yet'} actions={asks.length > 0 ? <>{asks.map(role => <Button key={role} variant="secondary" disabled={disabled} onClick={() => confirmIndependent(role)}>Treat {role} as independent</Button>)}</> : undefined}>
+        <Banner tone={onlyAsks ? 'warning' : 'danger'} title={onlyAsks ? 'One question before it starts' : 'This flow will not run yet'} actions={asks.length > 0 ? <IndependentAnswers roles={asks} disabled={disabled} onAnswer={confirmIndependent} /> : undefined}>
           <NoteList>
             {errors.map((one) => (
               <li key={`${one.at}-${one.text}`} className="whitespace-pre-line">
-                <code>{one.at}</code> — {one.text}
+                {/* A question already names its role in its own words. */}
+                {one.confirm ? one.text : <ProblemLine problem={one} />}
               </li>
             ))}
           </NoteList>
@@ -484,6 +485,33 @@ const seedTitleOf = (flow: FlowPolicy, vars: Readonly<Record<string, string>>): 
   flow.seed.title.replace(/\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}/g, (_slot, name: string) =>
     vars[name]?.trim() ? vars[name]! : flow.inputs.find(input => input.id === name)?.label ?? name)
 
+/**
+ * Where a dry-run problem is. A role reads as its name, with the file's path
+ * on hover; a raw `roles.reviewer` in a sentence meant for the person
+ * starting the Run was the key, not the name (round 8).
+ */
+const ProblemLine = ({ problem }: { readonly problem: FlowProblem }) => {
+  const role = flowProblemRole(problem.at)
+  const id = /^roles\.([^.[\]]+)/.exec(problem.at)?.[1]
+  // A sentence that already names its role needs no label in front of it.
+  if (id && problem.text.toLowerCase().includes(id.toLowerCase())) return <span title={problem.at}>{problem.text}</span>
+  return <>{role ? <span title={problem.at}>{role}</span> : <code>{problem.at}</code>} — {problem.text}</>
+}
+
+/**
+ * The answer to the independence question (docs/decisions.md): an agent
+ * whose provider can't be read never counts as independent on its own, so
+ * the person vouches for it. The label says what they vouch for — that the
+ * two use different providers — and the rule behind it is the title.
+ */
+export const IndependentAnswers = ({ roles, disabled, onAnswer }: {
+  readonly roles: readonly string[]
+  readonly disabled?: boolean
+  readonly onAnswer: (role: string) => void
+}) => <>{roles.map(role => <Button key={role} variant="secondary" disabled={disabled}
+  title={`Vouch that ${role} uses a different provider from the agent whose work it checks. An agent whose provider can’t be read never counts as independent unless you say so.`}
+  onClick={() => onAnswer(role)}>{roles.length === 1 ? 'They use different providers' : `${stepName(role)} uses a different provider`}</Button>)}</>
+
 /** Facts that qualify starting a Run stay visible even when its technical report is folded. */
 const FlowPreviewNotices = ({ preview, warnings }: {
   readonly preview: FlowPreview
@@ -493,7 +521,7 @@ const FlowPreviewNotices = ({ preview, warnings }: {
     On usage-based pricing, charges include each Agent’s work throughout the Run, beyond opening its Seat.
   </Note>}
   {warnings.length > 0 && <Banner tone="warning" title="Worth reading first">
-    <NoteList>{warnings.map(one => <li key={`${one.at}-${one.text}`}><code>{one.at}</code> — {one.text}</li>)}</NoteList>
+    <NoteList>{warnings.map(one => <li key={`${one.at}-${one.text}`}><ProblemLine problem={one} /></li>)}</NoteList>
   </Banner>}
 </>
 
