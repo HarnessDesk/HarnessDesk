@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
-import { setNativeTheme } from '../lib/desktop'
+import { setNativeTheme, setWindowZoom } from '../lib/desktop'
 import { useSnapshot } from './context'
 
 /**
@@ -22,7 +22,7 @@ export type ResolvedTheme = 'light' | 'dark'
 const query = (): MediaQueryList => window.matchMedia('(prefers-color-scheme: dark)')
 
 export const useTheme = (): ResolvedTheme => {
-  const { theme: preference, palette, accent, corners, faces, look, surface, typography, preferencesLoaded, status } = useSnapshot()
+  const { theme: preference, palette, accent, corners, faces, look, surface, typography, textSize, preferencesLoaded, status } = useSnapshot()
   const faceStartup = useRef(document.body.hasAttribute('data-hd-faces-pending'))
   const [system, setSystem] = useState<ResolvedTheme>(() => (query().matches ? 'dark' : 'light'))
 
@@ -100,6 +100,12 @@ export const useTheme = (): ResolvedTheme => {
   useEffect(() => {
     setNativeTheme(preference)
   }, [preference])
+
+  // Text size zooms the whole window rather than the type tokens alone, so
+  // rows, icons and the composer's fold widths grow with the words.
+  useLayoutEffect(() => {
+    setWindowZoom(textSize)
+  }, [textSize])
 
   return resolved
 }

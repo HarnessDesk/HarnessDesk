@@ -10,6 +10,7 @@ import { unreadCount } from '../lib/inbox'
 import { SYSTEM_NOTIFICATION_KINDS, systemNotificationOn } from '../lib/system-notifications'
 import { FONT_SIZES, installedFaces, TAB_SIZES } from '../editor'
 import { formatAge } from '../lib/usage'
+import { isTextSize, TEXT_SIZES, textSizeLabel } from '../lib/text-size'
 import { AVATARS, isAvatarId, type AvatarId } from '../lib/avatars'
 import { EditorSample, ThemeCards, useResolvedDark } from './AppearancePreview'
 import {
@@ -208,6 +209,11 @@ export const AppearanceSection = () => {
             onChange={event => store.setTypography(event.target.value === 'system' ? 'system' : 'default')}>
             <option value="default">Default</option>
             <option value="system">System</option>
+          </NativeSelect>} />
+        <Row title="Text size" desc="Scales everything in the window. ⌘= and ⌘− step it; ⌘0 resets it."
+          control={<NativeSelect aria-label="Text size" value={String(snapshot.textSize)}
+            onChange={event => { const next = Number(event.target.value); if (isTextSize(next)) store.setTextSize(next) }}>
+            {TEXT_SIZES.map(size => <option key={size} value={String(size)}>{textSizeLabel(size)}</option>)}
           </NativeSelect>} />
         <Row
           title="Accent"

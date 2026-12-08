@@ -216,6 +216,15 @@ export const App = () => {
         case 'settings':
           openSettingsAt('general', null)
           return
+        case 'zoom-in':
+          store.stepTextSize(1)
+          return
+        case 'zoom-out':
+          store.stepTextSize(-1)
+          return
+        case 'zoom-reset':
+          store.stepTextSize(0)
+          return
         case 'shortcuts':
           // Help › Keyboard Shortcuts: the page that prints the table above.
           openSettingsAt('shortcuts', null)

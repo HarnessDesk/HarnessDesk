@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require('electron')
+const { contextBridge, ipcRenderer, webFrame } = require('electron')
 
 /**
  * The renderer bridge.
@@ -42,6 +42,12 @@ contextBridge.exposeInMainWorld('harnessdesk', {
   // Chromium, or the browser pane's page follows the OS instead of the app.
   setTheme: (theme) => {
     if (theme === 'light' || theme === 'dark' || theme === 'system') ipcRenderer.send('harnessdesk:set-theme', theme)
+  },
+
+  // Settings › Appearance › Text size. The page's own zoom, kept inside the
+  // range the setting offers.
+  setZoomFactor: (factor) => {
+    if (typeof factor === 'number' && Number.isFinite(factor) && factor >= 0.5 && factor <= 2) webFrame.setZoomFactor(factor)
   },
 
   /**

@@ -5,6 +5,7 @@ import { sessionVisible } from './session-visible'
 import { AdjacentReadChanges, preserveAdjacentLocal, reconcileAdjacentRead } from './adjacent-read'
 import { isChatFolder, projectActionFolder, readChatsPreferences, recentWorkspace, requiresWorkspaceOpen, workspaceFolderAt, workspaceForActions } from '../lib/chats'
 import { newSessionRootOf } from '../lib/projects'
+import { isTextSize, stepTextSize, type TextSize } from '../lib/text-size'
 import { approvalsProjectOf, draftApprovalsOf, draftApprovalsProject, draftStartFolder, hostApprovalsIn, withStartingApprovals, type HostApprovals } from '../lib/folder-approvals'
 import { canIsolateDraft, keepsWorkspacePlace } from '../lib/draft-isolation'
 import { browserProfileSession, isBrowserProfile, sessionBrowserProfile, recommendedOptionValues, refuseOptionValue, sessionModel, supersededUsageNotices, USAGE_CROSSING_KIND } from '@harnessdesk/protocol'
@@ -10246,6 +10247,7 @@ export class AppStore {
         ...(preferences['typography'] === 'system' || preferences['typography'] === 'default'
           ? { typography: preferences['typography'] }
           : {}),
+        ...(isTextSize(preferences['textSize']) ? { textSize: preferences['textSize'] } : {}),
       })
       // Usage may have arrived first; the saved rule applies to it now.
       this.#followPool(this.#snapshot.usage)
@@ -10959,6 +10961,17 @@ export class AppStore {
   setTypography(typography: AppSnapshot['typography']): void {
     this.#patch({ typography })
     void this.#writePreference({ typography }, 'The typography theme')
+  }
+
+  /** Settings › Appearance › Text size, and ⌘= / ⌘- / ⌘0. */
+  setTextSize(textSize: TextSize): void {
+    if (textSize === this.#snapshot.textSize) return
+    this.#patch({ textSize })
+    void this.#writePreference({ textSize }, 'The text size')
+  }
+
+  stepTextSize(direction: -1 | 0 | 1): void {
+    this.setTextSize(stepTextSize(this.#snapshot.textSize, direction))
   }
 
   /** Choose application artwork independently; null is an explicit reset, never legacy fallback. */

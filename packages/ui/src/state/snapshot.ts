@@ -1,4 +1,5 @@
 import { DEFAULT_DIFF_PREFS, type DiffPrefs } from '../editor'
+import { DEFAULT_TEXT_SIZE, type TextSize } from '../lib/text-size'
 import type { BrowserTileMount } from '../lib/browser-tiles'
 import type {
   DeskFeatureState,
@@ -764,6 +765,8 @@ export interface AppSnapshot {
    */
   readonly surface: 'cards' | 'sheet'
   readonly typography: 'default' | 'system'
+  /** How large the whole window draws, as a zoom factor (lib/text-size.ts). */
+  readonly textSize: TextSize
   /**
    * Tasks the person reworded, by session key. The Tasks panel is a read of
    * the conversation, so an edit is the one thing in it the transcript does
@@ -1097,6 +1100,7 @@ const EMPTY: AppSnapshot = {
   look: 'desk',
   surface: 'cards',
   typography: 'default',
+  textSize: DEFAULT_TEXT_SIZE,
   planEdits: {},
   listPrefs: { density: 'compact', agent: null, sort: 'recency', pinned: [], pinnedSessions: [], collapsed: [], panelsCollapsed: [], othersOpen: false },
   editorPrefs: DEFAULT_EDITOR_PREFS,

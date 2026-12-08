@@ -798,6 +798,11 @@ setting and account pictures. It changes the app and Dock icon only. An older
 custom profile avatar remains the app icon until an explicit choice or reset;
 legacy profile data stays stored, without Local profile controls.
 
+**Appearance › Text size** is a select under Typography: 80%, 90%, Default,
+110%, 125% and 150%. It zooms the whole window and is remembered; ⌘=, ⌘− and
+⌘0 step the same setting from anywhere, except that a focused browser pane page
+zooms itself.
+
 New local room entries carry a recorded account id and safe display name when
 known. Their recorded name stays with the message. Only an id matching the
 current signed-in account can use its current bounded picture. Other recorded
