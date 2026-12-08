@@ -81,6 +81,15 @@ const Counts = ({ added, removed }: { added: number; removed: number }) =>
   added + removed > 0 ? <ChangeStats added={added} removed={removed} /> : null
 
 interface ReviewProps { readonly root: string | null; readonly returnTo: WorkView }
+
+/** Length and a 32-bit FNV-1a hash: enough to tell one diff from the next. */
+const diffFingerprint = (diff: string | null | undefined): string | null => {
+  if (diff == null) return null
+  let hash = 0x811c9dc5
+  for (let index = 0; index < diff.length; index++) hash = Math.imul(hash ^ diff.charCodeAt(index), 0x01000193)
+  return `${diff.length}:${(hash >>> 0).toString(36)}`
+}
+
 export const ChangesReview = (props: ReviewProps) => <ReviewBody key={JSON.stringify([props.root, props.returnTo])} {...props} />
 
 const ReviewBody = ({ root, returnTo }: ReviewProps) => {
@@ -111,7 +120,10 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
   // went on showing the first commit's lines (blind test round 9, G4).
   const turn = noteKey && session ? currentTurn(session) : undefined
   const busy = noteKey !== null && session?.status?.type === 'active'
-  const read = useWorkingTree(root, staged, active, [busy, turn?.id, turn?.status, turn?.diff ?? null], !busy)
+  // The turn's diff keys the read by a fingerprint taken once per new diff,
+  // not by the text itself, which the trigger would serialize every render.
+  const diffKey = useMemo(() => diffFingerprint(turn?.diff), [turn?.diff])
+  const read = useWorkingTree(root, staged, active, [busy, turn?.id, turn?.status, diffKey], !busy)
   const git = read.git ?? null
   const treeDiff = read.diffStaged === staged ? read.treeDiff : ''
 
