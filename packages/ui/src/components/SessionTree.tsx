@@ -45,7 +45,7 @@ import { childrenOfSession } from '../lib/subagent-flow'
 
 import { agentGroups, agentKey, agentKeyOf } from '../lib/accounts'
 import { measuredSessionFolder, missingSessionFolder, sessionFolderRecord } from '../lib/session-folders'
-import { folderName, groupByProject, groupHolding, isWorktreeSession, migratedRoots, projectGroupRootOf, projectRootOf, roomGroupRootOf, seatProjectsOf, type ProjectGroup } from '../lib/projects'
+import { folderName, groupByProject, groupHolding, isWorktreeSession, migratedRoots, newSessionRootOf, projectGroupRootOf, projectRootOf, roomGroupRootOf, seatProjectsOf, type ProjectGroup } from '../lib/projects'
 import { firstAsk, indexedSessionLabel } from '../lib/sessions'
 import { recreatableWorktree } from '../lib/session-worktree'
 import { seatLabelsOf } from '../lib/seat-names'
@@ -527,7 +527,7 @@ const GroupHead = ({
         trailing={stopped ? { kind: 'mark', icon: <Dot variant="navigation" />, label: `${stopped.reason} ${stopped.nextStep}` }
           : undefined}
         action={verified && !requiresWorkspaceOpen(snapshot, actualRoot) ? { kind: 'new', label: `New session in ${group.name}`,
-          onClick: () => { void store.startSessionIn(actualRoot) } } : undefined} />
+          onClick: () => { void store.startSessionIn(current ? newSessionRootOf(snapshot.workspace, actualRoot) : actualRoot) } } : undefined} />
       <WorkspaceMenu
         group={group}
         current={current}

@@ -472,6 +472,15 @@ export const projectRootOf = (workspace: WorkspaceEntry | null | undefined): str
 }
 
 /**
+ * Where a project's "New session" starts when `workspace` is the folder open
+ * in its row: the project itself. Opening a conversation that ran in a
+ * worktree leaves the window in that worktree, and a new session from the
+ * project inheriting it was a choice nobody made.
+ */
+export const newSessionRootOf = (workspace: WorkspaceEntry | null | undefined, folder: string): string =>
+  workspace && !workspace.requiresOpen && workspace.repo?.worktree ? workspace.repo.root : folder
+
+/**
  * The row the folder you have open belongs to.
  *
  * The same answer `homeOf` gives, and it has to be: everything the list does

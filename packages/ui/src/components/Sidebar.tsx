@@ -187,7 +187,7 @@ export const Sidebar = ({
   const sessionsHead = (
     <LeftColumnNavigation>
       <LeftColumnRow label="New session" icon={<PlusIcon size={16} />}
-        disabled={!ready || !snapshot.workspace} title="Start a session here" onClick={() => store.newDraft()}
+        disabled={!ready || !snapshot.workspace} title="Start a session here" onClick={() => store.newProjectDraft()}
         menu={{ icons: 'all', label: 'More ways to start', onOpenChange: open => { if (open) { void store.loadWorktrees(); if (workspace) void store.refreshWorkspaceGit(workspace.path) } },
           content: close => <WorktreeItems close={close} onBrowseFolders={onBrowseFolders} onChoose={root => { store.returnToWork(); setTeamRoot(root) }} /> }} />
       {collaboration ? snapshot.leadAvailable && <LeadSidebarEntry selected={activeDestination === 'lead'} /> : destinations}
@@ -269,7 +269,7 @@ const WorktreeItems = ({ onChoose, close, onBrowseFolders }: { readonly onChoose
 
   return (
         <Menu close={close}>
-          <MenuItem icon={<PlusIcon size={14} />} label="New session" shortcut="⌘N" onSelect={() => { close(); store.newDraft() }} />
+          <MenuItem icon={<PlusIcon size={14} />} label="New session" shortcut="⌘N" onSelect={() => { close(); store.newProjectDraft() }} />
           <MenuItem icon={<FolderOpenIcon size={14} />} label="Open folder…" onSelect={() => { close(); onBrowseFolders() }} />
           <MenuItem icon={<TeamIcon size={14} />} label="New Team…" shortcut="⌘⇧N" {...(!teamRoot ? { disabled: 'Open a folder to start one.' } : {})} onSelect={() => { close(); if (teamRoot) onChoose(teamRoot) }} />
           {isRepo && workspace?.git?.sha === null ? (

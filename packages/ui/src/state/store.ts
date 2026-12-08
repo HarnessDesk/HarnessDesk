@@ -4,6 +4,7 @@ import type { ConversationLineage } from '@harnessdesk/protocol'
 import { sessionVisible } from './session-visible'
 import { AdjacentReadChanges, preserveAdjacentLocal, reconcileAdjacentRead } from './adjacent-read'
 import { isChatFolder, projectActionFolder, readChatsPreferences, recentWorkspace, requiresWorkspaceOpen, workspaceFolderAt, workspaceForActions } from '../lib/chats'
+import { newSessionRootOf } from '../lib/projects'
 import { approvalsProjectOf, draftApprovalsOf, draftApprovalsProject, draftStartFolder, hostApprovalsIn, withStartingApprovals, type HostApprovals } from '../lib/folder-approvals'
 import { canIsolateDraft, keepsWorkspacePlace } from '../lib/draft-isolation'
 import { browserProfileSession, isBrowserProfile, sessionBrowserProfile, recommendedOptionValues, refuseOptionValue, sessionModel, supersededUsageNotices, USAGE_CROSSING_KIND } from '@harnessdesk/protocol'
@@ -3200,6 +3201,25 @@ export class AppStore {
     // even if they hold the same conversation.
     if (wasShown && this.#snapshot.layout === before && shown()) this.newDraft()
     return opened
+  }
+
+  /**
+   * "New session" from the shell (the left column, ⌘N, the palette): a fresh
+   * draft in the project. When the window is in a linked worktree, which is
+   * where opening the last conversation left it, the draft starts from the
+   * checkout the worktree was cut from — the project itself — rather than
+   * silently in the last conversation's worktree. A worktree is still one
+   * choice away under "Work in".
+   */
+  newProjectDraft(): void {
+    const workspace = this.#snapshot.workspace
+    const here = workspace?.realPath ?? workspace?.path ?? null
+    const root = here ? newSessionRootOf(workspace, here) : null
+    if (root && root !== here && !requiresWorkspaceOpen(this.#snapshot, root)) {
+      void this.startSessionIn(root)
+      return
+    }
+    this.newDraft()
   }
 
   /** One click on a workspace group's +: that folder, a fresh draft. */

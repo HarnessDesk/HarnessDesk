@@ -182,7 +182,7 @@ export const App = () => {
           return
         }
         case 'new-session':
-          store.newDraft()
+          store.newProjectDraft()
           return
         case 'open-folder':
           setFoldersOpen(true)

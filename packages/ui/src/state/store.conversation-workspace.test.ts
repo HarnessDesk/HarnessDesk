@@ -443,3 +443,22 @@ it('opening a checkout replaces a Team room in the main pane (#2342)', async () 
 
   expect(focusedPane(store.getSnapshot().layout)?.view).toEqual({ kind: 'conversation', session: null })
 })
+
+it('starts "New session" in the project, not the worktree the last conversation left the window in', async () => {
+  const project: WorkspaceEntry = { path: '/work/storefront', name: 'storefront', lastOpenedAt: 3 }
+  open = path => path === project.path ? project : { ...TREE, path }
+  await store.openSession(sessionId('in-worktree'), { runtime: AGENT })
+  expect(store.getSnapshot().workspace?.path).toBe(TREE.path)
+  const started = vi.spyOn(store, 'startSessionIn')
+  store.newProjectDraft()
+  expect(started).toHaveBeenCalledWith('/work/storefront')
+  await vi.waitFor(() => expect(store.getSnapshot().workspace?.path).toBe(project.path))
+})
+
+it('keeps "New session" in the open folder when it is not a worktree', () => {
+  const started = vi.spyOn(store, 'startSessionIn')
+  const draft = vi.spyOn(store, 'newDraft')
+  store.newProjectDraft()
+  expect(started).not.toHaveBeenCalled()
+  expect(draft).toHaveBeenCalledOnce()
+})

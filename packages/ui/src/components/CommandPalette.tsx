@@ -353,7 +353,7 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
         icon: <PlusIcon size={14} />,
         run: () => {
           close()
-          store.newDraft()
+          store.newProjectDraft()
         },
       },
       {
