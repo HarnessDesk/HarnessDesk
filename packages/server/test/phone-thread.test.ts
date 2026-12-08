@@ -366,4 +366,9 @@ test('a write still waiting on its approval reads as a proposal, and turns into 
   const landed = at({ ...proposed, status: 'completed' }, 'completed', [])
   assert.equal((landed.turns.find(t => t.type === 'work') as Extract<typeof landed.turns[number], { type: 'work' }>).steps[0]!.title, 'Edited hi.txt')
   assert.ok(landed.turns.find(t => t.type === 'changes'))
+  // Asked before naming a file: a plain proposal, never "Wants to edit 0 files".
+  const blank = at({ ...proposed, changes: [] }, 'inProgress', [asking])
+  const work = blank.turns.find(t => t.type === 'work') as Extract<typeof blank.turns[number], { type: 'work' }>
+  assert.equal(work.steps[0]!.title, 'Wants to make changes')
+  assert.equal(work.summary, 'Wants to make changes')
 })

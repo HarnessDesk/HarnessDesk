@@ -256,6 +256,8 @@ const stepOf = (item: AgentItem, cwd: string, noteTruncated: () => void, waiting
       const target = merged.length === 1 ? basename(merged[0]!.path) : plural(merged.length, 'file')
       // A write still waiting on its approval is a proposal, not a change, as the desk's row says (#2355): no counts yet.
       if (item.status === 'inProgress' && waiting.has(id)) {
+        // Before the agent has named a file there is nothing to count: never "Wants to edit 0 files".
+        if (merged.length === 0) return step(id, 'edit', 'Wants to make changes', { files: [] })
         const created = item.changes.length > 0 && item.changes.every(change => change.kind.type === 'add')
         return step(id, 'edit', `Wants to ${created ? 'create' : 'edit'} ${target}`, { files: merged.map(file => file.path) })
       }
@@ -343,11 +345,12 @@ const summaryOf = (steps: readonly PhoneWorkStep[]): string => {
   const count = (kind: PhoneWorkStep['kind']): number => steps.filter(one => one.kind === kind).length
   // Only a landed edit carries its counts; a proposal waiting on approval is not an edit yet.
   const edited = new Set(steps.filter(one => one.kind === 'edit' && one.added !== undefined).flatMap(one => one.files)).size
-  const proposed = new Set(steps.filter(one => one.kind === 'edit' && one.added === undefined).flatMap(one => one.files)).size
+  const proposals = steps.filter(one => one.kind === 'edit' && one.added === undefined)
+  const proposed = new Set(proposals.flatMap(one => one.files)).size
   const parts = [
     count('run') > 0 ? `ran ${plural(count('run'), 'command')}` : '',
     edited > 0 ? `edited ${plural(edited, 'file')}` : '',
-    proposed > 0 ? `wants to change ${plural(proposed, 'file')}` : '',
+    proposed > 0 ? `wants to change ${plural(proposed, 'file')}` : proposals.length > 0 ? 'wants to make changes' : '',
     count('read') > 0 ? `read ${plural(count('read'), 'file')}` : '',
     count('search') > 0 ? `searched ${count('search') === 1 ? 'once' : `${count('search')} times`}` : '',
   ].filter(Boolean)
