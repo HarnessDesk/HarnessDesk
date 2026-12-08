@@ -2511,10 +2511,17 @@ const storedAgent = async (
     } catch {
       // Nothing opened yet.
     }
+    // What these tests ask of an open is the folder it was for. The record
+    // carries more (the extra directories an agent was sent, which
+    // additional-directories.test.ts reads off the same file), so only the
+    // fields `Opened` names are kept, and an open compares whole.
     return text
       .split('\n')
       .filter(Boolean)
-      .map((line) => JSON.parse(line) as Opened)
+      .map((line) => {
+        const { method, sessionId, cwd } = JSON.parse(line) as Opened
+        return { method, sessionId, cwd }
+      })
   }
   return { runtime, opened }
 }

@@ -1511,6 +1511,11 @@ export class AcpRuntime implements AgentRuntime {
               (this.#initialized?.agentCapabilities?.loadSession ?? false) ||
               Boolean(this.#initialized?.agentCapabilities?.sessionCapabilities?.resume),
             fork: Boolean(this.#initialized?.agentCapabilities?.sessionCapabilities?.fork),
+            // Extra folders ride on the open request, and only an agent that
+            // declared the capability is sent them. An object is a yes; a bare
+            // `true` or a `null` is not, so the host never attests roots the
+            // agent was not told about.
+            workspaceRoots: typeof this.#initialized?.agentCapabilities?.sessionCapabilities?.additionalDirectories === 'object' && this.#initialized?.agentCapabilities?.sessionCapabilities?.additionalDirectories !== null,
             steer: supportsSteering(this.#initialized?._meta),
             goals: supportsGoals(this.#initialized?._meta),
             // Protocol-level: `session/cancel`, plan entries and thought
@@ -3146,9 +3151,15 @@ export class AcpRuntime implements AgentRuntime {
       const environment = this.#environments.get(id)
       const ceiling = this.#readCeiling && this.#readGuardedSessions.has(session) ? { harnessdesk: { ceiling: 'read' } } : null
       const folder = this.#reopenFolder?.(id)
+      const held = session.settings()
+      const cwd = folder?.path ?? held.cwd
       return await this.#openWithTools<AcpNewSessionResult>(verb, {
         sessionId: id,
-        cwd: folder?.path ?? session.settings().cwd,
+        cwd,
+        // The same conversation keeps the extra folders it was opened with:
+        // this handle goes on reporting them, so the reopen sends them again
+        // rather than rely on the agent to have kept them across the close.
+        ...this.#additionalDirectories(cwd, held.workspaceRoots?.filter((root) => root !== held.cwd)),
         ...(environment
           ? { _meta: environmentMeta(ceiling ?? {}, environment, this.info.capabilities.sessionEnvironment) }
           : ceiling ? { _meta: ceiling } : {}),
@@ -4276,6 +4287,19 @@ export class AcpRuntime implements AgentRuntime {
     if (this.#bridgeHandles.delete(handle)) this.#config.toolServer?.onRetire?.(handle)
   }
 
+  /**
+   * The roots beyond cwd, sent only to an agent that said it accepts them.
+   * cwd is the session's own folder and never repeats; a root named twice is
+   * sent once. An agent that did not declare the capability is sent nothing,
+   * whatever the caller held, so what the session reports is only ever what
+   * the agent was actually told.
+   */
+  #additionalDirectories(cwd: string, roots: readonly string[] | undefined): { additionalDirectories?: string[] } {
+    if (!roots || !this.info.capabilities.workspaceRoots) return {}
+    const extra = [...new Set(roots.filter((root) => root !== cwd))]
+    return extra.length ? { additionalDirectories: extra } : {}
+  }
+
   async createSession(options: SessionOptions): Promise<AgentSession> {
     this.#sessionOpens++
     try { return await this.#createSession(options) } finally {
@@ -4306,8 +4330,10 @@ export class AcpRuntime implements AgentRuntime {
     const sessionMeta = Object.keys(forAgent).length > 0 || heldCeiling
       ? { harnessdesk: { ...(Object.keys(forAgent).length > 0 ? { options: forAgent } : {}), ...(heldCeiling ? { ceiling: heldCeiling } : {}) } }
       : {}
+    const extra = this.#additionalDirectories(options.cwd, options.workspaceRoots)
     const result = await this.#openWithTools<AcpNewSessionResult>('session/new', {
       cwd: options.cwd,
+      ...extra,
       // The initial values ride along in ACP's extension slot too: a bridge
       // that can only apply a control when it spawns the agent (Claude
       // Code's `--effort`) reads them here; every other agent ignores the
@@ -4324,7 +4350,8 @@ export class AcpRuntime implements AgentRuntime {
           ? { _meta: sessionMeta }
           : {}),
     }, options.attachments)
-    const session = new AcpSession(this, result, options.cwd)
+    // The session reports the roots the agent was told, and only those.
+    const session = new AcpSession(this, result, options.cwd, undefined, extra.additionalDirectories && [options.cwd, ...extra.additionalDirectories])
     // A new real open owns its identity, even if an earlier helper used it
     // for an option probe. Retire the durable mark before exposing the handle.
     this.#retireProbe(session.id)
@@ -4515,7 +4542,11 @@ export class AcpRuntime implements AgentRuntime {
       if (folder) await folder.verify()
       check()
       const cwd = folder?.path ?? source
-      const session = AcpSession.forReplay(this, id, cwd, folder?.historyCwd)
+      // The roots are the caller's to name on every open: nothing is read back
+      // from the agent, so a load or resume that names none opens the
+      // conversation in its own folder alone.
+      const extra = this.#additionalDirectories(cwd, options.workspaceRoots)
+      const session = AcpSession.forReplay(this, id, cwd, folder?.historyCwd, extra.additionalDirectories && [cwd, ...extra.additionalDirectories])
       this.#sessions.set(id, session)
       if (track) { track.replay = session; this.#trackOwnedReplay(track) }
       // An agent that keeps its conversations but cannot replay one offers
@@ -4529,6 +4560,7 @@ export class AcpRuntime implements AgentRuntime {
         const loaded = await this.#openWithTools<AcpNewSessionResult>(verb, {
           sessionId: id,
           cwd,
+          ...extra,
           ...(environment
             ? { _meta: environmentMeta(heldCeiling && this.#readCeiling ? { harnessdesk: { ceiling: heldCeiling } } : {}, environment, this.info.capabilities.sessionEnvironment) }
             : heldCeiling && this.#readCeiling ? { _meta: { harnessdesk: { ceiling: heldCeiling } } } : {}),
@@ -5712,6 +5744,12 @@ class AcpSession implements AgentSession {
   readonly runtime
   readonly #host: AcpRuntime
   readonly #cwd: string
+  /**
+   * `[cwd, ...additionalDirectories]` as the agent was told them at the open,
+   * or undefined when it was told none. ACP has no read-back for them, so this
+   * is what was sent, never what the agent did with it.
+   */
+  readonly #workspaceRoots: readonly string[] | undefined
   #declaredModes: AcpSessionModeState | null = null
   #models: AcpModelState | null
   #declaredOptions: readonly AcpConfigOption[] = []
@@ -5797,11 +5835,12 @@ class AcpSession implements AgentSession {
    */
   #reopenPhase: 'closing' | 'opening' | null = null
 
-  constructor(host: AcpRuntime, opened: AcpNewSessionResult, cwd: string, private readonly historyCwd = cwd) {
+  constructor(host: AcpRuntime, opened: AcpNewSessionResult, cwd: string, private readonly historyCwd = cwd, workspaceRoots?: readonly string[]) {
     this.#host = host
     this.id = makeSessionId(opened.sessionId)
     this.runtime = host.info.id
     this.#cwd = cwd
+    this.#workspaceRoots = workspaceRoots
     this.#modes = opened.modes ?? null
     this.#models = opened.models ?? null
     this.#configOptions = flatConfigOptions(opened.configOptions)
@@ -5812,8 +5851,8 @@ class AcpSession implements AgentSession {
    * updates that arrive are history being re-read, not work being done:
    * they fold into turns silently, and nothing is emitted to the window.
    */
-  static forReplay(host: AcpRuntime, id: SessionId, cwd: string, historyCwd?: string): AcpSession {
-    const session = new AcpSession(host, { sessionId: String(id) }, cwd, historyCwd)
+  static forReplay(host: AcpRuntime, id: SessionId, cwd: string, historyCwd?: string, workspaceRoots?: readonly string[]): AcpSession {
+    const session = new AcpSession(host, { sessionId: String(id) }, cwd, historyCwd, workspaceRoots)
     session.#replaying = true
     return session
   }
@@ -5914,7 +5953,11 @@ class AcpSession implements AgentSession {
   settings(): SessionSettings {
     const declaredModel = this.#configOptions.find((option) => option.id === 'model')
     const model = declaredModel ? modelIn(this.#configOptions) : this.#models?.currentModelId
-    return { cwd: this.#cwd, model: model ?? this.#host.agentName }
+    return {
+      cwd: this.#cwd,
+      model: model ?? this.#host.agentName,
+      ...(this.#workspaceRoots?.length ? { workspaceRoots: [...this.#workspaceRoots] } : {}),
+    }
   }
 
   /**

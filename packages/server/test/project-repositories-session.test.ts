@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
-import fsPromises, { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import fsPromises, { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { test } from 'node:test'
-import { itemId, runtimeId, turnId, type AgentSession, type RuntimeId, type Session, type SessionSettings, type UserContent } from '@harnessdesk/protocol'
+import { fileURLToPath } from 'node:url'
+import { AcpRuntime } from '@harnessdesk/adapter-acp'
+import { itemId, runtimeId, turnId, type AgentSession, type RuntimeId, type Session, type SessionId, type SessionSettings, type UserContent } from '@harnessdesk/protocol'
 import { Host } from '../src/host.js'
 import { saveProjectRepositories } from '../src/project-repositories.js'
 import { StateStore } from '../src/state.js'
@@ -128,6 +130,53 @@ test('a conversation switched to an agent that takes extra folders is given its 
   live.send = input => { sent.push(input); return send(input) }
   await host.call('turn/send', { ...active, input: typed('Carry on') })
   assert.equal(sent.length, 1)
+})
+
+const ACP_PEER = fileURLToPath(new URL('../../../adapter-acp/dist/test/fixtures/fake-acp-agent.mjs', import.meta.url))
+
+/** The extra directories an ACP agent was sent when it opened a new conversation, off its own record. */
+const sentOnNew = async (log: string, conversation: string) =>
+  (await readFile(log, 'utf8').catch(() => '')).split('\n').filter(Boolean)
+    .map(line => JSON.parse(line) as { method: string; sessionId: string; additionalDirectories: string[] | null })
+    .filter(open => open.method === 'session/new' && open.sessionId === conversation)
+    .map(open => open.additionalDirectories)
+
+test('a conversation in a project is given its linked repositories as additional directories over ACP, which it reports, and moves between agents', async t => {
+  const { host, anchor, outside, takes, refuses } = await desk(t)
+  const scratch = await mkdtemp(join(tmpdir(), 'hd-linked-acp-'))
+  t.after(() => rm(scratch, { recursive: true, force: true }))
+  const log = join(scratch, 'opens.jsonl')
+  const acp = new AcpRuntime({
+    id: 'fake-acp', name: 'Fake ACP Agent', command: process.execPath, args: [ACP_PEER],
+    env: { FAKE_ACP_ADDITIONAL_DIRECTORIES: '1', FAKE_ACP_STORE: join(scratch, 'peer.json'), FAKE_ACP_OPENS: log },
+  })
+  host.register(acp)
+  takes.echoesAtCreate = true
+  const original = await host.call('session/create', { runtime: acp.info.id, options: { cwd: anchor } })
+  // The agent is sent the repository outside the folder, and the folder it is in is not repeated.
+  assert.deepEqual(await sentOnNew(log, original.id), [[outside]])
+  // It reports what it was sent, its own folder first, and the host takes the repository to be its project's.
+  const held = (id: SessionId) => host.registry.get(acp.info.id, id)?.session.settings
+  assert.deepEqual(held(original.id)?.workspaceRoots, [anchor, outside])
+  await until(() => held(original.id)?.projectRoots !== undefined, 5_000, 'the host to judge the conversation')
+  assert.deepEqual(held(original.id)?.projectRoots, [outside])
+  // So it is an ordinary conversation, which another agent that takes extra folders can take over, and is given the same
+  // ones there...
+  const toTakes = await host.call('session/switchAgent', { runtime: acp.info.id, sessionId: original.id, targetRuntime: takes.info.id, attemptId: 'acp-to-roots' })
+  assert.equal(toTakes.segments.length, 2)
+  assert.deepEqual(takes.lastCreateOptions?.workspaceRoots, [anchor, outside])
+  // ...and back into the agent over ACP, which is sent the project's repository again and takes the first message.
+  const back = await host.call('session/switchAgent', { runtime: takes.info.id, sessionId: toTakes.segments[1]!.sessionId, targetRuntime: acp.info.id, attemptId: 'roots-to-acp' })
+  const active = back.segments[2]!
+  assert.equal(active.runtime, acp.info.id)
+  assert.deepEqual(await sentOnNew(log, active.sessionId), [[outside]])
+  const { turnId: sentTurn } = await host.call('turn/send', { ...active, input: typed('Carry on') })
+  await until(() => host.registry.get(active.runtime, active.sessionId)?.session.turns.some(turn => turn.id === sentTurn && turn.status === 'completed') === true, 10_000, 'the first message to be answered')
+  // Another conversation over ACP goes to an agent that takes no extra folders as well, which is handed none.
+  const other = await host.call('session/create', { runtime: acp.info.id, options: { cwd: anchor } })
+  const toPlain = await host.call('session/switchAgent', { runtime: acp.info.id, sessionId: other.id, targetRuntime: refuses.info.id, attemptId: 'acp-to-plain' })
+  assert.equal(toPlain.segments.length, 2)
+  assert.equal(refuses.lastCreateOptions?.workspaceRoots, undefined)
 })
 
 test('a repository linked through a link to its parent folder is given to a conversation where it really is, and does not hold it from another agent', async t => {
