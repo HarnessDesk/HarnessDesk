@@ -36,3 +36,30 @@ describe('switch admission from host snapshot facts', () => {
     expect(canSwitchConversation(emptySnapshot(), { ...session, status: { type: 'active' } })).toBe(false)
   })
 })
+
+describe('switch admission with folders beyond the working folder', () => {
+  const work = session.cwd, api = '/repo/api', notes = '/notes'
+  const holding = (workspaceRoots: readonly string[], projectRoots?: readonly string[]): Session =>
+    ({ ...session, settings: { cwd: work, model: 'm', workspaceRoots, ...(projectRoots ? { projectRoots } : {}) } })
+
+  it('offers switching when every folder beyond the working folder is one the host gave the conversation', () => {
+    expect(canSwitchConversation(emptySnapshot(), holding([work, api], [api]))).toBe(true)
+    expect(canSwitchConversation(emptySnapshot(), holding([work, api, '/repo/web'], ['/repo/web', api]))).toBe(true)
+  })
+
+  it('withholds switching while any folder beyond the working folder is one a caller asked for', () => {
+    expect(canSwitchConversation(emptySnapshot(), holding([work, notes, api], [api]))).toBe(false)
+    expect(canSwitchConversation(emptySnapshot(), holding([work, notes], []))).toBe(false)
+    // The host vouching for a folder says nothing of another that is not among the conversation's.
+    expect(canSwitchConversation(emptySnapshot(), holding([work, notes], [api]))).toBe(false)
+  })
+
+  it('withholds switching when the host has not said which of them are its own', () => {
+    expect(canSwitchConversation(emptySnapshot(), holding([work, api]))).toBe(false)
+  })
+
+  it('has nothing to ask the host about when there is no folder beyond the working folder', () => {
+    expect(canSwitchConversation(emptySnapshot(), holding([work]))).toBe(true)
+    expect(canSwitchConversation(emptySnapshot(), { ...session, settings: { cwd: work, model: 'm' } })).toBe(true)
+  })
+})

@@ -251,7 +251,8 @@ import { LibraryUpdates } from './library-updates.js'
 import { LibraryUsageReader } from './library-usage.js'
 import { McpConnectionTests } from './mcp-test.js'
 import type { Logger } from './log.js'
-import { SessionRegistry, seatedSession, seatedSettings, type SessionRecord } from './registry.js'
+import { SessionRegistry, judgedSettings, seatedSession, seatedSettings, type SessionRecord } from './registry.js'
+import { RootsJudge } from './roots-judge.js'
 import { savedWorkspaceBinding, savedWorkspaceFolder, StateStore, type ShellProjectIdentity } from './state.js'
 import { captureShellProject, isShellProjectIdentity, shellProjectUnchanged } from './shell-project.js'
 import { EditorPlane } from './editor-plane.js'
@@ -1209,6 +1210,17 @@ export class Host {
   #startCalled = false
   /** Which board a folder belongs to, cached; cleared when workspaces change. */
   readonly #boardRoots = new Map<string, string | null>()
+  /** Judges which of a conversation's extra folders the host gave it (`#givenRoots`), and has the windows told when it has. */
+  readonly #rootsJudge = new RootsJudge({
+    registry: this.registry,
+    given: (roots, cwd) => this.#givenRoots(roots, cwd),
+    tell: record => {
+      const settings = record.session.settings
+      if (settings) this.#push({ method: 'event', params: { runtime: record.runtime, event: { type: 'session/settings', sessionId: record.session.id, settings } } })
+    },
+    stopped: () => this.#disposed,
+    failed: error => this.#logger.warn('A conversation\'s extra folders could not be judged', { error: String(error) }),
+  })
   /**
    * Which repository each folder belongs to, cached for the life of the host.
    * A folder does not change repository, so this is asked once per folder
@@ -1305,7 +1317,10 @@ export class Host {
     // Settings › Mobile follows the switch, what is missing and the phone using the computer, as they change.
     const screen = options.phoneScreen
     screen?.onChange(() => void screen.state().then(state => { if (!this.#disposed) this.#push({ method: 'screen/changed', params: state }) }, () => {}))
-    this.registry.onBodyChanged(record => { if (!this.#runtimeFolds.has(recordKey(record))) this.#invalidateTranscriptCache(record) })
+    this.registry.onBodyChanged(record => {
+      if (!this.#runtimeFolds.has(recordKey(record))) this.#invalidateTranscriptCache(record)
+      this.#rootsJudge.judge(record)
+    })
     this.registry.onDeleted(record => {
       this.#transcripts.unbindBase(record.session, record.bodyGeneration)
       this.#forgetRecoveredBody(record.runtime, record.session.id, true)
@@ -7858,6 +7873,19 @@ export class Host {
   }
 
   /**
+   * The folders of a conversation, other than its working folder, that the host gave it from its project's links rather
+   * than a caller asking for them: what `#askedRoots` leaves of the rest, so the host's own refusal to carry a
+   * conversation to another agent (`#openConversationSegment`) and what it tells a window about the conversation are
+   * one rule, asked as the links stand now.
+   */
+  async #givenRoots(roots: readonly string[], cwd: string): Promise<string[]> {
+    // Held by the spelling a window reads them under: the working folder is the folder written as `cwd`, so another
+    // spelling of it is listed here, where a window would otherwise count it as an extra folder.
+    const held = new Set([cwd, ...await this.#askedRoots(roots, cwd)])
+    return roots.filter(root => !held.has(root))
+  }
+
+  /**
    * Where the renderer may read: the workspaces the user opened and the
    * working directories of sessions it is looking at. Everything else is
    * refused before any reader is asked.
@@ -7915,6 +7943,12 @@ export class Host {
     this.#boardRoots.clear()
     this.#topLevels.clear()
     void this.#watchProjects()
+    this.#rejudgeRoots()
+  }
+
+  /** Which repositories are a project's may have changed, and with them which folders a conversation was given from it. */
+  #rejudgeRoots(): void {
+    for (const record of this.registry.all()) this.#rootsJudge.judge(record, true)
   }
 
   /** A first local action can restore the latest direct folder before any window asks for its recents. */
@@ -8811,6 +8845,7 @@ export class Host {
     // only `workspace/open` was clearing this. A folder that resolved to no
     // board — or to a parent of the one just opened — must resolve again.
     this.#boardRoots.clear()
+    this.#rejudgeRoots()
     // A fresh explicit open can bind the same spelling to a different folder.
     // Its Git facts must share the captured physical destination as well.
     const git = await gitService.status(realPath)
@@ -12713,7 +12748,8 @@ export class Host {
     const turns = this.#transcripts.readRetainedTurnsAtBase(record.runtime, record.session.id, descriptor.durableIdentity)
     if (!turns || createHash('sha256').update(canonicalTranscriptBody(turns).canonical).digest('hex') !== descriptor.identity) return false
     let recovered: Session
-    try { recovered = overlay.materialize({ ...base, turns, itemsLoaded: true }) }
+    // What the host holds of the folders is laid over a body rebuilt from a stored base, as over one a runtime announced.
+    try { recovered = seatedSession(overlay.materialize({ ...base, turns, itemsLoaded: true }), record.seatedAs, record.rootsJudged) }
     catch { return false }
     const { historyPending: _pending, ...complete } = recovered
     record.session = complete
@@ -13089,9 +13125,11 @@ export class Host {
        re-announcing its settings, or its whole session, knows nothing of it —
        or echoes back what a renderer patched in — and a window folding that
        event would lose the record the host kept, or take one it never made.
-       So it goes out as the host holds it (`seatedSettings`). */
+       The same goes for which of its extra folders the host gave it, which
+       only the host judges. So it goes out as the host holds it
+       (`seatedSettings`, `judgedSettings`). */
     if (event.type === 'session/settings') {
-      const settings = seatedSettings(event.settings, record?.seatedAs ?? null)
+      const settings = judgedSettings(seatedSettings(event.settings, record?.seatedAs ?? null), record?.rootsJudged ?? null)
       if (settings !== event.settings) outgoing = { ...event, settings }
     }
     if (event.type === 'session/started') {

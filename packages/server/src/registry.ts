@@ -130,6 +130,12 @@ export interface SessionRecord {
    */
   seatedAs: SeatedAs | null
   /**
+   * Which of the conversation's extra folders the host judged to be its own, for the folders it judged
+   * (`judgedSettings`). Beside the session for the same reason `seatedAs` is: a runtime re-announcing its settings has
+   * never heard of it, and is laid back over them on every fold. `null` until the host has judged.
+   */
+  rootsJudged: JudgedRoots | null
+  /**
    * The Seat this conversation's attachments were frozen under, when it has
    * one — kept beside the session for the same reason `seatedAs` is: a
    * runtime re-announcing its settings has never heard of it, and folding a
@@ -232,10 +238,44 @@ export const seatedSettings = (settings: SessionSettings, seated: SeatedAs | nul
   return theirs
 }
 
-/** `seatedSettings`, on a whole session. One without settings has nothing to lay it over yet. */
-export const seatedSession = (session: Session, seated: SeatedAs | null): Session => {
+/**
+ * The host's judgement of a conversation's extra folders: which of `workspaceRoots` it gave the conversation itself, and
+ * which it did not, as asked of it for these folders, in this working folder.
+ */
+export interface JudgedRoots {
+  readonly cwd: string
+  readonly workspaceRoots: readonly string[]
+  /** Of `workspaceRoots`, the folders other than `cwd` that the host did not take from a caller. */
+  readonly projectRoots: readonly string[]
+}
+
+const sameList = (a: readonly string[] | undefined, b: readonly string[] | undefined): boolean =>
+  a === b || a !== undefined && b !== undefined && a.length === b.length && a.every((entry, at) => entry === b[at])
+
+/** Whether a judgement was made of the folders these settings name, in the working folder they name. */
+export const judgementHolds = <J extends Pick<JudgedRoots, 'cwd' | 'workspaceRoots'>>(judged: J | null | undefined, settings: SessionSettings): judged is J =>
+  judged != null && settings.cwd === judged.cwd && sameList(settings.workspaceRoots, judged.workspaceRoots)
+
+/**
+ * Settings with the host's judgement of their extra folders laid over them — and nobody else's.
+ *
+ * `projectRoots` is the host's to write. A runtime that re-announces its settings drops it, and a caller can name it in
+ * a patch that a runtime echoes back, or in the options it opens a conversation with. So it is put back from the
+ * judgement after every fold, and taken off a conversation the host has not judged: when it is there, it is the host's.
+ * The judgement was of these folders in this working folder, so it is laid over only settings that still name exactly
+ * those; any others are folders it has not seen, and are left without it until it has.
+ */
+export const judgedSettings = (settings: SessionSettings, judged: JudgedRoots | null): SessionSettings => {
+  if (judgementHolds(judged, settings)) return sameList(settings.projectRoots, judged.projectRoots) ? settings : { ...settings, projectRoots: judged.projectRoots }
+  if (settings.projectRoots === undefined) return settings
+  const { projectRoots: _theirs, ...rest } = settings
+  return rest
+}
+
+/** `seatedSettings` and `judgedSettings`, on a whole session. One without settings has nothing to lay them over yet. */
+export const seatedSession = (session: Session, seated: SeatedAs | null, judged: JudgedRoots | null = null): Session => {
   if (!session.settings) return session
-  const settings = seatedSettings(session.settings, seated)
+  const settings = judgedSettings(seatedSettings(session.settings, seated), judged)
   return settings === session.settings ? session : { ...session, settings }
 }
 
@@ -399,6 +439,7 @@ export class SessionRegistry {
       existing.session = seatedSession(
         mergeRead(existing.session, this.#settle(existing, session), (turn) => existing.watched.has(turn.id)),
         existing.seatedAs,
+        existing.rootsJudged,
       )
       if (live) {
         existing.live = live
@@ -457,10 +498,11 @@ export class SessionRegistry {
       get tasks() { return heldTasks },
       set tasks(next: readonly BackgroundTask[]) { if (heldTasks !== next) { heldTasks = next; bodyRevision++; registry.#bodyChanged?.(record) } },
       seatedAs: this.#restore?.(session.runtime, session.id) ?? null,
+      rootsJudged: null,
       attachmentSeat: null,
       shellCheckout: null,
     }
-    record.session = seatedSession(this.#settle(record, inherited), record.seatedAs)
+    record.session = seatedSession(this.#settle(record, inherited), record.seatedAs, record.rootsJudged)
     this.#records.set(sessionKey(session.runtime, session.id), record)
     if (live) this.#liveChanged?.(null, live)
     return record
@@ -764,7 +806,7 @@ export class SessionRegistry {
       else this.#pendingNotices.keep(runtime, event)
       return undefined
     }
-    record.session = seatedSession(reduceSession(record.session, event), record.seatedAs)
+    record.session = seatedSession(reduceSession(record.session, event), record.seatedAs, record.rootsJudged)
     return record
   }
 
@@ -782,8 +824,36 @@ export class SessionRegistry {
     if (!record) throw new Error(`No conversation ${id} is open to be seated.`)
     record.seatedAs = seated
     const settings = record.session.settings ?? record.live?.settings()
-    record.session = seatedSession(settings ? { ...record.session, settings } : record.session, seated)
+    record.session = seatedSession(settings ? { ...record.session, settings } : record.session, seated, record.rootsJudged)
     return record
+  }
+
+  /**
+   * Records the host's judgement of a conversation's extra folders, and lays it over its settings from here on. It is
+   * recorded only while the conversation still has the folders it was made of: one made of others (the conversation
+   * moved on while the disk was asked) is of a conversation that is gone, and would displace the judgement of the one
+   * that is here. Answers whether what the conversation says of itself changed, which the caller tells the windows
+   * holding it.
+   */
+  judgeRoots(record: SessionRecord, judged: JudgedRoots): boolean {
+    const settings = record.session.settings
+    if (!settings || !judgementHolds(judged, settings)) return false
+    record.rootsJudged = judged
+    const next = seatedSession(record.session, record.seatedAs, judged)
+    if (next === record.session) return false
+    record.session = next
+    return true
+  }
+
+  /**
+   * Drops what the host judged of a conversation's extra folders, for when it can no longer stand for them: the
+   * conversation says nothing of them again, and nothing is laid over what a runtime announces until they are judged
+   * afresh.
+   */
+  forgetRootsJudged(record: SessionRecord): void {
+    record.rootsJudged = null
+    const next = seatedSession(record.session, record.seatedAs, null)
+    if (next !== record.session) record.session = next
   }
 
   /**

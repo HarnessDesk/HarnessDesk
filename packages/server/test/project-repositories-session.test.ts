@@ -3,12 +3,14 @@ import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
-import { runtimeId, type UserContent } from '@harnessdesk/protocol'
+import { itemId, runtimeId, turnId, type RuntimeId, type Session, type SessionSettings, type UserContent } from '@harnessdesk/protocol'
 import { Host } from '../src/host.js'
 import { saveProjectRepositories } from '../src/project-repositories.js'
 import { StateStore } from '../src/state.js'
+import { TranscriptStore } from '../src/transcripts.js'
+import { directFolderPath } from '../src/workspace.js'
 import { FakeRuntime } from './fixtures/fake-runtime.js'
-import { silent } from './fixtures/harness.js'
+import { silent, until } from './fixtures/harness.js'
 import { makeRepo } from './fixtures/provenance-repo.js'
 
 /**
@@ -16,8 +18,8 @@ import { makeRepo } from './fixtures/provenance-repo.js'
  * folder open as a project: two repositories inside it and one outside it, all three linked. `work` holds the
  * project, and is not itself one.
  */
-const desk = async (t: { after: (fn: () => unknown) => void }) => {
-  const scratch = await mkdtemp(join(tmpdir(), 'hd-linked-session-'))
+const desk = async (t: { after: (fn: () => unknown) => void }, base: string = tmpdir()) => {
+  const scratch = await mkdtemp(join(base, 'hd-linked-session-'))
   const work = join(scratch, 'work')
   const anchor = join(work, 'acme')
   const web = join(anchor, 'web'), api = join(anchor, 'api')
@@ -242,4 +244,145 @@ test('a project remembered only by its path carries its links, as it admits them
   assert.deepEqual(takes.lastCreateOptions?.workspaceRoots, [named, outside.dir])
   // The host admits the linked repository as an open folder under the same record.
   assert.ok(await host.call('git/status', { root: outside.dir }))
+})
+
+/**
+ * What the host told every window of a conversation's settings, in order. Only what it said of this runtime's
+ * conversations: the fake claims one runtime id on every session it announces, so the host also holds each
+ * conversation under that id, and says as much of that copy as of the one a window would be holding.
+ */
+const heardSettings = (host: Host, runtime: RuntimeId) => {
+  const all: { id: string; settings: SessionSettings }[] = []
+  host.addBroadcaster(notification => {
+    if (notification.method === 'event' && notification.params.runtime === runtime && notification.params.event.type === 'session/settings') {
+      all.push({ id: String(notification.params.event.sessionId), settings: notification.params.event.settings })
+    }
+  })
+  const latest = (id: string) => all.findLast(heard => heard.id === id)?.settings
+  return { all, latest }
+}
+
+test('a conversation is told which of its extra folders its project gave it, and a folder a caller asked for is not among them', async t => {
+  const { host, work, anchor, outside, takes } = await desk(t)
+  const heard = heardSettings(host, takes.info.id)
+  takes.echoesAtCreate = true
+  const notes = join(work, 'notes')
+  const own = await host.call('session/create', { runtime: takes.info.id, options: { cwd: anchor } })
+  // A caller that names a folder, and says it is the project's own, has said nothing the host believes.
+  const asked = await host.call('session/create', { runtime: takes.info.id, options: { cwd: anchor, workspaceRoots: [notes], projectRoots: [notes] } })
+  await until(() => Boolean(heard.latest(own.id)?.projectRoots && heard.latest(asked.id)?.projectRoots), 5_000, 'the host to judge both conversations')
+  assert.deepEqual(heard.latest(own.id)?.workspaceRoots, [anchor, outside])
+  assert.deepEqual(heard.latest(own.id)?.projectRoots, [outside])
+  assert.deepEqual(heard.latest(asked.id)?.workspaceRoots, [anchor, notes, outside])
+  assert.deepEqual(heard.latest(asked.id)?.projectRoots, [outside])
+  // A window that opens either later is given what the host holds, which is the same.
+  for (const id of [own.id, asked.id]) assert.deepEqual(host.registry.get(takes.info.id, id)?.session.settings?.projectRoots, [outside])
+  assert.ok(heard.all.every(({ settings }) => !settings.projectRoots?.includes(notes)))
+})
+
+test('an ordinary conversation has no folder to be told of, and one holding only a caller\'s folder is told none is the project\'s', async t => {
+  const { host, work, takes } = await desk(t)
+  const heard = heardSettings(host, takes.info.id)
+  takes.echoesAtCreate = true
+  const notes = join(work, 'notes'), elsewhere = join(work, 'elsewhere')
+  await mkdir(elsewhere)
+  const plain = await host.call('session/create', { runtime: takes.info.id, options: { cwd: elsewhere } })
+  // Outside the project, a folder that is asked for is the only one beyond the working folder.
+  const asked = await host.call('session/create', { runtime: takes.info.id, options: { cwd: elsewhere, workspaceRoots: [notes] } })
+  await until(() => Boolean(heard.latest(asked.id)?.projectRoots), 5_000, 'the host to judge the conversation')
+  assert.deepEqual(heard.latest(asked.id)?.projectRoots, [])
+  assert.equal(heard.latest(plain.id)?.projectRoots, undefined)
+  assert.equal(host.registry.get(takes.info.id, plain.id)?.session.settings?.projectRoots, undefined)
+})
+
+// The system's own spelling of a temporary folder differs from the one it is reached by (`/tmp` and `/private/tmp`).
+test('the working folder under its other spelling is told with the project\'s folders, as a window counts it as an extra folder', { skip: process.platform !== 'darwin' }, async t => {
+  const { host, anchor, outside, takes, refuses } = await desk(t, '/tmp')
+  const heard = heardSettings(host, takes.info.id)
+  takes.echoesAtCreate = true
+  const other = directFolderPath(anchor)
+  assert.notEqual(other, anchor)
+  const original = await host.call('session/create', { runtime: takes.info.id, options: { cwd: anchor, workspaceRoots: [other] } })
+  await until(() => Boolean(heard.latest(original.id)?.projectRoots), 5_000, 'the host to judge the conversation')
+  assert.deepEqual(heard.latest(original.id)?.workspaceRoots, [anchor, other, outside])
+  // A window compares spellings as text, so the folder it would count beyond the working one is told as the host's;
+  // the host does not hold it against the conversation either, and carries it to an agent that takes no extra folders.
+  assert.deepEqual(heard.latest(original.id)?.projectRoots, [other, outside])
+  const line = await host.call('session/switchAgent', { runtime: takes.info.id, sessionId: original.id, targetRuntime: refuses.info.id, attemptId: 'alias' })
+  assert.equal(line.segments.length, 2)
+})
+
+test('a repository unlinked after a conversation began is no longer told as the project\'s, and is again once it is linked', async t => {
+  const { host, anchor, web, api, outside, takes } = await desk(t)
+  const heard = heardSettings(host, takes.info.id)
+  takes.echoesAtCreate = true
+  const original = await host.call('session/create', { runtime: takes.info.id, options: { cwd: anchor } })
+  await until(() => heard.latest(original.id)?.projectRoots?.length === 1, 5_000, 'the host to judge the conversation')
+  await host.call('workspace/repositories/set', { root: anchor, paths: [web, api] })
+  await until(() => heard.latest(original.id)?.projectRoots?.length === 0, 5_000, 'the host to judge again once a repository was unlinked')
+  assert.deepEqual(host.registry.get(takes.info.id, original.id)?.session.settings?.projectRoots, [])
+  await host.call('workspace/repositories/set', { root: anchor, paths: [web, api, outside] })
+  await until(() => heard.latest(original.id)?.projectRoots?.length === 1, 5_000, 'the host to judge again once it was linked')
+  assert.deepEqual(heard.latest(original.id)?.projectRoots, [outside])
+})
+
+test('a folder an agent reports as the project\'s is not told as the project\'s unless the project links it', async t => {
+  const { host, anchor, outside, takes } = await desk(t)
+  const heard = heardSettings(host, takes.info.id)
+  takes.echoesAtCreate = true
+  const original = await host.call('session/create', { runtime: takes.info.id, options: { cwd: anchor } })
+  await until(() => heard.latest(original.id)?.projectRoots?.length === 1, 5_000, 'the host to judge the conversation')
+  // The agent now holds a folder nobody linked, and says that it is the project's.
+  await takes.sessions.get(original.id)!.updateSettings({ workspaceRoots: [anchor, outside, '/'], projectRoots: [outside, '/'] })
+  await until(() => heard.latest(original.id)?.workspaceRoots?.includes('/') === true && heard.latest(original.id)?.projectRoots?.length === 1, 5_000, 'the host to judge the folders as they now are')
+  assert.deepEqual(heard.latest(original.id)?.projectRoots, [outside])
+  assert.ok(heard.all.every(({ settings }) => !settings.projectRoots?.includes('/')))
+})
+
+test('a project forgotten and then opened again is told as the project\'s of the folders it linked, as it was before', async t => {
+  const { host, anchor, outside, takes } = await desk(t)
+  const heard = heardSettings(host, takes.info.id)
+  takes.echoesAtCreate = true
+  const original = await host.call('session/create', { runtime: takes.info.id, options: { cwd: anchor } })
+  await until(() => heard.latest(original.id)?.projectRoots?.length === 1, 5_000, 'the host to judge the conversation')
+  await host.call('workspace/forget', { path: anchor })
+  await until(() => heard.latest(original.id)?.projectRoots?.length === 0, 5_000, 'the host to judge again once the project was forgotten')
+  // The links were kept with the project, and count again when the person opens it.
+  await host.call('workspace/open', { path: anchor })
+  await until(() => heard.latest(original.id)?.projectRoots?.length === 1, 5_000, 'the host to judge again once the project was opened')
+  assert.deepEqual(heard.latest(original.id)?.projectRoots, [outside])
+})
+
+test('a conversation whose history was rebuilt from what was stored is still told which of its folders its project gave it', async t => {
+  const { host, anchor, outside, takes } = await desk(t)
+  const heard = heardSettings(host, takes.info.id)
+  takes.echoesAtCreate = true
+  const fresh = await host.call('session/create', { runtime: takes.info.id, options: { cwd: anchor } })
+  await until(() => heard.latest(fresh.id)?.projectRoots?.length === 1, 5_000, 'the host to judge the conversation')
+  const started: Session[] = []
+  host.addBroadcaster(notification => {
+    if (notification.method === 'event' && notification.params.runtime === takes.info.id && notification.params.event.type === 'session/started') started.push(notification.params.event.session)
+  })
+  // A stored body for it, then the body let go, so that what arrives next is held beside it until the body can be read.
+  const body: Session = { runtime: takes.info.id, id: fresh.id, cwd: anchor, createdAt: 1, updatedAt: 1, status: { type: 'idle' }, itemsLoaded: true,
+    settings: { cwd: anchor, model: 'm', workspaceRoots: [anchor, outside] },
+    turns: [{ id: turnId('one'), status: 'completed', items: [{ id: itemId('i'), type: 'assistantMessage', text: 'saved' }] }] }
+  const record = host.registry.upsert(body, null)
+  await host.call('session/close', { runtime: body.runtime, sessionId: body.id })
+  assert.equal(record.session.itemsLoaded, false)
+  let unavailable = true
+  const read = TranscriptStore.prototype.readRetainedTurnsAtBase
+  t.mock.method(TranscriptStore.prototype, 'readRetainedTurnsAtBase', function(this: TranscriptStore, ...args: Parameters<typeof read>) {
+    return unavailable ? null : read.apply(this, args)
+  })
+  const item = { id: itemId('late'), type: 'assistantMessage' as const, text: '' }
+  takes.emit({ type: 'item/started', sessionId: body.id, turnId: turnId('one'), item })
+  assert.equal(record.transcriptIncomplete, true)
+  unavailable = false
+  takes.emit({ type: 'item/completed', sessionId: body.id, turnId: turnId('one'), item: { ...item, text: 'later' } })
+  assert.equal(record.transcriptIncomplete, false)
+  assert.ok(record.session.itemsLoaded)
+  // Held and told alike, for the folders it still names.
+  assert.deepEqual(record.session.settings?.projectRoots, [outside])
+  assert.deepEqual(started.findLast(session => session.id === body.id)?.settings?.projectRoots, [outside])
 })
