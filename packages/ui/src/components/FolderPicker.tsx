@@ -9,9 +9,10 @@ import {
   Button,
   Dialog,
   EmptyState,
-  FormStack,
   Input,
   NavigationList,
+  Toolbar,
+  ToolbarGap,
 } from '../design'
 import { useSnapshot, useStore } from '../state/context'
 import { FolderIcon } from './Icons'
@@ -138,14 +139,17 @@ export const FolderPicker = ({ onClose, onChoose, title = 'Choose a project fold
       </BreadcrumbList>
     </Breadcrumb>
   )
-  const prelude = <FormStack>
+  // The path and its filter share one bar, so the list keeps every row of
+  // height it had: a short window still shows folders to click.
+  const prelude = <Toolbar>
     {location}
-    <Input aria-label="Filter folders" placeholder="Filter folders" value={filter} autoFocus
+    <ToolbarGap />
+    <Input aria-label="Filter folders" placeholder="Filter folders" value={filter} measure="name" controlSize="compact"
       onInput={event => setFilter(event.currentTarget.value)}
       onKeyDown={event => {
         if (event.key === 'Enter' && shown.length === 1) { event.preventDefault(); browse(shown[0]!.path) }
       }} />
-  </FormStack>
+  </Toolbar>
 
   return (
     <Dialog
