@@ -26,7 +26,7 @@ import {
 
 import { createChatFolder, rememberChatFolder } from '../chats.js'
 import * as gitOps from '../git-ops.js'
-import { projectRootsFor, type ProjectRoot } from '../project-repositories.js'
+import { projectRootsWith } from '../project-repositories.js'
 import { resumeSeatSession } from '../session-resume.js'
 import { OpenUnavailableError } from '../open-coordinator.js'
 import { laneEnvironmentFor } from '../goals/lane-environment.js'
@@ -168,18 +168,6 @@ export const archiveConversation = async (ctx: HostContext, params: { runtime: R
   return warning ? { warning } : null
 }
 
-/**
- * A conversation in a project's folder, or inside it, can reach every repository linked into the project: the agent is
- * told them as extra roots, after its own folder, which its convention lists first (`projectRootsFor` says which
- * repositories those are). A repository already inside the folder is reachable from it and is not repeated. Where
- * nothing is added `roots` is `undefined`, and what the caller asked for goes on as it came. `project` is the
- * repositories that were read, which are the host's to give and no caller's.
- */
-const rootsWithProject = async (ctx: HostContext, cwd: string, given: readonly string[] | undefined): Promise<{ roots: string[] | undefined; project: readonly ProjectRoot[] }> => {
-  const project = await projectRootsFor(ctx.state, path => ctx.workspaces.realPath(path), cwd)
-  return { roots: project.length ? [...new Set([cwd, ...(given ?? []), ...project.map(({ path }) => path)])] : undefined, project }
-}
-
 /** Shared allocation path; the optional receipt is host-only and marks the runtime effect. */
 export async function createConversation(ctx: HostContext, params: HostParams<'session/create'>, effectStarted?: () => void,
   /** The handle the creation attached, handed over the moment it is attached, before any later await. */
@@ -211,7 +199,7 @@ export async function createConversation(ctx: HostContext, params: HostParams<'s
     // An explicit start can wait for the disk longer than the passive folder status shown in a menu.
     const cwd = await workspaceActionPath(rest.cwd ?? allocated!, params.expectedFolder, CONFINE_DEADLINE_MS)
     // Asked only now that the runtime has started: one that is not up yet reports no capabilities.
-    const derived = runtime.info.capabilities.workspaceRoots ? await rootsWithProject(ctx, cwd, rest.workspaceRoots) : undefined
+    const derived = runtime.info.capabilities.workspaceRoots ? await projectRootsWith(ctx.state, path => ctx.workspaces.realPath(path), cwd, rest.workspaceRoots) : undefined
     // A person's own chat is never offered the Flow seat's ask_agent tool.
     const options: SessionOptions = { ...rest, cwd, ...(derived?.roots ? { workspaceRoots: derived.roots } : {}), ...(route ? { route } : {}), withheldTools: ['ask_agent'] }
     const environment = laneEnvironmentFor(runtime, ctx.laneEnvironment.forCheckout(cwd))

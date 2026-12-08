@@ -98,6 +98,36 @@ test('Codex says it takes extra folders, and a thread starts with the ones it is
   assert.deepEqual(session.settings().workspaceRoots, ['/w', '/lib'])
 })
 
+test('a thread reopened with extra folders is given them, and one reopened with none is sent none', async (t) => {
+  const runtime = makeRuntime()
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  const first = await runtime.createSession({ cwd: '/w' })
+  await first.close()
+  // The scripted agent keeps the folders a thread had, and answers a reopen with the ones it is sent in their place, so
+  // what the reopened thread reports is what reached it.
+  const reopened = await runtime.resumeSession(first.id, { workspaceRoots: ['/w', '/lib'] })
+  assert.notEqual(reopened, first, 'the closed handle was let go and a new one opened')
+  assert.deepEqual(reopened.settings().workspaceRoots, ['/w', '/lib'])
+  // Named none, the reopen is sent none, and the thread has the ones it had.
+  await reopened.close()
+  const kept = await runtime.resumeSession(first.id)
+  assert.deepEqual(kept.settings().workspaceRoots, ['/w', '/lib'])
+})
+
+test('a fork is given the extra folders it is asked for, and one asked for none is sent none', async (t) => {
+  const runtime = makeRuntime()
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  const source = await runtime.createSession({ cwd: '/w', workspaceRoots: ['/w', '/other'] })
+  const fork = await runtime.forkSession(source.id, { workspaceRoots: ['/w', '/lib'] })
+  assert.notEqual(fork.id, source.id)
+  assert.deepEqual(fork.settings().workspaceRoots, ['/w', '/lib'])
+  // Named none, the fork is sent none, and has the ones the thread it came from has.
+  const plain = await runtime.forkSession(source.id)
+  assert.deepEqual(plain.settings().workspaceRoots, ['/w', '/other'])
+})
+
 test('a missing Codex reports actionable first-run guidance', async () => {
   const runtime = new CodexRuntime({ binaryPath: '/definitely/not/real' })
   await assert.rejects(() => runtime.start())

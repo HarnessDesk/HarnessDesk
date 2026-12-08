@@ -810,7 +810,12 @@ export class FakeRuntime implements AgentRuntime {
     // What a real adapter does with a reopen's filter: remembers it as what
     // this session was given, so its receipt answers for the reopen.
     if (options?.attachments) this.attachmentsGiven.set(String(id), options.attachments)
-    const session = new FakeSession(this, id, SETTINGS, defaultValues())
+    // An agent that reports the folders it was opened with (`echoesAtCreate`) reports the ones a reopen hands it too, in
+    // the folder it was minted in. It keeps no folders of its own across its restart, which is what a reopen is handed
+    // them for; one handed none reports none, as it always has.
+    const handed = this.echoesAtCreate && options?.workspaceRoots
+      ? { cwd: options.cwd ?? this.minted.get(String(id)) ?? SETTINGS.cwd, workspaceRoots: options.workspaceRoots } : {}
+    const session = new FakeSession(this, id, { ...SETTINGS, ...handed }, defaultValues())
     this.sessions.set(id, session)
     if (!this.minted.has(String(id))) this.minted.set(String(id), SETTINGS.cwd)
     this.emit({ type: 'session/started', session: session.snapshot() })
@@ -822,7 +827,8 @@ export class FakeRuntime implements AgentRuntime {
   async forkSession(id: SessionId, options: Partial<SessionOptions> = {}): Promise<AgentSession> {
     this.lastForkOptions = options
     return this.createSession({
-      cwd: options.cwd ?? this.sessions.get(id)?.settings().cwd ?? '/w',
+      cwd: options.cwd ?? this.sessions.get(id)?.settings().cwd ?? this.minted.get(String(id)) ?? '/w',
+      ...(options.workspaceRoots ? { workspaceRoots: options.workspaceRoots } : {}),
       ...(options.model ? { model: options.model } : {}),
       ...(options.route ? { route: options.route } : {}),
       ...(options.options ? { options: options.options } : {}),

@@ -241,7 +241,7 @@ import * as gitOps from './git-ops.js'
 import { mergeVerified, verifyMerge } from './git-actions.js'
 import { canonicalDestination } from './git-worktree.js'
 import { canonicalPath, pathWithin, withCanonicalPaths } from './path-identity.js'
-import { extraRoots, openProjectLinks, projectRootsFor, readLinkedRepository, rememberedSpellings, requestedRoots, type ProjectRoot } from './project-repositories.js'
+import { extraRoots, openProjectLinks, projectRootsFor, projectRootsWith, readLinkedRepository, rememberedSpellings, requestedRoots, type ProjectRoot } from './project-repositories.js'
 import { dropFlowBase, fetchFlowBase } from './flow-base.js'
 import { samePath, shellCheckoutIdentity, Worktrees, createDetached, hasRegisteredCheckout, managedWorktreePath, openRepositoryRoot, remove as removeWorktree, removeCheckoutsLeftBehind, repositoryOf } from './worktree.js'
 import { commitCardWork } from './card-commit.js'
@@ -3118,16 +3118,22 @@ export class Host {
         }
         if (typeof member !== 'function') return member
         if (key === 'beginResumeAttempt') {
-          return (session: SessionId, options: Partial<import('@harnessdesk/protocol').SessionOptions>, owner: object) => managedResumeAttempt(
-            (start, check) => this.#withRuntimeActivity(target, async () => {
-              await this.#restingSessions.get(sessionKey(id, session))
-              check()
-              await this.#ensureStarted(target, check)
-              check()
-              return start()
-            }, session),
-            () => Reflect.apply(member, target, [session, options, owner]) as import('@harnessdesk/protocol').RuntimeResumeAttempt,
-          )
+          return (session: SessionId, options: Partial<import('@harnessdesk/protocol').SessionOptions>, owner: object) => {
+            // Settled once the runtime is up, which is when it reports what it takes, and before the attempt begins.
+            let selected = options
+            return managedResumeAttempt(
+              (start, check) => this.#withRuntimeActivity(target, async () => {
+                await this.#restingSessions.get(sessionKey(id, session))
+                check()
+                await this.#ensureStarted(target, check)
+                check()
+                selected = await this.#withProjectRoots(target, 'resumeSession', session, options) ?? options
+                check()
+                return start()
+              }, session),
+              () => Reflect.apply(member, target, [session, selected, owner]) as import('@harnessdesk/protocol').RuntimeResumeAttempt,
+            )
+          }
         }
         if (key === 'listSessions') {
           return async (query?: ListSessionsQuery) => this.#withHostHistory(id, (await listHistory(query))!, query)
@@ -3185,6 +3191,12 @@ export class Host {
               const asking = requested()
               const derived = asking ? this.#derivedRoots.get(asking) : undefined
               const askedRoots = asking?.workspaceRoots?.length ? (await this.#askedRoots(asking.workspaceRoots, asking.cwd, derived)).length : 0
+              // A conversation opened again, or branched from another, is told its project's repositories as a new one is.
+              // That is after the caller's own folders were judged, so what is added here is never taken for theirs.
+              if (key === 'resumeSession' || key === 'forkSession') {
+                const given = await this.#withProjectRoots(target, key, makeSessionId(String(args[0])), asking)
+                if (given !== asking) args[1] = given
+              }
               const result = await Reflect.apply(member, target, args)
               const creation = requested()
               if (creation && (creation.route || creation.ephemeral || creation.requestedCeiling || creation.attachments || creation.runtimeServers ||
@@ -7896,6 +7908,46 @@ export class Host {
     // spelling of it is listed here, where a window would otherwise count it as an extra folder.
     const held = new Set([cwd, ...await this.#askedRoots(roots, cwd)])
     return roots.filter(root => !held.has(root))
+  }
+
+  /**
+   * The options a conversation is opened again with, or branched with: the ones it came with, and its project's linked
+   * repositories as the folders it works across, by the rule a creation follows (`projectRootsWith`). An agent is told
+   * its folders each time a conversation is opened and keeps them only as far as it chooses to, so one opened again
+   * without being told would reach its working folder alone, and the host would no longer see it holding what it gave
+   * it. The links are read as they stand now: a repository linked since is among them, one unlinked since is not.
+   *
+   * What comes back is `options` itself wherever nothing is to be added, and is never wider than a creation in the same
+   * folder would have given:
+   * - a runtime that takes no extra folders is told none;
+   * - folders the caller names are the caller's: they are passed as they came, the conversation holding them is
+   *   restricted as it always has been, and nothing is added to them;
+   * - a conversation already restricted is opened as it was started, with the folders it persisted, whatever its
+   *   project links now: the restriction records that it began with something an ordinary conversation does not (a
+   *   caller's folders among them), and not which;
+   * - a Seat, or a conversation of a Team, was never given its project's repositories, and is not by being opened again;
+   * - a conversation whose folder is not known, and a project that cannot be read in time or at all, add none:
+   *   a conversation that cannot be told its project's repositories is still opened, and holds no more than it did.
+   *
+   * A branch is a conversation of its own, taken from another's history: it is judged as a new one is, by its folder
+   * alone, and neither the source's restriction nor its being a Seat's carries to it.
+   */
+  async #withProjectRoots(runtime: AgentRuntime, key: 'resumeSession' | 'forkSession', session: SessionId,
+    options: Partial<SessionOptions> | undefined): Promise<Partial<SessionOptions> | undefined> {
+    // Asked only now that the runtime has started: one that is not up yet reports no capabilities.
+    if (!runtime.info.capabilities.workspaceRoots || options?.workspaceRoots?.length) return options
+    const id = runtime.info.id
+    try {
+      if (key === 'resumeSession' && (this.#sessionIndex.conversations.restricted({ runtime: id, sessionId: session }) ||
+          this.#indexTeamOf(id, session) || this.#evidence.seats.latestOf(id, session))) return options
+      const cwd = options?.cwd ?? this.registry.get(id, session)?.session.cwd ?? this.#sessionIndex.get(id, session)?.cwd
+      if (!cwd) return options
+      const { roots } = await projectRootsWith(this.#state, path => this.#realPath(path), cwd, undefined)
+      return roots ? { ...options, workspaceRoots: roots } : options
+    } catch (error) {
+      this.#logger.warn('the repositories linked to a conversation\'s project could not be read; it was opened without them', { runtime: id, session: String(session), error: String(error) })
+      return options
+    }
   }
 
   /**

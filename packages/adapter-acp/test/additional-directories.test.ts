@@ -128,6 +128,40 @@ test('where nothing is left beyond the working folder nothing is sent or reporte
   assert.deepEqual((await sent(log)).slice(-2), [['session/new', ['/repos/api']], ['session/load', null]])
 })
 
+test('a fork is sent the extra directories it is asked for, and reports its folders working folder first', async t => {
+  const { dir, log, runtime } = await rig(t, { FAKE_ACP_ADDITIONAL_DIRECTORIES: '1', FAKE_ACP_FORK: '1' })
+  const source = await runtime.createSession({ cwd: dir })
+  // A branch is opened like any conversation: what it is asked to hold is what the agent is sent, the working folder
+  // and a folder named twice not among it, and what it reports is what the agent was sent.
+  const fork = await runtime.forkSession(source.id, { workspaceRoots: ['/repos/web', dir, '/repos/api', '/repos/web'] })
+  assert.notEqual(fork.id, source.id)
+  assert.deepEqual(fork.settings().workspaceRoots, [dir, '/repos/web', '/repos/api'])
+  assert.deepEqual(await sent(log), [['session/new', null], ['session/fork', ['/repos/web', '/repos/api']]])
+  // The source was not changed by it: it was sent none and holds none.
+  assert.equal(source.settings().workspaceRoots, undefined)
+})
+
+test('a fork is sent no additional directories by an agent that did not say it takes them', async t => {
+  const { dir, log, runtime } = await rig(t, { FAKE_ACP_FORK: '1' })
+  assert.notEqual(runtime.info.capabilities.workspaceRoots, true)
+  const source = await runtime.createSession({ cwd: dir })
+  const fork = await runtime.forkSession(source.id, { workspaceRoots: [dir, '/repos/api'] })
+  // Never reported either: the branch was not given the folder, so it does not say it holds it.
+  assert.equal(fork.settings().workspaceRoots, undefined)
+  assert.deepEqual(await sent(log), [['session/new', null], ['session/fork', null]])
+})
+
+test('where a fork is asked for nothing beyond the working folder nothing is sent or reported, though the agent takes folders', async t => {
+  const { dir, log, runtime } = await rig(t, { FAKE_ACP_ADDITIONAL_DIRECTORIES: '1', FAKE_ACP_FORK: '1' })
+  const source = await runtime.createSession({ cwd: dir, workspaceRoots: [dir, '/repos/api'] })
+  const alone = await runtime.forkSession(source.id, { workspaceRoots: [dir] })
+  const empty = await runtime.forkSession(source.id, { workspaceRoots: [] })
+  const none = await runtime.forkSession(source.id)
+  assert.deepEqual((await sent(log)).slice(1), [['session/fork', null], ['session/fork', null], ['session/fork', null]])
+  // A branch of a conversation that holds folders holds none of them unless it is told: the agent was sent none.
+  for (const fork of [alone, empty, none]) assert.equal(fork.settings().workspaceRoots, undefined)
+})
+
 for (const resumeOnly of [false, true]) {
   const verb = resumeOnly ? 'session/resume' : 'session/load'
   test(`a stop that closes a conversation and opens it again with ${verb} sends its extra directories again`, async t => {

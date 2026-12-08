@@ -227,6 +227,24 @@ export const projectRootsFor = async (
   return found.flatMap(({ path, real }) => real !== undefined && !pathWithin(here, real) ? [{ path, real }] : [])
 }
 
+/**
+ * The extra folders an agent is given in `cwd`: one rule, which a creation, a reopen and a branch all follow. They are
+ * the repositories its project links (`projectRootsFor` says which), after the working folder, which an agent's
+ * convention lists first, and after any a caller asked for (`given`). A repository already inside the folder is
+ * reachable from it and is not repeated. Where nothing is added `roots` is `undefined`, and what the caller asked for
+ * goes on as it came. `project` is the repositories that were read, which are the host's to give and no caller's.
+ */
+export const projectRootsWith = async (
+  state: StateStore,
+  realPath: (path: string) => Promise<string>,
+  cwd: string,
+  given: readonly string[] | undefined,
+  deadlineMs: number = CONFINE_DEADLINE_MS,
+): Promise<{ roots: string[] | undefined; project: readonly ProjectRoot[] }> => {
+  const project = await projectRootsFor(state, realPath, cwd, deadlineMs)
+  return { roots: project.length ? [...new Set([cwd, ...(given ?? []), ...project.map(({ path }) => path)])] : undefined, project }
+}
+
 /** The folders in `roots` other than the working folder itself. */
 export const extraRoots = (roots: readonly string[] | undefined, cwd: string): string[] =>
   (roots ?? []).filter(root => !samePath(directFolderPath(root), directFolderPath(cwd)))

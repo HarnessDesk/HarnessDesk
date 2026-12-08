@@ -1711,7 +1711,7 @@ const handlers = {
     state.options = { ...state.options, ...source.options }
     if (ATTACHMENTS && params._meta?.harnessdesk?.attachments) attachmentsBySession.set(state.id, params._meta.harnessdesk.attachments.input)
     state.forkCeiling = params._meta?.harnessdesk?.ceiling
-    recordOpen('session/fork', state.id, params.cwd, params._meta, params?.mcpServers)
+    recordOpen('session/fork', state.id, params.cwd, params._meta, params?.mcpServers, params?.additionalDirectories ?? null)
     if (STORE) {
       const store = readStore()
       store[state.id] = { ...store[params.sessionId], sessionId: state.id, cwd: params.cwd, options: state.options, turns: store[params.sessionId]?.turns ?? [], updatedAt: new Date().toISOString() }

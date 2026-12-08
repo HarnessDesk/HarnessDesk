@@ -4746,14 +4746,17 @@ export class AcpRuntime implements AgentRuntime {
     // The filter is inherited, its staging directory is not: closing either
     // conversation must never remove files the other query still reads.
     const attachments = options.attachments ?? (sourceAttachments ? { ...sourceAttachments, key: randomUUID() } : undefined)
+    // A branch is a new conversation: it is told the extra folders it is asked for, as a new one is, and none the source held.
+    const extra = this.#additionalDirectories(cwd, options.workspaceRoots)
     const opened = await this.#openWithTools<AcpNewSessionResult>('session/fork', {
       sessionId: id, cwd,
+      ...extra,
       _meta: environment ? environmentMeta(meta, environment, this.info.capabilities.sessionEnvironment) : meta,
     }, attachments)
     // The peer has created a durable branch. From here on return it, even if
     // its display history or requested settings cannot be reproduced exactly.
     const changed = source.busy || source.snapshot().turns.length !== history.turns.length
-    const session = AcpSession.fromFork(this, opened, cwd, history, !changed)
+    const session = AcpSession.fromFork(this, opened, cwd, history, !changed, extra.additionalDirectories && [cwd, ...extra.additionalDirectories])
     this.#sessions.set(session.id, session)
     this.#openedIn.set(session.id, cwd)
     if (readRequested) this.#sessionCeilings.set(session.id, 'read')
@@ -5857,8 +5860,8 @@ class AcpSession implements AgentSession {
     return session
   }
 
-  static fromFork(host: AcpRuntime, opened: AcpNewSessionResult, cwd: string, source: Session, historyReliable = true): AcpSession {
-    const session = new AcpSession(host, opened, cwd)
+  static fromFork(host: AcpRuntime, opened: AcpNewSessionResult, cwd: string, source: Session, historyReliable = true, workspaceRoots?: readonly string[]): AcpSession {
+    const session = new AcpSession(host, opened, cwd, undefined, workspaceRoots)
     session.#turns = historyReliable ? [...source.turns] : []
     session.#turnPrefix = `turn-f${randomUUID()}-`
     session.#partialHistory = !historyReliable || (source.partialHistory ?? false)
