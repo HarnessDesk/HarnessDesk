@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { PhoneLinkState, PhonePairing, ScreenState } from '@harnessdesk/protocol'
 import { createPhoneState } from '../state/phone'
-import { PHONE_ALLOW_WORDS, PhoneSettings, PhoneSettingsSection, SWITCH_DESC, SWITCH_NO_PHONE } from './PhoneSettings'
+import { PHONE_ALLOW_WORDS, PhoneSettings, PhoneSettingsSection, SWITCH_DESC, SWITCH_NO_PHONE, USE_APPS_NEEDS_SWITCH } from './PhoneSettings'
 import { StoreProvider } from '../state/context'
 import { previewStore } from '../preview/harness'
 
@@ -140,6 +140,38 @@ it('a code a phone used leaves the page with the host’s word, and stays used p
   expect([...box.querySelectorAll('button')].some(button => button.textContent === 'New code')).toBe(true)
 })
 
+it('a used code leaves the page once its phone is answered: unpairing later does not bring the old word back', () => {
+  const pairing = code(Date.now() + 600_000)
+  const { box, render } = mount({ ...linked, pending: [] }, pairing)
+  render({ ...linked, usedCodes: [pairing.id] })
+  expect(box.textContent).toContain('A phone used this code.')
+  // Allowed: the ask is gone and the phone is paired.
+  render({ ...linked, pending: [], devices: [...linked.devices, { ...linked.devices[0]!, id: 'd2', name: 'Jane Doe’s tablet' }], usedCodes: [pairing.id] })
+  expect(box.textContent).not.toContain('A phone used this code.')
+  expect(box.textContent).toContain('Shows a code that works once, for ten minutes.')
+  expect([...box.querySelectorAll('button')].some(button => button.textContent === 'Show code')).toBe(true)
+  render({ ...linked, pending: [], devices: [], usedCodes: [pairing.id] })
+  expect(box.textContent).not.toContain('A phone used this code.')
+})
+
+it('a used code leaves the page when its phone is allowed between two reads, with no ask ever drawn', () => {
+  const pairing = code(Date.now() + 600_000)
+  const { box, render } = mount({ ...linked, pending: [] }, pairing)
+  const tablet = { ...linked.devices[0]!, id: 'd2', name: 'Jane Doe’s tablet' }
+  render({ ...linked, pending: [], devices: [...linked.devices, tablet], usedCodes: [pairing.id] })
+  expect(box.textContent).not.toContain('A phone used this code.')
+  expect([...box.querySelectorAll('button')].some(button => button.textContent === 'Show code')).toBe(true)
+  render({ ...linked, pending: [], devices: [], usedCodes: [pairing.id] })
+  expect(box.textContent).not.toContain('A phone used this code.')
+})
+
+it('a used code with no new phone and no ask seen still says it was used', () => {
+  const pairing = code(Date.now() + 600_000)
+  const { box, render } = mount({ ...linked, pending: [] }, pairing)
+  render({ ...linked, pending: [], usedCodes: [pairing.id] })
+  expect(box.textContent).toContain('A phone used this code.')
+})
+
 it('a code a newer code replaced leaves the page and says so, and New code stays', () => {
   const pairing = code(Date.now() + 600_000)
   const { box, render } = mount({ ...linked, pending: [], replacedCodes: ['code-0'] }, pairing)
@@ -219,14 +251,24 @@ const toggle = (label: string, scope: ParentNode = document) => {
 }
 const SWITCH = 'Use this computer\'s apps from a phone'
 
-it('off: the switch alone, unchecked; turning it on asks the host', () => {
-  const { box, onEnable } = mountScreen(screenOff)
+it('off: the switch unchecked, each phone\u2019s Use apps already in place but held; turning it on asks the host', () => {
+  const { box, onEnable, onUseApps } = mountScreen(screenOff)
   const control = box.querySelector(`[aria-label="${SWITCH}"]`)!
   expect(control.getAttribute('aria-checked')).toBe('false')
   expect(box.textContent).not.toContain('macOS permissions')
-  expect(box.querySelector('[aria-label^="Use apps on"]')).toBeNull()
+  const phone = box.querySelector<HTMLElement>('[aria-label="Use apps on Jane Doe’s phone"]')!
+  expect(phone.hasAttribute('disabled') || phone.getAttribute('aria-disabled') === 'true').toBe(true)
+  expect(box.textContent).toContain(USE_APPS_NEEDS_SWITCH)
+  act(() => { phone.click() })
+  expect(onUseApps).not.toHaveBeenCalled()
   toggle(SWITCH, box)
   expect(onEnable).toHaveBeenCalledWith(true)
+})
+
+it('off without phones: no Use apps list at all', () => {
+  const { box } = mountScreen(screenOff, { ...linked, devices: [], pending: [] })
+  expect(box.querySelector('[aria-label^="Use apps on"]')).toBeNull()
+  expect(box.textContent).not.toContain(USE_APPS_NEEDS_SWITCH)
 })
 
 it('on with a grant missing: each grant says where it stands, and only the missing one has a button', () => {
@@ -256,13 +298,13 @@ it('on and ready with phones: no grants to show, and Use apps per phone, off unl
   expect(onUseApps).toHaveBeenCalledWith(state.devices[0], true)
 })
 
-it('on and ready without phones: no Use apps list, and the switch, left on by design, says no phone is paired', () => {
+it('on and ready without phones: no Use apps list, and the switch says no phone is paired and what turns it off', () => {
   const { box } = mountScreen(ready, { ...linked, devices: [], pending: [] })
   expect(box.textContent).toContain(SWITCH)
   expect(box.textContent).not.toContain('Use apps')
   expect(box.querySelector('[aria-label^="Use apps on"]')).toBeNull()
   expect(box.textContent?.match(/No phone is paired\./g)).toHaveLength(1)
-  // The switch stays on after the last phone goes: the desk's switch, not a phone's. Its row says why nothing uses it.
+  // On with no phone (turned on before any phone was paired): its row says why nothing uses it.
   expect(box.querySelector(`[aria-label="${SWITCH}"]`)!.getAttribute('aria-checked')).toBe('true')
   expect(box.textContent).toContain(SWITCH_NO_PHONE)
   expect(box.textContent).not.toContain(SWITCH_DESC)

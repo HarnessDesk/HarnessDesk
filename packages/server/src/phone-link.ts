@@ -405,6 +405,7 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
       connection: device => service.connection(device),
       publish: event => service.publish('screen', event),
       onDevicesChanged: listener => service.onChange(change => { if (change === 'devices') listener() }),
+      paired: () => service.devices().length,
     },
   }
   // A phone paired or removed changes who a push goes to.
