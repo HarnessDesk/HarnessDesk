@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { mock, test } from 'node:test'
 import {
-  deskContextContent, HOST_APPROVALS_FOLDERS_PREFERENCE, HOST_APPROVALS_OPTION_ID, hostApprovalsOption, leadMessageEnvelope, leadTeamKey, leadWorkOpenCount, leadWorkWaiting, type LeadInbox, type LeadWorkBoard, type LeadWorkCard, leadMessageKey, approvalId, itemId, runtimeId, sessionId, turnId, type Approval, type ApprovalOption, type PhoneWorkSnapshot, type Session, type SessionSummary, type Turn,
+  deskContextContent, turnWorkCounts, HOST_APPROVALS_FOLDERS_PREFERENCE, HOST_APPROVALS_OPTION_ID, hostApprovalsOption, leadMessageEnvelope, leadTeamKey, leadWorkOpenCount, leadWorkWaiting, type LeadInbox, type LeadWorkBoard, type LeadWorkCard, leadMessageKey, approvalId, itemId, runtimeId, sessionId, turnId, type Approval, type ApprovalOption, type PhoneWorkSnapshot, type Session, type SessionSummary, type Turn,
 } from '@harnessdesk/protocol'
-import { PhoneWork, deskPhoneProjectRoots, phoneProjectRoots, phoneSessionValues, WorkspaceFeed, type PhoneWorkPorts } from '../src/phone-work.js'
+import { PhoneWork, deskPhoneProjectRoots, phoneProjectRoots, phonePermissionControls, phoneSessionValues, phoneStartDefaults, WorkspaceFeed, type PhoneWorkPorts } from '../src/phone-work.js'
 import { boundLeadChatRead } from '../src/lead/chat-read.js'
 import type { StateStore } from '../src/state.js'
 import { assessApproval, isLowRiskCommand, phoneApprovalId } from '../src/phone-thread.js'
@@ -350,7 +350,8 @@ test('a conversation is read as what was asked, answered and done, with bounded 
   assert.deepEqual(work.steps.map((one: any) => [one.kind, one.title]), [
     ['thought', 'Looking at the sign-in code first.'], ['run', 'rg'], ['run', 'pnpm test'], ['edit', 'Edited 2 files'], ['run', 'Used tracker'], ['todo', 'Plan'],
   ])
-  assert.equal(work.summary, 'Ran 3 commands, edited 2 files')
+  // The desk's own count (`turnWorkCounts`, the desktop fold line's): edits first, a tool call is a tool, and the plan.
+  assert.equal(work.summary, 'Edited 2 files, ran 2 commands, called 1 tool, updated the plan')
   assert.equal(work.seconds, 74)
   assert.deepEqual(work.steps[2].exitCode, 1)
   assert.equal(work.steps[2].failed, true)
@@ -1014,4 +1015,197 @@ test('phone delete capability follows the ready agents', async () => {
   assert.equal((await rig({ canDelete: () => false }).work.snapshot()).capabilities.delete, false)
   assert.equal((await rig({ canDelete: () => true }).work.snapshot()).capabilities.delete, true)
   assert.equal((await rig({ readyRuntimes: () => [], canDelete: () => true }).work.snapshot()).capabilities.delete, false, 'an unavailable default agent does not advertise delete')
+})
+
+
+test('the phone says a turn the way the desk does: the turn’s own time and the desk’s count, so one turn never reads two ways', async () => {
+  // Round three of the usability test: an `ls` and two reads in an 11-second turn read "Worked for 5s · Read 3 files" on
+  // the phone and "Worked for 11s · ran 1 command, read 2 files" on the desk.
+  const at = Date.UTC(2026, 11, 7, 15, 0, 0)
+  const items: Turn['items'] = [
+    { id: itemId('u'), type: 'userMessage', content: [{ type: 'text', text: 'What language is this project?' }] },
+    { id: itemId('c1'), type: 'command', command: 'ls', cwd: CWD, origin: 'agent', status: 'completed', actions: [{ type: 'listFiles', command: 'ls' }], output: 'package.json', exitCode: 0, startedAt: at + 4_000, completedAt: at + 5_000, durationMs: 1_000 },
+    { id: itemId('c2'), type: 'command', command: 'cat package.json', cwd: CWD, origin: 'agent', status: 'completed', actions: [{ type: 'read', command: 'cat package.json', name: 'package.json', path: `${CWD}/package.json` }], output: '{}', exitCode: 0, startedAt: at + 6_000, completedAt: at + 7_000, durationMs: 1_000 },
+    { id: itemId('c3'), type: 'command', command: 'cat README.md', cwd: CWD, origin: 'agent', status: 'completed', actions: [{ type: 'read', command: 'cat README.md', name: 'README.md', path: `${CWD}/README.md` }], output: '#', exitCode: 0, startedAt: at + 8_000, completedAt: at + 9_000, durationMs: 1_000 },
+    { id: itemId('a'), type: 'assistantMessage', phase: 'final', text: 'TypeScript.' },
+  ]
+  const r = rig()
+  r.setSession(session([{ id: turnId('t1'), status: 'completed', startedAt: at, completedAt: at + 11_000, durationMs: 11_000, items }]))
+  const work = (await r.work.threadRead({ id: key })).turns.find(turn => turn.type === 'work') as { seconds: number; summary: string }
+  assert.equal(work.seconds, 11, 'the turn’s own duration, as the desk’s "Worked for 11s"')
+  assert.equal(work.summary, 'Ran 1 command, read 2 files')
+  const desk = turnWorkCounts(items.slice(1, 4), false).join(', ')
+  assert.equal(work.summary.toLowerCase(), desk, 'the same function the desktop fold line counts with')
+})
+
+const permissionOptions = (values: Record<string, unknown> = {}) => [
+  { id: 'model', type: 'select' as const, category: 'model' as const, label: 'Model', currentValue: (values['model'] ?? 'm1') as string, recommendedValue: 'm1',
+    choices: [{ value: 'm1', label: 'One' }, { value: 'm2', label: 'Two' }] },
+  { id: 'effort', type: 'select' as const, category: 'thought_level' as const, label: 'Reasoning', currentValue: (values['effort'] ?? 'medium') as string, recommendedValue: 'medium',
+    choices: [{ value: 'low', label: 'Low' }, { value: 'medium', label: 'Medium' }, { value: 'high', label: 'High' }, { value: 'xhigh', label: 'Extra high' }] },
+  { id: 'approvals', type: 'select' as const, category: '_permissions' as const, label: 'Approvals', description: 'How much the agent asks before acting.',
+    currentValue: (values['approvals'] ?? 'on-request') as string, recommendedValue: 'on-request',
+    choices: [{ value: 'untrusted', label: 'Ask for everything' }, { value: 'on-request', label: 'Agent decides' }, { value: 'never', label: 'Never ask', risk: 'high' as const }] },
+  { id: 'sandbox', type: 'select' as const, category: '_permissions' as const, label: 'Permissions', currentValue: (values['sandbox'] ?? 'workspace') as string, recommendedValue: 'workspace',
+    choices: [{ value: 'workspace', label: 'Workspace write' }, { value: 'full', label: 'Full access', risk: 'high' as const }] },
+]
+
+test('the phone is offered the desk’s permission controls without their high-risk choices, starting on the desk’s default', async () => {
+  const controls = phonePermissionControls(permissionOptions({ approvals: 'untrusted' }))
+  assert.deepEqual(controls.map(one => one.id), ['approvals'], 'a list left with one safe choice is not a choice')
+  assert.equal(controls[0]!.value, 'untrusted')
+  assert.deepEqual(controls[0]!.choices.map(one => one.name), ['Ask for everything', 'Agent decides'])
+  // An agent with no permission lists offers its mode list, as Settings › General does.
+  const modes = phonePermissionControls([{ id: 'mode', type: 'select', category: 'mode', label: 'Mode', currentValue: 'default', recommendedValue: 'default',
+    choices: [{ value: 'default', label: 'Ask first' }, { value: 'acceptEdits', label: 'Accept edits' }, { value: 'bypass', label: 'Bypass', risk: 'high' }] }])
+  assert.deepEqual(modes[0]!.choices.map(one => one.value), ['default', 'acceptEdits'])
+
+  const resolve = async (params: { values?: Record<string, unknown> }) => permissionOptions(params.values)
+  // The desk saved Never ask and Extra high for its own chats: a phone start drops Never ask, and says so as its default.
+  const preferences = { draftValues: { [RT]: { approvals: 'never', effort: 'xhigh' } } }
+  const defaults = await phoneStartDefaults(RT, preferences, resolve)
+  assert.equal(defaults.model, 'm1')
+  assert.equal(defaults.effort, 'extra')
+  assert.equal(defaults.permissions?.find(one => one.id === 'approvals')?.value, 'on-request')
+  assert.equal((await phoneStartDefaults(RT, {}, resolve)).effort, 'medium', 'the desk’s default effort, not the phone’s own')
+})
+
+test('a phone start takes a listed permission choice and refuses a high-risk or unknown one', async () => {
+  const resolve = async (params: { values?: Record<string, unknown> }) => permissionOptions(params.values)
+  assert.equal((await phoneSessionValues(RT, undefined, {}, resolve, { permissions: { approvals: 'untrusted' } }))['approvals'], 'untrusted')
+  // Asking first beats a saved Agent decides: the phone's pick is this session's.
+  assert.equal((await phoneSessionValues(RT, undefined, { draftValues: { [RT]: { approvals: 'on-request' } } }, resolve, { permissions: { approvals: 'untrusted' } }))['approvals'], 'untrusted')
+  await assert.rejects(phoneSessionValues(RT, undefined, {}, resolve, { permissions: { approvals: 'never' } }), /not available/)
+  await assert.rejects(phoneSessionValues(RT, undefined, {}, resolve, { permissions: { sandbox: 'full' } }), /not available/)
+  await assert.rejects(phoneSessionValues(RT, undefined, {}, resolve, { permissions: { effort: 'low' } }), /not available/, 'only a permission control')
+
+  // Through the start itself: the pick reaches the session, and a refusal is said, with nothing created.
+  const created: unknown[] = []
+  const { work } = rig({
+    newSessionValues: (runtime, cwd, choices, cautious) => phoneSessionValues(runtime, cwd, {}, resolve, choices, cautious),
+    create: async params => { created.push(params); return session([]) },
+  })
+  await work.sessionStart({ text: 'Hello', permissions: { approvals: 'untrusted' } })
+  assert.equal((created[0] as any).options.options.approvals, 'untrusted')
+  const refused = await work.sessionStart({ text: 'Hello', permissions: { approvals: 'never' } })
+  assert.equal(refused.id, '')
+  assert.match(refused.problem ?? '', /not available/)
+  assert.equal(created.length, 1)
+})
+
+test('the snapshot carries the desk’s start defaults, read again only after a while, and leaves them out when it cannot read them', async () => {
+  let reads = 0, clock = 1_000
+  const { work } = rig({ now: () => clock, startDefaults: async () => { reads++; return { effort: 'medium' } } })
+  assert.deepEqual((await work.snapshot()).startDefaults, { effort: 'medium' })
+  await work.snapshot()
+  assert.equal(reads, 1, 'a snapshot soon after reuses the read')
+  clock += 20_000
+  await work.snapshot()
+  assert.equal(reads, 2)
+  const failing = rig({ startDefaults: async () => { throw new Error('agent stopped') } }).work
+  assert.equal((await failing.snapshot()).startDefaults, undefined)
+})
+
+/** A desk with two permission lists that each keep two safe choices, and a high-risk one in each. */
+const wideOptions = (values: Record<string, unknown> = {}, over: { approvals?: { current?: string; recommended?: string; disabled?: boolean } } = {}) => [
+  ...permissionOptions(values).filter(option => option.id !== 'approvals' && option.id !== 'sandbox'),
+  { id: 'approvals', type: 'select' as const, category: '_permissions' as const, label: 'Approvals',
+    currentValue: (values['approvals'] ?? over.approvals?.current ?? 'on-request') as string, recommendedValue: over.approvals?.recommended ?? 'on-request',
+    ...(over.approvals?.disabled ? { disabled: true } : {}),
+    choices: [{ value: 'untrusted', label: 'Ask for everything' }, { value: 'on-request', label: 'Agent decides' }, { value: 'never', label: 'Never ask', risk: 'high' as const }] },
+  { id: 'sandbox', type: 'select' as const, category: '_permissions' as const, label: 'Permissions', currentValue: (values['sandbox'] ?? 'workspace') as string, recommendedValue: 'workspace',
+    choices: [{ value: 'read-only', label: 'Read only' }, { value: 'workspace', label: 'Workspace write' }, { value: 'full', label: 'Full access', risk: 'high' as const }] },
+]
+
+test('a phone start is cautious: an agent that recommends a high-risk permission starts on the safest offered choice, and the phone is offered it', async () => {
+  // Nothing saved; the agent itself would start on Never ask.
+  const resolve = async (params: { values?: Record<string, unknown> }) => wideOptions(params.values, { approvals: { current: 'never', recommended: 'never' } })
+  const created: any[] = []
+  const { work } = rig({
+    newSessionValues: (runtime, cwd, choices, cautious) => phoneSessionValues(runtime, cwd, {}, resolve, choices, cautious),
+    create: async params => { created.push(params); return session([]) },
+  })
+  await work.sessionStart({ text: 'Hello' })
+  assert.equal(created[0].options.options.approvals, 'untrusted', 'the first choice that is not high risk, never Never ask')
+  const defaults = await phoneStartDefaults(RT, {}, resolve)
+  assert.equal(defaults.permissions?.find(one => one.id === 'approvals')?.value, 'untrusted', 'offered on the value the start takes')
+  // Even read before the start resolves, the list is offered on that safe value rather than dropped.
+  assert.equal(phonePermissionControls(wideOptions({}, { approvals: { current: 'never' } })).find(one => one.id === 'approvals')?.value, 'untrusted')
+})
+
+test('a saved high-risk default is dropped while the phone’s pick on another control is kept', async () => {
+  const resolve = async (params: { values?: Record<string, unknown> }) => wideOptions(params.values)
+  const values = await phoneSessionValues(RT, undefined, { draftValues: { [RT]: { approvals: 'never' } } }, resolve, { permissions: { sandbox: 'read-only' } }, true)
+  assert.equal(values['sandbox'], 'read-only')
+  assert.notEqual(values['approvals'], 'never')
+})
+
+test('permission picks are refused for another agent, a disabled control, a high-risk mode, a case variant and a __proto__ key', async () => {
+  const resolve = async (params: { values?: Record<string, unknown> }) => wideOptions(params.values)
+  const created: unknown[] = []
+  const other = rig({
+    seatName: runtime => runtime === RT ? 'Agent A' : runtime === RT2 ? 'Agent B' : null,
+    readyRuntimes: () => [RT, RT2],
+    newSessionValues: (runtime, cwd, choices, cautious) => phoneSessionValues(runtime, cwd, {}, resolve, choices, cautious),
+    create: async params => { created.push(params); return session([]) },
+  }).work
+  const refused = await other.sessionStart({ text: 'Hello', agent: String(RT2), permissions: { approvals: 'untrusted' } })
+  assert.equal(refused.id, '')
+  assert.match(refused.problem ?? '', /default agent/)
+  assert.equal(created.length, 0, 'nothing started')
+
+  const disabled = async (params: { values?: Record<string, unknown> }) => wideOptions(params.values, { approvals: { disabled: true } })
+  assert.deepEqual(phonePermissionControls(await disabled({})).map(one => one.id), ['sandbox'])
+  await assert.rejects(phoneSessionValues(RT, undefined, {}, disabled, { permissions: { approvals: 'untrusted' } }, true), /not available/)
+
+  const modes = async (params: { values?: Record<string, unknown> }) => [{ id: 'mode', type: 'select' as const, category: 'mode' as const, label: 'Mode', currentValue: (params.values?.['mode'] ?? 'default') as string, recommendedValue: 'default',
+    choices: [{ value: 'default', label: 'Ask first' }, { value: 'acceptEdits', label: 'Accept edits' }, { value: 'bypassPermissions', label: 'Bypass', risk: 'high' as const }] }]
+  assert.equal((await phoneSessionValues(RT, undefined, {}, modes, { permissions: { mode: 'acceptEdits' } }, true))['mode'], 'acceptEdits')
+  await assert.rejects(phoneSessionValues(RT, undefined, {}, modes, { permissions: { mode: 'bypassPermissions' } }, true), /not available/)
+
+  await assert.rejects(phoneSessionValues(RT, undefined, {}, resolve, { permissions: { approvals: 'Never' } }, true), /not available/, 'values match exactly')
+  await assert.rejects(phoneSessionValues(RT, undefined, {}, resolve, { permissions: JSON.parse('{"__proto__":"never"}') }, true), /not available/)
+  assert.equal(Object.getPrototypeOf(await phoneSessionValues(RT, undefined, {}, resolve, {}, true)), Object.prototype)
+})
+
+test('start defaults: one read shared by snapshots that arrive together, keyed by the saved choices, and a hung read is waited for once, for two seconds', async () => {
+  let reads = 0, saved = '{}', clock = 1_000
+  const pending: Array<(value: { effort: 'medium' | 'high' }) => void> = []
+  const { work } = rig({
+    now: () => clock, savedStartChoices: () => saved,
+    startDefaults: () => { reads++; return new Promise(resolve => { pending.push(resolve) }) },
+  })
+  mock.timers.enable({ apis: ['setTimeout'] })
+  try {
+    const first = work.snapshot(), second = work.snapshot()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(reads, 1, 'two snapshots together share one read')
+    mock.timers.tick(2_000)
+    assert.equal((await first).startDefaults, undefined, 'given up on after two seconds')
+    assert.equal((await second).startDefaults, undefined)
+    // The read still hangs: a later snapshot neither waits nor reads again.
+    const third = work.snapshot()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(reads, 1)
+    assert.equal((await third).startDefaults, undefined, 'answered without waiting on the timer')
+    pending[0]!({ effort: 'medium' })
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual((await work.snapshot()).startDefaults, { effort: 'medium' }, 'the late answer is kept for the next snapshot')
+
+    // Stale: the cached value comes back at once and a refresh runs behind it.
+    clock += 20_000
+    assert.deepEqual((await work.snapshot()).startDefaults, { effort: 'medium' })
+    assert.equal(reads, 2)
+    pending[1]!({ effort: 'high' })
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual((await work.snapshot()).startDefaults, { effort: 'high' })
+
+    // New saved choices are new defaults: read again rather than served from the old ones.
+    saved = '{"effort":"low"}'
+    const changed = work.snapshot()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(reads, 3)
+    pending[2]!({ effort: 'medium' })
+    assert.deepEqual((await changed).startDefaults, { effort: 'medium' })
+  } finally { mock.timers.reset() }
 })

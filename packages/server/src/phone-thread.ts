@@ -1,4 +1,4 @@
-import { carryOnMarkerLine, firstAsk, stoppedTurnLine, sessionLabel, isLeadMessageSource, LEAD_MESSAGE_PREFIX, leadMessageKey, leadMessageWords, splitContextContent, wrapContext, type LeadChatControl } from '@harnessdesk/protocol'
+import { carryOnMarkerLine, firstAsk, planOf, turnElapsedMs, turnWorkCounts, stoppedTurnLine, sessionLabel, isLeadMessageSource, LEAD_MESSAGE_PREFIX, leadMessageKey, leadMessageWords, splitContextContent, wrapContext, type LeadChatControl } from '@harnessdesk/protocol'
 import { basename, isAbsolute, relative } from 'node:path'
 import { createHash } from 'node:crypto'
 import type {
@@ -341,22 +341,25 @@ const changesWithHunks = (changes: readonly FileChange[], cwd: string, noteTrunc
   return files
 }
 
-const summaryOf = (steps: readonly PhoneWorkStep[]): string => {
-  const count = (kind: PhoneWorkStep['kind']): number => steps.filter(one => one.kind === kind).length
-  // Only a landed edit carries its counts; a proposal waiting on approval is not an edit yet.
-  const edited = new Set(steps.filter(one => one.kind === 'edit' && one.added !== undefined).flatMap(one => one.files)).size
+/**
+ * The fold's one line after its time: what the work amounted to, counted off the turn's items by the desktop's own
+ * function (`turnWorkCounts`), so the phone and the desk say the same thing about the same turn. A write still waiting
+ * on its approval is not counted there (it has not happened); the phone, which shows the waiting turn folded, says it
+ * is wanted.
+ */
+const summaryOf = (items: readonly AgentItem[], steps: readonly PhoneWorkStep[], planWithNoToolCall: boolean): string => {
   const proposals = steps.filter(one => one.kind === 'edit' && one.added === undefined)
   const proposed = new Set(proposals.flatMap(one => one.files)).size
   const parts = [
-    count('run') > 0 ? `ran ${plural(count('run'), 'command')}` : '',
-    edited > 0 ? `edited ${plural(edited, 'file')}` : '',
+    ...turnWorkCounts(items, planWithNoToolCall),
     proposed > 0 ? `wants to change ${plural(proposed, 'file')}` : proposals.length > 0 ? 'wants to make changes' : '',
-    count('read') > 0 ? `read ${plural(count('read'), 'file')}` : '',
-    count('search') > 0 ? `searched ${count('search') === 1 ? 'once' : `${count('search')} times`}` : '',
   ].filter(Boolean)
   const text = parts.join(', ')
   return text === '' ? 'Worked' : `${text[0]!.toUpperCase()}${text.slice(1)}`
 }
+
+/** A plan-writing tool call, read the way the desktop's fold reads one. */
+const isPlanCall = (item: AgentItem): boolean => item.type === 'toolCall' && planOf(item.args) !== null
 
 const planStep = (turn: Turn): PhoneWorkStep | null => {
   const plan: readonly PlanStep[] = turn.plan ?? []
@@ -395,21 +398,23 @@ interface Timed { readonly id: string; readonly startedAt?: number; readonly com
 const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: ReadonlySet<string>, chatId: string, rowId: (kind: string, position: number) => string, latest: boolean, waiting: ReadonlySet<string> = new Set()): PhoneWorkTurn[] => {
   const turns: PhoneWorkTurn[] = []
   // `silent` is whether the last step is reasoning with nothing to read, so a run of them shows as one Thinking row, as the desk folds them.
-  let fold: { id: string; position: number; steps: PhoneWorkStep[]; from: number; to: number; spent: number; silent: boolean } | null = null
+  let fold: { id: string; position: number; steps: PhoneWorkStep[]; items: AgentItem[]; from: number; to: number; spent: number; silent: boolean } | null = null
   // The turn's plan sits at the end of its first fold of work, or on its own where it did none.
   let plan = planStep(turn)
   const close = (): void => {
     if (!fold) return
+    const planned = plan !== null && !turn.items.some(isPlanCall)
     if (plan) { fold.steps.push(plan); plan = null }
     const shown = fold.steps.slice(-FOLD_STEPS)
     if (shown.length < fold.steps.length) noteTruncated()
     const wall = fold.to > fold.from ? Math.round((fold.to - fold.from) / 1000) : 0
-    turns.push({ type: 'work', id: rowId('work', fold.position), seconds: wall || fold.spent, summary: summaryOf(fold.steps), steps: shown })
+    turns.push({ type: 'work', id: rowId('work', fold.position), seconds: wall || fold.spent, summary: summaryOf(fold.items, fold.steps, planned), steps: shown })
     fold = null
   }
   // -1 names a standalone plan; real item positions are always nonnegative.
-  const into = (item: Timed, one: PhoneWorkStep, silent = false, position = -1): void => {
-    fold ??= { id: item.id, position, steps: [], from: Infinity, to: 0, spent: 0, silent: false }
+  const into = (item: Timed, one: PhoneWorkStep, silent = false, position = -1, raw?: AgentItem): void => {
+    fold ??= { id: item.id, position, steps: [], items: [], from: Infinity, to: 0, spent: 0, silent: false }
+    if (raw) fold.items.push(raw)
     if (!(silent && fold.silent)) fold.steps.push(one)
     fold.silent = silent
     if (item.startedAt !== undefined) fold.from = Math.min(fold.from, item.startedAt)
@@ -432,10 +437,14 @@ const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: Reado
     const one = stepOf(item, cwd, noteTruncated, waiting)
     // The same rule that names the step Thinking.
     const silent = item.type === 'reasoning' && scrub(item.summary[0] ?? '', TEXT_STEP_TITLE) === ''
-    if (one) into({ id: String(item.id), startedAt: item.startedAt, completedAt: item.completedAt, durationMs: item.durationMs }, one, silent, position)
+    if (one) into({ id: String(item.id), startedAt: item.startedAt, completedAt: item.completedAt, durationMs: item.durationMs }, one, silent, position, item)
   }
   close()
   if (plan) { into({ id: `${turn.id}:plan` }, plan); close() }
+  // A finished turn that is one fold of work is timed as the desk times it: the turn's own duration, not its steps'.
+  const folded = turns.flatMap((one, index) => one.type === 'work' ? [index] : [])
+  const took = turn.status === 'inProgress' || folded.length !== 1 ? null : turnElapsedMs(turn, Date.now())
+  if (took !== null) turns[folded[0]!] = { ...turns[folded[0]!] as Extract<PhoneWorkTurn, { type: 'work' }>, seconds: Math.round(took / 1000) }
 
   // What the turn changed, once, at its end: the files by their project path and the size of each change.
   // A change still in flight in a running turn is not applied yet; the desk's card leaves it out by the same rule (turn-view).

@@ -113,3 +113,5 @@ export * from './account-identity.js'
 export type * from './computer.js'
 
 export { assessCheckRuns as assessLandingChecks, hasLandingCITier, isHarnessDeskRepository, isReleaseLanding, requiresFullLandingCI, type LandingCheckRun } from './landing-ci.js'
+export * from './tool-result.js'
+export * from './turn-receipt.js'

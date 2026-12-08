@@ -1,6 +1,6 @@
 import type { DispatchAdmission } from './dispatch-admission.js'
 import { brandKeyField } from '@harnessdesk/protocol'
-import type { LeadAutonomyView, LeadChatControl, LeadInbox, LeadWorkBoard, PhoneLeadMemory, UserContent, ModelInfo, PhoneAgentChoice, PhoneModelChoice } from '@harnessdesk/protocol'
+import type { LeadAutonomyView, LeadChatControl, LeadInbox, LeadWorkBoard, PhoneLeadMemory, UserContent, ModelInfo, PhoneAgentChoice, PhoneModelChoice, PhonePermissionControl, PhoneStartDefaults } from '@harnessdesk/protocol'
 import { LEAD_MEMORY_LIMITS, LEAD_RULE_LIMITS } from '@harnessdesk/protocol'
 import {
   findOption, leadTeamKey, leadWorkWaiting, recommendedOptionValues, refuseOptionValue, runtimeId, sessionId as makeSessionId, wireCodeOf, type ConfigOption, type OptionValue, type Approval, type HostParams, type HostResult, type PhoneApprovalState, type PhoneWorkCapabilities, type PhoneWorkSnapshot,
@@ -86,6 +86,10 @@ export interface PhoneWorkPorts {
   /** A runtime's models only if the desk already holds them or the runtime is running; null rather than start it. */
   readonly knownModels: (runtime: RuntimeId) => Promise<readonly ModelInfo[] | null>
   readonly newSessionValues: (runtime: RuntimeId, cwd?: string, choices?: PhoneStartChoices, cautious?: boolean) => Promise<Readonly<Record<string, OptionValue>>>
+  /** What a start on `runtime` uses when the phone picks nothing (`phoneStartDefaults`); absent on a desk that cannot say. */
+  readonly startDefaults?: (runtime: RuntimeId) => Promise<PhoneStartDefaults>
+  /** The desk's saved new-session choices for `runtime`, as text: a different answer is a different set of start defaults. */
+  readonly savedStartChoices?: (runtime: RuntimeId) => string
   /** Host-only receipts: invoke after preflight, immediately before the actual
    * allocation, queue mutation, send or interrupt. Never take these from wire data. */
   readonly create: (params: HostParams<'session/create'>, effectStarted?: () => void) => Promise<HostResult<'session/create'>>
@@ -108,6 +112,8 @@ const CAPABILITIES: PhoneWorkCapabilities = {
 const AGENTS = 8
 /** How long a snapshot waits for another agent's models, and how long a failed read is not retried. */
 const AGENT_MODELS_WAIT = 2_000, AGENT_MODELS_RETRY = 60_000
+/** How long a read of the default agent's start defaults stands before a snapshot reads it again. */
+const START_DEFAULTS_FRESH = 15_000
 /** The longest agent id a phone start can name (the wire's own bound). */
 const AGENT_ID = 120
 const REMEMBER_DECISIONS = 200
@@ -119,7 +125,71 @@ export class PhoneWorkRefusal extends Error {}
 
 const refuse = (message: string): never => { throw new PhoneWorkRefusal(message) }
 
-type PhoneStartChoices = Pick<HostParams<'workspace/session/start'>, 'model' | 'effort'>
+type PhoneStartChoices = Pick<HostParams<'workspace/session/start'>, 'model' | 'effort' | 'permissions'>
+
+/**
+ * The permission controls a phone may set for a new session: the agent's own permission lists (the controls the
+ * desk's composer puts under its shield), or, for an agent with none, its mode list when that carries a
+ * recommendation, the same fallback Settings › General uses. Only choices that are neither high risk nor disabled are
+ * offered: a choice that widens what the agent may do the most is made at the desk. A list left with one choice is not
+ * offered. A list whose own value is high risk is offered on its first safe choice, the one a phone start (always
+ * cautious) falls back to.
+ */
+export const phonePermissionControls = (options: readonly ConfigOption[]): PhonePermissionControl[] => {
+  const lists = options.filter((option): option is Extract<ConfigOption, { type: 'select' }> => option.type === 'select' && !option.disabled)
+  const own = lists.filter(option => option.category === '_permissions')
+  const offered = own.length > 0 ? own : lists.filter(option => option.category === 'mode' && option.recommendedValue !== undefined)
+  return offered.flatMap(option => {
+    const choices = option.choices.filter(choice => choice.risk !== 'high' && !choice.disabled)
+    if (choices.length < 2) return []
+    const value = choices.some(choice => choice.value === option.currentValue) ? option.currentValue : cautiousChoice(option)?.value
+    if (value === undefined) return []
+    const hint = scrub(option.description ?? '', 200)
+    return [{
+      id: option.id, name: scrub(option.label, 60) || 'Permissions', ...(hint ? { hint } : {}), value,
+      choices: choices.map(choice => {
+        const said = scrub(choice.description ?? '', 200)
+        return { value: choice.value, name: scrub(choice.label, 60) || choice.value, ...(said ? { hint: said } : {}) }
+      }),
+    }]
+  })
+}
+
+/** The choice a cautious start takes in place of a high-risk one: the first that is neither high risk nor disabled.
+ * Adapters list a permission list's choices from the most careful to the widest, so the first safe one is the safest. */
+const cautiousChoice = (option: Extract<ConfigOption, { type: 'select' }>) =>
+  option.choices.find(choice => choice.risk !== 'high' && !choice.disabled)
+
+/** The phone's step for a runtime's effort value: the inverse of `effortId`, or undefined for a level it has no step for. */
+const phoneEffort = (levels: readonly { readonly id: string }[], value: string): NonNullable<PhoneStartChoices['effort']> | undefined =>
+  (['low', 'medium', 'high', 'extra'] as const).find(effort => effortId(levels, effort) === value)
+
+/**
+ * What a start on `runtime` with no choices from the phone would use: the values `phoneSessionValues` resolves (as
+ * cautiously as a phone start does), read back as the model, the effort and the permission controls a phone can show
+ * as their defaults.
+ *
+ * Read without a project: the snapshot is one per desk, and the phone picks the project after it has the defaults.
+ * A project whose own configuration starts elsewhere still gets its own: the phone sends only what the person
+ * changed, so an untouched model, effort or permission is resolved by the start in that project, and a pick that
+ * project does not offer is refused there with "Refresh and try again".
+ */
+export async function phoneStartDefaults(
+  runtime: RuntimeId, preferences: Readonly<Record<string, unknown>>,
+  resolve: (params: HostParams<'runtime/sessionDefaults'>) => Promise<readonly ConfigOption[]>,
+): Promise<PhoneStartDefaults> {
+  const values = await phoneSessionValues(runtime, undefined, preferences, resolve, {}, true)
+  const options = await resolve({ runtime, ...(Object.keys(values).length ? { values } : {}) })
+  const model = options.find(option => option.category === 'model' && option.type === 'select')
+  const thought = options.find(option => option.category === 'thought_level' && option.type === 'select')
+  const effort = thought?.type === 'select' ? phoneEffort(thought.choices.map(choice => ({ id: choice.value })), thought.currentValue) : undefined
+  const permissions = phonePermissionControls(options)
+  return {
+    ...(model?.type === 'select' && model.currentValue ? { model: model.currentValue } : {}),
+    ...(effort ? { effort } : {}),
+    ...(permissions.length ? { permissions } : {}),
+  }
+}
 
 /** The phone has one step above high; use the highest step the runtime declares. */
 const effortId = (levels: readonly { readonly id: string }[], effort: NonNullable<PhoneStartChoices['effort']>): string | undefined => {
@@ -203,6 +273,15 @@ export async function phoneSessionValues(
     if (!option || !value || refuseOptionValue(option, value)) return refuse('That effort is not available for this model.')
     saved[option.id] = value
   }
+  // The phone's permission picks: only a control and a choice the desk offers a phone, never a high-risk one.
+  if (choices.permissions !== undefined) {
+    const offered = phonePermissionControls(declared)
+    for (const [id, value] of Object.entries(choices.permissions)) {
+      const control = offered.find(one => one.id === id)
+      if (!control || !control.choices.some(choice => choice.value === value)) return refuse('That permission choice is not available on this desk. Refresh and try again.')
+      saved[id] = value
+    }
+  }
   // A model or profile can declare a value high risk that the base read did not, so the saved dependent values are
   // checked again against what the chosen selectors declare.
   for (const [id, value] of Object.entries(saved)) if (!(id in savedSelectors) && highRisk(declared, id, value)) delete saved[id]
@@ -222,7 +301,7 @@ export async function phoneSessionValues(
       if (option.type !== 'select' || selector(option) || option.id in saved) continue
       const value = recommended[option.id] ?? option.currentValue
       if (!highRisk(options, option.id, value)) continue
-      const safe = option.choices.find(choice => choice.risk !== 'high' && !choice.disabled)
+      const safe = cautiousChoice(option)
       if (safe) recommended[option.id] = safe.value
       else delete recommended[option.id]
     }
@@ -331,17 +410,59 @@ export class PhoneWork {
     finally { clearTimeout(timer) }
   }
 
+  /** The last start defaults read, per agent and saved choices, and the read under way. In memory only. */
+  readonly #startDefaults = new Map<string, { key: string; at: number; value: PhoneStartDefaults | null; reading?: Promise<PhoneStartDefaults | null>; since?: number }>()
+
+  /**
+   * What a start on the default agent uses when the phone picks nothing. A snapshot takes what was last read at once;
+   * a read older than 15 seconds is refreshed in the background, so a slow or hung agent never holds a snapshot up.
+   * Only the first read for an agent and its saved choices is waited for, and that for at most 2 seconds. Snapshots
+   * that arrive together share one read, and a read that hangs is given up on after a minute.
+   */
+  async #startDefaultsOf(runtime: RuntimeId | null): Promise<PhoneStartDefaults | null> {
+    if (runtime === null || !this.#ports.startDefaults) return null
+    const id = String(runtime), key = this.#ports.savedStartChoices?.(runtime) ?? '', now = this.#ports.now()
+    let held = this.#startDefaults.get(id)
+    if (held && held.key !== key) { this.#startDefaults.delete(id); held = undefined }
+    const read = () => {
+      const entry = this.#startDefaults.get(id) ?? { key, at: 0, value: null }
+      if (entry.reading && now - (entry.since ?? now) < AGENT_MODELS_RETRY) return entry.reading
+      const reading = this.#ports.startDefaults!(runtime).then(value => value, () => null).then(value => {
+        const current = this.#startDefaults.get(id)
+        // A read for saved choices that have since changed is dropped: the next snapshot reads the new ones.
+        if (current && current.key === key) this.#startDefaults.set(id, { key, at: this.#ports.now(), value })
+        return value
+      })
+      this.#startDefaults.set(id, { ...entry, key, reading, since: now })
+      return reading
+    }
+    if (held && held.at > 0) {
+      if (now - held.at >= START_DEFAULTS_FRESH) void read()
+      return held.value
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), AGENT_MODELS_WAIT) })
+    try {
+      const value = await Promise.race([read(), late])
+      // Given up on: later snapshots take "none" at once while the read goes on, instead of each waiting again.
+      const entry = this.#startDefaults.get(id)
+      if (entry && entry.key === key && entry.at === 0) this.#startDefaults.set(id, { ...entry, at: now })
+      return value
+    }
+    finally { clearTimeout(timer) }
+  }
+
   async snapshot(): Promise<PhoneWorkSnapshot> {
     const runtime = this.#ports.defaultRuntime()
     const ids = this.#agents(runtime)
     const reads = [...new Set(runtime ? [runtime, ...ids] : ids)]
     // Only the default agent is started for its models; a snapshot never starts any other agent.
     const read = (one: RuntimeId) => one === runtime ? this.#ports.models(one) : this.#knownModels(one)
-    const [items, usage, catalogues, work, autonomy, memory, inbox, teams] = await Promise.all([this.#ports.workspace.workItems(), this.#ports.workspace.workUsage(),
+    const [items, usage, catalogues, work, autonomy, memory, inbox, teams, startDefaults] = await Promise.all([this.#ports.workspace.workItems(), this.#ports.workspace.workUsage(),
       Promise.all(reads.map(one => read(one).then(modelChoices).catch((): PhoneModelChoice[] => []))),
       this.#ports.leadWork?.().catch(() => null) ?? null, this.#ports.leadAutonomy?.().catch(() => null) ?? null,
       this.#ports.leadMemory?.().catch(() => null) ?? null, this.#ports.leadInbox?.().catch(() => null) ?? null,
-      this.#ports.leadTeams?.().catch(() => []) ?? []])
+      this.#ports.leadTeams?.().catch(() => []) ?? [], this.#startDefaultsOf(runtime)])
     // The Inbox's needs-you Teams and chats no work item holds, so the phone's Work list counts what its Inbox counts.
     const waiting = work ? leadWorkWaiting(work, inbox, leadTeamKey(teams)) : []
     const choices = new Map(reads.map((one, index) => [one, catalogues[index]!]))
@@ -359,6 +480,7 @@ export class PhoneWork {
       ...(memory ? { memory: phoneMemory(memory) } : {}),
       ...(waiting.length ? { workWaiting: waiting.map(entry => ({ ...entry, title: scrub(entry.title, 120) || 'Untitled' })) } : {}),
       models, agents, flows: [], commands: [],
+      ...(startDefaults && Object.keys(startDefaults).length ? { startDefaults } : {}),
       capabilities: { ...CAPABILITIES, delete: this.#ports.readyRuntimes().some(id => this.#ports.canDelete?.(id) === true), chooseModel: models.length > 0, chooseAgent: agents.length > 1 },
       threads: [],
     }
@@ -448,7 +570,9 @@ export class PhoneWork {
       if (matches.length > 1) return refuse('More than one project has that name. Start it on the desk.')
       cwd = matches[0]!
     }
-    return this.startInProject(params, cwd)
+    // A phone start is always cautious: nothing that widens what the agent may do the most rides in on a saved
+    // default or the agent's own recommendation; the person chooses that at the desk.
+    return this.startInProject({ ...params, cautious: true }, cwd)
   }
 
   /** Host-owned exact project root. `input` is a host-only envelope override, never phone params. Without `agent` it starts on the default runtime. */
@@ -457,8 +581,13 @@ export class PhoneWork {
     const runtime = params.agent === undefined ? preferred : this.#agents(preferred).find(one => String(one) === params.agent) ?? null
     if (runtime === null && params.agent !== undefined) return { id: '', problem: 'That agent is not available on this desk. Refresh and try again.' }
     if (runtime === null) return refuse('No agent is available to start a session.')
+    // Permission picks are offered for the default agent only (`startDefaults`); another agent's controls are its own.
+    if (params.permissions !== undefined && Object.keys(params.permissions).length && runtime !== preferred) {
+      return { id: '', problem: 'Permission choices are only for the default agent. Start on it, or choose on the desk.' }
+    }
     return guarded(async () => {
-      const choices: PhoneStartChoices = { ...(params.model !== undefined ? { model: params.model } : {}), ...(params.effort !== undefined ? { effort: params.effort } : {}) }
+      const choices: PhoneStartChoices = { ...(params.model !== undefined ? { model: params.model } : {}), ...(params.effort !== undefined ? { effort: params.effort } : {}),
+        ...(params.permissions !== undefined && Object.keys(params.permissions).length ? { permissions: params.permissions } : {}) }
       let values: Readonly<Record<string, OptionValue>>
       try {
         if (choices.model !== undefined && !modelChoices(await this.#ports.models(runtime)).some(model => model.id === choices.model)) {
@@ -467,7 +596,7 @@ export class PhoneWork {
         values = await this.#ports.newSessionValues(runtime, cwd, choices, params.cautious === true)
       }
       catch (error) {
-        if (choices.model !== undefined || choices.effort !== undefined) return { id: '', problem: scrub(error instanceof Error ? error.message : '', 200) || 'Those model choices are no longer available.' }
+        if (choices.model !== undefined || choices.effort !== undefined || choices.permissions !== undefined) return { id: '', problem: scrub(error instanceof Error ? error.message : '', 200) || 'Those choices are no longer available.' }
         throw error
       }
       await admit?.(undefined, runtime)

@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { PhoneLinkState, PhonePairing, ScreenState } from '@harnessdesk/protocol'
 import { createPhoneState } from '../state/phone'
-import { PHONE_ALLOW_WORDS, PhoneSettings, PhoneSettingsSection, SWITCH_DESC } from './PhoneSettings'
+import { PHONE_ALLOW_WORDS, PhoneSettings, PhoneSettingsSection, SWITCH_DESC, SWITCH_NO_PHONE } from './PhoneSettings'
 import { StoreProvider } from '../state/context'
 import { previewStore } from '../preview/harness'
 
@@ -256,12 +256,23 @@ it('on and ready with phones: no grants to show, and Use apps per phone, off unl
   expect(onUseApps).toHaveBeenCalledWith(state.devices[0], true)
 })
 
-it('on and ready without phones: no Use apps list, and the Phones group alone says none is paired', () => {
+it('on and ready without phones: no Use apps list, and the switch, left on by design, says no phone is paired', () => {
   const { box } = mountScreen(ready, { ...linked, devices: [], pending: [] })
   expect(box.textContent).toContain(SWITCH)
   expect(box.textContent).not.toContain('Use apps')
   expect(box.querySelector('[aria-label^="Use apps on"]')).toBeNull()
   expect(box.textContent?.match(/No phone is paired\./g)).toHaveLength(1)
+  // The switch stays on after the last phone goes: the desk's switch, not a phone's. Its row says why nothing uses it.
+  expect(box.querySelector(`[aria-label="${SWITCH}"]`)!.getAttribute('aria-checked')).toBe('true')
+  expect(box.textContent).toContain(SWITCH_NO_PHONE)
+  expect(box.textContent).not.toContain(SWITCH_DESC)
+})
+
+it('with a phone paired the switch keeps its own description, and off it never says a phone is missing', () => {
+  expect(mountScreen(ready).box.textContent).not.toContain(SWITCH_NO_PHONE)
+  const off = mountScreen(screenOff, { ...linked, devices: [], pending: [] }).box.textContent
+  expect(off).toContain(SWITCH_DESC)
+  expect(off).not.toContain(SWITCH_NO_PHONE)
 })
 
 it('a live session names the phone, the app and the window, and Stop ends it', () => {

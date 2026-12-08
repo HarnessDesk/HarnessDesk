@@ -10,23 +10,4 @@
  * rendering of that is nothing at all rather than a wrong number.
  */
 
-/** Nothing HarnessDesk has to show happened before this. */
-const EARLIEST = Date.UTC(2024, 0, 1)
-
-/**
- * A stamp a moment ahead of the reader's clock is skew between the runtime's
- * process and this one, and reads as zero; one years ahead is a unit error.
- */
-const SKEW = 60_000
-
-/** The instant, or null when the number cannot be one. */
-export const instant = (at: number | null | undefined): number | null =>
-  typeof at === 'number' && Number.isFinite(at) && at >= EARLIEST ? at : null
-
-/** How long since an instant, or null when the stamp cannot be believed. */
-export const elapsedSince = (at: number | null | undefined, now: number): number | null => {
-  const from = instant(at)
-  if (from === null) return null
-  const span = now - from
-  return span < -SKEW ? null : Math.max(0, span)
-}
+export { believableInstant as instant, elapsedSinceStamp as elapsedSince } from '@harnessdesk/protocol'

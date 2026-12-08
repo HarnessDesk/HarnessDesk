@@ -486,6 +486,36 @@ export interface PhoneModelChoice {
   readonly fast: boolean
 }
 
+/** One choice of a permission control, in the agent's own words. Never a high-risk one: those are made at the desk. */
+export interface PhonePermissionChoice {
+  readonly value: string
+  readonly name: string
+  readonly hint?: string
+}
+
+/**
+ * One of the default agent's permission controls, as the desk's composer lists it ("Approvals": "Ask for everything",
+ * "Agent decides"…). `value` is what a new session starts on when the phone leaves it alone: the desk's own default,
+ * with a saved high-risk default already dropped, as every phone start drops it.
+ */
+export interface PhonePermissionControl {
+  readonly id: string
+  readonly name: string
+  readonly hint?: string
+  readonly value: string
+  readonly choices: readonly PhonePermissionChoice[]
+}
+
+/**
+ * What a new session on the default agent starts on when the phone picks nothing: the desk's default model, its effort
+ * (in the phone's four steps), and its permission controls. Each is left out when the desk could not read it.
+ */
+export interface PhoneStartDefaults {
+  readonly model?: string
+  readonly effort?: 'low' | 'medium' | 'high' | 'extra'
+  readonly permissions?: readonly PhonePermissionControl[]
+}
+
 /** An agent a new session can start on: its opaque runtime id (the prefix of a work item's id), the adapter's own name, and its own models. */
 export interface PhoneAgentChoice {
   readonly id: string
@@ -512,6 +542,8 @@ export interface PhoneWorkSnapshot {
   readonly models: readonly PhoneModelChoice[]
   /** Agents ready to start a session on this desk, default first, at most 8. */
   readonly agents?: readonly PhoneAgentChoice[]
+  /** What a start on the default agent uses when the phone picks nothing. Left out by a desk that could not read it. */
+  readonly startDefaults?: PhoneStartDefaults
   readonly flows: readonly never[]
   readonly commands: readonly never[]
   readonly capabilities: PhoneWorkCapabilities

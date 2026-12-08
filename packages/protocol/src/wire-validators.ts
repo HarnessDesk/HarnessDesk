@@ -104,6 +104,17 @@ const phoneText = (max: number): Validator<string> => (value, path = '') => {
   return text
 }
 
+/** A phone start's permission picks: at most eight option ids, each set to one listed choice's value. */
+const phonePermissionPicks: Validator<Record<string, string>> = (value, path = '') => {
+  // Read the keys as sent: a `__proto__` key would otherwise vanish on the way into a plain object rather than be refused.
+  const sent = value !== null && typeof value === 'object' && !Array.isArray(value) ? Object.keys(value) : []
+  if (sent.some(id => id === '__proto__' || id === 'constructor' || id === 'prototype')) throw new ValidationError(path, 'expected permission control ids')
+  const picks = recordOf(phoneText(120))(value, path)
+  const ids = Object.keys(picks)
+  if (ids.length > 8 || ids.some(id => !id.trim() || id.length > 120)) throw new ValidationError(path, 'expected at most 8 permission choices')
+  return picks
+}
+
 const phonePageLimit: Validator<number> = (value, path = '') => {
   const limit = isNumber(value, path)
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new ValidationError(path, 'expected an integer from 1 to 100')
@@ -1259,7 +1270,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'phone/dashboard/read': shape({ range: optional(literalUnion('today', '7d', '30d')) }),
   'workspace/read': parseLeadEmpty,
   'workspace/sessions/list': phoneShape({ archived: optional(isBoolean), cursor: optional(phoneText(2048)), limit: optional(phonePageLimit) }),
-  'workspace/session/start': phoneShape({ text: phoneText(32_000), project: optional(phoneText(120)), agent: optional(phoneText(120)), model: optional(phoneText(300)), effort: optional(literalUnion('low', 'medium', 'high', 'extra')) }),
+  'workspace/session/start': phoneShape({ text: phoneText(32_000), project: optional(phoneText(120)), agent: optional(phoneText(120)), model: optional(phoneText(300)), effort: optional(literalUnion('low', 'medium', 'high', 'extra')), permissions: optional(phonePermissionPicks) }),
   'workspace/session/send': phoneShape({ id: phoneText(300), text: phoneText(32_000) }),
   'workspace/session/rename': phoneShape({ id: phoneText(300), title: (value, path) => phoneText(200)(value, path).trim() }),
   'workspace/session/archive': phoneShape({ id: phoneText(300), archived: isBoolean }),

@@ -1203,6 +1203,7 @@ An 80% or 95% crossing is kept in the inbox under `usageCrossingKey` (agent, acc
 cycle or back under the line, and an older crossing notice with no figures in its key once every reading of the agent its title names is newer.
 The window removes them from the saved inbox when readings arrive, and the host leaves them out of `lead/inbox/read`
 (`#currentNotices`), so the bell and the phone drop them together.
+A finished turn's work, on `workspace/thread/read`, is summarised by the host with the same `turnWorkCounts` and `turnElapsedMs` (`packages/protocol/src/turn-receipt.ts`) the window's turn line uses, so the phone and the desktop count a turn alike ("Ran 1 command, read 2 files") and give it the same duration.
 Session rows carry the desk index's `unread` comparison of last completed and last opened times. The phone explicitly sends `workspace/session/opened` when a person opens a conversation; previews continue to use `workspace/thread/read` alone. The Read-tier opening validates the same own-session boundary as a thread read and calls the desk's `session/opened` path. Older phones can ignore the additive field and older desks leave it absent.
 
 `workspace/sessions/list` pages the same session index for active
@@ -1214,7 +1215,19 @@ dispatch and interrupt paths. They do not change a conversation's permissions
 or model. A new session uses the desk's selected runtime, or one of the ready
 agents the snapshot lists in `agents` (default first, each with its own
 models), and may select a model and effort from that agent's reported
-catalogue; project names resolve
+catalogue. The snapshot's `startDefaults` names what a start on the default
+agent begins with when the phone picks nothing: the model, the effort step and
+the agent's permission controls (`_permissions`, or a `mode` control) with
+their high-risk choices left out, read through `runtime/sessionDefaults`
+without a project (the phone picks one afterwards, and sends only what the
+person changed, so the project's own defaults still apply at the start). The
+read is keyed by the agent's saved new-session choices; a snapshot takes the
+last read at once and refreshes one older than 15 seconds behind it, waiting
+at most 2 seconds only for the first. A phone start is cautious: a high-risk
+recommendation, like a high-risk saved default, gives way to the first safe
+choice, and the control is offered on that value. A start may carry
+`permissions` for those controls on the default agent only; a pick that is not
+offered there, or is high-risk, is refused. Project names resolve
 only to admitted folders, and ambiguous names are refused. Archived sessions
 are readable. The four Run methods `workspace/session/rename`,
 `workspace/session/archive`, `workspace/session/pin` and `workspace/session/delete`
