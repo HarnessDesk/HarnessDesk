@@ -31,6 +31,7 @@ import { CommandPalette } from '../components/CommandPalette'
 import { FolderPicker } from '../components/FolderPicker'
 import { FrontDoor } from '../components/FrontDoor'
 import { CommitDialog } from '../components/GitDialogs'
+import { RepositoriesFound } from '../components/RepositoriesFound'
 import { NewWorktree } from '../components/NewWorktree'
 import { SeatSheet } from '../components/SeatSheet'
 import { RaceStart } from '../components/RaceStart'
@@ -490,6 +491,9 @@ export const App = () => {
         store.askCommit(null)
         if (done) void store.loadWorkspaces()
       }} />}
+      {/* The first time a folder that holds several repositories opens: which of them make up the project. It asks about
+          the folder that was opened, not about a repository found inside it. */}
+      <RepositoriesFound root={workspace?.path ?? null} />
       {newWorktreeFor && (
         <NewWorktree
           root={newWorktreeFor}
