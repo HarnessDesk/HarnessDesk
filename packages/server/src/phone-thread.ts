@@ -1,4 +1,4 @@
-import { carryOnMarkerLine, firstAsk, sessionLabel, isLeadMessageSource, LEAD_MESSAGE_PREFIX, leadMessageKey, leadMessageWords, splitContextContent, wrapContext, type LeadChatControl } from '@harnessdesk/protocol'
+import { carryOnMarkerLine, firstAsk, stoppedTurnLine, sessionLabel, isLeadMessageSource, LEAD_MESSAGE_PREFIX, leadMessageKey, leadMessageWords, splitContextContent, wrapContext, type LeadChatControl } from '@harnessdesk/protocol'
 import { basename, isAbsolute, relative } from 'node:path'
 import { createHash } from 'node:crypto'
 import type {
@@ -428,6 +428,9 @@ const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: Reado
   // What the turn changed, once, at its end: the files by their project path and the size of each change.
   const files = changesWithHunks(turn.items.flatMap(item => item.type === 'fileChange' && item.status !== 'failed' && item.status !== 'declined' ? item.changes : []), cwd, noteTruncated)
   if (files.length > 0) turns.push({ type: 'changes', id: rowId('changes', 0), files })
+  // A stopped turn ends where it was cut, often mid-word; the desk's marker says so, and so does the phone's thread.
+  const stopped = stoppedTurnLine(turn)
+  if (stopped) turns.push({ type: 'agent', id: rowId('stopped', 0), markdown: scrub(stopped, 300) })
   return turns
 }
 

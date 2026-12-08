@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 
-import { sessionKey, type Session, type Turn } from '@harnessdesk/protocol'
+import { sessionKey, stoppedTurnLine, type Session, type Turn } from '@harnessdesk/protocol'
 
 import { cacheHealthOf } from '../lib/cache-health'
 import { instant } from '../lib/clock'
@@ -97,10 +97,12 @@ export const TurnTail = ({
   const store = useStore()
   const snapshot = useSnapshot()
   const failure = turn.status === 'failed' && turn.error ? turn.error : null
-  // A turn that was stopped, not one that went wrong: a quit or a dead
-  // process ended it. It says so in a neutral tone and offers no retry — the
-  // Continue beside it, or the next message, is the way on.
-  const stopped = failure !== null && failure.code === 'interrupted'
+  // A turn that was stopped, not one that went wrong: the person's Stop, a
+  // quit or a dead process ended it. It says so in a neutral tone and offers
+  // no retry — the Continue beside it, or the next message, is the way on.
+  // The words come from the host's record of the turn, as the phone's do.
+  const stoppedLine = stoppedTurnLine(turn)
+  const stopped = stoppedLine !== null
   // Another try is the turn's own prompt queued again — only for the last
   // turn, which is the one a second try would follow, and only where the
   // conversation can still take a message (the answer row's retry refuses
@@ -142,7 +144,7 @@ export const TurnTail = ({
     : new Date(stamp).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
   const figures = parts.map((part) => part.text).join(' · ')
   const details = parts.flatMap((part) => part.title ? [part.title] : [])
-  if (!silent && !actions && when === null && !failure) return null
+  if (!silent && !actions && when === null && !failure && !stopped) return null
 
   return (
     <>
@@ -158,10 +160,10 @@ export const TurnTail = ({
       )}
       {/* A failed turn says why, in the transcript, where the reader is —
           not only as a toast that has already faded by the time they look. */}
-      {failure && stopped && (
+      {stopped && (
         <ActionError tone="neutral" className={styles.turnError} data-turn-stopped
           {...(carryOn ? { action: { label: 'Continue', onSelect: carryOn } } : {})}>
-          {failure.message}
+          {stoppedLine}
         </ActionError>
       )}
       {failure && !stopped && (

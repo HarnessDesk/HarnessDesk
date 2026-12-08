@@ -325,3 +325,16 @@ test('a standalone plan keeps its row identity when a message is appended', () =
   const merged = read([reply('first'), run('ok')])
   assert.notEqual(plan(before).id, plan(merged).id, 'a real work fold takes over the plan')
 })
+
+test('a stopped turn reaches the phone with the desk\'s Stopped line after its cut-off answer', () => {
+  const stoppedThread = (turn: { status: 'interrupted' | 'failed' | 'completed'; error?: { code: 'interrupted' | 'network'; message: string } }) => buildThread({
+    id, session: { id: sessionId('chat'), runtime: runtimeId('agent'), cwd, status: { type: 'idle' }, createdAt: 1, updatedAt: 1, itemsLoaded: true,
+      turns: [{ id: turnId('turn'), items: [{ id: itemId('answer'), type: 'assistantMessage', text: 'Rivers carve valleys and ri' }], ...turn }] } as Session,
+    running: false, project: 'project', pending: [], decided: [],
+  }, { home: '/Users/jane', seat: 'Agent' })
+  const lines = (result: ReturnType<typeof buildThread>) => result.turns.flatMap(t => t.type === 'agent' ? [t.markdown] : [])
+  assert.deepEqual(lines(stoppedThread({ status: 'interrupted' })), ['Rivers carve valleys and ri', 'Stopped. Send a message to continue.'])
+  assert.deepEqual(lines(stoppedThread({ status: 'failed', error: { code: 'interrupted', message: 'Stopped when the app quit.' } })).at(-1), 'Stopped when the app quit.')
+  assert.deepEqual(lines(stoppedThread({ status: 'completed' })), ['Rivers carve valleys and ri'])
+  assert.deepEqual(lines(stoppedThread({ status: 'failed', error: { code: 'network', message: 'Offline.' } })), ['Rivers carve valleys and ri'])
+})
