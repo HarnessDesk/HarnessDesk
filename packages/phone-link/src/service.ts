@@ -418,7 +418,15 @@ export class PhoneLinkService {
     this.#pressure.delete(endpoint)
     this.#signedIn.delete(endpoint)
     // The window shows how each phone is connected, so a phone leaving is a change too.
-    if (signedIn) this.#changed('devices')
+    if (!signedIn) return
+    this.#changed('devices')
+    // "Last seen" is when the phone left, not when it signed in: a phone connected for an hour was seen an hour later.
+    // Another connection of the same phone that is still open says it is connected, whatever this one writes.
+    const id = endpoint.device!.id
+    if (this.#closed || !this.registry.get(id)) return
+    void this.registry.touch(id, this.#now()).then(() => this.#changed('devices'), error => {
+      this.options.log?.('phone last seen not saved', { error: error instanceof Error ? error.name : 'error' })
+    })
   }
 
   #noteFailure(remote: string): void {

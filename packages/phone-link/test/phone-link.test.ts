@@ -219,6 +219,19 @@ describe('the LAN link', () => {
     phone.close()
   })
 
+  test('a phone that leaves is last seen when it left, not when it signed in', async () => {
+    let t = 1_000_000
+    await start({ now: () => t })
+    const phone = await pair()
+    await allowNext()
+    await phone.next(m => m.t === 'enroll.ok')
+    assert.equal(service.devices()[0]!.lastSeenAt, 1_000_000)
+    t += 3_600_000
+    phone.close()
+    for (let i = 0; i < 200 && service.devices()[0]!.lastSeenAt !== t; i++) await new Promise(r => setTimeout(r, 10))
+    assert.equal(service.devices()[0]!.lastSeenAt, t)
+  })
+
   test('the answer no turns the phone away, and so does silence', async () => {
     await start()
     const refused = await pair()
