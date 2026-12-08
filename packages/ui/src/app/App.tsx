@@ -493,7 +493,7 @@ export const App = () => {
       }} />}
       {/* The first time a folder that holds several repositories opens: which of them make up the project. It asks about
           the folder that was opened, not about a repository found inside it. */}
-      <RepositoriesFound root={workspace?.path ?? null} />
+      <RepositoriesFound root={workspace && !workspace.requiresOpen ? workspace.path : null} />
       {newWorktreeFor && (
         <NewWorktree
           root={newWorktreeFor}
