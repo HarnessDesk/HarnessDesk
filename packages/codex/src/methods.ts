@@ -7,6 +7,7 @@ import type {
   GitDiffToRemoteResponse,
   InitializeParams,
   InitializeResponse,
+  ServerNotification,
 } from './generated/index.js'
 import type {
   CancelLoginAccountParams,
@@ -18,6 +19,7 @@ import type {
   ThreadBackgroundTerminalsTerminateResponse,
   ThreadBackgroundTerminalsCleanParams,
   ThreadBackgroundTerminalsCleanResponse,
+  ServerRequestResolvedNotification,
   CommandExecResizeParams,
   CommandExecResizeResponse,
   CommandExecResponse,
@@ -277,3 +279,27 @@ export interface CodexMethods {
 export type CodexMethod = keyof CodexMethods
 export type CodexParams<M extends CodexMethod> = CodexMethods[M]['params']
 export type CodexResult<M extends CodexMethod> = CodexMethods[M]['result']
+
+/**
+ * Notifications whose meaning we depend on beyond rendering them, recorded
+ * here for the same reason as the methods above. Each entry must name a real
+ * `ServerNotification` with these exact params, or this file stops compiling.
+ *
+ * - `serverRequest/resolved`: Codex settled a server request itself (another
+ *   client answered it, or its turn ended), so the desk and a paired phone
+ *   close its card without replying.
+ */
+export interface CodexNotificationsDependedOn {
+  'serverRequest/resolved': { params: ServerRequestResolvedNotification }
+}
+
+type NotificationParams<M extends ServerNotification['method']> = Extract<ServerNotification, { method: M }>['params']
+type Exactly<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false
+// A compile-time check that every recorded notification exists with these params.
+export type CodexNotificationsDependedOnHold = {
+  [M in keyof CodexNotificationsDependedOn]: M extends ServerNotification['method']
+    ? Exactly<CodexNotificationsDependedOn[M]['params'], NotificationParams<M>> extends true ? true : never
+    : never
+}
+const _notificationsHold: CodexNotificationsDependedOnHold = { 'serverRequest/resolved': true }
+void _notificationsHold

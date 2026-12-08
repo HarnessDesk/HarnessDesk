@@ -5790,6 +5790,13 @@ class AcpSession implements AgentSession {
   >()
   /** The open approvals that are forms (`elicitation/create`), which a stop answers with a cancel at once. */
   readonly #pendingForms = new Set<ApprovalId>()
+  /**
+   * The open approvals that are permission requests (not questions), by the turn that asked. They close with their
+   * turn: a stop answers them `cancelled` at once, as ACP asks of a client after `session/cancel`, and a turn that
+   * ends any other way closes whatever it left open, so no card stays answerable on the desk or a phone. Questions
+   * (forms, and Claude Code's `AskUserQuestion`) are not here: a stopped turn's question stays the desk's.
+   */
+  readonly #pendingPermissionAsks = new Map<ApprovalId, string | undefined>()
 
   #replaying = false
   /** A stop's close and reopen, while it runs; a send waits for it. */
@@ -6400,6 +6407,28 @@ class AcpSession implements AgentSession {
     if (this.busy && this.#currentTurn) this.#currentTurn.interruptRequested = true
     this.#host.connectionFor(this.id).notify('session/cancel', { sessionId: this.id })
     this.#cancelForms()
+    this.#closePermissionAsks(null, 'The turn was stopped before it was answered.')
+  }
+
+  /**
+   * Closes the permission requests one turn asked and left open (`null`, a stop: every one), answering each `cancelled` and telling
+   * every card it was abandoned. Questions are left alone (`#pendingPermissionAsks`).
+   */
+  #closePermissionAsks(turn: string | null, reason: string): void {
+    for (const [id, asked] of [...this.#pendingPermissionAsks]) {
+      // A turn's end closes only its own asks; one asked between turns waits for a stop or its answer.
+      if (turn !== null && asked !== turn) continue
+      this.#pendingPermissionAsks.delete(id)
+      const resolve = this.#pendingPermissions.get(id)
+      this.#pendingPermissions.delete(id)
+      resolve?.(null)
+      this.#host.emit({
+        type: 'approval/resolved',
+        sessionId: this.id,
+        approvalId: id,
+        resolution: { outcome: 'abandoned', reason },
+      })
+    }
   }
 
   /**
@@ -6480,6 +6509,7 @@ class AcpSession implements AgentSession {
     if (!resolve) return
     this.#pendingPermissions.delete(id)
     this.#pendingForms.delete(id)
+    this.#pendingPermissionAsks.delete(id)
     resolve(decision)
     this.#host.emit({
       type: 'approval/resolved',
@@ -7257,6 +7287,7 @@ class AcpSession implements AgentSession {
     }
     return new Promise((resolve) => {
       this.#pendingPermissions.set(id, (decision) => resolve({ outcome: permissionOutcome(decision) }))
+      this.#pendingPermissionAsks.set(id, this.#currentTurn?.id === undefined ? undefined : String(this.#currentTurn.id))
       this.#host.emit({ type: 'approval/requested', approval })
     })
   }
@@ -7348,6 +7379,7 @@ class AcpSession implements AgentSession {
     }
     this.#pendingPermissions.clear()
     this.#pendingForms.clear()
+    this.#pendingPermissionAsks.clear()
   }
 
   /**
@@ -7403,6 +7435,8 @@ class AcpSession implements AgentSession {
 
   #finishTurn(turn: MutableTurn, stopReason?: AcpStopReason | string | null): void {
     if (this.#currentTurn?.id !== turn.id) return
+    // Its open permission requests close before its end is told.
+    this.#closePermissionAsks(String(turn.id), 'The turn ended before it was answered.')
     const completedAt = Date.now()
     const reason = typeof stopReason === 'string' ? stopReason : stopReason == null ? 'end_turn' : String(stopReason)
     this.#finishToolDelegations(turn, reason)
@@ -7456,6 +7490,7 @@ class AcpSession implements AgentSession {
 
   #failTurn(turn: MutableTurn, message: string, code: AgentError['code'], resetsAt?: number): void {
     if (this.#currentTurn?.id !== turn.id) return
+    this.#closePermissionAsks(String(turn.id), 'The turn ended before it was answered.')
     const completedAt = Date.now()
     this.#finishToolDelegations(turn, 'failed')
     this.#currentTurn = null
