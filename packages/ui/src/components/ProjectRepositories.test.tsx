@@ -50,7 +50,9 @@ const show = (store: AppStore, at = '/acme', active?: boolean) => act(async () =
     : <DestinationPageScope owner="project" active={active}><Repositories root={at} /></DestinationPageScope>}</StoreProvider>))
 const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 30)) })
 const rows = () => [...host.querySelectorAll<HTMLElement>('[data-slot="row"]')]
-const title = (row: Element) => row.querySelector('[data-slot="row-title"]')?.textContent
+/** The row's name: a chip on its line is not part of it. */
+const title = (row: Element) => (row.querySelector('[data-slot="row-title-name"]') ?? row.querySelector('[data-slot="row-title"]'))?.textContent
+const chip = (row: Element) => row.querySelector('[data-slot="row-title-chip"]')?.textContent ?? null
 const desc = (row: Element) => row.querySelector('[data-slot="row-desc"]')?.textContent
 const titles = () => rows().map(title)
 const button = (within: ParentNode, name: string) =>
@@ -325,11 +327,26 @@ it('reads the folder only while its page is the one in front', async () => {
   expect(titles()).toEqual(['web', 'api', 'services/billing'])
 })
 
-it('describes the section in one plain sentence that names no agent', async () => {
+it('describes the section in one plain sentence that names no agent, and does not count a repository that is not linked', async () => {
   const { store } = fakeStore()
   await show(store)
   await settle()
   const description = host.querySelector('[data-slot="section-description"]')?.textContent ?? ''
-  expect(description).toBe('Conversations in this project can work across every repository listed here.')
-  expect(description).not.toMatch(/codex|claude|cursor/i)
+  expect(description).toBe('Conversations in this project can work across the linked repositories.')
+  expect(description).not.toMatch(/codex|claude|cursor|every|listed/i)
+})
+
+it('marks a repository the folder holds that is not linked on the line of its name, and no other', async () => {
+  const { store } = fakeStore()
+  await show(store)
+  await settle()
+  expect(rows().map(chip)).toEqual([null, null, 'Not linked'])
+  // The line below is still its path alone: the state is a word beside the name, not a sentence of its own.
+  expect(rows().map(desc)).toEqual(['/acme/web', '/acme/api', '/acme/services/billing'])
+  // Adding it takes the mark off, and removing a linked one puts it on.
+  await press(button(rowOf('services/billing'), 'Add'))
+  expect(rows().map(chip)).toEqual([null, null, null])
+  await press(button(rowOf('api'), 'Remove'))
+  expect(titles()).toEqual(['web', 'services/billing', 'api'])
+  expect(rows().map(chip)).toEqual([null, null, 'Not linked'])
 })

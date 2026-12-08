@@ -3149,8 +3149,9 @@ person says make up the project.
   listing the projects searches no folder.
 - **On the project page.** **Repositories** lists the linked ones in order,
   each with its path, arrows to move it and **Remove**; a repository the folder
-  holds that is not linked is listed with **Add**, and **Add repository…**
-  chooses another folder, which is linked without being opened as a workspace.
+  holds that is not linked is listed after them, marked **Not linked**, with
+  **Add**, and **Add repository…** chooses another folder, which is linked
+  without being opened as a workspace.
   A folder that is not a git repository is refused with the reason, and a
   project links at most 64.
 - **In Changes.** A conversation working in the project's own folder sees one

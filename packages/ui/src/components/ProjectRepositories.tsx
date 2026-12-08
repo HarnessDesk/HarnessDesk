@@ -1,13 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ProjectRepositories as RepositoriesAnswer } from '@harnessdesk/protocol'
-import { ActionError, Button, EmptyState, Row, Rows, Section, Toolbar } from '../design'
+import { ActionError, Button, Chip, EmptyState, Row, Rows, Section, Toolbar } from '../design'
 import { useDestinationActive } from '../panels/destination-page'
 import { useStore } from '../state/context'
 import { MoveDownIcon, MoveUpIcon } from './Icons'
 import { useProjectRepositories } from './useProjectRepositories'
 
 const TITLE = 'Repositories'
-const DESCRIPTION = 'Conversations in this project can work across every repository listed here.'
+const DESCRIPTION = 'Conversations in this project can work across the linked repositories.'
 
 /** The controls focus can be sent back to: one of a row (by its path), or the one under the rows. */
 type Control = 'up' | 'down' | 'remove' | 'add' | 'pick'
@@ -19,6 +19,8 @@ const keyOf = (control: Control, path = '') => `${control}\n${path}`
  * Every change saves the whole list, and the rows are what the host answered, never a guess of what it would say: it
  * resolves each path to where it really is and refuses what is not a repository, and the refusal is shown as it came.
  * The folder is read while this page is the one in front, which is also what brings a repository made on disk since.
+ * A repository the folder holds that is not linked is listed after the linked ones and marked as such on its name's
+ * line, with Add: it is not one the project works across until it is.
  *
  * What is drawn follows what the host last said about the folder. Before its first answer nothing is, and a first read
  * that failed is named under the heading. Once it has said the folder is itself a repository there is nothing to link,
@@ -134,6 +136,7 @@ export const ProjectRepositories = ({ root }: { root: string }) => {
           <Row
             key={found.path}
             title={found.folder}
+            titleChip={<Chip tone="neutral">Not linked</Chip>}
             desc={found.path}
             truncateDesc
             control={
