@@ -916,6 +916,22 @@ export interface ProjectCommands {
   readonly run: string | null
 }
 
+/** A repository the person linked into a multi-repository project. `folder` is its name relative to the anchor, unique in the project. */
+export interface ProjectRepository { readonly path: string; readonly folder: string }
+
+/** A repository discovery saw under the anchor; `branch` is read from `.git/HEAD`, null when detached or unreadable. */
+export interface FoundRepository { readonly path: string; readonly folder: string; readonly branch: string | null }
+
+/** The repositories of one project folder, and whether the person has answered the first-open question. */
+export interface ProjectRepositories {
+  readonly anchor: string
+  /** 'repository' when the anchor itself is a git repository; members are then always empty. */
+  readonly kind: 'folder' | 'repository'
+  readonly members: readonly ProjectRepository[]
+  readonly found: readonly FoundRepository[]
+  readonly decided: boolean
+}
+
 export interface HostMethods {
   'account/status': { params: Record<string, never>; result: HarnessDeskAccountStatus }
   'account/signIn': { params: Record<string, never>; result: HarnessDeskAccountStatus }
