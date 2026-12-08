@@ -1486,10 +1486,12 @@ in [extending.md](extending.md).
   runtime without collaboration modes has no collaboration control. Draft picks
   retain their selected label while the toolbar has room. Model and effort
   take their natural content width; actual toolbar overflow folds the label.
-  Overflow folds in stages: in a conversation the agent, More, context and
-  mode chips each give up their name, then their chevron, before Permissions
-  or the model give up theirs. In a new conversation the agent is the choice
-  being made, so More, context and mode go first, then Permissions, and the
+  Overflow folds in stages: in a conversation the agent, More and context
+  chips each give up their name, then their chevron; then the mode, which
+  says how the agent works (a single mode keeps its mark, never nothing),
+  before Permissions or the model give up theirs. In a new conversation the
+  agent is the choice being made, so More and context go first, then mode,
+  then Permissions, and the
   agent's name goes just before the model's — an ordinary draft names its
   agent, its model and its permission mode.
   Until a new conversation's agent says which models it offers — one just

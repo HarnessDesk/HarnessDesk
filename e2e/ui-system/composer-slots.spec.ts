@@ -59,10 +59,23 @@ const aligned = (page: Page, width: string, layout: 'draft' | 'live') => page.ev
   }
 }, { width, layout, shapes, slots })
 
+// Values and facts never shorten. The agent's name is a name, and names
+// truncate (AGENTS.md rule 9): its fixed track is sized for the real column,
+// where widening it even 8px costs a longer agent its permission word
+// (composer-permissions at --hd-column). So the agent label is held to a
+// different promise — its whole name stays in the trigger's title.
 const labelsUntruncated = (page: Page, width: string, layout: 'draft' | 'live') => page.evaluate(({ width, layout }) => {
-  const labels = document.querySelectorAll<HTMLElement>(`[data-composer-width="${width}"] [data-composer-layout="${layout}"] [data-slot="text"]`)
-  return [...labels].every((label) => label.scrollWidth <= label.clientWidth)
+  const labels = document.querySelectorAll<HTMLElement>(`[data-composer-width="${width}"] [data-composer-layout="${layout}"] [data-composer-track]:not([data-composer-track="agent"]) [data-slot="text"]`)
+  return labels.length > 0 && [...labels].every((label) => label.scrollWidth <= label.clientWidth)
 }, { width, layout })
+
+const liveAgentNamesInTitle = (page: Page, width: string) => page.evaluate((width) => {
+  const triggers = document.querySelectorAll<HTMLElement>(`[data-composer-width="${width}"] [data-composer-layout="live"] [data-composer-track="agent"] button`)
+  return triggers.length > 0 && [...triggers].every((trigger) => {
+    const name = trigger.querySelector('[data-slot="text"]')?.textContent?.trim()
+    return !!name && (trigger.getAttribute('title') ?? '').includes(name)
+  })
+}, width)
 
 const boxGeometry = (page: Page) => page.evaluate(() => {
   const column = Number.parseFloat(getComputedStyle(document.body).getPropertyValue('--hd-column'))
@@ -335,6 +348,7 @@ test('composer slots keep their order and fit across agent shapes', async ({ pag
   await expect(emptyUsage.locator('[data-slot="progress-ring"]')).toHaveAttribute('aria-label', 'No usage yet')
   await expect(page.locator('[data-extension-width-case] h3')).toContainText('Extension — empty and populated')
   expect(await labelsUntruncated(page, 'composer', 'live'), 'live labels at the real composer width').toBe(true)
+  expect(await liveAgentNamesInTitle(page, 'composer'), 'a live agent name stays whole in its title').toBe(true)
   expect(await contextRingsUnclipped(page), 'context ring must fit its track at every width').toBe(true)
 
   const contextMutation = page.locator('[data-composer-width="360"] [data-composer-shape="Assistant A"] [data-composer-layout="draft"] [data-composer-track="context"]')

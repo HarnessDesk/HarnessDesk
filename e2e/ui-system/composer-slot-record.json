@@ -2,17 +2,35 @@
   "composer": {
     "draft": {
       "folded": [
-        "mode",
         "more",
         "context"
       ],
-      "tight": []
+      "tight": [
+        "more"
+      ]
     },
     "live": {
       "folded": [],
       "tight": []
     },
     "overrides": {
+      "Assistant B": {
+        "draft": {
+          "folded": [
+            "mode",
+            "more",
+            "context"
+          ],
+          "tight": [
+            "more",
+            "context"
+          ]
+        },
+        "live": {
+          "folded": [],
+          "tight": []
+        }
+      },
       "Assistant C": {
         "draft": {
           "folded": [],
@@ -68,11 +86,12 @@
         "live": {
           "folded": [
             "agent",
-            "mode",
             "more",
             "context"
           ],
-          "tight": []
+          "tight": [
+            "agent"
+          ]
         }
       },
       "Assistant C": {
@@ -127,11 +146,9 @@
       ],
       "tight": [
         "agent",
-        "permissions",
         "mode",
         "more",
-        "context",
-        "model"
+        "context"
       ]
     },
     "overrides": {
@@ -160,7 +177,11 @@
             "context",
             "model"
           ],
-          "tight": []
+          "tight": [
+            "agent",
+            "more",
+            "context"
+          ]
         }
       }
     }
@@ -195,11 +216,9 @@
       ],
       "tight": [
         "agent",
-        "permissions",
         "mode",
         "more",
-        "context",
-        "model"
+        "context"
       ]
     },
     "overrides": {
@@ -230,10 +249,8 @@
           ],
           "tight": [
             "agent",
-            "permissions",
             "more",
-            "context",
-            "model"
+            "context"
           ]
         }
       }

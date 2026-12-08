@@ -2472,7 +2472,8 @@ Selected model and effort labels take their natural width while space remains.
 The Mode fact never leaves a lone initial on screen: a new-session composer uses
 the mode mark with the value available to assistive technology, or hides it at
 the tightest width; a conversation composer keeps the whole value in a
-content-sized track while it fits. Usage shows only its ring; its accessible
+content-sized track while it fits, then the mark with the value available to
+assistive technology — never nothing, since it describes turns already sent. Usage shows only its ring; its accessible
 name and title say Usage. The `Composer fit:` frame contracts check the
 selected values, folder name, ring and fold order at wide, narrow and folded
 widths in both themes.

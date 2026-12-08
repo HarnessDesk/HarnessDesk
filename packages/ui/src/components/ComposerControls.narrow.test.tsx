@@ -42,14 +42,16 @@ const wideTracks = ['add', 'work-in', 'agent', 'permissions', 'mode', 'extension
  */
 const foldStages = {
   live: [
-    ['agent', 'folded'], ['more', 'folded'], ['context', 'folded'], ['mode', 'folded'],
-    ['agent', 'tight'], ['more', 'tight'], ['context', 'tight'], ['mode', 'tight'],
+    ['agent', 'folded'], ['more', 'folded'], ['context', 'folded'],
+    ['agent', 'tight'], ['more', 'tight'], ['context', 'tight'],
+    ['mode', 'folded'], ['mode', 'tight'],
     ['permissions', 'folded'], ['model', 'folded'],
     ['permissions', 'tight'], ['model', 'tight'],
   ],
   draft: [
-    ['more', 'folded'], ['context', 'folded'], ['mode', 'folded'],
-    ['more', 'tight'], ['context', 'tight'], ['mode', 'tight'],
+    ['more', 'folded'], ['context', 'folded'],
+    ['more', 'tight'], ['context', 'tight'],
+    ['mode', 'folded'], ['mode', 'tight'],
     ['permissions', 'folded'], ['agent', 'folded'], ['model', 'folded'],
     ['permissions', 'tight'], ['agent', 'tight'], ['model', 'tight'],
   ],
@@ -352,6 +354,24 @@ it('uses the Mode mark instead of a clipped initial after the fact folds', () =>
     expect(chip.querySelector('svg')).not.toBeNull()
     expect(chip.querySelector('.sr-only')?.textContent).toBe('Default')
   }
+})
+
+it('keeps a conversation’s single Mode as its mark once the chip is tight, never nothing', () => {
+  draw(160, 'live')
+  const track = container.querySelector<HTMLElement>('[data-composer-track="mode"]')
+  expect(track?.hasAttribute('data-tight')).toBe(true)
+  const chip = track?.querySelector<HTMLElement>('[data-slot="chip"]')
+  expect(chip?.title).toBe('Collaboration mode — Default')
+  expect(chip?.querySelector('svg')).not.toBeNull()
+  expect(chip?.querySelector('.sr-only')?.textContent).toBe('Default')
+  expect(chip?.querySelector('[data-slot="chip-words"] > span:not(.sr-only)')).toBeNull()
+})
+
+it('leaves a new conversation’s single Mode out at the tightest width', () => {
+  draw(160)
+  const track = container.querySelector<HTMLElement>('[data-composer-track="mode"]')
+  expect(track?.hasAttribute('data-tight')).toBe(true)
+  expect(track?.querySelector('[data-slot="chip"]')).toBeNull()
 })
 
 it('reserves the populated Extension track width even when the track is empty', () => {

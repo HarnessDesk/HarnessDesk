@@ -96,26 +96,29 @@ const Chevron = ({ size = 11 }: { size?: number }) => <ChevronIcon size={size} s
 
 /**
  * The order the toolbar gives up words, one stage at a time. The chips whose
- * words matter least fold first and then lose their chevrons too, before the
- * two facts a person checks before sending — what the agent may do, and which
- * model reads the message — give up theirs. Model is always last.
+ * words matter least — the agent, More and context — fold first and then
+ * lose their chevrons too. Then the facts a person checks before sending give
+ * up theirs: how the agent works (mode), what it may do, and which model
+ * reads the message. Model is always last.
  */
 const FOLD_STAGES = [
-  ['agent', 'folded'], ['more', 'folded'], ['context', 'folded'], ['mode', 'folded'],
-  ['agent', 'tight'], ['more', 'tight'], ['context', 'tight'], ['mode', 'tight'],
+  ['agent', 'folded'], ['more', 'folded'], ['context', 'folded'],
+  ['agent', 'tight'], ['more', 'tight'], ['context', 'tight'],
+  ['mode', 'folded'], ['mode', 'tight'],
   ['permissions', 'folded'], ['model', 'folded'],
   ['permissions', 'tight'], ['model', 'tight'],
 ] as const
 /**
  * A new conversation's order. There the agent is the main choice — the one
  * the conversation is about to be started with — and a coloured mark alone
- * did not say which it was, so its name stays as long as anything else can
- * give up words first. In a conversation the agent is already decided, and
- * its name goes first.
+ * did not say which it was, so its name stays until only the model's is
+ * left. In a conversation the agent is already decided, and its name goes
+ * first.
  */
 const DRAFT_FOLD_STAGES = [
-  ['more', 'folded'], ['context', 'folded'], ['mode', 'folded'],
-  ['more', 'tight'], ['context', 'tight'], ['mode', 'tight'],
+  ['more', 'folded'], ['context', 'folded'],
+  ['more', 'tight'], ['context', 'tight'],
+  ['mode', 'folded'], ['mode', 'tight'],
   ['permissions', 'folded'], ['agent', 'folded'], ['model', 'folded'],
   ['permissions', 'tight'], ['agent', 'tight'], ['model', 'tight'],
 ] as const satisfies readonly (typeof FOLD_STAGES)[number][]
@@ -971,18 +974,22 @@ export const ModeControl = () => {
   const current = mode.type === 'select' ? selectedChoice(mode) : undefined
   const label = mode.type === 'select' ? currentLabel(mode) : mode.label
   const singleValue = !menu && mode.type === 'select' && mode.choices.length === 1 && current !== undefined && stale.length === 0
-  const showFoldedMark = singleValue && folded && !live
+  // A single value has no menu, so it has no chevron to give up: in a new
+  // conversation it folds to its mark and leaves at the tightest width, but in
+  // a conversation — where it is a fact about the turns already sent — it keeps
+  // its whole word while folded and its mark once tight, never nothing at all.
+  const showFoldedMark = singleValue && (live ? tight : folded && !tight)
 
   return (
     <OptionTrack name="mode" folded={folded} tight={tight} contentSized={singleValue && !tight && (!folded || live)}>
       <InToolbar refer={ref}>
         {singleValue ? (
-          tight ? null : showFoldedMark ? (
+          showFoldedMark ? (
             <Chip tone="neutral" title={`Collaboration mode — ${label}`}>
               <ZapIcon size={13} />
               <span className="sr-only">{label}</span>
             </Chip>
-          ) : <Chip tone="neutral" title="Collaboration mode">{label}</Chip>
+          ) : tight ? null : <Chip tone="neutral" title="Collaboration mode">{label}</Chip>
         ) : <OptionPopover
           fullWidth
           tightTrigger={tight}
