@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { sessionKey, type ProjectCommands as Commands, type Session } from '@harnessdesk/protocol'
+import { sessionKey, type ProjectCommands as Commands, type ProjectCommandsRead, type Session } from '@harnessdesk/protocol'
 import { ActionError, Button, CodeText, Field, Input, Row, Rows, Section, SectionBody, ToolSection, Toolbar } from '../design'
 import { useDestinationActive } from '../panels/destination-page'
 import { useSnapshot, useStore } from '../state/context'
@@ -7,7 +7,7 @@ import { sanitizeText } from '../lib/sanitize'
 
 export const useProjectCommands = (root: string) => {
   const store = useStore(), active = useDestinationActive(), destination = useSnapshot().workbench.navigation.current
-  const [read, setRead] = useState<{ root: string; commands: Commands } | null>(null)
+  const [read, setRead] = useState<{ root: string; commands: ProjectCommandsRead } | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   useEffect(() => {
     if (!active) return

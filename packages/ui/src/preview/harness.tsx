@@ -2460,7 +2460,8 @@ class PreviewStore {
       /* A terminal redraws from its scrollback before anything else; see
          `terminal-fixture.ts`. Writes and resizes answer `null`, as the host
          does — there is no shell here to receive them. */
-      if (method === 'workspace/commands/read') return this.#projectCommands
+      // Like the host: while no setup is saved, the command the project's lockfile implies.
+      if (method === 'workspace/commands/read') return this.#projectCommands.setup ? this.#projectCommands : { ...this.#projectCommands, suggestedSetup: 'pnpm install' }
       if (method === 'workspace/commands/set') { this.#projectCommands = { ...this.#projectCommands, ...(params as { run: string | null; setup?: string | null }) }; return this.#projectCommands }
       if (method === 'terminal/stop') {
         for (const listener of this.#terminalListeners.get('frame-pty') ?? []) listener({ method: 'terminal/exited', params: { terminalId: 'frame-pty', exitCode: 0 } })

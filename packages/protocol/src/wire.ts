@@ -916,6 +916,15 @@ export interface ProjectCommands {
   readonly run: string | null
 }
 
+export interface ProjectCommandsRead extends ProjectCommands {
+  /**
+   * What the project's manifest and lockfile say a fresh worktree needs
+   * (`pnpm install`, `npm ci`, …), offered while no setup is saved. Read,
+   * never run. Absent once a setup is saved; null when nothing is clear.
+   */
+  readonly suggestedSetup?: string | null
+}
+
 export interface HostMethods {
   'account/status': { params: Record<string, never>; result: HarnessDeskAccountStatus }
   'account/signIn': { params: Record<string, never>; result: HarnessDeskAccountStatus }
@@ -2098,7 +2107,7 @@ export interface HostMethods {
   'workspace/recent': { params: Record<string, never>; result: readonly WorkspaceEntry[] }
   /** Whether an opened physical directory still exists at its recorded location. Null if the disk has not answered. */
   'workspace/verifyFolder': { params: { readonly folder: WorkspaceFolderBinding }; result: boolean | null }
-  'workspace/commands/read': { params: { readonly root: string }; result: ProjectCommands }
+  'workspace/commands/read': { params: { readonly root: string }; result: ProjectCommandsRead }
   'workspace/commands/set': { params: { readonly root: string; readonly run: string | null; readonly setup?: string | null }; result: ProjectCommands }
   'workspace/open': { params: { readonly path: string; readonly expectedFolder?: WorkspaceFolderBinding }; result: WorkspaceEntry }
   'workspace/pick': { params: Record<string, never>; result: WorkspaceEntry | null }

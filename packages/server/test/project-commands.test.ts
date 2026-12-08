@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -22,15 +22,45 @@ test('saved run commands are shared by project worktrees and survive a host relo
   const worktree = join(root, 'feature'); await mkdir(worktree)
   const state = new StateStore(join(root, 'state.json')); await state.load()
   const ctx = { state, workspaces: { confineProjectRoot: async (path: string) => { await confine(path, [root]); return root }, openRoots: () => [root], repoOf: async () => ({ root, worktree: true }), realPath: async (path: string) => path } } as unknown as HostContext
-  assert.deepEqual(await methods['workspace/commands/read']!(ctx, { root: worktree }), { run: null, setup: null })
+  assert.deepEqual(await methods['workspace/commands/read']!(ctx, { root: worktree }), { run: null, setup: null, suggestedSetup: null })
   await methods['workspace/commands/set']!(ctx, { root: worktree, run: 'pnpm dev -- --host 127.0.0.1' })
   const reloaded = new StateStore(join(root, 'state.json')); await reloaded.load()
-  assert.deepEqual(await methods['workspace/commands/read']!({ ...ctx, state: reloaded }, { root }), { run: 'pnpm dev -- --host 127.0.0.1', setup: null })
+  assert.deepEqual(await methods['workspace/commands/read']!({ ...ctx, state: reloaded }, { root }), { run: 'pnpm dev -- --host 127.0.0.1', setup: null, suggestedSetup: null })
   await assert.rejects(methods['workspace/commands/set']!(ctx, { root, run: 'bad\0command' }))
   await assert.rejects(methods['workspace/commands/set']!(ctx, { root, run: 'x'.repeat(16_385) }))
   await methods['workspace/commands/set']!(ctx, { root, run: null })
-  assert.deepEqual(await methods['workspace/commands/read']!(ctx, { root: worktree }), { run: null, setup: null })
+  assert.deepEqual(await methods['workspace/commands/read']!(ctx, { root: worktree }), { run: null, setup: null, suggestedSetup: null })
 })
+test('a project with no saved setup is offered the command its lockfile implies, and a saved one is not second-guessed', async t => {
+  const { detectSetupCommand } = await import('../src/project-commands.js')
+  const root = await mkdtemp(join(tmpdir(), 'hd-setup-detect-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const at = async (files: Record<string, string>) => {
+    const dir = await mkdtemp(join(root, 'p-'))
+    for (const [name, text] of Object.entries(files)) await writeFile(join(dir, name), text)
+    return detectSetupCommand(dir)
+  }
+  assert.equal(await at({ 'package.json': '{}', 'package-lock.json': '{}' }), 'npm ci')
+  assert.equal(await at({ 'package.json': '{}' }), 'npm install')
+  assert.equal(await at({ 'package.json': '{}', 'pnpm-lock.yaml': '' }), 'pnpm install')
+  assert.equal(await at({ 'package.json': '{}', 'yarn.lock': '' }), 'yarn install')
+  assert.equal(await at({ 'package.json': '{}', 'bun.lock': '' }), 'bun install')
+  assert.equal(await at({ 'package.json': '{"packageManager":"pnpm@9.0.0"}', 'package-lock.json': '{}' }), 'pnpm install')
+  // Two lockfiles that disagree, or an unreadable declaration, earn no guess.
+  assert.equal(await at({ 'package.json': '{}', 'yarn.lock': '', 'package-lock.json': '{}' }), null)
+  assert.equal(await at({ 'package.json': '{"packageManager":"pip@1"}' }), null)
+  assert.equal(await at({ 'uv.lock': '' }), 'uv sync')
+  assert.equal(await at({ 'README.md': '' }), null)
+
+  const project = await mkdtemp(join(root, 'project-'))
+  await writeFile(join(project, 'package.json'), '{}'); await writeFile(join(project, 'package-lock.json'), '{}')
+  const state = new StateStore(join(root, 'state.json')); await state.load()
+  const ctx = { state, workspaces: { confineProjectRoot: async (path: string) => path, openRoots: () => [project], repoOf: async () => null, realPath: async (path: string) => path } } as unknown as HostContext
+  assert.deepEqual(await methods['workspace/commands/read']!(ctx, { root: project }), { run: null, setup: null, suggestedSetup: 'npm ci' })
+  await methods['workspace/commands/set']!(ctx, { root: project, run: null, setup: 'make deps' })
+  assert.deepEqual(await methods['workspace/commands/read']!(ctx, { root: project }), { run: null, setup: 'make deps' })
+})
+
 test('saving a command refuses unopened roots and invalid command text without spawning anything', async () => {
   assert.equal(typeof methods['workspace/commands/set'], 'function')
   const ctx = { workspaces: { confineProjectRoot: async (path: string) => confine(path, []), openRoots: () => [] } } as unknown as HostContext
