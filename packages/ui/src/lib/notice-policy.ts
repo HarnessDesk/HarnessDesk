@@ -396,6 +396,17 @@ export const NOTICE_KINDS: readonly NoticeKind[] = [
     use: 'convenient',
     surfaces: ['card', 'strip', 'inbox'],
   },
+  {
+    // The diff's one-line tip (`DiffView`). It reads only whether its kind is
+    // muted, so Off puts it away and choosing its place brings it back.
+    kind: 'tip:diff-line-note',
+    lifetime: 'once',
+    title: 'How to add a note on a diff line',
+    detail: 'The line over the first diff that takes notes, saying a click on a line number adds one and a shift-click picks a range.',
+    use: 'conversation',
+    surfaces: ['conversation'],
+    labels: { conversation: 'Over the diff' },
+  },
 ]
 
 export const noticeKind = (kind: string): NoticeKind | null =>

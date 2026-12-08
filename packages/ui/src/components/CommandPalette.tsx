@@ -63,6 +63,7 @@ import { RuntimeMark } from './BrandIcons'
 import { summonable } from '../panels/views'
 import type { Section } from './Settings'
 import { useProjectList } from './SessionTree'
+import { hasEveryWord, meaningfulWords } from '../lib/search-words'
 
 /**
  * Every settings page ⌘K can open, by the name on its nav row, except the
@@ -167,9 +168,6 @@ const GROUP_FILTER: Record<Entry['group'], EntryFilter | null> = {
 
 const filterOf = (entry: Entry): EntryFilter | null => entry.filter ?? GROUP_FILTER[entry.group]
 
-/** Words a sentence typed into the palette carries that say nothing about which command is meant. */
-const FILLER = new Set(['a', 'an', 'and', 'the', 'to', 'of', 'for', 'with', 'my', 'me', 'it', 'this', 'that', 'have', 'get', 'let', 'can', 'i', 'how', 'do'])
-
 /**
  * How well an entry answers the query. A substring anywhere in the label,
  * keywords or hint counts, earliest best. A query of several words — a
@@ -187,11 +185,8 @@ const score = (query: string, label: string, extra: string): number => {
   if (inLabel > 0) return 80 - Math.min(inLabel, 40)
   const inExtra = extra.toLowerCase().indexOf(needle)
   if (inExtra >= 0) return 30
-  const words = needle.split(/\s+/).filter((word) => word.length > 1 && !FILLER.has(word))
-  if (words.length > 1) {
-    const text = `${label} ${extra}`.toLowerCase()
-    if (words.every((word) => text.includes(word))) return 25
-  }
+  const words = meaningfulWords(needle)
+  if (words.length > 1 && hasEveryWord(`${label} ${extra}`, words)) return 25
   const haystack = label.toLowerCase()
   let at = 0
   let last = -2

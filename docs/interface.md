@@ -105,9 +105,12 @@ pointer is over the row or the button has the keyboard (Tab reaches it after
 the line's number): it picks that line, or keeps a pick that already covers
 it, and opens the same note field. Neither was found unaided in a usability
 sitting, so until the first note is added, or **Got it** puts it away for good
-(a `once` notice the host remembers), the first such diff on screen opens with
+(a `once` notice the host remembers, which Settings › Notifications can turn
+back on), the first such diff on screen opens with
 one quiet line: *Click a line number to add a note for the agent. Shift-click
-picks a range.* It steps aside while lines are picked. **Quote in message**
+picks a range.* While lines are picked their actions take the tip's row, which
+stays as tall as the taller of the two, so the lines do not move between a
+click and the shift-click that extends it. **Quote in message**
 and **Add note…** each say on hover what they do — a quote goes into the
 message now, a note waits with the others until they are sent — and a file's
 **Revise…** says it asks about the whole file and points at the line numbers

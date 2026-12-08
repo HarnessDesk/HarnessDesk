@@ -1,4 +1,5 @@
 import type { FlowEntry, FlowPolicy, FlowSeat } from '@harnessdesk/protocol'
+import { hasEveryWord, meaningfulWords } from './search-words'
 
 export const supportsComparisonJudge = (flow: FlowPolicy): boolean =>
   flow.roles.some(role => role.id === 'competitor' && role.kind === 'agent') &&
@@ -91,9 +92,6 @@ export const recordShapeStart = (id: string): void => {
   } catch { /* An unavailable preference store never refuses a Team start. */ }
 }
 
-/** Words a search sentence carries that say nothing about which shape is meant. */
-const FILLER = new Set(['a', 'an', 'and', 'the', 'to', 'of', 'for', 'with', 'my', 'me', 'it', 'this', 'that', 'have', 'get', 'let', 'can', 'i', 'how', 'do'])
-
 /**
  * What a shape can be found by beyond its name: its whole description, the
  * Agents its roles use, and — in the words of someone who does not know the
@@ -120,12 +118,11 @@ export const pickerSections = (entries: readonly FlowEntry[], starts: Readonly<R
   const other = ordered.filter(one => one.origin !== 'project')
   const most = other.filter(one => (starts[one.id] ?? 0) > 0).sort((a, b) => (starts[b.id] ?? 0) - (starts[a.id] ?? 0) || rank(a.id) - rank(b.id) || ordered.indexOf(a) - ordered.indexOf(b)).slice(0, 4)
   const needle = query.trim().toLocaleLowerCase()
-  const words = needle.split(/\s+/).filter(word => word.length > 1 && !FILLER.has(word))
+  const words = meaningfulWords(needle)
   const matches = (one: FlowEntry): boolean => {
     if (!needle || `${one.name} ${shapeSummary(one)}`.toLocaleLowerCase().includes(needle)) return true
     // A sentence of what the person wants: each word that means something is somewhere in what the shape does.
-    const text = searchText(one)
-    return words.length > 0 && words.every(word => text.includes(word))
+    return hasEveryWord(searchText(one), words)
   }
   return { project: project.filter(matches), most: most.filter(matches), more: other.filter(one => !most.includes(one)).filter(matches) }
 }

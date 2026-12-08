@@ -135,6 +135,20 @@
   flex: 1;
 }
 
+/* The tip and the picked lines' actions share one row, as tall as the taller,
+   so swapping one for the other never moves the lines below. */
+.slot {
+  display: grid;
+}
+
+.slot > * {
+  grid-area: 1 / 1;
+}
+
+.slot > [data-yielding] {
+  visibility: hidden;
+}
+
 /* The line-note tip is a sentence, so it is set in the interface's face, not the code's. */
 .tip {
   font-family: var(--hd-font-family);

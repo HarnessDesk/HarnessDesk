@@ -280,22 +280,34 @@ const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = tru
           </Button>
         </div>
       )}
-      {!inline && quote?.addNote && tip.shown && picked === null && noting === null && (
-        <div className={`${styles.nav} ${styles.tip}`} data-line-note-tip="">
-          <span>Click a line number to add a note for the agent. Shift-click picks a range.</span>
-          <Button variant="ghost" size="xs" title="Don’t show this tip again" onClick={tip.dismiss}>Got it</Button>
-        </div>
-      )}
-      {quote && pickedLines.length > 0 && (
-        <div className={styles.nav}>
-          <span>{pickedLines.length} {pickedLines.length === 1 ? 'line' : 'lines'}</span>
-          <Button variant="ghost" size="xs" title="Put these lines in your message as a quote, to ask about them now" onClick={sendPicked}>Quote in message</Button>
-          {quote.addNote && noting === null && (
-            <Button variant="ghost" size="xs" title="Write what should change here. Notes wait until you send them to the agent." onClick={startNote}>Add note…</Button>
-          )}
-          <Button variant="ghost" size="xs" onClick={() => { setPicked(null); setNoting(null) }}>Clear</Button>
-        </div>
-      )}
+      {(() => {
+        const tipShown = !inline && Boolean(quote?.addNote) && tip.shown
+        const pickedBar = quote && pickedLines.length > 0 ? (
+          <div className={styles.nav}>
+            <span>{pickedLines.length} {pickedLines.length === 1 ? 'line' : 'lines'}</span>
+            <Button variant="ghost" size="xs" title="Put these lines in your message as a quote, to ask about them now" onClick={sendPicked}>Quote in message</Button>
+            {quote.addNote && noting === null && (
+              <Button variant="ghost" size="xs" title="Write what should change here. Notes wait until you send them to the agent." onClick={startNote}>Add note…</Button>
+            )}
+            <Button variant="ghost" size="xs" onClick={() => { setPicked(null); setNoting(null) }}>Clear</Button>
+          </div>
+        ) : null
+        if (!tipShown) return pickedBar
+        // The tip keeps its row until a note is added or Got it is pressed, and
+        // the picked lines' actions take that same row: the slot is as tall as
+        // the taller of the two, so the first click never moves the lines under
+        // the pointer before the shift-click the tip teaches.
+        const yielding = pickedBar !== null
+        return (
+          <div className={styles.slot}>
+            <div className={`${styles.nav} ${styles.tip}`} data-line-note-tip="" data-yielding={yielding ? '' : undefined} aria-hidden={yielding || undefined} inert={yielding}>
+              <span>Click a line number to add a note for the agent. Shift-click picks a range.</span>
+              <Button variant="ghost" size="xs" title="Don’t show this tip again" onClick={tip.dismiss}>Got it</Button>
+            </div>
+            {pickedBar}
+          </div>
+        )
+      })()}
       {quote?.addNote && noting !== null && (
         <div className={styles.nav}>
           <span>

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DiffView } from './DiffView'
 import { StoreProvider } from '../state/context'
 import type { AppStore } from '../state/store'
-import { afterDismiss, emptyNoticePolicy, isSilenced, type NoticePolicy } from '../lib/notice-policy'
+import { afterDismiss, emptyNoticePolicy, isSilenced, noticeKind, surfaceFor, withSurface, type NoticePolicy } from '../lib/notice-policy'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -192,12 +192,19 @@ describe('the line-note tip (blind test round 4, G4)', () => {
     expect(container.querySelectorAll('[data-line-note-tip]').length).toBe(1)
   })
 
-  it('steps aside while lines are picked', () => {
+  it('keeps its row while lines are picked, sharing it with their actions', () => {
     drawIn(fakeStore().store)
+    const row = tip()
+    expect(row).not.toBeNull()
+    expect(row!.hasAttribute('data-yielding')).toBe(false)
     press(pick('Quote line 2'))
-    expect(tip()).toBeNull()
+    // Still in the same row, under the picked lines' actions, until it is put away.
+    expect(tip()).toBe(row)
+    expect(row!.hasAttribute('data-yielding')).toBe(true)
+    expect(row!.parentElement!.contains(named('Quote in message')!)).toBe(true)
     press(named('Clear')!)
-    expect(tip()).not.toBeNull()
+    expect(tip()).toBe(row)
+    expect(row!.hasAttribute('data-yielding')).toBe(false)
   })
 
   it('is put away for good by Got it', () => {
@@ -209,6 +216,19 @@ describe('the line-note tip (blind test round 4, G4)', () => {
     expect(tip()).toBeNull()
     drawIn(fakeStore(policy()).store)
     expect(tip()).toBeNull()
+  })
+
+  it('can be brought back from the Notifications page after Got it', () => {
+    const { store, policy } = fakeStore()
+    drawIn(store)
+    press(named('Got it')!)
+    expect(policy().muted).toContain('tip:diff-line-note')
+    // The page lists every muted kind it can name; choosing a place unmutes it.
+    expect(noticeKind('tip:diff-line-note')?.lifetime).toBe('once')
+    const back = withSurface(policy(), 'tip:diff-line-note', surfaceFor(emptyNoticePolicy(), 'tip:diff-line-note'))
+    expect(isSilenced(back, tipIdentity)).toBe(false)
+    drawIn(fakeStore(back).store)
+    expect(tip()).not.toBeNull()
   })
 
   it('is put away by a first note', () => {

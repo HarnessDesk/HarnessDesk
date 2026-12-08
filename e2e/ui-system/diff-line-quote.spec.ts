@@ -85,13 +85,23 @@ test('a diff that takes notes says how to add one', async ({ page }) => {
   const tip = pane.locator('[data-line-note-tip]')
   await expect(tip).toHaveCount(1)
   await expect(tip).toContainText('Click a line number to add a note for the agent.')
-  // It makes way for the picked lines' own actions, and each of those says what it does.
-  await pane.locator('table').first().getByRole('button', { name: 'Quote line 11', exact: true }).click()
-  await expect(tip).toHaveCount(0)
+  // Picked lines' actions take the tip's own row, which stays until a note or
+  // Got it: the lines under the pointer do not move between the click and the
+  // shift-click the tip teaches.
+  const line = pane.locator('table').first().getByRole('button', { name: 'Quote line 11', exact: true })
+  const before = (await line.boundingBox())!.y
+  await line.click()
+  await expect(tip).toHaveAttribute('data-yielding', '')
+  expect((await line.boundingBox())!.y).toBe(before)
+  await pane.locator('table').first().getByRole('button', { name: 'Quote line 12', exact: true }).click({ modifiers: ['Shift'] })
+  await expect(pane.getByText('2 lines', { exact: true })).toBeVisible()
+  expect((await line.boundingBox())!.y).toBe(before)
   await expect(pane.getByRole('button', { name: 'Quote in message' })).toHaveAttribute('title', /as a quote/)
   await expect(pane.getByRole('button', { name: 'Add note…' })).toHaveAttribute('title', /Notes wait until you send them/)
   await pane.getByRole('button', { name: 'Clear' }).click()
-  await expect(tip).toHaveCount(1)
+  await expect(tip).toBeVisible()
+  await expect(tip).not.toHaveAttribute('data-yielding')
+  expect((await line.boundingBox())!.y).toBe(before)
   // Got it puts it away for good; that is the host's preference, which this
   // preview does not keep, so the Vitest suite holds it (DiffView.quote.test).
   await expect(tip.getByRole('button', { name: 'Got it' })).toHaveAttribute('title', 'Don’t show this tip again')
