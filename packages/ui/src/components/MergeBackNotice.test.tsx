@@ -143,6 +143,8 @@ it('hands uncommitted work to the agent and merges when its turn ends', async ()
   const { store, settle } = await rig({ state: { ...STATE, ahead: 0, uncommitted: ['src/parser.ts'] } })
   expect(text()).toContain('This work is not in main yet.')
   expect(text()).toContain('1 file not committed')
+  // Review first says where it leads, so it is not taken for the edit card's Review.
+  expect(button('Review first')!.title).toContain('Open the Changes panel')
 
   await act(async () => button('Commit and merge into main')!.click())
   expect(store.queue).toHaveBeenCalledWith([{ type: 'text', text: commitPrompt('main') }], KEY)

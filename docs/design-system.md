@@ -2637,7 +2637,9 @@ A pull request's state in a word, toned as the judgement it is: merged is good n
 
 `packages/ui/src/design/patterns/SelectionAction.tsx`
 
-A selection keeps focus while its one action floats above the selected text.
+A selection keeps focus while its actions float above the selected text:
+ask about it in the conversation and, on a change, write a note on it that
+waits with the others until they are sent to the agent.
 
 ### `Dot`
 

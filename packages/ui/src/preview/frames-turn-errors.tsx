@@ -26,7 +26,9 @@ const answer = (id: string, text: string): AgentItem => ({ id: id as never, type
 
 const ASK = 'Make the checkout client retry a 502 before giving up.'
 
-const CASES: readonly (readonly [string, TurnError])[] = [
+/** `null` is a turn the person stopped: recorded `interrupted`, with no error of its own. */
+const CASES: readonly (readonly [string, TurnError | null])[] = [
+  ['stopped by you', null],
   ['auth', { message: 'Authentication required. Sign in again to continue.', code: 'auth' }],
   ['credits', { message: 'You have reached your usage limit. It resets later today.', code: 'credits' }],
   ['credits, reset stated', { message: 'Alpha reached its usage limit.', code: 'credits', resetsAt: Date.now() + 2 * 60 * 60 * 1000 }],
@@ -42,8 +44,9 @@ const CASES: readonly (readonly [string, TurnError])[] = [
   ['retrying', { message: 'Too many requests.', code: 'rateLimit', retrying: true }],
 ]
 
-const failed = (id: string, error: TurnError): Turn =>
-  ({ id: id as never, status: 'failed', error, items: [user(`${id}-u`, ASK)], startedAt: Date.now() - 4_000, completedAt: Date.now(), durationMs: 4_000 })
+const failed = (id: string, error: TurnError | null): Turn => error
+  ? { id: id as never, status: 'failed', error, items: [user(`${id}-u`, ASK)], startedAt: Date.now() - 4_000, completedAt: Date.now(), durationMs: 4_000 }
+  : { id: id as never, status: 'interrupted', items: [user(`${id}-u`, ASK), answer(`${id}-a`, 'The client now retries a 502 up to th')], startedAt: Date.now() - 4_000, completedAt: Date.now(), durationMs: 4_000 }
 
 const turnErrorsStore = (theme: 'light' | 'dark') => {
   const base = previewSession as unknown as Session
@@ -53,7 +56,7 @@ const turnErrorsStore = (theme: 'light' | 'dark') => {
     status: { type: 'idle' }, itemsLoaded: true,
     turns: [
       { id: 'te-1' as never, status: 'completed', items: [user('te-1u', ASK), answer('te-1a', 'The client now retries a 502 up to three times with a growing pause.')] },
-      failed('te-2', CASES[0]![1]),
+      failed('te-2', CASES[1]![1]),
     ],
   })
   const alpha = { ...previewPrimaryRuntime(), capabilities: { account: true, metered: true } } as unknown as RuntimeInfo

@@ -20,7 +20,7 @@ for (const theme of ['light', 'dark'] as const) test(`Ask quotes Source, Changes
   const transcript = await page.locator('[data-live-transcript]').textContent()
   await page.locator('[data-work-tool="changes"]').click()
   const selected = await select(main.locator('.cm-line').first())
-  const action = page.getByRole('button', { name: 'Ask in chat ⌘L', exact: true })
+  const action = page.getByRole('button', { name: 'Quote in message ⌘L', exact: true })
   await expect(action).toBeVisible()
   const before = await action.boundingBox(), source = await main.locator('.cm-line').first().boundingBox()
   expect(before!.y + before!.height).toBeLessThanOrEqual(source!.y + 1)

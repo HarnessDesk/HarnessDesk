@@ -20,7 +20,7 @@ export interface MergeBackView {
   readonly tone: 'neutral' | 'warning' | 'success'
   readonly message: string
   readonly detail?: string
-  readonly choices: readonly { readonly id: MergeBackChoiceId; readonly label: string; readonly primary?: boolean }[]
+  readonly choices: readonly { readonly id: MergeBackChoiceId; readonly label: string; readonly primary?: boolean; readonly title?: string }[]
 }
 
 const plural = (count: number, one: string, many = `${one}s`): string => `${count} ${count === 1 ? one : many}`
@@ -80,7 +80,7 @@ export const mergeBackView = (state: WorktreeMergeState, merged?: Extract<Worktr
         : `${plural(state.uncommitted.length, 'file')} not committed`,
       choices: [
         { id: 'commit', label: `Commit and merge into ${base}`, primary: true },
-        { id: 'review', label: 'Review first' },
+        { id: 'review', label: 'Review first', title: 'Open the Changes panel to read every uncommitted file before anything is committed' },
         state.merging ? { id: 'abort', label: 'Abort merge' } : { id: 'later', label: 'Not now' },
       ],
     }

@@ -548,6 +548,7 @@ const Changes = ({
                       type="button"
                       variant="ghost" size="sm"
                       onClick={() => revise(file.path)}
+                      title="Start a message asking the agent to change this file. To comment on particular lines, pick them in the diff below."
                     >
                       Revise…
                     </Button>

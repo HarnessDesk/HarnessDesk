@@ -291,8 +291,17 @@ it('Review explicitly opens the first file in the owning conversation editor', a
   const { store } = await rig([])
   ;(store as any).reviewEditorFiles = vi.fn()
   await act(async () => button('Review')!.click())
-  expect((store as any).reviewEditorFiles).toHaveBeenCalledWith(KEY, CHANGES[0]!.path)
+  // At the first changed line, so Review shows something even when the file is already open in Changes.
+  expect((store as any).reviewEditorFiles).toHaveBeenCalledWith(KEY, CHANGES[0]!.path, 1)
   expect(store.setDetailsTab).not.toHaveBeenCalled()
+})
+
+it('Review lands on the first changed line of the turn diff, past its context', async () => {
+  const diff = 'diff --git a/src/retry.ts b/src/retry.ts\n--- a/src/retry.ts\n+++ b/src/retry.ts\n@@ -4,4 +4,4 @@\n a\n b\n-c\n+C\n d\n'
+  const { store } = await rig([], CHANGES, { ...TURN, diff })
+  ;(store as any).reviewEditorFiles = vi.fn()
+  await act(async () => button('Review')!.click())
+  expect((store as any).reviewEditorFiles).toHaveBeenCalledWith(KEY, CHANGES[0]!.path, 6)
 })
 
 it('retires Undo for a committed turn while retaining Review', async () => {
@@ -449,5 +458,5 @@ it('names a file a shell command wrote from the repository root when the convers
   const review = vi.fn()
   ;(store as unknown as { reviewEditorFiles: typeof review }).reviewEditorFiles = review
   await act(async () => button('Review')!.click())
-  expect(review).toHaveBeenCalledWith(KEY, '/work/storefront/gen.ts')
+  expect(review).toHaveBeenCalledWith(KEY, '/work/storefront/gen.ts', 1)
 })

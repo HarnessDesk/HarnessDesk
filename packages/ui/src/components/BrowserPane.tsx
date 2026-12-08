@@ -1519,7 +1519,7 @@ const BrowserPaneContent = () => {
                         name on a tab it has never touched, and a room of Cursor
                         and Claude Code read "Codex". */}
                     {entry.id === view.driven && canDrive && (
-                      <Chip tone="brand" emphasis size="sm" title={namedDriver ? `${namedDriver.presentation.name} drives this tab` : 'The browser tools drive this tab'}>
+                      <Chip tone="brand" emphasis size="sm" title={`${namedDriver ? `${namedDriver.presentation.name} drives this tab` : 'The browser tools drive this tab'}. When a turn uses the browser, the agent reads this page and clicks, types and navigates here; you can still use it yourself.`}>
                         <Dot state="signin" />
                         {namedDriver?.presentation.name ?? 'Driven'}
                       </Chip>

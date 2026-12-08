@@ -1,5 +1,5 @@
-import { changedWords, presentDiffLines } from './diff'
-import { describe, expect, test } from 'vitest'
+import { changedWords, firstChangedLine, presentDiffLines } from './diff'
+import { describe, expect, it, test } from 'vitest'
 
 import {
   asAdditions,
@@ -839,5 +839,18 @@ describe('a new file the host builds for an untracked path', () => {
     const one = (name: string, header: string, plus: string) => `diff --git ${header}\nnew file mode 100644\n--- /dev/null\n+++ ${plus}\n@@ -0,0 +1,1 @@\n+x\n`
     const files = splitByFile(one('', 'a/my file.txt b/my file.txt', 'b/my file.txt\t') + one('', '"a/caf\\303\\251.txt" "b/caf\\303\\251.txt"', '"b/caf\\303\\251.txt"'))
     expect(files.map((file) => file.path)).toEqual(['my file.txt', 'café.txt'])
+  })
+})
+
+describe('firstChangedLine', () => {
+  it('places an addition by its new line, past the context', () => {
+    expect(firstChangedLine('@@ -4,4 +4,4 @@\n a\n b\n-c\n+C\n d\n')).toBe(6)
+  })
+  it('places a removal by the line that now stands where it was', () => {
+    expect(firstChangedLine('@@ -1,3 +1,2 @@\n a\n-b\n c\n')).toBe(2)
+    expect(firstChangedLine('@@ -1,2 +1,1 @@\n a\n-b\n')).toBe(1)
+  })
+  it('is null for a diff with no change in it', () => {
+    expect(firstChangedLine('')).toBeNull()
   })
 })

@@ -337,3 +337,10 @@ it.each(['main', 'panel'] as const)('an obsolete %s read error does not replace 
   expect(host.textContent).not.toContain('Obsolete read error')
   expect(host.querySelector<HTMLTextAreaElement>(`[data-${reader}] textarea`)?.value).toBe('original')
 })
+
+it('Review carries the first changed line as a target the Changes view takes', () => {
+  store.openEditorFile(subject, path, { keep: true, view: 'changes' })
+  store.reviewEditorFiles(key, 'notes.ts', 7)
+  expect(editorConversation(store.getSnapshot().editorState, subject).tabs[0]?.view).toBe('changes')
+  expect(store.getSnapshot().editorLineTargets.get(subject)?.get(path)?.line).toBe(7)
+})

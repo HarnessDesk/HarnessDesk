@@ -210,10 +210,28 @@ describe('the remedy beside a failed turn', () => {
     expect(store.queue).toHaveBeenCalledWith([{ type: 'text', text: 'Continue' }], sessionKey(agent, sessionId('s1')))
   })
 
+  it('a turn the person stopped is marked Stopped from its recorded status and offers Continue', async () => {
+    // The answer ends mid-word; the host recorded the turn as interrupted, with no error of its own.
+    const turn = { ...failedTurn(undefined), status: 'interrupted', error: null } as Turn
+    const { store, alert, button } = await renderFailed(turn)
+    expect(alert?.getAttribute('data-tone')).toBe('neutral')
+    expect(alert?.textContent).toContain('Stopped. Send a message to continue.')
+    expect(button?.textContent).toBe('Continue')
+    act(() => button!.click())
+    expect(store.queue).toHaveBeenCalledWith([{ type: 'text', text: 'Continue' }], sessionKey(agent, sessionId('s1')))
+  })
+
   it('offers Continue only on the last turn', async () => {
     const stopped = failedTurn('interrupted')
     const later = { id: turnId('t-later'), items: [], status: 'completed' } as unknown as Turn
     expect((await renderFailed(stopped, info(), [stopped, later])).button).toBeNull()
+  })
+
+  it('an earlier stopped turn says only Stopped, with no instruction to send a message', async () => {
+    const stopped = { ...failedTurn(undefined), status: 'interrupted', error: null } as Turn
+    const later = { id: turnId('t-later'), items: [], status: 'completed' } as unknown as Turn
+    const { alert } = await renderFailed(stopped, info(), [stopped, later])
+    expect(alert?.textContent).toBe('Stopped.')
   })
 
   it.each(['sandboxDenied', undefined])('%s offers nothing', async (code) => {

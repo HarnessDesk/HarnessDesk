@@ -1,5 +1,5 @@
 import { Suspense, useContext, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react'
-import { WORKSPACE_BINARY_LIMIT_BYTES, type RuntimeId, type WorkspaceReadFileResult } from '@harnessdesk/protocol'
+import { WORKSPACE_BINARY_LIMIT_BYTES, type RuntimeId, type SessionKey, type WorkspaceReadFileResult } from '@harnessdesk/protocol'
 import { Banner, BannerAction, Button, SelectionAction, Segmented, ToolPane, ToolPaneBody, ToolPaneGuest, ToolPaneMessage, ToolPaneStage } from '../design'
 import { ExternalIcon } from '../components/Icons'
 import { KeyboardHereContext, usePane, useSnapshot, useStore } from '../state/context'
@@ -8,11 +8,15 @@ import { sanitizeText } from '../lib/sanitize'
 import { isPathInside } from '../lib/paths'
 import { CodeView, MergeView, MarkdownView, CsvView, countTextChanges, editorLook, readHead } from './index'
 import styles from './FileView.module.css'
-import { quoteSelection, previewSelection } from './quote'
+import { linesOf, quoteChangedLines, quoteSelection, previewSelection } from './quote'
 import { askInChat, canAskInChat } from './ask'
 import type { EditorSelection } from './CodeView'
 import type { EditorLineTarget } from './state'
+
+type NoteSpan = { readonly side: 'old' | 'new'; readonly first: number; readonly last: number }
 import { sameFileDocument } from './document'
+import { LineNotes } from '../components/LineNotes'
+import { lineNotes } from '../lib/line-notes'
 
 export type FileViewMode = 'preview' | 'source' | 'changes'
 export interface FileBase {
@@ -127,7 +131,7 @@ export const FileView = (props: FileViewProps) => {
   const selectionId = useId()
   const keyboardHere = useContext(KeyboardHereContext)
   const surface = useRef<HTMLDivElement>(null)
-  const [selection, setSelection] = useState<{ text: string; rect: DOMRect; removedRange?: Range } | null>(null)
+  const [selection, setSelection] = useState<{ text: string; rect: DOMRect; removedRange?: Range; span?: NoteSpan } | null>(null)
   const selected = useRef(selection); selected.current = selection
   const ask = useRef<() => boolean>(() => false)
   const callbacks = useRef(props); callbacks.current = props
@@ -388,7 +392,22 @@ export const FileView = (props: FileViewProps) => {
     // Redraws, document sync and scroll may only refresh its geometry.
     if (selected.current?.removedRange && !selectionChanged) return
     const text = one ? quoteSelection(quotePath, one.source, one.from, one.to) : null
-    setSelection(text && one?.rect ? { text, rect: one.rect } : null)
+    const span = one ? linesOf(one.source, one.from, one.to) : null
+    setSelection(text && one?.rect ? { text, rect: one.rect, ...(span ? { span: { side: 'new' as const, ...span } } : {}) } : null)
+  }
+  /** Notes on a conversation's own change go to its list, the one the Changes panel sends. */
+  const noteKey = actualMode === 'changes' && !state.comparing && subject?.startsWith('session:') ? subject.slice('session:'.length) as SessionKey : null
+  /** A note quotes its lines the way the Changes panel does, removed lines included; a selection that cannot be placed takes none. */
+  const noteQuote = (): string | null => {
+    const span = selected.current?.span
+    return span && typeof state.head === 'string' ? quoteChangedLines(quotePath, state.head, content, span.side, span.first, span.last) : null
+  }
+  const notable = noteKey !== null && selection?.span !== undefined
+  const addNote = (note: string): void => {
+    const quoted = noteQuote()
+    if (!quoted || !noteKey) return
+    lineNotes.add(noteKey, quoted, note)
+    setSelection(null)
   }
   ask.current = () => {
     const one = selected.current
@@ -397,7 +416,9 @@ export const FileView = (props: FileViewProps) => {
     setSelection(null)
     return true
   }
-  const editorProps = { onLineTargetReached: props.onLineTargetReached, lineTarget: actualMode === 'source' ? props.lineTarget : undefined, onSelection, value: content, path, readOnly: !editable, dark: theme === 'dark', look: appearance, lineNumbers: snapshot.editorPrefs.lineNumbers, wrap: snapshot.editorPrefs.wrap, minimap: snapshot.editorPrefs.minimap, tabSize: snapshot.editorPrefs.tabSize, ariaLabel: path, className: styles.editor, decorations: snapshot.editorPlane.find(one => one.path === path)?.decorations ?? [], onChange: (value: string, applyTo?: (latest: string) => string) => { update(one => ({ ...one, draft: applyTo ? applyTo(one.draft ?? one.base?.content ?? '') : value })); store.reportEditor?.({ kind: 'changed', path, at: Date.now() }) }, onSave: () => { void save() } }
+  /** A line target lands in the source, or in the whole-file Changes view, but not in source shown only while the change is still being read. */
+  const placesLineTarget = (actualMode === 'source' && !(mode === 'changes' && state.head === undefined)) || (actualMode === 'changes' && !state.comparing)
+  const editorProps = { onLineTargetReached: props.onLineTargetReached, lineTarget: placesLineTarget ? props.lineTarget : undefined, onSelection, value: content, path, readOnly: !editable, dark: theme === 'dark', look: appearance, lineNumbers: snapshot.editorPrefs.lineNumbers, wrap: snapshot.editorPrefs.wrap, minimap: snapshot.editorPrefs.minimap, tabSize: snapshot.editorPrefs.tabSize, ariaLabel: path, className: styles.editor, decorations: snapshot.editorPlane.find(one => one.path === path)?.decorations ?? [], onChange: (value: string, applyTo?: (latest: string) => string) => { update(one => ({ ...one, draft: applyTo ? applyTo(one.draft ?? one.base?.content ?? '') : value })); store.reportEditor?.({ kind: 'changed', path, at: Date.now() }) }, onSave: () => { void save() } }
   const conflict = state.conflict
   const reload = () => {
     if (conflict?.kind !== 'text') return
@@ -437,9 +458,13 @@ export const FileView = (props: FileViewProps) => {
       const deleted = (start instanceof Element ? start : start.parentElement)?.closest('.cm-deletedChunk')
       if (actualMode !== 'preview' && !deleted) return
       const source = deleted ? state.comparing && conflict?.kind === 'text' ? conflict.content : state.head ?? '' : content
-      const text = previewSelection(quotePath, source, one.toString())
+      const picked = one.toString()
+      const text = previewSelection(quotePath, source, picked)
       const rect = one.getRangeAt(0).getBoundingClientRect()
-      setSelection(text ? { text, rect, ...(deleted ? { removedRange: one.getRangeAt(0).cloneRange() } : {}) } : null)
+      // Removed lines are placed in the old text only when the pick occurs there once.
+      const at = deleted && !state.comparing ? source.indexOf(picked) : -1
+      const span = at !== -1 && source.indexOf(picked, at + 1) === -1 ? linesOf(source, at, at + picked.length) : null
+      setSelection(text ? { text, rect, ...(deleted ? { removedRange: one.getRangeAt(0).cloneRange() } : {}), ...(span ? { span: { side: 'old' as const, ...span } } : {}) } : null)
     }
     document.addEventListener('selectionchange', read)
     const host = surface.current
@@ -469,6 +494,7 @@ export const FileView = (props: FileViewProps) => {
       <BannerAction variant="secondary" disabled={state.saving} onClick={reload}>Reload</BannerAction>
       <BannerAction disabled={state.saving} onClick={() => void save(conflict.hash)}>Keep mine</BannerAction>
     </> : undefined} />}
+    {noteKey && <LineNotes sessionKey={noteKey} />}
     {state.problem?.kind === 'unreadable' && <ToolPaneMessage as="div"><p>{sanitizeText(state.problem.message)}</p><Button variant="outline" size="sm" onClick={() => retryRead.current()}>Retry</Button></ToolPaneMessage>}
     <ToolPaneBody ref={surface} bleed className={styles.body} data-preview={actualMode === 'preview' ? '' : undefined}>
       {native ? frameError ? <ToolPaneMessage>{frameError}</ToolPaneMessage> : frameSrc === null ? <ToolPaneMessage>Loading…</ToolPaneMessage> : <ToolPaneStage><ToolPaneGuest title={path} src={frameSrc} {...(html ? { sandbox: 'allow-scripts allow-forms allow-popups' } : {})} /></ToolPaneStage>
@@ -484,6 +510,6 @@ export const FileView = (props: FileViewProps) => {
         </Suspense>}
       {state.base?.truncated && <ToolPaneMessage>Showing the first part of a large file.</ToolPaneMessage>}
     </ToolPaneBody>
-    {keyboardHere !== false && selection && pane?.paneId && subject && <SelectionAction id={selectionId} rect={selection.rect} onAsk={() => { ask.current() }} onDismiss={() => setSelection(null)} />}
+    {keyboardHere !== false && selection && pane?.paneId && subject && <SelectionAction id={selectionId} rect={selection.rect} onAsk={() => { ask.current() }} {...(notable ? { onNote: addNote } : {})} onDismiss={() => setSelection(null)} />}
   </ToolPane>
 }

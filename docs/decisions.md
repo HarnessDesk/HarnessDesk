@@ -7060,6 +7060,16 @@ it still quits; a quit that disposal has taken over is not interrupted by a seco
 Keeping runs alive across a quit needs a host that outlives the window and is
 a separate piece of work.
 
+A turn the person stopped carries the same marker. The host already records
+it `interrupted`, and that record, not the runtime's replay, is what the
+transcript is drawn from; one protocol helper, `stoppedTurnLine`, turns either
+record into the line under the turn ("Stopped. Send a message to continue.",
+or the cut's own message). The desk draws it with Continue, and the phone's
+thread ends the turn with the same line as a plain row, so neither shows an
+answer cut off mid-word with nothing after it. No wire field was added: the
+status was on the wire, and the phone takes the line as one of the agent rows
+it already draws.
+
 ## Runtime setup and switch traps (2026-12-07)
 
 - **An alias is the adapter's word.** `RuntimePresentation.alias` (and `alias` on
