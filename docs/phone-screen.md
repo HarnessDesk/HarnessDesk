@@ -188,10 +188,11 @@ keeps painting while covered. The wire contract below does not change.
   prompts); below macOS 14 the reason shows with no button. The page reads the
   state again whenever the desk window regains focus, and draws the switch
   held until the first answer; reads never disable the page's controls.
-  Turning it on asks macOS for the grants, which can take the helper's whole
-  timeout, so the row says it is checking them, with a spinner, until the desk
-  answers; reads of the grants that arrive together share one question to the
-  helper rather than queueing behind each other. A running session shows
+  Turning it on reads the grants from the helper, which answers in
+  milliseconds; the row says it is checking them, with a spinner, until the
+  desk answers, and reads that arrive together share one question to the
+  helper. (The helper once read its input in 4096-byte blocks, so a one-line
+  request waited out the 15-second timeout; it now reads what the pipe holds.) A running session shows
   under the switch — the phone, the app and the window title — with **Stop**,
   which ends it as `stoppedAtDesk`.
 - **Its own phone tier, `screen`.** Never in a phone's default tiers. Granted per

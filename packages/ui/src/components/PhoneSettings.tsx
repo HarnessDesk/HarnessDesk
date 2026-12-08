@@ -99,7 +99,7 @@ const PERMISSION_NAMES: Readonly<Record<ScreenPermission, string>> = { screenRec
 const SWITCH_LABEL = 'Use this computer\'s apps from a phone'
 const SWITCH_DESC = 'A phone you allow shows one app\'s window and operates it. Press Esc at the desk to stop it.'
 /** While the switch goes on the desk asks macOS for its grants, which can take seconds; the row says so meanwhile. */
-const SWITCH_TURNING_ON = 'Turning on: checking Screen Recording and Accessibility with macOS. This can take a few seconds.'
+const SWITCH_TURNING_ON = 'Turning on: checking Screen Recording and Accessibility with macOS.'
 const SWITCH_TURNING_OFF = 'Turning off.'
 /**
  * What a phone may do once allowed, in the words of the chips on its row. Read, Run and Answer are what Allow gives;
