@@ -65,6 +65,7 @@ export const OverviewStrip = ({
   metric,
   onMetricChange,
   onOpenPlan,
+  reading = false,
 }: {
   /** Every account in scope — already filtered by the header's account scope. */
   reports: readonly UsageReport[]
@@ -76,6 +77,8 @@ export const OverviewStrip = ({
   metric: StripMetric
   onMetricChange: (metric: StripMetric) => void
   onOpenPlan: (runtime: RuntimeId) => void
+  /** Transcripts are still being read for the first time (`ledgerStillReading`): no figure from them is a reading yet. */
+  reading?: boolean
 }) => {
   const { start, end } = useMemo(() => periodBounds(range, now), [range, now])
 
@@ -166,6 +169,16 @@ export const OverviewStrip = ({
         + {formatMoney(other.amount, other.currency)} overage this cycle
       </span>,
     )
+  }
+
+  if (reading) {
+    const pending = (id: 'value' | 'tokens', label: string) => ({ id, label, value: '—',
+      caption: <Text role="meta">Reading transcripts…</Text>, title: `${label} — still reading the transcripts`,
+      selected: metric === id, run: () => onMetricChange(id) })
+    return <DashboardOverviewStats paid={{
+      value:currentPaid.amount === null ? '—' : formatMoney(currentPaid.amount, currentPaid.currency ?? 'USD'),
+      caption:currentPaid.amount === null ? <CaptionLink onClick={linkFor(reports[0]?.runtime)}>Set plan prices</CaptionLink> : paidCaption,
+    }} measures={[pending('value', 'Usage cost'), pending('tokens', 'Tokens')]} />
   }
 
   return <DashboardOverviewStats paid={{

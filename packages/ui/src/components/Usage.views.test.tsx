@@ -194,6 +194,31 @@ describe('the Dashboard first body row lists views', () => {
     expect(card?.textContent).toContain('Short')
   })
 
+  it('says it is reading transcripts on a first scan, then shows the figures by itself when the scan ends', async () => {
+    const store = makeStore()
+    const empty = { days: 30, currency: 'USD', totalCost: 0, totalTokens: 0, provenance: 'listPrice',
+      coverage: { priced: 0, unpriced: 0, unmetered: 0, estimated: 0, daysCovered: 0, daysRequested: 30 },
+      rows: [], daily: [], scannedAt: null }
+    const read = { ...empty, totalCost: 1314, totalTokens: 2_500_000, coverage: { ...empty.coverage, priced: 1, daysCovered: 30 },
+      scannedAt: Date.now() }
+    let snapshot = { ...store.getSnapshot(), scan: { running: true, filesDone: 0, filesTotal: 0, bytesDone: 0, bytesTotal: 0,
+      startedAt: Date.now(), finishedAt: null, error: null } } as AppSnapshot
+    const listeners = new Set<() => void>()
+    store.getSnapshot = () => snapshot
+    store.subscribe = listener => { listeners.add(listener); return () => listeners.delete(listener) }
+    store.ledger = vi.fn(async () => (snapshot.scan?.finishedAt ? read : empty) as never)
+    await render('overview', store)
+    expect(host.textContent).toContain('Reading transcripts…')
+    expect(host.textContent).not.toContain('$0')
+    await act(async () => {
+      snapshot = { ...snapshot, scan: { ...snapshot.scan!, running: false, finishedAt: Date.now() } }
+      listeners.forEach(listener => listener())
+    })
+    await act(async () => { await Promise.resolve() })
+    expect(host.textContent).not.toContain('Reading transcripts…')
+    expect(host.textContent).toContain('$1,314')
+  })
+
   it('shows an unverified read when the Host has no clock capability', async () => {
     const store = makeStore()
     Object.assign(store.getSnapshot(), { usage: [reportFor(low, 90)], usageAsked: [good.id] })

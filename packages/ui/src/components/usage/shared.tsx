@@ -22,6 +22,7 @@ import {
   previousPeriod,
   shareOf,
   stackDailyMetric,
+  ledgerStillReading,
   type ChartMetric,
 } from '../../lib/ledger'
 import { paletteTone, usageReadingTone, type Tone } from '../../lib/limits'
@@ -820,8 +821,10 @@ export const Spend = ({
   // figure on this page uses, rather than a number that is quietly only
   // part of the truth.
   const turnsPartial = metric === 'turns' && ledger !== null && ledger.totals?.turns === undefined
+  // A first read in progress: the empty store is not "no usage", it is not read yet.
+  const reading = ledgerStillReading(ledger, scan)
   const noRecordedUsage = ledger !== null && ledger.daily.length === 0 && (ledger.totalTokens ?? 0) === 0
-  const hasTotal = ledger !== null && !turnsPartial
+  const hasTotal = ledger !== null && !turnsPartial && !reading
     && (metric !== 'cost' || ledger.totalCost !== null)
     && (metric !== 'tokens' || (ledger.totalTokens !== null && !noRecordedUsage))
   const headline = hasTotal ? format(series.total) : '—'
@@ -877,8 +880,8 @@ export const Spend = ({
   )
   const todayIndex = buckets.length - 1
   const metricCoverage = metric === 'cost' ? 'known cost' : 'turn counts'
-  const showPlot = series.peak > 0 || (compare && previous.total > 0)
-    || (aggregate && series.days.some(day => !day.unknown))
+  const showPlot = !reading && (series.peak > 0 || (compare && previous.total > 0)
+    || (aggregate && series.days.some(day => !day.unknown)))
   const emptyTitle = () => {
     if (scan?.running) return 'Reading transcripts'
     if (!ledger) return 'Reading usage history'
@@ -933,7 +936,7 @@ export const Spend = ({
           <ChartHead>
             <div>
               <ChartTitle figure>{headline}</ChartTitle>
-              {ledger && <ChartHint>{coverageLabel(ledger)}</ChartHint>}
+              {ledger && !reading && <ChartHint>{coverageLabel(ledger)}</ChartHint>}
               {(!detailFacts || (metric === 'cost' && ledger && ledger.provenance !== 'unknown')) && <ChartHint>
                 {metric === 'cost' && ledger && ledger.provenance !== 'unknown'
                   ? `Last ${ledger?.days ?? range} days — ${spendHint(ledger?.provenance)}`
@@ -949,7 +952,7 @@ export const Spend = ({
               />
             )}
           </ChartHead>
-          {!detailFacts && periodFigures}
+          {!detailFacts && !reading && periodFigures}
         </ChartCard>
 
         {showPlot ? (

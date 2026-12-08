@@ -167,3 +167,30 @@ it('compares cost only for covered dates with matching currency and pricing', ()
   expect(draw(current, { ...wide, provenance: 'vendorMetered' })).toBeUndefined()
   expect(draw(current, { ...wide, currency: 'EUR' })).toBeUndefined()
 })
+
+describe('OverviewStrip during a first read of the transcripts', () => {
+  it('says it is reading instead of showing the empty store as zero', () => {
+    const empty = { ...ledger('listPrice'), totalCost: 0, totalTokens: 0 }
+    act(() =>
+      root.render(
+        <OverviewStrip
+          reports={[]}
+          ledger={empty}
+          wideLedger={null}
+          range={30}
+          now={Date.parse('2026-09-30T12:00:00Z')}
+          metric="tokens"
+          onMetricChange={() => {}}
+          onOpenPlan={() => {}}
+          reading
+        />,
+      ),
+    )
+    const text = host.textContent ?? ''
+    expect(text).toContain('Reading transcripts…')
+    expect(text).not.toMatch(/Tokens\s*0/)
+    expect(text).not.toContain('$0')
+    // The pressed cell still says which measure the chart below plots.
+    expect(host.querySelector('button[aria-pressed="true"]')?.textContent).toContain('Tokens')
+  })
+})

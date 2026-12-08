@@ -494,7 +494,12 @@ and coverage in a single summary sentence:
   public price`. An unpriced model is counted as unpriced, never as `$0`.
 - **Freshness** — when the scan last ran, with progress while it runs. Three
   gigabytes of rollouts is a real scan, so it is incremental and cursored: each
-  file is read once, keyed by path, size and mtime.
+  file is read once, keyed by path, size and mtime. Until a first scan has
+  finished (`LedgerReport.scannedAt` is null while one runs), the store's empty
+  answer is not a reading: Usage cost and Tokens say **Reading transcripts…**
+  and the chart shows the files read so far, never `0` or `$0`. The scan
+  reports itself running from the moment the first `usage/ledger` starts it,
+  and the Dashboard reads again when it finishes, without a Refresh.
 
 Pricing resolves user overlay (`~/.harnessdesk/pricing.json`) → models.dev
 (24-hour cache at `~/.harnessdesk/cache/model-pricing.json`). No rates are

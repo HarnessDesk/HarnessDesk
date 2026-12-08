@@ -4,6 +4,7 @@ import type { AppSnapshot } from '../../state/store'
 import type { LedgerReport, RuntimeId, RuntimeInfo, UsageReport } from '@harnessdesk/protocol'
 
 import { prefsForUsage } from '../../lib/accounts'
+import { ledgerStillReading } from '../../lib/ledger'
 import { describeHostReport, pacingNote, rightNow, type RunwaySummary } from '../../lib/usage'
 import { Button, Text, Section, DashboardAccounts } from '../../design'
 import { Card, Spend, type TintOf } from './shared'
@@ -93,6 +94,7 @@ export const OverviewView = ({
         metric={stripMetric}
         onMetricChange={onStripMetricChange}
         onOpenPlan={onOpenPlan}
+        reading={ledgerStillReading(ledger, snapshot.scan)}
       />
 
       {historyProblem ?? <Spend

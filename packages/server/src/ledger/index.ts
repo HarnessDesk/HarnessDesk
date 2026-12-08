@@ -643,8 +643,13 @@ export class Ledger {
     // every local corpus's own progress for a source that isn't even the one
     // most scans are waiting on. The hourly throttle inside `#syncRemote`
     // still applies; only its own timing decides whether it does anything.
-    const remoteSync = this.#syncRemote()
     const startedAt = this.#now()
+    // Running from the moment it is asked for, not from when discovery ends:
+    // the first `usage/ledger` starts this scan and answers at once, and a
+    // window told nothing would draw the empty store as "0 tokens" instead of
+    // a read in progress.
+    this.#report({ ...IDLE, running: true, startedAt })
+    const remoteSync = this.#syncRemote()
     let targets: ScanTarget[] = []
     let discoveryFailures = 0
     try {

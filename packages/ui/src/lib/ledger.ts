@@ -42,6 +42,17 @@ export interface StackedSeries {
 /** Which of a `LedgerDay`'s own numbers a stack is built from — see `stackDailyMetric`. */
 export type ChartMetric = 'cost' | 'tokens' | 'turns'
 
+/**
+ * Whether the figures in `report` are still being read: a scan is running and
+ * no scan behind this report has finished yet. On a desk that has never
+ * scanned, the store is empty and the report says 0 tokens; that zero means
+ * "not read yet", and the Dashboard shows a read in progress instead. A
+ * report from an earlier finished scan stays on screen while a later one
+ * tops it up.
+ */
+export const ledgerStillReading = (report: LedgerReport | null, scan: { readonly running: boolean } | null | undefined): boolean =>
+  scan?.running === true && (report === null || report.scannedAt === null)
+
 /** A comparison needs amounts measured on the same basis in both reports. */
 export const comparableReports = (report: LedgerReport | null, wide: LedgerReport | null, metric: ChartMetric): boolean => {
   if (!report || !wide) return false

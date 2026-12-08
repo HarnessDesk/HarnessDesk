@@ -205,6 +205,21 @@ test('the report exposes local weekday-hour buckets for a scanned file corpus', 
   } finally { ledger.close() }
 })
 
+test('a scan says it is running the moment it begins, before discovery answers', async () => {
+  const dir = scratch()
+  const seen: { running: boolean; finishedAt: number | null }[] = []
+  const ledger = new Ledger({ stateDir: dir, databasePath: join(dir, 'usage.sqlite'), corpora: [], now: () => NOON,
+    onProgress: ({ running, finishedAt }) => { seen.push({ running, finishedAt }) } })
+  try {
+    // What the first `usage/ledger` answers with: the window must already know a read is under way.
+    assert.equal(ledger.begin().running, true)
+    assert.deepEqual(seen[0], { running: true, finishedAt: null })
+    assert.equal(ledger.query({ days: 1, groupBy: 'runtime' }).scannedAt, null)
+    await ledger.scan()
+    assert.deepEqual(seen.at(-1), { running: false, finishedAt: NOON })
+  } finally { ledger.close() }
+})
+
 test('a corpus added after Ledger construction is hour-known after its scan', async () => {
   const dir = scratch()
   const corpora: { runtime: string; kind: 'claude'; root: string }[] = []
