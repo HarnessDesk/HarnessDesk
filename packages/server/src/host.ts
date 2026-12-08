@@ -241,7 +241,7 @@ import * as gitOps from './git-ops.js'
 import { mergeVerified, verifyMerge } from './git-actions.js'
 import { canonicalDestination } from './git-worktree.js'
 import { canonicalPath, pathWithin, withCanonicalPaths } from './path-identity.js'
-import { extraRoots, openProjectLinks, projectRootsFor, rememberedSpellings, requestedRoots, type ProjectRoot } from './project-repositories.js'
+import { extraRoots, openProjectLinks, projectRootsFor, readLinkedRepository, rememberedSpellings, requestedRoots, type ProjectRoot } from './project-repositories.js'
 import { dropFlowBase, fetchFlowBase } from './flow-base.js'
 import { samePath, shellCheckoutIdentity, Worktrees, createDetached, hasRegisteredCheckout, managedWorktreePath, openRepositoryRoot, remove as removeWorktree, removeCheckoutsLeftBehind, repositoryOf } from './worktree.js'
 import { commitCardWork } from './card-commit.js'
@@ -7873,6 +7873,8 @@ export class Host {
   #folderRoots(fileRuntime?: RuntimeId) {
     const captured: WorkspaceFolderBinding[] = []
     const reported: { session: Session; folder: WorkspaceFolderBinding }[] = []
+    // The entries of `captured` that are a project's linked repositories rather than a folder the person opened.
+    const linked = new Set<WorkspaceFolderBinding>()
     const remembered: string[] = []
     for (const entry of this.#state.state.workspaces) {
       if (typeof entry?.path !== 'string') continue
@@ -7885,7 +7887,9 @@ export class Host {
     // them, so a linked repository cannot vouch for links recorded under its own path. An agent is handed the same
     // links as its own by the same rule (`projectRootsFor`).
     for (const { path } of openProjectLinks(this.#state, remembered)) {
-      captured.push({ path })
+      const folder: WorkspaceFolderBinding = { path }
+      captured.push(folder)
+      linked.add(folder)
       remembered.push(path)
     }
     for (const session of this.registry.snapshot()) {
@@ -7904,7 +7908,7 @@ export class Host {
           (known?.folder && !samePath(known.folder.path, direct))) continue
       reported.push({ session, folder: known?.folder ?? { path: direct } })
     }
-    return { captured, reported }
+    return { captured, reported, linked }
   }
 
   #refreshWorkspaceRoots(): void {
@@ -8004,7 +8008,7 @@ export class Host {
   }
 
   async #verifiedRoots(target?: string, rememberReported = false, fileRuntime?: RuntimeId, startFolder?: string): Promise<string[]> {
-    const { captured, reported } = this.#folderRoots(fileRuntime)
+    const { captured, reported, linked } = this.#folderRoots(fileRuntime)
     const alias = target && this.#openedAlias(target)
     const candidate = (root: string) => !target || pathWithin(root, target) || Boolean(alias && samePath(root, alias.folder.path))
     const roots = new Set<string>()
@@ -8014,7 +8018,8 @@ export class Host {
       if (!candidate(folder.path) && !(session && target && pathWithin(session.cwd, target))) return
       // A broader open folder must not let a request walk a stalled nested volume again.
       if (target && rootHeld(folder.path)) throw volumeSilent(target)
-      const measured = await measureWorkspaceFolder(session?.cwd ?? folder.path, undefined, folderReadDeadline(folder.path, startFolder))
+      // A linked repository is open only while it is still the repository that was linked, at the spelling it was linked with.
+      const measured = await measureWorkspaceFolder(session?.cwd ?? folder.path, linked.has(folder) ? readLinkedRepository : undefined, folderReadDeadline(folder.path, startFolder))
       if (measured.settled !== 'value') {
         // The named runtime can serve its own nonexistent local directory. No local action uses this grant.
         if (session && session.runtime === fileRuntime && !folder.identity && measured.settled === 'error' && isMissingWorkspaceFileError(measured.error)) {

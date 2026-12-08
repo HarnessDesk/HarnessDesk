@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { runtimeId, type UserContent } from '@harnessdesk/protocol'
 import { Host } from '../src/host.js'
@@ -195,6 +195,23 @@ test('a linked repository that is no longer a folder is not handed to an agent',
   await rm(gone, { recursive: true })
   await rm(swapped, { recursive: true })
   await writeFile(swapped, 'a file where the repository was')
+  await host.call('session/create', { runtime: takes.info.id, options: { cwd: anchor } })
+  assert.deepEqual(takes.lastCreateOptions?.workspaceRoots, [anchor, outside])
+})
+
+test('a linked repository replaced by a link to its parent folder, or no longer a repository, is not handed to an agent', async t => {
+  const { host, work, anchor, web, api, outside, takes } = await desk(t)
+  const swapped = join(work, 'swapped'), emptied = join(work, 'emptied')
+  for (const dir of [swapped, emptied]) await mkdir(join(dir, '.git'), { recursive: true })
+  await host.call('workspace/repositories/set', { root: anchor, paths: [web, api, outside, swapped, emptied] })
+  await host.call('session/create', { runtime: takes.info.id, options: { cwd: anchor } })
+  assert.deepEqual(takes.lastCreateOptions?.workspaceRoots, [anchor, outside, swapped, emptied])
+  // One is replaced by a link to the folder that holds it, which is a repository too, so that only where the link now
+  // leads tells it from the repository that was linked; and another stops being a repository.
+  await mkdir(join(work, '.git'))
+  await rm(swapped, { recursive: true })
+  await symlink(dirname(swapped), swapped, 'dir')
+  await rm(join(emptied, '.git'), { recursive: true })
   await host.call('session/create', { runtime: takes.info.id, options: { cwd: anchor } })
   assert.deepEqual(takes.lastCreateOptions?.workspaceRoots, [anchor, outside])
 })

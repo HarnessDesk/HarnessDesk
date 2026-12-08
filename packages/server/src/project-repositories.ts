@@ -1,11 +1,11 @@
-import { lstat, readFile, readdir, stat } from 'node:fs/promises'
+import { lstat, readFile, readdir } from 'node:fs/promises'
 import { basename, isAbsolute, join, relative, sep } from 'node:path'
-import type { FoundRepository, ProjectRepositories, ProjectRepository } from '@harnessdesk/protocol'
+import type { FoundRepository, ProjectRepositories, ProjectRepository, WorkspaceFolderBinding } from '@harnessdesk/protocol'
 import { pathWithin } from './path-identity.js'
 import { within } from './seat-reads.js'
 import { savedWorkspaceFolder, type StateStore, type WorkspaceRecord } from './state.js'
 import { samePath } from './worktree.js'
-import { CONFINE_DEADLINE_MS, directFolderPath, holdRoots, rootHeld } from './workspace.js'
+import { CONFINE_DEADLINE_MS, directFolderPath, holdRoots, readWorkspaceFolder, rootHeld } from './workspace.js'
 
 export const MAX_MEMBERS = 64
 const KEY = 'projectRepositories'
@@ -115,6 +115,29 @@ export interface ProjectRoot {
 }
 
 /**
+ * Whether a linked repository is still the folder that was linked, given where its spelling leads now (`real`): the
+ * folder it names itself, not another one the spelling now leads to, and still a repository, as a link must be when it
+ * is saved. Anything else is left out of what the host gives an agent and admits as an open folder.
+ *
+ * A link is kept under the spelling it was saved with, which save does not resolve, so a spelling that now leads
+ * somewhere else no longer names the folder that was linked. macOS's system folders (`/var`, `/tmp`, `/etc`) are
+ * reached under two names that are one place, and count as one here, as they do wherever the host compares folders.
+ */
+const stillLinked = async (path: string, real: string): Promise<boolean> =>
+  samePath(directFolderPath(path), directFolderPath(real)) && await isRepository(real)
+
+/**
+ * Reads a linked repository's folder as any open folder is read, and refuses it where it is no longer a repository,
+ * so that a link is admitted as an open folder only while it leads to what was linked. The spelling is held to the
+ * physical folder by the comparison the caller makes of what this answers.
+ */
+export const readLinkedRepository = async (path: string): Promise<WorkspaceFolderBinding> => {
+  const folder = await readWorkspaceFolder(path)
+  if (!await isRepository(folder.path)) throw new Error(`${folder.path} is no longer a git repository.`)
+  return folder
+}
+
+/**
  * Where `path` leads, as `lead` answers, within `deadlineMs`; `undefined` when it does not answer in time, or fails.
  *
  * A volume that has stopped answering never says, and the call cannot be taken back: it keeps a thread of the pool until
@@ -135,9 +158,10 @@ const leads = async (path: string, lead: () => Promise<string | undefined>, dead
  * project, and does not carry its links; a repository already inside `cwd` is reachable from it and is not repeated.
  *
  * The anchors are recorded as the host resolved them (`realPath`), so the folder and each repository are resolved the
- * same way before they are compared; a repository is answered under the spelling it was linked with. One that is not a
- * folder now, or that the disk does not answer for within `deadlineMs`, is left out: nothing here waits for a volume
- * that has stopped answering, and nothing here is refused for one. Disk is not asked at all while no project has links.
+ * same way before they are compared; a repository is answered under the spelling it was linked with. One that is not
+ * still the repository that was linked (`stillLinked`), or that the disk does not answer for within `deadlineMs`, is
+ * left out: nothing here waits for a volume that has stopped answering, and nothing here is refused for one. Disk is
+ * not asked at all while no project has links.
  */
 export const projectRootsFor = async (
   state: StateStore,
@@ -156,7 +180,7 @@ export const projectRootsFor = async (
     path,
     real: await leads(path, async () => {
       const real = await realPath(path)
-      return (await stat(real)).isDirectory() ? real : undefined
+      return await stillLinked(path, real) ? real : undefined
     }, deadlineMs),
   })))
   return found.flatMap(({ path, real }) => real !== undefined && !pathWithin(here, real) ? [{ path, real }] : [])

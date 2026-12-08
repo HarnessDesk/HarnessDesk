@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { clientTierFor, parseClientMessage, ValidationError } from '@harnessdesk/protocol'
 import { StateStore, type WorkspaceRecord } from '../src/state.js'
@@ -164,18 +164,52 @@ const project = async (t: { after: (fn: () => Promise<void>) => void }) => {
   return { ...made, anchor, away, web: join(anchor, 'web'), api: join(anchor, 'api') }
 }
 
-test('a folder in a project reaches the repositories linked into it that lie outside the folder, as they lead', async t => {
+test('a folder in a project reaches the repositories linked into it that lie outside the folder', async t => {
   const { root, anchor, away, web, api, state } = await project(t)
-  // The link is saved under a spelling that leads elsewhere.
-  const alias = join(await realpath(root), 'alias'); await symlink(away, alias, 'dir')
-  await saveProjectRepositories(state, anchor, [web, api, alias])
+  await saveProjectRepositories(state, anchor, [web, api, away])
   // Inside the project folder the repositories are reachable already, so only the one outside is told.
-  assert.deepEqual(await projectRootsFor(state, realpath, anchor), [{ path: alias, real: away }])
+  assert.deepEqual(await projectRootsFor(state, realpath, anchor), [{ path: away, real: away }])
   // From one repository, the others are outside it.
-  assert.deepEqual(await projectRootsFor(state, realpath, web), [{ path: api, real: api }, { path: alias, real: away }])
+  assert.deepEqual(await projectRootsFor(state, realpath, web), [{ path: api, real: api }, { path: away, real: away }])
   // A folder that holds the project, or a folder that is not in it, belongs to no project.
   assert.deepEqual(await projectRootsFor(state, realpath, root), [])
   assert.deepEqual(await projectRootsFor(state, realpath, away), [])
+})
+
+test('a repository linked under a spelling that leads somewhere else is left out, as it is not the folder that was linked', async t => {
+  const { root, anchor, away, web, state } = await project(t)
+  const alias = join(await realpath(root), 'alias'); await symlink(away, alias, 'dir')
+  // A repository is there to be saved, whatever the spelling reaches it by.
+  await saveProjectRepositories(state, anchor, [web, alias, away])
+  assert.deepEqual(await projectRootsFor(state, realpath, anchor), [{ path: away, real: away }])
+})
+
+test('a linked repository replaced by a link to a wider folder is left out, even where that folder is a repository too', async t => {
+  const { root, anchor, away, web, state } = await project(t)
+  await saveProjectRepositories(state, anchor, [web, away])
+  assert.deepEqual(await projectRootsFor(state, realpath, anchor), [{ path: away, real: away }])
+  // The folder that holds it is a repository as well, so only where the link now leads can say the folder changed.
+  await repo(dirname(away))
+  await rm(away, { recursive: true })
+  await symlink(dirname(away), away, 'dir')
+  assert.equal((await lstat(away)).isSymbolicLink(), true)
+  assert.equal(dirname(away), await realpath(root))
+  assert.deepEqual(await projectRootsFor(state, realpath, anchor), [])
+})
+
+test('a linked repository that has stopped being a repository is left out, as it is when it is saved', async t => {
+  const { anchor, away, web, state } = await project(t)
+  await saveProjectRepositories(state, anchor, [web, away])
+  assert.deepEqual(await projectRootsFor(state, realpath, anchor), [{ path: away, real: away }])
+  await rm(join(away, '.git'), { recursive: true })
+  assert.deepEqual(await projectRootsFor(state, realpath, anchor), [])
+  // A `.git` file, which a linked worktree or a submodule has, is not a repository here either.
+  await writeFile(join(away, '.git'), 'gitdir: /elsewhere\n')
+  assert.deepEqual(await projectRootsFor(state, realpath, anchor), [])
+  // It is a repository again once it has its directory back.
+  await rm(join(away, '.git'))
+  await repo(away)
+  assert.deepEqual(await projectRootsFor(state, realpath, anchor), [{ path: away, real: away }])
 })
 
 test('a project nobody has open reaches nothing, and the disk is not asked', async t => {
