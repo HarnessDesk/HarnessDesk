@@ -1471,8 +1471,10 @@ in [extending.md](extending.md).
   placeholder appears only when no permission option is declared.
 - An approval card is titled for what it asks. A command reads **Run this
   command?**, including an agent's permission request to run a shell line
-  (`asks: 'command'`, set by the adapter for an ACP `execute` call); **Grant
-  additional access?** is kept for a request that widens what the agent may do.
+  (`asks: 'command'`, set by the adapter for an ACP `execute` call that
+  carries its command and says nothing of the sandbox, escalation, permissions
+  or full access); **Grant additional access?** is kept for a request that
+  widens, or might widen, what the agent may do.
 - The composer floats over the transcript with a gradient scrim; the first and
   last lines stay readable at either end of the scroll.
 - **A conversation that cannot be read returns its pane to a fresh draft.**
@@ -2380,7 +2382,9 @@ In the desktop app a blank page also offers the project's run command as one
 button, **Run `pnpm dev`**: the saved run command, else the one its package.json
 names (`dev`, else `start`, through the manager its lockfile pins). Pressing it
 runs the line in a docked terminal and loads the first loopback address the
-server prints into that tab. Nothing runs until it is pressed.
+server prints into that tab, if the tab is still blank by then. Nothing runs
+until it is pressed, and the button's hover says the press runs the project's
+own scripts.
 
 **Simulator** opens beside the conversation from its View menu or `/simulator`.
 A toolbar shortcut appears when the conversation uses the Simulator tools.
