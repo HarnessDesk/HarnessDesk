@@ -374,6 +374,8 @@ export interface DecisionChoice {
    * screen, so it costs no line of its own (rule 9).
    */
   readonly hint?: string
+  /** What an available choice does, on hover, where its label alone could be read as a neighbour's (rule 9: `title`, not a line). */
+  readonly title?: string
 }
 
 /** One more place the answer could go, listed behind the card's "other" link. */
@@ -466,7 +468,7 @@ export const DecisionNotice = ({
               variant={choice.primary ? 'default' : 'outline'}
               type="button"
               disabled={busy || choice.disabled}
-              title={choice.disabled ? choice.hint : undefined}
+              title={choice.disabled ? choice.hint : choice.title}
               {...(choice.disabled && choice.hint ? { 'aria-describedby': `${hintId}-${choice.id}` } : {})}
               onClick={() => onChoose(choice.id, remember)}
             >

@@ -10824,8 +10824,9 @@ export class AppStore {
     this.#patch({ editorLineTargets })
   }
 
-  reviewEditorFiles(key: SessionKey, path: string): void {
-    if (this.enterEditorFile(key, path, { view: 'changes' })) this.setEditorExplorerFilter(`session:${key}`, 'changed')
+  /** `line` is where the change starts: the view scrolls to it and marks it, so Review shows something even when the file is already in front. */
+  reviewEditorFiles(key: SessionKey, path: string, line?: number): void {
+    if (this.enterEditorFile(key, path, { view: 'changes', ...(line ? { line } : {}) })) this.setEditorExplorerFilter(`session:${key}`, 'changed')
   }
 
   popOutEditorFile(file: FileTransfer): boolean {

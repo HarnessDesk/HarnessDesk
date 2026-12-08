@@ -103,3 +103,8 @@ it('takes a note on a change and keeps it on the conversation list the Changes p
     expect(find('Add note…')).toBeUndefined()
   } finally { lineNotes.clear(session) }
 })
+
+it('hands a Review line target to the Changes view, so Review marks the change even when the file is already open', async () => {
+  await act(async () => root.render(<StoreProvider store={store}><PaneProvider scope={{ paneId: 'main', view: { kind: 'conversation', session }, sessionKey: session }}><FileView path="/work/auth.ts" runtime={runtimeId('fake')} root="/work" subject={`session:${session}`} view="changes" lineTarget={{ line: 2, request: 1 }} /></PaneProvider></StoreProvider>))
+  expect(container.querySelector('[data-editor]')?.getAttribute('data-line')).toBe('2')
+})

@@ -24,6 +24,8 @@ it('Changes hands Revise to its owning composer with an acknowledgement after to
     const file=[...host.querySelectorAll<HTMLButtonElement>('button')].find(button=>button.textContent?.includes('a.ts'))!
     expect(file).toBeTruthy();await act(async()=>file.click())
     const revise=[...host.querySelectorAll<HTMLButtonElement>('button')].find(button=>button.textContent==='Revise…')!
+    // Told apart from the card's Review and the merge card's Review first on hover.
+    expect(revise.title).toContain('Start a message asking the agent to change this file')
     await act(async()=>revise.click())
     expect(focusPane).toHaveBeenCalledWith('owner')
     expect(delivered).toEqual([expect.objectContaining({paneId:'owner',text:'Please revise your change to a.ts: ',onReceived:expect.any(Function)})])

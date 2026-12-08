@@ -220,7 +220,10 @@ action also offers **Add note…**: the note joins the list the Changes panel
 keeps, which shows above the editor with its **Send note to agent** button.
 
 **Review** on a turn's changed-files card enters Editor mode with Changed
-selected and the first file in Changes. A transcript file link opens Source:
+selected and the first file in Changes, scrolled to its first changed line and
+marking it, so pressing it again on an open file still shows where the change
+is. Its hover title, like those of **Review first** on the merge card and
+**Revise…** on a Changes row, says where it leads. A transcript file link opens Source:
 `path:12`, `path:12:4` and `path#L12` at line 12, a range (`path:12-20`,
 `path#L12-L20`) at its first line, and a bare `path` at the top of the file.
 **Pop out** from the Changes tool's file view transfers the

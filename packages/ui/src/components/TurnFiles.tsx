@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 
 import { splitSessionKey, type FileChange, type GitStatus, type Turn } from '@harnessdesk/protocol'
 
+import { firstChangedLine, splitByFile } from '../editor/diff'
 import { knownOpenRoots, reportedPathsLocation } from '../lib/paths'
 import { repositoryRootFor, shellWrittenPaths, totalsByFile } from '../lib/turn-view'
 import { useSelect, useSessionKey, useSnapshotSelector, useStore } from '../state/context'
@@ -119,6 +120,21 @@ export const TurnFiles = ({ turn, changes, root }: { turn: Turn; changes: readon
     const location = locationForFile(path)
     return location === 'inside' ? null : <Chip tone="neutral" size="sm" title={location === 'outside' ? 'Reported path is outside the known open workspace and conversation roots.' : 'The reported path cannot be located against the known open roots.'}>{location === 'outside' ? 'Outside' : 'Location unknown'}</Chip>
   }
+  /** Where Review lands: the first changed line of this turn's own diff of the file. */
+  const firstChange = (path: string): number | null => {
+    const absolute = (one: string): string => (one.startsWith('/') ? one : `${repository.replace(/\/$/, '')}/${one}`)
+    const entry = turn.diff ? splitByFile(turn.diff).find((file) => file.path && absolute(file.path) === absolute(path)) : undefined
+    if (entry) return firstChangedLine(entry.diff)
+    // Without the turn's aggregate, the runtime's first edit of the file places it.
+    const edit = changes.find((change) => change.path === path && change.kind.type === 'update' && change.diff)
+    return edit ? firstChangedLine(edit.diff) : null
+  }
+  const review = (): void => {
+    if (!key) return
+    const line = firstChange(files[0]!.path)
+    if (line) store.reviewEditorFiles(key, files[0]!.path, line)
+    else store.reviewEditorFiles(key, files[0]!.path)
+  }
   const one = files.length === 1 ? files[0] : undefined
   const shown = one ? [] : expanded ? files : files.slice(0, 3)
   const remaining = one ? 0 : files.length - shown.length
@@ -208,8 +224,8 @@ export const TurnFiles = ({ turn, changes, root }: { turn: Turn; changes: readon
             ))}
           <Button
             variant="quiet" size="sm" className={styles.action}
-            onClick={() => key && store.reviewEditorFiles(key, files[0]!.path)}
-            title="Review in Editor mode"
+            onClick={review}
+            title="Open this change in Editor mode, at its first changed line. Pick lines there to add notes for the agent."
           >
             Review
           </Button>
