@@ -135,6 +135,11 @@
   flex: 1;
 }
 
+/* The line-note tip is a sentence, so it is set in the interface's face, not the code's. */
+.tip {
+  font-family: var(--hd-font-family);
+}
+
 .row[data-current] td:first-child {
   box-shadow: inset 2px 0 0 var(--hd-accent);
 }

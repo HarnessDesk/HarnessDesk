@@ -103,7 +103,15 @@ keeps it. So the note can be found without knowing the line number is a
 button, each code line shows a small filled **+** at its start while the
 pointer is over the row or the button has the keyboard (Tab reaches it after
 the line's number): it picks that line, or keeps a pick that already covers
-it, and opens the same note field. The notes of a conversation collect above its diff, in the panel and
+it, and opens the same note field. Neither was found unaided in a usability
+sitting, so until the first note is added, or **Got it** puts it away for good
+(a `once` notice the host remembers), the first such diff on screen opens with
+one quiet line: *Click a line number to add a note for the agent. Shift-click
+picks a range.* It steps aside while lines are picked. **Quote in message**
+and **Add note…** each say on hover what they do — a quote goes into the
+message now, a note waits with the others until they are sent — and a file's
+**Revise…** says it asks about the whole file and points at the line numbers
+for particular lines. The notes of a conversation collect above its diff, in the panel and
 on the review page alike, with a button per note to remove it. **Send notes to
 agent** sends all of them as one message — each with its file, line numbers,
 quoted lines and note — through the message box's own queue, and empties the

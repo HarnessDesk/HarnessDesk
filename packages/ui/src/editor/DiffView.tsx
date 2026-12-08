@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 
 import { Button, Textarea } from '../design'
 import { asAdditions, asRemovals, drawnWhole, parseDiff, presentDiffLines, splitByFile, type PresentedDiffLine, type WholeFile } from './diff'
@@ -8,6 +8,8 @@ import styles from './DiffView.module.css'
 import { DiffOptions, useDiffPreferences } from './DiffOptions'
 import { DiffFilesView } from './DiffFilesView'
 import { quoteDiffLines } from './quote'
+import { useOptionalStore } from '../state/context'
+import { isSilenced, type NoticeIdentity } from '../lib/notice-policy'
 import type { DiffPrefs } from './diff-prefs'
 
 /**
@@ -17,6 +19,54 @@ import type { DiffPrefs } from './diff-prefs'
  * property of the diff, not of where it is shown: the same control works on
  * a turn's aggregated diff and on one file's working-tree diff.
  */
+
+/**
+ * The line-note tip. The way to a note — a line number that is also a
+ * button, and a + that appears only under the pointer — was found by no one
+ * in a usability sitting, so a diff that takes notes says it once, in a quiet
+ * line, until the person puts it away or adds a first note. `once`: put away
+ * for good, and remembered by the host rather than by this window.
+ */
+const LINE_NOTE_TIP: NoticeIdentity = { key: 'tip:diff-line-note', kind: 'tip:diff-line-note', lifetime: 'once' }
+const subscribeToNothing = () => () => {}
+
+/*
+ * Which diff says it. Changes can show several files' diffs and the review
+ * page one per hunk; the tip is one sentence for the screen, so only the
+ * first diff on it that takes notes says it.
+ */
+const tipHolders: symbol[] = []
+const tipListeners = new Set<() => void>()
+const subscribeTipHolders = (listener: () => void): (() => void) => {
+  tipListeners.add(listener)
+  return () => { tipListeners.delete(listener) }
+}
+const tellTipHolders = (): void => { for (const listener of tipListeners) listener() }
+
+/** Whether this diff says the line-note tip, and how to put it away. */
+const useLineNoteTip = (takesNotes: boolean): { readonly shown: boolean; readonly dismiss: () => void } => {
+  const store = useOptionalStore()
+  const read = useCallback(() => {
+    const snapshot = store?.getSnapshot()
+    return Boolean(snapshot?.preferencesLoaded && !isSilenced(snapshot.noticePolicy, LINE_NOTE_TIP))
+  }, [store])
+  const unanswered = useSyncExternalStore(store?.subscribe ?? subscribeToNothing, read, read)
+  const [token] = useState(() => Symbol('line-note-tip'))
+  const wanted = takesNotes && unanswered
+  useEffect(() => {
+    if (!wanted) return
+    tipHolders.push(token)
+    tellTipHolders()
+    return () => {
+      tipHolders.splice(tipHolders.indexOf(token), 1)
+      tellTipHolders()
+    }
+  }, [wanted, token])
+  const first = useCallback(() => tipHolders[0] === token, [token])
+  const holds = useSyncExternalStore(subscribeTipHolders, first, first)
+  const dismiss = useCallback(() => store?.dismissStanding(LINE_NOTE_TIP), [store])
+  return { shown: wanted && holds, dismiss }
+}
 
 /** Lines shown before "Show all"; the review page folds a whole file by the same count. */
 export const COLLAPSE_AFTER = 400
@@ -89,6 +139,7 @@ const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = tru
   /** Display rows from where a pick began to where it was last moved to. */
   const [picked, setPicked] = useState<{ readonly anchor: number; readonly head: number } | null>(null)
   const rows = useRef<Map<number, HTMLTableRowElement>>(new Map())
+  const tip = useLineNoteTip(!inline && Boolean(quote?.addNote))
 
   const lines = useMemo(
     () => {
@@ -161,6 +212,8 @@ const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = tru
   const saveNote = (): void => {
     if (!quote?.addNote || !noting?.text.trim()) return
     quote.addNote(noting.quoted, noting.text)
+    // A first note is the tip taken: it has nothing left to say.
+    if (tip.shown) tip.dismiss()
     setPicked(null)
     setNoting(null)
   }
@@ -227,11 +280,19 @@ const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = tru
           </Button>
         </div>
       )}
+      {!inline && quote?.addNote && tip.shown && picked === null && noting === null && (
+        <div className={`${styles.nav} ${styles.tip}`} data-line-note-tip="">
+          <span>Click a line number to add a note for the agent. Shift-click picks a range.</span>
+          <Button variant="ghost" size="xs" title="Don’t show this tip again" onClick={tip.dismiss}>Got it</Button>
+        </div>
+      )}
       {quote && pickedLines.length > 0 && (
         <div className={styles.nav}>
           <span>{pickedLines.length} {pickedLines.length === 1 ? 'line' : 'lines'}</span>
-          <Button variant="ghost" size="xs" onClick={sendPicked}>Quote in message</Button>
-          {quote.addNote && noting === null && <Button variant="ghost" size="xs" onClick={startNote}>Add note…</Button>}
+          <Button variant="ghost" size="xs" title="Put these lines in your message as a quote, to ask about them now" onClick={sendPicked}>Quote in message</Button>
+          {quote.addNote && noting === null && (
+            <Button variant="ghost" size="xs" title="Write what should change here. Notes wait until you send them to the agent." onClick={startNote}>Add note…</Button>
+          )}
           <Button variant="ghost" size="xs" onClick={() => { setPicked(null); setNoting(null) }}>Clear</Button>
         </div>
       )}

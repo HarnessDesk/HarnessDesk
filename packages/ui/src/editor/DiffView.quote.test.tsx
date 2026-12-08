@@ -3,6 +3,9 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { DiffView } from './DiffView'
+import { StoreProvider } from '../state/context'
+import type { AppStore } from '../state/store'
+import { afterDismiss, emptyNoticePolicy, isSilenced, type NoticePolicy } from '../lib/notice-policy'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -131,5 +134,97 @@ describe('the visible way in to a line note (blind test round 2, G4)', () => {
     type('Simplify')
     press(named('Add note')!)
     expect(addNote).toHaveBeenCalledWith('src/cart.js:1–3\n```diff\n const a = 1\n-const b = 2\n+const b = 3\n const c = 4\n```\n', 'Simplify')
+  })
+})
+
+describe('the line-note tip (blind test round 4, G4)', () => {
+  const tipIdentity = { key: 'tip:diff-line-note', kind: 'tip:diff-line-note', lifetime: 'once' } as const
+  /** A store with only what the tip reads: loaded preferences and the notice policy. */
+  const fakeStore = (policy: NoticePolicy = emptyNoticePolicy(), preferencesLoaded = true) => {
+    let snapshot = { preferencesLoaded, noticePolicy: policy }
+    const listeners = new Set<() => void>()
+    const store = {
+      subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } },
+      getSnapshot: () => snapshot,
+      dismissStanding: vi.fn((identity: typeof tipIdentity) => {
+        snapshot = { ...snapshot, noticePolicy: afterDismiss(snapshot.noticePolicy, identity, 1) }
+        for (const listener of listeners) listener()
+      }),
+    }
+    return { store, policy: () => snapshot.noticePolicy }
+  }
+  const drawIn = (store: unknown, addNote: (() => void) | null = vi.fn(), inline = false) => act(() => root.render(
+    <StoreProvider store={store as AppStore}>
+      <DiffView diff={diff} inline={inline} quote={{ path: 'src/cart.js', send: vi.fn(), ...(addNote ? { addNote } : {}) }} />
+    </StoreProvider>,
+  ))
+  const tip = () => container.querySelector<HTMLElement>('[data-line-note-tip]')
+  const type = (text: string) => act(() => {
+    const field = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Note for the agent"]')!
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, text)
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+
+  it('says how to add a note where a diff takes notes, and nowhere else', () => {
+    const { store } = fakeStore()
+    drawIn(store)
+    expect(tip()?.textContent).toContain('Click a line number to add a note for the agent.')
+    drawIn(store, null)
+    expect(tip()).toBeNull()
+    drawIn(store, vi.fn(), true)
+    expect(tip()).toBeNull()
+    // Before the preferences are read it could be one the person already put away.
+    drawIn(fakeStore(emptyNoticePolicy(), false).store)
+    expect(tip()).toBeNull()
+    // Outside a store — a design board — there is nowhere to remember it, so it is not said.
+    act(() => root.render(<DiffView diff={diff} quote={{ path: 'src/cart.js', send: vi.fn(), addNote: vi.fn() }} />))
+    expect(tip()).toBeNull()
+  })
+
+  it('is said once on a screen of several diffs', () => {
+    const { store } = fakeStore()
+    act(() => root.render(
+      <StoreProvider store={store as unknown as AppStore}>
+        <DiffView diff={diff} quote={{ path: 'src/cart.js', send: vi.fn(), addNote: vi.fn() }} />
+        <DiffView diff={diff} quote={{ path: 'src/cart.js', send: vi.fn(), addNote: vi.fn() }} />
+      </StoreProvider>,
+    ))
+    expect(container.querySelectorAll('[data-line-note-tip]').length).toBe(1)
+  })
+
+  it('steps aside while lines are picked', () => {
+    drawIn(fakeStore().store)
+    press(pick('Quote line 2'))
+    expect(tip()).toBeNull()
+    press(named('Clear')!)
+    expect(tip()).not.toBeNull()
+  })
+
+  it('is put away for good by Got it', () => {
+    const { store, policy } = fakeStore()
+    drawIn(store)
+    press(named('Got it')!)
+    expect(store.dismissStanding).toHaveBeenCalledWith(tipIdentity)
+    expect(isSilenced(policy(), tipIdentity)).toBe(true)
+    expect(tip()).toBeNull()
+    drawIn(fakeStore(policy()).store)
+    expect(tip()).toBeNull()
+  })
+
+  it('is put away by a first note', () => {
+    const { store, policy } = fakeStore()
+    drawIn(store)
+    press(pick('Add a note on line 2'))
+    type('Use a constant')
+    press(named('Add note')!)
+    expect(isSilenced(policy(), tipIdentity)).toBe(true)
+    expect(tip()).toBeNull()
+  })
+
+  it('says what Quote in message and Add note… each do', () => {
+    drawIn(fakeStore().store)
+    press(pick('Quote line 2'))
+    expect(named('Quote in message')!.title).toBe('Put these lines in your message as a quote, to ask about them now')
+    expect(named('Add note…')!.title).toBe('Write what should change here. Notes wait until you send them to the agent.')
   })
 })

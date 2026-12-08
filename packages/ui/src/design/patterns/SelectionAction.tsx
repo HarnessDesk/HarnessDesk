@@ -28,7 +28,7 @@ export const SelectionAction = ({ id, rect, onAsk, onNote, noting = false, onDis
   }
   return <PopoverSurface id={id} rect={rect} onDismiss={onDismiss}>
     {note === null ? <>
-      <Button variant="ghost" size="sm" onClick={onAsk}>Quote in message ⌘L</Button>
+      <Button variant="ghost" size="sm" title="Put the selection in your message as a quote, to ask about it now" onClick={onAsk}>Quote in message ⌘L</Button>
       {onNote && <Button variant="ghost" size="sm" title="Write what should change here. Notes wait until you send them to the agent." onClick={() => setNote('')}>Add note…</Button>}
     </> : <div className={styles.note}>
       <Textarea

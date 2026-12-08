@@ -76,3 +76,23 @@ for (const theme of ['light', 'dark'] as const) {
     await pane.screenshot({ path: `output/diff-line-note/open-${theme}.png` })
   })
 }
+
+test('a diff that takes notes says how to add one', async ({ page }) => {
+  await page.setViewportSize({ width: 412, height: 1000 })
+  await page.goto('/preview.html?compact-panels')
+  const pane = page.locator('[data-frame-id="panel-changes-quote"]')
+  await pane.getByRole('button', { name: /review\.ts/ }).first().click()
+  const tip = pane.locator('[data-line-note-tip]')
+  await expect(tip).toHaveCount(1)
+  await expect(tip).toContainText('Click a line number to add a note for the agent.')
+  // It makes way for the picked lines' own actions, and each of those says what it does.
+  await pane.locator('table').first().getByRole('button', { name: 'Quote line 11', exact: true }).click()
+  await expect(tip).toHaveCount(0)
+  await expect(pane.getByRole('button', { name: 'Quote in message' })).toHaveAttribute('title', /as a quote/)
+  await expect(pane.getByRole('button', { name: 'Add note…' })).toHaveAttribute('title', /Notes wait until you send them/)
+  await pane.getByRole('button', { name: 'Clear' }).click()
+  await expect(tip).toHaveCount(1)
+  // Got it puts it away for good; that is the host's preference, which this
+  // preview does not keep, so the Vitest suite holds it (DiffView.quote.test).
+  await expect(tip.getByRole('button', { name: 'Got it' })).toHaveAttribute('title', 'Don’t show this tip again')
+})
