@@ -10,6 +10,7 @@ import { changesRoot } from '../state/layout'
 import { DiffView } from '../editor'
 import { teamSeats, hasConversation } from '../lib/team-seats'
 import { goalRunOf } from '../lib/goal-run'
+import { useChangesReveal } from '../lib/changes-reveal'
 import { sanitizeText } from '../lib/sanitize'
 
 const TeamChanges = ({ room }: { room: string }) => {
@@ -45,6 +46,9 @@ export const WorkChangesView = () => {
   const [view, setView] = useState('changes')
   const [turnReveal, setTurnReveal] = useState(0)
   const key = pane?.sessionKey
+  // A turn's Review lands on Changes even when this tool was left on History.
+  const review = useChangesReveal(key)
+  useEffect(() => { if (review) setView('changes') }, [review])
   useEffect(() => {
     // An existing tool may still be showing History or a filtered file list.
     // A newly opened tool already starts on the unfiltered Changes view.

@@ -227,10 +227,16 @@ the pointer and on the cursor's line; pressing it, or **⌥⌘N**, picks that li
 (or keeps the pick that covers it) and opens the floating action on its note
 field.
 
-**Review** on a turn's changed-files card enters Editor mode with Changed
-selected and the first file in Changes, scrolled to its first changed line and
-marking it, so pressing it again on an open file still shows where the change
-is. Its hover title, like those of **Review first** on the merge card and
+**Review** on a turn's changed-files card opens the Changes tool beside the
+conversation, leaving the window's mode and the two sides where the person put
+them, and lands on the turn's first file wherever it now is: this turn's
+patch, the not-committed tree, or what the conversation has committed on its
+branch since it started. Changes names those three apart — **This turn**,
+**Committed on this branch** (`git diff` from the conversation's review base
+to HEAD, read through `session/reviewBase` and `git/diffRange`) and **Not
+committed** — so an agent that commits its work never leaves the panel
+reading "No changes yet"; the review page and the Explorer's Changed filter
+show the committed files too. Each of those diffs takes line notes. Its hover title, like those of **Review first** on the merge card and
 **Revise…** on a Changes row, says where it leads. A transcript file link opens Source:
 `path:12`, `path:12:4` and `path#L12` at line 12, a range (`path:12-20`,
 `path#L12-L20`) at its first line, and a bare `path` at the top of the file.
@@ -1199,7 +1205,7 @@ undoing a commit belongs to the Repository pane. Edits without commit evidence
 keep the existing Undo and Redo actions. A workspace refresh rechecks each
 card's own checkout, including a conversation in another worktree.
 
-**Under every finished turn, a summary**: files changed (Review → Editor mode),
+**Under every finished turn, a summary**: files changed (Review → the Changes tool),
 commands run, tests passed or failed, what broke, and "waiting for your
 answer" when the agent ended on a question. All read off the items by
 `lib/turn-summary.ts`. The transcript says how the agent got there; the

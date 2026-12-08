@@ -339,6 +339,7 @@ import { defaultArea, permits } from '../panels/views'
 import { applyLoginAwaitsCode, applyLoginCompleted, startedLogin, type LoginState } from './login'
 import { readCustomPresets, type AgentPreset } from './presets'
 import { Transport, transportUrl } from '../lib/transport'
+import { requestChangesReveal } from '../lib/changes-reveal'
 import { HostClockController } from './host-clock'
 import type { HostTimeInterval } from '../lib/host-clock'
 
@@ -10860,6 +10861,20 @@ export class AppStore {
     if (files.size) editorLineTargets.set(subject, files)
     else editorLineTargets.delete(subject)
     this.#patch({ editorLineTargets })
+  }
+
+  /**
+   * A turn card's Review: the Changes tool beside the conversation, opened on
+   * the files that turn edited wherever they are now — the turn's own patch,
+   * the commits on the branch, or the uncommitted tree. It never changes the
+   * window's mode, so the conversation stays where the person put it (blind
+   * test round 3, G4: Review entered Editor mode, which moved the chat to the
+   * other side and showed a committed edit as "Changed 0"). `paths` are
+   * relative to the repository's top, as git names them.
+   */
+  reviewTurnChanges(key: SessionKey, paths: readonly string[]): void {
+    this.openDetailsTab('changes')
+    requestChangesReveal(key, paths)
   }
 
   /** `line` is where the change starts: the view scrolls to it and marks it, so Review shows something even when the file is already in front. */

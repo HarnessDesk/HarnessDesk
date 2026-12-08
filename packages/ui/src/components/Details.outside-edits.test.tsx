@@ -19,7 +19,7 @@ it('classifies turn diff against the conversation, independently of Git and upda
   try {
     await act(async () => root.render(<StoreProvider store={store}><PaneProvider scope={{ paneId: 'owner', view: { kind: 'conversation', session: key }, sessionKey: key }}><ChangesView /></PaneProvider></StoreProvider>))
     expect(host.textContent).toContain('This turn · 2 files')
-    expect(host.textContent).toContain('Working tree · 1')
+    expect(host.textContent).toContain('Not committed · 1')
     expect(host.textContent).toContain('Outside')
     const summary = () => [...host.querySelectorAll('[data-slot="inspector-group"]')].find(el => el.textContent?.includes('This turn'))!
     expect(summary().textContent).toContain('1 outside')
@@ -69,7 +69,7 @@ it('classifies both reported rename endpoints in the turn diff without changing 
     const summary = [...host.querySelectorAll('[data-slot="inspector-group"]')].find(el => el.textContent?.includes('This turn'))!
     expect(summary.textContent).toContain('This turn · 2 files')
     expect(summary.textContent).toContain('2 outside')
-    expect(host.textContent).toContain('Working tree · 1')
+    expect(host.textContent).toContain('Not committed · 1')
     // Each file is labelled in the navigation and beside its diff.
     expect([...host.querySelectorAll('[data-slot="chip"]')].filter(el => el.textContent === 'Outside')).toHaveLength(4)
   } finally { await act(async () => root.unmount()); host.remove() }
@@ -93,7 +93,7 @@ it.each([
     await act(async () => root.render(<StoreProvider store={store}><PaneProvider scope={{ paneId: 'owner', view: { kind: 'conversation', session: key }, sessionKey: key }}><ChangesView /></PaneProvider></StoreProvider>))
     const summary = [...host.querySelectorAll('[data-slot="inspector-group"]')].find(el => el.textContent?.includes('This turn'))!
     expect(summary.textContent).toContain('This turn · 1 file')
-    expect(host.textContent).toContain('Working tree · 1')
+    expect(host.textContent).toContain('Not committed · 1')
     expect(summary.textContent?.includes('1 outside')).toBe(location === 'outside')
     const chips = [...host.querySelectorAll('[data-slot="chip"]')].map(el => el.textContent)
     expect(chips.includes('Outside')).toBe(location === 'outside')

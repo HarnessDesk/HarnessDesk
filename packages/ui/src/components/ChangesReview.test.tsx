@@ -138,6 +138,27 @@ describe('the review workspace', () => {
     } finally { request.mockImplementation(answer) }
   })
 
+  it('shows what the conversation committed on its branch when the tree is clean', async () => {
+    // Blind test round 3, G4: the agent committed its edit and the review page said "No changes yet".
+    const base = 'a'.repeat(40)
+    const head = 'b'.repeat(40)
+    request.mockImplementation(async (method: string) => {
+      if (method === 'git/status') return { ...STATUS, headSha: head, files: [] }
+      if (method === 'session/reviewBase') return { sha: base, source: 'recorded' }
+      if (method === 'git/diffRange') return { diff: 'diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -1 +1 @@\n-# Old\n+# New' }
+      return { diff: '' }
+    })
+    try {
+      mount(() => true, true, '/w', '/w')
+      await flush()
+      await flush()
+      expect(container.textContent).not.toContain('No changes yet')
+      expect(container.textContent).toContain('Committed on this branch')
+      expect(container.textContent).toContain('README.md')
+      expect(request).toHaveBeenCalledWith('git/diffRange', { root: '/w', from: base, to: head })
+    } finally { request.mockImplementation(answer) }
+  })
+
   it('groups the tree by folder and counts each file', async () => {
     mount(() => true)
     await flush()

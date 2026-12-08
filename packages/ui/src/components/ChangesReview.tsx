@@ -11,6 +11,7 @@ import { ReviewFilter, ReviewIndex } from '../panels/review-index'
 import type { WorkView } from '../state/destinations'
 import { handOverToComposer } from '../lib/compose'
 import { useWorkingTree } from '../lib/tree-refresh'
+import { committedStatus, useBranchChanges } from '../lib/branch-changes'
 import { lineNotes } from '../lib/line-notes'
 import { LineNotes } from './LineNotes'
 
@@ -27,6 +28,10 @@ import { LineNotes } from './LineNotes'
  * conversation; this is where a person goes to *read* a day's work, which
  * needs the width and the folder shape the panel cannot give.
  */
+
+/** A committed file's place on the page, apart from the same path still changing in the tree. */
+const COMMITTED = 'committed:'
+const COMMITTED_TITLE = 'Committed on this branch'
 
 /** How much of a hunk rides a revise request; enough to identify, not a paste bomb. */
 const QUOTE_CAP = 1_800
@@ -103,6 +108,10 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
   const git = read.git ?? null
   const treeDiff = read.diffStaged === staged ? read.treeDiff : ''
 
+  /* What the conversation committed on its branch since it started — only
+     for its own checkout, and only beside the working tree, not the index. */
+  const branch = useBranchChanges(noteKey, root, git?.headSha)
+
   /** Each path's own diff, cut once from the tree's. */
   const diffs = useMemo(() => {
     const map = new Map<string, string>()
@@ -121,6 +130,10 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
     [git, staged, needle],
   )
   const groups = useMemo(() => groupByFolder(files), [files])
+  const committed = useMemo(
+    () => staged ? [] : (branch?.files ?? []).filter((file) => needle.length === 0 || file.path.toLowerCase().includes(needle)),
+    [branch, staged, needle],
+  )
 
   const total = files.reduce(
     (sum, file) => {
@@ -158,7 +171,10 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
    * scrolling box. Plain keys, so only while this page is the one in view and
    * nothing that takes typing, or a menu or dialog, has the focus.
    */
-  const paths = useMemo(() => groups.flatMap(group => group.files.map(file => file.path)), [groups])
+  const paths = useMemo(() => [
+    ...committed.map(file => `${COMMITTED}${file.path}`),
+    ...groups.flatMap(group => group.files.map(file => file.path)),
+  ], [committed, groups])
   useEffect(() => {
     if (!active || paths.length === 0) return
     const step = (event: KeyboardEvent): void => {
@@ -186,7 +202,75 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
   }, [active, paths])
 
   const absolute = (path: string): string => (path.startsWith('/') || !root ? path : `${root}/${path}`)
-  const empty = git !== null && git.files.length === 0
+  const empty = git !== null && git.files.length === 0 && branch !== undefined && (branch?.files.length ?? 0) === 0
+  const noteTo = noteKey ? { addNote: (quoted: string, note: string) => lineNotes.add(noteKey, quoted, note) } : {}
+
+  /** One file's card: its header, then its hunks, each with Revise. `id` is where J, K and the index find it. */
+  const fileCard = (id: string, path: string, diff: string, status: GitFileStatus['status']) => {
+    const hunks = splitHunks(diff)
+    const count = countChanges(diff)
+    const folded = count.added + count.removed > COLLAPSE_AFTER && !unfolded.has(id)
+    return (
+      <section
+        key={id}
+        data-review-file={path}
+        ref={(element) => {
+          if (element) sections.current.set(id, element)
+          else sections.current.delete(id)
+        }}
+      >
+        <Card as="article" variant="flush">
+          <PatchHeader>
+            <Text role="row" truncate title={path}>
+              {basename(path)}
+            </Text>
+            <Counts added={count.added} removed={count.removed} />
+            <ToolbarGap />
+            <Button variant="quiet" size="content" onClick={() => store.openFile(absolute(path))}>
+              Open
+            </Button>
+            {!folded && hunks.length > 0 && <DiffOptions prefs={diffPreferences.prefs} set={diffPreferences.set} />}
+          </PatchHeader>
+          {folded ? (
+            <Note inset="patch" action={
+              <Button variant="ghost" size="sm" onClick={() => setUnfolded(before => new Set(before).add(id))}>
+                Show all
+              </Button>
+            }>
+              {(count.added + count.removed).toLocaleString()} changed lines, folded.
+            </Note>
+          ) : hunks.length === 0 ? (
+            <Note inset="patch">
+              {status === 'untracked'
+                ? 'New file — open it to read it.'
+                : staged
+                  ? 'No staged diff for this file.'
+                  : 'No diff to show.'}
+            </Note>
+          ) : (
+            hunks.map((hunk, index) => (
+              /* Hunks are told apart by the app's one hairline. */
+              <section key={`${id}-${index}`}>
+                {index > 0 && <Separator />}
+                <PatchHeader level="hunk">
+                  <Text role="meta"><CodeText as="code">{hunk.header}</CodeText></Text>
+                  <ToolbarGap />
+                  <Button
+                    variant="quiet" size="content"
+                    title="Quote this hunk into the composer as a revision request"
+                    onClick={() => reviseHunk(path, hunk)}
+                  >
+                    Revise this hunk…
+                  </Button>
+                </PatchHeader>
+                <DiffView diff={hunk.text} options={false} quote={{ path, send: toComposer, ...noteTo }} />
+              </section>
+            ))
+          )}
+        </Card>
+      </section>
+    )
+  }
 
   return (
     <>
@@ -202,13 +286,20 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
               {files.length} file{files.length === 1 ? '' : 's'}
               {total.added + total.removed > 0 ? ` · +${total.added} −${total.removed}` : ''}
             </SummaryItem></SummaryList>
-            <ReviewIndex jump={jumpTo} groups={groups.map(group => ({
+            <ReviewIndex jump={jumpTo} groups={[...(committed.length > 0 ? [{
+              folder: COMMITTED_TITLE, files: committed.map(file => ({ path: `${COMMITTED}${file.path}`, name: basename(file.path), ...countChanges(file.diff) })),
+            }] : []), ...groups.map(group => ({
               folder: group.folder, files: group.files.map(file => ({ path: file.path, name: basename(file.path),
                 ...countChanges(diffs.get(file.path) ?? '') })),
-            }))} />
+            }))]} />
           </>}>
             <PageStack>
               <LineNotes sessionKey={noteKey} />
+              {committed.length > 0 && (
+                <Section level="heading" title={COMMITTED_TITLE}>
+                  {committed.map((file) => fileCard(`${COMMITTED}${file.path}`, file.path, file.diff, committedStatus(file.diff)))}
+                </Section>
+              )}
               {groups.length === 0 && (
                 <EmptyState
                   variant="inline"
@@ -221,72 +312,7 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
               )}
               {groups.map((group) => (
                 <Section level="heading" key={group.folder || '.'} title={group.folder || 'in this folder'}>
-                  {group.files.map((file) => {
-                    const diff = diffs.get(file.path) ?? ''
-                    const hunks = splitHunks(diff)
-                    const count = countChanges(diff)
-                    const folded = count.added + count.removed > COLLAPSE_AFTER && !unfolded.has(file.path)
-                    return (
-                      <section
-                        key={file.path}
-                        data-review-file={file.path}
-                        ref={(element) => {
-                          if (element) sections.current.set(file.path, element)
-                          else sections.current.delete(file.path)
-                        }}
-                      >
-                        <Card as="article" variant="flush">
-                          <PatchHeader>
-                            <Text role="row" truncate title={file.path}>
-                              {basename(file.path)}
-                            </Text>
-                            <Counts added={count.added} removed={count.removed} />
-                            <ToolbarGap />
-                            <Button variant="quiet" size="content" onClick={() => store.openFile(absolute(file.path))}>
-                              Open
-                            </Button>
-                            {!folded && hunks.length > 0 && <DiffOptions prefs={diffPreferences.prefs} set={diffPreferences.set} />}
-                          </PatchHeader>
-                          {folded ? (
-                            <Note inset="patch" action={
-                              <Button variant="ghost" size="sm" onClick={() => setUnfolded(before => new Set(before).add(file.path))}>
-                                Show all
-                              </Button>
-                            }>
-                              {(count.added + count.removed).toLocaleString()} changed lines, folded.
-                            </Note>
-                          ) : hunks.length === 0 ? (
-                            <Note inset="patch">
-                              {file.status === 'untracked'
-                                ? 'New file — open it to read it.'
-                                : staged
-                                  ? 'No staged diff for this file.'
-                                  : 'No diff to show.'}
-                            </Note>
-                          ) : (
-                            hunks.map((hunk, index) => (
-                              /* Hunks are told apart by the app's one hairline. */
-                              <section key={`${file.path}-${index}`}>
-                                {index > 0 && <Separator />}
-                                <PatchHeader level="hunk">
-                                  <Text role="meta"><CodeText as="code">{hunk.header}</CodeText></Text>
-                                  <ToolbarGap />
-                                  <Button
-                                    variant="quiet" size="content"
-                                    title="Quote this hunk into the composer as a revision request"
-                                    onClick={() => reviseHunk(file.path, hunk)}
-                                  >
-                                    Revise this hunk…
-                                  </Button>
-                                </PatchHeader>
-                                <DiffView diff={hunk.text} options={false} quote={{ path: file.path, send: toComposer, ...(noteKey ? { addNote: (quoted: string, note: string) => lineNotes.add(noteKey, quoted, note) } : {}) }} />
-                              </section>
-                            ))
-                          )}
-                        </Card>
-                      </section>
-                    )
-                  })}
+                  {group.files.map((file) => fileCard(file.path, file.path, diffs.get(file.path) ?? '', file.status))}
                 </Section>
               ))}
             </PageStack>

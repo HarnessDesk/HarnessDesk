@@ -73,7 +73,7 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(main.getByRole('tab', { name: 'auth.ts, unsaved', exact: true })).toHaveCount(0)
   })
 
-  test(`Ask inserts a quote without sending, and Review and Pop out enter Editor in ${theme}`, async ({ page }) => {
+  test(`Ask inserts a quote without sending, Review opens Changes, and Pop out enters Editor in ${theme}`, async ({ page }) => {
     await openFrame(page, 'frame-wall=conversation&frame-editor-mode=ask', theme)
     const main = page.locator('[data-slot="editor-main"]'), right = page.locator('[data-frame-region="right"]')
     const composer = right.locator('textarea'), action = page.getByRole('button', { name: 'Quote in message ⌘L', exact: true })
@@ -84,10 +84,10 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(composer).toBeFocused()
     await expect(right.locator('[data-live-transcript]')).toHaveText(transcript ?? '')
     await page.getByRole('button', { name: 'Conversation mode', exact: true }).click()
+    // Review opens Changes beside the conversation; it no longer enters Editor mode (blind test round 3, G4).
     await page.getByRole('button', { name: 'Review', exact: true }).click()
-    await expect(main.getByRole('radio', { name: /^Changes/ })).toBeChecked()
-    await expect(page.getByRole('radio', { name: 'Changed 4', exact: true })).toBeChecked()
-    await page.getByRole('button', { name: 'Conversation mode', exact: true }).click()
+    await expect(right.getByRole('tablist', { name: 'Changes view' }).getByRole('tab', { name: 'Changes', exact: true })).toHaveAttribute('aria-selected', 'true')
+    await expect(main).toHaveCount(0)
     await page.getByTitle('Open README.md', { exact: true }).click()
     await expect(right.getByRole('radio', { name: 'Preview', exact: true })).toBeChecked()
     await right.getByRole('button', { name: 'Edit', exact: true }).click()
