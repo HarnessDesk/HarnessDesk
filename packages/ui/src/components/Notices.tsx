@@ -17,7 +17,7 @@ import {
   useSnapshot,
   useStore,
 } from '../state/context'
-import type { AppSnapshot } from '../state/store'
+import type { AppSnapshot, AppStore } from '../state/store'
 import {
   ComposerNotice,
   NoticeCard,
@@ -45,8 +45,10 @@ import { useImportOffer } from './ImportOffer'
 /**
  * Transient messages — the result of something just done, or a failure the
  * store could not say in place — become toasts, one shape through the
- * design system's `showToast`. An error stays until it is closed; the rest
- * leave on their own. The store's list is only a queue into the toaster.
+ * design system's `showToast`. An error or warning stays a minute, with a
+ * close, and is kept in the inbox; one that carries an action stays until
+ * it is closed. The rest leave on their own. The store's list is only a
+ * queue into the toaster.
  */
 export const Notices = () => {
   const store = useStore()
@@ -68,8 +70,16 @@ export const Notices = () => {
           title: shortenNoticeText(notice.message, store.getSnapshot().home),
           ...(notice.action ? { action: { label: notice.action.label, onSelect: () => notice.action?.run() } } : {}),
         },
-        notice.level !== 'info' ? { persist: true } : { expiresAt: notice.action?.expiresAt },
+        notice.level === 'info' ? { expiresAt: notice.action?.expiresAt }
+          // An action is something to answer: it stays until closed.
+          : notice.action ? { persist: true, stay: true } : { persist: true },
       )
+      // A failure that leaves on its own is still readable in the inbox,
+      // unless its kind was muted. One that waits for an answer is not copied.
+      const kind = `toast:${notice.level}`
+      if (notice.level !== 'info' && !notice.action && !store.getSnapshot().noticePolicy.muted.includes(kind)) {
+        store.keep({ id: `toast:${notice.level}:${notice.message}`, kind, tone: TOAST_TONE[notice.level] ?? 'neutral', title: shortenNoticeText(notice.message, store.getSnapshot().home), at: Date.now() })
+      }
       store.dismissNotice(notice.id)
     }
   }, [notices, store])
@@ -873,8 +883,9 @@ export const SidebarNotices = () => {
  * more specifically, below — so this is only ever consulted when `from` did
  * not answer.
  */
-const resolveOpen = (shell: ShellActions, open: string): (() => void) | null => {
+const resolveOpen = (shell: ShellActions, store: AppStore, open: string): (() => void) | null => {
   if (open === 'settings:library') return () => shell.reviewImports()
+  if (open === 'library:changes') return () => store.openDestination({ kind: 'library', section: 'changes' })
   const signin = /^runtime:(.+):signin$/.exec(open)
   if (signin) return () => shell.signIn(signin[1] as RuntimeId)
   return null
@@ -890,7 +901,7 @@ export const useInboxMessages = (): InboxMessage[] => {
       sender && entry.from
         ? () => void store.openSession(entry.from!.sessionId as SessionId, { runtime: sender.id })
         : null
-    const go = sessionGo ?? (entry.open ? resolveOpen(shell, entry.open) : null)
+    const go = sessionGo ?? (entry.open ? resolveOpen(shell, store, entry.open) : null)
     return {
       id: entry.id,
       tone: entry.tone,
@@ -903,7 +914,7 @@ export const useInboxMessages = (): InboxMessage[] => {
       read: entry.read,
       ...(entry.from ? { from: entry.from.name } : {}),
       ...(sender ? { mark: <RuntimeMark runtime={sender} size={14} /> } : {}),
-      ...(go ? { go, goLabel: sessionGo ? 'Open the conversation' : entry.open === 'settings:library' ? 'Open the Library' : 'Sign in' } : {}),
+      ...(go ? { go, goLabel: sessionGo ? 'Open the conversation' : entry.open === 'settings:library' ? 'Open the Library' : entry.open === 'library:changes' ? 'View changes' : 'Sign in' } : {}),
       ...teamInboxAction(entry, store),
       ...(entry.kind && entry.contentKey ? { actions: [
         ...(entry.file ? [{ label: 'Open the file', onSelect: () => void store.revealWorkspace(entry.file!) }] : []),

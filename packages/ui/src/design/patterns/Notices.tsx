@@ -83,7 +83,10 @@ const useWrappedMessage = (
  *             line while the message fits; a longer one wraps, never cut.
  *   inbox     kept: a message worth reading later, behind the bell in the
  *             seat menu, unread until opened.
- *   toast     the result of what was just done. It leaves on its own.
+ *   toast     the result of what was just done. It leaves on its own: a
+ *             result in a few seconds, a failure after a minute with a ×
+ *             to close it sooner. The raiser also keeps a failure in the
+ *             inbox, which is why leaving is safe.
  *
  * A failure of the thing a person just pressed is none of these: it is said
  * in place, beside the control (`ActionError`), in plain words.
@@ -765,19 +768,31 @@ export const InboxPanel = ({
 }
 
 /**
+ * How long a failure toast stays up before it leaves on its own. Long enough
+ * to be read after a glance away, short enough that it is never still there
+ * an hour later on another page; the inbox keeps what it said.
+ */
+export const FAILURE_TOAST_MS = 60_000
+
+/**
  * A result, said as a toast: the same message shape, through the registry's
  * Sonner so every toast in the app looks the same.
+ *
+ * `persist` marks a failure: it gets a × and stays for `FAILURE_TOAST_MS`;
+ * with `stay` too it waits for an answer and stays until closed.
+ * Whoever raises one also keeps it in the inbox (`store.keep`), so a failure
+ * that left unread is still there to read.
  */
 export const showToast = (
   message: Omit<NoticeMessage, 'id'> & { id?: string },
-  how: { readonly persist?: boolean; readonly expiresAt?: number } = {},
+  how: { readonly persist?: boolean; readonly stay?: boolean; readonly expiresAt?: number } = {},
 ): void => {
   const options = {
     ...(message.id ? { id: message.id } : {}),
     ...(how.expiresAt === undefined ? {} : { duration: Math.max(0, how.expiresAt - Date.now()) }),
-    // A failure stays until it is closed: a toast that left before it was
-    // read is a failure nobody saw.
-    ...(how.persist ? { duration: Number.POSITIVE_INFINITY, closeButton: true } : {}),
+    // A failure stays long enough to be read and can be closed at once; it is
+    // kept in the inbox, so leaving is not losing it.
+    ...(how.persist ? { duration: how.stay ? Number.POSITIVE_INFINITY : FAILURE_TOAST_MS, closeButton: true } : {}),
     ...(message.body ? { description: message.body } : {}),
     ...(message.action ? { action: { label: message.action.label, onClick: message.action.onSelect } } : {}),
   }

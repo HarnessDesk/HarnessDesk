@@ -151,7 +151,7 @@ it('previews before it applies, and applies exactly what was previewed', async (
   expect(calls.map((one) => one.method)).toEqual(['library/plan', 'library/apply'])
   expect((calls[1]?.params as { ops: unknown }).ops).toEqual(ops)
   expect(applied).toHaveBeenCalledOnce()
-  expect(libraryWriteToasts).toHaveBeenLastCalledWith(ops, results, expect.any(Function))
+  expect(libraryWriteToasts).toHaveBeenLastCalledWith(ops, results, expect.any(Function), expect.any(Function))
   vi.mocked(libraryWriteToasts).mock.calls.at(-1)![2]()
   expect(store.openDestination).toHaveBeenCalledWith({ kind: 'library', section: 'changes' })
   expect(document.body.querySelector('[data-testid="apply-summary"]')?.textContent).toContain(

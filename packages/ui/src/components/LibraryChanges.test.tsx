@@ -26,7 +26,7 @@ const mount = async (entries = [...rows, { ...entry('other work', now), kind: 't
     if (method === 'library/apply') { applied = true; return [{ id: 'restore', outcome, detail: 'Permission denied' }] }
     throw new Error(method)
   })
-  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, transport: { request }, openDestination: vi.fn() } as unknown as AppStore
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, transport: { request }, openDestination: vi.fn(), keep: vi.fn() } as unknown as AppStore
   await act(async () => root.render(<StoreProvider store={store}><LibraryChanges onBack={() => {}} now={now} /></StoreProvider>))
   return request
 }

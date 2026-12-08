@@ -454,7 +454,7 @@ toast. The audit read covers 90 days, with local-day groups, search and filters.
 Restore remains a previewed plan and is offered only for completed backed-up writes.
 
 The page and toasts share the operation verbs. Each apply summarizes completed
-writes once, keeps failures until dismissed, and ignores skipped operations.
+writes once, keeps failures a minute (closable, and in the Inbox), and ignores skipped operations.
 Restoring refreshes the audit read; no persisted last-seen state or Undo is added.
 
 **Rule:** every Library write ends in one toast with a View changes button.
@@ -7153,3 +7153,5 @@ never on a conversation opened under a seat's ceiling, never while the agent
 is planning, and only with the agent's single allow-once choice. An existing
 conversation adopted as a seat keeps a live Allow it already had until it is
 reopened (it has no ceiling to protect); the host refuses any new Allow on it.
+
+- **Failure toasts leave after a minute (2026-12-07).** A failure toast stayed until closed, so one was still on screen 40 minutes later across pages. Failure toasts now carry a × and leave after `FAILURE_TOAST_MS` (60 s, in `design/patterns/Notices.tsx`). The rule: every failure toast that leaves on its own is kept in the notification center (unless its kind is muted), and a toast that carries an action, which needs an answer, stays until closed and is not copied. Results keep their short life and Undo its deadline.

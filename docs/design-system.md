@@ -2382,12 +2382,25 @@ last time; actions name their destination.
 The bell and the inbox behind it. The bell carries the unread count in its
 own tint; the wide menu keeps complete message facts and their actions.
 
+### `FAILURE_TOAST_MS`
+
+`packages/ui/src/design/patterns/Notices.tsx`
+
+How long a failure toast stays up before it leaves on its own. Long enough
+to be read after a glance away, short enough that it is never still there
+an hour later on another page; the inbox keeps what it said.
+
 ### `showToast`
 
 `packages/ui/src/design/patterns/Notices.tsx`
 
 A result, said as a toast: the same message shape, through the registry's
 Sonner so every toast in the app looks the same.
+
+`persist` marks a failure: it gets a × and stays for `FAILURE_TOAST_MS`;
+with `stay` too it waits for an answer and stays until closed.
+Whoever raises one also keeps it in the inbox (`store.keep`), so a failure
+that left unread is still there to read.
 
 ### `showProgress`
 

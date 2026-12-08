@@ -28,7 +28,7 @@ const fill = async (name: string, value: string) => {
   await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value); input.dispatchEvent(new Event('input', { bubbles: true })) })
 }
 const mount = async (node: React.ReactNode, request = vi.fn(async (_method: string, _params: unknown): Promise<unknown> => fetched)) => {
-  const store = { transport: { request }, subscribe: () => () => {}, getSnapshot: () => ({}) } as unknown as AppStore
+  const store = { transport: { request }, subscribe: () => () => {}, getSnapshot: () => ({}), keep: vi.fn() } as unknown as AppStore
   await act(async () => root.render(<StoreProvider store={store}>{node}</StoreProvider>))
   return request
 }

@@ -12,7 +12,7 @@ const { toast } = vi.hoisted(() => {
 })
 vi.mock('../ui/toast', () => ({ toast }))
 
-import { ComposerTail, ComposerNotice, InboxList, InboxPanel, NoticeCard, NoticeStrip, showProgress, showToast, type NoticeMessage } from './Notices'
+import { ComposerTail, ComposerNotice, FAILURE_TOAST_MS, InboxList, InboxPanel, NoticeCard, NoticeStrip, showProgress, showToast, type NoticeMessage } from './Notices'
 
 let host: HTMLDivElement
 let root: Root
@@ -483,4 +483,11 @@ it('offers a primary and a secondary composer action in the canonical action gro
   await act(() => button('Reset chat control').click())
   expect(retry).toHaveBeenCalledOnce()
   expect(reset).toHaveBeenCalledOnce()
+})
+
+it('a failure toast can be closed at once and leaves by itself after about a minute', () => {
+  toast.error.mockClear()
+  showToast({ tone: 'danger', title: 'Could not save' }, { persist: true })
+  expect(toast.error).toHaveBeenLastCalledWith('Could not save', { duration: FAILURE_TOAST_MS, closeButton: true })
+  expect(FAILURE_TOAST_MS).toBe(60_000)
 })

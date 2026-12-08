@@ -424,7 +424,7 @@ export const NotificationsSection = () => {
           <Row title="About one conversation" desc="A quiet line in that conversation, with no toast or Inbox entry." />
           <Row title="Worth keeping" desc="Goes to the inbox in your seat menu and stays until you clear it." />
           <Row title="An Agent writes to you" desc="Kept in the inbox, or on its own conversation when it is waiting on your decision." />
-          <Row title="The result of what you did" desc="A toast in the corner. Success leaves on its own; failure stays until closed. Always on." />
+          <Row title="The result of what you did" desc="A toast in the corner. Success leaves on its own; failure leaves after about a minute, or when closed, and stays in the Inbox. Always on." />
           <Row title="The connection drops" desc="Shown in the strip above the composer, or under a pane's bar, until it is back. Always on." />
         </>}
       </Rows>

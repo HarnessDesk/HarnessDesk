@@ -18,6 +18,7 @@ import { ShellProvider } from '../panels/views'
 import { ComposerMountsProvider, ComposerNotices, NoticeStripFallback, Notices, NoticeStripOutlet, observeNoticeLayout, useInboxMessages } from './Notices'
 import { CatalogueRefusedUndo } from '../design/explorer/boards'
 import { showToast as renderToast } from '../design/patterns/Notices'
+import { Toaster, toast as sonner } from '../design/ui/toast'
 
 const showToast = vi.fn()
 vi.mock('../design', async (importOriginal) => ({
@@ -980,6 +981,72 @@ it('shows the whole refused Undo reason immediately and keeps it until dismissed
   })
 })
 
+describe('an error toast', () => {
+  const failing = (message: string) => (store: ReturnType<typeof makeStore>) =>
+    (store as unknown as { pushNotice(notice: Omit<StoreNotice, 'id'>): void }).pushNotice({ level: 'error', message, at: 1 })
+  const mountToaster = () => {
+    const store = makeStore({})
+    showToast.mockImplementation(renderToast)
+    act(() => root.render(<StoreProvider store={store}><Notices /><Toaster /></StoreProvider>))
+    return store
+  }
+  const title = (text: string) => [...document.querySelectorAll('[data-sonner-toast] [data-title]')].some(node => node.textContent === text)
+
+  it('leaves by itself after about a minute and is still in the inbox', async () => {
+    vi.useFakeTimers()
+    try {
+      const store = mountToaster()
+      await act(async () => failing('Open this conversation first.')(store))
+      await act(async () => { await vi.advanceTimersByTimeAsync(1_000) })
+      expect(title('Open this conversation first.')).toBe(true)
+      expect(store.getSnapshot().inbox.map(entry => entry.title)).toEqual(['Open this conversation first.'])
+      await act(async () => { await vi.advanceTimersByTimeAsync(61_000) })
+      await act(async () => { await vi.advanceTimersByTimeAsync(1_000) })
+      expect(title('Open this conversation first.')).toBe(false)
+      expect(store.getSnapshot().inbox).toHaveLength(1)
+    } finally { sonner.dismiss(); vi.useRealTimers() }
+  })
+
+  it('keeps an error that carries an action until it is closed, and does not copy it to the inbox', async () => {
+    vi.useFakeTimers()
+    try {
+      const store = mountToaster()
+      await act(async () => (store as unknown as { pushNotice(notice: Omit<StoreNotice, 'id'>): void }).pushNotice({ level: 'error', message: 'Chat is stuck.', at: 1, action: { label: 'Inspect chat', run: () => {} } }))
+      await act(async () => { await vi.advanceTimersByTimeAsync(62_000) })
+      expect(title('Chat is stuck.')).toBe(true)
+      const close = document.querySelector<HTMLButtonElement>('[data-sonner-toast] [data-close-button]')
+      expect(close).not.toBeNull()
+      await act(async () => { close!.click(); await vi.advanceTimersByTimeAsync(1_000) })
+      expect(title('Chat is stuck.')).toBe(false)
+      expect(store.getSnapshot().inbox).toHaveLength(0)
+    } finally { sonner.dismiss(); vi.useRealTimers() }
+  })
+
+  it('does not keep a failure whose kind was muted', async () => {
+    vi.useFakeTimers()
+    try {
+      const store = makeStore({ noticePolicy: withMuted(emptyNoticePolicy(), 'toast:error', true) })
+      showToast.mockImplementation(renderToast)
+      act(() => root.render(<StoreProvider store={store}><Notices /><Toaster /></StoreProvider>))
+      await act(async () => failing('Muted failure.')(store))
+      expect(store.getSnapshot().inbox).toHaveLength(0)
+    } finally { sonner.dismiss(); vi.useRealTimers() }
+  })
+
+  it('has a close control that removes it at once', async () => {
+    vi.useFakeTimers()
+    try {
+      const store = mountToaster()
+      await act(async () => failing('Could not save.')(store))
+      await act(async () => { await vi.advanceTimersByTimeAsync(100) })
+      const close = document.querySelector<HTMLButtonElement>('[data-sonner-toast] [data-close-button]')
+      expect(close).not.toBeNull()
+      await act(async () => { close!.click(); await vi.advanceTimersByTimeAsync(1_000) })
+      expect(title('Could not save.')).toBe(false)
+    } finally { sonner.dismiss(); vi.useRealTimers() }
+  })
+})
+
 it('a deliberate retry of the same failing action replaces the toast on screen instead of stacking a second one', () => {
   const store = makeStore({})
   act(() => {
@@ -1079,6 +1146,26 @@ const InboxHarness = () => {
     </>
   )
 }
+
+it('a kept Library failure opens the Library changes page, not the import review', () => {
+  const reviewImports = vi.fn()
+  const openDestination = vi.fn()
+  const store = Object.assign(makeStore({
+    inbox: [{ id: 'fail', tone: 'danger', title: "Couldn't install changelog", at: 1, read: false, open: 'library:changes' }],
+  }), { openDestination })
+  act(() => {
+    root.render(
+      <StoreProvider store={store}>
+        <ShellProvider actions={{ chooseProject: () => {}, signIn: () => {}, openUsage: () => {}, openRuntimes: () => {}, openAgents: () => {}, reviewImports }}>
+          <InboxHarness />
+        </ShellProvider>
+      </StoreProvider>,
+    )
+  })
+  act(() => container.querySelector('button')?.click())
+  expect(openDestination).toHaveBeenCalledWith({ kind: 'library', section: 'changes' })
+  expect(reviewImports).not.toHaveBeenCalled()
+})
 
 it('a kept offer sends a person to the Library, and a kept sign-in notice to that agent’s sign-in', () => {
   const reviewImports = () => {

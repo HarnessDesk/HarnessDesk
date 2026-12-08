@@ -2044,7 +2044,8 @@ why. The section appears only once the project has a checks file.
 ## Out-of-band messages
 
 Only the result of a person's action opens a toast: success leaves on its
-own; failure stays until closed. Conditions needing attention keep their
+own; a failure carries a × and leaves after about a minute (one with an action stays until closed), and is kept in the
+Inbox, so leaving loses nothing. Conditions needing attention keep their
 existing composer, strip or sidebar card, with their action and Inbox option.
 Toasts appear at the bottom right of the window, just above the composer when
 one is showing, so neither a page’s own controls nor Send and the model picker

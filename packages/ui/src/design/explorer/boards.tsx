@@ -1049,7 +1049,7 @@ const LegacyNoticeHosts = () => {
           </div>
         </div>
       </Case>
-      <Case label="toast: a result, a failure that stays until closed, and work under way">
+      <Case label="toast: a result, a failure that closes and leaves after a minute, and work under way">
         <div className="flex flex-wrap gap-(--hd-space-2)">
           <Button variant="secondary" type="button" onClick={() => showToast({ title: 'Backup saved to your Desktop.', action: { label: 'Show', onSelect: () => {} } })}>
             Result
@@ -1407,6 +1407,7 @@ const catalogueRefusedSnapshot = {
 const catalogueRefusedTurnFilesStore = {
   ...catalogueTurnFilesStore,
   getSnapshot: () => catalogueRefusedSnapshot,
+  keep: () => {},
   revertTurn: async () => ({ done: false, unrecoverable: true, partial: false }),
 } as unknown as AppStore
 const CATALOGUE_TURN: Turn = { id: turnId('catalogue-turn'), items: [], status: 'completed', diff: null }
