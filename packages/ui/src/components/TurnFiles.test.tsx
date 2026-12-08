@@ -351,6 +351,29 @@ it('labels outside edits without changing the turn total or undo request and fol
   expect(container.textContent).not.toContain('1 outside')
 })
 
+it('does not label an edit in a folder the conversation was given as outside, and still does for one it was not', async () => {
+  const changes: FileChange[] = [
+    ...CHANGES,
+    // A repository the project links from beside its own folder: the host gave it to the conversation.
+    { path: '/work/lib/src/x.ts', kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-a\n+b' },
+    { path: '/tmp/check.js', kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-a\n+b' },
+  ]
+  const { refresh } = await rig([], changes)
+  const holding = (workspaceRoots: readonly string[]) => ({
+    sessions: new Map([[KEY, { cwd: '/work/storefront', status: { type: 'idle' }, settings: { cwd: '/work/storefront', workspaceRoots } }]]),
+  }) as unknown as Partial<AppSnapshot>
+  // The host has not said what the conversation holds: both are outside, as they always were.
+  expect(container.textContent).toContain('2 outside')
+  await act(async () => refresh(holding(['/work/storefront', '/work/lib'])))
+  expect(container.textContent).toContain('1 outside')
+  expect(container.textContent).not.toContain('2 outside')
+  expect([...container.querySelectorAll('[data-slot="chip"]')].filter(el => el.textContent === 'Outside')).toHaveLength(1)
+  expect(container.querySelector('button[title="Open /tmp/check.js"]')?.textContent).toContain('Outside')
+  expect(container.querySelector('button[title="Open /work/lib/src/x.ts"]')?.textContent).not.toContain('Outside')
+  await act(async () => refresh(holding(['/work/storefront'])))
+  expect(container.textContent).toContain('2 outside')
+})
+
 it('labels a single outside edit in its heading', async () => {
   await rig([], [{ path: '/tmp/check.js', kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-a\n+b' }])
   expect(container.textContent).toContain('Edited check.js')

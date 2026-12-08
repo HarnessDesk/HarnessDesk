@@ -78,8 +78,9 @@ Before a draft has its first message, Changes stays disabled with
 
 The turn card and Changes label a reported file path **Outside** when it is
 outside the known open workspace and conversation roots, and **Location
-unknown** when its spelling cannot be placed. These are lexical labels, not
-access decisions. Turn counts describe observed edits; Git counts describe the
+unknown** when its spelling cannot be placed. The folders a conversation was
+given beyond its own, a repository its project links among them, are
+conversation roots. These are lexical labels, not access decisions. Turn counts describe observed edits; Git counts describe the
 current working tree. Both the turn card and Changes summarize outside files;
 filtering Changes narrows its displayed turn total and outside count.
 

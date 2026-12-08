@@ -369,7 +369,9 @@ const Changes = ({
   const ownTurn = pinned === undefined || (cwd != null && (cwd === pinned || cwd.startsWith(`${pinned.replace(/\/$/, '')}/`)))
   const turn = session && ownTurn ? currentTurn(session) : undefined
   const turnDiff = turn?.diff ?? null
-  const knownRoots = knownOpenRoots(snapshot.workspaces, snapshot.workspace, [...snapshot.sessions.values()].map(item => item.cwd), session?.cwd)
+  // The folders the conversation was given beyond its own count too: an edit in a repository its project links is the
+  // work it was sent to do, wherever that repository sits.
+  const knownRoots = knownOpenRoots(snapshot.workspaces, snapshot.workspace, [...snapshot.sessions.values()].map(item => item.cwd), session?.cwd, session?.settings?.workspaceRoots)
 
   // Refresh git whenever the agent stops working, since that is when the tree
   // has just changed and the user is most likely to look — and, without a turn,
