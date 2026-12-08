@@ -507,6 +507,25 @@ test('opening and completing a session publish unread facts without changing act
   } finally { index.close() }
 })
 
+test('a turn that ran here moves activity forward, never back, and skips removed rows', async () => {
+  const changed: any[] = []
+  const index = new SessionIndex(':memory:', change => changed.push(change))
+  try {
+    index.upsert(row('one', 10))
+    index.ranUntil(runtime, idOf('one'), 50)
+    await tick()
+    assert.equal(index.get(runtime, idOf('one'))?.updatedAt, 50)
+    assert.equal(changed.at(-1).upserted[0].updatedAt, 50)
+    index.ranUntil(runtime, idOf('one'), 30)
+    assert.equal(index.get(runtime, idOf('one'))?.updatedAt, 50, 'an earlier time never makes the row older')
+    index.upsert(row('one', 20))
+    assert.equal(index.get(runtime, idOf('one'))?.updatedAt, 50, 'a stale session snapshot keeps the activity')
+    index.remove(runtime, idOf('one'))
+    index.ranUntil(runtime, idOf('one'), 90)
+    assert.notEqual(index.get(runtime, idOf('one'))?.updatedAt, 90)
+  } finally { index.close() }
+})
+
 test('pin migration accepts the window\'s NUL-separated legacy keys as well as runtime:id', () => {
   const index = new SessionIndex(':memory:')
   try {

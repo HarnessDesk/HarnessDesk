@@ -7,6 +7,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **The phone's Dashboard counts a conversation's agent time.** A conversation that had just run used to show **No agent time on the desk today**, because the desk kept its last activity at the moment it was opened; a turn that runs on the desk now moves its last activity to when the turn ended, so the time shows, and the session list orders it by when it last worked.
 - **Describe what you want to find a reviewing Team.** ⌘K and the New Team picker now match a sentence word by word, so *have another agent review the work* finds **Start with a team** and the **Write and review** Flow.
 - **A diff says how to add a line note.** The first diff in Changes or on the review page that takes notes opens with one quiet line — click a line number to add a note for the agent — until you add a note or choose **Got it** (Settings › Notifications can bring it back); picking lines puts their actions in that same row, so the lines never move under the pointer. **Quote in message**, **Add note…** and **Revise…** now say on hover what each does.
 - **A new conversation keeps its agent named.** In a draft the agent chip keeps its name while the More, context and mode chips give up theirs, so a narrow composer still says which agent the message goes to.
