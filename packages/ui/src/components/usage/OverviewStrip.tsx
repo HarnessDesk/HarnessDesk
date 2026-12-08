@@ -174,9 +174,10 @@ export const OverviewStrip = ({
     )
   }
 
-  // Some transcripts are read already: their totals are real, only not all
-  // of it yet. Shown as they grow, each saying so; a trend against a period
-  // that is itself still being read would compare two partial sums.
+  // Some transcripts are read already, but a sum of some of them is not the
+  // total: shown as a figure it read as one, and jumped from $168 to $6,669
+  // while the read went on. Each figure says it is counting, with how far the
+  // read has got, until the scan behind it finishes.
   const counting = reading && ledgerCountedSoFar(ledger, { running: true })
   if (reading && !counting) {
     const pending = (id: 'value' | 'tokens', label: string) => ({ id, label, value: '—',
@@ -206,9 +207,9 @@ export const OverviewStrip = ({
   return <DashboardOverviewStats paid={{
     value:currentPaid.amount === null ? '—' : formatMoney(currentPaid.amount, currentPaid.currency ?? 'USD'),
     caption:currentPaid.amount === null ? <CaptionLink onClick={linkFor(reports[0]?.runtime)}>Set plan prices</CaptionLink> : paidCaption,
-  }} measures={counting ? measures.map(measure => ({ ...measure, trend: undefined,
+  }} measures={counting ? measures.map(measure => ({ ...measure, value: 'Counting…', trend: undefined,
     caption: <Text role="meta">{stillCountingLabel(progress)}</Text>,
-    title: `${measure.label} so far — still reading the transcripts` })) : measures} />
+    title: `${measure.label} — still reading the transcripts; the total shows when the read finishes` })) : measures} />
 }
 
 /** A caption's own actionable half — plain text everywhere else, an inline link only where it does something. */

@@ -836,7 +836,9 @@ export const Spend = ({
   const hasTotal = ledger !== null && !turnsPartial && !reading
     && (metric !== 'cost' || ledger.totalCost !== null)
     && (metric !== 'tokens' || (ledger.totalTokens !== null && !noRecordedUsage))
-  const headline = hasTotal ? format(series.total) : '—'
+  // A sum of the transcripts read so far is not the window's total: it
+  // counts, and the figure shows once the read behind it has finished.
+  const headline = counting ? 'Counting…' : hasTotal ? format(series.total) : '—'
 
   const previous = useMemo(
     () => previousPeriod(wideSeries, range, series.total),
@@ -902,6 +904,7 @@ export const Spend = ({
 
   const periodFigures = <DashboardStats facts={periods.map(period => {
     const metricUnavailable = series.days.slice(-period.days).some(day => day.unknownReason === 'metric-unavailable')
+    if (counting) return { id: String(period.days), label: period.label, value: '—', caption: 'Still counting' }
     return {
       id: String(period.days), label: period.label, value: period.unknown ? '—' : format(period.cost),
       caption: period.unknown

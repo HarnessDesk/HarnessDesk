@@ -220,7 +220,7 @@ describe('the Dashboard first body row lists views', () => {
     expect(host.textContent).toContain('$1,314')
   })
 
-  it('asks again on each of the store’s scan ticks, not on each file, and shows the partial totals as still counting', async () => {
+  it('asks again on each of the store’s scan ticks, not on each file, and holds the totals while still counting', async () => {
     const store = makeStore()
     const empty = { days: 30, currency: 'USD', totalCost: 0, totalTokens: 0, provenance: 'listPrice',
       coverage: { priced: 0, unpriced: 0, unmetered: 0, estimated: 0, daysCovered: 0, daysRequested: 30 },
@@ -247,7 +247,9 @@ describe('the Dashboard first body row lists views', () => {
     const asked = vi.mocked(store.ledger).mock.calls.length
     await progress(20, true)
     expect(vi.mocked(store.ledger).mock.calls.length).toBeGreaterThan(asked)
-    expect(host.textContent).toContain('$210')
+    // A sum of twenty files is not the total: the headline counts.
+    expect(host.textContent).not.toContain('$210')
+    expect(host.textContent).toContain('Counting…')
     expect(host.textContent).toContain('Still counting · 20 of 7,115 files')
     expect(host.textContent).not.toContain('Reading transcripts…')
 
@@ -263,9 +265,20 @@ describe('the Dashboard first body row lists views', () => {
     expect(host.textContent).toContain('Still counting · 40 of 7,115 files')
     await progress(60, true)
     expect(vi.mocked(store.ledger).mock.calls.length).toBeGreaterThan(before)
-    expect(host.textContent).toContain('$210')
+    expect(host.textContent).toContain('Counting…')
     await act(async () => { waiting.forEach(land => land(later)); await Promise.resolve() })
-    expect(host.textContent).toContain('$480')
+    expect(host.textContent).not.toContain('$480')
+    expect(host.textContent).toContain('Still counting · 60 of 7,115 files')
+
+    // The read finishes: now the sum is the total, and it shows.
+    vi.mocked(store.ledger).mockImplementation(async () => ({ ...later, scannedAt: Date.now() }) as never)
+    await act(async () => {
+      snapshot = { ...snapshot, scanRefresh: snapshot.scanRefresh + 1, scan: { ...snapshot.scan!, running: false, filesDone: 7115, finishedAt: Date.now() } }
+      listeners.forEach(listener => listener())
+    })
+    await act(async () => { await Promise.resolve() })
+    await vi.waitFor(() => expect(host.textContent).toContain('$480'))
+    expect(host.textContent).not.toContain('Counting…')
   })
 
   it('shows an unverified read when the Host has no clock capability', async () => {

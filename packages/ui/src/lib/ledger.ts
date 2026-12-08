@@ -55,8 +55,9 @@ export const ledgerStillReading = (report: LedgerReport | null, scan: { readonly
 
 /**
  * A first read in progress that has already counted something. The scan
- * commits each transcript as it goes, so these are real figures, only not
- * all of them yet: shown, and labelled as still counting.
+ * commits each transcript as it goes, so the chart can draw what it has, but
+ * a sum of it is not the total: headline figures read as counting until the
+ * scan finishes.
  */
 export const ledgerCountedSoFar = (report: LedgerReport | null, scan: { readonly running: boolean } | null | undefined): boolean =>
   ledgerStillReading(report, scan) && report !== null && (report.daily.length > 0 || (report.totalTokens ?? 0) > 0)

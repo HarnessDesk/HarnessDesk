@@ -194,8 +194,8 @@ describe('OverviewStrip during a first read of the transcripts', () => {
     expect(host.querySelector('button[aria-pressed="true"]')?.textContent).toContain('Tokens')
   })
 
-  it('shows what it has counted so far, each figure saying it is still counting', () => {
-    // The scan commits each transcript as it reads it: 760 files in, these are real, only not all of it.
+  it('never shows a sum of the files read so far as the total, and says how far the read has got', () => {
+    // The scan commits each transcript as it reads it: 760 files in, a sum of them is not the total.
     const partial = { ...ledger('listPrice'), totalCost: 4.5, totalTokens: 12_000 }
     act(() =>
       root.render(
@@ -214,8 +214,9 @@ describe('OverviewStrip during a first read of the transcripts', () => {
       ),
     )
     const text = host.textContent ?? ''
-    expect(text).toContain('$4.50')
-    expect(text).toContain('12K')
+    expect(text).not.toContain('$4.50')
+    expect(text).not.toContain('12K')
+    expect(text).toContain('Counting…')
     expect(text).toContain('Still counting · 760 of 7,115 files')
     expect(text).not.toContain('Reading transcripts…')
     expect(host.querySelector('button[aria-pressed="true"]')?.getAttribute('title')).toContain('still reading')
