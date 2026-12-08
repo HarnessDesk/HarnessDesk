@@ -24,6 +24,20 @@ export const firstLocalUrl = (output: string): string | null => {
   return null
 }
 
+/** Long enough for `sh: vite: command not found` and most of a stack trace's first line. */
+const LAST_LINE_CHARS = 240
+
+/**
+ * The last thing a process printed, as one line: colour codes and control
+ * characters gone, carriage-return redraws reduced to what was left on
+ * screen, cut to a line's length. Empty when it printed nothing.
+ */
+export const lastPrintedLine = (output: string): string => {
+  const lines = sanitizeText(output).split('\n').map(line => line.split('\r').filter(part => part.trim()).at(-1)?.trim() ?? '')
+  const last = lines.filter(Boolean).at(-1) ?? ''
+  return last.length > LAST_LINE_CHARS ? `${last.slice(0, LAST_LINE_CHARS - 1)}…` : last
+}
+
 /** A projection of the agent's registry only; never an OS process or port scan. */
 export const conversationServers = (tasks: readonly BackgroundTask[]): readonly { task: BackgroundTask; urls: readonly string[] }[] => tasks.flatMap(task => {
   if (task.state !== 'running' || task.kind !== 'command' || !task.command) return []

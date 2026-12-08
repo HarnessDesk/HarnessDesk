@@ -543,3 +543,62 @@ it('leaves a tab the person has since taken somewhere else', async () => {
   output('  Local: http://localhost:5173/\n')
   expect(tab.url()).toBe('https://example.com/docs')
 })
+
+const exited = (exitCode: number, terminalId = 'fixture-pty') => {
+  const handlers = (store.transport as unknown as { handlers: TransportEvents }).handlers
+  handlers.onNotification({ method: 'terminal/exited', params: { terminalId, exitCode } } as never)
+}
+
+it('keeps the browser in front while the project it started runs in a terminal tab beside it', async () => {
+  await store.selectRuntime(RUNTIME)
+  await store.openWorkspace(PROJECT)
+  await store.openSession(ID, { runtime: RUNTIME })
+  store.setWindowSize(1280, 800)
+  const tab = blankBrowser()
+  const subject = store.workSubject()!
+  expect(store.getSnapshot().workbench.frameTools[subject]).toMatchObject({ tool: 'browser', open: true })
+  await store.runProjectInBrowser({ cwd: WORKTREE, command: 'npm ci && npm run dev', session: sessionKey(RUNTIME, ID), paneId: tab.paneId, tabId: tab.tabId })
+  const intent = store.getSnapshot().workbench.frameTools[subject]!
+  // The page appears where the person pressed; the terminal waits in its own tab.
+  expect(intent).toMatchObject({ tool: 'browser', open: true })
+  expect(intent.tabs?.map(one => one.mode)).toEqual(expect.arrayContaining(['browser', 'terminal']))
+  expect(intent.selectedTerminal).toBeDefined()
+  output('  Local: http://localhost:5190/\n')
+  expect(tab.url()).toBe('http://localhost:5190/')
+  expect(store.getSnapshot().workbench.frameTools[subject]?.tool).toBe('browser')
+})
+
+it('says in the blank tab when the project stopped before printing an address, with its last line', async () => {
+  await store.selectRuntime(RUNTIME)
+  await store.openWorkspace(PROJECT)
+  await store.openSession(ID, { runtime: RUNTIME })
+  store.setWindowSize(1280, 800)
+  const tab = blankBrowser()
+  await store.runProjectInBrowser({ cwd: WORKTREE, command: 'npm run dev', session: sessionKey(RUNTIME, ID), paneId: tab.paneId, tabId: tab.tabId })
+  output('\r\n> lantern@0.0.1 dev\r\n> vite --port 5190\r\n\r\n\x1b[31msh: vite: command not found\x1b[39m\r\n')
+  exited(127)
+  expect(store.getSnapshot().browserRunFailures.get(tab.tabId)).toEqual({ terminalId: 'fixture-pty', exitCode: 127, line: 'sh: vite: command not found' })
+  expect(tab.url()).toBe(BLANK)
+  // Open terminal brings that terminal's tab to the front.
+  const subject = store.workSubject()!
+  store.showTerminal('fixture-pty')
+  expect(store.getSnapshot().workbench.frameTools[subject]).toMatchObject({ tool: 'terminal', open: true })
+  // The next press starts clean.
+  await store.runProjectInBrowser({ cwd: WORKTREE, command: 'npm run dev', session: sessionKey(RUNTIME, ID), paneId: tab.paneId, tabId: tab.tabId })
+  expect(store.getSnapshot().browserRunFailures.has(tab.tabId)).toBe(false)
+})
+
+for (const [label, run] of [
+  ['a server that stops after printing its address', () => { output('  Local: http://localhost:5190/\n'); exited(1) }],
+  ['a command that ends cleanly', () => { output('built in 2s\n'); exited(0) }],
+] as const) {
+  it(`does not call ${label} a failure`, async () => {
+    await store.selectRuntime(RUNTIME)
+    await store.openWorkspace(PROJECT)
+    store.setWindowSize(1280, 800)
+    const tab = blankBrowser()
+    await store.runProjectInBrowser({ cwd: PROJECT, command: 'pnpm dev', paneId: tab.paneId, tabId: tab.tabId })
+    run()
+    expect(store.getSnapshot().browserRunFailures.size).toBe(0)
+  })
+}

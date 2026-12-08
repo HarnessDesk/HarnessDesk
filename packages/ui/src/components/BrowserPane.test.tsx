@@ -219,6 +219,44 @@ describe('BrowserPane blank page', () => {
     expect(runProjectInBrowser).toHaveBeenCalledWith({ cwd: '/work/lantern', command: 'pnpm dev', paneId: 'p1', tabId: view.active })
   })
 
+  test('installs and then runs, as one press, a checkout whose packages were never installed', async () => {
+    const harness = storeOf()
+    const request = vi.fn(async (method: string) => method === 'workspace/commands/read'
+      ? { run: null, setup: null, suggestedRun: 'npm run dev', installFirst: 'npm ci' } : undefined)
+    const runProjectInBrowser = vi.fn(async () => undefined)
+    const snapshot = { ...harness.store.getSnapshot(), workspace: { path: '/work/lantern', name: 'lantern' } }
+    const store = { ...harness.store, getSnapshot: () => snapshot, transport: { request }, runProjectInBrowser } as unknown as AppStore
+    const view = browserView(BLANK)
+    mount(view, { ...harness, store })
+    await act(async () => { await Promise.resolve() })
+    const button = [...container.querySelectorAll('button')].find((one) => one.textContent?.trim() === 'Install and run')
+    expect(button).toBeDefined()
+    // Both lines are on the hover, and the press is still the only thing that runs them.
+    expect(button!.title).toContain('npm ci, then npm run dev')
+    expect(runProjectInBrowser).not.toHaveBeenCalled()
+    click(button)
+    expect(runProjectInBrowser).toHaveBeenCalledWith({ cwd: '/work/lantern', command: 'npm ci && npm run dev', paneId: 'p1', tabId: view.active })
+  })
+
+  test('says when the project stopped before opening a page, with its last line and a way to the terminal', async () => {
+    const harness = storeOf()
+    const request = vi.fn(async (method: string) => method === 'workspace/commands/read'
+      ? { run: null, setup: null, suggestedRun: 'npm run dev' } : undefined)
+    const showTerminal = vi.fn()
+    const view = browserView(BLANK)
+    const snapshot = { ...harness.store.getSnapshot(), workspace: { path: '/work/lantern', name: 'lantern' },
+      browserRunFailures: new Map([[view.active, { terminalId: 'pty-1', exitCode: 127, line: 'sh: vite: command not found' }]]) }
+    const store = { ...harness.store, getSnapshot: () => snapshot, transport: { request }, runProjectInBrowser: vi.fn(async () => undefined), showTerminal } as unknown as AppStore
+    mount(view, { ...harness, store })
+    await act(async () => { await Promise.resolve() })
+    const alert = container.querySelector('[role="alert"]')
+    expect(alert?.textContent).toContain('It stopped before opening a page (exit code 127): sh: vite: command not found')
+    click([...container.querySelectorAll('button')].find((one) => one.textContent?.trim() === 'Open terminal'))
+    expect(showTerminal).toHaveBeenCalledWith('pty-1')
+    // The run button stays beside it, to try again.
+    expect([...container.querySelectorAll('button')].some((one) => one.textContent?.trim() === 'Run npm run dev')).toBe(true)
+  })
+
   test('offers no run button when the project names nothing to run', async () => {
     const harness = storeOf()
     const request = vi.fn(async () => ({ run: null, setup: null, suggestedRun: null }))

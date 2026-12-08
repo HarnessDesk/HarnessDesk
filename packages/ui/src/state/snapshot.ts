@@ -269,6 +269,13 @@ export interface TeamFrameRequest {
   readonly runView?: 'timeline' | 'flow'
 }
 
+export interface BrowserRunFailure {
+  readonly terminalId: string
+  readonly exitCode: number
+  /** The last line of output, colour codes removed; empty when it printed nothing. */
+  readonly line: string
+}
+
 export interface AppSnapshot {
   /** Window-local secondary transcript; never a navigation subject. */
   readonly adjacentSession: { readonly key: SessionKey; readonly subject: string; readonly loading: boolean; readonly error: string | null } | null
@@ -507,6 +514,12 @@ export interface AppSnapshot {
   /** Last observation for each captured directory, keyed by physical path and filesystem identity. */
   /** Conversations still usable on a host handle after their captured directory moved. */
   readonly retainedFolderSessions: ReadonlySet<SessionKey>
+  /**
+   * A blank browser tab whose Run ended before the server printed an address,
+   * keyed by tab id: the exit code and the last line it printed, so the page
+   * says what happened where the person pressed. Cleared by the next press.
+   */
+  readonly browserRunFailures: ReadonlyMap<string, BrowserRunFailure>
   readonly boundFolderStates: ReadonlyMap<string, ReadonlyMap<string, string | null>>
   /** Worktrees of the open workspace's repository, refreshed with git status. */
   readonly worktrees: readonly Worktree[]
@@ -1040,6 +1053,7 @@ const EMPTY: AppSnapshot = {
   foldersGone: new Map(),
   boundFolderStates: new Map(),
   retainedFolderSessions: new Set(),
+  browserRunFailures: new Map(),
   worktrees: [],
   teams: new Map(),
   seatActivities: new Map(),
@@ -1153,6 +1167,7 @@ export const emptySnapshot = (): AppSnapshot => ({
   foldersGone: new Map(),
   boundFolderStates: new Map(),
   retainedFolderSessions: new Set(),
+  browserRunFailures: new Map(),
   loadingSessions: new Set(),
   agentPlans: new Map(),
   agentPlansFailed: false,

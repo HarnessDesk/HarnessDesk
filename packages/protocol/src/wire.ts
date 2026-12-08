@@ -930,6 +930,14 @@ export interface ProjectCommandsRead extends ProjectCommands {
    * run command is saved; null when nothing is clear.
    */
   readonly suggestedRun?: string | null
+  /**
+   * The install this checkout has not had (`npm ci`, `pnpm install`, …):
+   * present when its package.json declares dependencies, it has no
+   * `node_modules`, and the manifests agree on the manager — the same
+   * command and rules as `suggestedSetup`. The empty Browser pane then runs
+   * it before the run command, on one press. Read, never run.
+   */
+  readonly installFirst?: string
 }
 
 export interface HostMethods {

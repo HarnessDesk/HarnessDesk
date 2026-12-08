@@ -102,6 +102,29 @@ const nodeProject = async (root: string, realRoot: string): Promise<{ readonly m
   return { manifest, manager: locked.length > 1 ? null : locked[0], locked: locked.length > 0 }
 }
 
+/**
+ * The install this checkout has not had: its package.json declares
+ * dependencies, there is no `node_modules` folder (nor Yarn's `.pnp.cjs`) in
+ * it, and the manifests agree on what restores them — the same command
+ * `detectSetupCommand` offers, by the same rules. Read, never run; the empty
+ * Browser pane runs it before the project only on the person's press. Null
+ * when the checkout is installed, needs nothing, or the manifests disagree.
+ */
+export const detectMissingInstall = async (checkout: string): Promise<string | null> => {
+  let realRoot: string
+  try { realRoot = await realpath(checkout) } catch { return null }
+  const node = await nodeProject(checkout, realRoot)
+  if (!node || node.manager === null || !hasDependencies(node.manifest)) return null
+  if (await installedHere(checkout)) return null
+  return detectSetupCommand(checkout)
+}
+
+/** Whether a Node install has happened in this checkout: its packages folder, or Yarn Plug'n'Play's map. */
+const installedHere = async (root: string): Promise<boolean> => {
+  try { if ((await stat(join(root, 'node_modules'))).isDirectory()) return true } catch { /* not installed */ }
+  try { return (await stat(join(root, '.pnp.cjs'))).isFile() } catch { return false }
+}
+
 /** The scripts that start a project for a person to look at, in the order they are preferred. */
 const RUN_SCRIPTS = ['dev', 'start'] as const
 
