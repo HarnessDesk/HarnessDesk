@@ -638,12 +638,24 @@ export class Ledger {
   }
 
   async #doScan(full: boolean): Promise<void> {
+    const startedAt = this.#now()
+    try {
+      await this.#scanAll(full, startedAt)
+    } finally {
+      // Whatever ends this scan ends its running state: a throw after the
+      // first report would otherwise leave every window reading transcripts.
+      if (this.#progress.running) {
+        this.#report({ ...this.#progress, running: false, finishedAt: this.#now(), error: 'Recorded usage could not be read.' })
+      }
+    }
+  }
+
+  async #scanAll(full: boolean, startedAt: number): Promise<void> {
     // Kicked off alongside the local scan, never awaited before it starts: a
     // cold 90-day Cursor sync (up to 200 pages x 15s) would otherwise delay
     // every local corpus's own progress for a source that isn't even the one
     // most scans are waiting on. The hourly throttle inside `#syncRemote`
     // still applies; only its own timing decides whether it does anything.
-    const startedAt = this.#now()
     // Running from the moment it is asked for, not from when discovery ends:
     // the first `usage/ledger` starts this scan and answers at once, and a
     // window told nothing would draw the empty store as "0 tokens" instead of

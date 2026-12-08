@@ -220,6 +220,26 @@ test('a scan says it is running the moment it begins, before discovery answers',
   } finally { ledger.close() }
 })
 
+test('a scan that throws after it began still reports that it stopped', async () => {
+  const dir = scratch()
+  const seen: { running: boolean; error: string | null }[] = []
+  // The clock throws once, at the scan's own end, where it records when it read.
+  let calls = 0, armed = false
+  const now = () => {
+    if (armed && ++calls === 2) throw new Error('clock failed')
+    return NOON
+  }
+  const ledger = new Ledger({ stateDir: dir, databasePath: join(dir, 'usage.sqlite'), corpora: [], now,
+    onProgress: ({ running, error }) => { seen.push({ running, error }) } })
+  try {
+    armed = true
+    await assert.rejects(() => ledger.scan(), /clock failed/)
+    assert.equal(seen[0]?.running, true)
+    assert.equal(seen.at(-1)?.running, false, 'the window must not go on reading transcripts')
+    assert.equal(typeof seen.at(-1)?.error, 'string')
+  } finally { ledger.close() }
+})
+
 test('a corpus added after Ledger construction is hour-known after its scan', async () => {
   const dir = scratch()
   const corpora: { runtime: string; kind: 'claude'; root: string }[] = []
