@@ -14,6 +14,18 @@ export type SidebarMenuStateProps = {
   compact?: boolean
 }
 
+/**
+ * What each sidebar state mark means, said on hover. The marks are a dot, a
+ * spinner or a red dot with no word beside them, so the hover is the only
+ * place a newcomer learns the colours; a state the person acts on says what to do.
+ */
+export const ROW_STATE_TITLE = {
+  needsYou: 'Needs you: waiting for your approval or answer. Open it to reply.',
+  new: 'New: finished since you last opened it. Open it to read the result.',
+  working: 'Working: the agent is running now.',
+  failed: 'Failed: the last turn stopped with an error. Open it to see why.',
+} as const
+
 /** Orange limit means a person waits; blue new means unseen news.
  * A quiet conversation or room state ends on the inset rail and folds to a dot for its own row's actions. */
 export const SidebarMenuState = ({ label, title = label, tone, state, compactAtNarrow = false, compact = false }: SidebarMenuStateProps) => (

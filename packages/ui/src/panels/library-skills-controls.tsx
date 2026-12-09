@@ -38,7 +38,7 @@ export const LibrarySkillsControls = ({ chip, counts, onChip, view, onView, filt
     <Toolbar>
       <ToggleGroup type="single" size="sm" variant="chips" aria-label="Skills" value={chip === 'all' || chip === 'needs-you' ? chip : ''} onValueChange={value => { if (value) onChip(value as SkillChip) }}>
         <ToggleGroupItem value="all">All<Text role="meta" numeric>{counts.all}</Text></ToggleGroupItem>
-        {(counts['needs-you'] > 0 || chip === 'needs-you') && <ToggleGroupItem value="needs-you">Needs attention<Text role="meta" numeric>{counts['needs-you']}</Text></ToggleGroupItem>}
+        {(counts['needs-you'] > 0 || chip === 'needs-you') && <ToggleGroupItem value="needs-you" title="Skills with something to fix: an empty or refused copy, copies that differ, one no agent reads, or an update. Pick this to list them; each card says what is wrong.">Needs attention<Text role="meta" numeric>{counts['needs-you']}</Text></ToggleGroupItem>}
       </ToggleGroup>
       {(chip === 'one-runtime' || chip === 'nobody') && <Button variant="ghost" size="sm" onClick={() => onChip('all')}>{chip === 'nobody' ? 'No runtime' : 'One runtime'} · Clear</Button>}
     </Toolbar>

@@ -861,7 +861,7 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
             size="sm"
             aria-label="Include tool output"
             aria-pressed={includeTools}
-            title="Include tool output"
+            title="Also search what commands and tools printed inside conversations, not only the messages"
             {...(includeTools ? { 'data-active': '' } : {})}
             onClick={() => {
               const checked = !includeTools

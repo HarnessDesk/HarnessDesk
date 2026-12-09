@@ -4,7 +4,7 @@ import { answeredWithNothing, bindingLane, isSilentUsage, usageShapeOf } from '@
 import { paidForAccount, cycleStartFromLanes, periodBounds } from './paid'
 import { paidRatio } from './overview-strip'
 import { formatTokens } from './context-usage'
-import { balanceOf, DEFAULT_RANGE, describeReport, describeHostReport, drawnReport, formatMoney, usageStandingOf, type ReportView } from './usage'
+import { balanceOf, DEFAULT_RANGE, describeReport, describeHostReport, drawnReport, formatMoney, NOT_CURRENT_TITLE, STANDING_TITLE, usageStandingOf, type ReportView } from './usage'
 import { paletteTone, type Tone } from './limits'
 
 /**
@@ -187,8 +187,18 @@ export const STATUS_TONE: Readonly<Record<RowStatus, Tone>> = {
 }
 
 /** The same chip wording and tone in the Plans row and its expanded frame. */
-export const statusPresentation = (status: RowStatus): { readonly label: string; readonly tone: 'neutral' | 'warning' | 'danger' } => ({
+/** What each status word means, for its chip's hover — the Overview card's words (`STANDING_TITLE`) where they are the same word. */
+export const STATUS_TITLE: Readonly<Record<RowStatus, string>> = {
+  ...STANDING_TITLE,
+  overage: 'Past the plan’s included use, and now paying for extra use.',
+  unlimited: 'No limit applies to this plan, so nothing runs out.',
+  unverified: NOT_CURRENT_TITLE,
+  notReporting: 'The agent has not said how much is left. Nothing is wrong; there is just no figure to show.',
+}
+
+export const statusPresentation = (status: RowStatus): { readonly label: string; readonly title: string; readonly tone: 'neutral' | 'warning' | 'danger' } => ({
   label: STATUS_LABEL[status],
+  title: STATUS_TITLE[status],
   tone: paletteTone(STATUS_TONE[status]),
 })
 

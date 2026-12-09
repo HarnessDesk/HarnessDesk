@@ -216,6 +216,13 @@ test('Team fold controls use the project visibility rule without changing label 
 })
 
 
+test('a state mark explains itself on hover while its accessible name stays the word', () => {
+  mount(<LeftColumnRow label="Writer" trailing={{ kind: 'mark', label: 'Needs you', title: 'Needs you: waiting for your answer.', icon: <span /> }} />)
+  const mark = container.querySelector('[data-left-mark]')!
+  expect(mark.getAttribute('aria-label')).toBe('Needs you')
+  expect(mark.getAttribute('title')).toBe('Needs you: waiting for your answer.')
+})
+
 test('a card prefix shares the full-width label slot while its text keeps intrinsic space', () => {
   mount(<LeftColumnRow label="Writer" trailing={{ kind: 'mark', label: 'Working', icon: <span />, prefix: '#12345' }} />)
   const label = button('Writer').querySelector('[data-slot="sidebar-menu-label"]')!

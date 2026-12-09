@@ -17,7 +17,8 @@ export const LeftColumnLayout = createContext<'standard' | 'stacked'>('standard'
 
 export type LeftColumnTrail =
   | { readonly kind: 'count'; readonly value: number; readonly label: string }
-  | { readonly kind: 'mark'; readonly icon: ReactNode; readonly label: string; readonly prefix?: ReactNode }
+  /** `title` says on hover what the mark means and what to do about it; absent, the hover is the label. */
+  | { readonly kind: 'mark'; readonly icon: ReactNode; readonly label: string; readonly title?: string; readonly prefix?: ReactNode }
 export interface LeftColumnAction {
   readonly label: string
   readonly onClick: (event: MouseEvent<HTMLButtonElement>) => void
@@ -74,7 +75,7 @@ export const LeftColumnRow = forwardRef<HTMLButtonElement, LeftColumnRowProps>((
         props.disclosure?.onToggle()
       }}><DisclosureChevron open={props.disclosure.open} size="xs" /></Button>}
     <span data-left-trailing className={styles.trailing}>
-      {props.trailing && <span data-left-mark className={styles.mark} role="img" aria-label={props.trailing.label} title={props.trailing.label}>
+      {props.trailing && <span data-left-mark className={styles.mark} role="img" aria-label={props.trailing.label} title={props.trailing.kind === 'mark' ? props.trailing.title ?? props.trailing.label : props.trailing.label}>
         {props.trailing.kind === 'count' ? <Text role="meta" numeric>{props.trailing.value}</Text> : props.trailing.icon}
       </span>}
       {props.menu ? <Popover icons={props.menu.icons} title={props.menu.label} label={<CaretIcon size={16} />} panelWidth="wide" drop="down" align="right"

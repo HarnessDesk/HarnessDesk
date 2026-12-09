@@ -238,7 +238,8 @@ const TableRowGroup = ({
           <DashboardPlanName name={account ?? name} meta={description} />
         </TableCell>
         <TableCell>
-          <Chip tone={statusPresentation(row.status).tone} label={row.status === 'unknown' && row.raw.error?.needsSignIn ? 'Unavailable' : statusPresentation(row.status).label} stale={keptReading(row.raw)} />
+          <Chip tone={statusPresentation(row.status).tone} label={row.status === 'unknown' && row.raw.error?.needsSignIn ? 'Unavailable' : statusPresentation(row.status).label}
+            title={row.status === 'unknown' && row.raw.error?.needsSignIn ? 'The agent is not signed in, so it cannot say how much is left. Sign in from Agents.' : statusPresentation(row.status).title} stale={keptReading(row.raw)} />
         </TableCell>
         <TableCell numeric>
           <LeftCell row={row} name={account ?? name} />
