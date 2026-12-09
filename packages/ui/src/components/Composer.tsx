@@ -409,7 +409,15 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
   /* Stop outlives the turn when sub-agents it started are still working: the
      host says so on the session's own status, and only Stop follows it —
      sending, queueing and the placeholder still read the turn as over. */
-  const stoppable = session ? isStoppable(session) : false
+  const turnStoppable = session ? isStoppable(session) : false
+  /* Background work the agent left running after its turn — a `sleep 60`, a
+     watcher — keeps the conversation's sidebar row spinning, so the composer
+     offers Stop for it too: a spinner with nothing to stop it read as a turn
+     that could not be ended. Only work the runtime says it can stop counts. */
+  const backgroundStoppable = useMemo(() => key && !turnStoppable
+    ? (snapshot.tasks.get(key) ?? []).filter((task) => task.state === 'running' && task.stoppable).map((task) => task.id)
+    : [], [key, turnStoppable, snapshot.tasks])
+  const stoppable = turnStoppable || backgroundStoppable.length > 0
   /* One stop at a time: from the press until the turn has actually stopped,
      Stop says it is stopping and takes no second press. And Stop appears in the
      exact place Send just was, so the second click of a double-click on Send
@@ -447,14 +455,18 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
     // turn ends, so the answer is not the end: Stopping lasts until the turn
     // is no longer stoppable (the effect above). A refusal ends it at once,
     // and a turn that ignores the cancel gets its Stop back for another try.
-    void store.interrupt(key).then(
+    // With no turn or sub-agent left, Stop ends the background work instead.
+    const ending = turnStoppable
+      ? store.interrupt(key)
+      : Promise.all(backgroundStoppable.map((id) => store.stopTask(id, key))).then(() => true)
+    void ending.then(
       (accepted) => {
         if (accepted === false) settled(key, ticket)
         else window.setTimeout(() => settled(key, ticket), STOP_RETRY_MS)
       },
       () => settled(key, ticket),
     )
-  }, [key, settled, stopping, store])
+  }, [key, settled, stopping, store, turnStoppable, backgroundStoppable])
   /* ⌘ held on its own, past a beat, shows what ⌘↵ or ⌘-click would do: Send
      turns into "Add to this turn". The beat keeps ⌘C and ⌘V from flashing
      the corner; any other key, letting go, or leaving the box ends it. */
@@ -1581,7 +1593,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
                 stop()
               }}
               aria-label={stopping ? 'Stopping' : 'Stop'}
-              title={stopping ? 'Stopping…' : busy ? 'Stop this turn (Esc)' : 'Stop the sub-agents still working (Esc)'}
+              title={stopping ? 'Stopping…' : busy ? 'Stop this turn (Esc)' : turnStoppable ? 'Stop the sub-agents still working (Esc)' : 'Stop the work still running in the background (Esc)'}
             >
               <StopIcon size={12} />
             </ComposerSend>

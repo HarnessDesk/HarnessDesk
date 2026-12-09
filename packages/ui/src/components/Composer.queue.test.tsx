@@ -78,6 +78,7 @@ const calls = {
   steer: vi.fn(async () => true),
   send: vi.fn(async () => {}),
   interrupt: vi.fn(async (): Promise<boolean> => true),
+  stopTask: vi.fn(async () => {}),
   notice: vi.fn(),
   runCommand: vi.fn(async () => true),
   addRecoverableDraft: vi.fn((key: ReturnType<typeof sessionKey>, draft: Parameters<AppStore['addRecoverableDraft']>[1]) => {
@@ -139,8 +140,11 @@ const mount = ({
   key = KEY,
   items = [],
   outlasting = false,
+  tasks = [],
 }: {
   busy: boolean
+  /** The conversation's background tasks, as the host relays them. */
+  tasks?: readonly unknown[]
   /** The turn is over and sub-agents it started are still working. */
   outlasting?: boolean
   steer?: boolean
@@ -158,6 +162,7 @@ const mount = ({
     sessions: key ? new Map([[key, session(busy, items, key.split(':').slice(1).join(':'), outlasting)]]) : new Map(),
     activeSessionKey: key,
     queues: queue && key ? new Map([[key, queue]]) : new Map(),
+    tasks: key && tasks.length ? new Map([[key, tasks]]) as AppSnapshot['tasks'] : new Map(),
     recoverableDrafts: mockRecoveries,
   }
   mountedStore = {
@@ -861,6 +866,34 @@ describe('the composer when the turn is over and its sub-agents are not', () => 
     expect(send!.dataset.when).toBe('now')
     const corner = container.querySelector('[data-composer-track="send"]')
     expect(corner?.lastElementChild).toBe(container.querySelector('[aria-label="Stop"]'))
+  })
+})
+
+describe('the composer when the turn is over and background work is not', () => {
+  const running = (id: string, stoppable = true) => ({ id, state: 'running', stoppable, kind: 'shell', command: 'sleep 60', title: 'sleep 60' })
+
+  it('offers Stop for work the agent left running, and pressing it stops that work, not a turn', async () => {
+    mount({ busy: false, tasks: [running('t1'), running('t2'), { ...running('t3'), state: 'completed' }] })
+    const button = container.querySelector<HTMLButtonElement>('[aria-label="Stop"]')
+    expect(button).not.toBeNull()
+    expect(button!.title).toBe('Stop the work still running in the background (Esc)')
+    await act(async () => { button!.click(); await Promise.resolve() })
+    expect(calls.stopTask).toHaveBeenCalledTimes(2)
+    expect(calls.stopTask).toHaveBeenCalledWith('t1', KEY)
+    expect(calls.stopTask).toHaveBeenCalledWith('t2', KEY)
+    expect(calls.interrupt).not.toHaveBeenCalled()
+  })
+
+  it('offers no Stop for background work the agent cannot stop', () => {
+    mount({ busy: false, tasks: [running('t1', false)] })
+    expect(container.querySelector('[aria-label="Stop"]')).toBeNull()
+  })
+
+  it('a running turn is stopped first; its background work waits for a second Stop', () => {
+    mount({ busy: true, tasks: [running('t1')] })
+    act(() => container.querySelector<HTMLButtonElement>('[aria-label="Stop"]')!.click())
+    expect(calls.interrupt).toHaveBeenCalledWith(KEY)
+    expect(calls.stopTask).not.toHaveBeenCalled()
   })
 })
 
