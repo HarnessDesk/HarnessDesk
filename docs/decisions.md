@@ -7330,12 +7330,14 @@ its working folder though the agent holds what it was told. The host lays the
 recorded folders over a handle that names none, as the agent reports them when it
 has been told them: the working folder, then each of the others once. What the
 conversation says of its folders is then the same after the second open as after
-the first, both in the settings a window reads and in the check that decides
-whether another agent can take the conversation over. A handle that names folders
-is its own word and is left as it is. The record is a list of folders and not an
-attestation: which of them the host gave stays its judgement of exactly those
-folders (`projectRoots`), and a folder the record names is not the project's
-until that judgement says so.
+the first: in the settings a window reads, in a body rebuilt from a stored one,
+in the check that decides whether another agent can take the conversation over,
+and in the check on the first message of a conversation another agent took over,
+which holds the agent to the folders the switch showed to be the project's. A
+handle that names folders is its own word and is left as it is. The record is a
+list of folders and not an attestation: which of them the host gave stays its
+judgement of exactly those folders (`projectRoots`), and a folder the record
+names is not the project's until that judgement says so.
 
 What the host cannot tell:
 

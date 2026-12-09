@@ -11255,9 +11255,13 @@ export class Host {
       throw new Error('The new session belongs to a Seat. The handoff requires an ordinary chat.')
     // The folders the switch showed to be the project's are the only ones the agent may hold beyond its own.
     const shown = Array.isArray(scope.roots) ? scope.roots.filter((root): root is string => typeof root === 'string') : []
+    // The folders the agent holds, as the conversation says them to a window: its handle's, or where that names none, what
+    // its agent was last stated (`statedSettings`). A handle a second window took over names none, and holds what the first
+    // window stated: judged raw, it would hold nothing, and the send would go where the first open's was refused.
+    const held = statedSettings(settings, record.rootsStated).workspaceRoots
     if (record.live !== live || !samePath(directFolderPath(settings.cwd), scope.folder.path) ||
-        settings.workspaceRoots?.some(root => !samePath(directFolderPath(root), scope.folder.path) &&
-          !shown.some(held => samePath(directFolderPath(held), directFolderPath(root)))))
+        held?.some(root => !samePath(directFolderPath(root), scope.folder.path) &&
+          !shown.some(one => samePath(directFolderPath(one), directFolderPath(root)))))
       throw new Error('The new agent changed its working folder. Open the original project before sending.')
     verifySwitchPermissions(live.options(), scope.permissions, 'delivery')
     return this.#sessionIndex.conversations.beginSend({ runtime: record.runtime, sessionId: record.session.id }, record.session.turns)

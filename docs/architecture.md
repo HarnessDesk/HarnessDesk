@@ -474,10 +474,10 @@ sample.
   attaches, and when the agent says it no longer has the conversation or its
   process goes away: the next open states again. The handle a window takes over
   names no folders, so the registry lays the recorded ones over it
-  (`statedSettings`), and the settings a window reads and the switch check see the
-  folders the agent holds, with `projectRoots` still the host's own judgement of
-  exactly those. The Cursor bridge advertises the capability and passes
-  `--add-dir` for each directory.
+  (`statedSettings`), and the settings a window reads, the switch check, and the
+  check on the first message after a switch see the folders the agent holds, with
+  `projectRoots` still the host's own judgement of exactly those. The Cursor
+  bridge advertises the capability and passes `--add-dir` for each directory.
 - **Terminals** — PTYs that survive a client reload, with scrollback.
 - **Team rooms and shared boards** ([multi-agent.md](multi-agent.md)) — multi-agent
   coordination in `team/`: shared intent boards, non-overlapping file claim

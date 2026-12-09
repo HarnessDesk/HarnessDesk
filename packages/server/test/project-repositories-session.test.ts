@@ -549,6 +549,45 @@ test('a conversation whose history was rebuilt from what was stored is still tol
   assert.deepEqual(started.findLast(session => session.id === body.id)?.settings?.projectRoots, [outside])
 })
 
+test('a conversation whose history was rebuilt from what was stored is still told the folders its agent was last stated, though the body it was rebuilt from names none', async t => {
+  const { host, anchor, outside, takes } = await desk(t)
+  takes.echoesAtCreate = true
+  const fresh = await host.call('session/create', { runtime: takes.info.id, options: { cwd: anchor } })
+  const started: Session[] = []
+  host.addBroadcaster(notification => {
+    if (notification.method === 'event' && notification.params.runtime === takes.info.id && notification.params.event.type === 'session/started') started.push(notification.params.event.session)
+  })
+  // A stored body that says nothing of its folders, as the body of a conversation opened by a handle that named none is, and
+  // the body let go, so that what arrives next is held beside it until the body can be read.
+  const body: Session = { runtime: takes.info.id, id: fresh.id, cwd: anchor, createdAt: 1, updatedAt: 1, status: { type: 'idle' }, itemsLoaded: true,
+    settings: { cwd: anchor, model: 'm' },
+    turns: [{ id: turnId('one'), status: 'completed', items: [{ id: itemId('i'), type: 'assistantMessage', text: 'saved' }] }] }
+  const record = host.registry.upsert(body, null)
+  await host.call('session/close', { runtime: body.runtime, sessionId: body.id })
+  assert.equal(record.session.itemsLoaded, false)
+  // The agent was last stated its project's folders, and holds only what it was stated: that is what the conversation holds.
+  record.rootsStated = [anchor, outside]
+  let unavailable = true
+  const read = TranscriptStore.prototype.readRetainedTurnsAtBase
+  t.mock.method(TranscriptStore.prototype, 'readRetainedTurnsAtBase', function(this: TranscriptStore, ...args: Parameters<typeof read>) {
+    return unavailable ? null : read.apply(this, args)
+  })
+  const item = { id: itemId('late'), type: 'assistantMessage' as const, text: '' }
+  takes.emit({ type: 'item/started', sessionId: body.id, turnId: turnId('one'), item })
+  assert.equal(record.transcriptIncomplete, true)
+  unavailable = false
+  const before = started.length
+  takes.emit({ type: 'item/completed', sessionId: body.id, turnId: turnId('one'), item: { ...item, text: 'later' } })
+  assert.equal(record.transcriptIncomplete, false)
+  assert.ok(record.session.itemsLoaded)
+  // Held and told alike, as the conversation said them before its history was rebuilt: the body that was rebuilt is told to
+  // the windows with the folders, not as the stored body said them.
+  assert.deepEqual(record.session.settings?.workspaceRoots, [anchor, outside])
+  const pushed = started.slice(before).filter(session => session.id === body.id)
+  assert.ok(pushed.length > 0, 'the rebuilt body is told to the windows')
+  for (const session of pushed) assert.deepEqual(session.settings?.workspaceRoots, [anchor, outside])
+})
+
 // A conversation that is opened again, or branched, is given its project's repositories as a new one is: the agent
 // forgets the extra folders it was opened with when it restarts, and a reopen is all it is told them by.
 
@@ -1434,6 +1473,37 @@ test('a window that opens a conversation over ACP again is told the folders its 
   // And another agent takes it over, as it did the other.
   const line = await host.call('session/switchAgent', { runtime: acp.info.id, sessionId: original.id, targetRuntime: refuses.info.id, attemptId: 'second-window' })
   assert.equal(line.segments.length, atFirst.segments.length)
+})
+
+test('the first message after a switch into an agent over ACP is judged by the folders the agent holds, whether the window that opened the conversation is the first or the second', async t => {
+  const { host, scratch, anchor, web, api, outside, acp, log, refuses } = await acpDesk(t)
+  // Two conversations are carried into the agent over ACP, which is sent the repository the project links outside its
+  // folder: the switch shows that to be the project's.
+  const switched = async (attemptId: string) => {
+    const source = await host.call('session/create', { runtime: refuses.info.id, options: { cwd: anchor } })
+    const line = await host.call('session/switchAgent', { runtime: refuses.info.id, sessionId: source.id, targetRuntime: acp.info.id, attemptId })
+    const active = line.segments[1]!
+    assert.deepEqual(await sentOnNew(log, active.sessionId), [[outside]])
+    return active
+  }
+  const refused = await switched('into-acp-refused')
+  const accepted = await switched('into-acp-accepted')
+  // Opened by one window and then another, a conversation that holds only what the switch showed still goes: the second
+  // window takes over a handle that names no folders, and the agent holds the project's.
+  assert.deepEqual(await reopened(host, acp.info.id, accepted.sessionId, log), [['session/load', null], ['session/load', [outside]]])
+  assert.deepEqual(await reopened(host, acp.info.id, accepted.sessionId, log), [['session/load', null]])
+  const { turnId } = await host.call('turn/send', { ...accepted, input: typed('Carry on') })
+  await until(() => host.registry.get(accepted.runtime, accepted.sessionId)?.session.turns.some(turn => turn.id === turnId && turn.status === 'completed') === true, 10_000, 'the first message to be answered')
+  // A repository is linked after the switch. The first window to open the other conversation states it to the agent, which
+  // holds it from then on: the switch did not show it, and the first message is refused.
+  const added = await library(scratch)
+  await host.call('workspace/repositories/set', { root: anchor, paths: [web, api, outside, added] })
+  assert.deepEqual(await reopened(host, acp.info.id, refused.sessionId, log), [['session/load', null], ['session/load', [outside, added]]])
+  await assert.rejects(host.call('turn/send', { ...refused, input: typed('Carry on') }), /changed its working folder/)
+  // The second window reads the conversation, which names no folders, and resumes it, which has nothing to state: it takes
+  // over a handle that says the agent holds none, and the agent holds the repository still. It is refused as at the first.
+  assert.deepEqual(await reopened(host, acp.info.id, refused.sessionId, log), [['session/load', null]])
+  await assert.rejects(host.call('turn/send', { ...refused, input: typed('Carry on') }), /changed its working folder/)
 })
 
 /**
