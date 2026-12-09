@@ -21,3 +21,28 @@ export const stoppedTurnLine = (turn: Pick<Turn, 'status' | 'error'>, latest = t
   if (line === null || latest) return line
   return line.replace(CARRY_ON, '') || 'Stopped.'
 }
+
+/** How much of a stopped answer the carry-on message quotes back: enough to find the place, never the whole of a long answer. */
+const CARRIED_TAIL = 400
+
+/**
+ * What Continue sends after a stopped turn. A bare "Continue" reads as a new
+ * request, and an agent whose runtime dropped the cut-off reply from its own
+ * context starts the work again from the top. This says the last reply was
+ * interrupted, asks for the rest rather than a fresh start, and quotes where
+ * the reply ended, so the agent can find its place whether or not its runtime
+ * kept the partial reply. `partial` is the stopped turn's answer as the host
+ * recorded it.
+ */
+export const continueStoppedTurnText = (partial: string): string => {
+  const ask = 'Your last reply was stopped before it finished. Continue from where it stopped: do not start over or repeat what is already written.'
+  const text = partial.trimEnd()
+  if (text.trim().length === 0) return ask
+  const cut = text.length > CARRIED_TAIL
+  const tail = cut ? text.slice(text.length - CARRIED_TAIL) : text
+  // Start the quote on a line break when one is near, so it does not begin mid-line.
+  const lineStart = cut ? tail.indexOf('\n') : -1
+  const quoted = lineStart >= 0 && lineStart < CARRIED_TAIL / 2 ? tail.slice(lineStart + 1) : tail
+  const lines = quoted.split('\n').map((line) => `> ${line}`.trimEnd())
+  return `${ask} It ended here:\n\n${cut ? '> …\n' : ''}${lines.join('\n')}`
+}

@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 
-import { sessionKey, stoppedTurnLine, type Session, type Turn } from '@harnessdesk/protocol'
+import { continueStoppedTurnText, sessionKey, stoppedTurnLine, type Session, type Turn } from '@harnessdesk/protocol'
 
 import { cacheHealthOf } from '../lib/cache-health'
 import { instant } from '../lib/clock'
@@ -128,14 +128,16 @@ export const TurnTail = ({
 
   // A stopped turn offers the way on it already names: the conversation sent
   // on, as the next message would. Only the last turn has a way on, and only
-  // where the conversation can still take a message.
+  // where the conversation can still take a message. What it sends says the
+  // reply was cut off and quotes where it ended — a bare "Continue" read as a
+  // new request, and an agent that had lost the cut-off reply started over.
   const carryOn = useMemo(() => {
     if (!stopped) return null
     const key = sessionKey(session.runtime, session.id)
     const last = session.turns[session.turns.length - 1]?.id === turn.id
     if (!last || isRecordConversation(snapshot.goals.values(), key) || sessionUnavailable(snapshot, session) !== null) return null
-    return () => void store.queue([{ type: 'text', text: 'Continue' }], key)
-  }, [stopped, turn, session, snapshot, store])
+    return () => void store.queue([{ type: 'text', text: continueStoppedTurnText(answer) }], key)
+  }, [stopped, turn, session, snapshot, store, answer])
 
   const resetLine = failure && !stopped ? turnErrorResetLine(failure) : null
   const actions = answer.trim().length > 0 && turn.status === 'completed'

@@ -2,7 +2,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { runtimeId, sessionId, sessionKey, turnId, type GoalView, type RuntimeInfo, type Session, type Turn } from '@harnessdesk/protocol'
+import { continueStoppedTurnText, runtimeId, sessionId, sessionKey, turnId, type GoalView, type RuntimeInfo, type Session, type Turn } from '@harnessdesk/protocol'
 
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
@@ -207,7 +207,7 @@ describe('the remedy beside a failed turn', () => {
     expect(alert?.textContent).toContain('Stopped when HarnessDesk quit.')
     expect(button?.textContent).toBe('Continue')
     act(() => button!.click())
-    expect(store.queue).toHaveBeenCalledWith([{ type: 'text', text: 'Continue' }], sessionKey(agent, sessionId('s1')))
+    expect(store.queue).toHaveBeenCalledWith([{ type: 'text', text: continueStoppedTurnText('') }], sessionKey(agent, sessionId('s1')))
   })
 
   it('a turn the person stopped is marked Stopped from its recorded status and offers Continue', async () => {
@@ -218,7 +218,22 @@ describe('the remedy beside a failed turn', () => {
     expect(alert?.textContent).toContain('Stopped. Send a message to continue.')
     expect(button?.textContent).toBe('Continue')
     act(() => button!.click())
-    expect(store.queue).toHaveBeenCalledWith([{ type: 'text', text: 'Continue' }], sessionKey(agent, sessionId('s1')))
+    expect(store.queue).toHaveBeenCalledWith([{ type: 'text', text: continueStoppedTurnText('') }], sessionKey(agent, sessionId('s1')))
+  })
+
+  it('Continue asks for the rest of a cut-off answer and quotes where it ended, rather than sending a bare word', async () => {
+    const turn = { ...failedTurn(undefined), status: 'interrupted', error: null } as Turn
+    const snapshot = { ...emptySnapshot(), runtimes: [info()] } as unknown as AppSnapshot
+    const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, queue: vi.fn(), askSeatFix: vi.fn() }
+    const session = { id: sessionId('s1'), runtime: agent, cwd: '/work', turns: [turn], usage: null } as unknown as Session
+    await act(async () => root.render(
+      <StoreProvider store={store as unknown as AppStore}><TurnTail turn={turn} session={session} answer={'1. Lanterns glow\n2. Over the ba'} /></StoreProvider>,
+    ))
+    act(() => container.querySelector<HTMLButtonElement>('[data-slot="alert"] button')!.click())
+    const sent = (store.queue.mock.calls[0]![0] as { text: string }[])[0]!.text
+    expect(sent).not.toBe('Continue')
+    expect(sent).toContain('do not start over')
+    expect(sent).toContain('> 2. Over the ba')
   })
 
   it('offers Continue only on the last turn', async () => {
