@@ -52,8 +52,9 @@ const foldStages = {
     ['more', 'folded'], ['context', 'folded'],
     ['more', 'tight'], ['context', 'tight'],
     ['mode', 'folded'], ['mode', 'tight'],
-    ['permissions', 'folded'], ['model', 'fitted'], ['agent', 'folded'], ['model', 'folded'],
-    ['permissions', 'tight'], ['agent', 'tight'], ['model', 'tight'],
+    ['model', 'fitted'], ['agent', 'fitted'], ['permissions', 'fitted'],
+    ['permissions', 'folded'], ['agent', 'folded'],
+    ['permissions', 'tight'], ['agent', 'tight'], ['model', 'folded'], ['model', 'tight'],
   ],
 } as const
 const toolbarGap = tokenValue('--hd-space-1-5')
@@ -417,7 +418,8 @@ it('puts boolean auto-approval in the permission control', () => {
 })
 
 it('keeps the chevrons while there is room for them, and folds them at a phone’s width', () => {
-  draw(500)
+  // The first chevron to go is the permission level's, before the model's words.
+  draw(foldThreshold('permissions', 'tight'))
   expect(triggers()).toHaveLength(2)
   const glyphs = (): number[] => triggers().map((trigger) => trigger.querySelectorAll('svg').length)
   // A mark and a chevron each.

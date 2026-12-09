@@ -64,7 +64,7 @@ export const ComposerTrack = ({
   folded?: boolean
   tight?: boolean
   contentSized?: boolean
-  /** A content-sized model gives up the spare room it keeps for longer names. */
+  /** A content-sized model or agent gives up the spare room it keeps for longer names. */
   fitted?: boolean
   shrinkable?: boolean
   children?: ReactNode

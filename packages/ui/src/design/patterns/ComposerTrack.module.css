@@ -71,6 +71,13 @@
   min-width: 0;
 }
 
+/* A new conversation's agent gives up the room it keeps beside a short name
+   before the permission word goes, never more than that room: a longer name
+   still truncates inside the agent's place. */
+.trackAgent.trackContentSized[data-fitted] {
+  max-width: var(--hd-composer-track-agent);
+}
+
 /* Only the folder name is allowed to yield its content-sized width. */
 .trackShrinkable {
   flex: 0 1 auto;

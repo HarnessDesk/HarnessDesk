@@ -98,7 +98,10 @@ const openFrame = async (page: Page, query: string, theme: 'light' | 'dark', wid
       await expect(agentButton).toHaveAttribute('title', /^Storefront catalogue review and checkout diagnostics — /)
     }
     if (width === 1280) {
-      expect(clipped.filter(label => label.track === 'work-in'), `the folder name is whole at ${width}px in ${theme}`).toEqual([])
+      // The folder's name yields a few letters before the permission level
+      // goes to its shield: a level is a fact, a name has its path on hover
+      // (blind test round 23, where 1280 showed the shield alone).
+      expect(clipped.filter(label => label.track === 'work-in' && label.labelWidth < label.textWidth / 2), `the folder keeps half its name at least at ${width}px in ${theme}`).toEqual([])
       // At 1280 the agent is named, never folded to its mark. This fixture's
       // name is 52 letters in the agent's fixed 112px place, so it cannot be
       // whole here: its words keep most of that place and the hover gives the rest.
@@ -130,8 +133,8 @@ const openFrame = async (page: Page, query: string, theme: 'light' | 'dark', wid
       await expect(toolbar.locator('[data-composer-track="work-in"]').getByRole('button', { name: state.folder, exact: true }))
         .toHaveAttribute('title', `/work/${state.folder}`)
       const permissions = toolbar.locator('[data-composer-track="permissions"]')
-      if (await permissions.getAttribute('data-folded') !== null) await expect(permissions.locator('button')).toHaveAccessibleName(/Workspace write/)
-      else await expect(permissions.locator('[data-slot="text"][data-role="row"]')).toHaveText('Workspace write')
+      await expect(permissions).not.toHaveAttribute('data-folded')
+      await expect(permissions.locator('[data-slot="text"][data-role="row"]')).toHaveText('Workspace write')
       const mode = toolbar.locator('[data-composer-track="mode"]')
       if (await mode.getAttribute('data-folded') !== null) {
         await expect(mode.locator('button')).toHaveAccessibleName(/Default/)

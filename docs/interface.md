@@ -1523,16 +1523,19 @@ in [extending.md](extending.md).
   retain their selected label while the toolbar has room. Model and effort
   take their natural content width; actual toolbar overflow folds the label.
   At rest the Permissions chip leads its value with the quieter word
-  **Permissions** ("Permissions Auto"); that word is the first thing the row
-  gives back after More's word, before any other chip loses its name.
+  **Permissions** ("Permissions Auto"); in a conversation that word is the
+  first thing the row gives back after More's word, before any other chip
+  loses its name, and in a new conversation it goes after the mode's word.
   Overflow folds in stages: in a conversation the agent, More and context
   chips each give up their name, then their chevron; then the mode, which
   says how the agent works (a single mode keeps its mark, never nothing),
   before Permissions or the model give up theirs. In a new conversation the
   agent is the choice being made, so More and context go first, then mode,
-  then Permissions, and the
-  agent's name goes just before the model's — an ordinary draft names its
-  agent, its model and its permission mode.
+  then the spare room the model and the agent keep for longer names, then
+  the word Permissions, then the permission value and the agent's name, then
+  their chevrons, and the model's words go last. The mode gives up its word
+  only when that makes room for the word Permissions — an ordinary draft
+  names its agent, its model and its permission mode.
   Until a new conversation's agent says which models it offers — one just
   picked may still be starting — the model control names the model it is
   expected to start on (a saved pick, else the agent's default) and opens to

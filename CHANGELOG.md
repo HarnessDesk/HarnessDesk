@@ -7,6 +7,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **A new chat names its permission level in an ordinary window.** On a 1280px window with the side panel open, a new chat's permission chip showed only its shield, though the row had room. It now reads **Permissions Auto**, or the level alone when that is long, such as **Workspace write**; the collaboration mode shows its mark first, and the agent keeps its name.
 - **A notice no longer covers an open dialog's footer.** A notice raised just before the command palette opened, such as **Archived**, sat over the palette's bottom row and cut its key hints short. While a dialog or the palette is open, notices now stand above its footer, and drop back when it closes.
 - **New Team no longer jumps as it fills in.** After choosing a Flow, the dialog grew when its question, cost line and agents arrived, and since it is centred its top edge moved up under the pointer. It now takes the window's full height from the moment a Flow is chosen, so its top stays put.
 - **The permission chip says Permissions.** The shield chip read only its value, such as **Auto**, so a person looking for the permission setting tried the chips beside it first. While the composer has room it now reads **Permissions Auto**, with the first word quieter; when the row is tight it goes back to the value alone, after **More** has folded to its mark.

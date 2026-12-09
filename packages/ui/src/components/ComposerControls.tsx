@@ -125,21 +125,44 @@ const FOLD_STAGES = [
  * did not say which it was, so its name stays until only the model's is
  * left. In a conversation the agent is already decided, and its name goes
  * as soon as More's word and the permission kind word have.
+ *
+ * A new conversation's row also carries the folder, so the permission kind
+ * word went third and was never drawn there, even at the full column: a
+ * 1280px window with its side panel open showed the shield alone (blind
+ * test round 23). Here the kind word waits until the mode's word and the
+ * spare room the agent and the model keep for longer names have gone.
  */
 const DRAFT_FOLD_STAGES = [
-  ['more', 'folded'], ['context', 'folded'], ['permissions', 'fitted'],
+  ['more', 'folded'], ['context', 'folded'],
   ['more', 'tight'], ['context', 'tight'],
   ['mode', 'folded'], ['mode', 'tight'],
-  // The model's spare place for longer names goes before the agent's name.
-  ['permissions', 'folded'], ['model', 'fitted'], ['agent', 'folded'], ['model', 'folded'],
-  ['permissions', 'tight'], ['agent', 'tight'], ['model', 'tight'],
+  // Spare room for longer names goes before the words that say something.
+  // The mode keeps its mark and its value on hover; the permission level
+  // has nothing else saying what kind of choice it is (blind test round 23).
+  ['model', 'fitted'], ['agent', 'fitted'], ['permissions', 'fitted'],
+  ['permissions', 'folded'], ['agent', 'folded'],
+  // The model's words outlast the other chevrons: it is the choice a new
+  // conversation is most often started to change.
+  ['permissions', 'tight'], ['agent', 'tight'], ['model', 'folded'], ['model', 'tight'],
 ] as const satisfies readonly (readonly [(typeof FOLD_STAGES)[number][0], 'folded' | 'tight' | 'fitted'])[]
 type FoldStage = readonly [(typeof FOLD_STAGES)[number][0], 'folded' | 'tight' | 'fitted']
+/**
+ * The same order with the mode's word kept until the kind word has gone. It
+ * is the order a new conversation folds in when giving up the mode's word
+ * would not have been enough to draw the kind word: the mode then keeps its
+ * word rather than losing it for nothing.
+ */
+const DRAFT_FOLD_STAGES_KEEPING_MODE: readonly FoldStage[] = (() => {
+  const mode = DRAFT_FOLD_STAGES.filter(([track]) => track === 'mode')
+  const rest = DRAFT_FOLD_STAGES.filter(([track]) => track !== 'mode')
+  const kindWord = rest.findIndex(([track, size]) => track === 'permissions' && size === 'fitted')
+  return [...rest.slice(0, kindWord + 1), ...mode, ...rest.slice(kindWord + 1)]
+})()
 const foldStages = (layout: string | undefined): readonly FoldStage[] => layout === 'live' ? FOLD_STAGES : DRAFT_FOLD_STAGES
 type FoldableTrack = (typeof FOLD_STAGES)[number][0]
 type ToolbarTrack = FoldableTrack | 'work-in'
-/** How many of `FOLD_STAGES` apply. */
-type ToolbarStep = number
+/** Which fold order the toolbar follows, and how many of its stages apply. */
+type ToolbarStep = { readonly stages: readonly FoldStage[]; readonly step: number }
 
 const WIDE_TRACKS_WITH_OWN_MEASURE = new Set(['permissions', 'mode', 'context'])
 const trackToken = (track: string, size: 'wide' | 'folded' | 'tight'): string =>
@@ -186,8 +209,10 @@ const toolbarStepper = (toolbar: HTMLElement): ((width: number) => ToolbarStep) 
       // the two. Counted at the floor it will truncate to, the folder yields
       // first and the controls after it keep the places they have live.
       const floor = px(style.getPropertyValue('--hd-composer-track-work-in-folded'), style)
+      const whole = width
       for (const word of track.querySelectorAll<HTMLElement>('[data-composer-yields]'))
         width -= Math.max(0, word.getBoundingClientRect().width - floor)
+      measuredWidths.set('work-in-yields', whole - width)
     }
     track.style.flexShrink = previousShrink
     if (trackName === 'permissions') {
@@ -207,12 +232,34 @@ const toolbarStepper = (toolbar: HTMLElement): ((width: number) => ToolbarStep) 
         measuredWidths.set('permissions-fitted', width)
       }
     }
+    if (trackName === 'agent') {
+      // What the agent's mark, name and chevron take, without the fixed place
+      // kept so a longer name does not move the row. A fitted track measures
+      // only that; its whole place stays as last read.
+      if (track.hasAttribute('data-fitted')) {
+        measuredWidths.set('agent-fitted', width)
+        continue
+      }
+      const trigger = track.querySelector<HTMLElement>('button')
+      if (trigger && trigger.firstElementChild) {
+        const inset = getComputedStyle(trigger)
+        const words = document.createRange()
+        words.setStartBefore(trigger.firstElementChild)
+        words.setEndAfter(trigger.lastElementChild!)
+        measuredWidths.set('agent-fitted', Math.min(width, words.getBoundingClientRect().width + px(inset.paddingLeft) + px(inset.paddingRight)))
+      }
+    }
     if (trackName === 'model') {
       // What the model's words take, without the place kept for longer names.
       // A fitted track measures only that; its full place stays as last read.
-      const words = document.createRange()
-      words.selectNodeContents(track)
-      measuredWidths.set('model-fitted', Math.min(width, words.getBoundingClientRect().width))
+      // Its controls' own boxes: a range over the track's contents measured
+      // nothing past the wrapper with no box of its own, so the fitted model
+      // was counted some 50px short and the folder's name paid for it.
+      const controls = [...track.querySelectorAll<HTMLElement>('button')].map((control) => control.getBoundingClientRect())
+      const words = controls.length > 0
+        ? Math.max(...controls.map((box) => box.right)) - Math.min(...controls.map((box) => box.left))
+        : width
+      measuredWidths.set('model-fitted', Math.min(width, words))
       if (track.hasAttribute('data-fitted')) continue
     }
     measuredWidths.set(trackName, width)
@@ -241,17 +288,34 @@ const toolbarStepper = (toolbar: HTMLElement): ((width: number) => ToolbarStep) 
     const value = style.getPropertyValue(trackToken(track, size))
     return value.trim() ? px(value, style) : undefined
   }
-  return (width) => {
+  // The permission kind word is a label, and a label never costs the folder
+  // its name: while the word is drawn the folder counts whole ("No folder"
+  // read "N…" beside "Permissions Workspace write", blind test round 23).
+  const kindWordAt = (stages: readonly FoldStage[]): number =>
+    stages.findIndex(([track, size]) => track === 'permissions' && size === 'fitted')
+  const yields = measuredWidths.get('work-in-yields') ?? 0
+  const stepIn = (stages: readonly FoldStage[], width: number): number => {
+    const kindWord = kindWordAt(stages)
     const widths = new Map(wideWidths)
     let step = 0
-    for (const [track, size] of foldStages(layout)) {
-      if (width >= total(widths)) break
+    for (const [index, [track, size]] of stages.entries()) {
+      if (width >= total(widths) + (index <= kindWord ? yields : 0)) break
       if (widths.has(track)) widths.set(track, size === 'fitted'
         ? Math.min(widths.get(track)!, measuredWidths.get(`${track}-fitted`) || widths.get(track)!)
         : sized(track, size) ?? sized(track, 'folded') ?? widths.get(track)!)
       step += 1
     }
     return step
+  }
+  return (width) => {
+    const stages = foldStages(layout)
+    const step = stepIn(stages, width)
+    // The mode gave up its word for the kind word, and the kind word went
+    // anyway: fold in the order that keeps the mode's word instead.
+    if (stages === DRAFT_FOLD_STAGES && step > kindWordAt(stages)) {
+      return { stages: DRAFT_FOLD_STAGES_KEEPING_MODE, step: stepIn(DRAFT_FOLD_STAGES_KEEPING_MODE, width) }
+    }
+    return { stages, step }
   }
 }
 
@@ -276,12 +340,12 @@ export const useNarrowToolbar = (name: ToolbarTrack): {
   }, [menu])
   // A step, not a width: set on every frame of a resize, a width would draw
   // the control again on every frame; a step only when one is crossed.
-  const [step, setStep] = useState<ToolbarStep>(0)
+  const [step, setStep] = useState<ToolbarStep>({ stages: foldStages(layout), step: 0 })
   useEffect(() => {
     if (!toolbar) return
     const update = () => {
       const next = toolbarStepper(toolbar)(contentBoxWidth(toolbar))
-      setStep(next)
+      setStep((current) => current.stages === next.stages && current.step === next.step ? current : next)
     }
     update()
     const resizeObserver = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(([entry]) => {
@@ -305,7 +369,10 @@ export const useNarrowToolbar = (name: ToolbarTrack): {
       window.removeEventListener('resize', onViewportResize)
     }
   }, [toolbar, layout])
-  const applied = menu ? [] : foldStages(layout).slice(0, step).filter(([track]) => track === name)
+  // A step read before the conversation started (or ended) counts in this
+  // layout's own order until the next read.
+  const stages = (layout === 'live') === (step.stages === FOLD_STAGES) ? step.stages : foldStages(layout)
+  const applied = menu ? [] : stages.slice(0, step.step).filter(([track]) => track === name)
   return { ref, folded: applied.some(([, size]) => size !== 'fitted'), tight: applied.some(([, size]) => size === 'tight'), fitted: applied.some(([, size]) => size === 'fitted') }
 }
 
@@ -1390,7 +1457,7 @@ export const AgentControl = () => {
   const store = useStore()
   const shell = useShell()
   const snapshot = useSnapshot()
-  const { ref, folded, tight } = useNarrowToolbar('agent')
+  const { ref, folded, tight, fitted } = useNarrowToolbar('agent')
   const session = useActiveSession()
   const seated = useSeatAgent(session)
   const attachmentsHintText = useSeatAttachmentsHint(session, seated !== null)
@@ -1452,7 +1519,7 @@ export const AgentControl = () => {
     runtimeLabel(entry, snapshot.runtimes, snapshot.accountsByRuntime, snapshot.accountPrefs, snapshot.hideAccountAddresses)
 
   return (
-    <ComposerTrack name="agent" folded={folded} tight={tight}>
+    <ComposerTrack name="agent" folded={folded} tight={tight} contentSized={fitted && !folded} fitted={fitted && !folded}>
       <InToolbar refer={ref}>
         <Popover
           fullWidth

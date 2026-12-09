@@ -21,6 +21,26 @@ test('permission modes keep their chosen label in draft and live composers', asy
   }
 })
 
+// A new conversation at the composer width of a 1280px window with its side
+// panel open showed the permission chip's shield alone, though the row had
+// room for its words (blind test round 23). A short level reads its kind word
+// and value there; a long one keeps its value. The agent keeps its name.
+test('a new conversation in a 1280px window names its permission and its agent', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1600 })
+  await page.goto('/preview.html?composer-slots&isolate')
+  const rows = page.locator('[data-window-1280-case] [data-slot="composer-tools"]')
+  await expect(rows).toHaveCount(2)
+  const [short, long] = [rows.nth(0), rows.nth(1)]
+  await expect(short.locator('[data-composer-kind]')).toBeVisible()
+  await expect(short.locator('[data-composer-track="permissions"] [data-slot="text"][data-role="row"]')).toHaveText('Auto')
+  await expect(long.locator('[data-composer-kind]')).toHaveCount(0)
+  await expect(long.locator('[data-composer-track="permissions"] [data-slot="text"][data-role="row"]')).toHaveText('Workspace write')
+  for (const row of [short, long]) {
+    await expect(row.locator('[data-composer-track="agent"] [data-slot="text"]')).toHaveText('Agent')
+    expect(await row.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
+  }
+})
+
 const aligned = (page: Page, width: string, layout: 'draft' | 'live') => page.evaluate(({ width, layout, shapes, slots }) => {
   const testedSlots = layout === 'draft' ? slots : slots.filter((slot) => slot !== 'work-in')
   const positions: Record<string, number[]> = Object.fromEntries(testedSlots.map((slot) => [slot, []]))
@@ -93,7 +113,10 @@ const boxGeometry = (page: Page) => page.evaluate(() => {
 })
 
 type ComposerWidth = keyof typeof expectedFolds
-type FoldState = { folded: readonly string[]; tight: readonly string[] }
+// `fitted` is the stage before a fold: the permission chip's kind word or the
+// spare room a name keeps has gone, and the value still shows (round 23: the
+// draft's kind word was never drawn, and folds alone could not say so).
+type FoldState = { folded: readonly string[]; tight: readonly string[]; fitted?: readonly string[] }
 type FoldLayouts = Record<'draft' | 'live', FoldState>
 
 const foldsMatch = (page: Page, width: ComposerWidth) => page.evaluate(({ width, shapes, slots, expected }) => {
@@ -110,7 +133,9 @@ const foldsMatch = (page: Page, width: ComposerWidth) => page.evaluate(({ width,
       if (!track) return slot === 'mode' && shape === 'Assistant C'
       const shouldFold = expectedFolded.includes(slot as never)
       const shouldTight = shapeFolds.tight.includes(slot as never)
+      const shouldFit = shapeFolds.fitted?.includes(slot as never) ?? track.hasAttribute('data-fitted')
       return track.hasAttribute('data-folded') === shouldFold && track.hasAttribute('data-tight') === shouldTight
+        && track.hasAttribute('data-fitted') === shouldFit
     })
   }))
 }, { width, shapes, slots, expected: expectedFolds })

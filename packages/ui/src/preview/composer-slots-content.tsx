@@ -33,6 +33,12 @@ const optionsFor = (shape: number): ConfigOption[] => {
       choices: [{ value: 'manual', label: 'Manual' }, { value: 'accept-edits', label: 'Accept edits' }, { value: 'plan', label: 'Plan' }, { value: 'auto', label: 'Auto' }],
     }, model, reasoning]
     case 6: return [mode, model, reasoning, tier, fast, permissions, other]
+    case 7:
+    case 8: return [{
+      ...mode, category: '_permissions', description: 'Session permission mode', currentValue: shape === 7 ? 'auto' : 'workspace-write',
+      collaboration: { planValue: 'plan', actValue: 'auto' },
+      choices: [{ value: 'manual', label: 'Manual' }, { value: 'workspace-write', label: 'Workspace write' }, { value: 'plan', label: 'Plan' }, { value: 'auto', label: 'Auto' }],
+    }, { ...model, currentValue: 'model-g', choices: [{ value: 'model-g', label: 'Model G-6.2' }] }, { ...reasoning, currentValue: 'medium', choices: [{ value: 'medium', label: 'Medium' }] }, other]
     default: return [mode, model, reasoning, permissions, other]
   }
 }
@@ -40,7 +46,7 @@ const optionsFor = (shape: number): ConfigOption[] => {
 const SHAPES = ['Assistant A', 'Assistant B', 'Assistant C', 'Assistant D'] as const
 
 const SlotToolbar = ({ shape, live, extensionAction = false, contentBoxProbe = false, noFolder = false }: { shape: number; live: boolean; extensionAction?: boolean; contentBoxProbe?: boolean; noFolder?: boolean }) => {
-  const name = shape === 5 ? 'Assistant E' : shape === 6 ? 'Assistant F' : SHAPES[shape] ?? 'Assistant'
+  const name = shape === 5 ? 'Assistant E' : shape === 6 ? 'Assistant F' : shape >= 7 ? 'Agent' : SHAPES[shape] ?? 'Assistant'
   const runtime = { id: runtimeId(`preview-${shape}`), name, capabilities: { metered: false }, presentation: { name } } as unknown as RuntimeInfo
   const key = sessionKey(runtime.id, sessionId(`composer-slots-${shape}`))
   const options = optionsFor(shape).map(option => contentBoxProbe && option.type === 'select' && ['mode', '_permissions'].includes(option.category ?? '')
@@ -128,6 +134,21 @@ const NoFolderCase = () => (
   </section>
 )
 
+/*
+ * A new conversation at the composer width of a 1280px window with the side
+ * panel open, the window a blind tester used (round 23): the chip showed its
+ * shield alone there. A short level reads "Permissions Auto"; a long one
+ * keeps its value. The agent keeps its name in both.
+ */
+export const WINDOW_1280_COMPOSER = 672
+const Window1280Case = () => (
+  <section data-window-1280-case className="grid gap-1 max-w-full" style={{ width: WINDOW_1280_COMPOSER }}>
+    <h3 className="text-sm font-medium">A 1280px window with its side panel — new conversation</h3>
+    <SlotToolbar shape={7} live={false} noFolder />
+    <SlotToolbar shape={8} live={false} noFolder />
+  </section>
+)
+
 const EmptyMoreCase = () => (
   <section data-empty-more-case className="grid w-(--hd-composer-slots-preview-narrow) max-w-full gap-1">
     <h3 className="text-sm font-medium">Empty slots</h3>
@@ -186,5 +207,6 @@ export const ComposerSlotsContent = () => (
       <ComposerWidthExtensionCase />
       <EmptyMoreCase />
       <NoFolderCase />
+      <Window1280Case />
     </div>
 )
