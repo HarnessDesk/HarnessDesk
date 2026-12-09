@@ -123,6 +123,8 @@
 
 .nav {
   display: flex;
+  /* A narrow panel moves the actions to a second row rather than past its edge. */
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
   padding: 4px 8px;
@@ -135,10 +137,17 @@
   flex: 1;
 }
 
+/* The note editor: the note takes the whole row and its three buttons the
+   row below, so a narrow panel never squeezes the words to a sliver. */
+.nav[data-note-editor] > span {
+  flex-basis: 100%;
+}
+
 /* The tip and the picked lines' actions share one row, as tall as the taller,
    so swapping one for the other never moves the lines below. */
 .slot {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .slot > * {

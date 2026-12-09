@@ -332,7 +332,7 @@ const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = tru
         )
       })()}
       {quote?.addNote && noting !== null && (
-        <div className={styles.nav}>
+        <div className={styles.nav} data-note-editor="">
           <span>
             <Textarea
               aria-label="Note for the agent"
