@@ -672,8 +672,11 @@ export const ModelControl = () => {
   const agentName = useRuntime()?.presentation.name
   const slots = optionsBySlot(all)
   const stale = useStaleDefaults('model')
-  // A model picked from the catalogue while this folder's list is still being read (below).
-  const [earlyPick, setEarlyPick] = useState<string | null>(null)
+  // A model picked from the catalogue while this folder's list is still being read (below). It belongs to the
+  // folder and agent it was picked for: another folder starts with nothing picked.
+  const [picked, setEarlyPick] = useState<{ readonly where: string; readonly id: string } | null>(null)
+  const where = `${runtime ?? ''}\n${snapshot.workspace?.path ?? ''}`
+  const earlyPick = picked?.where === where ? picked.id : null
   const models = slots.model.filter((option) => option.category === 'model')
   const levels = slots.model.filter((option) => option.category === 'thought_level')
   // A faster lane for the model — chosen here, beside what it speeds up, and
@@ -750,7 +753,7 @@ export const ModelControl = () => {
                     icon={<ModelMark model={`${one.id} ${one.displayName}`} agent={agent} size={14} />}
                     label={one.displayName}
                     title="Applies to the next conversation once the list for this folder arrives."
-                    onSelect={() => { setEarlyPick(one.id); void store.setOption('model', one.id) }}
+                    onSelect={() => { setEarlyPick({ where, id: one.id }); void store.setOption('model', one.id) }}
                   />
                 ))}
                 {runtime && (

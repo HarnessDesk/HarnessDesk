@@ -323,6 +323,26 @@ it('offers the known models while the folder’s list is read, and a pick does n
   expect(container.querySelector('[data-composer-track="model"] button')!.textContent).toContain('Small model')
 })
 
+it('forgets an early pick when the folder changes, so another folder starts with nothing picked', async () => {
+  const models = [
+    { id: 'small', displayName: 'Small model', reasoningLevels: [], supportsImages: false },
+    { id: 'large', displayName: 'Large model', reasoningLevels: [], supportsImages: false },
+  ]
+  let state = { ...snapshot(), health: { state: 'ready' }, workspace: { path: '/work/one' }, models } as unknown as AppSnapshot
+  const listeners = new Set<() => void>()
+  const store = { subscribe: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener) }, getSnapshot: () => state, setOption: vi.fn(async () => {}) } as unknown as AppStore
+  act(() => root.render(<StoreProvider store={store}><ModelControl /></StoreProvider>))
+  const trigger = () => container.querySelector<HTMLButtonElement>('[data-composer-track="model"] button')!
+  await act(async () => { trigger().click() })
+  await act(async () => { [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')][0]!.click() })
+  expect(trigger().textContent).toContain('Small model')
+  state = { ...state, workspace: { path: '/work/two' } } as unknown as AppSnapshot
+  act(() => { for (const listener of listeners) listener() })
+  expect(trigger().textContent).not.toContain('Small model')
+  await act(async () => { trigger().click() })
+  expect([...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].map((row) => row.textContent)).toEqual(['Small model', 'Large model', 'Manage models…'])
+})
+
 it('names a saved pick over the default while waiting', () => {
   draw(false, {
     health: { state: 'ready' },
