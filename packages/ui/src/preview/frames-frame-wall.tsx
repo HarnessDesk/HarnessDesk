@@ -22,7 +22,7 @@ import { sidebarGeometryFixture } from './sidebar-geometry-fixture'
 import { runTeamStore, equivalentRunFixture, type RunScene } from './run-view-fixture'
 import { sidebarStructureFixture } from './sidebar-structure-fixture'
 import { useEffect, useMemo, useState } from 'react'
-import { approvalId, contributionId, pluginInstanceId, GLOBAL_SCOPE, itemId, runtimeId, sessionKey, turnId, type AcpRegistryAgentInfo, type CapabilityContribution, type UiContribution, type UiBlock, type AgentItem, type BackgroundTask, type ConfigOption, type HostMethodName, type Turn, type RuntimeId } from '@harnessdesk/protocol'
+import { approvalId, contributionId, pluginInstanceId, GLOBAL_SCOPE, itemId, runtimeId, sessionKey, turnId, type AcpRegistryAgentInfo, type CapabilityContribution, type UiContribution, type UiBlock, type AgentItem, type BackgroundTask, type ConfigOption, type HostMethodName, type LedgerReport, type Turn, type RuntimeId } from '@harnessdesk/protocol'
 import { installPanelComponent } from '../slots/PanelBlocks'
 
 installPanelComponent()
@@ -460,6 +460,22 @@ export const FrameWall = () => {
       }) as typeof next.transport.request
     }
 
+    // A desk's first read of the transcripts, partway (blind test round 11,
+    // G12): `window` has read back past the last 30 days, so their figures
+    // show while the older history is read; `start` has counted nothing yet.
+    const firstRead = destination === 'dashboard' ? query.get('frame-first-read') : null
+    if (firstRead === 'window' || firstRead === 'start') {
+      const request = next.transport.request.bind(next.transport)
+      next.transport.request = (async (method, params) => {
+        const report = await request(method, params as never)
+        if (method !== 'usage/ledger') return report
+        const days = (params as { days: number }).days
+        if (firstRead === 'start') return { ...report as LedgerReport, scannedAt: null, daily: [], rows: [], totalCost: null, totalTokens: 0, totals: undefined }
+        return { ...report as LedgerReport, scannedAt: null, ...(days <= 30 ? { windowRead: true } : {}) }
+      }) as typeof next.transport.request
+      Object.assign(next.getSnapshot(), { scan: { running: true, filesDone: firstRead === 'start' ? 0 : 940, filesTotal: 7115,
+        bytesDone: 0, bytesTotal: 0, startedAt: Date.now() - 60_000, finishedAt: null, error: null } })
+    }
     if (destination === 'dashboard' && query.get('frame-fix9-silent') === '1') {
       Object.assign(snapshot, { accountsByRuntime: Object.fromEntries(snapshot.runtimes.map(info => [info.id, { accounts: [], signInMethods: [] }])) })
     }

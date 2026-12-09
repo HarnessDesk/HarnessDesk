@@ -177,6 +177,16 @@ export class Ledger {
   readonly #turnRuntimes: ReadonlySet<string>
   readonly #deskTurnRuntimes: ReadonlySet<string>
   #progress: ScanProgress = IDLE
+  /**
+   * How far back a running scan has read every transcript, newest first:
+   * every file this pass found that was touched after this moment is
+   * counted, and the remote sources have answered. A file is only ever
+   * appended to, so nothing in a file last touched before a window began
+   * can fall inside it, and that window's figures are final before the
+   * scan ends (`LedgerReport.windowRead`). Null until the remote sources
+   * have settled, and outside a scan.
+   */
+  #readThrough: number | null = null
   #scanning: Promise<void> | null = null
   #warmed: Promise<void> | null = null
   readonly #insightCache: InsightCache
@@ -645,6 +655,7 @@ export class Ledger {
     try {
       await this.#scanAll(full, startedAt)
     } finally {
+      this.#readThrough = null
       // Whatever ends this scan ends its running state: a throw after the
       // first report would otherwise leave every window reading transcripts.
       if (this.#progress.running) {
@@ -664,7 +675,9 @@ export class Ledger {
     // window told nothing would draw the empty store as "0 tokens" instead of
     // a read in progress.
     this.#report({ ...IDLE, running: true, startedAt })
-    const remoteSync = this.#syncRemote()
+    this.#readThrough = null
+    let remoteSettled = false
+    const remoteSync = this.#syncRemote().finally(() => { remoteSettled = true })
     let targets: ScanTarget[] = []
     let discoveryFailures = 0
     try {
@@ -745,6 +758,7 @@ export class Ledger {
       }
       filesDone += 1
       bytesDone += target.size
+      if (remoteSettled) this.#readThrough = pending[filesDone]?.mtime ?? Number.NEGATIVE_INFINITY
       // Reporting every file is noisy on a first run of three hundred; every
       // twentieth, and always the last, keeps a progress bar honest and cheap.
       // A second without a report is also one: a single transcript can be
@@ -766,6 +780,7 @@ export class Ledger {
     }
 
     await remoteSync
+    this.#readThrough = null
     this.#store.setMeta('scannedAt', String(this.#now()))
     // A scan just reached its own end, having read every pending target this
     // pass found (a fresh cursor for every file the migration's reset left
@@ -1133,6 +1148,7 @@ export class Ledger {
 
     const totalTurnsKnown = this.#turnsIfKnown(allRuntimes, totals.turns)
     const scannedAt = Number(this.#store.meta('scannedAt') ?? '')
+    const windowRead = this.#progress.running && this.#readThrough !== null && this.#readThrough < from
     return {
       days,
       currency: 'USD',
@@ -1147,6 +1163,7 @@ export class Ledger {
       daily: [...daily.values()].sort((a, b) => a.day - b.day),
       ...(hoursKnown.length > 0 ? { hourly } : {}),
       scannedAt: Number.isFinite(scannedAt) && scannedAt > 0 ? scannedAt : null,
+      ...(windowRead ? { windowRead: true } : {}),
       totals: {
         input: totals.input,
         output: totals.output,

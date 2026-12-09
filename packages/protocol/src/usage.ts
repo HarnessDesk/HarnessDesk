@@ -428,6 +428,12 @@ export interface LedgerReport {
   /** When the scan behind these figures last completed. */
   readonly scannedAt: number | null
   /**
+   * A first scan still running has already read every transcript that could
+   * hold a row in this window (it reads newest first), so these figures are
+   * this window's whole total, not a sum so far. Absent otherwise.
+   */
+  readonly windowRead?: true
+  /**
    * The token split for the whole window — `LedgerRow`'s six fields, summed
    * across every row rather than one group. Optional for the same reason as
    * theirs: an old report with only `totalTokens` is still valid, and this is

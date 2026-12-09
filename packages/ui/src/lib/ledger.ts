@@ -48,10 +48,12 @@ export type ChartMetric = 'cost' | 'tokens' | 'turns'
  * scanned, the store is empty and the report says 0 tokens; that zero means
  * "not read yet", and the Dashboard shows a read in progress instead. A
  * report from an earlier finished scan stays on screen while a later one
- * tops it up.
+ * tops it up. A first scan reads newest first, so once it has read back past
+ * the start of the report's window (`windowRead`) its figures are that
+ * window's total, and they show while the older history is still read.
  */
 export const ledgerStillReading = (report: LedgerReport | null, scan: { readonly running: boolean } | null | undefined): boolean =>
-  scan?.running === true && (report === null || report.scannedAt === null)
+  scan?.running === true && (report === null || (report.scannedAt === null && report.windowRead !== true))
 
 /**
  * A first read in progress that has already counted something. The scan
@@ -71,6 +73,9 @@ export const stillCountingLabel = (scan: { readonly filesDone: number; readonly 
 /** A comparison needs amounts measured on the same basis in both reports. */
 export const comparableReports = (report: LedgerReport | null, wide: LedgerReport | null, metric: ChartMetric): boolean => {
   if (!report || !wide) return false
+  // A window a first scan has finished reading is whole; the wider one it is
+  // compared with may still be a sum so far.
+  if (report.windowRead === true && wide.scannedAt === null && wide.windowRead !== true) return false
   if (metric === 'cost') return report.totalCost !== null && wide.totalCost !== null
     && !report.coverage.unpriced && !wide.coverage.unpriced && report.currency === wide.currency
     && report.provenance !== 'unknown' && report.provenance === wide.provenance

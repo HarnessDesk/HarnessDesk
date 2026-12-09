@@ -1408,3 +1408,31 @@ test('a first scan reads the newest transcripts first, so recent days are counte
     assert.equal(todayAtFirstReport, 12, 'today was counted before the history behind it')
   } finally { ledger.close() }
 })
+
+test('a first scan says a window is whole once it has read back past the window’s start', async () => {
+  const dir = scratch()
+  const root = join(dir, 'projects', 'p')
+  mkdirSync(root, { recursive: true })
+  const now = new Date(2026, 8, 22, 12).getTime()
+  const old = new Date(now - 200 * DAY_MS)
+  const line = (id: string, at: Date) => `${JSON.stringify({ type: 'assistant', timestamp: at.toISOString(), cwd: '/tmp/project', message: { id, model: 'm', usage: { input_tokens: 10, output_tokens: 2 } } })}\n`
+  for (let index = 0; index < 30; index++) {
+    const path = join(root, `a${String(index).padStart(2, '0')}.jsonl`)
+    writeFileSync(path, line(`old-${index}`, old))
+    utimesSync(path, old, old)
+  }
+  writeFileSync(join(root, 'z.jsonl'), line('today', new Date(2026, 8, 22, 9)))
+  let firstReport: { readonly month: boolean; readonly year: boolean; readonly monthTokens: number | null } | undefined
+  const ledger: Ledger = new Ledger({ stateDir: dir, databasePath: join(dir, 'usage.sqlite'), corpora: [{ runtime: 'claude-code', kind: 'claude', root: join(dir, 'projects') }], now: () => now,
+    onProgress: ({ running, filesDone }) => {
+      if (!running || filesDone === 0 || firstReport !== undefined) return
+      const month = ledger.query({ days: 30, groupBy: 'runtime' })
+      const year = ledger.query({ days: 365, groupBy: 'runtime' })
+      firstReport = { month: month.windowRead === true, year: year.windowRead === true, monthTokens: month.totalTokens }
+    } })
+  try {
+    await ledger.scan()
+    assert.deepEqual(firstReport, { month: true, year: false, monthTokens: 12 }, 'the last thirty days are whole while last year is still being read')
+    assert.equal(ledger.query({ days: 30, groupBy: 'runtime' }).windowRead, undefined, 'a finished scan says so with scannedAt instead')
+  } finally { ledger.close() }
+})

@@ -181,7 +181,8 @@ export const OverviewStrip = ({
   const counting = reading && ledgerCountedSoFar(ledger, { running: true })
   if (reading && !counting) {
     const pending = (id: 'value' | 'tokens', label: string) => ({ id, label, value: '—',
-      caption: <Text role="meta">Reading transcripts…</Text>, title: `${label} — still reading the transcripts`,
+      caption: <Text role="meta">Reading transcripts…{progress && progress.filesTotal > 0 ? ` ${progress.filesDone.toLocaleString()} of ${progress.filesTotal.toLocaleString()} files` : ''}</Text>,
+      title: `${label} — still reading the transcripts; the last ${range} days show as soon as they are read, newest first`,
       selected: metric === id, run: () => onMetricChange(id) })
     return <DashboardOverviewStats paid={{
       value:currentPaid.amount === null ? '—' : formatMoney(currentPaid.amount, currentPaid.currency ?? 'USD'),
@@ -209,7 +210,7 @@ export const OverviewStrip = ({
     caption:currentPaid.amount === null ? <CaptionLink onClick={linkFor(reports[0]?.runtime)}>Set plan prices</CaptionLink> : paidCaption,
   }} measures={counting ? measures.map(measure => ({ ...measure, value: 'Counting…', trend: undefined,
     caption: <Text role="meta">{stillCountingLabel(progress)}</Text>,
-    title: `${measure.label} — still reading the transcripts; the total shows when the read finishes` })) : measures} />
+    title: `${measure.label} — still reading the transcripts; the total shows once the last ${range} days are read, newest first` })) : measures} />
 }
 
 /** A caption's own actionable half — plain text everywhere else, an inline link only where it does something. */
