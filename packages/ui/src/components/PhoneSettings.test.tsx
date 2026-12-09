@@ -532,3 +532,24 @@ it('says, as the last phone is removed, that the apps switch goes off with it', 
   press('Remove', two.box)
   expect(removeDialog()?.textContent).not.toContain(REMOVE_LAST_TURNS_OFF)
 })
+
+// Blind test round 16: the phone's steps say Show code, and with Mobile off the
+// page had no such step. It has one now, which says it turns Mobile on.
+it('with Mobile off, Add a phone offers to turn Mobile on and show the code, in one press', async () => {
+  const store = previewStore({ features: { lead: false, mobile: false } })
+  const turnOn = vi.spyOn(store, 'setFeature')
+  vi.spyOn(store.phone, 'refresh').mockImplementation(async () => { const next = { ...linked, pending: [] }; store.phone.changed({ method: 'phone/changed', params: next }); return next })
+  const pairing = vi.spyOn(store.phone, 'pairing').mockResolvedValue(code(Date.now() + 600_000))
+  const box = await openPage(store)
+  // Nothing is turned on by opening the page.
+  expect(turnOn).not.toHaveBeenCalled()
+  expect(box.textContent).toContain('Mobile is off.')
+  const button = [...box.querySelectorAll('button')].find(b => b.textContent === 'Turn on Mobile and show code')!
+  expect(button).toBeDefined()
+  await act(async () => { button.click() })
+  await act(async () => {})
+  expect(turnOn).toHaveBeenCalledWith('mobile', true)
+  expect(pairing).toHaveBeenCalledTimes(1)
+  expect([...box.querySelectorAll('button')].some(b => b.textContent === 'New code')).toBe(true)
+  expect(box.textContent).not.toContain('Turn on Mobile and show code')
+})

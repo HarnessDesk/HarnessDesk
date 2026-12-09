@@ -28,6 +28,15 @@ for (const feature of ['phone', 'lead'] as const) test(`${feature} stays discove
     await expect(page.getByText('The Lead could not complete that action.', { exact: true })).toHaveCount(0)
   }
 })
+test('Mobile off still offers the pairing step, which turns Mobile on and shows the code', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 640 })
+  await page.goto('/preview.html?frame-wall=settings&frame-section=phone&frame-features=off')
+  const toggle = page.getByRole('switch', { name: 'Enable Mobile', exact: true })
+  await expect(toggle).not.toBeChecked()
+  await page.getByRole('button', { name: 'Turn on Mobile and show code', exact: true }).click()
+  await expect(toggle).toBeChecked()
+  await expect(page.getByRole('img', { name: 'Pairing code', exact: true })).toBeVisible()
+})
 test('feature problem fences switches and repair follows its acknowledged off state', async ({ page }) => {
   await page.goto('/preview.html?frame-wall=settings&frame-section=phone&frame-features=problem')
   const toggle = page.getByRole('switch', { name: 'Enable Mobile', exact: true })

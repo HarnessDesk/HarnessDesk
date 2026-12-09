@@ -22,8 +22,8 @@ export const FeatureSettings = ({ feature }: { readonly feature: DeskFeature }) 
     <Rows><Row title={`Enable ${label}`} titleChip={<Chip tone={features?.problem ? 'warning' : 'neutral'}><span role="status">{features?.problem ? 'Needs repair' : busy ? target === true ? 'Starting…' : target === false ? 'Stopping…' : 'Repairing…' : features ? features[feature] ? 'On' : 'Off' : 'Loading…'}</span></Chip>} desc={feature === 'lead'
       ? 'Let the Lead coordinate work on this desk. Turning it off stops Lead work; its history is kept.'
       : features?.mobile ? 'Connect phones to this desk. Turning it off disconnects phones; their pairings are kept.'
-        // Off, the page shows nothing else, so the row says what turning it on leads to.
-        : 'Connect phones to this desk. Turn it on to show a pairing code for the phone. Turning it off later disconnects phones; their pairings are kept.'}
+        // Off, the page's Add a phone row says what turning it on leads to.
+        : 'Connect phones to this desk. Turning it off later disconnects phones; their pairings are kept.'}
       control={<Switch ref={enable} aria-label={`Enable ${label}`} checked={features?.[feature] ?? false} aria-busy={busy} disabled={busy || !features || !!features.problem}
         onCheckedChange={enabled => { setTarget(enabled); void run(() => store.setFeature(feature, enabled)) }} />} /></Rows>
     {!features && !error && <Banner>Loading feature settings…</Banner>}

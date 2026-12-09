@@ -280,9 +280,20 @@ const usePhone = () => {
   return { store, state, screen, error, setError, busy, pairing, setPairing, run, generation }
 }
 
-const EnabledPhoneSettingsSection = () => {
+const EnabledPhoneSettingsSection = ({ codeAsked = false, onCodeAsked }: {
+  /** Mobile was just turned on from the pairing row to show a code: show it once the link is up. */
+  readonly codeAsked?: boolean
+  readonly onCodeAsked?: () => void
+}) => {
   const { store, state, screen, error, setError, busy, pairing, setPairing, run, generation } = usePhone(), active = useDestinationActive()
   const [turning, setTurning] = useState<boolean | null>(null)
+  useEffect(() => {
+    if (!codeAsked || !state.enabled || busy) return
+    onCodeAsked?.()
+    void run(async () => setPairing(await store.phone.pairing()))
+    // `run` and `setPairing` are this render's; the ask is answered once, when the link is up.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [codeAsked, state.enabled, busy, store])
   // Reads, unlike actions, never hold the page busy: the screen state waits on macOS's grants and can take seconds,
   // and a read still out must not disable what can already be pressed. A reset (the link went away, Mobile turned
   // off and on) discards whatever was in flight, so the page reads again in the new generation rather than keep
@@ -329,10 +340,38 @@ export const PhoneAsk = () => {
   </ConfirmDialog>
 }
 
+/**
+ * Mobile off, the page still has the step a phone's own instructions name —
+ * Add a phone, Show code — rather than nothing to find (blind test round 16:
+ * the phone said Show code, and the page had none until Mobile was on). The
+ * one button says it turns Mobile on: pressing it is the same explicit choice
+ * as the Enable Mobile switch above, made where the person was looking, and
+ * the code follows once the link is up.
+ */
+const MobileOffPairing = ({ onAsked }: { readonly onAsked: () => void }) => {
+  const store = useStore()
+  const [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null)
+  const turnOn = async () => {
+    setBusy(true); setError(null)
+    try { await store.setFeature('mobile', true); onAsked() }
+    catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)) }
+    finally { setBusy(false) }
+  }
+  return <Section title="Add a phone">
+    {error && <Banner role="alert" tone="warning">{error}</Banner>}
+    <Rows>
+      <Row title="Pairing code" desc="Mobile is off. Turning it on lets phones connect to this desk, and shows a code that works once, for ten minutes."
+        control={<Button variant="outline" disabled={busy} aria-busy={busy} onClick={() => void turnOn()}>Turn on Mobile and show code</Button>} />
+    </Rows>
+  </Section>
+}
+
 export const PhoneSettingsSection = () => {
   const { features } = useSnapshot()
+  const [codeAsked, setCodeAsked] = useState(false)
   return <><FeatureSettings feature="mobile" />
-    {features?.mobile && !features.problem && <EnabledPhoneSettingsSection />}
+    {features && !features.mobile && !features.problem && <MobileOffPairing onAsked={() => setCodeAsked(true)} />}
+    {features?.mobile && !features.problem && <EnabledPhoneSettingsSection codeAsked={codeAsked} onCodeAsked={() => setCodeAsked(false)} />}
     <HarnessDeskMobileSection />
   </>
 }
