@@ -97,7 +97,7 @@ test('a diff that takes notes says how to add one', async ({ page }) => {
   await expect(pane.getByText('2 lines', { exact: true })).toBeVisible()
   expect((await line.boundingBox())!.y).toBe(before)
   await expect(pane.getByRole('button', { name: 'Quote in message' })).toHaveAttribute('title', /as a quote/)
-  await expect(pane.getByRole('button', { name: 'Add note…' })).toHaveAttribute('title', /Notes wait until you send them/)
+  await expect(pane.getByRole('button', { name: 'Add note…' })).toHaveAttribute('title', /Pins a note to these lines/)
   await pane.getByRole('button', { name: 'Clear' }).click()
   await expect(tip).toBeVisible()
   await expect(tip).not.toHaveAttribute('data-yielding')

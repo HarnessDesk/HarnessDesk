@@ -145,6 +145,19 @@ describe('the visible way in to a line note (blind test round 2, G4)', () => {
     press(named('Add note')!)
     expect(addNote).toHaveBeenCalledWith('src/cart.js:1–3\n```diff\n const a = 1\n-const b = 2\n+const b = 3\n const c = 4\n```\n', 'Simplify')
   })
+
+  it('sends the note from its own editor, as the filled button (blind test round 24)', () => {
+    const addNote = vi.fn(), sendNote = vi.fn()
+    act(() => root.render(<DiffView diff={diff} quote={{ path: 'src/cart.js', send: vi.fn(), addNote, sendNote }} />))
+    press(pick('Add a note on line 2'))
+    type('Use a constant')
+    const send = named('Send note to agent')!
+    expect(send.getAttribute('data-variant')).toBe('default')
+    expect(named('Add note')!.getAttribute('data-variant')).toBe('outline')
+    press(send)
+    expect(sendNote).toHaveBeenCalledWith('src/cart.js:2\n```diff\n+const b = 3\n```\n', 'Use a constant')
+    expect(addNote).not.toHaveBeenCalled()
+  })
 })
 
 describe('the line-note tip (blind test round 4, G4)', () => {
@@ -254,7 +267,11 @@ describe('the line-note tip (blind test round 4, G4)', () => {
   it('says what Quote in message and Add note… each do', () => {
     drawIn(fakeStore().store)
     press(pick('Quote line 2'))
-    expect(named('Quote in message')!.title).toBe('Put these lines in your message as a quote, to ask about them now')
-    expect(named('Add note…')!.title).toBe('Write what should change here. Notes wait until you send them to the agent.')
+    expect(named('Quote in message')!.title).toBe('Puts these lines in your next message as a quote')
+    expect(named('Add note…')!.title).toBe('Pins a note to these lines for the agent')
+    // They read alike as words, so each carries its own glyph (blind test round 24).
+    const glyph = (label: string) => named(label)!.querySelector('svg')?.getAttribute('class')
+    expect(glyph('Quote in message')).toBeTruthy()
+    expect(glyph('Quote in message')).not.toBe(glyph('Add note…'))
   })
 })

@@ -3,8 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { allItems, currentTurn, type GitFileStatus, type GitStatus } from '@harnessdesk/protocol'
 
 import { handOverToComposer } from '../lib/compose'
-import { lineNotes } from '../lib/line-notes'
-import { LineNotes } from './LineNotes'
+import { LineNotes, useLineNoteTarget } from './LineNotes'
 import { landedEdits, useWorkingTree } from '../lib/tree-refresh'
 import { branchFailed, branchFiles, committedStatus, COMMITTED_FAILED, COMMITTED_TITLE, useBranchChanges } from '../lib/branch-changes'
 import { takeChangesReveal, useChangesReveal } from '../lib/changes-reveal'
@@ -518,7 +517,7 @@ const Changes = ({
   }
   /** Notes go to this conversation's agent, and only for its own folder's diff. */
   const noteKey = session && ownTurn ? sessionKey : null
-  const noteTo = noteKey ? { addNote: (quoted: string, note: string) => lineNotes.add(noteKey, quoted, note) } : {}
+  const noteTo = useLineNoteTarget(noteKey)
   const revise = (path: string): void => toComposer(`Please revise your change to ${path}: `)
   const absolute = (path: string): string => (path.startsWith('/') || !root ? path : `${root}/${path}`)
   /** A status path is relative to the repository's top, which the session's folder may be below. */

@@ -15,8 +15,7 @@ import type { EditorLineTarget } from './state'
 
 type NoteSpan = { readonly side: 'old' | 'new'; readonly first: number; readonly last: number }
 import { sameFileDocument } from './document'
-import { LineNotes } from '../components/LineNotes'
-import { lineNotes } from '../lib/line-notes'
+import { LineNotes, useLineNoteTarget } from '../components/LineNotes'
 
 export type FileViewMode = 'preview' | 'source' | 'changes'
 export interface FileBase {
@@ -403,10 +402,11 @@ export const FileView = (props: FileViewProps) => {
     return span && typeof state.head === 'string' ? quoteChangedLines(quotePath, state.head, content, span.side, span.first, span.last) : null
   }
   const notable = noteKey !== null && selection?.span !== undefined
-  const addNote = (note: string): void => {
+  const noteTarget = useLineNoteTarget(noteKey)
+  const addNote = (note: string, send = false): void => {
     const quoted = noteQuote()
     if (!quoted || !noteKey) return
-    lineNotes.add(noteKey, quoted, note)
+    ;(send ? noteTarget.sendNote : noteTarget.addNote)?.(quoted, note)
     setSelection(null)
   }
   /** The note gutter or ⌥⌘N picked the lines; the floating action opens on its note field. */
@@ -512,6 +512,6 @@ export const FileView = (props: FileViewProps) => {
         </Suspense>}
       {state.base?.truncated && <ToolPaneMessage>Showing the first part of a large file.</ToolPaneMessage>}
     </ToolPaneBody>
-    {keyboardHere !== false && selection && pane?.paneId && subject && <SelectionAction key={selection.noting ? 'note' : 'actions'} id={selectionId} rect={selection.rect} onAsk={() => { ask.current() }} {...(notable ? { onNote: addNote, noting: selection.noting === true } : {})} onDismiss={() => setSelection(null)} />}
+    {keyboardHere !== false && selection && pane?.paneId && subject && <SelectionAction key={selection.noting ? 'note' : 'actions'} id={selectionId} rect={selection.rect} onAsk={() => { ask.current() }} {...(notable ? { onNote: (note: string) => addNote(note), onSend: (note: string) => addNote(note, true), noting: selection.noting === true } : {})} onDismiss={() => setSelection(null)} />}
   </ToolPane>
 }

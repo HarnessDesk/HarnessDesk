@@ -12,8 +12,7 @@ import type { WorkView } from '../state/destinations'
 import { handOverToComposer } from '../lib/compose'
 import { landedEdits, useWorkingTree } from '../lib/tree-refresh'
 import { branchFailed, branchFiles, committedStatus, COMMITTED_FAILED, COMMITTED_TITLE, useBranchChanges } from '../lib/branch-changes'
-import { lineNotes } from '../lib/line-notes'
-import { LineNotes } from './LineNotes'
+import { LineNotes, useLineNoteTarget } from './LineNotes'
 
 
 /**
@@ -224,7 +223,7 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
 
   const absolute = (path: string): string => (path.startsWith('/') || !root ? path : `${root}/${path}`)
   const empty = git !== null && git.files.length === 0 && branch !== undefined && !branchFailed(branch) && branchFiles(branch).length === 0
-  const noteTo = noteKey ? { addNote: (quoted: string, note: string) => lineNotes.add(noteKey, quoted, note) } : {}
+  const noteTo = useLineNoteTarget(noteKey)
 
   /** One file's card: its header, then its hunks, each with Revise. `id` is where J, K and the index find it. */
   const fileCard = (id: string, path: string, diff: string, status: GitFileStatus['status']) => {

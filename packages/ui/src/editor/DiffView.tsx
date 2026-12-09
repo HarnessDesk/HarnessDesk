@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { Button, Textarea } from '../design'
 import { asAdditions, asRemovals, drawnWhole, parseDiff, presentDiffLines, splitByFile, type PresentedDiffLine, type WholeFile } from './diff'
 import { scriptedScrollBehavior } from '../lib/scripted-scroll'
-import { ChevronIcon, PlusIcon } from '../components/Icons'
+import { ChevronIcon, NoteIcon, PlusIcon, QuoteIcon } from '../components/Icons'
 import styles from './DiffView.module.css'
 import { DiffOptions, useDiffPreferences } from './DiffOptions'
 import { DiffFilesView } from './DiffFilesView'
@@ -100,8 +100,16 @@ export interface DiffViewProps {
      * as `send` would quote them; the caller keeps the note until it is sent.
      */
     readonly addNote?: (quoted: string, note: string) => void
+    /** Adds the note and sends it, with every note kept so far, to the agent now. */
+    readonly sendNote?: (quoted: string, note: string) => void
   }
 }
+
+/** The consequence of each line action, on hover: one asks now, the other leaves word for the agent. */
+const QUOTE_TITLE = 'Puts these lines in your next message as a quote'
+const NOTE_TITLE = 'Pins a note to these lines for the agent'
+const SEND_NOTE_TITLE = 'Sends this note, with any others on this diff, to the agent now'
+const KEEP_NOTE_TITLE = 'Keeps this note with the others until you send them to the agent'
 
 const startsAtFirstNewLine = (text: string): boolean => /^@@+ .*\+1(?:,\d+)? @@+/.test(text)
 
@@ -209,9 +217,10 @@ const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = tru
     if (!inPick) setPicked({ anchor: index, head: index })
     setNoting({ quoted, text: '' })
   }
-  const saveNote = (): void => {
+  const saveNote = (send = false): void => {
     if (!quote?.addNote || !noting?.text.trim()) return
-    quote.addNote(noting.quoted, noting.text)
+    if (send && quote.sendNote) quote.sendNote(noting.quoted, noting.text)
+    else quote.addNote(noting.quoted, noting.text)
     // A first note is the tip taken: it has nothing left to say.
     if (tip.shown) tip.dismiss()
     setPicked(null)
@@ -298,9 +307,10 @@ const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = tru
         const pickedBar = quote && pickedLines.length > 0 ? (
           <div className={styles.nav}>
             <span>{pickedLines.length} {pickedLines.length === 1 ? 'line' : 'lines'}</span>
-            <Button variant="ghost" size="xs" title="Put these lines in your message as a quote, to ask about them now" onClick={sendPicked}>Quote in message</Button>
+            {/* Two different acts that read alike as words (blind test round 24): each has its own glyph and its hover says the consequence. */}
+            <Button variant="ghost" size="xs" title={QUOTE_TITLE} onClick={sendPicked}><QuoteIcon size={12} />Quote in message</Button>
             {quote.addNote && noting === null && (
-              <Button variant="ghost" size="xs" title="Write what should change here. Notes wait until you send them to the agent." onClick={startNote}>Add note…</Button>
+              <Button variant="ghost" size="xs" title={NOTE_TITLE} onClick={startNote}><NoteIcon size={12} />Add note…</Button>
             )}
             <Button variant="ghost" size="xs" onClick={() => { setPicked(null); setNoting(null) }}>Clear</Button>
           </div>
@@ -333,7 +343,9 @@ const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = tru
               onChange={(event) => setNoting({ quoted: noting.quoted, text: event.target.value })}
             />
           </span>
-          <Button variant="default" size="xs" disabled={!noting.text.trim()} onClick={saveNote}>Add note</Button>
+          {/* Sending is the act the note is for, so it is the filled button here, beside the words, not only on the list of notes above the diff. */}
+          {quote.sendNote && <Button variant="default" size="xs" disabled={!noting.text.trim()} title={SEND_NOTE_TITLE} onClick={() => saveNote(true)}>Send note to agent</Button>}
+          <Button variant={quote.sendNote ? 'outline' : 'default'} size="xs" disabled={!noting.text.trim()} title={KEEP_NOTE_TITLE} onClick={() => saveNote()}>Add note</Button>
           <Button variant="ghost" size="xs" onClick={() => setNoting(null)}>Cancel</Button>
         </div>
       )}
