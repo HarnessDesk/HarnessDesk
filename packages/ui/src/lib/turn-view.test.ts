@@ -53,6 +53,14 @@ describe('splitTurn', () => {
     expect(done.changes).toHaveLength(1)
   })
 
+  test('a write a stop cut off is not a change, and one that landed before the stop still is (blind test round 24)', () => {
+    const landed = item('fileChange', 'first', { changes: [{ path: '/p/first.txt', kind: { type: 'update' }, diff: '+x\n' }], status: 'completed' })
+    const cut = item('fileChange', 'second', { changes: [{ path: '/p/second.txt', kind: { type: 'add' }, diff: '+y\n' }], status: 'inProgress' })
+    expect(splitTurn(turn([landed, cut], { status: 'interrupted' })).changes.map(one => one.path)).toEqual(['/p/first.txt'])
+    expect(splitTurn(turn([cut], { status: 'interrupted' })).changes).toEqual([])
+    expect(splitTurn(turn([cut], { status: 'failed', error: { code: 'interrupted', message: 'Stopped when the app quit.' } })).changes).toEqual([])
+  })
+
   test('a message without a phase is an answer, so runtimes that do not narrate still answer', () => {
     const view = splitTurn(turn([item('userMessage', 'u'), item('assistantMessage', 'a')]))
     expect(view.work).toEqual([])

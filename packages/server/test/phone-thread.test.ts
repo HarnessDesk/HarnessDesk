@@ -361,6 +361,25 @@ test('a stopped turn\'s fold says it stopped, never "Worked" twice (blind test r
   assert.ok(folds.some(t => t.type === 'changes'), 'the change card still stands for what landed')
 })
 
+test('a write a stop cut off never reads as changed: no card, no "Edited" step (blind test round 24)', () => {
+  const landed = change('first.txt', '-old\n+new\n')
+  const cut: AgentItem = { id: itemId('second'), type: 'fileChange', status: 'inProgress', changes: [{ path: 'second.txt', kind: { type: 'add' }, diff: 'y\n' }] }
+  const turns = (items: AgentItem[]) => buildThread({
+    id, session: { id: sessionId('chat'), runtime: runtimeId('agent'), cwd, status: { type: 'idle' }, createdAt: 1, updatedAt: 1, itemsLoaded: true,
+      turns: [{ id: turnId('turn'), status: 'interrupted', items }] } as Session,
+    running: false, project: 'project', pending: [], decided: [],
+  }, { home: null, seat: 'Agent' }).turns
+  const only = turns([cut])
+  assert.equal(only.find(t => t.type === 'changes'), undefined)
+  const work = only.find(t => t.type === 'work') as Extract<typeof only[number], { type: 'work' }>
+  assert.equal(work.summary, 'Stopped, nothing was written')
+  assert.equal(work.steps[0]!.title, 'Stopped before editing second.txt')
+  assert.equal(work.steps[0]!.added, undefined)
+  const both = turns([landed, cut])
+  const card = both.find(t => t.type === 'changes') as Extract<typeof both[number], { type: 'changes' }>
+  assert.deepEqual(card.files.map(file => file.path), ['first.txt'], 'an edit that landed before the stop still counts')
+})
+
 test('only the phone thread\'s latest stopped turn says how to carry on', () => {
   const stoppedTurn = (name: string) => ({ id: turnId(name), status: 'interrupted' as const, items: [{ id: itemId(`${name}-answer`), type: 'assistantMessage' as const, text: `${name} was cut` }] })
   const result = buildThread({

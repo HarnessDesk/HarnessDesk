@@ -278,7 +278,13 @@ const commandStep = (item: CommandItem, cwd: string, noteTruncated: () => void):
   return step(String(item.id), 'run', commandTitle(item.command), { ...common, output: outputTail(item.output ?? '', cwd, noteTruncated) })
 }
 
-const stepOf = (item: AgentItem, cwd: string, noteTruncated: () => void, waiting: ReadonlySet<string> = new Set()): PhoneWorkStep | null => {
+/** A cut-off write's step: no counts, like a proposal, but not one — nothing waits on it now. */
+const CUT_OFF_EDIT = 'Stopped before editing '
+
+/** A turn that was stopped (by the person, or cut off when the app quit): a step still in flight in it never finished. */
+const unlanded = (turn: Turn): boolean => turn.status === 'interrupted' || (turn.status === 'failed' && turn.error?.code === 'interrupted')
+
+const stepOf = (item: AgentItem, cwd: string, noteTruncated: () => void, waiting: ReadonlySet<string> = new Set(), stopped = false): PhoneWorkStep | null => {
   const id = String(item.id)
   switch (item.type) {
     // A command still waiting on its approval has not run: the approval's own line ("Wants to run") and card say it, so
@@ -294,6 +300,9 @@ const stepOf = (item: AgentItem, cwd: string, noteTruncated: () => void, waiting
         const created = item.changes.length > 0 && item.changes.every(change => change.kind.type === 'add')
         return step(id, 'edit', `Wants to ${created ? 'create' : 'edit'} ${target}`, { files: merged.map(file => file.path) })
       }
+      // A write the stop cut off before it landed (its approval declined by Stop) never happened: no "Edited" and no
+      // counts, the same rule the turn's change card keeps (blind test round 24).
+      if (item.status === 'inProgress' && stopped) return step(id, 'edit', `${CUT_OFF_EDIT}${target}`, { files: merged.map(file => file.path) })
       const added = merged.reduce((sum, file) => sum + file.added, 0), removed = merged.reduce((sum, file) => sum + file.removed, 0)
       return step(id, 'edit', `Edited ${target}`, {
         files: merged.map(file => file.path), added, removed, failed: item.status === 'failed', ...(seconds(item) !== undefined ? { seconds: seconds(item)! } : {}),
@@ -381,7 +390,7 @@ const changesWithHunks = (changes: readonly FileChange[], cwd: string, noteTrunc
  * is wanted.
  */
 const summaryOf = (items: readonly AgentItem[], steps: readonly PhoneWorkStep[], planWithNoToolCall: boolean): string => {
-  const proposals = steps.filter(one => one.kind === 'edit' && one.added === undefined)
+  const proposals = steps.filter(one => one.kind === 'edit' && one.added === undefined && !one.title.startsWith(CUT_OFF_EDIT))
   const proposed = new Set(proposals.flatMap(one => one.files)).size
   const parts = [
     ...turnWorkCounts(items, planWithNoToolCall),
@@ -458,6 +467,7 @@ const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: Reado
     if (end !== undefined) fold.to = Math.max(fold.to, end)
     fold.spent += Math.round((item.durationMs ?? 0) / 1000)
   }
+  const stoppedTurn = unlanded(turn)
   for (const [position, item] of turn.items.entries()) {
     if (item.type === 'userMessage') { close(); const you = youOf(item, noteTruncated, sent, chatId); if (you) turns.push({ ...you, id: rowId('you', position) }); continue }
     if (item.type === 'assistantMessage' && item.phase !== 'commentary') {
@@ -470,7 +480,7 @@ const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: Reado
     if (item.type === 'error') { close(); turns.push({ type: 'agent', id: rowId('agent', position), markdown: `Something went wrong: ${scrub(item.message, 300)}` }); continue }
     // A change of account, agent or model is never folded into the work: it stands as its own plain line, as the desk's marker does.
     if (item.type === 'carryOn') { close(); turns.push({ type: 'agent', id: rowId('agent', position), markdown: scrub(carryOnMarkerLine(item, resetTime), 300) }); continue }
-    const one = stepOf(item, cwd, noteTruncated, waiting)
+    const one = stepOf(item, cwd, noteTruncated, waiting, stoppedTurn)
     // The same rule that names the step Thinking.
     const silent = item.type === 'reasoning' && scrub(item.summary[0] ?? '', TEXT_STEP_TITLE) === ''
     if (one) into({ id: String(item.id), startedAt: item.startedAt, completedAt: item.completedAt, durationMs: item.durationMs }, one, silent, position, item)
@@ -483,15 +493,16 @@ const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: Reado
   if (took !== null) turns[folded[0]!] = { ...turns[folded[0]!] as Extract<PhoneWorkTurn, { type: 'work' }>, seconds: Math.round(took / 1000) }
   // What the turn changed, once, at its end: the files by their project path and the size of each change.
   // A change still in flight in a running turn is not applied yet; the desk's card leaves it out by the same rule (turn-view).
+  // A change still marked in flight once the turn was stopped never landed either: Stop declines its approval.
   const files = changesWithHunks(turn.items.flatMap(item => item.type === 'fileChange' && item.status !== 'failed' && item.status !== 'declined'
-    && !(item.status === 'inProgress' && turn.status === 'inProgress') ? item.changes : []), cwd, noteTruncated)
+    && !(item.status === 'inProgress' && (turn.status === 'inProgress' || stoppedTurn)) ? item.changes : []), cwd, noteTruncated)
   // A stopped turn's last fold says it stopped. With nothing counted it read "Worked for 18s · Worked" (blind test
   // round 17); the desk's own fold says "Stopped after 18s · nothing was written" for the same turn. "Nothing was
   // written" is a claim about the whole turn, not the last fold: the desk folds a turn once, but the phone starts a
   // fold after each reply, so an edit that landed before the agent spoke sat in an earlier fold while the last one
   // said nothing was written above the turn's "1 file changed" card (blind test round 24).
   const last = folded.at(-1)
-  if (last !== undefined && (turn.status === 'interrupted' || (turn.status === 'failed' && turn.error?.code === 'interrupted'))) {
+  if (last !== undefined && stoppedTurn) {
     const work = turns[last] as Extract<PhoneWorkTurn, { type: 'work' }>
     const summary = work.summary !== NOTHING_COUNTED ? `${work.summary}, then stopped` : files.length > 0 ? 'Stopped' : 'Stopped, nothing was written'
     turns[last] = { ...work, summary }
