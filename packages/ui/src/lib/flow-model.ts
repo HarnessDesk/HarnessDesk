@@ -26,6 +26,12 @@ export interface FlowStep {
   readonly line: string
   /** The full command or ceiling meaning, kept on hover. */
   readonly title?: string
+  /**
+   * What the step is, on hover of its name, where the name alone does not say:
+   * a person's step is named for its role ("Referee"), which read as jargon
+   * until it said that the person decides there (blind test round 24).
+   */
+  readonly about?: string
   /** How many seats the step opens at once; more than one is drawn as a fanned stack. */
   readonly count: number
   /** The Agents the step names, for the list; a check or a person names none. */
@@ -91,7 +97,11 @@ const stepOf = (role: DrawnFlow['roles'][number], options: FlowModelOptions): Fl
     const command = role.check?.run ?? ''
     return { id: role.id, kind: 'check', name, line: commandShown(command.trim(), options.home) || 'No command yet', title: command, count: 1, agents: [] }
   }
-  if (role.kind === 'person') return { id: role.id, kind: 'person', name, line: role.outcomes.join(' · ') || 'No answers yet', count: 1, agents: [] }
+  if (role.kind === 'person') {
+    const choices = role.outcomes.length > 1 ? `${role.outcomes.slice(0, -1).join(', ')} or ${role.outcomes.at(-1)}` : role.outcomes[0]
+    const about = `You take this step, not an agent: the Team waits for you to ${choices ? `choose ${choices}` : 'decide'}.`
+    return { id: role.id, kind: 'person', name, line: role.outcomes.join(' · ') || 'No answers yet', about, count: 1, agents: [] }
+  }
   const ran = options.ceilings?.get(role.id)
   // The current format spells a ceiling and names Agents; the older one spells
   // a permission (whose `read` always allowed edits) and lists seats.

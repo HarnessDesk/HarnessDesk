@@ -7536,6 +7536,7 @@ somewhere says so in that control's own line.
 
 - **Steps named as the cards name them.** In a flow whose reviewer sends work back to its first step (Write and review), the cards read **Writes** and **Reviews**, so a question about "the fixer step" named a step no card showed. There the host says "the agent that writes" and "the agent that reviews" (`stepNamesOf`, which reads the rule the cards read); any other flow keeps its step ids, as its cards do.
 - **The answers use the question's word.** The buttons read **Yes, a different kind** and **No, the same kind**, not "company", which the question had stopped opening on.
+- **Three sentences, not four (round 24).** The tester still read the question as a wall, and "can run another company’s model, which can’t be read here" as internal text. Why it matters and why it is asked are now one sentence: "A second opinion from the same company’s model catches less, and this app can’t see whose model Claude uses."
 
 "Completion and dry run" folds what it holds behind one click, so its explanation is the button's `title`, not a second line (rule 9).
 

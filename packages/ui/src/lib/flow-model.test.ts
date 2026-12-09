@@ -34,6 +34,12 @@ describe('a step', () => {
     ])
   })
 
+  it('says on its name\'s hover that a person\'s step is yours, since "Referee" does not (blind test round 24)', () => {
+    const model = flowModel(policy([agent('write', 'edit'), person('referee', ['merged', 'dropped'])]))
+    expect(model.steps.find((step) => step.id === 'referee')?.about).toBe('You take this step, not an agent: the Team waits for you to choose merged or dropped.')
+    expect(model.steps.find((step) => step.id === 'write')?.about).toBeUndefined()
+  })
+
   it('makes a word of the id, whatever separates it', () => {
     expect(stepName('write')).toBe('Write')
     expect(stepName('test_review')).toBe('Test review')

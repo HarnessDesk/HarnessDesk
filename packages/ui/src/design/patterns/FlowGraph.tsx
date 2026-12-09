@@ -142,7 +142,7 @@ export const FlowGraph = ({ model, overlay, selectedStep, onSelectStep, stepCont
           role={seats?.length ? 'img' : undefined} aria-label={seats?.length ? `${seats.length} ${seats.length === 1 ? 'seat' : 'seats'}` : undefined} aria-hidden={seats?.length ? undefined : true}>
           {seats?.length === 1 ? faces?.get(seats[0]!) ?? <AgentIcon size={20} /> : <Mark size={20} />}
         </span>
-        <Text role="row" ink={run?.state === 'future' ? 'secondary' : undefined} truncate title={step.name}>{step.name}</Text>
+        <Text role="row" ink={run?.state === 'future' ? 'secondary' : undefined} truncate title={step.about ?? step.name}>{step.name}</Text>
         <Text role="meta" className="col-start-2" ink={run?.state === 'future' ? 'muted' : undefined} truncate={step.kind !== 'agent' || run?.state === 'working'} title={titleOf(step, run, activity.object)}>{lineOf(step, run, activity.object)}</Text>
         </>}
       </FlowStepSurface>

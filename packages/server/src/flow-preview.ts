@@ -215,9 +215,10 @@ export const independenceQuestion = (
   const pair = checker && checked && checker !== checked
     ? `If ${checker} and ${checked} use different companies’ models, say so`
     : `If you know their models differ, say so`
+  // Three sentences, not four (round 24 read four as a wall): the question, why it matters joined to why it is
+  // asked, and what to do. "Can run another company’s model, which can’t be read here" read as internal text.
   return `Should ${agentOnSteps([role], named)} be a different kind from ${agentOnSteps(writers, named)}? `
-    + `A second opinion catches more, but not from a model of the same company. `
-    + `${who.charAt(0).toUpperCase()}${who.slice(1)} can run another company’s model, which can’t be read here. `
+    + `A second opinion from the same company’s model catches less, and this app can’t see whose model ${who} uses. `
     + `${pair}; if not, choose another agent ${named.get(role)?.another ?? `for the ${role} step`}.`
 }
 

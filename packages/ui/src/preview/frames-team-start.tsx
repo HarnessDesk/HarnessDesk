@@ -112,7 +112,7 @@ export const teamStartStore = (): AppStore => {
         problems.push((input.independent ?? target.getSnapshot().frontDoor?.independent ?? []).includes('reviewer')
           ? { level: 'warning', at: 'roles.reviewer', text: 'You said Runtime 3’s model is made by a different company than Runtime 2’s. They count as independent on your word, because which company runs each model can’t be told here.' }
           : { level: 'error', at: 'roles.reviewer', confirm: { kind: 'independent', role: 'reviewer' },
-            text: 'Should the agent that reviews be a different kind from the agent that writes? A second opinion catches more, but not from a model of the same company. Runtime 3 can run another company’s model, which can’t be read here. If Runtime 3 and Runtime 2 use different companies’ models, say so; if not, choose another agent to review.' })
+            text: 'Should the agent that reviews be a different kind from the agent that writes? A second opinion from the same company’s model catches less, and this app can’t see whose model Runtime 3 uses. If Runtime 3 and Runtime 2 use different companies’ models, say so; if not, choose another agent to review.' })
       }
       const flow: FlowPreview = { token: problems.some(one => one.level === 'error') ? null : 'synthetic-team-start', compiled: { document: { format: 'agents', flow: policy }, bindings: [], problems: [] }, seats, // hd-secrets-ok: invented preview token, never a host credential.
         commands: policy.roles.flatMap(role => role.kind === 'check' ? [{ role: role.id, run: role.check.run, cwd: TEAM_ROOT, timeout: role.check.timeout, permission: 'read' as const }] : []),

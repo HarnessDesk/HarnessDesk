@@ -116,6 +116,8 @@ it('shows all guards on a selected shared transition and distinguishes their pat
   expect(new Set(labels).size).toBe(2)
   expect(labels.some(label => label?.includes('approve'))).toBe(true)
   expect(labels.some(label => label?.includes('request-changes'))).toBe(true)
+  // The closed select is cut to its width: the whole route and its conditions are on hover (blind test round 24).
+  expect(container.querySelector('select')?.title).toMatch(/ → .* · When every answer says approve/)
   const guardNotes = () => [...container.querySelectorAll('p')].filter(note => note.textContent?.startsWith('Work → Person:'))
   expect(guardNotes()).toHaveLength(0)
   await act(async () => button('Inspect transition').click())
