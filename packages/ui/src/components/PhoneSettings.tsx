@@ -1,7 +1,7 @@
 import { FeatureSettings } from './FeatureSettings'
 import { HarnessDeskMobileSection } from './HarnessDeskAccount'
 import { useSnapshot } from '../state/context'
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { PHONE_REFUSALS_COUNTED, PHONE_REFUSAL_TTL_MS, type PhoneDeviceView, type PhoneLinkState, type PhoneRefusalReason, type PhoneRefusalView, type PhonePairing, type PhoneTier, type ScreenState } from '@harnessdesk/protocol'
 import { Banner, Button, Chip, ConfirmDialog, CopyButton, InlineParts, QrCode, Row, Rows, Section, SectionHead, Spinner, Switch, Text } from '../design'
 
@@ -294,6 +294,8 @@ const EnabledPhoneSettingsSection = ({ codeAsked = false, onCodeAsked }: {
     // `run` and `setPairing` are this render's; the ask is answered once, when the link is up.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [codeAsked, state.enabled, busy, store])
+  // A link that failed to come up answers the ask with its refusal; the code is not asked for again later, unasked.
+  useEffect(() => { if (codeAsked && error) onCodeAsked?.() }, [codeAsked, error, onCodeAsked])
   // Reads, unlike actions, never hold the page busy: the screen state waits on macOS's grants and can take seconds,
   // and a read still out must not disable what can already be pressed. A reset (the link went away, Mobile turned
   // off and on) discards whatever was in flight, so the page reads again in the new generation rather than keep
@@ -369,9 +371,18 @@ const MobileOffPairing = ({ onAsked }: { readonly onAsked: () => void }) => {
 export const PhoneSettingsSection = () => {
   const { features } = useSnapshot()
   const [codeAsked, setCodeAsked] = useState(false)
+  // The ask lasts only while Mobile stays on: turned off before the code showed, it is gone, so turning Mobile on
+  // later from the switch makes no code nobody asked for. Unmounting the page drops it with this state.
+  const mobile = features?.mobile ?? false
+  const wasOn = useRef(mobile)
+  useEffect(() => {
+    if (wasOn.current && !mobile) setCodeAsked(false)
+    wasOn.current = mobile
+  }, [mobile])
+  const answered = useCallback(() => setCodeAsked(false), [])
   return <><FeatureSettings feature="mobile" />
     {features && !features.mobile && !features.problem && <MobileOffPairing onAsked={() => setCodeAsked(true)} />}
-    {features?.mobile && !features.problem && <EnabledPhoneSettingsSection codeAsked={codeAsked} onCodeAsked={() => setCodeAsked(false)} />}
+    {features?.mobile && !features.problem && <EnabledPhoneSettingsSection codeAsked={codeAsked} onCodeAsked={answered} />}
     <HarnessDeskMobileSection />
   </>
 }

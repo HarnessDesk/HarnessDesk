@@ -553,3 +553,26 @@ it('with Mobile off, Add a phone offers to turn Mobile on and show the code, in 
   expect([...box.querySelectorAll('button')].some(b => b.textContent === 'New code')).toBe(true)
   expect(box.textContent).not.toContain('Turn on Mobile and show code')
 })
+
+it('an ask to show the code ends when Mobile is turned off first: turning it on later from the switch makes no code', async () => {
+  const store = previewStore({ features: { lead: false, mobile: false } })
+  // The link does not come up the first time, so the ask is still waiting when Mobile is turned off.
+  const refresh = vi.spyOn(store.phone, 'refresh').mockImplementation(async () => store.phone.state)
+  const setFeature = store.setFeature.bind(store)
+  vi.spyOn(store, 'setFeature').mockImplementationOnce(async (feature, enabled) => {
+    await setFeature(feature, enabled)
+    store.phone.changed({ method: 'phone/changed', params: { ...store.phone.state, enabled: false } })
+  })
+  const pairing = vi.spyOn(store.phone, 'pairing').mockResolvedValue(code(Date.now() + 600_000))
+  const box = await openPage(store)
+  const button = [...box.querySelectorAll('button')].find(b => b.textContent === 'Turn on Mobile and show code')!
+  await act(async () => { button.click() })
+  await act(async () => {})
+  expect(pairing).not.toHaveBeenCalled()
+  await act(async () => { await store.setFeature('mobile', false) })
+  refresh.mockImplementation(async () => { const next = { ...linked, pending: [] }; store.phone.changed({ method: 'phone/changed', params: next }); return next })
+  await act(async () => { await store.setFeature('mobile', true) })
+  await act(async () => {})
+  expect([...box.querySelectorAll('button')].some(b => b.textContent === 'Show code')).toBe(true)
+  expect(pairing).not.toHaveBeenCalled()
+})
