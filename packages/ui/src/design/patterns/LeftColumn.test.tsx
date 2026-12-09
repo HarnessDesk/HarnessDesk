@@ -225,6 +225,11 @@ test('a state mark explains itself on hover while its accessible name stays the 
   expect(button('Writer').title).toBe('Writer\nNeeds you: waiting for your answer.')
 })
 
+test('a mark that already names its row is not preceded by the name again', () => {
+  mount(<LeftColumnRow label="checkout.ts" trailing={{ kind: 'mark', label: 'M', title: 'checkout.ts: modified', icon: <span /> }} />)
+  expect(button('checkout.ts').title).toBe('checkout.ts: modified')
+})
+
 test('a row with no state mark, or only a count, keeps its own hover', () => {
   mount(<LeftColumnRow label="Writer" title="Writer · storefront" trailing={{ kind: 'count', value: 3, label: '3 agents' }} />)
   expect(button('Writer').title).toBe('Writer · storefront')

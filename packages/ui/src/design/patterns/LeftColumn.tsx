@@ -65,7 +65,9 @@ export interface LeftColumnRowProps {
 const rowTitle = (props: LeftColumnRowProps): string => {
   const own = props.title ?? props.label
   const mark = props.trailing?.kind === 'mark' ? props.trailing.title ?? props.trailing.label : null
-  return mark && mark !== own ? `${own}\n${mark}` : own
+  if (!mark || mark === own) return own
+  // A mark that already names its row ("checkout.ts: modified") says all of it: the name is not said twice.
+  return mark.startsWith(`${own}:`) || mark.startsWith(`${own} `) ? mark : `${own}\n${mark}`
 }
 
 export const LeftColumnRow = forwardRef<HTMLButtonElement, LeftColumnRowProps>((props, ref) =>
