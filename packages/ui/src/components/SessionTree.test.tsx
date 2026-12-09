@@ -3504,3 +3504,16 @@ it('lists switched native sessions once under the original title and current age
   expect(entries[0]?.textContent).toContain('Original question')
   expect(entries[0]?.querySelector('[aria-label="last"]')).not.toBeNull()
 })
+
+it('says how long ago a conversation was last active on its row\'s hover, with no visible column (blind test round 23)', () => {
+  const owner = runtimeId('agent')
+  const hour = 60 * 60 * 1000
+  const row: SessionSummary = { runtime: owner, id: sessionId('dated'), title: 'Dated task', cwd: '/repo', createdAt: 0, updatedAt: 10 * hour, status: { type: 'notLoaded' } }
+  const runtime = { id: owner, presentation: { name: 'Agent' }, capabilities: { listHistory: true } } as unknown as RuntimeInfo
+  const snapshot = { ...emptySnapshot(), history: [row], runtimes: [runtime] }
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
+  act(() => root.render(<StoreProvider store={store}><SessionTree now={13 * hour} /></StoreProvider>))
+  const button = container.querySelector<HTMLButtonElement>('[data-region="session-row"] [data-left-row] button')!
+  expect(button.title.split(' · ')).toContain('3h ago')
+  expect(button.textContent).not.toContain('3h ago')
+})
