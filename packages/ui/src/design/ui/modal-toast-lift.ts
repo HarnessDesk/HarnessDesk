@@ -30,6 +30,10 @@ export const publishModalToastLift = (): void => {
 }
 
 const settle = (): void => publishModalToastLift()
+// Transition and animation events bubble: only the surface's own end moves it.
+const settleOwn = (event: Event): void => {
+  if (event.target === event.currentTarget) settle()
+}
 
 /** A callback ref for a dialog's surface: registered while it is mounted. */
 export const useModalToastLift = (): ((node: HTMLElement | null) => void) => {
@@ -39,8 +43,8 @@ export const useModalToastLift = (): ((node: HTMLElement | null) => void) => {
     if (previous && previous !== node) {
       surfaces.delete(previous)
       resize?.unobserve(previous)
-      previous.removeEventListener('transitionend', settle)
-      previous.removeEventListener('animationend', settle)
+      previous.removeEventListener('transitionend', settleOwn)
+      previous.removeEventListener('animationend', settleOwn)
       if (surfaces.size === 0) {
         resize?.disconnect()
         resize = undefined
@@ -56,8 +60,8 @@ export const useModalToastLift = (): ((node: HTMLElement | null) => void) => {
       surfaces.add(node)
       resize?.observe(node)
       // The surface opens with a scale; measure again once it has landed.
-      node.addEventListener('transitionend', settle)
-      node.addEventListener('animationend', settle)
+      node.addEventListener('transitionend', settleOwn)
+      node.addEventListener('animationend', settleOwn)
     }
     publishModalToastLift()
   }, [])
