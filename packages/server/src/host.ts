@@ -3155,6 +3155,7 @@ export class Host {
                 check()
                 const live = await start()
                 if (askedRoots.length) this.#noteAskedFolders(id, live.id, askedRoots)
+                this.#noteOpenedIn(id, live.id, selected.cwd)
                 return live
               }, session),
               () => Reflect.apply(member, target, [session, selected, owner]) as import('@harnessdesk/protocol').RuntimeResumeAttempt,
@@ -3246,6 +3247,8 @@ export class Host {
                   creation.environment))) {
                 this.#sessionIndex.conversations.restrict(id, (result as AgentSession).id)
               }
+              // A conversation opened again with a folder it was handed is opened in that folder, as far as the host knows.
+              if (key === 'resumeSession') this.#noteOpenedIn(id, (result as AgentSession).id, asking?.cwd)
               if (askedRoots.length || branchOfAsked) {
                 // A branch holds what its source held, so the folders a caller asked for the source are held for it too.
                 const sourceFolders = key === 'forkSession' ? this.#askedFolders.get(sessionKey(id, makeSessionId(String(args[0])))) ?? [] : []
@@ -7995,6 +7998,20 @@ export class Host {
   }
 
   /**
+   * The folder the host was handed when it opened a conversation again that its index holds no folder for. One the host
+   * created or branched has it there (`session_folders`: the folder the host verified against what it asked for, which what
+   * an agent says afterwards does not move), and an older one has none until the host first has use of it. Written once, from
+   * what the caller of the reopen handed over, never from anything an agent said of itself, and held for this run of the
+   * host: after a restart such a conversation refuses a folder it would have taken, until it is opened again with its folder.
+   */
+  readonly #openedIn = new Map<string, string>()
+
+  #noteOpenedIn(runtime: RuntimeId, session: SessionId, cwd: string | undefined): void {
+    const key = sessionKey(runtime, session)
+    if (cwd && !this.#openedIn.has(key)) this.#openedIn.set(key, cwd)
+  }
+
+  /**
    * The folders a conversation is given beyond its working one when it is read, opened again or branched, as the options
    * that carry them (`#toldRoots` for an agent that holds only the folders it is told, `#keptRoots` for one that keeps
    * what it was given).
@@ -10166,15 +10183,19 @@ export class Host {
   }
 
   /**
-   * The folders a conversation works in as real paths, as the host itself knows them: its working folder, the repositories
-   * of its project the host gave it (`rootsGiven`, judged against the project's links), and the folders a caller asked for
-   * when it opened, opened again or branched it (`#askedFolders`). Not the folders the agent says it works in
-   * (`settings.workspaceRoots`): an agent can announce any folder, and the whole disk, so what it says of itself is no ground
-   * for a limit to be set within. One that is not there holds nothing, so it is left out rather than read as the spelling it
-   * was given.
+   * The folders a conversation works in as real paths, as the host itself knows them: the folder it opened the conversation in
+   * (the index's record of it, else the one it was handed when it opened it again: `#openedIn`), the repositories of its
+   * project the host gave it (`rootsGiven`, judged against the project's links), and the folders a caller asked for when it
+   * opened, opened again or branched it (`#askedFolders`). Not the working folder the registry holds, nor the folders the agent
+   * says it works in (`settings.workspaceRoots`): an agent that announces itself again takes either where it likes, and can
+   * announce the whole disk, so what it says of itself is no ground for a limit to be set within. A conversation the host has
+   * no folder for, because it did not open it, has none, so a grant that names folders is refused for it. One that is not
+   * there holds nothing, so it is left out rather than read as the spelling it was given.
    */
   async #workFolders(record: SessionRecord): Promise<string[]> {
-    const named = [record.session.cwd, ...record.rootsGiven, ...(this.#askedFolders.get(sessionKey(record.runtime, record.session.id)) ?? [])]
+    const key = sessionKey(record.runtime, record.session.id)
+    const opened = this.#sessionIndex.folder(record.runtime, record.session.id)?.binding.path ?? this.#openedIn.get(key)
+    const named = [opened, ...record.rootsGiven, ...(this.#askedFolders.get(key) ?? [])]
     const real = await Promise.all(named.map(async (folder) => {
       if (!folder || !isAbsolute(folder)) return null
       try { return await realpath(folder) } catch { return null }

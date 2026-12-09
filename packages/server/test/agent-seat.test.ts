@@ -760,6 +760,8 @@ const rig = async (
       },
     },
     seating: new MachineSeatingFile(join(root, 'seating.json')),
+    // `agent/seat` hands the conversation back with the grant the host holds for it; no grant is stored on this desk.
+    grants: { view: () => null },
     runtimes: {
       get: (id: string) => runtimes.get(id),
       infoOf: (runtime: { info: { id: RuntimeId } }) => {

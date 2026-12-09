@@ -130,3 +130,29 @@ test('a conversation resumed through the host\'s own reopen, for an agent that d
   assert.equal(again.settings?.grant?.source, 'person')
   assert.equal(again.settings?.grant?.grant?.level, 'edit')
 })
+
+test('a review on a side thread is handed back with the grant the host holds for it, and none its agent echoed', async (t) => {
+  const runtime = new FakeRuntime()
+  echoingGrants(runtime)
+  const h = await start({}, undefined, runtime)
+  t.after(() => stop(h))
+  const work = await realpath(tempDir('grant-review-'))
+  const chat = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
+  await h.host.call('session/grant/set', { runtime: FAKE_RUNTIME_ID, sessionId: chat.id, grant: edit(work) })
+  const side = await h.host.call('session/review', { runtime: FAKE_RUNTIME_ID, sessionId: chat.id, target: { type: 'uncommitted', delivery: 'detached' } })
+  assert.ok(side, 'a review on a side thread is a conversation of its own')
+  assert.notEqual(side.id, chat.id)
+  assert.equal(side.settings?.grant, undefined, 'it holds no grant of its own, and what its agent echoed is not one')
+})
+
+test('an Agent seated by agent/seat is handed back with the grant its seat gives it, and none its agent echoed', async (t) => {
+  const { host, runtime, repo, stateDir } = await evidenceDesk(t)
+  echoingGrants(runtime)
+  await writeAgent(stateDir)
+  const root = await realpath(repo.dir)
+  const session = await host.call('agent/seat', { id: 'scout', cwd: root, project: root })
+  const ceiling = host.registry.get(FAKE_RUNTIME_ID, session.id)?.seatedAs?.ceiling
+  assert.ok(ceiling, 'the Agent was seated under a ceiling')
+  assert.equal(session.settings?.grant?.source, 'seat', 'the limit its seat holds it to, not the one its agent echoed')
+  assert.equal(session.settings?.grant?.grant?.level, ceiling.level)
+})

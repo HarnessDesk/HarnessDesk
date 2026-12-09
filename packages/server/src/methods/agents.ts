@@ -37,6 +37,7 @@ import { receiptFrom, type AttachmentSubject, type PreparedAttachments } from '.
 
 import { ceilingEdit, parseAgentDefinition } from '../agent-def.js'
 import { incarnationOf } from '../evidence/seen.js'
+import { grantedSession } from '../grants/settings.js'
 import type { SeatedAs } from '../registry.js'
 import {
   agentIdOf,
@@ -192,7 +193,9 @@ export const agentMethods = {
    */
   'agent/seat': async (ctx, params) => {
     const result = await seatAgent(ctx, params, { board: null, role: null })
-    return result.session
+    // What seating hands back is the registry's own copy, which keeps whatever grant the agent echoed in its settings: a window
+    // is given the grant its seat gives it, as everywhere a conversation is read.
+    return grantedSession(result.session, ctx.grants.view)
   },
 
   'agent/seating/read': (ctx) => ctx.seating.read(),

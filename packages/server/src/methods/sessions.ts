@@ -669,6 +669,6 @@ export const sessionMethods = {
     /* A review in a conversation of its own comes back as that conversation,
        attached here as a fork's is: the host holds its handle from the first
        word, so the window that opens it can send to it without reopening it. */
-    return side ? ctx.sessions.attach(ctx.runtimes.resolve(params), side.id, side) : null
+    return side ? grantedSession(await ctx.sessions.attach(ctx.runtimes.resolve(params), side.id, side), ctx.grants.view) : null
   },
 } satisfies MethodsUnder<'session/' | 'transcripts/'>

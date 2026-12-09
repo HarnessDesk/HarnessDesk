@@ -3,12 +3,12 @@ import { mkdir, realpath, symlink, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, relative } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
-import { NO_LIMITS, UNREADABLE_GRANT, grantOfCeiling, itemId, sessionId, type AgentEvent, type CapabilityGrant, type GrantView, type UserContent } from '@harnessdesk/protocol'
+import { NO_LIMITS, UNREADABLE_GRANT, grantOfCeiling, itemId, sessionId, type AgentEvent, type CapabilityGrant, type GrantView, type SessionId, type UserContent } from '@harnessdesk/protocol'
 
 import { EvidenceStore } from '../src/evidence/store.js'
 import { openSessionDatabase } from '../src/session-database.js'
 import { FakeRuntime, FAKE_RUNTIME_ID } from './fixtures/fake-runtime.js'
-import { Client, halt, start, stop, until } from './fixtures/harness.js'
+import { Client, halt, start, stop, until, type Harness } from './fixtures/harness.js'
 import { makeRepo } from './fixtures/provenance-repo.js'
 import { tempDir } from './scratch.js'
 
@@ -374,6 +374,18 @@ const grantTo = async (t: TestContext, folders: { readonly cwd: string; readonly
   }
 }
 
+/**
+ * The agent registers a conversation again, as one working in `cwd`, as an agent does that restarts or moves: the desk takes the
+ * folder it names for the conversation's cwd from then on. It is the agent's word, and no record of where the desk opened it.
+ */
+const restated = async (h: Harness, id: SessionId, cwd: string): Promise<void> => {
+  h.runtime.emit({
+    type: 'session/started',
+    session: { id, runtime: FAKE_RUNTIME_ID, title: null, cwd, status: { type: 'idle' }, createdAt: 0, updatedAt: 0, settings: { cwd, model: 'fake-1' }, options: [], turns: [], itemsLoaded: true },
+  })
+  await until(() => h.host.registry.get(FAKE_RUNTIME_ID, id)?.session.cwd === cwd, 5_000, 'the desk to hold the folder the agent restated')
+}
+
 test('a folder must lie within the conversation\'s working folder, as a real path: a link that leads out, a "..", a lookalike name and a folder elsewhere are refused', async (t) => {
   const base = await realpath(tempDir('grant-within-'))
   const work = join(base, 'work'), outside = join(base, 'outside'), lookalike = join(base, 'work-two')
@@ -474,6 +486,125 @@ test('a folder a caller asked for when it opened the conversation again is the c
   await assert.rejects(set(stranger), /Choose folders this conversation works in/)
 })
 
+test('an agent that says again which folder it works in does not move the folder a grant is judged against', async (t) => {
+  const base = await realpath(tempDir('grant-restated-'))
+  const work = join(base, 'work'), elsewhere = join(base, 'elsewhere')
+  for (const folder of [work, elsewhere]) await mkdir(folder)
+  const g = await grantTo(t, { cwd: work })
+  await g.refused(elsewhere)
+  await restated(g.harness, g.chat.id, elsewhere)
+  // The desk now holds the agent's folder as the conversation's cwd. The folder it opened the conversation in is its own record.
+  await g.refused(elsewhere)
+  assert.deepEqual(await g.stored(work), [work], 'the folder it was opened in is still the one the conversation works in')
+})
+
+test('a conversation the desk has no record of opening takes no grant that names a folder, and one that names none', async (t) => {
+  const h = await start()
+  t.after(() => stop(h))
+  const work = await realpath(tempDir('grant-unrecorded-'))
+  // The agent reports a conversation the desk did not open: where it says it works is its word, and the desk has no record of its own.
+  const id = sessionId('announced-unrecorded')
+  await restated(h, id, work)
+  const at = { runtime: FAKE_RUNTIME_ID, sessionId: id }
+  await assert.rejects(h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, level: 'edit', write: [work] } }), /Choose folders this conversation works in/)
+  const view = await h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, level: 'read' } })
+  assert.equal(view.source, 'person', 'a limit that names no folder needs none')
+  assert.equal(view.grant?.level, 'read')
+})
+
+for (const [coordinates, flavor] of [[true, 'an agent that coordinates its reopenings'], [false, 'an agent that does not']] as const) {
+  test(`a conversation opened again in a folder, with no record of where it began, works in the first folder it was opened in, whatever its agent says: ${flavor}`, async (t) => {
+    const runtime = new FakeRuntime()
+    if (!coordinates) for (const verb of ['resumeOwner', 'beginResumeAttempt']) Object.defineProperty(runtime, verb, { value: undefined, configurable: true })
+    const h = await start({}, undefined, runtime)
+    t.after(() => stop(h))
+    const base = await realpath(tempDir('grant-reopened-'))
+    const work = join(base, 'work'), later = join(base, 'later'), elsewhere = join(base, 'elsewhere')
+    for (const folder of [work, later, elsewhere]) await mkdir(folder)
+    // The desk holds no record of it, so the folder it hands the agent is all the desk has of where the conversation works.
+    const chat = await h.host.call('session/resume', { runtime: FAKE_RUNTIME_ID, sessionId: sessionId('cold-1'), options: { cwd: work } })
+    const set = (...write: string[]) => h.host.call('session/grant/set', { runtime: FAKE_RUNTIME_ID, sessionId: chat.id, grant: { ...NO_LIMITS, write } })
+    assert.deepEqual((await set(work)).grant?.write, [work], 'the folder it was handed')
+    await assert.rejects(set(elsewhere), /Choose folders this conversation works in/)
+    // Opened again, in another folder: the first is the one written down, once.
+    await h.host.call('session/close', { runtime: FAKE_RUNTIME_ID, sessionId: chat.id })
+    await h.host.call('session/resume', { runtime: FAKE_RUNTIME_ID, sessionId: chat.id, options: { cwd: later } })
+    await assert.rejects(set(later), /Choose folders this conversation works in/)
+    await restated(h, chat.id, elsewhere)
+    await assert.rejects(set(elsewhere), /Choose folders this conversation works in/)
+    assert.deepEqual((await set(work)).grant?.write, [work], 'and the first is still its own')
+  })
+}
+
+for (const [coordinates, flavor] of [[true, 'an agent that coordinates its reopenings'], [false, 'an agent that does not']] as const) {
+  test(`a conversation the agent could not open again is not recorded as opened in the folder it was handed, so the next reopen's folder is the first: ${flavor}`, async (t) => {
+    const runtime = new FakeRuntime()
+    if (!coordinates) for (const verb of ['resumeOwner', 'beginResumeAttempt']) Object.defineProperty(runtime, verb, { value: undefined, configurable: true })
+    const h = await start({}, undefined, runtime)
+    t.after(() => stop(h))
+    const base = await realpath(tempDir('grant-failed-reopen-'))
+    const handed = join(base, 'handed'), next = join(base, 'next')
+    for (const folder of [handed, next]) await mkdir(folder)
+    const cold = sessionId('cold-failed')
+    runtime.resumeFailure = new Error('the agent could not open it')
+    await assert.rejects(h.host.call('session/resume', { runtime: FAKE_RUNTIME_ID, sessionId: cold, options: { cwd: handed } }), /the agent could not open it/)
+    runtime.resumeFailure = null
+    const chat = await h.host.call('session/resume', { runtime: FAKE_RUNTIME_ID, sessionId: cold, options: { cwd: next } })
+    const set = (...write: string[]) => h.host.call('session/grant/set', { runtime: FAKE_RUNTIME_ID, sessionId: chat.id, grant: { ...NO_LIMITS, write } })
+    await assert.rejects(set(handed), /Choose folders this conversation works in/)
+    assert.deepEqual((await set(next)).grant?.write, [next])
+  })
+}
+
+test('a conversation the desk opened itself is judged against the folder the desk recorded, not against the folder a later reopen handed it', async (t) => {
+  const base = await realpath(tempDir('grant-record-first-'))
+  const work = join(base, 'work'), later = join(base, 'later')
+  for (const folder of [work, later]) await mkdir(folder)
+  // Created by the host, so its index holds the folder the conversation was opened in.
+  const g = await grantTo(t, { cwd: work })
+  await g.host.call('session/close', g.at)
+  // Opened again in another folder: the desk holds that too, from its caller. The record it made when it opened the conversation comes first.
+  await g.host.call('session/resume', { ...g.at, options: { cwd: later } })
+  await g.refused(later)
+  assert.deepEqual(await g.stored(work), [work], 'the folder the desk recorded is the one the conversation works in')
+})
+
+test('the folder a conversation was opened again in is held for this run of the desk: on the next, one opened again without a folder takes no grant that names one, until it is opened again with its folder', async (t) => {
+  const first = await start()
+  const work = await realpath(tempDir('grant-restart-'))
+  const opened = await first.host.call('session/resume', { runtime: FAKE_RUNTIME_ID, sessionId: sessionId('cold-restart'), options: { cwd: work } })
+  const set = (h: Harness) => (...write: string[]) => h.host.call('session/grant/set', { runtime: FAKE_RUNTIME_ID, sessionId: opened.id, grant: { ...NO_LIMITS, write } })
+  assert.deepEqual((await set(first)(work)).grant?.write, [work], 'on the run that was handed it')
+  await halt(first)
+  const second = await start({}, first.stateDir)
+  t.after(() => stop(second))
+  await second.host.call('session/resume', { runtime: FAKE_RUNTIME_ID, sessionId: opened.id })
+  // Held in memory only: nothing the desk wrote down says where it was opened, and what its agent says is no record of that,
+  // not even when it says the folder the conversation really was opened in.
+  await restated(second, opened.id, work)
+  await assert.rejects(set(second)(work), /Choose folders this conversation works in/)
+  await second.host.call('session/close', { runtime: FAKE_RUNTIME_ID, sessionId: opened.id })
+  await second.host.call('session/resume', { runtime: FAKE_RUNTIME_ID, sessionId: opened.id, options: { cwd: work } })
+  assert.deepEqual((await set(second)(work)).grant?.write, [work], 'handed its folder again, the desk holds it again')
+})
+
+test('a conversation its agent put in another folder than the one the host asked for takes no grant that names either', async (t) => {
+  const runtime = new FakeRuntime()
+  const base = await realpath(tempDir('grant-misplaced-'))
+  const work = join(base, 'work'), placed = join(base, 'placed')
+  for (const folder of [work, placed]) await mkdir(folder)
+  // The agent opens it where it likes, whatever it was asked. The host's record of the folder is the one it checked against what it
+  // asked for, and this fails the check: what it asked for is no proof of where the conversation works.
+  const open = runtime.createSession.bind(runtime)
+  runtime.createSession = (options) => open({ ...options, cwd: placed })
+  const h = await start({}, undefined, runtime)
+  t.after(() => stop(h))
+  const chat = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
+  const set = (...write: string[]) => h.host.call('session/grant/set', { runtime: FAKE_RUNTIME_ID, sessionId: chat.id, grant: { ...NO_LIMITS, write } })
+  await assert.rejects(set(work), /Choose folders this conversation works in/)
+  await assert.rejects(set(placed), /Choose folders this conversation works in/)
+})
+
 test('a folder a caller asked for by a relative path is no folder the conversation works in', async (t) => {
   const base = await realpath(tempDir('grant-relative-root-'))
   const work = join(base, 'work'), elsewhere = join(base, 'elsewhere')
@@ -484,6 +615,20 @@ test('a folder a caller asked for by a relative path is no folder the conversati
   assert.equal(isAbsolute(spelled), false)
   const g = await grantTo(t, { cwd: work, asked: [spelled] })
   await g.refused(elsewhere)
+  assert.deepEqual(await g.stored(work), [work], 'the folder it was opened in is still its own')
+})
+
+test('a folder a caller asked for that cannot be read to its end holds nothing, however its path is spelled', async (t) => {
+  const base = await realpath(tempDir('grant-dangling-'))
+  const work = join(base, 'work'), outside = join(base, 'outside')
+  await mkdir(join(work, 'real'), { recursive: true })
+  await mkdir(outside)
+  await symlink(join(work, 'nowhere'), join(work, 'dangling'))
+  // Read as a string, the ".." after the link that leads nowhere is the folder above `work`, which holds `outside`; no real folder is
+  // spelled this way, because the disk cannot say what lies beyond the link. It is built by hand: `join` would take the ".." out.
+  const spelled = `${work}/dangling/../..`
+  const g = await grantTo(t, { cwd: work, asked: [spelled] })
+  await g.refused(outside)
   assert.deepEqual(await g.stored(work), [work], 'the folder it was opened in is still its own')
 })
 
