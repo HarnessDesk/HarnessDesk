@@ -6953,7 +6953,7 @@ Not done: collapsing a lockfile or other huge file by default, and counting an u
 
 *Issues #2342 and #2340.* Getting a worktree's work into main took the git menu, a separate commit, and "Bring it back", which is a checkout and not a merge. Three designs were drawn from the design system (one sheet behind the git control, the Changes pane as a track, the conversation carrying it); the owner picked the conversation.
 
-- **The question comes when a turn ends, over the composer.** `MergeBackNotice` reads `worktree/mergeState` each time the conversation goes idle and fills `DecisionNotice`, the card a usage limit already uses. Answers that need the agent — commit, resolve a conflict — are queued to it as an ordinary message and arm a merge for when that turn ends, so one answer carries the work the whole way.
+- **The question comes when a turn ends, over the composer.** *(Reversed for committed work on 2026-12-09: see "Committed worktree work is a status line, not a question".)* `MergeBackNotice` reads `worktree/mergeState` each time the conversation goes idle and fills `DecisionNotice`, the card a usage limit already uses. Answers that need the agent — commit, resolve a conflict — are queued to it as an ordinary message and arm a merge for when that turn ends, so one answer carries the work the whole way.
 - **A conflict never lands in the main checkout.** `worktree/mergeBack` tries the merge with `git merge-tree --write-tree` (git 2.38) first. A clean one is made in the main checkout. One that would conflict leaves it untouched and merges main into the worktree instead: the agent can write there, the person may have edits open in the main checkout, and `git/mergeAbort` there risks nothing of theirs. Once concluded, the work merges back cleanly.
 - **The worktree stays after a merge.** Removing it is its own answer, through the existing removal dialog, which lists what git ignores before anything goes; a box on the merge would have hidden that.
 - **The base is the branch the main checkout is on**, read when asked; a detached main checkout is refused with the reason.
@@ -7483,3 +7483,11 @@ taken focus away from it after a repair.
 
 **The rule:** one control turns a desk feature on; a page whose way on leads
 somewhere says so in that control's own line.
+
+## Committed worktree work is a status line, not a question — 2026-12-09
+
+*Blind UX round 22.* A tester asked an agent for a one-line edit; the agent committed in its worktree, the turn ended, and a card asked **Merge 1 commit into main?** with **Merge into main** and **Not now**. They read it as a prompt nobody had raised. Every other merge-back state answers something the person or a merge started (a conflict, uncommitted work handed to the agent, a merge just made); committed work waiting is the one the desk raises on its own.
+
+- **Said as a fact, with the step on it.** The `ready` state draws as a `ComposerNotice`: "1 commit is not in main yet.", the merge icon in the tile, **Merge into main** as the action, **Bring main in first** beside it when main has moved, and the × in place of **Not now** (the same dismissal, held until new work). The other states keep `DecisionNotice`.
+- **Still where the work is.** It stays over the composer of the conversation that made the commit rather than moving to the git control or the side panel, which the 2026-11-22 choice of the conversation carrying it already settled.
+- **Rejected:** showing nothing until the person opens a git surface — the work would sit unmerged with nothing to say so, which is what #2342 fixed.
