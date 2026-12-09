@@ -757,7 +757,9 @@ it('a model picked in a conversation is the next new chat\'s model for that agen
   }) as never)
   const key = sessionKey(runtime, sessionId('running'))
   const running = { runtime, id: sessionId('running'), cwd: '/workspace', status: { type: 'idle' }, turns: [], createdAt: 0, updatedAt: 0 } as unknown as Session
-  Object.assign(store.getSnapshot(), { sessions: new Map([[key, running]]) })
+  const layout = store.getSnapshot().layout
+  Object.assign(store.getSnapshot(), { sessions: new Map([[key, running]]),
+    layout: { ...layout, root: { kind: 'pane', id: 'running-pane', view: { kind: 'conversation', session: key } } } })
 
   await store.setOption('model', 'current', key)
   await vi.waitFor(() => expect(store.getSnapshot().draftValues).toEqual({ model: 'current' }))
@@ -766,4 +768,40 @@ it('a model picked in a conversation is the next new chat\'s model for that agen
   await store.newSession({ runtime, cwd: '/workspace', reveal: false })
   expect(request.mock.calls.find(([method]) => method === 'session/create')?.[1])
     .toMatchObject({ options: { options: { model: 'current' } } })
+})
+
+it('a model picked in a Team seat\'s conversation leaves the agent\'s next-chat model alone', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  const request = vi.spyOn(store.transport, 'request').mockResolvedValue(null as never)
+  const key = sessionKey(runtime, sessionId('seat'))
+  const seat = { runtime, id: sessionId('seat'), cwd: '/workspace', status: { type: 'idle' }, turns: [], createdAt: 0, updatedAt: 0 } as unknown as Session
+  Object.assign(store.getSnapshot(), { sessions: new Map([[key, seat]]), teams: new Map([['t1', { members: [key] }]]) })
+  await store.setOption('model', 'seat-model', key)
+  expect(store.getSnapshot().draftValues?.['model']).toBeUndefined()
+  expect(request.mock.calls.map(([method]) => method)).toEqual(['session/options/set'])
+  const agentSeat = { ...seat, id: sessionId('agent'), settings: { agent: 'reviewer' } } as unknown as Session
+  const agentKey = sessionKey(runtime, sessionId('agent'))
+  Object.assign(store.getSnapshot(), { sessions: new Map([[agentKey, agentSeat]]), teams: new Map() })
+  await store.setOption('model', 'seat-model', agentKey)
+  expect(store.getSnapshot().draftValues?.['model']).toBeUndefined()
+})
+
+it('an open new chat keeps its own model pick when a conversation picks another', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  Object.assign(store.getSnapshot(), { activeRuntime: runtime, workspace: { path: '/workspace', name: 'workspace' } })
+  vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName, params: { values?: Record<string, unknown> }) => {
+    if (method === 'runtime/sessionDefaults') return [{ ...declared[0]!, currentValue: params.values?.model ?? 'old' }]
+    return null
+  }) as never)
+  await store.setNewSessionDefault(runtime, 'model', 'old')
+  expect(store.getSnapshot().draftValues).toEqual({ model: 'old' })
+  const key = sessionKey(runtime, sessionId('running'))
+  const running = { runtime, id: sessionId('running'), cwd: '/elsewhere', status: { type: 'idle' }, turns: [], createdAt: 0, updatedAt: 0 } as unknown as Session
+  const layout = store.getSnapshot().layout
+  Object.assign(store.getSnapshot(), {
+    sessions: new Map([[key, running]]),
+    layout: { ...layout, root: { kind: 'pane', id: 'draft-pane', view: { kind: 'conversation', session: null } } },
+  })
+  await store.setOption('model', 'current', key)
+  expect(store.getSnapshot().draftValues).toEqual({ model: 'old' })
 })

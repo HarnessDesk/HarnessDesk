@@ -9413,12 +9413,7 @@ export class AppStore {
     }
     // The host took it: an Approvals choice is the project's from now on.
     const session = this.#snapshot.sessions.get(key)
-    // A model picked in a conversation is the agent's last-used one, so the
-    // next new chat with this agent starts on it — the same as a pick made in
-    // a draft. Otherwise a new chat went back to the agent's own default.
-    if (id === 'model' && typeof value === 'string' && session) {
-      void this.setNewSessionDefault(session.runtime, 'model', value).catch(() => {})
-    }
+    if (id === 'model' && typeof value === 'string' && session) this.#rememberConversationModel(key, session, value)
     if (id === HOST_APPROVALS_OPTION_ID && (value === 'ask' || value === 'allow') && session && hostApprovalsIn(session.options)) {
       const summary = this.#snapshot.history.find((one) => one.runtime === session.runtime && one.id === session.id)
       const repo = summary?.repo ?? (this.#snapshot.workspace?.path === session.cwd ? this.#snapshot.workspace.repo : undefined)
@@ -9636,6 +9631,38 @@ export class AppStore {
   }
 
   #pendingDraftSetters: Partial<Record<RuntimeId, Promise<readonly ConfigOption[]>>> = {}
+
+  /**
+   * A model the person picked in their own conversation is that agent's
+   * last-used one, so the next new chat with the agent starts on it — the
+   * same as a pick made in a draft (blind test round 15: a new chat went back
+   * to the agent's own default). It is only recorded: the runtime already
+   * took it for this conversation, and the next new chat checks its saved
+   * picks against its own folder when it starts, so nothing is asked of the
+   * active folder here and no notice is said over the conversation.
+   *
+   * A Team's or an Agent's seat runs what its seating chose, not the person's
+   * habit, and an open new chat or a pick still being answered keeps the
+   * choice the person made there.
+   */
+  #rememberConversationModel(key: SessionKey, session: Session, value: string): void {
+    const runtime = session.runtime
+    if (session.settings?.agent) return
+    if ([...this.#snapshot.teams.values()].some((team) => team.members.includes(key))) return
+    if (this.#pendingDraftSetters[runtime]) return
+    const draftOpen = panes(this.#snapshot.layout.root).some((pane) => pane.view.kind === 'conversation' && pane.view.session === null)
+    if (draftOpen && this.#snapshot.activeRuntime === runtime) return
+    const current = this.#draftsByRuntime[runtime] ?? {}
+    if (current['model'] === value) return
+    // An answer already on its way about the old picks no longer applies.
+    this.#nextDraftRevision(runtime)
+    const values = { ...current, model: value }
+    this.#draftsByRuntime[runtime] = values
+    const staleDraftDefaults = { ...this.#snapshot.staleDraftDefaults,
+      [runtime]: (this.#snapshot.staleDraftDefaults[runtime] ?? []).filter((one) => one.id !== 'model') }
+    this.#patch({ staleDraftDefaults, ...(this.#snapshot.activeRuntime === runtime ? { draftValues: values } : {}) })
+    void this.#saveDraftDefaults()
+  }
 
   /**
    * One default for one agent's next sessions, persisted host-side under the

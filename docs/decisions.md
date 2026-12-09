@@ -4201,6 +4201,14 @@ record. Choosing Recommended removes a saved value; changing the default
 runtime uses the existing persisted runtime selection. The data, backup and
 support sections stay where they are.
 
+A model the person picks in their own running conversation becomes that
+agent's saved pick for its next new conversation, the same as a pick made in a
+draft (blind test round 15: a new chat went back to the agent's own default).
+It is only recorded, not checked against the open folder: the next new
+conversation validates its saved picks against its own folder when it starts.
+A Team or Agent seat's pick, an open new chat's own pick and a pick still
+being answered are left alone.
+
 ## 2026-10-16 — Project entry and finished Teams (#1675 D4, D5, D11)
 
 The owner chose D4 A+B: **Open a folder…** in an empty composer and
