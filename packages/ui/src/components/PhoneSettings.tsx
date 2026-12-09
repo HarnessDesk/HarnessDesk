@@ -11,6 +11,15 @@ import { useDestinationActive } from '../panels/destination-page'
 
 const TIER_WORDS: Readonly<Record<PhoneTier, string>> = { read: 'Read', run: 'Run', answer: 'Answer', screen: 'Use apps' }
 const tiersText = (tiers: readonly PhoneTier[]) => tiers.map(tier => TIER_WORDS[tier]).join(', ') || 'None'
+/* What each word lets the phone do, on the chip's hover: "Read, Run, Answer" alone said nothing (blind test round 15). */
+const TIER_MEANING: Readonly<Record<PhoneTier, string>> = {
+  read: 'see sessions, Teams and the dashboard',
+  run: 'start, message, stop, rename and delete sessions',
+  answer: "approve or deny requests and answer the Lead's questions",
+  screen: "see and use this computer's apps",
+}
+const tiersTitle = (tiers: readonly PhoneTier[]) => tiers.length === 0 ? 'This phone can do nothing here.'
+  : `This phone can ${tiers.map(tier => `${TIER_MEANING[tier]} (${TIER_WORDS[tier]})`).join('; ')}.`
 const lastSeen = (at: number | null) => at === null ? 'Not connected yet' : `Last seen ${new Date(at).toLocaleString()}`
 const connection = (device: PhoneDeviceView) => device.route === 'nearby' ? 'Connected on this network'
   : device.route === 'account' ? 'Connected through your account' : lastSeen(device.lastSeenAt)
@@ -244,7 +253,7 @@ export const PhoneSettings = ({ state, pairing, error, busy, onPair, onRevoke, o
         Allow / Not now on this page was the same question twice. */}
     <Section title="Phones">
       {state.devices.length === 0 ? <Text role="prose">No phone is paired.</Text> : <Rows>{state.devices.map(device =>
-        <Row key={device.id} title={device.name} titleChip={<Chip tone="neutral">{tiersText(device.tiers)}</Chip>} desc={connection(device)}
+        <Row key={device.id} title={device.name} titleChip={<Chip tone="neutral" title={tiersTitle(device.tiers)}>{tiersText(device.tiers)}</Chip>} desc={connection(device)}
           control={<Button variant="destructive" disabled={busy} onClick={() => setRemoving(device)}>Remove</Button>} />)}</Rows>}
     </Section>
     {screenActions && <PhoneScreenSettings screen={screen} devices={state.devices} busy={busy} actions={screenActions} />}

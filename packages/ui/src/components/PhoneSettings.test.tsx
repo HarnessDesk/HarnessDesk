@@ -46,6 +46,11 @@ it('lists paired phones, and leaves a waiting one to the one Allow this phone? d
   expect(box.textContent).not.toContain('Jane Doe’s tablet')
   expect([...box.querySelectorAll('button')].some(button => button.textContent === 'Allow' || button.textContent === 'Not now')).toBe(false)
 })
+it('a phone\'s Read, Run, Answer chip says on hover what the phone can do with each', () => {
+  const { box } = mount(linked)
+  const chip = [...box.querySelectorAll<HTMLElement>('[title]')].find(one => one.textContent === 'Read, Run, Answer')
+  expect(chip?.title).toBe("This phone can see sessions, Teams and the dashboard (Read); start, message, stop, rename and delete sessions (Run); approve or deny requests and answer the Lead's questions (Answer).")
+})
 it('asks about a waiting phone once, in the dialog, and answers it', async () => {
   const store = previewStore({ features: { lead: false, mobile: true } })
   store.phone.changed({ method: 'phone/changed', params: linked })
