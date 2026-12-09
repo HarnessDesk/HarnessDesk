@@ -36,6 +36,9 @@ export interface SessionAuditEntry {
     | 'person/notice'
     /** A seat asked another agent with `ask_agent`: whom, how it ended, and the sizes — never the words. */
     | 'consult'
+    /** The person set or cleared a conversation's grant; `detail` is the cleared row's source. */
+    | 'grant/set'
+    | 'grant/cleared'
   /** turn/completed; for library writes, the op's outcome. */
   readonly status?: string
   readonly steps?: number

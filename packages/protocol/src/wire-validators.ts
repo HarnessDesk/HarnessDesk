@@ -12,6 +12,7 @@ import { QUESTION_WAIT_PREFERENCE, QUESTION_WAITS } from './question-wait.js'
 import { ARCHIVE_WORKTREE_MODES, ARCHIVE_WORKTREE_PREFERENCE } from './archive-worktree.js'
 import { CARRY_ON_CHOICES, CARRY_ON_DECISIONS, CARRY_ON_PREFERENCE, type CarryOnDecision } from './carry-on.js'
 import { CEILING_LEVELS } from './ceiling.js'
+import { parseGrant, type CapabilityGrant } from './grant.js'
 import { INSIGHT_GOALS_LIMIT } from './insight.js'
 import { MCP_DAILY_STARTS_MAX } from './client-surface.js'
 import type {
@@ -418,7 +419,11 @@ const flowSeatOverrides: Validator<Record<string, FlowSeat[]>> = (value, path = 
  * approved filter (phase 12), computed from trust and ceiling by the host
  * and never accepted from a client — present at all, even `null`, it is a
  * claim about what a conversation loads, so it is refused rather than
- * ignored. The handlers strip it as well, for a caller that is not the wire.
+ * ignored. `grant` and `narrowed` are the same kind of claim, about what a
+ * conversation may do: the host alone writes them (a person's grant comes in
+ * through `session/grant/set`, which checks it), so a window naming either in
+ * the options of a create, a reopen or a fork is refused. The handlers strip
+ * them as well, for a caller that is not the wire.
  */
 
 const withoutHostOnly = <T>(read: Validator<T>): Validator<T> => (value: unknown, path = '') => {
@@ -1219,6 +1224,12 @@ const phoneTriageLimit: Validator<number> = (value, path = '') => {
   if (!Number.isSafeInteger(number) || number < 1 || number > 100) throw new ValidationError(path, 'expected a whole number from 1 to 100')
   return number
 }
+const capabilityGrantOrNull: Validator<CapabilityGrant | null> = (value, path = '') => {
+  if (value === null) return null
+  const grant = parseGrant(value)
+  if (!grant) throw new ValidationError(path, 'not a version 1 grant')
+  return grant
+}
 const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'account/status': shape({}),
   'account/signIn': shape({}),
@@ -1522,6 +1533,8 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
     optionId: isString,
     value: optionValueValidator,
   }),
+  'session/grant': shape({ runtime: isString, sessionId: isString }),
+  'session/grant/set': shape({ runtime: isString, sessionId: isString, grant: capabilityGrantOrNull }),
   'session/rollback': shape({ runtime: isString, sessionId: isString, turns: isNumber }),
   'session/turnCommit': shape({ runtime: isString, sessionId: isString, turnId: isString }),
   'session/revertTurn': shape({

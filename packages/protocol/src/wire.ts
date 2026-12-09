@@ -15,6 +15,7 @@ import type { SeatDoing, SeatActivityState } from './tool-activity.js'
 import type { ClientTier, ClientTopic, FlowExecutionSummary, McpStartsView } from './client-surface.js'
 import type { AgentEntry, AgentEntrySelection, AgentOrigin, CeilingUpdate, MachineSeating, SeatPlan } from './agent.js'
 import type { ApprovalDecision } from './approval.js'
+import type { CapabilityGrant, GrantView } from './grant.js'
 import type {
   AgentFieldEdit,
   AuthoringDocument,
@@ -1859,6 +1860,19 @@ export interface HostMethods {
       readonly value: OptionValue
     }
     result: null
+  }
+  /** The grant HarnessDesk holds this conversation to, as resolved now. Window only: not on any client door. */
+  'session/grant': {
+    params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }
+    result: GrantView
+  }
+  /**
+   * The person sets or clears a chat's grant. A Seat, a Flow seat and a consult keep the grant they were opened with
+   * and are refused. `null`, or a grant that narrows nothing, clears it. Folders must exist and are stored as real paths.
+   */
+  'session/grant/set': {
+    params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly grant: CapabilityGrant | null }
+    result: GrantView
   }
   /** Drops the last N turns. Does not revert files — the caller warns of that. */
   'session/rollback': {

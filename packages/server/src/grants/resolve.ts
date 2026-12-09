@@ -1,0 +1,64 @@
+import { CONSULT_GRANT, grantOfCeiling, isNarrowed, meet, type CapabilityGrant, type CeilingLevel, type GrantSource } from '@harnessdesk/protocol'
+
+export interface At {
+  readonly runtime: string
+  readonly sessionId: string
+}
+
+export type GrantResolution =
+  | { readonly kind: 'none' }
+  /** A helper not yet placed under the conversation that started it, on a runtime where something is narrowed. */
+  | { readonly kind: 'pending' }
+  | { readonly kind: 'grant'; readonly grant: CapabilityGrant; readonly source: GrantSource; readonly stored: boolean }
+
+/** What the resolver reads; the host answers each from its one store for that kind. */
+export interface GrantPort {
+  consult(at: At): boolean
+  seat(at: At): { readonly grant: CapabilityGrant | null; readonly level: CeilingLevel } | null
+  flowSeat(at: At): CeilingLevel | null
+  row(at: At): { readonly grant: CapabilityGrant; readonly source: 'person' | 'carried' } | null
+  parent(at: At): At | null
+  registered(at: At): boolean
+  /** Whether a live conversation of this runtime holds a stored, narrowed grant. */
+  narrowsAny(runtime: string): boolean
+}
+
+export const MAX_GRANT_DEPTH = 8
+
+interface Own { readonly grant: CapabilityGrant; readonly source: GrantSource; readonly stored: boolean }
+
+/** The one precedence rule. */
+const ownGrant = (port: GrantPort, at: At): Own | null => {
+  if (port.consult(at)) return { grant: CONSULT_GRANT, source: 'consult', stored: false }
+  const seat = port.seat(at)
+  if (seat) return { grant: seat.grant ?? grantOfCeiling(seat.level), source: 'seat', stored: seat.grant !== null }
+  const flow = port.flowSeat(at)
+  if (flow) return { grant: grantOfCeiling(flow), source: 'seat', stored: false }
+  const row = port.row(at)
+  return row ? { grant: row.grant, source: row.source, stored: true } : null
+}
+
+export const resolveGrant = (port: GrantPort, at: At): GrantResolution => {
+  let grant: CapabilityGrant | null = null
+  let source: GrantSource | null = null
+  let stored = false
+  const seen = new Set<string>()
+  let cursor: At | null = at
+  for (let depth = 0; cursor !== null; depth += 1) {
+    const key = `${cursor.runtime}\u0000${cursor.sessionId}`
+    if (depth > MAX_GRANT_DEPTH || seen.has(key)) {
+      return isNarrowed(grant) || port.narrowsAny(at.runtime) ? { kind: 'pending' } : { kind: 'none' }
+    }
+    seen.add(key)
+    const own = ownGrant(port, cursor)
+    if (own) {
+      grant = grant === null ? own.grant : meet(grant, own.grant)
+      source ??= cursor === at ? own.source : 'parent'
+      stored ||= own.stored
+    }
+    const parent = port.parent(cursor)
+    if (parent === null && own === null && !port.registered(cursor) && port.narrowsAny(cursor.runtime)) return { kind: 'pending' }
+    cursor = parent
+  }
+  return grant === null ? { kind: 'none' } : { kind: 'grant', grant, source: source ?? 'parent', stored }
+}

@@ -29,6 +29,7 @@ import type {
   GitStatus,
   GoalId,
   GoalView,
+  GrantView,
   HostMethodName,
   HostParams,
   HostResult,
@@ -568,6 +569,13 @@ export interface HostContext {
   readonly ceilings: {
     answerHeld(runtime: string, sessionId: string, approvalId: string, decision: ApprovalDecision, delivering?: () => void): boolean
     settleHeld(runtime: string, sessionId: string): void
+  }
+
+  /** HarnessDesk's own grants: read a conversation's, let the person set a chat's, and carry one onto a fork. */
+  readonly grants: {
+    view(at: { readonly runtime: RuntimeId; readonly sessionId: SessionId }): GrantView
+    set(params: HostParams<'session/grant/set'>): Promise<GrantView>
+    carry(from: { readonly runtime: string; readonly sessionId: string }, to: { readonly runtime: string; readonly sessionId: string }): void
   }
 
   readonly questions: {

@@ -187,8 +187,11 @@ export async function createConversation(ctx: HostContext, params: HostParams<'s
   // gateway address reaches the adapter.
   // `attachments` is the host's own, like `route`: a Seat's approved filter
   // is set by `agent/seat` alone, never by whoever calls this.
-  const { route: _clientRoute, attachments: _clientAttachments, runtimeServers: _clientRuntimeServers, knownCwd: _clientKnownCwd, withheldTools: _clientWithheld, routeId, ...rest } = params.options as typeof params.options & {
+  // `grant` and `narrowed` are the host's own, like `route`: what a conversation may do is set by `session/grant/set` and
+  // by the host alone, never by whoever calls this.
+  const { route: _clientRoute, attachments: _clientAttachments, runtimeServers: _clientRuntimeServers, knownCwd: _clientKnownCwd, withheldTools: _clientWithheld, grant: _clientGrant, narrowed: _clientNarrowed, routeId, ...rest } = params.options as typeof params.options & {
     routeId?: string
+    grant?: unknown
   }
   const route = typeof routeId === 'string' ? await ctx.routes.resolve(runtime, routeId) : undefined
   if (params.expectedFolder && rest.cwd === undefined) throw new Error('Choose the folder this conversation should open in.')
@@ -294,7 +297,7 @@ export const sessionMethods = {
     const coordinatedId = makeSessionId(params.sessionId)
     if (runtime.resumeOwner && runtime.beginResumeAttempt) {
       return ctx.sessions.coordinatedResume(runtime, coordinatedId, async check => {
-        const { route: _route, attachments: _attachments, runtimeServers: _servers, knownCwd: _cwd, routeId, ...rest } = (params.options ?? {}) as typeof params.options & { routeId?: string }
+        const { route: _route, attachments: _attachments, runtimeServers: _servers, knownCwd: _cwd, grant: _grant, narrowed: _narrowed, routeId, ...rest } = (params.options ?? {}) as typeof params.options & { routeId?: string; grant?: unknown }
         let options = rest as NonNullable<typeof params.options>
         if (typeof routeId === 'string') { options = { ...options, route: await ctx.routes.resolve(runtime, routeId) }; check() }
         const frozen = ctx.evidence.seats.latestKeptOf(runtime.info.id, params.sessionId)
@@ -317,8 +320,9 @@ export const sessionMethods = {
         return ctx.conversations.project(folderGone === undefined ? resumed : { ...resumed, folderGone })
       })
     }
-    const { route: _clientRoute, attachments: _clientAttachments, runtimeServers: _clientRuntimeServers, knownCwd: _clientKnownCwd, routeId, ...rest } = (params.options ?? {}) as typeof params.options & {
+    const { route: _clientRoute, attachments: _clientAttachments, runtimeServers: _clientRuntimeServers, knownCwd: _clientKnownCwd, grant: _clientGrant, narrowed: _clientNarrowed, routeId, ...rest } = (params.options ?? {}) as typeof params.options & {
       routeId?: string
+      grant?: unknown
     }
     let options = rest as NonNullable<typeof params.options>
     if (typeof routeId === 'string') {
@@ -401,8 +405,9 @@ export const sessionMethods = {
   'session/fork': async (ctx, params) => {
     assertAbsoluteCwd(params.options)
     const runtime = ctx.runtimes.resolve(params)
-    const { route: _clientRoute, attachments: _clientAttachments, runtimeServers: _clientRuntimeServers, knownCwd: _clientKnownCwd, routeId, ...rest } = (params.options ?? {}) as typeof params.options & {
+    const { route: _clientRoute, attachments: _clientAttachments, runtimeServers: _clientRuntimeServers, knownCwd: _clientKnownCwd, grant: _clientGrant, narrowed: _clientNarrowed, routeId, ...rest } = (params.options ?? {}) as typeof params.options & {
       routeId?: string
+      grant?: unknown
     }
     let options = rest as NonNullable<typeof params.options>
     if (typeof routeId === 'string') {
@@ -539,7 +544,9 @@ export const sessionMethods = {
   },
 
   'session/settings': async (ctx, params) => {
-    await (await ctx.sessions.live(params)).updateSettings(params.patch)
+    // The grant is the host's alone: a patch that names one neither sets it nor drops it, and the rest of the patch stands.
+    const { grant: _grant, ...patch } = params.patch
+    await (await ctx.sessions.live(params)).updateSettings(patch)
     return null
   },
 
@@ -552,6 +559,9 @@ export const sessionMethods = {
     ctx.conversations.rememberOptionChange(params)
     return answer
   },
+
+  'session/grant': (ctx, params) => ctx.grants.view({ runtime: params.runtime, sessionId: makeSessionId(params.sessionId) }),
+  'session/grant/set': (ctx, params) => ctx.grants.set(params),
 
   'session/reviewBase': async (ctx, params) => {
     const record = ctx.registry.get(params.runtime, params.sessionId)

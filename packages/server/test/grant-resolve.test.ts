@@ -1,0 +1,81 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+
+import { CONSULT_GRANT, NO_LIMITS, UNREADABLE_GRANT, grantOfCeiling, type CapabilityGrant } from '@harnessdesk/protocol'
+
+import { MAX_GRANT_DEPTH, resolveGrant, type At, type GrantPort } from '../src/grants/resolve.js'
+
+const key = (at: At) => `${at.runtime}/${at.sessionId}`
+const write = (...paths: string[]): CapabilityGrant => ({ ...NO_LIMITS, write: paths })
+const port = (over: Partial<GrantPort> = {}): GrantPort => ({
+  consult: () => false, seat: () => null, flowSeat: () => null, row: () => null, parent: () => null,
+  registered: () => true, narrowsAny: () => false, ...over,
+})
+const chat: At = { runtime: 'fake', sessionId: 'chat' }
+const helper: At = { runtime: 'fake', sessionId: 'helper' }
+
+test('with nothing stored, every conversation resolves to none, registered or not', () => {
+  assert.deepEqual(resolveGrant(port(), chat), { kind: 'none' })
+  assert.deepEqual(resolveGrant(port({ registered: () => false }), helper), { kind: 'none' })
+})
+
+test('one precedence rule: consult, then Seat, then Flow seat, then the row', () => {
+  const row = { grant: write('/w'), source: 'person' as const }
+  const everything = port({ consult: () => true, seat: () => ({ grant: null, level: 'edit' }), flowSeat: () => 'publish', row: () => row })
+  assert.deepEqual(resolveGrant(everything, chat), { kind: 'grant', grant: CONSULT_GRANT, source: 'consult', stored: false })
+  assert.deepEqual(resolveGrant(port({ seat: () => ({ grant: null, level: 'edit' }), row: () => row }), chat),
+    { kind: 'grant', grant: grantOfCeiling('edit'), source: 'seat', stored: false })
+  const seatGrant: CapabilityGrant = { ...grantOfCeiling('edit'), write: ['/w'] }
+  assert.deepEqual(resolveGrant(port({ seat: () => ({ grant: seatGrant, level: 'edit' }) }), chat),
+    { kind: 'grant', grant: seatGrant, source: 'seat', stored: true })
+  assert.deepEqual(resolveGrant(port({ flowSeat: () => 'publish', row: () => row }), chat),
+    { kind: 'grant', grant: grantOfCeiling('publish'), source: 'seat', stored: false })
+  assert.deepEqual(resolveGrant(port({ row: () => row }), chat), { kind: 'grant', grant: write('/w'), source: 'person', stored: true })
+})
+
+test('a helper is met with every conversation above it, and never gets more than its parent', () => {
+  const rows = new Map<string, { grant: CapabilityGrant; source: 'person' | 'carried' }>([[key(chat), { grant: write('/w'), source: 'person' }]])
+  const parents = new Map([[key(helper), chat]])
+  const chain = port({ row: (at) => rows.get(key(at)) ?? null, parent: (at) => parents.get(key(at)) ?? null })
+  assert.deepEqual(resolveGrant(chain, helper), { kind: 'grant', grant: write('/w'), source: 'parent', stored: true })
+  rows.set(key(helper), { grant: write('/w', '/x'), source: 'carried' })
+  assert.deepEqual(resolveGrant(chain, helper), { kind: 'grant', grant: write('/w'), source: 'carried', stored: true })
+})
+
+test('an unplaced conversation of a runtime with a narrowed live conversation is pending, never none', () => {
+  const unplaced = port({ registered: () => false, narrowsAny: (runtime) => runtime === 'fake' })
+  assert.deepEqual(resolveGrant(unplaced, helper), { kind: 'pending' })
+  assert.deepEqual(resolveGrant(unplaced, { runtime: 'other', sessionId: 'x' }), { kind: 'none' })
+  assert.deepEqual(resolveGrant(port({ narrowsAny: () => true }), chat), { kind: 'none' }, 'a registered chat with nothing stored is none')
+})
+
+test('a chain that loops or runs too deep is pending when anything narrowed is involved, and none otherwise', () => {
+  const loop = (narrows: boolean) => port({ parent: (at) => (at.sessionId === 'a' ? { runtime: 'fake', sessionId: 'b' } : { runtime: 'fake', sessionId: 'a' }), narrowsAny: () => narrows })
+  assert.deepEqual(resolveGrant(loop(true), { runtime: 'fake', sessionId: 'a' }), { kind: 'pending' })
+  assert.deepEqual(resolveGrant(loop(false), { runtime: 'fake', sessionId: 'a' }), { kind: 'none' })
+  const deep = port({
+    parent: (at) => ({ runtime: 'fake', sessionId: `${at.sessionId}+` }),
+    row: (at) => (at.sessionId === 'a' ? { grant: write('/w'), source: 'person' } : null),
+  })
+  assert.equal(MAX_GRANT_DEPTH, 8)
+  assert.deepEqual(resolveGrant(deep, { runtime: 'fake', sessionId: 'a' }), { kind: 'pending' })
+})
+
+test('a parent that has no grant at all leaves its helper under its own, and under none when it has none', () => {
+  const parents = new Map([[key(helper), chat]])
+  const above = (own: boolean) => port({
+    row: (at) => (own && key(at) === key(helper) ? { grant: write('/w'), source: 'person' as const } : null),
+    parent: (at) => parents.get(key(at)) ?? null,
+  })
+  assert.deepEqual(resolveGrant(above(true), helper), { kind: 'grant', grant: write('/w'), source: 'person', stored: true })
+  assert.deepEqual(resolveGrant(above(false), helper), { kind: 'none' }, 'a parent with no row and no Seat grant is no limit: nothing was ever narrowed')
+})
+
+test('a parent whose grant cannot be read holds its helper to the narrowest grant, never to none', () => {
+  const rows = new Map<string, { grant: CapabilityGrant; source: 'person' | 'carried' }>([[key(chat), { grant: UNREADABLE_GRANT, source: 'person' }]])
+  const parents = new Map([[key(helper), chat]])
+  const chain = port({ row: (at) => rows.get(key(at)) ?? null, parent: (at) => parents.get(key(at)) ?? null })
+  assert.deepEqual(resolveGrant(chain, helper), { kind: 'grant', grant: UNREADABLE_GRANT, source: 'parent', stored: true })
+  rows.set(key(helper), { grant: write('/w'), source: 'person' })
+  assert.deepEqual(resolveGrant(chain, helper), { kind: 'grant', grant: UNREADABLE_GRANT, source: 'person', stored: true }, 'a wide row of its own does not lift it')
+})

@@ -85,6 +85,9 @@ import {
   approvalId as makeApprovalId,
   FLOW_BOARD_TOOL_NAMES,
   ceilingOfPermission,
+  isNarrowed,
+  parseGrant,
+  UNREADABLE_GRANT,
   holderOf,
   DEFAULT_LANE_PREFERENCES,
   lanePreferences,
@@ -96,7 +99,10 @@ import {
   isFolderGone,
   folderGoneOf,
   SessionFolderGoneError,
+  type CapabilityGrant,
   type CeilingLevel,
+  type GrantSource,
+  type GrantView,
   type Goal,
   type ApprovalDecision,
   type NoticeItem,
@@ -217,6 +223,8 @@ import { PERSON, type TurnCause } from './ceilings/cause.js'
 import { commitCoAuthorOf, DEFAULT_REVIEW_SIGNATURE } from '@harnessdesk/plugins'
 import { GatedRegistry, CeilingGate, type Conversation, type HeldQuestion } from './ceilings/gate.js'
 import { holdCeiling, type SeatHold } from './ceilings/hold.js'
+import { resolveGrant, type GrantPort } from './grants/resolve.js'
+import { grantedSettings } from './grants/settings.js'
 import type { InstallService } from './installs/service.js'
 import { AuditLog, type ClientAuditEntry } from './audit.js'
 import { McpStarts } from './mcp-starts.js'
@@ -5878,7 +5886,7 @@ export class Host {
       const chat = (params as { readonly id?: unknown }).id, at = typeof chat === 'string' ? chat.indexOf(':') : -1
       if (typeof chat === 'string' && at > 0) void this.#carryOn.personSent(chat.slice(0, at), chat.slice(at + 1)).catch(() => {})
     }
-    const changesSession = ['session/rollback', 'session/revertTurn', 'session/options/set', 'session/settings', 'session/goal', 'session/memory', 'session/switchRecovery'].includes(method)
+    const changesSession = ['session/rollback', 'session/revertTurn', 'session/options/set', 'session/settings', 'session/grant/set', 'session/goal', 'session/memory', 'session/switchRecovery'].includes(method)
     const locksSwitch = changesSession || ['session/resume', 'session/close', 'session/remove', 'session/delete', 'session/archive'].includes(method)
     const owner = locksSwitch && typeof address?.runtime === 'string' && typeof address.sessionId === 'string'
       ? { runtime: runtimeId(address.runtime), sessionId: makeSessionId(address.sessionId) } : undefined
@@ -7781,6 +7789,11 @@ export class Host {
         answerHeld: (runtime, sessionId, approvalId, decision, delivering) => this.#answerHeld(runtime, sessionId, approvalId, decision, delivering),
         settleHeld: (runtime, sessionId) => this.#settleHeld(runtime, sessionId),
       },
+      grants: {
+        view: (at) => this.#grantViewOf(String(at.runtime), String(at.sessionId)),
+        set: (params) => this.#setGrant(params),
+        carry: () => { throw new Error('Not yet') },
+      },
       questions: {
         answerStopped: (runtime, sessionId, approvalId, decision, delivering) => this.#answerStoppedQuestion(runtime, sessionId, approvalId, decision, delivering),
       },
@@ -9579,6 +9592,49 @@ export class Host {
   /** A bounded association was lost, so an otherwise unknown caller is unsafe. */
   readonly #delegationUncertainRuntimes = new Set<string>()
 
+  /** The resolver's view of the host's stores: one store per kind, read on demand. */
+  readonly #grantPort: GrantPort = {
+    consult: (at) => this.#consultOf(at.runtime, at.sessionId) !== null || this.#hiddenConsult(sessionKey(runtimeId(at.runtime), makeSessionId(at.sessionId))),
+    seat: (at) => this.#seatGrantOf(at.runtime, at.sessionId),
+    flowSeat: (at) => {
+      const seat = this.#flows.seatOf(at.runtime, at.sessionId)
+      return seat ? ceilingOfPermission(seat.permission) : null
+    },
+    row: (at) => this.#sessionIndex.conversations.grant({ runtime: runtimeId(at.runtime), sessionId: makeSessionId(at.sessionId) }),
+    // A persisted edge first. A registered conversation never takes the in-memory `#delegatedBy` here: that is today's
+    // rule (`#rootOf` returns a registered child as its own root), kept so Seats with no stored grant are unchanged.
+    parent: (at) => {
+      const id = { runtime: runtimeId(at.runtime), sessionId: makeSessionId(at.sessionId) }
+      const edge = this.#sessionIndex.conversations.parentOf(id.runtime, id.sessionId)
+      if (edge) return { runtime: String(edge.runtime), sessionId: String(edge.sessionId) }
+      if (this.registry.get(id.runtime, id.sessionId)) return null
+      return this.#delegatedBy.get(sessionKey(id.runtime, id.sessionId)) ?? null
+    },
+    registered: (at) => this.registry.get(runtimeId(at.runtime), makeSessionId(at.sessionId)) !== undefined,
+    narrowsAny: (runtime) =>
+      this.#sessionIndex.conversations.grantedIn(runtimeId(runtime)).some((at) => !!this.registry.get(at.runtime, at.sessionId)?.live) ||
+      this.registry.all().some((record) => String(record.session.runtime) === runtime && !!record.live &&
+        isNarrowed(this.#seatGrantOf(runtime, String(record.session.id))?.grant ?? null)),
+  }
+
+  /**
+   * What the Seat a conversation holds says of it, for the resolver: the registry's `SeatedAs` when the desk has the
+   * conversation seated as an Agent, otherwise the latest Seat this desk kept for it on the ledger. A Seat no Agent
+   * holds (a flow's runtime Seat) has no `SeatedAs`, and neither has one the registry does not hold, but its line can
+   * still carry a grant, and that grant is read as written: an absent one is no limit, one that cannot be read (`null`
+   * included) is the narrowest, never none. A Seat that carries a grant is read for it whether or not it names a ceiling.
+   */
+  #seatGrantOf(runtime: string, sessionId: string): { readonly grant: CapabilityGrant | null; readonly level: CeilingLevel } | null {
+    const seated = this.registry.get(runtimeId(runtime), makeSessionId(sessionId))?.seatedAs
+    if (seated) {
+      if (!seated.ceiling && seated.grant === undefined) return null
+      return { grant: seated.grant ?? null, level: seated.ceiling?.level ?? 'read' }
+    }
+    const kept = this.#evidence.seats.latestKeptOf(runtime, sessionId)
+    if (kept === null || kept.grant === undefined) return null
+    return { grant: parseGrant(kept.grant) ?? UNREADABLE_GRANT, level: kept.ceiling?.level ?? 'read' }
+  }
+
   /** A runtime epoch cannot vouch for the children its predecessor reported. */
   #invalidateDelegations(runtime: RuntimeId): void {
     const id = String(runtime)
@@ -9893,10 +9949,14 @@ export class Host {
     if (root === null) this.#delegationUncertainRuntimes.add(String(runtime))
     // A consult's child is the consult's, registered or not, however deep: held as it is, apart from the bounded map below.
     const consult = this.#consultOf(String(runtime), String(event.sessionId))
+    // A helper of a conversation with a stored grant keeps that grant across a restart: its edge is written down.
+    const above = resolveGrant(this.#grantPort, { runtime: String(runtime), sessionId: String(event.sessionId) })
+    const keepsEdge = above.kind === 'grant' && above.stored
     for (const member of event.item.members) {
       if (!member.sessionId || member.sessionId === String(event.sessionId)) continue
       if (consult !== null) this.#joinConsult(sessionKey(runtime, makeSessionId(member.sessionId)), consult)
       if (root !== null) this.#delegatedBy.set(sessionKey(runtime, makeSessionId(member.sessionId)), root)
+      if (keepsEdge) this.#sessionIndex.conversations.noteParent({ runtime, sessionId: makeSessionId(member.sessionId) }, { runtime, sessionId: event.sessionId })
       if (this.#delegatedBy.size > 2000) {
         const oldest = this.#delegatedBy.keys().next().value
         if (oldest !== undefined) {
@@ -10024,11 +10084,83 @@ export class Host {
    * the root.
    */
   #ceilingOf(runtime: string, sessionId: string): SeatCeiling | null {
-    if (this.#consultOf(runtime, sessionId) !== null || this.#hiddenConsult(sessionKey(runtimeId(runtime), makeSessionId(sessionId)))) return { level: 'read', hold: 'held' }
-    const seated = this.registry.get(runtimeId(runtime), makeSessionId(sessionId))?.seatedAs?.ceiling
-    if (seated) return seated
-    const flowSeat = this.#flows.seatOf(runtime, sessionId)
-    return flowSeat ? { level: ceilingOfPermission(flowSeat.permission), hold: 'asked' } : null
+    const resolution = resolveGrant(this.#grantPort, { runtime, sessionId })
+    if (resolution.kind !== 'grant' || resolution.grant.level === 'any') return null
+    return { level: resolution.grant.level, hold: this.#levelHoldOf(runtime, sessionId, resolution.source) }
+  }
+
+  /** How the level is held: a consult by the desk, a Seat as its record says, anything else as its last hold said. */
+  #levelHoldOf(runtime: string, sessionId: string, source: GrantSource): 'held' | 'asked' {
+    if (source === 'consult') return 'held'
+    if (source === 'seat') return this.registry.get(runtimeId(runtime), makeSessionId(sessionId))?.seatedAs?.ceiling?.hold ?? 'asked'
+    return 'asked'
+  }
+
+  #grantViewOf(runtime: string, sessionId: string): GrantView {
+    const resolution = resolveGrant(this.#grantPort, { runtime, sessionId })
+    if (resolution.kind === 'pending') return { grant: null, source: 'none', editable: false, pending: true, dims: {} }
+    const seated = !!this.registry.get(runtimeId(runtime), makeSessionId(sessionId))?.seatedAs || this.#flows.seatOf(runtime, sessionId) !== null
+    if (resolution.kind === 'none') return { grant: null, source: 'none', editable: !seated, pending: false, dims: {} }
+    return {
+      grant: resolution.grant,
+      source: resolution.source,
+      editable: resolution.source === 'person' || resolution.source === 'carried',
+      pending: false,
+      dims: {},
+    }
+  }
+
+  /**
+   * The grant with every folder it names as the real path it is: a link and a `..` are followed, so the list the host
+   * stores is the one a later check compares real paths against. A folder that does not exist, or is a file, is refused.
+   */
+  async #realGrant(grant: CapabilityGrant): Promise<CapabilityGrant> {
+    if (grant.write === 'any') return grant
+    const real = await Promise.all(grant.write.map(async (path) => {
+      let resolved: string
+      try { resolved = await realpath(path) } catch { throw new Error(`Choose folders that exist: ${path} does not.`) }
+      let folder: boolean
+      try { folder = (await stat(resolved)).isDirectory() } catch { folder = false }
+      if (!folder) throw new Error(`Choose folders that exist: ${path} is not a folder.`)
+      return resolved
+    }))
+    return parseGrant({ ...grant, write: real }) ?? UNREADABLE_GRANT
+  }
+
+  async #setGrant(params: HostParams<'session/grant/set'>): Promise<GrantView> {
+    const runtime = runtimeId(String(params.runtime))
+    const id = makeSessionId(String(params.sessionId))
+    const record = this.registry.get(runtime, id)
+    if (!record) throw new Error('There is no such conversation on this desk.')
+    // A Seat keeps the grant it was opened with, wherever the desk reads that from: the registry's `SeatedAs`, or the
+    // ledger line of a Seat no Agent holds, whose grant the resolver reads in its place.
+    if (record.seatedAs || this.#grantPort.seat({ runtime: String(runtime), sessionId: String(id) }) !== null || this.#flows.seatOf(String(runtime), String(id)) !== null || this.#consultOf(String(runtime), String(id)) !== null) {
+      throw new Error('A seat keeps the limits it was opened with.')
+    }
+    const at = { runtime, sessionId: id }
+    const cwd = record.session.cwd ? { cwd: record.session.cwd } : {}
+    const before = this.#sessionIndex.conversations.grant(at)
+    if (params.grant === null || !isNarrowed(params.grant)) {
+      if (before && this.#sessionIndex.conversations.clearGrant(at)) {
+        this.#audit.append({ at: Date.now(), runtime, sessionId: String(id), ...cwd, kind: 'grant/cleared', detail: before.source })
+      }
+    } else {
+      this.#sessionIndex.conversations.setGrant(at, await this.#realGrant(params.grant), 'person')
+      this.#audit.append({ at: Date.now(), runtime, sessionId: String(id), ...cwd, kind: 'grant/set' })
+    }
+    this.#pushGrantedSettings(runtime, id)
+    return this.#grantViewOf(String(runtime), String(id))
+  }
+
+  /** Tells every window the conversation's settings again, with the grant as the host now holds it. */
+  #pushGrantedSettings(runtime: RuntimeId, id: SessionId): void {
+    const record = this.registry.get(runtime, id)
+    if (!record?.live) return
+    const settings = grantedSettings(
+      record.session.settings ?? judgedSettings(seatedSettings(record.live.settings(), record.seatedAs ?? null), record.rootsJudged ?? null),
+      this.#grantViewOf(String(runtime), String(id)),
+    )
+    this.#push({ method: 'event', params: { runtime, event: { type: 'session/settings', sessionId: id, settings } } })
   }
 
   /** Resolve the host-owned checkout and current turn for a steering caller. */
@@ -10808,7 +10940,14 @@ export class Host {
         // As the registry now holds them, which is the handle's plus the Agent it was seated as, and the host's judgement
         // of its extra folders. The handle's own, where the registry holds none, is laid under the same two: what an
         // agent reports of either is not the host's to repeat.
-        event: { type: 'session/settings', sessionId: id, settings: record.session.settings ?? judgedSettings(seatedSettings(live.settings(), record.seatedAs), record.rootsJudged) },
+        event: {
+          type: 'session/settings',
+          sessionId: id,
+          settings: grantedSettings(
+            record.session.settings ?? judgedSettings(seatedSettings(live.settings(), record.seatedAs), record.rootsJudged),
+            this.#grantViewOf(String(runtime.info.id), String(id)),
+          ),
+        },
       },
     })
     this.#push({
@@ -13309,10 +13448,15 @@ export class Host {
        or echoes back what a renderer patched in — and a window folding that
        event would lose the record the host kept, or take one it never made.
        The same goes for which of its extra folders the host gave it, which
-       only the host judges. So it goes out as the host holds it
-       (`seatedSettings`, `judgedSettings`). */
+       only the host judges, and for the grant the host holds the conversation
+       to, which an agent cannot set or drop and a window cannot patch in. So it
+       goes out as the host holds it (`seatedSettings`, `judgedSettings`,
+       `grantedSettings`). */
     if (event.type === 'session/settings') {
-      const settings = judgedSettings(seatedSettings(event.settings, record?.seatedAs ?? null), record?.rootsJudged ?? null)
+      const settings = grantedSettings(
+        judgedSettings(seatedSettings(event.settings, record?.seatedAs ?? null), record?.rootsJudged ?? null),
+        this.#grantViewOf(String(runtime), String(event.sessionId)),
+      )
       if (settings !== event.settings) outgoing = { ...event, settings }
     }
     if (event.type === 'session/started') {
