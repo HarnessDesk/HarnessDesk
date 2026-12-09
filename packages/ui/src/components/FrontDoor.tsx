@@ -751,7 +751,9 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
           <Rows><Row title="Use an isolated checkout" desc="Each agent added gets its own worktree, ports and browser profile, kept after the Team ends." control={<Checkbox checked={isolated} disabled={locked} aria-label="Use an isolated checkout" onCheckedChange={next => { setIsolated(next === true); setPlainDryRun(false) }} />} /></Rows>
         </>}
         {(chosen || plainTeam) && <section className={styles.section} aria-label="Completion and dry run">
-        <div><Button variant="quiet" size="inline-link" aria-expanded={advancedOpen} aria-controls={advancedId} onClick={() => setAdvancedOpen(open => !open)}><DisclosureChevron open={advancedOpen} size="sm" />Completion and dry run</Button></div>
+        {/* What the fold holds is said on hover, not on a second line: it is
+            one click away (AGENTS.md rule 9; blind test round 23). */}
+        <div><Button variant="quiet" size="inline-link" title="Say when the Team is done, and check the agents and inputs before anything starts." aria-expanded={advancedOpen} aria-controls={advancedId} onClick={() => setAdvancedOpen(open => !open)}><DisclosureChevron open={advancedOpen} size="sm" />Completion and dry run</Button></div>
         <div id={advancedId} className={advancedOpen ? styles.section : undefined} hidden={!advancedOpen}>
         <Field label="Done when · optional" error={doneIssue ? <IssueMark message={doneIssue} tone="danger" /> : undefined}>
           {control => <Input {...control} aria-label="Done when · optional" value={sentence} disabled={locked} onChange={event => { setSentence(event.target.value); onDoneChange?.(event.target.value); setPlainDryRun(false) }} />}

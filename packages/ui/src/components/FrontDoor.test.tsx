@@ -380,6 +380,8 @@ it('keeps optional completion and dry-run controls folded without adding another
   const disclosure = button('Completion and dry run')
   const details = document.getElementById(disclosure.getAttribute('aria-controls')!)!
   expect(disclosure.getAttribute('aria-expanded')).toBe('false')
+  // What the fold holds is said on hover, with no second line (blind test round 23).
+  expect(disclosure.getAttribute('title')).toBe('Say when the Team is done, and check the agents and inputs before anything starts.')
   expect(details.hidden).toBe(true)
   expect(details.querySelector('[aria-label="Done when · optional"]')).not.toBeNull()
   expect(button('Dry run').closest('[data-slot="dialog-footer"]')).toBeNull()

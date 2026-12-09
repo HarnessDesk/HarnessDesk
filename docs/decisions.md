@@ -7529,3 +7529,9 @@ somewhere says so in that control's own line.
 - **Never a level that runs without asking.** A choice the agent marks `risk: 'high'` stays with its conversation, so "New conversations start carefully" still holds: that level is chosen in the conversation it is meant for. Plan, the collaboration value carried on the same option, is not a level and does not carry either.
 - **The hover says so.** The live chip's hover now says where new conversations start, instead of "This conversation only".
 
+## The independence question asks what it decides — 2026-12-09
+
+*Blind UX round 23.* "Is Claude’s model made by a different company than Codex’s?" read as a quiz about two products, not a choice the person was making, and the tester called it jargon. The question now opens on what the answer decides — "Should the agent on the reviewer step be a different kind from the agent on the fixer step? A second opinion catches more…" — and names both agents where the person answers ("If Claude and Codex use different companies’ models, say so"). The logic, the answers and the confirmed note are unchanged, and every name still comes from the runtime's presentation (rule 8).
+
+"Completion and dry run" folds what it holds behind one click, so its explanation is the button's `title`, not a second line (rule 9).
+

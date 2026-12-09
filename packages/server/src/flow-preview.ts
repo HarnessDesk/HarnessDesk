@@ -193,12 +193,14 @@ const commandsOf = (root: string, compiled: CompiledFlow): FlowPreview['commands
  * (round 16). It asks about the model's company and says why the obvious
  * answer can't be taken for granted: an agent can run another company's model.
  *
- * It names both agents when it can — "Is Claude’s model made by a different
- * company than Codex’s?" — because "Does Claude run a model from a different
- * company than the agent on the fixer step?" made the person work out who was
- * on the fixer step, from a dialog whose cards call it Writes (round 19, G10).
+ * It named both agents in its question — "Is Claude’s model made by a
+ * different company than Codex’s?" (round 19, G10) — and that read as a quiz
+ * about two products, not as a choice the person was making (round 23). It
+ * now opens on what the answer decides, whether the checking step is a second
+ * opinion, and names both agents where the person says what they know.
  * `who` is the agent whose model can't be read; `names` are the agents on this
- * step and on the steps it checks, when each is known.
+ * step and on the steps it checks, when each is known. Every name comes from
+ * the runtime's presentation (AGENTS.md rule 8).
  */
 export const independenceQuestion = (
   role: string,
@@ -209,13 +211,13 @@ export const independenceQuestion = (
 ): string => {
   const checker = names.checker ?? (unknownIsWriter ? null : who)
   const checked = names.checked ?? null
-  const ask = checker && checked && checker !== checked
-    ? `Is ${checker}’s model made by a different company than ${checked}’s? `
-    : `Is the model behind ${checker ? `${checker} on the ${role} step` : agentOnSteps([role])} made by a different company than the one behind ${checked ? `${checked} on ${stepsPhrase(writers)}` : agentOnSteps(writers)}? `
-  return ask
-    + `The ${role} step catches what ${stepsPhrase(writers)} missed, and a model from the same company tends to miss the same things. `
-    + `${who.charAt(0).toUpperCase()}${who.slice(1)} can run another company’s model, so which one can’t be read here. `
-    + `If you know they differ, say so; if not, choose a different agent for the ${role} step. The Team starts once you answer.`
+  const pair = checker && checked && checker !== checked
+    ? `If ${checker} and ${checked} use different companies’ models, say so`
+    : `If you know their models differ, say so`
+  return `Should the agent on the ${role} step be a different kind from ${agentOnSteps(writers)}? `
+    + `A second opinion catches more, but not from a model of the same company. `
+    + `${who.charAt(0).toUpperCase()}${who.slice(1)} can run another company’s model, which can’t be read here. `
+    + `${pair}; if not, choose another agent for the ${role} step.`
 }
 
 /** The agents on some steps, by name, when every one of them is known: "Codex", "Codex and Cursor". */

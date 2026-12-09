@@ -900,29 +900,34 @@ test('the independence question reads as a sentence for every step name, whichev
   // Round 17: "the agent doing fixer" — a step id is a noun or a verb, never a phrase.
   for (const [role, writers] of [['reviewer', ['writer']], ['reviewer', ['fixer']], ['referee', ['writer']], ['judge', ['competitor']], ['verify', ['implement']]] as const) {
     const known = independenceQuestion(role, writers, 'Runtime 2')
-    assert.equal(known, `Is the model behind Runtime 2 on the ${role} step made by a different company than the one behind the agent on the ${writers[0]} step? `
-      + `The ${role} step catches what the ${writers[0]} step missed, and a model from the same company tends to miss the same things. `
-      + 'Runtime 2 can run another company’s model, so which one can’t be read here. '
-      + `If you know they differ, say so; if not, choose a different agent for the ${role} step. The Team starts once you answer.`)
+    assert.equal(known, `Should the agent on the ${role} step be a different kind from the agent on the ${writers[0]} step? `
+      + 'A second opinion catches more, but not from a model of the same company. '
+      + 'Runtime 2 can run another company’s model, which can’t be read here. '
+      + `If you know their models differ, say so; if not, choose another agent for the ${role} step.`)
     const unknownWriter = independenceQuestion(role, writers, agentOnSteps(writers), true)
-    assert.match(unknownWriter, new RegExp(`^Is the model behind the agent on the ${role} step made by a different company than the one behind the agent on the ${writers[0]} step\\? `))
+    assert.match(unknownWriter, new RegExp(`^Should the agent on the ${role} step be a different kind from the agent on the ${writers[0]} step\\? `))
     assert.match(unknownWriter, new RegExp(`The agent on the ${writers[0]} step can run another company’s model`))
     for (const text of [known, unknownWriter]) assert.doesNotMatch(text, /doing|for \w+\. The Team|than \w+\?/, text)
   }
   assert.equal(stepsPhrase(['writer', 'fixer']), 'the writer and fixer steps')
   assert.equal(stepsPhrase(['a', 'b', 'c']), 'the a, b and c steps')
   assert.equal(agentOnSteps(['writer', 'fixer']), 'the agents on the writer and fixer steps')
-  assert.match(independenceQuestion('reviewer', ['writer', 'fixer'], 'Runtime 2'), /than the one behind the agents on the writer and fixer steps\? The reviewer step catches what the writer and fixer steps missed/)
+  assert.match(independenceQuestion('reviewer', ['writer', 'fixer'], 'Runtime 2'), /a different kind from the agents on the writer and fixer steps\? A second opinion catches more/)
 })
 
-test('the independence question names both agents when it knows them (round 19, G10)', () => {
-  assert.match(independenceQuestion('reviewer', ['fixer'], 'Claude', false, { checker: 'Claude', checked: 'Codex' }),
-    /^Is Claude’s model made by a different company than Codex’s\? The reviewer step catches what the fixer step missed/)
-  assert.match(independenceQuestion('reviewer', ['fixer'], 'Codex', true, { checker: 'Claude', checked: 'Codex' }),
-    /^Is Claude’s model made by a different company than Codex’s\? .* Codex can run another company’s model/)
-  // The same agent on both steps is told apart by its step.
+test('the independence question opens on what it decides and names both agents where the person answers (rounds 19 and 23)', () => {
+  // Round 23: "Is Claude’s model made by a different company than Codex’s?" read as a quiz, not a choice.
+  for (const text of [
+    independenceQuestion('reviewer', ['fixer'], 'Claude', false, { checker: 'Claude', checked: 'Codex' }),
+    independenceQuestion('reviewer', ['fixer'], 'Codex', true, { checker: 'Claude', checked: 'Codex' }),
+  ]) {
+    assert.match(text, /^Should the agent on the reviewer step be a different kind from the agent on the fixer step\? A second opinion catches more/)
+    assert.match(text, /If Claude and Codex use different companies’ models, say so; if not, choose another agent for the reviewer step\./)
+    assert.doesNotMatch(text, /made by a different company than/)
+  }
+  // The same agent on both steps is not named as a pair.
   assert.match(independenceQuestion('reviewer', ['fixer'], 'Claude', false, { checker: 'Claude', checked: 'Claude' }),
-    /^Is the model behind Claude on the reviewer step made by a different company than the one behind Claude on the fixer step\? /)
+    /If you know their models differ, say so/)
 })
 
 test('a person’s dry run asks once whether to treat an unreadable reviewer as independent, and nothing starts until they say so', async () => {
@@ -932,9 +937,9 @@ test('a person’s dry run asks once whether to treat an unreadable reviewer as 
   assert.equal(question.length, 1, 'one question for the role, however many candidates read unknown')
   assert.equal(question[0]!.level, 'error')
   assert.deepEqual(question[0]!.confirm, { kind: 'independent', role: 'reviewer' })
-  assert.match(question[0]!.text, /If you know they differ, say so; if not, choose a different agent for the reviewer step\./, 'the question says what the person can do')
+  assert.match(question[0]!.text, /If reviewer and writer use different companies’ models, say so; if not, choose another agent for the reviewer step\./, 'the question says what the person can do')
   // It says why the question matters before what cannot be read, and never opens on a fault.
-  assert.match(question[0]!.text, /^Is reviewer’s model made by a different company than writer’s\? The reviewer step catches what the writer step missed/, 'it asks what the person decides, naming both agents, then what the choice is for')
+  assert.match(question[0]!.text, /^Should the agent on the reviewer step be a different kind from the agent on the writer step\? A second opinion catches more/, 'it asks what the person decides, then what the choice is for')
   assert.doesNotMatch(question[0]!.text, /^Can’t/, 'it does not open on what cannot be done')
   // An unreadable provider is not a sign-in problem: the agent may be working.
   assert.doesNotMatch(question[0]!.text, /sign/i, 'the question does not suggest signing in')
