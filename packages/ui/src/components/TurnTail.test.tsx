@@ -2,7 +2,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { continueStoppedTurnText, runtimeId, sessionId, sessionKey, turnId, type GoalView, type RuntimeInfo, type Session, type Turn } from '@harnessdesk/protocol'
+import { continueStoppedTurnContent, runtimeId, sessionId, sessionKey, turnId, type GoalView, type RuntimeInfo, type Session, type Turn } from '@harnessdesk/protocol'
 
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
@@ -207,7 +207,7 @@ describe('the remedy beside a failed turn', () => {
     expect(alert?.textContent).toContain('Stopped when HarnessDesk quit.')
     expect(button?.textContent).toBe('Continue')
     act(() => button!.click())
-    expect(store.queue).toHaveBeenCalledWith([{ type: 'text', text: continueStoppedTurnText('') }], sessionKey(agent, sessionId('s1')))
+    expect(store.queue).toHaveBeenCalledWith(continueStoppedTurnContent(''), sessionKey(agent, sessionId('s1')))
   })
 
   it('a turn the person stopped is marked Stopped from its recorded status and offers Continue', async () => {
@@ -218,7 +218,7 @@ describe('the remedy beside a failed turn', () => {
     expect(alert?.textContent).toContain('Stopped. Send a message to continue.')
     expect(button?.textContent).toBe('Continue')
     act(() => button!.click())
-    expect(store.queue).toHaveBeenCalledWith([{ type: 'text', text: continueStoppedTurnText('') }], sessionKey(agent, sessionId('s1')))
+    expect(store.queue).toHaveBeenCalledWith(continueStoppedTurnContent(''), sessionKey(agent, sessionId('s1')))
   })
 
   it('Continue asks for the rest of a cut-off answer and quotes where it ended, rather than sending a bare word', async () => {

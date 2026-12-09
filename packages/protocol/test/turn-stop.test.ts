@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { STOPPED_TURN_LINE, continueStoppedTurnText, stoppedTurnLine } from '../src/index.js'
+import { CONTINUE_STOPPED_SOURCE, CONTINUE_STOPPED_WORD, STOPPED_TURN_LINE, continueStoppedTurnContent, continueStoppedTurnText, splitContextContent, stoppedTurnLine } from '../src/index.js'
 
 test('a stopped turn is marked from how the host recorded it ending', () => {
   assert.equal(stoppedTurnLine({ status: 'interrupted' }), STOPPED_TURN_LINE)
@@ -37,4 +37,24 @@ test('Continue after a stop asks for the rest, not a fresh start, and quotes whe
   // The quote starts on a whole line.
   const firstQuoted = long.split('\n').find((line) => line.startsWith('> ') && line !== '> …')
   assert.match(firstQuoted ?? '', /^> \d+\. A lantern/)
+})
+
+test('the quote of a stopped reply never starts inside a surrogate pair', () => {
+  // 'a' then 250 emoji: the 400-unit cut lands on the second half of one.
+  const partial = `a${'\u{1F600}'.repeat(250)}b`
+  const quoted = continueStoppedTurnText(partial)
+  assert.doesNotMatch(quoted, /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/)
+  assert.match(quoted, /> \u{1F600}/u)
+})
+
+test('Continue shows the person only "Continue"; the agent gets the resume request as a desk context block', () => {
+  const content = continueStoppedTurnContent('1. Lanterns glow')
+  const split = splitContextContent(content)
+  assert.equal(split.text, CONTINUE_STOPPED_WORD)
+  assert.equal(split.injections.length, 1)
+  assert.equal(split.injections[0]?.label, CONTINUE_STOPPED_SOURCE)
+  assert.equal(split.injections[0]?.text, continueStoppedTurnText('1. Lanterns glow'))
+  // Everything the agent is sent, in order: the request, then the word.
+  const sent = content.map((part) => part.type === 'text' ? part.text : '').join('\n')
+  assert.match(sent, /do not start over[\s\S]*> 1\. Lanterns glow[\s\S]*\nContinue$/)
 })

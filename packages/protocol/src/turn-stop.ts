@@ -1,3 +1,5 @@
+import { deskContextContent, wrapContext } from './context-envelope.js'
+import type { UserContent } from './items.js'
 import type { Turn } from './session.js'
 
 /** The line under a turn a person stopped. The next message, or the desk's Continue, carries on. */
@@ -39,10 +41,29 @@ export const continueStoppedTurnText = (partial: string): string => {
   const text = partial.trimEnd()
   if (text.trim().length === 0) return ask
   const cut = text.length > CARRIED_TAIL
-  const tail = cut ? text.slice(text.length - CARRIED_TAIL) : text
+  // Cut on a code point: a start inside a surrogate pair would quote half an emoji.
+  let start = cut ? text.length - CARRIED_TAIL : 0
+  if (cut && /[\uDC00-\uDFFF]/.test(text[start] ?? '')) start += 1
+  const tail = text.slice(start)
   // Start the quote on a line break when one is near, so it does not begin mid-line.
   const lineStart = cut ? tail.indexOf('\n') : -1
   const quoted = lineStart >= 0 && lineStart < CARRIED_TAIL / 2 ? tail.slice(lineStart + 1) : tail
   const lines = quoted.split('\n').map((line) => `> ${line}`.trimEnd())
   return `${ask} It ended here:\n\n${cut ? '> …\n' : ''}${lines.join('\n')}`
 }
+
+/** What the person sees in their own bubble when Continue carries a stopped turn on. */
+export const CONTINUE_STOPPED_WORD = 'Continue'
+/** The label of the folded block that carries the resume request to the agent. */
+export const CONTINUE_STOPPED_SOURCE = 'Where the stopped reply ended'
+
+/**
+ * The message Continue sends: the resume request travels as a desk context
+ * block, the same envelope a plan edit or a hand-off uses, so the person's
+ * bubble says only "Continue" — they did not write the request — while the
+ * agent still receives it whole.
+ */
+export const continueStoppedTurnContent = (partial: string): readonly UserContent[] => [
+  deskContextContent(wrapContext(CONTINUE_STOPPED_SOURCE, continueStoppedTurnText(partial))),
+  { type: 'text', text: CONTINUE_STOPPED_WORD },
+]
