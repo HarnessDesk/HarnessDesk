@@ -139,6 +139,7 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
   let why = scrub(approval.reason ?? '', 200)
 
   let title: string, command: string, highRisk: boolean, readable = true
+  let files: PhoneWorkFileChange[] | undefined
   if (approval.type === 'command' && approval.kind !== 'stdin') {
     const view = commandForApproval(approval.command, approval.cwd, context.home, hasSecret)
     title = 'Run a command'
@@ -158,6 +159,8 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
     })
     title = `Change ${plural(approval.changes.length, 'file')}`
     command = [...lines, ...(approval.changes.length > lines.length ? [`and ${approval.changes.length - lines.length} more`] : [])].join('\n')
+    // What would be written, before it is: each file's path, its counts and the first lines of its change.
+    files = approvalPreview(approval.changes, cwd)
     highRisk = !!approval.grantRoot || approval.changes.length === 0 || !approval.changes.every(change => changeIsLowRisk(change, cwd))
   } else {
     title = 'Change what the agent may do'
@@ -176,6 +179,7 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
     options: { ...(once ? { once } : {}), ...(session ? { session } : {}), ...(deny ? { deny } : {}) },
     turn: {
       type: 'approval', id: String(approval.id), title, who: context.seat, command, why, highRisk, state,
+      ...(files?.length ? { files } : {}),
       // Offered only where it is safe and the desk has the option: never for a high risk request.
       ...(!highRisk && readable && session ? { sessionGrant: scrub(session.label, 80) || 'Allow for this session' } : {}),
       // Nothing that outlives the session is ever offered: an agent's lasting rule can reach wider than the request
@@ -185,6 +189,27 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
     },
   }
 }
+
+/** Files a write approval names, and lines of each, at most: enough to see what is written, short enough for a card. */
+const PREVIEW_FILES = 3
+const PREVIEW_LINES = 8
+
+/**
+ * A write approval's files as the phone draws a change: path, counts, and the first lines of each, so a person sees
+ * which file and what goes into it before Allow. Counts stay whole; a file's lines past the preview are left out.
+ */
+const approvalPreview = (changes: readonly FileChange[], cwd: string | null | undefined): PhoneWorkFileChange[] =>
+  changesWithHunks(changes, cwd ?? '', () => {}).slice(0, PREVIEW_FILES).map(file => {
+    let left = PREVIEW_LINES
+    const hunks: PhoneDiffHunk[] = []
+    for (const hunk of file.hunks) {
+      if (left <= 0) break
+      const lines = hunk.lines.slice(0, left)
+      left -= lines.length
+      hunks.push({ header: hunk.header, lines })
+    }
+    return { ...file, hunks }
+  })
 
 // --------------------------------------------------------------------- the work
 

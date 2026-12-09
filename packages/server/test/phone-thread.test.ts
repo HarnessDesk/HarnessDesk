@@ -422,3 +422,29 @@ test('a stdin approval keeps its running command’s step: the command has alrea
   const work = result.turns.find(t => t.type === 'work') as Extract<typeof result.turns[number], { type: 'work' }>
   assert.deepEqual(work.steps.map(s => s.title), ['python3 repl.py'])
 })
+
+test('a write approval shows which files and their first lines before Allow (blind test round 10)', () => {
+  const context = { home: '/Users/jane', seat: 'Agent' }
+  const body = Array.from({ length: 12 }, (_, i) => `line ${i + 1}`).join('\n') + '\n'
+  const added = assessApproval({
+    id: approvalId('write'), type: 'fileChange', sessionId: sessionId('chat'), requestedAt: 1, options: [],
+    changes: [
+      { path: `${cwd}/hello`, kind: { type: 'add' }, diff: 'hi\n' },
+      { path: `${cwd}/src/long.txt`, kind: { type: 'add' }, diff: body },
+      { path: `${cwd}/src/app.ts`, kind: { type: 'update' }, diff: '@@ -1,2 +1,2 @@\n-const a = 1\n+const a = 2\n const b = 3\n' },
+      { path: `${cwd}/README.md`, kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-old\n+new\n' },
+    ],
+  } as never, cwd, context)!
+  assert.ok(added.turn.type === 'approval')
+  const files = added.turn.files!
+  // Paths inside the project, whole counts, at most three files and eight lines a file.
+  assert.deepEqual(files.map(file => [file.path, file.added, file.removed]), [['hello', 1, 0], ['src/long.txt', 12, 0], ['src/app.ts', 1, 1]])
+  assert.deepEqual(files[0]!.hunks.flatMap(hunk => hunk.lines.map(line => [line.kind, line.text])), [['add', 'hi']])
+  assert.equal(files[1]!.hunks.flatMap(hunk => hunk.lines).length, 8)
+  assert.deepEqual(files[2]!.hunks.flatMap(hunk => hunk.lines.map(line => line.kind)), ['remove', 'add', 'context'])
+  // A command approval carries no files.
+  const command = assessApproval({ id: approvalId('run'), type: 'command', sessionId: sessionId('chat'), requestedAt: 1, command: 'pwd; ls -l hello', cwd, actions: [], options: [] }, cwd, context)!
+  assert.ok(command.turn.type === 'approval')
+  assert.equal(command.turn.files, undefined)
+  assert.equal(command.turn.command, 'pwd; ls -l hello')
+})

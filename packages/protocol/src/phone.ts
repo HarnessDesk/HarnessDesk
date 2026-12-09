@@ -670,6 +670,11 @@ export type PhoneWorkTurn =
       readonly sessionGrant?: string
       /** The desk's words for the refusal when it is not a plain deny ("Cancel turn"); absent for a plain deny. */
       readonly denyLabel?: string
+      /**
+       * A write's files, before it is allowed: path, whole counts, and the first lines of each (at most 3 files and 8
+       * lines a file). Absent for anything but a file change.
+       */
+      readonly files?: readonly PhoneWorkFileChange[]
     }
 
 export interface PhoneWorkThread {
