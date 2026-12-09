@@ -267,6 +267,30 @@ test('a stored link to a repository that has come to hold the project is not han
   assert.equal((await projectRootsWith(state, realpath, anchor, undefined)).roots, undefined)
 })
 
+test('a conversation inside a linked repository is handed that repository too, which holds its working folder and not the project', async t => {
+  const { anchor, away, web, state } = await project(t)
+  await saveProjectRepositories(state, anchor, [web, away])
+  const src = join(web, 'src'); await mkdir(src)
+  // The working folder is a folder of a repository the project links: that repository is a folder of its own, beside the project's.
+  assert.deepEqual(await readProjectRoots(state, realpath, src), { project: [{ path: web, real: web }, { path: away, real: away }], settled: true })
+  assert.deepEqual((await projectRootsWith(state, realpath, src, undefined)).roots, [src, web, away])
+  // Where the repository itself is the working folder, it reaches it already, and it is not repeated.
+  assert.deepEqual(await readProjectRoots(state, realpath, web), { project: [{ path: away, real: away }], settled: true })
+})
+
+test('a project whose own folder the disk does not place is not read for what it links, and is not said to be read to the end', async t => {
+  const { anchor, away, web, state } = await project(t)
+  await saveProjectRepositories(state, anchor, [web, away])
+  let release!: () => void
+  const hung = new Promise<string>(resolve => { release = () => resolve(anchor) })
+  t.after(async () => release())
+  const started = Date.now()
+  // Only the stalled read is inside this window: the working folder and each repository are placed. Whether a repository holds
+  // the project's folder cannot be said, so none is handed over, and nothing is concluded from their being absent.
+  assert.deepEqual(await readProjectRoots(state, path => path === anchor ? hung : realpath(path), web, ROOM), { project: [], settled: false })
+  assert.ok(Date.now() - started < 5_000, 'the answer waited for the volume')
+})
+
 test('a repository linked through a folder that is a link is saved where it really is, and is given to an agent from then on', async t => {
   const { root, anchor, state } = await project(t)
   // As a person's own `code` folder can lead to another volume: the repository is reached through a link to its parent.

@@ -556,3 +556,99 @@ test('a judgement made of other folders than the conversation has is not remembe
   assert.equal(registry.judgeRoots(record, { cwd: '/w', workspaceRoots: ['/w', '/notes'], projectRoots: ['/notes'] }), false)
   assert.deepEqual(record.rootsGiven, ['/api'])
 })
+
+/**
+ * What an open stated to an agent is the host's word of what the agent holds, and it is the host's only once the agent has
+ * answered the open with a handle that attached: an open that was refused, or given up, or whose handle never reached the
+ * record, has not told the agent anything the host may count on.
+ */
+const handle = (id = ID): AgentSession => ({ id }) as AgentSession
+const statement = (roots: readonly string[], session = ID) => ({ session, roots, holds: (root: string) => roots.includes(root) })
+
+test('what an open stated to the agent is recorded when the handle that open produced attaches, and not when it is stated', () => {
+  const registry = new SessionRegistry()
+  const record = registry.upsert(session([], { settings: held }), null)
+  assert.equal(record.rootsStated, undefined)
+  const opened = handle()
+  registry.statedTo(opened, statement(['/w', '/notes']))
+  // Stated, and not attached: the agent has said nothing that is on record.
+  assert.equal(record.rootsStated, undefined)
+  registry.upsert(session([]), opened)
+  assert.deepEqual(record.rootsStated, ['/w', '/notes'])
+  // It is the record of one open, which is consumed by it: the same handle seen again changes nothing.
+  record.rootsStated = undefined
+  registry.upsert(session([]), opened)
+  assert.equal(record.rootsStated, undefined)
+})
+
+test('a handle that never attaches records nothing, and the one that does records what was stated to it and no other', () => {
+  const registry = new SessionRegistry()
+  const record = registry.upsert(session([], { settings: held }), null)
+  const refused = handle(), attached = handle()
+  registry.statedTo(refused, statement(['/w', '/api']))
+  registry.statedTo(attached, statement(['/w', '/notes']))
+  // An open that was given up is never attached, whatever is attached after it.
+  registry.upsert(session([]), attached)
+  assert.deepEqual(record.rootsStated, ['/w', '/notes'])
+  // The one whose handle was given up is still not recorded.
+  registry.upsert(session([]), handle())
+  assert.deepEqual(record.rootsStated, ['/w', '/notes'])
+})
+
+test('a conversation first held with the handle that carries a statement records it as well', () => {
+  const registry = new SessionRegistry()
+  const opened = handle()
+  registry.statedTo(opened, statement(['/w', '/notes']))
+  const record = registry.upsert(session([], { settings: held }), opened)
+  assert.deepEqual(record.rootsStated, ['/w', '/notes'])
+})
+
+test('a statement is recorded of the conversation it was stated for, whichever the handle it came back in is attached to', () => {
+  const registry = new SessionRegistry()
+  const asked = registry.upsert(session([]), null)
+  const other = sessionId('s-2')
+  const answered = registry.upsert(session([], { id: other }), null)
+  // A runtime that answers the open of one conversation with another's handle has said nothing of the one that was asked.
+  const wrong = handle(other)
+  registry.statedTo(wrong, statement(['/w', '/notes'], ID))
+  registry.upsert(session([], { id: other }), wrong)
+  assert.equal(answered.rootsStated, undefined)
+  assert.equal(asked.rootsStated, undefined)
+  const right = handle()
+  registry.statedTo(right, statement(['/w', '/notes'], ID))
+  registry.upsert(session([]), right)
+  assert.deepEqual(asked.rootsStated, ['/w', '/notes'])
+})
+
+test('once a statement is recorded the host stops counting among the folders it gave any that the agent was not told it holds', () => {
+  const registry = new SessionRegistry()
+  const record = registry.upsert(session([], { settings: held }), null)
+  registry.judgeRoots(record, { ...judged, projectRoots: ['/api', '/notes'] })
+  assert.deepEqual(record.rootsGiven, ['/api', '/notes'])
+  // Not until the open attaches: what the agent held before is what it holds until it has answered.
+  const opened = handle()
+  registry.statedTo(opened, statement(['/w', '/notes']))
+  assert.deepEqual(record.rootsGiven, ['/api', '/notes'])
+  registry.upsert(session([]), opened)
+  assert.deepEqual(record.rootsGiven, ['/notes'])
+  // Nothing beyond its folder: nothing the host gave is held, and nothing is counted.
+  const bare = handle()
+  registry.statedTo(bare, statement(['/w']))
+  registry.upsert(session([]), bare)
+  assert.deepEqual(record.rootsGiven, [])
+  assert.deepEqual(record.rootsStated, ['/w'])
+})
+
+test('a statement is a conversation\'s own record, which no judgement, announcement or taking off of the handle clears', () => {
+  const registry = new SessionRegistry()
+  const record = registry.upsert(session([], { settings: held }), null)
+  const opened = handle()
+  registry.statedTo(opened, statement(['/w', '/notes']))
+  registry.upsert(session([]), opened)
+  registry.judgeRoots(record, judged)
+  registry.forgetRootsJudged(record)
+  registry.apply(RUNTIME, { type: 'session/settings', sessionId: ID, settings: held })
+  // The agent's own restart loses the handle, not what the host said to the agent.
+  registry.detachAll(RUNTIME, ID)
+  assert.deepEqual(record.rootsStated, ['/w', '/notes'])
+})

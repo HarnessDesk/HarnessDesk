@@ -143,6 +143,15 @@ export interface SessionRecord {
    */
   rootsGiven: readonly string[]
   /**
+   * The list of folders the host last stated to the agent in an open that attached, and that the handle it opened reports
+   * the agent holds (`statedTo`): what the host stated when the conversation was opened again, or what a caller named
+   * then. An agent that holds only the folders it is told holds these still, so an open that would state the same list has
+   * nothing to say, and stating it would load the conversation a second time, which a window's read has just done. Held
+   * in memory for as long as the host holds the conversation, so a host that has started again has none; `undefined` until
+   * an open has stated, and a creation, which is not an open again, states none.
+   */
+  rootsStated: readonly string[] | undefined
+  /**
    * The Seat this conversation's attachments were frozen under, when it has
    * one — kept beside the session for the same reason `seatedAs` is: a
    * runtime re-announcing its settings has never heard of it, and folding a
@@ -254,6 +263,19 @@ export interface JudgedRoots {
   readonly workspaceRoots: readonly string[]
   /** Of `workspaceRoots`, the folders other than `cwd` that the host did not take from a caller. */
   readonly projectRoots: readonly string[]
+}
+
+/**
+ * What an open stated to an agent, as the handle it opened is attached to a conversation (`SessionRegistry#statedTo`): the
+ * list as it was stated, and whether a folder is one the agent holds by it.
+ */
+export interface StatedRoots {
+  /** The conversation it was stated for, which is the only one it can be recorded of. */
+  readonly session: SessionId
+  /** The list as it was handed to the agent, working folder first. */
+  readonly roots: readonly string[]
+  /** Whether the agent holds `root` by what was stated: one the host gave it that is not is taken back by the statement. */
+  readonly holds: (root: string) => boolean
 }
 
 const sameList = (a: readonly string[] | undefined, b: readonly string[] | undefined): boolean =>
@@ -452,6 +474,7 @@ export class SessionRegistry {
         existing.live = live
         existing.detached = false
         existing.reopenRefusals = 0
+        this.#statementAttached(existing, live)
       }
       this.#reconciled?.(existing, previous)
       return existing
@@ -507,12 +530,14 @@ export class SessionRegistry {
       seatedAs: this.#restore?.(session.runtime, session.id) ?? null,
       rootsJudged: null,
       rootsGiven: [],
+      rootsStated: undefined,
       attachmentSeat: null,
       shellCheckout: null,
     }
     record.session = seatedSession(this.#settle(record, inherited), record.seatedAs, record.rootsJudged)
     this.#records.set(sessionKey(session.runtime, session.id), record)
     if (live) this.#liveChanged?.(null, live)
+    if (live) this.#statementAttached(record, live)
     return record
   }
 
@@ -865,6 +890,33 @@ export class SessionRegistry {
     if (next === record.session) return false
     record.session = next
     return true
+  }
+
+  /**
+   * What an open stated to the agent, held against the handle that open produced, and recorded only when that handle
+   * attaches (`upsert`). An open the agent refused, one that was given up, and one whose handle never reached the record
+   * have said nothing the host may count on. Weak, so a handle that is never attached holds nothing.
+   */
+  readonly #statements = new WeakMap<AgentSession, StatedRoots>()
+
+  /**
+   * Binds what an open stated to the handle it produced. When that handle attaches to its conversation, the list becomes
+   * what the agent was last handed (`SessionRecord.rootsStated`), and the host stops counting among the folders it gave
+   * any that the list does not hold: the agent was told it holds them no longer, and a person who adds one of them again
+   * adds a folder of their own, which the host has no business taking away.
+   */
+  statedTo(live: AgentSession, statement: StatedRoots): void {
+    this.#statements.set(live, statement)
+  }
+
+  #statementAttached(record: SessionRecord, live: AgentSession): void {
+    const statement = this.#statements.get(live)
+    if (!statement) return
+    this.#statements.delete(live)
+    // A runtime that answers an open of one conversation with another's handle has said nothing of this one.
+    if (statement.session !== record.session.id) return
+    record.rootsStated = [...statement.roots]
+    record.rootsGiven = record.rootsGiven.filter(statement.holds)
   }
 
   /**

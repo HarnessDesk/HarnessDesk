@@ -466,8 +466,11 @@ sample.
   the host states: no list leaves the agent as it is. It says an agent holds
   only the folders it is told (`workspaceRootsOnlyTold`), so after a restart the
   host can state the working folder alone and take back a repository unlinked
-  meanwhile. The Cursor bridge advertises the capability and passes `--add-dir`
-  for each directory.
+  meanwhile. It also keeps, for the host session, the list it last stated to such
+  an agent once the open attached (`SessionRecord.rootsStated`), and states
+  nothing where the list it would state is that one, so a window's read and
+  resume of an unchanged conversation load it once. The Cursor bridge advertises
+  the capability and passes `--add-dir` for each directory.
 - **Terminals** — PTYs that survive a client reload, with scrollback.
 - **Team rooms and shared boards** ([multi-agent.md](multi-agent.md)) — multi-agent
   coordination in `team/`: shared intent boards, non-overlapping file claim

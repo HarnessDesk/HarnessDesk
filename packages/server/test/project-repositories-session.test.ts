@@ -1313,6 +1313,204 @@ test('a window opens a conversation over ACP that its project says nothing of wi
   } finally { await second.dispose() }
 })
 
+/**
+ * Closes a conversation the host holds and opens it again as a window does, and answers what that asked of the agent, off
+ * its own record: the load the read makes, and the one the resume makes where it states folders, which loads the
+ * conversation again.
+ */
+const reopened = async (host: Host, runtime: RuntimeId, id: SessionId, log: string) => {
+  const before = (await openedWith(log, id)).length
+  await host.call('session/close', { runtime, sessionId: id })
+  await windowOpens(host, runtime, id)
+  return (await openedWith(log, id)).slice(before)
+}
+
+test('a conversation over ACP in a project that links repositories is loaded once when a window opens it again, while what the agent would be told is what it was told', async t => {
+  const { host, anchor, outside, acp, log } = await acpDesk(t)
+  const original = await host.call('session/create', { runtime: acp.info.id, options: { cwd: anchor } })
+  assert.deepEqual(await openedWith(log, original.id), [['session/new', [outside]]])
+  // The host has not stated folders to this agent since it started: the read loads the conversation with none, and the
+  // resume states them, which loads it again.
+  assert.deepEqual(await reopened(host, acp.info.id, original.id, log), [['session/load', null], ['session/load', [outside]]])
+  // Nothing was linked or unlinked since, and the agent holds what it was told: the load the read made is the open.
+  for (const again of [2, 3]) assert.deepEqual(await reopened(host, acp.info.id, original.id, log), [['session/load', null]], `opened ${again} times`)
+})
+
+test('a repository unlinked since the agent was told its folders is taken back from it by one more load, and the opens after that are one load each', async t => {
+  const { host, scratch, anchor, web, api, outside, acp, log } = await acpDesk(t)
+  const added = await library(scratch)
+  await host.call('workspace/repositories/set', { root: anchor, paths: [web, api, outside, added] })
+  const original = await host.call('session/create', { runtime: acp.info.id, options: { cwd: anchor } })
+  assert.deepEqual(await openedWith(log, original.id), [['session/new', [outside, added]]])
+  assert.deepEqual(await reopened(host, acp.info.id, original.id, log), [['session/load', null], ['session/load', [outside, added]]])
+  // What the host remembers giving the conversation is what it judged the conversation to hold.
+  const given = () => host.registry.get(acp.info.id, original.id)?.rootsGiven
+  await until(() => given()?.length === 2, 5_000, 'the host to judge what the conversation holds')
+  // One of two is unlinked: the agent is told the one left, which is not what it was told.
+  await host.call('workspace/repositories/set', { root: anchor, paths: [web, api, outside] })
+  assert.deepEqual(await reopened(host, acp.info.id, original.id, log), [['session/load', null], ['session/load', [outside]]])
+  // It holds the one that is left, and the host no longer counts the other among what it gave.
+  assert.deepEqual(given(), [outside])
+  assert.deepEqual(await reopened(host, acp.info.id, original.id, log), [['session/load', null]])
+  // The last is unlinked: the agent is told it holds nothing beyond its folder, once.
+  await host.call('workspace/repositories/set', { root: anchor, paths: [] })
+  assert.deepEqual(await reopened(host, acp.info.id, original.id, log), [['session/load', null], ['session/load', []]])
+  assert.deepEqual(given(), [])
+  for (const again of [2, 3]) assert.deepEqual(await reopened(host, acp.info.id, original.id, log), [['session/load', null]], `opened ${again} times after none was linked`)
+})
+
+test('a repository linked since the agent was told its folders is given to it by one more load, and the opens after that are one load each', async t => {
+  const { host, scratch, anchor, web, api, outside, acp, log } = await acpDesk(t)
+  const original = await host.call('session/create', { runtime: acp.info.id, options: { cwd: anchor } })
+  assert.deepEqual(await reopened(host, acp.info.id, original.id, log), [['session/load', null], ['session/load', [outside]]])
+  assert.deepEqual(await reopened(host, acp.info.id, original.id, log), [['session/load', null]])
+  const added = await library(scratch)
+  await host.call('workspace/repositories/set', { root: anchor, paths: [web, api, outside, added] })
+  assert.deepEqual(await reopened(host, acp.info.id, original.id, log), [['session/load', null], ['session/load', [outside, added]]])
+  for (const again of [2, 3]) assert.deepEqual(await reopened(host, acp.info.id, original.id, log), [['session/load', null]], `opened ${again} times after it was linked`)
+})
+
+test('after the host restarted, a conversation over ACP in a project that links repositories is told them by the first window open that reaches it, and by none after', async t => {
+  const { host, anchor, outside, acp, log, restarted } = await acpDesk(t)
+  const original = await host.call('session/create', { runtime: acp.info.id, options: { cwd: anchor } })
+  // The host that made the conversation has the agent told, and states nothing more to it.
+  assert.deepEqual(await reopened(host, acp.info.id, original.id, log), [['session/load', null], ['session/load', [outside]]])
+  assert.deepEqual(await reopened(host, acp.info.id, original.id, log), [['session/load', null]])
+  const { host: second, agent } = await restarted()
+  try {
+    // The one that started again has nothing of that, and states the folders as the first did.
+    const before = (await openedWith(log, original.id)).length
+    await windowOpens(second, agent.info.id, original.id)
+    assert.deepEqual((await openedWith(log, original.id)).slice(before), [['session/load', null], ['session/load', [outside]]])
+    for (const again of [2, 3]) assert.deepEqual(await reopened(second, agent.info.id, original.id, log), [['session/load', null]], `opened ${again} times since it started`)
+  } finally { await second.dispose() }
+})
+
+test('folders a caller names on a reopen are what the agent holds from then on, so the next window open states the project\'s again', async t => {
+  const { host, scratch, anchor, web, api, outside, acp, log } = await acpDesk(t)
+  const added = await library(scratch)
+  await host.call('workspace/repositories/set', { root: anchor, paths: [web, api, outside, added] })
+  const original = await host.call('session/create', { runtime: acp.info.id, options: { cwd: anchor } })
+  assert.deepEqual(await reopened(host, acp.info.id, original.id, log), [['session/load', null], ['session/load', [outside, added]]])
+  assert.deepEqual(await reopened(host, acp.info.id, original.id, log), [['session/load', null]])
+  // A caller names one of the project's repositories and not the other: both are the project's, so the conversation is no
+  // restricted one, and the agent holds the one that was named alone.
+  await host.call('session/close', { runtime: acp.info.id, sessionId: original.id })
+  await host.call('session/resume', { runtime: acp.info.id, sessionId: original.id, options: { cwd: anchor, workspaceRoots: [anchor, added] } })
+  assert.deepEqual((await openedWith(log, original.id)).slice(-1), [['session/load', [added]]])
+  // What the host last stated is no longer what the agent holds, and it is stated again.
+  assert.deepEqual(await reopened(host, acp.info.id, original.id, log), [['session/load', null], ['session/load', [outside, added]]])
+  assert.deepEqual(await reopened(host, acp.info.id, original.id, log), [['session/load', null]])
+})
+
+/**
+ * An agent that holds only the folders it is told, as the ACP adapter says of any that takes a list, and keeps them across
+ * its own restart as one that persists its conversations does, reporting them as `reporting` does. One that does not
+ * `report` them answers a reopen with a handle that names no folders beyond its own, whatever it was handed: a runtime that
+ * says something other than what the host asked of it.
+ */
+const told = (host: Host, report: boolean): FakeRuntime => {
+  const agent = new FakeRuntime({ capabilities: { workspaceRoots: true, workspaceRootsOnlyTold: true } })
+  agent.echoesAtCreate = true
+  agent.keepsFolders = true
+  host.register(agent)
+  if (report) return agent
+  const resume = agent.resumeSession.bind(agent)
+  agent.resumeSession = async (id, options) => {
+    const live = await resume(id, options)
+    const settings = live.settings.bind(live)
+    live.settings = () => { const { workspaceRoots: _held, ...rest } = settings(); return rest }
+    return live
+  }
+  return agent
+}
+
+/** The agent restarts without the conversation, and it is opened again in its folder: what the host stated of folders, if it did. */
+const reopenedTold = async (host: Host, agent: FakeRuntime, id: SessionId, cwd: string): Promise<readonly string[] | undefined> => {
+  restart(host, agent, id)
+  agent.lastResumeOptions = null
+  await host.call('session/resume', { runtime: agent.info.id, sessionId: id, options: { cwd } })
+  // Read as the agent now holds it: what the resume handed it was set by the call above, which the compiler cannot see.
+  return (agent.lastResumeOptions as { workspaceRoots?: readonly string[] } | null)?.workspaceRoots
+}
+
+for (const mode of ['coordinated', 'direct'] as const) {
+  for (const reports of [true, false]) {
+    test(`an agent that holds only the folders it is told is not told them again by a reopen unless its handle fails to say it holds them (${mode}, ${reports ? 'it says so' : 'it does not'})`, async t => {
+      const { host, anchor, outside } = await desk(t)
+      const agent = told(host, reports)
+      if (mode === 'direct') withoutAttempts(agent)
+      const original = await host.call('session/create', { runtime: agent.info.id, options: { cwd: anchor } })
+      // Nothing has been stated to it since it began: the host states what the project links.
+      assert.deepEqual(await reopenedTold(host, agent, original.id, anchor), [anchor, outside])
+      for (const again of [2, 3]) {
+        const stated = await reopenedTold(host, agent, original.id, anchor)
+        // What it says it holds is what the host stated, and there is nothing to state; where it does not say so, the host cannot tell.
+        if (reports) assert.equal(stated, undefined, `reopened ${again} times`)
+        else assert.deepEqual(stated, [anchor, outside], `reopened ${again} times`)
+      }
+    })
+  }
+
+  test(`an agent that keeps the folders it holds is stated them at every reopen, as it always was, with none recorded of it (${mode})`, async t => {
+    const { host, anchor, outside } = await desk(t)
+    const agent = reporting(host)
+    if (mode === 'direct') withoutAttempts(agent)
+    const original = await host.call('session/create', { runtime: agent.info.id, options: { cwd: anchor } })
+    for (const again of [1, 2, 3]) assert.deepEqual(await reopenedTold(host, agent, original.id, anchor), [anchor, outside], `reopened ${again} times`)
+    assert.equal(host.registry.get(agent.info.id, original.id)?.rootsStated, undefined)
+  })
+
+  test(`a branch of a conversation is stated the project's folders however its source was last told them (${mode})`, async t => {
+    const { host, anchor, outside } = await desk(t)
+    const agent = told(host, true)
+    if (mode === 'direct') withoutAttempts(agent)
+    const original = await host.call('session/create', { runtime: agent.info.id, options: { cwd: anchor } })
+    assert.deepEqual(await reopenedTold(host, agent, original.id, anchor), [anchor, outside])
+    assert.deepEqual(host.registry.get(agent.info.id, original.id)?.rootsStated, [anchor, outside])
+    const branch = await host.call('session/fork', { runtime: agent.info.id, sessionId: original.id })
+    assert.notEqual(branch.id, original.id)
+    assert.deepEqual(agent.lastForkOptions?.workspaceRoots, [anchor, outside])
+    // The branch is no conversation anything was stated to, and its source's record is as it was.
+    assert.equal(host.registry.get(agent.info.id, branch.id)?.rootsStated, undefined)
+    assert.deepEqual(host.registry.get(agent.info.id, original.id)?.rootsStated, [anchor, outside])
+  })
+
+  test(`folders a caller names on a reopen are what the agent was last told, so the next reopen that would state the same states nothing (${mode})`, async t => {
+    const { host, anchor, outside } = await desk(t)
+    const agent = told(host, true)
+    if (mode === 'direct') withoutAttempts(agent)
+    const original = await host.call('session/create', { runtime: agent.info.id, options: { cwd: anchor } })
+    // A caller names what the project links itself: the conversation is no restricted one, and nothing is added to what it named.
+    restart(host, agent, original.id)
+    await host.call('session/resume', { runtime: agent.info.id, sessionId: original.id, options: { cwd: anchor, workspaceRoots: [anchor, outside] } })
+    assert.deepEqual(agent.lastResumeOptions?.workspaceRoots, [anchor, outside])
+    assert.deepEqual(host.registry.get(agent.info.id, original.id)?.rootsStated, [anchor, outside])
+    // What the host would state is what that named, and the agent holds it.
+    assert.equal(await reopenedTold(host, agent, original.id, anchor), undefined)
+  })
+
+  test(`an open the agent refused is no word to it, so the host states what the project links at the next one (${mode})`, async t => {
+    const { host, scratch, anchor, web, api, outside } = await desk(t)
+    const agent = told(host, true)
+    if (mode === 'direct') withoutAttempts(agent)
+    const original = await host.call('session/create', { runtime: agent.info.id, options: { cwd: anchor } })
+    assert.deepEqual(await reopenedTold(host, agent, original.id, anchor), [anchor, outside])
+    assert.equal(await reopenedTold(host, agent, original.id, anchor), undefined)
+    // A repository is linked since, and the agent refuses the open that would state it.
+    const added = await library(scratch)
+    await host.call('workspace/repositories/set', { root: anchor, paths: [web, api, outside, added] })
+    agent.resumeFailure = new Error('the agent cannot open the conversation')
+    restart(host, agent, original.id)
+    await assert.rejects(host.call('session/resume', { runtime: agent.info.id, sessionId: original.id, options: { cwd: anchor } }))
+    assert.deepEqual(agent.lastResumeOptions?.workspaceRoots, [anchor, outside, added])
+    agent.resumeFailure = null
+    // It has been told nothing, so the next open states the list again, and only then does the host have nothing to say.
+    assert.deepEqual(await reopenedTold(host, agent, original.id, anchor), [anchor, outside, added])
+    assert.equal(await reopenedTold(host, agent, original.id, anchor), undefined)
+  })
+}
+
 test('a Seat over ACP is sent no list when it is opened after the host restarted, whether or not its project links anything, so the agent keeps what it holds', async t => {
   const { host, scratch, anchor, outside, acp, log, restarted } = await acpDesk(t)
   const original = await host.call('session/create', { runtime: acp.info.id, options: { cwd: anchor } })

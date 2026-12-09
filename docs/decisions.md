@@ -7276,8 +7276,12 @@ outside the working folder, so an agent would be given all of it as a folder of
 its own, which is far more than the repository beside the project that linking
 one means. Reading repeats the refusal: a link already saved, as a backup or a
 version from before the refusal can carry, to a repository that holds the
-working folder is left out of what the agent is told, as a link that no longer
-leads to the repository that was linked is.
+project's own folder is left out of what the agent is told, as a link that no
+longer leads to the repository that was linked is. It is the project's folder,
+resolved to where it really is, that the link is compared with, as when it is
+saved, and not the conversation's: a conversation working inside a linked
+repository (`web/src`, say, of a project that links `web`) is still given that
+repository, which holds its working folder and is not the project.
 
 Where the project links none now, an agent that keeps what it held would keep
 every repository ever given it, so it is told what it holds less what the host
@@ -7291,6 +7295,32 @@ loads it naming no folders. A resume that states folders loads it again, naming
 them, since the handle the read loaded was told none; a resume that states none
 takes that handle over, so opening a conversation is one load, as it was before
 folders were stated at all.
+
+So that a conversation whose project has not changed is not loaded twice at
+every open, the host keeps, for each conversation of an agent that holds only the
+folders it is told (below), the list it last stated to the agent (`rootsStated`).
+It is memory of this host session and nothing is saved. It is recorded when the
+open that stated the list attaches, and only if the handle the agent answered
+with reports that it holds that list: an open the agent refused, or that was
+given up, has told it nothing, and an agent whose handle does not say what it
+holds is stated to as before. When the list the host would state is the one on
+record, in any order, it states nothing, and the window's resume takes the
+read's handle over: one load. A list that differs, a repository linked or
+unlinked since, is stated and loads the conversation once more, and it is the
+record from then on, so the open after that is one load again. What a caller
+names when it reopens a conversation is what the agent was told, and is recorded
+as it came. A branch is another conversation and is stated to as one, and
+creating a conversation records nothing. The same open retracts from what the
+host remembers giving (`rootsGiven`) whatever the list no longer holds, so a
+project that lost its links is not taken from at every open after. After a host
+restart there is no record, so the first open states once, as the restart rule
+below says. The record is not cleared when the agent's own process restarts: it
+rests on the agent still holding what it was told, which is what holding only
+the folders it is told means for an agent that saves its conversations. The
+handle a window takes over was loaded naming none, so what the conversation
+reports of its folders names none beyond its own from then on, though the agent
+holds what it was told; the host goes by the record and by what it remembers
+giving, and not by that report.
 
 What the host cannot tell:
 

@@ -255,6 +255,11 @@ export interface ProjectRootsRead {
  * left out: nothing here waits for a volume that has stopped answering, and nothing here is refused for one. What is
  * left out because the disk would not say, rather than because it plainly is not there or not a repository, is told
  * apart: `settled` is false then. Disk is not asked at all while no open project has had its links decided.
+ *
+ * A repository is also left out when it holds the project's own folder, as it leads now: it is the folder around the
+ * project, not one beside it, and saving refuses it (`saveProjectRepositories`) for that. It is the project's folder that
+ * is compared, as saving compares it, and not the working folder: a conversation inside a linked repository is handed that
+ * repository, which holds its working folder and not the project.
  */
 export const readProjectRoots = async (
   state: StateStore,
@@ -269,15 +274,27 @@ export const readProjectRoots = async (
   const here = await leads(cwd, () => realPath(cwd), deadlineMs)
   if (here === undefined) return { project: [], settled: false }
   const members = openProjectLinks(state, remembered).filter(({ anchor }) => pathWithin(anchor, here))
-  const found = await Promise.all(members.map(async ({ path }) => ({ path, answer: await bounded(path, () => stillLinked(path, realPath), deadlineMs) })))
+  // Each project's own folder, as it really is, is asked once however many repositories it links, and with them, so that
+  // the disk is waited for once.
+  const anchors = [...new Set(members.map(({ anchor }) => anchor))]
+  const [homes, found] = await Promise.all([
+    Promise.all(anchors.map(async anchor => [anchor, await leads(anchor, () => realPath(anchor), deadlineMs)] as const)).then(placed => new Map(placed)),
+    Promise.all(members.map(async ({ anchor, path }) => ({ anchor, path, answer: await bounded(path, () => stillLinked(path, realPath), deadlineMs) }))),
+  ])
   const project: ProjectRoot[] = []
   let settled = true
-  for (const { path, answer } of found) {
+  for (const { anchor, path, answer } of found) {
     if (answer.settled !== 'value') settled = false
-    // Not one that lies inside the folder, which it reaches already, nor one that has come to hold it: a link re-pointed
-    // since it was saved at a folder that holds the project is a repository around the working folder, which an agent
-    // would be handed whole (`saveProjectRepositories` refuses to save one, and what is saved is read again here).
-    else if (answer.value !== undefined && !pathWithin(here, answer.value) && !pathWithin(directFolderPath(answer.value), directFolderPath(here))) project.push({ path, real: answer.value })
+    else if (answer.value !== undefined) {
+      const home = homes.get(anchor)
+      // The project's folder is not placed in time: the link is left out, and not known to be one that holds it or not.
+      if (home === undefined) settled = false
+      // Not one that lies inside the working folder, which it reaches already, nor one that has come to hold the project's
+      // own folder: a link re-pointed since it was saved at a folder that holds the project is a repository around it,
+      // which an agent would be handed whole (`saveProjectRepositories` refuses to save one, and what is saved is read
+      // again here). One that holds the working folder only is the repository the conversation is working in.
+      else if (!pathWithin(here, answer.value) && !pathWithin(directFolderPath(answer.value), directFolderPath(home))) project.push({ path, real: answer.value })
+    }
   }
   return { project, settled }
 }
@@ -337,6 +354,13 @@ export const projectRootsWith = async (
 /** The folders in `roots` other than the working folder itself. */
 export const extraRoots = (roots: readonly string[] | undefined, cwd: string): string[] =>
   (roots ?? []).filter(root => !samePath(directFolderPath(root), directFolderPath(cwd)))
+
+/** Whether two folders are the same one, as the host compares folders everywhere: by their spelling, not by reading the disk. */
+export const sameFolder = (a: string, b: string): boolean => samePath(directFolderPath(a), directFolderPath(b))
+
+/** Whether two lists name the same folders, in whatever order, and however many times each is listed. */
+export const sameFolders = (a: readonly string[], b: readonly string[]): boolean =>
+  a.every(folder => b.some(other => sameFolder(folder, other))) && b.every(folder => a.some(other => sameFolder(folder, other)))
 
 /**
  * What is left of `roots` once the folders the host could have given are taken out: those that are the same folder as a
