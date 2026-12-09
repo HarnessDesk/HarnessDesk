@@ -84,7 +84,11 @@ grant: the desk can change it.
 
 Turning on **Use this computer's apps from a phone** never turns on **Use apps
 for this phone**, even with only one phone paired: a phone that sees and drives
-the screen is an explicit choice, phone by phone.
+the screen is an explicit choice, phone by phone. The other way round is one
+act: a phone's own **Use apps** switch works while the computer's switch is
+off, and turning it on turns the computer's switch on first, then allows that
+phone. The note above the phones says so (**Also turns on using this
+computer's apps from a phone**), and the phone is still the one named.
 
 Removing the last paired phone — at the desk, or with Disconnect on the phone —
 turns the switch off, so it is never left on with nothing to use it. The Remove

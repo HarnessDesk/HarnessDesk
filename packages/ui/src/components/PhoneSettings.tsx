@@ -122,10 +122,12 @@ export const REMOVE_LAST_TURNS_OFF = 'It is the last paired phone, so Use this c
 export const SWITCH_OFF_WITH_LAST_PHONE = 'Turned off when the last phone was removed. Turn it on again whenever you like.'
 export const SWITCH_NO_PHONE = 'No phone is paired, so none can use this computer\'s apps. Removing the last phone turns this off.'
 /**
- * The per-phone list is there from the first paired phone, its switches held until the desk's switch is on. Said as
- * the next step, in a quiet line, so the held switches do not read as an error (blind test round 10).
+ * The per-phone list is there from the first paired phone. While the desk's switch is off a phone's switch still
+ * works, and turning it on turns the desk's switch on too, in that one act: the phone is named, so the choice stays
+ * phone by phone, and the person no longer has to find a switch higher up first (blind test round 19). Said once for
+ * the group, since it is the same on every phone's row. The desk's switch never turns a phone's on.
  */
-export const USE_APPS_NEEDS_SWITCH = 'Next: turn on Use this computer\'s apps from a phone above, then choose which phone may use them here.'
+export const USE_APPS_NEEDS_SWITCH = 'Choose which phone may use this computer\'s apps. Also turns on using this computer\'s apps from a phone.'
 /**
  * The same line once the switch is on. The note under Use apps is never taken away: removing it moved every phone's
  * switch up a line just as the person reached for it (blind test round 13), so it says the next step in each state,
@@ -144,7 +146,8 @@ export interface PhoneScreenActions {
   readonly turning?: boolean | null
   /** Asks macOS for the grant, or opens its pane in System Settings once macOS has asked before. */
   readonly onAllowPermission: (permission: ScreenPermission) => void
-  readonly onUseApps: (device: PhoneDeviceView, allowed: boolean) => void
+  /** `alsoSwitch`: the desk's switch is off, so allowing this phone turns it on as well, in the same act. */
+  readonly onUseApps: (device: PhoneDeviceView, allowed: boolean, alsoSwitch?: boolean) => void
   readonly onStop: () => void
 }
 
@@ -184,7 +187,8 @@ const PhoneScreenSettings = ({ screen, devices, busy, actions }: {
       <Rows>{devices.map(device => {
         const allowed = device.tiers.includes('screen')
         return <Row key={device.id} title={device.name}
-          control={<Switch aria-label={`Use apps on ${device.name}`} checked={allowed} disabled={busy || !screen.enabled} onCheckedChange={next => actions.onUseApps(device, next)} />} />
+          control={<Switch aria-label={`Use apps on ${device.name}`} checked={allowed} disabled={busy || turning != null || (!screen.enabled && allowed)}
+            onCheckedChange={next => next && !screen.enabled ? actions.onUseApps(device, true, true) : actions.onUseApps(device, next)} />} />
       })}</Rows>
     </div>}
     {screen.enabled && screen.reason === 'macos' && <Banner tone="warning">This computer needs macOS 14 or later to share its apps with a phone.</Banner>}
@@ -326,8 +330,14 @@ const EnabledPhoneSettingsSection = ({ codeAsked = false, onCodeAsked }: {
         if (!asked.permissions[permission]) await store.openComputerPermissionSettings(permission)
         await store.phone.refreshScreen()
       }),
-      onUseApps: (device, allowed) => void run(() => store.phone.setTiers(device.id,
-        allowed ? [...device.tiers.filter(tier => tier !== 'screen'), 'screen'] : device.tiers.filter(tier => tier !== 'screen'))),
+      onUseApps: (device, allowed, alsoSwitch) => {
+        const tiers = () => store.phone.setTiers(device.id,
+          allowed ? [...device.tiers.filter(tier => tier !== 'screen'), 'screen'] : device.tiers.filter(tier => tier !== 'screen'))
+        if (!alsoSwitch) return void run(tiers)
+        // The desk's switch first, so a phone is never allowed into a computer whose switch then refuses to turn on.
+        setTurning(true)
+        void run(async () => { await store.phone.setScreenEnabled(true); await tiers() }).finally(() => setTurning(null))
+      },
       onStop: () => void run(() => store.phone.stopScreen()),
     }} />
 }

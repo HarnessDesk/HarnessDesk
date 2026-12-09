@@ -270,18 +270,21 @@ const toggle = (label: string, scope: ParentNode = document) => {
 }
 const SWITCH = 'Use this computer\'s apps from a phone'
 
-it('off: the switch unchecked, each phone\u2019s Use apps already in place but held; turning it on asks the host', () => {
+it('off: the switch unchecked, and a phone\u2019s own Use apps turns both on in one act (round 19); the desk\u2019s switch alone turns no phone on', () => {
   const { box, onEnable, onUseApps } = mountScreen(screenOff)
   const control = box.querySelector(`[aria-label="${SWITCH}"]`)!
   expect(control.getAttribute('aria-checked')).toBe('false')
   expect(box.textContent).not.toContain('macOS permissions')
   const phone = box.querySelector<HTMLElement>('[aria-label="Use apps on Jane Doe’s phone"]')!
-  expect(phone.hasAttribute('disabled') || phone.getAttribute('aria-disabled') === 'true').toBe(true)
+  expect(phone.hasAttribute('disabled') || phone.getAttribute('aria-disabled') === 'true').toBe(false)
   expect(box.textContent).toContain(USE_APPS_NEEDS_SWITCH)
+  expect(USE_APPS_NEEDS_SWITCH).toContain('Also turns on using this computer\'s apps from a phone')
   act(() => { phone.click() })
-  expect(onUseApps).not.toHaveBeenCalled()
+  expect(onUseApps).toHaveBeenCalledWith(linked.devices[0], true, true)
+  expect(onEnable).not.toHaveBeenCalled()
   toggle(SWITCH, box)
   expect(onEnable).toHaveBeenCalledWith(true)
+  expect(onUseApps).toHaveBeenCalledTimes(1)
 })
 
 it('turning the switch on leaves each phone\u2019s Use apps where it was: the note above them changes its words, not its place', () => {
@@ -523,6 +526,19 @@ it('while the switch is turning on, it shows where it is going and says the desk
   expect(switchOf(box)!.getAttribute('aria-checked')).toBe('true')
   await act(async () => { finish() })
   expect(box.textContent).not.toContain('Turning on')
+})
+
+it('allowing a phone while the apps switch is off turns the switch on first, then allows that phone (round 19)', async () => {
+  const store = previewStore({ features: { lead: false, mobile: true } })
+  store.phone.changed({ method: 'phone/changed', params: linked })
+  store.phone.changed({ method: 'screen/changed', params: { enabled: false, available: false, reason: 'off', permissions: { screenRecording: true, accessibility: true }, session: null } })
+  vi.spyOn(store.phone, 'refreshScreen').mockResolvedValue()
+  const order: string[] = []
+  vi.spyOn(store.phone, 'setScreenEnabled').mockImplementation(async (enabled: boolean) => { order.push(`switch ${enabled}`) })
+  vi.spyOn(store.phone, 'setTiers').mockImplementation(async (id: string, tiers: readonly string[]) => { order.push(`${id} ${tiers.join(',')}`) })
+  const box = await openPage(store)
+  await act(async () => { box.querySelector<HTMLElement>('[aria-label="Use apps on Jane Doe’s phone"]')!.click() })
+  expect(order).toEqual(['switch true', `d1 ${[...linked.devices[0]!.tiers.filter(tier => tier !== 'screen'), 'screen'].join(',')}`])
 })
 
 it('says, as the last phone is removed, that the apps switch goes off with it', () => {
