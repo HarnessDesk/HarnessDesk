@@ -66,7 +66,7 @@ for (const theme of ['light', 'dark'] as const) test(`the flag-off host preserve
       // Assert absence independently of the enabled comparison: a control
       // leaking into both sittings must still fail this contract.
       await expect(sections.getByRole('button', { name: /^(Lead|Dex|Lex)$/ })).toHaveCount(0)
-      await expect(sections.locator('[title="Lead"]')).toHaveCount(0)
+      await expect(sections.locator('[title="Lead"], [title^="Lead\\a "]')).toHaveCount(0)
       await expect(page.locator('[data-page-destination="lead"]')).toHaveCount(0)
       await expect(page.getByRole('region', { name: 'Dex thread', exact: true })).toHaveCount(0)
       await expect(page.locator('[data-slot="top-bar"]').getByRole('button', { name: 'Lead settings', exact: true })).toHaveCount(0)
