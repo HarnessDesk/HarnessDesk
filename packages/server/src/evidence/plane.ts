@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { isAbsolute, normalize, join } from 'node:path'
 
-import { factsOfGoal, type BackupFile, type BoardEvidence, type EvidenceRecord, type EvidenceView, type GoalReceiptEvidenceSeat, type Intent, type ProjectChecks, type TeamState, type TriggerFact, type WireNotification } from '@harnessdesk/protocol'
+import { factsOfGoal, parseGrant, UNREADABLE_GRANT, type BackupFile, type BoardEvidence, type EvidenceRecord, type EvidenceView, type GoalReceiptEvidenceSeat, type Intent, type ProjectChecks, type TeamState, type TriggerFact, type WireNotification } from '@harnessdesk/protocol'
 
 import type { ReviewAppendOutcome } from '../flow-evidence.js'
 import type { CredentialCipher } from '../credentials.js'
@@ -218,7 +218,9 @@ export class EvidencePlane {
       name: seat.agent.name,
       briefDigest: seat.briefDigest,
       ...(seat.runtimeServers !== undefined ? { runtimeServers: seat.runtimeServers } : {}),
-      ...(seat.grant !== undefined ? { grant: seat.grant } : {}),
+      // The ledger line is read as written, so a grant on it is read through `parseGrant`. One that no longer parses (a
+      // damaged or hand-edited line, `null` included) is the narrowest grant, never none: only an absent grant is no limit.
+      ...(seat.grant !== undefined ? { grant: parseGrant(seat.grant) ?? UNREADABLE_GRANT } : {}),
       standing: seat.standing,
       seatLabel: seat.seatLabel,
       passedOver: seat.passedOver,

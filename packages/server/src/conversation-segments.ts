@@ -99,8 +99,9 @@ export class ConversationSegments {
       .map((row) => ({ runtime: row.runtime as RuntimeId, sessionId: row.id as SessionId }))
   }
 
+  /** A helper's first parent stands: noting it again changes nothing, so a helper is never moved under a wider parent. */
   noteParent(child: Address, parent: Address): void {
-    this.db.prepare('INSERT OR REPLACE INTO conversation_parents(runtime,id,parent_runtime,parent_id) VALUES(?,?,?,?)')
+    this.db.prepare('INSERT OR IGNORE INTO conversation_parents(runtime,id,parent_runtime,parent_id) VALUES(?,?,?,?)')
       .run(child.runtime, child.sessionId, parent.runtime, parent.sessionId)
   }
 
