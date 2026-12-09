@@ -15,7 +15,7 @@ test('New Team asks plainly and keeps who does what in view at 1280×840', async
   await page.getByRole('textbox', { name: 'What should they do?' }).fill('Add one blank line to the end of README.md')
 
   const answer = page.getByRole('button', { name: 'They use different providers', exact: true })
-  await expect(answer).toHaveAttribute('title', /never counts as independent unless you say so/)
+  await expect(answer).toHaveAttribute('title', /never count as independent unless you say so/)
   await expect(page.locator('#team-start-reason')).toHaveText('Answer “One question before it starts” first.')
 
   const body = page.locator('[data-slot="modal-dialog-body"]')
