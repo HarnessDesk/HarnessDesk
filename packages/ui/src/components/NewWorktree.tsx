@@ -141,8 +141,12 @@ export const NewWorktree = ({
       description={!opened ? 'Switches to this folder first' : undefined}
       footer={
         <>
-          <Button variant="default" disabled={busy || problem !== null} onClick={() => void create()}>
-            {busy ? 'Opening…' : 'Open new session'}
+          {/* Says what pressing it does: it chooses where the draft runs and
+              opens nothing — the conversation starts when its message is sent
+              (blind test round 21: "Open new session" read as opening one). */}
+          <Button variant="default" disabled={busy || problem !== null} onClick={() => void create()}
+            title="The worktree is made when you send the first message">
+            {busy ? 'Choosing…' : 'Use a new worktree'}
           </Button>
           <Button variant="secondary" disabled={busy} onClick={onClose}>
             Cancel

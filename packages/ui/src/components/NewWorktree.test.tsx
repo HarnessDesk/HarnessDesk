@@ -94,7 +94,7 @@ it('starts from the branch you are on unless you pick another', async () => {
   await render(store)
   await type('parser fix')
 
-  await act(async () => button('Open new session').click())
+  await act(async () => button('Use a new worktree').click())
 
   expect(store.armWorktree).toHaveBeenCalledWith('/repos/harness-desk', 'parser fix', 'main', undefined)
 })
@@ -117,7 +117,7 @@ it('from inside a worktree, starts from the project checkout’s branch, not the
     root.render(<StoreProvider store={store}><NewWorktree root={worktree.path} onClose={() => {}} /></StoreProvider>)
   })
   await type('parser fix')
-  await act(async () => button('Open new session').click())
+  await act(async () => button('Use a new worktree').click())
   expect(store.armWorktree).toHaveBeenCalledWith(worktree.path, 'parser fix', 'main', undefined)
 })
 
@@ -130,7 +130,7 @@ it('uses the originally displayed checkout for the branch list and for submittin
   expect(document.body.textContent).not.toContain('Switches to this folder first')
   Object.assign(store.getSnapshot(), { workspace: { ...workspace, folderIdentity: 'replacement' } })
   await type('parser fix')
-  await act(async () => button('Open new session').click())
+  await act(async () => button('Use a new worktree').click())
   expect(store.armWorktree).toHaveBeenCalledWith(PROJECT.path, 'parser fix', 'main', { path: PROJECT.path, identity: 'alpha' })
 })
 
@@ -140,7 +140,7 @@ it('sends the branch that was picked', async () => {
   await type('parser fix')
 
   await act(async () => button('feat/docs').click())
-  await act(async () => button('Open new session').click())
+  await act(async () => button('Use a new worktree').click())
 
   expect(store.armWorktree).toHaveBeenCalledWith('/repos/harness-desk', 'parser fix', 'feat/docs', undefined)
 })
@@ -151,7 +151,7 @@ it('makes nothing on disk: the draft is pointed, and the host cuts it on send', 
   await render(store, onClose)
   await type('parser fix')
 
-  await act(async () => button('Open new session').click())
+  await act(async () => button('Use a new worktree').click())
 
   expect(store.newSession).not.toHaveBeenCalled()
   expect(onClose).toHaveBeenCalled()
@@ -165,7 +165,7 @@ it('stays open when the draft could not be pointed', async () => {
   await render(store, onClose)
   await type('parser fix')
 
-  await act(async () => button('Open new session').click())
+  await act(async () => button('Use a new worktree').click())
 
   expect(onClose).not.toHaveBeenCalled()
 })
@@ -243,11 +243,11 @@ it('waits to be typed in before it says anything is wrong', async () => {
   const { store } = rig()
   await render(store)
 
-  expect(button('Open new session').disabled).toBe(true)
+  expect(button('Use a new worktree').disabled).toBe(true)
   expect(document.body.textContent).not.toContain('Give it a name.')
 
   await type('///')
 
-  expect(button('Open new session').disabled).toBe(true)
+  expect(button('Use a new worktree').disabled).toBe(true)
   expect(document.body.textContent).toContain('Give it a name.')
 })
