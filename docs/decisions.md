@@ -7535,3 +7535,7 @@ somewhere says so in that control's own line.
 
 "Completion and dry run" folds what it holds behind one click, so its explanation is the button's `title`, not a second line (rule 9).
 
+## Remove says what it does under its label — 2026-12-09
+
+*Blind UX round 23.* Archive, Remove from HarnessDesk and Delete everywhere read alike, and Remove's consequence was only on hover. Remove now carries an earned hint, "Leaves the sidebar; <agent> keeps its own copy" (the agent's name from its presentation), the consequence that tells it apart from the other two (rule 9). Remove takes the row out and drops the desk's own copy after Undo, leaving the agent's files alone ("Remove forgets the desk's copy", above), so the hint promises nothing about the desk's history. Where the desk holds the only copy the hint still says so. The red Delete everywhere was already last, behind its own divider; a test now holds that.
+

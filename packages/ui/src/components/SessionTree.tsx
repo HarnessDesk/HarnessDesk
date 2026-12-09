@@ -374,8 +374,11 @@ const SessionRow = memo(({
           icon={<CrossIcon size={13} />}
           label="Remove from HarnessDesk"
           disabled={Boolean(summary.conversation)}
-          hint={!summary.conversation && onlyCopy ? 'This is the only copy.' : undefined}
-          title={summary.conversation ? 'Linked sessions are kept together.' : runtime && !onlyCopy ? `${agentName} keeps its own copy` : undefined}
+          // Its consequence is what tells it apart from Archive and Delete
+          // everywhere, so it is said under the label, not on hover (blind
+          // test round 23; AGENTS.md rule 9).
+          hint={summary.conversation ? undefined : onlyCopy ? 'This is the only copy.' : runtime ? `Leaves the sidebar; ${agentName} keeps its own copy` : undefined}
+          title={summary.conversation ? 'Linked sessions are kept together.' : undefined}
           onSelect={() => void store.removeSession(summary.id, summary.runtime)}
         />
         <MenuSeparator />

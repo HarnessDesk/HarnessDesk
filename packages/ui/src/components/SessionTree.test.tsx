@@ -2667,7 +2667,12 @@ it.each(['trash', 'erase', false, 'unavailable'] as const)('offers Archive, Remo
   expect(item('Archive').querySelector('[data-menu-hint]')).toBeNull()
   // Only a deletion that will happen says where it goes; a refused one keeps its reason alone.
   expect(item('Delete everywhere…').querySelector('[data-menu-hint]')?.textContent).toBe(disposition === 'trash' ? 'Moves it to the Trash' : item('Delete everywhere…').title)
-  expect(item('Remove from HarnessDesk').title).toBe(disposition === 'unavailable' ? '' : 'Agent keeps its own copy')
+  // Remove says its consequence under its label, which is what tells it from Archive and Delete (blind test round 23).
+  expect(item('Remove from HarnessDesk').querySelector('[data-menu-hint]')?.textContent).toBe(disposition === 'unavailable' ? undefined : 'Leaves the sidebar; Agent keeps its own copy')
+  expect(item('Remove from HarnessDesk').title).toBe('')
+  // The red deletion is last, behind a divider of its own.
+  expect(item('Delete everywhere…').previousElementSibling?.getAttribute('role')).toBe('separator')
+  expect(item('Delete everywhere…').nextElementSibling).toBeNull()
   const deletion = item('Delete everywhere…')
   expect(deletion).toBeDefined()
   expect(deletion.getAttribute('aria-disabled') === 'true').toBe(disposition !== 'trash')
@@ -2710,7 +2715,7 @@ it.each([{ readableHistory: false }, { deskCopy: true }, { listHistory: false, r
   expect(remove.querySelector('[data-menu-hint]')?.textContent).toBe('This is the only copy.')
 })
 
-it('keeps the agent-copy tooltip for an unlisted agent with readable history', () => {
+it('says the agent keeps its copy for an unlisted agent with readable history', () => {
   const owner = runtimeId('agent')
   const row = summary({ id: 'unlisted-copy', runtime: owner, title: 'Unlisted copy' })
   const runtime = { id: owner, presentation: { name: 'Agent' }, capabilities: { listHistory: false, readableHistory: true } } as unknown as RuntimeInfo
@@ -2718,8 +2723,8 @@ it('keeps the agent-copy tooltip for an unlisted agent with readable history', (
   const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
   act(() => root.render(<StoreProvider store={store}><SessionTree now={3} /></StoreProvider>))
   act(() => container.querySelector<HTMLButtonElement>('button[aria-label="Actions for Unlisted copy"]')!.click())
-  const remove = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(entry => entry.textContent === 'Remove from HarnessDesk')!
-  expect(remove.title).toBe('Agent keeps its own copy')
+  const remove = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(entry => entry.querySelector('[data-menu-label]')?.textContent === 'Remove from HarnessDesk')!
+  expect(remove.querySelector('[data-menu-hint]')?.textContent).toBe('Leaves the sidebar; Agent keeps its own copy')
 })
 
 it('the project keeps one-click New session and its keyboard context menu', async () => {
