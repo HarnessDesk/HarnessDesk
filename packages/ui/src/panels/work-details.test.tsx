@@ -140,11 +140,12 @@ it('says a conversation in a worktree runs in one, and leaves the project folder
   const chip = worktree.querySelector<HTMLElement>('[data-slot="chip"]')
   expect(chip?.textContent).toBe('worktree')
   expect(chip?.title).toBe(WORKTREE_TITLE)
-  expect(worktree.querySelector('[data-slot="summary-icon"]')?.getAttribute('title')).toBe('Worktree')
+  // The term stays Folder; the chip, in the value, says it is a worktree.
+  expect(worktree.querySelector('dt')?.textContent).toBe('Folder')
 
   const local = await draw('/work/storefront', false)
   expect(local.textContent).toContain('storefront')
   // A positive check first, so the absence below is read on a drawn list.
-  expect(local.querySelector('[data-slot="summary-icon"]')?.getAttribute('title')).toBe('Folder')
+  expect(local.querySelector('dt')?.textContent).toBe('Folder')
   expect(local.querySelectorAll('[data-slot="chip"]')).toHaveLength(0)
 })

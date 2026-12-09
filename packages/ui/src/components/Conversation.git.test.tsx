@@ -126,9 +126,15 @@ const fact = (label: string): string => {
 const expectFolder = (name: string, path: string): void => {
   const row = [...container.querySelectorAll('[data-slot="summary-item"]')]
     .find(one => one.querySelector('dt')?.textContent === 'Folder')
-  expect(row?.querySelector('[data-slot="summary-value"]')?.textContent).toBe(name)
+  const value = row?.querySelector('[data-slot="summary-value"]')
+  // The name alone: a conversation in a worktree carries a "worktree" chip beside it, asserted on its own.
+  const chip = value?.querySelector('[data-slot="chip"]')?.textContent ?? ''
+  expect(value?.textContent?.slice(0, value.textContent.length - chip.length).trim()).toBe(name)
   expect(row?.getAttribute('title')).toBe(path)
 }
+
+const worktreeChip = (): string | null => [...container.querySelectorAll('[data-slot="summary-item"]')]
+  .find(one => one.querySelector('dt')?.textContent === 'Folder')?.querySelector('[data-slot="summary-value"] [data-slot="chip"]')?.textContent ?? null
 
 it('names an armed draft in Details as a branch off its source folder', () => {
   rig({ draftPlace: { kind: 'worktree', root: ROOT, name: 'checkout retry' }, worktrees: worktrees(true) })
@@ -156,6 +162,7 @@ it('names the branch of the worktree a conversation runs in, though its agent re
 
   expect(fact('Branch')).toContain('harnessdesk/checkout-retry')
   expectFolder('checkout-retry', TREE)
+  expect(worktreeChip()).toBe('worktree')
   expect(chip()?.title).toBe('Folder actions')
 })
 
@@ -164,6 +171,7 @@ it('reports the fresh branch and folder for the main checkout', () => {
 
   expect(fact('Branch')).toBe('main')
   expectFolder('storefront', ROOT)
+  expect(worktreeChip()).toBeNull()
   expect(chip()?.title).toBe('Folder actions')
 })
 
@@ -189,6 +197,7 @@ it('offers neither for a worktree it did not make, though it still says it is on
   rig({ ...inTree, worktrees: worktrees(false) })
 
   expectFolder('checkout-retry', TREE)
+  expect(worktreeChip()).toBe('worktree')
   const rows = menu()
   expect(rows).not.toContain('Bring it back to the main checkout…')
   expect(rows).not.toContain('Remove this worktree…')

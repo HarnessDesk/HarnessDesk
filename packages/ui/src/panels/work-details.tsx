@@ -108,7 +108,7 @@ export const ConversationDetails = ({ session, placeAction }: {
         {/* A draft with no folder says so and offers nothing more here: the
             composer's folder chip and the page's own Choose folder… already
             ask, and a third button for the same dialog read as a different one. */}
-        <SummaryItem label={inWorktree ? 'Worktree' : 'Folder'} icon={<FolderIcon />} action={cwd ? placeAction : undefined} title={cwd ?? undefined}>
+        <SummaryItem label="Folder" icon={<FolderIcon />} action={cwd ? placeAction : undefined} title={cwd ?? undefined}>
           {cwd ? inWorktree ? <>{folderName(cwd)} <Chip size="sm" tone="neutral" title={WORKTREE_TITLE}>worktree</Chip></> : folderName(cwd) : 'Not chosen'}
         </SummaryItem>
         {branch && <SummaryItem label="Branch" icon={<BranchIcon />} action={armed ? <Chip size="sm" tone="neutral">Planned</Chip> : undefined}>{sanitizeText(branch)}</SummaryItem>}
