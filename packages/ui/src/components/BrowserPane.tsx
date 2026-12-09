@@ -607,7 +607,7 @@ const BrowserTabPage = ({
           icon={<GlobeIcon size={40} />}
           title="Nothing open yet"
           description={agentPages ? 'Pages the runtime opens appear here.' : inline
-            ? 'Type a URL above, or let a turn open one. Whatever a runtime does in the marked tab happens here, in front of you.'
+            ? 'Type a URL above, or let a turn open one. Whatever a runtime does in the tab marked with its name happens here, in front of you.'
             : 'Type a URL above. In the desktop app this pane is a full browser; here it shows what allows itself to be framed.'}
         >
           <ConversationServers sessionKey={serverSession ?? null} compact />

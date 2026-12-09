@@ -192,7 +192,7 @@ describe('the Dashboard first body row lists views', () => {
     expect(host.textContent).toContain('Low Agent is running low.')
     const card = [...host.querySelectorAll('article')].find(node => node.textContent?.includes('Low Agent'))
     expect(card?.textContent).toContain('Short')
-    expect([...card!.querySelectorAll('[title]')].find(node => node.textContent === 'Short')?.getAttribute('title')).toBe('At the rate it is going, a limit runs out before it resets.')
+    expect([...card!.querySelectorAll('[title]')].find(node => node.textContent === 'Short')?.getAttribute('title')).toBe('At the rate it is going, a limit runs out before it resets. Slow down, or move work to another account, to keep going until then.')
   })
 
   it('says it is reading transcripts on a first scan, then shows the figures by itself when the scan ends', async () => {

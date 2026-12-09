@@ -609,7 +609,7 @@ export const STANDING_LABEL: Readonly<Record<UsageStandingStatus, string>> = {
 export const STANDING_TITLE: Readonly<Record<UsageStandingStatus, string>> = {
   ready: 'Every limit has room, and lasts until it resets at the rate it is going.',
   low: `A limit is under ${LOW_PERCENT}% left, or the agent flagged one, but at this rate it lasts until it resets.`,
-  short: 'At the rate it is going, a limit runs out before it resets.',
+  short: 'At the rate it is going, a limit runs out before it resets. Slow down, or move work to another account, to keep going until then.',
   out: 'A limit is used up. The agent works again when it resets.',
   overdrawn: 'The balance is below zero.',
   unknown: 'The agent answered, but not with figures that say how much is left.',
@@ -621,6 +621,10 @@ export const NOT_CURRENT_TITLE = 'These are the last figures the agent reported,
 
 /** The word for a tracked agent nothing answered for (`isSilentUsage`): the same on every surface, the phone's included. */
 export const NOT_REPORTING_LABEL = 'Not reporting'
+export const NOT_REPORTING_TITLE = 'The agent has not said how much is left. Nothing is wrong; there is just no figure to show.'
+/** An account whose figures need a sign-in: what the chip means and where to fix it. */
+export const UNAVAILABLE_LABEL = 'Unavailable'
+export const UNAVAILABLE_TITLE = 'The agent is not signed in, so it cannot say how much is left. Sign in from Agents.'
 
 /**
  * Whether a usage read has finished for this agent, from the snapshot's `usageAsked`: only such an agent with no

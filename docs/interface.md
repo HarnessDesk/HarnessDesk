@@ -735,9 +735,10 @@ no fade.
 
 The Dashboard says once, under its tabs, that its figures count each agent's
 whole history on this Mac, not only work done in HarnessDesk. A card's standing
-chip (**Ready**, **Low**, **Short**, **Out**, **Not current**…) explains itself
-on hover; **Short** means a limit runs out before it resets at the current
-rate. A reading too old to judge says **Last known figures — it may have used
+chip (**Ready**, **Low**, **Short**, **Out**, **Not current**, **Not
+reporting**, **Unavailable**) explains itself on hover, and says what to do
+where there is something to do; **Short** means a limit runs out before it
+resets at the current rate. A reading too old to judge says **Last known figures — it may have used
 more since**, with how to read it again on hover.
 
 Dashboard's Overview names the ledger total **Usage cost**; its title explains

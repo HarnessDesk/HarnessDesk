@@ -4,7 +4,7 @@ import { answeredWithNothing, bindingLane, isSilentUsage, usageShapeOf } from '@
 import { paidForAccount, cycleStartFromLanes, periodBounds } from './paid'
 import { paidRatio } from './overview-strip'
 import { formatTokens } from './context-usage'
-import { balanceOf, DEFAULT_RANGE, describeReport, describeHostReport, drawnReport, formatMoney, NOT_CURRENT_TITLE, STANDING_TITLE, usageStandingOf, type ReportView } from './usage'
+import { balanceOf, DEFAULT_RANGE, describeReport, describeHostReport, drawnReport, formatMoney, NOT_CURRENT_TITLE, NOT_REPORTING_TITLE, STANDING_TITLE, usageStandingOf, type ReportView } from './usage'
 import { paletteTone, type Tone } from './limits'
 
 /**
@@ -193,7 +193,7 @@ export const STATUS_TITLE: Readonly<Record<RowStatus, string>> = {
   overage: 'Past the plan’s included use, and now paying for extra use.',
   unlimited: 'No limit applies to this plan, so nothing runs out.',
   unverified: NOT_CURRENT_TITLE,
-  notReporting: 'The agent has not said how much is left. Nothing is wrong; there is just no figure to show.',
+  notReporting: NOT_REPORTING_TITLE,
 }
 
 export const statusPresentation = (status: RowStatus): { readonly label: string; readonly title: string; readonly tone: 'neutral' | 'warning' | 'danger' } => ({

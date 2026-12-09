@@ -53,6 +53,9 @@ import {
   NOT_CURRENT_LABEL,
   NOT_CURRENT_TITLE,
   NOT_REPORTING_LABEL,
+  NOT_REPORTING_TITLE,
+  UNAVAILABLE_LABEL,
+  UNAVAILABLE_TITLE,
   STANDING_TONE,
   usageStandingOf,
   type Balance,
@@ -368,8 +371,8 @@ export const Card = ({
       {/* The canonical card inset holds the recorded heading and its state. */}
       <DashboardAccountHead mark={info ? <RuntimeMark runtime={info} size={15} /> : undefined}
         name={agent} agent={account ?? undefined}
-        states={<>{shapeChip}{plan && <Chip tone="neutral" label={plan} title={report.plan ?? undefined} />}<Chip tone={uncertainStanding ? 'warning' : STANDING_TONE[ownStanding.status]} label={onDetails && unread && report.error?.needsSignIn ? 'Unavailable' : silent ? NOT_REPORTING_LABEL : uncertainStanding ? NOT_CURRENT_LABEL : STANDING_LABEL[ownStanding.status]}
-          title={onDetails && unread && report.error?.needsSignIn ? undefined : silent ? undefined : uncertainStanding ? NOT_CURRENT_TITLE : STANDING_TITLE[ownStanding.status]} stale={kept} /></>} />
+        states={<>{shapeChip}{plan && <Chip tone="neutral" label={plan} title={report.plan ?? undefined} />}<Chip tone={uncertainStanding ? 'warning' : STANDING_TONE[ownStanding.status]} label={onDetails && unread && report.error?.needsSignIn ? UNAVAILABLE_LABEL : silent ? NOT_REPORTING_LABEL : uncertainStanding ? NOT_CURRENT_LABEL : STANDING_LABEL[ownStanding.status]}
+          title={onDetails && unread && report.error?.needsSignIn ? UNAVAILABLE_TITLE : silent ? NOT_REPORTING_TITLE : uncertainStanding ? NOT_CURRENT_TITLE : STANDING_TITLE[ownStanding.status]} stale={kept} /></>} />
 
       {moneyRow}
 

@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { runtimeId, type UsageReport } from '@harnessdesk/protocol'
 import { Card } from './shared'
+import { NOT_REPORTING_TITLE } from '../../lib/usage'
 
 const report: UsageReport = {
   runtime: runtimeId('alpha'), account: 'dev@example.com', plan: 'Pro',
@@ -45,6 +46,8 @@ describe('plan card windows', () => {
     const host = render({ ...report, account: null, plan: null, lanes: [], source: { kind: 'runtime', label: 'no source available' }, notReporting: true })
     expect(host.textContent?.match(/not reporting/gi)).toHaveLength(1)
     expect(host.querySelector('[data-slot="chip"]')?.textContent).toBe('Not reporting')
+    // The word says itself on hover, as every other standing chip does (blind test round 20).
+    expect(host.querySelector('[data-slot="chip"]')?.getAttribute('title')).toBe(NOT_REPORTING_TITLE)
     // No empty figure row: the dash and its word were the chip said again.
     expect(host.textContent).not.toContain('—')
     // "reports no plan usage" is false of an agent that usually reports and did not this time.
