@@ -730,6 +730,9 @@ export class Ledger {
     let filesDone = 0
     let bytesDone = 0
     let readFailures = 0
+    // The newest transcript this pass could not read: a window it could hold
+    // rows for is never said to be whole (`#readThrough`).
+    let unreadFrom = Number.NEGATIVE_INFINITY
     let reportedAt = Date.now()
     for (const target of pending) {
       const cursor = full ? null : this.#store.cursor(target.path)
@@ -750,6 +753,7 @@ export class Ledger {
         )
       } catch (error) {
         readFailures += 1
+        unreadFrom = Math.max(unreadFrom, target.mtime)
         this.#log('a transcript could not be read', {
           kind: target.kind,
           failures: readFailures,
@@ -758,7 +762,7 @@ export class Ledger {
       }
       filesDone += 1
       bytesDone += target.size
-      if (remoteSettled) this.#readThrough = pending[filesDone]?.mtime ?? Number.NEGATIVE_INFINITY
+      if (remoteSettled) this.#readThrough = Math.max(pending[filesDone]?.mtime ?? Number.NEGATIVE_INFINITY, unreadFrom)
       // Reporting every file is noisy on a first run of three hundred; every
       // twentieth, and always the last, keeps a progress bar honest and cheap.
       // A second without a report is also one: a single transcript can be

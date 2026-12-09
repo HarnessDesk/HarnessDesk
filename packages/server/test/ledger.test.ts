@@ -1436,3 +1436,37 @@ test('a first scan says a window is whole once it has read back past the windowâ
     assert.equal(ledger.query({ days: 30, groupBy: 'runtime' }).windowRead, undefined, 'a finished scan says so with scannedAt instead')
   } finally { ledger.close() }
 })
+
+test('a window holding a transcript the scan could not read is never said to be whole', async (t) => {
+  if (process.getuid?.() === 0) return t.skip('root reads an unreadable file')
+  const dir = scratch()
+  const root = join(dir, 'projects', 'p')
+  mkdirSync(root, { recursive: true })
+  const now = new Date(2026, 8, 22, 12).getTime()
+  const old = new Date(now - 200 * DAY_MS)
+  const line = (id: string, at: Date) => `${JSON.stringify({ type: 'assistant', timestamp: at.toISOString(), cwd: '/tmp/project', message: { id, model: 'm', usage: { input_tokens: 10, output_tokens: 2 } } })}\n`
+  for (let index = 0; index < 30; index++) {
+    const path = join(root, `a${String(index).padStart(2, '0')}.jsonl`)
+    writeFileSync(path, line(`old-${index}`, old))
+    utimesSync(path, old, old)
+  }
+  writeFileSync(join(root, 'z.jsonl'), line('today', new Date(2026, 8, 22, 9)))
+  const unread = join(root, 'y.jsonl')
+  const yesterday = new Date(now - DAY_MS)
+  writeFileSync(unread, line('yesterday', yesterday))
+  utimesSync(unread, yesterday, yesterday)
+  chmodSync(unread, 0o000)
+  const whole: boolean[] = []
+  const ledger: Ledger = new Ledger({ stateDir: dir, databasePath: join(dir, 'usage.sqlite'), corpora: [{ runtime: 'claude-code', kind: 'claude', root: join(dir, 'projects') }], now: () => now,
+    onProgress: ({ running, filesDone }) => {
+      if (running && filesDone > 0) whole.push(ledger.query({ days: 30, groupBy: 'runtime' }).windowRead === true)
+    } })
+  try {
+    await ledger.scan()
+    assert.ok(whole.length > 0)
+    assert.deepEqual(whole.filter(Boolean), [], 'yesterday could not be read, so the last thirty days are never final')
+  } finally {
+    chmodSync(unread, 0o644)
+    ledger.close()
+  }
+})
