@@ -231,7 +231,7 @@ describe('OverviewStrip during a first read of the transcripts', () => {
     expect(text).not.toContain('$4.50')
     expect(text).not.toContain('12K')
     expect(text).toContain('Counting…')
-    expect(text).toContain('Still counting · 760 of 7,115 files')
+    expect(text).toContain('760 of 7,115 files read')
     expect(text).not.toContain('Reading transcripts…')
     expect(host.querySelector('button[aria-pressed="true"]')?.getAttribute('title')).toContain('still reading')
   })

@@ -24,7 +24,7 @@ import {
   stackDailyMetric,
   ledgerCountedSoFar,
   ledgerStillReading,
-  stillCountingLabel,
+  countingProgress,
   type ChartMetric,
 } from '../../lib/ledger'
 import { paletteTone, usageReadingTone, type Tone } from '../../lib/limits'
@@ -748,6 +748,9 @@ const MODE_OPTIONS = [
   { value: 'line', label: 'Line' },
 ] as const
 
+/** Whose usage the history figures count: every agent's on this Mac, not only this app's. */
+const HISTORY_SCOPE_WORDS = 'all agent use on this Mac'
+
 /** What each of `Spend`'s three plottable quantities is called and drawn as. */
 const METRIC_WORDS: Record<ChartMetric, { readonly title: string; readonly empty: string; readonly noun: string }> = {
   cost: { title: 'What it cost', empty: 'Nothing spent', noun: 'Spend' },
@@ -951,13 +954,17 @@ export const Spend = ({
           <ChartHead>
             <div>
               <ChartTitle figure>{headline}</ChartTitle>
-              {counting && <ChartHint>{stillCountingLabel(scan)}</ChartHint>}
+              {counting && countingProgress(scan) && <ChartHint>{countingProgress(scan)}</ChartHint>}
               {ledger && !reading && !counting && <ChartHint>{coverageLabel(ledger)}</ChartHint>}
-              {(!detailFacts || (metric === 'cost' && ledger && ledger.provenance !== 'unknown')) && <ChartHint>
-                {metric === 'cost' && ledger && ledger.provenance !== 'unknown'
-                  ? `Last ${ledger?.days ?? range} days — ${spendHint(ledger?.provenance)}`
-                  : `Last ${ledger?.days ?? range} days`}
-              </ChartHint>}
+              {/* The figures are every agent's history on this Mac, not only what ran in this app; a reader who
+                  missed the page's explanation took them for this app's own spend (blind test round 24). */}
+              <ChartHint>
+                {(!detailFacts || (metric === 'cost' && ledger && ledger.provenance !== 'unknown'))
+                  ? metric === 'cost' && ledger && ledger.provenance !== 'unknown'
+                    ? `Last ${ledger?.days ?? range} days of ${HISTORY_SCOPE_WORDS} — ${spendHint(ledger?.provenance)}`
+                    : `Last ${ledger?.days ?? range} days of ${HISTORY_SCOPE_WORDS}`
+                  : `${HISTORY_SCOPE_WORDS.charAt(0).toUpperCase()}${HISTORY_SCOPE_WORDS.slice(1)}`}
+              </ChartHint>
             </div>
             {compare && completeCurrent && !turnsPartial && !counting && previous.change !== null && (
               <Delta

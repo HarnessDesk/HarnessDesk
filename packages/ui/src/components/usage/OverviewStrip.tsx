@@ -15,7 +15,7 @@ import {
   tokenSplitCaption,
 } from '../../lib/overview-strip'
 import { cycleStartFromLanes, paidSummary, periodBounds } from '../../lib/paid'
-import { comparableReports, ledgerCountedSoFar, previousPeriod, stackDailyMetric, stillCountingLabel, type ChartMetric } from '../../lib/ledger'
+import { comparableReports, ledgerCountedSoFar, previousPeriod, stackDailyMetric, countingProgress, type ChartMetric } from '../../lib/ledger'
 import { formatTokens } from '../../lib/context-usage'
 import { formatMoney, provenanceLabel } from '../../lib/usage'
 import { Button, DashboardOverviewStats, Chip, Delta, Text } from '../../design'
@@ -214,7 +214,7 @@ export const OverviewStrip = ({
     value:currentPaid.amount === null ? '—' : formatMoney(currentPaid.amount, currentPaid.currency ?? 'USD'),
     caption:currentPaid.amount === null ? <CaptionLink onClick={linkFor(reports[0]?.runtime)}>Set plan prices</CaptionLink> : paidCaption,
   }} measures={counting ? measures.map(measure => ({ ...measure, value: 'Counting…', trend: undefined,
-    caption: <Text role="meta">{stillCountingLabel(progress)}</Text>,
+    caption: countingProgress(progress) ? <Text role="meta">{countingProgress(progress)}</Text> : '',
     title: `${measure.label} — still reading the transcripts; the total shows once the last ${range} days are read, newest first` })) : measures} />
 }
 

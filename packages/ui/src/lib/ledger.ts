@@ -64,11 +64,16 @@ export const ledgerStillReading = (report: LedgerReport | null, scan: { readonly
 export const ledgerCountedSoFar = (report: LedgerReport | null, scan: { readonly running: boolean } | null | undefined): boolean =>
   ledgerStillReading(report, scan) && report !== null && (report.daily.length > 0 || (report.totalTokens ?? 0) > 0)
 
-/** What a partial figure says of itself: how far the first read has got. */
-export const stillCountingLabel = (scan: { readonly filesDone: number; readonly filesTotal: number } | null | undefined): string =>
+/**
+ * How far the first read has got, under a figure that already reads
+ * "Counting…". It said "Still counting · 460 of 7,473 files" there, the same
+ * fact twice (blind test round 24), so it is only the progress, and nothing
+ * when the read has not counted its files yet.
+ */
+export const countingProgress = (scan: { readonly filesDone: number; readonly filesTotal: number } | null | undefined): string | null =>
   scan && scan.filesTotal > 0
-    ? `Still counting · ${scan.filesDone.toLocaleString()} of ${scan.filesTotal.toLocaleString()} files`
-    : 'Still counting'
+    ? `${scan.filesDone.toLocaleString()} of ${scan.filesTotal.toLocaleString()} files read`
+    : null
 
 /** A comparison needs amounts measured on the same basis in both reports. */
 export const comparableReports = (report: LedgerReport | null, wide: LedgerReport | null, metric: ChartMetric): boolean => {

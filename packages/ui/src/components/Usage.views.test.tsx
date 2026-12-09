@@ -250,7 +250,10 @@ describe('the Dashboard first body row lists views', () => {
     // A sum of twenty files is not the total: the headline counts.
     expect(host.textContent).not.toContain('$210')
     expect(host.textContent).toContain('Counting…')
-    expect(host.textContent).toContain('Still counting · 20 of 7,115 files')
+    expect(host.textContent).toContain('20 of 7,115 files read')
+    // Said once: the headline counts, the line under it is only the progress (blind test round 24).
+    expect(host.textContent).not.toContain('Still counting ·')
+    expect(host.textContent).toMatch(/all agent use on this Mac/i)
     expect(host.textContent).not.toMatch(/Reading transcripts( for the first time)?…/)
 
     // Progress between ticks asks nothing new; the next tick does. Until that
@@ -262,13 +265,13 @@ describe('the Dashboard first body row lists views', () => {
     vi.mocked(store.ledger).mockImplementation(() => new Promise(resolve => { waiting.push(resolve) }) as never)
     await progress(40)
     expect(vi.mocked(store.ledger).mock.calls.length).toBe(before)
-    expect(host.textContent).toContain('Still counting · 40 of 7,115 files')
+    expect(host.textContent).toContain('40 of 7,115 files read')
     await progress(60, true)
     expect(vi.mocked(store.ledger).mock.calls.length).toBeGreaterThan(before)
     expect(host.textContent).toContain('Counting…')
     await act(async () => { waiting.forEach(land => land(later)); await Promise.resolve() })
     expect(host.textContent).not.toContain('$480')
-    expect(host.textContent).toContain('Still counting · 60 of 7,115 files')
+    expect(host.textContent).toContain('60 of 7,115 files read')
 
     // The read finishes: now the sum is the total, and it shows.
     vi.mocked(store.ledger).mockImplementation(async () => ({ ...later, scannedAt: Date.now() }) as never)
