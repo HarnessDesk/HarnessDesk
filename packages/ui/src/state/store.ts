@@ -199,6 +199,7 @@ import {
   type TriggerDefinition,
   type TriggerSource,
   type WritableAuthoringTarget,
+  isNoticeTurn,
 } from '@harnessdesk/protocol'
 
 import { staleDefaults, type StaleDefault } from '../lib/composer-slots'
@@ -5476,18 +5477,31 @@ export class AppStore {
     if (this.#snapshot.draftsStarting.has(id)) return null
     const mine = { text: messageText(input) }
     this.#patch({ draftsStarting: new Map(this.#snapshot.draftsStarting).set(id, mine) })
+    let key: SessionKey | null = null
     try {
       const approvals = this.#composerApprovals()
       const place = await this.#draftStart(mine.text)
       if (!place) return null
-      return await this.newSession({ ...place, ...approvals, draft: { pane, id, text: mine.text } })
+      key = await this.newSession({ ...place, ...approvals, draft: { pane, id, text: mine.text } })
+      return key
     } finally {
-      if (this.#snapshot.draftsStarting.get(id) === mine) {
-        const starting = new Map(this.#snapshot.draftsStarting)
-        starting.delete(id)
-        this.#patch({ draftsStarting: starting })
+      // One patch: the draft's "starting" hands over to the conversation's
+      // first send, so the pane never shows the welcome in between.
+      const ours = this.#snapshot.draftsStarting.get(id) === mine
+      const draftsStarting = ours ? new Map(this.#snapshot.draftsStarting) : this.#snapshot.draftsStarting
+      if (ours) (draftsStarting as Map<number, { readonly text: string }>).delete(id)
+      if (ours || key) {
+        this.#patch({ draftsStarting, ...(key ? { firstSends: new Map(this.#snapshot.firstSends).set(key, { text: mine.text }) } : {}) })
       }
     }
+  }
+
+  /** The first message did not get to the agent: the conversation is empty again. */
+  #dropFirstSend(key: SessionKey): void {
+    if (!this.#snapshot.firstSends.has(key)) return
+    const firstSends = new Map(this.#snapshot.firstSends)
+    firstSends.delete(key)
+    this.#patch({ firstSends })
   }
 
   /**
@@ -5507,10 +5521,14 @@ export class AppStore {
       key = await this.#startDraft(input)
       if (!key) return
     }
-    if (!key || this.#snapshot.switchingConversations.has(key) || activeSegmentKey(this.#snapshot.conversationLineages, key) !== key) return
+    if (!key || this.#snapshot.switchingConversations.has(key) || activeSegmentKey(this.#snapshot.conversationLineages, key) !== key) {
+      if (key) this.#dropFirstSend(key)
+      return
+    }
     try {
       await this.#withTranscriptOwner(key, () => this.transport.request('turn/send', { ...address(key!), input }))
     } catch (error) {
+      this.#dropFirstSend(key)
       this.resultNotice('error', describe(error))
     }
   }
@@ -10091,11 +10109,15 @@ export class AppStore {
       key = await this.#startDraft(input)
       if (!key) return false
     }
-    if (!key || this.#snapshot.switchingConversations.has(key) || activeSegmentKey(this.#snapshot.conversationLineages, key) !== key) return false
+    if (!key || this.#snapshot.switchingConversations.has(key) || activeSegmentKey(this.#snapshot.conversationLineages, key) !== key) {
+      if (key) this.#dropFirstSend(key)
+      return false
+    }
     try {
       await this.#withTranscriptOwner(key, () => this.transport.request('turn/queue', { ...address(key!), input }))
       return true
     } catch (error) {
+      this.#dropFirstSend(key)
       this.resultNotice('error', describe(error))
       return false
     }
@@ -12191,6 +12213,15 @@ export class AppStore {
       return destinationOf(view.kind === 'conversation' || view.kind === 'room' ? view : { kind: 'conversation', session: null })
     }, next.leadAvailable)
     if (navigation !== next.workbench.navigation) next.workbench = { ...next.workbench, navigation }
+    // A first message is pending only until its conversation shows a turn.
+    if (patch.sessions && next.firstSends.size > 0) {
+      const arrived = [...next.firstSends.keys()].filter(key => next.sessions.get(key)?.turns.some(turn => !isNoticeTurn(turn)))
+      if (arrived.length > 0) {
+        const firstSends = new Map(next.firstSends)
+        for (const key of arrived) firstSends.delete(key)
+        next.firstSends = firstSends
+      }
+    }
     next.inbox = this.#teamInbox.reconcile(next, this.#snapshot)
     next.foldersGone = roomFoldersGone(next.foldersGone, this.#snapshot.teams, patch.teams)
     if (patch.windowMode !== undefined || patch.workbench !== undefined) {

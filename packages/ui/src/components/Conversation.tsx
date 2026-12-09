@@ -9,7 +9,7 @@ import { selectOnFocus } from '../lib/select-on-focus'
 import { sessionUnavailable } from '../lib/session-unavailable'
 import { isChatFolder } from '../lib/chats'
 import { isFirstRun, needsDeskWorkedCheck, useInstalledAgents } from '../lib/first-run'
-import { sessionKey, splitSessionKey, sessionBrowserProfile, allItems, currentTurn, isBusy, isNoticeTurn, openingOfContent, type RuntimeId, type Session } from '@harnessdesk/protocol'
+import { sessionKey, splitSessionKey, sessionBrowserProfile, allItems, currentTurn, isBusy, isNoticeTurn, openingOfContent, type RuntimeId, type Session, type UserMessageItem } from '@harnessdesk/protocol'
 
 import {
   KeyboardHereContext,
@@ -148,6 +148,24 @@ const STATUS_PILL_TONE: Record<PaneStatus, Tone> = {
 
 const NEAR_BOTTOM_PX = 120
 
+/**
+ * A first message on its way: the message as sent, and that the session is
+ * starting. A new conversation can take seconds before its agent takes the
+ * first prompt — a worktree cut, an agent started — and an empty pane in that
+ * time reads as a message lost.
+ */
+const FirstMessageStarting = ({ text }: { text: string }) => (
+  <Page width="reading" gutter="none" role="status" aria-label="Starting the session">
+    {text.trim() !== '' && (
+      <ItemView item={{ id: 'first-message' as UserMessageItem['id'], type: 'userMessage', content: [{ type: 'text', text }] }} />
+    )}
+    <ConversationEmptyState row height="content">
+      <Spinner size="sm" tone="brand" />
+      <Text role="prose" ink="muted">Starting the session…</Text>
+    </ConversationEmptyState>
+  </Page>
+)
+
 const ConversationEmpty = ({
   height,
   onSignIn,
@@ -171,6 +189,7 @@ const ConversationEmpty = ({
      pick one — which a room column did for a member with no turns yet — is a
      draft's sentence in the wrong pane. */
   const session = useActiveSession()
+  const key = useSessionKey()
   const sessionRuntime = session
     ? snapshot.runtimes.find((entry) => entry.id === session.runtime)
     : undefined
@@ -221,16 +240,13 @@ const ConversationEmpty = ({
   }
 
   // The draft's first message has gone and its conversation is being made —
-  // a worktree cut, an agent started, the window moved to its folder. The
-  // pitch below would read as if nothing had been sent; this says it was.
-  if (!session && snapshot.draftsStarting.has(draftIdOf(snapshot, pane?.paneId.split(':')[0]))) {
-    return (
-      <ConversationEmptyState row height={height} role="status">
-        <Spinner size="sm" tone="brand" />
-        <Text role="prose" ink="muted">Starting the session…</Text>
-      </ConversationEmptyState>
-    )
-  }
+  // a worktree cut, an agent started, the window moved to its folder — or the
+  // conversation is made and its agent has not taken the message yet. The
+  // pitch below would read as if nothing had been sent; this shows what was.
+  const starting = session
+    ? (key ? snapshot.firstSends.get(key) : undefined)
+    : snapshot.draftsStarting.get(draftIdOf(snapshot, pane?.paneId.split(':')[0]))
+  if (starting) return <FirstMessageStarting text={starting.text} />
 
   // A new draft on a desk that has never finished a turn opens on the
   // welcome (#2346): it lists every runtime with its one next move, so it

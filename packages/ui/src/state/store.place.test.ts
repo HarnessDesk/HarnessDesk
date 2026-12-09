@@ -435,6 +435,35 @@ describe('where a draft starts', () => {
     expect(calls('session/create')).toHaveLength(1)
   })
 
+  it('keeps the first message shown as sent until its conversation has a turn', async () => {
+    answers['session/create'] = conversation('first', REPO.path)
+    store.startDraftIn(null)
+    let taken!: () => void
+    answers['turn/queue'] = () => new Promise(resolve => { taken = () => resolve({ queuedId: null, sent: true }) })
+    const key = sessionKey(AGENT, sessionId('first'))
+
+    const sent = store.queue([{ type: 'text', text: 'Say hello' }])
+    await vi.waitFor(() => expect(calls('turn/queue')).toHaveLength(1))
+    // The conversation exists and its agent has not taken the message yet.
+    expect(store.getSnapshot().draftsStarting.size).toBe(0)
+    expect(store.getSnapshot().firstSends.get(key)).toEqual({ text: 'Say hello' })
+    taken()
+    expect(await sent).toBe(true)
+
+    const handlers = (store.transport as unknown as { handlers: TransportEvents }).handlers
+    handlers.onEvent(AGENT, { type: 'turn/started', sessionId: sessionId('first'), turn: { id: 'turn-1', status: 'inProgress', items: [] } } as never)
+    expect(store.getSnapshot().firstSends.has(key)).toBe(false)
+  })
+
+  it('a first message the agent refused is no longer shown as on its way', async () => {
+    answers['session/create'] = conversation('refused', REPO.path)
+    store.startDraftIn(null)
+    refused['turn/queue'] = 'The agent is not signed in.'
+
+    expect(await store.queue([{ type: 'text', text: 'Say hello' }])).toBe(false)
+    expect(store.getSnapshot().firstSends.size).toBe(0)
+  })
+
   it('lets a new draft opened while the last one is still starting send its own first message', async () => {
     let started!: () => void
     const gate = new Promise<void>(resolve => { started = resolve })

@@ -343,6 +343,33 @@ it('a draft whose first message is making its conversation says so, and holds th
   expect(container.querySelector<HTMLTextAreaElement>('textarea')!.placeholder).toBe('Starting the session — you can keep typing')
 })
 
+it('a draft starting shows the message it sent, not an empty pane', () => {
+  const { store } = rig(null, new Map(), {
+    workspace: { path: '/work/storefront', name: 'storefront', lastOpenedAt: 1 },
+    draftsStarting: new Map([[0, { text: 'Write a haiku about rain.' }]]),
+  })
+  render(store, null)
+
+  expect(container.querySelector('[data-message-actions="user"]')).not.toBeNull()
+  expect(container.textContent).toContain('Write a haiku about rain.')
+})
+
+it('a new conversation whose agent has not taken the first message shows it as sent, never the welcome', () => {
+  const { store } = rig(session(), new Map(), {
+    firstSends: new Map([[KEY, { text: 'Reply with just the word apple.' }]]),
+  })
+  render(store)
+
+  expect(container.textContent).toContain('Reply with just the word apple.')
+  expect(container.textContent).toContain('Starting the session…')
+  expect(container.textContent).not.toContain('What should we build?')
+})
+
+it('an empty conversation with nothing on its way still opens on the welcome', () => {
+  render(rig(session(), new Map(), { firstSends: new Map() }).store)
+  expect(container.textContent).not.toContain('Starting the session…')
+})
+
 it('a ready, empty pane whose folder is known offers to start with a team there', async () => {
   const { store } = rig(session())
   render(store)

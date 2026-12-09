@@ -584,6 +584,13 @@ export interface AppSnapshot {
    */
   readonly draftsStarting: ReadonlyMap<number, { readonly text: string }>
   /**
+   * A draft's first message after its conversation exists and before that
+   * message is on its transcript, by conversation. The agent can take
+   * seconds to take its first prompt; the empty conversation shows the
+   * message as sent meanwhile, never the welcome that reads as if it was lost.
+   */
+  readonly firstSends: ReadonlyMap<SessionKey, { readonly text: string }>
+  /**
    * Which draft each pane holds, by pane id. A pane gets a new id whenever a
    * fresh draft is shown in it — "New session", closing its conversation, a
    * folder switch — so a send still making an earlier draft's conversation
@@ -1093,6 +1100,7 @@ const EMPTY: AppSnapshot = {
   flowStopProblems: new Map(),
   raceStart: null,
   draftsStarting: new Map(),
+  firstSends: new Map(),
   draftIds: new Map(),
   boardEvidence: new Map(),
   boardEvidenceFailed: new Set(),
