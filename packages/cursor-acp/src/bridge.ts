@@ -190,12 +190,6 @@ interface StoredSession {
   cwd: string
   environment?: Readonly<Record<string, string>>
   /**
-   * The folders beyond `cwd` the chat was last opened with, so that a reopen
-   * which names none goes on with them: ACP gives the agent no way to read
-   * back what it was told. Left out where there are none.
-   */
-  additionalDirectories?: readonly string[]
-  /**
    * The first thing the user asked here, kept so a chat still reads as
    * something when Cursor's own store cannot be read. Older index files
    * carry it under `title`, which is what it used to be shown as; it is a
@@ -606,7 +600,7 @@ const briefingOf = (params: Record<string, unknown>): string | null => {
  * them: absolute, distinct, and never the conversation's own folder. Whatever
  * else arrives — a relative path, which the CLI would read against a folder
  * the client never meant, a flag-shaped string, a value that is no string at
- * all — is dropped, whether it came from the wire or from the saved index.
+ * all — is dropped.
  */
 const extraDirectories = (cwd: string, value: unknown): string[] =>
   Array.isArray(value)
@@ -619,17 +613,13 @@ const readIndex = (): StoredSession[] => {
       sessions?: readonly (StoredSession & { title?: string | null })[]
     }
     if (!Array.isArray(parsed.sessions)) return []
-    return parsed.sessions.map((row) => {
-      const extra = extraDirectories(row.cwd, row.additionalDirectories)
-      return {
-        sessionId: row.sessionId,
-        cwd: row.cwd,
-        ...(row.environment ? { environment: laneEnvironmentOf(row.environment) } : {}),
-        ...(extra.length > 0 ? { additionalDirectories: extra } : {}),
-        preview: row.preview ?? row.title ?? null,
-        updatedAt: row.updatedAt,
-      }
-    })
+    return parsed.sessions.map((row) => ({
+      sessionId: row.sessionId,
+      cwd: row.cwd,
+      ...(row.environment ? { environment: laneEnvironmentOf(row.environment) } : {}),
+      preview: row.preview ?? row.title ?? null,
+      updatedAt: row.updatedAt,
+    }))
   } catch {
     return []
   }
@@ -1513,18 +1503,13 @@ export class CursorAcpBridge {
         { code: -32602 },
       )
     }
-    // A list names the folders the conversation works across from now on. It
-    // replaces what was saved, an empty one included, which is how a client
-    // takes them all back; and it is saved at once, because the next open may
-    // name nothing with no prompt in between. No list, or a value that is
-    // not one, is not an answer: what was saved stands.
-    const named = params['additionalDirectories']
-    // What was saved was read by the same rule, against the folder it was saved for; against this one it is only ever
-    // the conversation's own folder that can have come to be among them.
-    const additionalDirectories = Array.isArray(named)
-      ? extraDirectories(cwd, named)
-      : (indexed?.additionalDirectories ?? []).filter((directory) => directory !== cwd)
-    if (Array.isArray(named)) this.#rememberDirectories(sessionId, additionalDirectories)
+    // ACP says what the list of a load is: "When omitted or empty, no additional
+    // roots are activated. When non-empty, this is the complete resulting
+    // additional-root list for the loaded session." So the folders are the ones
+    // this open names and no others: none where it names none, however the chat
+    // was opened before, which is how a client takes them all back. Nothing is
+    // kept of an earlier open.
+    const additionalDirectories = extraDirectories(cwd, params['additionalDirectories'])
     return this.#openSession(
       sessionId,
       cwd,
@@ -1689,7 +1674,6 @@ export class CursorAcpBridge {
     cwd: string,
     preview: string | null,
     environment?: Readonly<Record<string, string>>,
-    additionalDirectories: readonly string[] = [],
   ): void {
     const rows = readIndex().filter((entry) => entry.sessionId !== chatId)
     const existing = readIndex().find((entry) => entry.sessionId === chatId)
@@ -1697,27 +1681,10 @@ export class CursorAcpBridge {
       sessionId: chatId,
       cwd,
       ...(environment ? { environment: laneEnvironmentOf(environment) } : {}),
-      ...(additionalDirectories.length > 0 ? { additionalDirectories: [...additionalDirectories] } : {}),
       preview: preview ?? existing?.preview ?? null,
       updatedAt: new Date().toISOString(),
     })
     writeIndex(rows)
-  }
-
-  /**
-   * Writes down the folders a chat that is already remembered was opened with,
-   * and nothing else about it. A chat that is not remembered yet is left
-   * alone: it becomes a conversation on its first prompt, and an open must
-   * not make one of it.
-   */
-  #rememberDirectories(chatId: string, additionalDirectories: readonly string[]): void {
-    const rows = readIndex()
-    const row = rows.find((entry) => entry.sessionId === chatId)
-    if (!row) return
-    const next: StoredSession = { ...row }
-    if (additionalDirectories.length > 0) next.additionalDirectories = [...additionalDirectories]
-    else delete next.additionalDirectories
-    writeIndex(rows.map((entry) => (entry === row ? next : entry)))
   }
 
   #session(params: Record<string, unknown>): Session {
@@ -1865,7 +1832,7 @@ export class CursorAcpBridge {
 
       session.cancelled = false
       const asked = readIndex().find((entry) => entry.sessionId === session.chatId)?.preview
-      this.#rememberSession(session.chatId, session.cwd, previewFor(asked, text), session.environment, session.additionalDirectories)
+      this.#rememberSession(session.chatId, session.cwd, previewFor(asked, text), session.environment)
 
       for (let attempt = 1; ; attempt += 1) {
         const spoke = { yet: false }
