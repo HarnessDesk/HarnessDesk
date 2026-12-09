@@ -350,6 +350,15 @@ test('a stopped turn\'s fold says it stopped, never "Worked" twice (blind test r
   assert.equal(fold('interrupted', [searching]).summary, 'Stopped, nothing was written')
   assert.equal(fold('interrupted', [ran, { ...searching, id: itemId('later') }]).summary, 'Ran 1 command, then stopped')
   assert.equal(fold('completed', [ran]).summary, 'Ran 1 command', 'a finished turn is unchanged')
+  // An edit that landed before the agent spoke is in an earlier fold; the last fold must not deny it (round 24).
+  const said: AgentItem = { id: itemId('said'), type: 'assistantMessage', text: 'Now the tests.' }
+  const folds = buildThread({
+    id, session: { id: sessionId('chat'), runtime: runtimeId('agent'), cwd, status: { type: 'idle' }, createdAt: 1, updatedAt: 1, itemsLoaded: true,
+      turns: [{ id: turnId('turn'), status: 'interrupted', items: [change('a.txt', '-old\n+new\n'), said, searching] }] } as Session,
+    running: false, project: 'project', pending: [], decided: [],
+  }, { home: null, seat: 'Agent' }).turns
+  assert.equal((folds.filter(t => t.type === 'work').at(-1) as { summary: string }).summary, 'Stopped')
+  assert.ok(folds.some(t => t.type === 'changes'), 'the change card still stands for what landed')
 })
 
 test('only the phone thread\'s latest stopped turn says how to carry on', () => {

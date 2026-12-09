@@ -481,18 +481,21 @@ const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: Reado
   const folded = turns.flatMap((one, index) => one.type === 'work' ? [index] : [])
   const took = turn.status === 'inProgress' || folded.length !== 1 ? null : turnElapsedMs(turn, Date.now())
   if (took !== null) turns[folded[0]!] = { ...turns[folded[0]!] as Extract<PhoneWorkTurn, { type: 'work' }>, seconds: Math.round(took / 1000) }
-  // A stopped turn's last fold says it stopped. With nothing counted it read "Worked for 18s · Worked" (blind test
-  // round 17); the desk's own fold says "Stopped after 18s · nothing was written" for the same turn.
-  const last = folded.at(-1)
-  if (last !== undefined && (turn.status === 'interrupted' || (turn.status === 'failed' && turn.error?.code === 'interrupted'))) {
-    const work = turns[last] as Extract<PhoneWorkTurn, { type: 'work' }>
-    turns[last] = { ...work, summary: work.summary === NOTHING_COUNTED ? 'Stopped, nothing was written' : `${work.summary}, then stopped` }
-  }
-
   // What the turn changed, once, at its end: the files by their project path and the size of each change.
   // A change still in flight in a running turn is not applied yet; the desk's card leaves it out by the same rule (turn-view).
   const files = changesWithHunks(turn.items.flatMap(item => item.type === 'fileChange' && item.status !== 'failed' && item.status !== 'declined'
     && !(item.status === 'inProgress' && turn.status === 'inProgress') ? item.changes : []), cwd, noteTruncated)
+  // A stopped turn's last fold says it stopped. With nothing counted it read "Worked for 18s · Worked" (blind test
+  // round 17); the desk's own fold says "Stopped after 18s · nothing was written" for the same turn. "Nothing was
+  // written" is a claim about the whole turn, not the last fold: the desk folds a turn once, but the phone starts a
+  // fold after each reply, so an edit that landed before the agent spoke sat in an earlier fold while the last one
+  // said nothing was written above the turn's "1 file changed" card (blind test round 24).
+  const last = folded.at(-1)
+  if (last !== undefined && (turn.status === 'interrupted' || (turn.status === 'failed' && turn.error?.code === 'interrupted'))) {
+    const work = turns[last] as Extract<PhoneWorkTurn, { type: 'work' }>
+    const summary = work.summary !== NOTHING_COUNTED ? `${work.summary}, then stopped` : files.length > 0 ? 'Stopped' : 'Stopped, nothing was written'
+    turns[last] = { ...work, summary }
+  }
   if (files.length > 0) turns.push({ type: 'changes', id: rowId('changes', 0), files })
   // A stopped turn ends where it was cut, often mid-word; the desk's marker says so, and so does the phone's thread. Only the latest says how to carry on.
   const stopped = stoppedTurnLine(turn, latest)
