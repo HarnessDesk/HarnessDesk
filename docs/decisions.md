@@ -7457,3 +7457,27 @@ always leaves a narrower grant than the one asked for, never a wider one.
 
 **The rule:** an act that turns on this computer's apps for a phone allows
 exactly the phone it names.
+
+## Enable Mobile is the one way on, and shows the code when no phone is paired — 2026-12-09
+
+Reverses the round 16 choice, recorded only in the code and in
+`docs/interface.md`, that kept an **Add a phone** section on Settings › Mobile
+while Mobile was off, holding a **Turn on Mobile and show code** button. That
+section answered a real finding (the phone's steps named a code the page did
+not show with Mobile off), but it sat under **Enable Mobile**, which turned
+Mobile on too. A round 21 tester read the two as duplicates and could not tell
+which to use.
+
+The switch carries the action, because the repository rule is that Settings ›
+Mobile always offers its own enablement switch, and because `docs/data-boundaries.md`
+names that switch as what opens the LAN listener. Turned on from the page with
+no phone paired yet, it asks for the pairing code at once, so "turn Mobile on
+and show the code" is still one act. With a phone already paired it asks for
+nothing: turning Mobile on is then for that phone's return, and a code nobody
+needs is not made. An ask that was waiting when Mobile went off is dropped, as
+before. Rejected: replacing the switch with the button while Mobile is off,
+which would have left the off state without the switch the rule requires and
+taken focus away from it after a repair.
+
+**The rule:** one control turns a desk feature on; a page whose way on leads
+somewhere says so in that control's own line.

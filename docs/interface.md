@@ -796,9 +796,9 @@ finds it by phone words (iPhone, connect a phone, use apps), and ⌘K offers
 connections on or off immediately and keeps the explicit choice across launches.
 Off disconnects phones while retaining their pairings, and leaves the account
 signed in. Account relay access still needs **Reachable from your phone**.
-With Mobile off, **Add a phone** still holds the step a phone's instructions
-name, as **Turn on Mobile and show code**: one press that is the same explicit
-choice as the switch, then the code.
+**Enable Mobile** is the one way on. Turned on from this page with no phone
+paired yet, it shows the pairing code at once, which is the step a phone's
+instructions name; with a phone already paired, it only brings that phone back.
 With Mobile on, Show code displays a QR code that works once for
 ten minutes; New code creates another. Scan it from a phone on the same network,
 or, while Reachable from your phone is on, from anywhere: the row says which.

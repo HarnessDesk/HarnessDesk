@@ -292,7 +292,11 @@ const usePhone = () => {
 }
 
 const EnabledPhoneSettingsSection = ({ codeAsked = false, onCodeAsked }: {
-  /** Mobile was just turned on from the pairing row to show a code: show it once the link is up. */
+  /**
+   * Mobile was just turned on from Enable Mobile, on this page: show a pairing
+   * code once the link is up, unless a phone is already paired, whose return
+   * is what turning it on was for.
+   */
   readonly codeAsked?: boolean
   readonly onCodeAsked?: () => void
 }) => {
@@ -301,6 +305,7 @@ const EnabledPhoneSettingsSection = ({ codeAsked = false, onCodeAsked }: {
   useEffect(() => {
     if (!codeAsked || !state.enabled || busy) return
     onCodeAsked?.()
+    if (state.devices.length > 0) return
     void run(async () => setPairing(await store.phone.pairing()))
     // `run` and `setPairing` are this render's; the ask is answered once, when the link is up.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -367,46 +372,26 @@ export const PhoneAsk = () => {
   </ConfirmDialog>
 }
 
-/**
- * Mobile off, the page still has the step a phone's own instructions name —
- * Add a phone, Show code — rather than nothing to find (blind test round 16:
- * the phone said Show code, and the page had none until Mobile was on). The
- * one button says it turns Mobile on: pressing it is the same explicit choice
- * as the Enable Mobile switch above, made where the person was looking, and
- * the code follows once the link is up.
- */
-const MobileOffPairing = ({ onAsked }: { readonly onAsked: () => void }) => {
-  const store = useStore()
-  const [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null)
-  const turnOn = async () => {
-    setBusy(true); setError(null)
-    try { await store.setFeature('mobile', true); onAsked() }
-    catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)) }
-    finally { setBusy(false) }
-  }
-  return <Section title="Add a phone">
-    {error && <Banner role="alert" tone="warning">{error}</Banner>}
-    <Rows>
-      <Row title="Pairing code" desc="Mobile is off. Turning it on lets phones connect to this desk, and shows a code that works once, for ten minutes."
-        control={<Button variant="outline" disabled={busy} aria-busy={busy} onClick={() => void turnOn()}>Turn on Mobile and show code</Button>} />
-    </Rows>
-  </Section>
-}
-
 export const PhoneSettingsSection = () => {
   const { features } = useSnapshot()
   const [codeAsked, setCodeAsked] = useState(false)
-  // The ask lasts only while Mobile stays on: turned off before the code showed, it is gone, so turning Mobile on
-  // later from the switch makes no code nobody asked for. Unmounting the page drops it with this state.
-  const mobile = features?.mobile ?? false
-  const wasOn = useRef(mobile)
+  /*
+   * Mobile has one way on: Enable Mobile. Turned on while this page is open,
+   * with no phone paired yet, the pairing code follows, which is the step a
+   * phone's instructions name (blind test round 16). Round 16 had put a second
+   * button, Turn on Mobile and show code, under that switch; round 21 found the
+   * two did the same thing, so the switch does both. Turned off before the code
+   * showed, the ask is gone. Unmounting the page drops it with this state.
+   */
+  const mobile = features ? features.mobile : null
+  const was = useRef(mobile)
   useEffect(() => {
-    if (wasOn.current && !mobile) setCodeAsked(false)
-    wasOn.current = mobile
+    if (was.current === false && mobile === true) setCodeAsked(true)
+    if (was.current === true && mobile === false) setCodeAsked(false)
+    was.current = mobile
   }, [mobile])
   const answered = useCallback(() => setCodeAsked(false), [])
   return <><FeatureSettings feature="mobile" />
-    {features && !features.mobile && !features.problem && <MobileOffPairing onAsked={() => setCodeAsked(true)} />}
     {features?.mobile && !features.problem && <EnabledPhoneSettingsSection codeAsked={codeAsked} onCodeAsked={answered} />}
     <HarnessDeskMobileSection />
   </>

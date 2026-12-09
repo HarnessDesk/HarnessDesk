@@ -587,28 +587,42 @@ it('says, as the last phone is removed, that the apps switch goes off with it', 
   expect(removeDialog()?.textContent).not.toContain(REMOVE_LAST_TURNS_OFF)
 })
 
-// Blind test round 16: the phone's steps say Show code, and with Mobile off the
-// page had no such step. It has one now, which says it turns Mobile on.
-it('with Mobile off, Add a phone offers to turn Mobile on and show the code, in one press', async () => {
+// Blind test round 16: the phone's steps say to turn Mobile on and show the
+// code, and with Mobile off the page had no such step. Round 21: a second
+// button that turned Mobile on and showed the code sat under the switch that
+// also turned it on. Enable Mobile is now the one way on, and with no phone
+// paired the code follows it.
+const enableMobile = (box: ParentNode) => box.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Enable Mobile"]')
+it('with Mobile off, Enable Mobile is the one way on, and with no phone paired it shows the code', async () => {
   const store = previewStore({ features: { lead: false, mobile: false } })
   const turnOn = vi.spyOn(store, 'setFeature')
-  vi.spyOn(store.phone, 'refresh').mockImplementation(async () => { const next = { ...linked, pending: [] }; store.phone.changed({ method: 'phone/changed', params: next }); return next })
+  vi.spyOn(store.phone, 'refresh').mockImplementation(async () => { const next = { ...linked, devices: [], pending: [] }; store.phone.changed({ method: 'phone/changed', params: next }); return next })
   const pairing = vi.spyOn(store.phone, 'pairing').mockResolvedValue(code(Date.now() + 600_000))
   const box = await openPage(store)
-  // Nothing is turned on by opening the page.
+  // Nothing is turned on by opening the page, and nothing else offers to.
   expect(turnOn).not.toHaveBeenCalled()
-  expect(box.textContent).toContain('Mobile is off.')
-  const button = [...box.querySelectorAll('button')].find(b => b.textContent === 'Turn on Mobile and show code')!
-  expect(button).toBeDefined()
-  await act(async () => { button.click() })
+  expect(box.textContent).toContain('Turning it on shows a pairing code if no phone is paired yet')
+  expect(box.textContent).not.toContain('Turn on Mobile and show code')
+  expect(box.textContent).not.toContain('Add a phone')
+  await act(async () => { enableMobile(box)!.click() })
   await act(async () => {})
   expect(turnOn).toHaveBeenCalledWith('mobile', true)
   expect(pairing).toHaveBeenCalledTimes(1)
   expect([...box.querySelectorAll('button')].some(b => b.textContent === 'New code')).toBe(true)
-  expect(box.textContent).not.toContain('Turn on Mobile and show code')
 })
 
-it('an ask to show the code ends when Mobile is turned off first: turning it on later from the switch makes no code', async () => {
+it('turning Mobile on with a phone already paired brings it back and makes no code', async () => {
+  const store = previewStore({ features: { lead: false, mobile: false } })
+  vi.spyOn(store.phone, 'refresh').mockImplementation(async () => { const next = { ...linked, pending: [] }; store.phone.changed({ method: 'phone/changed', params: next }); return next })
+  const pairing = vi.spyOn(store.phone, 'pairing').mockResolvedValue(code(Date.now() + 600_000))
+  const box = await openPage(store)
+  await act(async () => { enableMobile(box)!.click() })
+  await act(async () => {})
+  expect(pairing).not.toHaveBeenCalled()
+  expect([...box.querySelectorAll('button')].some(b => b.textContent === 'Show code')).toBe(true)
+})
+
+it('an ask to show the code ends when Mobile is turned off first: a later turn-on asks again only by itself', async () => {
   const store = previewStore({ features: { lead: false, mobile: false } })
   // The link does not come up the first time, so the ask is still waiting when Mobile is turned off.
   const refresh = vi.spyOn(store.phone, 'refresh').mockImplementation(async () => store.phone.state)
@@ -619,11 +633,11 @@ it('an ask to show the code ends when Mobile is turned off first: turning it on 
   })
   const pairing = vi.spyOn(store.phone, 'pairing').mockResolvedValue(code(Date.now() + 600_000))
   const box = await openPage(store)
-  const button = [...box.querySelectorAll('button')].find(b => b.textContent === 'Turn on Mobile and show code')!
-  await act(async () => { button.click() })
+  await act(async () => { enableMobile(box)!.click() })
   await act(async () => {})
   expect(pairing).not.toHaveBeenCalled()
   await act(async () => { await store.setFeature('mobile', false) })
+  // Paired now, so the next turn-on brings that phone back rather than making a code.
   refresh.mockImplementation(async () => { const next = { ...linked, pending: [] }; store.phone.changed({ method: 'phone/changed', params: next }); return next })
   await act(async () => { await store.setFeature('mobile', true) })
   await act(async () => {})
