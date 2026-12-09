@@ -11,6 +11,7 @@ import type {
   AgentSession,
   ApprovalDecision,
   AttachmentReview,
+  CapabilityGrant,
   CeilingLevel,
   ArchiveFilter,
   BackupFile,
@@ -537,6 +538,11 @@ export interface HostContext {
     order(runtime: string, sessionId: string, text: string): Promise<void>
     /** Set the runtime's controls and read them back before the standing order runs. */
     hold(runtime: string, sessionId: string, level: CeilingLevel): Promise<SeatHold>
+    /**
+     * Holds the limits a Seat is carried by the controls its runtime names for each dimension they narrow, and reads each back:
+     * why one of them is only asked of the agent, or null when every one is held. The seating keeps a Seat only on null.
+     */
+    holdLimits(runtime: string, sessionId: string, grant: CapabilityGrant): Promise<string | null>
     /**
      * Closes a conversation a seating opened and will not use, and lets the
      * host's handle on it go. Resolves once it is gone, so the next seat can

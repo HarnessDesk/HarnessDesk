@@ -31,12 +31,25 @@ const said = (option: ConfigOption | undefined, value: OptionValue): string => {
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 
+/**
+ * Whether a hold has been given up on: it waited on its agent as long as it would, and what it goes on to do is no longer wanted. An
+ * attempt that finds it so sets nothing more on its agent.
+ */
+export interface Patience {
+  spent: boolean
+}
+
+/** What a hold says of an agent that did not answer it in time. */
+export const UNANSWERED = 'This agent did not answer in time.'
+
 /** Set every setting, then read each back; the first that does not take says why, or null when all did. */
 export const setAndReadBack = async (
   session: Pick<AgentSession, 'options' | 'setOption'>,
   settings: readonly CeilingSetting[],
+  patience?: Patience,
 ): Promise<string | null> => {
   for (const setting of settings) {
+    if (patience?.spent) return UNANSWERED
     const option = findOption(session.options(), setting.option)
     try {
       await session.setOption(setting.option, setting.value)
@@ -61,9 +74,10 @@ export const holdCeiling = async (
   session: Pick<AgentSession, 'options' | 'setOption'>,
   level: CeilingLevel,
   control: CeilingControl | undefined,
+  patience?: Patience,
 ): Promise<SeatHold> => {
   if (!control) return { ceiling: { level, hold: 'asked' }, how: null, why: null }
-  const failed = await setAndReadBack(session, control.settings)
+  const failed = await setAndReadBack(session, control.settings, patience)
   if (failed) return { ceiling: { level, hold: 'asked' }, how: null, why: failed }
   return { ceiling: { level, hold: 'held' }, how: control.how, why: null }
 }
@@ -72,6 +86,26 @@ export const holdCeiling = async (
 export interface GrantHold {
   readonly level: SeatHold | null
   readonly write: GrantDimHold | null
+}
+
+/** How long a hold waits on its agent: as long as the plan lets a helper that is not yet placed be waited for. */
+export const HOLD_WAIT_MS = 10_000
+
+/** A hold in which nothing was proved: every dimension the grant narrows is only asked, and says why. */
+export const askedGrant = (grant: CapabilityGrant, why: string): GrantHold => ({
+  level: grant.level === 'any' ? null : { ceiling: { level: grant.level, hold: 'asked' }, how: null, why },
+  write: grant.write === 'any' ? null : { hold: 'asked', how: null, why },
+})
+
+/**
+ * Runs `work` for no longer than `waitMs`. Past it the answer is `late`, and `work` has been told it was given up on, so that what it
+ * would go on to set on its agent is not set: an attempt that waits for ever would hold up every one queued behind it on a handle.
+ */
+const bounded = async <T>(waitMs: number, work: (patience: Patience) => Promise<T>, late: T): Promise<T> => {
+  const patience: Patience = { spent: false }
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const given = new Promise<T>((resolve) => { timer = setTimeout(() => { patience.spent = true; resolve(late) }, waitMs) })
+  try { return await Promise.race([work(patience), given]) } finally { clearTimeout(timer) }
 }
 
 /**
@@ -84,17 +118,27 @@ const resolved = async (folder: string): Promise<string | null> => {
 }
 
 /**
- * Hold each narrowed dimension a runtime can hold, and call it held only after its readback. The folders a runtime reads back are
- * judged where they lead, not as they are spelled, against the grant's own, which the host stored as real paths: one that cannot be
- * followed on the disk is only asked, never held.
+ * Hold each narrowed dimension a runtime can hold, and call it held only after its readback. The folders a runtime reads back, and
+ * the folder the agent works in, are judged where they lead, not as they are spelled, against the grant's own, which the host stored
+ * as real paths: one that cannot be followed on the disk is only asked, never held. An agent that does not answer within `waitMs` is
+ * only asked too, and is set nothing more.
  */
-export const holdGrant = async (
+export const holdGrant = (
   session: Pick<AgentSession, 'options' | 'setOption' | 'writeRoots'>,
   grant: CapabilityGrant,
   controls: { readonly ceiling?: CeilingControl; readonly write?: GrantControl },
   cwd: string,
+  waitMs: number = HOLD_WAIT_MS,
+): Promise<GrantHold> => bounded(waitMs, (patience) => holdWithin(session, grant, controls, cwd, patience), askedGrant(grant, UNANSWERED))
+
+const holdWithin = async (
+  session: Pick<AgentSession, 'options' | 'setOption' | 'writeRoots'>,
+  grant: CapabilityGrant,
+  controls: { readonly ceiling?: CeilingControl; readonly write?: GrantControl },
+  cwd: string,
+  patience: Patience,
 ): Promise<GrantHold> => {
-  const level = grant.level === 'any' ? null : await holdCeiling(session, grant.level, controls.ceiling)
+  const level = grant.level === 'any' ? null : await holdCeiling(session, grant.level, controls.ceiling, patience)
   if (grant.write === 'any') return { level, write: null }
   // A read level the runtime holds bars every write: nothing more is set, and no write readback is asked for.
   if (level?.ceiling.hold === 'held' && level.ceiling.level === 'read') return { level, write: { hold: 'held', how: level.how, why: null } }
@@ -102,8 +146,12 @@ export const holdGrant = async (
   const asked = (why: string): GrantHold => ({ level, write: { hold: 'asked', how: null, why } })
   const control = controls.write
   if (!control) return asked('This agent is told its folders, and nothing reads them back.')
-  if (control.includesCwd && !allowed.some((root) => within(cwd, root))) return asked('The folder this agent works in is not one it may change.')
-  const failed = await setAndReadBack(session, control.settings)
+  if (control.includesCwd) {
+    const here = await resolved(cwd)
+    if (here === null) return asked('The folder this agent works in could not be checked.')
+    if (!allowed.some((root) => within(here, root))) return asked('The folder this agent works in is not one it may change.')
+  }
+  const failed = await setAndReadBack(session, control.settings, patience)
   if (failed) return asked(failed)
   if (!session.writeRoots) return asked('This agent does not say which folders it may change.')
   let readback: WriteRootsReadback
@@ -123,6 +171,36 @@ export const holdGrant = async (
   }
   return { level, write: { hold: 'held', how: control.how, why: null, temporary: readback.temporary } }
 }
+
+/** What the options a hold would set are at now, to be set again if the hold is not kept: only those the agent reports. */
+export const currentSettings = (
+  session: Pick<AgentSession, 'options'>,
+  controls: { readonly ceiling?: CeilingControl; readonly write?: GrantControl },
+): readonly CeilingSetting[] => {
+  const named = new Set([...(controls.ceiling?.settings ?? []), ...(controls.write?.settings ?? [])].map((setting) => setting.option))
+  const reported = session.options()
+  return [...named].flatMap((option) => {
+    const value = findOption(reported, option)?.currentValue
+    return value === undefined ? [] : [{ option, value }]
+  })
+}
+
+/**
+ * Sets each option of `settings` that is not at its value back to it, one by one: one that cannot be set does not stop the rest, and
+ * the agent that does not answer is waited on no longer than a hold waits. Nothing is claimed of an option put back; it is only not
+ * left where a hold that was not kept set it.
+ */
+export const restoreSettings = (
+  session: Pick<AgentSession, 'options' | 'setOption'>,
+  settings: readonly CeilingSetting[],
+  waitMs: number = HOLD_WAIT_MS,
+): Promise<void> => bounded(waitMs, async (patience) => {
+  for (const setting of settings) {
+    if (patience.spent) return
+    if (findOption(session.options(), setting.option)?.currentValue === setting.value) continue
+    try { await session.setOption(setting.option, setting.value) } catch { /* the agent keeps what it has */ }
+  }
+}, undefined)
 
 /** The first dimension of a hold that is only asked of its agent, and why; null when every one is held. */
 export const firstUnheld = (hold: GrantHold): { readonly dim: 'level' | 'write'; readonly why: string } | null => {

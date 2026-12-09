@@ -199,7 +199,7 @@ const deskWith = async (t: TestContext, stored: Written & { readonly stateDir?: 
   const h = await start({}, stateDir)
   t.after(() => stop(h))
   const view = (id: string) => h.host.call('session/grant', { runtime: FAKE_RUNTIME_ID, sessionId: sessionId(id) })
-  return Object.assign(view, { host: h.host, runtime: h.runtime })
+  return Object.assign(view, { host: h.host, runtime: h.runtime, stateDir })
 }
 const seatView = (grant: CapabilityGrant, source: GrantView['source'] = 'seat'): GrantView => ({ grant, source, editable: false, pending: false, dims: {} })
 
@@ -843,11 +843,86 @@ test('a conversation that is deleted takes its stored grant and the helper edges
   assert.deepEqual(storedRows(stateDir), [parentId, otherId].sort())
   assert.deepEqual(storedEdges(stateDir), [`helper-of-other>${otherId}`, `helper-of-parent>${parentId}`])
   await desk.host.call('session/delete', { runtime: FAKE_RUNTIME_ID, sessionId: parent.id })
-  assert.deepEqual(storedRows(stateDir), [otherId], 'the grant of the conversation that was deleted is gone, and the other\'s is not')
-  assert.deepEqual(storedEdges(stateDir), [`helper-of-other>${otherId}`], 'and so is the edge of the helper it started, whose parent is gone')
+  assert.deepEqual(storedRows(stateDir), ['helper-of-parent', otherId].sort(), 'the grant of the conversation that was deleted is gone, the other\'s is not, and the helper it started holds what it held, as a row of its own')
+  assert.deepEqual(storedEdges(stateDir), [`helper-of-other>${otherId}`], 'the edge of the helper it started, whose parent is gone, is gone')
+  assert.deepEqual(await desk('helper-of-parent'), { grant, source: 'carried', editable: true, pending: false, dims: {} })
   await desk.host.call('session/delete', { runtime: FAKE_RUNTIME_ID, sessionId: sessionId('helper-of-other') })
   assert.deepEqual(storedEdges(stateDir), [], 'and the edge a deleted helper was on, which is the helper\'s own')
-  assert.deepEqual(storedRows(stateDir), [otherId], 'a helper that is deleted leaves its parent\'s grant alone')
+  assert.deepEqual(storedRows(stateDir), ['helper-of-parent', otherId].sort(), 'a helper that is deleted leaves its parent\'s grant alone, and its own is gone with it (it had none)')
+})
+
+/** A chat opened by an earlier run, the desk again on what `written` adds for it, and the helpers it names announced: as a desk finds what an earlier run left. */
+const withHelpers = async (t: TestContext, written: (chat: string) => Written, helpers: readonly string[]) => {
+  const { view, id, work } = await secondRun(t, written)
+  for (const helper of helpers) await announced(view, helper, work)
+  return { view, id, work, stateDir: view.stateDir }
+}
+const deleteChat = (view: Desk, id: string) => view.host.call('session/delete', { runtime: FAKE_RUNTIME_ID, sessionId: sessionId(id) })
+
+test('a conversation that is deleted leaves the helpers recorded under it the limits it held, so deleting it takes none from them: they read as it did, in the view and for the gate', async (t) => {
+  const { view, id, stateDir } = await withHelpers(t, (chat) => ({ rows: [[chat, JSON.stringify(narrowed)]], edges: [['helper-a', chat], ['helper-b', chat]] }), ['helper-a', 'helper-b'])
+  const asked = { level: 'edit', hold: 'asked' }
+  for (const helper of ['helper-a', 'helper-b']) {
+    assert.deepEqual(await view(helper), seatView(narrowed, 'parent'), `${helper}: held by its parent while it is there`)
+    assert.deepEqual(gateTold(view, helper), asked)
+  }
+  await deleteChat(view, String(id))
+  for (const helper of ['helper-a', 'helper-b']) {
+    assert.deepEqual(await view(helper), { grant: narrowed, source: 'carried', editable: true, pending: false, dims: {} }, `${helper}: held to what its parent held, as a row of its own`)
+    assert.deepEqual(gateTold(view, helper), asked, `${helper}: and so it is at the gate`)
+  }
+  assert.deepEqual(storedRows(stateDir), ['helper-a', 'helper-b'], 'the parent\'s own row is gone, and the helpers\' rows are all that is stored')
+  assert.deepEqual(storedEdges(stateDir), [], 'and no edge is left on the parent')
+})
+
+test('a conversation that is deleted when nothing is stored anywhere leaves its helpers as they were: no row is written for them', async (t) => {
+  const { view, id, stateDir } = await withHelpers(t, (chat) => ({ edges: [['helper-n', chat]] }), ['helper-n'])
+  assert.deepEqual(await view('helper-n'), NONE)
+  await deleteChat(view, String(id))
+  assert.deepEqual(await view('helper-n'), NONE, 'nothing held it, and nothing does')
+  assert.deepEqual(gateTold(view, 'helper-n'), null)
+  assert.deepEqual(storedRows(stateDir), [], 'nothing is written where there was nothing to carry')
+  assert.deepEqual(storedEdges(stateDir), [])
+})
+
+test('a conversation that is deleted while its stored limits narrow nothing leaves its helpers no row either: there is nothing to carry', async (t) => {
+  const { view, id, stateDir } = await withHelpers(t, (chat) => ({ rows: [[chat, JSON.stringify(NO_LIMITS)]], edges: [['helper-u', chat]] }), ['helper-u'])
+  await deleteChat(view, String(id))
+  assert.deepEqual(await view('helper-u'), NONE)
+  assert.deepEqual(storedRows(stateDir), [])
+})
+
+test('a conversation that is deleted while what lies above it cannot be read leaves its helper the narrowest limits there are, not none', async (t) => {
+  const work = await realpath(tempDir('grant-carry-pending-'))
+  const view = await deskWith(t, { edges: [...tenAbove('p-deep'), ['kid', 'p-deep']], rows: [['above-9', JSON.stringify(narrowed)]] })
+  await announced(view, 'p-deep', work)
+  await announced(view, 'kid', work)
+  assert.deepEqual(await view('kid'), PENDING, 'a grant stored above a chain this deep may narrow it, and cannot be read down to')
+  await deleteChat(view, 'p-deep')
+  assert.deepEqual(await view('kid'), { grant: UNREADABLE_GRANT, source: 'carried', editable: true, pending: false, dims: {} }, 'what could not be read is read as the narrowest, and kept so')
+  assert.deepEqual(storedRows(view.stateDir), ['above-9', 'kid'])
+})
+
+test('a helper that has limits of its own keeps the narrower of them and its parent\'s when the parent is deleted', async (t) => {
+  const low: CapabilityGrant = { ...NO_LIMITS, level: 'read' }
+  const folder: CapabilityGrant = { ...NO_LIMITS, write: ['/w/sub'] }
+  const { view, id } = await withHelpers(t, (chat) => ({
+    rows: [[chat, JSON.stringify(narrowed)], ['helper-low', JSON.stringify(low)], ['helper-folder', JSON.stringify(folder)]],
+    edges: [['helper-low', chat], ['helper-folder', chat]],
+  }), ['helper-low', 'helper-folder'])
+  const before = { low: (await view('helper-low')).grant, folder: (await view('helper-folder')).grant }
+  assert.deepEqual(before, { low: { ...NO_LIMITS, level: 'read', write: ['/w'] }, folder: { ...NO_LIMITS, level: 'edit', write: ['/w/sub'] } })
+  await deleteChat(view, String(id))
+  assert.deepEqual({ low: (await view('helper-low')).grant, folder: (await view('helper-folder')).grant }, before, 'each is held to what it was held to')
+  assert.equal((await view('helper-low')).source, 'carried')
+})
+
+test('the helpers of a helper are left the limits it was held to, its parent\'s included, when it is deleted, and its parent keeps its own', async (t) => {
+  const { view, stateDir } = await withHelpers(t, (chat) => ({ rows: [[chat, JSON.stringify(narrowed)]], edges: [['middle', chat], ['bottom', 'middle']] }), ['middle', 'bottom'])
+  assert.deepEqual((await view('bottom')).grant, narrowed, 'held by the conversation two above it')
+  await deleteChat(view, 'middle')
+  assert.deepEqual(await view('bottom'), { grant: narrowed, source: 'carried', editable: true, pending: false, dims: {} })
+  assert.equal(storedRows(stateDir).length, 2, 'the conversation above keeps its row, and the helper has one')
 })
 
 test('a deleted conversation stops making the conversations nobody placed pending; one that is only removed does not, because it can be opened again with its limits', async (t) => {

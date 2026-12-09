@@ -15,6 +15,7 @@ import {
   type AgentEntry,
   type AgentOrigin,
   type AgentRuntime,
+  type CapabilityGrant,
   type CeilingLevel,
   type FlowSeat,
   type HostMethods,
@@ -458,6 +459,7 @@ export interface AgentSeatContext {
   environment?: Readonly<Record<string, string>>
   openingId?: SeatId
   grant?: SeatGrant
+  limits?: CapabilityGrant
   /**
    * Set by the Goal plane from a Goal's persisted trigger origin, never by a
    * wire caller: the Seat is unattended, so this machine's unattended
@@ -685,10 +687,21 @@ export async function seatAgent(
          next candidate is tried — never the same one at a weaker ceiling. */
       let left: SeatLeft | null = null
       let unkept: unknown = null
+      /* The limits it is carried beyond its level are held on it now, and read back, so that what only its agent is asked to keep is
+         known before it is kept. A level that is not held is refused for its level, and its limits are not asked of it. */
+      let unheld: string | null = null
+      if (context.limits !== undefined && held.ceiling.hold === 'held' && held.ceiling.level === level) {
+        try {
+          unheld = await ctx.seats.holdLimits(opened.runtime, opened.sessionId, context.limits)
+        } catch (error) {
+          unheld = `Its limits could not be held: ${messageOf(error)}`
+        }
+      }
       try {
         await keepHeldSeat({
           open: async () => opened,
           ceiling: () => held.ceiling,
+          unheld: () => unheld,
           keep: async () => {
             try { await keep() } catch (error) { unkept = error; throw error }
           },
@@ -699,9 +712,9 @@ export async function seatAgent(
         }, level)
       } catch (error) {
         if (error instanceof HeldRefusal) {
-          const detail = held.ceiling.hold === 'held' && held.ceiling.level !== level
+          const detail = error.why ?? (held.ceiling.hold === 'held' && held.ceiling.level !== level
             ? `it reads back holding ${held.ceiling.level}, not ${level}`
-            : held.why
+            : held.why)
           passed.push({ ...passedFor(selected, { kind: 'unheld', level, detail, required: true }), left })
           continue
         }

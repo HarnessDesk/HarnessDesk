@@ -4,9 +4,9 @@ import { syncBuiltinESMExports } from 'node:module'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
-import { CONSULT_GRANT, NO_LIMITS, UNREADABLE_GRANT, grantOfCeiling, sessionId, type AgentSession, type CapabilityGrant, type ConfigOption, type GrantControl, type OptionValue, type RuntimeInfo, type SeatCeiling, type SessionId, type SessionOptions, type WriteRootsReadback } from '@harnessdesk/protocol'
+import { CONSULT_GRANT, NO_LIMITS, UNREADABLE_GRANT, grantOfCeiling, sessionId, type AgentEvent, type AgentSession, type CapabilityGrant, type ConfigOption, type GrantControl, type OptionValue, type RuntimeInfo, type SeatCeiling, type SessionId, type SessionOptions, type WriteRootsReadback } from '@harnessdesk/protocol'
 
-import { firstUnheld, holdGrant, setAndReadBack } from '../src/ceilings/hold.js'
+import { currentSettings, firstUnheld, holdGrant, restoreSettings, setAndReadBack } from '../src/ceilings/hold.js'
 import { HeldRefusal, NOT_HELD, keepHeldSeat } from '../src/ceilings/held-seat.js'
 import { EvidenceStore } from '../src/evidence/store.js'
 import { openSessionDatabase } from '../src/session-database.js'
@@ -72,17 +72,17 @@ test('a write list is held only when every folder the runtime reports lies insid
     { hold: 'held', how: 'Workspace sandbox', why: null, temporary: true })
   assert.deepEqual((await holdGrant(session(roots({ roots: [w, at('elsewhere')] })), writes(w), { write: CONTROL }, w)).write,
     { hold: 'asked', how: null, why: `It may also change ${at('elsewhere')}.` })
-  assert.equal((await holdGrant(session(roots({ why: 'A permission profile is active.' })), writes('/w'), { write: CONTROL }, '/w')).write?.why,
+  assert.equal((await holdGrant(session(roots({ why: 'A permission profile is active.' })), writes(w), { write: CONTROL }, w)).write?.why,
     'A permission profile is active.')
-  assert.equal((await holdGrant(session(roots({ helpers: 'unknown' })), writes('/w'), { write: CONTROL }, '/w')).write?.why,
+  assert.equal((await holdGrant(session(roots({ helpers: 'unknown' })), writes(w), { write: CONTROL }, w)).write?.why,
     'Helpers this agent starts may not keep these folders.')
-  assert.equal((await holdGrant(session('absent'), writes('/w'), { write: CONTROL }, '/w')).write?.why,
+  assert.equal((await holdGrant(session('absent'), writes(w), { write: CONTROL }, w)).write?.why,
     'This agent does not say which folders it may change.')
-  assert.equal((await holdGrant(session(roots()), writes('/w'), {}, '/w')).write?.why,
+  assert.equal((await holdGrant(session(roots()), writes(w), {}, w)).write?.why,
     'This agent is told its folders, and nothing reads them back.')
-  assert.equal((await holdGrant(session(roots()), writes('/x'), { write: CONTROL }, '/w')).write?.why,
+  assert.equal((await holdGrant(session(roots()), writes(at('elsewhere')), { write: CONTROL }, w)).write?.why,
     'The folder this agent works in is not one it may change.')
-  assert.equal((await holdGrant(session(roots(), 'settlesElsewhere'), writes('/w'), { write: CONTROL }, '/w')).write?.why,
+  assert.equal((await holdGrant(session(roots(), 'settlesElsewhere'), writes(w), { write: CONTROL }, w)).write?.why,
     'Sandbox reads back as Full access, not Workspace')
 })
 
@@ -324,7 +324,7 @@ test('a write list is held through the host by the control the runtime names and
     error instanceof Error && error.message.includes(`cannot hold these limits here: It may also change ${elsewhere}.`))
   const after = await h.host.call('session/grant', at)
   assert.deepEqual(after.grant, writes(work), 'and what was stored stays')
-  assert.deepEqual(after.dims, {}, 'but what the earlier hold claimed is not claimed of a handle the attempt has since set')
+  assert.deepEqual(after.dims, { write: { hold: 'asked', how: null, why: `It may also change ${elsewhere}.` } }, 'but what the earlier hold claimed is claimed again only as it is proved again, on the handle the attempt has since set: it reports the other folder now')
 })
 
 for (const flavor of ['coordinates', 'does not coordinate'] as const) {
@@ -596,14 +596,16 @@ test('a conversation that became a Seat while a second set was setting its limit
   let release = () => {}
   const answer = new Promise<void>((resolve) => { release = resolve })
   const original = handle.setOption.bind(handle)
-  handle.setOption = async (id: string, value: OptionValue) => { reached = true; await answer; return original(id, value) }
+  const sets: string[] = []
+  handle.setOption = async (id: string, value: OptionValue) => { reached = true; sets.push(String(value)); await answer; return original(id, value) }
   const setting = h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, level: 'edit' } })
   setting.catch(() => {})
   await until(() => reached, 5_000, 'the host to be setting the limits')
   h.host.registry.seatAs(holds.info.id, chat.id, { agent: 'writer', name: 'Writer', briefDigest: 'digest', standing: { kind: 'permission', permission: 'read' }, seatLabel: 'Hold Fake', passedOver: [], ceiling: { level: 'read', hold: 'asked' }, ceilingNote: null })
   release()
   await assert.rejects(setting, /A seat keeps the limits it was opened with/)
-  assert.equal(handle.sandbox, 'workspace', 'the attempt did set the control')
+  assert.deepEqual(sets, ['workspace', 'read-only'], 'the attempt did set the control, and then put it back to what the limits stored for it had set')
+  assert.equal(handle.sandbox, 'read-only')
   assert.deepEqual(await h.host.call('session/grant', at), { grant: grantOfCeiling('read'), source: 'seat', editable: false, pending: false, dims: {} }, 'the Seat is not said to hold what the first set read back: the handle has been set to something else since')
 })
 
@@ -826,4 +828,389 @@ test('limits set on a conversation that has no handle are stored and only asked,
   assert.equal(view.grant?.level, 'read')
   assert.equal(view.source, 'person')
   assert.deepEqual(view.dims, {}, 'nothing was set on a handle, so nothing is claimed of one')
+})
+
+// -------------------------------------------------------------------- the folder an agent works in is judged where it leads
+
+test('the folder an agent works in is judged where it leads, as the folders it reports are: a ".." or a link inside the grant that leaves it is outside it, one outside that comes back is inside, and one that cannot be followed is only asked', async () => {
+  const at = await folders('w', 'w/sub', 'x')
+  const w = at('w')
+  await fsPromises.symlink(at('x'), join(w, 'out'))
+  await fsPromises.symlink(join(w, 'sub'), at('door'))
+  const ask = async (cwd: string) => (await holdGrant(session(roots({ roots: [w] })), writes(w), { write: CONTROL }, cwd)).write
+  const outside = { hold: 'asked', how: null, why: 'The folder this agent works in is not one it may change.' }
+  assert.deepEqual(await ask(`${w}/../x`), outside, 'spelled inside the folder it may change, and leading to its sibling')
+  assert.deepEqual(await ask(join(w, 'out')), outside, 'a link inside it that leaves it')
+  assert.equal((await ask(`${at('x')}/../w/sub`))?.hold, 'held', 'spelled outside it, and leading back in')
+  assert.equal((await ask(at('door')))?.hold, 'held', 'a link outside it that leads in')
+  const unchecked = { hold: 'asked', how: null, why: 'The folder this agent works in could not be checked.' }
+  assert.deepEqual(await ask(join(w, 'missing')), unchecked, 'one that is not there')
+  assert.deepEqual(await ask('w'), unchecked, 'one that is not a full path')
+  assert.deepEqual(await ask(''), unchecked, 'and no folder at all')
+  // A runtime that does not add its folder to the list is judged by what it reads back alone, so the folder says nothing either way.
+  assert.equal((await holdGrant(session(roots({ roots: [w] })), writes(w), { write: { ...CONTROL, includesCwd: false } }, join(w, 'missing'))).write?.hold, 'held')
+})
+
+// ----------------------------------------------------------------------------------- nothing is held against a conversation with no agent
+
+test('limits set on a conversation with no handle are only asked, even where nothing would read back: a control with nothing to set is not held against no agent, and "refuse" turns the set away', async (t) => {
+  const holds = new HoldFake()
+  // A runtime that names a read control with no settings: set against a handle that reads back nothing, nothing disagrees with it.
+  ;(holds as { info: RuntimeInfo }).info = { ...holds.info, ceilings: { ...HOLD_CEILINGS, read: { settings: [], how: 'Nothing to set' } } }
+  const h = await start({}, undefined, holds)
+  t.after(() => stop(h))
+  await h.host.call('app/state/set', { patch: { unheldCeilings: { watched: 'refuse' } } })
+  const work = await realpath(tempDir('grant-hold-stub-'))
+  const chat = await h.host.call('session/create', { runtime: holds.info.id, options: { cwd: work } })
+  const at = { runtime: holds.info.id, sessionId: chat.id }
+  assert.equal((await h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, level: 'read' } })).dims.level?.hold, 'held', 'with an agent running, a control with nothing to set is as held as it can be read back')
+  await h.host.call('session/grant/set', { ...at, grant: null })
+  await h.host.call('session/close', at)
+  await assert.rejects(
+    h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, level: 'read' } }),
+    /cannot hold these limits here: This conversation has no agent running to hold them on\./,
+  )
+  assert.equal((await h.host.call('session/grant', at)).source, 'none', 'and nothing is stored')
+})
+
+// ---------------------------------------------------------------------------------------------------- a hold waits a bounded time
+
+test('a hold waits for its agent a bounded time: past it every dimension the grant narrows is only asked, and an attempt that was given up on is not set anything more', { timeout: 10_000 }, async () => {
+  let release = () => {}
+  const unanswered = new Promise<void>((resolve) => { release = resolve })
+  const calls: string[] = []
+  const inner = session('absent')
+  const slow = {
+    options: inner.options,
+    setOption: async (id: string, value: OptionValue) => {
+      calls.push(`${id}=${String(value)}`)
+      if (calls.length === 1) await unanswered
+      return inner.setOption(id, value)
+    },
+  }
+  const control = { settings: [{ option: 'sandbox', value: 'read-only' }, { option: 'network', value: false }], how: 'Read-only sandbox' }
+  const unanswer = 'This agent did not answer in time.'
+  const hold = await holdGrant(slow, { ...NO_LIMITS, level: 'read' }, { ceiling: control }, '/w', 30)
+  assert.deepEqual(hold, { level: { ceiling: { level: 'read', hold: 'asked' }, how: null, why: unanswer }, write: null })
+  release()
+  await settle()
+  assert.deepEqual(calls, ['sandbox=read-only'], 'the attempt that was given up on sets nothing more when its agent does answer')
+  // Folders as well as the level: both are asked, for the same reason.
+  const at = await folders('w')
+  const both = await holdGrant({ options: inner.options, setOption: () => new Promise<void>(() => {}) }, { ...writes(at('w')), level: 'edit' }, { ceiling: HOLD_CEILINGS.edit, write: CONTROL }, at('w'), 30)
+  assert.deepEqual(both, { level: { ceiling: { level: 'edit', hold: 'asked' }, how: null, why: unanswer }, write: { hold: 'asked', how: null, why: unanswer } })
+})
+
+test('a conversation whose agent never answers a hold has the limits stored and only asked, and the set that waited behind it gets its turn', { timeout: 10_000 }, async (t) => {
+  const holds = new HoldFake()
+  const h = await start({ holdWaitMs: 50 }, undefined, holds)
+  t.after(() => stop(h))
+  const work = await realpath(tempDir('grant-hold-bounded-'))
+  const chat = await h.host.call('session/create', { runtime: holds.info.id, options: { cwd: work } })
+  const at = { runtime: holds.info.id, sessionId: chat.id }
+  const handle = holds.held[0]!
+  const set = handle.setOption.bind(handle)
+  let heard = 0
+  handle.setOption = (id: string, value: OptionValue) => (heard++ === 0 ? new Promise<void>(() => {}) : set(id, value))
+  const first = h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, level: 'read' } })
+  first.catch(() => {})
+  const second = h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, level: 'edit' } })
+  second.catch(() => {})
+  const view = await first
+  assert.equal(view.grant?.level, 'read', 'what the person set is stored')
+  assert.deepEqual(view.dims, { level: { hold: 'asked', how: null, why: 'This agent did not answer in time.' } })
+  const next = await second
+  assert.equal(next.grant?.level, 'edit', 'the set behind it ran')
+  assert.equal(handle.sandbox, 'workspace')
+})
+
+// ------------------------------------------------------------------------------------- a set that is refused leaves the controls as they were
+
+/** A desk whose runtime holds levels by a sandbox control and whose watched chats refuse limits that cannot be held, and a chat of it. */
+const refusing = async (t: TestContext, options: Parameters<typeof start>[0] = {}) => {
+  const holds = new HoldFake()
+  const h = await start(options, undefined, holds)
+  t.after(() => stop(h))
+  await h.host.call('app/state/set', { patch: { unheldCeilings: { watched: 'refuse' } } })
+  const work = await realpath(tempDir('grant-hold-put-back-'))
+  const chat = await h.host.call('session/create', { runtime: holds.info.id, options: { cwd: work } })
+  return { holds, h, work, chat, at: { runtime: holds.info.id, sessionId: chat.id }, handle: holds.held[0]! }
+}
+
+test('a set that is refused after its level was set leaves the controls and the claim of the limits stored as they were: a held read level stays held, and the sandbox stays read only', { timeout: 10_000 }, async (t) => {
+  const { h, work, chat, at, handle } = await refusing(t)
+  assert.equal((await h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, level: 'read' } })).dims.level?.hold, 'held')
+  assert.equal(handle.sandbox, 'read-only')
+  // The level it asks for is set on the runtime before its folders turn out not to be held, and the policy then refuses the whole set.
+  await assert.rejects(h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, level: 'edit', write: [work] } }), /cannot hold these limits here/)
+  assert.equal(handle.sandbox, 'read-only', 'the control is where the stored limits had it')
+  const view = await h.host.call('session/grant', at)
+  assert.equal(view.grant?.level, 'read', 'what is stored is what was stored')
+  assert.deepEqual(view.dims, { level: { hold: 'held', how: 'Read-only sandbox', why: null } }, 'and it is held, as it is proved again on the handle')
+  assert.deepEqual(told(h, String(chat.id)), { level: 'read', hold: 'held' })
+})
+
+test('a set that is refused on a conversation with nothing stored puts the options back to the values they had, and claims nothing', { timeout: 10_000 }, async (t) => {
+  const { h, work, at, handle } = await refusing(t)
+  assert.equal(handle.sandbox, 'full')
+  await assert.rejects(h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, level: 'edit', write: [work] } }), /cannot hold these limits here/)
+  assert.equal(handle.sandbox, 'full', 'the control is where the agent had it')
+  assert.deepEqual(await h.host.call('session/grant', at), { grant: null, source: 'none', editable: true, pending: false, dims: {} })
+})
+
+test('a set that is refused tells every window what the host now claims of the limits stored, as it proves them again', { timeout: 10_000 }, async (t) => {
+  const { holds, h, work, chat, at } = await refusing(t)
+  const client = await Client.connect(h.server)
+  t.after(() => client.close())
+  assert.equal((await h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, level: 'read' } })).dims.level?.hold, 'held')
+  const claimed = () => client.events.filter((event): event is Extract<AgentEvent, { type: 'session/settings' }> => event.type === 'session/settings' && event.sessionId === chat.id).at(-1)?.settings.grant?.dims.level?.hold
+  await until(() => claimed() === 'held', 5_000, 'the window to be told the limits are held')
+  // The runtime now answers elsewhere: the set is refused, and what is stored can no longer be proved on the handle.
+  holds.habit = 'settlesElsewhere'
+  await assert.rejects(h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, level: 'edit', write: [work] } }), /cannot hold these limits here/)
+  assert.equal((await h.host.call('session/grant', at)).dims.level?.hold, 'asked')
+  await until(() => claimed() === 'asked', 5_000, 'the window to be told the limits are only asked now')
+})
+
+// ----------------------------------------------------------------------------- a set is queued on the handle the conversation has when it runs
+
+/**
+ * `holdingFirst` for what is set once the conversation holds the handle: what an open sets on it before that, to put the options
+ * a conversation had back, is not the hold, and is neither waited on nor counted.
+ */
+const holdingPublished = (handle: HoldSession, published: () => boolean) => {
+  const asked: string[] = []
+  let release = () => {}
+  const answer = new Promise<void>((resolve) => { release = resolve })
+  const original = handle.setOption.bind(handle)
+  handle.setOption = async (id: string, value: OptionValue) => {
+    if (!published()) return original(id, value)
+    asked.push(String(value))
+    if (asked.length === 1) await answer
+    return original(id, value)
+  }
+  return { asked, release: () => release() }
+}
+
+/**
+ * A conversation whose first handle is held up in the middle of setting its second limits, with one more request queued behind
+ * that on the same handle, and which is then opened again: the open is held up on the new handle, in the middle of holding the
+ * limits that were stored when it began. `letGo` ends every wait, so that a test that fails does not leave the desk waiting on one.
+ */
+const replaced = async (t: TestContext, next: CapabilityGrant | null) => {
+  const holds = new OpensAgain()
+  const h = await start({}, undefined, holds)
+  t.after(() => stop(h))
+  const work = await realpath(tempDir('grant-hold-replaced-'))
+  const chat = await h.host.call('session/create', { runtime: holds.info.id, options: { cwd: work } })
+  const at = { runtime: holds.info.id, sessionId: chat.id }
+  assert.equal((await h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, level: 'read' } })).dims.level?.hold, 'held')
+  const first = holds.held[0]!
+  const onFirst = holdingFirst(first)
+  const onReopened: Array<ReturnType<typeof holdingPublished>> = []
+  const letGo = () => { onFirst.release(); for (const one of onReopened) one.release() }
+  try {
+    const second = h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, level: 'edit' } })
+    second.catch(() => {})
+    await until(() => onFirst.asked.length === 1, 5_000, 'the host to be setting the second limits on the first handle')
+    const third = h.host.call('session/grant/set', { ...at, grant: next })
+    third.catch(() => {})
+    await settle()
+    holds.opened = (handle) => { onReopened.push(holdingPublished(handle, () => h.host.registry.get(holds.info.id, chat.id)?.live != null)) }
+    await h.host.call('session/close', at)
+    holds.sessions.delete(String(chat.id))
+    const reopening = h.host.call('session/resume', at)
+    reopening.catch(() => {})
+    await until(() => onReopened.length === 1 && onReopened[0]!.asked.length === 1, 5_000, 'the host to be holding the stored limits on the new handle')
+    return { h, at, first, onFirst, second, third, reopening, onReopened: onReopened[0]!, replacement: holds.held.at(-1)!, letGo }
+  } catch (error) {
+    letGo()
+    throw error
+  }
+}
+
+test('a set that waited its turn on a handle that has since been replaced is queued again on the handle the conversation has, behind what is being held on it', { timeout: 15_000 }, async (t) => {
+  const { h, at, first, onFirst, second, third, reopening, onReopened: held, replacement, letGo } = await replaced(t, { ...NO_LIMITS, level: 'edit' })
+  try {
+    assert.notEqual(replacement, first)
+    assert.deepEqual(held.asked, ['read-only'], 'what the open holds is what was stored when it began')
+    onFirst.release()
+    await second
+    await settle()
+    assert.deepEqual(held.asked, ['read-only'], 'the set that waited is not run on the new handle while the open is still holding it')
+    held.release()
+    await Promise.all([reopening, third])
+    assert.deepEqual(held.asked, ['read-only', 'workspace'], 'it runs there once the open is done, and so is the last to have set the controls')
+    assert.equal(replacement.sandbox, 'workspace')
+    const view = await h.host.call('session/grant', at)
+    assert.equal(view.grant?.level, 'edit', 'what is stored is the last that was asked')
+    assert.deepEqual(view.dims, { level: { hold: 'held', how: 'Workspace sandbox', why: null } }, 'and what is claimed of the handle is what was proved of it last')
+  } finally { letGo() }
+})
+
+test('a clear that waited its turn on a handle that has since been replaced is run behind what is being held on the handle the conversation has', { timeout: 15_000 }, async (t) => {
+  const { h, at, onFirst, second, third: clear, reopening, onReopened: held, letGo } = await replaced(t, null)
+  try {
+    onFirst.release()
+    await second
+    await settle()
+    assert.equal((await h.host.call('session/grant', at)).grant?.level, 'edit', 'the clear has not run: the open is still holding the handle it waits on')
+    held.release()
+    await Promise.all([reopening, clear])
+    assert.deepEqual(await h.host.call('session/grant', at), { grant: null, source: 'none', editable: true, pending: false, dims: {} }, 'and then it has')
+  } finally { letGo() }
+})
+
+test('a set that was reading the disk for its folders when the conversation got a new handle is queued again on that handle, behind what is being held on it', { timeout: 15_000 }, async (t) => {
+  const holds = new OpensAgain()
+  const h = await start({}, undefined, holds)
+  t.after(() => stop(h))
+  const work = await realpath(tempDir('grant-hold-replaced-disk-'))
+  const sub = join(work, 'sub')
+  await fsPromises.mkdir(sub)
+  const chat = await h.host.call('session/create', { runtime: holds.info.id, options: { cwd: work } })
+  const at = { runtime: holds.info.id, sessionId: chat.id }
+  assert.equal((await h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, level: 'read' } })).dims.level?.hold, 'held')
+  let reached = false
+  let letDiskGo = () => {}
+  const disk = new Promise<void>((resolve) => { letDiskGo = resolve })
+  const real = fsPromises.realpath
+  const hook = t.mock.method(fsPromises, 'realpath', async (...args: Parameters<typeof real>) => {
+    if (!reached && String(args[0]) === sub) { reached = true; await disk }
+    return real(...args)
+  })
+  syncBuiltinESMExports()
+  t.after(() => { hook.mock.restore(); syncBuiltinESMExports() })
+  const onReopened: Array<ReturnType<typeof holdingPublished>> = []
+  const letGo = () => { letDiskGo(); for (const one of onReopened) one.release() }
+  try {
+    const setting = h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, level: 'edit', write: [sub] } })
+    setting.catch(() => {})
+    await until(() => reached, 5_000, 'the host to be reading the disk for the grant\'s folder')
+    holds.opened = (handle) => { onReopened.push(holdingPublished(handle, () => h.host.registry.get(holds.info.id, chat.id)?.live != null)) }
+    await h.host.call('session/close', at)
+    holds.sessions.delete(String(chat.id))
+    const reopening = h.host.call('session/resume', at)
+    reopening.catch(() => {})
+    await until(() => onReopened.length === 1 && onReopened[0]!.asked.length === 1, 5_000, 'the host to be holding the stored limits on the new handle')
+    const held = onReopened[0]!
+    letDiskGo()
+    await settle()
+    assert.deepEqual(held.asked, ['read-only'], 'the set is not run on the new handle while the open is still holding it')
+    held.release()
+    await Promise.all([reopening, setting])
+    assert.deepEqual(held.asked, ['read-only', 'workspace'], 'it runs there once the open is done')
+    assert.deepEqual((await h.host.call('session/grant', at)).grant, { ...NO_LIMITS, level: 'edit', write: [sub] })
+  } finally { letGo() }
+})
+
+test('a put-back waits on its agent a bounded time too: a set that is refused is still refused when the agent will not take its options back', { timeout: 10_000 }, async (t) => {
+  const { h, work, at, handle } = await refusing(t, { holdWaitMs: 50 })
+  const set = handle.setOption.bind(handle)
+  let heard = 0
+  handle.setOption = (id: string, value: OptionValue) => (heard++ === 0 ? set(id, value) : new Promise<void>(() => {}))
+  await assert.rejects(h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, level: 'edit', write: [work] } }), /cannot hold these limits here/)
+  assert.equal(heard, 2, 'the options were asked to go back, and the refusal was not held up by the agent that did not answer')
+})
+
+test('a set that is refused puts back what is stored when it is turned away, not what was stored when it began: a helper left narrower limits meanwhile, by the deletion of its parent, is held to them', { timeout: 15_000 }, async (t) => {
+  const holds = new OpensAgain()
+  const work = await realpath(tempDir('grant-put-back-carried-'))
+  const h = await deskStoring(t, holds, { rows: [['c-parent', body({ level: 'read' })], ['c-helper', body({ level: 'edit' })]], edges: [['c-helper', 'c-parent']] })
+  await h.host.call('app/state/set', { patch: { unheldCeilings: { watched: 'refuse' } } })
+  const at = { runtime: holds.info.id, sessionId: sessionId('c-helper') }
+  await h.host.call('session/resume', { ...at, options: { cwd: work } })
+  const handle = holds.held.at(-1)!
+  const { asked, release } = holdingFirst(handle)
+  try {
+    const setting = h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, level: 'edit', write: [work] } })
+    setting.catch(() => {})
+    await until(() => asked.length === 1, 5_000, 'the host to be setting the helper\'s limits')
+    // While the agent is being asked, its parent is deleted: the helper is left what the parent held it to, as a row of its own.
+    await h.host.call('session/delete', { runtime: holds.info.id, sessionId: sessionId('c-parent') })
+    assert.equal((await grantOf(h, 'c-helper')).grant?.level, 'read', 'the helper was left the limits its parent held')
+    release()
+    await assert.rejects(setting, /cannot hold these limits here/)
+    assert.deepEqual(asked, ['workspace', 'read-only'], 'the controls were then put to what is stored now')
+    assert.equal(handle.sandbox, 'read-only', 'a helper is not left on the wider controls it had when its set began')
+    const view = await grantOf(h, 'c-helper')
+    assert.equal(view.source, 'carried')
+    assert.deepEqual(view.dims, { level: { hold: 'held', how: 'Read-only sandbox', why: null } }, 'and they are claimed, as they are proved again')
+    assert.deepEqual(told(h, 'c-helper'), { level: 'read', hold: 'held' })
+  } finally { release() }
+})
+
+test('a set that is refused is refused for its own reason when its controls cannot be put back either: nothing is claimed of them, and what is stored stays as it was', { timeout: 10_000 }, async (t) => {
+  const { h, work, chat, at, handle } = await refusing(t)
+  assert.equal((await h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, level: 'read' } })).dims.level?.hold, 'held')
+  const set = handle.setOption.bind(handle)
+  const read = handle.options.bind(handle)
+  // The second set is read back as every set is. The agent then stops answering, as it is asked to take its options back.
+  let stage: 'asking' | 'set' | 'gone' = 'asking'
+  handle.setOption = async (id: string, value: OptionValue) => { await set(id, value); stage = 'set' }
+  handle.options = () => {
+    if (stage === 'gone') throw new Error('the agent went away')
+    const reported = read()
+    if (stage === 'set') stage = 'gone'
+    return reported
+  }
+  await assert.rejects(h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, level: 'edit', write: [work] } }), /cannot hold these limits here/)
+  assert.equal(stage, 'gone', 'the controls were asked to go back, and the agent could not be read')
+  assert.equal(handle.sandbox, 'workspace', 'so they stay where the refused set put them')
+  const view = await h.host.call('session/grant', at)
+  assert.equal(view.grant?.level, 'read', 'what is stored is what was stored')
+  assert.deepEqual(view.dims, {}, 'and nothing is claimed of a handle that cannot be read')
+  assert.deepEqual(told(h, String(chat.id)), { level: 'read', hold: 'asked' })
+})
+
+// ---------------------------------------------------------------------- what is remembered of a handle's options, and how they are put back
+
+/** An agent whose options are `values`, each a choice of a, b or c: it records what it is asked to take, and `onSet` may make it slow or refuse. */
+const choosing = (values: Record<string, string>, onSet?: (id: string, value: OptionValue) => Promise<void>) => {
+  const asked: string[] = []
+  return {
+    asked,
+    options: (): ConfigOption[] => Object.entries(values).map(([id, currentValue]) => ({
+      type: 'select', id, label: id, currentValue, choices: ['a', 'b', 'c'].map((value) => ({ value, label: value })),
+    })),
+    setOption: async (id: string, value: OptionValue) => {
+      asked.push(`${id}=${String(value)}`)
+      if (onSet) await onSet(id, value)
+      values[id] = String(value)
+    },
+  }
+}
+
+test('currentSettings remembers each option its controls name that the agent reports, once, and none that it does not report', () => {
+  const agent = choosing({ sandbox: 'c' })
+  const named = {
+    ceiling: { settings: [{ option: 'sandbox', value: 'a' }, { option: 'network', value: false }], how: 'Read-only sandbox' },
+    write: { ...CONTROL, settings: [{ option: 'sandbox', value: 'b' }] },
+  }
+  assert.deepEqual(currentSettings(agent, named), [{ option: 'sandbox', value: 'c' }], 'the one it reports, as it is now and once, though both controls name it; "network" is not one it reports')
+  assert.deepEqual(currentSettings(agent, {}), [], 'controls that name nothing remember nothing')
+})
+
+test('restoreSettings sets back an option that is not at its value, and does not touch one that is', async () => {
+  const agent = choosing({ sandbox: 'a', mode: 'b' })
+  await restoreSettings(agent, [{ option: 'sandbox', value: 'a' }, { option: 'mode', value: 'c' }])
+  assert.deepEqual(agent.asked, ['mode=c'])
+})
+
+test('restoreSettings goes on past an option its agent will not take, and says nothing of it', async () => {
+  const agent = choosing({ sandbox: 'a', mode: 'a' }, async (id) => { if (id === 'sandbox') throw new Error('a managed configuration forbids it') })
+  await restoreSettings(agent, [{ option: 'sandbox', value: 'b' }, { option: 'mode', value: 'c' }])
+  assert.deepEqual(agent.asked, ['sandbox=b', 'mode=c'])
+})
+
+test('restoreSettings waits for an agent that does not answer no longer than a hold does, and sets nothing more once it has given up', { timeout: 10_000 }, async () => {
+  let release = () => {}
+  const unanswered = new Promise<void>((resolve) => { release = resolve })
+  const agent = choosing({ sandbox: 'a', mode: 'a' }, async (id) => { if (id === 'sandbox') await unanswered })
+  try {
+    await restoreSettings(agent, [{ option: 'sandbox', value: 'b' }, { option: 'mode', value: 'c' }], 30)
+    assert.deepEqual(agent.asked, ['sandbox=b'], 'it was given up on at the first option')
+  } finally { release() }
+  await settle()
+  assert.deepEqual(agent.asked, ['sandbox=b'], 'and it sets nothing more when the agent does answer')
 })

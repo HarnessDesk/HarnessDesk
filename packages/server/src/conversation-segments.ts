@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import type { CapabilityGrant, ConversationHandoff, ConversationLineage, ConversationSegment, HostParams, SessionId, RuntimeId, Turn, OptionValue, WorkspaceFolderBinding } from '@harnessdesk/protocol'
-import { deskContextContent, parseGrant, splitContext, splitContextContent, SwitchAgentError, UNREADABLE_GRANT } from '@harnessdesk/protocol'
+import { deskContextContent, meet, parseGrant, splitContext, splitContextContent, SwitchAgentError, UNREADABLE_GRANT } from '@harnessdesk/protocol'
 import type { HandoffPacket } from './carry-on/handoff.js'
 import { transaction } from './session-database.js'
 
@@ -20,6 +20,13 @@ export interface StoredGrant {
   readonly source: 'person' | 'carried'
   readonly setAt: number
 }
+/** What a conversation that is deleted leaves to a helper recorded under it. */
+export interface CarriedGrant {
+  readonly at: Address
+  readonly grant: CapabilityGrant
+}
+/** Whether two grants limit the same, however their lists were written: both are put in the one canonical form first. */
+const sameLimits = (a: CapabilityGrant, b: CapabilityGrant): boolean => JSON.stringify(meet(a, a)) === JSON.stringify(meet(b, b))
 type Switch = HostParams<'session/switchAgent'>
 const closed = () => new Error('This conversation switched agents. Open the active segment to continue.')
 
@@ -105,6 +112,12 @@ export class ConversationSegments {
       .run(child.runtime, child.sessionId, parent.runtime, parent.sessionId)
   }
 
+  /** The conversations with an edge to this one, which is what it holds above them; the order is the ids'. */
+  helpersOf(runtime: RuntimeId, id: SessionId): Address[] {
+    return this.db.prepare('SELECT runtime,id FROM conversation_parents WHERE parent_runtime=? AND parent_id=? ORDER BY id').all(runtime, id)
+      .map((row) => ({ runtime: row.runtime as RuntimeId, sessionId: row.id as SessionId }))
+  }
+
   parentOf(runtime: RuntimeId, id: SessionId): Address | null {
     const row = this.db.prepare('SELECT parent_runtime,parent_id FROM conversation_parents WHERE runtime=? AND id=?').get(runtime, id)
     return row ? { runtime: row.parent_runtime as RuntimeId, sessionId: row.parent_id as SessionId } : null
@@ -116,9 +129,23 @@ export class ConversationSegments {
    * hold, so a grant that outlived its conversation cannot go on making every chain cut short, and every conversation nobody
    * placed, read as pending. Only the grant and the edges of this one runtime and id: the same id on another runtime is
    * another conversation. A conversation that is only removed keeps both, as it can be opened again with its limits.
+   *
+   * But its edges are all that held the helpers it started to what it held, so before they go each is left `carry`: the limits the
+   * conversation held, as a row of its own, met with the row it already has, and never a wider one. A helper whose row the carried
+   * limits do not narrow is left exactly as it is, its source and its time too. Everything is written in one transaction: a limit
+   * that cannot be written leaves the conversation, its edges and every helper's row as they were.
    */
-  forget(runtime: RuntimeId, id: SessionId): void {
+  forget(runtime: RuntimeId, id: SessionId, carry: readonly CarriedGrant[] = [], now = Date.now()): void {
     transaction(this.db, () => {
+      for (const { at, grant } of carry) {
+        const own = this.grant(at)
+        if (!own) {
+          this.setGrant(at, grant, 'carried', now)
+          continue
+        }
+        const met = meet(own.grant, grant)
+        if (!sameLimits(met, own.grant)) this.setGrant(at, met, 'carried', now)
+      }
       this.db.prepare('DELETE FROM conversation_grants WHERE runtime=? AND id=?').run(runtime, id)
       this.db.prepare('DELETE FROM conversation_parents WHERE (runtime=? AND id=?) OR (parent_runtime=? AND parent_id=?)').run(runtime, id, runtime, id)
     })

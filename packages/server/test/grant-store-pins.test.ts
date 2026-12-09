@@ -78,6 +78,56 @@ test('forgetting a conversation removes its grant and every edge it is on, as th
   assert.doesNotThrow(() => store.forget(runtimeId('fake'), sessionId('never-stored')), 'a conversation with nothing stored forgets nothing')
 })
 
+test('the helpers recorded under a conversation are the conversations with an edge to it, on any runtime, and of no other conversation', (t) => {
+  const db = openSessionDatabase(':memory:')
+  t.after(() => db.close())
+  const store = new ConversationSegments(db, () => {})
+  store.noteParent(address('fake', 'a'), address('fake', 's1'))
+  store.noteParent(address('other', 'b'), address('fake', 's1'))
+  store.noteParent(address('fake', 'c'), address('fake', 's2'))
+  store.noteParent(address('fake', 'd'), address('other', 's1'))
+  assert.deepEqual(store.helpersOf(runtimeId('fake'), sessionId('s1')), [address('fake', 'a'), address('other', 'b')])
+  assert.deepEqual(store.helpersOf(runtimeId('fake'), sessionId('s2')), [address('fake', 'c')])
+  assert.deepEqual(store.helpersOf(runtimeId('fake'), sessionId('a')), [], 'a helper with none of its own')
+  assert.deepEqual(store.helpersOf(runtimeId('third'), sessionId('s1')), [], 'the same id on a runtime nothing is recorded under')
+})
+
+test('forgetting a conversation leaves the helpers it is handed the limits it held, in the same transaction, met with a row they already have: never a wider one', (t) => {
+  const db = openSessionDatabase(':memory:')
+  t.after(() => db.close())
+  const store = new ConversationSegments(db, () => {})
+  const folder: CapabilityGrant = { ...NO_LIMITS, write: ['/w/sub'] }
+  const lower: CapabilityGrant = { ...NO_LIMITS, level: 'read', write: ['/w/sub'] }
+  store.setGrant(address('fake', 'parent'), narrowed, 'person', 1)
+  store.setGrant(address('fake', 'kept'), lower, 'person', 2)
+  store.setGrant(address('fake', 'meets'), folder, 'person', 3)
+  for (const child of ['bare', 'kept', 'meets']) store.noteParent(address('fake', child), address('fake', 'parent'))
+  store.forget(runtimeId('fake'), sessionId('parent'), [
+    { at: address('fake', 'bare'), grant: narrowed },
+    { at: address('fake', 'kept'), grant: narrowed },
+    { at: address('fake', 'meets'), grant: narrowed },
+  ], 9)
+  assert.deepEqual(store.grant(address('fake', 'bare')), { grant: narrowed, source: 'carried', setAt: 9 }, 'a helper with no row is given it')
+  assert.deepEqual(store.grant(address('fake', 'meets')), { grant: { ...NO_LIMITS, level: 'edit', write: ['/w/sub'] }, source: 'carried', setAt: 9 }, 'a helper with a row has the meet of the two')
+  assert.deepEqual(store.grant(address('fake', 'kept')), { grant: lower, source: 'person', setAt: 2 }, 'a row that what is carried does not narrow is left as it is: its source and its time too')
+  assert.equal(store.grant(address('fake', 'parent')), null, 'the conversation itself is forgotten')
+  for (const child of ['bare', 'kept', 'meets']) assert.equal(store.parentOf(runtimeId('fake'), sessionId(child)), null, `${child}: and no edge is left to it`)
+})
+
+test('forgetting a conversation that is handed a limit it cannot write forgets nothing and carries nothing: every row and every edge stays as it was', (t) => {
+  const db = openSessionDatabase(':memory:')
+  t.after(() => db.close())
+  const store = new ConversationSegments(db, () => {})
+  store.setGrant(address('fake', 'parent'), narrowed, 'person', 1)
+  store.noteParent(address('fake', 'good'), address('fake', 'parent'))
+  store.noteParent(address('fake', 'bad'), address('fake', 'parent'))
+  const unwritable = { ...narrowed, toJSON() { throw new Error('cannot be written') } } as CapabilityGrant
+  assert.throws(() => store.forget(runtimeId('fake'), sessionId('parent'), [{ at: address('fake', 'good'), grant: narrowed }, { at: address('fake', 'bad'), grant: unwritable }]), /cannot be written/)
+  assert.deepEqual(store.grant(address('fake', 'parent'))?.grant, narrowed, 'its own grant is still there')
+  assert.equal(store.grant(address('fake', 'good')), null, 'the helper written first is not left a row')
+  assert.deepEqual(store.helpersOf(runtimeId('fake'), sessionId('parent')), [address('fake', 'bad'), address('fake', 'good')], 'and both edges stay')
+})
+
 test('an index at schema 15 gains the two tables on opening and keeps what it held', () => {
   const file = join(tempDir('grant-upgrade-'), 'sessions.sqlite')
   const old = openSessionDatabase(file)

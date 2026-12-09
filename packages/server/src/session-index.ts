@@ -4,7 +4,7 @@ import { browserProfileStorageName, sessionBrowserProfile, sessionIndexCursorOf,
 
 import { dropSessionBody, openSessionDatabase } from './session-database.js'
 
-import { ConversationSegments } from './conversation-segments.js'
+import { ConversationSegments, type CarriedGrant } from './conversation-segments.js'
 import { seedSummaries } from './session-index-seed.js'
 import { worktreePathKey } from './path-identity.js'
 
@@ -571,11 +571,11 @@ export class SessionIndex {
   }
 
   /** The body writer deleted the row and body in one transaction. */
-  deleted(runtime: RuntimeId, id: SessionId): void {
+  deleted(runtime: RuntimeId, id: SessionId, carry: readonly CarriedGrant[] = []): void {
     this.setPinned(runtime, id, false)
     this.forgetStartCommit(runtime, id)
     // What limited the conversation, and the helpers it started, are gone with it: a removal keeps them, as it can be undone.
-    this.conversations.forget(runtime, id)
+    this.conversations.forget(runtime, id, carry)
   }
 
   /** IDs the desk knew before asking an adapter to allocate a new conversation, including hidden history. */

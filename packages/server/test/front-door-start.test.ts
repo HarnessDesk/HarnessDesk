@@ -6,8 +6,8 @@ import { fileURLToPath } from 'node:url'
 
 import { CodexRuntime } from '@harnessdesk/adapter-codex'
 import {
-  runtimeId, sessionId, SeatRefusedError,
-  type CeilingLevel, type FlowExecution, type FlowSeat, type FrontDoorPreview, type FlowPreview, type SeatRecord, type Session,
+  NO_LIMITS, runtimeId, sessionId, SeatRefusedError,
+  type CapabilityGrant, type CeilingLevel, type FlowExecution, type FlowSeat, type FrontDoorPreview, type FlowPreview, type SeatRecord, type Session,
 } from '@harnessdesk/protocol'
 
 import { Agents } from '../src/agents.js'
@@ -181,7 +181,14 @@ test('a front-door start over the real Codex adapter and its fake seats every ro
 })
 
 /** `seatAgent` itself, on the host's seating path, with the hold, the Seat record and the brief as ports a test drives. */
-const seating = async (options: { readonly hold: (level: CeilingLevel) => SeatHold; readonly recordFails?: string; readonly prefer?: string }) => {
+const seating = async (options: {
+  readonly hold: (level: CeilingLevel) => SeatHold
+  readonly recordFails?: string
+  readonly prefer?: string
+  /** The limits the seating is carried, and what holding them answers: why one is only asked, null when all are held, or an error. */
+  readonly limits?: CapabilityGrant
+  readonly holdLimits?: (grant: CapabilityGrant) => string | null | Error
+}) => {
   const root = tempDir('hd-front-door-seat-')
   const user = join(root, 'user')
   await mkdir(join(user, 'reviewer'), { recursive: true })
@@ -196,6 +203,7 @@ const seating = async (options: { readonly hold: (level: CeilingLevel) => SeatHo
   })
   const runtimes = new Map([['holds', runtime('holds')], ['other', runtime('other')]])
   let opened = 0
+  const carried: CapabilityGrant[] = []
   const ctx = {
     state: { state: { preferences: {} } },
     evidence: {
@@ -220,6 +228,13 @@ const seating = async (options: { readonly hold: (level: CeilingLevel) => SeatHo
         return { runtime: seat.runtime, sessionId: `s${opened}`, running: { model: 'm', effort: null, thinking: false, thinkingFixed: null }, label: seat.runtime }
       },
       hold: async (_runtime: string, id: string, level: CeilingLevel) => { steps.push(`hold ${id} ${level}`); return options.hold(level) },
+      holdLimits: async (_runtime: string, id: string, grant: CapabilityGrant) => {
+        steps.push(`limits ${id}`)
+        carried.push(grant)
+        const answer = options.holdLimits?.(grant) ?? null
+        if (answer instanceof Error) throw answer
+        return answer
+      },
       order: async (_runtime: string, id: string) => { steps.push(`brief ${id}`) },
       retire: async (_runtime: string, id: string) => { steps.push(`retire ${id}`) },
       discard: async (_runtime: string, id: string) => { steps.push(`discard ${id}`); return null },
@@ -229,8 +244,8 @@ const seating = async (options: { readonly hold: (level: CeilingLevel) => SeatHo
       },
     },
   } as unknown as HostContext
-  const seat = () => seatAgent(ctx, { id: 'reviewer', cwd: '/tmp/x' }, { board: 'goal-1', role: null, grant: { kind: 'ceiling', level: 'read' }, requireHeld: true })
-  return { steps, seat }
+  const seat = () => seatAgent(ctx, { id: 'reviewer', cwd: '/tmp/x' }, { board: 'goal-1', role: null, grant: { kind: 'ceiling', level: 'read' }, requireHeld: true, ...(options.limits ? { limits: options.limits } : {}) })
+  return { steps, seat, carried }
 }
 
 test('broader readback is refused', async () => {
@@ -246,6 +261,50 @@ test('broader readback is refused', async () => {
   const exact = await seating({ hold: (level) => ({ ceiling: { level, hold: 'held' }, how: 'Read-only sandbox', why: null }) })
   await exact.seat()
   assert.deepEqual(exact.steps, ['open holds s1', 'hold s1 read', 'record s1', 'brief s1', 'expose s1'])
+})
+
+/** What a Seat is carried to hold beyond its level: a folder list a runtime only asks of its agent. */
+const LIMITS: CapabilityGrant = { ...NO_LIMITS, level: 'read', write: ['/w'] }
+const heldAtLevel = (level: CeilingLevel): SeatHold => ({ ceiling: { level, hold: 'held' }, how: 'Read-only sandbox', why: null })
+
+test('a Seat carried limits that are only asked is refused and closed before its brief, and the refusal says why', async () => {
+  const { steps, seat, carried } = await seating({ hold: heldAtLevel, limits: LIMITS, holdLimits: () => 'It may also change /x.' })
+  await assert.rejects(seat(), (error: unknown) => {
+    assert.ok(error instanceof SeatRefusedError)
+    assert.deepEqual(error.wireData.candidates.map((one) => one.reason), [{ kind: 'unheld', level: 'read', detail: 'It may also change /x.', required: true }])
+    return true
+  })
+  assert.deepEqual(steps, ['open holds s1', 'hold s1 read', 'limits s1', 'discard s1'], 'closed before anything is recorded, ordered or exposed')
+  assert.deepEqual(carried, [LIMITS], 'what was held is the grant it was carried, as it was')
+})
+
+test('a Seat carried limits that are held everywhere is kept, and one carried none is not asked to hold any', async () => {
+  const held = await seating({ hold: heldAtLevel, limits: LIMITS })
+  await held.seat()
+  assert.deepEqual(held.steps, ['open holds s1', 'hold s1 read', 'limits s1', 'record s1', 'brief s1', 'expose s1'])
+  const plain = await seating({ hold: heldAtLevel })
+  await plain.seat()
+  assert.deepEqual(plain.steps, ['open holds s1', 'hold s1 read', 'record s1', 'brief s1', 'expose s1'], 'a Seat with no limits to hold sets nothing more')
+})
+
+test('a Seat whose limits cannot be held at all is refused and closed too, with what went wrong said', async () => {
+  const { steps, seat } = await seating({ hold: heldAtLevel, limits: LIMITS, holdLimits: () => new Error('the agent went away') })
+  await assert.rejects(seat(), (error: unknown) => {
+    assert.ok(error instanceof SeatRefusedError)
+    assert.deepEqual(error.wireData.candidates.map((one) => one.reason), [{ kind: 'unheld', level: 'read', detail: 'Its limits could not be held: the agent went away', required: true }])
+    return true
+  })
+  assert.deepEqual(steps, ['open holds s1', 'hold s1 read', 'limits s1', 'discard s1'])
+})
+
+test('a Seat whose level is not held is refused for its level before its limits are asked of it again', async () => {
+  const { steps, seat } = await seating({ hold: (level) => ({ ceiling: { level, hold: 'asked' }, how: null, why: 'Sandbox reads back as Full access, not Read only' }), limits: LIMITS, holdLimits: () => 'It may also change /x.' })
+  await assert.rejects(seat(), (error: unknown) => {
+    assert.ok(error instanceof SeatRefusedError)
+    assert.deepEqual(error.wireData.candidates.map((one) => one.reason), [{ kind: 'unheld', level: 'read', detail: 'Sandbox reads back as Full access, not Read only', required: true }])
+    return true
+  })
+  assert.deepEqual(steps, ['open holds s1', 'hold s1 read', 'discard s1'], 'its limits are not asked of a seat that is already refused for its level')
 })
 
 test('durability failure closes provisional seat', async () => {
