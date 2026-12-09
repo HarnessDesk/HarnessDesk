@@ -3138,9 +3138,15 @@ export class Host {
                 check()
                 await this.#ensureStarted(target, check)
                 check()
+                // Folders the caller named are told apart from the project's own before the conversation opens, as the direct
+                // path does, and from what the caller sent: what `#withProjectRoots` adds below is never taken for theirs.
+                const askedRoots = options.workspaceRoots?.length ? (await this.#askedRoots(options.workspaceRoots, options.cwd)).length : 0
+                check()
                 selected = await this.#withProjectRoots(target, 'resumeSession', session, options) ?? options
                 check()
-                return await start()
+                const live = await start()
+                if (askedRoots) this.#noteAskedFolders(id, live.id)
+                return live
               }, session),
               () => Reflect.apply(member, target, [session, selected, owner]) as import('@harnessdesk/protocol').RuntimeResumeAttempt,
             )
@@ -3205,6 +3211,9 @@ export class Host {
               // A branch of a restricted conversation is restricted as it is: an agent may give it what its source held, which
               // the host cannot tell from what a caller asked for, and so fails closed.
               const branchOfRestricted = key === 'forkSession' && this.#sessionIndex.conversations.restricted({ runtime: id, sessionId: makeSessionId(String(args[0])) })
+              // And a branch of one whose folders a caller asked for holds what its source held, which includes them, so its
+              // folders are as much a caller's: what is said of them is what is said of its source's.
+              const branchOfAsked = key === 'forkSession' && this.#sessionIndex.conversations.hasAskedFolders({ runtime: id, sessionId: makeSessionId(String(args[0])) })
               // A conversation read, opened again, or branched from another, is told the folders it holds as a new one is told its
               // project's repositories. That is after the caller's own folders were judged, so what is added here is never
               // taken for theirs.
@@ -3225,9 +3234,10 @@ export class Host {
               const result = await Reflect.apply(member, target, args)
               const creation = requested()
               if (branchOfRestricted || (creation && (creation.route || creation.ephemeral || creation.requestedCeiling || creation.attachments || creation.runtimeServers ||
-                  creation.environment || askedRoots))) {
+                  creation.environment))) {
                 this.#sessionIndex.conversations.restrict(id, (result as AgentSession).id)
               }
+              if (askedRoots || branchOfAsked) this.#noteAskedFolders(id, (result as AgentSession).id)
               if (held) {
                 const live = result as AgentSession
                 if (!held.has(live.id)) {
@@ -7936,6 +7946,17 @@ export class Host {
   }
 
   /**
+   * Writes down that a caller named folders for a conversation, whichever way it was opened. Such a conversation is
+   * restricted, as it is for an option the host keeps for it; and what is said of its folders is no project's to say, which
+   * is the mark of its own that `#toldRoots` reads: `restricted` is written for other reasons as well (a route, a ceiling,
+   * attachments, runtime servers, an environment, an ephemeral run), and none of them says whose its folders are.
+   */
+  #noteAskedFolders(runtime: RuntimeId, session: SessionId): void {
+    this.#sessionIndex.conversations.restrict(runtime, session)
+    this.#sessionIndex.conversations.noteAskedFolders(runtime, session)
+  }
+
+  /**
    * The folders a conversation is given beyond its working one when it is read, opened again or branched, as the options
    * that carry them (`#toldRoots` for an agent that holds only the folders it is told, `#keptRoots` for one that keeps
    * what it was given).
@@ -7968,16 +7989,21 @@ export class Host {
    * handle over, so that opening it is one load and the agent holds what it was told.
    *
    * What the list is:
-   * - an ordinary conversation, the folders its project links as a creation reads them (`projectRootsWith`) with the
-   *   folders it holds that a person kept, so that a repository unlinked since is taken back;
-   * - a Team's or a Seat's conversation, and one whose folders a caller asked for, what the host knows it holds, which is
-   *   its record's word of what its agent was last told: the project says nothing of what a caller or a Team chose;
+   * - an ordinary conversation, and one that is restricted for a reason that says nothing of its folders (a route, a
+   *   ceiling, attachments, runtime servers, an environment, an ephemeral run), the folders its project links as a creation
+   *   reads them (`projectRootsWith`) with the folders it holds that a person kept, so that a repository unlinked since is
+   *   taken back: it was given its project's links when it was created, and the project is the one to say them again;
+   * - a Team's or a Seat's conversation, and one whose folders a caller asked for (`hasAskedFolders`, which `restricted` is
+   *   not), what the host knows it holds, which is its record's word of what its agent was last told: the project says
+   *   nothing of what a caller or a Team chose;
    * - where the project could not be read to the end, what could be read and all that the conversation held: nothing is
    *   taken for what the disk would not say.
    * Where the host holds no record of the conversation, because it has not held it since it started, it knows nothing of
    * what the agent was told. Nothing is persisted of that but whether a caller asked for folders, so a Team's, a Seat's
    * or such a conversation is handed its working folder alone: fewer folders than it may have held, never more, until
-   * it is given others again. An ordinary one is handed what its project links, which is what it was given.
+   * it is given others again. An ordinary one, and one restricted for another reason, is handed what its project links,
+   * which is what it was given. Where whether a caller asked cannot be read, the open names no list at all, which an agent
+   * that holds only what it is told reads as none: fewer, never more.
    * docs/decisions.md ("A conversation in a project carries its linked repositories") has the whole of it.
    */
   async #toldRoots(runtime: RuntimeId, key: 'readSession' | 'resumeSession' | 'forkSession', session: SessionId,
@@ -7989,8 +8015,8 @@ export class Host {
     if (!cwd) return options
     // What the conversation holds beyond the folder it is in, as its handle last said it: what the agent was last told.
     const held = extraRoots(known?.session.settings?.workspaceRoots, known?.session.cwd ?? cwd)
-    const restricted = this.#sessionIndex.conversations.restricted({ runtime, sessionId: session })
-    if (this.#indexTeamOf(runtime, session) || this.#evidence.seats.latestOf(runtime, session) || restricted) {
+    const asked = this.#sessionIndex.conversations.hasAskedFolders({ runtime, sessionId: session })
+    if (this.#indexTeamOf(runtime, session) || this.#evidence.seats.latestOf(runtime, session) || asked) {
       return { ...options, workspaceRoots: [...new Set([cwd, ...held])] }
     }
     const realPath = (path: string) => this.#realPath(path)
@@ -8011,8 +8037,8 @@ export class Host {
    * linked now, an agent that keeps what it held is told what it holds less what the host gave it, which takes a
    * repository unlinked since away and leaves a folder the person added; where the project could not be read to the end,
    * nothing is taken. Where the host states no folders the agent is left as it is, which is what such an agent does with a
-   * list it is not sent. A Team's, a Seat's, and an opened-again conversation whose folders a caller asked for are not the
-   * project's to say.
+   * list it is not sent. A Team's, a Seat's, and an opened-again restricted conversation (one a caller asked folders for, or
+   * one that carries an option the host keeps for it) are left as they are.
    */
   async #keptRoots(runtime: RuntimeId, key: 'resumeSession' | 'forkSession', session: SessionId,
     options: Partial<SessionOptions> | undefined): Promise<Partial<SessionOptions> | undefined> {

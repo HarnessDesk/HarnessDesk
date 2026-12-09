@@ -7268,17 +7268,27 @@ omitted field; an agent that did not declare it is sent nothing.
 
 What the list is:
 
-- **An ordinary conversation:** the links its project has now, read as a
-  creation reads them, with the folders it holds that a person kept (not one the
-  host remembers giving, and not one the project still links). A repository
-  unlinked since is taken back by leaving it out, and one linked since is given.
-- **A Seat, or a conversation of a Team, and one started under a route, as an
-  ephemeral run, with a ceiling, attachments, runtime servers or an environment,
-  or with folders its caller asked for (a restricted one):** what the host
-  knows it holds, which is what its agent was last told, as its handle reports
-  it. The project says nothing of what a caller or a Team chose, so the host
-  gives such a conversation nothing and takes nothing from it. A branch of a
-  restricted conversation is restricted as it is.
+- **An ordinary conversation, and one that is restricted for a reason that says
+  nothing of its folders** (started under a route, as an ephemeral run, with a
+  ceiling, attachments, runtime servers or an environment): the links its project
+  has now, read as a creation reads them, with the folders it holds that a person
+  kept (not one the host remembers giving, and not one the project still links).
+  A repository unlinked since is taken back by leaving it out, and one linked
+  since is given. Such a conversation was given its project's links when it was
+  created, as any is, so the project is the one to say them again: it is
+  restricted so that another agent is not handed what carries the option, and
+  that says nothing of whose its folders are.
+- **A Seat, or a conversation of a Team, and one a caller asked folders for:**
+  what the host knows it holds, which is what its agent was last told, as its
+  handle reports it. A caller asks for folders by naming some beyond what the
+  project links, when it starts a conversation, reopens one or branches one;
+  naming the working folder alone, or exactly the project's links, asks for
+  nothing, so the project's links go on being the project's to give and to take
+  back. The project says nothing of what a caller or a Team chose, so the host
+  gives such a conversation nothing and takes nothing from it. A branch of one a
+  caller asked folders for is one too, since it holds what its source held; a
+  branch of a conversation that is restricted for another reason is restricted
+  as it is, and is not.
 - **Folders a caller names** when it reopens or branches a conversation are the
   list, as they came, and nothing is added to them.
 - **A branch** is told its own list, as a new conversation is, and the load of
@@ -7310,16 +7320,29 @@ the handle names is not the project's until that judgement says so.
 
 What the host cannot tell is bounded by one rule, **fewer folders, never more.**
 It saves nothing of what an agent was told except whether a caller asked for
-folders (the restricted mark), so after a host restart:
+folders, which is a mark of its own and not the restricted one: a conversation is
+restricted for a route, a ceiling, attachments, runtime servers, an environment
+and an ephemeral run as well, and none of them says whose its folders are. So
+after a host restart:
 
-- an ordinary conversation is told what its project links, which is what it was
-  given. A folder a person kept beyond that is not told, since nothing holds it
-  now: a narrowing the person undoes by adding the folder again;
-- a Seat's, a Team's or a restricted conversation is told its working folder
-  alone. The host has no word of what it held, and the project's links are not
-  its to give. It holds the folder alone until it is given others;
+- an ordinary conversation, and one restricted for one of those other reasons, is
+  told what its project links, which is what it was given. A folder a person kept
+  beyond that is not told, since nothing holds it now: a narrowing the person
+  undoes by adding the folder again;
+- a Seat's, a Team's or a conversation a caller asked folders for is told its
+  working folder alone. The host has no word of what it held, and the project's
+  links are not its to give. It holds the folder alone until it is given others;
 - where the project cannot be read to the end, only what could be read of it is
-  told, since nothing is known of what the conversation held to add to it.
+  told, since nothing is known of what the conversation held to add to it. Where
+  the mark itself cannot be read, no list is stated, which such an agent reads as
+  none: fewer folders, never more.
+
+A conversation saved before the mark existed carries a restriction that cannot say
+why it was written, so each one is read as one a caller asked folders for (the
+fail-closed reading), because the other would give it the project's links on the
+strength of a guess, and what it costs is only that a route conversation from
+before stays at its working folder, as the host told it then, until a caller
+names its folders again.
 
 A repository that holds the project's own folder, a home folder of dotfiles or a
 monorepo the project is one folder of, is refused when the link is saved. It lies

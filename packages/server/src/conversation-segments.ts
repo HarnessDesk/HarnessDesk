@@ -55,6 +55,20 @@ export class ConversationSegments {
     return !!this.db.prepare('SELECT 1 FROM conversation_restrictions WHERE runtime=? AND id=?').get(at.runtime, at.sessionId)
   }
 
+  /**
+   * That a caller named folders for the conversation, or for the one it was branched from: folders beyond what its project
+   * links. `restricted` is written for other reasons as well (a route, a ceiling, attachments, runtime servers, an
+   * environment, an ephemeral run), so it does not say whose the conversation's folders are; this does. A conversation
+   * marked here is restricted too: the host writes both together (`Host#noteAskedFolders`).
+   */
+  noteAskedFolders(runtime: RuntimeId, sessionId: SessionId): void {
+    this.db.prepare('INSERT OR IGNORE INTO conversation_asked_folders(runtime,id) VALUES(?,?)').run(runtime, sessionId)
+  }
+
+  hasAskedFolders(at: Address): boolean {
+    return !!this.db.prepare('SELECT 1 FROM conversation_asked_folders WHERE runtime=? AND id=?').get(at.runtime, at.sessionId)
+  }
+
   assertActive(at: Address): void {
     const member = this.#member.get(at.runtime, at.sessionId)
     if (!member) return

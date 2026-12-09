@@ -468,9 +468,11 @@ sample.
   the folders it is told (`workspaceRootsOnlyTold`) is told the complete list at
   every read, reopen and branch, by the host (`Host#withProjectRoots`): the
   links of the conversation's project with the folders a person kept, or, for a
-  Seat's, a Team's or a restricted conversation, what the host knows it holds,
-  which is its working folder alone once the host has restarted (fewer folders,
-  never more). A window's read and the resume that follows it name the same list,
+  Seat's, a Team's or a conversation a caller asked folders for, what the host
+  knows it holds, which is its working folder alone once the host has restarted
+  (fewer folders, never more). A conversation restricted for another reason (a
+  route, a ceiling, an ephemeral run) is not one a caller asked folders for, and
+  is told its project's links as any is. A window's read and the resume that follows it name the same list,
   so the resume takes the read's handle over and the conversation is loaded
   once; a list that differs loads it again. The handle reports only what the
   agent was last sent, so the settings a window reads, the switch check and the
