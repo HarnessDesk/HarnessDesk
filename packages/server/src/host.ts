@@ -1637,7 +1637,7 @@ export class Host {
           return seat?.board && project ? this.#evidence.store.generationFor(project, seat.board) : undefined
         },
         mergeFence: (scope, target) => {
-          if (!scope.runtime || !scope.sessionId || this.#ceilingOf(scope.runtime, scope.sessionId)?.level !== 'merge') return null
+          if (!scope.runtime || !scope.sessionId || !this.#holdsMerge(scope.runtime, scope.sessionId)) return null
           const kept = this.#evidence.seats.latestKeptOf(scope.runtime, scope.sessionId)
           if (!kept?.board || kept.closed || kept.restored) return null
           const cards = this.#team.stateFor(kept.board).intents.filter(card => card.state === 'claimed' &&
@@ -1645,7 +1645,7 @@ export class Host {
           return cards.length === 1 ? JSON.stringify([kept.id, kept.board, cards[0]!.id]) : null
         },
         mergeAuthority: async (scope, target) => {
-          if (!scope.runtime || !scope.sessionId || this.#ceilingOf(scope.runtime, scope.sessionId)?.level !== 'merge') return null
+          if (!scope.runtime || !scope.sessionId || !this.#holdsMerge(scope.runtime, scope.sessionId)) return null
           const kept = this.#evidence.seats.latestKeptOf(scope.runtime, scope.sessionId)
           if (!kept?.board || kept.closed || kept.restored) return null
           const matching = this.#team.stateFor(kept.board).intents.filter(card => card.state === 'claimed' &&
@@ -1657,10 +1657,10 @@ export class Host {
           const current = this.#team.stateFor(kept.board).intents.find(card => card.id === matching[0]!.id)
           return stillKept?.id === kept.id && !stillKept.closed && !stillKept.restored && current?.state === 'claimed' &&
             current.claim?.runtime === scope.runtime && current.claim?.sessionId === scope.sessionId &&
-            this.#ceilingOf(scope.runtime, scope.sessionId)?.level === 'merge' ? authority : null
+            this.#holdsMerge(scope.runtime, scope.sessionId) ? authority : null
         },
         mergeStep: (scope, target) => {
-          if (!scope.runtime || !scope.sessionId || this.#ceilingOf(scope.runtime, scope.sessionId)?.level !== 'merge') return false
+          if (!scope.runtime || !scope.sessionId || !this.#holdsMerge(scope.runtime, scope.sessionId)) return false
           const kept = this.#evidence.seats.latestKeptOf(scope.runtime, scope.sessionId)
           if (!kept?.board) return false
           return this.#team.stateFor(kept.board).intents.some(card => card.state === 'claimed' &&
@@ -9694,13 +9694,20 @@ export class Host {
 
   /**
    * Whether the Seat of any conversation of this runtime carries a grant, as `#seatGrantOf` reads each: the conversations the
-   * registry holds, live or not, and those the ledger has a Seat line for, which the desk may not hold at all.
+   * registry holds, live or not, and those the ledger has a Seat line for, which the desk may not hold at all. A Seat the desk
+   * has let go (its line is closed: its conversation was deleted, or the seating that kept it ended) is history, and what it
+   * carried is no grant stored here: it limits no conversation of anyone, so it does not make an unplaced one pending. That
+   * conversation, if the desk still holds it, is held to the Seat's grant all the same (`#seatGrantOf` does not ask).
+   * A Seat passed over leaves the registry with its conversation, and never had a line to read.
    */
   #anySeatGrant(runtime: string): boolean {
     const ids = new Set<string>()
     for (const record of this.registry.all()) if (String(record.session.runtime) === runtime) ids.add(String(record.session.id))
     for (const seat of this.#evidence.seats.all()) if (seat.session.runtime === runtime) ids.add(seat.session.sessionId)
-    for (const id of ids) if (this.#seatGrantOf(runtime, id)?.grant) return true
+    for (const id of ids) {
+      if (this.#evidence.seats.latestKeptOf(runtime, id)?.closed) continue
+      if (this.#seatGrantOf(runtime, id)?.grant) return true
+    }
     return false
   }
 
@@ -10167,6 +10174,18 @@ export class Host {
     const held = resolution.kind === 'pending' ? openedGrant(this.#grantPort, at) : resolution.kind === 'grant' ? resolution : null
     if (held === null || held.grant.level === 'any') return null
     return { level: held.grant.level, hold: this.#levelHoldOf(runtime, sessionId, held.source, held.grant.level) }
+  }
+
+  /**
+   * Whether the merge checks (`mergeFence`, `mergeAuthority`, `mergeStep`) may take this conversation for a merger: it is held at
+   * `merge` by the grant it resolves to, and only by that. A chain that cannot be read to its top (`pending`) is not one: what
+   * lies above may lower the level, and a merge cannot be taken back. `#ceilingOf` still answers a Seat, a Flow seat or a
+   * consult with what it was opened with when its chain reads pending, which is for the gate's other levels, and is read
+   * nowhere here.
+   */
+  #holdsMerge(runtime: string, sessionId: string): boolean {
+    const resolution = resolveGrant(this.#grantPort, { runtime, sessionId })
+    return resolution.kind === 'grant' && resolution.grant.level === 'merge'
   }
 
   /**

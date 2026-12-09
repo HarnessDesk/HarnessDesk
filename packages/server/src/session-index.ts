@@ -574,6 +574,8 @@ export class SessionIndex {
   deleted(runtime: RuntimeId, id: SessionId): void {
     this.setPinned(runtime, id, false)
     this.forgetStartCommit(runtime, id)
+    // What limited the conversation, and the helpers it started, are gone with it: a removal keeps them, as it can be undone.
+    this.conversations.forget(runtime, id)
   }
 
   /** IDs the desk knew before asking an adapter to allocate a new conversation, including hidden history. */

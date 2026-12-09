@@ -110,6 +110,20 @@ export class ConversationSegments {
     return row ? { runtime: row.parent_runtime as RuntimeId, sessionId: row.parent_id as SessionId } : null
   }
 
+  /**
+   * A conversation that is gone takes with it the grant stored for it and every helper edge it is on: the edge to its own
+   * parent, and the edges of the helpers it started. What is stored in a runtime is then what conversations that still exist
+   * hold, so a grant that outlived its conversation cannot go on making every chain cut short, and every conversation nobody
+   * placed, read as pending. Only the grant and the edges of this one runtime and id: the same id on another runtime is
+   * another conversation. A conversation that is only removed keeps both, as it can be opened again with its limits.
+   */
+  forget(runtime: RuntimeId, id: SessionId): void {
+    transaction(this.db, () => {
+      this.db.prepare('DELETE FROM conversation_grants WHERE runtime=? AND id=?').run(runtime, id)
+      this.db.prepare('DELETE FROM conversation_parents WHERE (runtime=? AND id=?) OR (parent_runtime=? AND parent_id=?)').run(runtime, id, runtime, id)
+    })
+  }
+
   assertActive(at: Address): void {
     const member = this.#member.get(at.runtime, at.sessionId)
     if (!member) return

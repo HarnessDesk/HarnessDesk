@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict'
 import { mkdir, realpath, symlink, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, relative } from 'node:path'
+import type { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
 
-import { NO_LIMITS, UNREADABLE_GRANT, grantOfCeiling, itemId, sessionId, type AgentEvent, type CapabilityGrant, type GrantView, type SeatCeiling, type SessionId, type UserContent } from '@harnessdesk/protocol'
+import { NO_LIMITS, UNREADABLE_GRANT, grantOfCeiling, itemId, sessionId, type AgentEvent, type CapabilityGrant, type FlowSeatRecord, type GrantView, type SeatCeiling, type SessionId, type UserContent } from '@harnessdesk/protocol'
 
 import { EvidenceStore } from '../src/evidence/store.js'
+import type { ForgePort } from '../src/forge.js'
 import { openSessionDatabase } from '../src/session-database.js'
 import { FakeRuntime, FAKE_RUNTIME_ID } from './fixtures/fake-runtime.js'
 import { Client, halt, start, stop, until, type Harness } from './fixtures/harness.js'
@@ -176,6 +178,8 @@ const ledgerSeat = (id: string, over: Record<string, unknown> = {}) => ({
 
 interface Written {
   readonly seats?: ReadonlyArray<ReturnType<typeof ledgerSeat>>
+  /** The conversations of `seats` whose Seat the desk then let go: it stays on the ledger, closed, as history. */
+  readonly closings?: readonly string[]
   readonly edges?: ReadonlyArray<readonly [child: string, parent: string]>
   readonly rows?: ReadonlyArray<readonly [id: string, body: string]>
 }
@@ -184,6 +188,9 @@ interface Written {
 const deskWith = async (t: TestContext, stored: Written & { readonly stateDir?: string }) => {
   const stateDir = stored.stateDir ?? tempDir('grant-desk-')
   if (stored.seats?.length) await new EvidenceStore(join(stateDir, 'evidence')).append('/work/repo', 'seats', [...stored.seats])
+  if (stored.closings?.length) {
+    await new EvidenceStore(join(stateDir, 'evidence')).append('/work/repo', 'seats', stored.closings.map((id) => ({ type: 'seat-closed' as const, closing: { seat: `seat-${id}`, at: 2, why: 'deleted' } })))
+  }
   const db = openSessionDatabase(join(stateDir, 'sessions.sqlite'))
   try {
     for (const [child, parent] of stored.edges ?? []) db.prepare('INSERT INTO conversation_parents(runtime,id,parent_runtime,parent_id) VALUES(?,?,?,?)').run('fake', child, 'fake', parent)
@@ -801,4 +808,138 @@ test('session/grant says a grant can be changed only where session/grant/set wou
   assert.equal((await view(String(chat.id))).editable, true, 'a chat the desk holds')
   const set = await view.host.call('session/grant/set', { runtime: FAKE_RUNTIME_ID, sessionId: chat.id, grant: { ...NO_LIMITS, level: 'edit', write: [work] } })
   assert.equal(set.editable, true, 'and one it holds a grant of the person\'s for')
+})
+
+/** The index as the desk leaves it on disk, read beside the desk that holds it open. */
+const indexOf = <T>(stateDir: string, read: (db: DatabaseSync) => T): T => {
+  const db = openSessionDatabase(join(stateDir, 'sessions.sqlite'))
+  try { return read(db) } finally { db.close() }
+}
+const storedRows = (stateDir: string) => indexOf(stateDir, (db) => db.prepare('SELECT id FROM conversation_grants ORDER BY id').all().map((row) => String(row.id)))
+const storedEdges = (stateDir: string) => indexOf(stateDir, (db) => db.prepare('SELECT id,parent_id FROM conversation_parents ORDER BY id').all().map((row) => `${String(row.id)}>${String(row.parent_id)}`))
+
+test('a conversation that is deleted takes its stored grant and the helper edges it was on with it, as the helper and as the parent, and nothing of any other conversation', async (t) => {
+  const stateDir = tempDir('grant-forget-')
+  const desk = await deskWith(t, { stateDir })
+  const work = await realpath(tempDir('grant-forget-work-'))
+  const open = () => desk.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
+  const [parent, other] = [await open(), await open()]
+  const grant: CapabilityGrant = { ...NO_LIMITS, level: 'edit', write: [work] }
+  for (const chat of [parent, other]) await desk.host.call('session/grant/set', { runtime: FAKE_RUNTIME_ID, sessionId: chat.id, grant })
+  // Each reports a helper, which the agent announces afterwards, as an agent announces what it started: the edge is written when
+  // the helper is reported, while nothing holds it, and the helper is a conversation the desk holds from its announcement.
+  for (const [chat, helper] of [[parent, 'helper-of-parent'], [other, 'helper-of-other']] as const) {
+    await desk.host.call('turn/send', { runtime: FAKE_RUNTIME_ID, sessionId: chat.id, input: typed('Start a helper') })
+    const turn = desk.host.registry.get(FAKE_RUNTIME_ID, chat.id)?.session.turns.at(-1)
+    assert.ok(turn)
+    desk.runtime.emit({
+      type: 'item/completed', sessionId: chat.id, turnId: turn.id,
+      item: { id: itemId(`spawn-${helper}`), type: 'subagent', action: 'spawn', status: 'completed', members: [{ sessionId: helper }] },
+    })
+    await until(() => storedEdges(stateDir).some((edge) => edge.startsWith(`${helper}>`)), 5_000, 'the helper\'s edge to be written')
+    await announced(desk, helper, work)
+  }
+  const [parentId, otherId] = [String(parent.id), String(other.id)]
+  assert.deepEqual(storedRows(stateDir), [parentId, otherId].sort())
+  assert.deepEqual(storedEdges(stateDir), [`helper-of-other>${otherId}`, `helper-of-parent>${parentId}`])
+  await desk.host.call('session/delete', { runtime: FAKE_RUNTIME_ID, sessionId: parent.id })
+  assert.deepEqual(storedRows(stateDir), [otherId], 'the grant of the conversation that was deleted is gone, and the other\'s is not')
+  assert.deepEqual(storedEdges(stateDir), [`helper-of-other>${otherId}`], 'and so is the edge of the helper it started, whose parent is gone')
+  await desk.host.call('session/delete', { runtime: FAKE_RUNTIME_ID, sessionId: sessionId('helper-of-other') })
+  assert.deepEqual(storedEdges(stateDir), [], 'and the edge a deleted helper was on, which is the helper\'s own')
+  assert.deepEqual(storedRows(stateDir), [otherId], 'a helper that is deleted leaves its parent\'s grant alone')
+})
+
+test('a deleted conversation stops making the conversations nobody placed pending; one that is only removed does not, because it can be opened again with its limits', async (t) => {
+  for (const how of ['removed', 'deleted'] as const) {
+    const desk = await deskWith(t, {})
+    const work = await realpath(tempDir(`grant-${how}-stored-`))
+    const chat = await desk.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
+    const at = { runtime: FAKE_RUNTIME_ID, sessionId: chat.id }
+    await desk.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, level: 'edit', write: [work] } })
+    assert.deepEqual(await desk('ghost-1'), PENDING, `${how}: a grant is stored in the runtime, and a conversation nobody placed may be under it`)
+    if (how === 'removed') await desk.host.call('session/remove', { ...at, removed: true })
+    else await desk.host.call('session/delete', at)
+    if (how === 'deleted') {
+      assert.deepEqual(await desk('ghost-1'), UNHELD, 'what a conversation that is gone stored is not stored any more')
+      continue
+    }
+    assert.deepEqual(await desk('ghost-1'), PENDING, 'a removed conversation can still be opened again, so what it stored stays stored')
+    await desk.host.call('session/remove', { ...at, removed: false })
+    assert.equal((await desk(String(chat.id))).source, 'person', 'and it comes back with the grant it had')
+  }
+})
+
+test('a Seat the desk let go carries a grant nobody is held to any more: it stops making the conversations nobody placed pending, and its own conversation keeps the limits it was opened with', async (t) => {
+  const open = await deskWith(t, { seats: [ledgerSeat('flow-narrowed', { grant: narrowed })] })
+  assert.deepEqual(await open('ghost-1'), PENDING, 'a Seat that carries a grant is a grant stored in the runtime')
+  const closed = await deskWith(t, { seats: [ledgerSeat('flow-narrowed', { grant: narrowed })], closings: ['flow-narrowed'] })
+  assert.deepEqual(await closed('ghost-1'), UNHELD, 'a Seat the desk let go is history')
+  assert.deepEqual(await closed('flow-narrowed'), seatView(narrowed), 'and the conversation it was opened on is held to it as ever')
+})
+
+test('a Seat the desk held and passed over carries no grant any more: its record is out of the registry, and what it carried stops making the conversations nobody placed pending', async (t) => {
+  const desk = await deskWith(t, {})
+  const work = await realpath(tempDir('grant-passed-over-'))
+  await announcedSeat(desk, 'seat-passed-over', work, { grant: narrowed })
+  assert.deepEqual(await desk('ghost-1'), PENDING, 'a Seat the registry holds with a grant is a grant stored in the runtime')
+  // What `#discardSeat` does to a conversation the seating opened and passed over.
+  desk.host.registry.delete(FAKE_RUNTIME_ID, sessionId('seat-passed-over'))
+  assert.deepEqual(await desk('ghost-1'), UNHELD)
+})
+
+/** The three checks the Git plugin's `pr_merge` asks of the host before it merges, reached where the forge plane keeps its port. */
+const mergeChecksOf = (desk: Desk) => (desk.host.forgePlane as unknown as { readonly port: Required<Pick<ForgePort, 'mergeFence' | 'mergeAuthority' | 'mergeStep'>> }).port
+const MERGE_TARGET = { repository: 'acme/widgets', number: 7, head: 'a'.repeat(40) }
+const MERGE_BINDING = { ...MERGE_TARGET, baseRef: 'main', baseTip: 'b'.repeat(40) }
+
+test('a merge step is not admitted to a Seat or a Flow seat held at merge while what lies above it cannot be read: a merge cannot be taken back, and a grant above it may narrow it', async (t) => {
+  const work = await realpath(tempDir('grant-merge-'))
+  for (const kind of ['an Agent Seat', 'a Flow seat'] as const) {
+    // The merger's chain runs into a conversation nothing holds, which a grant stored elsewhere in the runtime may sit above.
+    const desk = await deskWith(t, {
+      seats: [ledgerSeat('merger-1', { board: 'room-1', ceiling: { level: 'merge', hold: 'asked' }, standing: { kind: 'ceiling', level: 'merge' } })],
+      edges: [['merger-1', 'ghost-parent']],
+    })
+    if (kind === 'an Agent Seat') await announcedSeat(desk, 'merger-1', work, { ceiling: { level: 'merge', hold: 'held' } })
+    else await announced(desk, 'merger-1', work)
+    const chat = await desk.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
+    const store = (grant: CapabilityGrant | null) => desk.host.call('session/grant/set', { runtime: FAKE_RUNTIME_ID, sessionId: chat.id, grant })
+    // What the Flow side says of the merger, which is no part of what these checks decide: the card is its own, and a merge step.
+    const team = desk.host.teamPlane as unknown as Record<string, unknown>
+    const flows = desk.host.flowsPlane as unknown as Record<string, unknown>
+    const seatOf = desk.host.flowsPlane.seatOf.bind(desk.host.flowsPlane)
+    let asked = 0
+    team['stateFor'] = () => ({ intents: [{ id: 1, state: 'claimed', claim: { runtime: FAKE_RUNTIME_ID, sessionId: 'merger-1' } }] })
+    flows['isMergeStep'] = () => true
+    flows['isGuardedMergeStep'] = () => true
+    flows['mergeAuthority'] = async () => { asked += 1; return MERGE_BINDING }
+    if (kind === 'a Flow seat') flows['seatOf'] = (runtime: string, id: string) => (id === 'merger-1' ? { permission: 'merge' } as unknown as FlowSeatRecord : seatOf(runtime, id))
+    try {
+      const checks = mergeChecksOf(desk)
+      const scope = { runtime: FAKE_RUNTIME_ID, sessionId: 'merger-1' }
+      const decided = async () => ({ fence: checks.mergeFence(scope, MERGE_TARGET), authority: await checks.mergeAuthority(scope, MERGE_TARGET), step: checks.mergeStep(scope, MERGE_TARGET) })
+      // Nothing is stored anywhere in the runtime, so nothing above the merger can narrow it: it is held at merge, and admitted.
+      const before = await decided()
+      assert.equal(typeof before.fence, 'string', `${kind}: the fence is the merger's own`)
+      assert.deepEqual(before.authority, MERGE_BINDING, `${kind}: its authority`)
+      assert.equal(before.step, true, `${kind}: its step`)
+      assert.equal(asked, 1)
+      // A grant is stored: what lies above the merger can no longer be read, so nothing is said of it, and it is no merger.
+      await store({ ...NO_LIMITS, level: 'edit', write: [work] })
+      assert.deepEqual(await desk('merger-1'), PENDING, `${kind}: its resolution is pending`)
+      assert.deepEqual(await decided(), { fence: null, authority: null, step: false }, `${kind}: all three checks refuse it`)
+      assert.equal(asked, 1, `${kind}: the engine is not asked for the authority of a merger that is not held at merge`)
+      // Read again once nothing is stored: the same merger is admitted, so it was what lies above it that refused it.
+      await store(null)
+      assert.equal((await decided()).step, true, `${kind}: admitted again`)
+      // And one that becomes pending while its authority is being read is refused when it is answered: the authority is taken from the engine, which
+      // is awaited, and what the merger is held to is read once more after it.
+      flows['mergeAuthority'] = async () => { asked += 1; await store({ ...NO_LIMITS, level: 'edit', write: [work] }); return MERGE_BINDING }
+      assert.equal(await checks.mergeAuthority(scope, MERGE_TARGET), null, `${kind}: a merger that stopped being held at merge while its authority was read is not given it`)
+    } finally {
+      for (const name of ['stateFor']) delete team[name]
+      for (const name of ['isMergeStep', 'isGuardedMergeStep', 'mergeAuthority', 'seatOf']) delete flows[name]
+    }
+  }
 })

@@ -56,6 +56,28 @@ test('a helper has one parent edge, found by runtime and id together; the first 
   assert.equal(db.prepare('SELECT count(*) AS n FROM conversation_parents').get()?.n, 1)
 })
 
+test('forgetting a conversation removes its grant and every edge it is on, as the helper and as the parent, and nothing of another conversation, on this runtime or another', (t) => {
+  const db = openSessionDatabase(':memory:')
+  t.after(() => db.close())
+  const store = new ConversationSegments(db, () => {})
+  for (const [runtime, id] of [['fake', 's1'], ['fake', 's2'], ['other', 's1']] as const) store.setGrant(address(runtime, id), narrowed, 'person', 1)
+  store.noteParent(address('fake', 'under-s1'), address('fake', 's1'))
+  store.noteParent(address('fake', 's1'), address('fake', 'top'))
+  store.noteParent(address('fake', 'under-s2'), address('fake', 's2'))
+  store.noteParent(address('other', 'under-s1'), address('other', 's1'))
+  store.noteParent(address('other', 's1'), address('other', 'top'))
+  store.forget(runtimeId('fake'), sessionId('s1'))
+  assert.equal(store.grant(address('fake', 's1')), null, 'its grant')
+  assert.equal(store.parentOf(runtimeId('fake'), sessionId('s1')), null, 'the edge it is on as a helper')
+  assert.equal(store.parentOf(runtimeId('fake'), sessionId('under-s1')), null, 'the edge of a helper it was the parent of')
+  assert.notEqual(store.grant(address('fake', 's2')), null, 'another conversation keeps its grant')
+  assert.deepEqual(store.parentOf(runtimeId('fake'), sessionId('under-s2')), address('fake', 's2'), 'and the edge of its helper')
+  assert.notEqual(store.grant(address('other', 's1')), null, 'the same id on another runtime is another conversation')
+  assert.deepEqual(store.parentOf(runtimeId('other'), sessionId('under-s1')), address('other', 's1'))
+  assert.deepEqual(store.parentOf(runtimeId('other'), sessionId('s1')), address('other', 'top'))
+  assert.doesNotThrow(() => store.forget(runtimeId('fake'), sessionId('never-stored')), 'a conversation with nothing stored forgets nothing')
+})
+
 test('an index at schema 15 gains the two tables on opening and keeps what it held', () => {
   const file = join(tempDir('grant-upgrade-'), 'sessions.sqlite')
   const old = openSessionDatabase(file)
