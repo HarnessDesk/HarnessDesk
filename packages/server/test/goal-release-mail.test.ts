@@ -86,9 +86,11 @@ for (const ending of ['saved', 'retry', 'restart'] as const) {
     abort.abort()
     // Removal can renumber the remaining members. Their original addresses still identify distinct Seats.
     const advertisedOther = name(other.scope)
-    const otherWait = await fresh('other Seat', otherNickname)
-    const unknown = await fresh('other name', 'Nobody by that name')
-    const timeout = ending === 'saved' ? await fresh('bounded', target.seat.id, undefined, 1000) : undefined
+    const [otherWait, unknown, timeout] = await Promise.all([
+      fresh('other Seat', otherNickname),
+      fresh('other name', 'Nobody by that name'),
+      ending === 'saved' ? fresh('bounded', target.seat.id, undefined, 1000) : undefined,
+    ])
     await new Promise<void>(resolve => setImmediate(resolve))
     const early = settled, freshEarly = [namedSettled, idSettled], heldState = messages().map(entry => entry.state)
     resumeMail()
