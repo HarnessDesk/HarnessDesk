@@ -81,6 +81,21 @@ export const promptSynthetic = (params: unknown): boolean => {
 const DEFAULT = 'default'
 /** What the default ("Manual") permission mode does not ask about, in the words the composer shows under the modes. */
 export const MANUAL_MODE_NOTE = 'Manual asks before edits and commands that change things. Commands that only read or wait, such as ls, cat or sleep, run without asking.'
+/**
+ * What each permission mode lets Claude Code do without asking, one line each,
+ * shown under the mode in the composer's Permissions menu. Claude Code's own
+ * lines ("Accepts all permissions", "Claude handles permission decisions") said
+ * who decides, not what then happens (blind test round 18). A mode not listed
+ * keeps the agent's own line.
+ */
+export const PERMISSION_MODE_LINES: Readonly<Record<string, string>> = {
+  default: 'Asks before edits and commands that change things.',
+  acceptEdits: 'Edits files without asking; still asks before commands that change things.',
+  plan: 'Reads and plans; changes nothing until you approve the plan.',
+  auto: 'A safety check approves routine actions; risky ones are stopped or come to you.',
+  dontAsk: 'Never asks: runs only what was allowed beforehand and refuses the rest.',
+  bypassPermissions: 'Runs every edit and command without asking.',
+}
 const EFFORT_OPTION_ID = 'effort'
 const AUTOCOMPACT_OPTION_ID = 'autocompact'
 const OUTPUT_STYLE_OPTION_ID = 'output_style'
@@ -1040,7 +1055,9 @@ const decorateSessionOptions = <T extends { configOptions?: SessionConfigOption[
     }
     if (option.id === 'mode' && option.type === 'select') {
       const manual = option.options.some((choice) => 'value' in choice && choice.value === DEFAULT)
-      return { ...option, category: '_permissions', _meta: { ...option._meta,
+      const options = option.options.map((choice) => 'value' in choice && PERMISSION_MODE_LINES[choice.value]
+        ? { ...choice, description: PERMISSION_MODE_LINES[choice.value] } : choice) as typeof option.options
+      return { ...option, options, category: '_permissions', _meta: { ...option._meta,
         harnessdesk: { ...option._meta?.['harnessdesk'] as Record<string, unknown>,
           collaboration: { planValue: 'plan', actValue: option.currentValue === 'plan' ? 'default' : option.currentValue },
           // "Manual" reads as "asks for everything", and Claude Code's default

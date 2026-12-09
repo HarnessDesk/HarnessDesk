@@ -7386,3 +7386,18 @@ path keeps the Team seat ceiling and the switch rule in one place.
 Rule: a phone method that changes what an agent may do refuses any choice with
 `risk`, and reaches the same host method the window uses.
 
+
+## A permission level says under its name what it lets through — 2026-12-09
+
+Menus keep a choice's description on hover (rule 9), and the Permissions
+menu did too. In blind test round 18 a tester read the chip "Auto" without
+knowing it was the permission setting, and the menu's names (Auto, Accept
+edits, Bypass permissions) without knowing what each lets the agent do
+unasked. That is a consequence the label cannot carry, which is what earns a
+visible line, so an ungrouped `_permissions` choice now shows its runtime's
+description under its name, and keeps it as the hover too. A named profile
+(a grouped choice) is the person's own and keeps its words on hover. The
+chip's accessible name and hover open on "Permissions:". The words stay the
+adapter's: the Claude bridge replaces its upstream lines that say who
+decides ("Accepts all permissions") with what then happens
+(`PERMISSION_MODE_LINES`), and every other runtime's lines pass through.

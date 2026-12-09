@@ -176,7 +176,7 @@ it('keeps a separate permission option alongside a permission mode', () => {
   const state = { ...snapshot(), draftOptions: [permission, permissionMode] }
   const store = { subscribe: () => () => {}, getSnapshot: () => state } as unknown as AppStore
   act(() => root.render(<StoreProvider store={store}><PermissionControl /></StoreProvider>))
-  expect(container.querySelector('[title^="Permissions — what the runtime may do"]')?.textContent).toContain('Ask first')
+  expect(container.querySelector('[title^="Permissions: Ask first"]')?.textContent).toContain('Ask first')
 })
 
 it('shows a single declared mode as a fact instead of opening a one-choice menu', () => {
@@ -207,7 +207,7 @@ it('keeps the ordinary Profile choice explanation in its title', () => {
   expect(none.getAttribute('title')).toBe('Use the ordinary configuration unchanged.')
 })
 
-it('keeps every Permissions description on hover, the risky ones too', () => {
+it('shows every Permissions description under its level and on hover, the risky ones too', () => {
   const permissions = {
     id: 'permissions', label: 'Permissions', category: '_permissions', type: 'select', currentValue: 'workspace',
     choices: [
@@ -221,7 +221,7 @@ it('keeps every Permissions description on hover, the risky ones too', () => {
   const store = { subscribe: () => () => {}, getSnapshot: () => state } as unknown as AppStore
   act(() => root.render(<StoreProvider store={store}><PermissionControl /></StoreProvider>))
   // The chip says on hover what the chosen mode does, before its menu is opened.
-  const chip = container.querySelector<HTMLButtonElement>('[title^="Permissions — Workspace: Can work in this project."]')!
+  const chip = container.querySelector<HTMLButtonElement>('[title^="Permissions: Workspace — Can work in this project."]')!
   expect(chip).not.toBeNull()
   // A pick before the first message is the agent's default from then on.
   expect(chip.title.split('\n')[1]).toBe('New conversations with this agent start on this choice. Settings › New conversations sets it too.')
@@ -231,8 +231,10 @@ it('keeps every Permissions description on hover, the risky ones too', () => {
   expect(menu.querySelector('[data-menu-icon]')).toBeNull()
   const item = (label: string) => [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
     .find(one => one.querySelector('[data-menu-label]')?.textContent?.trim() === label)!
-  for (const label of ['Workspace', 'Full access', 'Never ask', 'Read only']) {
-    expect(item(label).querySelector('[data-menu-hint]')).toBeNull()
+  // Blind test round 18: what each level lets through is a consequence its name cannot carry (rule 9).
+  for (const [label, line] of [['Workspace', 'Can work in this project.'], ['Full access', 'Can make changes anywhere.'],
+    ['Never ask', 'Runs without another question.'], ['Read only', 'Can inspect files without changing them.']]) {
+    expect(item(label!).querySelector('[data-menu-hint]')?.textContent).toBe(line)
   }
   expect(item('Full access').title).toBe('Can make changes anywhere.')
   expect(item('Never ask').title).toBe('Runs without another question.')
@@ -248,7 +250,7 @@ it('says on a running conversation’s chip that its choice stays with it, and w
     <PaneProvider scope={{ paneId: 'slots', view: { kind: 'conversation', session: key }, sessionKey: key }}><PermissionControl /></PaneProvider>
   </StoreProvider>))
   const chip = container.querySelector<HTMLButtonElement>('[data-composer-track="permissions"] button')!
-  expect(chip.getAttribute('aria-label')).toBe('Permissions — Manual')
+  expect(chip.getAttribute('aria-label')).toBe('Permissions: Manual')
   expect(chip.title.split('\n')[1]).toBe('This conversation only. New conversations start on the default in Settings › New conversations, or on what you pick before the first message.')
 })
 

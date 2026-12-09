@@ -445,8 +445,13 @@ const ChoiceRows = ({
               selected={choice.value === option.currentValue}
               label={choiceLabel(option, choice)}
               {...(marked?.has(choice.value) ? { badge: 'Default' } : {})}
-              /* What a choice means is the hover's to say: a menu is a list of names. */
-              {...(choice.description ? { title: choice.description } : {})}
+              /* What a choice means is the hover's to say: a menu is a list of names. A
+                 permission level is the exception (blind test round 18): "Auto" or "Accept
+                 edits" cannot say what the agent then does without asking, a consequence the
+                 label cannot carry (rule 9), so the runtime's line shows under it. A named
+                 profile is the person's own and keeps its words on hover. */
+              {...(choice.description ? (option.category === '_permissions' && !choice.group
+                ? { hint: choice.description, title: choice.description } : { title: choice.description }) : {})}
               disabled={option.disabled || choice.disabled}
               onSelect={() => void (key ? store.setOption(option.id, choice.value, key) : store.setOption(option.id, choice.value))}
             />
@@ -578,8 +583,10 @@ export const PermissionControl = () => {
     : live
       ? 'This conversation only. New conversations start on the default in Settings › New conversations, or on what you pick before the first message.'
       : 'New conversations with this agent start on this choice. Settings › New conversations sets it too.'
-  const what = current && current !== 'Permissions' && meaning ? `Permissions — ${current}: ${meaning}`
-    : folded && current ? `Permissions — ${current} — what the runtime may do` : 'Permissions — what the runtime may do'
+  // Name and hover both open on "Permissions:", so a chip reading only "Auto"
+  // says which setting it is before what it is set to (blind test round 18).
+  const what = current && current !== 'Permissions' && meaning ? `Permissions: ${current} — ${meaning}`
+    : current && current !== 'Permissions' ? `Permissions: ${current} — what the runtime may do` : 'Permissions: what the runtime may do'
 
   return (
     <OptionTrack name="permissions" folded={folded} tight={tight} contentSized={!folded && !tight}>
@@ -587,7 +594,7 @@ export const PermissionControl = () => {
         <OptionPopover
           fullWidth
           tightTrigger={tight}
-          aria-label={`Permissions${current && current !== 'Permissions' ? ` — ${current}` : ''}`}
+          aria-label={`Permissions: ${current && current !== 'Permissions' ? current : 'what the runtime may do'}`}
           title={`${what}\n${origin}`}
           drop="up"
           align="left"

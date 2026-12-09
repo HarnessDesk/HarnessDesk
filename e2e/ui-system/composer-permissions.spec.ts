@@ -27,24 +27,24 @@ for (const theme of ['light', 'dark'] as const) test(`one Permissions slot and s
     expect(await model.evaluateAll(nodes => nodes.every(node => node.scrollWidth <= node.clientWidth))).toBe(true)
   }
   // An agent with no permission control of its own gets the host's approvals choice.
-  await expect(fixture.locator('[data-permissions-agent="Cursor"]').getByRole('button', { name: 'Permissions — Ask me' })).toBeVisible()
+  await expect(fixture.locator('[data-permissions-agent="Cursor"]').getByRole('button', { name: 'Permissions: Ask me' })).toBeVisible()
   const mixed = fixture.locator('[data-permissions-agent="Claude Code"]')
-  await mixed.getByRole('button', { name: 'Permissions — Accept edits' }).click()
+  await mixed.getByRole('button', { name: 'Permissions: Accept edits' }).click()
   await expect(page.getByRole('menuitemradio', { name: 'Plan', exact: true })).toHaveCount(0)
-  // Every mode of this list says what it allows on hover; the row itself carries only the name.
+  // Every mode of this list says what it allows, under its name and on hover (blind test round 18).
   // Manual's line is the runtime's own ("Always ask before making changes"); what it leaves
   // out — read-only commands run without asking — is the adapter's note under the list.
   await expect(page.getByRole('menu').getByText('Manual asks before edits and commands that change things.', { exact: false })).toHaveCount(1)
   for (const line of ['Always ask before making changes', 'Edits files without asking; commands still ask.', 'Decides which actions need your approval.', 'Runs everything without asking.']) {
-    await expect(page.getByRole('menu').getByText(line)).toHaveCount(0)
+    await expect(page.getByRole('menu').locator('[data-menu-hint]').getByText(line, { exact: true })).toHaveCount(1)
     await expect(page.getByRole('menu').locator(`[role="menuitemradio"][title="${line}"]`)).toHaveCount(1)
   }
   await page.getByRole('menuitemradio', { name: /^Manual/ }).click()
-  await expect(mixed.getByRole('button', { name: 'Permissions — Manual' })).toContainText('Manual')
+  await expect(mixed.getByRole('button', { name: 'Permissions: Manual' })).toContainText('Manual')
   await mixed.getByRole('button', { name: 'Collaboration mode — Act' }).click()
   await page.getByRole('menuitemradio', { name: 'Plan', exact: true }).click()
   await expect(mixed.getByRole('button', { name: 'Collaboration mode — Plan' })).toContainText('Plan')
-  await mixed.getByRole('button', { name: 'Permissions — Manual' }).click()
+  await mixed.getByRole('button', { name: 'Permissions: Manual' }).click()
   await expect(page.getByText('plan — Unavailable', { exact: true })).toHaveCount(0)
   await expect(page.getByRole('menuitemradio', { name: /^Manual/ })).toBeChecked()
 })

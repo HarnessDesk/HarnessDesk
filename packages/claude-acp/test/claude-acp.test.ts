@@ -9,7 +9,7 @@ import { scratch } from './scratch.js'
 import { ClaudeAcpAgent } from '@agentclientprotocol/claude-agent-acp'
 import type { CanUseTool } from '@anthropic-ai/claude-agent-sdk'
 import type { SessionNotification } from '@agentclientprotocol/sdk'
-import { HarnessDeskClaudeAgent, MANUAL_MODE_NOTE, captureToolCall, captureStillHolds, recordToolCalls, recordedToolCallFor, withReadGuardAdmission, readCeilingHook, type RecordedToolCall, type ToolCallStore } from '../src/bridge.js'
+import { HarnessDeskClaudeAgent, MANUAL_MODE_NOTE, PERMISSION_MODE_LINES, captureToolCall, captureStillHolds, recordToolCalls, recordedToolCallFor, withReadGuardAdmission, readCeilingHook, type RecordedToolCall, type ToolCallStore } from '../src/bridge.js'
 
 import { AcpRuntime, type AcpAgentConfig } from '@harnessdesk/adapter-acp'
 import { describeAdapterConformance } from '@harnessdesk/adapter-testkit'
@@ -221,6 +221,23 @@ test('the permission modes say that Manual still runs read-only commands without
     const mode = session.options().find((option) => option.id === 'mode')
     assert.ok(mode?.type === 'select' && mode.choices.some((choice) => choice.value === 'default'))
     assert.deepEqual(mode.notes, [MANUAL_MODE_NOTE])
+  } finally {
+    await runtime.dispose()
+  }
+})
+
+// Blind test round 18: each mode says what it lets through, in one line the composer shows under it.
+test('every permission mode carries one line saying what it does without asking', async () => {
+  const runtime = make()
+  await runtime.start()
+  try {
+    const session = await runtime.createSession({ cwd: WORKDIR })
+    const mode = session.options().find((option) => option.id === 'mode')
+    assert.ok(mode?.type === 'select')
+    const known = mode.choices.filter((choice) => choice.value in PERMISSION_MODE_LINES)
+    assert.ok(known.length >= 3)
+    for (const choice of known) assert.equal(choice.description, PERMISSION_MODE_LINES[choice.value])
+    for (const line of Object.values(PERMISSION_MODE_LINES)) assert.ok(!line.includes('\n') && line.length <= 90, line)
   } finally {
     await runtime.dispose()
   }

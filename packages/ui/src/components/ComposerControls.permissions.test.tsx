@@ -91,12 +91,26 @@ const claudeModes = {
     { value: 'bypassPermissions', label: 'Bypass permissions', description: 'Runs everything without asking.', risk: 'high' },
   ],
 } as ConfigOption
-it('names the current mode on the chip and says what each mode allows on hover', () => {
+const labels = (rows: readonly HTMLElement[]) => rows.map(row => row.querySelector('[data-menu-label]')?.textContent ?? row.textContent)
+const hints = (rows: readonly HTMLElement[]) => rows.map(row => row.querySelector('[data-menu-hint]')?.textContent ?? null)
+// Blind test round 18: a chip reading "Auto" did not say it was the permission setting, and the menu named
+// each level without saying what it lets through. The chip opens on "Permissions:", and each level carries
+// its runtime's own line under it (rule 9: a consequence the label cannot carry).
+it('names the setting and the current mode on the chip, and says under each mode what it allows', () => {
   draw(claudeModes)
-  expect(container.querySelector('[data-composer-track="permissions"] button')?.textContent).toContain('Auto')
-  act(() => container.querySelector<HTMLButtonElement>('[data-composer-track="permissions"] button')!.click())
+  const chip = container.querySelector<HTMLButtonElement>('[data-composer-track="permissions"] button')!
+  expect(chip.textContent).toContain('Auto')
+  expect(chip.getAttribute('aria-label')).toBe('Permissions: Auto')
+  expect(chip.title.startsWith('Permissions: Auto — Claude decides which actions need your approval.')).toBe(true)
+  act(() => chip.click())
   const rows = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
-  expect(rows.map(row => row.textContent)).toEqual(['Manual', 'Accept edits', 'Auto', 'Bypass permissions'])
+  expect(labels(rows)).toEqual(['Manual', 'Accept edits', 'Auto', 'Bypass permissions'])
+  expect(hints(rows)).toEqual([
+    'Asks before every edit and command.',
+    'Edits files without asking; commands still ask.',
+    'Claude decides which actions need your approval.',
+    'Runs everything without asking.',
+  ])
   expect(rows.map(row => row.title)).toEqual([
     'Asks before every edit and command.',
     'Edits files without asking; commands still ask.',
@@ -104,11 +118,12 @@ it('names the current mode on the chip and says what each mode allows on hover',
     'Runs everything without asking.',
   ])
 })
-it('keeps the second line off a permission list that is not mode-shaped', () => {
+it('lists every level of a permission list that is not mode-shaped, each with its line', () => {
   draw({ ...claudeModes, collaboration: undefined } as ConfigOption)
   act(() => container.querySelector<HTMLButtonElement>('[data-composer-track="permissions"] button')!.click())
   const rows = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
-  expect(rows.map(row => row.textContent)).toEqual(['Manual', 'Accept edits', 'Plan', 'Auto', 'Bypass permissions'])
+  expect(labels(rows)).toEqual(['Manual', 'Accept edits', 'Plan', 'Auto', 'Bypass permissions'])
+  expect(hints(rows)[2]).toBe('Plans without changing anything.')
 })
 it('does not hang a permission level\'s sentence on Act or Plan', () => {
   draw(claudeModes)
@@ -123,7 +138,7 @@ it('offers the host approvals control in place of the missing-setting placeholde
   act(() => trigger.click())
   const rows = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
   expect(rows).toHaveLength(2)
-  expect(rows.map(row => row.textContent?.trim())).toEqual(['Ask me', 'Allow without asking'])
+  expect(labels(rows).map(one => one?.trim())).toEqual(['Ask me', 'Allow without asking'])
   expect(rows[1]?.closest('[title]')?.getAttribute('title')).toBe('Allows each request once. Questions still come to you.')
   const allow = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(row => row.textContent?.includes('Allow without asking'))!
   await act(async () => allow.click())
@@ -144,13 +159,14 @@ it('shows the project’s remembered Approvals choice on the draft, and only on 
   // An agent's own permission control is never moved by it.
   expect(render(permissionMode)).toContain('Manual')
 })
-it('gives every permission choice the description its agent wrote, on hover', () => {
+it('gives every permission choice the description its agent wrote, under it and on hover', () => {
   draw({ id: 'approvalsReviewer', label: 'Reviewed by', category: '_permissions', type: 'select', currentValue: 'user',
     choices: [{ value: 'user', label: 'You', description: 'Every approval request comes to you, in this window.' },
       { value: 'guardian_subagent', label: 'Guardian sub-agent', description: 'A second agent reads each approval request and answers it in your place.' }] } as ConfigOption)
   act(() => container.querySelector<HTMLButtonElement>('[data-composer-track="permissions"] button')!.click())
-  const guardian = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(row => row.textContent?.trim() === 'Guardian sub-agent')!
+  const guardian = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(row => row.querySelector('[data-menu-label]')?.textContent?.trim() === 'Guardian sub-agent')!
   expect(guardian.closest('[title]')?.getAttribute('title')).toBe('A second agent reads each approval request and answers it in your place.')
+  expect(guardian.querySelector('[data-menu-hint]')?.textContent).toBe('A second agent reads each approval request and answers it in your place.')
 })
 it('names the permission the person moved off its recommendation, not the first one listed', async () => {
   const sandbox = { id: 'permissions', label: 'Sandbox', category: '_permissions', type: 'select', currentValue: ':workspace', recommendedValue: ':workspace',
@@ -170,5 +186,5 @@ it('names the permission the person moved off its recommendation, not the first 
   await choose('permissions', 'Ask for everything')
   expect(setOption).toHaveBeenLastCalledWith('approvals', 'untrusted')
   expect(chip().textContent).toContain('Ask for everything')
-  expect(chip().getAttribute('aria-label')).toBe('Permissions — Ask for everything')
+  expect(chip().getAttribute('aria-label')).toBe('Permissions: Ask for everything')
 })
