@@ -269,6 +269,15 @@ const SessionRow = memo(({
     setDraft(offered.current)
     setRenaming(true)
   }, [summary.title, label])
+  /* Selected once the menu that asked for it has finished closing: the
+     menu's own focus return lands after the box's autofocus and leaves the
+     caret at the end, so typing appended to the name instead of replacing it. */
+  const renameBox = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (!renaming) return
+    const frame = requestAnimationFrame(() => { const box = renameBox.current; if (box) { box.focus({ preventScroll: true }); box.select() } })
+    return () => cancelAnimationFrame(frame)
+  }, [renaming])
   const commitRename = useCallback(() => {
     const title = draft.trim()
     setRenaming(false)
@@ -298,7 +307,7 @@ const SessionRow = memo(({
 
   return <div data-region="session-row" data-virtual-key={virtualKey} data-virtual-index={virtualIndex}
     data-session-key={String(key)} data-virtual-count={virtualCount} onContextMenu={multiSelected && onSelectionMenu ? onSelectionMenu : menu.open}>
-    {renaming ? <LeftColumnRename input={<Input variant="quiet" controlSize="row"
+    {renaming ? <LeftColumnRename input={<Input ref={renameBox} variant="quiet" controlSize="row"
       value={draft} autoFocus onFocus={selectOnFocus} onChange={event => setDraft(event.target.value)} onBlur={commitRename}
       onKeyDown={event => {
         if (event.key === 'Enter') commitRename()
