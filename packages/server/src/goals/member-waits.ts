@@ -80,12 +80,21 @@ export class MemberWaits {
         refusingMail,
         saving: false,
         cleanup: () => signal?.removeEventListener('abort', abort),
-        timer: setTimeout(() => this.#finish(waiting, waiting.saving ? 'still saving the refusal of queued mail' : 'still working'), blockMs),
+        timer: this.deadline(() => this.#finish(waiting, waiting.saving ? 'still saving the refusal of queued mail' : 'still working'), blockMs),
       }
       this.#waits.add(waiting)
       signal?.addEventListener('abort', abort, { once: true })
       if (done) this.#memberDone(waiting, done, saved)
     })
+  }
+
+  /**
+   * Arms one wait's deadline. A method rather than a bare `setTimeout` so a
+   * test can fire a bounded wait as soon as it is armed instead of sleeping
+   * out the real second (goal-release-mail.test.ts).
+   */
+  deadline(fire: () => void, ms: number): ReturnType<typeof setTimeout> {
+    return setTimeout(fire, ms)
   }
 
   ended(member: string, turn: string, reason: string | null): void {
