@@ -1133,19 +1133,32 @@ const useSeatAttachmentsHint = (session: ReturnType<typeof useActiveSession>, se
  * The agents installed on this Mac that the desk has not added yet, each one
  * Add away (the welcome's and Settings › Runtimes' own detection and add).
  * On a draft the one added also starts the draft, since that is why it was
- * pressed; in a conversation it joins the list "Switch this chat to" offers. The
- * menu stays open while it is added, so the row the person pressed turns into
- * the runtime they wanted in place.
+ * pressed. A conversation keeps its agent — every vendor owns its own threads —
+ * so there the row the person pressed turns into **New chat with** the agent
+ * just added: the next step sits where Add was, rather than one submenu away.
+ * The menu stays open while it is added, so either way the row the person
+ * pressed turns into the runtime they wanted in place.
  */
 const InstalledOfferRows = ({ draft }: { draft: boolean }) => {
   const store = useStore()
   const snapshot = useSnapshot()
   const installed = useInstalledAgents(store, snapshot.runtimes)
-  if (installed.offers.length === 0) return null
+  const [added, setAdded] = useState<readonly RuntimeId[]>([])
+  const ready = draft ? [] : added.flatMap((id) => snapshot.runtimes.filter((entry) => entry.id === id))
+  if (installed.offers.length === 0 && ready.length === 0) return null
   return (
     <>
       <MenuSeparator />
-      <MenuLabel>Installed on this Mac, not added yet</MenuLabel>
+      {ready.map((entry) => (
+        <MenuItem
+          key={entry.id}
+          icon={<RuntimeMark runtime={entry} />}
+          label={`New chat with ${entry.presentation.name}`}
+          title="Starts an empty conversation in this project. Nothing from here is carried."
+          onSelect={() => { void store.transport.request('runtime/warm', { runtime: entry.id }).catch(() => {}); void store.newChatWith(entry.id) }}
+        />
+      ))}
+      {installed.offers.length > 0 && <MenuLabel>Installed on this Mac, not added yet</MenuLabel>}
       {installed.offers.map((offer) => (
         <MenuItem
           key={offer.key}
@@ -1160,6 +1173,7 @@ const InstalledOfferRows = ({ draft }: { draft: boolean }) => {
           onSelect={() => {
             if (installed.busy !== null) return
             void installed.add(offer.key).then((added) => {
+              if (added && !draft) setAdded((current) => current.includes(added) ? current : [...current, added])
               if (!draft || !added || store.getSnapshot().activeRuntime === added) return
               void store.selectRuntime(added).then(() => {
                 // As choosing it under Start with: an idle agent loads its draft controls.

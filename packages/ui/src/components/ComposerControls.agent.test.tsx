@@ -402,3 +402,43 @@ it('starts a new chat with another agent, carrying nothing, from a conversation 
   expect(newChatWith).toHaveBeenCalledWith('target')
   expect(handOff).not.toHaveBeenCalled()
 })
+
+it('turns an agent added from a conversation into a New chat with row, in the place Add was pressed', async () => {
+  const current = runtime('current', 'Current', 'The current agent.')
+  const added = runtime('other', 'Other', 'The other agent.')
+  const key = sessionKey('current', 'chat-session')
+  const live = { id: 'chat-session', runtime: 'current', cwd: '/preview/project', status: { type: 'idle' },
+    createdAt: 1, updatedAt: 1, turns: [{ id: 't1', items: [] }], itemsLoaded: true } as unknown as Session
+  let snapshot: AppSnapshot = { ...emptySnapshot(), status: 'open', runtimes: [current], activeRuntime: current.id,
+    activeSessionKey: key, sessions: new Map([[key, live]]) }
+  const listeners = new Set<() => void>()
+  const publish = (next: AppSnapshot) => { snapshot = next; act(() => listeners.forEach(listener => listener())) }
+  const newChatWith = vi.fn(async () => {})
+  const store = {
+    transport: { request: vi.fn(async () => null) },
+    subscribe: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener) },
+    getSnapshot: () => snapshot,
+    agentCatalog: vi.fn(async () => [{ key: 'other', name: 'Other', available: true, requires: { found: true }, registered: false }]),
+    acpRegistry: vi.fn(async () => ({ agents: [] })),
+    addAgent: vi.fn(async () => { publish({ ...snapshot, runtimes: [current, added] }); return 'other' }),
+    selectRuntime: vi.fn(async () => {}),
+    newChatWith,
+  } as unknown as AppStore
+
+  act(() => root.render(<StoreProvider store={store}><AgentControl /></StoreProvider>))
+  click(document.querySelector<HTMLButtonElement>('button[title="This conversation is with Current"]')!)
+  await act(async () => { await Promise.resolve(); await new Promise(resolve => setTimeout(resolve, 0)) })
+  const row = (text: string) => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+    .find(one => one.querySelector('[data-menu-label]')?.textContent?.trim() === text)
+  await act(async () => { row('Other')!.dispatchEvent(new MouseEvent('click', { bubbles: true })); await new Promise(resolve => setTimeout(resolve, 0)) })
+
+  expect(store.addAgent).toHaveBeenCalledWith({ template: 'other' })
+  // The conversation keeps its agent: adding never switches a chat in place.
+  expect(store.selectRuntime).not.toHaveBeenCalled()
+  const next = row('New chat with Other')
+  expect(next).toBeDefined()
+  expect(next?.querySelector('[data-menu-hint]')).toBeNull()
+  expect(document.body.textContent).not.toContain('Installed on this Mac')
+  click(next!)
+  expect(newChatWith).toHaveBeenCalledWith('other')
+})
