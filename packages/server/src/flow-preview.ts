@@ -95,6 +95,9 @@ const TOKEN_TTL_MS = 10 * 60_000
  * and the preview only warns.
  */
 const confirmedRoles = (roles: readonly string[] | undefined): ReadonlySet<string> | null => roles ? new Set(roles) : null
+/** How many Seat plans one preview reads at once; each may start an agent's own program. */
+const PLAN_READS = 4
+
 export const CHANGED_PREVIEW = 'This flow or its seating changed. Review the dry run again before starting.'
 
 interface HeldPreview {
@@ -334,10 +337,34 @@ export class FlowPreviews {
         readonly entry: AgentEntry
         readonly plan: SeatPlan
       }[] = []
-      /* Every Seat's plan is read at once, then kept in role order. Each plan
+      /* Seat plans are read side by side, then kept in role order. Each plan
          reads its candidates' accounts, models and usage, and read one after
          another a two-role Flow waited twice for the same agents: a New Team
-         dialog sat on "Reading Flow…" for seconds (blind test, round 10). */
+         dialog sat on "Reading Flow…" for seconds (blind test, round 10).
+         Two bindings asking the same question share one read, and at most
+         PLAN_READS run at once, so a wide Flow cannot start a dozen agent
+         programs together and push them all past their deadline. */
+      const plans = new Map<string, Promise<SeatPlan>>()
+      const waiting: (() => void)[] = []
+      let running = 0
+      const slot = async <T>(read: () => Promise<T>): Promise<T> => {
+        if (running >= PLAN_READS) await new Promise<void>(resolve => waiting.push(resolve))
+        running += 1
+        try { return await read() } finally { running -= 1; waiting.shift()?.() }
+      }
+      const planOf = (entry: AgentEntry, binding: (typeof compiled.bindings)[number]): Promise<SeatPlan> => {
+        const key = JSON.stringify([entry.id, entry.digest, binding.seats, binding.grant])
+        let pending = plans.get(key)
+        if (!pending) {
+          pending = slot(() => this.#port.previewAgent(entry, binding.seats, binding.grant, {
+            ...(unattended ? { unattended: true } : {}),
+            ...(requireHeld ? { requireHeld: true as const } : {}),
+            includeCandidateCeilings: true,
+          }))
+          plans.set(key, pending)
+        }
+        return pending
+      }
       const pending: Promise<(typeof raw)[number]>[] = []
       for (const role of compiled.document.flow.roles) {
         if (role.kind !== 'agent') continue
@@ -345,11 +372,7 @@ export class FlowPreviews {
         for (const binding of bindings) {
           // The compiler makes a binding only for an entry present in this roster.
           const entry = agents.find(one => one.id === binding.agent.id)!
-          pending.push(this.#port.previewAgent(entry, binding.seats, binding.grant, {
-            ...(unattended ? { unattended: true } : {}),
-            ...(requireHeld ? { requireHeld: true as const } : {}),
-            includeCandidateCeilings: true,
-          }).then(plan => ({ role, binding, entry, plan })))
+          pending.push(planOf(entry, binding).then(plan => ({ role, binding, entry, plan })))
         }
       }
       raw.push(...await Promise.all(pending))

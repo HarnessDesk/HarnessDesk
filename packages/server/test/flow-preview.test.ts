@@ -210,6 +210,35 @@ rules:
   assert.deepEqual(result.seats.map(seat => seat.role), ['author', 'critic'])
 })
 
+test('a wide Flow reads at most four Seat plans at once and the same question once', async () => {
+  const state = rig()
+  const ids = ['a', 'b', 'c', 'd', 'e', 'f']
+  state.agentsRoster = ids.map(id => AGENT(id))
+  const base = state.port.previewAgent
+  let open = 0, widest = 0, reads = 0
+  state.port.previewAgent = async (entry, seats, grant, options) => {
+    reads += 1; open += 1; widest = Math.max(widest, open)
+    await new Promise(resolve => setTimeout(resolve, 5))
+    open -= 1
+    return base(entry, seats, grant, options)
+  }
+  // Six agents, and a seventh role that asks exactly what the first one asked.
+  const roles = [...ids.map(id => `  r${id}: { kind: agent, uses: ${id} }`), '  again: { kind: agent, uses: a }'].join('\n')
+  const result = await new FlowPreviews(state.port).preview('/repo', `
+version: 2
+name: Wide
+roles:
+${roles}
+seed: { role: ra, title: Go }
+rules:
+${ids.slice(1).map(id => `  - { id: to-${id}, on: ra, when: { every: [done] }, then: { role: r${id}, title: Go } }`).join('\n')}
+  - { id: to-again, on: ra, when: { every: [done] }, then: { role: again, title: Go } }
+`, {})
+  assert.equal(widest, 4)
+  assert.equal(reads, 6)
+  assert.deepEqual(result.seats.map(seat => seat.role), [...ids.map(id => `r${id}`), 'again'])
+})
+
 test('preview keeps onRequest in its compiled and frozen Flow document', async () => {
   const previews = new FlowPreviews(rig().port)
   const source = FLOW.replace('kind: check,', 'kind: check, onRequest: true,')
