@@ -211,3 +211,67 @@ it('follows an amended commit when the turn ends without a busy state the panel 
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
   expect(host.textContent).toContain('Lantern Drift - beta')
 })
+
+// Blind test round 21, G4 (third report): after the agent revised an
+// uncommitted em dash to a hyphen, the open README diff was said to still show
+// the em dash. Recorded against real git: a repository whose README is already
+// modified, the file open in Changes as Review leaves it, then the agent's
+// second edit of the same line with the status unchanged. The open diff must
+// draw the hyphen and no em dash, both mid-turn and after the turn ends.
+it('redraws an open uncommitted diff when the agent revises the same line again (round 21, G4)', async () => {
+  const { execFileSync } = await import('node:child_process')
+  const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const repo = mkdtempSync(join(tmpdir(), 'hd-dash-'))
+  const git = (...args: string[]): string => execFileSync('git', ['-c', 'user.name=Jane Doe', '-c', 'user.email=dev@example.com', ...args], { cwd: repo, encoding: 'utf8' })
+  try {
+    git('init', '-q')
+    writeFileSync(join(repo, 'README.md'), '# Lantern Drift\n\nAn original small 3D web game.\n')
+    git('add', '.'); git('commit', '-q', '-m', 'init')
+    writeFileSync(join(repo, 'README.md'), '# Lantern Drift — beta\n\nAn original small 3D web game.\n')
+
+    let session = { runtime: 'fixture', id: 'worktree', cwd: repo, status: { type: 'idle' }, turns: [{ id: turnId('t1'), status: 'completed', items: [] }] } as unknown as Session
+    const listeners = new Set<() => void>()
+    let snapshot = { ...emptySnapshot(), activeSessionKey: KEY, sessions: new Map([[KEY, session]]), workspace: { path: repo, name: 'wt', lastOpenedAt: 1 } } as AppSnapshot
+    const publish = (next: Session): void => {
+      session = next
+      snapshot = { ...snapshot, sessions: new Map([[KEY, session]]) }
+      listeners.forEach(one => one())
+    }
+    const head = git('rev-parse', 'HEAD').trim()
+    const request = vi.fn(async (method: string, params: Record<string, unknown>) => {
+      if (method === 'git/status') return { root: repo, branch: 'main', headSha: head, ahead: 0, behind: 0, files: [{ path: 'README.md', status: 'modified', staged: false }] }
+      if (method === 'session/reviewBase') return { sha: head, source: 'recorded' }
+      if (method === 'git/isAncestor') return { ancestor: true }
+      if (method === 'git/diffRange') return { diff: '' }
+      if (method === 'git/diff') return { diff: git('diff', ...(typeof params.path === 'string' ? ['--', params.path] : [])) }
+      return null
+    })
+    const store = { subscribe: (fn: () => void) => { listeners.add(fn); return () => listeners.delete(fn) }, getSnapshot: () => snapshot, notice: vi.fn(), transport: { request } } as unknown as AppStore
+    await act(async () => root.render(<StoreProvider store={store}><PaneProvider scope={{ paneId: 'owner', view: { kind: 'conversation', session: KEY }, sessionKey: KEY }}><ChangesView /></PaneProvider></StoreProvider>))
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    await act(async () => requestChangesReveal(KEY, ['README.md']))
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    const drawn = (): string => [...host.querySelectorAll('td')].map(cell => cell.textContent).join('\n')
+    expect(drawn()).toContain('Lantern Drift — beta')
+
+    // The note's turn: the agent's edit of the same line lands while it runs.
+    await act(async () => publish({ ...session, status: { type: 'active' }, turns: [...session.turns, { id: turnId('t2'), status: 'inProgress', items: [] }] } as unknown as Session))
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    expect(drawn()).toContain('Lantern Drift — beta')
+    writeFileSync(join(repo, 'README.md'), '# Lantern Drift - beta\n\nAn original small 3D web game.\n')
+    const edit = { id: 'e1', type: 'fileChange', status: 'completed', changes: [{ path: 'README.md', kind: { type: 'update' }, diff: '' }] }
+    await act(async () => publish({ ...session, turns: [session.turns[0], { id: turnId('t2'), status: 'inProgress', items: [edit] }] } as unknown as Session))
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    expect(drawn()).toContain('Lantern Drift - beta')
+    expect(drawn()).not.toContain('—')
+
+    await act(async () => publish({ ...session, status: { type: 'idle' }, turns: [session.turns[0], { id: turnId('t2'), status: 'completed', items: [edit] }] } as unknown as Session))
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    expect(drawn()).toContain('Lantern Drift - beta')
+    expect(drawn()).not.toContain('—')
+  } finally {
+    rmSync(repo, { recursive: true, force: true })
+  }
+})
