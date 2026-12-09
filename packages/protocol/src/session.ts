@@ -2,6 +2,7 @@ import type { SeatCandidate } from './agent.js'
 import type { SessionAttachments } from './attachments.js'
 import type { CeilingLevel, SeatCeiling } from './evidence.js'
 import type { FlowPermission } from './flow.js'
+import type { GrantView } from './grant.js'
 import type { RuntimeId, SessionId, TurnId } from './ids.js'
 import type { AgentItem, UserContent } from './items.js'
 import type { ConfigOption, OptionValue } from './options.js'
@@ -85,6 +86,8 @@ export interface SessionSettings {
   readonly ceiling?: SeatCeiling
   /** How the runtime holds it, or why its declared control did not take. */
   readonly ceilingNote?: string
+  /** The host's grant for this conversation, as it resolved it; host-written, laid over every re-announcement. */
+  readonly grant?: GrantView
   /** Legacy readback for permission-based Agent files; derived by the host from the authoritative ceiling. */
   readonly permission?: FlowPermission
   /**
@@ -125,6 +128,11 @@ export type SessionOptions = Partial<SessionSettings> & {
   readonly cwd: string
   /** Host-only ceiling request applied before a seat opens; never accepted from wire input. */
   readonly requestedCeiling?: CeilingLevel
+  /**
+   * Host-only: this conversation stands under a narrowed HarnessDesk grant, so an adapter answers nothing on its own
+   * (no allow-without-asking, no read auto-allow). Refused from a client like `withheldTools`.
+   */
+  readonly narrowed?: boolean
   /** Host-only native server narrowing, frozen by the Seat. */
   readonly runtimeServers?: readonly string[]
   readonly environment?: Readonly<Record<string, string>>
