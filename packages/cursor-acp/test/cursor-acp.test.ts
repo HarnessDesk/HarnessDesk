@@ -2073,7 +2073,7 @@ const bridgePeer = async (t: TestContext, state: string, log: string) => {
   return { ask, turn, open }
 }
 
-test('extra roots become --add-dir on every turn and survive a reload that names them', async (t) => {
+test('extra roots become --add-dir on every turn and survive a reload', async (t) => {
   const { runtime, cwd, log, turn } = await foldersRig(t)
   assert.equal(runtime.info.capabilities.workspaceRoots, true, 'the bridge says it takes extra folders')
   const session = await runtime.createSession({ cwd, workspaceRoots: [cwd, '/repos/api', '/repos/web'] })
@@ -2084,17 +2084,20 @@ test('extra roots become --add-dir on every turn and survive a reload that names
   assert.ok(last.lastIndexOf('--add-dir') + 1 < last.indexOf('--'), 'before the terminator')
   assert.deepEqual(last.slice(last.indexOf('--') + 1), ['again'], 'only the prompt after it')
 
-  // Opened again by a caller that names them: ACP cannot read them back, so the bridge is told what the conversation holds.
+  // Opened again by a caller that names none: the bridge kept what it was told, since ACP cannot read it back.
   await session.close()
-  const reopened = await runtime.resumeSession(session.id, { workspaceRoots: [cwd, '/repos/api', '/repos/web'] })
+  const reopened = await runtime.resumeSession(session.id)
   assert.notEqual(reopened, session, 'the closed handle was let go and a new one opened')
   assert.deepEqual(await turn(reopened, 'after the reload'), ['/repos/api', '/repos/web'])
 })
 
 // After the host restarts it knows nothing of what the bridge kept, and a repository that was unlinked in between must
-// not stay in a conversation for good. The conversation is opened the way the desk opens one, by reading it and then
-// resuming it, and also by resuming it alone; naming no folder, it is told it holds none.
-test('a conversation opened with none named after the host restarted is taken back the folders the bridge kept', async (t) => {
+// not stay in a conversation for good. The host says what it knows to say (`Host#withProjectRoots`): where the project
+// was one it may have given repositories to, it states the working folder alone, which the adapter sends as an empty
+// list and the bridge takes as the whole of what the conversation holds. Where it states nothing, the bridge goes on with
+// what it kept. The conversation is opened the way the desk opens one, by reading it and then resuming it, and also by
+// resuming it alone.
+test('a conversation opened after the host restarted is taken back the folders the bridge kept when the host states the working folder alone', async (t) => {
   const first = await foldersRig(t)
   const folders = [first.cwd, '/repos/api', '/repos/web']
   const read = await first.runtime.createSession({ cwd: first.cwd, workspaceRoots: folders })
@@ -2107,10 +2110,10 @@ test('a conversation opened with none named after the host restarted is taken ba
   // A read says nothing about folders, and leaves what the bridge kept as it is.
   await runtime.readSession(read.id)
   assert.deepEqual(indexRow(first.state, String(read.id))?.additionalDirectories, ['/repos/api', '/repos/web'], 'a read takes nothing back')
-  const reopened = await runtime.resumeSession(read.id)
+  const reopened = await runtime.resumeSession(read.id, { workspaceRoots: [first.cwd] })
   assert.deepEqual(await turn(reopened, 'after the restart'), [], 'read and then resumed')
   assert.equal(indexRow(first.state, String(read.id))?.additionalDirectories, undefined, 'and not remembered')
-  const alone = await runtime.resumeSession(direct.id)
+  const alone = await runtime.resumeSession(direct.id, { workspaceRoots: [first.cwd] })
   assert.deepEqual(await turn(alone, 'after the restart'), [], 'resumed alone')
   assert.equal(indexRow(first.state, String(direct.id))?.additionalDirectories, undefined)
 
@@ -2118,6 +2121,25 @@ test('a conversation opened with none named after the host restarted is taken ba
   await alone.close()
   const named = await runtime.resumeSession(direct.id, { workspaceRoots: [first.cwd, '/repos/web'] })
   assert.deepEqual(await turn(named, 'with a repository linked'), ['/repos/web'])
+})
+
+// Where the host has nothing to say of a conversation, which is nearly every one, it states no folders and the bridge goes
+// on with the ones it kept: the same host restart, a conversation that is not a project's, opened by a read and a resume.
+test('a conversation opened after the host restarted keeps the folders the bridge kept when the host states none', async (t) => {
+  const first = await foldersRig(t)
+  const folders = [first.cwd, '/repos/api', '/repos/web']
+  const read = await first.runtime.createSession({ cwd: first.cwd, workspaceRoots: folders })
+  const direct = await first.runtime.createSession({ cwd: first.cwd, workspaceRoots: folders })
+  for (const session of [read, direct]) assert.deepEqual(await first.turn(session), ['/repos/api', '/repos/web'])
+  await first.runtime.dispose()
+
+  const { runtime, turn } = await foldersRig(t, first)
+  await runtime.readSession(read.id)
+  const reopened = await runtime.resumeSession(read.id)
+  assert.deepEqual(await turn(reopened, 'after the restart'), ['/repos/api', '/repos/web'], 'read and then resumed')
+  const alone = await runtime.resumeSession(direct.id)
+  assert.deepEqual(await turn(alone, 'after the restart'), ['/repos/api', '/repos/web'], 'resumed alone')
+  assert.deepEqual(indexRow(first.state, String(direct.id))?.additionalDirectories, ['/repos/api', '/repos/web'], 'and remembered as they were')
 })
 
 test('a conversation given no extra roots runs with none, and a folder is one argument whatever its name holds', async (t) => {

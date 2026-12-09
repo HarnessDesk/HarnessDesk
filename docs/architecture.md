@@ -461,13 +461,13 @@ sample.
   adapter sends `runtimeWorkspaceRoots` on create, resume and fork; the ACP
   adapter sends `additionalDirectories` on new, load, resume and fork, to an
   agent that declared `sessionCapabilities.additionalDirectories` and to no
-  other. A conversation opened again to be worked in, or branched, is always
-  sent the list, empty when none lies beyond the working folder, so that an
-  agent that keeps what it was told lets go of a repository that was unlinked,
-  after a restart as well; a new conversation is sent one only when roots were
-  named, and a read of a conversation sends none. An open that finds the
-  handle a read loaded loads the conversation again to say so. The Cursor
-  bridge advertises the capability and passes `--add-dir` for each directory.
+  other, and sends an empty list when roots were named but none lies beyond
+  the working folder, which retracts earlier ones. The adapter sends only what
+  the host states: no list leaves the agent as it is. It says an agent holds
+  only the folders it is told (`workspaceRootsOnlyTold`), so after a restart the
+  host can state the working folder alone and take back a repository unlinked
+  meanwhile. The Cursor bridge advertises the capability and passes `--add-dir`
+  for each directory.
 - **Terminals** — PTYs that survive a client reload, with scrollback.
 - **Team rooms and shared boards** ([multi-agent.md](multi-agent.md)) — multi-agent
   coordination in `team/`: shared intent boards, non-overlapping file claim

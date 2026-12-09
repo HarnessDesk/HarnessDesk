@@ -241,7 +241,7 @@ import * as gitOps from './git-ops.js'
 import { mergeVerified, verifyMerge } from './git-actions.js'
 import { canonicalDestination } from './git-worktree.js'
 import { canonicalPath, pathWithin, withCanonicalPaths } from './path-identity.js'
-import { extraRoots, openProjectLinks, projectRootsFor, projectRootsWith, readLinkedRepository, rememberedSpellings, requestedRoots, withoutGifts, type ProjectRoot } from './project-repositories.js'
+import { extraRoots, inDecidedProject, openProjectLinks, projectRootsFor, projectRootsWith, readLinkedRepository, rememberedSpellings, requestedRoots, withoutGifts, type ProjectRoot } from './project-repositories.js'
 import { dropFlowBase, fetchFlowBase } from './flow-base.js'
 import { samePath, shellCheckoutIdentity, Worktrees, createDetached, hasRegisteredCheckout, managedWorktreePath, openRepositoryRoot, remove as removeWorktree, removeCheckoutsLeftBehind, repositoryOf } from './worktree.js'
 import { commitCardWork } from './card-commit.js'
@@ -7929,8 +7929,11 @@ export class Host {
    * repositories, the folders it works across, read as a creation reads them (`projectRootsWith`), with the folders the
    * agent holds that the host did not give. Where none is linked now, an agent that keeps what it held is told what it
    * holds less what the host gave it, which takes a repository unlinked since away and leaves a folder the person added;
-   * where the project could not be read to the end, nothing is taken. What each kind of conversation gets, and what the
-   * host cannot tell, is in docs/decisions.md ("A conversation in a project carries its linked repositories").
+   * where the project could not be read to the end, nothing is taken. After a restart the host knows nothing of what the
+   * agent holds, and an agent that holds only the folders it is told is then told it holds nothing beyond its folder,
+   * where its project is one the host may have given repositories from. Where the host states no folders, the agent is
+   * left as it is: that is the one rule, and the adapter adds nothing to it. What each kind of conversation gets, and what
+   * the host cannot tell, is in docs/decisions.md ("A conversation in a project carries its linked repositories").
    */
   async #withProjectRoots(runtime: AgentRuntime, key: 'resumeSession' | 'forkSession', session: SessionId,
     options: Partial<SessionOptions> | undefined): Promise<Partial<SessionOptions> | undefined> {
@@ -7945,9 +7948,12 @@ export class Host {
       const cwd = options?.cwd ?? known?.session.cwd ?? this.#sessionIndex.get(id, session)?.cwd
       if (!cwd) return options
       const realPath = (path: string) => this.#realPath(path)
+      const onlyTold = runtime.info.capabilities.workspaceRootsOnlyTold === true
       // The folders the agent was last heard to hold beyond its own, which the host takes away only as far as it gave them.
-      // Nothing is known of them after the host restarted, nor of a restricted conversation's.
-      const held = restricted ? [] : extraRoots(known?.session.settings?.workspaceRoots, cwd)
+      // Nothing is known of them after the host restarted, nor of a restricted conversation's. An agent that holds only the
+      // folders it is told holds what the host gave it as long as nobody has told it otherwise, whatever it was last heard
+      // to hold: a read of the conversation names no folders, and the handle it loads says it holds none.
+      const held = restricted ? [] : extraRoots([...new Set([...known?.session.settings?.workspaceRoots ?? [], ...onlyTold ? known?.rootsGiven ?? [] : []])], cwd)
       // Asked together, so that the disk is waited for once.
       const [read, kept] = await Promise.all([
         projectRootsWith(this.#state, realPath, cwd, undefined),
@@ -7956,7 +7962,14 @@ export class Host {
       if (read.roots) return { ...options, workspaceRoots: [...new Set([...read.roots, ...kept])] }
       // A project that could not be read to the end is not one with nothing in it, and nothing is taken for it.
       if (!read.settled) return options
-      return kept.length < held.length ? { ...options, workspaceRoots: [cwd, ...kept] } : options
+      if (kept.length < held.length) return { ...options, workspaceRoots: [cwd, ...kept] }
+      // The host has not held this conversation open since it started, so it has no record of what it gave, nor of what the
+      // agent holds. An agent that holds only the folders it is told (`workspaceRootsOnlyTold`) may still hold a repository
+      // the project linked then and does not now, and holds nothing the host did not give but what a caller asked for, which
+      // a restricted conversation has: so it is told it holds nothing beyond its folder, where the project was one the host
+      // may have given repositories to. Elsewhere there is nothing to take back, and the agent is left as it is.
+      if (restricted || !onlyTold || (known?.liveAttaches ?? 0) > 0) return options
+      return await inDecidedProject(this.#state, realPath, cwd) === true ? { ...options, workspaceRoots: [cwd] } : options
     } catch (error) {
       this.#logger.warn('the repositories linked to a conversation\'s project could not be read; it was opened without them', { runtime: id, session: String(session), error: String(error) })
       return options

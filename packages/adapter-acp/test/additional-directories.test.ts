@@ -14,11 +14,15 @@ import { AcpRuntime, type AcpAgentConfig } from '../src/index.js'
  * working folder first: the desk judges a conversation by what its session reports, so a report of folders the agent was
  * never given would be a conversation said to run where it does not.
  *
- * An agent that keeps what it was told goes on holding it, and the host cannot say what that was once it has been
- * restarted. So a conversation opened for work again, or branched, is always told the folders it is to hold, and that is
- * the working folder alone when nothing else is named: the list is sent, empty, and an agent lets go of a repository
- * that was unlinked. A new conversation has nothing to let go of, so it is sent a list only where one was named. Reading
- * a conversation, or loading the one a branch is made from, names no folders and takes none away, so it sends none.
+ * A caller that names its folders and leaves none beyond the working one has said something an agent that keeps what it
+ * was told needs to hear: it is how a repository that was unlinked is taken back. So the list is sent, empty, wherever
+ * the caller named folders; where it named none, the field is left out and the agent goes on with what it holds.
+ *
+ * Whether to say anything is the host's to decide, and the adapter says what it is told to and no more: a missing list
+ * is the host saying it has nothing to tell the agent, which holds what it holds, and that is the whole of a read, of the
+ * load a branch is made from, and of an open the host has nothing to say of. A conversation is opened by reading it and
+ * then resuming it. A resume that states folders loads the conversation again, naming them, as the handle the read
+ * loaded was told none; one that states none takes that handle over, so the conversation is loaded once.
  */
 
 const FAKE = fileURLToPath(new URL('./fixtures/fake-acp-agent.mjs', import.meta.url))
@@ -81,6 +85,9 @@ const rig = async (t: TestContext, env: Readonly<Record<string, string>> = {}, c
 test('extra roots reach the agent on new and load when it advertises additional directories', async t => {
   const { dir, log, runtime } = await rig(t, { FAKE_ACP_ADDITIONAL_DIRECTORIES: '1' })
   assert.equal(runtime.info.capabilities.workspaceRoots, true)
+  // Every folder it holds beyond its own is one it was told in a list: the host can take a repository back by telling it
+  // a list without it, and has nothing the agent keeps of its own to leave alone.
+  assert.equal(runtime.info.capabilities.workspaceRootsOnlyTold, true)
   const session = await runtime.createSession({ cwd: dir, workspaceRoots: [dir, '/repos/api'] })
   assert.deepEqual(session.settings().workspaceRoots, [dir, '/repos/api'])
   await session.close()
@@ -102,6 +109,7 @@ test('extra roots reach an agent that restores a conversation with session/resum
 test('an agent without the capability gets no additional directories and reports no workspaceRoots capability', async t => {
   const { dir, log, runtime } = await rig(t)
   assert.notEqual(runtime.info.capabilities.workspaceRoots, true)
+  assert.notEqual(runtime.info.capabilities.workspaceRootsOnlyTold, true)
   const session = await runtime.createSession({ cwd: dir, workspaceRoots: [dir, '/repos/api'] })
   // Never reported either: the conversation was not given the folder, so it does not say it holds it.
   assert.equal(session.settings().workspaceRoots, undefined)
@@ -121,6 +129,7 @@ for (const spelling of ['null', 'true']) {
   test(`an agent that declares additional directories as ${spelling} is not one that takes them`, async t => {
     const { dir, log, runtime } = await rig(t, { FAKE_ACP_ADDITIONAL_DIRECTORIES: spelling })
     assert.notEqual(runtime.info.capabilities.workspaceRoots, true)
+    assert.notEqual(runtime.info.capabilities.workspaceRootsOnlyTold, true)
     const session = await runtime.createSession({ cwd: dir, workspaceRoots: [dir, '/repos/api'] })
     assert.equal(session.settings().workspaceRoots, undefined)
     assert.deepEqual(await sent(log), [['session/new', null]])
@@ -135,30 +144,28 @@ test('the working folder and repeats are not sent, and the conversation reports 
   assert.deepEqual(await sent(log), [['session/new', ['/repos/web', '/repos/api']]])
 })
 
-test('where nothing is left beyond the working folder an empty list is sent and nothing is reported, and a new conversation that named none is sent no field', async t => {
+test('where nothing is left beyond the working folder an empty list is sent and nothing is reported, and where none was named the field is left out', async t => {
   const { dir, log, runtime } = await rig(t, { FAKE_ACP_ADDITIONAL_DIRECTORIES: '1' })
   const alone = await runtime.createSession({ cwd: dir, workspaceRoots: [dir] })
   const empty = await runtime.createSession({ cwd: dir, workspaceRoots: [] })
   const none = await runtime.createSession({ cwd: dir })
-  // A list that is empty is a list: the caller named its folders and none is left. A new conversation that was named none
-  // has nothing to let go of, so it is sent no field.
+  // A list that is empty is a list: the caller named its folders and none is left. A list that is absent is not.
   assert.deepEqual(await sent(log), [['session/new', []], ['session/new', []], ['session/new', null]])
   // The conversation reports the folders it holds beyond its own, and an empty list holds none.
   for (const session of [alone, empty, none]) assert.equal(session.settings().workspaceRoots, undefined)
-  // A conversation opened again with none named is not said to hold the folders it was once given: it is told it holds none.
+  // A conversation opened again with none named is not said to hold the folders it was once given: it was sent none.
   const holding = await runtime.createSession({ cwd: dir, workspaceRoots: [dir, '/repos/api'] })
   await holding.close()
   const reopened = await runtime.resumeSession(holding.id)
   assert.equal(reopened.settings().workspaceRoots, undefined)
-  assert.deepEqual((await sent(log)).slice(-2), [['session/new', ['/repos/api']], ['session/load', []]])
+  assert.deepEqual((await sent(log)).slice(-2), [['session/new', ['/repos/api']], ['session/load', null]])
 })
 
 // How a repository that was unlinked is taken back from an agent that keeps what it was told: the open names the
-// folders it is to hold, which is the working folder alone, and says so with an empty list, whether the caller named
-// the working folder alone or none at all.
+// folders it is to hold, which is the working folder alone, and says so with an empty list.
 for (const resumeOnly of [false, true]) {
   const verb = resumeOnly ? 'session/resume' : 'session/load'
-  test(`a reopen with ${verb} that names only the working folder, and one that names none, send an empty list`, async t => {
+  test(`a reopen with ${verb} that names only the working folder sends an empty list, and one that names none sends no field`, async t => {
     const { dir, log, runtime } = await rig(t, { FAKE_ACP_ADDITIONAL_DIRECTORIES: '1', ...(resumeOnly ? { FAKE_ACP_RESUME_ONLY: '1' } : {}) })
     const session = await runtime.createSession({ cwd: dir, workspaceRoots: [dir, '/repos/api'] })
     await session.close()
@@ -167,38 +174,44 @@ for (const resumeOnly of [false, true]) {
     await taken.close()
     const unnamed = await runtime.resumeSession(session.id)
     assert.equal(unnamed.settings().workspaceRoots, undefined)
-    assert.deepEqual(await sent(log), [['session/new', ['/repos/api']], [verb, []], [verb, []]])
+    assert.deepEqual(await sent(log), [['session/new', ['/repos/api']], [verb, []], [verb, null]])
   })
 }
 
-// What the host cannot tell after it was restarted is what the agent holds: an agent that keeps what it was told goes on
-// holding a repository that was unlinked in between, unless the conversation is told what it is to hold.
+// What the host cannot tell after it was restarted is what the agent holds, which it has to take away from an agent that
+// keeps what it was told by saying the working folder is all it holds (`Host#withProjectRoots`). The adapter holds
+// nothing of the conversation then, and sends what it is told: the list the host states, empty for the working folder
+// alone, and no field where it states none.
 for (const resumeOnly of [false, true]) {
   const verb = resumeOnly ? 'session/resume' : 'session/load'
-  test(`a conversation opened with ${verb} after the runtime was started again is told it holds no folder beyond its own when none is named`, async t => {
+  test(`a conversation opened with ${verb} after the runtime was started again is sent the list the host states, and none where it states none`, async t => {
     const { dir, log, runtime, restart } = await rig(t, { FAKE_ACP_ADDITIONAL_DIRECTORIES: '1', ...(resumeOnly ? { FAKE_ACP_RESUME_ONLY: '1' } : {}) })
     const session = await runtime.createSession({ cwd: dir, workspaceRoots: [dir, '/repos/api'] })
     const restarted = await restart()
     assert.equal(restarted.info.capabilities.workspaceRoots, true)
-    const reopened = await restarted.resumeSession(session.id)
-    assert.equal(reopened.settings().workspaceRoots, undefined, 'it says it holds none, and the agent was told so')
-    assert.deepEqual(await sent(log), [['session/new', ['/repos/api']], [verb, []]])
-    // And one that names a folder is told that folder, as before.
-    await reopened.close()
+    // Nothing stated: the agent is left as it is, and the conversation says it holds none that it was told of.
+    const silent = await restarted.resumeSession(session.id)
+    assert.equal(silent.settings().workspaceRoots, undefined)
+    await silent.close()
+    // The working folder alone stated: the agent is told it holds nothing beyond it.
+    const taken = await restarted.resumeSession(session.id, { workspaceRoots: [dir] })
+    assert.equal(taken.settings().workspaceRoots, undefined, 'it holds none now, and says so by saying nothing')
+    await taken.close()
+    // A folder stated is the folder sent.
     const named = await restarted.resumeSession(session.id, { workspaceRoots: [dir, '/repos/web'] })
     assert.deepEqual(named.settings().workspaceRoots, [dir, '/repos/web'])
-    assert.deepEqual((await sent(log)).slice(-1), [[verb, ['/repos/web']]])
+    assert.deepEqual(await sent(log), [['session/new', ['/repos/api']], [verb, null], [verb, []], [verb, ['/repos/web']]])
   })
 }
 
 // A read is not an opening: it names no folders, so it does not say the conversation holds none. Sent an empty list it
 // would take every folder from a conversation merely looked at, and the host reads conversations it is not working in.
-// A conversation is opened by reading it and then resuming it, so the resume finds the handle the read loaded. A read
-// names no folders, and a handle taken over as it is would hold whatever the agent kept while saying it held none: the
-// open that takes it over is told to load the conversation again, naming what it is to hold.
+// A conversation is opened by reading it and then resuming it, so the resume finds the handle the read loaded, which was
+// told no folders. An open that states the folders the conversation is to hold is the first to tell the agent, and the
+// handle is let go while idle and loaded again naming them, as the Seat filter's is.
 for (const resumeOnly of [false, true]) {
   const verb = resumeOnly ? 'session/resume' : 'session/load'
-  test(`an open that follows a read of the conversation loads it again with ${verb}, naming the folders it is to hold`, async t => {
+  test(`an open that follows a read of the conversation and states folders loads it again with ${verb}, naming them`, async t => {
     const { dir, log, runtime, restart } = await rig(t, { FAKE_ACP_ADDITIONAL_DIRECTORIES: '1', ...(resumeOnly ? { FAKE_ACP_RESUME_ONLY: '1' } : {}) })
     const session = await runtime.createSession({ cwd: dir, workspaceRoots: [dir, '/repos/api'] })
     const restarted = await restart()
@@ -209,13 +222,30 @@ for (const resumeOnly of [false, true]) {
     // The handle is the conversation's now: opening it again is handed it back, and sends nothing more.
     assert.equal(await restarted.resumeSession(session.id, { workspaceRoots: [dir, '/repos/web'] }), named)
     assert.equal((await opens(log)).length, 3)
-    // A conversation that is to hold nothing beyond its own folder is told so, though the read said nothing.
+    // The working folder alone, stated, tells the agent it holds nothing beyond it, though the read said nothing.
     const other = await restarted.createSession({ cwd: dir, workspaceRoots: [dir, '/repos/docs'] })
     const again = await restart()
     await again.readSession(other.id)
-    const none = await again.resumeSession(other.id)
+    const none = await again.resumeSession(other.id, { workspaceRoots: [dir] })
     assert.equal(none.settings().workspaceRoots, undefined)
     assert.deepEqual((await sent(log)).slice(-3), [['session/new', ['/repos/docs']], [verb, null], [verb, []]])
+  })
+
+  // The host states no folders where it has nothing to say of the conversation, which is nearly every one: opened by
+  // reading it and then resuming it, the conversation is loaded the once, as it was before folders were stated at all.
+  test(`an open that follows a read of the conversation and states no folders takes the handle over, and ${verb} is sent the once`, async t => {
+    const { dir, log, runtime, restart } = await rig(t, { FAKE_ACP_ADDITIONAL_DIRECTORIES: '1', ...(resumeOnly ? { FAKE_ACP_RESUME_ONLY: '1' } : {}) })
+    const session = await runtime.createSession({ cwd: dir, workspaceRoots: [dir, '/repos/api'] })
+    const restarted = await restart()
+    const read = await restarted.readSession(session.id)
+    assert.equal(read.id, session.id)
+    const opened = await restarted.resumeSession(session.id)
+    assert.equal(opened.id, session.id)
+    assert.equal(opened.settings().workspaceRoots, undefined)
+    assert.deepEqual(await sent(log), [['session/new', ['/repos/api']], [verb, null]])
+    // And the handle is the conversation's now: it is handed back by the next open, which sends nothing either.
+    assert.equal(await restarted.resumeSession(session.id), opened)
+    assert.equal((await opens(log)).length, 2)
   })
 }
 
@@ -267,20 +297,20 @@ test('a fork is sent no additional directories by an agent that did not say it t
   assert.deepEqual(await sent(log), [['session/new', null], ['session/fork', null]])
 })
 
-test('where a fork is asked for nothing beyond the working folder, or for none, an empty list is sent and nothing is reported', async t => {
+test('where a fork is asked for nothing beyond the working folder an empty list is sent and nothing is reported, and where none was named the field is left out', async t => {
   const { dir, log, runtime } = await rig(t, { FAKE_ACP_ADDITIONAL_DIRECTORIES: '1', FAKE_ACP_FORK: '1' })
   const source = await runtime.createSession({ cwd: dir, workspaceRoots: [dir, '/repos/api'] })
   const alone = await runtime.forkSession(source.id, { workspaceRoots: [dir] })
   const empty = await runtime.forkSession(source.id, { workspaceRoots: [] })
   const none = await runtime.forkSession(source.id)
-  assert.deepEqual((await sent(log)).slice(1), [['session/fork', []], ['session/fork', []], ['session/fork', []]])
+  assert.deepEqual((await sent(log)).slice(1), [['session/fork', []], ['session/fork', []], ['session/fork', null]])
   // A branch of a conversation that holds folders holds none of them unless it is told: the agent was sent none.
   for (const fork of [alone, empty, none]) assert.equal(fork.settings().workspaceRoots, undefined)
 })
 
 for (const resumeOnly of [false, true]) {
   const verb = resumeOnly ? 'session/resume' : 'session/load'
-  for (const named of [true, false]) test(`a stop that closes a conversation and opens it again with ${verb} sends the extra directories it holds again${named ? '' : ', an empty list where it holds none'}`, async t => {
+  test(`a stop that closes a conversation and opens it again with ${verb} sends its extra directories again`, async t => {
     const subagents = await mkdtemp(join(tmpdir(), 'hd-acp-dirs-subagents-'))
     const pids = join(subagents, 'subagents.txt')
     const { dir, log, runtime } = await rig(t, {
@@ -296,13 +326,12 @@ for (const resumeOnly of [false, true]) {
     })
     const events: AgentEvent[] = []
     runtime.subscribe(event => events.push(event))
-    const session = await runtime.createSession({ cwd: dir, ...(named ? { workspaceRoots: [dir, '/repos/api'] } : {}) })
+    const session = await runtime.createSession({ cwd: dir, workspaceRoots: [dir, '/repos/api'] })
     await session.send([{ type: 'text', text: 'start a subagent' }])
     await until(() => events.some(event => JSON.stringify(event).includes('subagent still working')))
     await session.interrupt()
-    // The same conversation, opened again in place on the same handle: it is given the folders it was given before, and
-    // told it holds none where it held none.
-    assert.deepEqual(await sent(log), named ? [['session/new', ['/repos/api']], [verb, ['/repos/api']]] : [['session/new', null], [verb, []]])
-    assert.deepEqual(session.settings().workspaceRoots, named ? [dir, '/repos/api'] : undefined)
+    // The same conversation, opened again in place on the same handle: it is given the folders it was given before.
+    assert.deepEqual(await sent(log), [['session/new', ['/repos/api']], [verb, ['/repos/api']]])
+    assert.deepEqual(session.settings().workspaceRoots, [dir, '/repos/api'])
   })
 }

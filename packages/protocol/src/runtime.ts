@@ -227,6 +227,15 @@ export interface RuntimeCapabilities {
   readonly fork: boolean
   /** Accepts extra folders the agent may read and write beyond its working folder (`SessionSettings.workspaceRoots`). */
   readonly workspaceRoots?: boolean
+  /**
+   * Of `workspaceRoots`: the agent holds only the folders it is told in the list an open carries, and a list replaces
+   * what it held. It has no folder of its own, none a person adds in its own settings, so of a conversation whose folders
+   * only the host chose, the host can say what it holds, however long ago and whatever it has heard since it started: the
+   * repositories its project linked. The host then takes a repository back by telling it a list without it, after a
+   * restart too (`Host#withProjectRoots`). Unset, the agent may hold folders the host cannot see, as a thread does the ones
+   * a person added in its settings, and the host takes back only what it heard the agent hold.
+   */
+  readonly workspaceRootsOnlyTold?: boolean
   readonly steer: boolean
   readonly interrupt: boolean
   readonly listHistory: boolean

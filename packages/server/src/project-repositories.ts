@@ -158,14 +158,17 @@ export const rememberedSpellings = (entry: WorkspaceRecord | undefined): string[
 export const openProjectLinks = (state: StateStore, remembered: readonly string[]): { anchor: string; path: string }[] =>
   linkedMembers(state).filter(({ anchor }) => remembered.some(root => samePath(root, anchor)))
 
+/** Every project whose links were ever decided, with none left or some, open or closed: where the host may have given a repository. */
+const decidedAnchors = (state: StateStore): string[] =>
+  Object.keys(record(state.state.preferences[KEY])).filter(anchor => savedMembers(state, anchor).decided)
+
 /**
  * The projects the person has open (`remembered`, as `rememberedSpellings` gives them) whose links were ever decided,
  * with none left or some. A project nobody decided anything for, or one that is closed, is not among them, and while no
  * project is, a folder is not read at all (`readProjectRoots`).
  */
 const openProjectAnchors = (state: StateStore, remembered: readonly string[]): string[] =>
-  Object.keys(record(state.state.preferences[KEY])).filter(anchor =>
-    savedMembers(state, anchor).decided && remembered.some(root => samePath(root, anchor)))
+  decidedAnchors(state).filter(anchor => remembered.some(root => samePath(root, anchor)))
 
 /** A repository linked into a project, as it was linked (the spelling an agent is told) and where that leads now. */
 export interface ProjectRoot {
@@ -271,9 +274,34 @@ export const readProjectRoots = async (
   let settled = true
   for (const { path, answer } of found) {
     if (answer.settled !== 'value') settled = false
-    else if (answer.value !== undefined && !pathWithin(here, answer.value)) project.push({ path, real: answer.value })
+    // Not one that lies inside the folder, which it reaches already, nor one that has come to hold it: a link re-pointed
+    // since it was saved at a folder that holds the project is a repository around the working folder, which an agent
+    // would be handed whole (`saveProjectRepositories` refuses to save one, and what is saved is read again here).
+    else if (answer.value !== undefined && !pathWithin(here, answer.value) && !pathWithin(directFolderPath(answer.value), directFolderPath(here))) project.push({ path, real: answer.value })
   }
   return { project, settled }
+}
+
+/**
+ * Whether `cwd` is, or is inside, a project whose links were ever decided, open or closed: a folder the host may have
+ * given repositories to, and may have to take them back from. One in no such project was given none. `undefined` when the
+ * disk did not say, in time, where `cwd` is, which says nothing either way. While no project was ever decided the answer
+ * is no, and no folder is read.
+ */
+export const inDecidedProject = async (
+  state: StateStore,
+  realPath: (path: string) => Promise<string>,
+  cwd: string,
+  deadlineMs: number = CONFINE_DEADLINE_MS,
+): Promise<boolean | undefined> => {
+  // A relative spelling is read against wherever the app was started, which is no folder anybody opened.
+  if (!isAbsolute(cwd)) return undefined
+  // A project recorded under a name that is not absolute, as a damaged or an edited state can hold, is read against
+  // wherever the app was started, which is no folder anybody opened: it is no project a folder is in.
+  const anchors = decidedAnchors(state).filter(isAbsolute)
+  if (!anchors.length) return false
+  const here = await leads(cwd, () => realPath(cwd), deadlineMs)
+  return here === undefined ? undefined : anchors.some(anchor => pathWithin(anchor, here))
 }
 
 /** The repositories a project links that an agent working in `cwd` is handed as its own (`readProjectRoots`). */
