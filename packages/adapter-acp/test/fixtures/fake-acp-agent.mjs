@@ -59,6 +59,15 @@ const STORE = process.env.FAKE_ACP_STORE ?? null
  * capability is absent, as it is on an agent that has never heard of them.
  * `null` and `true` are the two other things a peer can put there, and neither
  * is a yes.
+ * FAKE_ACP_ACTIVE=<file> reports what each session holds beyond its own folder,
+ * as the protocol says an agent does: a session opened by `session/new`,
+ * `session/load`, `session/resume` or `session/fork` holds the extra folders
+ * that request carried and no others. "When omitted or empty, no additional
+ * roots are activated. When non-empty, this is the complete resulting
+ * additional-root list": an open that names none leaves its session holding
+ * none, whatever an earlier open of it carried, and a process that has just
+ * started holds nothing. The file maps each session id to its list, and is
+ * rewritten at every open.
  */
 const UNLISTED = new Set((process.env.FAKE_ACP_UNLISTED ?? '').split(',').filter(Boolean))
 const LIST_PAGE = Number(process.env.FAKE_ACP_LIST_PAGE ?? 0)
@@ -79,12 +88,28 @@ const GREY_ON_LOAD = new Set((process.env.FAKE_ACP_GREY_ON_LOAD ?? '').split(','
 const sequence = (line) => {
   if (process.env.FAKE_ACP_SEQUENCE) appendFileSync(process.env.FAKE_ACP_SEQUENCE, `${line}\n`)
 }
+// What each session holds beyond its own folder (FAKE_ACP_ACTIVE): what the latest open of it carried, and nothing from
+// an open before it.
+const active = new Map()
+const persistActive = () => {
+  const file = process.env.FAKE_ACP_ACTIVE
+  if (!file) return
+  const temp = `${file}.${process.pid}.tmp`
+  writeFileSync(temp, JSON.stringify(Object.fromEntries(active)))
+  renameSync(temp, file)
+}
+persistActive()
+const OPENS = new Set(['session/new', 'session/load', 'session/resume', 'session/fork'])
 // `additionalDirectories` is what the open carried beyond `cwd`, and null where
 // it carried none: an agent that never declared the capability must be sent no
 // such field at all, which only an absent list (null here) can tell from an
 // empty one.
 const recordOpen = (method, sessionId, cwd, meta, mcpServers, additionalDirectories) => {
   sequence(`${method} ${sessionId}`)
+  if (OPENS.has(method)) {
+    active.set(sessionId, Array.isArray(additionalDirectories) ? [...additionalDirectories] : [])
+    persistActive()
+  }
   if (process.env.FAKE_ACP_OPENS) {
     // With the attachment extension on, each line also says whether the open
     // carried a Seat's filter — the one fact a test of "never unfiltered" needs.
