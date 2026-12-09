@@ -794,6 +794,8 @@ test('the default row takes the name of the model it runs, so one model has one 
     if (model?.type !== 'select') return
     assert.equal(model.currentValue, 'default')
     assert.deepEqual(model.choices.map((choice) => [choice.value, choice.label]), [['default', 'Sonnet 5.5'], ['sonnet', 'Sonnet 5.5'], ['haiku', 'Haiku 4.5']])
+    // The alias is marked as one, so the interface folds this pair, and only this pair, into one row.
+    assert.deepEqual(model.choices.map((choice) => choice.aliasOf), ['sonnet', undefined, undefined])
     await session.setOption('model', 'sonnet')
   } finally {
     await runtime.dispose()

@@ -1486,6 +1486,12 @@ in [extending.md](extending.md).
   a chip beside the model name in its menu. This status comes only from the
   runtime’s report; an effort level or model name never supplies it. Reports
   are observations and are left out of saved preset preferences.
+  An agent that offers its default as a row of its own beside the model that
+  row runs marks it as an alias (`aliasOf` on the choice), and the menu lists
+  the pair as one row with a **Default** chip. That row is whichever of the two
+  the conversation is on; on neither, it is the alias, so picking it follows the
+  agent's default when the agent changes it, not today's model. Rows that only
+  share a name are different models and are both listed.
   A model's faster lane — a service tier, a fast mode, a wider window billed
   higher — is chosen in the model menu, below effort, because it belongs to the
   model it speeds up; adapters declare it with the `_speed` category. The model

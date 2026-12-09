@@ -72,20 +72,34 @@ export const withoutSharedProvider = (option: SelectOption): { option: SelectOpt
 }
 
 /**
- * A list where two rows read the same, listed once. An agent can offer one
- * model under two values — an agent's default row and the concrete row it
- * runs both read "Sonnet 5.5" — and two identical rows tell a person nothing
- * apart. The row kept is the one the session is on, otherwise the first;
- * the others stay valid values for the runtime, they are only not listed.
+ * An agent's default row and the row it runs, listed once. An agent can offer
+ * one model under two values — its default row and the concrete row both read
+ * "Sonnet 5.5" — and two identical rows tell a person nothing apart. Only a
+ * pair the agent marks (`aliasOf`) under the same name and group folds: two
+ * rows that merely read the same are two models, and both stay pickable.
+ * The row kept is the one the session is on; when it is on neither, the
+ * alias, so a pick follows the agent's default. The other stays a valid
+ * value for the runtime; it is only not listed.
  */
 export const withoutRepeatedNames = (option: SelectOption): SelectOption => {
-  const kept = new Map<string, OptionChoice>()
-  for (const choice of option.choices) {
-    const key = `${choice.group ?? ''}\u0000${choice.label}`
-    if (!kept.has(key) || choice.value === option.currentValue) kept.set(key, choice)
+  // Each choice of a folded pair maps to what is listed in its place: the
+  // kept row at the first of the two, nothing at the second.
+  const listed = new Map<OptionChoice, OptionChoice | null>()
+  for (const alias of option.choices) {
+    if (alias.aliasOf === undefined) continue
+    const target = option.choices.find((one) => one.value === alias.aliasOf)
+    if (!target || listed.has(target) || target.label !== alias.label || (target.group ?? '') !== (alias.group ?? '')) continue
+    const kept = target.value === option.currentValue ? target : alias
+    const [earlier, later] = option.choices.indexOf(alias) < option.choices.indexOf(target) ? [alias, target] : [target, alias]
+    listed.set(earlier, kept).set(later, null)
   }
-  return kept.size === option.choices.length ? option : { ...option, choices: [...kept.values()] }
+  if (listed.size === 0) return option
+  return { ...option, choices: option.choices.flatMap((choice) => { const shown = listed.has(choice) ? listed.get(choice) : choice; return shown ? [shown] : [] }) }
 }
+
+/** The values an agent marks as its default: each alias row and the row it stands for. */
+export const defaultValues = (option: SelectOption): ReadonlySet<string> =>
+  new Set(option.choices.flatMap((choice) => choice.aliasOf !== undefined ? [choice.value, choice.aliasOf] : []))
 
 /**
  * Whether a level's current label says anything on a trigger. "Default" is

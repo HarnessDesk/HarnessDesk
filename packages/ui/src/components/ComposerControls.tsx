@@ -15,7 +15,7 @@ import { canIsolateDraft, keepsWorkspacePlace } from '../lib/draft-isolation'
 import { withDraftApprovals } from '../lib/folder-approvals'
 import { type Brand, brandForRuntime } from '../lib/brands'
 import { brandOf } from '../lib/identity'
-import { levelWorthNaming, riskTone, selectedChoice, withoutRepeatedNames, withoutSharedProvider } from '../lib/options'
+import { defaultValues, levelWorthNaming, riskTone, selectedChoice, withoutRepeatedNames, withoutSharedProvider } from '../lib/options'
 import { matchPreset, presetsFor } from '../state/presets'
 import { describeChecked, describeUpdate, describeVersion } from '../lib/versions'
 import { openExternal } from '../lib/desktop'
@@ -408,8 +408,8 @@ const ChoiceRows = ({
 }: {
   option: SelectOption
   choices?: readonly OptionChoice[]
-  /** The label of the row a new conversation starts on, chipped "Default". */
-  marked?: string
+  /** The values the agent marks as its default row, chipped "Default". */
+  marked?: ReadonlySet<string>
 }) => {
   const store = useStore()
   const key = useSessionKey()
@@ -431,7 +431,7 @@ const ChoiceRows = ({
               icon={choiceIcon(option, choice, agent)}
               selected={choice.value === option.currentValue}
               label={choiceLabel(option, choice)}
-              {...(marked !== undefined && choice.label === marked ? { badge: 'Default' } : {})}
+              {...(marked?.has(choice.value) ? { badge: 'Default' } : {})}
               /* What a choice means is the hover's to say: a menu is a list of names. */
               {...(choice.description ? { title: choice.description } : {})}
               disabled={option.disabled || choice.disabled}
@@ -679,10 +679,9 @@ export const ModelControl = () => {
   // One model, one row and one name: a runtime that offers it under two
   // values names both the same, and the trigger and the menu then agree.
   const model = routed?.type === 'select' ? withoutRepeatedNames(routed) : routed
-  // The model a new conversation gets, marked where the person picks. By
-  // name, since the row that runs it may be listed under another value.
-  const defaultId = (snapshot.models ?? []).find((one) => one.isDefault)?.id
-  const defaultName = first?.type === 'select' ? first.choices.find((choice) => choice.value === defaultId)?.label : undefined
+  // The agent's default, marked where the person picks: by the agent's own
+  // alias marker, on whichever row of the pair is listed.
+  const defaults = routed?.type === 'select' ? defaultValues(routed) : undefined
   // A new conversation's agent can take seconds to say what it offers — one
   // that has only just been picked is still starting. A greyed control read
   // as broken; this one names the model it knows of, opens, and says what it
@@ -818,7 +817,7 @@ export const ModelControl = () => {
                   <UnavailableChoice option={model} />
                   {model.disabled && <MenuNote>{model.disabled}</MenuNote>}
                   {provider && <MenuLabel>{provider}</MenuLabel>}
-                  <ChoiceRows option={model} choices={featured} marked={defaultName} />
+                  <ChoiceRows option={model} choices={featured} marked={defaults} />
                 </>
               ) : (
                 <OptionRows option={model} />
@@ -902,7 +901,7 @@ export const ModelControl = () => {
 
               {rest.length > 0 && model.type === 'select' && (
                 <Submenu icon={<ModelIcon size={14} />} label="More models" value={`${rest.length}`}  wide icons="none">
-                  <ChoiceRows option={model} choices={rest} marked={defaultName} />
+                  <ChoiceRows option={model} choices={rest} marked={defaults} />
                 </Submenu>
               )}
 

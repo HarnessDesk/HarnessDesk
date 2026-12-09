@@ -46,7 +46,7 @@ const model = (currentValue: string): ConfigOption => ({
   type: 'select',
   currentValue,
   choices: [
-    { value: 'default', label: 'Sonnet 5.5' },
+    { value: 'default', label: 'Sonnet 5.5', aliasOf: 'sonnet' },
     { value: 'sonnet', label: 'Sonnet 5.5' },
     { value: 'haiku', label: 'Haiku 4.5' },
   ],
@@ -90,4 +90,16 @@ it('names one model the same on the trigger, before and after the list arrives, 
   const rows = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')]
   expect(rows.map((row) => row.textContent?.trim())).toEqual(['Sonnet 5.5Default', 'Haiku 4.5'])
   expect(rows[0]!.getAttribute('aria-checked')).toBe('true')
+})
+
+it('lists two models that only share a name as two pickable rows, neither chipped', () => {
+  render([{ ...model('sonnet'), choices: [
+    { value: 'default', label: 'Sonnet 5.5' },
+    { value: 'sonnet', label: 'Sonnet 5.5' },
+    { value: 'haiku', label: 'Haiku 4.5' },
+  ] } as ConfigOption])
+  act(() => { trigger().dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+  const rows = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')]
+  expect(rows.map((row) => row.textContent?.trim())).toEqual(['Sonnet 5.5', 'Sonnet 5.5', 'Haiku 4.5'])
+  expect(rows.map((row) => row.getAttribute('aria-checked'))).toEqual(['false', 'true', 'false'])
 })

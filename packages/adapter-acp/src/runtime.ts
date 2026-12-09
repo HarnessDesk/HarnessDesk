@@ -922,6 +922,15 @@ export const flatConfigOptions = (
     }
   })
 
+/** An agent's own word that this choice stands for another in the same list; anything else is not an alias. */
+const aliasOf = (
+  choice: { readonly value: string; readonly _meta?: { readonly [key: string]: unknown } | null },
+  all: readonly { readonly value: string }[],
+): { aliasOf?: string } => {
+  const target = (choice._meta?.['harnessdesk'] as { aliasOf?: unknown } | undefined)?.aliasOf
+  return typeof target === 'string' && target !== choice.value && all.some((one) => one.value === target) ? { aliasOf: target } : {}
+}
+
 const isChoiceGroup = (
   choice: unknown,
 ): choice is { readonly group: string; readonly options: NonNullable<AcpConfigOption['options']> } =>
@@ -6016,6 +6025,7 @@ class AcpSession implements AgentSession {
             label: choice.value === 'xhigh' ? 'Extra high' : choice.name,
             ...(choice.description ? { description: choice.description } : {}),
             ...(choice.disabled ? { disabled: choice.disabled } : {}),
+            ...aliasOf(choice, option.options ?? []),
             ...(choice._meta ? { _meta: choice._meta } : {}),
           })),
         })

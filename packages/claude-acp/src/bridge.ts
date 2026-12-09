@@ -958,7 +958,13 @@ export const DEFAULT_MODEL_ROW_NOTE = "Claude Code's default model. A chat on it
  * model's name. Both values stay offered — a draft or a carried-on chat may
  * ask for either — and the picker lists two rows of one name once.
  */
-export const namedDefaultRow = <R extends { value: string; name: string; description?: string | null }>(
+/** A choice's `_meta` with HarnessDesk's own keys merged in, never replacing ones already there. */
+const withHarnessdesk = (choice: { _meta?: { [key: string]: unknown } | null }, keys: Record<string, unknown>): { [key: string]: unknown } => {
+  const own = choice._meta?.['harnessdesk']
+  return { ...(choice._meta ?? {}), harnessdesk: { ...(typeof own === 'object' && own !== null ? own : {}), ...keys } }
+}
+
+export const namedDefaultRow = <R extends { value: string; name: string; description?: string | null; _meta?: { [key: string]: unknown } | null }>(
   rows: readonly R[],
   modelInfos: readonly ModelInfo[],
 ): R[] => {
@@ -969,7 +975,8 @@ export const namedDefaultRow = <R extends { value: string; name: string; descrip
     (resolved ? rows.find((entry) => entry.value !== DEFAULT && modelInfos.find((info) => info.value === entry.value)?.resolvedModel === resolved) : undefined) ??
     (row.description ? rows.find((entry) => entry.value !== DEFAULT && entry.name === row.description) : undefined)
   if (!target) return [...rows]
-  return rows.map((entry) => entry === row ? { ...entry, name: target.name, description: DEFAULT_MODEL_ROW_NOTE } : entry)
+  // The marker is what lets the interface fold the pair into one row; a shared name alone never does.
+  return rows.map((entry) => entry === row ? { ...entry, name: target.name, description: DEFAULT_MODEL_ROW_NOTE, _meta: withHarnessdesk(entry, { aliasOf: target.value }) } : entry)
 }
 type StoredControlsWithRuntime = StoredControls & {
   styles: readonly string[]
@@ -1031,14 +1038,14 @@ const decorateSessionOptions = <T extends { configOptions?: SessionConfigOption[
       if ('value' in choice) {
         return {
           ...choice,
-          _meta: { ...(choice._meta ?? {}), harnessdesk: { effortLevels: levelsFor(choice.value) } },
+          _meta: withHarnessdesk(choice, { effortLevels: levelsFor(choice.value) }),
         }
       }
-      return { ...choice, options: choice.options.map((nested) => ({ ...nested, _meta: { ...(nested._meta ?? {}), harnessdesk: { effortLevels: levelsFor(nested.value) } } })) }
+      return { ...choice, options: choice.options.map((nested) => ({ ...nested, _meta: withHarnessdesk(nested, { effortLevels: levelsFor(nested.value) }) })) }
     }
     const flat = option.options.every((choice) => 'value' in choice)
     const options = flat
-      ? namedDefaultRow(option.options as readonly { value: string; name: string; description?: string | null }[], modelInfos) as typeof option.options
+      ? namedDefaultRow(option.options as readonly { value: string; name: string; description?: string | null; _meta?: { [key: string]: unknown } | null }[], modelInfos) as typeof option.options
       : option.options
     return {
       ...option,
