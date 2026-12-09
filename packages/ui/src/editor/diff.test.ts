@@ -811,6 +811,10 @@ describe('changed words inside paired modified lines', () => {
     expect(changed('old middle slow!', 'new middle fast!')).toEqual(['oldslow', 'newfast'])
     expect(pair.map(parts => parts.map(part => part.text).join(''))).toEqual(['old middle slow!', 'new middle fast!'])
   })
+  test('marks a dash that changed to a hyphen, the one character a reader cannot otherwise see change', () => {
+    // Blind test round 20 read a long dash replaced by a hyphen as no change at all.
+    expect(changed('# Readme — beta', '# Readme - beta')).toEqual(['—', '-'])
+  })
   test('bounds large pairs while preserving their text', () => {
     const before = 'before '.repeat(1000), after = 'after '.repeat(1000)
     expect(changedWords(before, after).map(parts => parts.map(part => part.text).join(''))).toEqual([before, after])
