@@ -365,7 +365,7 @@ test('a conversation the desk holds no record of, opened by a plain resume, has 
   assert.deepEqual(told(h, 'c-plain'), { level: 'read', hold: 'held' })
 })
 
-test('a conversation that has no limits stored is opened again as it always was, a damaged row is held at the narrowest there is, and a Seat is not given the limits of a row', async (t) => {
+test('a conversation that has no limits stored is opened again as it always was, a damaged row is held at the narrowest there is, and the agent of a Seat is not set to the limits of a row, which only narrow what the Seat is held to', async (t) => {
   const holds = new OpensAgain()
   const work = await realpath(tempDir('grant-reopen-kinds-'))
   const h = await deskStoring(t, holds, { rows: [['c-damaged', '{"v":9}'], ['c-seat', body({ level: 'read' })]], seats: [ledgerSeat(String(holds.info.id), 'c-seat', 'edit')] })
@@ -376,10 +376,12 @@ test('a conversation that has no limits stored is opened again as it always was,
   await open('c-damaged')
   assert.equal(holds.held.at(-1)!.sandbox, 'read-only')
   assert.deepEqual(await grantOf(h, 'c-damaged'), { grant: UNREADABLE_GRANT, source: 'person', editable: true, pending: false, dims: { level: { hold: 'held', how: 'Read-only sandbox', why: null }, write: { hold: 'held', how: 'Read-only sandbox', why: null } } })
-  // A conversation a row was stored for that is a Seat keeps what the Seat was opened with: its row is read by nothing.
+  // A conversation a row was stored for that is a Seat keeps what the Seat was opened with, narrowed by its row, which can only take
+  // more away. Nothing of the row is set on the Seat's own agent, so the narrower level is read as asked, and the gate holds it to it.
   await open('c-seat')
   assert.equal(holds.held.at(-1)!.sandbox, 'full', 'the Seat\'s own control is not set to a row\'s level')
-  assert.deepEqual(await grantOf(h, 'c-seat'), { grant: grantOfCeiling('edit'), source: 'seat', editable: false, pending: false, dims: {} })
+  assert.deepEqual(await grantOf(h, 'c-seat'), { grant: grantOfCeiling('read'), source: 'seat', editable: false, pending: false, dims: {} })
+  assert.deepEqual(told(h, 'c-seat'), { level: 'read', hold: 'asked' })
 })
 
 test('a hold is claimed only for the limit it was proved for: what a conversation above narrows, below what was held, is only asked', async (t) => {

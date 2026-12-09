@@ -44,11 +44,16 @@ export const openedGrant = (port: GrantPort, at: At): Own | null => {
   return flow ? { grant: grantOfCeiling(flow), source: 'seat', stored: false } : null
 }
 
-/** The one precedence rule: what it was opened with, then the row. */
+/**
+ * The one precedence rule: what it was opened with, narrowed by the row. A consult, a Seat and a Flow seat keep the limits they were
+ * opened with whatever a row says, so a row stored for one is met with them and can only take more away: a person's, stored before it
+ * was seated, or the one a conversation it was recorded under left it when that conversation was deleted. It reads as what it was
+ * opened with, as it does when a conversation above narrows it, and it holds a stored limit, as any row is.
+ */
 const ownGrant = (port: GrantPort, at: At): Own | null => {
   const opened = openedGrant(port, at)
-  if (opened) return opened
   const row = port.row(at)
+  if (opened) return row ? { grant: meet(opened.grant, row.grant), source: opened.source, stored: true } : opened
   return row ? { grant: row.grant, source: row.source, stored: true } : null
 }
 

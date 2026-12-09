@@ -19,18 +19,69 @@ test('with nothing stored, every conversation resolves to none, registered or no
   assert.deepEqual(resolveGrant(port({ registered: () => false }), helper), { kind: 'none' })
 })
 
-test('one precedence rule: consult, then Seat, then Flow seat, then the row', () => {
+test('one precedence rule: what it was opened with (a consult, then a Seat, then a Flow seat), narrowed by the row', () => {
   const row = { grant: write('/w'), source: 'person' as const }
+  const seatGrant: CapabilityGrant = { ...grantOfCeiling('edit'), write: ['/w', '/x'] }
+  // The opened one is the first of the three there is, and a row is met with it. What it reads as is what it was opened with, as it
+  // is when a conversation above narrows it, and what it holds is a stored limit, since a row is one.
   const everything = port({ consult: () => true, seat: () => ({ grant: null, level: 'edit' }), flowSeat: () => 'publish', row: () => row })
-  assert.deepEqual(resolveGrant(everything, chat), { kind: 'grant', grant: CONSULT_GRANT, source: 'consult', stored: false })
-  assert.deepEqual(resolveGrant(port({ seat: () => ({ grant: null, level: 'edit' }), row: () => row }), chat),
-    { kind: 'grant', grant: grantOfCeiling('edit'), source: 'seat', stored: false })
-  const seatGrant: CapabilityGrant = { ...grantOfCeiling('edit'), write: ['/w'] }
-  assert.deepEqual(resolveGrant(port({ seat: () => ({ grant: seatGrant, level: 'edit' }) }), chat),
-    { kind: 'grant', grant: seatGrant, source: 'seat', stored: true })
+  assert.deepEqual(resolveGrant(everything, chat), { kind: 'grant', grant: { ...CONSULT_GRANT, write: ['/w'] }, source: 'consult', stored: true })
+  assert.deepEqual(resolveGrant(port({ seat: () => ({ grant: null, level: 'edit' }), flowSeat: () => 'publish', row: () => row }), chat),
+    { kind: 'grant', grant: { ...grantOfCeiling('edit'), write: ['/w'] }, source: 'seat', stored: true })
+  assert.deepEqual(resolveGrant(port({ seat: () => ({ grant: seatGrant, level: 'edit' }), row: () => row }), chat),
+    { kind: 'grant', grant: { ...grantOfCeiling('edit'), write: ['/w'] }, source: 'seat', stored: true }, 'a Seat that carries a grant, narrowed')
   assert.deepEqual(resolveGrant(port({ flowSeat: () => 'publish', row: () => row }), chat),
-    { kind: 'grant', grant: grantOfCeiling('publish'), source: 'seat', stored: false })
+    { kind: 'grant', grant: { ...grantOfCeiling('publish'), write: ['/w'] }, source: 'seat', stored: true })
+  // With no row each is as it was opened, and a row alone is the row.
+  assert.deepEqual(resolveGrant(port({ consult: () => true, seat: () => ({ grant: null, level: 'edit' }), flowSeat: () => 'publish' }), chat), { kind: 'grant', grant: CONSULT_GRANT, source: 'consult', stored: false })
+  assert.deepEqual(resolveGrant(port({ seat: () => ({ grant: null, level: 'edit' }), flowSeat: () => 'publish' }), chat), { kind: 'grant', grant: grantOfCeiling('edit'), source: 'seat', stored: false })
+  assert.deepEqual(resolveGrant(port({ seat: () => ({ grant: seatGrant, level: 'edit' }) }), chat), { kind: 'grant', grant: seatGrant, source: 'seat', stored: true })
+  assert.deepEqual(resolveGrant(port({ flowSeat: () => 'publish' }), chat), { kind: 'grant', grant: grantOfCeiling('publish'), source: 'seat', stored: false })
   assert.deepEqual(resolveGrant(port({ row: () => row }), chat), { kind: 'grant', grant: write('/w'), source: 'person', stored: true })
+})
+
+test('a row only ever narrows what a consult, a Seat or a Flow seat was opened with: a wider one lifts nothing, and every dimension is the narrower of the two', () => {
+  const opened = { ...grantOfCeiling('edit'), write: ['/w', '/x'], read: 'any', delegate: ['a', 'b'] } as CapabilityGrant
+  const asSeat = (row: CapabilityGrant) => port({ seat: () => ({ grant: opened, level: 'edit' }), row: () => ({ grant: row, source: 'carried' }) })
+  const seat = (grant: CapabilityGrant) => ({ kind: 'grant', grant, source: 'seat', stored: true })
+  assert.deepEqual(resolveGrant(asSeat({ ...NO_LIMITS, level: 'read', write: ['/w', '/y'], read: 'write', delegate: ['b', 'c'] }), chat),
+    seat({ ...NO_LIMITS, level: 'read', write: ['/w'], read: 'write', delegate: ['b'] }), 'a row that is narrower on every dimension')
+  assert.deepEqual(resolveGrant(asSeat({ ...NO_LIMITS, level: 'merge' }), chat), seat(opened), 'a row at a higher level')
+  assert.deepEqual(resolveGrant(asSeat(NO_LIMITS), chat), seat(opened), 'a row that narrows nothing')
+  assert.deepEqual(resolveGrant(asSeat({ ...NO_LIMITS, write: ['/w', '/x', '/z'], delegate: ['a', 'b', 'c'] }), chat), seat(opened), 'a row that names more folders and agents')
+  assert.deepEqual(resolveGrant(asSeat(UNREADABLE_GRANT), chat), seat(UNREADABLE_GRANT), 'a row that could not be read is the narrowest there is')
+  // A consult's level is the lowest there is, so a row can narrow only what it may write, read and ask.
+  assert.deepEqual(resolveGrant(port({ consult: () => true, row: () => ({ grant: { ...NO_LIMITS, level: 'merge', read: 'write', delegate: ['a'] }, source: 'person' }) }), chat),
+    { kind: 'grant', grant: { ...CONSULT_GRANT, read: 'write' }, source: 'consult', stored: true })
+  // And a Flow seat's.
+  assert.deepEqual(resolveGrant(port({ flowSeat: () => 'edit', row: () => ({ grant: { ...NO_LIMITS, level: 'publish' }, source: 'person' }) }), chat), seat(grantOfCeiling('edit')))
+})
+
+test('a consult, a Seat and a Flow seat that have no row resolve exactly as they did before a row could narrow them: the grant they were opened with, as it was written, stored only when a Seat carries one', () => {
+  // Not in the order a meet puts a list in: a grant that had been met with anything would read differently.
+  const unsorted: CapabilityGrant = { ...grantOfCeiling('edit'), write: ['/z', '/a'], delegate: ['y', 'b'] }
+  assert.deepEqual(resolveGrant(port({ consult: () => true }), chat), { kind: 'grant', grant: CONSULT_GRANT, source: 'consult', stored: false })
+  assert.deepEqual(resolveGrant(port({ seat: () => ({ grant: null, level: 'merge' }) }), chat), { kind: 'grant', grant: grantOfCeiling('merge'), source: 'seat', stored: false })
+  assert.deepEqual(resolveGrant(port({ seat: () => ({ grant: unsorted, level: 'edit' }) }), chat), { kind: 'grant', grant: unsorted, source: 'seat', stored: true })
+  assert.deepEqual(resolveGrant(port({ flowSeat: () => 'publish' }), chat), { kind: 'grant', grant: grantOfCeiling('publish'), source: 'seat', stored: false })
+})
+
+test('a conversation above a helper counts as it resolves, a Seat with a row included: the helper is held to both', () => {
+  const rows = new Map([[key(chat), { grant: write('/w'), source: 'carried' as const }]])
+  const parents = new Map([[key(helper), chat]])
+  const chain = port({ seat: (at) => (key(at) === key(chat) ? { grant: null, level: 'edit' } : null), row: (at) => rows.get(key(at)) ?? null, parent: (at) => parents.get(key(at)) ?? null })
+  assert.deepEqual(resolveGrant(chain, helper), { kind: 'grant', grant: { ...grantOfCeiling('edit'), write: ['/w'] }, source: 'parent', stored: true })
+})
+
+test('a row is a stored limit, so a Seat that has one is left open by a chain that is cut short above it, where the same Seat with none keeps the limit it was opened with', () => {
+  const loops = (over: Partial<GrantPort>) => port({ parent: (at) => ({ runtime: 'fake', sessionId: at.sessionId === 'a' ? 'b' : 'a' }), narrowsAny: () => true, ...over })
+  const a: At = { runtime: 'fake', sessionId: 'a' }
+  const seat: Partial<GrantPort> = { seat: (at) => (at.sessionId === 'a' ? { grant: null, level: 'edit' } : null) }
+  assert.deepEqual(resolveGrant(loops(seat), a), { kind: 'grant', grant: grantOfCeiling('edit'), source: 'seat', stored: false })
+  assert.deepEqual(resolveGrant(loops({ ...seat, row: (at) => (at.sessionId === 'a' ? { grant: write('/w'), source: 'carried' } : null) }), a), { kind: 'pending' })
+  const flow: Partial<GrantPort> = { flowSeat: (at) => (at.sessionId === 'a' ? 'publish' : null) }
+  assert.deepEqual(resolveGrant(loops({ ...flow, row: (at) => (at.sessionId === 'a' ? { grant: write('/w'), source: 'carried' } : null) }), a), { kind: 'pending' }, 'a Flow seat')
+  assert.deepEqual(resolveGrant(loops({ consult: (at) => at.sessionId === 'a', row: (at) => (at.sessionId === 'a' ? { grant: write('/w'), source: 'carried' } : null) }), a), { kind: 'pending' }, 'a consult')
 })
 
 test('a helper is met with every conversation above it, and never gets more than its parent', () => {

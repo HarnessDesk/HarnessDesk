@@ -4,7 +4,7 @@ import { isAbsolute, join, relative } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
 
-import { NO_LIMITS, UNREADABLE_GRANT, grantOfCeiling, itemId, sessionId, type AgentEvent, type CapabilityGrant, type FlowSeatRecord, type GrantView, type SeatCeiling, type SessionId, type UserContent } from '@harnessdesk/protocol'
+import { NO_LIMITS, UNREADABLE_GRANT, grantOfCeiling, itemId, sessionId, turnId, type AgentEvent, type CapabilityGrant, type FlowSeatRecord, type GrantView, type SeatCeiling, type SessionId, type UserContent } from '@harnessdesk/protocol'
 
 import { EvidenceStore } from '../src/evidence/store.js'
 import type { ForgePort } from '../src/forge.js'
@@ -923,6 +923,57 @@ test('the helpers of a helper are left the limits it was held to, its parent\'s 
   await deleteChat(view, 'middle')
   assert.deepEqual(await view('bottom'), { grant: narrowed, source: 'carried', editable: true, pending: false, dims: {} })
   assert.equal(storedRows(stateDir).length, 2, 'the conversation above keeps its row, and the helper has one')
+})
+
+for (const kind of ['a Seat the desk holds', 'a Seat only the ledger keeps'] as const) {
+  test(`${kind}, recorded under a conversation that is deleted, keeps the limits that conversation held it to, in the view and for the gate`, async (t) => {
+    const read: CapabilityGrant = { ...NO_LIMITS, level: 'read', write: ['/w'] }
+    const asked = { level: 'read', hold: 'asked' }
+    const ledgered = kind === 'a Seat only the ledger keeps'
+    const { view, id, work } = await secondRun(t, (chat) => ({
+      rows: [[chat, JSON.stringify(read)]],
+      edges: [['seat-helper', chat]],
+      ...(ledgered ? { seats: [ledgerSeat('seat-helper', { grant: { ...NO_LIMITS, level: 'edit', write: ['/w', '/x'] } })] } : {}),
+    }))
+    if (!ledgered) await announcedSeat(view, 'seat-helper', work)
+    assert.deepEqual(await view('seat-helper'), seatView(read), 'held to what its parent holds it to while the parent is there')
+    assert.deepEqual(gateTold(view, 'seat-helper'), asked, 'and so at the gate')
+    await deleteChat(view, String(id))
+    assert.deepEqual(await view('seat-helper'), seatView(read), 'and to the same once the parent is gone: a Seat keeps what it was opened with, and is narrowed by the row it was left')
+    assert.deepEqual(gateTold(view, 'seat-helper'), asked, 'at the gate too')
+    assert.deepEqual(storedRows(view.stateDir), ['seat-helper'], 'the parent\'s own row is gone, and the Seat has the one it was left')
+    assert.equal(indexOf(view.stateDir, (db) => db.prepare('SELECT source FROM conversation_grants WHERE id = ?').get('seat-helper')?.source), 'carried')
+    assert.deepEqual(storedEdges(view.stateDir), [], 'and no edge is left on the parent')
+  })
+}
+
+test('a Seat that has no row of its own reads exactly as it always did when a conversation above it is deleted: what it was opened with, and nothing is written for it', async (t) => {
+  const { view, id, work } = await secondRun(t, (chat) => ({ edges: [['seat-plain', chat]] }))
+  await announcedSeat(view, 'seat-plain', work)
+  const opened = seatView(grantOfCeiling('edit'))
+  assert.deepEqual(await view('seat-plain'), opened)
+  assert.deepEqual(gateTold(view, 'seat-plain'), { level: 'edit', hold: 'held' })
+  await deleteChat(view, String(id))
+  assert.deepEqual(await view('seat-plain'), opened, 'a conversation above it that held nothing leaves it as it was')
+  assert.deepEqual(gateTold(view, 'seat-plain'), { level: 'edit', hold: 'held' })
+  assert.deepEqual(storedRows(view.stateDir), [], 'nothing to carry, so nothing is stored for it')
+  assert.deepEqual(storedEdges(view.stateDir), [])
+})
+
+test('a helper an agent reports from a Seat that has a row is written down under it, as one reported from any conversation with a stored limit is, so a restart leaves it held to the Seat\'s narrower limits; one reported from a Seat that has none is not, as before', async (t) => {
+  const read: CapabilityGrant = { ...NO_LIMITS, level: 'read', write: ['/w'] }
+  const desk = await deskWith(t, { rows: [['seat-limited', JSON.stringify(read)]] })
+  const work = await realpath(tempDir('grant-seat-edge-'))
+  for (const seat of ['seat-limited', 'seat-plain']) await announcedSeat(desk, seat, work)
+  const reports = (from: string, helper: string) => desk.runtime.emit({
+    type: 'item/completed', sessionId: sessionId(from), turnId: turnId('turn-1'),
+    item: { id: itemId(`spawn-${helper}`), type: 'subagent', action: 'spawn', status: 'completed', members: [{ sessionId: helper }] },
+  })
+  // The agent's events are taken in the order they come: once the second report is written down, the first has been dealt with.
+  reports('seat-plain', 'helper-of-plain')
+  reports('seat-limited', 'helper-of-limited')
+  await until(() => storedEdges(desk.stateDir).length > 0, 5_000, 'the edge of the helper of the Seat that has a row to be written')
+  assert.deepEqual(storedEdges(desk.stateDir), ['helper-of-limited>seat-limited'], 'only a limit that is stored is kept for a helper: the Seat with a row has one, the Seat with none does not')
 })
 
 test('a deleted conversation stops making the conversations nobody placed pending; one that is only removed does not, because it can be opened again with its limits', async (t) => {
