@@ -307,14 +307,19 @@ const EnabledPhoneSettingsSection = ({ codeAsked = false, onCodeAsked }: {
 }) => {
   const { store, state, screen, error, setError, busy, pairing, setPairing, run, generation } = usePhone(), active = useDestinationActive()
   const [turning, setTurning] = useState<boolean | null>(null)
+  // The generation whose first read of the link has come back. Until then `state` can be an earlier one (another
+  // page's, or a state pushed before this mount), whose phones are not yet this link's.
+  const [readIn, setReadIn] = useState<number | null>(null)
   useEffect(() => {
-    if (!codeAsked || !state.enabled || busy) return
+    // Only on a page in view, a code being made for a person looking at it; and only once this link's own phones
+    // are known, so a phone already paired is never handed a code nobody asked for.
+    if (!codeAsked || !active || readIn !== generation || !state.enabled || busy) return
     onCodeAsked?.()
     if (state.devices.length > 0) return
     void run(async () => setPairing(await store.phone.pairing()))
     // `run` and `setPairing` are this render's; the ask is answered once, when the link is up.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [codeAsked, state.enabled, busy, store])
+  }, [codeAsked, active, readIn, generation, state.enabled, busy, store])
   // A link that failed to come up answers the ask with its refusal; the code is not asked for again later, unasked.
   useEffect(() => { if (codeAsked && error) onCodeAsked?.() }, [codeAsked, error, onCodeAsked])
   // Reads, unlike actions, never hold the page busy: the screen state waits on macOS's grants and can take seconds,
@@ -325,7 +330,7 @@ const EnabledPhoneSettingsSection = ({ codeAsked = false, onCodeAsked }: {
     if (!active) return
     let current = true
     const read = (what: () => Promise<unknown>) => { void what().catch(cause => { if (current) setError(refusal(cause)) }) }
-    read(() => store.phone.refresh())
+    read(() => store.phone.refresh().then(() => { if (current) setReadIn(generation) }))
     // Grants change in System Settings, outside this window: read them again whenever the window comes back.
     const reread = () => read(() => store.phone.refreshScreen())
     reread()
@@ -385,18 +390,16 @@ export const PhoneSettingsSection = () => {
    * with no phone paired yet, the pairing code follows, which is the step a
    * phone's instructions name (blind test round 16). Round 16 had put a second
    * button, Turn on Mobile and show code, under that switch; round 21 found the
-   * two did the same thing, so the switch does both. Turned off before the code
-   * showed, the ask is gone. Unmounting the page drops it with this state.
+   * two did the same thing, so the switch does both. Only the switch asks:
+   * Mobile coming on any other way (a repair, another window, the host) makes
+   * no code. Turned off before the code showed, the ask is gone. Unmounting
+   * the page drops it with this state.
    */
   const mobile = features ? features.mobile : null
-  const was = useRef(mobile)
-  useEffect(() => {
-    if (was.current === false && mobile === true) setCodeAsked(true)
-    if (was.current === true && mobile === false) setCodeAsked(false)
-    was.current = mobile
-  }, [mobile])
+  useEffect(() => { if (mobile === false) setCodeAsked(false) }, [mobile])
   const answered = useCallback(() => setCodeAsked(false), [])
-  return <><FeatureSettings feature="mobile" />
+  const asked = useCallback(() => setCodeAsked(true), [])
+  return <><FeatureSettings feature="mobile" onTurnedOn={asked} />
     {features?.mobile && !features.problem && <EnabledPhoneSettingsSection codeAsked={codeAsked} onCodeAsked={answered} />}
     <HarnessDeskMobileSection />
   </>

@@ -644,3 +644,38 @@ it('an ask to show the code ends when Mobile is turned off first: a later turn-o
   expect([...box.querySelectorAll('button')].some(b => b.textContent === 'Show code')).toBe(true)
   expect(pairing).not.toHaveBeenCalled()
 })
+
+// Round 21 review: only the switch asks for a code. Mobile coming on some
+// other way while the page is open (a repair, another window, the host) is
+// not a person asking to pair a phone.
+it('Mobile turned on from outside this page makes no code', async () => {
+  const store = previewStore({ features: { lead: false, mobile: false } })
+  vi.spyOn(store.phone, 'refresh').mockImplementation(async () => { const next = { ...linked, devices: [], pending: [] }; store.phone.changed({ method: 'phone/changed', params: next }); return next })
+  const pairing = vi.spyOn(store.phone, 'pairing').mockResolvedValue(code(Date.now() + 600_000))
+  const box = await openPage(store)
+  await act(async () => { await store.setFeature('mobile', true) })
+  await act(async () => {})
+  expect(enableMobile(box)!.getAttribute('aria-checked')).toBe('true')
+  expect(pairing).not.toHaveBeenCalled()
+  expect([...box.querySelectorAll('button')].some(b => b.textContent === 'Show code')).toBe(true)
+})
+
+// Round 21 review: a paired phone is known no later than `enabled`. Until the
+// link's first read comes back the state is the off one, so nothing is decided;
+// it then arrives whole, devices and all, and no code is made for that phone.
+it('turning the switch on with a phone paired makes no code even when the first read is slow', async () => {
+  const store = previewStore({ features: { lead: false, mobile: false } })
+  let answer: () => void = () => {}
+  vi.spyOn(store.phone, 'refresh').mockImplementation(() => new Promise(resolve => {
+    answer = () => { const next = { ...linked, pending: [] }; store.phone.changed({ method: 'phone/changed', params: next }); resolve(next) }
+  }))
+  const pairing = vi.spyOn(store.phone, 'pairing').mockResolvedValue(code(Date.now() + 600_000))
+  const box = await openPage(store)
+  await act(async () => { enableMobile(box)!.click() })
+  await act(async () => {})
+  expect(pairing).not.toHaveBeenCalled()
+  await act(async () => { answer() })
+  await act(async () => {})
+  expect(pairing).not.toHaveBeenCalled()
+  expect(box.textContent).toContain(linked.devices[0]!.name)
+})

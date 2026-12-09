@@ -4,7 +4,11 @@ import { ActionError, Banner, Button, Chip, ConfirmDialog, Row, Rows, Switch, Te
 import { useSnapshot, useStore } from '../state/context'
 
 /** Host choices apply immediately; problems require an explicit, explained repair. */
-export const FeatureSettings = ({ feature }: { readonly feature: DeskFeature }) => {
+export const FeatureSettings = ({ feature, onTurnedOn }: {
+  readonly feature: DeskFeature
+  /** The person turned the feature on with this page's switch, and the host took it. */
+  readonly onTurnedOn?: () => void
+}) => {
   const store = useStore(), { features } = useSnapshot()
   const [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null), [repair, setRepair] = useState(false)
   const enable = useRef<HTMLElement | null>(null)
@@ -25,7 +29,7 @@ export const FeatureSettings = ({ feature }: { readonly feature: DeskFeature }) 
         // Off, the one way on says what it leads to: with no phone paired yet, the pairing code.
         : 'Connect phones to this desk. Turning it on shows a pairing code if no phone is paired yet; turning it off later disconnects phones, and their pairings are kept.'}
       control={<Switch ref={enable} aria-label={`Enable ${label}`} checked={features?.[feature] ?? false} aria-busy={busy} disabled={busy || !features || !!features.problem}
-        onCheckedChange={enabled => { setTarget(enabled); void run(() => store.setFeature(feature, enabled)) }} />} /></Rows>
+        onCheckedChange={enabled => { setTarget(enabled); void run(async () => { await store.setFeature(feature, enabled); if (enabled) onTurnedOn?.() }) }} />} /></Rows>
     {!features && !error && <Banner>Loading feature settings…</Banner>}
     {features?.problem && <Banner role="alert" tone="warning" title="Feature settings need repair">
       {features.problem.message}
