@@ -84,9 +84,21 @@ const openFrame = async (page: Page, query: string, theme: 'light' | 'dark', wid
     })
     expect(geometry.rowOverflow, `composer row should not overflow at ${width}px in ${theme}: ${JSON.stringify(geometry)}`).toBeLessThanOrEqual(0)
     expect(geometry.sendOutside, `Send should stay inside the composer at ${width}px in ${theme}`).toBe(false)
+    // Names truncate, sentences never do. Two names may: the folder's, which
+    // is the toolbar's one yielding track, and, since a new conversation keeps
+    // its agent named (c5bd4f91c), the agent's in its fixed track. This
+    // fixture's agent name is far longer than a real one, so it is cut; the
+    // button still carries it whole as its accessible name.
+    const names = new Set(['work-in', 'agent'])
     const clipped = geometry.labels.filter(label => label.clipped)
+    expect(clipped.filter(label => !names.has(label.track!)), `only names may truncate at ${width}px in ${theme}: ${JSON.stringify(geometry)}`).toEqual([])
+    if (clipped.some(label => label.track === 'agent')) {
+      await expect(toolbar.locator('[data-composer-track="agent"] button').first()).toHaveAccessibleName(/Storefront catalogue review and checkout diagnostics/)
+    }
+    if (width === 1280) {
+      expect(clipped.filter(label => label.track === 'work-in'), `the folder name is whole at ${width}px in ${theme}`).toEqual([])
+    }
     if (width === 720) {
-      expect(clipped.every(label => label.track === 'work-in'), `only the folder name may truncate at ${width}px in ${theme}`).toBe(true)
       expect(geometry.folded.filter(track => track.hasVisibleWords), `folded controls should be icon-only at ${width}px in ${theme}`).toEqual([])
       for (const track of await toolbar.locator('[data-composer-track][data-folded]').all()) {
         const name = await track.getAttribute('data-composer-track')
@@ -98,8 +110,6 @@ const openFrame = async (page: Page, query: string, theme: 'light' | 'dark', wid
           await expect(track.locator('button').first(), `folded ${name} control should stay named`).toHaveAccessibleName(/\S/)
         }
       }
-    } else {
-      expect(clipped, `visible composer labels should fit at ${width}px in ${theme}: ${JSON.stringify(geometry)}`).toEqual([])
     }
     const usage = toolbar.locator('[data-composer-track="context"] button')
     await expect(usage).toHaveAccessibleName('Usage')
