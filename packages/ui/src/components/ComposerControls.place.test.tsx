@@ -189,6 +189,45 @@ it('points an armed draft back at the open folder', () => {
   expect(store.startDraftIn).toHaveBeenCalledWith(null)
 })
 
+it('hands the keyboard back to the message once a place is picked, so Enter sends', async () => {
+  const snapshot = { ...emptySnapshot(), status: 'open', workspace: MAIN, workspaces: [MAIN] } as AppSnapshot
+  const store = {
+    subscribe: () => () => {},
+    refreshWorkspaceGit: vi.fn(async () => {}),
+    getSnapshot: () => snapshot,
+    startDraftIn: vi.fn(),
+    loadWorktrees: vi.fn(async () => {}),
+  } as unknown as AppStore
+  act(() => {
+    root.render(
+      <StoreProvider store={store}>
+        <div data-slot="composer">
+          <textarea data-slot="composer-text" aria-label="Message" />
+          <PlaceControl />
+        </div>
+      </StoreProvider>,
+    )
+  })
+  const text = document.querySelector<HTMLTextAreaElement>('[data-slot="composer-text"]')!
+
+  act(() => trigger()!.focus())
+  open()
+  // A pointer on a menu row highlights it, and the highlighted row holds focus.
+  act(() => row('Local')!.focus())
+  click(row('Local')!)
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)) })
+
+  expect(store.startDraftIn).toHaveBeenCalledWith(null)
+  expect(document.activeElement).toBe(text)
+
+  // Escape is leaving the menu, not choosing: focus stays with the trigger.
+  act(() => trigger()!.focus())
+  open()
+  act(() => { document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)) })
+  expect(document.activeElement).not.toBe(text)
+})
+
 it("offers HarnessDesk's own worktrees of this project to start in", () => {
   const worktrees = [
     { path: MAIN.path, branch: 'main', head: 'a', isMain: true, managed: false },

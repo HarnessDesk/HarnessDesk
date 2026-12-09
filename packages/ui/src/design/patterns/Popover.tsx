@@ -118,6 +118,7 @@ export const Popover = ({
   triggerEdge,
   triggerEdgeGlyph = 16,
   triggerRef,
+  returnFocusTo,
   onOpenChange,
   children,
 }: {
@@ -145,6 +146,14 @@ export const Popover = ({
   triggerEdgeGlyph?: number
   /** The trigger itself, for a caller that sends focus back to it. */
   triggerRef?: Ref<HTMLButtonElement>
+  /**
+   * Where focus goes when the menu closes, asked at that moment. A control
+   * whose choice is a step on the way to something else — the composer's
+   * place, picked before the message is sent — hands the keyboard on to that
+   * thing, so the next key (Enter) does what it was going to do. `null` keeps
+   * the default: back to the trigger.
+   */
+  returnFocusTo?: () => HTMLElement | null
   /** Fill a row or column instead of shrinking the trigger to its label. */
   fullWidth?: boolean
   /** Remove horizontal inset and keep icon marks full-size in a tight trigger. */
@@ -289,7 +298,12 @@ export const Popover = ({
               // A temporary refusal must remain a valid return target even
               // when the modal focus guard has already focused its dialog.
               // Respect any other control the person reached while closing.
-              finalFocus={focusableWhenDisabled ? () => {
+              finalFocus={returnFocusTo ? () => {
+                if (externalReturnFocus.current === false) return false
+                const next = returnFocusTo()
+                if (next) { next.focus({ preventScroll: true }); return next }
+                return true
+              } : focusableWhenDisabled ? () => {
                 if (externalReturnFocus.current === false) return false
                 const active = document.activeElement
                 const dialog = trigger.current?.closest('[data-slot="dialog-content"]')

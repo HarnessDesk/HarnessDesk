@@ -1643,6 +1643,22 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
   const snapshot = useSnapshot()
   const session = useActiveSession()
   const { ref } = useNarrowToolbar('work-in')
+  /* A place picked here is a step on the way to sending, not a destination:
+     the menu hands the keyboard back to the text, as Choose folder… and New
+     worktree… do through their own dialogs, so Enter sends rather than
+     reopening this menu from its trigger. Escape and a click outside still
+     leave focus on the trigger. */
+  const placeTrigger = useRef<HTMLButtonElement | null>(null)
+  const placePicked = useRef(false)
+  const pickPlace = (next: Parameters<typeof store.startDraftIn>[0]): void => {
+    placePicked.current = true
+    store.startDraftIn(next)
+  }
+  const composerText = (): HTMLElement | null => {
+    if (!placePicked.current) return null
+    placePicked.current = false
+    return placeTrigger.current?.closest('[data-slot="composer"]')?.querySelector<HTMLElement>('[data-slot="composer-text"]') ?? null
+  }
   const workspace = snapshot.workspace
   const carried = snapshot.draftPlace === null ? snapshot.draftHandoff?.cwd : undefined
   const onChooseProject = chooseProject && (() => chooseProjectForDraft(store, chooseProject))
@@ -1772,7 +1788,9 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
           title={title}
           drop="up"
           align="left"
-          onOpenChange={(open) => { if (open) { void store.loadWorktrees(); void store.refreshWorkspaceGit(workspace.path) } }}
+          onOpenChange={(open) => { if (open) { placePicked.current = false; void store.loadWorktrees(); void store.refreshWorkspaceGit(workspace.path) } }}
+          triggerRef={placeTrigger}
+          returnFocusTo={composerText}
           label={
             <>
             {armed || automatic ? (
@@ -1800,7 +1818,7 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
                 value={branch ?? undefined}
                 title={branch ? `${branch} — ${workspace.path}` : workspace.path}
                 selected={!checking && !automatic && place === null && (!carried || carried === workspace.path) || chosen?.path === workspace.path}
-                onSelect={() => store.startDraftIn(null)}
+                onSelect={() => pickPlace(null)}
               />
               {main && (
                 <MenuItem
@@ -1810,7 +1828,7 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
                   title={`${main.branch ?? '(detached)'} — ${main.path}`}
                   selected={chosenMain}
                   disabled={gone(main.path)}
-                  onSelect={() => store.startDraftIn({ kind: 'existing', path: main.path, branch: main.branch })}
+                  onSelect={() => pickPlace({ kind: 'existing', path: main.path, branch: main.branch })}
                 />
               )}
             {branch && workspace.git?.sha === null ? (
@@ -1843,7 +1861,7 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
                     selected={chosen?.path === entry.path}
                     disabled={gone(entry.path)}
                     onSelect={() =>
-                      store.startDraftIn({ kind: 'existing', path: entry.path, branch: entry.branch ?? null })
+                      pickPlace({ kind: 'existing', path: entry.path, branch: entry.branch ?? null })
                     }
                   />
                 ))}
