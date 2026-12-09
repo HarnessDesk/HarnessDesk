@@ -61,6 +61,10 @@ import { Popover } from '../design'
 import sheet from './ComposerControls.module.css'
 
 type OptionMenuIdentity = { readonly label: string; readonly title: string; readonly icon: ReactNode; readonly value: string; readonly valueTitle?: string }
+/** What Local means, said on the hover of the chip and of its row in Work in. */
+const LOCAL_MEANS = 'works in the project folder itself (no copy)'
+const LOCAL_ROW = 'Works in the project folder itself (no copy)'
+
 const OptionMenuContext = createContext<OptionMenuIdentity | null>(null)
 /** A member's existing control menus, with one canonical identity/value submenu row. */
 export const ComposerOptionMenu = ({ children, ...identity }: OptionMenuIdentity & { readonly children: ReactNode }) =>
@@ -1784,6 +1788,10 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
       : linked
         ? leaf(branch, 'Worktree')
         : folder
+  // "Local" alone did not say it means the folder itself rather than a copy
+  // of it (blind test round 21, G2). Said on hover, chip and row alike, so
+  // the composer gains no line (AGENTS.md rule 9).
+  const hover = word === 'Local' ? `${title} — ${LOCAL_MEANS}` : title
   const tagged = !automatic && !armed && !chosenMain && (!carried || carried === workspace.path) && (chosenHere ? linked : chosen !== null || linked)
 
   return (
@@ -1794,7 +1802,7 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
         {!isChatFolder(workspace.path, snapshot.chatsFolderRoots) && (workspace.repo !== null || workspace.git) && <Popover
           fullWidth={!onChooseProject}
           triggerVariant={onChooseProject && !carried && !checking && !automatic && !armed && !chosen ? { variant: 'ghost', size: 'xs' } : undefined}
-          title={title}
+          title={hover}
           drop="up"
           align="left"
           onOpenChange={(open) => { if (open) { placePicked.current = false; void store.loadWorktrees(); void store.refreshWorkspaceGit(workspace.path) } }}
@@ -1811,7 +1819,7 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
             )}
             {onChooseProject && !carried && !checking && !automatic && !armed && !chosen ? null : armed || automatic
               ? <Text role="row" tone="brand" className={sheet.word}>{word}</Text>
-              : <Text role="row" truncate data-composer-yields title={workspace.path} className={sheet.word}>{word}</Text>}
+              : <Text role="row" truncate data-composer-yields title={word === 'Local' ? hover : workspace.path} className={sheet.word}>{word}</Text>}
             {tagged && <Badge variant="secondary">worktree</Badge>}
             {(!onChooseProject || carried || checking || automatic || armed || chosen) && <Chevron size={12} />}
           </>
@@ -1825,7 +1833,7 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
                 icon={linked ? <BranchIcon size={14} /> : <LocalIcon size={14} />}
                 label={linked ? 'This worktree' : 'Local'}
                 value={branch ?? undefined}
-                title={branch ? `${branch} — ${workspace.path}` : workspace.path}
+                title={`${linked ? '' : `${LOCAL_ROW} — `}${branch ? `${branch} — ${workspace.path}` : workspace.path}`}
                 selected={!checking && !automatic && place === null && (!carried || carried === workspace.path) || chosen?.path === workspace.path}
                 onSelect={() => pickPlace(null)}
               />
@@ -1834,7 +1842,7 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
                   icon={<LocalIcon size={14} />}
                   label="Main checkout"
                   value={main.branch ?? undefined}
-                  title={`${main.branch ?? '(detached)'} — ${main.path}`}
+                  title={`Works in the project's main folder itself (no copy) — ${main.branch ?? '(detached)'} — ${main.path}`}
                   selected={chosenMain}
                   disabled={gone(main.path)}
                   onSelect={() => pickPlace({ kind: 'existing', path: main.path, branch: main.branch })}

@@ -119,7 +119,9 @@ it('calls the open folder Local beside the folder chip, rather than saying its n
 
   expect(trigger()?.textContent).toContain('Local')
   expect(trigger()?.textContent).not.toContain('storefront')
-  expect(trigger()?.title).toBe('Starts in storefront, on main')
+  expect(trigger()?.title).toBe('Starts in storefront, on main — works in the project folder itself (no copy)')
+  open()
+  expect(row('Local')?.getAttribute('title')).toMatch(/^Works in the project folder itself \(no copy\) — /)
 })
 
 it('names the carried source folder when a handoff intentionally continues there', () => {
@@ -378,7 +380,7 @@ it('calls the main checkout by its own name when it is on a detached HEAD', () =
   expect(trigger()?.textContent).not.toContain('Worktree')
   // The control on the half that was already right: the hover sentence drops
   // its branch clause rather than inventing one, before and after the fix.
-  expect(trigger()?.title).toBe('Starts in the main checkout')
+  expect(trigger()?.title).toBe('Starts in the main checkout — works in the project folder itself (no copy)')
 })
 
 it('still calls a worktree on a detached HEAD a worktree', () => {
@@ -609,7 +611,7 @@ it.each(['the folder picker', 'the Work in menu'])('lets Choose folder… in %s 
   // says where the message goes, and nothing still points at the hand-off's.
   expect(folderTrigger()?.title).toBe(PICKED.path)
   expect(folderTrigger()?.textContent).toContain('picked-project')
-  expect(trigger()?.title).toBe('Starts in picked-project, on main')
+  expect(trigger()?.title).toBe('Starts in picked-project, on main — works in the project folder itself (no copy)')
   expect(store.getSnapshot().draftPlace).toMatchObject({ kind: 'existing', path: PICKED.path })
 
   // And the conversation is made where the label says, not where the packet
