@@ -10188,18 +10188,32 @@ export class AppStore {
 
   /** Ends one background task. The row redraws from the event that answers. */
   async stopTask(taskId: string, key = this.#snapshot.activeSessionKey): Promise<void> {
-    if (!key) return
-    try {
-      const { stopped } = await this.transport.request('tasks/stop', { ...address(key), taskId })
-      // A task the agent no longer knows about is one that ended on its own
-      // between the list being drawn and the button being pressed. Say so,
-      // and re-read rather than leaving a row that cannot be stopped again.
-      if (!stopped) {
-        this.resultNotice('info', 'That task had already finished.')
-        void this.refreshTasks(key)
+    await this.stopTasks([taskId], key)
+  }
+
+  /**
+   * Stops several tasks at once — the composer's Stop when only background
+   * work is left. Tasks that had already ended say so once between them,
+   * not once each, and the list is re-read once.
+   */
+  async stopTasks(taskIds: readonly string[], key = this.#snapshot.activeSessionKey): Promise<void> {
+    if (!key || taskIds.length === 0) return
+    const results = await Promise.all(taskIds.map(async (taskId) => {
+      try {
+        const { stopped } = await this.transport.request('tasks/stop', { ...address(key), taskId })
+        return stopped
+      } catch (error) {
+        this.resultNotice('warning', describe(error))
+        return true
       }
-    } catch (error) {
-      this.resultNotice('warning', describe(error))
+    }))
+    // A task the agent no longer knows about is one that ended on its own
+    // between the list being drawn and the button being pressed. Say so,
+    // and re-read rather than leaving a row that cannot be stopped again.
+    const ended = results.filter((stopped) => !stopped).length
+    if (ended > 0) {
+      this.resultNotice('info', ended === 1 && taskIds.length === 1 ? 'That task had already finished.' : ended === taskIds.length ? 'Those tasks had already finished.' : 'Some of those tasks had already finished.')
+      void this.refreshTasks(key)
     }
   }
 

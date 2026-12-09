@@ -458,7 +458,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
     // With no turn or sub-agent left, Stop ends the background work instead.
     const ending = turnStoppable
       ? store.interrupt(key)
-      : Promise.all(backgroundStoppable.map((id) => store.stopTask(id, key))).then(() => true)
+      : store.stopTasks(backgroundStoppable, key).then(() => true)
     void ending.then(
       (accepted) => {
         if (accepted === false) settled(key, ticket)

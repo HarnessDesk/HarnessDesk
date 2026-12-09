@@ -78,7 +78,7 @@ const calls = {
   steer: vi.fn(async () => true),
   send: vi.fn(async () => {}),
   interrupt: vi.fn(async (): Promise<boolean> => true),
-  stopTask: vi.fn(async () => {}),
+  stopTasks: vi.fn(async () => {}),
   notice: vi.fn(),
   runCommand: vi.fn(async () => true),
   addRecoverableDraft: vi.fn((key: ReturnType<typeof sessionKey>, draft: Parameters<AppStore['addRecoverableDraft']>[1]) => {
@@ -878,9 +878,8 @@ describe('the composer when the turn is over and background work is not', () => 
     expect(button).not.toBeNull()
     expect(button!.title).toBe('Stop the work still running in the background (Esc)')
     await act(async () => { button!.click(); await Promise.resolve() })
-    expect(calls.stopTask).toHaveBeenCalledTimes(2)
-    expect(calls.stopTask).toHaveBeenCalledWith('t1', KEY)
-    expect(calls.stopTask).toHaveBeenCalledWith('t2', KEY)
+    expect(calls.stopTasks).toHaveBeenCalledTimes(1)
+    expect(calls.stopTasks).toHaveBeenCalledWith(['t1', 't2'], KEY)
     expect(calls.interrupt).not.toHaveBeenCalled()
   })
 
@@ -893,7 +892,7 @@ describe('the composer when the turn is over and background work is not', () => 
     mount({ busy: true, tasks: [running('t1')] })
     act(() => container.querySelector<HTMLButtonElement>('[aria-label="Stop"]')!.click())
     expect(calls.interrupt).toHaveBeenCalledWith(KEY)
-    expect(calls.stopTask).not.toHaveBeenCalled()
+    expect(calls.stopTasks).not.toHaveBeenCalled()
   })
 })
 
