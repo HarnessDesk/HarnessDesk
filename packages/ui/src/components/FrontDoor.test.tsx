@@ -1888,7 +1888,7 @@ it('shows a saved Flow from the catalogue at once and says what the wait is for'
   const store = new AppStore('ws://localhost:0/')
   let release!: (source: string) => void
   let answer!: (preview: FrontDoorPreview) => void
-  const policy = emptyFlow('t').compiled.document.format === 'agents' ? emptyFlow('t').compiled.document.flow : neverFlow()
+  const policy = (emptyFlow('t').compiled.document.format === 'agents' ? emptyFlow('t').compiled.document.flow : neverFlow()) as unknown as NonNullable<FlowEntry['policy']>
   requestSpy(store, { 'flow/catalog': () => [ENTRY('review', 'Review', { policy })], 'agent/list': () => [],
     'flow/source': () => new Promise<string>(resolve => { release = resolve }),
     'authoring/start/preview': () => new Promise<FrontDoorPreview>(resolve => { answer = resolve }),

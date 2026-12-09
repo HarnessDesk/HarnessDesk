@@ -3042,6 +3042,14 @@ last), and destructive removal. A move that cannot happen — the first row
 moving up — is drawn and refused rather than missing, so the menu keeps its
 shape from row to row.
 
+### `ROW_STATE_TITLE`
+
+`packages/ui/src/design/patterns/SidebarMenuState.tsx`
+
+What each sidebar state mark means, said on hover. The marks are a dot, a
+spinner or a red dot with no word beside them, so the hover is the only
+place a newcomer learns the colours; a state the person acts on says what to do.
+
 ### `SidebarMenuState`
 
 `packages/ui/src/design/patterns/SidebarMenuState.tsx`
