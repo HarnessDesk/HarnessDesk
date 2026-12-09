@@ -6785,7 +6785,7 @@ Not done: the composer's chips and "Jump to latest" (the permission chip's wordi
 - **Act and Plan carry no sentence.** The collaboration control's two rows were copies of permission levels and inherited their descriptions; they are stripped, since Act is not what Accept edits says.
 - **The chip is unchanged.** It already names the selected level in words, Auto included; it folds to the shield only at the narrowest toolbar widths, by design (Composer selected values), where the title and accessible name still say the level.
 
-Rejected: showing the line only on the selected row (a line that moves with the selection is a ragged edge), and marking Auto as elevated risk (that would change the chip's tone, which is a permission-presentation change this issue did not ask for).
+Rejected: showing the line only on the selected row (a line that moves with the selection is a ragged edge), and marking Auto as elevated risk (that would change the chip's tone, which is a permission-presentation change this issue did not ask for). Reversed on 2026-12-09 by "A phone can only make a running session more careful": Auto is now marked `elevated`, because a phone's tighten-only rule needs the adapter to say which choices hand approvals to the agent, and the chip's warning tone is the honest consequence.
 
 ## The Help menu opens the project's own pages and the shortcuts page — 2026-11-22
 
