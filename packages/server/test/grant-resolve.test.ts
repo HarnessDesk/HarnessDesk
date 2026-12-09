@@ -3,7 +3,7 @@ import { test } from 'node:test'
 
 import { CONSULT_GRANT, NO_LIMITS, UNREADABLE_GRANT, grantOfCeiling, type CapabilityGrant } from '@harnessdesk/protocol'
 
-import { MAX_GRANT_DEPTH, resolveGrant, type At, type GrantPort } from '../src/grants/resolve.js'
+import { MAX_GRANT_DEPTH, openedGrant, resolveGrant, type At, type GrantPort } from '../src/grants/resolve.js'
 
 const key = (at: At) => `${at.runtime}/${at.sessionId}`
 const write = (...paths: string[]): CapabilityGrant => ({ ...NO_LIMITS, write: paths })
@@ -42,11 +42,32 @@ test('a helper is met with every conversation above it, and never gets more than
   assert.deepEqual(resolveGrant(chain, helper), { kind: 'grant', grant: write('/w'), source: 'carried', stored: true })
 })
 
-test('an unplaced conversation of a runtime with a narrowed live conversation is pending, never none', () => {
-  const unplaced = port({ registered: () => false, narrowsAny: (runtime) => runtime === 'fake' })
+test('an unplaced conversation of a runtime that stores a grant anywhere is pending, never none, whether or not what holds the grant is live', () => {
+  // `narrowsAny` is false throughout: the grant is stored by a conversation nothing holds live, which is the one a helper nobody
+  // placed may be under, so only what is stored says there is something to find.
+  const unplaced = port({ registered: () => false, grantedIn: (runtime) => runtime === 'fake' })
   assert.deepEqual(resolveGrant(unplaced, helper), { kind: 'pending' })
-  assert.deepEqual(resolveGrant(unplaced, { runtime: 'other', sessionId: 'x' }), { kind: 'none' })
-  assert.deepEqual(resolveGrant(port({ narrowsAny: () => true }), chat), { kind: 'none' }, 'a registered chat with nothing stored is none')
+  assert.deepEqual(resolveGrant(unplaced, { runtime: 'other', sessionId: 'x' }), { kind: 'none' }, 'another runtime stores nothing')
+  assert.deepEqual(resolveGrant(port({ registered: () => false }), helper), { kind: 'none' }, 'nothing is stored in the runtime')
+  assert.deepEqual(resolveGrant(port({ grantedIn: () => true }), chat), { kind: 'none' }, 'a registered chat with nothing stored above it is none')
+  // The conversation nobody placed may be a parent, not the one asked of: a helper whose recorded parent nothing holds.
+  const ghost: At = { runtime: 'fake', sessionId: 'ghost' }
+  const under = port({ registered: (at) => at.sessionId !== 'ghost', parent: (at) => (at.sessionId === 'helper' ? ghost : null), grantedIn: () => true })
+  assert.deepEqual(resolveGrant(under, helper), { kind: 'pending' }, 'a helper whose parent nothing holds')
+  assert.deepEqual(resolveGrant({ ...under, grantedIn: () => false }, helper), { kind: 'none' }, 'and none when nothing is stored in the runtime')
+})
+
+test('what a conversation was opened with is a consult, a Seat or a Flow seat, in that order, and never a stored row or what lies above it', () => {
+  const row = { grant: write('/w'), source: 'person' as const }
+  const seatGrant: CapabilityGrant = { ...grantOfCeiling('edit'), write: ['/w'] }
+  const above = port({ parent: () => helper, row: () => row })
+  assert.equal(openedGrant(above, chat), null, 'a stored row is not what it was opened with, and nothing above is read')
+  assert.equal(openedGrant(port(), chat), null, 'a conversation that is none of the three')
+  const all = port({ consult: () => true, seat: () => ({ grant: null, level: 'edit' }), flowSeat: () => 'publish', row: () => row })
+  assert.deepEqual(openedGrant(all, chat), { grant: CONSULT_GRANT, source: 'consult', stored: false })
+  assert.deepEqual(openedGrant(port({ seat: () => ({ grant: null, level: 'edit' }), flowSeat: () => 'publish', row: () => row }), chat), { grant: grantOfCeiling('edit'), source: 'seat', stored: false }, 'a Seat before a Flow seat')
+  assert.deepEqual(openedGrant(port({ seat: () => ({ grant: seatGrant, level: 'merge' }) }), chat), { grant: seatGrant, source: 'seat', stored: true }, 'a Seat that carries a grant: the grant, not its ceiling')
+  assert.deepEqual(openedGrant(port({ flowSeat: () => 'publish', row: () => row }), chat), { grant: grantOfCeiling('publish'), source: 'seat', stored: false })
 })
 
 test('a chain that loops or runs too deep is pending when anything narrowed is involved, and none otherwise', () => {

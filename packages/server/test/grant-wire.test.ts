@@ -3,7 +3,7 @@ import { mkdir, realpath, symlink, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, relative } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
-import { NO_LIMITS, UNREADABLE_GRANT, grantOfCeiling, itemId, sessionId, type AgentEvent, type CapabilityGrant, type GrantView, type SessionId, type UserContent } from '@harnessdesk/protocol'
+import { NO_LIMITS, UNREADABLE_GRANT, grantOfCeiling, itemId, sessionId, type AgentEvent, type CapabilityGrant, type GrantView, type SeatCeiling, type SessionId, type UserContent } from '@harnessdesk/protocol'
 
 import { EvidenceStore } from '../src/evidence/store.js'
 import { openSessionDatabase } from '../src/session-database.js'
@@ -202,15 +202,15 @@ test('a Seat no Agent holds still has the grant its ledger line says, read as wr
       ledgerSeat('flow-narrowed', { grant: narrowed }),
       ledgerSeat('flow-null', { grant: null }),
       ledgerSeat('flow-damaged', { grant: { v: 9 } }),
-      ledgerSeat('flow-plain'),
-      ledgerSeat('flow-restored', { grant: narrowed, restored: { at: 1 } }),
     ],
   })
   assert.deepEqual(await view('flow-narrowed'), seatView(narrowed))
   assert.deepEqual(await view('flow-null'), seatView(UNREADABLE_GRANT), 'a null grant is a damaged one, not an absent one')
   assert.deepEqual(await view('flow-damaged'), seatView(UNREADABLE_GRANT))
-  assert.deepEqual(await view('flow-plain'), UNHELD, 'a Seat with a ceiling and no grant reads as it always did')
-  assert.deepEqual(await view('flow-restored'), UNHELD, 'a Seat a backup brought is history, and limits nothing')
+  // Where no grant is stored in the runtime, which a Seat line without one and a Seat a backup brought do not make it.
+  const plain = await deskWith(t, { seats: [ledgerSeat('flow-plain'), ledgerSeat('flow-restored', { grant: narrowed, restored: { at: 1 } })] })
+  assert.deepEqual(await plain('flow-plain'), UNHELD, 'a Seat with a ceiling and no grant reads as it always did')
+  assert.deepEqual(await plain('flow-restored'), UNHELD, 'a Seat a backup brought is history, and limits nothing')
 })
 
 /**
@@ -241,12 +241,14 @@ test('a conversation the ledger last kept as a Seat is held to that Seat\'s gran
 test('a helper is held by whatever its parent has stored, and by nothing only when its parent never had anything', async (t) => {
   const view = await deskWith(t, {
     seats: [ledgerSeat('flow-narrowed', { grant: narrowed })],
-    edges: [['under-seat', 'flow-narrowed'], ['under-damaged', 'row-damaged'], ['under-nothing', 'row-nothing']],
+    edges: [['under-seat', 'flow-narrowed'], ['under-damaged', 'row-damaged']],
     rows: [['row-damaged', 'not json']],
   })
   assert.deepEqual(await view('under-seat'), seatView(narrowed, 'parent'), 'a parent that is a Seat with a grant')
   assert.deepEqual(await view('under-damaged'), seatView(UNREADABLE_GRANT, 'parent'), 'a parent whose stored grant cannot be read')
-  assert.deepEqual(await view('under-nothing'), UNHELD, 'a parent with no row and no Seat grant')
+  // In a runtime that stores a grant elsewhere a parent nothing holds is not known to be under none, so it is its own desk.
+  const nothing = await deskWith(t, { edges: [['under-nothing', 'row-nothing']] })
+  assert.deepEqual(await nothing('under-nothing'), UNHELD, 'a parent with no row and no Seat grant, where nothing is stored')
 })
 
 /** What an Agent seated on a conversation holds, with no ceiling of its own: the tests say which. */
@@ -304,15 +306,23 @@ test('helpers an agent reports nine deep under a conversation with a grant leave
   assert.deepEqual(await view(), seatView(grantOfCeiling('edit')), 'the edges outlive the grant; nothing above holds one now, so the Seat is held as it was before grants')
 })
 
-/** A conversation its agent announces, and the desk seats with an Agent's ceiling, as a Seat at the bottom of a chain is. */
-const announcedSeat = async (view: Awaited<ReturnType<typeof deskWith>>, id: string, work: string, over: Record<string, unknown> = {}) => {
+type Desk = Awaited<ReturnType<typeof deskWith>>
+/** A conversation its agent announces, which the desk holds from then on, as it holds one an agent started itself. */
+const announced = async (view: Desk, id: string, work: string) => {
   view.runtime.emit({
     type: 'session/started',
     session: { id: sessionId(id), runtime: FAKE_RUNTIME_ID, title: null, cwd: work, status: { type: 'idle' }, createdAt: 0, updatedAt: 0, settings: { cwd: work, model: 'fake-1' }, options: [], turns: [], itemsLoaded: true },
   })
   await until(() => view.host.registry.get(FAKE_RUNTIME_ID, sessionId(id)) !== undefined, 5_000, 'the desk to hold the conversation the agent announced')
+}
+/** The same, and the desk seats it with an Agent's ceiling, as a Seat at the bottom of a chain is. */
+const announcedSeat = async (view: Desk, id: string, work: string, over: Record<string, unknown> = {}) => {
+  await announced(view, id, work)
   view.host.registry.seatAs(FAKE_RUNTIME_ID, sessionId(id), { ...seatedAs, ceiling: { level: 'edit', hold: 'held' }, ...over })
 }
+/** The ceiling the gate is told of a conversation, `hold` and all, as the host answers it: the gate keeps its door to the host to itself. */
+const gateTold = (view: Desk, id: string): SeatCeiling | null =>
+  (view.host.ceilingGate as unknown as { readonly port: { ceilingOf(runtime: string, sessionId: string): SeatCeiling | null } }).port.ceilingOf(FAKE_RUNTIME_ID, id)
 /** Edges written down from `child` up through ten conversations, `above-0` to `above-9`: a stored grant on the last is ten above it. */
 const tenAbove = (child: string): Array<[string, string]> => {
   const above = Array.from({ length: 10 }, (_, at) => `above-${at}`)
@@ -346,6 +356,43 @@ test('a helper no Seat holds, nine deep under a stored row nothing holds live, i
   assert.deepEqual(await stored('helper-deep'), PENDING)
   const nothing = await deskWith(t, { edges: tenAbove('helper-deep') })
   assert.deepEqual(await nothing('helper-deep'), UNHELD, 'with nothing stored it is no limit, as it was')
+})
+
+test('a Seat that what is stored above reads as pending keeps its own ceiling at the gate: held where its record proved the level, asked where it did not, and none for a conversation that is no Seat', async (t) => {
+  const work = await realpath(tempDir('grant-gate-pending-'))
+  const lowered: CapabilityGrant = { ...NO_LIMITS, level: 'read', write: [] }
+  // Five conversations under one chain ten deep, a stored row at the top of it, and one more stored on a chat of its own.
+  const view = await deskWith(t, {
+    edges: [...tenAbove('seat-held'), ['seat-asked', 'above-0'], ['seat-lowered', 'above-0'], ['chat-row', 'above-0'], ['helper-plain', 'above-0']],
+    rows: [['above-9', JSON.stringify(narrowed)], ['chat-row', JSON.stringify(narrowed)]],
+  })
+  await announcedSeat(view, 'seat-held', work)
+  await announcedSeat(view, 'seat-asked', work, { ceiling: { level: 'edit', hold: 'asked' } })
+  await announcedSeat(view, 'seat-lowered', work, { grant: lowered })
+  await announced(view, 'chat-row', work)
+  for (const id of ['seat-held', 'seat-asked', 'seat-lowered', 'chat-row', 'helper-plain']) {
+    assert.deepEqual(await view(id), PENDING, `${id}: what is stored above it is not read down to`)
+  }
+  assert.deepEqual(gateTold(view, 'seat-held'), { level: 'edit', hold: 'held' }, 'a Seat whose runtime proved the level is held to it, as it was before a grant could be stored')
+  assert.deepEqual(gateTold(view, 'seat-asked'), { level: 'edit', hold: 'asked' }, 'one whose level was only asked of its agent stays asked')
+  assert.deepEqual(gateTold(view, 'seat-lowered'), { level: 'read', hold: 'asked' }, 'a Seat whose own grant lowers its ceiling: the level its grant says, which nothing proved')
+  assert.equal(gateTold(view, 'chat-row'), null, 'what a person stored on a chat is no ceiling until what is stored above it is read: not a Seat, so none, as before')
+  assert.equal(gateTold(view, 'helper-plain'), null, 'and a helper no one seated has none')
+})
+
+test('a conversation no one placed is pending wherever its runtime stores a grant, whether or not what holds it is live, and none only when nothing is stored', async (t) => {
+  const stored: Record<string, Written> = {
+    'a stored row of a conversation nothing holds': { rows: [['row-elsewhere', JSON.stringify(narrowed)]] },
+    'a Seat line on the ledger that carries a grant': { seats: [ledgerSeat('seat-elsewhere', { grant: narrowed })] },
+  }
+  for (const [what, written] of Object.entries(stored)) {
+    const view = await deskWith(t, { edges: [['helper-under-ghost', 'ghost-parent']], ...written })
+    assert.deepEqual(await view('ghost-1'), PENDING, `${what}: a conversation nothing placed`)
+    assert.deepEqual(await view('helper-under-ghost'), PENDING, `${what}: a helper whose recorded parent nothing holds`)
+  }
+  const none = await deskWith(t, { edges: [['helper-under-ghost', 'ghost-parent']], seats: [ledgerSeat('seat-elsewhere')] })
+  assert.deepEqual(await none('ghost-1'), UNHELD, 'a Seat that carries a ceiling and no grant stores nothing')
+  assert.deepEqual(await none('helper-under-ghost'), UNHELD)
 })
 
 const syncOf = (client: Client) => {

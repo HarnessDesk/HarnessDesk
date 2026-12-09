@@ -223,7 +223,7 @@ import { PERSON, type TurnCause } from './ceilings/cause.js'
 import { commitCoAuthorOf, DEFAULT_REVIEW_SIGNATURE } from '@harnessdesk/plugins'
 import { GatedRegistry, CeilingGate, type Conversation, type HeldQuestion } from './ceilings/gate.js'
 import { holdCeiling, type SeatHold } from './ceilings/hold.js'
-import { resolveGrant, type GrantPort } from './grants/resolve.js'
+import { openedGrant, resolveGrant, type GrantPort } from './grants/resolve.js'
 import { grantedSession, grantedSettings } from './grants/settings.js'
 import type { InstallService } from './installs/service.js'
 import { AuditLog, type ClientAuditEntry } from './audit.js'
@@ -10158,9 +10158,15 @@ export class Host {
    * the root.
    */
   #ceilingOf(runtime: string, sessionId: string): SeatCeiling | null {
-    const resolution = resolveGrant(this.#grantPort, { runtime, sessionId })
-    if (resolution.kind !== 'grant' || resolution.grant.level === 'any') return null
-    return { level: resolution.grant.level, hold: this.#levelHoldOf(runtime, sessionId, resolution.source, resolution.grant.level) }
+    const at = { runtime, sessionId }
+    const resolution = resolveGrant(this.#grantPort, at)
+    // `pending` says that what lies above may narrow what was read, not that nothing holds the conversation. A consult, a Seat
+    // and a Flow seat keep what they were opened with, as they did before a grant could be stored, so that is what the gate is
+    // told of them; any other conversation has no ceiling until what lies above is read. Reading `pending` as the narrowest is
+    // not decided here.
+    const held = resolution.kind === 'pending' ? openedGrant(this.#grantPort, at) : resolution.kind === 'grant' ? resolution : null
+    if (held === null || held.grant.level === 'any') return null
+    return { level: held.grant.level, hold: this.#levelHoldOf(runtime, sessionId, held.source, held.grant.level) }
   }
 
   /**

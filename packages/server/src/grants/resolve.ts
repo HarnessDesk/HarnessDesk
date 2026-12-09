@@ -7,7 +7,10 @@ export interface At {
 
 export type GrantResolution =
   | { readonly kind: 'none' }
-  /** A helper not yet placed under the conversation that started it, on a runtime where something is narrowed. */
+  /**
+   * A chain that cannot be read to its top, in a runtime that stores a grant: a helper not yet placed under the conversation
+   * that started it, or a chain cut short. What lies above may narrow what was read, so nothing is said of it.
+   */
   | { readonly kind: 'pending' }
   | { readonly kind: 'grant'; readonly grant: CapabilityGrant; readonly source: GrantSource; readonly stored: boolean }
 
@@ -27,15 +30,24 @@ export interface GrantPort {
 
 export const MAX_GRANT_DEPTH = 8
 
-interface Own { readonly grant: CapabilityGrant; readonly source: GrantSource; readonly stored: boolean }
+export interface Own { readonly grant: CapabilityGrant; readonly source: GrantSource; readonly stored: boolean }
 
-/** The one precedence rule. */
-const ownGrant = (port: GrantPort, at: At): Own | null => {
+/**
+ * What a conversation was opened with, apart from anything stored on it by a person and anything above it: a consult, a Seat or a
+ * Flow seat, in that order. These keep the limits they were opened with, and held them before a grant could be stored at all.
+ */
+export const openedGrant = (port: GrantPort, at: At): Own | null => {
   if (port.consult(at)) return { grant: CONSULT_GRANT, source: 'consult', stored: false }
   const seat = port.seat(at)
   if (seat) return { grant: seat.grant ?? grantOfCeiling(seat.level), source: 'seat', stored: seat.grant !== null }
   const flow = port.flowSeat(at)
-  if (flow) return { grant: grantOfCeiling(flow), source: 'seat', stored: false }
+  return flow ? { grant: grantOfCeiling(flow), source: 'seat', stored: false } : null
+}
+
+/** The one precedence rule: what it was opened with, then the row. */
+const ownGrant = (port: GrantPort, at: At): Own | null => {
+  const opened = openedGrant(port, at)
+  if (opened) return opened
   const row = port.row(at)
   return row ? { grant: row.grant, source: row.source, stored: true } : null
 }
@@ -66,7 +78,9 @@ export const resolveGrant = (port: GrantPort, at: At): GrantResolution => {
       stored ||= own.stored
     }
     const parent = port.parent(cursor)
-    if (parent === null && own === null && !port.registered(cursor) && port.narrowsAny(cursor.runtime)) return { kind: 'pending' }
+    // A conversation nobody placed may be under a conversation that holds a grant, live or not: so a runtime that stores a grant
+    // anywhere cannot say it is under none.
+    if (parent === null && own === null && !port.registered(cursor) && port.grantedIn(cursor.runtime)) return { kind: 'pending' }
     cursor = parent
   }
   return grant === null ? { kind: 'none' } : { kind: 'grant', grant, source: source ?? 'parent', stored }
