@@ -80,7 +80,7 @@ export const promptSynthetic = (params: unknown): boolean => {
 }
 const DEFAULT = 'default'
 /** What the default ("Manual") permission mode does not ask about, in the words the composer shows under the modes. */
-export const MANUAL_MODE_NOTE = 'Manual asks before edits and commands that change things. Read-only commands, such as ls, run without asking.'
+export const MANUAL_MODE_NOTE = 'Manual asks before edits and commands that change things. Commands that only read or wait, such as ls, cat or sleep, run without asking.'
 const EFFORT_OPTION_ID = 'effort'
 const AUTOCOMPACT_OPTION_ID = 'autocompact'
 const OUTPUT_STYLE_OPTION_ID = 'output_style'
@@ -993,8 +993,8 @@ const decorateSessionOptions = <T extends { configOptions?: SessionConfigOption[
         harnessdesk: { ...option._meta?.['harnessdesk'] as Record<string, unknown>,
           collaboration: { planValue: 'plan', actValue: option.currentValue === 'plan' ? 'default' : option.currentValue },
           // "Manual" reads as "asks for everything", and Claude Code's default
-          // mode does not: it asks before changes, and runs the read-only
-          // commands it recognises (ls, cat, git status) without asking.
+          // mode does not: it asks before changes, and runs the commands its
+          // own list calls read-only (ls, cat, git status, and sleep) without asking.
           ...(manual ? { notes: [MANUAL_MODE_NOTE] } : {}) },
       } }
     }

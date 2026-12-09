@@ -4,7 +4,7 @@ const permissionMode: ConfigOption = {
   id: 'mode', type: 'select', category: '_permissions', label: 'Mode', description: 'Session permission mode',
   currentValue: 'acceptEdits', collaboration: { planValue: 'plan', actValue: 'acceptEdits' },
   // The adapter's own note (claude-acp's MANUAL_MODE_NOTE): Manual does not ask about read-only commands.
-  notes: ['Manual asks before edits and commands that change things. Read-only commands, such as ls, run without asking.'],
+  notes: ['Manual asks before edits and commands that change things. Commands that only read or wait, such as ls, cat or sleep, run without asking.'],
   choices: [
     { value: 'default', label: 'Manual', description: 'Always ask before making changes' },
     { value: 'acceptEdits', label: 'Accept edits', description: 'Edits files without asking; commands still ask.' },
