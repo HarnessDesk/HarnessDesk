@@ -7337,12 +7337,16 @@ after a host restart:
   the mark itself cannot be read, no list is stated, which such an agent reads as
   none: fewer folders, never more.
 
-A conversation saved before the mark existed carries a restriction that cannot say
-why it was written, so each one is read as one a caller asked folders for (the
-fail-closed reading), because the other would give it the project's links on the
-strength of a guess, and what it costs is only that a route conversation from
-before stays at its working folder, as the host told it then, until a caller
-names its folders again.
+A conversation saved before the mark existed (an index older than schema 15)
+carries a restriction that cannot say why it was written, so each one is read as
+one a caller asked folders for (the fail-closed reading), because the other would
+give it the project's links on the strength of a guess. So an old route
+conversation is treated as caller-asked: whichever kind of agent holds it, it is
+given no links until a caller names its folders again, and a person who wants it
+to follow its project starts a new conversation, which is marked for what it is.
+An agent that holds only what it is told is told its working folder alone, as it
+was then; one that keeps what it was given is left as it is when it is opened
+again.
 
 A repository that holds the project's own folder, a home folder of dotfiles or a
 monorepo the project is one folder of, is refused when the link is saved. It lies
@@ -7362,9 +7366,15 @@ conversation names no folders, since a thread is read without being opened. A
 reopen or a branch states the links as they stand now with the folders the agent
 holds that the host did not give; a list it is not sent leaves what it holds,
 which is what such an agent does with none, so where the host has nothing to
-state the agent is left as it is. A Seat's, a Team's and a restricted
-conversation is reopened with nothing given and nothing taken, and a branch of a
-restricted one is told the links alone where there are any.
+state the agent is left as it is. A Seat's, a Team's and a conversation a caller
+asked folders for is reopened with nothing given and nothing taken, and a branch
+of one a caller asked folders for is told the links alone where there are any.
+One restricted for another reason (a route, a ceiling, attachments, runtime
+servers, an environment, an ephemeral run) says nothing of its folders and is
+ordinary here, as it is for an agent that holds only what it is told: it was
+given its project's links when it was created, so one linked since is given to it
+and one unlinked since is taken back, and a folder a person added stays, since
+the host takes back only what it gave.
 
 Where the project links none now, such an agent would keep every repository ever
 given it, so it is told what it holds less what the host gave: a link saved

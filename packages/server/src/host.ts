@@ -8037,21 +8037,24 @@ export class Host {
    * linked now, an agent that keeps what it held is told what it holds less what the host gave it, which takes a
    * repository unlinked since away and leaves a folder the person added; where the project could not be read to the end,
    * nothing is taken. Where the host states no folders the agent is left as it is, which is what such an agent does with a
-   * list it is not sent. A Team's, a Seat's, and an opened-again restricted conversation (one a caller asked folders for, or
-   * one that carries an option the host keeps for it) are left as they are.
+   * list it is not sent. A Team's, a Seat's, and an opened-again conversation whose folders a caller asked for
+   * (`hasAskedFolders`, which `restricted` is not) are left as they are. One restricted for any other reason (a route, a
+   * ceiling, attachments, runtime servers, an environment, an ephemeral run) says nothing of its folders and is ordinary for
+   * them: it was given its project's links when it was created, so one linked since is given to it and one unlinked since is
+   * taken back, and only what the host gave is, so a folder a person added stays.
    */
   async #keptRoots(runtime: RuntimeId, key: 'resumeSession' | 'forkSession', session: SessionId,
     options: Partial<SessionOptions> | undefined): Promise<Partial<SessionOptions> | undefined> {
     if (this.#indexTeamOf(runtime, session) || this.#evidence.seats.latestOf(runtime, session)) return options
-    const restricted = this.#sessionIndex.conversations.restricted({ runtime, sessionId: session })
-    if (restricted && key === 'resumeSession') return options
+    const asked = this.#sessionIndex.conversations.hasAskedFolders({ runtime, sessionId: session })
+    if (asked && key === 'resumeSession') return options
     const known = this.registry.get(runtime, session)
     const cwd = options?.cwd ?? known?.session.cwd ?? this.#sessionIndex.get(runtime, session)?.cwd
     if (!cwd) return options
     const realPath = (path: string) => this.#realPath(path)
     // The folders the agent was last heard to hold beyond its own, which the host takes away only as far as it gave them.
-    // Nothing is known of a restricted conversation's.
-    const held = restricted ? [] : extraRoots(known?.session.settings?.workspaceRoots, cwd)
+    // Nothing is known of what a caller asked for, which is not the host's to take.
+    const held = asked ? [] : extraRoots(known?.session.settings?.workspaceRoots, cwd)
     // Asked together, so that the disk is waited for once.
     const [read, kept] = await Promise.all([
       projectRootsWith(this.#state, realPath, cwd, undefined),
