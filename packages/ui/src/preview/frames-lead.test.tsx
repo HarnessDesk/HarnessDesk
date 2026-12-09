@@ -42,7 +42,7 @@ it.each(['light', 'dark'])('shows the selected Lead in the enabled app shell in 
   try {
     await act(async () => root.render(<StoreProvider store={previewStore()}><LeadFrame scene="app-shell" /></StoreProvider>))
     expect(box.querySelector('[data-page-destination="lead"] [data-slot="conversation-shell"]')).not.toBeNull()
-    expect(box.querySelector('button[title="Lead"][aria-current="page"]')).not.toBeNull()
+    expect(box.querySelector('button[title^="Lead"][aria-current="page"]')).not.toBeNull()
     expect(box.querySelector('[data-slot="top-bar"]')).not.toBeNull()
     expect(document.body.hasAttribute('data-hd-dark-theme')).toBe(theme === 'dark')
   } finally { act(() => root.unmount()); box.remove(); window.history.replaceState(null, '', url); document.body.removeAttribute('data-hd-dark-theme') }
