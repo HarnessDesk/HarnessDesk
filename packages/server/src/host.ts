@@ -14716,6 +14716,9 @@ export class Host {
         return record ? record.live?.options() ?? record.session.options ?? null : null
       },
       liveOptions: async (runtime, id) => (await this.#live({ runtime, sessionId: id })).options(),
+      // The same hold agent switching refuses on; `session/options/set` itself has no Lead rule.
+      leadHolds: (runtime, id) => !!this.#leadOwnsWorker?.(runtime, id, false) || !!this.#leadChatProject &&
+        !!this.#leadChatControl?.current(this.#leadChatProject.path).chats.some(chat => chat.id === `${runtime}:${id}` && chat.holder === 'lead'),
       setOption: async params => { await this.call('session/options/set', params) },
       defaultRuntime: () => {
         const preferred = this.#state.state.preferences['activeRuntime']

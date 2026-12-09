@@ -102,6 +102,8 @@ export interface PhoneWorkPorts {
   readonly liveOptions?: (runtime: RuntimeId, id: SessionId) => Promise<readonly ConfigOption[]>
   /** The desk's own `session/options/set`, through the host's door, so its checks are the desk's. Host-only. */
   readonly setOption?: (params: HostParams<'session/options/set'>) => Promise<void>
+  /** Whether the Lead holds this conversation now (its worker, or a chat it directs that the person has not taken over). */
+  readonly leadHolds?: (runtime: RuntimeId, id: SessionId) => boolean
   /** Whether a piece of text could hold a secret. */
   readonly hasSecret: (text: string) => boolean
   readonly now: () => number
@@ -566,7 +568,7 @@ export class PhoneWork {
     const control = await this.#ports.chatControl?.(key, read.cwd)
     this.#target(params.id, true)
     // Only what the desk already holds: reading a conversation never opens it, and an archived one is not offered.
-    const options = this.#ports.setOption && !summary?.archived ? this.#ports.options?.(runtime, session) ?? read.options ?? null : null
+    const options = this.#ports.setOption && !summary?.archived && !this.#ports.leadHolds?.(runtime, session) ? this.#ports.options?.(runtime, session) ?? read.options ?? null : null
     const permissions = options ? phoneSessionPermissions(options) : []
     return buildThread({
       ...(control ? { leadControl: control } : {}),
@@ -657,16 +659,19 @@ export class PhoneWork {
   /**
    * Sets one of a session's permission controls for a phone, through the desk's own option change, and only ever
    * toward more careful (`phonePermissionValues`): a control the adapter ranks, a value at or before the current one, never
-   * a risky, disabled or planning one, nothing that asks a confirmation.
+   * a risky, disabled or planning one, nothing that asks a confirmation, and nothing on a conversation the Lead holds.
    * Everything else is decided at the desk.
    */
   async sessionOption(params: HostParams<'workspace/session/option'>): Promise<HostResult<'workspace/session/option'>> {
     const { runtime, session } = this.#target(params.id)
     const read = this.#ports.liveOptions, set = this.#ports.setOption
     if (!read || !set) return refuse('Change this session’s permissions on the desk.')
+    const held = (): void => { if (this.#ports.leadHolds?.(runtime, session)) refuse('The Lead is managing this conversation. Take it over on the desk to change its permissions.') }
+    held()
     return guarded(async () => {
       const options = await read(runtime, session)
       this.#target(params.id)
+      held()
       const option = options.find(one => one.id === params.optionId)
       if (!option || option.type !== 'select' || option.category !== '_permissions') return refuse('That setting cannot be changed from a phone.')
       if (option.disabled) return refuse(scrub(option.disabled, 200) || 'That setting cannot be changed right now.')

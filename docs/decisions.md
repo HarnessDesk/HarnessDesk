@@ -7392,7 +7392,8 @@ more approvals while a reviewer agent answers them puts more to the agent, not
 the person. So while any Permissions control holds an `elevated` choice, the
 others are frozen and only that control may move, toward the person. Full
 access and Never ask route nothing elsewhere, so they do not freeze the
-others. The thread lists only the pickable values, so the
+others. A conversation the Lead holds is refused, because `session/options/set`
+has no Lead rule of its own. The thread lists only the pickable values, so the
 phone never offers what the desk would refuse. Claude Code's Bypass is now
 marked `high` and Auto `elevated` on the desk too, so the composer colours
 them and the desk's own rules for risky choices apply.

@@ -73,7 +73,7 @@ const leaks = (value: unknown): string[] => {
 const door = async (chooseModel = false, canDelete = false) => {
   const home = await mkdtemp(join(tmpdir(), 'hd-phone-wire-'))
   const state = { title: 'Fix the importer', pending: [asked()], builds: 0, running: false, responded: [] as any[], actions: [] as any[],
-    values: {} as Record<string, string>, own: true, setRefusal: null as string | null }
+    values: {} as Record<string, string>, own: true, setRefusal: null as string | null, leadHolds: false }
   const items = (): PhoneWorkItem[] => [{ id: KEY, kind: 'session', title: state.title, stage: 'working', stageReason: 'running', phase: 'running', line: 'Working', updatedAt: 1 }]
   const work = new PhoneWork({
     workspace: { workItems: async () => { state.builds++; return items() }, workUsage: async () => undefined, workSessions: () => ({ items: items(), nextCursor: null }) },
@@ -98,6 +98,7 @@ const door = async (chooseModel = false, canDelete = false) => {
     respond: async params => { state.responded.push(params); state.pending = state.pending.filter(one => one.id !== params.approvalId) },
     options: () => sessionOptions(state.values),
     liveOptions: async () => sessionOptions(state.values),
+    leadHolds: () => state.leadHolds,
     // As the desk's own option change: its refusals (a Team seat's ceiling) come back as they are.
     setOption: async params => {
       if (state.setRefusal) throw new Error(state.setRefusal)
@@ -507,6 +508,9 @@ test('a session’s thread lists only the permission choices a phone may make: t
     // While a reviewer answers in the person's place, only the reviewer can move, back to You.
     d.state.values['approvalsReviewer'] = 'guardian_subagent'
     assert.deepEqual((await permissions()).map((one: any) => [one.id, one.choices.map((choice: any) => choice.value)]), [['approvalsReviewer', ['user', 'guardian_subagent']]])
+    // A conversation the Lead holds lists none.
+    d.state.leadHolds = true
+    assert.equal(await permissions(), undefined)
     phone.close()
   } finally { await d.done() }
 })
@@ -579,6 +583,18 @@ test('while a reviewer agent answers for the person, a phone moves only the revi
     assert.deepEqual(d.state.actions, [])
     assert.deepEqual((await set('approvalsReviewer', 'user')).result, {})
     assert.deepEqual(d.state.actions, [['option', { runtime: RT, sessionId: SID, optionId: 'approvalsReviewer', value: 'user' }]])
+    phone.close()
+  } finally { await d.done() }
+})
+
+test('a conversation the Lead holds is not the phone’s to change', async () => {
+  const d = await door()
+  try {
+    const phone = await d.pair(['run'])
+    d.state.leadHolds = true
+    const reply = await phone.request('workspace/session/option', { id: KEY, optionId: 'approvals', value: 'untrusted' })
+    assert.match(reply.error.message, /The Lead is managing this conversation/)
+    assert.deepEqual(d.state.actions, [])
     phone.close()
   } finally { await d.done() }
 })

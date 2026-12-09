@@ -1228,15 +1228,15 @@ permissions read-only, workspace, full access (configured profiles unranked),
 approvals untrusted, on-request, never (on-failure and Custom unranked) and the
 reviewer user, auto review, guardian; Claude Code ranks Manual, Accept edits,
 Auto, Bypass (Plan and Don't ask unranked); the host's Approvals ranks Ask,
-Allow. The method reads the
+Allow. A conversation the Lead holds is refused. The method reads the
 session's live options and goes through the host's own `session/options/set`,
 so a switched conversation, a Team seat's ceiling and a greyed choice refuse it
 as they refuse the window; Team-owned ids are refused before that, as for every
 phone control. `workspace/thread/read` carries as `permissions` only the
 controls with something more careful to move to (`id`, `name`, `value`, and
 `choices` limited to the pickable values, the current one marked `risky` if it
-is), from the options the desk already holds, never by opening the session;
-`choosePermissions` in the snapshot says the desk takes
+is), from the options the desk already holds, never by opening the session,
+and none for a Lead-held conversation; `choosePermissions` in the snapshot says the desk takes
 the change. A new session uses the desk's selected runtime, or one of the ready
 agents the snapshot lists in `agents` (default first, each with its own
 models), and may select a model and effort from that agent's reported
