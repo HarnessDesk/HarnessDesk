@@ -63,6 +63,8 @@ export const PHONE_POLICY: PhonePolicy = {
     'workspace/sessions/list': 'read',
     'workspace/session/start': 'run',
     'workspace/session/send': 'run',
+    // One of a session's permission controls, never to a risky choice: the desk keeps those (`PhoneWork.sessionOption`).
+    'workspace/session/option': 'run',
     'workspace/stop': 'run',
     'workspace/session/rename': 'run',
     'workspace/session/archive': 'run',

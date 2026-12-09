@@ -1,4 +1,4 @@
-import { carryOnMarkerLine, firstAsk, planOf, turnElapsedMs, turnWorkCounts, stoppedTurnLine, sessionLabel, isLeadMessageSource, LEAD_MESSAGE_PREFIX, leadMessageKey, leadMessageWords, splitContextContent, wrapContext, type LeadChatControl } from '@harnessdesk/protocol'
+import { carryOnMarkerLine, firstAsk, planOf, turnElapsedMs, turnWorkCounts, stoppedTurnLine, sessionLabel, isLeadMessageSource, LEAD_MESSAGE_PREFIX, leadMessageKey, leadMessageWords, splitContextContent, wrapContext, type LeadChatControl, type PhoneSessionPermission } from '@harnessdesk/protocol'
 import { basename, isAbsolute, relative } from 'node:path'
 import { createHash } from 'node:crypto'
 import type {
@@ -543,6 +543,8 @@ const boundThread = (thread: PhoneWorkThread, noteTruncated: () => void): PhoneW
 
 export interface ThreadInput {
   readonly leadControl?: LeadChatControl
+  /** The session's permission controls (`phoneSessionPermissions`), already projected. */
+  readonly permissions?: readonly PhoneSessionPermission[]
   readonly id: string
   readonly session: Session
   readonly running: boolean
@@ -605,6 +607,7 @@ export const buildThread = (input: ThreadInput, context: ThreadContext): PhoneWo
       ...(question ? [{ type: 'agent', id: phoneRowId(['question']), markdown: 'The agent asked a question. Answer it on the desk.' } as const] : []),
       ...asks,
     ],
+    ...(input.permissions?.length ? { permissions: input.permissions } : {}),
   }
   const bounded = boundThread(result, () => { truncated = true })
   return Object.defineProperty(bounded, projectionKey, { value: { omittedSourceTurns, truncated } satisfies ThreadProjection })

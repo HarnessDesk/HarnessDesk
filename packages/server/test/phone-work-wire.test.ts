@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { PhoneSim } from '@harnessdesk/phone-link/sim'
 import {
-  approvalId, itemId, runtimeId, sessionId, turnId, type Approval, type ApprovalOption, type PhoneTier, type PhoneWorkItem, type Session, type WireNotification,
+  approvalId, HOST_APPROVALS_CEILING_REFUSAL, itemId, runtimeId, sessionId, turnId, type Approval, type ConfigOption, type ApprovalOption, type PhoneTier, type PhoneWorkItem, type Session, type WireNotification,
 } from '@harnessdesk/protocol'
 import { Logger } from '../src/log.js'
 import { dispatch, type HostContext } from '../src/methods/index.js'
@@ -39,6 +39,24 @@ const conversation: Session = {
   }],
 }
 
+/** A session's controls as a Codex-like agent declares them: a sandbox, an approval policy, a reviewer and a model. */
+const sessionOptions = (values: Record<string, string> = {}): ConfigOption[] => [
+  { id: 'permissions', label: 'Permissions', category: '_permissions', type: 'select', currentValue: values['permissions'] ?? ':workspace', choices: [
+    { value: ':read-only', label: 'Read only', description: 'Can read the project but not change it.' },
+    { value: ':workspace', label: 'Workspace write' },
+    { value: ':danger-full-access', label: 'Full access', description: 'No sandbox. Use with care.', risk: 'high' },
+  ] },
+  { id: 'approvals', label: 'Approvals', category: '_permissions', type: 'select', currentValue: values['approvals'] ?? 'on-request', choices: [
+    { value: 'untrusted', label: 'Ask for everything' }, { value: 'on-request', label: 'Agent decides' },
+    { value: 'on-failure', label: 'Ask on failure', disabled: 'A seat under a ceiling asks you before each action.' },
+    { value: 'never', label: 'Never ask', risk: 'high' },
+  ] },
+  { id: 'approvalsReviewer', label: 'Reviewed by', category: '_permissions', type: 'select', currentValue: 'user', choices: [
+    { value: 'user', label: 'You' }, { value: 'guardian_subagent', label: 'Guardian sub-agent', risk: 'elevated' },
+  ] },
+  { id: 'model', label: 'Model', category: 'model', type: 'select', currentValue: 'one', choices: [{ value: 'one', label: 'One' }, { value: 'two', label: 'Two' }] },
+]
+
 /** Everything a phone must never read in any response. */
 const leaks = (value: unknown): string[] => {
   const text = JSON.stringify(value)
@@ -51,14 +69,15 @@ const leaks = (value: unknown): string[] => {
  */
 const door = async (chooseModel = false, canDelete = false) => {
   const home = await mkdtemp(join(tmpdir(), 'hd-phone-wire-'))
-  const state = { title: 'Fix the importer', pending: [asked()], builds: 0, running: false, responded: [] as any[], actions: [] as any[] }
+  const state = { title: 'Fix the importer', pending: [asked()], builds: 0, running: false, responded: [] as any[], actions: [] as any[],
+    values: {} as Record<string, string>, own: true, setRefusal: null as string | null }
   const items = (): PhoneWorkItem[] => [{ id: KEY, kind: 'session', title: state.title, stage: 'working', stageReason: 'running', phase: 'running', line: 'Working', updatedAt: 1 }]
   const work = new PhoneWork({
     workspace: { workItems: async () => { state.builds++; return items() }, workUsage: async () => undefined, workSessions: () => ({ items: items(), nextCursor: null }) },
     deskName: () => 'Studio Mac',
     home: '/home/dev',
     seatName: runtime => runtime === RT ? 'Agent A' : null,
-    isOwn: (runtime, id) => runtime === RT && id === SID,
+    isOwn: (runtime, id) => state.own && runtime === RT && id === SID,
     summary: () => null,
     read: async () => conversation,
     live: () => ({ running: state.running, pending: state.pending, cwd: CWD }),
@@ -74,6 +93,13 @@ const door = async (chooseModel = false, canDelete = false) => {
     // As the host does: the effect starts right before the interrupt is sent.
     interrupt: async (params, effectStarted) => { effectStarted?.(); state.actions.push(['stop', params]); state.running = false },
     respond: async params => { state.responded.push(params); state.pending = state.pending.filter(one => one.id !== params.approvalId) },
+    options: () => sessionOptions(state.values),
+    liveOptions: async () => sessionOptions(state.values),
+    // As the desk's own option change: its refusals (a Team seat's ceiling) come back as they are.
+    setOption: async params => {
+      if (state.setRefusal) throw new Error(state.setRefusal)
+      state.actions.push(['option', params]); state.values[params.optionId] = params.value as string
+    },
     hasSecret: () => false,
     now: () => 1_000,
   })
@@ -226,7 +252,7 @@ test('the phone surface carries workspace controls at the tiers a phone needs, a
   assert.equal(PHONE_POLICY.methods['workspace/approval/decide'], 'answer')
   assert.equal(PHONE_POLICY.methods['workspace/team/wrap'], 'run')
   assert.equal(PHONE_POLICY.topics.workspace, 'read')
-  assert.deepEqual(Object.keys(PHONE_POLICY.methods).filter(name => name.startsWith('workspace/')).sort(), ['workspace/approval/decide', 'workspace/read', 'workspace/session/archive', 'workspace/session/delete', 'workspace/session/opened', 'workspace/session/pin', 'workspace/session/rename', 'workspace/session/send', 'workspace/session/start', 'workspace/sessions/list', 'workspace/stop', 'workspace/team/wrap', 'workspace/thread/read'])
+  assert.deepEqual(Object.keys(PHONE_POLICY.methods).filter(name => name.startsWith('workspace/')).sort(), ['workspace/approval/decide', 'workspace/read', 'workspace/session/archive', 'workspace/session/delete', 'workspace/session/opened', 'workspace/session/option', 'workspace/session/pin', 'workspace/session/rename', 'workspace/session/send', 'workspace/session/start', 'workspace/sessions/list', 'workspace/stop', 'workspace/team/wrap', 'workspace/thread/read'])
 })
 
 test('a phone that may read gets the snapshot and a conversation, and both scrub machine paths, addresses and output tokens', async () => {
@@ -237,7 +263,7 @@ test('a phone that may read gets the snapshot and a conversation, and both scrub
     assert.equal(snapshot.ok, true, JSON.stringify(snapshot))
     assert.equal(snapshot.result.deskName, 'Studio Mac')
     assert.deepEqual(snapshot.result.items.map((item: any) => item.id), [KEY])
-    assert.deepEqual(snapshot.result.capabilities, { startSession: true, startTeam: false, reply: true, stop: true, delete: false, rename: true, archive: true, pin: true, chooseModel: false, chooseAgent: false, choosePermissions: false, attach: false, undo: false, decide: true })
+    assert.deepEqual(snapshot.result.capabilities, { startSession: true, startTeam: false, reply: true, stop: true, delete: false, rename: true, archive: true, pin: true, chooseModel: false, chooseAgent: false, choosePermissions: true, attach: false, undo: false, decide: true })
     const thread = await phone.request('workspace/thread/read', { id: KEY })
     assert.equal(thread.ok, true, JSON.stringify(thread))
     assert.equal(thread.result.status, 'asksYou')
@@ -448,6 +474,96 @@ test('a phone cannot use an ambiguous alias or a foreign session to answer an ap
     const foreign = await phone.request('workspace/approval/decide', { id: alias, session: `${RT}:foreign`, allow: true })
     assert.equal(foreign.ok, false)
     assert.deepEqual(d.state.responded, [])
+    phone.close()
+  } finally { await d.done() }
+})
+
+test('a session’s thread lists its permission controls, with the choices a phone cannot make marked risky', async () => {
+  const d = await door()
+  try {
+    const phone = await d.pair(['read'])
+    const thread = await phone.request('workspace/thread/read', { id: KEY })
+    assert.deepEqual(thread.result.permissions, [
+      { id: 'permissions', name: 'Permissions', value: ':workspace', choices: [
+        { value: ':read-only', name: 'Read only', description: 'Can read the project but not change it.' },
+        { value: ':workspace', name: 'Workspace write' },
+        { value: ':danger-full-access', name: 'Full access', description: 'No sandbox. Use with care.', risky: true },
+      ] },
+      { id: 'approvals', name: 'Approvals', value: 'on-request', choices: [
+        { value: 'untrusted', name: 'Ask for everything' }, { value: 'on-request', name: 'Agent decides' }, { value: 'never', name: 'Never ask', risky: true },
+      ] },
+      { id: 'approvalsReviewer', name: 'Reviewed by', value: 'user', choices: [{ value: 'user', name: 'You' }, { value: 'guardian_subagent', name: 'Guardian sub-agent', risky: true }] },
+    ])
+    phone.close()
+  } finally { await d.done() }
+})
+
+test('only a Run phone changes a session’s permissions, and a Read or Answer phone is refused before anything is read', async () => {
+  const d = await door()
+  try {
+    for (const tiers of [['read'], ['answer'], ['read', 'answer']] as const) {
+      const phone = await d.pair(tiers)
+      const reply = await phone.request('workspace/session/option', { id: KEY, optionId: 'approvals', value: 'untrusted' })
+      assert.equal(reply.error.code, 'tierNotGranted', tiers.join('+'))
+      phone.close()
+    }
+    assert.deepEqual(d.state.actions, [])
+    const phone = await d.pair(['run'])
+    for (const params of [{ id: KEY, optionId: 'approvals' }, { id: KEY, optionId: 'approvals', value: true }, { id: KEY, optionId: '', value: 'untrusted' },
+      { id: KEY, optionId: 'approvals', value: 'untrusted', extra: 1 }]) {
+      assert.equal((await phone.request('workspace/session/option', params)).error.code, 'badRequest', JSON.stringify(params))
+    }
+    phone.close()
+  } finally { await d.done() }
+})
+
+test('a phone can make a session ask more, through the desk’s own option change, and never let it do more without asking', async () => {
+  const d = await door()
+  try {
+    const phone = await d.pair(['run'])
+    const set = (optionId: string, value: string) => phone.request('workspace/session/option', { id: KEY, optionId, value })
+    // Not a permission control, or not one the session has.
+    for (const [optionId, value] of [['model', 'two'], ['nope', 'x']] as const) {
+      assert.match((await set(optionId, value)).error.message, /cannot be changed from a phone/, optionId)
+    }
+    assert.match((await set('approvals', 'sometimes')).error.message, /not available for this session/)
+    // Full access, Never ask and a reviewer that answers for the person are the desk's to choose.
+    for (const [optionId, value] of [['permissions', ':danger-full-access'], ['approvals', 'never'], ['approvalsReviewer', 'guardian_subagent']] as const) {
+      assert.match((await set(optionId, value)).error.message, /do more without asking you\. Choose it on the desk/, value)
+    }
+    // A choice the desk greys (a Team seat's ceiling) is refused with the desk's own reason.
+    assert.equal((await set('approvals', 'on-failure')).error.message, 'A seat under a ceiling asks you before each action.')
+    assert.deepEqual(d.state.actions, [], 'nothing refused reached the desk')
+
+    assert.deepEqual((await set('approvals', 'untrusted')).result, {})
+    assert.deepEqual((await set('permissions', ':read-only')).result, {})
+    assert.deepEqual((await set('permissions', ':read-only')).result, {}, 'the value it already has is not sent again')
+    assert.deepEqual(d.state.actions, [
+      ['option', { runtime: RT, sessionId: SID, optionId: 'approvals', value: 'untrusted' }],
+      ['option', { runtime: RT, sessionId: SID, optionId: 'permissions', value: ':read-only' }],
+    ])
+    // Back from a stricter level is allowed too, as long as it is not risky.
+    d.state.values['permissions'] = ':danger-full-access'
+    assert.deepEqual((await set('permissions', ':workspace')).result, {}, 'lowering from full access is always allowed')
+    const thread = await (await d.pair(['read'])).request('workspace/thread/read', { id: KEY })
+    assert.deepEqual(thread.result.permissions.map((one: any) => [one.id, one.value]), [['permissions', ':workspace'], ['approvals', 'untrusted'], ['approvalsReviewer', 'user']])
+    phone.close()
+  } finally { await d.done() }
+})
+
+test('a Team’s session is not the phone’s to change, and the desk’s own refusal for a seat comes back as it is', async () => {
+  const d = await door()
+  try {
+    const phone = await d.pair(['run'])
+    d.state.setRefusal = HOST_APPROVALS_CEILING_REFUSAL
+    const seat = await phone.request('workspace/session/option', { id: KEY, optionId: 'approvals', value: 'untrusted' })
+    assert.equal(seat.error.message, HOST_APPROVALS_CEILING_REFUSAL)
+    // A Team's session is not one of the person's own: refused as any other session the phone cannot show.
+    d.state.setRefusal = null
+    d.state.own = false
+    const team = await phone.request('workspace/session/option', { id: KEY, optionId: 'approvals', value: 'untrusted' })
+    assert.equal(team.error.message, 'That is not a session this desk can show.')
+    assert.deepEqual(d.state.actions, [])
     phone.close()
   } finally { await d.done() }
 })

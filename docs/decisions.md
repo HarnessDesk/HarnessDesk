@@ -7368,3 +7368,21 @@ list, focus leaving it, the window losing focus, and the open conversation or th
 the person just made or chose is never parked at the end, and a keyboard user always sees the real order.
 Rejected: inserting new rows at the bottom always (the newest-first order is what the list is for), and holding only
 the hovered row (every row below an insertion still moves).
+
+## A phone can make a running session ask more, never less carefully — 2026-12-09
+
+A phone used to start a session on a chosen permission level and then had no
+way to change it; the person walked to the desk to make a running session ask
+before an edit. `workspace/session/option` lets a Run phone set one control of
+the composer's Permissions slot, to a choice with no `risk`, through the desk's
+own `session/options/set`. Everything risky stays at the desk: full access,
+never ask, bypassing permissions, and a reviewer that answers approval requests
+in the person's place (`elevated`), because each lets the agent act without the
+person seeing the request, and a phone is the device most likely to be in
+someone else's hands. An option the desk puts behind a confirmation is refused
+too, since the phone has no way to show that confirmation's words. Going back
+to asking is never refused. Reusing the desk's own method rather than a phone
+path keeps the Team seat ceiling and the switch rule in one place.
+Rule: a phone method that changes what an agent may do refuses any choice with
+`risk`, and reaches the same host method the window uses.
+

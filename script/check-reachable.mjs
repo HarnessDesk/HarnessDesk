@@ -78,6 +78,8 @@ const UNREACHED = {
     'likewise — the native phone marks a visible session opened here; its Swift caller is outside the directories searched, and the window uses session/opened',
   'workspace/session/send':
     'likewise — the native phone replies here; the window uses turn/send directly',
+  'workspace/session/option':
+    'likewise — a paired phone changes a session’s permission control here; the window uses session/options/set directly',
   'workspace/session/rename':
     'likewise — a paired phone renames here; the desktop uses session/setTitle',
   'workspace/session/archive':

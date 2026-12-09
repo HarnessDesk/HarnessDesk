@@ -187,8 +187,14 @@ is matched against the target session’s pending requests on the desk, and an
 ambiguous alias or legacy ID is refused.
 With Run it can create a session in an admitted project or a fresh chat folder,
 send text to an active ordinary session, and interrupt a supported running
-turn. These actions reuse the desk's host methods without changing session
-permissions. New sessions may choose a model and effort from the default
+turn. These actions reuse the desk's host methods. With Run it can also set
+one permission control of an active ordinary session (`workspace/session/option`:
+the session id, the control's id and a listed value), through the desk's own
+option change; a choice the agent marks risky (full access, never ask,
+bypass, a reviewer that answers for the person) is refused there and chosen
+at the desk. A thread read carries the session's permission controls: each
+control's id, the agent's scrubbed label and choice descriptions, the current
+value and which choices are risky; no path or account. New sessions may choose a model and effort from the default
 runtime's own catalogue; the phone receives its model names, descriptions,
 effort choices and fast-tier capability, never a hard-coded model list. It
 also receives up to eight agents a session can start on, default first. Each

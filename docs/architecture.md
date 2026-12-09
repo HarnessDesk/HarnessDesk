@@ -1212,7 +1212,18 @@ phone can show. The native client follows those pages and refreshes them on
 workspace changes. `workspace/session/start`, `workspace/session/send` and
 `workspace/stop` require Run and reach the ordinary session creation, turn
 dispatch and interrupt paths. They do not change a conversation's permissions
-or model. A new session uses the desk's selected runtime, or one of the ready
+or model. `workspace/session/option` {`id`, `optionId`, `value`} also needs
+Run, and changes one of a session's permission controls: a select in the
+composer's Permissions slot (`_permissions`), to a listed choice that carries
+no `risk` and on an option with no `confirm`. It reads the session's live
+options and goes through the host's own `session/options/set`, so a
+switched conversation, a Team seat's ceiling and a greyed choice refuse it as
+they refuse the window; Team-owned ids are refused before that, as for every
+phone control. `workspace/thread/read` carries the session's controls as
+`permissions` (`id`, `name`, `value`, `choices` with `risky` on each choice
+the phone cannot make), from the options the desk already holds, never by
+opening the session; `choosePermissions` in the snapshot says the desk takes
+the change. A new session uses the desk's selected runtime, or one of the ready
 agents the snapshot lists in `agents` (default first, each with its own
 models), and may select a model and effort from that agent's reported
 catalogue. The snapshot's `startDefaults` names what a start on the default

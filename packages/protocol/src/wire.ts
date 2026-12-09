@@ -993,6 +993,14 @@ export interface HostMethods {
   'workspace/session/start': { params: { readonly text: string; readonly project?: string; readonly agent?: string; readonly model?: string; readonly effort?: 'low' | 'medium' | 'high' | 'extra'; readonly permissions?: Readonly<Record<string, string>> }; result: { readonly id: string; readonly problem?: string } }
   'workspace/session/opened': { params: { readonly id: string }; result: null }
   'workspace/session/send': { params: { readonly id: string; readonly text: string }; result: { readonly queued?: boolean } }
+  /**
+   * Sets one of a session's permission controls, the ones its thread lists in `permissions` (option id to one listed
+   * choice's value). Run tier. Only an option of the desk composer's Permissions slot, and never a choice marked
+   * `risky`: a phone can make a session ask more, or ask differently, but anything that lets the agent do more without
+   * asking is chosen at the desk. Goes through the desk's own `session/options/set`, so a Team seat's ceiling and a
+   * switched conversation refuse it as they do on the desk. Answers `{}`; the new value arrives with the next thread read.
+   */
+  'workspace/session/option': { params: { readonly id: string; readonly optionId: string; readonly value: string }; result: Record<string, never> }
   'workspace/session/rename': { params: { readonly id: string; readonly title: string }; result: HostMethods['session/setTitle']['result'] }
   'workspace/session/archive': { params: { readonly id: string; readonly archived: boolean }; result: HostMethods['session/archive']['result'] }
   'workspace/session/pin': { params: { readonly id: string; readonly pinned: boolean }; result: null }

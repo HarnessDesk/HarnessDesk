@@ -1,6 +1,6 @@
 import type { DispatchAdmission } from './dispatch-admission.js'
 import { brandKeyField } from '@harnessdesk/protocol'
-import type { LeadAutonomyView, LeadChatControl, LeadInbox, LeadWorkBoard, PhoneLeadMemory, UserContent, ModelInfo, PhoneAgentChoice, PhoneModelChoice, PhonePermissionControl, PhoneStartDefaults } from '@harnessdesk/protocol'
+import type { LeadAutonomyView, LeadChatControl, LeadInbox, LeadWorkBoard, PhoneLeadMemory, UserContent, ModelInfo, PhoneAgentChoice, PhoneModelChoice, PhonePermissionControl, PhoneSessionPermission, PhoneStartDefaults } from '@harnessdesk/protocol'
 import { LEAD_MEMORY_LIMITS, LEAD_RULE_LIMITS } from '@harnessdesk/protocol'
 import {
   findOption, leadTeamKey, leadWorkWaiting, recommendedOptionValues, refuseOptionValue, runtimeId, sessionId as makeSessionId, wireCodeOf, type ConfigOption, type OptionValue, type Approval, type HostParams, type HostResult, type PhoneApprovalState, type PhoneWorkCapabilities, type PhoneWorkSnapshot,
@@ -96,6 +96,12 @@ export interface PhoneWorkPorts {
   readonly send: (params: HostParams<'turn/send'>, admitCwd?: DispatchAdmission<string>, effectStarted?: () => void) => Promise<void>
   readonly queue: (params: HostParams<'turn/queue'>, admit?: () => Promise<void>, effectStarted?: () => void, admitCwd?: DispatchAdmission<string>) => Promise<HostResult<'turn/queue'>>
   readonly interrupt: (params: HostParams<'turn/interrupt'>, effectStarted?: () => void, admitCwd?: DispatchAdmission<string>) => Promise<void>
+  /** A session's option list as the desk already holds it, never by opening the session; null when it holds none. */
+  readonly options?: (runtime: RuntimeId, id: SessionId) => readonly ConfigOption[] | null
+  /** The session's current option list, opening it as the desk's own option change would. */
+  readonly liveOptions?: (runtime: RuntimeId, id: SessionId) => Promise<readonly ConfigOption[]>
+  /** The desk's own `session/options/set`, through the host's door, so its checks are the desk's. Host-only. */
+  readonly setOption?: (params: HostParams<'session/options/set'>) => Promise<void>
   /** Whether a piece of text could hold a secret. */
   readonly hasSecret: (text: string) => boolean
   readonly now: () => number
@@ -154,6 +160,28 @@ export const phonePermissionControls = (options: readonly ConfigOption[]): Phone
     }]
   })
 }
+
+/**
+ * A running session's permission controls as the phone gets them: the selects in the composer's Permissions slot
+ * (`_permissions`), each with its current value and every choice it can take. A choice that lets the agent do more
+ * without asking (`risk` set: full access, never ask, bypass, a reviewer that answers for the person) is listed with
+ * `risky` so the phone can show it, but `workspace/session/option` refuses it. A list that also carries planning keeps
+ * only its permission levels, as the desk's composer does, and reads as the level Act returns to.
+ */
+export const phoneSessionPermissions = (options: readonly ConfigOption[]): PhoneSessionPermission[] => options.flatMap(option => {
+  if (option.type !== 'select' || option.category !== '_permissions' || option.disabled) return []
+  const plan = option.collaboration?.planValue
+  const choices = option.choices.filter(choice => !choice.disabled && choice.value !== plan)
+  if (choices.length < 2) return []
+  return [{
+    id: option.id, name: option.collaboration ? 'Permissions' : scrub(option.label, 60) || 'Permissions',
+    value: plan !== undefined && option.currentValue === plan ? option.collaboration!.actValue : option.currentValue,
+    choices: choices.map(choice => {
+      const said = scrub(choice.description ?? '', 200)
+      return { value: choice.value, name: scrub(choice.label, 60) || choice.value, ...(said ? { description: said } : {}), ...(choice.risk ? { risky: true as const } : {}) }
+    }),
+  }]
+})
 
 /** The choice a cautious start takes in place of a high-risk one: the first that is neither high risk nor disabled.
  * Adapters list a permission list's choices from the most careful to the widest, so the first safe one is the safest. */
@@ -481,7 +509,7 @@ export class PhoneWork {
       ...(waiting.length ? { workWaiting: waiting.map(entry => ({ ...entry, title: scrub(entry.title, 120) || 'Untitled' })) } : {}),
       models, agents, flows: [], commands: [],
       ...(startDefaults && Object.keys(startDefaults).length ? { startDefaults } : {}),
-      capabilities: { ...CAPABILITIES, delete: this.#ports.readyRuntimes().some(id => this.#ports.canDelete?.(id) === true), chooseModel: models.length > 0, chooseAgent: agents.length > 1 },
+      capabilities: { ...CAPABILITIES, choosePermissions: this.#ports.setOption !== undefined && this.#ports.liveOptions !== undefined, delete: this.#ports.readyRuntimes().some(id => this.#ports.canDelete?.(id) === true), chooseModel: models.length > 0, chooseAgent: agents.length > 1 },
       threads: [],
     }
   }
@@ -538,8 +566,12 @@ export class PhoneWork {
       .filter(turn => !live.pending.some(approval => String(approval.id) === turn.id))
     const control = await this.#ports.chatControl?.(key, read.cwd)
     this.#target(params.id, true)
+    // Only what the desk already holds: reading a conversation never opens it, and an archived one is not offered.
+    const options = this.#ports.setOption && !summary?.archived ? this.#ports.options?.(runtime, session) ?? read.options ?? null : null
+    const permissions = options ? phoneSessionPermissions(options) : []
     return buildThread({
       ...(control ? { leadControl: control } : {}),
+      ...(permissions.length ? { permissions } : {}),
       id: key, session: read, running: live.running, pending: live.pending,
       project: summary?.repo ? folderName(summary.repo.root) : null, title: summary?.title, decided,
     }, this.#context(runtime))
@@ -621,6 +653,34 @@ export class PhoneWork {
     const { runtime, session } = this.#target(params.id)
     const result = await guarded(() => this.#ports.queue({ runtime, sessionId: session, input: input ?? [{ type: 'text', text: params.text }] }, admit, effectStarted, admitCwd))
     return result.sent ? {} : { queued: true }
+  }
+
+  /**
+   * Sets one of a session's permission controls for a phone, through the desk's own option change. Only a select of
+   * the composer's Permissions slot, only a listed choice, and never one marked risky or one the desk would first put
+   * to the person in a confirmation: those are decided at the desk. Making the agent ask more is always allowed.
+   */
+  async sessionOption(params: HostParams<'workspace/session/option'>): Promise<HostResult<'workspace/session/option'>> {
+    const { runtime, session } = this.#target(params.id)
+    const read = this.#ports.liveOptions, set = this.#ports.setOption
+    if (!read || !set) return refuse('Change this session’s permissions on the desk.')
+    return guarded(async () => {
+      const options = await read(runtime, session)
+      this.#target(params.id)
+      const option = options.find(one => one.id === params.optionId)
+      if (!option || option.type !== 'select' || option.category !== '_permissions') return refuse('That setting cannot be changed from a phone.')
+      if (option.disabled) return refuse(scrub(option.disabled, 200) || 'That setting cannot be changed right now.')
+      const plan = option.collaboration?.planValue
+      const current = plan !== undefined && option.currentValue === plan ? option.collaboration!.actValue : option.currentValue
+      if (params.value === current) return {}
+      const choice = option.choices.find(one => one.value === params.value)
+      if (!choice || choice.value === plan) return refuse('That choice is not available for this session. Refresh and try again.')
+      if (choice.disabled) return refuse(scrub(choice.disabled, 200) || 'That choice is not available right now.')
+      if (choice.risk) return refuse('That choice lets the agent do more without asking you. Choose it on the desk.')
+      if (option.confirm) return refuse('This setting needs a decision on the desk.')
+      await set({ runtime, sessionId: session, optionId: option.id, value: choice.value })
+      return {}
+    })
   }
 
   async stop(params: HostParams<'workspace/stop'>, admit?: () => Promise<void>, effectStarted?: () => void, admitCwd?: DispatchAdmission<string>): Promise<HostResult<'workspace/stop'>> {

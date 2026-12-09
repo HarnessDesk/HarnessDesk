@@ -14711,6 +14711,12 @@ export class Host {
         return { running: (record?.running.size ?? 0) > 0 || !!retrying, pending: record ? [...record.approvals.values()] : [], cwd: record?.session.cwd ?? null, queued: record?.queue.messages.length ?? 0 }
       },
       respond: async (params) => { await this.call('approval/respond', params) },
+      options: (runtime, id) => {
+        const record = this.registry.get(runtime, id)
+        return record ? record.live?.options() ?? record.session.options ?? null : null
+      },
+      liveOptions: async (runtime, id) => (await this.#live({ runtime, sessionId: id })).options(),
+      setOption: async params => { await this.call('session/options/set', params) },
       defaultRuntime: () => {
         const preferred = this.#state.state.preferences['activeRuntime']
         return ((typeof preferred === 'string' ? this.#runtimes.get(preferred) : undefined) ?? this.#runtimes.values().next().value)?.info.id ?? null

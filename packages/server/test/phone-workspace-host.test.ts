@@ -3,7 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
-import { approvalId, itemId, runtimeId, sessionId, turnId, usageCrossingKey, type Session, type SessionSummary } from '@harnessdesk/protocol'
+import { approvalId, HOST_APPROVALS_OPTION_ID, itemId, runtimeId, sessionId, turnId, usageCrossingKey, type Session, type SessionSummary } from '@harnessdesk/protocol'
 import { Host } from '../src/host.js'
 import { SessionIndex } from '../src/session-index.js'
 import { StateStore } from '../src/state.js'
@@ -138,6 +138,28 @@ test('phone starts on the preferred runtime and sends and interrupts through the
   assert.equal((await host.call('workspace/thread/read', { id: created.id })).status, 'done')
 })
 
+test('a phone changes a session’s Approvals through the desk’s own option change, back to asking but never to allowing', async t => {
+  const { host, root, runtime, state } = await desk(t)
+  const agent = new FakeRuntime({ id: runtimeId('asks') })
+  agent.hostApprovalsOffered = true
+  agent.onSend = live => live.finish()
+  host.register(agent)
+  await state.setPreferences({ activeRuntime: agent.info.id, chatsFolder: join(root, 'chats') })
+  const created = await phoneCall(host, 'workspace/session/start', { text: 'Look around' })
+  const [, session] = created.id.split(':')
+  // The person chose Allow without asking on the desk.
+  await host.call('session/options/set', { runtime: agent.info.id, sessionId: sessionId(session), optionId: HOST_APPROVALS_OPTION_ID, value: 'allow' })
+  const approvals = async () => (await host.call('workspace/thread/read', { id: created.id })).permissions?.find(one => one.id === HOST_APPROVALS_OPTION_ID)
+  assert.deepEqual((await approvals())?.choices.map(one => [one.value, one.risky ?? false]), [['ask', false], ['allow', true]])
+  assert.equal((await approvals())?.value, 'allow')
+  assert.deepEqual(await phoneCall(host, 'workspace/session/option', { id: created.id, optionId: HOST_APPROVALS_OPTION_ID, value: 'ask' }), {})
+  assert.equal((await approvals())?.value, 'ask', 'the desk’s own session now asks')
+  await assert.rejects(phoneCall(host, 'workspace/session/option', { id: created.id, optionId: HOST_APPROVALS_OPTION_ID, value: 'allow' }), /Choose it on the desk/)
+  await assert.rejects(phoneCall(host, 'workspace/session/option', { id: created.id, optionId: 'model', value: 'fake-2' }), /cannot be changed from a phone/)
+  assert.equal((await approvals())?.value, 'ask')
+  await assert.rejects(phoneCall(host, 'workspace/session/option', { id: `${runtime.info.id}:seat`, optionId: HOST_APPROVALS_OPTION_ID, value: 'ask' }), /not a session this desk can show/)
+})
+
 test('phone starts use the desktop opening-message name in the list and header without renaming the agent history', async t => {
   const { host, root, runtime, state } = await desk(t)
   await state.setPreferences({ chatsFolder: join(root, 'chats') })
@@ -215,7 +237,7 @@ test('the host answers the phone’s snapshot of the work in the phone’s own u
   assert.equal(snapshot.items[0]!.title, 'Fix the sign-in for … in …')
   assert.equal(snapshot.items[0]!.project, undefined, 'a folder that is no repository names no project, in the list or in the conversation')
   assert.equal(snapshot.deskName, 'Desk')
-  assert.deepEqual(snapshot.capabilities, { startSession: true, startTeam: false, reply: true, stop: true, delete: runtime.info.capabilities.deleteHistory === 'trash', rename: true, archive: true, pin: true, chooseModel: true, chooseAgent: false, choosePermissions: false, attach: false, undo: false, decide: true })
+  assert.deepEqual(snapshot.capabilities, { startSession: true, startTeam: false, reply: true, stop: true, delete: runtime.info.capabilities.deleteHistory === 'trash', rename: true, archive: true, pin: true, chooseModel: true, chooseAgent: false, choosePermissions: true, attach: false, undo: false, decide: true })
   assert.deepEqual(snapshot.models.map(model => model.id), runtime.models.map(model => model.id))
   // The desk starts its default agent in the background; once it answers it is listed with its own models.
   const ready = await host.call('workspace/read', {})

@@ -477,6 +477,7 @@ export interface PhoneWorkCapabilities {
   readonly chooseModel: boolean
   /** More than one agent is listed in `agents`, so a new session can start on another one. */
   readonly chooseAgent: boolean
+  /** A session's permission controls can be changed (`workspace/session/option`), never to a risky choice. */
   readonly choosePermissions: boolean
   readonly attach: boolean
   readonly undo: boolean
@@ -693,6 +694,29 @@ export interface PhoneWorkThread {
   readonly agent: PhoneAgentLabel
   readonly status: 'done' | 'running' | 'asksYou'
   readonly turns: readonly PhoneWorkTurn[]
+  /**
+   * The session's permission controls as the desk's composer shows them under its Permissions chip, with their current
+   * values; the phone changes one through `workspace/session/option`. Left out when the desk holds no option list for
+   * the session (it was never opened since the desk started), and by a desk older than this field.
+   */
+  readonly permissions?: readonly PhoneSessionPermission[]
+}
+
+/** One choice of a running session's permission control. `risky` choices are shown but only chosen at the desk. */
+export interface PhoneSessionPermissionChoice {
+  readonly value: string
+  readonly name: string
+  readonly description?: string
+  /** Lets the agent do more without asking (full access, never ask, bypass): the desk refuses it from a phone. */
+  readonly risky?: true
+}
+
+/** One permission control of a session: the agent's own words, its current value and every choice it offers. */
+export interface PhoneSessionPermission {
+  readonly id: string
+  readonly name: string
+  readonly value: string
+  readonly choices: readonly PhoneSessionPermissionChoice[]
 }
 
 /**
