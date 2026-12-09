@@ -836,8 +836,9 @@ on, a missing Screen Recording or Accessibility grant is listed under
 **macOS permissions** with **Allow …**, which asks macOS, or opens the pane in
 System Settings once macOS has asked before; below macOS 14 a warning says so,
 with no button. The page reads the state again when the window regains focus.
-**Use apps** then lists each paired phone with its own switch, off until turned
-on; it is absent while no phone is paired, since Phones already says so. A
+**Use apps** then lists each paired phone with its own switch, named for the
+act (**Let Jane’s iPhone use apps**) so it never reads as the computer's own
+switch, off until turned on; it is absent while no phone is paired, since Phones already says so. A
 running session shows as, say, **Jane’s iPhone is using Safari** with the window title and
 **Stop**, which ends it as if Esc were pressed at the desk.
 

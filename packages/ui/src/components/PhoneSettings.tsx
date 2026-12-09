@@ -138,6 +138,9 @@ export const USE_APPS_ONLY_THIS = 'Choose which phone may use this computer\'s a
  * switch up a line just as the person reached for it (blind test round 13), so it says the next step in each state,
  * the switch's own Turning on / off included, and the rows below it stay where they were.
  */
+/** A phone's own Use apps switch: the act on that phone, apart from the computer's switch. */
+export const useAppsLabel = (phone: string): string => `Let ${phone} use apps`
+
 export const USE_APPS_CHOOSE = 'Choose which phone may use this computer\'s apps.'
 /**
  * What a phone may do once allowed, in plain words. Read, Run and Answer are what Allow gives, and the chips on the
@@ -191,8 +194,10 @@ const PhoneScreenSettings = ({ screen, devices, busy, actions }: {
         : screen.enabled ? USE_APPS_CHOOSE : devices.some(device => device.tiers.includes('screen')) ? USE_APPS_ONLY_THIS : USE_APPS_NEEDS_SWITCH}</Text>
       <Rows>{devices.map(device => {
         const allowed = device.tiers.includes('screen')
-        return <Row key={device.id} title={device.name}
-          control={<Switch aria-label={`Use apps on ${device.name}`} checked={allowed} disabled={busy || turning != null}
+        // Named as the act on that phone, so it never reads as a second copy of
+        // the computer's own switch above (blind test round 21).
+        return <Row key={device.id} title={useAppsLabel(device.name)}
+          control={<Switch aria-label={useAppsLabel(device.name)} checked={allowed} disabled={busy || turning != null}
             onCheckedChange={next => next && !screen.enabled ? actions.onUseApps(device, true, true) : actions.onUseApps(device, next)} />} />
       })}</Rows>
     </div>}

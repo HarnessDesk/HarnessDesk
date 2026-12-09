@@ -7,6 +7,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **Each phone's apps switch says which phone it lets in.** Settings › Mobile had **Use this computer's apps from a phone** for the computer and, below it, a switch per phone that also read as **Use apps**, so the two were easy to mix up. Each phone's switch now reads **Let** *the phone’s name* **use apps**.
 - **Settings › Mobile has one way to turn Mobile on.** With Mobile off, the page offered both the **Enable Mobile** switch and a **Turn on Mobile and show code** button, which did the same thing. The button is gone: turning on **Enable Mobile** with no phone paired yet now shows the pairing code at once, and with a phone already paired it just brings that phone back.
 - **Local says it means the project folder itself.** The composer's **Local** chip and the **Local** row of its **Work in** menu did not say that Local works in the project folder rather than a copy of it. Their hover now ends with **works in the project folder itself (no copy)**, and the **Main checkout** row says the same of the main folder.
 - **The New worktree dialog's button says what it does.** Its button read **Open new session**, but pressing it only chooses a new worktree for the message being written; nothing opens until that message is sent. It now reads **Use a new worktree**, and its hover says the worktree is made when you send.

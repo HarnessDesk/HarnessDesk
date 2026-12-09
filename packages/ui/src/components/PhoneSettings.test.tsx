@@ -275,7 +275,7 @@ it('off: the switch unchecked, and a phone\u2019s own Use apps turns both on in 
   const control = box.querySelector(`[aria-label="${SWITCH}"]`)!
   expect(control.getAttribute('aria-checked')).toBe('false')
   expect(box.textContent).not.toContain('macOS permissions')
-  const phone = box.querySelector<HTMLElement>('[aria-label="Use apps on Jane Doe’s phone"]')!
+  const phone = box.querySelector<HTMLElement>('[aria-label="Let Jane Doe’s phone use apps"]')!
   expect(phone.hasAttribute('disabled') || phone.getAttribute('aria-disabled') === 'true').toBe(false)
   expect(box.textContent).toContain(USE_APPS_NEEDS_SWITCH)
   expect(USE_APPS_NEEDS_SWITCH).toContain('Also turns on using this computer\'s apps from a phone')
@@ -291,7 +291,7 @@ it('turning the switch on leaves each phone\u2019s Use apps where it was: the no
   const off = mountScreen(screenOff)
   // The Use apps block, line by line: its label, the note, then the phones' rows.
   const lines = (box: HTMLElement) => {
-    const phone = box.querySelector('[aria-label="Use apps on Jane Doe’s phone"]')!
+    const phone = box.querySelector('[aria-label="Let Jane Doe’s phone use apps"]')!
     const head = [...box.querySelectorAll('*')].find(node => node.textContent === 'Use apps' && node.children.length === 0)!
     let block: Element | null = head.parentElement
     while (block && !block.contains(phone)) block = block.parentElement
@@ -308,7 +308,7 @@ it('turning the switch on leaves each phone\u2019s Use apps where it was: the no
 
 it('off without phones: no Use apps list at all', () => {
   const { box } = mountScreen(screenOff, { ...linked, devices: [], pending: [] })
-  expect(box.querySelector('[aria-label^="Use apps on"]')).toBeNull()
+  expect(box.querySelector('[aria-label^="Let "][aria-label$=" use apps"]')).toBeNull()
   expect(box.textContent).not.toContain(USE_APPS_NEEDS_SWITCH)
 })
 
@@ -332,10 +332,10 @@ it('on and ready with phones: no grants to show, and Use apps per phone, off unl
   const state: PhoneLinkState = { ...linked, devices: [linked.devices[0]!, { ...linked.devices[0]!, id: 'd3', name: 'Jane Doe’s tablet', tiers: ['read', 'screen'] }] }
   const { box, onUseApps } = mountScreen(ready, state)
   expect(box.textContent).not.toContain('macOS permissions')
-  expect(box.querySelector('[aria-label="Use apps on Jane Doe’s phone"]')!.getAttribute('aria-checked')).toBe('false')
-  expect(box.querySelector('[aria-label="Use apps on Jane Doe’s tablet"]')!.getAttribute('aria-checked')).toBe('true')
+  expect(box.querySelector('[aria-label="Let Jane Doe’s phone use apps"]')!.getAttribute('aria-checked')).toBe('false')
+  expect(box.querySelector('[aria-label="Let Jane Doe’s tablet use apps"]')!.getAttribute('aria-checked')).toBe('true')
   expect(box.textContent).toContain('Read, Use apps')
-  toggle('Use apps on Jane Doe’s phone', box)
+  toggle('Let Jane Doe’s phone use apps', box)
   expect(onUseApps).toHaveBeenCalledWith(state.devices[0], true)
 })
 
@@ -343,7 +343,7 @@ it('on and ready without phones: no Use apps list, and the switch says no phone 
   const { box } = mountScreen(ready, { ...linked, devices: [], pending: [] })
   expect(box.textContent).toContain(SWITCH)
   expect(box.textContent).not.toContain('Use apps')
-  expect(box.querySelector('[aria-label^="Use apps on"]')).toBeNull()
+  expect(box.querySelector('[aria-label^="Let "][aria-label$=" use apps"]')).toBeNull()
   expect(box.textContent?.match(/No phone is paired\./g)).toHaveLength(1)
   // On with no phone (turned on before any phone was paired): its row says why nothing uses it.
   expect(box.querySelector(`[aria-label="${SWITCH}"]`)!.getAttribute('aria-checked')).toBe('true')
@@ -406,7 +406,7 @@ it('the page asks macOS for a missing grant, opens System Settings when macOS ha
   store.screenState = ready
   await act(async () => { window.dispatchEvent(new Event('focus')) })
   expect(box.textContent).not.toContain('Not granted')
-  expect(box.querySelector('[aria-label="Use apps on Jane Doe’s phone"]')).not.toBeNull()
+  expect(box.querySelector('[aria-label="Let Jane Doe’s phone use apps"]')).not.toBeNull()
 })
 
 const openPage = async (store: ReturnType<typeof previewStore>) => {
@@ -537,7 +537,7 @@ it('allowing a phone while the apps switch is off turns the switch on first, the
   vi.spyOn(store.phone, 'setScreenEnabled').mockImplementation(async (enabled: boolean) => { order.push(`switch ${enabled}`) })
   vi.spyOn(store.phone, 'setTiers').mockImplementation(async (id: string, tiers: readonly string[]) => { order.push(`${id} ${tiers.join(',')}`) })
   const box = await openPage(store)
-  await act(async () => { box.querySelector<HTMLElement>('[aria-label="Use apps on Jane Doe’s phone"]')!.click() })
+  await act(async () => { box.querySelector<HTMLElement>('[aria-label="Let Jane Doe’s phone use apps"]')!.click() })
   expect(order).toEqual(['switch true', `d1 ${[...linked.devices[0]!.tiers.filter(tier => tier !== 'screen'), 'screen'].join(',')}`])
 })
 
@@ -558,14 +558,14 @@ it('allowing phone B while the switch is off never silently brings back phone A,
   const { box, order } = await offWithPhones([a, b])
   // A's allowance is still held, so the note says the act is for the named phone only.
   expect(box.textContent).toContain(USE_APPS_ONLY_THIS)
-  await act(async () => { box.querySelector<HTMLElement>('[aria-label="Use apps on Phone B"]')!.click() })
+  await act(async () => { box.querySelector<HTMLElement>('[aria-label="Let Phone B use apps"]')!.click() })
   expect(order).toEqual(['dA read', 'switch true', 'dB read,screen'])
 })
 
 it('a phone update that fails after the switch went on says why, and leaves no phone allowed it was not asked for', async () => {
   const { box, order, setTiers } = await offWithPhones(linked.devices)
   setTiers.mockImplementationOnce(async () => { order.push('d1 failed'); throw new Error('The phone link did not answer.') })
-  await act(async () => { box.querySelector<HTMLElement>('[aria-label="Use apps on Jane Doe’s phone"]')!.click() })
+  await act(async () => { box.querySelector<HTMLElement>('[aria-label="Let Jane Doe’s phone use apps"]')!.click() })
   expect(order).toEqual(['switch true', 'd1 failed'])
   expect(box.textContent).toContain('The phone link did not answer.')
   expect(box.textContent).not.toContain('Turning on')
