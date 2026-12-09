@@ -643,7 +643,7 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
             {preview.target.base ? `${shortSha(preview.target.base)} → ` : ''}{shortSha(preview.target.head)}
           </Chip>} />
           {preview && <Row title="Read-only reviewers" desc={preview.flow.seats.map(seat =>
-            `${previewAgentName(preview.flow, seat, roster) ?? seat.role} · ${seatTaken(seat.plan)?.label ?? 'No seat available'}`).join(' / ') || 'No seats reported'} />}
+            `${previewAgentName(preview.flow, seat, roster) ?? seat.role} · ${seatTaken(seat.plan)?.label ?? 'No agent available'}`).join(' / ') || 'No reviewers reported'} />}
           {budget && <Row title="Review limits" desc={`${budget.rounds} rounds maximum · ${budget.withoutProgress} without new evidence. You decide after the reviews. Cost estimate unavailable.`} />}
         </Rows>}
         {conversationReview && preview && <Note>{conversationReview.localFiles > 0 && `${conversationReview.localFiles} uncommitted file${conversationReview.localFiles === 1 ? '' : 's'} excluded. `}
@@ -742,7 +742,7 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
             <Button variant="ghost" size="sm" disabled={starting} onClick={removeChangedAgents}>Remove changed selections</Button></Note>}
           {!plainRoster && <Note>{rosterFailed ? 'Could not read this project’s Agents.' : 'Reading this project’s Agents…'}{' '}
             {rosterFailed && <Button variant="ghost" size="sm" disabled={starting} onClick={() => void refreshPlainAgents()}>Refresh Agents</Button>}</Note>}
-          {plainRoster && !plainAgents.length && !pendingAgents.length && !seated.size && <Note>Add work or seat an Agent after this Team is created.</Note>}</Fieldset>
+          {plainRoster && !plainAgents.length && !pendingAgents.length && !seated.size && <Note>Add work or add an agent after this Team is created.</Note>}</Fieldset>
           <Rows><Row title="Use an isolated checkout" desc="Each agent added gets its own worktree, ports and browser profile, kept after the Team ends." control={<Checkbox checked={isolated} disabled={locked} aria-label="Use an isolated checkout" onCheckedChange={next => { setIsolated(next === true); setPlainDryRun(false) }} />} /></Rows>
         </>}
         {(chosen || plainTeam) && <section className={styles.section} aria-label="Completion and dry run">
