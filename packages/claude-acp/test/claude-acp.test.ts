@@ -777,6 +777,29 @@ test("the catalogue carries each model's own levels — including the model that
   }
 })
 
+test('the default row takes the name of the model it runs, so one model has one name', async () => {
+  const runtime = make({ FAKE_CLAUDE_DEFAULT_RESOLVES: 'claude-sonnet-5-5' })
+  await runtime.start()
+  try {
+    // The catalogue is read from a probe Claude Code reports on the concrete
+    // row, so the composer names "Sonnet 5.5" before a conversation opens.
+    const catalog = await runtime.listModels()
+    assert.equal(catalog.find((model) => model.isDefault)?.displayName, 'Sonnet 5.5')
+    // A conversation on the alias used to read "Default (recommended)" in the
+    // menu for the same model. The alias now carries the model's name; both
+    // values stay offered, so a draft that asks for either is still honoured.
+    const session = await runtime.createSession({ cwd: WORKDIR })
+    const model = session.options().find((option) => option.id === 'model')
+    assert.equal(model?.type, 'select')
+    if (model?.type !== 'select') return
+    assert.equal(model.currentValue, 'default')
+    assert.deepEqual(model.choices.map((choice) => [choice.value, choice.label]), [['default', 'Sonnet 5.5'], ['sonnet', 'Sonnet 5.5'], ['haiku', 'Haiku 4.5']])
+    await session.setOption('model', 'sonnet')
+  } finally {
+    await runtime.dispose()
+  }
+})
+
 test('a session created with an effort is spawned at it', async () => {
   const runtime = make()
   const tape = record(runtime)

@@ -945,7 +945,32 @@ export const withReadGuardAdmission = (value: unknown, recordedCall?: RecordedTo
 }
 
 type StoredControls = { values: Record<string, string>; meta?: Meta; cwd: string }
-type ModelInfo = { value: string; supportedEffortLevels?: readonly string[] }
+type ModelInfo = { value: string; supportedEffortLevels?: readonly string[]; resolvedModel?: string | null }
+
+/** What the `default` row says on hover once it carries its model's name. */
+export const DEFAULT_MODEL_ROW_NOTE = "Claude Code's default model. A chat on it follows the default when it changes."
+
+/**
+ * One model, one name. Claude Code lists its default as a row of its own —
+ * "Default (recommended)" — beside the concrete row it runs, so the same
+ * model was "Sonnet 5.5" in one place and "Default (recommended)" in the
+ * next. When the default runs a listed model, the default row takes that
+ * model's name. Both values stay offered — a draft or a carried-on chat may
+ * ask for either — and the picker lists two rows of one name once.
+ */
+export const namedDefaultRow = <R extends { value: string; name: string; description?: string | null }>(
+  rows: readonly R[],
+  modelInfos: readonly ModelInfo[],
+): R[] => {
+  const row = rows.find((entry) => entry.value === DEFAULT)
+  if (!row) return [...rows]
+  const resolved = modelInfos.find((info) => info.value === DEFAULT)?.resolvedModel
+  const target =
+    (resolved ? rows.find((entry) => entry.value !== DEFAULT && modelInfos.find((info) => info.value === entry.value)?.resolvedModel === resolved) : undefined) ??
+    (row.description ? rows.find((entry) => entry.value !== DEFAULT && entry.name === row.description) : undefined)
+  if (!target) return [...rows]
+  return rows.map((entry) => entry === row ? { ...entry, name: target.name, description: DEFAULT_MODEL_ROW_NOTE } : entry)
+}
 type StoredControlsWithRuntime = StoredControls & {
   styles: readonly string[]
   spawned: Record<string, string>
@@ -1011,9 +1036,13 @@ const decorateSessionOptions = <T extends { configOptions?: SessionConfigOption[
       }
       return { ...choice, options: choice.options.map((nested) => ({ ...nested, _meta: { ...(nested._meta ?? {}), harnessdesk: { effortLevels: levelsFor(nested.value) } } })) }
     }
+    const flat = option.options.every((choice) => 'value' in choice)
+    const options = flat
+      ? namedDefaultRow(option.options as readonly { value: string; name: string; description?: string | null }[], modelInfos) as typeof option.options
+      : option.options
     return {
       ...option,
-      options: option.options.map(decorateChoice),
+      options: options.map(decorateChoice),
     }
   })
   return configOptions || controls ? { ...response, configOptions: [...(configOptions ?? []), ...(controls ? customOptions(controls) : [])] } : response

@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest'
 
 import type { ConfigOption, SelectOption } from '@harnessdesk/protocol'
 
-import { levelWorthNaming, riskTone, summarise, withoutSharedProvider } from './options'
+import { levelWorthNaming, riskTone, summarise, withoutRepeatedNames, withoutSharedProvider } from './options'
 
 const select = (id: string, current: string, risk?: 'elevated' | 'high'): ConfigOption => ({
   type: 'select',
@@ -71,4 +71,24 @@ test('levelWorthNaming leaves a default level off the trigger', () => {
   expect(levelWorthNaming('Default')).toBe(false)
   expect(levelWorthNaming(null)).toBe(false)
   expect(levelWorthNaming('High')).toBe(true)
+})
+
+test('withoutRepeatedNames lists one model once, keeping the row the session is on', () => {
+  const option = (currentValue: string): SelectOption => ({
+    type: 'select',
+    id: 'model',
+    label: 'Model',
+    category: 'model',
+    currentValue,
+    choices: [
+      { value: 'default', label: 'Sonnet 5.5' },
+      { value: 'sonnet', label: 'Sonnet 5.5' },
+      { value: 'haiku', label: 'Haiku 4.5' },
+    ],
+  })
+  expect(withoutRepeatedNames(option('default')).choices.map((choice) => choice.value)).toEqual(['default', 'haiku'])
+  expect(withoutRepeatedNames(option('sonnet')).choices.map((choice) => choice.value)).toEqual(['sonnet', 'haiku'])
+  expect(withoutRepeatedNames(option('haiku')).choices.map((choice) => choice.value)).toEqual(['default', 'haiku'])
+  const distinct = { ...option('haiku'), choices: option('haiku').choices.slice(1) }
+  expect(withoutRepeatedNames(distinct)).toBe(distinct)
 })

@@ -102,7 +102,9 @@ const send = (value) => process.stdout.write(`${JSON.stringify(value)}\n`)
 const MODELS = [
   {
     value: 'default',
-    resolvedModel: 'claude-opus-5[1m]',
+    // FAKE_CLAUDE_DEFAULT_RESOLVES points the default at a listed model, the
+    // way a plan whose default is Sonnet lists it beside its own row.
+    resolvedModel: process.env.FAKE_CLAUDE_DEFAULT_RESOLVES ?? 'claude-opus-5[1m]',
     displayName: 'Default (recommended)',
     description: 'Opus 5 with 1M context',
     supportsEffort: true,

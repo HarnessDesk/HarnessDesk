@@ -72,6 +72,22 @@ export const withoutSharedProvider = (option: SelectOption): { option: SelectOpt
 }
 
 /**
+ * A list where two rows read the same, listed once. An agent can offer one
+ * model under two values — an agent's default row and the concrete row it
+ * runs both read "Sonnet 5.5" — and two identical rows tell a person nothing
+ * apart. The row kept is the one the session is on, otherwise the first;
+ * the others stay valid values for the runtime, they are only not listed.
+ */
+export const withoutRepeatedNames = (option: SelectOption): SelectOption => {
+  const kept = new Map<string, OptionChoice>()
+  for (const choice of option.choices) {
+    const key = `${choice.group ?? ''}\u0000${choice.label}`
+    if (!kept.has(key) || choice.value === option.currentValue) kept.set(key, choice)
+  }
+  return kept.size === option.choices.length ? option : { ...option, choices: [...kept.values()] }
+}
+
+/**
  * Whether a level's current label says anything on a trigger. "Default" is
  * the absence of a choice, so beside a model name it reads as a second
  * "default" rather than a qualifier — "Default (recommended) Default". The
