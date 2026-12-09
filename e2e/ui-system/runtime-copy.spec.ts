@@ -35,12 +35,12 @@ for (const theme of ['light', 'dark'] as const) {
       .getByRole('group', { name: 'Agents', exact: true }).getByRole('button', { name: 'Runtimes', exact: true })).toBeVisible()
     await expect(page.getByText('What your Agents run on: the runtimes HarnessDesk can start, and the accounts each is signed in as.')).toBeVisible()
   })
-  test(`Library distinguishes runtime loaders from Agent declarations in ${theme}`, async ({ page }) => {
+  test(`Library counts the agents that load a skill apart from Agent declarations in ${theme}`, async ({ page }) => {
     await openFrame(page, RUNTIME_COPY_SCENES.library, theme)
     await expect(page.locator('[data-slot="skill-card"]').first()).toBeVisible()
     await frame(page, 'library', theme)
     const card = page.getByRole('button', { name: 'brainstorming', exact: true })
-    await expect(card).toHaveAccessibleDescription(/Personal 3 runtimes Loaded by Alpha, Beta, Gamma/)
+    await expect(card).toHaveAccessibleDescription(/Personal 3 agents Loaded by Alpha, Beta, Gamma/)
     await expect(card.locator('[aria-label^="Loaded by"]')).toHaveCount(0)
     await page.getByRole('button', { name: 'Filter', exact: true }).click()
     await expect(page.getByRole('menuitemradio', { name: /^One runtime \d+$/ })).toBeVisible()
