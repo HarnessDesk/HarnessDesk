@@ -12,7 +12,7 @@ import { AgentControl } from './ComposerControls'
 // AgentControl does not render either primitive, but ComposerControls imports
 // them through the full design barrel. Keep this focused test from loading
 // unrelated design-preview dependencies.
-vi.mock('../design', async (importOriginal) => ({ ...(await importOriginal<typeof import('../design')>()), Button: () => null, Dialog: () => null }))
+vi.mock('../design', async (importOriginal) => ({ ...(await importOriginal<typeof import('../design')>()), Button: () => null, Dialog: ({ title }: { title: string }) => <div data-test-dialog="">{title}</div> }))
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -403,7 +403,7 @@ it('starts a new chat with another agent, carrying nothing, from a conversation 
   expect(handOff).not.toHaveBeenCalled()
 })
 
-it('turns an agent added from a conversation into a Start an empty chat with row, in the place Add was pressed', async () => {
+const conversationWithOffer = () => {
   const current = runtime('current', 'Current', 'The current agent.')
   const added = runtime('other', 'Other', 'The other agent.')
   const key = sessionKey('current', 'chat-session')
@@ -413,35 +413,59 @@ it('turns an agent added from a conversation into a Start an empty chat with row
     activeSessionKey: key, sessions: new Map([[key, live]]) }
   const listeners = new Set<() => void>()
   const publish = (next: AppSnapshot) => { snapshot = next; act(() => listeners.forEach(listener => listener())) }
-  const newChatWith = vi.fn(async () => {})
   const store = {
     transport: { request: vi.fn(async () => null) },
     subscribe: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener) },
     getSnapshot: () => snapshot,
     agentCatalog: vi.fn(async () => [{ key: 'other', name: 'Other', available: true, requires: { found: true }, registered: false }]),
     acpRegistry: vi.fn(async () => ({ agents: [] })),
-    addAgent: vi.fn(async () => { publish({ ...snapshot, runtimes: [current, added] }); return 'other' }),
+    // The host answers the register first; the new row arrives after, as runtime/added.
+    addAgent: vi.fn(async () => { setTimeout(() => publish({ ...snapshot, runtimes: [current, added] }), 0); return 'other' }),
     selectRuntime: vi.fn(async () => {}),
-    newChatWith,
+    newChatWith: vi.fn(async () => {}),
+    handOff: vi.fn(async () => {}),
   } as unknown as AppStore
+  return store
+}
 
+const menuRow = (text: string) => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+  .find(one => one.querySelector('[data-menu-label]')?.textContent?.trim() === text)
+
+const settleMenu = () => act(async () => { await Promise.resolve(); await new Promise(resolve => setTimeout(resolve, 0)) })
+
+it('offers an agent installed but not added inside a conversation’s Continue in a new chat with, adding it on the way', async () => {
+  const store = conversationWithOffer()
   act(() => root.render(<StoreProvider store={store}><AgentControl /></StoreProvider>))
   click(document.querySelector<HTMLButtonElement>('button[title="This conversation is with Current"]')!)
-  await act(async () => { await Promise.resolve(); await new Promise(resolve => setTimeout(resolve, 0)) })
-  const row = (text: string) => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
-    .find(one => one.querySelector('[data-menu-label]')?.textContent?.trim() === text)
-  // What Add changes is said once over the rows it applies to.
-  expect([...document.querySelectorAll('[data-menu-note]')].map(note => note.textContent))
-    .toContain('Add lets HarnessDesk start chats with it. Nothing on this Mac is installed or changed, and this chat keeps its agent.')
-  await act(async () => { row('Other')!.dispatchEvent(new MouseEvent('click', { bubbles: true })); await new Promise(resolve => setTimeout(resolve, 0)) })
-
+  await settleMenu()
+  // No separate Add section saying this chat keeps its agent: the way on is the choice itself.
+  expect(document.body.textContent).not.toContain('this chat keeps its agent')
+  click(menuRow('Continue in a new chat with')!)
+  expect(document.body.textContent).toContain('Installed on this Mac, not added yet')
+  const offer = menuRow('Other')!
+  expect(offer.title).toBe('Adds Other to the agents HarnessDesk can start, then asks what to bring from this chat. Nothing on this Mac is installed or changed.')
+  expect(offer.querySelector('[data-menu-hint]')).toBeNull()
+  click(offer)
+  await settleMenu()
+  await settleMenu()
   expect(store.addAgent).toHaveBeenCalledWith({ template: 'other' })
   // The conversation keeps its agent: adding never switches a chat in place.
   expect(store.selectRuntime).not.toHaveBeenCalled()
-  const next = row('Start an empty chat with Other')
-  expect(next).toBeDefined()
-  expect(next?.querySelector('[data-menu-hint]')).toBeNull()
-  expect(document.body.textContent).not.toContain('Installed on this Mac')
-  click(next!)
-  expect(newChatWith).toHaveBeenCalledWith('other')
+  // The hand-off still asks what to carry; nothing is handed off unasked.
+  expect(document.querySelector('[data-test-dialog]')?.textContent).toBe('Hand off to Other')
+  expect(store.handOff).not.toHaveBeenCalled()
+})
+
+it('starts an empty chat with an agent installed but not added, once its row has arrived', async () => {
+  const store = conversationWithOffer()
+  act(() => root.render(<StoreProvider store={store}><AgentControl /></StoreProvider>))
+  click(document.querySelector<HTMLButtonElement>('button[title="This conversation is with Current"]')!)
+  await settleMenu()
+  click(menuRow('Start an empty chat with')!)
+  click(menuRow('Other')!)
+  await settleMenu()
+  expect(store.addAgent).toHaveBeenCalledWith({ template: 'other' })
+  await settleMenu()
+  expect(store.newChatWith).toHaveBeenCalledWith('other')
+  expect(store.selectRuntime).not.toHaveBeenCalled()
 })

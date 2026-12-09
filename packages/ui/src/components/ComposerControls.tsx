@@ -1154,55 +1154,38 @@ const useSeatAttachmentsHint = (session: ReturnType<typeof useActiveSession>, se
 
 /**
  * The agents installed on this Mac that the desk has not added yet, each one
- * Add away (the welcome's and Settings › Runtimes' own detection and add).
- * On a draft the one added also starts the draft, since that is why it was
- * pressed. A conversation keeps its agent — every vendor owns its own threads —
- * so there the row the person pressed turns into **Start an empty chat with** the agent
- * just added: the next step sits where Add was, rather than one submenu away.
- * The menu stays open while it is added, so either way the row the person
- * pressed turns into the runtime they wanted in place.
+ * Add away (the welcome's and Settings › Runtimes' own detection and add),
+ * offered under a draft's Start with. The one added also starts the draft,
+ * since that is why it was pressed. The menu stays open while it is added, so
+ * the row the person pressed turns into the runtime they wanted in place.
+ * A conversation offers the same agents inside its own new-chat choices
+ * instead (`ConversationAgentRows`).
  */
-const InstalledOfferRows = ({ draft }: { draft: boolean }) => {
+const InstalledOfferRows = () => {
   const store = useStore()
   const snapshot = useSnapshot()
   const installed = useInstalledAgents(store, snapshot.runtimes)
-  const [added, setAdded] = useState<readonly RuntimeId[]>([])
-  const ready = draft ? [] : added.flatMap((id) => snapshot.runtimes.filter((entry) => entry.id === id))
-  if (installed.offers.length === 0 && ready.length === 0) return null
+  if (installed.offers.length === 0) return null
   return (
     <>
       <MenuSeparator />
-      {ready.map((entry) => (
-        <MenuItem
-          key={entry.id}
-          icon={<RuntimeMark runtime={entry} />}
-          label={`Start an empty chat with ${entry.presentation.name}`}
-          title="Starts an empty conversation in this project. Nothing from this chat goes with it."
-          onSelect={() => { void store.transport.request('runtime/warm', { runtime: entry.id }).catch(() => {}); void store.newChatWith(entry.id) }}
-        />
-      ))}
-      {installed.offers.length > 0 && <MenuLabel>Installed on this Mac, not added yet</MenuLabel>}
+      <MenuLabel>Installed on this Mac, not added yet</MenuLabel>
       {/* What Add changes is the same for every row, so it is said once over
           them: a person could not tell whether Add installs something or what it changes. */}
-      {installed.offers.length > 0 && <MenuNote>{draft
-        ? 'Add lets HarnessDesk start chats with it, and starts this one with it. Nothing on this Mac is installed or changed.'
-        : 'Add lets HarnessDesk start chats with it. Nothing on this Mac is installed or changed, and this chat keeps its agent.'}</MenuNote>}
+      <MenuNote>Add lets HarnessDesk start chats with it, and starts this one with it. Nothing on this Mac is installed or changed.</MenuNote>
       {installed.offers.map((offer) => (
         <MenuItem
           key={offer.key}
           icon={<RuntimeMark runtime={{ id: runtimeId(offer.key), presentation: offer }} />}
           label={offer.name}
           value={<Text role="meta">{installed.busy === offer.key ? 'Adding…' : 'Add'}</Text>}
-          title={draft
-            ? `Adds ${offer.name} to the agents HarnessDesk can start, and starts this conversation with it. Nothing on this Mac is installed or changed.`
-            : `Adds ${offer.name} to the agents HarnessDesk can start. Nothing on this Mac is installed or changed.`}
+          title={`Adds ${offer.name} to the agents HarnessDesk can start, and starts this conversation with it. Nothing on this Mac is installed or changed.`}
           disabled={installed.busy !== null && installed.busy !== offer.key}
           keepOpen
           onSelect={() => {
             if (installed.busy !== null) return
             void installed.add(offer.key).then((added) => {
-              if (added && !draft) setAdded((current) => current.includes(added) ? current : [...current, added])
-              if (!draft || !added || store.getSnapshot().activeRuntime === added) return
+              if (!added || store.getSnapshot().activeRuntime === added) return
               void store.selectRuntime(added).then(() => {
                 // As choosing it under Start with: an idle agent loads its draft controls.
                 if (store.getSnapshot().activeRuntime === added && store.getSnapshot().health?.state === 'idle') void store.loadDraftOptions()
@@ -1214,6 +1197,107 @@ const InstalledOfferRows = ({ draft }: { draft: boolean }) => {
           }}
         />
       ))}
+    </>
+  )
+}
+
+/**
+ * A conversation's ways onto another agent. A conversation keeps its agent —
+ * every vendor owns its own threads — so moving on is a new chat, empty or
+ * carrying this one's history. An agent installed on this Mac but not added
+ * yet is a choice in those same lists rather than an Add elsewhere that the
+ * person must then turn into a new chat themselves: choosing it adds it (a
+ * local registration — nothing is installed or changed) and goes straight on
+ * with what was chosen, so a hand-off still asks what to carry.
+ */
+const ConversationAgentRows = ({
+  others,
+  label,
+  warm,
+  onEmpty,
+  onHandoff,
+  onAdded,
+  switchTo,
+}: {
+  readonly others: readonly RuntimeInfo[]
+  readonly label: (entry: RuntimeInfo) => string
+  readonly warm: (runtime: RuntimeId) => void
+  readonly onEmpty: (runtime: RuntimeId) => void
+  readonly onHandoff: (runtime: RuntimeId) => void
+  readonly onAdded: (runtime: RuntimeId, then: 'empty' | 'handoff') => void
+  readonly switchTo: ReactNode
+}) => {
+  const store = useStore()
+  const snapshot = useSnapshot()
+  const installed = useInstalledAgents(store, snapshot.runtimes)
+  const offers = installed.offers
+  const addThen = (key: string, then: 'empty' | 'handoff'): void => {
+    void installed.add(key).then((added) => { if (added) onAdded(added, then) }).catch(() => {
+      // The add says why it failed where adding an agent always does; this chat is untouched.
+    })
+  }
+  const offerRows = (then: 'empty' | 'handoff', verb: string) => offers.length > 0 && (
+    <>
+      <MenuLabel>Installed on this Mac, not added yet</MenuLabel>
+      {offers.map((offer) => (
+        <MenuItem
+          key={offer.key}
+          icon={<RuntimeMark runtime={{ id: runtimeId(offer.key), presentation: offer }} />}
+          label={offer.name}
+          title={`Adds ${offer.name} to the agents HarnessDesk can start, then ${verb}. Nothing on this Mac is installed or changed.`}
+          disabled={installed.busy !== null}
+          onSelect={() => addThen(offer.key, then)}
+        />
+      ))}
+    </>
+  )
+  const any = others.length > 0 || offers.length > 0
+  return (
+    <>
+      {/* The plain switch comes first: a new conversation with
+          another agent, carrying nothing. Handing this one off
+          is the narrower thing, and sits below it. */}
+      {any && <Submenu
+        label="Start an empty chat with"
+        icon={<PlusIcon size={16} />}
+        title="Starts an empty conversation in this project. Nothing from this chat goes with it, and this chat stays as it is."
+        wide
+        icons="all"
+      >
+        {others.map((entry) => (
+          <MenuItem
+            key={entry.id}
+            icon={<RuntimeMark runtime={entry} />}
+            label={label(entry)}
+            onHighlight={() => warm(entry.id)}
+            onSelect={() => onEmpty(entry.id)}
+          />
+        ))}
+        {offerRows('empty', 'starts an empty chat with it')}
+      </Submenu>}
+      {switchTo}
+      {/* What a hand-off does is said once, over the group, rather
+          than repeated under every agent in it: the sentence is the
+          same for all of them, so N copies of it are N times the
+          height and none of the information. */}
+      {any && <Submenu
+        label="Continue in a new chat with"
+        icon={<HandoffIcon size={16} />}
+        title="Starts a new conversation with the agent you choose and brings this chat's history into it: a summary, the transcript or the changes, as you choose next. This chat stays as it is."
+        wide
+        icons="all"
+      >
+        {others.map((entry) => (
+          <MenuItem
+            key={entry.id}
+            icon={<RuntimeMark runtime={entry} />}
+            label={label(entry)}
+            onHighlight={() => warm(entry.id)}
+            onSelect={() => onHandoff(entry.id)}
+          />
+        ))}
+        {offerRows('handoff', 'asks what to bring from this chat')}
+      </Submenu>}
     </>
   )
 }
@@ -1233,6 +1317,16 @@ export const AgentControl = () => {
   const seated = useSeatAgent(session)
   const attachmentsHintText = useSeatAttachmentsHint(session, seated !== null)
   const [handoff, setHandoff] = useState<RuntimeId | null>(null)
+  // An agent added on the way to an empty chat: the chat starts once its row
+  // has arrived (`runtime/added`), not before — there is nothing to start yet.
+  const [starting, setStarting] = useState<RuntimeId | null>(null)
+  const arrived = starting !== null && snapshot.runtimes.some((entry) => entry.id === starting)
+  useEffect(() => {
+    if (!starting || !arrived) return
+    setStarting(null)
+    void store.transport.request('runtime/warm', { runtime: starting }).catch(() => {})
+    void store.newChatWith(starting)
+  }, [store, starting, arrived])
   const ownerId = session ? session.runtime : snapshot.activeRuntime
   const owner = snapshot.runtimes.find((entry) => entry.id === ownerId)
   /* A conversation seated as an Agent says who it is and the seat it took even
@@ -1298,62 +1392,28 @@ export const AgentControl = () => {
                     ].filter(Boolean).join('\n')}
                     onSelect={() => undefined}
                   />
-                  {/* The plain switch comes first: a new conversation with
-                      another agent, carrying nothing. Handing this one off
-                      is the narrower thing, and sits below it. */}
-                  {others.length > 0 && <Submenu
-                    label="Start an empty chat with"
-                    icon={<PlusIcon size={16} />}
-                    title="Starts an empty conversation in this project. Nothing from this chat goes with it, and this chat stays as it is."
-                    wide
-                    icons="all"
-                  >
-                    {others.map((entry) => (
-                      <MenuItem
-                        key={entry.id}
-                        icon={<RuntimeMark runtime={entry} />}
-                        label={label(entry)}
-                        onHighlight={() => warm(entry.id)}
-                        onSelect={() => { warm(entry.id); void store.newChatWith(entry.id) }}
-                      />
-                    ))}
-                  </Submenu>}
-                  {others.length > 0 && canSwitchConversation(snapshot, session) && <Submenu
-                    label="Switch this chat to"
-                    icon={<SwapIcon size={16} />}
-                    hint="Your next message shares recent conversation context with the agent you choose."
-                    title="This conversation goes on with the agent you choose, in the same sidebar entry."
-                    wide
-                    icons="all"
-                  >
-                    {others.map(entry => (
-                      <MenuItem key={entry.id} icon={<RuntimeMark runtime={entry} />} label={label(entry)}
-                        disabled={snapshot.healthByRuntime[entry.id]?.state === 'unavailable'}
-                        onSelect={() => void store.switchConversationAgent(sessionKey(session.runtime, session.id), entry.id)} />
-                    ))}
-                  </Submenu>}
-                  {/* What a hand-off does is said once, over the group, rather
-                      than repeated under every agent in it: the sentence is the
-                      same for all of them, so N copies of it are N times the
-                      height and none of the information. One runtime has
-                      nowhere to hand off to. */}
-                  {others.length > 0 && <Submenu
-                    label="Continue in a new chat with"
-                    icon={<HandoffIcon size={16} />}
-                    title="Starts a new conversation with the agent you choose and brings this chat's history into it: a summary, the transcript or the changes, as you choose next. This chat stays as it is."
-                    wide
-                    icons="all"
-                  >
-                    {others.map((entry) => (
-                      <MenuItem
-                        key={entry.id}
-                        icon={<RuntimeMark runtime={entry} />}
-                        label={label(entry)}
-                        onHighlight={() => warm(entry.id)}
-                        onSelect={() => { warm(entry.id); setHandoff(entry.id) }}
-                      />
-                    ))}
-                  </Submenu>}
+                  <ConversationAgentRows
+                    others={others}
+                    label={label}
+                    warm={warm}
+                    onEmpty={(id) => { warm(id); void store.newChatWith(id) }}
+                    onAdded={(id, then) => { if (then === 'handoff') setHandoff(id); else setStarting(id) }}
+                    onHandoff={(id) => { warm(id); setHandoff(id) }}
+                    switchTo={others.length > 0 && canSwitchConversation(snapshot, session) ? <Submenu
+                      label="Switch this chat to"
+                      icon={<SwapIcon size={16} />}
+                      hint="Your next message shares recent conversation context with the agent you choose."
+                      title="This conversation goes on with the agent you choose, in the same sidebar entry."
+                      wide
+                      icons="all"
+                    >
+                      {others.map(entry => (
+                        <MenuItem key={entry.id} icon={<RuntimeMark runtime={entry} />} label={label(entry)}
+                          disabled={snapshot.healthByRuntime[entry.id]?.state === 'unavailable'}
+                          onSelect={() => void store.switchConversationAgent(sessionKey(session.runtime, session.id), entry.id)} />
+                      ))}
+                    </Submenu> : null}
+                  />
               </>
             ) : (
               <>
@@ -1390,7 +1450,7 @@ export const AgentControl = () => {
             {/* Switching is one menu: an agent installed on this Mac but not
                 yet added is one Add away here, on the same path Settings ›
                 Runtimes takes, and Settings stays a row below for the rest. */}
-            <InstalledOfferRows draft={!session} />
+            {!session && <InstalledOfferRows />}
             <MenuSeparator />
             <MenuItem icon={<PlusIcon size={16} />} label="Add a runtime…" title="Opens Settings › Runtimes" onSelect={shell.openRuntimes} />
           </Menu>
