@@ -330,7 +330,7 @@ Controls are one height so a row of them lines up without anyone counting pixels
 | `--hd-composer-track-more-folded` | `48px` |
 | `--hd-composer-track-more-tight` | `24px` |
 | `--hd-composer-track-context` | `32px` |
-| `--hd-composer-track-model` | `160px` |
+| `--hd-composer-track-model` | `176px` |
 | `--hd-composer-track-model-folded` | `48px` |
 | `--hd-composer-track-model-tight` | `24px` |
 | `--hd-composer-track-send` | `32px` |
