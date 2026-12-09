@@ -1,16 +1,18 @@
 // What a person can and cannot do to a conversation's grant, beyond the first cases in `grant-wire.test.ts`: which conversations
 // refuse one, what clears one, who is told, and what a Seat's grant is read as. Each case is a guard something else leans on.
 import assert from 'node:assert/strict'
-import { mkdir, realpath, writeFile } from 'node:fs/promises'
+import fsPromises, { mkdir, realpath, writeFile } from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
-import { NO_LIMITS, grantOfCeiling, itemId, runtimeId, sessionId, type AgentEvent, type CapabilityGrant, type FlowRun, type GrantView, type Session, type UserContent } from '@harnessdesk/protocol'
+import { NO_LIMITS, grantOfCeiling, itemId, runtimeId, sessionId, type AgentEvent, type CapabilityGrant, type FlowRun, type GrantView, type SeatCeiling, type Session, type SessionId, type UserContent } from '@harnessdesk/protocol'
 
 import { EvidenceStore } from '../src/evidence/store.js'
+import type { SeatedAs } from '../src/registry.js'
 import { openSessionDatabase } from '../src/session-database.js'
 import { FakeRuntime, FAKE_RUNTIME_ID } from './fixtures/fake-runtime.js'
-import { Client, start, stop, until } from './fixtures/harness.js'
+import { Client, start, stop, until, type Harness } from './fixtures/harness.js'
 import { tempDir } from './scratch.js'
 
 const NONE: GrantView = { grant: null, source: 'none', editable: true, pending: false, dims: {} }
@@ -241,4 +243,125 @@ test('a conversation seated with a grant is held to it, and a person cannot chan
   h.host.registry.seatAs(FAKE_RUNTIME_ID, chat.id, { ...bareSeat, ceiling: { level: 'edit', hold: 'held' }, grant: carried })
   assert.deepEqual(await h.host.call('session/grant', at), { grant: carried, source: 'seat', editable: false, pending: false, dims: {} })
   await assert.rejects(h.host.call('session/grant/set', { ...at, grant: null }), /A seat keeps the limits it was opened with/)
+})
+
+// ------------------------------------------- a Seat's `held` is the proof of the level it was read back at, and of no other
+
+/**
+ * The ceiling the gate is told of a conversation, `hold` and all. The gate keeps its door to the host to itself, and nothing
+ * else in the product reads `hold` yet, so this is the one place it shows.
+ */
+const gateTold = (h: Harness, id: string): SeatCeiling | null =>
+  (h.host.ceilingGate as unknown as { readonly port: { ceilingOf(runtime: string, sessionId: string): SeatCeiling | null } }).port.ceilingOf(FAKE_RUNTIME_ID, id)
+
+/** The agent reports a conversation the desk was not holding, as one it started itself is reported: the desk holds it from then on. */
+const announced = async (h: Harness, id: string, cwd: string): Promise<void> => {
+  h.runtime.emit({
+    type: 'session/started',
+    session: { id: sessionId(id), runtime: FAKE_RUNTIME_ID, title: null, cwd, status: { type: 'idle' }, createdAt: 0, updatedAt: 0, settings: { cwd, model: 'fake-1' }, options: [], turns: [], itemsLoaded: true },
+  })
+  await until(() => h.host.registry.get(FAKE_RUNTIME_ID, sessionId(id)) !== undefined, 5_000, 'the desk to hold the conversation the agent announced')
+}
+
+/** A conversation reports that it started helpers, each named by the id its agent gave it, as a runtime reports a sub-agent. */
+const spawned = async (h: Harness, parent: SessionId, ...members: string[]): Promise<void> => {
+  if (!h.host.registry.get(FAKE_RUNTIME_ID, parent)?.session.turns.at(-1)) await h.host.call('turn/send', { runtime: FAKE_RUNTIME_ID, sessionId: parent, input: said('Start helpers') })
+  const turn = h.host.registry.get(FAKE_RUNTIME_ID, parent)?.session.turns.at(-1)
+  assert.ok(turn)
+  h.runtime.emit({
+    type: 'item/completed', sessionId: parent, turnId: turn.id,
+    item: { id: itemId(`spawn-${members.join('-')}`), type: 'subagent', action: 'spawn', status: 'completed', members: members.map((member) => ({ sessionId: member })) },
+  })
+}
+
+test('a Seat is held at the level its ceiling was read back at and at no other: a grant that lowers it leaves the lower level asked, not held', async (t) => {
+  const h = await start()
+  t.after(() => stop(h))
+  const work = await realpath(tempDir('grant-hold-'))
+  const seated = async (over: Partial<SeatedAs>): Promise<string> => {
+    const chat = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
+    h.host.registry.seatAs(FAKE_RUNTIME_ID, chat.id, { ...bareSeat, ceiling: { level: 'edit', hold: 'held' }, ...over })
+    return String(chat.id)
+  }
+  assert.deepEqual(gateTold(h, await seated({})), { level: 'edit', hold: 'held' }, 'the level the runtime proved, and nothing lowered it')
+  assert.deepEqual(gateTold(h, await seated({ grant: edit(work) })), { level: 'edit', hold: 'held' }, 'a grant that says the same level')
+  assert.deepEqual(gateTold(h, await seated({ grant: { ...NO_LIMITS, level: 'read', write: [] } })), { level: 'read', hold: 'asked' }, 'a grant that lowers it: nothing proved read')
+  assert.deepEqual(gateTold(h, await seated({ ceiling: { level: 'edit', hold: 'asked' }, grant: edit(work) })), { level: 'edit', hold: 'asked' }, 'a ceiling that was only asked of the agent stays asked')
+})
+
+test('a Seat held at one level, under a conversation whose stored grant lowers it, is asked at the lower level, and held where that grant does not lower it', async (t) => {
+  const h = await start()
+  t.after(() => stop(h))
+  const work = await realpath(tempDir('grant-hold-above-'))
+  const above = async (level: 'read' | 'edit', helper: string) => {
+    const parent = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
+    await h.host.call('session/grant/set', { runtime: FAKE_RUNTIME_ID, sessionId: parent.id, grant: { ...NO_LIMITS, level, write: [work] } })
+    // The parent starts a helper no conversation holds, which writes the edge; its agent reports the helper as a conversation of its own later, and the desk seats it.
+    await spawned(h, parent.id, helper)
+    await announced(h, helper, work)
+    h.host.registry.seatAs(FAKE_RUNTIME_ID, sessionId(helper), { ...bareSeat, ceiling: { level: 'edit', hold: 'held' } })
+  }
+  await above('read', 'helper-under-read')
+  await above('edit', 'helper-under-edit')
+  assert.equal((await h.host.call('session/grant', { runtime: FAKE_RUNTIME_ID, sessionId: sessionId('helper-under-read') })).source, 'seat', 'it is still the Seat that is read')
+  assert.deepEqual(gateTold(h, 'helper-under-read'), { level: 'read', hold: 'asked' })
+  assert.deepEqual(gateTold(h, 'helper-under-edit'), { level: 'edit', hold: 'held' })
+})
+
+// -------------------------------------------- an agent cannot name a conversation of its own into the place of its helper
+
+test('an agent that names a chat the desk holds as its helper does not place that chat under its grant, and a helper no chat holds stays under it', async (t) => {
+  const h = await start()
+  t.after(() => stop(h))
+  const work = await realpath(tempDir('grant-name-'))
+  const parent = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
+  const other = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
+  await h.host.call('session/grant/set', { runtime: FAKE_RUNTIME_ID, sessionId: parent.id, grant: edit(work) })
+  await spawned(h, parent.id, String(other.id), 'helper-new')
+  assert.deepEqual(await h.host.call('session/grant', { runtime: FAKE_RUNTIME_ID, sessionId: other.id }), NONE, 'a conversation of its own is not a helper of the one that named it')
+  const helper = await h.host.call('session/grant', { runtime: FAKE_RUNTIME_ID, sessionId: sessionId('helper-new') })
+  assert.equal(helper.source, 'parent')
+  assert.deepEqual(helper.grant, edit(work))
+})
+
+test("a helper no chat held when its Seat reported it, and the desk holds since, is not held to that Seat's ceiling: nothing stored sat above it, so no place was written down", async (t) => {
+  const h = await start()
+  t.after(() => stop(h))
+  const work = await realpath(tempDir('grant-own-root-late-'))
+  const parent = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
+  h.host.registry.seatAs(FAKE_RUNTIME_ID, parent.id, { ...bareSeat, ceiling: { level: 'read', hold: 'asked' } })
+  await spawned(h, parent.id, 'helper-late')
+  // Nothing stored sits above it, so the edge the in-memory delegation holds for it is not written down; the agent then announces it as a conversation of its own.
+  await announced(h, 'helper-late', work)
+  assert.deepEqual(await h.host.call('session/grant', { runtime: FAKE_RUNTIME_ID, sessionId: sessionId('helper-late') }), NONE, 'its own root once the desk holds it, as it always was')
+})
+
+// ----------------------------------------------- a conversation that stops being one a person may change takes no grant
+
+test('a grant is not stored for a conversation that became a Seat while the host was reading the disk for its folders', async (t) => {
+  const h = await start()
+  t.after(() => stop(h))
+  const work = await realpath(tempDir('grant-race-'))
+  const sub = join(work, 'sub')
+  await mkdir(sub)
+  const chat = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
+  const at = { runtime: FAKE_RUNTIME_ID, sessionId: chat.id }
+  // The disk answers late for the one folder the grant names, which only the check of the grant's own folders reads: by then the host has already agreed to take a grant for the chat.
+  let reached = false
+  let release = () => {}
+  const answer = new Promise<void>((resolve) => { release = resolve })
+  const real = fsPromises.realpath
+  const hook = t.mock.method(fsPromises, 'realpath', async (...args: Parameters<typeof real>) => {
+    if (!reached && String(args[0]) === sub) { reached = true; await answer }
+    return real(...args)
+  })
+  syncBuiltinESMExports()
+  t.after(() => { hook.mock.restore(); syncBuiltinESMExports() })
+  const setting = h.host.call('session/grant/set', { ...at, grant: edit(sub) })
+  setting.catch(() => {})
+  await until(() => reached, 5_000, 'the host to be reading the disk for the grant\'s folder')
+  h.host.registry.seatAs(FAKE_RUNTIME_ID, chat.id, { ...bareSeat, ceiling: { level: 'read', hold: 'asked' } })
+  release()
+  await assert.rejects(setting, /A seat keeps the limits it was opened with/)
+  assert.equal((await h.host.call('audit/query', { root: work })).some((entry) => entry.kind === 'grant/set'), false, 'and nothing is recorded as set')
 })

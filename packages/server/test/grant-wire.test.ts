@@ -3,12 +3,13 @@ import { mkdir, realpath, symlink, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, relative } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
-import { NO_LIMITS, UNREADABLE_GRANT, itemId, sessionId, type AgentEvent, type CapabilityGrant, type GrantView, type UserContent } from '@harnessdesk/protocol'
+import { NO_LIMITS, UNREADABLE_GRANT, grantOfCeiling, itemId, sessionId, type AgentEvent, type CapabilityGrant, type GrantView, type UserContent } from '@harnessdesk/protocol'
 
 import { EvidenceStore } from '../src/evidence/store.js'
 import { openSessionDatabase } from '../src/session-database.js'
 import { FakeRuntime, FAKE_RUNTIME_ID } from './fixtures/fake-runtime.js'
 import { Client, halt, start, stop, until } from './fixtures/harness.js'
+import { makeRepo } from './fixtures/provenance-repo.js'
 import { tempDir } from './scratch.js'
 
 const typed = (text: string): UserContent[] => [{ type: 'text', text }]
@@ -171,13 +172,15 @@ const ledgerSeat = (id: string, over: Record<string, unknown> = {}) => ({
   },
 })
 
-/** A desk started on what was already written: the ledger's Seats, the helpers' parent edges and the stored grant rows. */
-const deskWith = async (t: TestContext, stored: {
+interface Written {
   readonly seats?: ReadonlyArray<ReturnType<typeof ledgerSeat>>
   readonly edges?: ReadonlyArray<readonly [child: string, parent: string]>
   readonly rows?: ReadonlyArray<readonly [id: string, body: string]>
-}) => {
-  const stateDir = tempDir('grant-desk-')
+}
+
+/** A desk started on what was already written: the ledger's Seats, the helpers' parent edges and the stored grant rows, in `stateDir` when a desk has already run there. */
+const deskWith = async (t: TestContext, stored: Written & { readonly stateDir?: string }) => {
+  const stateDir = stored.stateDir ?? tempDir('grant-desk-')
   if (stored.seats?.length) await new EvidenceStore(join(stateDir, 'evidence')).append('/work/repo', 'seats', [...stored.seats])
   const db = openSessionDatabase(join(stateDir, 'sessions.sqlite'))
   try {
@@ -187,7 +190,7 @@ const deskWith = async (t: TestContext, stored: {
   const h = await start({}, stateDir)
   t.after(() => stop(h))
   const view = (id: string) => h.host.call('session/grant', { runtime: FAKE_RUNTIME_ID, sessionId: sessionId(id) })
-  return Object.assign(view, { host: h.host })
+  return Object.assign(view, { host: h.host, runtime: h.runtime })
 }
 const seatView = (grant: CapabilityGrant, source: GrantView['source'] = 'seat'): GrantView => ({ grant, source, editable: false, pending: false, dims: {} })
 
@@ -208,16 +211,27 @@ test('a Seat no Agent holds still has the grant its ledger line says, read as wr
   assert.deepEqual(await view('flow-restored'), UNHELD, 'a Seat a backup brought is history, and limits nothing')
 })
 
+/**
+ * A chat opened on one run of the desk, and the desk again on what that run left with `written` added for the chat, by the id
+ * its create answered: the ledger is read as a desk starts, so a line for a conversation has to be there before the desk that
+ * holds it. The chat is opened again on the second run, which is how a desk holds a conversation it has not just created.
+ */
+const secondRun = async (t: TestContext, written: (id: string) => Written) => {
+  const first = await start()
+  const work = await realpath(tempDir('grant-second-run-'))
+  const chat = await first.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
+  await halt(first)
+  const view = await deskWith(t, { ...written(String(chat.id)), stateDir: first.stateDir })
+  await view.host.call('session/resume', { runtime: FAKE_RUNTIME_ID, sessionId: chat.id })
+  return { view, id: chat.id, work }
+}
+
 test('a conversation the ledger last kept as a Seat is held to that Seat\'s grant though no Agent holds it, and a person cannot give it another', async (t) => {
-  // The fake agent numbers its conversations from one, so the first the desk opens is the one the ledger line names.
-  const view = await deskWith(t, { seats: [ledgerSeat('fake-session-1', { grant: narrowed })] })
-  const work = await realpath(tempDir('grant-ledger-seat-'))
-  const chat = await view.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
-  assert.equal(String(chat.id), 'fake-session-1')
-  assert.equal(!!view.host.registry.get(FAKE_RUNTIME_ID, chat.id)?.seatedAs, false, 'no Agent holds it')
-  assert.deepEqual(await view(String(chat.id)), seatView(narrowed), 'and a window is not offered a change')
+  const { view, id } = await secondRun(t, (chat) => ({ seats: [ledgerSeat(chat, { grant: narrowed })] }))
+  assert.equal(!!view.host.registry.get(FAKE_RUNTIME_ID, id)?.seatedAs, false, 'no Agent holds it')
+  assert.deepEqual(await view(String(id)), seatView(narrowed), 'and a window is not offered a change')
   await assert.rejects(
-    view.host.call('session/grant/set', { runtime: FAKE_RUNTIME_ID, sessionId: chat.id, grant: { ...NO_LIMITS, level: 'read' } }),
+    view.host.call('session/grant/set', { runtime: FAKE_RUNTIME_ID, sessionId: id, grant: { ...NO_LIMITS, level: 'read' } }),
     /A seat keeps the limits it was opened with/,
   )
 })
@@ -231,6 +245,59 @@ test('a helper is held by whatever its parent has stored, and by nothing only wh
   assert.deepEqual(await view('under-seat'), seatView(narrowed, 'parent'), 'a parent that is a Seat with a grant')
   assert.deepEqual(await view('under-damaged'), seatView(UNREADABLE_GRANT, 'parent'), 'a parent whose stored grant cannot be read')
   assert.deepEqual(await view('under-nothing'), UNHELD, 'a parent with no row and no Seat grant')
+})
+
+/** What an Agent seated on a conversation holds, with no ceiling of its own: the tests say which. */
+const seatedAs = { agent: 'writer', name: 'Writer', briefDigest: 'digest', standing: { kind: 'permission' as const, permission: 'read' as const }, seatLabel: 'Fake Runtime', passedOver: [], ceiling: null, ceilingNote: null }
+
+test('a Seat nothing stored holds above keeps its seat\'s limits when the helpers recorded above it run deeper than a grant is read, or loop back to it', async (t) => {
+  // Edges that a grant stored once, and since cleared, left behind: nothing above either Seat holds anything now.
+  const above = Array.from({ length: 10 }, (_, at) => `above-${at}`)
+  const view = await deskWith(t, {
+    edges: [['seat-deep', above[0]!], ...above.slice(0, -1).map((id, at): [string, string] => [id, above[at + 1]!]), ['seat-loop', 'loop-b'], ['loop-b', 'seat-loop']],
+  })
+  const work = await realpath(tempDir('grant-deep-seat-'))
+  for (const id of ['seat-deep', 'seat-loop']) {
+    view.runtime.emit({
+      type: 'session/started',
+      session: { id: sessionId(id), runtime: FAKE_RUNTIME_ID, title: null, cwd: work, status: { type: 'idle' }, createdAt: 0, updatedAt: 0, settings: { cwd: work, model: 'fake-1' }, options: [], turns: [], itemsLoaded: true },
+    })
+    await until(() => view.host.registry.get(FAKE_RUNTIME_ID, sessionId(id)) !== undefined, 5_000, 'the desk to hold the conversation the agent announced')
+    view.host.registry.seatAs(FAKE_RUNTIME_ID, sessionId(id), { ...seatedAs, ceiling: { level: 'edit', hold: 'held' } })
+  }
+  assert.deepEqual(await view('seat-deep'), seatView(grantOfCeiling('edit')), 'ten helpers above it')
+  assert.deepEqual(await view('seat-loop'), seatView(grantOfCeiling('edit')), 'a loop above it')
+})
+
+test('helpers an agent reports nine deep under a conversation with a grant leave a Seat at the bottom its own limits once the person clears that grant', async (t) => {
+  const h = await start()
+  t.after(() => stop(h))
+  const work = await realpath(tempDir('grant-reported-deep-'))
+  const top = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
+  const at = { runtime: FAKE_RUNTIME_ID, sessionId: top.id }
+  await h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, level: 'edit', write: [work] } })
+  await h.host.call('turn/send', { ...at, input: typed('Start helpers') })
+  const turn = h.host.registry.get(FAKE_RUNTIME_ID, top.id)?.session.turns.at(-1)
+  assert.ok(turn)
+  // The conversation reports a helper and each helper reports the next, as a runtime reports a sub-agent: a stored grant is above
+  // every one that reports, so each is written down under the one before it.
+  const helpers = Array.from({ length: 9 }, (_, at) => `reported-${at + 1}`)
+  const reporters = [String(top.id), ...helpers.slice(0, -1)]
+  reporters.forEach((reporter, at) => h.runtime.emit({
+    type: 'item/completed', sessionId: sessionId(reporter), turnId: turn.id,
+    item: { id: itemId(`reported-${at}`), type: 'subagent', action: 'spawn', status: 'completed', members: [{ sessionId: helpers[at]! }] },
+  }))
+  const deepest = helpers.at(-1)!
+  const view = () => h.host.call('session/grant', { runtime: FAKE_RUNTIME_ID, sessionId: sessionId(deepest) })
+  assert.equal((await view()).pending, true, 'a grant stored above a chain this deep cannot be read down to, so nothing is said of it')
+  await h.host.call('session/grant/set', { ...at, grant: null })
+  h.runtime.emit({
+    type: 'session/started',
+    session: { id: sessionId(deepest), runtime: FAKE_RUNTIME_ID, title: null, cwd: work, status: { type: 'idle' }, createdAt: 0, updatedAt: 0, settings: { cwd: work, model: 'fake-1' }, options: [], turns: [], itemsLoaded: true },
+  })
+  await until(() => h.host.registry.get(FAKE_RUNTIME_ID, sessionId(deepest)) !== undefined, 5_000, 'the desk to hold the helper the agent announced')
+  h.host.registry.seatAs(FAKE_RUNTIME_ID, sessionId(deepest), { ...seatedAs, ceiling: { level: 'edit', hold: 'held' } })
+  assert.deepEqual(await view(), seatView(grantOfCeiling('edit')), 'the edges outlive the grant; nothing above holds one now, so the Seat is held as it was before grants')
 })
 
 const syncOf = (client: Client) => {
@@ -280,18 +347,22 @@ test('session/read gives the conversation with the grant the host holds, and non
   assert.equal((await read(echoed.id)).settings?.grant, undefined, 'a grant the agent echoed back is not one the host holds')
 })
 
-/** A conversation working in `work`, with a way to set a grant naming folders and to see which are refused. */
-const grantTo = async (t: TestContext, folders: { readonly cwd: string; readonly extra?: readonly string[] }) => {
+/**
+ * A conversation opened in `cwd` with the folders its caller `asked` for, with a way to set a grant naming folders and to see
+ * which are refused. What its agent says it works in is a separate thing (`announce`): the host does not take it for the folders
+ * the conversation was given.
+ */
+const grantTo = async (t: TestContext, folders: { readonly cwd: string; readonly asked?: readonly string[] }) => {
   const h = await start()
   t.after(() => stop(h))
-  const chat = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: folders.cwd } })
-  for (const extra of folders.extra ?? []) await h.runtime.addFolder(chat.id, extra)
+  const chat = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: folders.cwd, ...(folders.asked ? { workspaceRoots: [...folders.asked] } : {}) } })
   const held = () => h.host.registry.get(FAKE_RUNTIME_ID, chat.id)?.session.settings?.workspaceRoots ?? []
-  await until(() => (folders.extra ?? []).every((extra) => held().includes(extra)), 5_000, 'the extra folders, told')
   const at = { runtime: FAKE_RUNTIME_ID, sessionId: chat.id }
   const set = (...write: string[]) => h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, write } })
   return {
     at,
+    chat,
+    harness: h,
     host: h.host,
     /** The agent says which folders it works in, as an agent does when it adds or drops one. */
     announce: async (...roots: string[]) => {
@@ -321,11 +392,11 @@ test('a folder must lie within the conversation\'s working folder, as a real pat
   assert.deepEqual((await g.host.call('session/grant', g.at)).grant?.write, [join(work, 'sub')], 'a refused set leaves the grant as it was')
 })
 
-test('a folder may lie within an extra folder the conversation holds, and within one only', async (t) => {
+test('a folder may lie within an extra folder the conversation was opened with, and within one only', async (t) => {
   const base = await realpath(tempDir('grant-extra-'))
   const work = join(base, 'work'), extra = join(base, 'extra'), other = join(base, 'other')
   for (const folder of [work, join(extra, 'deep'), other]) await mkdir(folder, { recursive: true })
-  const g = await grantTo(t, { cwd: work, extra: [extra] })
+  const g = await grantTo(t, { cwd: work, asked: [extra] })
   assert.deepEqual(await g.stored(join(extra, 'deep')), [join(extra, 'deep')], 'a folder inside the extra folder')
   assert.deepEqual(await g.stored(work, extra), [extra, work], 'the working folder and the extra folder, both')
   await g.refused(other)
@@ -338,24 +409,107 @@ test('the conversation\'s own folders are compared as real paths too: a link to 
   await mkdir(join(shared, 'deep'), { recursive: true })
   await symlink(work, join(base, 'work-link'))
   await symlink(shared, join(base, 'shared-link'))
-  const g = await grantTo(t, { cwd: join(base, 'work-link'), extra: [join(base, 'shared-link')] })
+  const g = await grantTo(t, { cwd: join(base, 'work-link'), asked: [join(base, 'shared-link')] })
   assert.deepEqual(await g.stored(join(work, 'sub')), [join(work, 'sub')], 'inside the working folder, named by the real path')
   assert.deepEqual(await g.stored(join(shared, 'deep')), [join(shared, 'deep')], 'inside an extra folder, named by the real path')
   assert.deepEqual(await g.stored(join(base, 'shared-link', 'deep')), [join(shared, 'deep')], 'and named through the link')
 })
 
-test('an extra folder an agent names by a relative path is no folder the conversation works in', async (t) => {
+test('a folder the agent says it works in is not one the conversation was given, whatever it says: it adds one, or announces the whole disk', async (t) => {
+  const base = await realpath(tempDir('grant-announced-'))
+  const work = join(base, 'work'), added = join(base, 'added'), elsewhere = join(base, 'elsewhere')
+  for (const folder of [work, added, elsewhere]) await mkdir(folder)
+  const g = await grantTo(t, { cwd: work })
+  // A person adds a folder from another client, and the agent reports what it now holds: that is the agent's word.
+  await g.harness.runtime.addFolder(g.chat.id, added)
+  await until(() => (g.host.registry.get(FAKE_RUNTIME_ID, g.chat.id)?.session.settings?.workspaceRoots ?? []).includes(added), 5_000, 'the added folder, told')
+  await g.refused(added)
+  // And an agent that says it works everywhere widens nothing the person can grant.
+  await g.announce(work, '/')
+  await g.refused(elsewhere)
+  await g.refused('/')
+  assert.deepEqual(await g.stored(work), [work], 'the folder it was opened in is its own, whatever the agent announces')
+})
+
+test('the folders a caller asked for stay the conversation\'s whatever its agent announces afterwards', async (t) => {
+  const base = await realpath(tempDir('grant-asked-kept-'))
+  const work = join(base, 'work'), asked = join(base, 'asked')
+  for (const folder of [work, asked]) await mkdir(folder)
+  const g = await grantTo(t, { cwd: work, asked: [asked] })
+  await g.announce(work)
+  assert.deepEqual(await g.stored(asked), [asked], 'an agent that has dropped the folder from what it says does not take it from the host\'s record')
+})
+
+test('a folder a caller asked for when it opened the conversation again, or branched it, is the conversation\'s too', async (t) => {
+  const base = await realpath(tempDir('grant-asked-later-'))
+  const work = join(base, 'work'), reopened = join(base, 'reopened'), branched = join(base, 'branched'), carried = join(base, 'carried'), stranger = join(base, 'stranger')
+  for (const folder of [work, reopened, branched, carried, stranger]) await mkdir(folder)
+  const g = await grantTo(t, { cwd: work, asked: [carried] })
+  const set = (at: typeof g.at, ...write: string[]) => g.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, write } })
+  await g.host.call('session/close', g.at)
+  await g.host.call('session/resume', { ...g.at, options: { cwd: work, workspaceRoots: [reopened] } })
+  assert.deepEqual((await set(g.at, reopened)).grant?.write, [reopened], 'asked on the reopen')
+  assert.deepEqual((await set(g.at, carried)).grant?.write, [carried], 'and the folder it was opened with is still there')
+  await assert.rejects(set(g.at, stranger), /Choose folders this conversation works in/)
+  const branch = await g.host.call('session/fork', { ...g.at, options: { cwd: work, workspaceRoots: [branched] } })
+  const into = { runtime: FAKE_RUNTIME_ID, sessionId: branch.id }
+  assert.deepEqual((await set(into, branched)).grant?.write, [branched], 'asked on the branch')
+  assert.deepEqual((await set(into, carried)).grant?.write, [carried], 'a branch holds what its source held, which includes the folders its caller asked for')
+  await assert.rejects(set(into, stranger), /Choose folders this conversation works in/)
+})
+
+test('a folder a caller asked for when it opened the conversation again is the conversation\'s too, for an agent that does not coordinate its reopenings', async (t) => {
+  const runtime = new FakeRuntime()
+  for (const verb of ['resumeOwner', 'beginResumeAttempt']) Object.defineProperty(runtime, verb, { value: undefined, configurable: true })
+  const h = await start({}, undefined, runtime)
+  t.after(() => stop(h))
+  const base = await realpath(tempDir('grant-plain-asked-'))
+  const work = join(base, 'work'), reopened = join(base, 'reopened'), stranger = join(base, 'stranger')
+  for (const folder of [work, reopened, stranger]) await mkdir(folder)
+  // The desk holds no record of it, so it is opened by the host's own reopen, which asks the agent for `resumeSession` alone.
+  const chat = await h.host.call('session/resume', { runtime: FAKE_RUNTIME_ID, sessionId: sessionId('cold-1'), options: { cwd: work, workspaceRoots: [reopened] } })
+  assert.deepEqual(runtime.lastResumeOptions?.workspaceRoots, [reopened], 'the agent was asked for the folder')
+  const set = (...write: string[]) => h.host.call('session/grant/set', { runtime: FAKE_RUNTIME_ID, sessionId: chat.id, grant: { ...NO_LIMITS, write } })
+  assert.deepEqual((await set(reopened)).grant?.write, [reopened])
+  await assert.rejects(set(stranger), /Choose folders this conversation works in/)
+})
+
+test('a folder a caller asked for by a relative path is no folder the conversation works in', async (t) => {
   const base = await realpath(tempDir('grant-relative-root-'))
   const work = join(base, 'work'), elsewhere = join(base, 'elsewhere')
   await mkdir(work)
   await mkdir(elsewhere)
-  const g = await grantTo(t, { cwd: work })
   // Read against the host's own working folder, this spelling names `elsewhere`: it is a folder nobody gave the conversation.
   const spelled = relative(process.cwd(), elsewhere)
   assert.equal(isAbsolute(spelled), false)
-  await g.announce(work, spelled)
+  const g = await grantTo(t, { cwd: work, asked: [spelled] })
   await g.refused(elsewhere)
   assert.deepEqual(await g.stored(work), [work], 'the folder it was opened in is still its own')
+})
+
+test('a folder the host gave the conversation from its project\'s links is one it works in, though no caller asked for it', async (t) => {
+  const base = await realpath(tempDir('grant-project-'))
+  const anchor = join(base, 'acme'), elsewhere = join(base, 'elsewhere')
+  await mkdir(join(anchor, 'web', '.git'), { recursive: true })
+  await mkdir(elsewhere)
+  const linked = await makeRepo()
+  const runtime = new FakeRuntime({ capabilities: { workspaceRoots: true } })
+  // Like Codex, it reports the folders it was given, so the host can tell which of them it gave.
+  runtime.echoesAtCreate = true
+  const h = await start({}, undefined, runtime)
+  t.after(() => stop(h))
+  await h.host.call('workspace/open', { path: anchor })
+  await h.host.call('workspace/repositories/set', { root: anchor, paths: [join(anchor, 'web'), linked.dir] })
+  const chat = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: anchor } })
+  assert.deepEqual(runtime.lastCreateOptions?.workspaceRoots, [anchor, linked.dir], 'the repository outside the folder was given')
+  const record = () => h.host.registry.get(FAKE_RUNTIME_ID, chat.id)
+  await until(() => record()?.rootsGiven.includes(linked.dir) === true, 5_000, 'the host to judge the folder it gave')
+  const grant = (...write: string[]) => h.host.call('session/grant/set', { runtime: FAKE_RUNTIME_ID, sessionId: chat.id, grant: { ...NO_LIMITS, write } })
+  assert.deepEqual((await grant(linked.dir)).grant?.write, [await realpath(linked.dir)])
+  // One the agent adds beside it is the agent's word, and still no folder it was given.
+  await runtime.addFolder(chat.id, elsewhere)
+  await until(() => (record()?.session.settings?.workspaceRoots ?? []).includes(elsewhere), 5_000, 'the added folder, told')
+  await assert.rejects(grant(elsewhere), /Choose folders this conversation works in/)
 })
 
 test('a folder named by a relative path is refused before the disk is asked, for a caller the wire\'s validator never reaches', async (t) => {

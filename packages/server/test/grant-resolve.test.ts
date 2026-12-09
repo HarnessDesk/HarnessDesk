@@ -61,6 +61,27 @@ test('a chain that loops or runs too deep is pending when anything narrowed is i
   assert.deepEqual(resolveGrant(deep, { runtime: 'fake', sessionId: 'a' }), { kind: 'pending' })
 })
 
+test('a chain that loops or runs too deep leaves a Seat, a Flow seat or a consult held to its own limit when nothing it met was stored, and is pending only when something stored was', () => {
+  const a: At = { runtime: 'fake', sessionId: 'a' }
+  const only = (id: string) => (at: At) => at.sessionId === id
+  const loops = (over: Partial<GrantPort>) => port({ parent: (at) => ({ runtime: 'fake', sessionId: at.sessionId === 'a' ? 'b' : 'a' }), narrowsAny: () => true, ...over })
+  const deep = (over: Partial<GrantPort>) => port({ parent: (at) => ({ runtime: 'fake', sessionId: `${at.sessionId}+` }), narrowsAny: () => true, ...over })
+  const seat: Partial<GrantPort> = { seat: (at) => (at.sessionId === 'a' ? { grant: null, level: 'edit' } : null) }
+  const asSeat = { kind: 'grant', grant: grantOfCeiling('edit'), source: 'seat', stored: false }
+  assert.deepEqual(resolveGrant(loops(seat), a), asSeat, 'a Seat in a loop')
+  assert.deepEqual(resolveGrant(deep(seat), a), asSeat, 'a Seat deeper than a grant is read')
+  assert.deepEqual(resolveGrant(loops({ flowSeat: (at) => (at.sessionId === 'a' ? 'publish' : null) }), a), { kind: 'grant', grant: grantOfCeiling('publish'), source: 'seat', stored: false }, 'a Flow seat')
+  assert.deepEqual(resolveGrant(loops({ consult: only('a') }), a), { kind: 'grant', grant: CONSULT_GRANT, source: 'consult', stored: false }, 'a consult')
+  assert.deepEqual(resolveGrant(deep({ consult: only('a') }), a), { kind: 'grant', grant: CONSULT_GRANT, source: 'consult', stored: false }, 'a consult, deep')
+  // A helper above which sits a Seat that is looped back to it is held to what the Seat is, as it is when nothing loops.
+  const helperUnderSeat = port({ seat: (at) => (at.sessionId === 'seat' ? { grant: null, level: 'edit' } : null), parent: (at) => ({ runtime: 'fake', sessionId: at.sessionId === 'helper' ? 'seat' : 'helper' }), narrowsAny: () => true })
+  assert.deepEqual(resolveGrant(helperUnderSeat, { runtime: 'fake', sessionId: 'helper' }), { kind: 'grant', grant: grantOfCeiling('edit'), source: 'parent', stored: false }, 'a helper over a looped Seat')
+  // What a Seat's own line carries is stored, and a stored grant is one the chain above may narrow further: that stays unread, never none.
+  const stored: Partial<GrantPort> = { seat: (at) => (at.sessionId === 'a' ? { grant: { ...grantOfCeiling('edit'), write: ['/w'] }, level: 'edit' } : null) }
+  assert.deepEqual(resolveGrant(loops(stored), a), { kind: 'pending' }, 'a Seat that carries a grant, in a loop')
+  assert.deepEqual(resolveGrant(deep({ ...seat, row: (at) => (at.sessionId === 'a+' ? { grant: write('/w'), source: 'person' } : null) }), a), { kind: 'pending' }, 'a Seat above which a stored grant sits, too deep')
+})
+
 test('a parent that has no grant at all leaves its helper under its own, and under none when it has none', () => {
   const parents = new Map([[key(helper), chat]])
   const above = (own: boolean) => port({

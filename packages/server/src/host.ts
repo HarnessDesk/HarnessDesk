@@ -3149,12 +3149,12 @@ export class Host {
                 check()
                 // Folders the caller named are told apart from the project's own before the conversation opens, as the direct
                 // path does, and from what the caller sent: what `#withProjectRoots` adds below is never taken for theirs.
-                const askedRoots = options.workspaceRoots?.length ? (await this.#askedRoots(options.workspaceRoots, options.cwd)).length : 0
+                const askedRoots = options.workspaceRoots?.length ? await this.#askedRoots(options.workspaceRoots, options.cwd) : []
                 check()
                 selected = await this.#withProjectRoots(target, 'resumeSession', session, options) ?? options
                 check()
                 const live = await start()
-                if (askedRoots) this.#noteAskedFolders(id, live.id)
+                if (askedRoots.length) this.#noteAskedFolders(id, live.id, askedRoots)
                 return live
               }, session),
               () => Reflect.apply(member, target, [session, selected, owner]) as import('@harnessdesk/protocol').RuntimeResumeAttempt,
@@ -3216,7 +3216,7 @@ export class Host {
               // derived for this creation, where they were: the disk is not read a second time to find them again.
               const asking = requested()
               const derived = asking ? this.#derivedRoots.get(asking) : undefined
-              const askedRoots = asking?.workspaceRoots?.length ? (await this.#askedRoots(asking.workspaceRoots, asking.cwd, derived)).length : 0
+              const askedRoots = asking?.workspaceRoots?.length ? await this.#askedRoots(asking.workspaceRoots, asking.cwd, derived) : []
               // A branch of a restricted conversation is restricted as it is: an agent may give it what its source held, which
               // the host cannot tell from what a caller asked for, and so fails closed.
               const branchOfRestricted = key === 'forkSession' && this.#sessionIndex.conversations.restricted({ runtime: id, sessionId: makeSessionId(String(args[0])) })
@@ -3246,7 +3246,11 @@ export class Host {
                   creation.environment))) {
                 this.#sessionIndex.conversations.restrict(id, (result as AgentSession).id)
               }
-              if (askedRoots || branchOfAsked) this.#noteAskedFolders(id, (result as AgentSession).id)
+              if (askedRoots.length || branchOfAsked) {
+                // A branch holds what its source held, so the folders a caller asked for the source are held for it too.
+                const sourceFolders = key === 'forkSession' ? this.#askedFolders.get(sessionKey(id, makeSessionId(String(args[0])))) ?? [] : []
+                this.#noteAskedFolders(id, (result as AgentSession).id, [...askedRoots, ...sourceFolders])
+              }
               if (held) {
                 const live = result as AgentSession
                 if (!held.has(live.id)) {
@@ -7968,14 +7972,26 @@ export class Host {
   }
 
   /**
-   * Writes down that a caller named folders for a conversation, whichever way it was opened. Such a conversation is
+   * The folders a caller named for a conversation, as the host was given them, by the conversation they were asked for
+   * (`#noteAskedFolders`): what a grant's folders may lie within beyond the working folder and the project's own, and nothing
+   * an agent says of itself. Held for this run of the host, which only ever leaves a grant refusing a folder it would have
+   * taken: a caller that opens the conversation again with its folders names them again.
+   */
+  readonly #askedFolders = new Map<string, readonly string[]>()
+
+  /**
+   * Writes down that a caller named folders for a conversation, whichever way it was opened, and which. Such a conversation is
    * restricted, as it is for an option the host keeps for it; and what is said of its folders is no project's to say, which
    * is the mark of its own that `#toldRoots` reads: `restricted` is written for other reasons as well (a route, a ceiling,
-   * attachments, runtime servers, an environment, an ephemeral run), and none of them says whose its folders are.
+   * attachments, runtime servers, an environment, an ephemeral run), and none of them says whose its folders are. Opening it
+   * again or branching it adds to the folders held for it, and never takes one away.
    */
-  #noteAskedFolders(runtime: RuntimeId, session: SessionId): void {
+  #noteAskedFolders(runtime: RuntimeId, session: SessionId, folders: readonly string[]): void {
     this.#sessionIndex.conversations.restrict(runtime, session)
     this.#sessionIndex.conversations.noteAskedFolders(runtime, session)
+    if (!folders.length) return
+    const key = sessionKey(runtime, session)
+    this.#askedFolders.set(key, [...new Set([...(this.#askedFolders.get(key) ?? []), ...folders])])
   }
 
   /**
@@ -9965,7 +9981,12 @@ export class Host {
       if (!member.sessionId || member.sessionId === String(event.sessionId)) continue
       if (consult !== null) this.#joinConsult(sessionKey(runtime, makeSessionId(member.sessionId)), consult)
       if (root !== null) this.#delegatedBy.set(sessionKey(runtime, makeSessionId(member.sessionId)), root)
-      if (keepsEdge) this.#sessionIndex.conversations.noteParent({ runtime, sessionId: makeSessionId(member.sessionId) }, { runtime, sessionId: event.sessionId })
+      // The id is the agent's word, and the edge is written down for good and read before anything else. A conversation the
+      // desk already holds under that id is its own, with a place nobody here gave it, so only a helper no conversation
+      // holds is placed under its parent: the edge is for a conversation not yet announced.
+      if (keepsEdge && !this.registry.get(runtime, makeSessionId(member.sessionId))) {
+        this.#sessionIndex.conversations.noteParent({ runtime, sessionId: makeSessionId(member.sessionId) }, { runtime, sessionId: event.sessionId })
+      }
       if (this.#delegatedBy.size > 2000) {
         const oldest = this.#delegatedBy.keys().next().value
         if (oldest !== undefined) {
@@ -10095,14 +10116,19 @@ export class Host {
   #ceilingOf(runtime: string, sessionId: string): SeatCeiling | null {
     const resolution = resolveGrant(this.#grantPort, { runtime, sessionId })
     if (resolution.kind !== 'grant' || resolution.grant.level === 'any') return null
-    return { level: resolution.grant.level, hold: this.#levelHoldOf(runtime, sessionId, resolution.source) }
+    return { level: resolution.grant.level, hold: this.#levelHoldOf(runtime, sessionId, resolution.source, resolution.grant.level) }
   }
 
-  /** How the level is held: a consult by the desk, a Seat as its record says, anything else as its last hold said. */
-  #levelHoldOf(runtime: string, sessionId: string, source: GrantSource): 'held' | 'asked' {
+  /**
+   * How the level is held: a consult by the desk itself, and a Seat only at the level its record proved, as that record says.
+   * `held` is the proof of one level, the one the agent was read back at: a grant that lowers a Seat, and a conversation above
+   * it that does, leave a level nothing proved, which is only asked. Anything else is asked.
+   */
+  #levelHoldOf(runtime: string, sessionId: string, source: GrantSource, level: CeilingLevel): 'held' | 'asked' {
     if (source === 'consult') return 'held'
-    if (source === 'seat') return this.registry.get(runtimeId(runtime), makeSessionId(sessionId))?.seatedAs?.ceiling?.hold ?? 'asked'
-    return 'asked'
+    if (source !== 'seat') return 'asked'
+    const proved = this.registry.get(runtimeId(runtime), makeSessionId(sessionId))?.seatedAs?.ceiling
+    return proved?.hold === 'held' && proved.level === level ? 'held' : 'asked'
   }
 
   /** What a person sees of a conversation's grant, and whether a window may offer to change it: only where `#setGrant` would take one. */
@@ -10140,11 +10166,15 @@ export class Host {
   }
 
   /**
-   * The folders a conversation works in as real paths: its own, and each extra folder it holds. One that is not there
-   * holds nothing, so it is left out rather than read as the spelling it was given.
+   * The folders a conversation works in as real paths, as the host itself knows them: its working folder, the repositories
+   * of its project the host gave it (`rootsGiven`, judged against the project's links), and the folders a caller asked for
+   * when it opened, opened again or branched it (`#askedFolders`). Not the folders the agent says it works in
+   * (`settings.workspaceRoots`): an agent can announce any folder, and the whole disk, so what it says of itself is no ground
+   * for a limit to be set within. One that is not there holds nothing, so it is left out rather than read as the spelling it
+   * was given.
    */
   async #workFolders(record: SessionRecord): Promise<string[]> {
-    const named = [record.session.cwd, ...(record.session.settings?.workspaceRoots ?? [])]
+    const named = [record.session.cwd, ...record.rootsGiven, ...(this.#askedFolders.get(sessionKey(record.runtime, record.session.id)) ?? [])]
     const real = await Promise.all(named.map(async (folder) => {
       if (!folder || !isAbsolute(folder)) return null
       try { return await realpath(folder) } catch { return null }
@@ -10190,7 +10220,12 @@ export class Host {
         this.#audit.append({ at: Date.now(), runtime, sessionId: String(id), ...cwd, kind: 'grant/cleared', detail: before.source })
       }
     } else {
-      this.#sessionIndex.conversations.setGrant(at, await this.#realGrant(params.grant, record), 'person')
+      const real = await this.#realGrant(params.grant, record)
+      // The disk was read while the conversation went on: it may have become a Seat, or been switched, since it was found
+      // to take a grant, and what is stored must be what `#grantableRecord` says of it now, not as it was.
+      const now = this.#grantableRecord(runtime, id)
+      if (typeof now === 'string') throw new Error(now)
+      this.#sessionIndex.conversations.setGrant(at, real, 'person')
       this.#audit.append({ at: Date.now(), runtime, sessionId: String(id), ...cwd, kind: 'grant/set' })
     }
     this.#pushGrantedSettings(runtime, id)
@@ -13496,7 +13531,7 @@ export class Host {
        only the host judges, and for the grant the host holds the conversation
        to, which an agent cannot set or drop and a window cannot patch in. So it
        goes out as the host holds it (`seatedSettings`, `judgedSettings`,
-       `grantedSettings`). */
+       `grantedSettings`, and `grantedSession` for a whole conversation). */
     if (event.type === 'session/settings') {
       const settings = grantedSettings(
         judgedSettings(seatedSettings(event.settings, record?.seatedAs ?? null), record?.rootsJudged ?? null),
@@ -13507,7 +13542,9 @@ export class Host {
     if (event.type === 'session/started') {
       // Registration carries the host fold, including notices heard before a
       // window connected. The adapter's summary has never seen those rows.
-      const session = record?.session ?? seatedSession(event.session, null)
+      // The grant on its settings is the host's to say here as well: the fold above is the registry's, which keeps
+      // what the agent echoed, and an agent that announces a conversation could name any grant for it.
+      const session = grantedSession(record?.session ?? seatedSession(event.session, null), (at) => this.#grantViewOf(String(at.runtime), String(at.sessionId)))
       if (session !== event.session) outgoing = { ...event, session }
     }
     if (record && event.type === 'turn/completed' && published.length > 0) {

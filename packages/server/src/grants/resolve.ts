@@ -47,6 +47,10 @@ export const resolveGrant = (port: GrantPort, at: At): GrantResolution => {
   for (let depth = 0; cursor !== null; depth += 1) {
     const key = `${cursor.runtime}\u0000${cursor.sessionId}`
     if (depth > MAX_GRANT_DEPTH || seen.has(key)) {
+      // A chain that cannot be read to its end takes away no limit that nothing stored put there: what a Seat, a Flow seat or a
+      // consult is held to is its own, and was before a grant could be stored at all. Only a stored grant, which what lies
+      // above may narrow further, is left open.
+      if (grant !== null && !stored) return { kind: 'grant', grant, source: source ?? 'parent', stored: false }
       return isNarrowed(grant) || port.narrowsAny(at.runtime) ? { kind: 'pending' } : { kind: 'none' }
     }
     seen.add(key)

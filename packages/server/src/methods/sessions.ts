@@ -223,7 +223,9 @@ export async function createConversation(ctx: HostContext, params: HostParams<'s
   attached?.(live)
   const session = await attaching
   await announceUnavailableTools(ctx, runtime, session)
-  return session
+  // What attaching hands back is the registry's own copy, which keeps whatever grant the agent echoed in its settings: a
+  // window is given the grant the host holds, as everywhere a conversation is read.
+  return grantedSession(session, ctx.grants.view)
 }
 
 /**
@@ -297,7 +299,8 @@ export const sessionMethods = {
     const runtime = ctx.runtimes.resolve(params)
     const coordinatedId = makeSessionId(params.sessionId)
     if (runtime.resumeOwner && runtime.beginResumeAttempt) {
-      return ctx.sessions.coordinatedResume(runtime, coordinatedId, async check => {
+      // Laid over what the reopen returns, here, so that one it shares with another caller is read as the host holds it now.
+      return grantedSession(await ctx.sessions.coordinatedResume(runtime, coordinatedId, async check => {
         const { route: _route, attachments: _attachments, runtimeServers: _servers, knownCwd: _cwd, grant: _grant, narrowed: _narrowed, routeId, ...rest } = (params.options ?? {}) as typeof params.options & { routeId?: string; grant?: unknown }
         let options = rest as NonNullable<typeof params.options>
         if (typeof routeId === 'string') { options = { ...options, route: await ctx.routes.resolve(runtime, routeId) }; check() }
@@ -319,7 +322,7 @@ export const sessionMethods = {
         await announceUnavailableTools(ctx, runtime, resumed, check)
         check()
         return ctx.conversations.project(folderGone === undefined ? resumed : { ...resumed, folderGone })
-      })
+      }), ctx.grants.view)
     }
     const { route: _clientRoute, attachments: _clientAttachments, runtimeServers: _clientRuntimeServers, knownCwd: _clientKnownCwd, grant: _clientGrant, narrowed: _clientNarrowed, routeId, ...rest } = (params.options ?? {}) as typeof params.options & {
       routeId?: string
@@ -399,7 +402,7 @@ export const sessionMethods = {
       // create/fork's attach; observe that handle without changing admission.
       ctx.loadouts.observe(runtime, live.id, resumed.cwd)
       await announceUnavailableTools(ctx, runtime, resumed)
-      return ctx.conversations.project(folderGone === undefined ? resumed : { ...resumed, folderGone })
+      return grantedSession(ctx.conversations.project(folderGone === undefined ? resumed : { ...resumed, folderGone }), ctx.grants.view)
     } finally { release?.() }
   },
 
@@ -425,7 +428,7 @@ export const sessionMethods = {
       ...options,
       ...(environment ? { environment } : {}),
     })
-    return ctx.sessions.attach(runtime, live.id, live)
+    return grantedSession(await ctx.sessions.attach(runtime, live.id, live), ctx.grants.view)
   },
 
   'session/opened': (ctx, params) => { ctx.sessionIndex.opened(params.runtime, params.sessionId); return null },
