@@ -176,7 +176,7 @@ it('keeps a separate permission option alongside a permission mode', () => {
   const state = { ...snapshot(), draftOptions: [permission, permissionMode] }
   const store = { subscribe: () => () => {}, getSnapshot: () => state } as unknown as AppStore
   act(() => root.render(<StoreProvider store={store}><PermissionControl /></StoreProvider>))
-  expect(container.querySelector('[title="Permissions — what the runtime may do"]')?.textContent).toContain('Ask first')
+  expect(container.querySelector('[title^="Permissions — what the runtime may do"]')?.textContent).toContain('Ask first')
 })
 
 it('shows a single declared mode as a fact instead of opening a one-choice menu', () => {
@@ -221,8 +221,10 @@ it('keeps every Permissions description on hover, the risky ones too', () => {
   const store = { subscribe: () => () => {}, getSnapshot: () => state } as unknown as AppStore
   act(() => root.render(<StoreProvider store={store}><PermissionControl /></StoreProvider>))
   // The chip says on hover what the chosen mode does, before its menu is opened.
-  const chip = container.querySelector<HTMLButtonElement>('[title="Permissions — Workspace: Can work in this project."]')!
+  const chip = container.querySelector<HTMLButtonElement>('[title^="Permissions — Workspace: Can work in this project."]')!
   expect(chip).not.toBeNull()
+  // A pick before the first message is the agent's default from then on.
+  expect(chip.title.split('\n')[1]).toBe('New conversations with this agent start on this choice. Settings › New conversations sets it too.')
   act(() => chip.click())
   const menu = document.querySelector<HTMLElement>('[role="menu"]')!
   expect(menu.closest('[data-popup-kind]')?.getAttribute('data-menu-icons')).toBe('none')
@@ -236,6 +238,18 @@ it('keeps every Permissions description on hover, the risky ones too', () => {
   expect(item('Never ask').title).toBe('Runs without another question.')
   expect(item('Workspace').getAttribute('aria-checked')).toBe('true')
   expect(item('Workspace').querySelector('[data-menu-trailing] svg')).not.toBeNull()
+})
+
+it('says on a running conversation’s chip that its choice stays with it, and where new ones start', () => {
+  const key = sessionKey(agent.id, liveSession.id)
+  const state: AppSnapshot = { ...snapshot(), sessions: new Map([[key, { ...liveSession, options: [permissionMode] }]]) }
+  const store = { subscribe: () => () => {}, getSnapshot: () => state } as unknown as AppStore
+  act(() => root.render(<StoreProvider store={store}>
+    <PaneProvider scope={{ paneId: 'slots', view: { kind: 'conversation', session: key }, sessionKey: key }}><PermissionControl /></PaneProvider>
+  </StoreProvider>))
+  const chip = container.querySelector<HTMLButtonElement>('[data-composer-track="permissions"] button')!
+  expect(chip.getAttribute('aria-label')).toBe('Permissions — Manual')
+  expect(chip.title.split('\n')[1]).toBe('This conversation only. New conversations start on the default in Settings › New conversations, or on what you pick before the first message.')
 })
 
 it('draws Work in for drafts and leaves its track out of a live conversation', () => {

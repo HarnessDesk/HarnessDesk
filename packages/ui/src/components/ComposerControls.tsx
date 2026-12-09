@@ -1,5 +1,5 @@
 import { createContext, useContext, useCallback, useEffect, useMemo, useState, type ComponentProps, type ReactNode } from 'react'
-import { runtimeId, sessionKey } from '@harnessdesk/protocol'
+import { HOST_APPROVALS_OPTION_ID, runtimeId, sessionKey } from '@harnessdesk/protocol'
 import { canSwitchConversation } from '../state/conversation'
 import type { ConfigOption, OptionChoice, RuntimeId, RuntimeInfo, SeatAttachmentsRecord, SelectOption } from '@harnessdesk/protocol'
 
@@ -550,6 +550,19 @@ export const PermissionControl = () => {
   // about what Auto lets through until the menu was opened (blind test round
   // 6, G5). The runtime's own words, in `title` rather than a second line.
   const meaning = preset?.description ?? (first?.type === 'select' ? selectedChoice(first)?.description : first?.description)
+  // Where the next conversation's value comes from. A choice made in a
+  // running conversation stays with it, so the next one starting on the
+  // agent's default read as the choice not sticking (blind test round 11).
+  // A pick before the first message becomes the agent's default
+  // (`#setDraftOption`); Approvals is kept per project instead.
+  const live = key !== null && snapshot.sessions.has(key)
+  const origin = first?.id === HOST_APPROVALS_OPTION_ID
+    ? 'Kept for this project: its next conversation starts on the same choice.'
+    : live
+      ? 'This conversation only. New conversations start on the default in Settings › New conversations, or on what you pick before the first message.'
+      : 'New conversations with this agent start on this choice. Settings › New conversations sets it too.'
+  const what = current && current !== 'Permissions' && meaning ? `Permissions — ${current}: ${meaning}`
+    : folded && current ? `Permissions — ${current} — what the runtime may do` : 'Permissions — what the runtime may do'
 
   return (
     <OptionTrack name="permissions" folded={folded} tight={tight} contentSized={!folded && !tight}>
@@ -558,8 +571,7 @@ export const PermissionControl = () => {
           fullWidth
           tightTrigger={tight}
           aria-label={`Permissions${current && current !== 'Permissions' ? ` — ${current}` : ''}`}
-          title={current && current !== 'Permissions' && meaning ? `Permissions — ${current}: ${meaning}`
-            : folded && current ? `Permissions — ${current} — what the runtime may do` : 'Permissions — what the runtime may do'}
+          title={`${what}\n${origin}`}
           drop="up"
           align="left"
           tone={tone}
