@@ -7,7 +7,7 @@ import { sessionKey, type AgentEntry, type RuntimeInfo, type Session } from '@ha
 import { seatAgentKey } from '../lib/agents'
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
-import { AgentControl } from './ComposerControls'
+import { AgentControl, PENDING_ADD_MS } from './ComposerControls'
 
 // AgentControl does not render either primitive, but ComposerControls imports
 // them through the full design barrel. Keep this focused test from loading
@@ -403,7 +403,7 @@ it('starts a new chat with another agent, carrying nothing, from a conversation 
   expect(handOff).not.toHaveBeenCalled()
 })
 
-const conversationWithOffer = () => {
+const conversationWithOffer = ({ holdRow = false }: { holdRow?: boolean } = {}) => {
   const current = runtime('current', 'Current', 'The current agent.')
   const added = runtime('other', 'Other', 'The other agent.')
   const key = sessionKey('current', 'chat-session')
@@ -420,12 +420,19 @@ const conversationWithOffer = () => {
     agentCatalog: vi.fn(async () => [{ key: 'other', name: 'Other', available: true, requires: { found: true }, registered: false }]),
     acpRegistry: vi.fn(async () => ({ agents: [] })),
     // The host answers the register first; the new row arrives after, as runtime/added.
-    addAgent: vi.fn(async () => { setTimeout(() => publish({ ...snapshot, runtimes: [current, added] }), 0); return 'other' }),
+    addAgent: vi.fn(async () => { if (!holdRow) setTimeout(() => publish({ ...snapshot, runtimes: [current, added] }), 0); return 'other' }),
     selectRuntime: vi.fn(async () => {}),
     newChatWith: vi.fn(async () => {}),
     handOff: vi.fn(async () => {}),
   } as unknown as AppStore
-  return store
+  const otherKey = sessionKey('current', 'other-chat')
+  const other = { ...live, id: 'other-chat' } as unknown as Session
+  return Object.assign(store, {
+    /** The added agent's row arrives, as `runtime/added`. */
+    arrive: () => publish({ ...snapshot, runtimes: [current, added] }),
+    /** The user moves to another conversation. */
+    switchChat: () => publish({ ...snapshot, activeSessionKey: otherKey, sessions: new Map([[key, live], [otherKey, other]]) }),
+  })
 }
 
 const menuRow = (text: string) => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
@@ -454,6 +461,8 @@ it('offers an agent installed but not added inside a conversation’s Continue i
   // The hand-off still asks what to carry; nothing is handed off unasked.
   expect(document.querySelector('[data-test-dialog]')?.textContent).toBe('Hand off to Other')
   expect(store.handOff).not.toHaveBeenCalled()
+  // Warmed on the way, as the empty-chat path warms it.
+  expect(store.transport.request).toHaveBeenCalledWith('runtime/warm', { runtime: 'other' })
 })
 
 it('starts an empty chat with an agent installed but not added, once its row has arrived', async () => {
@@ -468,4 +477,45 @@ it('starts an empty chat with an agent installed but not added, once its row has
   await settleMenu()
   expect(store.newChatWith).toHaveBeenCalledWith('other')
   expect(store.selectRuntime).not.toHaveBeenCalled()
+})
+
+const pickOffer = async (store: AppStore, submenu: string) => {
+  act(() => root.render(<StoreProvider store={store}><AgentControl /></StoreProvider>))
+  click(document.querySelector<HTMLButtonElement>('button[title="This conversation is with Current"]')!)
+  await settleMenu()
+  click(menuRow(submenu)!)
+  click(menuRow('Other')!)
+  await settleMenu()
+  expect(store.addAgent).toHaveBeenCalledWith({ template: 'other' })
+}
+
+it.each(['Start an empty chat with', 'Continue in a new chat with'])('drops an added agent picked from %s when the user leaves that chat before it arrives', async (submenu) => {
+  const store = conversationWithOffer({ holdRow: true })
+  await pickOffer(store, submenu)
+  store.switchChat()
+  store.arrive()
+  await settleMenu()
+  expect(store.newChatWith).not.toHaveBeenCalled()
+  expect(document.querySelector('[data-test-dialog]')).toBeNull()
+  expect(store.handOff).not.toHaveBeenCalled()
+})
+
+it('drops an added agent whose row never arrives, so a late row acts on nothing', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    const store = conversationWithOffer({ holdRow: true })
+    act(() => root.render(<StoreProvider store={store}><AgentControl /></StoreProvider>))
+    click(document.querySelector<HTMLButtonElement>('button[title="This conversation is with Current"]')!)
+    await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+    click(menuRow('Start an empty chat with')!)
+    click(menuRow('Other')!)
+    await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+    expect(store.addAgent).toHaveBeenCalled()
+    await act(async () => { await vi.advanceTimersByTimeAsync(PENDING_ADD_MS) })
+    store.arrive()
+    await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+    expect(store.newChatWith).not.toHaveBeenCalled()
+  } finally {
+    vi.useRealTimers()
+  }
 })

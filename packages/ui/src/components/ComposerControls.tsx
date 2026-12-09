@@ -1,4 +1,4 @@
-import { createContext, useContext, useCallback, useEffect, useMemo, useState, type ComponentProps, type ReactNode } from 'react'
+import { createContext, useContext, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { HOST_APPROVALS_OPTION_ID, runtimeId, sessionKey } from '@harnessdesk/protocol'
 import { canSwitchConversation } from '../state/conversation'
 import type { ConfigOption, OptionChoice, RuntimeId, RuntimeInfo, SeatAttachmentsRecord, SelectOption } from '@harnessdesk/protocol'
@@ -1302,6 +1302,15 @@ const ConversationAgentRows = ({
   )
 }
 
+/** How long an agent added from a conversation's menu may take to arrive before the pick is dropped. */
+export const PENDING_ADD_MS = 10_000
+
+interface PendingAdd {
+  readonly runtime: RuntimeId
+  readonly then: 'empty' | 'handoff'
+  readonly key: ReturnType<typeof useSessionKey>
+}
+
 /**
  * Who reads this message. For a conversation, that is the agent it belongs
  * to — every vendor owns its own threads — and the menu offers to hand the
@@ -1316,17 +1325,37 @@ export const AgentControl = () => {
   const session = useActiveSession()
   const seated = useSeatAgent(session)
   const attachmentsHintText = useSeatAttachmentsHint(session, seated !== null)
+  const key = useSessionKey()
   const [handoff, setHandoff] = useState<RuntimeId | null>(null)
-  // An agent added on the way to an empty chat: the chat starts once its row
-  // has arrived (`runtime/added`), not before — there is nothing to start yet.
-  const [starting, setStarting] = useState<RuntimeId | null>(null)
-  const arrived = starting !== null && snapshot.runtimes.some((entry) => entry.id === starting)
+  // An agent added on the way to a new chat: the chat starts, or the hand-off
+  // sheet opens, once its row has arrived (`runtime/added`), not before —
+  // there is nothing to start yet. The intent belongs to the conversation it
+  // was picked in: leaving that conversation, or a row that never arrives,
+  // drops it rather than acting on whichever chat is in front by then.
+  const [pending, setPending] = useState<PendingAdd | null>(null)
+  const liveKey = useRef(key)
+  liveKey.current = key
   useEffect(() => {
-    if (!starting || !arrived) return
-    setStarting(null)
-    void store.transport.request('runtime/warm', { runtime: starting }).catch(() => {})
-    void store.newChatWith(starting)
-  }, [store, starting, arrived])
+    setPending((current) => current && current.key !== key ? null : current)
+    setHandoff(null)
+  }, [key])
+  useEffect(() => {
+    if (!pending) return
+    const timer = setTimeout(() => setPending(null), PENDING_ADD_MS)
+    return () => clearTimeout(timer)
+  }, [pending])
+  const arrived = pending !== null && snapshot.runtimes.some((entry) => entry.id === pending.runtime)
+  useEffect(() => {
+    if (!pending || !arrived || pending.key !== key) return
+    setPending(null)
+    void store.transport.request('runtime/warm', { runtime: pending.runtime }).catch(() => {})
+    if (pending.then === 'handoff') setHandoff(pending.runtime)
+    else void store.newChatWith(pending.runtime)
+  }, [store, pending, arrived, key])
+  const armAdded = (runtime: RuntimeId, then: 'empty' | 'handoff', pickedIn: typeof key): void => {
+    if (liveKey.current !== pickedIn) return
+    setPending({ runtime, then, key: pickedIn })
+  }
   const ownerId = session ? session.runtime : snapshot.activeRuntime
   const owner = snapshot.runtimes.find((entry) => entry.id === ownerId)
   /* A conversation seated as an Agent says who it is and the seat it took even
@@ -1397,7 +1426,7 @@ export const AgentControl = () => {
                     label={label}
                     warm={warm}
                     onEmpty={(id) => { warm(id); void store.newChatWith(id) }}
-                    onAdded={(id, then) => { if (then === 'handoff') setHandoff(id); else setStarting(id) }}
+                    onAdded={(id, then) => armAdded(id, then, key)}
                     onHandoff={(id) => { warm(id); setHandoff(id) }}
                     switchTo={others.length > 0 && canSwitchConversation(snapshot, session) ? <Submenu
                       label="Switch this chat to"
