@@ -7,6 +7,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **Add says what it commits you to.** Adding an installed agent from a new chat's agent menu, the welcome strip or a conversation's new-chat choices said only **Nothing on this Mac is installed or changed**. It now says that Add puts the agent among your agents here, using its own sign-in, and that nothing is installed.
 - **Committed worktree work no longer asks to be merged.** When an agent committed in a worktree and its turn ended, a card over the composer asked **Merge 1 commit into main?** though nobody had asked to merge. It now says **1 commit is not in main yet.** on one line with a **Merge into main** button and a × to put it away; nothing merges until you press the button.
 - **A new chat's agent chip gives the agent's whole name on hover.** The chip shows the agent's name in a fixed place, so a long one is cut short, and its hover said only **Which runtime starts this conversation**. The hover now begins with the agent's name.
 - **The model's name stays put when a new conversation starts.** In a narrow composer the model picker filled the place it keeps for longer names with its name at the left, and that place is narrower in a new conversation than once it starts, so the model's name jumped sideways under the pointer the moment you sent. The picker is now only as wide as its name and sits at the end of that place, beside Send.

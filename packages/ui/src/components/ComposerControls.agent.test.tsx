@@ -339,7 +339,7 @@ it('offers an agent installed on this Mac in the draft picker, and one Add start
   const offer = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
     .find(row => row.querySelector('[data-menu-label]')?.textContent === 'Other')
   expect(offer).toBeDefined()
-  expect(offer?.title).toBe('Adds Other to the agents HarnessDesk can start, and starts this conversation with it. Nothing on this Mac is installed or changed.')
+  expect(offer?.title).toBe('Adds Other to your agents here, using its own sign-in, and starts this conversation with it. Nothing is installed.')
   // The verb is the value, not a second line (rule 9).
   expect(offer?.querySelector('[data-menu-hint]')).toBeNull()
   expect(offer?.textContent).toContain('Add')
@@ -450,7 +450,7 @@ it('offers an agent installed but not added inside a conversation’s Continue i
   click(menuRow('Continue in a new chat with')!)
   expect(document.body.textContent).toContain('Installed on this Mac, not added yet')
   const offer = menuRow('Other')!
-  expect(offer.title).toBe('Adds Other to the agents HarnessDesk can start, then asks what to bring from this chat. Nothing on this Mac is installed or changed.')
+  expect(offer.title).toBe('Adds Other to your agents here, using its own sign-in, then asks what to bring from this chat. Nothing is installed.')
   expect(offer.querySelector('[data-menu-hint]')).toBeNull()
   click(offer)
   await settleMenu()

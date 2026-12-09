@@ -1214,14 +1214,14 @@ const InstalledOfferRows = () => {
       <MenuLabel>Installed on this Mac, not added yet</MenuLabel>
       {/* What Add changes is the same for every row, so it is said once over
           them: a person could not tell whether Add installs something or what it changes. */}
-      <MenuNote>Add lets HarnessDesk start chats with it, and starts this one with it. Nothing on this Mac is installed or changed.</MenuNote>
+      <MenuNote>Add puts it among your agents here, using its own sign-in, and starts this chat with it. Nothing is installed.</MenuNote>
       {installed.offers.map((offer) => (
         <MenuItem
           key={offer.key}
           icon={<RuntimeMark runtime={{ id: runtimeId(offer.key), presentation: offer }} />}
           label={offer.name}
           value={<Text role="meta">{installed.busy === offer.key ? 'Adding…' : 'Add'}</Text>}
-          title={`Adds ${offer.name} to the agents HarnessDesk can start, and starts this conversation with it. Nothing on this Mac is installed or changed.`}
+          title={`Adds ${offer.name} to your agents here, using its own sign-in, and starts this conversation with it. Nothing is installed.`}
           disabled={installed.busy !== null && installed.busy !== offer.key}
           keepOpen
           onSelect={() => {
@@ -1286,7 +1286,7 @@ const ConversationAgentRows = ({
           key={offer.key}
           icon={<RuntimeMark runtime={{ id: runtimeId(offer.key), presentation: offer }} />}
           label={offer.name}
-          title={`Adds ${offer.name} to the agents HarnessDesk can start, then ${verb}. Nothing on this Mac is installed or changed.`}
+          title={`Adds ${offer.name} to your agents here, using its own sign-in, then ${verb}. Nothing is installed.`}
           disabled={installed.busy !== null}
           onSelect={() => addThen(offer.key, then)}
         />

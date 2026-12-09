@@ -222,7 +222,7 @@ const ConversationEmpty = ({
       {installed.offers.map(template => (
         <InlineParts key={template.key}><Text as="span" role="row">{template.name}</Text><Button type="button" variant="secondary" size="sm"
           aria-label={`Add ${template.name}`} disabled={installed.busy !== null}
-          title={`Adds ${template.name} to the agents HarnessDesk can start. Nothing on this Mac is installed or changed.`}
+          title={`Adds ${template.name} to your agents here, using its own sign-in. Nothing is installed.`}
           onClick={() => void installed.add(template.key)}>
           {installed.busy === template.key ? 'Adding…' : 'Add'}
         </Button></InlineParts>

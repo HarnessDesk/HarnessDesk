@@ -1369,7 +1369,7 @@ it('keeps template offers when the registry answers after the deadline', async (
     // An installed agent's Add says what it adds to, and that the Mac is left alone.
     expect(offered?.textContent).toContain('Installed on this Mac, not added yet')
     expect(offered?.querySelector('[aria-label="Add Beta"]')?.getAttribute('title'))
-      .toBe('Adds Beta to the agents HarnessDesk can start. Nothing on this Mac is installed or changed.')
+      .toBe('Adds Beta to your agents here, using its own sign-in. Nothing is installed.')
   } finally { vi.useRealTimers() }
 })
 
