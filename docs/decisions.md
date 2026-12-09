@@ -7273,7 +7273,7 @@ Rule: a remembered Allow reaches only a conversation the person starts from
 the composer in that project, on the host's own control, and a conversation's
 own reopen; never a seat, the Lead, a phone, or an agent's own control.
 
-- **Failure toasts leave after a minute (2026-12-07).** A failure toast stayed until closed, so one was still on screen 40 minutes later across pages. Failure toasts now carry a × and leave after `FAILURE_TOAST_MS` (60 s, in `design/patterns/Notices.tsx`). The rule: every failure toast that leaves on its own is kept in the notification center (unless its kind is muted), and a toast that carries an action, which needs an answer, stays until closed and is not copied. Results keep their short life and Undo its deadline.
+- **Failure toasts leave after a minute (2026-12-07).** A failure toast stayed until closed, so one was still on screen 40 minutes later across pages. Failure toasts now carry a × and leave after `FAILURE_TOAST_MS` (60 s, in `design/patterns/Notices.tsx`). The rule: every failure toast that leaves on its own is kept in the notification center (unless its kind is muted), and a toast that carries an action, which needs an answer, stays until closed and is not copied. Results keep their short life and Undo its deadline. A result that carries an action but names no deadline (an archive's **Undo**, a started chat's **Open**) stays `ACTION_TOAST_MS` (10 s) with a ×: at Sonner's four seconds a blind tester never saw the archive's Undo (2026-12-08).
 
 ## A first usage scan reads newest first and shows figures as soon as any are counted — 2026-12-08
 

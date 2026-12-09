@@ -777,11 +777,20 @@ export const InboxPanel = ({
 export const FAILURE_TOAST_MS = 60_000
 
 /**
+ * How long a result toast that offers something — **Undo**, **Open** — stays
+ * when it names no deadline of its own. Sonner's four seconds were gone
+ * before a person looked up from the row they archived, so an Archive
+ * looked like it did nothing and its Undo was never seen. It also gets a ×.
+ */
+export const ACTION_TOAST_MS = 10_000
+
+/**
  * A result, said as a toast: the same message shape, through the registry's
  * Sonner so every toast in the app looks the same.
  *
  * `persist` marks a failure: it gets a × and stays for `FAILURE_TOAST_MS`;
- * with `stay` too it waits for an answer and stays until closed.
+ * with `stay` too it waits for an answer and stays until closed. A result
+ * with an action and no `expiresAt` stays for `ACTION_TOAST_MS`.
  * Whoever raises one also keeps it in the inbox (`store.keep`), so a failure
  * that left unread is still there to read.
  */
@@ -794,6 +803,7 @@ export const showToast = (
     ...(how.expiresAt === undefined ? {} : { duration: Math.max(0, how.expiresAt - Date.now()) }),
     // A failure stays long enough to be read and can be closed at once; it is
     // kept in the inbox, so leaving is not losing it.
+    ...(message.action && !how.persist && how.expiresAt === undefined ? { duration: ACTION_TOAST_MS, closeButton: true } : {}),
     ...(how.persist ? { duration: how.stay ? Number.POSITIVE_INFINITY : FAILURE_TOAST_MS, closeButton: true } : {}),
     ...(message.body ? { description: message.body } : {}),
     ...(message.action ? { action: { label: message.action.label, onClick: message.action.onSelect } } : {}),

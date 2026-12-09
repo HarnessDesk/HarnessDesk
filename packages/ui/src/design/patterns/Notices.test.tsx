@@ -12,7 +12,7 @@ const { toast } = vi.hoisted(() => {
 })
 vi.mock('../ui/toast', () => ({ toast }))
 
-import { ComposerTail, ComposerNotice, FAILURE_TOAST_MS, InboxList, InboxPanel, NoticeCard, NoticeStrip, showProgress, showToast, type NoticeMessage } from './Notices'
+import { ACTION_TOAST_MS, ComposerTail, ComposerNotice, FAILURE_TOAST_MS, InboxList, InboxPanel, NoticeCard, NoticeStrip, showProgress, showToast, type NoticeMessage } from './Notices'
 
 let host: HTMLDivElement
 let root: Root
@@ -465,7 +465,7 @@ it('the canonical Inbox menu retains a complete title when title-only guidance e
 it('routes a completed Library write through success with its single action and no body', () => {
   const onSelect = vi.fn()
   showToast({ tone: 'success', title: 'Saved 3 skills', action: { label: 'View changes', onSelect } })
-  expect(toast.success).toHaveBeenCalledWith('Saved 3 skills', { action: { label: 'View changes', onClick: onSelect } })
+  expect(toast.success).toHaveBeenCalledWith('Saved 3 skills', { duration: ACTION_TOAST_MS, closeButton: true, action: { label: 'View changes', onClick: onSelect } })
 })
 
 
@@ -490,4 +490,14 @@ it('a failure toast can be closed at once and leaves by itself after about a min
   showToast({ tone: 'danger', title: 'Could not save' }, { persist: true })
   expect(toast.error).toHaveBeenLastCalledWith('Could not save', { duration: FAILURE_TOAST_MS, closeButton: true })
   expect(FAILURE_TOAST_MS).toBe(60_000)
+})
+
+it('a result with Undo stays long enough to be reached, with a ×, unless it names its own deadline', () => {
+  toast.mockClear()
+  const undo = vi.fn()
+  showToast({ tone: 'info', title: 'Archived "Greeting test".', action: { label: 'Undo', onSelect: undo } })
+  expect(toast).toHaveBeenLastCalledWith('Archived "Greeting test".', { duration: ACTION_TOAST_MS, closeButton: true, action: { label: 'Undo', onClick: undo } })
+  expect(ACTION_TOAST_MS).toBe(10_000)
+  showToast({ tone: 'info', title: 'Done' })
+  expect(toast).toHaveBeenLastCalledWith('Done', {})
 })

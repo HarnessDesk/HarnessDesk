@@ -2394,6 +2394,15 @@ How long a failure toast stays up before it leaves on its own. Long enough
 to be read after a glance away, short enough that it is never still there
 an hour later on another page; the inbox keeps what it said.
 
+### `ACTION_TOAST_MS`
+
+`packages/ui/src/design/patterns/Notices.tsx`
+
+How long a result toast that offers something — **Undo**, **Open** — stays
+when it names no deadline of its own. Sonner's four seconds were gone
+before a person looked up from the row they archived, so an Archive
+looked like it did nothing and its Undo was never seen. It also gets a ×.
+
 ### `showToast`
 
 `packages/ui/src/design/patterns/Notices.tsx`
@@ -2402,7 +2411,8 @@ A result, said as a toast: the same message shape, through the registry's
 Sonner so every toast in the app looks the same.
 
 `persist` marks a failure: it gets a × and stays for `FAILURE_TOAST_MS`;
-with `stay` too it waits for an answer and stays until closed.
+with `stay` too it waits for an answer and stays until closed. A result
+with an action and no `expiresAt` stays for `ACTION_TOAST_MS`.
 Whoever raises one also keeps it in the inbox (`store.keep`), so a failure
 that left unread is still there to read.
 
