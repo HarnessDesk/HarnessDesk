@@ -688,6 +688,16 @@ export const PermissionControl = () => {
       : carried
         ? CARRIED_NOTE + ' Settings › New conversations sets a default for every project.'
         : 'New conversations with this agent start on this choice. Settings › New conversations sets it too.'
+  // Whom the setting is for, said once at the top of its menu: the chip never
+  // said whether it moved this chat or every chat (blind test round 24). One
+  // line for the group, not a hint on every row (AGENTS.md rule 9).
+  const scope = first?.id === HOST_APPROVALS_OPTION_ID
+    ? 'This project. Its next chat starts on the same choice.'
+    : live
+      ? 'This chat. New chats in this project start at the same level when it is a careful one.'
+      : carried
+        ? `This chat. ${CARRIED_NOTE}`
+        : 'This chat, and new chats with this agent.'
   // Name and hover both open on "Permissions:", so a chip reading only "Auto"
   // says which setting it is before what it is set to (blind test round 18).
   const what = current && current !== 'Permissions' && meaning ? `Permissions: ${current} — ${meaning}`
@@ -718,8 +728,8 @@ export const PermissionControl = () => {
          panelWidth="wide" icons="none">
           {(close) => (
             <Menu close={close}>
+              <MenuNote>{scope}</MenuNote>
               <StaleDefaultRows stale={stale} />
-              {carried && <MenuNote>{CARRIED_NOTE}</MenuNote>}
               {presets.length > 0 && (
                 <>
                   <MenuLabel>Preset</MenuLabel>

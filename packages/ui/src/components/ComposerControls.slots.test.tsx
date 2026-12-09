@@ -252,6 +252,10 @@ it('says on a running conversation’s chip which level the project’s next con
   const chip = container.querySelector<HTMLButtonElement>('[data-composer-track="permissions"] button')!
   expect(chip.getAttribute('aria-label')).toBe('Permissions: Manual')
   expect(chip.title.split('\n')[1]).toBe('A level no wider than the agent’s default is where this project’s next conversation starts too. Settings › New conversations sets a default for every project.')
+  // The menu opens on whom the setting is for, once, as a note rather than a hint on every row (round 24).
+  act(() => chip.click())
+  const notes = [...document.querySelectorAll('[role="menu"] [data-menu-note]')].map(note => note.textContent)
+  expect(notes[0]).toBe('This chat. New chats in this project start at the same level when it is a careful one.')
 })
 
 it('says in a new chat that its level comes from the project’s last chat', () => {
@@ -265,7 +269,7 @@ it('says in a new chat that its level comes from the project’s last chat', () 
   expect(chip.getAttribute('aria-label')).toBe('Permissions: Ask for everything')
   expect(chip.title.split('\n')[1]).toBe('From your last chat in this project. Settings › New conversations sets a default for every project.')
   act(() => chip.click())
-  expect(document.querySelector('[role="menu"]')?.textContent).toContain('From your last chat in this project.')
+  expect(document.querySelector('[role="menu"]')?.textContent).toContain('This chat. From your last chat in this project.')
 })
 
 it('draws Work in for drafts and leaves its track out of a live conversation', () => {
