@@ -323,7 +323,7 @@ const FlowStartContents = ({ root, disabled, onChange, initial, continues, onSta
         const defaults = defaultSeats.current.get(seat.role) ?? []
         const candidates = seatCandidates.current.get(JSON.stringify([seat.role, seat.index])) ?? seat.plan.candidates
         const selected = seats?.[seat.role]?.[seat.index] ?? seats?.[seat.role]?.[0]
-        return <Field key={`${seat.role}-${seat.index}`} label={`${seat.role}${slots.length > 1 ? ` · Seat ${seat.index + 1}` : ''} · Seat preference`}>
+        return <Field key={`${seat.role}-${seat.index}`} label={`${seat.role}${slots.length > 1 ? ` ${seat.index + 1}` : ''} · Agent`}>
         {control => <NativeSelect {...control} disabled={disabled} value={selected ? JSON.stringify(selected) : ''}
           onChange={event => {
             const candidate = candidates.find(one => JSON.stringify(one.seat) === event.target.value)
@@ -465,8 +465,8 @@ export const FlowPreviewSeats = ({ preview, roster }: {
   readonly preview: FlowPreview
   readonly roster: ReadonlyMap<string, AgentEntry>
 }) => (
-  <section aria-label="Seats this would open">
-    <SectionHead level="label" name={preview.seats.length === 0 ? 'It opens no Agents' : `It opens ${preview.seats.length} ${preview.seats.length === 1 ? 'seat' : 'seats'}`} />
+  <section aria-label="Agents this would start">
+    <SectionHead level="label" name={preview.seats.length === 0 ? 'It starts no agents' : `It starts ${preview.seats.length} ${preview.seats.length === 1 ? 'agent' : 'agents'}`} />
     <Rows>
       {preview.seats.length === 0 && <Row title="This flow names no Agent role" />}
       {preview.seats.map(seat => <SeatPreviewRows key={`${seat.role}-${seat.index}`} seat={seat} name={previewAgentName(preview, seat, roster) ?? 'No Agent'} />)}
@@ -518,7 +518,7 @@ const FlowPreviewNotices = ({ preview, warnings }: {
   readonly warnings: readonly FlowProblem[]
 }) => <>
   {preview.seats.length > 0 && <Note tone="warn">
-    On usage-based pricing, charges include each Agent’s work throughout the Run, beyond opening its Seat.
+    On usage-based pricing, each agent is charged for all its work in this run, not only for starting.
   </Note>}
   {warnings.length > 0 && <Banner tone="warning" title="Worth reading first">
     <NoteList>{warnings.map(one => <li key={`${one.at}-${one.text}`}><ProblemLine problem={one} /></li>)}</NoteList>

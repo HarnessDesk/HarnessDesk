@@ -183,6 +183,33 @@ test('preview has no execution side effects, however many times it is asked', as
   assert.equal(state.counts.previewAgent, 3)
 })
 
+test('every Seat plan is read at once and kept in role order', async () => {
+  const state = rig()
+  state.agentsRoster = [AGENT('writer'), AGENT('reviewer')]
+  const base = state.port.previewAgent
+  let open = 0, widest = 0
+  state.port.previewAgent = async (entry, seats, grant, options) => {
+    open += 1; widest = Math.max(widest, open)
+    // The writer answers last: the order must still be the roles' own.
+    await new Promise(resolve => setTimeout(resolve, entry.id === 'writer' ? 20 : 1))
+    open -= 1
+    return base(entry, seats, grant, options)
+  }
+  const result = await new FlowPreviews(state.port).preview('/repo', `
+version: 2
+name: Write and review
+roles:
+  author: { kind: agent, uses: writer }
+  critic: { kind: agent, uses: reviewer }
+seed: { role: author, title: Write it }
+rules:
+  - { id: review, on: author, when: { every: [done] }, then: { role: critic, title: Review } }
+`, {})
+  // Read one after another, a two-role Flow waited twice for the same agents (blind test, round 10).
+  assert.equal(widest, 2)
+  assert.deepEqual(result.seats.map(seat => seat.role), ['author', 'critic'])
+})
+
 test('preview keeps onRequest in its compiled and frozen Flow document', async () => {
   const previews = new FlowPreviews(rig().port)
   const source = FLOW.replace('kind: check,', 'kind: check, onRequest: true,')

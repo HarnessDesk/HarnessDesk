@@ -405,20 +405,24 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
     store.confirmFrontDoorIndependent(role)
     void runPreview(source, vars)
   }
+  /* The catalogue already holds a saved Flow's steps, so its graph shows at
+     once; the host's preview, which reads every agent's account and models,
+     replaces it when it answers (blind test, round 10: seconds of "Reading Flow…"). */
+  const catalogPolicy = chosen?.kind === 'saved' ? entries?.find(one => one.id === chosen.id && one.origin === chosen.origin)?.policy ?? null : null
   const sharedBriefChecked = !conversationReview || (!initializingChoice && preview?.vars['focus'] === task)
   const startable = sharedBriefChecked && preview !== null && !readingAccounts && !openingProject && !problem && flow !== null && flow.token !== null && compiled?.format === 'agents' && errors.length === 0
   const primary = inputs.find(input => !bound.has(input.id) && input.id !== 'brief')
   const sentenceValid = sentence.trim().length <= 2000 && (primary || context.kind === 'project' ? task.trim().length > 0 : true)
   const startReason = starting ? 'Starting the Team…'
     : openingProject ? 'Opening the project…'
-    : problem ? 'Resolve the shape error first.'
-    : readingAccounts ? 'Reading signed-in runtimes…'
-    : !flow ? 'Reading the shape…'
+    : problem ? 'Fix the Flow’s error first.'
+    : readingAccounts ? 'Checking which agents are signed in…'
+    : !flow ? source ? 'Checking which agents can take each step…' : 'Reading the Flow…'
     : conversationReview && compiled?.format === 'agents' && !inputs.some(input => input.id === 'focus') ? 'The Review Flow does not accept a shared brief.'
     : conversationReview && !sharedBriefChecked && !errors.length ? 'Checking the shared brief…'
     : !sentenceValid ? task.trim() ? 'Keep Done when to 2,000 characters.' : 'Add a task first.'
     : briefReading ? 'Reading the attached brief…'
-    : policyPending || !preview ? 'Checking the seats and inputs…'
+    : policyPending || !preview ? 'Checking the agents and inputs…'
     // The refusal itself, not a pointer to it: the list can sit out of view
     // under a tall plan, and a footer that says "above" sent people looking.
     // Several refusals: the first, and a count of the rest the list holds.
@@ -663,9 +667,9 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
         </Field>
         {!conversationReview && !pickerOpen && (chosen || plainTeam) && <div ref={selectedRef}><SelectedFlow name={plainTeam ? 'Just a Team' : chosen!.name}
           origin={plainTeam || chosen?.origin === 'builtin' ? 'Built in' : chosen?.kind === 'draft' ? 'Draft' : chosen?.origin === 'project' ? project : 'Personal'}
-          policy={compiled?.format === 'agents' ? compiled.flow : undefined} empty={plainTeam}
+          policy={compiled?.format === 'agents' ? compiled.flow : catalogPolicy ?? undefined} empty={plainTeam}
           showGraph={plainTeam || !flow}
-          loading={!plainTeam && initializingChoice && !compiled && !problem}
+          loading={!plainTeam && initializingChoice && !compiled && !catalogPolicy && !problem}
           disabled={locked || policyPending || readingAccounts} onChange={changeFlow} /></div>}
         {!pickerOpen && unlisted !== null && <Banner measure="container" tone="danger" title="These Flows could not be read" actions={recovery(unlisted)}>{unlisted}</Banner>}
         {pickerOpen && <section className={styles.picker} aria-label="Flow" ref={pickerRef} onPointerDownCapture={event => {
@@ -725,13 +729,13 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
           <Fieldset legend="Who does what"><Rows>
             {[...seated].map(id => {
               const name = selectedAgents.get(id)?.name ?? id
-              return <Row key={id} title={name} control={<Checkbox checked disabled aria-label={`Seat ${name}`} />} />
+              return <Row key={id} title={name} control={<Checkbox checked disabled aria-label={`Include ${name}`} />} />
             })}
             {plainAgents.map(agent => {
               const choice = selectedAgents.get(agent.id)
               const checked = !!choice && !choice.changed && choice.project === root && matchesAgentDefinition(agent, choice.expected)
               return <Row key={agent.id} title={agentName(agent)} control={<Checkbox checked={checked} disabled={starting || !agent.digest}
-                aria-label={`Seat ${agentName(agent)}`} onCheckedChange={value => choosePlainAgent(agent, value === true)} />} />
+                aria-label={`Include ${agentName(agent)}`} onCheckedChange={value => choosePlainAgent(agent, value === true)} />} />
             })}
           </Rows>
           {changedAgents.length > 0 && <Note tone="warn">Choose again for {changedAgents.map(([, choice]) => choice.name).join(', ')} or remove the selection.{' '}
@@ -739,7 +743,7 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
           {!plainRoster && <Note>{rosterFailed ? 'Could not read this project’s Agents.' : 'Reading this project’s Agents…'}{' '}
             {rosterFailed && <Button variant="ghost" size="sm" disabled={starting} onClick={() => void refreshPlainAgents()}>Refresh Agents</Button>}</Note>}
           {plainRoster && !plainAgents.length && !pendingAgents.length && !seated.size && <Note>Add work or seat an Agent after this Team is created.</Note>}</Fieldset>
-          <Rows><Row title="Use an isolated checkout" desc="New Seats get retained worktrees, ports and browser profiles." control={<Checkbox checked={isolated} disabled={locked} aria-label="Use an isolated checkout" onCheckedChange={next => { setIsolated(next === true); setPlainDryRun(false) }} />} /></Rows>
+          <Rows><Row title="Use an isolated checkout" desc="Each agent added gets its own worktree, ports and browser profile, kept after the Team ends." control={<Checkbox checked={isolated} disabled={locked} aria-label="Use an isolated checkout" onCheckedChange={next => { setIsolated(next === true); setPlainDryRun(false) }} />} /></Rows>
         </>}
         {(chosen || plainTeam) && <section className={styles.section} aria-label="Completion and dry run">
         <div><Button variant="quiet" size="inline-link" aria-expanded={advancedOpen} aria-controls={advancedId} onClick={() => setAdvancedOpen(open => !open)}><DisclosureChevron open={advancedOpen} size="sm" />Completion and dry run</Button></div>
@@ -748,12 +752,12 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
           {control => <Input {...control} aria-label="Done when · optional" value={sentence} disabled={locked} onChange={event => { setSentence(event.target.value); onDoneChange?.(event.target.value); setPlainDryRun(false) }} />}
         </Field>
         <div><Button variant="secondary" size="sm" disabled={starting || openingProject || policyPending || readingAccounts || (!plainTeam && !source)} onClick={dryRun}>Dry run</Button></div>
-        {!plainTeam && dryRunOpen && compiled?.format === 'agents' && flow && <section aria-label="Dry run"><SectionHead level="label" name="Dry run" />{!preview && <Note role="status">Checking the seats and inputs…</Note>}<FlowPreviewReport preview={flow} flow={compiled.flow} roster={roster} vars={vars} warnings={flow.problems.filter(one => one.level === 'warning')} includeNotices={false} /></section>}
+        {!plainTeam && dryRunOpen && compiled?.format === 'agents' && flow && <section aria-label="Dry run"><SectionHead level="label" name="Dry run" />{!preview && <Note role="status">Checking the agents and inputs…</Note>}<FlowPreviewReport preview={flow} flow={compiled.flow} roster={roster} vars={vars} warnings={flow.problems.filter(one => one.level === 'warning')} includeNotices={false} /></section>}
         {plainTeam && plainDryRun && !selectionProblem && <Note role="status">
           {created
-            ? `${seated.size} already seated · ${pendingAgents.length} left to seat.`
+            ? `${seated.size} already added · ${pendingAgents.length} left to add.`
             : `No fixed steps. The Team opens with a board and chat${selectedAgents.size ? ` and ${selectedAgents.size} selected Agent${selectedAgents.size === 1 ? '' : 's'}` : ''}.`}{' '}
-          {isolated ? 'New Seats use isolated checkouts.' : 'Seats share the project checkout.'}
+          {isolated ? 'Each agent works in its own checkout.' : 'The agents share the project checkout.'}
         </Note>}
         </div></section>}
         {plainTeam && callerProblem && !startProblem && callerProblem !== unlisted && failure(callerProblem)}

@@ -334,20 +334,25 @@ export class FlowPreviews {
         readonly entry: AgentEntry
         readonly plan: SeatPlan
       }[] = []
+      /* Every Seat's plan is read at once, then kept in role order. Each plan
+         reads its candidates' accounts, models and usage, and read one after
+         another a two-role Flow waited twice for the same agents: a New Team
+         dialog sat on "Reading Flow…" for seconds (blind test, round 10). */
+      const pending: Promise<(typeof raw)[number]>[] = []
       for (const role of compiled.document.flow.roles) {
         if (role.kind !== 'agent') continue
         const bindings = compiled.bindings.filter((one) => one.role === role.id).sort((a, b) => a.index - b.index)
         for (const binding of bindings) {
           // The compiler makes a binding only for an entry present in this roster.
           const entry = agents.find(one => one.id === binding.agent.id)!
-          const plan = await this.#port.previewAgent(entry, binding.seats, binding.grant, {
+          pending.push(this.#port.previewAgent(entry, binding.seats, binding.grant, {
             ...(unattended ? { unattended: true } : {}),
             ...(requireHeld ? { requireHeld: true as const } : {}),
             includeCandidateCeilings: true,
-          })
-          raw.push({ role, binding, entry, plan })
+          }).then(plan => ({ role, binding, entry, plan })))
         }
       }
+      raw.push(...await Promise.all(pending))
       const providerCache = new Map<string, Promise<string | null>>()
       const provider = (runtime: string, cwd: string): Promise<string | null> => {
         const key = `${runtime}\u0000${cwd}`

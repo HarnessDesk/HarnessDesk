@@ -42,11 +42,11 @@ export const FlowExample = ({ model, rounds }: FlowExampleProps) => {
       <Button variant="secondary" size="sm" disabled={frame.complete} onClick={() => { setPlaying(false); setSelectedRule(null); setCursor(value => value + 1) }}>Next</Button>
       <Button variant="quiet" size="sm" onClick={() => { setPlaying(false); setCursor(0); setSelectedRule(null) }}>Reset</Button>
     </div>
-    <Note>Local illustration of the declared steps and conditions. No agents or checks run.</Note>
+    <Note>A preview of how this Flow goes. Nothing runs until you start a Team with it.</Note>
     {paths.length > 1 && <Field label="Example path">{control => <NativeSelect {...control} value={pathIndex} onChange={event => { setPathIndex(Number(event.target.value)); setCursor(0); setPlaying(false); setSelectedRule(null) }}>
       {paths.map((one, index) => <option key={index} value={index}>{one.steps.map(id => model.steps.find(step => step.id === id)?.name ?? id).join(' → ')} · {one.rules.map(id => model.rules.find(rule => rule.id === id)?.when ?? id).join('; ')}</option>)}
     </NativeSelect>}</Field>}
-    <Text role="prose" as="p" aria-live="polite">{frame.complete ? path.bounded ? 'Example finished at its illustration limit.' : 'Example finished.' : frame.person ? 'Paused for a person. Next continues the illustration without answering for you.' : reduced ? 'Use Next with reduced motion.' : `Example step: ${model.steps.find(step => step.id === frame.step)?.name ?? frame.step}`}</Text>
+    <Text role="prose" as="p" aria-live="polite">{frame.complete ? path.bounded ? 'Example finished at its preview limit.' : 'Example finished.' : frame.person ? 'Paused for a person. Next continues the preview without answering for you.' : reduced ? 'Use Next with reduced motion.' : `Example step: ${model.steps.find(step => step.id === frame.step)?.name ?? frame.step}`}</Text>
     {inspectedRules.map(one => <Note key={one.id}>{`${model.steps.find(step => step.id === one.on)?.name ?? one.on} → ${model.steps.find(step => step.id === one.to)?.name ?? one.to}: ${one.when}.`}</Note>)}
     <FlowGraph model={model} overlay={frame.overlay} selectedStep={frame.complete ? null : frame.step} selectedRule={rule?.id} onSelectRule={setSelectedRule} listPlacement="summary" />
   </section>

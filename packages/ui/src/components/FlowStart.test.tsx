@@ -115,7 +115,7 @@ it('keeps usage pricing and preview warnings visible while technical Details are
   const details = container.querySelector<HTMLElement>('[data-flow-details]')!
   const toggle = [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.trim() === 'Details')!
   const notices = () => {
-    const cost = [...container.querySelectorAll('[data-slot="note"]')].filter(note => note.textContent?.includes('On usage-based pricing, charges include each Agent’s work throughout the Run, beyond opening its Seat.'))
+    const cost = [...container.querySelectorAll('[data-slot="note"]')].filter(note => note.textContent?.includes('On usage-based pricing, each agent is charged for all its work in this run, not only for starting.'))
     const warnings = [...container.querySelectorAll('[data-slot="alert"]')].filter(banner => banner.textContent?.includes(warning))
     expect(cost).toHaveLength(1)
     expect(warnings).toHaveLength(1)
@@ -142,7 +142,7 @@ it('keeps standalone Flow preview reports cost and warning notices by default', 
   const theStore = store({ entries: [], source: () => '', preview: emptyPreview })
   await act(async () => root.render(<StoreProvider store={theStore}><FlowPreviewReport preview={preview} flow={null}
     warnings={[{ level: 'warning', at: 'roles.fixer', text: warning }]} roster={new Map()} /></StoreProvider>))
-  expect(container.textContent).toContain('On usage-based pricing, charges include each Agent’s work throughout the Run, beyond opening its Seat.')
+  expect(container.textContent).toContain('On usage-based pricing, each agent is charged for all its work in this run, not only for starting.')
   expect(container.textContent).toContain(warning)
 })
 
@@ -189,7 +189,7 @@ it.each(['bound', 'unlisted', 'changed without a binding', 'legacy'] as const)('
   }} /></StoreProvider>))
   const configure = container.querySelector<HTMLButtonElement>('[aria-label="Configure Writes"]')!
   expect(container.querySelector('[data-step="fixer"]')?.textContent).toContain(name)
-  expect(container.querySelector('[aria-label="Seats this would open"]')?.textContent).toContain(`${name} — fixer`)
+  expect(container.querySelector('[aria-label="Agents this would start"]')?.textContent).toContain(`${name} — fixer`)
   await act(async () => configure.click())
   const selected = document.querySelector<HTMLSelectElement>('[aria-label="Instructions for fixer 1"]')!.selectedOptions[0]!
   expect(selected.textContent).toBe(name)

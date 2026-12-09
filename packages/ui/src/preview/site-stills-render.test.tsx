@@ -33,8 +33,8 @@ it('the compact start excerpt keeps the production Brief input and every Seat ca
     expect(brief.rows).toBe(productionBrief.rows)
     expect(brief.value).toBe(productionBrief.value)
     expect(camera.querySelector('input:not([type="file"])')!.getAttribute('value')).toBe(initial.vars.task)
-    const summary = camera.querySelector('[aria-label="Seats this would open"]')!
-    const productionSummary = production.querySelector('[aria-label="Seats this would open"]')!
+    const summary = camera.querySelector('[aria-label="Agents this would start"]')!
+    const productionSummary = production.querySelector('[aria-label="Agents this would start"]')!
     expect(summary.textContent).toBe(productionSummary.textContent)
     expect(summary.querySelectorAll('[data-slot="row"]')).toHaveLength(6)
     expect(summary.textContent).toContain('Implementer — write, isolated')
