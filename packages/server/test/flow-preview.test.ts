@@ -6,7 +6,7 @@ import { join } from 'node:path'
 
 import type { AgentEntry, AttachmentDeclaration, CeilingLevel, FlowSeat, SeatPlan, SeatReason } from '@harnessdesk/protocol'
 
-import { CHANGED_PREVIEW, FlowPreviews, LEGACY_START, agentOnSteps, independenceQuestion, stepsPhrase, type FlowPreviewPort } from '../src/flow-preview.js'
+import { CHANGED_PREVIEW, FlowPreviews, LEGACY_START, agentOnSteps, independenceQuestion, stepNamesOf, stepsPhrase, type FlowPreviewPort } from '../src/flow-preview.js'
 import { rig as consentRig } from './fixtures/intake-consent.js'
 import { AttachmentsPlane } from '../src/attachments/plane.js'
 import { bundleDigest } from '../src/attachments/catalog.js'
@@ -928,6 +928,16 @@ test('the independence question opens on what it decides and names both agents w
   // The same agent on both steps is not named as a pair.
   assert.match(independenceQuestion('reviewer', ['fixer'], 'Claude', false, { checker: 'Claude', checked: 'Claude' }),
     /If you know their models differ, say so/)
+})
+
+test('in a review loop the question names the steps as the cards do, Writes and Reviews (round 23)', () => {
+  const named = stepNamesOf({ seed: { role: 'fixer' }, rules: [{ on: 'reviewer', then: { role: 'fixer' } }] })
+  const text = independenceQuestion('reviewer', ['fixer'], 'Claude', false, { checker: 'Claude', checked: 'Codex' }, named)
+  assert.match(text, /^Should the agent that reviews be a different kind from the agent that writes\? /)
+  assert.match(text, /; if not, choose another agent to review\.$/)
+  assert.doesNotMatch(text, /fixer|reviewer step/)
+  // A flow without the loop keeps the step ids its cards show.
+  assert.equal(stepNamesOf({ seed: { role: 'writer' }, rules: [] }).size, 0)
 })
 
 test('a person’s dry run asks once whether to treat an unreadable reviewer as independent, and nothing starts until they say so', async () => {

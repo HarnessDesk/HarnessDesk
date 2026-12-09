@@ -7532,7 +7532,10 @@ somewhere says so in that control's own line.
 
 ## The independence question asks what it decides — 2026-12-09
 
-*Blind UX round 23.* "Is Claude’s model made by a different company than Codex’s?" read as a quiz about two products, not a choice the person was making, and the tester called it jargon. The question now opens on what the answer decides — "Should the agent on the reviewer step be a different kind from the agent on the fixer step? A second opinion catches more…" — and names both agents where the person answers ("If Claude and Codex use different companies’ models, say so"). The logic, the answers and the confirmed note are unchanged, and every name still comes from the runtime's presentation (rule 8).
+*Blind UX round 23.* "Is Claude’s model made by a different company than Codex’s?" read as a quiz about two products, not a choice the person was making, and the tester called it jargon. The question now opens on what the answer decides — "Should the agent that reviews be a different kind from the agent that writes? A second opinion catches more…" — and names both agents where the person answers ("If Claude and Codex use different companies’ models, say so"). The logic and the confirmed note are unchanged, and every name still comes from the runtime's presentation (rule 8).
+
+- **Steps named as the cards name them.** In a flow whose reviewer sends work back to its first step (Write and review), the cards read **Writes** and **Reviews**, so a question about "the fixer step" named a step no card showed. There the host says "the agent that writes" and "the agent that reviews" (`stepNamesOf`, which reads the rule the cards read); any other flow keeps its step ids, as its cards do.
+- **The answers use the question's word.** The buttons read **Yes, a different kind** and **No, the same kind**, not "company", which the question had stopped opening on.
 
 "Completion and dry run" folds what it holds behind one click, so its explanation is the button's `title`, not a second line (rule 9).
 

@@ -208,17 +208,33 @@ export const independenceQuestion = (
   who: string,
   unknownIsWriter = false,
   names: { readonly checker?: string | null; readonly checked?: string | null } = {},
+  named: StepNames = NO_STEP_NAMES,
 ): string => {
   const checker = names.checker ?? (unknownIsWriter ? null : who)
   const checked = names.checked ?? null
   const pair = checker && checked && checker !== checked
     ? `If ${checker} and ${checked} use different companies’ models, say so`
     : `If you know their models differ, say so`
-  return `Should the agent on the ${role} step be a different kind from ${agentOnSteps(writers)}? `
+  return `Should ${agentOnSteps([role], named)} be a different kind from ${agentOnSteps(writers, named)}? `
     + `A second opinion catches more, but not from a model of the same company. `
     + `${who.charAt(0).toUpperCase()}${who.slice(1)} can run another company’s model, which can’t be read here. `
-    + `${pair}; if not, choose another agent for the ${role} step.`
+    + `${pair}; if not, choose another agent ${named.get(role)?.another ?? `for the ${role} step`}.`
 }
+
+/**
+ * Steps named the way the New Team dialog's cards name them, where a card says
+ * what the step does rather than its id: in a flow whose reviewer sends work
+ * back to the first step, the cards read "Writes" and "Reviews", so a question
+ * about "the fixer step" named a step no card showed (blind test round 23).
+ */
+export type StepNames = ReadonlyMap<string, { readonly agent: string; readonly another: string }>
+const NO_STEP_NAMES: StepNames = new Map()
+
+/** The card names of a flow's steps, when it has a review loop (`FlowStart`'s cards read the same rule). */
+export const stepNamesOf = (flow: { readonly seed: { readonly role: string }; readonly rules: readonly { readonly on: string; readonly then: { readonly role: string } }[] }): StepNames =>
+  flow.rules.some((rule) => rule.on === 'reviewer' && rule.then.role === flow.seed.role)
+    ? new Map([[flow.seed.role, { agent: 'the agent that writes', another: 'to write' }], ['reviewer', { agent: 'the agent that reviews', another: 'to review' }]])
+    : NO_STEP_NAMES
 
 /** The agents on some steps, by name, when every one of them is known: "Codex", "Codex and Cursor". */
 const namesOn = (ids: readonly string[], byRole: ReadonlyMap<string, readonly (string | null)[]>): string | null => {
@@ -240,8 +256,8 @@ export const stepsPhrase = (ids: readonly string[]): string => {
 }
 
 /** The agent (or agents) on those steps: "the agent on the fixer step". */
-export const agentOnSteps = (ids: readonly string[]): string =>
-  `${ids.length > 1 ? 'the agents' : 'the agent'} on ${stepsPhrase(ids)}`
+export const agentOnSteps = (ids: readonly string[], named: StepNames = NO_STEP_NAMES): string =>
+  (ids.length === 1 ? named.get(ids[0]!)?.agent : undefined) ?? `${ids.length > 1 ? 'the agents' : 'the agent'} on ${stepsPhrase(ids)}`
 
 export class FlowPreviews {
   readonly #port: FlowPreviewPort
@@ -449,6 +465,7 @@ export class FlowPreviews {
       const providersByRole = new Map<string, (string | null)[]>()
       /** Who sits on each step, by the agent's own name, for the independence question. */
       const namesByRole = new Map<string, (string | null)[]>()
+      const named = stepNamesOf(compiled.document.flow)
       const asked = new Set<string>()
       const rawByRole = new Map<string, typeof raw>()
       for (const entry of raw) rawByRole.set(entry.role.id, [...(rawByRole.get(entry.role.id) ?? []), entry])
@@ -505,7 +522,7 @@ export class FlowPreviews {
             asked.add(role.id)
             const said = ownName && checked && ownName !== checked
               ? `${ownName}’s model is made by a different company than ${checked}’s`
-              : `${agentOnSteps([role.id])} runs a model from a different company than ${agentOnSteps(writers)}`
+              : `${agentOnSteps([role.id], named)} runs a model from a different company than ${agentOnSteps(writers, named)}`
             problems.push({ level: 'warning', at: `roles.${role.id}`, text: `You said ${said}. They count as independent on your word, because which company runs each model can’t be told here.` })
           }
           if (!canJudgeIndependence && confirmed === null) problems.push({
@@ -513,19 +530,19 @@ export class FlowPreviews {
             at: `roles.${role.id}`,
             text: `Can’t tell which company runs the model behind ${stepsPhrase(writers)} here, so independence is checked when this step is reached.`,
           })
-          else if (!canJudgeIndependence && ask) askOnce(independenceQuestion(role.id, writers, checked ?? agentOnSteps(writers), true, { checker: ownName, checked }))
+          else if (!canJudgeIndependence && ask) askOnce(independenceQuestion(role.id, writers, checked ?? agentOnSteps(writers, named), true, { checker: ownName, checked }, named))
           else if (!canJudgeIndependence) noteConfirmed()
           const knownWriters = new Set<string | null>(writerProviders.length === 0 ? [null] : writerProviders)
           const warned = new Set<string>()
           const warnUnknown = (label: string, name: string) => {
             if (confirmed?.has(role.id)) return noteConfirmed()
-            if (ask) return askOnce(independenceQuestion(role.id, writers, name, false, { checker: name, checked }))
+            if (ask) return askOnce(independenceQuestion(role.id, writers, name, false, { checker: name, checked }, named))
             if (warned.has(label)) return
             warned.add(label)
             problems.push({
               level: 'warning',
               at: `roles.${role.id}`,
-              text: `Can’t tell whether ${label} uses a model from a different company than ${agentOnSteps(writers)}, so independence is checked when this step is reached.`,
+              text: `Can’t tell whether ${label} uses a model from a different company than ${agentOnSteps(writers, named)}, so independence is checked when this step is reached.`,
             })
           }
           const candidates = [...plan.candidates]

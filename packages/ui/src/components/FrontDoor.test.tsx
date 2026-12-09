@@ -312,7 +312,7 @@ it('asks once whether to treat a reviewer as independent and starts only after t
   const refusal = [...document.querySelectorAll('[data-slot="banner"], [role="alert"], section, div')].find(one => one.textContent?.startsWith('One question before it starts'))!
   const plan = document.querySelector('[aria-label="Who does what"]')
   if (plan) expect(refusal.compareDocumentPosition(plan) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-  await act(async () => button('Yes, a different company').click())
+  await act(async () => button('Yes, a different kind').click())
   await settle()
   expect(asked.at(-1)).toEqual(['reviewer'])
   expect(document.body.textContent).not.toContain(question)

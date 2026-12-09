@@ -537,9 +537,9 @@ export const IndependentAnswers = ({ roles, disabled, onAnswer }: {
   return <>{roles.map(role => <Fragment key={role}>
     <Button variant="secondary" disabled={disabled}
       title={`Vouch that the agent on the ${role} step uses a model from a different company than the agent whose work it checks. When the company can’t be told, they never count as independent unless you say so.`}
-      onClick={() => onAnswer(role)}>{roles.length === 1 ? 'Yes, a different company' : `${stepName(role)} uses another company’s model`}</Button>
+      onClick={() => onAnswer(role)}>{roles.length === 1 ? 'Yes, a different kind' : `${stepName(role)} uses another company’s model`}</Button>
     <Button variant="secondary" disabled={disabled} title={`Choose a different agent for the ${role} step, so its model comes from another company.`}
-      onClick={() => chooseAnother(role)}>{roles.length === 1 ? 'No, the same company' : `${stepName(role)} uses the same company’s model`}</Button>
+      onClick={() => chooseAnother(role)}>{roles.length === 1 ? 'No, the same kind' : `${stepName(role)} uses the same company’s model`}</Button>
   </Fragment>)}</>
 }
 

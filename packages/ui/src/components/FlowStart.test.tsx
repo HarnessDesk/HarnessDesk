@@ -528,9 +528,9 @@ it('asks once whether to treat a reviewer as independent, and the answer goes wi
   await act(async () => root.render(<StoreProvider store={theStore}><FlowStart root="/repo" initial={initial} onChange={change} /></StoreProvider>))
   expect(container.textContent).toContain(question)
   expect(change).toHaveBeenLastCalledWith(null)
-  const answer = [...container.querySelectorAll('button')].find(one => one.textContent === 'Yes, a different company')!
+  const answer = [...container.querySelectorAll('button')].find(one => one.textContent === 'Yes, a different kind')!
   // Both answers are offered, and neither looks like the only way on (blind test round 18, G10).
-  const no = [...container.querySelectorAll('button')].find(one => one.textContent === 'No, the same company')!
+  const no = [...container.querySelectorAll('button')].find(one => one.textContent === 'No, the same kind')!
   expect(no).toBeTruthy()
   expect(no.className).toBe(answer.className)
   await act(async () => answer.click())
@@ -1322,7 +1322,7 @@ it('keeps the first confirmation after choosing a Flow with no input fields', as
   await act(async () => root.render(<StoreProvider store={theStore}><FlowStart root="/repo" onChange={change} /></StoreProvider>))
   const select = container.querySelector<HTMLSelectElement>('select[aria-label="Flow"]')!
   await act(async () => { select.value = 'review'; select.dispatchEvent(new Event('change', { bubbles: true })) })
-  const answer = [...container.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === 'Yes, a different company')!
+  const answer = [...container.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === 'Yes, a different kind')!
   await act(async () => answer.click())
   expect(theStore.previewFlow).toHaveBeenLastCalledWith('/repo', 'source', {}, { independent: ['reviewer'] })
   expect(change).toHaveBeenLastCalledWith(expect.objectContaining({ token: 't' }))
@@ -1337,7 +1337,7 @@ it('No moves to the step’s agent and vouches for nothing', async () => {
     <button type="button" data-flow-role="fixer">Configure Writes</button>
     <button type="button" data-flow-role="reviewer">Configure Reviews</button>
   </>))
-  const no = [...container.querySelectorAll('button')].find(one => one.textContent === 'No, the same company')!
+  const no = [...container.querySelectorAll('button')].find(one => one.textContent === 'No, the same kind')!
   await act(async () => no.click())
   expect(onAnswer).not.toHaveBeenCalled()
   expect(document.activeElement?.textContent).toBe('Configure Reviews')
