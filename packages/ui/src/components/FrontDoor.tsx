@@ -630,8 +630,10 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
   return (
     <Dialog title={conversationReview ? 'Request independent review' : 'New Team'} titleAside={<Chip tone="neutral">{project}</Chip>}
       // A chosen Flow ends in its plan: let the dialog reach the window's
-      // bound, so a short window still shows who does what (round 8).
-      size="wide" tall={pickerOpen ? 'available' : chosen ? 'window' : false} onClose={onClose}
+      // bound, so a short window still shows who does what (round 8). Its
+      // question, cost line and agents arrive after the check, so the bound
+      // is taken from the start and the dialog's top never moves (round 22).
+      size="wide" tall={pickerOpen ? 'available' : chosen && !plainTeam ? 'window-reserved' : chosen ? 'window' : false} onClose={onClose}
       footer={<>
         <Button variant="default" aria-describedby={reason ? 'team-start-reason' : undefined} disabled={!canStart} onClick={() => void (plainTeam ? submitPlain() : start())}>{starting ? 'Starting…' : created ? 'Retry unfinished' : conversationReview ? 'Start review' : 'Start Team'}</Button>
         <Button variant="secondary" disabled={starting} onClick={onClose}>Cancel</Button>

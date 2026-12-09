@@ -184,9 +184,12 @@ export const DialogFooter = ({
  * the shared ceiling; `window` keeps the content's own height but lets it
  * grow to the window's bound (`--hd-dialog-max-height`) instead of stopping
  * at 720px — for a form that ends in a drawing, which a short window would
- * otherwise cut off under the footer.
+ * otherwise cut off under the footer. `window-reserved` takes that whole
+ * bound from the first frame, for a form whose sections arrive after it opens:
+ * a centred dialog that grows moves its top edge, and with it everything
+ * under the pointer.
  */
-type DialogHeight = boolean | 'available' | 'window'
+type DialogHeight = boolean | 'available' | 'window' | 'window-reserved'
 
 /**
  * The application dialog pattern: Base UI owns focus, dismissal, stacking,
@@ -211,6 +214,7 @@ export const modalSurfaceClass = (size: keyof typeof DIALOG_WIDTH = 'sm', tall: 
   tall === true && 'h-[min(62vh,560px)] max-h-[min(62vh,560px)]',
   tall === 'available' && 'h-full',
   tall === 'window' && 'max-h-(--hd-dialog-max-height)',
+  tall === 'window-reserved' && 'h-(--hd-dialog-max-height) max-h-(--hd-dialog-max-height)',
 )
 
 export const Dialog = ({

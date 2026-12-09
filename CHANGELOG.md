@@ -7,6 +7,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **New Team no longer jumps as it fills in.** After choosing a Flow, the dialog grew when its question, cost line and agents arrived, and since it is centred its top edge moved up under the pointer. It now takes the window's full height from the moment a Flow is chosen, so its top stays put.
 - **The permission chip says Permissions.** The shield chip read only its value, such as **Auto**, so a person looking for the permission setting tried the chips beside it first. While the composer has room it now reads **Permissions Auto**, with the first word quieter; when the row is tight it goes back to the value alone, after **More** has folded to its mark.
 - **Add says what it commits you to.** Adding an installed agent from a new chat's agent menu, the welcome strip or a conversation's new-chat choices said only **Nothing on this Mac is installed or changed**. It now says that Add puts the agent among your agents here, using its own sign-in, and that nothing is installed.
 - **Committed worktree work no longer asks to be merged.** When an agent committed in a worktree and its turn ended, a card over the composer asked **Merge 1 commit into main?** though nobody had asked to merge. It now says **1 commit is not in main yet.** on one line with a **Merge into main** button and a × to put it away; nothing merges until you press the button.
