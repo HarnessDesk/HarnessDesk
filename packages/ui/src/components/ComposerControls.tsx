@@ -119,10 +119,12 @@ const DRAFT_FOLD_STAGES = [
   ['more', 'folded'], ['context', 'folded'],
   ['more', 'tight'], ['context', 'tight'],
   ['mode', 'folded'], ['mode', 'tight'],
-  ['permissions', 'folded'], ['agent', 'folded'], ['model', 'folded'],
+  // The model's spare place for longer names goes before the agent's name.
+  ['permissions', 'folded'], ['model', 'fitted'], ['agent', 'folded'], ['model', 'folded'],
   ['permissions', 'tight'], ['agent', 'tight'], ['model', 'tight'],
-] as const satisfies readonly (typeof FOLD_STAGES)[number][]
-const foldStages = (layout: string | undefined) => layout === 'live' ? FOLD_STAGES : DRAFT_FOLD_STAGES
+] as const satisfies readonly (readonly [(typeof FOLD_STAGES)[number][0], 'folded' | 'tight' | 'fitted'])[]
+type FoldStage = readonly [(typeof FOLD_STAGES)[number][0], 'folded' | 'tight' | 'fitted']
+const foldStages = (layout: string | undefined): readonly FoldStage[] => layout === 'live' ? FOLD_STAGES : DRAFT_FOLD_STAGES
 type FoldableTrack = (typeof FOLD_STAGES)[number][0]
 type ToolbarTrack = FoldableTrack | 'work-in'
 /** How many of `FOLD_STAGES` apply. */
@@ -177,6 +179,14 @@ const toolbarStepper = (toolbar: HTMLElement): ((width: number) => ToolbarStep) 
         width -= Math.max(0, word.getBoundingClientRect().width - floor)
     }
     track.style.flexShrink = previousShrink
+    if (trackName === 'model') {
+      // What the model's words take, without the place kept for longer names.
+      // A fitted track measures only that; its full place stays as last read.
+      const words = document.createRange()
+      words.selectNodeContents(track)
+      measuredWidths.set('model-fitted', Math.min(width, words.getBoundingClientRect().width))
+      if (track.hasAttribute('data-fitted')) continue
+    }
     measuredWidths.set(trackName, width)
   }
   wideTrackMeasurements.set(toolbar, measuredWidths)
@@ -208,7 +218,9 @@ const toolbarStepper = (toolbar: HTMLElement): ((width: number) => ToolbarStep) 
     let step = 0
     for (const [track, size] of foldStages(layout)) {
       if (width >= total(widths)) break
-      if (widths.has(track)) widths.set(track, sized(track, size) ?? sized(track, 'folded') ?? widths.get(track)!)
+      if (widths.has(track)) widths.set(track, size === 'fitted'
+        ? Math.min(widths.get(track)!, measuredWidths.get(`${track}-fitted`) || widths.get(track)!)
+        : sized(track, size) ?? sized(track, 'folded') ?? widths.get(track)!)
       step += 1
     }
     return step
@@ -226,6 +238,7 @@ export const useNarrowToolbar = (name: ToolbarTrack): {
   ref: (node: HTMLSpanElement | null) => void
   folded: boolean
   tight: boolean
+  fitted: boolean
 } => {
   const menu = useContext(OptionMenuContext)
   const layout = useActiveSession() ? 'live' : 'draft'
@@ -265,7 +278,7 @@ export const useNarrowToolbar = (name: ToolbarTrack): {
     }
   }, [toolbar, layout])
   const applied = menu ? [] : foldStages(layout).slice(0, step).filter(([track]) => track === name)
-  return { ref, folded: applied.length > 0, tight: applied.some(([, size]) => size === 'tight') }
+  return { ref, folded: applied.some(([, size]) => size !== 'fitted'), tight: applied.some(([, size]) => size === 'tight'), fitted: applied.some(([, size]) => size === 'fitted') }
 }
 
 /** A control's wrapper: no box of its own, just a way to reach the toolbar. */
@@ -643,7 +656,7 @@ export const ModelControl = () => {
   const store = useStore()
   const key = useSessionKey()
   const snapshot = useSnapshot()
-  const { ref, folded, tight } = useNarrowToolbar('model')
+  const { ref, folded, tight, fitted } = useNarrowToolbar('model')
   const session = useActiveSession()
   const agent = brandForRuntime(useRuntime())
   const all = useComposerOptions()
@@ -695,7 +708,7 @@ export const ModelControl = () => {
       ? `${agentName ?? 'The runtime'} is starting. Its models appear here when it is ready.`
       : `Reading the models ${agentName ?? 'the runtime'} offers…`
     return (
-      <OptionTrack name="model" folded={folded} tight={tight} contentSized={!folded && !tight}>
+      <OptionTrack name="model" folded={folded} tight={tight} contentSized={!folded && !tight} fitted={fitted}>
         <InToolbar refer={ref}>
           {dialog}
           <OptionPopover
@@ -770,7 +783,7 @@ export const ModelControl = () => {
   }
 
   return (
-    <OptionTrack name="model" folded={folded} tight={tight} contentSized={!folded && !tight}>
+    <OptionTrack name="model" folded={folded} tight={tight} contentSized={!folded && !tight} fitted={fitted}>
       <InToolbar refer={ref}>
         {dialog}
         <OptionPopover

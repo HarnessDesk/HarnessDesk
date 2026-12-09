@@ -52,7 +52,7 @@ const foldStages = {
     ['more', 'folded'], ['context', 'folded'],
     ['more', 'tight'], ['context', 'tight'],
     ['mode', 'folded'], ['mode', 'tight'],
-    ['permissions', 'folded'], ['agent', 'folded'], ['model', 'folded'],
+    ['permissions', 'folded'], ['model', 'fitted'], ['agent', 'folded'], ['model', 'folded'],
     ['permissions', 'tight'], ['agent', 'tight'], ['model', 'tight'],
   ],
 } as const
@@ -71,6 +71,8 @@ const foldThreshold = (target: string, size: 'folded' | 'tight' = 'folded', with
   for (const [track, stage] of foldStages[layout]) {
     const threshold = [...widths.values()].reduce((sum, one) => sum + one, gaps)
     if (track === target && stage === size) return threshold
+    // jsdom draws no words, so a fitted model keeps the place it had.
+    if (stage === 'fitted') continue
     if (widths.has(track)) widths.set(track, tokenValue(`--hd-composer-track-${track}-${stage}`))
   }
   throw new Error(`No fold step for ${target}`)
@@ -462,4 +464,32 @@ it('uses the measured width of a content-sized model before folding draft labels
   resize(1000)
   resize(foldThreshold('mode') - 1)
   expect(container.querySelector('[data-composer-track="mode"]')?.hasAttribute('data-folded')).toBe(false)
+})
+
+it('in a new conversation, gives up the model\'s spare place before any name folds', () => {
+  draw(1000)
+  const modelTrack = container.querySelector<HTMLElement>('[data-composer-track="model"]')!
+  modelTrack.getBoundingClientRect = () => ({ width: 160 } as DOMRect)
+  const words = vi.spyOn(Range.prototype, 'getBoundingClientRect').mockReturnValue({ width: 60 } as DOMRect)
+  try {
+    resize(1000)
+    const firstWidth = (attribute: string): number => {
+      for (let at = 1000; at > 200; at -= 1) {
+        resize(at)
+        if (modelTrack.hasAttribute(attribute)) return at
+      }
+      throw new Error(`the model never took ${attribute}`)
+    }
+    const fitted = firstWidth('data-fitted')
+    resize(1000)
+    const folded = firstWidth('data-folded')
+    // The agent's name (112 to 48) folds between the two, so the model keeps
+    // its words for its own 100 spare pixels plus the agent's 64.
+    expect(fitted - folded).toBeGreaterThanOrEqual(100)
+    resize(fitted)
+    expect(modelTrack.hasAttribute('data-folded')).toBe(false)
+    expect(modelTrack.textContent).toMatch(/\w/)
+  } finally {
+    words.mockRestore()
+  }
 })

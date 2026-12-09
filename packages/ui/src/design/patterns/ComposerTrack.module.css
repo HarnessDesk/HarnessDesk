@@ -64,6 +64,13 @@
   justify-content: flex-end;
 }
 
+/* Short of room in a new conversation, that spare place goes before the
+   agent's name does: the agent is the choice being made there, and empty
+   room beside a short model name tells nobody anything. */
+.trackModel.trackContentSized[data-fitted] {
+  min-width: 0;
+}
+
 /* Only the folder name is allowed to yield its content-sized width. */
 .trackShrinkable {
   flex: 0 1 auto;
