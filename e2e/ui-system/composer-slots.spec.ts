@@ -198,7 +198,9 @@ test('composer slots keep their order and fit across agent shapes', async ({ pag
   // the pointer between the two (blind test round 8). The folder's name
   // yields instead: the model keeps its words and its place across the switch.
   const switchCase = page.locator('[data-layout-switch-case]')
-  const modelPlace = () => switchCase.locator('[data-composer-track="model"]').evaluate(node => Math.round(node.getBoundingClientRect().left))
+  // Where the model's picker is drawn: its track may give up spare room in a
+  // new conversation, but the picker itself stays at the track's end.
+  const modelPlace = () => switchCase.locator('[data-composer-track="model"] button').first().evaluate(node => Math.round(node.getBoundingClientRect().left))
   const switchOverflows = () => switchCase.locator('[data-slot="composer-tools"]').evaluate(node => node.scrollWidth > node.clientWidth)
   await expect.poll(() => switchCaseModelFolded(page)).toBe(false)
   expect(await switchOverflows()).toBe(false)

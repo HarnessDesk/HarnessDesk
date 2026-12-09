@@ -736,7 +736,7 @@ export const ModelControl = () => {
         <InToolbar refer={ref}>
           {dialog}
           <OptionPopover
-            fullWidth
+            fullWidth={folded || tight}
             tightTrigger={tight}
             title={`${known ? `${known.displayName} · ` : ''}Model and reasoning — ${waitingFor}`}
             drop="up"
@@ -819,8 +819,12 @@ export const ModelControl = () => {
     <OptionTrack name="model" folded={folded} tight={tight} contentSized={!folded && !tight} fitted={fitted}>
       <InToolbar refer={ref}>
         {dialog}
+        {/* With its words showing, the picker is only as wide as they are and
+            sits at the end of the model's place, beside Send, so the words
+            stay where they were when that place widens or narrows: when a
+            new conversation starts, or the agent names its model. */}
         <OptionPopover
-          fullWidth
+          fullWidth={folded || tight}
           tightTrigger={tight}
           /* Narrow, the words go to the hover text — and so, with nothing else
              to name the trigger, to its accessible name. */
