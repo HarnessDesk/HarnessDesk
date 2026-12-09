@@ -94,3 +94,54 @@ test('a client cannot open a conversation with a grant or the narrowed flag: the
     }
   }
 })
+
+test('allowsWrite, allowsLevel and allowsDelegate refuse what a narrowed grant does not list, and allow what it does', () => {
+  const folders = grant({ write: ['/w', '/x/y'] })
+  assert.equal(allowsWrite(folders, '/w'), true)
+  assert.equal(allowsWrite(folders, '/w/src/a.ts'), true)
+  assert.equal(allowsWrite(folders, '/x/y/z'), true)
+  assert.equal(allowsWrite(folders, '/w2/c'), false)
+  assert.equal(allowsWrite(folders, '/x'), false)
+  assert.equal(allowsWrite(grant({ write: [] }), '/w'), false)
+  assert.deepEqual(CEILING_LEVELS.filter((level) => allowsLevel(grantOfCeiling('edit'), level)), ['read', 'edit'])
+  assert.deepEqual(CEILING_LEVELS.filter((level) => allowsLevel(NO_LIMITS, level)), [...CEILING_LEVELS])
+  assert.equal(allowsDelegate(grant({ delegate: ['reviewer'] }), 'reviewer'), true)
+  assert.equal(allowsDelegate(grant({ delegate: ['reviewer'] }), 'lander'), false)
+  assert.equal(allowsDelegate(grant({ delegate: [] }), 'reviewer'), false)
+})
+
+test('within takes absolute paths on both sides: a relative candidate or an empty root is inside nothing', () => {
+  assert.equal(within('relative', '/'), false)
+  assert.equal(within('/w', ''), false)
+})
+
+test('a trailing slash on a root is the same folder', () => {
+  assert.equal(within('/w/a', '/w/'), true)
+})
+
+test('parseGrant refuses a bad read word, an empty or oversized agent id, an oversized path, and null', () => {
+  assert.equal(parseGrant({ ...NO_LIMITS, read: 'admin' }), null)
+  assert.equal(parseGrant({ ...NO_LIMITS, delegate: [''] }), null)
+  assert.equal(parseGrant({ ...NO_LIMITS, delegate: ['a'.repeat(201)] }), null)
+  assert.equal(parseGrant({ ...NO_LIMITS, write: [`/${'a'.repeat(4096)}`] }), null)
+  assert.equal(parseGrant(null), null)
+})
+
+test('UNREADABLE_GRANT is the narrowest grant there is', () => {
+  assert.equal(UNREADABLE_GRANT.level, 'read')
+  assert.deepEqual(UNREADABLE_GRANT.write, [])
+  assert.equal(UNREADABLE_GRANT.read, 'write')
+  assert.deepEqual(UNREADABLE_GRANT.delegate, [])
+})
+
+test('meet is the same either way round for lists of two, and hands back one canonical order', () => {
+  const a = grant({ delegate: ['reviewer', 'lander'], write: ['/w', '/x'] })
+  const b = grant({ delegate: ['lander', 'reviewer'], write: ['/x', '/w'] })
+  assert.deepEqual(meet(a, b), meet(b, a))
+  assert.deepEqual(meet(a, b).delegate, ['lander', 'reviewer'])
+})
+
+test('the shared no-limits grant and the lists a grant hands out are frozen, so no caller widens them in place', () => {
+  assert.equal(Object.isFrozen(NO_LIMITS), true)
+  assert.equal(Object.isFrozen(meet(grant({ write: ['/w'] }), NO_LIMITS).write), true)
+})
