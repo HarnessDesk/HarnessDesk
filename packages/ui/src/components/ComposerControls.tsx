@@ -1436,7 +1436,8 @@ export const AgentControl = () => {
               ? `Seated as ${seated.name ?? 'an Agent'} on ${seat}`
               : session
                 ? `This conversation is with ${owner.presentation.name}`
-                : 'Which runtime starts this conversation'}
+                // The chip's word is a name and may be cut; the hover gives it whole.
+                : `${brandOf(owner.presentation.name)} — Which runtime starts this conversation`}
           drop="up"
           align="left"
           label={

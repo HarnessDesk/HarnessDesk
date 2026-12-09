@@ -7,6 +7,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **A new chat's agent chip gives the agent's whole name on hover.** The chip shows the agent's name in a fixed place, so a long one is cut short, and its hover said only **Which runtime starts this conversation**. The hover now begins with the agent's name.
 - **The model's name stays put when a new conversation starts.** In a narrow composer the model picker filled the place it keeps for longer names with its name at the left, and that place is narrower in a new conversation than once it starts, so the model's name jumped sideways under the pointer the moment you sent. The picker is now only as wide as its name and sits at the end of that place, beside Send.
 - **Each phone's apps switch says which phone it lets in.** Settings › Mobile had **Use this computer's apps from a phone** for the computer and, below it, a switch per phone that also read as **Use apps**, so the two were easy to mix up. Each phone's switch now reads **Let** *the phone’s name* **use apps**.
 - **Settings › Mobile has one way to turn Mobile on.** With Mobile off, the page offered both the **Enable Mobile** switch and a **Turn on Mobile and show code** button, which did the same thing. The button is gone: turning on **Enable Mobile** with no phone paired yet now shows the pairing code at once, and with a phone already paired it just brings that phone back.

@@ -92,11 +92,19 @@ const openFrame = async (page: Page, query: string, theme: 'light' | 'dark', wid
     const names = new Set(['work-in', 'agent'])
     const clipped = geometry.labels.filter(label => label.clipped)
     expect(clipped.filter(label => !names.has(label.track!)), `only names may truncate at ${width}px in ${theme}: ${JSON.stringify(geometry)}`).toEqual([])
+    const agentButton = toolbar.locator('[data-composer-track="agent"] button').first()
     if (clipped.some(label => label.track === 'agent')) {
-      await expect(toolbar.locator('[data-composer-track="agent"] button').first()).toHaveAccessibleName(/Storefront catalogue review and checkout diagnostics/)
+      await expect(agentButton).toHaveAccessibleName(/Storefront catalogue review and checkout diagnostics/)
+      await expect(agentButton).toHaveAttribute('title', /^Storefront catalogue review and checkout diagnostics — /)
     }
     if (width === 1280) {
       expect(clipped.filter(label => label.track === 'work-in'), `the folder name is whole at ${width}px in ${theme}`).toEqual([])
+      // At 1280 the agent is named, never folded to its mark. This fixture's
+      // name is 52 letters in the agent's fixed 112px place, so it cannot be
+      // whole here: its words keep most of that place and the hover gives the rest.
+      const agent = geometry.labels.find(label => label.track === 'agent')
+      expect(agent, `the agent is named at ${width}px in ${theme}`).toBeDefined()
+      expect(agent!.labelWidth, `the agent name keeps most of its place at ${width}px in ${theme}`).toBeGreaterThanOrEqual(agent!.trackWidth / 2)
     }
     if (width === 720) {
       expect(geometry.folded.filter(track => track.hasVisibleWords), `folded controls should be icon-only at ${width}px in ${theme}`).toEqual([])

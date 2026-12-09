@@ -78,7 +78,7 @@ it('keeps an unavailable agent on one line with a hover explanation and does not
   })
 
   const trigger = document.querySelector<HTMLButtonElement>(
-    'button[title="Which runtime starts this conversation"]',
+    'button[title$=" — Which runtime starts this conversation"]',
   )
   expect(trigger).not.toBeNull()
   click(trigger!)
@@ -332,7 +332,7 @@ it('offers an agent installed on this Mac in the draft picker, and one Add start
   } as unknown as AppStore
 
   act(() => root.render(<StoreProvider store={store}><AgentControl /></StoreProvider>))
-  click(document.querySelector<HTMLButtonElement>('button[title="Which runtime starts this conversation"]')!)
+  click(document.querySelector<HTMLButtonElement>('button[title$=" — Which runtime starts this conversation"]')!)
   await act(async () => { await Promise.resolve(); await new Promise(resolve => setTimeout(resolve, 0)) })
 
   expect(document.body.textContent).toContain('Installed on this Mac')
@@ -367,7 +367,7 @@ it('leaves the draft on its agent and offers Add again when adding fails', async
   } as unknown as AppStore
 
   act(() => root.render(<StoreProvider store={store}><AgentControl /></StoreProvider>))
-  click(document.querySelector<HTMLButtonElement>('button[title="Which runtime starts this conversation"]')!)
+  click(document.querySelector<HTMLButtonElement>('button[title$=" — Which runtime starts this conversation"]')!)
   await act(async () => { await Promise.resolve(); await new Promise(resolve => setTimeout(resolve, 0)) })
   const offer = () => [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
     .find(row => row.querySelector('[data-menu-label]')?.textContent === 'Other')

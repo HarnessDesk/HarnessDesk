@@ -121,7 +121,7 @@ it('offers a way to add a runtime when only one is set up, instead of a dead end
       </ShellProvider>
     </StoreProvider>,
   ))
-  const trigger = container.querySelector<HTMLButtonElement>('button[title="Which runtime starts this conversation"]')
+  const trigger = container.querySelector<HTMLButtonElement>('button[title$=" — Which runtime starts this conversation"]')
   expect(trigger).not.toBeNull()
   expect(trigger?.getAttribute('aria-disabled')).not.toBe('true')
   expect(trigger?.textContent).toContain('Agent One')
