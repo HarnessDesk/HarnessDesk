@@ -511,9 +511,9 @@ it('previews the recorded source and inputs without reading the current catalogu
 // #2316: an unreadable provider is never independent on its own, so the dry run asks once,
 // and the answer goes with the next dry run (and its token), never with the start request.
 it('asks once whether to treat a reviewer as independent, and the answer goes with the dry run', async () => {
-  const question = 'Does the agent doing reviewer run a model from a different company than the agent doing fixer? The reviewer step catches what fixer missed, and a model from the same company tends to miss the same things. The agent doing fixer can run another company’s model, so which one can’t be read here. If you know they differ, say so; if not, choose a different agent for reviewer. The Team starts once you answer.'
+  const question = 'Does the agent on the reviewer step run a model from a different company than the agent on the fixer step? The reviewer step catches what the fixer step missed, and a model from the same company tends to miss the same things. The agent on the fixer step can run another company’s model, so which one can’t be read here. If you know they differ, say so; if not, choose a different agent for the reviewer step. The Team starts once you answer.'
   const theStore = store({ entries: [], source: () => '', preview: (_source, options) => options?.independent?.includes('reviewer')
-    ? { ...emptyPreview(), problems: [{ level: 'warning', at: 'roles.reviewer', text: 'You said reviewer runs a model from a different company than fixer. They count as independent on your word, because which company runs each model can’t be told here.' }] }
+    ? { ...emptyPreview(), problems: [{ level: 'warning', at: 'roles.reviewer', text: 'You said the agent on the reviewer step runs a model from a different company than the agent on the fixer step. They count as independent on your word, because which company runs each model can’t be told here.' }] }
     : { ...emptyPreview(), token: null, problems: [{ level: 'error', at: 'roles.reviewer', text: question, confirm: { kind: 'independent', role: 'reviewer' } }] } })
   const initial = { source: 'saved', vars: {}, seats: {}, attended: true }
   const change = vi.fn()
@@ -524,7 +524,7 @@ it('asks once whether to treat a reviewer as independent, and the answer goes wi
   await act(async () => answer.click())
   expect(theStore.previewFlow).toHaveBeenLastCalledWith('/repo', 'saved', {}, { seats: {}, attended: true, independent: ['reviewer'] })
   expect(container.textContent).not.toContain(question)
-  expect(container.textContent).toContain('You said reviewer runs a model from a different company than fixer')
+  expect(container.textContent).toContain('You said the agent on the reviewer step runs a model from a different company than the agent on the fixer step')
   expect(change).toHaveBeenLastCalledWith({ source: 'saved', vars: {}, token: 't', seats: {}, attended: true })
 })
 
@@ -660,7 +660,7 @@ it('renders provider warnings, held-ceiling refusals, and additional provider re
       ],
     } as SeatPlan,
   }
-  const warning = 'You said reviewer runs a model from a different company than fixer. They count as independent on your word, because which company runs each model can’t be told here.'
+  const warning = 'You said the agent on the reviewer step runs a model from a different company than the agent on the fixer step. They count as independent on your word, because which company runs each model can’t be told here.'
   const preview: FlowPreview = { ...emptyPreview(), seats: [reviewer], problems: [{ level: 'warning', at: 'roles.reviewer', text: warning }] }
   const theStore = store({
     entries: [ENTRY('fix')], agents: [AGENT('reviewer', 'Reviewer')],

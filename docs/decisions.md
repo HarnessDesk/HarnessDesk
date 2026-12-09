@@ -6819,6 +6819,8 @@ Asking is the caller's to opt into: the dialogs send `independent` on every dry 
 
 *Round 16 (2026-12-09).* "Provider" read as the agent's maker: a tester looking at Claude beside Codex could not see why they were asked, and the answer **They use different providers** seemed already known. The question now opens on what the person decides, about the model's company ("Does Claude run a model from a different company than the agent doing fixer?"), says an agent can run another company's model, and the answer is **Yes, a different company**. The rule and the token are unchanged.
 
+*Round 17 (2026-12-09).* A step id is a noun ("fixer") or a verb ("implement"), never a phrase, so "the agent doing fixer" read as garbled. Every sentence that composes a step id now names it as a step ("the agent on the fixer step", "the writer and fixer steps"), through one helper in `flow-preview.ts`.
+
 Rejected: treating two different runtimes on different model families as independent when a provider is unreadable (a runtime's name decides nothing here, and a gateway can route either anywhere), and asking at the step instead of at the start (the writer's work is already paid for by then).
 
 

@@ -31,7 +31,7 @@ test('New Team asks plainly and keeps who does what in view at 1280×840', async
 
   await answer.click()
   const warning = page.locator('[data-slot="alert"]').filter({ hasText: 'Worth reading first' })
-  await expect(warning).toContainText('You said reviewer runs a model from a different company than fixer.')
+  await expect(warning).toContainText('You said the agent on the reviewer step runs a model from a different company than the agent on the fixer step.')
   await expect(page.getByRole('dialog')).not.toContainText('roles.reviewer')
   await expect(page.getByRole('button', { name: 'Start Team', exact: true })).toBeEnabled()
   await cardsInView()

@@ -195,11 +195,26 @@ const commandsOf = (root: string, compiled: CompiledFlow): FlowPreview['commands
  * company's model. `who` is the agent whose model can't be read — its own
  * name, from its presentation, or "the agent doing <step>".
  */
-const independenceQuestion = (role: string, writers: string, who: string, unknownIsWriter = false): string =>
-  `Does ${unknownIsWriter ? `the agent doing ${role}` : who} run a model from a different company than the agent doing ${writers}? `
-  + `The ${role} step catches what ${writers} missed, and a model from the same company tends to miss the same things. `
+export const independenceQuestion = (role: string, writers: readonly string[], who: string, unknownIsWriter = false): string =>
+  `Does ${unknownIsWriter ? agentOnSteps([role]) : who} run a model from a different company than ${agentOnSteps(writers)}? `
+  + `The ${role} step catches what ${stepsPhrase(writers)} missed, and a model from the same company tends to miss the same things. `
   + `${who.charAt(0).toUpperCase()}${who.slice(1)} can run another company’s model, so which one can’t be read here. `
-  + `If you know they differ, say so; if not, choose a different agent for ${role}. The Team starts once you answer.`
+  + `If you know they differ, say so; if not, choose a different agent for the ${role} step. The Team starts once you answer.`
+
+/**
+ * A step's id is a noun ("writer", "fixer") or a verb ("implement"), never a
+ * phrase that fits a sentence by itself: "the agent doing fixer" was what
+ * the New Team dialog read (blind test round 17). A sentence names the step
+ * as a step — "the fixer step", "the writer and fixer steps".
+ */
+export const stepsPhrase = (ids: readonly string[]): string => {
+  if (ids.length <= 1) return `the ${ids[0] ?? 'earlier'} step`
+  return `the ${ids.slice(0, -1).join(', ')} and ${ids[ids.length - 1]} steps`
+}
+
+/** The agent (or agents) on those steps: "the agent on the fixer step". */
+export const agentOnSteps = (ids: readonly string[]): string =>
+  `${ids.length > 1 ? 'the agents' : 'the agent'} on ${stepsPhrase(ids)}`
 
 export class FlowPreviews {
   readonly #port: FlowPreviewPort
@@ -444,7 +459,7 @@ export class FlowPreviews {
           // independence decision when this role is reached; the preview warns
           // rather than refusing a start it cannot judge.
           const canJudgeIndependence = writerProviders.some((one) => one !== null)
-          const writers = role.independentOf.join(', ')
+          const writers = role.independentOf
           // A person's dry run asks once whether to treat the unknown as
           // independent; the role is then confirmed for the run's life.
           const ask = confirmed !== null && !confirmed.has(role.id)
@@ -457,14 +472,14 @@ export class FlowPreviews {
           const noteConfirmed = (): void => {
             if (asked.has(role.id)) return
             asked.add(role.id)
-            problems.push({ level: 'warning', at: `roles.${role.id}`, text: `You said ${role.id} runs a model from a different company than ${writers}. They count as independent on your word, because which company runs each model can’t be told here.` })
+            problems.push({ level: 'warning', at: `roles.${role.id}`, text: `You said ${agentOnSteps([role.id])} runs a model from a different company than ${agentOnSteps(writers)}. They count as independent on your word, because which company runs each model can’t be told here.` })
           }
           if (!canJudgeIndependence && confirmed === null) problems.push({
             level: 'warning',
             at: `roles.${role.id}`,
-            text: `Can’t tell which company runs the model behind ${writers} here, so independence is checked when this step is reached.`,
+            text: `Can’t tell which company runs the model behind ${stepsPhrase(writers)} here, so independence is checked when this step is reached.`,
           })
-          else if (!canJudgeIndependence && ask) askOnce(independenceQuestion(role.id, writers, `the agent doing ${writers}`, true))
+          else if (!canJudgeIndependence && ask) askOnce(independenceQuestion(role.id, writers, agentOnSteps(writers), true))
           else if (!canJudgeIndependence) noteConfirmed()
           const knownWriters = new Set<string | null>(writerProviders.length === 0 ? [null] : writerProviders)
           const warned = new Set<string>()
@@ -476,7 +491,7 @@ export class FlowPreviews {
             problems.push({
               level: 'warning',
               at: `roles.${role.id}`,
-              text: `Can’t tell whether ${label} uses a model from a different company than ${writers}, so independence is checked when this step is reached.`,
+              text: `Can’t tell whether ${label} uses a model from a different company than ${agentOnSteps(writers)}, so independence is checked when this step is reached.`,
             })
           }
           const candidates = [...plan.candidates]

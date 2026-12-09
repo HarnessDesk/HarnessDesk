@@ -526,7 +526,7 @@ export const IndependentAnswers = ({ roles, disabled, onAnswer }: {
   readonly disabled?: boolean
   readonly onAnswer: (role: string) => void
 }) => <>{roles.map(role => <Button key={role} variant="secondary" disabled={disabled}
-  title={`Vouch that ${role} uses a model from a different company than the agent whose work it checks. When the company can’t be told, they never count as independent unless you say so.`}
+  title={`Vouch that the agent on the ${role} step uses a model from a different company than the agent whose work it checks. When the company can’t be told, they never count as independent unless you say so.`}
   onClick={() => onAnswer(role)}>{roles.length === 1 ? 'Yes, a different company' : `${stepName(role)} uses another company’s model`}</Button>)}</>
 
 /** Facts that qualify starting a Run stay visible even when its technical report is folded. */
