@@ -132,7 +132,7 @@
 --hd-composer-track-mode-folded = 48px
 --hd-composer-track-mode-tight = 24px
 --hd-composer-track-mode-wide = 68px
---hd-composer-track-model = 160px
+--hd-composer-track-model = 176px
 --hd-composer-track-model-folded = 48px
 --hd-composer-track-model-tight = 24px
 --hd-composer-track-more = 80px
@@ -748,7 +748,7 @@
 --hd-composer-track-mode-folded = 48px
 --hd-composer-track-mode-tight = 24px
 --hd-composer-track-mode-wide = 68px
---hd-composer-track-model = 160px
+--hd-composer-track-model = 176px
 --hd-composer-track-model-folded = 48px
 --hd-composer-track-model-tight = 24px
 --hd-composer-track-more = 80px
@@ -1365,7 +1365,7 @@
 --hd-composer-track-mode-folded = 48px
 --hd-composer-track-mode-tight = 24px
 --hd-composer-track-mode-wide = 68px
---hd-composer-track-model = 160px
+--hd-composer-track-model = 176px
 --hd-composer-track-model-folded = 48px
 --hd-composer-track-model-tight = 24px
 --hd-composer-track-more = 80px
@@ -1986,7 +1986,7 @@
 --hd-composer-track-mode-folded = 48px
 --hd-composer-track-mode-tight = 24px
 --hd-composer-track-mode-wide = 68px
---hd-composer-track-model = 160px
+--hd-composer-track-model = 176px
 --hd-composer-track-model-folded = 48px
 --hd-composer-track-model-tight = 24px
 --hd-composer-track-more = 80px

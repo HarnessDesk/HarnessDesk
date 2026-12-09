@@ -53,6 +53,17 @@
   flex: 0 0 auto;
 }
 
+/* The model's words change with the agent and with what it reports as it
+   starts ("Sonnet 5.5", then "Default (recommended)"). Sized to them alone,
+   the row on its left moved each time: in a full row the folder's name gave
+   way, and every control after it slid under the pointer (blind test round
+   13). The model keeps a fixed place for the usual names, drawn at its end
+   beside Send; only a longer name widens it. */
+.trackModel.trackContentSized {
+  min-width: var(--hd-composer-track-model);
+  justify-content: flex-end;
+}
+
 /* Only the folder name is allowed to yield its content-sized width. */
 .trackShrinkable {
   flex: 0 1 auto;
