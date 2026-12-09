@@ -209,14 +209,14 @@ describe('the Dashboard first body row lists views', () => {
     store.subscribe = listener => { listeners.add(listener); return () => listeners.delete(listener) }
     store.ledger = vi.fn(async () => (snapshot.scan?.finishedAt ? read : empty) as never)
     await render('overview', store)
-    expect(host.textContent).toContain('Reading transcripts…')
+    expect(host.textContent).toContain('Reading transcripts for the first time…')
     expect(host.textContent).not.toContain('$0')
     await act(async () => {
       snapshot = { ...snapshot, scan: { ...snapshot.scan!, running: false, finishedAt: Date.now() } }
       listeners.forEach(listener => listener())
     })
     await act(async () => { await Promise.resolve() })
-    expect(host.textContent).not.toContain('Reading transcripts…')
+    expect(host.textContent).not.toMatch(/Reading transcripts( for the first time)?…/)
     expect(host.textContent).toContain('$1,314')
   })
 
@@ -242,7 +242,7 @@ describe('the Dashboard first body row lists views', () => {
     store.subscribe = listener => { listeners.add(listener); return () => listeners.delete(listener) }
     store.ledger = vi.fn(async () => ((snapshot.scan?.filesDone ?? 0) > 0 ? partial : empty) as never)
     await render('overview', store)
-    expect(host.textContent).toContain('Reading transcripts…')
+    expect(host.textContent).toContain('Reading transcripts for the first time…')
     // Twenty files of seven thousand: the store ticks at the first count, and the figures follow.
     const asked = vi.mocked(store.ledger).mock.calls.length
     await progress(20, true)
@@ -251,7 +251,7 @@ describe('the Dashboard first body row lists views', () => {
     expect(host.textContent).not.toContain('$210')
     expect(host.textContent).toContain('Counting…')
     expect(host.textContent).toContain('Still counting · 20 of 7,115 files')
-    expect(host.textContent).not.toContain('Reading transcripts…')
+    expect(host.textContent).not.toMatch(/Reading transcripts( for the first time)?…/)
 
     // Progress between ticks asks nothing new; the next tick does. Until that
     // answer lands the last one stays on screen: the figures never blank back

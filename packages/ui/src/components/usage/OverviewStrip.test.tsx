@@ -187,11 +187,25 @@ describe('OverviewStrip during a first read of the transcripts', () => {
       ),
     )
     const text = host.textContent ?? ''
-    expect(text).toContain('Reading transcripts…')
+    // Nothing has been read through yet, so this is the one long read, and it says so.
+    expect(text).toContain('Reading transcripts for the first time…')
+    expect(host.querySelector('button[aria-pressed="true"]')?.getAttribute('title')).toContain('Only this first read takes long')
     expect(text).not.toMatch(/Tokens\s*0/)
     expect(text).not.toContain('$0')
     // The pressed cell still says which measure the chart below plots.
     expect(host.querySelector('button[aria-pressed="true"]')?.textContent).toContain('Tokens')
+  })
+
+  it('before any report has arrived, it does not claim the read is the first', () => {
+    act(() =>
+      root.render(
+        <OverviewStrip reports={[]} ledger={null} wideLedger={null} range={30} now={Date.parse('2026-09-30T12:00:00Z')}
+          metric="tokens" onMetricChange={() => {}} onOpenPlan={() => {}} reading progress={{ filesDone: 3, filesTotal: 40 }} />,
+      ),
+    )
+    const text = host.textContent ?? ''
+    expect(text).toContain('Reading transcripts… 3 of 40 files')
+    expect(text).not.toContain('for the first time')
   })
 
   it('never shows a sum of the files read so far as the total, and says how far the read has got', () => {

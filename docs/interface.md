@@ -729,7 +729,8 @@ anything is counted, then at most every five seconds while the scan goes on
 (one shared tick, however many Dashboard panes are open),
 and shows what has been counted so far, each figure captioned **Still counting
 · N of M files**; trends wait for the finished scan. Before anything is counted
-the figures read **Reading transcripts…**. Dashboard tabs change selection with
+the figures read **Reading transcripts for the first time…** with the count of
+files read, which moves from the first file. Dashboard tabs change selection with
 no fade.
 
 The Dashboard says once, under its tabs, that its figures count each agent's

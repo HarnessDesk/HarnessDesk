@@ -180,9 +180,14 @@ export const OverviewStrip = ({
   // read has got, until the scan behind it finishes.
   const counting = reading && ledgerCountedSoFar(ledger, { running: true })
   if (reading && !counting) {
+    // A desk that has never finished a read is on its first, the long one: it
+    // says so, because a count of thousands of files that moves slowly looked
+    // stalled, and nobody could tell it would not happen every time. With no
+    // report yet nothing says which read this is, so it claims nothing.
+    const first = ledger !== null && ledger.scannedAt === null
     const pending = (id: 'value' | 'tokens', label: string) => ({ id, label, value: '—',
-      caption: <Text role="meta">Reading transcripts…{progress && progress.filesTotal > 0 ? ` ${progress.filesDone.toLocaleString()} of ${progress.filesTotal.toLocaleString()} files` : ''}</Text>,
-      title: `${label} — still reading the transcripts; the last ${range} days show as soon as they are read, newest first`,
+      caption: <Text role="meta">{first ? 'Reading transcripts for the first time…' : 'Reading transcripts…'}{progress && progress.filesTotal > 0 ? ` ${progress.filesDone.toLocaleString()} of ${progress.filesTotal.toLocaleString()} files` : ''}</Text>,
+      title: `${label} — still reading the transcripts; the last ${range} days show as soon as they are read, newest first${first ? '. Only this first read takes long: after it, only what is new is read' : ''}`,
       selected: metric === id, run: () => onMetricChange(id) })
     return <DashboardOverviewStats paid={{
       value:currentPaid.amount === null ? '—' : formatMoney(currentPaid.amount, currentPaid.currency ?? 'USD'),

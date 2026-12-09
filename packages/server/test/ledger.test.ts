@@ -1409,6 +1409,23 @@ test('a first scan reads the newest transcripts first, so recent days are counte
   } finally { ledger.close() }
 })
 
+test('a scan reports each of its first files, so the count moves off 0 at once', async () => {
+  const dir = scratch()
+  const root = join(dir, 'projects', 'p')
+  mkdirSync(root, { recursive: true })
+  const now = new Date(2026, 8, 22, 12).getTime()
+  const line = (id: string) => `${JSON.stringify({ type: 'assistant', timestamp: new Date(2026, 8, 22, 9).toISOString(), cwd: '/tmp/project', message: { id, model: 'm', usage: { input_tokens: 10, output_tokens: 2 } } })}\n`
+  for (let index = 0; index < 25; index++) writeFileSync(join(root, `s${String(index).padStart(2, '0')}.jsonl`), line(`m-${index}`))
+  const reported: number[] = []
+  const ledger: Ledger = new Ledger({ stateDir: dir, databasePath: join(dir, 'usage.sqlite'), corpora: [{ runtime: 'claude-code', kind: 'claude', root: join(dir, 'projects') }], now: () => now,
+    onProgress: ({ running, filesDone }) => { if (running) reported.push(filesDone) } })
+  try {
+    await ledger.scan()
+    assert.deepEqual([...new Set(reported)].slice(0, 21), Array.from({ length: 21 }, (_, n) => n), 'the opening 0, then every one of the first twenty files')
+    assert.equal(reported.at(-1), 25, 'and the last')
+  } finally { ledger.close() }
+})
+
 test('a first scan says a window is whole once it has read back past the window’s start', async () => {
   const dir = scratch()
   const root = join(dir, 'projects', 'p')

@@ -105,6 +105,8 @@ const REMOTE_INITIAL_DAYS = 90
 
 /** The longest a running scan goes without saying how far it has got. */
 const PROGRESS_EVERY_MS = 1_000
+/** How many of a scan's first files are each reported, so the count leaves 0 at once. */
+const REPORT_EACH_FIRST = 20
 
 const IDLE: ScanProgress = {
   running: false,
@@ -766,9 +768,12 @@ export class Ledger {
       // Reporting every file is noisy on a first run of three hundred; every
       // twentieth, and always the last, keeps a progress bar honest and cheap.
       // A second without a report is also one: a single transcript can be
-      // gigabytes, and twenty of those said nothing for minutes.
+      // gigabytes, and twenty of those said nothing for minutes. The first
+      // files are each reported: newest first means the largest, liveliest
+      // transcripts lead, and a count held at 0 while they were read looked
+      // like a read that had stalled.
       const at = Date.now()
-      if (filesDone % 20 === 0 || filesDone === pending.length || at - reportedAt >= PROGRESS_EVERY_MS) {
+      if (filesDone <= REPORT_EACH_FIRST || filesDone % 20 === 0 || filesDone === pending.length || at - reportedAt >= PROGRESS_EVERY_MS) {
         reportedAt = at
         this.#report({
           running: true,
