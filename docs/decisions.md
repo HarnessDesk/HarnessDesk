@@ -7416,3 +7416,28 @@ chip's accessible name and hover open on "Permissions:". The words stay the
 adapter's: the Claude bridge replaces its upstream lines that say who
 decides ("Accepts all permissions") with what then happens
 (`PERMISSION_MODE_LINES`), and every other runtime's lines pass through.
+
+## A phone's Use apps switch turns the computer's switch on, for that phone only — 2026-12-09
+
+Reverses the two-act flow from blind test round 10, which was recorded only in
+the code (`USE_APPS_NEEDS_SWITCH`): each phone's **Use apps** switch was held
+until **Use this computer's apps from a phone** was on, and a quiet line said
+"Next: turn on … above, then choose which phone". Testers kept reaching for the
+phone's own switch first and finding it dead, round after round through round
+19, so the line was not doing its job.
+
+Now a phone's switch works while the computer's is off, and turning it on is
+one act that turns the computer's switch on and allows that phone. Consent
+stays phone by phone because the act names the phone. The other direction is
+unchanged: turning the computer's switch on never allows a phone.
+
+A phone's allowance (its `screen` tier) outlives the computer's switch going
+off. Without care, allowing phone B would bring back phone A, allowed before
+the switch went off, with nothing said. So the act allows only the phone it
+names. The other phones' allowances are cleared first, then the switch goes on,
+then the named phone is allowed. While another phone still holds an allowance,
+the note says **for that phone only**. A failure partway through therefore
+always leaves a narrower grant than the one asked for, never a wider one.
+
+**The rule:** an act that turns on this computer's apps for a phone allows
+exactly the phone it names.

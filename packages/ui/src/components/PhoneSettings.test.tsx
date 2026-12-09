@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { PhoneLinkState, PhonePairing, ScreenState } from '@harnessdesk/protocol'
 import { createPhoneState } from '../state/phone'
-import { PHONE_ALLOW_WORDS, PhoneAsk, PhoneSettings, REMOVE_LAST_TURNS_OFF, PhoneSettingsSection, SWITCH_DESC, SWITCH_NO_PHONE, SWITCH_OFF_WITH_LAST_PHONE, USE_APPS_CHOOSE, USE_APPS_NEEDS_SWITCH } from './PhoneSettings'
+import { PHONE_ALLOW_WORDS, PhoneAsk, PhoneSettings, REMOVE_LAST_TURNS_OFF, PhoneSettingsSection, SWITCH_DESC, SWITCH_NO_PHONE, SWITCH_OFF_WITH_LAST_PHONE, USE_APPS_CHOOSE, USE_APPS_NEEDS_SWITCH, USE_APPS_ONLY_THIS } from './PhoneSettings'
 import { StoreProvider } from '../state/context'
 import { previewStore } from '../preview/harness'
 
@@ -539,6 +539,36 @@ it('allowing a phone while the apps switch is off turns the switch on first, the
   const box = await openPage(store)
   await act(async () => { box.querySelector<HTMLElement>('[aria-label="Use apps on Jane Doe’s phone"]')!.click() })
   expect(order).toEqual(['switch true', `d1 ${[...linked.devices[0]!.tiers.filter(tier => tier !== 'screen'), 'screen'].join(',')}`])
+})
+
+const offWithPhones = async (devices: PhoneLinkState['devices']) => {
+  const store = previewStore({ features: { lead: false, mobile: true } })
+  store.phone.changed({ method: 'phone/changed', params: { ...linked, devices } })
+  store.phone.changed({ method: 'screen/changed', params: { enabled: false, available: false, reason: 'off', permissions: { screenRecording: true, accessibility: true }, session: null } })
+  vi.spyOn(store.phone, 'refreshScreen').mockResolvedValue()
+  const order: string[] = []
+  vi.spyOn(store.phone, 'setScreenEnabled').mockImplementation(async (enabled: boolean) => { order.push(`switch ${enabled}`) })
+  const setTiers = vi.spyOn(store.phone, 'setTiers').mockImplementation(async (id: string, tiers: readonly string[]) => { order.push(`${id} ${tiers.join(',')}`) })
+  return { store, order, setTiers, box: await openPage(store) }
+}
+
+it('allowing phone B while the switch is off never silently brings back phone A, allowed before the switch went off (round 19 review)', async () => {
+  const a = { ...linked.devices[0]!, id: 'dA', name: 'Phone A', tiers: ['read', 'screen'] as PhoneLinkState['devices'][number]['tiers'] }
+  const b = { ...linked.devices[0]!, id: 'dB', name: 'Phone B', tiers: ['read'] as PhoneLinkState['devices'][number]['tiers'] }
+  const { box, order } = await offWithPhones([a, b])
+  // A's allowance is still held, so the note says the act is for the named phone only.
+  expect(box.textContent).toContain(USE_APPS_ONLY_THIS)
+  await act(async () => { box.querySelector<HTMLElement>('[aria-label="Use apps on Phone B"]')!.click() })
+  expect(order).toEqual(['dA read', 'switch true', 'dB read,screen'])
+})
+
+it('a phone update that fails after the switch went on says why, and leaves no phone allowed it was not asked for', async () => {
+  const { box, order, setTiers } = await offWithPhones(linked.devices)
+  setTiers.mockImplementationOnce(async () => { order.push('d1 failed'); throw new Error('The phone link did not answer.') })
+  await act(async () => { box.querySelector<HTMLElement>('[aria-label="Use apps on Jane Doe’s phone"]')!.click() })
+  expect(order).toEqual(['switch true', 'd1 failed'])
+  expect(box.textContent).toContain('The phone link did not answer.')
+  expect(box.textContent).not.toContain('Turning on')
 })
 
 it('says, as the last phone is removed, that the apps switch goes off with it', () => {

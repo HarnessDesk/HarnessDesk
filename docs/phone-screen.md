@@ -88,7 +88,10 @@ the screen is an explicit choice, phone by phone. The other way round is one
 act: a phone's own **Use apps** switch works while the computer's switch is
 off, and turning it on turns the computer's switch on first, then allows that
 phone. The note above the phones says so (**Also turns on using this
-computer's apps from a phone**), and the phone is still the one named.
+computer's apps from a phone**), and the phone is still the one named. That
+act allows only that phone: any other phone still allowed from before the
+switch went off loses Use apps in the same act, and the note then adds **for
+that phone only**.
 
 Removing the last paired phone — at the desk, or with Disconnect on the phone —
 turns the switch off, so it is never left on with nothing to use it. The Remove

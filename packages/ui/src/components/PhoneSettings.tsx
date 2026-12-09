@@ -126,8 +126,13 @@ export const SWITCH_NO_PHONE = 'No phone is paired, so none can use this compute
  * works, and turning it on turns the desk's switch on too, in that one act: the phone is named, so the choice stays
  * phone by phone, and the person no longer has to find a switch higher up first (blind test round 19). Said once for
  * the group, since it is the same on every phone's row. The desk's switch never turns a phone's on.
+ *
+ * A phone's allowance outlives the desk's switch going off, so turning the switch back on from one phone's row would
+ * silently bring back every phone allowed before it. That act allows only the phone it names: the others' Use apps
+ * go off in the same act, and the note says so while any of them is still on.
  */
 export const USE_APPS_NEEDS_SWITCH = 'Choose which phone may use this computer\'s apps. Also turns on using this computer\'s apps from a phone.'
+export const USE_APPS_ONLY_THIS = 'Choose which phone may use this computer\'s apps. Also turns on using this computer\'s apps from a phone, for that phone only.'
 /**
  * The same line once the switch is on. The note under Use apps is never taken away: removing it moved every phone's
  * switch up a line just as the person reached for it (blind test round 13), so it says the next step in each state,
@@ -183,11 +188,11 @@ const PhoneScreenSettings = ({ screen, devices, busy, actions }: {
     {devices.length > 0 && <div>
       <SectionHead name="Use apps" level="label" />
       <Text role="meta" ink="secondary" aria-live="polite">{turning === true ? SWITCH_TURNING_ON : turning === false ? SWITCH_TURNING_OFF
-        : screen.enabled ? USE_APPS_CHOOSE : USE_APPS_NEEDS_SWITCH}</Text>
+        : screen.enabled ? USE_APPS_CHOOSE : devices.some(device => device.tiers.includes('screen')) ? USE_APPS_ONLY_THIS : USE_APPS_NEEDS_SWITCH}</Text>
       <Rows>{devices.map(device => {
         const allowed = device.tiers.includes('screen')
         return <Row key={device.id} title={device.name}
-          control={<Switch aria-label={`Use apps on ${device.name}`} checked={allowed} disabled={busy || turning != null || (!screen.enabled && allowed)}
+          control={<Switch aria-label={`Use apps on ${device.name}`} checked={allowed} disabled={busy || turning != null}
             onCheckedChange={next => next && !screen.enabled ? actions.onUseApps(device, true, true) : actions.onUseApps(device, next)} />} />
       })}</Rows>
     </div>}
@@ -334,9 +339,17 @@ const EnabledPhoneSettingsSection = ({ codeAsked = false, onCodeAsked }: {
         const tiers = () => store.phone.setTiers(device.id,
           allowed ? [...device.tiers.filter(tier => tier !== 'screen'), 'screen'] : device.tiers.filter(tier => tier !== 'screen'))
         if (!alsoSwitch) return void run(tiers)
-        // The desk's switch first, so a phone is never allowed into a computer whose switch then refuses to turn on.
+        // Only the phone named: the others' allowances, kept from before the switch went off, go first, so nothing
+        // ever stands at a wider grant than the one asked for. Then the desk's switch, then this phone, so a phone is
+        // never allowed into a computer whose switch refused to turn on. A failure part-way leaves a narrower state.
         setTurning(true)
-        void run(async () => { await store.phone.setScreenEnabled(true); await tiers() }).finally(() => setTurning(null))
+        void run(async () => {
+          for (const other of state.devices) {
+            if (other.id !== device.id && other.tiers.includes('screen')) await store.phone.setTiers(other.id, other.tiers.filter(tier => tier !== 'screen'))
+          }
+          await store.phone.setScreenEnabled(true)
+          await tiers()
+        }).finally(() => setTurning(null))
       },
       onStop: () => void run(() => store.phone.stopScreen()),
     }} />
