@@ -154,7 +154,7 @@ export const REVIEWER_REASONS_PREVIEW: FlowPreview = {
   problems: [
     {
       level: 'warning', at: 'roles.reviewer',
-      text: 'You said reviewer uses a different provider from fixer. That can’t be checked, because a provider here can’t be read.',
+      text: 'You said reviewer uses a different provider from fixer. They count as independent on your word, because which company runs each model can’t be told here.',
     },
     {
       level: 'warning', at: 'roles.reviewer.seat',

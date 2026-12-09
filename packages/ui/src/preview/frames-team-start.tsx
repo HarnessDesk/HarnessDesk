@@ -110,9 +110,9 @@ export const teamStartStore = (): AppStore => {
       // host's own words.
       if (new URLSearchParams(location.search).get('ask') === 'independent' && policy.roles.some(role => role.id === 'reviewer')) {
         problems.push((input.independent ?? target.getSnapshot().frontDoor?.independent ?? []).includes('reviewer')
-          ? { level: 'warning', at: 'roles.reviewer', text: 'You said reviewer uses a different provider from fixer. That can’t be checked, because a provider here can’t be read.' }
+          ? { level: 'warning', at: 'roles.reviewer', text: 'You said reviewer uses a different provider from fixer. They count as independent on your word, because which company runs each model can’t be told here.' }
           : { level: 'error', at: 'roles.reviewer', confirm: { kind: 'independent', role: 'reviewer' },
-            text: 'Can’t read which provider Runtime 2 uses — often because it isn’t signed in yet — so it can’t be shown that reviewer uses a different one from fixer. If you know it does, say so; otherwise sign Runtime 2 in, or choose a different agent for reviewer.' })
+            text: 'Can’t tell which company runs the model behind Runtime 2, so it can’t be checked that reviewer uses a different one from fixer. Treat them as independent? If you know they use different providers, say so; otherwise choose a different agent for reviewer.' })
       }
       const flow: FlowPreview = { token: problems.some(one => one.level === 'error') ? null : 'synthetic-team-start', compiled: { document: { format: 'agents', flow: policy }, bindings: [], problems: [] }, seats, // hd-secrets-ok: invented preview token, never a host credential.
         commands: policy.roles.flatMap(role => role.kind === 'check' ? [{ role: role.id, run: role.check.run, cwd: TEAM_ROOT, timeout: role.check.timeout, permission: 'read' as const }] : []),

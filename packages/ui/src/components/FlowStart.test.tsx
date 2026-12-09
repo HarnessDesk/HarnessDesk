@@ -511,9 +511,9 @@ it('previews the recorded source and inputs without reading the current catalogu
 // #2316: an unreadable provider is never independent on its own, so the dry run asks once,
 // and the answer goes with the next dry run (and its token), never with the start request.
 it('asks once whether to treat a reviewer as independent, and the answer goes with the dry run', async () => {
-  const question = 'Can’t read which provider fixer uses here, so it can’t be shown that reviewer uses a different one. If you know it does, say so.'
+  const question = 'Can’t tell which company runs the model behind fixer, so it can’t be checked that reviewer uses a model from a different one. Treat them as independent? If you know they use different providers, say so; otherwise choose a different agent for reviewer.'
   const theStore = store({ entries: [], source: () => '', preview: (_source, options) => options?.independent?.includes('reviewer')
-    ? { ...emptyPreview(), problems: [{ level: 'warning', at: 'roles.reviewer', text: 'You said reviewer uses a different provider from fixer. That can’t be checked, because a provider here can’t be read.' }] }
+    ? { ...emptyPreview(), problems: [{ level: 'warning', at: 'roles.reviewer', text: 'You said reviewer uses a different provider from fixer. They count as independent on your word, because which company runs each model can’t be told here.' }] }
     : { ...emptyPreview(), token: null, problems: [{ level: 'error', at: 'roles.reviewer', text: question, confirm: { kind: 'independent', role: 'reviewer' } }] } })
   const initial = { source: 'saved', vars: {}, seats: {}, attended: true }
   const change = vi.fn()
@@ -660,7 +660,7 @@ it('renders provider warnings, held-ceiling refusals, and additional provider re
       ],
     } as SeatPlan,
   }
-  const warning = 'You said reviewer uses a different provider from fixer. That can’t be checked, because a provider here can’t be read.'
+  const warning = 'You said reviewer uses a different provider from fixer. They count as independent on your word, because which company runs each model can’t be told here.'
   const preview: FlowPreview = { ...emptyPreview(), seats: [reviewer], problems: [{ level: 'warning', at: 'roles.reviewer', text: warning }] }
   const theStore = store({
     entries: [ENTRY('fix')], agents: [AGENT('reviewer', 'Reviewer')],

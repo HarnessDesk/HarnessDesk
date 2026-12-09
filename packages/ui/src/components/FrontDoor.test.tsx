@@ -288,7 +288,7 @@ it('names the first of several dry-run refusals and counts the others', async ()
 // #2316: the dry run asks once whether to treat an unreadable reviewer as independent;
 // the answer goes with every later dry run of this door, and another shape asks again.
 it('asks once whether to treat a reviewer as independent and starts only after the answer', async () => {
-  const question = 'Can’t read which provider fixer uses here, so it can’t be shown that reviewer uses a different one. If you know it does, say so.'
+  const question = 'Can’t tell which company runs the model behind fixer, so it can’t be checked that reviewer uses a model from a different one. Treat them as independent? If you know they use different providers, say so; otherwise choose a different agent for reviewer.'
   const store = new AppStore('ws://localhost:0/')
   const asked: (readonly string[] | undefined)[] = []
   requestSpy(store, {
