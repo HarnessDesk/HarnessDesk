@@ -2,6 +2,7 @@ import { activeSegmentKey, conversationRows, segmentKey } from '../state/convers
 import { sessionVisible } from '../state/session-visible'
 import { isChatFolder, requiresWorkspaceOpen } from '../lib/chats'
 import { conversationOrder } from '../lib/conversation-order'
+import { useHeldOrder } from '../lib/held-order'
 import { selectOnFocus } from '../lib/select-on-focus'
 import { teamsInput } from '../lib/teams-snapshot'
 import { goneProjectFolders, roomsByProjectFor } from '../lib/room-folders'
@@ -1688,6 +1689,7 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
   const [dragging, setDragging] = useState<string | null>(null)
   const [over, setOver] = useState<DropTarget | null>(null)
   const [announcement, setAnnouncement] = useState('')
+  const hold = useHeldOrder()
 
   const arrange = useArrangeProjects(groups, near, snapshot.listPrefs.pinned, snapshot.workspace, store, setAnnouncement)
   const drag = projectDragHandlers(dragging, over, near, arrange, setDragging, setOver)
@@ -1716,7 +1718,7 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
     const pinnedIndexes = new Map(
       snapshot.listPrefs.pinnedSessions.map((key, index) => [String(key), index]),
     )
-    const allRows = [
+    const sortedRows = [
       ...rooms.map((room) => ({
         kind: 'room' as const,
         room,
@@ -1738,6 +1740,9 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
       }
       return b.updatedAt - a.updatedAt
     })
+    // Under the pointer, rows keep their places; a new one waits at the end.
+    const allRows = hold.order(folderless ? 'chats' : group.root, sortedRows,
+      (row) => row.kind === 'room' ? `room:${row.room.id}` : String(sessionKey(row.summary.runtime, row.summary.id)))
     const selectedIndex = selectedProjectRowIndex(allRows, activeKey, activeTeam?.id ?? null, snapshot.layout.root)
     const expanded = expandedProjects.has(group.root)
     const rows = expanded ? allRows : allRows.slice(0, COLLAPSED_LIMIT)
@@ -1831,8 +1836,8 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
     )
   }
 
-  const nearContent = near.map(group => renderGroup(group))
-  const farContent = othersOpen ? far.map(group => renderGroup(group)) : null
+  const nearContent = hold.order('near', near, group => group.root).map(group => renderGroup(group))
+  const farContent = othersOpen ? hold.order('far', far, group => group.root).map(group => renderGroup(group)) : null
 
   const noFolderContent = (hasChatRooms || noFolder.some(summary => !teamKeys.has(String(sessionKey(summary.runtime, summary.id))) && !liftedKeys.has(String(sessionKey(summary.runtime, summary.id))))) ? renderGroup(noFolderGroup, true) : null
   const selectedRows = selectionOrder.filter(row => selection.has(String(sessionKey(row.runtime, row.id))))
@@ -1884,7 +1889,8 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
       const row = target.closest<HTMLElement>('[data-virtual-index]')
       const root = row?.closest<HTMLElement>('[data-navigation-root]')?.dataset.navigationRoot
       if (root && row) setNavigationTarget({ root, index: Number(row.dataset.virtualIndex) })
-    }} role="group" aria-label="Conversations" data-region="session-tree">
+    }} onPointerEnter={hold.onPointerEnter} onPointerLeave={hold.onPointerLeave}
+      role="group" aria-label="Conversations" data-region="session-tree">
       {pinnedBand}
       {projectsHead}
       {nearContent}

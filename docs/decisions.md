@@ -7355,3 +7355,12 @@ Escape still leaves Settings, as it leaves the other former window destinations 
 dialog has taken it. The sitting's "Escape left Settings while a dropdown was open" was the rig: Text size is a native
 select, whose macOS menu is drawn by the system, so a page screenshot never shows it and a key sent through the debugger
 bypasses it. A person's Escape closes that menu first.
+
+## The sidebar's rows hold still under the pointer — 2026-12-09
+
+The sidebar lists conversations and projects newest first, so a conversation that starts or moves pushes the rows below
+it down. In round 17 a tester reached for a row while another session started, and the click opened the one that slid
+into its place. While the pointer is over the list, its rows and projects keep the places they had when it arrived; a
+new row waits at the end of its list, and the usual order returns when the pointer leaves (`lib/held-order.ts`).
+Rejected: inserting new rows at the bottom always (the newest-first order is what the list is for), and holding only
+the hovered row (every row below an insertion still moves).
