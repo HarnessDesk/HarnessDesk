@@ -6900,6 +6900,13 @@ separate Run setup click. Automatic installs and a second process runner stay
 rejected; a suggestion is offered only when the manifests agree, and only
 from what sits in the project root.
 
+Revised again (blind test round 11): the card still read as noise beside a
+one-line question. With nothing saved it now folds to one line — **Worktree
+setup · None saved** — and opens on the same sentence, which now also says
+where the command is kept (Settings › Workspaces), and the same offers. A
+saved command keeps the card open with **Run setup**. It is not hidden: the
+suggestion is the remedy the round 2 tester needed.
+
 ## A diff line is quoted from its number, through the hunk's own hand-over — 2026-11-22
 
 *Issue #2341.* A hunk could be sent to the composer whole ("Revise this hunk…"), but a person reading a diff usually means one line or three, and had to copy it and type the file and line numbers by hand.

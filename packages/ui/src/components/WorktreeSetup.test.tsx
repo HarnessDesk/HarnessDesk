@@ -40,7 +40,10 @@ it('says what setup is for and saves the command the project implies in one clic
   const host = document.createElement('div'), root = createRoot(host); document.body.append(host)
   try {
     await act(async () => root.render(<StoreProvider store={store}><WorktreeSetup root="/project" cwd="/project/feature" /></StoreProvider>))
-    expect(host.textContent).toContain('Prepares each new worktree before work starts')
+    expect(host.querySelector('[data-slot="tool-section-fold"]')?.getAttribute('aria-expanded')).toBe('false')
+    expect(host.textContent).toContain('None saved')
+    expect(host.textContent).toContain('A setup command prepares a new worktree before work starts')
+    expect(host.textContent).toContain('Settings › Workspaces')
     const use = [...host.querySelectorAll('button')].find(one => one.textContent === 'Use npm ci')
     expect(use).toBeTruthy()
     await act(async () => use!.click())
@@ -51,7 +54,8 @@ it('says what setup is for and saves the command the project implies in one clic
     const run = [...host.querySelectorAll('button')].find(one => one.textContent === 'Run setup')
     await act(async () => run!.click())
     expect(openTerminal).toHaveBeenCalledWith({ cwd: '/project/feature', command: 'npm ci' })
-    expect(host.textContent).not.toContain('Prepares each new worktree')
+    expect(host.textContent).not.toContain('A setup command prepares')
+    expect(host.querySelector('[data-slot="tool-section-fold"]')).toBeNull()
   } finally { act(() => root.unmount()); host.remove() }
 })
 it('never shows the absolute path of a refusal about the desk’s own checkout', async () => {

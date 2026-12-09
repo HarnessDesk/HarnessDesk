@@ -4,8 +4,8 @@ import { sanitizeText } from '../lib/sanitize'
 import { projectNeedsOpening } from '../lib/workspace-recovery'
 import { useProjectCommands } from './ProjectCommands'
 
-/** What a setup command is for, said once where none is saved yet. */
-const SETUP_PURPOSE = 'Prepares each new worktree before work starts, such as installing its packages; it runs when you press Run setup.'
+/** What a setup command is for, and where it is kept, said once where none is saved yet. */
+const SETUP_PURPOSE = 'A setup command prepares a new worktree before work starts in it, such as installing its packages. It runs only when you press Run setup. Save one here, or in Settings › Workspaces.'
 
 /**
  * A refusal about the desk's own checkout is not the person's to act on, and
@@ -37,7 +37,13 @@ export const WorktreeSetup = ({ root, cwd }: { root: string; cwd: string | null 
     finally { setBusy(false) }
   }
   const edit = () => store.openDestination({ kind: 'settings', route: { kind: 'project', root } })
-  return <ToolSection label="Worktree setup"><SectionBody spacing="inline">
+  // Nothing saved is a fact about the project, not a task for this message:
+  // the card folds to one line that says so, and opens on its sentence and its
+  // offers (blind test round 11). A saved command stays open, ready to run.
+  const none = !command
+  return <ToolSection key={none ? 'none' : 'saved'} label="Worktree setup" fold={none} defaultOpen={!none}
+    value={commands && none ? 'None saved' : undefined}
+    valueTitle={commands && none ? 'No setup command saved for this project. Open to see what one does and save one.' : undefined}><SectionBody spacing="inline">
     {!commands ? <ToolProse>{problem ? setupProblem(problem) : 'Reading setup command…'}</ToolProse> : <Rows><Row
       title={command ? <CodeText>{sanitizeText(command)}</CodeText> : 'No setup command saved'}
       desc={command ? undefined : SETUP_PURPOSE}

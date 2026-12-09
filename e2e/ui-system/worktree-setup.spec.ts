@@ -24,7 +24,11 @@ for (const theme of ['light', 'dark']) {
   })
   test(`missing setup says what it is for and saves the implied command in one click in ${theme}`, async ({ page }) => {
     await page.goto(`/preview.html?frame-wall=draft&frame-worktree-setup=1&theme=${theme}`)
-    await expect(page.getByText(/Prepares each new worktree before work starts/)).toBeVisible()
+    const card = page.getByRole('button', { name: 'Worktree setup', exact: true })
+    await expect(card).toHaveAttribute('aria-expanded', 'false')
+    await expect(page.getByText('None saved', { exact: true })).toBeVisible()
+    await card.click()
+    await expect(page.getByText(/A setup command prepares a new worktree before work starts/)).toBeVisible()
     await page.screenshot({ path: `output/worktree-setup/suggested-${theme}.png` })
     await page.getByRole('button', { name: 'Use pnpm install', exact: true }).click()
     await expect(page.getByRole('button', { name: 'Run setup', exact: true })).toBeVisible()
@@ -32,6 +36,7 @@ for (const theme of ['light', 'dark']) {
   })
   test(`missing setup opens the project editor in ${theme}`, async ({ page }) => {
     await page.goto(`/preview.html?frame-wall=draft&frame-worktree-setup=1&theme=${theme}`)
+    await page.getByRole('button', { name: 'Worktree setup', exact: true }).click()
     await page.getByRole('button', { name: 'Other…', exact: true }).click()
     await expect(page.getByRole('textbox', { name: 'Setup command', exact: true })).toBeVisible()
     await expect(page.locator('[data-terminal-id]')).toHaveCount(0)
