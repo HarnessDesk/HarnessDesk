@@ -2625,9 +2625,11 @@ two or three reviews. Its writer may edit and commit locally. An approve that st
 branch context to you; you decide whether to push the branch, open a pull
 request and merge it after checks, or drop it.
 
-When the reviewer's provider, or the writer's, cannot be read — often because
-that agent is not signed in yet — **One question before it starts** asks once
-whether the reviewer uses a different provider from the writer. The answer,
+When the reviewer's provider, or the writer's, cannot be read, **One question
+before it starts** asks once whether the reviewer uses a different provider
+from the writer. It opens on why that matters (the checking step should use a
+model from a different provider, which tends not to miss the same things),
+then says what cannot be read, behind which agent. The answer,
 **They use different providers** (**{Role} uses a different provider** when
 several roles ask), says what the person vouches for; its hover gives the rule.
 A note that follows names the role, never its key. The question names the

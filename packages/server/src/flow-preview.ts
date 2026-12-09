@@ -183,6 +183,19 @@ const commandsOf = (root: string, compiled: CompiledFlow): FlowPreview['commands
   return out
 }
 
+/**
+ * The independence question, for a newcomer: what the checking step is for,
+ * what cannot be read, and the two ways on. It used to open on "Can't tell
+ * which company runs the model behind Claude", which read as a fault with an
+ * agent that was working, and never said why a different company mattered
+ * (blind test round 13). `who` is an agent's own name, from its
+ * presentation, or the step whose agent is unknown.
+ */
+const independenceQuestion = (role: string, writers: string, who: string): string =>
+  `The ${role} step is there to catch what the ${writers} step missed, so it should use a model from a different provider: a model from the same provider tends to miss the same things. `
+  + `Which provider runs the model behind ${who} can’t be read here. `
+  + `If you know the two use different providers, say so; if not, choose a different agent for ${role}. The Team starts once you answer.`
+
 export class FlowPreviews {
   readonly #port: FlowPreviewPort
   #tokens = new Map<string, HeldPreview>()
@@ -446,13 +459,13 @@ export class FlowPreviews {
             at: `roles.${role.id}`,
             text: `Can’t tell which company runs the model behind ${writers} here, so independence is checked when this step is reached.`,
           })
-          else if (!canJudgeIndependence && ask) askOnce(`Can’t tell which company runs the model behind ${writers}, so it can’t be checked that ${role.id} uses a model from a different one. Treat them as independent? If you know they use different providers, say so; otherwise choose a different agent for ${role.id}.`)
+          else if (!canJudgeIndependence && ask) askOnce(independenceQuestion(role.id, writers, `the agent doing ${writers}`))
           else if (!canJudgeIndependence) noteConfirmed()
           const knownWriters = new Set<string | null>(writerProviders.length === 0 ? [null] : writerProviders)
           const warned = new Set<string>()
           const warnUnknown = (label: string) => {
             if (confirmed?.has(role.id)) return noteConfirmed()
-            if (ask) return askOnce(`Can’t tell which company runs the model behind ${label}, so it can’t be checked that ${role.id} uses a different one from ${writers}. Treat them as independent? If you know they use different providers, say so; otherwise choose a different agent for ${role.id}.`)
+            if (ask) return askOnce(independenceQuestion(role.id, writers, label))
             if (warned.has(label)) return
             warned.add(label)
             problems.push({

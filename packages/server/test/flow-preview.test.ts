@@ -903,7 +903,10 @@ test('a person’s dry run asks once whether to treat an unreadable reviewer as 
   assert.equal(question.length, 1, 'one question for the role, however many candidates read unknown')
   assert.equal(question[0]!.level, 'error')
   assert.deepEqual(question[0]!.confirm, { kind: 'independent', role: 'reviewer' })
-  assert.match(question[0]!.text, /Treat them as independent\? If you know they use different providers, say so; otherwise choose a different agent for reviewer\./, 'the question says what the person can do')
+  assert.match(question[0]!.text, /If you know the two use different providers, say so; if not, choose a different agent for reviewer\./, 'the question says what the person can do')
+  // It says why the question matters before what cannot be read, and never opens on a fault.
+  assert.match(question[0]!.text, /^The reviewer step is there to catch what the writer step missed, so it should use a model from a different provider/, 'it says what the choice is for')
+  assert.doesNotMatch(question[0]!.text, /^Can’t/, 'it does not open on what cannot be done')
   // An unreadable provider is not a sign-in problem: the agent may be working.
   assert.doesNotMatch(question[0]!.text, /sign/i, 'the question does not suggest signing in')
   assert.equal(asked.token, null, 'without an answer nothing starts')
