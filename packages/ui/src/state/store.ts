@@ -5157,8 +5157,9 @@ export class AppStore {
       // A first send that was meant to take the screen and did not — a newer
       // navigation took it while the window moved to the conversation's
       // folder — still says where it went. Without this the person stayed on
-      // the draft with nothing on screen to say the message had started.
-      if (wanted && !reveal) sayOnce()
+      // the draft with nothing on screen to say the message had started. Only
+      // that case: a folder that would not open is said by its own refusal.
+      if (wanted && !reveal && navigation !== this.#navigationEpoch) sayOnce()
       if (reveal) {
         this.#showInPane(key, options.split, options.area, draftPane?.id)
         const promoted = focusedPane(this.#snapshot.layout)
