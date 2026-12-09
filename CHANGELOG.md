@@ -7,6 +7,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **Settings › Appearance's choices open as menus.** **Text size**, **Typography**, **Surface**, **Corners**, **Faces**, the code font and size, **Indent width** and the session list's **Density** and **Sort by** used the system's own pop-up list, which the system draws outside the window: in a screen recording or a screenshot it looked like it never opened, and it behaved unlike the menus beside it. They now open the same menu as every other choice in the app.
 - **Every working and folder-gone mark in the sidebar explains itself on hover.** A Team row's **Working** spinner and a conversation whose folder is gone now say what the state means, and the folder-gone mark says to start a new conversation in an existing folder to go on.
 - **The Settings gear says its shortcut.** Hovering the gear at the bottom of the sidebar now reads **Settings (⌘,)**; its accessible name stays **Settings**.
 - **A Flow's example says it is a preview, and New Team speaks of agents, not seats.** The note under a Flow's example read **Local illustration… No agents or checks run.**, which looked like a fake demo; it now says **A preview of how this Flow goes. Nothing runs until you start a Team with it.** The New Team dialog says **It starts 2 agents**, **writer · Agent**, **Include** an agent and **The agents share the project checkout** where it said seats, and its cost note reads **each agent is charged for all its work in this run, not only for starting**.

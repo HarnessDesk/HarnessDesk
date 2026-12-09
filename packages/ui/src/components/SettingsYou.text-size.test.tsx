@@ -16,14 +16,16 @@ it('offers Text size under Appearance, persists it, and steps it like ⌘= / ⌘
   const root = createRoot(host)
   try {
     await act(async () => root.render(<StoreProvider store={store}><AppearanceSection /></StoreProvider>))
-    const select = host.querySelector<HTMLSelectElement>('select[aria-label="Text size"]')
-    expect(select).not.toBeNull()
-    expect(select!.value).toBe('1')
-    expect([...select!.options].map(option => option.textContent)).toEqual(['80%', '90%', 'Default', '110%', '125%', '150%'])
-    await act(async () => {
-      select!.value = '1.25'
-      select!.dispatchEvent(new Event('change', { bubbles: true }))
-    })
+    // A menu like every other Settings choice, not a native select whose
+    // popup the OS draws outside the page.
+    expect(host.querySelector('select')).toBeNull()
+    const trigger = host.querySelector<HTMLButtonElement>('button[title="Text size"]')
+    expect(trigger).not.toBeNull()
+    expect(trigger!.textContent).toContain('Default')
+    await act(async () => trigger!.click())
+    const rows = () => [...document.querySelectorAll<HTMLElement>('[role^="menuitem"]')]
+    expect(rows().map(row => row.textContent)).toEqual(['80%', '90%', 'Default', '110%', '125%', '150%'])
+    await act(async () => rows().find(row => row.textContent === '125%')!.click())
     expect(store.getSnapshot().textSize).toBe(1.25)
     expect(request).toHaveBeenLastCalledWith('app/state/set', { patch: { textSize: 1.25 } })
     await act(async () => store.stepTextSize(1))
@@ -32,7 +34,9 @@ it('offers Text size under Appearance, persists it, and steps it like ⌘= / ⌘
     expect(store.getSnapshot().textSize).toBe(1.5)
     await act(async () => store.stepTextSize(0))
     expect(store.getSnapshot().textSize).toBe(1)
-    expect(host.querySelector<HTMLSelectElement>('select[aria-label="Text size"]')!.value).toBe('1')
+    // The menu's closing motion holds React's commit past act; let it land.
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)) })
+    expect(host.querySelector<HTMLButtonElement>('button[title="Text size"]')!.textContent).toContain('Default')
   } finally {
     await act(async () => root.unmount())
     host.remove()

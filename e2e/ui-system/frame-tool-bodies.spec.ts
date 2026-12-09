@@ -178,9 +178,13 @@ for (const surface of ['cards', 'sheet'] as const) {
   test(`system typography respects the ${surface} surface and round corners`, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 })
     await page.goto('/preview.html?frame-wall=settings&frame-section=appearance&theme=light')
-    await page.getByRole('combobox', { name: 'Typography theme' }).selectOption('system')
-    await page.getByRole('combobox', { name: 'Surface', exact: true }).selectOption(surface)
-    await page.getByRole('combobox', { name: 'Corners', exact: true }).selectOption('round')
+    const choose = async (control: string, answer: string) => {
+      await page.locator(`button[title="${control}"]`).click()
+      await page.getByRole('menuitemradio', { name: answer, exact: true }).click()
+    }
+    await choose('Typography theme', 'System')
+    await choose('Surface', surface === 'cards' ? 'Cards' : 'Sheet')
+    await choose('Corners', 'Round')
     await page.getByRole('navigation', { name: 'Settings navigation' }).getByRole('button', { name: 'Back' }).click()
     const section = page.locator('[data-frame-region="rail"]:visible [data-slot="tool-section"]').nth(1)
     await expect(section).toBeVisible()

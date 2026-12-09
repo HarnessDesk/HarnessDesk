@@ -204,17 +204,17 @@ export const AppearanceSection = () => {
       <SectionHead level="label" name="Theme" />
       <ThemeCards />
       <Rows>
+        {/* The menu form every other Settings choice uses: a native select's
+          * popup is drawn by the OS, outside the page, so it looked like it
+          * never opened in a capture and behaved unlike its neighbours. */}
         <Row title="Typography" desc="System uses your device’s interface font throughout the app."
-          control={<NativeSelect aria-label="Typography theme" value={snapshot.typography}
-            onChange={event => store.setTypography(event.target.value === 'system' ? 'system' : 'default')}>
-            <option value="default">Default</option>
-            <option value="system">System</option>
-          </NativeSelect>} />
+          control={<PageOptions choices={[{ id: 'typography', label: 'Typography theme', mode: 'menu', value: snapshot.typography,
+            items: [{ value: 'default', label: 'Default' }, { value: 'system', label: 'System' }],
+            change: next => store.setTypography(next === 'system' ? 'system' : 'default') }]} />} />
         <Row title="Text size" desc="Scales everything in the window. ⌘= and ⌘− step it; ⌘0 resets it."
-          control={<NativeSelect aria-label="Text size" value={String(snapshot.textSize)}
-            onChange={event => { const next = Number(event.target.value); if (isTextSize(next)) store.setTextSize(next) }}>
-            {TEXT_SIZES.map(size => <option key={size} value={String(size)}>{textSizeLabel(size)}</option>)}
-          </NativeSelect>} />
+          control={<PageOptions choices={[{ id: 'text-size', label: 'Text size', mode: 'menu', value: String(snapshot.textSize),
+            items: TEXT_SIZES.map(size => ({ value: String(size), label: textSizeLabel(size) })),
+            change: next => { const size = Number(next); if (isTextSize(size)) store.setTextSize(size) } }]} />} />
         <Row
           title="Accent"
           desc="Focus rings and primary action highlights."
@@ -225,7 +225,7 @@ export const AppearanceSection = () => {
           /* Earned: the label cannot say what the two shapes are. */
           desc="Cards box each group; Sheet lays groups flat with lines between."
           control={
-            <PageOptions choices={[{id:"Surface",label:"Surface",value:snapshot.surface,items:[
+            <PageOptions choices={[{id:"Surface",label:"Surface",mode:"menu",value:snapshot.surface,items:[
                 { value: 'cards', label: 'Cards' },
                 { value: 'sheet', label: 'Sheet' },
               ],change:next => store.setSurface((next as typeof snapshot.surface))}]}/>
@@ -234,7 +234,7 @@ export const AppearanceSection = () => {
         <Row
           title="Corners"
           control={
-            <PageOptions choices={[{id:"Corners",label:"Corners",value:snapshot.corners,items:[
+            <PageOptions choices={[{id:"Corners",label:"Corners",mode:"menu",value:snapshot.corners,items:[
                 { value: 'square', label: 'Square' },
                 { value: 'default', label: 'Default' },
                 { value: 'round', label: 'Round' },
@@ -247,7 +247,7 @@ export const AppearanceSection = () => {
              ring and a thing's tile keep their own shape. */
           desc="Agents and people, wherever they appear. Accounts keep their ring."
           control={
-            <PageOptions choices={[{id:"Faces",label:"Faces",value:snapshot.faces,items:[
+            <PageOptions choices={[{id:"Faces",label:"Faces",mode:"menu",value:snapshot.faces,items:[
                 { value: 'round', label: 'Round' },
                 { value: 'square', label: 'Square' },
               ],change:next => store.setFaces((next as typeof snapshot.faces))}]}/>
@@ -262,19 +262,14 @@ export const AppearanceSection = () => {
           title="Font"
           desc={faces.length === 0 ? 'No coding fonts were found on this Mac.' : 'Only fonts installed on this Mac are listed.'}
           control={
-            <NativeSelect
-              aria-label="Code font"
-              value={current}
-              onChange={(event) => store.setEditorPrefs({ fontFamily: event.target.value })}
-            >
-              {faceOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-            </NativeSelect>
+            <PageOptions choices={[{ id: 'code-font', label: 'Code font', mode: 'menu', value: current,
+              items: faceOptions, change: next => store.setEditorPrefs({ fontFamily: next }) }]} />
           }
         />
         <Row
           title="Size"
           control={
-            <PageOptions choices={[{id:"Code text size",label:"Code text size",value:String(snapshot.editorPrefs.fontSize),items:FONT_SIZES.map((size) => ({ value: String(size), label: `${size}` })),change:next => store.setEditorPrefs({ fontSize: Number(next) })}]}/>
+            <PageOptions choices={[{id:"Code text size",label:"Code text size",mode:"menu",value:String(snapshot.editorPrefs.fontSize),items:FONT_SIZES.map((size) => ({ value: String(size), label: `${size}` })),change:next => store.setEditorPrefs({ fontSize: Number(next) })}]}/>
           }
         />
         <Row
@@ -301,7 +296,7 @@ export const AppearanceSection = () => {
           title="Indent"
           desc="Spaces per level."
           control={
-            <PageOptions choices={[{id:"Indent width",label:"Indent width",value:String(snapshot.editorPrefs.tabSize),items:TAB_SIZES.map((size) => ({ value: String(size), label: `${size}` })),change:next => store.setEditorPrefs({ tabSize: Number(next) })}]}/>
+            <PageOptions choices={[{id:"Indent width",label:"Indent width",mode:"menu",value:String(snapshot.editorPrefs.tabSize),items:TAB_SIZES.map((size) => ({ value: String(size), label: `${size}` })),change:next => store.setEditorPrefs({ tabSize: Number(next) })}]}/>
           }
         />
         <Row
@@ -321,7 +316,7 @@ export const AppearanceSection = () => {
         <Row
           title="Density"
           control={
-            <PageOptions choices={[{id:"Density",label:"Density",value:snapshot.listPrefs.density,items:[
+            <PageOptions choices={[{id:"Density",label:"Density",mode:"menu",value:snapshot.listPrefs.density,items:[
                 { value: 'compact', label: 'Compact' },
                 { value: 'comfortable', label: 'Comfortable' },
               ],change:next => store.setListPrefs({ density: (next as typeof snapshot.listPrefs.density), densityPicked: true })}]}/>
@@ -330,7 +325,7 @@ export const AppearanceSection = () => {
         <Row
           title="Sort by"
           control={
-            <PageOptions choices={[{id:"Sort",label:"Sort",value:snapshot.listPrefs.sort,items:[
+            <PageOptions choices={[{id:"Sort",label:"Sort",mode:"menu",value:snapshot.listPrefs.sort,items:[
                 { value: 'recency', label: 'Recent' },
                 { value: 'name', label: 'Name' },
               ],change:next => store.setListPrefs({ sort: (next as typeof snapshot.listPrefs.sort) })}]}/>
