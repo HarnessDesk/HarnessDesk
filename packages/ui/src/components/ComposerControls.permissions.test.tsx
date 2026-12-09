@@ -45,6 +45,8 @@ it('splits adapter-declared permission modes into one Permissions slot and a col
   expect(permissions.getAttribute('aria-label')).toContain('Permissions')
   expect(container.querySelector('[data-composer-track="mode"]')?.textContent).toContain('Act')
   act(() => (permissions as HTMLButtonElement).click())
+  // The menu says it is Permissions, whatever the agent calls the setting.
+  expect([...document.querySelectorAll('[data-menu-group]')].map(group => group.textContent)).toEqual(['Permissions'])
   expect([...document.querySelectorAll('[role="menuitemradio"]')].map(row => row.textContent?.trim())).toEqual(['Manual', 'Accept edits'])
 })
 it('keeps a permission pick visible in the draft and sends the existing option id and values', async () => {

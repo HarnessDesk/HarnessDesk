@@ -61,6 +61,11 @@ export const optionsBySlot = (options: readonly ConfigOption[] | undefined): Com
       const act = option.choices.find(choice => choice.value === actValue)
       if (plan && act) {
         slots.permissions.push({ ...option,
+          // The agent calls the whole setting "Mode", but once Plan and Act
+          // leave it for the Collaboration mode chip beside it, what is left
+          // is permissions — and two menus both headed Mode sent a person to
+          // the wrong one first (blind test round 16, G5).
+          label: 'Permissions',
           // While planning, show the permission level Act will return to.
           currentValue: option.currentValue === planValue ? actValue : option.currentValue,
           choices: option.choices.filter(choice => choice.value !== planValue),
