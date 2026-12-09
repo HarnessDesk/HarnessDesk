@@ -1689,7 +1689,8 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
   const [dragging, setDragging] = useState<string | null>(null)
   const [over, setOver] = useState<DropTarget | null>(null)
   const [announcement, setAnnouncement] = useState('')
-  const hold = useHeldOrder()
+  // What the person changed outside the list's own events lets the hold go: the open conversation, the pins.
+  const hold = useHeldOrder(JSON.stringify([activeKey, snapshot.listPrefs.pinned, snapshot.listPrefs.pinnedSessions]))
 
   const arrange = useArrangeProjects(groups, near, snapshot.listPrefs.pinned, snapshot.workspace, store, setAnnouncement)
   const drag = projectDragHandlers(dragging, over, near, arrange, setDragging, setOver)
@@ -1889,7 +1890,7 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
       const row = target.closest<HTMLElement>('[data-virtual-index]')
       const root = row?.closest<HTMLElement>('[data-navigation-root]')?.dataset.navigationRoot
       if (root && row) setNavigationTarget({ root, index: Number(row.dataset.virtualIndex) })
-    }} onPointerEnter={hold.onPointerEnter} onPointerLeave={hold.onPointerLeave}
+    }} {...hold.handlers}
       role="group" aria-label="Conversations" data-region="session-tree">
       {pinnedBand}
       {projectsHead}

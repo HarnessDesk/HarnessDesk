@@ -7362,5 +7362,9 @@ The sidebar lists conversations and projects newest first, so a conversation tha
 it down. In round 17 a tester reached for a row while another session started, and the click opened the one that slid
 into its place. While the pointer is over the list, its rows and projects keep the places they had when it arrived; a
 new row waits at the end of its list, and the usual order returns when the pointer leaves (`lib/held-order.ts`).
+Only passive re-sorts are held — an agent's activity, a session arriving from elsewhere. Anything the person does lets
+the real order through at once: a click in the list (open, create, pin, rename, delete), a drag starting, a key in the
+list, focus leaving it, the window losing focus, and the open conversation or the pins changing by any route. A session
+the person just made or chose is never parked at the end, and a keyboard user always sees the real order.
 Rejected: inserting new rows at the bottom always (the newest-first order is what the list is for), and holding only
 the hovered row (every row below an insertion still moves).
