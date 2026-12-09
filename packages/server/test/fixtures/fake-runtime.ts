@@ -589,8 +589,16 @@ export class FakeRuntime implements AgentRuntime {
   /** What `readSession` throws instead of answering, for failure plumbing. */
   readFailure: Error | null = null
 
+  /**
+   * What the host handed the last `readSession`, for the tests that say what a read of a conversation tells its agent: a
+   * runtime that loads a conversation to read it (ACP has no other way) is told the folders the conversation holds by it.
+   * `null` where a read was handed nothing, as a thread's is.
+   */
+  lastReadOptions: Pick<SessionOptions, 'workspaceRoots'> | null = null
+
   /** A transcript read carries no controls, as a runtime's history read does not. */
-  async readSession(id: SessionId): Promise<Session> {
+  async readSession(id: SessionId, options?: Pick<SessionOptions, 'workspaceRoots'>): Promise<Session> {
+    this.lastReadOptions = options ?? null
     if (this.readFailure) throw this.readFailure
     const live = this.sessions.get(id)
     if (live) {
@@ -857,8 +865,12 @@ export class FakeRuntime implements AgentRuntime {
 
   lastForkOptions: Partial<SessionOptions> | null = null
 
-  async forkSession(id: SessionId, options: Partial<SessionOptions> = {}): Promise<AgentSession> {
+  /** What the host handed the last `forkSession` as the folders its source holds, which a runtime that loads the source names. */
+  lastForkSource: Pick<SessionOptions, 'workspaceRoots'> | null = null
+
+  async forkSession(id: SessionId, options: Partial<SessionOptions> = {}, source?: Pick<SessionOptions, 'workspaceRoots'>): Promise<AgentSession> {
     this.lastForkOptions = options
+    this.lastForkSource = source ?? null
     // An agent that keeps its conversations' folders (`keepsFolders`) gives a branch the folders its source held, where it is handed none.
     const roots = options.workspaceRoots ?? (this.keepsFolders ? this.#folders.get(String(id)) : undefined)
     return this.createSession({

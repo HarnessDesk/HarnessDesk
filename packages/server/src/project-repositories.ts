@@ -299,28 +299,6 @@ export const readProjectRoots = async (
   return { project, settled }
 }
 
-/**
- * Whether `cwd` is, or is inside, a project whose links were ever decided, open or closed: a folder the host may have
- * given repositories to, and may have to take them back from. One in no such project was given none. `undefined` when the
- * disk did not say, in time, where `cwd` is, which says nothing either way. While no project was ever decided the answer
- * is no, and no folder is read.
- */
-export const inDecidedProject = async (
-  state: StateStore,
-  realPath: (path: string) => Promise<string>,
-  cwd: string,
-  deadlineMs: number = CONFINE_DEADLINE_MS,
-): Promise<boolean | undefined> => {
-  // A relative spelling is read against wherever the app was started, which is no folder anybody opened.
-  if (!isAbsolute(cwd)) return undefined
-  // A project recorded under a name that is not absolute, as a damaged or an edited state can hold, is read against
-  // wherever the app was started, which is no folder anybody opened: it is no project a folder is in.
-  const anchors = decidedAnchors(state).filter(isAbsolute)
-  if (!anchors.length) return false
-  const here = await leads(cwd, () => realPath(cwd), deadlineMs)
-  return here === undefined ? undefined : anchors.some(anchor => pathWithin(anchor, here))
-}
-
 /** The repositories a project links that an agent working in `cwd` is handed as its own (`readProjectRoots`). */
 export const projectRootsFor = async (
   state: StateStore,
@@ -354,13 +332,6 @@ export const projectRootsWith = async (
 /** The folders in `roots` other than the working folder itself. */
 export const extraRoots = (roots: readonly string[] | undefined, cwd: string): string[] =>
   (roots ?? []).filter(root => !samePath(directFolderPath(root), directFolderPath(cwd)))
-
-/** Whether two folders are the same one, as the host compares folders everywhere: by their spelling, not by reading the disk. */
-export const sameFolder = (a: string, b: string): boolean => samePath(directFolderPath(a), directFolderPath(b))
-
-/** Whether two lists name the same folders, in whatever order, and however many times each is listed. */
-export const sameFolders = (a: readonly string[], b: readonly string[]): boolean =>
-  a.every(folder => b.some(other => sameFolder(folder, other))) && b.every(folder => a.some(other => sameFolder(folder, other)))
 
 /**
  * What is left of `roots` once the folders the host could have given are taken out: those that are the same folder as a

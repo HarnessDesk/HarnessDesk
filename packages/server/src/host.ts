@@ -241,7 +241,7 @@ import * as gitOps from './git-ops.js'
 import { mergeVerified, verifyMerge } from './git-actions.js'
 import { canonicalDestination } from './git-worktree.js'
 import { canonicalPath, pathWithin, withCanonicalPaths } from './path-identity.js'
-import { extraRoots, inDecidedProject, openProjectLinks, projectRootsFor, projectRootsWith, readLinkedRepository, rememberedSpellings, requestedRoots, sameFolder, sameFolders, withoutGifts, type ProjectRoot } from './project-repositories.js'
+import { extraRoots, openProjectLinks, projectRootsFor, projectRootsWith, readLinkedRepository, rememberedSpellings, requestedRoots, withoutGifts, type ProjectRoot } from './project-repositories.js'
 import { dropFlowBase, fetchFlowBase } from './flow-base.js'
 import { samePath, shellCheckoutIdentity, Worktrees, createDetached, hasRegisteredCheckout, managedWorktreePath, openRepositoryRoot, remove as removeWorktree, removeCheckoutsLeftBehind, repositoryOf } from './worktree.js'
 import { commitCardWork } from './card-commit.js'
@@ -251,7 +251,7 @@ import { LibraryUpdates } from './library-updates.js'
 import { LibraryUsageReader } from './library-usage.js'
 import { McpConnectionTests } from './mcp-test.js'
 import type { Logger } from './log.js'
-import { SessionRegistry, judgedSettings, seatedSession, seatedSettings, statedSettings, type SessionRecord } from './registry.js'
+import { SessionRegistry, judgedSettings, seatedSession, seatedSettings, type SessionRecord } from './registry.js'
 import { RootsJudge } from './roots-judge.js'
 import { savedWorkspaceBinding, savedWorkspaceFolder, StateStore, type ShellProjectIdentity } from './state.js'
 import { captureShellProject, isShellProjectIdentity, shellProjectUnchanged } from './shell-project.js'
@@ -3140,10 +3140,7 @@ export class Host {
                 check()
                 selected = await this.#withProjectRoots(target, 'resumeSession', session, options) ?? options
                 check()
-                this.#noteStating(target, session, selected.workspaceRoots)
-                const live = await start()
-                this.#noteStated(target, session, live, selected.workspaceRoots)
-                return live
+                return await start()
               }, session),
               () => Reflect.apply(member, target, [session, selected, owner]) as import('@harnessdesk/protocol').RuntimeResumeAttempt,
             )
@@ -3208,19 +3205,24 @@ export class Host {
               // A branch of a restricted conversation is restricted as it is: an agent may give it what its source held, which
               // the host cannot tell from what a caller asked for, and so fails closed.
               const branchOfRestricted = key === 'forkSession' && this.#sessionIndex.conversations.restricted({ runtime: id, sessionId: makeSessionId(String(args[0])) })
-              // A conversation opened again, or branched from another, is told its project's repositories as a new one is.
-              // That is after the caller's own folders were judged, so what is added here is never taken for theirs.
-              let stated: readonly string[] | undefined
+              // A conversation read, opened again, or branched from another, is told the folders it holds as a new one is told its
+              // project's repositories. That is after the caller's own folders were judged, so what is added here is never
+              // taken for theirs.
               if (key === 'resumeSession' || key === 'forkSession') {
                 const given = await this.#withProjectRoots(target, key, makeSessionId(String(args[0])), asking)
                 if (given !== asking) args[1] = given
-                // What a conversation opened again is told of its folders is what its agent holds from then on, once the handle
-                // attaches. A branch is another conversation, which nothing has been stated to.
-                if (key === 'resumeSession') stated = given?.workspaceRoots
               }
-              if (stated) this.#noteStating(target, makeSessionId(String(args[0])), stated)
+              // A conversation read is loaded to be read where its agent has no other way to, and a load names the folders its
+              // conversation holds. So does the load a branch is made from: the source's own, not the branch's.
+              if (key === 'readSession') {
+                const given = await this.#withProjectRoots(target, 'readSession', makeSessionId(String(args[0])), args[1] as Partial<SessionOptions> | undefined)
+                if (given !== args[1]) args[1] = given
+              }
+              if (key === 'forkSession') {
+                const given = await this.#withProjectRoots(target, 'readSession', makeSessionId(String(args[0])), undefined)
+                if (given) args[2] = given
+              }
               const result = await Reflect.apply(member, target, args)
-              if (stated) this.#noteStated(target, makeSessionId(String(args[0])), result as AgentSession, stated)
               const creation = requested()
               if (branchOfRestricted || (creation && (creation.route || creation.ephemeral || creation.requestedCeiling || creation.attachments || creation.runtimeServers ||
                   creation.environment || askedRoots))) {
@@ -7198,12 +7200,9 @@ export class Host {
     const cwd = live.settings().cwd
     const lastTurn = source.session.turns.at(-1)?.id
     const turnCount = source.session.turns.length
-    // The folders the agent holds, as the conversation says them to a window: its handle's, or where that names none, what
-    // its agent was last stated (`statedSettings`), so that the same chat is judged by the same folders however it was opened.
-    const folders = () => statedSettings(live.settings(), source.rootsStated).workspaceRoots
     // The folders beyond its own that the host itself gives a conversation here. Read once, before the first check, which
     // then sees the conversation as it is: whatever is added after this is not among them.
-    const projectRoots = await this.#projectRoots(folders(), cwd)
+    const projectRoots = await this.#projectRoots(live.settings().workspaceRoots, cwd)
     const check = () => {
       if (this.#disposed || !this.ownsRuntime(from) || !this.ownsRuntime(to) || source !== this.registry.get(runtime, sessionId) || live !== source.live ||
           !samePath(live.settings().cwd, cwd) || source.session.turns.length !== turnCount || source.session.turns.at(-1)?.id !== lastTurn) throw new Error('The conversation changed while switching. Open it again.')
@@ -7216,7 +7215,7 @@ export class Host {
       if (!this.#sessionIndex.isOwn(runtime, sessionId) ||
           source.session.archived || source.session.deskCopy || this.#indexTeamOf(runtime, sessionId) || this.#evidence.seats.latestOf(runtime, sessionId) ||
           source.session.settings?.agent || source.session.settings?.ceiling || source.session.goal && source.session.goal.status !== 'complete' ||
-          requestedRoots(folders(), live.settings().cwd, projectRoots).length || this.#sessionIndex.conversations.restricted(request))
+          requestedRoots(live.settings().workspaceRoots, live.settings().cwd, projectRoots).length || this.#sessionIndex.conversations.restricted(request))
         throw new Error('Agent switching is available in an ordinary, unarchived chat with its own folder permissions.')
       if (this.#leadOwnsWorker?.(runtime, sessionId, false) || this.#leadChatProject && this.#leadChatControl?.current(this.#leadChatProject.path).chats.some(chat => chat.id === `${runtime}:${sessionId}` && chat.holder === 'lead'))
         throw new Error('The Lead currently manages this conversation.')
@@ -7937,60 +7936,22 @@ export class Host {
   }
 
   /**
-   * The options a conversation is opened again with, or branched with: the ones it came with and, where its project links
-   * repositories, the folders it works across, read as a creation reads them (`projectRootsWith`), with the folders the
-   * agent holds that the host did not give. Where none is linked now, an agent that keeps what it held is told what it
-   * holds less what the host gave it, which takes a repository unlinked since away and leaves a folder the person added;
-   * where the project could not be read to the end, nothing is taken. After a restart the host knows nothing of what the
-   * agent holds, and an agent that holds only the folders it is told is then told it holds nothing beyond its folder,
-   * where its project is one the host may have given repositories from. Where the host states no folders, the agent is
-   * left as it is: that is the one rule, and the adapter adds nothing to it. So is an agent that holds only the folders it
-   * is told, where what the host would state is what its last open stated and the agent holds (`rootsStated`): a window
-   * reads a conversation before it resumes it, and stating folders loads it a second time, which nothing has changed to
-   * need. What each kind of conversation gets, and what the host cannot tell, is in docs/decisions.md ("A conversation in a
-   * project carries its linked repositories").
+   * The folders a conversation is given beyond its working one when it is read, opened again or branched, as the options
+   * that carry them (`#toldRoots` for an agent that holds only the folders it is told, `#keptRoots` for one that keeps
+   * what it was given).
+   *
+   * Asked only now that the runtime has started: one that is not up yet reports no capabilities. Folders the caller named
+   * on this call are the list, as they came, and nothing is added to them.
    */
-  async #withProjectRoots(runtime: AgentRuntime, key: 'resumeSession' | 'forkSession', session: SessionId,
+  async #withProjectRoots(runtime: AgentRuntime, key: 'readSession' | 'resumeSession' | 'forkSession', session: SessionId,
     options: Partial<SessionOptions> | undefined): Promise<Partial<SessionOptions> | undefined> {
-    // Asked only now that the runtime has started: one that is not up yet reports no capabilities.
-    if (!runtime.info.capabilities.workspaceRoots || options?.workspaceRoots?.length) return options
+    const { workspaceRoots, workspaceRootsOnlyTold } = runtime.info.capabilities
+    if (!workspaceRoots || options?.workspaceRoots?.length) return options
     const id = runtime.info.id
     try {
-      if (this.#indexTeamOf(id, session) || this.#evidence.seats.latestOf(id, session)) return options
-      const restricted = this.#sessionIndex.conversations.restricted({ runtime: id, sessionId: session })
-      if (restricted && key === 'resumeSession') return options
-      const known = this.registry.get(id, session)
-      const cwd = options?.cwd ?? known?.session.cwd ?? this.#sessionIndex.get(id, session)?.cwd
-      if (!cwd) return options
-      const realPath = (path: string) => this.#realPath(path)
-      const onlyTold = runtime.info.capabilities.workspaceRootsOnlyTold === true
-      // The folders the agent was last heard to hold beyond its own, which the host takes away only as far as it gave them.
-      // Nothing is known of them after the host restarted, nor of a restricted conversation's. An agent that holds only the
-      // folders it is told holds what the host gave it as long as nobody has told it otherwise, whatever it was last heard
-      // to hold: a read of the conversation names no folders, and the handle it loads says it holds none.
-      const held = restricted ? [] : extraRoots([...new Set([...known?.session.settings?.workspaceRoots ?? [], ...onlyTold ? known?.rootsGiven ?? [] : []])], cwd)
-      // Asked together, so that the disk is waited for once.
-      const [read, kept] = await Promise.all([
-        projectRootsWith(this.#state, realPath, cwd, undefined),
-        withoutGifts(this.#state, realPath, held, known?.rootsGiven),
-      ])
-      // What the host would state, unless it is what the agent was last told by an open of this conversation that attached: it
-      // holds that, and saying it again loads the conversation a second time for nothing. Only an agent that holds just the
-      // folders it is told has one (`#noteStated`), and a branch is another conversation, which that was not stated to.
-      const told = key === 'resumeSession' ? known?.rootsStated : undefined
-      const state = (list: string[]): Partial<SessionOptions> | undefined =>
-        told && sameFolders(extraRoots(list, cwd), extraRoots(told, cwd)) ? options : { ...options, workspaceRoots: list }
-      if (read.roots) return state([...new Set([...read.roots, ...kept])])
-      // A project that could not be read to the end is not one with nothing in it, and nothing is taken for it.
-      if (!read.settled) return options
-      if (kept.length < held.length) return state([cwd, ...kept])
-      // The host has not held this conversation open since it started, so it has no record of what it gave, nor of what the
-      // agent holds. An agent that holds only the folders it is told (`workspaceRootsOnlyTold`) may still hold a repository
-      // the project linked then and does not now, and holds nothing the host did not give but what a caller asked for, which
-      // a restricted conversation has: so it is told it holds nothing beyond its folder, where the project was one the host
-      // may have given repositories to. Elsewhere there is nothing to take back, and the agent is left as it is.
-      if (restricted || !onlyTold || (known?.liveAttaches ?? 0) > 0) return options
-      return await inDecidedProject(this.#state, realPath, cwd) === true ? { ...options, workspaceRoots: [cwd] } : options
+      if (workspaceRootsOnlyTold === true) return await this.#toldRoots(id, key, session, options)
+      // A thread is read without being opened, and has no folders to name there.
+      return key === 'readSession' ? options : await this.#keptRoots(id, key, session, options)
     } catch (error) {
       this.#logger.warn('the repositories linked to a conversation\'s project could not be read; it was opened without them', { runtime: id, session: String(session), error: String(error) })
       return options
@@ -7998,32 +7959,82 @@ export class Host {
   }
 
   /**
-   * Binds what an open of a conversation stated to an agent that holds only the folders it is told to the handle that open
-   * produced (`SessionRegistry#statedTo`), so that it is recorded when the handle attaches and not when it is stated: an
-   * agent that refused the list, or an open that never reached the record, has been told nothing the host may count on.
+   * The complete list of folders an agent that holds only the folders it is told is handed when a conversation is read,
+   * opened again or branched. It is the host's to say at every one of these, and it is always said: ACP says what a list
+   * is, "When omitted or empty, no additional roots are activated. When non-empty, this is the complete resulting
+   * additional-root list for the loaded session", and a fork is the same. A load that names none leaves the agent holding
+   * none of what it held, so there is no leaving a conversation as it is, and `[]` is a list. The load behind a read
+   * included: a window reads a conversation and then resumes it, and the resume that names the same list takes the read's
+   * handle over, so that opening it is one load and the agent holds what it was told.
    *
-   * It is bound only where the handle reports holding the folders it was stated, beyond its own. A conversation that is
-   * busy is answered with the handle it already had, which no list was handed to, and an agent that answers with another
-   * list, or none, has not been shown to hold the one stated: neither is taken for told, and the host states again at the
-   * next open.
+   * What the list is:
+   * - an ordinary conversation, the folders its project links as a creation reads them (`projectRootsWith`) with the
+   *   folders it holds that a person kept, so that a repository unlinked since is taken back;
+   * - a Team's or a Seat's conversation, and one whose folders a caller asked for, what the host knows it holds, which is
+   *   its record's word of what its agent was last told: the project says nothing of what a caller or a Team chose;
+   * - where the project could not be read to the end, what could be read and all that the conversation held: nothing is
+   *   taken for what the disk would not say.
+   * Where the host holds no record of the conversation, because it has not held it since it started, it knows nothing of
+   * what the agent was told. Nothing is persisted of that but whether a caller asked for folders, so a Team's, a Seat's
+   * or such a conversation is handed its working folder alone: fewer folders than it may have held, never more, until
+   * it is given others again. An ordinary one is handed what its project links, which is what it was given.
+   * docs/decisions.md ("A conversation in a project carries its linked repositories") has the whole of it.
    */
-  #noteStated(runtime: AgentRuntime, session: SessionId, live: AgentSession, stated: readonly string[] | undefined): void {
-    if (!stated || runtime.info.capabilities.workspaceRootsOnlyTold !== true) return
-    const { cwd, workspaceRoots } = live.settings()
-    if (!cwd || !sameFolders(extraRoots(workspaceRoots, cwd), extraRoots(stated, cwd))) return
-    this.registry.statedTo(live, { session, roots: stated, holds: root => stated.some(folder => sameFolder(folder, root)) })
+  async #toldRoots(runtime: RuntimeId, key: 'readSession' | 'resumeSession' | 'forkSession', session: SessionId,
+    options: Partial<SessionOptions> | undefined): Promise<Partial<SessionOptions> | undefined> {
+    const known = this.registry.get(runtime, session)
+    const cwd = options?.cwd ?? known?.session.cwd ?? this.#sessionIndex.get(runtime, session)?.cwd
+    // The folder is what the agent lists a conversation under, which the adapter finds for itself: nothing is named here, and
+    // the adapter names none of its own, so a conversation the host cannot place holds its working folder alone.
+    if (!cwd) return options
+    // What the conversation holds beyond the folder it is in, as its handle last said it: what the agent was last told.
+    const held = extraRoots(known?.session.settings?.workspaceRoots, known?.session.cwd ?? cwd)
+    const restricted = this.#sessionIndex.conversations.restricted({ runtime, sessionId: session })
+    if (this.#indexTeamOf(runtime, session) || this.#evidence.seats.latestOf(runtime, session) || restricted) {
+      return { ...options, workspaceRoots: [...new Set([cwd, ...held])] }
+    }
+    const realPath = (path: string) => this.#realPath(path)
+    // Asked together, so that the disk is waited for once.
+    const [read, kept] = await Promise.all([
+      projectRootsWith(this.#state, realPath, cwd, undefined),
+      withoutGifts(this.#state, realPath, held, known?.rootsGiven),
+    ])
+    // Settled, the project says what it links now and the conversation keeps what a person did; a repository unlinked
+    // since is no longer given. Unsettled, the folders it held stand, and what was read is added to them.
+    return { ...options, workspaceRoots: [...new Set([...read.roots ?? [cwd], ...read.settled ? kept : held])] }
   }
 
   /**
-   * Forgets what the agent was last stated, as an open that states folders is about to hand it a list
-   * (`SessionRegistry#forgetRootsStated`). From the moment it is handed, what the agent holds is not what the last open
-   * stated, whether it takes the list, refuses it, or the open is given up before its handle attaches. Only an open whose
-   * handle attaches records its own (`#noteStated`); one that does not leaves the host nothing to count on, so that the next
-   * open states again, however the project's links have moved in between. A record exists only of an agent that holds just
-   * the folders it is told, so for any other this forgets nothing.
+   * The folders an agent that keeps what it was given (a thread) is handed when a conversation is opened again or
+   * branched: the ones it came with and, where its project links repositories, the folders it works across, read as a
+   * creation reads them (`projectRootsWith`), with the folders the agent holds that the host did not give. Where none is
+   * linked now, an agent that keeps what it held is told what it holds less what the host gave it, which takes a
+   * repository unlinked since away and leaves a folder the person added; where the project could not be read to the end,
+   * nothing is taken. Where the host states no folders the agent is left as it is, which is what such an agent does with a
+   * list it is not sent. A Team's, a Seat's, and an opened-again conversation whose folders a caller asked for are not the
+   * project's to say.
    */
-  #noteStating(runtime: AgentRuntime, session: SessionId, stating: readonly string[] | undefined): void {
-    if (stating) this.registry.forgetRootsStated(runtime.info.id, session)
+  async #keptRoots(runtime: RuntimeId, key: 'resumeSession' | 'forkSession', session: SessionId,
+    options: Partial<SessionOptions> | undefined): Promise<Partial<SessionOptions> | undefined> {
+    if (this.#indexTeamOf(runtime, session) || this.#evidence.seats.latestOf(runtime, session)) return options
+    const restricted = this.#sessionIndex.conversations.restricted({ runtime, sessionId: session })
+    if (restricted && key === 'resumeSession') return options
+    const known = this.registry.get(runtime, session)
+    const cwd = options?.cwd ?? known?.session.cwd ?? this.#sessionIndex.get(runtime, session)?.cwd
+    if (!cwd) return options
+    const realPath = (path: string) => this.#realPath(path)
+    // The folders the agent was last heard to hold beyond its own, which the host takes away only as far as it gave them.
+    // Nothing is known of a restricted conversation's.
+    const held = restricted ? [] : extraRoots(known?.session.settings?.workspaceRoots, cwd)
+    // Asked together, so that the disk is waited for once.
+    const [read, kept] = await Promise.all([
+      projectRootsWith(this.#state, realPath, cwd, undefined),
+      withoutGifts(this.#state, realPath, held, known?.rootsGiven),
+    ])
+    if (read.roots) return { ...options, workspaceRoots: [...new Set([...read.roots, ...kept])] }
+    // A project that could not be read to the end is not one with nothing in it, and nothing is taken for it.
+    if (!read.settled) return options
+    return kept.length < held.length ? { ...options, workspaceRoots: [cwd, ...kept] } : options
   }
 
   /**
@@ -10765,11 +10776,10 @@ export class Host {
       method: 'event',
       params: {
         runtime: runtime.info.id,
-        // As the registry now holds them, which is the handle's plus the Agent it was seated as, the folders its agent was
-        // last stated where the handle names none, and the host's judgement of its extra folders. The handle's own, where
-        // the registry holds none, is laid under the same three: what an agent reports of any of them is not the host's to
-        // repeat.
-        event: { type: 'session/settings', sessionId: id, settings: record.session.settings ?? judgedSettings(statedSettings(seatedSettings(live.settings(), record.seatedAs), record.rootsStated), record.rootsJudged) },
+        // As the registry now holds them, which is the handle's plus the Agent it was seated as, and the host's judgement
+        // of its extra folders. The handle's own, where the registry holds none, is laid under the same two: what an
+        // agent reports of either is not the host's to repeat.
+        event: { type: 'session/settings', sessionId: id, settings: record.session.settings ?? judgedSettings(seatedSettings(live.settings(), record.seatedAs), record.rootsJudged) },
       },
     })
     this.#push({
@@ -11255,13 +11265,9 @@ export class Host {
       throw new Error('The new session belongs to a Seat. The handoff requires an ordinary chat.')
     // The folders the switch showed to be the project's are the only ones the agent may hold beyond its own.
     const shown = Array.isArray(scope.roots) ? scope.roots.filter((root): root is string => typeof root === 'string') : []
-    // The folders the agent holds, as the conversation says them to a window: its handle's, or where that names none, what
-    // its agent was last stated (`statedSettings`). A handle a second window took over names none, and holds what the first
-    // window stated: judged raw, it would hold nothing, and the send would go where the first open's was refused.
-    const held = statedSettings(settings, record.rootsStated).workspaceRoots
     if (record.live !== live || !samePath(directFolderPath(settings.cwd), scope.folder.path) ||
-        held?.some(root => !samePath(directFolderPath(root), scope.folder.path) &&
-          !shown.some(one => samePath(directFolderPath(one), directFolderPath(root)))))
+        settings.workspaceRoots?.some(root => !samePath(directFolderPath(root), scope.folder.path) &&
+          !shown.some(held => samePath(directFolderPath(held), directFolderPath(root)))))
       throw new Error('The new agent changed its working folder. Open the original project before sending.')
     verifySwitchPermissions(live.options(), scope.permissions, 'delivery')
     return this.#sessionIndex.conversations.beginSend({ runtime: record.runtime, sessionId: record.session.id }, record.session.turns)
@@ -12897,7 +12903,7 @@ export class Host {
     if (!turns || createHash('sha256').update(canonicalTranscriptBody(turns).canonical).digest('hex') !== descriptor.identity) return false
     let recovered: Session
     // What the host holds of the folders is laid over a body rebuilt from a stored base, as over one a runtime announced.
-    try { recovered = seatedSession(overlay.materialize({ ...base, turns, itemsLoaded: true }), record.seatedAs, record.rootsJudged, record.rootsStated) }
+    try { recovered = seatedSession(overlay.materialize({ ...base, turns, itemsLoaded: true }), record.seatedAs, record.rootsJudged) }
     catch { return false }
     const { historyPending: _pending, ...complete } = recovered
     record.session = complete
@@ -13274,12 +13280,10 @@ export class Host {
        or echoes back what a renderer patched in — and a window folding that
        event would lose the record the host kept, or take one it never made.
        The same goes for which of its extra folders the host gave it, which
-       only the host judges, and for the folders an agent that holds only the
-       ones it is told was last stated, which a runtime that was handed no list
-       does not name. So it goes out as the host holds it (`seatedSettings`,
-       `statedSettings`, `judgedSettings`). */
+       only the host judges. So it goes out as the host holds it
+       (`seatedSettings`, `judgedSettings`). */
     if (event.type === 'session/settings') {
-      const settings = judgedSettings(statedSettings(seatedSettings(event.settings, record?.seatedAs ?? null), record?.rootsStated), record?.rootsJudged ?? null)
+      const settings = judgedSettings(seatedSettings(event.settings, record?.seatedAs ?? null), record?.rootsJudged ?? null)
       if (settings !== event.settings) outgoing = { ...event, settings }
     }
     if (event.type === 'session/started') {

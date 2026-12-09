@@ -6,7 +6,7 @@ import { basename, dirname, join, relative } from 'node:path'
 import { test } from 'node:test'
 import { clientTierFor, parseClientMessage, ValidationError } from '@harnessdesk/protocol'
 import { StateStore, type WorkspaceRecord } from '../src/state.js'
-import { discoverRepositories, extraRoots, inDecidedProject, linkedMembers, openProjectLinks, projectRootsFor, projectRootsWith, readProjectRepositories, readProjectRoots, rememberedSpellings, requestedRoots, saveProjectRepositories, withoutGifts } from '../src/project-repositories.js'
+import { discoverRepositories, extraRoots, linkedMembers, openProjectLinks, projectRootsFor, projectRootsWith, readProjectRepositories, readProjectRoots, rememberedSpellings, requestedRoots, saveProjectRepositories, withoutGifts } from '../src/project-repositories.js'
 import { workspaceMethods } from '../src/methods/workspace.js'
 import type { HostContext } from '../src/methods/context.js'
 import { confine, rootHeld } from '../src/workspace.js'
@@ -570,71 +570,8 @@ test('a project nobody decided links for, or nobody has open, is not one a folde
   await saveProjectRepositories(state, anchor, [web, away])
   await state.forgetWorkspace(anchor)
   assert.deepEqual(await readProjectRoots(state, spy, anchor), { project: [], settled: true })
+  assert.deepEqual(await readProjectRoots(state, spy, web), { project: [], settled: true })
   assert.deepEqual(asked, [])
-})
-
-test('a folder says whether it is in a project whose links were ever decided, open or closed, and the disk is not asked while none was', async t => {
-  const { root, anchor, away, web, state } = await project(t)
-  const asked: string[] = []
-  const spy = async (path: string) => { asked.push(path); return realpath(path) }
-  // Nobody decided anything for any project: no folder is in one that was, and none is read.
-  assert.equal(await inDecidedProject(state, spy, anchor), false)
-  assert.equal(await inDecidedProject(state, spy, web), false)
-  // A record that holds no list of links is no decision either.
-  await state.setPreferences({ projectRepositories: { [anchor]: { members: 'not a list' } } })
-  assert.equal(await inDecidedProject(state, spy, anchor), false)
-  assert.deepEqual(asked, [])
-  // Decided: the project and what is inside it are in it, and what holds it, what lies beside it, and a linked repository
-  // outside it are not.
-  await saveProjectRepositories(state, anchor, [web, away])
-  for (const [folder, inside] of [[anchor, true], [web, true], [join(anchor, 'docs'), true], [root, false], [away, false]] as const) {
-    assert.equal(await inDecidedProject(state, realpath, folder), inside, folder)
-  }
-  // Reached through a link to the project, a folder is where it really is.
-  const outside = await realpath(await mkdtemp(join(tmpdir(), 'hd-repos-decided-')))
-  t.after(() => rm(outside, { recursive: true, force: true }))
-  const via = join(outside, 'via'); await symlink(anchor, via, 'dir')
-  assert.equal(await inDecidedProject(state, realpath, join(via, 'web')), true)
-  // Closed, the links are kept with it, and the host may have given a repository from it: unlike what is handed to an
-  // agent, which is only from an open project, this is where it may have to be taken back.
-  await state.forgetWorkspace(anchor)
-  assert.equal(await inDecidedProject(state, realpath, web), true)
-  assert.deepEqual(await readProjectRoots(state, realpath, web), { project: [], settled: true })
-  // And with none left: a link was decided, so one that was given earlier may still be held.
-  await saveProjectRepositories(state, anchor, [])
-  assert.equal(await inDecidedProject(state, realpath, anchor), true)
-})
-
-test('a folder that is not spelled absolutely, or that the disk will not place in time, is not said to be in a project or out of one', async t => {
-  const { anchor, away, web, state } = await project(t)
-  await saveProjectRepositories(state, anchor, [web, away])
-  const asked: string[] = []
-  const here = async (path: string) => { asked.push(path); return anchor }
-  for (const cwd of ['', '.', 'acme', '../acme']) assert.equal(await inDecidedProject(state, here, cwd), undefined, cwd)
-  assert.deepEqual(asked, [])
-  // A folder that is not there, or that the disk fails for, says nothing either way.
-  const missing = async () => { throw Object.assign(new Error('no such file or directory'), { code: 'ENOENT' }) }
-  const failing = async () => { throw Object.assign(new Error('input/output error'), { code: 'EIO' }) }
-  assert.equal(await inDecidedProject(state, missing, anchor), undefined)
-  assert.equal(await inDecidedProject(state, failing, anchor), undefined)
-  assert.equal(await inDecidedProject(state, async () => { throw new Error('unreadable') }, anchor), undefined)
-  // A volume that does not answer when the deadline comes is not waited for.
-  let release!: () => void
-  const hung = new Promise<string>(resolve => { release = () => resolve(anchor) })
-  t.after(async () => release())
-  const started = Date.now()
-  assert.equal(await inDecidedProject(state, path => path === anchor ? hung : realpath(path), anchor, 50), undefined)
-  assert.ok(Date.now() - started < 5_000, 'the answer waited for the volume')
-})
-
-test('a project recorded under a folder that is not spelled absolutely is no project a folder is in', async t => {
-  const { anchor, web, state } = await project(t)
-  // As a damaged or an edited state can hold: a relative name is read against wherever the app was started, which is no folder anybody opened.
-  const relativeAnchor = relative(process.cwd(), anchor)
-  assert.notEqual(relativeAnchor, anchor)
-  await state.setPreferences({ projectRepositories: { [relativeAnchor]: { members: [] }, '': { members: [] } } })
-  assert.equal(await inDecidedProject(state, realpath, anchor), false)
-  assert.equal(await inDecidedProject(state, realpath, web), false)
 })
 
 test('a working folder that is not spelled absolutely, or that the disk will not place, is not judged', async t => {
