@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { PhoneLinkState, PhonePairing, ScreenState } from '@harnessdesk/protocol'
 import { createPhoneState } from '../state/phone'
-import { PHONE_ALLOW_WORDS, PhoneAsk, PhoneSettings, REMOVE_LAST_TURNS_OFF, PhoneSettingsSection, SWITCH_DESC, SWITCH_NO_PHONE, USE_APPS_NEEDS_SWITCH } from './PhoneSettings'
+import { PHONE_ALLOW_WORDS, PhoneAsk, PhoneSettings, REMOVE_LAST_TURNS_OFF, PhoneSettingsSection, SWITCH_DESC, SWITCH_NO_PHONE, USE_APPS_CHOOSE, USE_APPS_NEEDS_SWITCH } from './PhoneSettings'
 import { StoreProvider } from '../state/context'
 import { previewStore } from '../preview/harness'
 
@@ -277,6 +277,25 @@ it('off: the switch unchecked, each phone\u2019s Use apps already in place but h
   expect(onUseApps).not.toHaveBeenCalled()
   toggle(SWITCH, box)
   expect(onEnable).toHaveBeenCalledWith(true)
+})
+
+it('turning the switch on leaves each phone\u2019s Use apps where it was: the note above them changes its words, not its place', () => {
+  const off = mountScreen(screenOff)
+  // The Use apps block, line by line: its label, the note, then the phones' rows.
+  const lines = (box: HTMLElement) => {
+    const phone = box.querySelector('[aria-label="Use apps on Jane Doe’s phone"]')!
+    const head = [...box.querySelectorAll('*')].find(node => node.textContent === 'Use apps' && node.children.length === 0)!
+    let block: Element | null = head.parentElement
+    while (block && !block.contains(phone)) block = block.parentElement
+    return [...(block?.children ?? [])].map(child => child.contains(phone) ? 'rows' : child.textContent ?? '')
+  }
+  const before = lines(off.box)
+  expect(before.some(line => line === USE_APPS_NEEDS_SWITCH)).toBe(true)
+  const on = mountScreen(ready)
+  const after = lines(on.box)
+  expect(after.some(line => line === USE_APPS_CHOOSE)).toBe(true)
+  expect(after.length).toBe(before.length)
+  expect(after.indexOf('rows')).toBe(before.indexOf('rows'))
 })
 
 it('off without phones: no Use apps list at all', () => {

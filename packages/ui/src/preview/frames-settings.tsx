@@ -3,7 +3,7 @@ import { StoreProvider } from '../state/context'
 import { capabilityListsStore } from './capability-lists-fixture'
 import { useState } from 'react'
 
-import { runtimeId, type AgentEntry, type PhoneLinkState, type PhonePairing } from '@harnessdesk/protocol'
+import { runtimeId, type AgentEntry, type PhoneLinkState, type PhonePairing, type ScreenState } from '@harnessdesk/protocol'
 
 import { AgentNew } from '../components/AgentNew'
 import { ArchiveSection } from '../components/Archive'
@@ -74,6 +74,12 @@ const PHONE_LINK_FIXTURE = {
 const PHONE_PAIRING_FIXTURE = { id: 'code-preview', url: 'harnessdesk://pair?c=preview-frame', expiresAt: Date.now() + 600_000, addresses: [], away: true } as const satisfies PhonePairing
 /** The same page once the waiting tablet has used the code: the code goes, and the row says why. */
 const PHONE_LINK_CODE_USED = { ...PHONE_LINK_FIXTURE, usedCodes: [PHONE_PAIRING_FIXTURE.id] } as const satisfies PhoneLinkState
+
+/** The apps switch off and on, with phones paired: each phone's Use apps switch sits at the same height in both. */
+const PHONE_APPS_OFF: ScreenState = { enabled: false, available: false, reason: 'off', permissions: { screenRecording: true, accessibility: true }, session: null }
+const PHONE_APPS_ON: ScreenState = { enabled: true, available: true, permissions: { screenRecording: true, accessibility: true }, session: null }
+const PHONE_APPS_ACTIONS = { onEnable: () => {}, onAllowPermission: () => {}, onUseApps: () => {}, onStop: () => {} }
+const PHONE_LINK_PAIRED = { ...PHONE_LINK_FIXTURE, pending: [] } as const satisfies PhoneLinkState
 
 /** A phone that was turned away with no one paired: the notice, with a placeholder name. */
 const PHONE_LINK_REFUSED = {
@@ -149,6 +155,14 @@ export const SettingsFrames = () => {
             onPair={() => {}} onRevoke={() => {}} />
         </div>
       </Frame>
+      {([['off', PHONE_APPS_OFF], ['on', PHONE_APPS_ON]] as const).map(([state, screen]) => (
+        <Frame key={state} id={`settings-phone-apps-${state}`} title={`Settings › Phone — this computer's apps, ${state}`}>
+          <div className="p-4">
+            <PhoneSettings state={PHONE_LINK_PAIRED} pairing={null} error={null} busy={false}
+              onPair={() => {}} onRevoke={() => {}} screen={screen} screenActions={PHONE_APPS_ACTIONS} />
+          </div>
+        </Frame>
+      ))}
       <Frame id="settings-archive" title="Settings › Archive">
         <div className="p-4">
           <ArchiveSection />

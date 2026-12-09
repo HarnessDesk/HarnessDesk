@@ -116,6 +116,12 @@ export const SWITCH_NO_PHONE = 'No phone is paired, so none can use this compute
  */
 export const USE_APPS_NEEDS_SWITCH = 'Next: turn on Use this computer\'s apps from a phone above, then choose which phone may use them here.'
 /**
+ * The same line once the switch is on. The note under Use apps is never taken away: removing it moved every phone's
+ * switch up a line just as the person reached for it (blind test round 13), so it says the next step in each state,
+ * the switch's own Turning on / off included, and the rows below it stay where they were.
+ */
+export const USE_APPS_CHOOSE = 'Choose which phone may use this computer\'s apps.'
+/**
  * What a phone may do once allowed, in plain words. Read, Run and Answer are what Allow gives, and the chips on the
  * phone's row name them; the question says what they let the phone do instead. Use apps is never part of it.
  */
@@ -150,8 +156,9 @@ const PhoneScreenSettings = ({ screen, devices, busy, actions }: {
   const session = screen.session
   return <Section title="This computer's apps">
     <Rows>
-      <Row title={SWITCH_LABEL} desc={turning === true ? SWITCH_TURNING_ON : turning === false ? SWITCH_TURNING_OFF
-        : screen.enabled && devices.length === 0 ? SWITCH_NO_PHONE : SWITCH_DESC}
+      {/* With phones listed, Turning on / off is said in the note above their switches, so this row keeps its height. */}
+      <Row title={SWITCH_LABEL} desc={devices.length > 0 ? SWITCH_DESC : turning === true ? SWITCH_TURNING_ON : turning === false ? SWITCH_TURNING_OFF
+        : screen.enabled ? SWITCH_NO_PHONE : SWITCH_DESC}
         control={<InlineParts>{turning != null && <Spinner size="sm" aria-hidden />}
           <Switch aria-label={SWITCH_LABEL} aria-busy={turning != null} checked={turning ?? screen.enabled} disabled={busy} onCheckedChange={enabled => actions.onEnable(enabled)} /></InlineParts>} />
       {session && <Row title={`${session.deviceName} is using ${session.app}`} desc={session.title || undefined} truncateDesc
@@ -161,7 +168,8 @@ const PhoneScreenSettings = ({ screen, devices, busy, actions }: {
         rather than adding a list that moves the page under the pointer. */}
     {devices.length > 0 && <div>
       <SectionHead name="Use apps" level="label" />
-      {!screen.enabled && <Text role="meta" ink="secondary">{USE_APPS_NEEDS_SWITCH}</Text>}
+      <Text role="meta" ink="secondary" aria-live="polite">{turning === true ? SWITCH_TURNING_ON : turning === false ? SWITCH_TURNING_OFF
+        : screen.enabled ? USE_APPS_CHOOSE : USE_APPS_NEEDS_SWITCH}</Text>
       <Rows>{devices.map(device => {
         const allowed = device.tiers.includes('screen')
         return <Row key={device.id} title={device.name}

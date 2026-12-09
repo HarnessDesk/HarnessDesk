@@ -236,7 +236,9 @@ keeps painting while covered. The wire contract below does not change.
 - **Its own phone tier, `screen`.** Never in a phone's default tiers. Granted per
   phone at the desk, in the **Use apps** list right under the switch (one switch
   per paired phone, shown from the first paired phone and held until the desk's
-  switch is on, so turning it on never moves the page), removable at any time; removing
+  switch is on, so turning it on never moves the page; the one-line note above
+  the phones changes its words, never its place, and carries Turning on / off
+  while the switch settles), removable at any time; removing
   it ends that phone's session at once. A phone's row in the Phones list names
   the tier with its others.
 - **Never allowed**, whatever the phone asks: HarnessDesk itself, Keychain
