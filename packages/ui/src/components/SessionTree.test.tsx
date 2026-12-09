@@ -2200,6 +2200,34 @@ it('renames an inactive session without opening it or changing active session (#
   expect(renameSession).toHaveBeenCalledWith('Renamed Conversation', keyB)
 })
 
+it('starts Rename with the name the row shows, selected, even when that name is the first message', () => {
+  const runtime = { id: 'agent', name: 'Agent', capabilities: {}, presentation: { name: 'Agent' } } as unknown as RuntimeInfo
+  const untitled = {
+    id: 'session-u', runtime: runtime.id, title: null, preview: 'In one sentence, what is this project?',
+    cwd: '/repo', status: { type: 'idle' }, createdAt: 1, updatedAt: 2, archived: false,
+  } as unknown as SessionSummary
+  const snapshot = { ...emptySnapshot(), status: 'open', activeRuntime: runtime.id, runtimes: [runtime], history: [untitled] } as AppSnapshot
+  const renameSession = vi.fn()
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, openSession: vi.fn(), renameSession } as unknown as AppStore
+  act(() => { root.render(<StoreProvider store={store}><SessionTree now={3} /></StoreProvider>) })
+
+  const shown = 'In one sentence, what is this project?'
+  const actions = [...container.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="menu"]')]
+    .find(button => button.getAttribute('aria-label') === `Actions for ${shown}`)
+  expect(actions).toBeDefined()
+  act(() => actions!.click())
+  const rename = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.includes('Rename'))!
+  act(() => rename.click())
+
+  const input = container.querySelector<HTMLInputElement>('[data-left-rename] input')!
+  expect(input.value).toBe(shown)
+  expect([input.selectionStart, input.selectionEnd]).toEqual([0, shown.length])
+
+  // Confirmed as offered, nothing is renamed: the row keeps following its first message.
+  act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
+  expect(renameSession).not.toHaveBeenCalled()
+})
+
 it('keeps a pinned gone-folder row’s worktree and Needs you marks without duplicate activity', () => {
   const one = summary({ id: 'four-marks', cwd: '/repo/gone', repo: { root: '/repo', worktree: true }, git: { branch: 'fix/rail' }, status: { type: 'active' } })
   const { update } = treeWith([], [one], [one], { pinnedSessions: [String(sessionKey(one.runtime, one.id))] })

@@ -258,14 +258,21 @@ const SessionRow = memo(({
     if (active) rowRef.current?.scrollIntoView?.({ block: 'nearest' })
   }, [active])
 
+  /* The box starts with the name the row shows, selected, so typing replaces
+     it and a small fix is an edit (#2352). A conversation with no title of
+     its own is shown by its first message; that is the name a person sees and
+     means to change, so it is the one offered. Left as offered, nothing is
+     renamed: the row keeps following its first message. */
+  const offered = useRef('')
   const startRename = useCallback(() => {
-    setDraft(summary.title ?? '')
+    offered.current = summary.title ?? label
+    setDraft(offered.current)
     setRenaming(true)
-  }, [summary.title])
+  }, [summary.title, label])
   const commitRename = useCallback(() => {
     const title = draft.trim()
     setRenaming(false)
-    if (title.length === 0 || title === summary.title) return
+    if (title.length === 0 || title === summary.title || title === offered.current.trim()) return
     void store.renameSession(title, key)
   }, [draft, key, store, summary.title])
 
