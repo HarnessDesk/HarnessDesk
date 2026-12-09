@@ -154,7 +154,7 @@ const WorkingChildren = ({ lines, summary }: { lines: string; summary: SessionSu
   })
   const shown = children.slice(0, CHILD_ROWS)
   const more = children.length - shown.length
-  const working: LeftColumnTrail = { kind: 'mark', label: 'Working', icon: <Spinner size="sm" aria-hidden /> }
+  const working: LeftColumnTrail = { kind: 'mark', label: 'Working', title: ROW_STATE_TITLE.working, icon: <Spinner size="sm" aria-hidden /> }
   return <LeftColumnSeats>
     {shown.map(child => <li key={child.id} data-region="subagent-row"><LeftColumnRow nested label={child.name}
       icon={<SubagentIcon size={16} />}
@@ -284,7 +284,7 @@ const SessionRow = memo(({
     : error !== null || trace === 'failed'
       ? { kind: 'mark', icon: <Dot state="broken" variant="navigation" />, label: error ?? 'Failed', title: error === null ? ROW_STATE_TITLE.failed : `Failed: ${error}` }
       : folderGone
-        ? { kind: 'mark', icon: <FolderGoneIcon size={16} />, label: `${folderGone}. The transcript can be read; nothing more can be sent.` }
+        ? { kind: 'mark', icon: <FolderGoneIcon size={16} />, label: `${folderGone}. The transcript can be read; nothing more can be sent.`, title: `${folderGone}. ${ROW_STATE_TITLE.folderGone}` }
         : running ? { kind: 'mark', icon: <Spinner size="sm" aria-hidden />, label: 'Working', title: ROW_STATE_TITLE.working }
           : unread ? { kind: 'mark', icon: <SidebarMenuState label="New" title={ROW_STATE_TITLE.new} tone="info" state="new" compact />, label: 'New', title: ROW_STATE_TITLE.new } : undefined
 
@@ -625,7 +625,7 @@ const RoomRow = ({ room, state, news, open, onToggle, overview, historyByKey, me
   const attention = waiting ? 'Needs you' : news && !selected ? 'New' : null
   const trailing: LeftColumnTrail | undefined = attention
     ? { kind: 'mark', icon: <SidebarMenuState label={attention} title={waiting ? ROW_STATE_TITLE.needsYou : ROW_STATE_TITLE.new} tone={waiting ? 'warning' : 'info'} state={waiting ? 'limit' : 'new'} compact />, label: attention, title: waiting ? ROW_STATE_TITLE.needsYou : ROW_STATE_TITLE.new }
-    : running && !open ? { kind: 'mark', icon: <Spinner size="sm" aria-hidden />, label: 'Working' } : undefined
+    : running && !open ? { kind: 'mark', icon: <Spinner size="sm" aria-hidden />, label: 'Working', title: ROW_STATE_TITLE.working } : undefined
   const displayMembers = seats.filter(hasConversation).map(seat => ({ record: records.get(seat.record.id), nickname: seat.name, runtimeName: snapshot.runtimes.find(one => one.id === seat.record.session.runtime)?.presentation.name }))
   const labelOf = new Map(seats.flatMap(seat => {
     const row = seatRows.get(seat.record.id)

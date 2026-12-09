@@ -427,6 +427,7 @@ it('lists a pinned conversation whose folder is gone in Pinned, because somebody
   // The folder is still said to be gone, on the row.
   expect(container.querySelector('[data-sidebar-band="pinned"] [data-left-mark]')).not.toBeNull()
   expect(container.querySelector('[data-sidebar-band="pinned"] [data-slot="sidebar-menu-button"]')?.getAttribute('title')).toContain('The transcript can be read; nothing more can be sent.')
+  expect(container.querySelector('[data-sidebar-band="pinned"] [data-left-mark]')?.getAttribute('title')).toContain('Start a new conversation')
 })
 
 it('lists them again while the list is being searched, because a search is asking for them', () => {

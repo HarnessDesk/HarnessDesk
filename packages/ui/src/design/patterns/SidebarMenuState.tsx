@@ -24,6 +24,7 @@ export const ROW_STATE_TITLE = {
   new: 'New: finished since you last opened it. Open it to read the result.',
   working: 'Working: the agent is running now.',
   failed: 'Failed: the last turn stopped with an error. Open it to see why.',
+  folderGone: 'The transcript can still be read, but nothing more can be sent here. Start a new conversation in an existing folder to go on.',
 } as const
 
 /** Orange limit means a person waits; blue new means unseen news.

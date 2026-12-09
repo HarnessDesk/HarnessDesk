@@ -1,3 +1,4 @@
+import { ROW_STATE_TITLE } from '../design'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -419,6 +420,7 @@ it('a background conversation spins and keeps running facts on hover', () => {
   const glyph = (title: string): HTMLElement | null => row(title).parentElement?.querySelector('[data-slot="spinner"]') ?? null
   expect(glyph('Busy one')).not.toBeNull()
   expect(row('Busy one').parentElement?.querySelector('[data-left-mark]')?.getAttribute('aria-label')).toBe('Working')
+  expect(row('Busy one').parentElement?.querySelector('[data-left-mark]')?.getAttribute('title')).toBe(ROW_STATE_TITLE.working)
   expect(row('Busy one').title).toContain('running in the background')
   // Finished work carries no background activity fact.
   expect(glyph('Quiet one')).toBeNull()
