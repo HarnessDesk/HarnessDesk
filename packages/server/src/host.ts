@@ -251,7 +251,7 @@ import { LibraryUpdates } from './library-updates.js'
 import { LibraryUsageReader } from './library-usage.js'
 import { McpConnectionTests } from './mcp-test.js'
 import type { Logger } from './log.js'
-import { SessionRegistry, judgedSettings, seatedSession, seatedSettings, type SessionRecord } from './registry.js'
+import { SessionRegistry, judgedSettings, seatedSession, seatedSettings, statedSettings, type SessionRecord } from './registry.js'
 import { RootsJudge } from './roots-judge.js'
 import { savedWorkspaceBinding, savedWorkspaceFolder, StateStore, type ShellProjectIdentity } from './state.js'
 import { captureShellProject, isShellProjectIdentity, shellProjectUnchanged } from './shell-project.js'
@@ -3140,6 +3140,7 @@ export class Host {
                 check()
                 selected = await this.#withProjectRoots(target, 'resumeSession', session, options) ?? options
                 check()
+                this.#noteStating(target, session, selected.workspaceRoots)
                 const live = await start()
                 this.#noteStated(target, session, live, selected.workspaceRoots)
                 return live
@@ -3217,6 +3218,7 @@ export class Host {
                 // attaches. A branch is another conversation, which nothing has been stated to.
                 if (key === 'resumeSession') stated = given?.workspaceRoots
               }
+              if (stated) this.#noteStating(target, makeSessionId(String(args[0])), stated)
               const result = await Reflect.apply(member, target, args)
               if (stated) this.#noteStated(target, makeSessionId(String(args[0])), result as AgentSession, stated)
               const creation = requested()
@@ -7196,9 +7198,12 @@ export class Host {
     const cwd = live.settings().cwd
     const lastTurn = source.session.turns.at(-1)?.id
     const turnCount = source.session.turns.length
+    // The folders the agent holds, as the conversation says them to a window: its handle's, or where that names none, what
+    // its agent was last stated (`statedSettings`), so that the same chat is judged by the same folders however it was opened.
+    const folders = () => statedSettings(live.settings(), source.rootsStated).workspaceRoots
     // The folders beyond its own that the host itself gives a conversation here. Read once, before the first check, which
     // then sees the conversation as it is: whatever is added after this is not among them.
-    const projectRoots = await this.#projectRoots(live.settings().workspaceRoots, cwd)
+    const projectRoots = await this.#projectRoots(folders(), cwd)
     const check = () => {
       if (this.#disposed || !this.ownsRuntime(from) || !this.ownsRuntime(to) || source !== this.registry.get(runtime, sessionId) || live !== source.live ||
           !samePath(live.settings().cwd, cwd) || source.session.turns.length !== turnCount || source.session.turns.at(-1)?.id !== lastTurn) throw new Error('The conversation changed while switching. Open it again.')
@@ -7211,7 +7216,7 @@ export class Host {
       if (!this.#sessionIndex.isOwn(runtime, sessionId) ||
           source.session.archived || source.session.deskCopy || this.#indexTeamOf(runtime, sessionId) || this.#evidence.seats.latestOf(runtime, sessionId) ||
           source.session.settings?.agent || source.session.settings?.ceiling || source.session.goal && source.session.goal.status !== 'complete' ||
-          requestedRoots(live.settings().workspaceRoots, live.settings().cwd, projectRoots).length || this.#sessionIndex.conversations.restricted(request))
+          requestedRoots(folders(), live.settings().cwd, projectRoots).length || this.#sessionIndex.conversations.restricted(request))
         throw new Error('Agent switching is available in an ordinary, unarchived chat with its own folder permissions.')
       if (this.#leadOwnsWorker?.(runtime, sessionId, false) || this.#leadChatProject && this.#leadChatControl?.current(this.#leadChatProject.path).chats.some(chat => chat.id === `${runtime}:${sessionId}` && chat.holder === 'lead'))
         throw new Error('The Lead currently manages this conversation.')
@@ -8007,6 +8012,18 @@ export class Host {
     const { cwd, workspaceRoots } = live.settings()
     if (!cwd || !sameFolders(extraRoots(workspaceRoots, cwd), extraRoots(stated, cwd))) return
     this.registry.statedTo(live, { session, roots: stated, holds: root => stated.some(folder => sameFolder(folder, root)) })
+  }
+
+  /**
+   * Forgets what the agent was last stated, as an open that states folders is about to hand it a list
+   * (`SessionRegistry#forgetRootsStated`). From the moment it is handed, what the agent holds is not what the last open
+   * stated, whether it takes the list, refuses it, or the open is given up before its handle attaches. Only an open whose
+   * handle attaches records its own (`#noteStated`); one that does not leaves the host nothing to count on, so that the next
+   * open states again, however the project's links have moved in between. A record exists only of an agent that holds just
+   * the folders it is told, so for any other this forgets nothing.
+   */
+  #noteStating(runtime: AgentRuntime, session: SessionId, stating: readonly string[] | undefined): void {
+    if (stating) this.registry.forgetRootsStated(runtime.info.id, session)
   }
 
   /**
@@ -10748,10 +10765,11 @@ export class Host {
       method: 'event',
       params: {
         runtime: runtime.info.id,
-        // As the registry now holds them, which is the handle's plus the Agent it was seated as, and the host's judgement
-        // of its extra folders. The handle's own, where the registry holds none, is laid under the same two: what an
-        // agent reports of either is not the host's to repeat.
-        event: { type: 'session/settings', sessionId: id, settings: record.session.settings ?? judgedSettings(seatedSettings(live.settings(), record.seatedAs), record.rootsJudged) },
+        // As the registry now holds them, which is the handle's plus the Agent it was seated as, the folders its agent was
+        // last stated where the handle names none, and the host's judgement of its extra folders. The handle's own, where
+        // the registry holds none, is laid under the same three: what an agent reports of any of them is not the host's to
+        // repeat.
+        event: { type: 'session/settings', sessionId: id, settings: record.session.settings ?? judgedSettings(statedSettings(seatedSettings(live.settings(), record.seatedAs), record.rootsStated), record.rootsJudged) },
       },
     })
     this.#push({
@@ -12875,7 +12893,7 @@ export class Host {
     if (!turns || createHash('sha256').update(canonicalTranscriptBody(turns).canonical).digest('hex') !== descriptor.identity) return false
     let recovered: Session
     // What the host holds of the folders is laid over a body rebuilt from a stored base, as over one a runtime announced.
-    try { recovered = seatedSession(overlay.materialize({ ...base, turns, itemsLoaded: true }), record.seatedAs, record.rootsJudged) }
+    try { recovered = seatedSession(overlay.materialize({ ...base, turns, itemsLoaded: true }), record.seatedAs, record.rootsJudged, record.rootsStated) }
     catch { return false }
     const { historyPending: _pending, ...complete } = recovered
     record.session = complete
@@ -13252,10 +13270,12 @@ export class Host {
        or echoes back what a renderer patched in — and a window folding that
        event would lose the record the host kept, or take one it never made.
        The same goes for which of its extra folders the host gave it, which
-       only the host judges. So it goes out as the host holds it
-       (`seatedSettings`, `judgedSettings`). */
+       only the host judges, and for the folders an agent that holds only the
+       ones it is told was last stated, which a runtime that was handed no list
+       does not name. So it goes out as the host holds it (`seatedSettings`,
+       `statedSettings`, `judgedSettings`). */
     if (event.type === 'session/settings') {
-      const settings = judgedSettings(seatedSettings(event.settings, record?.seatedAs ?? null), record?.rootsJudged ?? null)
+      const settings = judgedSettings(statedSettings(seatedSettings(event.settings, record?.seatedAs ?? null), record?.rootsStated), record?.rootsJudged ?? null)
       if (settings !== event.settings) outgoing = { ...event, settings }
     }
     if (event.type === 'session/started') {

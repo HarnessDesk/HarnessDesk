@@ -149,6 +149,11 @@ export interface SessionRecord {
    * nothing to say, and stating it would load the conversation a second time, which a window's read has just done. Held
    * in memory for as long as the host holds the conversation, so a host that has started again has none; `undefined` until
    * an open has stated, and a creation, which is not an open again, states none.
+   *
+   * It is of what the agent holds and nothing else, so it is forgotten when that is no longer known: as the host is about to
+   * hand the agent a list again (`forgetRootsStated`, written anew only by the open whose handle attaches), and when the agent
+   * is detached from the conversation (`detachAll`). Closing the conversation leaves it. While it stands it is laid over a
+   * handle that names no folders (`statedSettings`), so that the conversation says what its agent holds.
    */
   rootsStated: readonly string[] | undefined
   /**
@@ -301,10 +306,33 @@ export const judgedSettings = (settings: SessionSettings, judged: JudgedRoots | 
   return rest
 }
 
-/** `seatedSettings` and `judgedSettings`, on a whole session. One without settings has nothing to lay them over yet. */
-export const seatedSession = (session: Session, seated: SeatedAs | null, judged: JudgedRoots | null = null): Session => {
+/**
+ * Settings with the folders the agent was last stated laid over them, where they name none: the host's word of what an
+ * agent that holds only the folders it is told holds, for a handle that cannot tell.
+ *
+ * Such an agent reports no folders for a conversation it was handed no list for: a read of it names none, and a load that
+ * stated nothing, because the host had stated that list already (`SessionRecord.rootsStated`), is answered with a handle
+ * that says it holds none. Left at that, a window opening the conversation again is told it holds nothing beyond its folder,
+ * and the host judges a switch of agents, and what it would state next, by folders the agent does not lack. So the list is
+ * laid as the agent reports what it holds, which is what it said when that list was stated: its working folder, then each of
+ * the others once, as it compares them. Settings that name folders are the handle's own word, and are not touched.
+ *
+ * It lays only the folders. Which of them are the host's own is `judgedSettings`' to say, after this, of exactly these.
+ */
+export const statedSettings = (settings: SessionSettings, stated: readonly string[] | undefined): SessionSettings => {
+  if (!stated || settings.workspaceRoots !== undefined) return settings
+  const others = [...new Set(stated.filter(root => root !== settings.cwd))]
+  return others.length ? { ...settings, workspaceRoots: [settings.cwd, ...others] } : settings
+}
+
+/**
+ * `seatedSettings`, `statedSettings` and `judgedSettings`, in that order, on a whole session: the folders are laid before
+ * they are judged, because a judgement is of the folders as they are said. One without settings has nothing to lay them
+ * over yet.
+ */
+export const seatedSession = (session: Session, seated: SeatedAs | null, judged: JudgedRoots | null = null, stated?: readonly string[]): Session => {
   if (!session.settings) return session
-  const settings = judgedSettings(seatedSettings(session.settings, seated), judged)
+  const settings = judgedSettings(statedSettings(seatedSettings(session.settings, seated), stated), judged)
   return settings === session.settings ? session : { ...session, settings }
 }
 
@@ -465,10 +493,9 @@ export class SessionRegistry {
     const existing = this.#records.get(sessionKey(session.runtime, session.id))
     if (existing) {
       const previous = existing.session
-      existing.session = seatedSession(
+      existing.session = this.#laid(
+        existing,
         mergeRead(existing.session, this.#settle(existing, session), (turn) => existing.watched.has(turn.id)),
-        existing.seatedAs,
-        existing.rootsJudged,
       )
       if (live) {
         existing.live = live
@@ -534,11 +561,21 @@ export class SessionRegistry {
       attachmentSeat: null,
       shellCheckout: null,
     }
-    record.session = seatedSession(this.#settle(record, inherited), record.seatedAs, record.rootsJudged)
+    record.session = this.#laid(record, this.#settle(record, inherited))
     this.#records.set(sessionKey(session.runtime, session.id), record)
     if (live) this.#liveChanged?.(null, live)
     if (live) this.#statementAttached(record, live)
     return record
+  }
+
+  /**
+   * A session as this record holds it: what a runtime says of it with what only the host knows laid over — the Agent it was
+   * seated as, the folders its agent was last stated, and which of them the host gave it (`seatedSession`). Every fold of a
+   * conversation's settings goes through here, since a runtime that announces them, or a read that carries them, knows none
+   * of it.
+   */
+  #laid(record: SessionRecord, session: Session): Session {
+    return seatedSession(session, record.seatedAs, record.rootsJudged, record.rootsStated)
   }
 
   /** Rewrites what a read claims is running to what is actually running here. */
@@ -839,7 +876,7 @@ export class SessionRegistry {
       else this.#pendingNotices.keep(runtime, event)
       return undefined
     }
-    record.session = seatedSession(reduceSession(record.session, event), record.seatedAs, record.rootsJudged)
+    record.session = this.#laid(record, reduceSession(record.session, event))
     return record
   }
 
@@ -857,7 +894,7 @@ export class SessionRegistry {
     if (!record) throw new Error(`No conversation ${id} is open to be seated.`)
     record.seatedAs = seated
     const settings = record.session.settings ?? record.live?.settings()
-    record.session = seatedSession(settings ? { ...record.session, settings } : record.session, seated, record.rootsJudged)
+    record.session = this.#laid(record, settings ? { ...record.session, settings } : record.session)
     return record
   }
 
@@ -873,7 +910,7 @@ export class SessionRegistry {
     if (!settings || !judgementHolds(judged, settings)) return false
     record.rootsJudged = judged
     record.rootsGiven = [...new Set([...record.rootsGiven, ...judged.projectRoots])]
-    const next = seatedSession(record.session, record.seatedAs, judged)
+    const next = this.#laid(record, record.session)
     if (next === record.session) return false
     record.session = next
     return true
@@ -886,7 +923,7 @@ export class SessionRegistry {
    */
   forgetRootsJudged(record: SessionRecord): boolean {
     record.rootsJudged = null
-    const next = seatedSession(record.session, record.seatedAs, null)
+    const next = this.#laid(record, record.session)
     if (next === record.session) return false
     record.session = next
     return true
@@ -907,6 +944,18 @@ export class SessionRegistry {
    */
   statedTo(live: AgentSession, statement: StatedRoots): void {
     this.#statements.set(live, statement)
+  }
+
+  /**
+   * Forgets what the agent was last handed, for when the host is about to hand it a list again. From the moment it is
+   * handed, what the agent holds is not what was recorded, whether the open takes the list, refuses it, or is given up:
+   * the host cannot tell which, and a record that went on saying otherwise would have a later open that would state what
+   * it recorded say nothing to an agent that holds something else. The open that attaches records its own (`statedTo`); one
+   * that never does leaves none, and the host states at the next open.
+   */
+  forgetRootsStated(runtime: RuntimeId, id: SessionId): void {
+    const record = this.get(runtime, id)
+    if (record) record.rootsStated = undefined
   }
 
   #statementAttached(record: SessionRecord, live: AgentSession): void {
@@ -965,6 +1014,9 @@ export class SessionRegistry {
       record.detached = record.live !== null || record.detached
       record.reopenRefusals = 0
       record.live = null
+      // The agent that lost the conversation may have lost what it was told with it, and nothing says how much it persists:
+      // the next open states again, as one that has never been told does.
+      record.rootsStated = undefined
       record.approvals.clear()
       // The runtime restarted: whatever was in flight died with it, and the
       // next read must not be believed when it says otherwise.

@@ -12,7 +12,7 @@ import {
   type Turn,
 } from '@harnessdesk/protocol'
 
-import { SessionRegistry } from '../src/registry.js'
+import { SessionRegistry, statedSettings, type SeatedAs, type SessionRecord } from '../src/registry.js'
 import { OpenUnavailableError } from '../src/open-coordinator.js'
 
 /**
@@ -639,7 +639,46 @@ test('once a statement is recorded the host stops counting among the folders it 
   assert.deepEqual(record.rootsStated, ['/w'])
 })
 
-test('a statement is a conversation\'s own record, which no judgement, announcement or taking off of the handle clears', () => {
+test('what the agent was last stated is forgotten when the host is about to state folders again, and the open that attaches records its own', () => {
+  const registry = new SessionRegistry()
+  const record = registry.upsert(session([], { settings: held }), null)
+  const first = handle()
+  registry.statedTo(first, statement(['/w', '/notes']))
+  registry.upsert(session([]), first)
+  assert.deepEqual(record.rootsStated, ['/w', '/notes'])
+  // About to hand it a list, the host no longer knows what it holds, whether the open takes it, refuses it or is given up.
+  registry.forgetRootsStated(RUNTIME, ID)
+  assert.equal(record.rootsStated, undefined)
+  const given = handle()
+  registry.statedTo(given, statement(['/w', '/api']))
+  assert.equal(record.rootsStated, undefined)
+  // An open that never attaches leaves none; the one that does records what it stated.
+  registry.upsert(session([]), handle())
+  assert.equal(record.rootsStated, undefined)
+  registry.upsert(session([]), given)
+  assert.deepEqual(record.rootsStated, ['/w', '/api'])
+  // Forgetting what was not recorded changes nothing.
+  registry.forgetRootsStated(RUNTIME, ID)
+  registry.forgetRootsStated(RUNTIME, ID)
+  assert.equal(record.rootsStated, undefined)
+})
+
+test('forgetting what was stated is of the conversation named and no other, and of one that is not held is nothing', () => {
+  const registry = new SessionRegistry()
+  const other = sessionId('s-2'), elsewhere = runtimeId('other')
+  const asked = registry.upsert(session([], { settings: held }), null)
+  const sibling = registry.upsert(session([], { id: other, settings: held }), null)
+  const alien = registry.upsert(session([], { runtime: elsewhere, settings: held }), null)
+  for (const record of [asked, sibling, alien]) record.rootsStated = ['/w', '/notes']
+  registry.forgetRootsStated(RUNTIME, ID)
+  assert.equal(asked.rootsStated, undefined)
+  assert.deepEqual(sibling.rootsStated, ['/w', '/notes'])
+  assert.deepEqual(alien.rootsStated, ['/w', '/notes'])
+  registry.forgetRootsStated(RUNTIME, sessionId('not-held'))
+  assert.deepEqual(sibling.rootsStated, ['/w', '/notes'])
+})
+
+test('a statement is a conversation\'s own record, which no judgement, announcement or closing of the conversation clears, and the agent being detached from it does', () => {
   const registry = new SessionRegistry()
   const record = registry.upsert(session([], { settings: held }), null)
   const opened = handle()
@@ -648,7 +687,176 @@ test('a statement is a conversation\'s own record, which no judgement, announcem
   registry.judgeRoots(record, judged)
   registry.forgetRootsJudged(record)
   registry.apply(RUNTIME, { type: 'session/settings', sessionId: ID, settings: held })
-  // The agent's own restart loses the handle, not what the host said to the agent.
-  registry.detachAll(RUNTIME, ID)
+  // The person letting the conversation go leaves the agent as it is: it keeps what it was told.
+  registry.apply(RUNTIME, { type: 'session/closed', sessionId: ID })
   assert.deepEqual(record.rootsStated, ['/w', '/notes'])
+  // The agent saying it no longer has the conversation is not so: nothing says what it holds when it is back.
+  registry.apply(RUNTIME, { type: 'session/detached', sessionId: ID })
+  assert.equal(record.rootsStated, undefined)
+  // And what the next open states is the record again.
+  const reopened = handle()
+  registry.statedTo(reopened, statement(['/w', '/api']))
+  registry.upsert(session([]), reopened)
+  assert.deepEqual(record.rootsStated, ['/w', '/api'])
+})
+
+test('detaching the agent from a conversation, or from all of a runtime\'s, forgets what it was last stated of those and of no others', () => {
+  const registry = new SessionRegistry()
+  const other = sessionId('s-2'), elsewhere = runtimeId('other')
+  const stated = (overrides: Partial<Session> = {}) => {
+    const record = registry.upsert(session([], { settings: held, ...overrides }), null)
+    record.rootsStated = ['/w', '/notes']
+    return record
+  }
+  const asked = stated(), sibling = stated({ id: other }), alien = stated({ runtime: elsewhere })
+  registry.detachAll(RUNTIME, ID)
+  assert.equal(asked.rootsStated, undefined)
+  assert.deepEqual(sibling.rootsStated, ['/w', '/notes'])
+  assert.deepEqual(alien.rootsStated, ['/w', '/notes'])
+  // A restart of the whole runtime is every conversation it held, and not another runtime's.
+  registry.detachAll(RUNTIME)
+  assert.equal(sibling.rootsStated, undefined)
+  assert.deepEqual(alien.rootsStated, ['/w', '/notes'])
+  // The host's own record of what it gave the conversation is not what the agent was told, and is kept.
+  registry.judgeRoots(alien, judged)
+  registry.detachAll(elsewhere)
+  assert.equal(alien.rootsStated, undefined)
+  assert.deepEqual(alien.rootsGiven, ['/api'])
+})
+
+/**
+ * An agent that holds only the folders it is told reports none for a conversation it was handed no list for: a read of
+ * it, or a load that stated nothing because the host stated that list already. The host knows what it last stated, and
+ * the conversation says what the agent holds, as it did when the list was stated.
+ */
+const stated = ['/w', '/api', '/notes']
+const named = { cwd: '/w', model: 'm' }
+const reviewer: SeatedAs = { agent: 'reviewer', name: 'Reviewer', briefDigest: 'digest', standing: { kind: 'unknown' }, seatLabel: 'Seat', passedOver: [], ceiling: null, ceilingNote: null }
+const reported = (registry: SessionRegistry) => registry.get(RUNTIME, ID)?.session.settings
+
+/**
+ * A conversation whose agent was stated `stated` by an open whose handle attached, as the host binds one only for a handle
+ * that reports holding what was stated, and which the host has judged (`judged`) unless it is asked not to.
+ */
+const statedHolding = (registry: SessionRegistry, judge = true) => {
+  const record = registry.upsert(session([], { settings: named }), null)
+  const opened = handle()
+  registry.statedTo(opened, statement(stated))
+  registry.upsert(session([], { settings: held }), opened)
+  if (judge) registry.judgeRoots(record, judged)
+  return record
+}
+
+test('the folders the agent was last stated are laid over what a read or a runtime announces of the conversation where it names none, and attested only as the host judged them', () => {
+  const registry = new SessionRegistry()
+  const record = statedHolding(registry)
+  // As the handle that was stated them reports them, and as the host judged them.
+  assert.deepEqual(reported(registry)?.workspaceRoots, stated)
+  assert.deepEqual(reported(registry)?.projectRoots, ['/api'])
+  // A read of the conversation, and a handle loaded with no list, know of none of them.
+  registry.upsert(session([], { settings: named }), null)
+  assert.deepEqual(reported(registry)?.workspaceRoots, stated)
+  assert.deepEqual(reported(registry)?.projectRoots, ['/api'])
+  // So does the runtime re-announcing its settings, whose own claim of what is the host's is not taken.
+  registry.apply(RUNTIME, { type: 'session/settings', sessionId: ID, settings: { ...named, model: 'n', projectRoots: ['/notes'] } })
+  assert.equal(reported(registry)?.model, 'n')
+  assert.deepEqual(reported(registry)?.workspaceRoots, stated)
+  assert.deepEqual(reported(registry)?.projectRoots, ['/api'])
+  // A handle that names folders is the one that knows, and the judgement was of others than those.
+  registry.apply(RUNTIME, { type: 'session/settings', sessionId: ID, settings: { ...named, workspaceRoots: ['/w', '/other'] } })
+  assert.deepEqual(reported(registry)?.workspaceRoots, ['/w', '/other'])
+  assert.equal(reported(registry)?.projectRoots, undefined)
+  // Back to naming none, the record stands again, and the judgement that still holds for it.
+  registry.apply(RUNTIME, { type: 'session/settings', sessionId: ID, settings: named })
+  assert.deepEqual(reported(registry)?.workspaceRoots, stated)
+  assert.deepEqual(reported(registry)?.projectRoots, ['/api'])
+  assert.deepEqual(record.rootsStated, stated)
+})
+
+test('a folder is said to be the host\'s own only by a judgement of the folders as they are said, never by the statement they were laid from', () => {
+  const registry = new SessionRegistry()
+  const record = statedHolding(registry, false)
+  // Stated and attached, with nothing judged: the folders are said, and none of them is said to be the host's.
+  registry.upsert(session([], { settings: named }), null)
+  assert.deepEqual(reported(registry)?.workspaceRoots, stated)
+  assert.equal(reported(registry)?.projectRoots, undefined)
+  registry.upsert(session([], { settings: { ...named, projectRoots: ['/notes', '/api'] } }), null)
+  assert.deepEqual(reported(registry)?.workspaceRoots, stated)
+  assert.equal(reported(registry)?.projectRoots, undefined)
+  // A judgement of other folders than these is not laid over them, and one of these is.
+  assert.equal(registry.judgeRoots(record, { cwd: '/w', workspaceRoots: ['/w', '/api'], projectRoots: ['/api'] }), false)
+  assert.equal(reported(registry)?.projectRoots, undefined)
+  assert.equal(registry.judgeRoots(record, judged), true)
+  assert.deepEqual(reported(registry)?.projectRoots, ['/api'])
+})
+
+test('the folders laid from a statement stay over what the host judges of them, forgets of them, and the Agent the conversation is seated as', () => {
+  const registry = new SessionRegistry()
+  const record = statedHolding(registry, false)
+  registry.upsert(session([], { settings: named }), null)
+  assert.deepEqual(reported(registry)?.workspaceRoots, stated)
+  registry.judgeRoots(record, judged)
+  assert.deepEqual(reported(registry)?.workspaceRoots, stated)
+  assert.deepEqual(reported(registry)?.projectRoots, ['/api'])
+  assert.equal(registry.forgetRootsJudged(record), true)
+  assert.deepEqual(reported(registry)?.workspaceRoots, stated)
+  assert.equal(reported(registry)?.projectRoots, undefined)
+  registry.seatAs(RUNTIME, ID, reviewer)
+  assert.equal(reported(registry)?.agent, 'reviewer')
+  assert.deepEqual(reported(registry)?.workspaceRoots, stated)
+})
+
+test('whichever fold of a conversation comes next lays the folders its agent was last stated, where the open that stated them attached a handle that named none', () => {
+  const folds: [string, (registry: SessionRegistry, record: SessionRecord) => void][] = [
+    ['seating it as an Agent', registry => { registry.seatAs(RUNTIME, ID, reviewer) }],
+    ['taking the host\'s judgement of its folders off it', (registry, record) => { assert.equal(registry.forgetRootsJudged(record), true) }],
+    ['the runtime announcing its settings', registry => { registry.apply(RUNTIME, { type: 'session/settings', sessionId: ID, settings: named }) }],
+  ]
+  for (const [name, fold] of folds) {
+    const registry = new SessionRegistry()
+    const record = registry.upsert(session([], { settings: named }), null)
+    const opened = handle()
+    registry.statedTo(opened, statement(stated))
+    registry.upsert(session([], { settings: named }), opened)
+    assert.deepEqual(record.rootsStated, stated)
+    fold(registry, record)
+    assert.deepEqual(reported(registry)?.workspaceRoots, stated, name)
+  }
+})
+
+test('the folders a statement lays are the ones an agent that was told them reports, and no more of the list than that', () => {
+  // Its working folder first, the others once each in the order they were stated, and none where nothing beyond it was.
+  assert.deepEqual(statedSettings(named, ['/w', '/api', '/api', '/notes']).workspaceRoots, ['/w', '/api', '/notes'])
+  assert.deepEqual(statedSettings(named, ['/api', '/w', '/notes']).workspaceRoots, ['/w', '/api', '/notes'])
+  assert.equal(statedSettings(named, ['/w']).workspaceRoots, undefined)
+  assert.equal(statedSettings(named, []).workspaceRoots, undefined)
+  // As an agent compares them: another spelling of the working folder is a folder it was told of.
+  assert.deepEqual(statedSettings(named, ['/w/', '/api']).workspaceRoots, ['/w', '/w/', '/api'])
+  // Nothing recorded lays nothing, and what the settings already name is what the handle knows.
+  assert.equal(statedSettings(named, undefined), named)
+  const reports = { ...named, workspaceRoots: ['/w', '/other'] }
+  assert.equal(statedSettings(reports, stated), reports)
+  // Everything else about the settings is left as it is.
+  assert.deepEqual({ ...statedSettings(named, stated), workspaceRoots: undefined }, { ...named, workspaceRoots: undefined })
+})
+
+test('what the agent is no longer said to have been told is no longer laid over what is announced of the conversation', () => {
+  const registry = new SessionRegistry()
+  const record = statedHolding(registry)
+  registry.apply(RUNTIME, { type: 'session/settings', sessionId: ID, settings: named })
+  assert.deepEqual(reported(registry)?.workspaceRoots, stated)
+  // About to be stated again, or the agent having lost the conversation, the record is gone and nothing is laid after it.
+  registry.forgetRootsStated(RUNTIME, ID)
+  registry.apply(RUNTIME, { type: 'session/settings', sessionId: ID, settings: named })
+  assert.equal(reported(registry)?.workspaceRoots, undefined)
+  assert.equal(reported(registry)?.projectRoots, undefined)
+  const again = handle()
+  registry.statedTo(again, statement(stated))
+  registry.upsert(session([], { settings: held }), again)
+  registry.apply(RUNTIME, { type: 'session/settings', sessionId: ID, settings: named })
+  assert.deepEqual(reported(registry)?.workspaceRoots, stated)
+  registry.detachAll(RUNTIME, ID)
+  registry.apply(RUNTIME, { type: 'session/settings', sessionId: ID, settings: named })
+  assert.equal(reported(registry)?.workspaceRoots, undefined)
+  assert.equal(record.rootsStated, undefined)
 })

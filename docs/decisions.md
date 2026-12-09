@@ -7314,13 +7314,28 @@ creating a conversation records nothing. The same open retracts from what the
 host remembers giving (`rootsGiven`) whatever the list no longer holds, so a
 project that lost its links is not taken from at every open after. After a host
 restart there is no record, so the first open states once, as the restart rule
-below says. The record is not cleared when the agent's own process restarts: it
-rests on the agent still holding what it was told, which is what holding only
-the folders it is told means for an agent that saves its conversations. The
-handle a window takes over was loaded naming none, so what the conversation
-reports of its folders names none beyond its own from then on, though the agent
-holds what it was told; the host goes by the record and by what it remembers
-giving, and not by that report.
+below says. Closing a conversation on the desk leaves the record, as an agent
+that keeps running keeps what it was told. The agent saying it no longer has the
+conversation (`session/detached`), or its process going away or restarting,
+clears it: nothing says how much of what it was told it keeps across that, so the
+next open states again, as it does for a conversation that was never stated to.
+The record is cleared as well when a list is about to be handed over, before the
+open, and written again only when that open's handle attaches. From the moment
+the agent is handed a list, what it holds is not what was recorded, whether it
+takes the list, refuses it, or the open is given up, so an open that never
+attaches leaves no record and the next one states again.
+
+The handle a window takes over was loaded naming none, so it reports none beyond
+its working folder though the agent holds what it was told. The host lays the
+recorded folders over a handle that names none, as the agent reports them when it
+has been told them: the working folder, then each of the others once. What the
+conversation says of its folders is then the same after the second open as after
+the first, both in the settings a window reads and in the check that decides
+whether another agent can take the conversation over. A handle that names folders
+is its own word and is left as it is. The record is a list of folders and not an
+attestation: which of them the host gave stays its judgement of exactly those
+folders (`projectRoots`), and a folder the record names is not the project's
+until that judgement says so.
 
 What the host cannot tell:
 

@@ -469,8 +469,15 @@ sample.
   meanwhile. It also keeps, for the host session, the list it last stated to such
   an agent once the open attached (`SessionRecord.rootsStated`), and states
   nothing where the list it would state is that one, so a window's read and
-  resume of an unchanged conversation load it once. The Cursor bridge advertises
-  the capability and passes `--add-dir` for each directory.
+  resume of an unchanged conversation load it once. The record is cleared when a
+  list is about to be handed over, and written again only when that open's handle
+  attaches, and when the agent says it no longer has the conversation or its
+  process goes away: the next open states again. The handle a window takes over
+  names no folders, so the registry lays the recorded ones over it
+  (`statedSettings`), and the settings a window reads and the switch check see the
+  folders the agent holds, with `projectRoots` still the host's own judgement of
+  exactly those. The Cursor bridge advertises the capability and passes
+  `--add-dir` for each directory.
 - **Terminals** — PTYs that survive a client reload, with scrollback.
 - **Team rooms and shared boards** ([multi-agent.md](multi-agent.md)) — multi-agent
   coordination in `team/`: shared intent boards, non-overlapping file claim
