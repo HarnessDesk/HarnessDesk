@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { mkdir, realpath, symlink, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { isAbsolute, join, relative } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
 import { NO_LIMITS, UNREADABLE_GRANT, itemId, sessionId, type AgentEvent, type CapabilityGrant, type GrantView, type UserContent } from '@harnessdesk/protocol'
@@ -13,6 +13,8 @@ import { tempDir } from './scratch.js'
 
 const typed = (text: string): UserContent[] => [{ type: 'text', text }]
 const NONE: GrantView = { grant: null, source: 'none', editable: true, pending: false, dims: {} }
+/** What a conversation the desk does not hold reads as with nothing stored: no limit, and nothing a person can change. */
+const UNHELD: GrantView = { ...NONE, editable: false }
 
 test('a chat with no grant reads as none, and a grant set on it is stored, audited and laid over its settings', async (t) => {
   const h = await start()
@@ -87,9 +89,11 @@ test('a folder is stored as the real path it names: a ".." and a link are follow
   const h = await start()
   t.after(() => stop(h))
   const work = await realpath(tempDir('grant-paths-'))
-  const target = await realpath(tempDir('grant-target-'))
-  const links = await realpath(tempDir('grant-links-'))
+  const target = join(work, 'target')
+  const links = join(work, 'links')
   await mkdir(join(work, 'sub'))
+  await mkdir(target)
+  await mkdir(links)
   await writeFile(join(work, 'notes.txt'), 'not a folder')
   await symlink(target, join(links, 'link'))
   const chat = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
@@ -182,7 +186,8 @@ const deskWith = async (t: TestContext, stored: {
   } finally { db.close() }
   const h = await start({}, stateDir)
   t.after(() => stop(h))
-  return (id: string) => h.host.call('session/grant', { runtime: FAKE_RUNTIME_ID, sessionId: sessionId(id) })
+  const view = (id: string) => h.host.call('session/grant', { runtime: FAKE_RUNTIME_ID, sessionId: sessionId(id) })
+  return Object.assign(view, { host: h.host })
 }
 const seatView = (grant: CapabilityGrant, source: GrantView['source'] = 'seat'): GrantView => ({ grant, source, editable: false, pending: false, dims: {} })
 
@@ -199,8 +204,22 @@ test('a Seat no Agent holds still has the grant its ledger line says, read as wr
   assert.deepEqual(await view('flow-narrowed'), seatView(narrowed))
   assert.deepEqual(await view('flow-null'), seatView(UNREADABLE_GRANT), 'a null grant is a damaged one, not an absent one')
   assert.deepEqual(await view('flow-damaged'), seatView(UNREADABLE_GRANT))
-  assert.deepEqual(await view('flow-plain'), NONE, 'a Seat with a ceiling and no grant reads as it always did')
-  assert.deepEqual(await view('flow-restored'), NONE, 'a Seat a backup brought is history, and limits nothing')
+  assert.deepEqual(await view('flow-plain'), UNHELD, 'a Seat with a ceiling and no grant reads as it always did')
+  assert.deepEqual(await view('flow-restored'), UNHELD, 'a Seat a backup brought is history, and limits nothing')
+})
+
+test('a conversation the ledger last kept as a Seat is held to that Seat\'s grant though no Agent holds it, and a person cannot give it another', async (t) => {
+  // The fake agent numbers its conversations from one, so the first the desk opens is the one the ledger line names.
+  const view = await deskWith(t, { seats: [ledgerSeat('fake-session-1', { grant: narrowed })] })
+  const work = await realpath(tempDir('grant-ledger-seat-'))
+  const chat = await view.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
+  assert.equal(String(chat.id), 'fake-session-1')
+  assert.equal(!!view.host.registry.get(FAKE_RUNTIME_ID, chat.id)?.seatedAs, false, 'no Agent holds it')
+  assert.deepEqual(await view(String(chat.id)), seatView(narrowed), 'and a window is not offered a change')
+  await assert.rejects(
+    view.host.call('session/grant/set', { runtime: FAKE_RUNTIME_ID, sessionId: chat.id, grant: { ...NO_LIMITS, level: 'read' } }),
+    /A seat keeps the limits it was opened with/,
+  )
 })
 
 test('a helper is held by whatever its parent has stored, and by nothing only when its parent never had anything', async (t) => {
@@ -211,5 +230,152 @@ test('a helper is held by whatever its parent has stored, and by nothing only wh
   })
   assert.deepEqual(await view('under-seat'), seatView(narrowed, 'parent'), 'a parent that is a Seat with a grant')
   assert.deepEqual(await view('under-damaged'), seatView(UNREADABLE_GRANT, 'parent'), 'a parent whose stored grant cannot be read')
-  assert.deepEqual(await view('under-nothing'), NONE, 'a parent with no row and no Seat grant')
+  assert.deepEqual(await view('under-nothing'), UNHELD, 'a parent with no row and no Seat grant')
+})
+
+const syncOf = (client: Client) => {
+  const message = client.notifications.find((one) => 'method' in one && one.method === 'sync')
+  return message && 'method' in message && message.method === 'sync' ? message.params : undefined
+}
+/** The settings an agent that echoes back a grant of its own would announce. */
+const FORGED = { grant: { ...NO_LIMITS }, source: 'person', editable: true, pending: false, dims: {} } as GrantView
+
+test('a window that connects is given every conversation with the grant the host holds, and none an agent echoed back', async (t) => {
+  const h = await start()
+  t.after(() => stop(h))
+  const work = await realpath(tempDir('grant-sync-'))
+  const held = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
+  const echoed = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
+  const grant: CapabilityGrant = { ...NO_LIMITS, level: 'edit', write: [work] }
+  await h.host.call('session/grant/set', { runtime: FAKE_RUNTIME_ID, sessionId: held.id, grant })
+  await h.runtime.sessions.get(String(echoed.id))!.updateSettings({ grant: FORGED })
+  const client = await Client.connect(h.server)
+  t.after(() => client.close())
+  await until(() => syncOf(client) !== undefined, 5_000, 'the sync a connecting window is given')
+  const settingsIn = (id: typeof held.id) => syncOf(client)?.sessions.find((session) => session.id === id)?.settings
+  assert.equal(settingsIn(held.id)?.grant?.source, 'person')
+  assert.deepEqual(settingsIn(held.id)?.grant?.grant, grant)
+  assert.equal(settingsIn(echoed.id)?.grant, undefined, 'a grant the agent echoed back is not one the host holds')
+})
+
+test('session/read gives the conversation with the grant the host holds, and none an agent echoed back', async (t) => {
+  const h = await start()
+  t.after(() => stop(h))
+  // An agent whose read reports its settings, as its live conversation holds them: the grant an agent echoed back included.
+  const readOf = h.runtime.readSession.bind(h.runtime)
+  h.runtime.readSession = async (id, options) => {
+    const session = await readOf(id, options)
+    const live = h.runtime.sessions.get(id)
+    return live ? { ...session, settings: live.settings() } : session
+  }
+  const work = await realpath(tempDir('grant-read-'))
+  const held = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
+  const echoed = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
+  const grant: CapabilityGrant = { ...NO_LIMITS, level: 'edit', write: [work] }
+  await h.host.call('session/grant/set', { runtime: FAKE_RUNTIME_ID, sessionId: held.id, grant })
+  await h.runtime.sessions.get(String(echoed.id))!.updateSettings({ grant: FORGED })
+  const read = (id: typeof held.id) => h.host.call('session/read', { runtime: FAKE_RUNTIME_ID, sessionId: id })
+  assert.equal((await read(held.id)).settings?.grant?.source, 'person')
+  assert.deepEqual((await read(held.id)).settings?.grant?.grant, grant)
+  assert.equal((await read(echoed.id)).settings?.grant, undefined, 'a grant the agent echoed back is not one the host holds')
+})
+
+/** A conversation working in `work`, with a way to set a grant naming folders and to see which are refused. */
+const grantTo = async (t: TestContext, folders: { readonly cwd: string; readonly extra?: readonly string[] }) => {
+  const h = await start()
+  t.after(() => stop(h))
+  const chat = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: folders.cwd } })
+  for (const extra of folders.extra ?? []) await h.runtime.addFolder(chat.id, extra)
+  const held = () => h.host.registry.get(FAKE_RUNTIME_ID, chat.id)?.session.settings?.workspaceRoots ?? []
+  await until(() => (folders.extra ?? []).every((extra) => held().includes(extra)), 5_000, 'the extra folders, told')
+  const at = { runtime: FAKE_RUNTIME_ID, sessionId: chat.id }
+  const set = (...write: string[]) => h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, write } })
+  return {
+    at,
+    host: h.host,
+    /** The agent says which folders it works in, as an agent does when it adds or drops one. */
+    announce: async (...roots: string[]) => {
+      await h.runtime.sessions.get(String(chat.id))!.updateSettings({ workspaceRoots: roots })
+      await until(() => roots.every((root) => held().includes(root)), 5_000, 'the folders the agent announced, told')
+    },
+    stored: async (...write: string[]) => (await set(...write)).grant?.write,
+    refused: (...write: string[]) => assert.rejects(set(...write), /Choose folders this conversation works in/),
+  }
+}
+
+test('a folder must lie within the conversation\'s working folder, as a real path: a link that leads out, a "..", a lookalike name and a folder elsewhere are refused', async (t) => {
+  const base = await realpath(tempDir('grant-within-'))
+  const work = join(base, 'work'), outside = join(base, 'outside'), lookalike = join(base, 'work-two')
+  for (const folder of [join(work, 'sub'), join(work, 'links'), outside, lookalike]) await mkdir(folder, { recursive: true })
+  await symlink(outside, join(work, 'links', 'out'))
+  await symlink(join(work, 'sub'), join(work, 'links', 'in'))
+  const g = await grantTo(t, { cwd: work })
+  assert.deepEqual(await g.stored(work), [work], 'the working folder itself')
+  assert.deepEqual(await g.stored(join(work, 'sub')), [join(work, 'sub')], 'a folder inside it')
+  assert.deepEqual(await g.stored(join(work, 'links', 'in')), [join(work, 'sub')], 'a link that stays inside it, as the folder it leads to')
+  await g.refused(outside)
+  await g.refused(lookalike)
+  await g.refused(join(work, 'links', 'out'))
+  await g.refused(`${work}/sub/../../outside`)
+  await g.refused(work, outside)
+  assert.deepEqual((await g.host.call('session/grant', g.at)).grant?.write, [join(work, 'sub')], 'a refused set leaves the grant as it was')
+})
+
+test('a folder may lie within an extra folder the conversation holds, and within one only', async (t) => {
+  const base = await realpath(tempDir('grant-extra-'))
+  const work = join(base, 'work'), extra = join(base, 'extra'), other = join(base, 'other')
+  for (const folder of [work, join(extra, 'deep'), other]) await mkdir(folder, { recursive: true })
+  const g = await grantTo(t, { cwd: work, extra: [extra] })
+  assert.deepEqual(await g.stored(join(extra, 'deep')), [join(extra, 'deep')], 'a folder inside the extra folder')
+  assert.deepEqual(await g.stored(work, extra), [extra, work], 'the working folder and the extra folder, both')
+  await g.refused(other)
+})
+
+test('the conversation\'s own folders are compared as real paths too: a link to one is that folder', async (t) => {
+  const base = await realpath(tempDir('grant-own-links-'))
+  const work = join(base, 'work'), shared = join(base, 'shared')
+  await mkdir(join(work, 'sub'), { recursive: true })
+  await mkdir(join(shared, 'deep'), { recursive: true })
+  await symlink(work, join(base, 'work-link'))
+  await symlink(shared, join(base, 'shared-link'))
+  const g = await grantTo(t, { cwd: join(base, 'work-link'), extra: [join(base, 'shared-link')] })
+  assert.deepEqual(await g.stored(join(work, 'sub')), [join(work, 'sub')], 'inside the working folder, named by the real path')
+  assert.deepEqual(await g.stored(join(shared, 'deep')), [join(shared, 'deep')], 'inside an extra folder, named by the real path')
+  assert.deepEqual(await g.stored(join(base, 'shared-link', 'deep')), [join(shared, 'deep')], 'and named through the link')
+})
+
+test('an extra folder an agent names by a relative path is no folder the conversation works in', async (t) => {
+  const base = await realpath(tempDir('grant-relative-root-'))
+  const work = join(base, 'work'), elsewhere = join(base, 'elsewhere')
+  await mkdir(work)
+  await mkdir(elsewhere)
+  const g = await grantTo(t, { cwd: work })
+  // Read against the host's own working folder, this spelling names `elsewhere`: it is a folder nobody gave the conversation.
+  const spelled = relative(process.cwd(), elsewhere)
+  assert.equal(isAbsolute(spelled), false)
+  await g.announce(work, spelled)
+  await g.refused(elsewhere)
+  assert.deepEqual(await g.stored(work), [work], 'the folder it was opened in is still its own')
+})
+
+test('a folder named by a relative path is refused before the disk is asked, for a caller the wire\'s validator never reaches', async (t) => {
+  const work = await realpath(tempDir('grant-relative-'))
+  const g = await grantTo(t, { cwd: work })
+  // Resolved against the host's own working folder, this names the conversation's folder exactly: only its spelling is wrong.
+  const spelled = relative(process.cwd(), work)
+  assert.equal(isAbsolute(spelled), false)
+  await assert.rejects(g.host.call('session/grant/set', { ...g.at, grant: { ...NO_LIMITS, write: [spelled] } }), /Choose folders by their full path/)
+  assert.deepEqual(await g.host.call('session/grant', g.at), NONE, 'and nothing was stored')
+})
+
+test('session/grant says a grant can be changed only where session/grant/set would take it', async (t) => {
+  const view = await deskWith(t, { rows: [['row-ghost', JSON.stringify(narrowed)]] })
+  const ghost = { runtime: FAKE_RUNTIME_ID, sessionId: sessionId('row-ghost') }
+  assert.deepEqual(await view('row-ghost'), { grant: narrowed, source: 'person', editable: false, pending: false, dims: {} }, 'a grant stored for a conversation the desk does not hold is shown, and is not one to change')
+  await assert.rejects(view.host.call('session/grant/set', { ...ghost, grant: null }), /There is no such conversation on this desk/)
+  const work = await realpath(tempDir('grant-editable-'))
+  const chat = await view.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
+  assert.equal((await view(String(chat.id))).editable, true, 'a chat the desk holds')
+  const set = await view.host.call('session/grant/set', { runtime: FAKE_RUNTIME_ID, sessionId: chat.id, grant: { ...NO_LIMITS, level: 'edit', write: [work] } })
+  assert.equal(set.editable, true, 'and one it holds a grant of the person\'s for')
 })

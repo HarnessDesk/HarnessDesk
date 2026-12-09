@@ -79,3 +79,27 @@ test('a parent whose grant cannot be read holds its helper to the narrowest gran
   rows.set(key(helper), { grant: write('/w'), source: 'person' })
   assert.deepEqual(resolveGrant(chain, helper), { kind: 'grant', grant: UNREADABLE_GRANT, source: 'person', stored: true }, 'a wide row of its own does not lift it')
 })
+
+const middle: At = { runtime: 'fake', sessionId: 'middle' }
+const top: At = { runtime: 'fake', sessionId: 'top' }
+
+test('whatever a row is labelled, a helper never has more than any conversation above it: a label names a grant, it never lifts one', () => {
+  const wide = write('/w', '/x'), narrow = write('/w')
+  for (const near of ['person', 'carried'] as const) for (const far of ['person', 'carried'] as const) {
+    for (const [nearGrant, farGrant] of [[narrow, wide], [wide, narrow]] as const) {
+      const rows = new Map([[key(helper), { grant: nearGrant, source: near }], [key(top), { grant: farGrant, source: far }]])
+      const above = port({ row: (at) => rows.get(key(at)) ?? null, parent: (at) => (key(at) === key(helper) ? top : null) })
+      assert.deepEqual(resolveGrant(above, helper), { kind: 'grant', grant: narrow, source: near, stored: true }, `${near} under ${far}, the helper ${nearGrant === narrow ? 'narrower' : 'wider'}`)
+    }
+  }
+})
+
+test('a chain is met all the way up, so every dimension of every conversation above it holds', () => {
+  const rows = new Map<string, { grant: CapabilityGrant; source: 'person' | 'carried' }>([
+    [key(middle), { grant: { ...NO_LIMITS, level: 'edit' }, source: 'person' }],
+    [key(top), { grant: write('/w'), source: 'carried' }],
+  ])
+  const above = new Map([[key(helper), middle], [key(middle), top]])
+  const chain = port({ row: (at) => rows.get(key(at)) ?? null, parent: (at) => above.get(key(at)) ?? null })
+  assert.deepEqual(resolveGrant(chain, helper), { kind: 'grant', grant: { ...NO_LIMITS, level: 'edit', write: ['/w'] }, source: 'parent', stored: true })
+})

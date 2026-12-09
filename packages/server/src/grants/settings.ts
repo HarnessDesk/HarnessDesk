@@ -1,4 +1,4 @@
-import type { GrantView, SessionSettings } from '@harnessdesk/protocol'
+import type { GrantView, RuntimeId, Session, SessionId, SessionSettings } from '@harnessdesk/protocol'
 
 /** Settings with the host's grant laid over them, and nobody else's: an agent or a window cannot set or drop it. */
 export const grantedSettings = (settings: SessionSettings, view: GrantView | null): SessionSettings => {
@@ -8,4 +8,14 @@ export const grantedSettings = (settings: SessionSettings, view: GrantView | nul
     return rest
   }
   return settings.grant === view ? settings : { ...settings, grant: view }
+}
+
+/** A conversation as a window is given it: its settings with the host's grant laid over them, as `grantedSettings` does each event's. */
+export const grantedSession = <T extends Pick<Session, 'runtime' | 'id' | 'settings'>>(
+  session: T,
+  viewOf: (at: { readonly runtime: RuntimeId; readonly sessionId: SessionId }) => GrantView | null,
+): T => {
+  if (!session.settings) return session
+  const settings = grantedSettings(session.settings, viewOf({ runtime: session.runtime, sessionId: session.id }))
+  return settings === session.settings ? session : { ...session, settings }
 }

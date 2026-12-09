@@ -30,6 +30,7 @@ import { projectRootsWith } from '../project-repositories.js'
 import { resumeSeatSession } from '../session-resume.js'
 import { OpenUnavailableError } from '../open-coordinator.js'
 import { laneEnvironmentFor } from '../goals/lane-environment.js'
+import { grantedSession } from '../grants/settings.js'
 import { assertAbsoluteCwd, CONFINE_DEADLINE_MS, workspaceActionPath } from '../workspace.js'
 import type { HostContext, MethodsUnder } from './context.js'
 import { checkOption } from './runtimes.js'
@@ -274,7 +275,7 @@ export const sessionMethods = {
     if (historical) {
       const held = ctx.registry.get(params.runtime, params.sessionId)?.session
       const retained = held?.itemsLoaded ? held : await ctx.transcripts.recover(params.runtime, params.sessionId)
-      if (retained) return ctx.conversations.project(retained)
+      if (retained) return grantedSession(ctx.conversations.project(retained), ctx.grants.view)
     }
     const runtime = ctx.runtimes.resolve(params)
     const session = await ctx.sessions.read(runtime, makeSessionId(params.sessionId))
@@ -286,7 +287,7 @@ export const sessionMethods = {
     ctx.sessions.noteReconciled(record, session)
     const read = historyPending ? { ...record.session, historyPending: true } : record.session
     if (!record.live) await ctx.sessions.releaseBody({ runtime: read.runtime, sessionId: read.id })
-    return ctx.conversations.project(read)
+    return grantedSession(ctx.conversations.project(read), ctx.grants.view)
   },
 
   'session/create': (ctx, params) => createConversation(ctx, params),

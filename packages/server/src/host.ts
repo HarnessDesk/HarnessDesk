@@ -224,7 +224,7 @@ import { commitCoAuthorOf, DEFAULT_REVIEW_SIGNATURE } from '@harnessdesk/plugins
 import { GatedRegistry, CeilingGate, type Conversation, type HeldQuestion } from './ceilings/gate.js'
 import { holdCeiling, type SeatHold } from './ceilings/hold.js'
 import { resolveGrant, type GrantPort } from './grants/resolve.js'
-import { grantedSettings } from './grants/settings.js'
+import { grantedSession, grantedSettings } from './grants/settings.js'
 import type { InstallService } from './installs/service.js'
 import { AuditLog, type ClientAuditEntry } from './audit.js'
 import { McpStarts } from './mcp-starts.js'
@@ -1235,7 +1235,8 @@ export class Host {
     given: (roots, cwd) => this.#givenRoots(roots, cwd),
     tell: record => {
       const settings = record.session.settings
-      if (settings) this.#push({ method: 'event', params: { runtime: record.runtime, event: { type: 'session/settings', sessionId: record.session.id, settings } } })
+      // With the grant the host holds laid over them: the registry's copy has none a person set, and may hold one an agent echoed.
+      if (settings) this.#push({ method: 'event', params: { runtime: record.runtime, event: { type: 'session/settings', sessionId: record.session.id, settings: grantedSettings(settings, this.#grantViewOf(String(record.runtime), String(record.session.id))) } } })
     },
     stopped: () => this.#disposed,
     failed: error => this.#logger.warn('A conversation\'s extra folders could not be judged', { error: String(error) }),
@@ -5714,8 +5715,11 @@ export class Host {
     return {
       method: 'sync',
       params: {
-        // A consult is never shown, to a window that connects mid-ask included.
-        sessions: this.registry.snapshot().filter((session) => !this.#consulting.has(sessionKey(session.runtime, session.id))),
+        // A consult is never shown, to a window that connects mid-ask included. Each conversation carries the grant the
+        // host holds it to: the registry's copy has none a person set, and may hold one an agent echoed back.
+        sessions: this.registry.snapshot()
+          .filter((session) => !this.#consulting.has(sessionKey(session.runtime, session.id)))
+          .map((session) => grantedSession(session, (at) => this.#grantViewOf(String(at.runtime), String(at.sessionId)))),
         // What each conversation has waiting. A reloading client must get this
         // back: a queue that vanished on ⌘R would be the very bug queueing
         // exists to fix.
@@ -7772,13 +7776,18 @@ export class Host {
           this.#seating.delete(sessionKey(runtime, sessionId))
           const record = this.registry.seatAs(runtime as RuntimeId, makeSessionId(sessionId), seated)
           this.#observeLoadout(this.#runtime({ runtime }), makeSessionId(sessionId), record.session.cwd)
-          // Every window holding this conversation learns it, not only the one that asked.
+          // Every window holding this conversation learns it, not only the one that asked, and learns the grant the host
+          // holds it to now that it is seated: the registry's copy carries none of the host's.
           if (record.session.settings) {
             this.#push({
               method: 'event',
               params: {
                 runtime: record.runtime,
-                event: { type: 'session/settings', sessionId: record.session.id, settings: record.session.settings },
+                event: {
+                  type: 'session/settings',
+                  sessionId: record.session.id,
+                  settings: grantedSettings(record.session.settings, this.#grantViewOf(String(record.runtime), String(record.session.id))),
+                },
               },
             })
           }
@@ -10096,32 +10105,73 @@ export class Host {
     return 'asked'
   }
 
+  /** What a person sees of a conversation's grant, and whether a window may offer to change it: only where `#setGrant` would take one. */
   #grantViewOf(runtime: string, sessionId: string): GrantView {
     const resolution = resolveGrant(this.#grantPort, { runtime, sessionId })
     if (resolution.kind === 'pending') return { grant: null, source: 'none', editable: false, pending: true, dims: {} }
-    const seated = !!this.registry.get(runtimeId(runtime), makeSessionId(sessionId))?.seatedAs || this.#flows.seatOf(runtime, sessionId) !== null
-    if (resolution.kind === 'none') return { grant: null, source: 'none', editable: !seated, pending: false, dims: {} }
+    const grantable = typeof this.#grantableRecord(runtimeId(runtime), makeSessionId(sessionId)) !== 'string'
+    if (resolution.kind === 'none') return { grant: null, source: 'none', editable: grantable, pending: false, dims: {} }
     return {
       grant: resolution.grant,
       source: resolution.source,
-      editable: resolution.source === 'person' || resolution.source === 'carried',
+      editable: grantable && (resolution.source === 'person' || resolution.source === 'carried'),
       pending: false,
       dims: {},
     }
   }
 
   /**
-   * The grant with every folder it names as the real path it is: a link and a `..` are followed, so the list the host
-   * stores is the one a later check compares real paths against. A folder that does not exist, or is a file, is refused.
+   * The conversation a person may set a grant on, or the sentence that says why not. `#setGrant` refuses with it and
+   * `#grantViewOf` reports `editable` from it, so a window is never offered a change the host turns away: a conversation
+   * the desk does not hold has nothing to change, a Seat (an Agent's, a Flow's, or one the ledger keeps) and a consult
+   * keep the limits they were opened with, and a retired segment of a switched conversation, or one being switched, takes
+   * no setting at all.
    */
-  async #realGrant(grant: CapabilityGrant): Promise<CapabilityGrant> {
+  #grantableRecord(runtime: RuntimeId, id: SessionId): SessionRecord | string {
+    const record = this.registry.get(runtime, id)
+    if (!record) return 'There is no such conversation on this desk.'
+    // A Seat keeps the grant it was opened with, wherever the desk reads that from: the registry's `SeatedAs`, or the
+    // ledger line of a Seat no Agent holds, whose grant the resolver reads in its place.
+    if (record.seatedAs || this.#grantPort.seat({ runtime: String(runtime), sessionId: String(id) }) !== null || this.#flows.seatOf(String(runtime), String(id)) !== null || this.#consultOf(String(runtime), String(id)) !== null) {
+      return 'A seat keeps the limits it was opened with.'
+    }
+    try { this.#assertSegmentWritable({ runtime, sessionId: id }) } catch (error) { return error instanceof Error ? error.message : String(error) }
+    return record
+  }
+
+  /**
+   * The folders a conversation works in as real paths: its own, and each extra folder it holds. One that is not there
+   * holds nothing, so it is left out rather than read as the spelling it was given.
+   */
+  async #workFolders(record: SessionRecord): Promise<string[]> {
+    const named = [record.session.cwd, ...(record.session.settings?.workspaceRoots ?? [])]
+    const real = await Promise.all(named.map(async (folder) => {
+      if (!folder || !isAbsolute(folder)) return null
+      try { return await realpath(folder) } catch { return null }
+    }))
+    return real.filter((folder): folder is string => folder !== null)
+  }
+
+  /**
+   * The grant with every folder it names as the real path it is: a link and a `..` are followed, so the list the host
+   * stores is the one a later check compares real paths against. A folder named by a relative path, one that does not
+   * exist and one that is a file are refused, and so is one outside the folders the conversation works in, compared as
+   * real paths on both sides: a link that leads out of them is outside them, and a folder whose name merely begins with
+   * theirs is not within them.
+   */
+  async #realGrant(grant: CapabilityGrant, record: SessionRecord): Promise<CapabilityGrant> {
     if (grant.write === 'any') return grant
+    const works = await this.#workFolders(record)
     const real = await Promise.all(grant.write.map(async (path) => {
+      // Before the disk is asked: `realpath` reads a relative path against the host's own working folder, which names a
+      // folder nobody chose, and a different one wherever the host was started.
+      if (!isAbsolute(path)) throw new Error(`Choose folders by their full path: ${path} is not one.`)
       let resolved: string
       try { resolved = await realpath(path) } catch { throw new Error(`Choose folders that exist: ${path} does not.`) }
       let folder: boolean
       try { folder = (await stat(resolved)).isDirectory() } catch { folder = false }
       if (!folder) throw new Error(`Choose folders that exist: ${path} is not a folder.`)
+      if (!works.some((work) => pathWithin(work, resolved))) throw new Error(`Choose folders this conversation works in: ${path} is outside them.`)
       return resolved
     }))
     return parseGrant({ ...grant, write: real }) ?? UNREADABLE_GRANT
@@ -10130,13 +10180,8 @@ export class Host {
   async #setGrant(params: HostParams<'session/grant/set'>): Promise<GrantView> {
     const runtime = runtimeId(String(params.runtime))
     const id = makeSessionId(String(params.sessionId))
-    const record = this.registry.get(runtime, id)
-    if (!record) throw new Error('There is no such conversation on this desk.')
-    // A Seat keeps the grant it was opened with, wherever the desk reads that from: the registry's `SeatedAs`, or the
-    // ledger line of a Seat no Agent holds, whose grant the resolver reads in its place.
-    if (record.seatedAs || this.#grantPort.seat({ runtime: String(runtime), sessionId: String(id) }) !== null || this.#flows.seatOf(String(runtime), String(id)) !== null || this.#consultOf(String(runtime), String(id)) !== null) {
-      throw new Error('A seat keeps the limits it was opened with.')
-    }
+    const record = this.#grantableRecord(runtime, id)
+    if (typeof record === 'string') throw new Error(record)
     const at = { runtime, sessionId: id }
     const cwd = record.session.cwd ? { cwd: record.session.cwd } : {}
     const before = this.#sessionIndex.conversations.grant(at)
@@ -10145,7 +10190,7 @@ export class Host {
         this.#audit.append({ at: Date.now(), runtime, sessionId: String(id), ...cwd, kind: 'grant/cleared', detail: before.source })
       }
     } else {
-      this.#sessionIndex.conversations.setGrant(at, await this.#realGrant(params.grant), 'person')
+      this.#sessionIndex.conversations.setGrant(at, await this.#realGrant(params.grant, record), 'person')
       this.#audit.append({ at: Date.now(), runtime, sessionId: String(id), ...cwd, kind: 'grant/set' })
     }
     this.#pushGrantedSettings(runtime, id)
