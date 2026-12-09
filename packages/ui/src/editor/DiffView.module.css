@@ -193,3 +193,12 @@
 .noteHere:focus-within + .marker {
   visibility: hidden;
 }
+
+/* One "+" at a time: while another line shows its own, the drawn one steps back. */
+.table:has(.row:hover .noteHere, .noteHere:focus-within) .row[data-note-hint]:not(:hover) .noteHere:not(:focus-within) {
+  opacity: 0;
+}
+
+.table:has(.row:hover .noteHere, .noteHere:focus-within) .row[data-note-hint]:not(:hover) .noteHere:not(:focus-within) + .marker {
+  visibility: visible;
+}
