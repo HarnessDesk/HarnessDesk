@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { itemId, sessionKey, turnId, type Session } from '@harnessdesk/protocol'
 import { StoreProvider, PaneProvider } from '../state/context'
 import { previewStore, PREVIEW_SESSION_KEY } from '../preview/harness'
-import { ConversationDetails } from './work-details'
+import { ConversationDetails, WORKTREE_TITLE } from './work-details'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 const roots: ReturnType<typeof createRoot>[] = []
@@ -121,4 +121,30 @@ it('uses the carried folder for a handoff draft and leaves choosing an unplaced 
   await draw()
   expect(container.querySelector('[aria-label="Workspace facts"]')?.textContent).toContain('Not chosen')
   expect([...container.querySelectorAll('button')].some(button => button.textContent === 'Open folder…')).toBe(false)
+})
+
+it('says a conversation in a worktree runs in one, and leaves the project folder plain', async () => {
+  const seed = previewStore().getSnapshot()
+  const saved = seed.sessions.get(PREVIEW_SESSION_KEY)!
+  const draw = async (cwd: string, worktree: boolean) => {
+    const session: Session = { ...saved, cwd }
+    const summary = { ...seed.history.find(one => one.id === saved.id) ?? { id: saved.id, runtime: saved.runtime }, cwd, repo: { root: '/work/storefront', worktree } }
+    const store = previewStore({ ...seed, sessions: new Map([[PREVIEW_SESSION_KEY, session]]), history: [summary as never], worktrees: [] })
+    const container = document.createElement('div'); document.body.append(container)
+    const root = createRoot(container); roots.push(root)
+    await act(async () => root.render(<StoreProvider store={store}><ConversationDetails session={session} /></StoreProvider>))
+    return container.querySelector('[aria-label="Workspace facts"]')!
+  }
+  const worktree = await draw('/work/storefront-worktrees/readme-beta', true)
+  expect(worktree.textContent).toContain('readme-beta')
+  const chip = worktree.querySelector<HTMLElement>('[data-slot="chip"]')
+  expect(chip?.textContent).toBe('worktree')
+  expect(chip?.title).toBe(WORKTREE_TITLE)
+  expect(worktree.querySelector('[data-slot="summary-icon"]')?.getAttribute('title')).toBe('Worktree')
+
+  const local = await draw('/work/storefront', false)
+  expect(local.textContent).toContain('storefront')
+  // A positive check first, so the absence below is read on a drawn list.
+  expect(local.querySelector('[data-slot="summary-icon"]')?.getAttribute('title')).toBe('Folder')
+  expect(local.querySelectorAll('[data-slot="chip"]')).toHaveLength(0)
 })

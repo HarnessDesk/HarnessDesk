@@ -1774,7 +1774,11 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
     : armed || automatic
     ? 'New worktree'
     : chosenHere && !linked
-      ? folder
+      // Beside the folder chip the folder's name was said twice, once under
+      // a laptop, and the laptop's meaning was never put in words (blind
+      // test round 20, G1/G3). With the folder named beside it, this chip
+      // says the place the menu calls it.
+      ? onChooseProject ? 'Local' : folder
     : chosen
       ? leaf(chosen.branch, chosenMain ? 'Local' : 'Worktree')
       : linked

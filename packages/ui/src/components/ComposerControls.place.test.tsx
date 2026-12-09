@@ -111,6 +111,17 @@ it('shows the selected project folder beside the folder icon', () => {
   expect(glyphs.every(glyph => Number(glyph.getAttribute('width')) >= 12)).toBe(true)
 })
 
+it('calls the open folder Local beside the folder chip, rather than saying its name twice', () => {
+  rig({
+    workspace: { ...MAIN, path: '/work/storefront', name: 'storefront' },
+    draftPlace: { kind: 'existing', path: '/work/storefront', branch: 'main' },
+  }, true)
+
+  expect(trigger()?.textContent).toContain('Local')
+  expect(trigger()?.textContent).not.toContain('storefront')
+  expect(trigger()?.title).toBe('Starts in storefront, on main')
+})
+
 it('names the carried source folder when a handoff intentionally continues there', () => {
   rig({ draftHandoff: { cwd: MAIN.path } as AppSnapshot['draftHandoff'] })
   expect(trigger()?.textContent).not.toContain('New worktree')

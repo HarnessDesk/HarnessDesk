@@ -1461,8 +1461,11 @@ in [extending.md](extending.md).
   the list of worktrees entirely. A place whose folder the app has proof is
   gone is greyed there with the agent's own words, rather than dropped.
   Each place has its own glyph — a laptop, a branch, a branch with a plus —
-  so a narrow composer that keeps only glyphs still says which. Once the
-  conversation exists the control is gone; the header says where it runs.
+  so a narrow composer that keeps only glyphs still says which. Beside the
+  folder chip, the open folder chosen as the place reads **Local**, not the
+  folder's name a second time. Once the conversation exists the control is
+  gone; the header says where it runs, and the side panel's Workspace marks a
+  conversation in a worktree with a **worktree** chip beside its folder.
 - **+** attaches images, adds files (@), opens slash commands (/), attaches
   plugin context providers, or changes the project folder.
 - **Chips** ride above the textarea and resolve at send: files, images, skills,
