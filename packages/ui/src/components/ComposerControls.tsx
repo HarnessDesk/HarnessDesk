@@ -1145,7 +1145,7 @@ const useSeatAttachmentsHint = (session: ReturnType<typeof useActiveSession>, se
  * Add away (the welcome's and Settings › Runtimes' own detection and add).
  * On a draft the one added also starts the draft, since that is why it was
  * pressed. A conversation keeps its agent — every vendor owns its own threads —
- * so there the row the person pressed turns into **New chat with** the agent
+ * so there the row the person pressed turns into **Start an empty chat with** the agent
  * just added: the next step sits where Add was, rather than one submenu away.
  * The menu stays open while it is added, so either way the row the person
  * pressed turns into the runtime they wanted in place.
@@ -1164,12 +1164,17 @@ const InstalledOfferRows = ({ draft }: { draft: boolean }) => {
         <MenuItem
           key={entry.id}
           icon={<RuntimeMark runtime={entry} />}
-          label={`New chat with ${entry.presentation.name}`}
-          title="Starts an empty conversation in this project. Nothing from here is carried."
+          label={`Start an empty chat with ${entry.presentation.name}`}
+          title="Starts an empty conversation in this project. Nothing from this chat goes with it."
           onSelect={() => { void store.transport.request('runtime/warm', { runtime: entry.id }).catch(() => {}); void store.newChatWith(entry.id) }}
         />
       ))}
       {installed.offers.length > 0 && <MenuLabel>Installed on this Mac, not added yet</MenuLabel>}
+      {/* What Add changes is the same for every row, so it is said once over
+          them: a person could not tell whether Add installs something or what it changes. */}
+      {installed.offers.length > 0 && <MenuNote>{draft
+        ? 'Add lets HarnessDesk start chats with it, and starts this one with it. Nothing on this Mac is installed or changed.'
+        : 'Add lets HarnessDesk start chats with it. Nothing on this Mac is installed or changed, and this chat keeps its agent.'}</MenuNote>}
       {installed.offers.map((offer) => (
         <MenuItem
           key={offer.key}
@@ -1285,9 +1290,9 @@ export const AgentControl = () => {
                       another agent, carrying nothing. Handing this one off
                       is the narrower thing, and sits below it. */}
                   {others.length > 0 && <Submenu
-                    label="New empty chat with"
+                    label="Start an empty chat with"
                     icon={<PlusIcon size={16} />}
-                    title="Starts an empty conversation in this project. Nothing from here is carried."
+                    title="Starts an empty conversation in this project. Nothing from this chat goes with it, and this chat stays as it is."
                     wide
                     icons="all"
                   >
@@ -1321,9 +1326,9 @@ export const AgentControl = () => {
                       height and none of the information. One runtime has
                       nowhere to hand off to. */}
                   {others.length > 0 && <Submenu
-                    label="Hand off to a new chat with"
+                    label="Continue in a new chat with"
                     icon={<HandoffIcon size={16} />}
-                    title="Starts a new conversation with the agent you choose, carrying what happened here. This one stays as it is."
+                    title="Starts a new conversation with the agent you choose and brings this chat's history into it: a summary, the transcript or the changes, as you choose next. This chat stays as it is."
                     wide
                     icons="all"
                   >

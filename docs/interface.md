@@ -1685,14 +1685,17 @@ even while another project is open. Non-repository conversations
 use the existing repository-state checks to omit Git and worktree controls.
 
 In a conversation with turns, the composer’s agent menu names the agent first
-(**This chat:** and its name), then offers **New empty chat with**: an empty
+(**This chat:** and its name), then offers **Start an empty chat with**: an empty
 conversation with another agent in the same project, which carries nothing from
-this one. **Switch this chat to** and **Hand off to a new chat with** follow it.
-Each label says in a word how it differs from the others — empty, this chat, a
-new chat carrying what happened — and its hover gives the full sentence.
+this one. **Switch this chat to** and **Continue in a new chat with** follow it.
+Each label says in plain words what happens to this chat's history — none of it
+goes (empty), this chat goes on (switch), or it comes along into a new chat
+(continue) — and its hover gives the full sentence.
 Agents installed on this Mac but not added yet are listed under **Installed on
-this Mac, not added yet**; their **Add** adds the agent to the ones HarnessDesk
-can start and changes nothing on the Mac.
+this Mac, not added yet**, with one note over them saying what **Add** does: it
+lets HarnessDesk start chats with the agent, installs and changes nothing on the
+Mac, and leaves this chat with its agent. After Add, the row becomes **Start an
+empty chat with** that agent.
 
 In an idle ordinary chat, the composer’s agent menu offers **Switch this chat to**.
 Choose an available agent to continue in the same folder and sidebar entry.

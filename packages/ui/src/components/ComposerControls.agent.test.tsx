@@ -114,13 +114,13 @@ it('offers hand-off once as a submenu whose recipient rows keep their agent mark
   const trigger = document.querySelector<HTMLButtonElement>('button[title="This conversation is with Current"]')!
   click(trigger)
   const handoff = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
-    .find(one => one.querySelector('[data-menu-label]')?.textContent?.trim() === 'Hand off to a new chat with')
+    .find(one => one.querySelector('[data-menu-label]')?.textContent?.trim() === 'Continue in a new chat with')
   expect(handoff).toBeDefined()
   expect(document.querySelectorAll('[role="menuitemradio"]')).toHaveLength(1)
-  // New empty chat with, Switch this chat to, Hand off to a new chat with, and the way to Settings › Runtimes —
+  // Start an empty chat with, Switch this chat to, Continue in a new chat with, and the way to Settings › Runtimes —
   // the plain new conversation first, the hand-off after it.
   expect([...document.querySelectorAll('[role="menuitem"]')].map(one => one.querySelector('[data-menu-label]')?.textContent?.trim()))
-    .toEqual(['New empty chat with', 'Switch this chat to', 'Hand off to a new chat with', 'Add a runtime…'])
+    .toEqual(['Start an empty chat with', 'Switch this chat to', 'Continue in a new chat with', 'Add a runtime…'])
   expect(document.body.textContent).toContain('Switch this chat to')
   const switchRow = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
     .find(one => one.querySelector('[data-menu-label]')?.textContent?.trim() === 'Switch this chat to')!
@@ -393,8 +393,8 @@ it('starts a new chat with another agent, carrying nothing, from a conversation 
   act(() => root.render(<StoreProvider store={store}><AgentControl /></StoreProvider>))
   click(document.querySelector<HTMLButtonElement>('button[title="This conversation is with Current"]')!)
   const newChat = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
-    .find(one => one.querySelector('[data-menu-label]')?.textContent?.trim() === 'New empty chat with')!
-  expect(newChat.title).toBe('Starts an empty conversation in this project. Nothing from here is carried.')
+    .find(one => one.querySelector('[data-menu-label]')?.textContent?.trim() === 'Start an empty chat with')!
+  expect(newChat.title).toBe('Starts an empty conversation in this project. Nothing from this chat goes with it, and this chat stays as it is.')
   click(newChat)
   const targetRow = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
     .find(one => one.querySelector('[data-menu-label]')?.textContent?.trim() === 'Target')!
@@ -403,7 +403,7 @@ it('starts a new chat with another agent, carrying nothing, from a conversation 
   expect(handOff).not.toHaveBeenCalled()
 })
 
-it('turns an agent added from a conversation into a New chat with row, in the place Add was pressed', async () => {
+it('turns an agent added from a conversation into a Start an empty chat with row, in the place Add was pressed', async () => {
   const current = runtime('current', 'Current', 'The current agent.')
   const added = runtime('other', 'Other', 'The other agent.')
   const key = sessionKey('current', 'chat-session')
@@ -430,12 +430,15 @@ it('turns an agent added from a conversation into a New chat with row, in the pl
   await act(async () => { await Promise.resolve(); await new Promise(resolve => setTimeout(resolve, 0)) })
   const row = (text: string) => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
     .find(one => one.querySelector('[data-menu-label]')?.textContent?.trim() === text)
+  // What Add changes is said once over the rows it applies to.
+  expect([...document.querySelectorAll('[data-menu-note]')].map(note => note.textContent))
+    .toContain('Add lets HarnessDesk start chats with it. Nothing on this Mac is installed or changed, and this chat keeps its agent.')
   await act(async () => { row('Other')!.dispatchEvent(new MouseEvent('click', { bubbles: true })); await new Promise(resolve => setTimeout(resolve, 0)) })
 
   expect(store.addAgent).toHaveBeenCalledWith({ template: 'other' })
   // The conversation keeps its agent: adding never switches a chat in place.
   expect(store.selectRuntime).not.toHaveBeenCalled()
-  const next = row('New chat with Other')
+  const next = row('Start an empty chat with Other')
   expect(next).toBeDefined()
   expect(next?.querySelector('[data-menu-hint]')).toBeNull()
   expect(document.body.textContent).not.toContain('Installed on this Mac')
