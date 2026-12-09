@@ -7,6 +7,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **Settings › Mobile says the next step for a phone's Use apps.** Under **Use apps**, the held switches came with "Turn on Use this computer's apps from a phone first." in body text, which read like an error. It is now a quiet line that says what to do: turn on the switch above, then choose which phone may use the apps.
 - **A phone sees what a file change will write before it allows it.** A request to change files reached the phone as **Change 1 file** over `$ add hello`, which read like a command and showed neither the file's place nor what goes into it. The request now carries each file's path, its line counts and its first lines (up to three files and eight lines each), so the phone can show them above **Allow once**.
 - **A conversation in the project folder reads its own files while a worktree is open.** With a worktree of the project open on the desk, a conversation working in the project folder itself (one started from the phone, for one) had its workspace file tools and Git context look in the open worktree instead. The agent could write a file and then be told it did not exist, which showed as a failed step on the desk and the phone. These calls now run in the folder the conversation works in.
 - **No folder stays inside its own button.** On a new conversation in a narrow window, such as 125% text size, the label shortened under the agent beside it, which was drawn over its last letters. It now ends in an ellipsis inside its own button.

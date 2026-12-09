@@ -108,8 +108,11 @@ const SWITCH_TURNING_OFF = 'Turning off.'
  * read as a phone using this computer's apps.
  */
 export const SWITCH_NO_PHONE = 'No phone is paired, so none can use this computer\'s apps. Removing the last phone turns this off.'
-/** The per-phone list is there from the first paired phone, its switches held until the desk's switch is on. */
-export const USE_APPS_NEEDS_SWITCH = 'Turn on Use this computer\'s apps from a phone first.'
+/**
+ * The per-phone list is there from the first paired phone, its switches held until the desk's switch is on. Said as
+ * the next step, in a quiet line, so the held switches do not read as an error (blind test round 10).
+ */
+export const USE_APPS_NEEDS_SWITCH = 'Next: turn on Use this computer\'s apps from a phone above, then choose which phone may use them here.'
 /**
  * What a phone may do once allowed, in plain words. Read, Run and Answer are what Allow gives, and the chips on the
  * phone's row name them; the question says what they let the phone do instead. Use apps is never part of it.
@@ -156,7 +159,7 @@ const PhoneScreenSettings = ({ screen, devices, busy, actions }: {
         rather than adding a list that moves the page under the pointer. */}
     {devices.length > 0 && <div>
       <SectionHead name="Use apps" level="label" />
-      {!screen.enabled && <Text role="prose">{USE_APPS_NEEDS_SWITCH}</Text>}
+      {!screen.enabled && <Text role="meta" ink="secondary">{USE_APPS_NEEDS_SWITCH}</Text>}
       <Rows>{devices.map(device => {
         const allowed = device.tiers.includes('screen')
         return <Row key={device.id} title={device.name}
