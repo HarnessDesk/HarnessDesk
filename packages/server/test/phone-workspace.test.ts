@@ -443,7 +443,8 @@ test('the phone says what today’s spend counts: every agent on this Mac, and w
     assert.match(listed.spentTodaySaid ?? '', /public API rates\. An estimate, not a bill\./)
     const g = await fixture()
     try {
-      g.ledger = () => ({ ...ledgerOf([], 3), provenance: 'vendorMetered' }) as LedgerReport
+      // The week mixes list prices in; today alone is what the agents recorded.
+      g.ledger = query => ({ ...ledgerOf([], 3), provenance: query.days === 1 ? 'vendorMetered' : 'mixed' }) as LedgerReport
       const metered = (await g.workspace.workUsage())!
       assert.match(metered.spentTodaySaid ?? '', /at the cost each agent recorded\.$/)
     } finally { await g.done() }

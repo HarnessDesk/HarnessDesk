@@ -585,9 +585,11 @@ export class PhoneWorkspace {
   async #readUsage(now: number): Promise<PhoneWorkUsage | undefined> {
     const midnight = localMidnight(now)
     const ask = (days: number, groupBy: LedgerQuery['groupBy']): Promise<LedgerReport> => this.#ports.ledger({ days, groupBy })
-    const [reports, byRuntime7, byProject7, total14, byRuntime30, byProject30, total60, teams] = await Promise.all([
+    const [reports, byRuntime7, byProject7, total14, byRuntime30, byProject30, total60, teams, today] = await Promise.all([
       this.#ports.reports(), ask(7, 'runtime'), ask(7, 'project'), ask(14, 'runtime'), ask(30, 'runtime'), ask(30, 'project'), ask(60, 'runtime'),
       this.#ports.teams(),
+      // Today's own window, so the words say how today's figure was priced, not the week's.
+      ask(1, 'runtime'),
     ])
     if (byRuntime7.scannedAt === null) return undefined
     const live = this.#ports.live()
@@ -623,7 +625,7 @@ export class PhoneWorkspace {
     const pacing = pacingOf(seats, runtimes, now)
     return {
       spentToday: days[6]!.cost,
-      spentTodaySaid: todaySpendSaid(byRuntime7.provenance, 'all'),
+      spentTodaySaid: todaySpendSaid(today.provenance, 'all'),
       days,
       runtimes,
       week: period(7, byRuntime7, byProject7, total14),

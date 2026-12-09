@@ -285,7 +285,9 @@ no account address travels in either. The phone's agent, allowance and session
 rows (`PhoneWorkAllowance`, `PhoneSeatUsage`, `PhoneSessionRow`, `PhoneAgentLabel`,
 `PhoneAgentChoice`) also carry an optional `brand`: the key of the mark the desktop
 draws for that agent (`brandForRuntime`), lower-case letters and digits only, never
-a label or an account. Skill-use counts are a separate read.
+a label or an account. The phone's usage also carries `spentTodaySaid`, one of a
+few fixed sentences saying what today's spend counts and whether it is a price
+or a bill; it carries no account, path or figure. Skill-use counts are a separate read.
 For transcript reads and chat actions, only ordinary sessions in the selected canonical project are available; Team
 seats and other projects are refused. Chat state notifications contain ids and
 state, not transcript bytes. Ordinary delegated chats use the desk's saved session
