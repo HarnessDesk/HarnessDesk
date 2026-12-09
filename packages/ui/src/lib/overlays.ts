@@ -112,11 +112,29 @@ const singleSelect = (target: EventTarget | null): HTMLSelectElement | null =>
 const opensSelect = (event: KeyboardEvent): boolean =>
   event.key === ' ' || event.key === 'F4' || (event.altKey && (event.key === 'ArrowDown' || event.key === 'ArrowUp'))
 
+/** A press that began in the page and has not been released: the gesture that may have opened the popup. */
+let pressed = false
+
 const trackSelect = (event: Event): void => {
   const select = singleSelect(event.target)
   if (event.type === 'mousedown') {
+    pressed = true
     // A press on the open select's own face closes it again.
     openSelect = select && select !== openSelect && !select.disabled ? select : null
+    return
+  }
+  // Choosing the value already chosen sends no change and keeps focus, so the
+  // pointer is what says the popup has gone. While it is open the popup owns
+  // the pointer: the page sees neither a release it did not see pressed nor a
+  // move with no button held. The release that ends the opening press itself
+  // (a click on the face) leaves it open.
+  if (event.type === 'mouseup') {
+    if (pressed) pressed = false
+    else openSelect = null
+    return
+  }
+  if (event.type === 'mousemove') {
+    if (event instanceof MouseEvent && event.buttons === 0) { pressed = false; openSelect = null }
     return
   }
   if (event.type === 'change' || event.type === 'focusout') {
@@ -137,7 +155,7 @@ const trackSelect = (event: Event): void => {
 }
 
 if (typeof window !== 'undefined') {
-  for (const type of ['mousedown', 'keydown', 'change', 'focusout']) window.addEventListener(type, trackSelect, true)
+  for (const type of ['mousedown', 'mouseup', 'mousemove', 'keydown', 'change', 'focusout']) window.addEventListener(type, trackSelect, true)
   window.addEventListener('keydown', onKeyDown)
 }
 

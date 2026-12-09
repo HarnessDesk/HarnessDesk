@@ -290,6 +290,42 @@ it('a select chosen from leaves the next Escape to the page', async () => {
   expect(store.getSnapshot().workbench.navigation.current.kind).toBe('work')
   select.remove()
 })
+it.each(['release', 'move'] as const)('a select whose popup closed on its own value leaves the next Escape to the page (%s)', async signal => {
+  const store = routedStore('/synthetic/project')
+  await act(async () => root.render(<StoreProvider store={store}><App /></StoreProvider>))
+  await settle()
+  const select = document.createElement('select')
+  select.append(new Option('Default', 'default'), new Option('System', 'system'))
+  container.append(select)
+  select.focus()
+  // The opening click: its own release leaves the popup open.
+  act(() => { select.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })) })
+  act(() => { select.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true })) })
+  // The same value chosen again: no change, focus stays, and the page next
+  // sees a release it never saw pressed, or the pointer moving freely.
+  act(() => {
+    select.dispatchEvent(signal === 'release'
+      ? new MouseEvent('mouseup', { bubbles: true, cancelable: true })
+      : new MouseEvent('mousemove', { bubbles: true, cancelable: true, buttons: 0 }))
+  })
+  act(() => select.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))); await settle()
+  expect(store.getSnapshot().workbench.navigation.current.kind).toBe('work')
+  select.remove()
+})
+it('the release that ends the opening click keeps the popup’s Escape in Settings', async () => {
+  const store = routedStore('/synthetic/project')
+  await act(async () => root.render(<StoreProvider store={store}><App /></StoreProvider>))
+  await settle()
+  const select = document.createElement('select')
+  select.append(new Option('Default', 'default'), new Option('System', 'system'))
+  container.append(select)
+  select.focus()
+  act(() => { select.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })) })
+  act(() => { select.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true })) })
+  act(() => select.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))); await settle()
+  expect(store.getSnapshot().workbench.navigation.current.kind).toBe('settings')
+  select.remove()
+})
 it('Escape during IME composition does not leave the page', async () => {
   const store = routedStore('/synthetic/project')
   await act(async () => root.render(<StoreProvider store={store}><App /></StoreProvider>))
