@@ -8,6 +8,7 @@ import { isChatFolder, projectActionFolder, readChatsPreferences, recentWorkspac
 import { newSessionRootOf } from '../lib/projects'
 import { decodeTerminalChunk, firstLocalUrl, lastPrintedLine } from '../lib/conversation-servers'
 import { cacheTextSize, cachedTextSize, isTextSize, stepTextSize, type TextSize } from '../lib/text-size'
+import { applicableLevels, draftCarriedOf, readCarriedLevels, withCarriedLevel } from '../lib/carried-levels'
 import { approvalsProjectOf, draftApprovalsOf, draftApprovalsProject, draftStartFolder, hostApprovalsIn, withStartingApprovals, type HostApprovals } from '../lib/folder-approvals'
 import { canIsolateDraft, keepsWorkspacePlace } from '../lib/draft-isolation'
 import { automaticWorktreeName, messageText } from '../lib/worktree-branch'
@@ -5028,6 +5029,12 @@ export class AppStore {
        */
       readonly approvals?: { readonly runtime: RuntimeId; readonly value: HostApprovals }
       /**
+       * The permission levels the composer showed as carried from the
+       * project's last conversation (`lib/carried-levels`), for the agent it
+       * showed them for. Only a start from the composer carries them.
+       */
+      readonly carried?: { readonly runtime: RuntimeId; readonly values: Readonly<Record<string, string>> }
+      /**
        * The draft this start was sent from: its pane, its id there, and its
        * first message. The conversation opens in that pane while the pane
        * still holds that draft. When a fresh draft has been shown there since,
@@ -5099,7 +5106,8 @@ export class AppStore {
       // never opens.
       // Validate saved picks at the creation boundary: declarations may have
       // changed since the draft last read them.
-      const values = await this.#newSessionValues(runtime, cwd ?? null, options.approvals?.runtime === runtime ? options.approvals.value : null)
+      const values = await this.#newSessionValues(runtime, cwd ?? null, options.approvals?.runtime === runtime ? options.approvals.value : null,
+        options.carried?.runtime === runtime ? options.carried.values : null)
       const session = await this.transport.request('session/create', {
         runtime,
         ...(expectedFolder && cwd === expectedFolder.path ? { expectedFolder } : {}),
@@ -5425,9 +5433,12 @@ export class AppStore {
   }
 
   /** The Approvals value the draft composer shows now, for the agent it shows it for. */
-  #composerApprovals(): { readonly approvals?: { readonly runtime: RuntimeId; readonly value: HostApprovals } } {
-    const runtime = this.#snapshot.activeRuntime, value = this.#snapshot.draftApprovals
-    return runtime && value ? { approvals: { runtime, value } } : {}
+  #composerApprovals(): {
+    readonly approvals?: { readonly runtime: RuntimeId; readonly value: HostApprovals }
+    readonly carried?: { readonly runtime: RuntimeId; readonly values: Readonly<Record<string, string>> }
+  } {
+    const runtime = this.#snapshot.activeRuntime, value = this.#snapshot.draftApprovals, carried = this.#snapshot.draftCarried
+    return { ...(runtime && value ? { approvals: { runtime, value } } : {}), ...(runtime && carried ? { carried: { runtime, values: carried } } : {}) }
   }
 
   /**
@@ -9433,13 +9444,39 @@ export class AppStore {
     }
     // The host took it: an Approvals choice is the project's from now on.
     const session = this.#snapshot.sessions.get(key)
-    if (session && this.#carriesToNextChat(session, id, value)) this.#rememberConversationPick(key, session, id, value)
+    if (id === 'model' && typeof value === 'string' && session) this.#rememberConversationPick(key, session, id, value)
     if (id === HOST_APPROVALS_OPTION_ID && (value === 'ask' || value === 'allow') && session && hostApprovalsIn(session.options)) {
-      const summary = this.#snapshot.history.find((one) => one.runtime === session.runtime && one.id === session.id)
-      const repo = summary?.repo ?? (this.#snapshot.workspace?.path === session.cwd ? this.#snapshot.workspace.repo : undefined)
-      const project = approvalsProjectOf(session.cwd, repo, this.#snapshot.workspaces, this.#snapshot.chatsFolderRoots)
+      const project = this.#sessionProject(session)
       if (project) this.#rememberApprovals(project, value)
-    }
+    } else if (session) this.#rememberLevel(key, session, id, value)
+  }
+
+  /** The saved project a conversation's choices are kept for (`approvalsProjectOf`), or null. */
+  #sessionProject(session: Session): string | null {
+    const summary = this.#snapshot.history.find((one) => one.runtime === session.runtime && one.id === session.id)
+    const repo = summary?.repo ?? (this.#snapshot.workspace?.path === session.cwd ? this.#snapshot.workspace.repo : undefined)
+    return approvalsProjectOf(session.cwd, repo, this.#snapshot.workspaces, this.#snapshot.chatsFolderRoots)
+  }
+
+  /**
+   * A permission level picked in a running conversation is where the
+   * project's next conversation with the agent starts, when its adapter
+   * vouches that it is no wider than the agent's own start
+   * (`lib/carried-levels`). Any other level clears what was kept, so the next
+   * one starts on the agent's default rather than an older pick. A Team's or
+   * an Agent's seat keeps its choices to itself.
+   */
+  #rememberLevel(key: SessionKey, session: Session, id: string, value: OptionValue): void {
+    const option = session.options?.find((one) => one.id === id)
+    if (!option || option.category !== '_permissions' || option.type !== 'select') return
+    if (session.settings?.agent) return
+    if ([...this.#snapshot.teams.values()].some((team) => team.members.includes(key))) return
+    const project = this.#sessionProject(session)
+    if (!project) return
+    const carriedLevels = withCarriedLevel(this.#snapshot.carriedLevels, session.runtime, project, option, id, value)
+    if (carriedLevels === this.#snapshot.carriedLevels) return
+    this.#patch({ carriedLevels })
+    void this.#writePreference({ carriedLevels }, 'The permission level for this project')
   }
 
   /**
@@ -9531,7 +9568,8 @@ export class AppStore {
   #creationDefaults: Partial<Record<RuntimeId, Promise<Readonly<Record<string, OptionValue>>>>> = {}
 
   /** Capture validated start values without competing starts invalidating each other. */
-  async #newSessionValues(runtime: RuntimeId, cwd: string | null, approvals: HostApprovals | null = null): Promise<Readonly<Record<string, OptionValue>>> {
+  async #newSessionValues(runtime: RuntimeId, cwd: string | null, approvals: HostApprovals | null = null,
+    carried: Readonly<Record<string, string>> | null = null): Promise<Readonly<Record<string, OptionValue>>> {
     const previous = this.#creationDefaults[runtime] ?? Promise.resolve({})
     const validation = previous.catch(() => ({})).then(async () => {
       while (this.#pendingDraftSetters[runtime]) await this.#pendingDraftSetters[runtime]
@@ -9547,8 +9585,11 @@ export class AppStore {
       const recommendations = draftRecommendations(options, this.#draftsByRuntime[runtime] ?? {})
       // What the composer showed for Approvals, where the agent offers the
       // host's control and nothing saved for the agent names it.
+      // The levels the composer showed as carried, where the fresh options
+      // still vouch for them and nothing saved for the agent names them.
+      const saved = this.#draftsByRuntime[runtime] ?? {}
       return withStartingApprovals({ ...Object.fromEntries(options.filter(option => option.id in recommendations)
-        .map(option => [option.id, option.currentValue])), ...this.#draftsByRuntime[runtime] }, options, this.#draftsByRuntime[runtime] ?? {}, approvals)
+        .map(option => [option.id, option.currentValue])), ...applicableLevels(carried ?? undefined, options, saved), ...saved }, options, saved, approvals)
     })
     this.#creationDefaults[runtime] = validation
     try { return await validation }
@@ -9653,28 +9694,8 @@ export class AppStore {
   #pendingDraftSetters: Partial<Record<RuntimeId, Promise<readonly ConfigOption[]>>> = {}
 
   /**
-   * Which picks made in a running conversation carry to the agent's next new
-   * one. The model does (blind test round 15), and so does a permission
-   * level (round 23: Manual set in one conversation was back to the default
-   * in the next). A high-risk level stays with its conversation, since new
-   * conversations start carefully and that one is chosen where it is meant;
-   * Plan is a collaboration choice, not a level; and Approvals is kept per
-   * project already.
-   */
-  #carriesToNextChat(session: Session, id: string, value: OptionValue): boolean {
-    if (id === 'model') return typeof value === 'string'
-    if (id === HOST_APPROVALS_OPTION_ID) return false
-    const option = session.options?.find((one) => one.id === id)
-    if (!option || option.category !== '_permissions' || option.type !== 'select') return false
-    if (option.collaboration?.planValue === value) return false
-    const choice = option.choices.find((one) => one.value === value)
-    return choice !== undefined && choice.risk !== 'high'
-  }
-
-  /**
-   * A model or permission level the person picked in their own conversation
-   * is that agent's last-used one, so the next new chat with the agent starts
-   * on it (`#carriesToNextChat` says which) — the
+   * A model the person picked in their own conversation is that agent's
+   * last-used one, so the next new chat with the agent starts on it — the
    * same as a pick made in a draft (blind test round 15: a new chat went back
    * to the agent's own default). It is only recorded: the runtime already
    * took it for this conversation, and the next new chat checks its saved
@@ -10484,6 +10505,7 @@ export class AppStore {
         this.#approvalsRead = new Set(allowFolders.filter((path): path is string => typeof path === 'string'))
         this.#showApprovals()
       }
+      if ('carriedLevels' in preferences) this.#patch({ carriedLevels: readCarriedLevels(preferences['carriedLevels']) })
       const localFolders = preferences['localDraftFolders']
       if (Array.isArray(localFolders)) {
         this.#localDraftFolders = new Set(localFolders.filter((path): path is string => typeof path === 'string'))
@@ -12390,6 +12412,7 @@ export class AppStore {
     // A pick made for a draft with no project stays with the folder it was made in.
     if (folderChanged && !('draftApprovalsPick' in patch)) next.draftApprovalsPick = null
     next.draftApprovals = draftApprovalsOf(next)
+    next.draftCarried = draftCarriedOf(next)
     next.activeSessionId =
       activeSessionKey && splitSessionKey(activeSessionKey).runtime === next.activeRuntime
         ? splitSessionKey(activeSessionKey).id

@@ -12,6 +12,7 @@ import { CARRY_OPTIONS, type Carry } from '../lib/handoff'
 import { worktreeBranch } from '../lib/worktree-branch'
 import { sessionBranches } from '../lib/session-branches'
 import { canIsolateDraft, keepsWorkspacePlace } from '../lib/draft-isolation'
+import { withCarriedLevels } from '../lib/carried-levels'
 import { withDraftApprovals } from '../lib/folder-approvals'
 import { type Brand, brandForRuntime } from '../lib/brands'
 import { brandOf } from '../lib/identity'
@@ -391,9 +392,11 @@ const InToolbar = ({ refer, children }: { refer: (node: HTMLSpanElement | null) 
  */
 const useComposerOptions = (): readonly ConfigOption[] | undefined => {
   const session = useActiveSession()
-  const { draftOptions, draftApprovals } = useSnapshot()
-  // Approvals before a session exists is the project's remembered choice.
-  const draft = useMemo(() => draftOptions ? withDraftApprovals(draftOptions, draftApprovals) : undefined, [draftOptions, draftApprovals])
+  const { draftOptions, draftApprovals, draftCarried } = useSnapshot()
+  // Approvals before a session exists is the project's remembered choice, and
+  // a permission level may be carried from the project's last conversation.
+  const draft = useMemo(() => draftOptions ? withCarriedLevels(withDraftApprovals(draftOptions, draftApprovals), draftCarried) : undefined,
+    [draftOptions, draftApprovals, draftCarried])
   return session ? session.options : draft
 }
 
@@ -627,6 +630,9 @@ const ModelMenu = ({ option, close, children }: {
 const currentLabel = (option: SelectOption): string =>
   selectedChoice(option)?.label ?? `${option.currentValue} — Unavailable`
 
+/** Said where a new chat starts on a level kept from the project's last conversation. */
+const CARRIED_NOTE = 'From your last chat in this project.'
+
 /** Permissions and approvals, plus saved presets that set several at once. */
 export const PermissionControl = () => {
   const store = useStore()
@@ -668,17 +674,20 @@ export const PermissionControl = () => {
   // 6, G5). The runtime's own words, in `title` rather than a second line.
   const meaning = preset?.description ?? (first?.type === 'select' ? selectedChoice(first)?.description : first?.description)
   // Where the next conversation's value comes from. A pick before the first
-  // message becomes the agent's default (`#setDraftOption`), and so does a
-  // level picked in a running conversation (blind test round 23: Manual set
-  // in one conversation was back to the default in the next), except one
-  // that runs without asking (`#carriesToNextChat`). Approvals is kept per
-  // project instead.
+  // message becomes the agent's default (`#setDraftOption`). A level picked
+  // in a running conversation is kept for the project's next one only when
+  // its adapter vouches it is no wider than the agent's own start (blind
+  // test round 23, `lib/carried-levels`), and a draft that starts on one says
+  // so. Approvals is kept per project.
   const live = key !== null && snapshot.sessions.has(key)
+  const carried = !live && options.some((option) => snapshot.draftCarried?.[option.id] !== undefined)
   const origin = first?.id === HOST_APPROVALS_OPTION_ID
     ? 'Kept for this project: its next conversation starts on the same choice.'
     : live
-      ? 'A level picked here is where new conversations with this agent start too, unless it runs without asking. Settings › New conversations sets it as well.'
-      : 'New conversations with this agent start on this choice. Settings › New conversations sets it too.'
+      ? 'A level no wider than the agent’s default is where this project’s next conversation starts too. Settings › New conversations sets a default for every project.'
+      : carried
+        ? CARRIED_NOTE + ' Settings › New conversations sets a default for every project.'
+        : 'New conversations with this agent start on this choice. Settings › New conversations sets it too.'
   // Name and hover both open on "Permissions:", so a chip reading only "Auto"
   // says which setting it is before what it is set to (blind test round 18).
   const what = current && current !== 'Permissions' && meaning ? `Permissions: ${current} — ${meaning}`
@@ -710,6 +719,7 @@ export const PermissionControl = () => {
           {(close) => (
             <Menu close={close}>
               <StaleDefaultRows stale={stale} />
+              {carried && <MenuNote>{CARRIED_NOTE}</MenuNote>}
               {presets.length > 0 && (
                 <>
                   <MenuLabel>Preset</MenuLabel>

@@ -423,6 +423,13 @@ export interface AppSnapshot {
    * it. Derived from the fields above on every change (`draftApprovalsOf`).
    */
   readonly draftApprovals: import('../lib/folder-approvals').HostApprovals | null
+  /** Permission levels kept per agent and project from a conversation (`lib/carried-levels`). */
+  readonly carriedLevels: import('../lib/carried-levels').CarriedLevels
+  /**
+   * The kept levels the draft's controls show and the next conversation from
+   * the composer starts on, or null. Derived on every change (`draftCarriedOf`).
+   */
+  readonly draftCarried: Readonly<Record<string, string>> | null
   /**
    * Models kept out of the composer's picker, by agent. An account can offer
    * two hundred of them — Cursor's does — and a list that long is a scroll
@@ -1057,6 +1064,8 @@ const EMPTY: AppSnapshot = {
   approvalsAllowFolders: new Set(),
   draftApprovalsPick: null,
   draftApprovals: null,
+  carriedLevels: {},
+  draftCarried: null,
   teamsPrefs: { hidden: {} },
   hiddenModels: {},
   routes: [],

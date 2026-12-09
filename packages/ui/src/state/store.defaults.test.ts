@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { runtimeId, sessionId, sessionKey, turnId, type AgentEvent, type ConfigOption, type HostMethodName, type Session } from '@harnessdesk/protocol'
 import { AppStore } from './store'
+import { draftCarriedOf } from '../lib/carried-levels'
 import type { TransportEvents } from '../lib/transport'
 
 const runtime = runtimeId('test-agent')
@@ -807,29 +808,95 @@ it('an open new chat keeps its own model pick when a conversation picks another'
 })
 
 describe('a permission level picked in a conversation (blind test round 23)', () => {
-  const permissions: ConfigOption = { id: 'approval', label: 'Permissions', category: '_permissions', type: 'select', currentValue: 'auto',
-    collaboration: { planValue: 'plan', actValue: 'auto' },
-    choices: [{ value: 'manual', label: 'Manual' }, { value: 'auto', label: 'Auto' }, { value: 'plan', label: 'Plan' }, { value: 'full', label: 'Full access', risk: 'high' }] }
-  const running = (store: AppStore) => {
+  // A control that ranks its levels and says where the agent starts, like Codex's approvals.
+  const ranked: ConfigOption = { id: 'approvals', label: 'Approvals', category: '_permissions', type: 'select', currentValue: 'on-request',
+    recommendedValue: 'on-request', carefulOrder: ['untrusted', 'on-request', 'never'],
+    choices: [{ value: 'untrusted', label: 'Ask for everything' }, { value: 'on-request', label: 'Agent decides' },
+      { value: 'on-failure', label: 'Ask on failure' }, { value: 'never', label: 'Never ask', risk: 'high' }] }
+  // One like Claude Code's modes: ranked, with no recommendation, a reviewer that answers in the person's place and Plan.
+  const modes: ConfigOption = { id: 'mode', label: 'Mode', category: '_permissions', type: 'select', currentValue: 'acceptEdits',
+    carefulOrder: ['default', 'acceptEdits', 'auto', 'bypassPermissions'], collaboration: { planValue: 'plan', actValue: 'acceptEdits' },
+    choices: [{ value: 'default', label: 'Manual' }, { value: 'acceptEdits', label: 'Accept edits' }, { value: 'auto', label: 'Auto', risk: 'elevated' },
+      { value: 'bypassPermissions', label: 'Bypass', risk: 'high' }, { value: 'plan', label: 'Plan' }] }
+  // One that says nothing about risk or order.
+  const unmarked: ConfigOption = { id: 'approval', label: 'Permissions', category: '_permissions', type: 'select', currentValue: 'auto',
+    choices: [{ value: 'manual', label: 'Manual' }, { value: 'auto', label: 'Auto' }] }
+  const projects = [{ path: '/project-a', name: 'project-a', lastOpenedAt: 0 }, { path: '/project-b', name: 'project-b', lastOpenedAt: 0 }]
+  const running = (store: AppStore, options: readonly ConfigOption[], cwd = '/project-a') => {
     const key = sessionKey(runtime, sessionId('running'))
-    const session = { runtime, id: sessionId('running'), cwd: '/workspace', status: { type: 'idle' }, turns: [], createdAt: 0, updatedAt: 0, options: [permissions] } as unknown as Session
+    const session = { runtime, id: sessionId('running'), cwd, status: { type: 'idle' }, turns: [], createdAt: 0, updatedAt: 0, options } as unknown as Session
     const layout = store.getSnapshot().layout
-    Object.assign(store.getSnapshot(), { activeRuntime: runtime, sessions: new Map([[key, session]]),
+    Object.assign(store.getSnapshot(), { activeRuntime: runtime, sessions: new Map([[key, session]]), workspaces: projects,
       layout: { ...layout, root: { kind: 'pane', id: 'running-pane', view: { kind: 'conversation', session: key } } } })
     return key
   }
-
-  it('is the next new chat\'s level for that agent', async () => {
+  const started = () => {
     const store = new AppStore('ws://localhost:0/')
     vi.spyOn(store.transport, 'request').mockResolvedValue(null as never)
-    await store.setOption('approval', 'manual', running(store))
-    expect(store.getSnapshot().draftValues).toEqual({ approval: 'manual' })
+    return store
+  }
+  /** What a new chat in a project would start on, from what the store kept. */
+  const draftIn = (store: AppStore, project: string, options: readonly ConfigOption[]) =>
+    draftCarriedOf({ ...store.getSnapshot(), workspace: projects.find((one) => one.path === project)!, draftOptions: options, draftValues: {} })
+
+  it('carries a level no wider than the agent’s own start to the project’s next chat', async () => {
+    const store = started()
+    await store.setOption('approvals', 'untrusted', running(store, [ranked]))
+    expect(draftIn(store, '/project-a', [ranked])).toEqual({ approvals: 'untrusted' })
+    // Kept for the project, never written as the agent's default for every project.
+    expect(store.getSnapshot().draftValues['approvals']).toBeUndefined()
   })
 
-  it.each([['a level that runs without asking', 'full'], ['Plan', 'plan']])('leaves %s with its conversation', async (_name, value) => {
+  it.each([
+    ['a level that runs without asking', [ranked], 'approvals', 'never'],
+    ['a reviewer answering in the person’s place', [modes], 'mode', 'auto'],
+    ['a level wider than the most careful, with no recommendation', [modes], 'mode', 'acceptEdits'],
+    ['a level the control leaves unranked', [ranked], 'approvals', 'on-failure'],
+    ['Plan', [modes], 'mode', 'plan'],
+    ['a level on a control that says nothing about risk', [unmarked], 'approval', 'manual'],
+  ] as const)('leaves %s with its conversation', async (_name, options, id, value) => {
+    const store = started()
+    await store.setOption(id, value, running(store, options))
+    expect(store.getSnapshot().carriedLevels).toEqual({})
+    expect(draftIn(store, '/project-a', options)).toBeNull()
+  })
+
+  it('carries the most careful level of a control with no recommendation', async () => {
+    const store = started()
+    await store.setOption('mode', 'default', running(store, [modes]))
+    expect(draftIn(store, '/project-a', [modes])).toEqual({ mode: 'default' })
+  })
+
+  it('keeps one project’s level out of another project', async () => {
+    const store = started()
+    await store.setOption('approvals', 'untrusted', running(store, [ranked]))
+    expect(draftIn(store, '/project-b', [ranked])).toBeNull()
+  })
+
+  it('forgets the kept level when a wider one is picked later', async () => {
+    const store = started()
+    const key = running(store, [ranked])
+    await store.setOption('approvals', 'untrusted', key)
+    await store.setOption('approvals', 'never', key)
+    expect(draftIn(store, '/project-a', [ranked])).toBeNull()
+  })
+
+  it('starts the new conversation on the level the composer showed', async () => {
     const store = new AppStore('ws://localhost:0/')
-    vi.spyOn(store.transport, 'request').mockResolvedValue(null as never)
-    await store.setOption('approval', value, running(store))
-    expect(store.getSnapshot().draftValues?.['approval']).toBeUndefined()
+    Object.assign(store.getSnapshot(), { activeRuntime: runtime })
+    const request = vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName) => {
+      if (method === 'runtime/sessionDefaults') return [ranked]
+      if (method === 'session/create') return { runtime, id: sessionId('carried'), cwd: '/project-a', status: { type: 'idle' }, turns: [], createdAt: 0, updatedAt: 0 }
+      return []
+    }) as never)
+    await store.newSession({ cwd: '/project-a', reveal: false, carried: { runtime, values: { approvals: 'untrusted' } } })
+    expect(request.mock.calls.find(([method]) => method === 'session/create')?.[1])
+      .toMatchObject({ options: { options: { approvals: 'untrusted' } } })
+  })
+
+  it('yields to a default saved for the agent', async () => {
+    const store = started()
+    await store.setOption('approvals', 'untrusted', running(store, [ranked]))
+    expect(draftCarriedOf({ ...store.getSnapshot(), workspace: projects[0]!, draftOptions: [ranked], draftValues: { approvals: 'on-request' } })).toBeNull()
   })
 })

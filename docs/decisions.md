@@ -4209,9 +4209,9 @@ conversation validates its saved picks against its own folder when it starts.
 A Team or Agent seat's pick, an open new chat's own pick and a pick still
 being answered are left alone.
 
-A permission level picked in a running conversation carries the same way
-(blind test round 23: Manual set in one conversation was back to the default
-in the next) — see "A permission level picked in a conversation is the next
+A permission level picked in a running conversation carries differently:
+per project, and only a level no wider than the agent's own start (blind test
+round 23) — see "A permission level picked in a conversation is the next
 one's" below.
 
 ## 2026-10-16 — Project entry and finished Teams (#1675 D4, D5, D11)
@@ -7524,10 +7524,11 @@ somewhere says so in that control's own line.
 
 *Blind UX round 23.* A tester set Manual in one conversation and found the next new one back on the default, and nothing on the chip said where the value came from. A level picked before the first message already became the agent's default; one picked in a running conversation stayed there, and its hover said "This conversation only".
 
-- **It carries like the model.** A permission level picked in a running conversation becomes the agent's saved pick for its next new conversation, through the same path the model has taken since round 15 (`#rememberConversationPick`), with the same exceptions: a Team's or an Agent's seat, an open new chat with its own pick, and a pick still being answered.
-- **Per agent, not per project.** The saved picks are kept per agent, as the model's are; only Approvals, the host's own choice for agents without one, is kept per project, and it stays that way.
-- **Never a level that runs without asking.** A choice the agent marks `risk: 'high'` stays with its conversation, so "New conversations start carefully" still holds: that level is chosen in the conversation it is meant for. Plan, the collaboration value carried on the same option, is not a level and does not carry either.
-- **The hover says so.** The live chip's hover now says where new conversations start, instead of "This conversation only".
+- **Deny by default: only a level no wider than the agent's own start carries.** A level carries only when its adapter vouches for it: the control ranks its values (`carefulOrder`), the level is ranked no later than the control's recommended value, and it carries no `risk`. With no recommended value only the most careful ranked level carries. A control with no ranking, or a level it leaves unranked (Codex's Ask on failure, a configured profile), carries nothing, since the data cannot tell whether it is wider. So Claude Code's Accept edits, Auto and Bypass, Codex's Never ask, Full access and its reviewer agents (`auto_review`, `guardian_subagent`) all stay in the conversation they were picked for; Ask for everything, Read only, Agent decides, Workspace write and Manual carry. Picking a level that does not carry clears what was kept, so the next conversation starts on the agent's default rather than an older pick. `lib/carried-levels.ts`.
+- **Per agent and per project.** A level is kept for the conversation's project, the way Approvals is (`approvalsProjectOf`: a worktree counts as its project, a chat with no project keeps nothing), and only for the agent it was picked on. Choosing Read only in one repository says nothing about another. It is never written as the agent's default; a default saved in Settings › New conversations names the control outright and wins. Kept in the app's state (`carriedLevels`).
+- **The new chat says so.** When a new chat starts on a kept level, the permission menu opens on "From your last chat in this project." as a note over its rows, and the chip's hover says the same. It is a fact that varies, so it is shown, but as one note for the group rather than a line under a row (rule 9).
+- **Not the model's path.** The model a conversation picks still becomes the agent's saved pick (round 15). A level does not take that path: a saved pick applies in every project and would carry an elevated level everywhere.
+- **Seats keep theirs.** A Team's or an Agent's seat runs what its seating chose; its picks are not kept.
 
 ## The independence question asks what it decides — 2026-12-09
 

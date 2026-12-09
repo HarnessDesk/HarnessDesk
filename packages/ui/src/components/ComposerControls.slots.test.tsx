@@ -242,7 +242,7 @@ it('shows every Permissions description under its level and on hover, the risky 
   expect(item('Workspace').querySelector('[data-menu-trailing] svg')).not.toBeNull()
 })
 
-it('says on a running conversation’s chip that its choice stays with it, and where new ones start', () => {
+it('says on a running conversation’s chip which level the project’s next conversation starts on', () => {
   const key = sessionKey(agent.id, liveSession.id)
   const state: AppSnapshot = { ...snapshot(), sessions: new Map([[key, { ...liveSession, options: [permissionMode] }]]) }
   const store = { subscribe: () => () => {}, getSnapshot: () => state } as unknown as AppStore
@@ -251,7 +251,21 @@ it('says on a running conversation’s chip that its choice stays with it, and w
   </StoreProvider>))
   const chip = container.querySelector<HTMLButtonElement>('[data-composer-track="permissions"] button')!
   expect(chip.getAttribute('aria-label')).toBe('Permissions: Manual')
-  expect(chip.title.split('\n')[1]).toBe('A level picked here is where new conversations with this agent start too, unless it runs without asking. Settings › New conversations sets it as well.')
+  expect(chip.title.split('\n')[1]).toBe('A level no wider than the agent’s default is where this project’s next conversation starts too. Settings › New conversations sets a default for every project.')
+})
+
+it('says in a new chat that its level comes from the project’s last chat', () => {
+  const approvals = { id: 'approvals', label: 'Approvals', category: '_permissions', type: 'select', currentValue: 'on-request',
+    recommendedValue: 'on-request', carefulOrder: ['untrusted', 'on-request', 'never'],
+    choices: [{ value: 'untrusted', label: 'Ask for everything' }, { value: 'on-request', label: 'Agent decides' }] } as unknown as ConfigOption
+  const state = { ...snapshot(), draftOptions: [approvals], draftCarried: { approvals: 'untrusted' } }
+  const store = { subscribe: () => () => {}, getSnapshot: () => state } as unknown as AppStore
+  act(() => root.render(<StoreProvider store={store}><PermissionControl /></StoreProvider>))
+  const chip = container.querySelector<HTMLButtonElement>('[data-composer-track="permissions"] button')!
+  expect(chip.getAttribute('aria-label')).toBe('Permissions: Ask for everything')
+  expect(chip.title.split('\n')[1]).toBe('From your last chat in this project. Settings › New conversations sets a default for every project.')
+  act(() => chip.click())
+  expect(document.querySelector('[role="menu"]')?.textContent).toContain('From your last chat in this project.')
 })
 
 it('draws Work in for drafts and leaves its track out of a live conversation', () => {
