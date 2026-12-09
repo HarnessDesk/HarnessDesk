@@ -6248,10 +6248,13 @@ export class Host {
     let checkout = record?.shellCheckout ?? kept?.checkout
     let admitted: ShellProjectIdentity | undefined
     let ordinaryRoot: string | undefined
+    // The ordinary conversation's own folder, as a real path: where a fallback to its project's main checkout runs.
+    let ordinaryCwd: string | undefined
     // Runtime cwd is only a candidate for an ordinary conversation, never a replacement for Seat placement.
     if (record && !retained && !record.seatedAs && !this.#seating.has(sessionKey(record.runtime, record.session.id)) &&
       (!record.shellCheckout || record.shellCheckout.source === 'fallback') && isAbsolute(record.session.cwd)) {
       const realCwd = await realpath(record.session.cwd).catch(() => undefined)
+      ordinaryCwd = realCwd
       const requested = realCwd ? await shellCheckoutIdentity(realCwd) : null
       if (realCwd && requested && !samePath(requested.gitDir, requested.gitCommonDir) &&
         (samePath(realCwd, requested.checkoutRoot) || realCwd.startsWith(`${requested.checkoutRoot}${sep}`))) {
@@ -6284,7 +6287,15 @@ export class Host {
       ? ordinaryRoot ? 'own' : record?.shellCheckout?.source ?? (kept ? 'own' : 'fallback')
       : 'fallback'
     if (record) record.shellCheckout = { project, cwd, source }
-    return { root: cwd, enterCheckout: source === 'own' && !samePath(cwd, this.#shellCheckoutRoot ?? '') }
+    // A conversation working in the project's main checkout while the desk has a linked worktree open falls back to the
+    // main checkout, which the open workspace also admits; without entering it, a call ran in the open worktree and read
+    // that checkout's files instead of the conversation's own (a phone-started session's `hello` read as missing).
+    // Both sides as real paths: the root may be spelt through a symlink (/tmp for /private/tmp) while the folder is not,
+    // and a root that cannot be resolved is no fallback (the call then stays where it was).
+    const realRoot = ordinaryCwd === undefined ? undefined : await realpath(cwd).catch(() => undefined)
+    const inFallback = ordinaryCwd !== undefined && realRoot !== undefined &&
+      (samePath(ordinaryCwd, realRoot) || ordinaryCwd.startsWith(`${realRoot}${sep}`))
+    return { root: cwd, enterCheckout: (source === 'own' || inFallback) && !samePath(cwd, this.#shellCheckoutRoot ?? '') }
   }
 
   /** The folder a live session works in, straight off the registry; null when that session is not live. */
