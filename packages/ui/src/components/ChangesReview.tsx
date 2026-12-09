@@ -10,7 +10,7 @@ import { DestinationBar, useDestinationPage } from '../panels/destination-page'
 import { ReviewFilter, ReviewIndex } from '../panels/review-index'
 import type { WorkView } from '../state/destinations'
 import { handOverToComposer } from '../lib/compose'
-import { useWorkingTree } from '../lib/tree-refresh'
+import { landedEdits, useWorkingTree } from '../lib/tree-refresh'
 import { branchFailed, branchFiles, committedStatus, COMMITTED_FAILED, COMMITTED_TITLE, useBranchChanges } from '../lib/branch-changes'
 import { lineNotes } from '../lib/line-notes'
 import { LineNotes } from './LineNotes'
@@ -123,7 +123,9 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
   // The turn's diff keys the read by a fingerprint taken once per new diff,
   // not by the text itself, which the trigger would serialize every render.
   const diffKey = useMemo(() => diffFingerprint(turn?.diff), [turn?.diff])
-  const read = useWorkingTree(root, staged, active, [busy, turn?.id, turn?.status, diffKey], !busy)
+  // Each edit the turn lands is a reason too, as in the side panel (round 19, G4).
+  const edits = landedEdits(turn)
+  const read = useWorkingTree(root, staged, active, [busy, turn?.id, turn?.status, diffKey, edits], !busy)
   const git = read.git ?? null
   const treeDiff = read.diffStaged === staged ? read.treeDiff : ''
 

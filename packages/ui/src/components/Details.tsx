@@ -5,7 +5,7 @@ import { allItems, currentTurn, type GitFileStatus, type GitStatus } from '@harn
 import { handOverToComposer } from '../lib/compose'
 import { lineNotes } from '../lib/line-notes'
 import { LineNotes } from './LineNotes'
-import { useWorkingTree } from '../lib/tree-refresh'
+import { landedEdits, useWorkingTree } from '../lib/tree-refresh'
 import { branchFailed, branchFiles, committedStatus, COMMITTED_FAILED, COMMITTED_TITLE, useBranchChanges } from '../lib/branch-changes'
 import { takeChangesReveal, useChangesReveal } from '../lib/changes-reveal'
 import { countChanges, splitByFile, DiffView, DiffFilesView } from '../editor'
@@ -321,7 +321,12 @@ const Changes = ({
   // reports no diff of its own, and when busy and idle reach the window in
   // one update nothing else moved — Changes kept the first commit's lines
   // (blind test round 6, G4).
-  const { git, treeDiff } = useWorkingTree(root, staged, true, [busy, turn?.id, turn?.status, turnDiff, moved], !busy)
+  // And each edit the turn lands: nothing polls while it runs, and an agent
+  // asked to revise a line it already changed leaves the file list and the
+  // counts as they were, so the old lines stayed up until the turn ended or the
+  // person did something else (blind test round 19, G4).
+  const edits = landedEdits(turn)
+  const { git, treeDiff } = useWorkingTree(root, staged, true, [busy, turn?.id, turn?.status, turnDiff, edits, moved], !busy)
   /* What the conversation committed since it started. Only for its own
      folder: a Changes pinned to another checkout shows that checkout's tree. */
   const ownKey = session && ownTurn ? sessionKey : null

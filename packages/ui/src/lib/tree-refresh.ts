@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 
-import type { GitStatus } from '@harnessdesk/protocol'
+import { editOf, type GitStatus, type Turn } from '@harnessdesk/protocol'
 
 import { useStore } from '../state/context'
 
@@ -58,6 +58,23 @@ export const useTreeRefresh = (active: boolean, interval = TREE_POLL_MS): TreeRe
     }
   }, [active, interval])
   return state
+}
+
+/**
+ * How many of a turn's edits have landed: a fileChange item, or an agent's
+ * Write/Edit tool call, that is no longer running. A reason to read the tree
+ * again in the middle of a turn — the agent has just written a file, and a
+ * Changes view open beside it should not wait for the turn to end, or for the
+ * person to do something else, to show it (blind test round 19, G4).
+ */
+export const landedEdits = (turn: Turn | undefined): number => {
+  if (!turn) return 0
+  let count = 0
+  for (const item of turn.items) {
+    const edit = item.type === 'fileChange' || editOf(item) !== null
+    if (edit && 'status' in item && item.status !== 'inProgress') count += 1
+  }
+  return count
 }
 
 /** The earlier read when the new one says the same thing, so a quiet tree redraws nothing. */
