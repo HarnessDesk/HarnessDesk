@@ -182,12 +182,14 @@
 }
 
 .row:hover .noteHere,
+.row[data-note-hint] .noteHere,
 .noteHere:focus-within {
   opacity: 1;
 }
 
 /* The button stands where the line's own +/− mark is; the mark steps aside. */
 .row:hover .noteHere + .marker,
+.row[data-note-hint] .noteHere + .marker,
 .noteHere:focus-within + .marker {
   visibility: hidden;
 }

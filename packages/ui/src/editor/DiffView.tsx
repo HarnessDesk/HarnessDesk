@@ -236,6 +236,19 @@ const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = tru
     )
   }
 
+  // The way in to a line note, shown without a hover: the "+" button stays
+  // drawn on the first added line of the hunk in view (the first removed one
+  // when it adds nothing), so a person sees that a line takes a note before
+  // finding the hover (blind test round 17, G4). Every other line still shows
+  // its button on hover or focus.
+  const hintAt = (() => {
+    if (inline || !quote?.addNote) return -1
+    const start = hunkRows[hunk] ?? -1
+    const end = hunkRows[hunk + 1] ?? displayLines.length
+    const changed = displayLines.slice(start + 1, end).map((line, offset) => ({ kind: line.kind, index: start + 1 + offset }))
+    return (changed.find((one) => one.kind === 'add') ?? changed.find((one) => one.kind === 'remove'))?.index ?? -1
+  })()
+
   const visible = expanded ? displayLines : displayLines.slice(0, COLLAPSE_AFTER)
   const hidden = displayLines.length - visible.length
 
@@ -349,6 +362,7 @@ const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = tru
                         : ''
                 }`}
                 {...(line.kind === 'hunk' && hunkRows[hunk] === index ? { 'data-current': '' } : {})}
+                {...(index === hintAt ? { 'data-note-hint': '' } : {})}
                 {...(picked && quotable(line) && index >= Math.min(picked.anchor, picked.head) && index <= Math.max(picked.anchor, picked.head) ? { 'data-picked': '' } : {})}
               >
                 {inline ? (

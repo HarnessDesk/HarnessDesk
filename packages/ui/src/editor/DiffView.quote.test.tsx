@@ -117,6 +117,16 @@ describe('the visible way in to a line note (blind test round 2, G4)', () => {
     expect(pick('Add a note on line 2').tagName).toBe('BUTTON')
   })
 
+  it('keeps the way in drawn, without a hover, on the first added line of the hunk in view (round 17)', () => {
+    drawNotes()
+    const hinted = [...container.querySelectorAll<HTMLElement>('tr[data-note-hint]')]
+    expect(hinted).toHaveLength(1)
+    expect(hinted[0]!.querySelector('button[aria-label^="Add a note"]')?.getAttribute('aria-label')).toBe('Add a note on line 2')
+    // Only where a note can be kept.
+    draw()
+    expect(container.querySelector('tr[data-note-hint]')).toBeNull()
+  })
+
   it('picks its line, opens the note on it, and keeps it in the same quoted form', () => {
     const addNote = drawNotes()
     press(pick('Add a note on line 2'))
