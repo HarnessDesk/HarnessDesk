@@ -724,8 +724,12 @@ export const Conversation = ({
   const [renaming, setRenaming] = useState(false)
   const [rename, setRename] = useState('')
   const [renameError, setRenameError] = useState<string | null>(null)
+  /* The text Rename opened with: the title, or the opening message a conversation is named by until it has one.
+     Saving it unchanged closes the dialog without calling renameSession, which would pin that message as the title. */
+  const renameOffered = useRef('')
   const renameSubject = async () => {
     if (!rename.trim() || !key) return
+    if (rename.trim() === renameOffered.current) { setRenaming(false); return }
     try { await store.renameSession(rename.trim(), key); setRenaming(false) }
     catch (cause) { setRenameError(cause instanceof Error ? cause.message : String(cause)) }
   }
@@ -739,7 +743,7 @@ export const Conversation = ({
     parent: filePlace ? { label: titleOf(session), run: () => store.setWindowMode('conversation') } : undefined,
     state: session ? <Dot tone={STATUS_PILL_TONE[status]} pulse={status === 'running'} title={STATUS_LABEL[status]} aria-label={STATUS_LABEL[status]} /> : undefined,
     placeMenu: session ? close => <>
-      <MenuItem icon={<PencilIcon />} label="Rename" onSelect={() => { setRename(session.title?.trim() || session.preview?.trim() || ''); setRenameError(null); setRenaming(true); close() }} />
+      <MenuItem icon={<PencilIcon />} label="Rename" onSelect={() => { renameOffered.current = session.title?.trim() || session.preview?.trim() || ''; setRename(renameOffered.current); setRenameError(null); setRenaming(true); close() }} />
       <MenuItem icon={<ForkIcon />} label="Fork" title={sessionRuntime && !sessionRuntime.capabilities.fork ? 'This agent cannot branch a conversation, so Fork starts a new one that carries the full transcript.' : undefined} disabled={isRecordConversation(goals.values(), key) ? RECORD_REASON : sessionUnavailable({ runtimes, healthByRuntime, activeRuntime, health }, session) ?? false} onSelect={() => { void store.forkSession(key); close() }} />
       <MenuItem icon={<ArchiveIcon />} label="Archive" title="Hide it from the sidebar; restore it from Archive" disabled={lineage ? 'Linked sessions are kept together.' : false} onSelect={() => { void store.archiveSession(session.id, session.runtime, titleOf(session)); close() }} />
     </> : undefined,

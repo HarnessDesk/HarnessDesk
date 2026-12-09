@@ -920,6 +920,29 @@ it('the conversation title opens Rename, Fork and Archive without worded bar act
   expect(container.querySelector('[data-topbar="state"] [data-slot="dot"]')?.getAttribute('aria-label')).toBe('Idle')
 })
 
+it('Rename opens on the name the header shows, and saving it unchanged pins nothing', async () => {
+  const { store } = rig(session({ title: undefined, preview: 'Fix the checkout retry' }))
+  const renamed = vi.fn(async () => {})
+  ;(store as unknown as { renameSession: typeof renamed }).renameSession = renamed
+  render(store)
+  const openRename = async () => {
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-topbar-title] button')!.click())
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(one => one.textContent === 'Rename')!
+    await act(async () => item.click())
+    return document.querySelector<HTMLInputElement>('[role="dialog"] input')!
+  }
+  const box = await openRename()
+  expect(box.value).toBe('Fix the checkout retry')
+  await act(async () => box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+  expect(document.querySelector('[role="dialog"]')).toBeNull()
+  expect(renamed).not.toHaveBeenCalled()
+  // A changed name is saved.
+  const again = await openRename()
+  await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(again, 'Checkout retry'); again.dispatchEvent(new Event('input', { bubbles: true })) })
+  await act(async () => again.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+  expect(renamed).toHaveBeenCalledWith('Checkout retry', expect.anything())
+})
+
 it('Details renders the latest recorded plan states and respects an explicit clear', () => {
   const old = { id: turnId('older-plan'), status: 'completed' as const, items: [], plan: [{ step: 'Old plan', status: 'pending' as const }] }
   const latest = { id: turnId('latest-plan'), status: 'completed' as const, items: [], plan: [
