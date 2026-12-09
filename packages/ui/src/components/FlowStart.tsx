@@ -1,4 +1,4 @@
-import { useId, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useId, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 
 import { runtimeId, DEFAULT_FLOW_BUDGET, type AgentEntry, type FlowAgentRole, type FlowEntry, type FlowPolicy, type FlowPreview, type FlowPreviewSeat, type FlowProblem, type FlowRunOptions, type FlowSeat, type ModelInfo, type SeatCandidate } from '@harnessdesk/protocol'
 
@@ -340,7 +340,7 @@ const FlowStartContents = ({ root, disabled, onChange, initial, continues, onSta
         const candidates = seatCandidates.current.get(JSON.stringify([seat.role, seat.index])) ?? seat.plan.candidates
         const selected = seats?.[seat.role]?.[seat.index] ?? seats?.[seat.role]?.[0]
         return <Field key={`${seat.role}-${seat.index}`} label={`${seat.role}${slots.length > 1 ? ` ${seat.index + 1}` : ''} · Agent`}>
-        {control => <NativeSelect {...control} disabled={disabled} value={selected ? JSON.stringify(selected) : ''}
+        {control => <NativeSelect {...control} data-flow-role={seat.role} disabled={disabled} value={selected ? JSON.stringify(selected) : ''}
           onChange={event => {
             const candidate = candidates.find(one => JSON.stringify(one.seat) === event.target.value)
             const next = { ...seats }
@@ -515,19 +515,33 @@ const ProblemLine = ({ problem }: { readonly problem: FlowProblem }) => {
 }
 
 /**
- * The answer to the independence question (docs/decisions.md): an agent
+ * The answers to the independence question (docs/decisions.md): an agent
  * whose provider can't be read never counts as independent on its own, so
- * the person vouches for it. The label answers the question as asked — yes,
- * the two run models from different companies — and the rule behind it is
- * the title.
+ * the person vouches for it. Both answers are there and look alike (blind
+ * test round 18, G10: a lone Yes read as the only way on). Yes answers the
+ * question as asked — the two run models from different companies — with the
+ * rule behind it in the title. No is the other way on the question offers:
+ * it takes focus to that step's agent trigger (tagged `data-flow-role` by TeamSeatControls) so another can be
+ * chosen. Nothing else is drawn: a note among a banner's actions squeezed the question into a column.
  */
 export const IndependentAnswers = ({ roles, disabled, onAnswer }: {
   readonly roles: readonly string[]
   readonly disabled?: boolean
   readonly onAnswer: (role: string) => void
-}) => <>{roles.map(role => <Button key={role} variant="secondary" disabled={disabled}
-  title={`Vouch that the agent on the ${role} step uses a model from a different company than the agent whose work it checks. When the company can’t be told, they never count as independent unless you say so.`}
-  onClick={() => onAnswer(role)}>{roles.length === 1 ? 'Yes, a different company' : `${stepName(role)} uses another company’s model`}</Button>)}</>
+}) => {
+  const chooseAnother = (role: string): void => {
+    const control = [...document.querySelectorAll<HTMLElement>('[data-flow-role]')].find(one => one.dataset.flowRole === role)
+    control?.scrollIntoView?.({ block: 'nearest' })
+    control?.focus()
+  }
+  return <>{roles.map(role => <Fragment key={role}>
+    <Button variant="secondary" disabled={disabled}
+      title={`Vouch that the agent on the ${role} step uses a model from a different company than the agent whose work it checks. When the company can’t be told, they never count as independent unless you say so.`}
+      onClick={() => onAnswer(role)}>{roles.length === 1 ? 'Yes, a different company' : `${stepName(role)} uses another company’s model`}</Button>
+    <Button variant="secondary" disabled={disabled} title={`Choose a different agent for the ${role} step, so its model comes from another company.`}
+      onClick={() => chooseAnother(role)}>{roles.length === 1 ? 'No, the same company' : `${stepName(role)} uses the same company’s model`}</Button>
+  </Fragment>)}</>
+}
 
 /** Facts that qualify starting a Run stay visible even when its technical report is folded. */
 const FlowPreviewNotices = ({ preview, warnings }: {
@@ -799,7 +813,7 @@ const TeamForm = ({ root, flow, template, preview, roster, vars, primary, disabl
       instructions: instructionName(seat),
       badge: repeatsInReviewLoop ? <Chip tone="neutral" size="sm" title="Each review round starts with a fresh session.">Fresh each round</Chip> : undefined,
       control: <>
-        <TeamSeatControls label={label} root={root} optional={hasJudge && role.id === 'judge'} seat={configured} automaticSeat={automatic?.seat} automaticName={automaticName} instructions={instructionControl(seat)} disabled={disabled} onChange={next => { if (hasJudge && role.id === 'judge') chooseJudge(next); else if (next) chooseSeat(seat, next) }} />
+        <TeamSeatControls flowRole={role.id} label={label} root={root} optional={hasJudge && role.id === 'judge'} seat={configured} automaticSeat={automatic?.seat} automaticName={automaticName} instructions={instructionControl(seat)} disabled={disabled} onChange={next => { if (hasJudge && role.id === 'judge') chooseJudge(next); else if (next) chooseSeat(seat, next) }} />
         {alternative && <Button variant="secondary" size="sm" disabled={disabled} onClick={() => chooseSeat(seat, { runtime: alternative.id })}>Use {alternative.presentation.name}</Button>}
       </>,
       problem: !seatTaken(seat.plan) ? firstReason(seat.plan, snapshot.runtimes) : null,
@@ -863,7 +877,7 @@ const TeamSeatPicker = ({ label, title, value, choices, disabled, onChange }: {
     label={choice.label} selected={choice.value === value} onSelect={() => onChange(choice.value)} />)}</Menu>}
 </Popover>
 
-const TeamSeatControls = ({ label, root, seat, automaticSeat, automaticName, instructions, disabled, optional, onChange }: { readonly label: string; readonly root?: string; readonly seat?: FlowSeat; readonly automaticSeat?: FlowSeat; readonly automaticName: string | null; readonly instructions?: ReactNode; readonly disabled?: boolean; readonly optional?: boolean; readonly onChange: (seat: FlowSeat | undefined) => void }) => {
+const TeamSeatControls = ({ flowRole, label, root, seat, automaticSeat, automaticName, instructions, disabled, optional, onChange }: { readonly flowRole?: string; readonly label: string; readonly root?: string; readonly seat?: FlowSeat; readonly automaticSeat?: FlowSeat; readonly automaticName: string | null; readonly instructions?: ReactNode; readonly disabled?: boolean; readonly optional?: boolean; readonly onChange: (seat: FlowSeat | undefined) => void }) => {
   const store = useStore()
   const snapshot = useSnapshot()
   const effectiveSeat = seat ?? automaticSeat
@@ -902,7 +916,9 @@ const TeamSeatControls = ({ label, root, seat, automaticSeat, automaticName, ins
     ? models.find(one => one.id === effectiveSeat.model)?.displayName ?? effectiveSeat.model
     : startModel ? model?.displayName ?? startModel : model?.displayName
   const summary = [runtimeName, modelName].filter(Boolean).join(' · ')
-  return <Popover fullWidth aria-label={`Configure ${label}`} title={summary} disabled={disabled} focusableWhenDisabled align="left" panelWidth="wide"
+  // The independence question's No finds this step's agent by its role (IndependentAnswers).
+  const tagRole = useCallback((node: HTMLButtonElement | null) => { if (node && flowRole) node.dataset.flowRole = flowRole }, [flowRole])
+  return <Popover fullWidth aria-label={`Configure ${label}`} title={summary} disabled={disabled} focusableWhenDisabled align="left" panelWidth="wide" triggerRef={tagRole}
     triggerVariant={{ variant: 'outline', size: 'sm' }}
     label={<><Text role="row" truncate>{summary}</Text><CaretIcon size={13} /></>}>
     {() => <div role="group" aria-label={`${label} configuration`}>

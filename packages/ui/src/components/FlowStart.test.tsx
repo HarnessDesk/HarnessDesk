@@ -8,7 +8,7 @@ import type { AgentEntry, CompiledFlow, FlowEntry, FlowPolicy, FlowPreview, Flow
 import { StoreProvider } from '../state/context'
 import { emptySnapshot } from '../state/snapshot'
 import type { AppStore } from '../state/store'
-import { FlowPreviewReport, FlowStart, type FlowChoice } from './FlowStart'
+import { FlowPreviewReport, FlowStart, IndependentAnswers, type FlowChoice } from './FlowStart'
 import { TEAM_START_POLICIES } from '../preview/team-start-fixture'
 import { withAttemptCheck } from '../lib/team-start'
 import { CONTEST_START_POLICY } from '../lib/contest-start-fixture'
@@ -157,6 +157,8 @@ it('shows one compact role configuration with its resolved model and instruction
   }} /></StoreProvider>))
   expect(container.querySelectorAll('[aria-label="Configure Writes"]')).toHaveLength(1)
   expect(container.querySelector('[data-step="fixer"] [aria-label="Configure Writes"]')).not.toBeNull()
+  // The independence question's No finds a step's agent by this tag.
+  expect(container.querySelector<HTMLElement>('[aria-label="Configure Writes"]')?.dataset.flowRole).toBe('fixer')
   expect(container.querySelectorAll('[data-slot="flow-graph"]')).toHaveLength(1)
   expect(container.querySelector('[aria-label="Configure Writes"]')?.textContent).toContain('Gamma · Large model')
   expect(container.textContent).toContain('Builder instructions')
@@ -521,6 +523,10 @@ it('asks once whether to treat a reviewer as independent, and the answer goes wi
   expect(container.textContent).toContain(question)
   expect(change).toHaveBeenLastCalledWith(null)
   const answer = [...container.querySelectorAll('button')].find(one => one.textContent === 'Yes, a different company')!
+  // Both answers are offered, and neither looks like the only way on (blind test round 18, G10).
+  const no = [...container.querySelectorAll('button')].find(one => one.textContent === 'No, the same company')!
+  expect(no).toBeTruthy()
+  expect(no.className).toBe(answer.className)
   await act(async () => answer.click())
   expect(theStore.previewFlow).toHaveBeenLastCalledWith('/repo', 'saved', {}, { seats: {}, attended: true, independent: ['reviewer'] })
   expect(container.textContent).not.toContain(question)
@@ -1314,4 +1320,25 @@ it('keeps the first confirmation after choosing a Flow with no input fields', as
   await act(async () => answer.click())
   expect(theStore.previewFlow).toHaveBeenLastCalledWith('/repo', 'source', {}, { independent: ['reviewer'] })
   expect(change).toHaveBeenLastCalledWith(expect.objectContaining({ token: 't' }))
+})
+
+// Blind test round 18, G10: No is the other way on the question offers. It vouches for nothing, takes focus to that
+// step's agent so another can be chosen.
+it('No moves to the step’s agent and vouches for nothing', async () => {
+  const onAnswer = vi.fn()
+  await act(async () => root.render(<>
+    <IndependentAnswers roles={['reviewer']} onAnswer={onAnswer} />
+    <button type="button" data-flow-role="fixer">Configure Writes</button>
+    <button type="button" data-flow-role="reviewer">Configure Reviews</button>
+  </>))
+  const no = [...container.querySelectorAll('button')].find(one => one.textContent === 'No, the same company')!
+  await act(async () => no.click())
+  expect(onAnswer).not.toHaveBeenCalled()
+  expect(document.activeElement?.textContent).toBe('Configure Reviews')
+})
+
+it('with two steps to answer, each has its own Yes and No', async () => {
+  await act(async () => root.render(<IndependentAnswers roles={['reviewer', 'judge']} onAnswer={() => {}} />))
+  expect([...container.querySelectorAll('button')].map(one => one.textContent)).toEqual([
+    'Reviewer uses another company’s model', 'Reviewer uses the same company’s model', 'Judge uses another company’s model', 'Judge uses the same company’s model'])
 })
