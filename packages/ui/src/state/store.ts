@@ -5124,8 +5124,15 @@ export class AppStore {
         this.resultNotice('info', label ? `“${label}” started` : 'Your conversation started',
           { label: 'Open', run: () => void this.openSession(session.id, { runtime }) })
       }
-      let reveal = options.reveal !== false && !left()
-      if (left()) sayStarted()
+      const wanted = options.reveal !== false
+      let said = false
+      const sayOnce = (): void => {
+        if (said || !options.draft) return
+        said = true
+        sayStarted()
+      }
+      let reveal = wanted && !left()
+      if (left()) sayOnce()
       // A conversation's view state is saved under its own folder, the one a
       // later open of it restores. One started in a worktree, or in a folder
       // the host chose, moves the window there now with the draft's tools, so
@@ -5144,9 +5151,14 @@ export class AppStore {
         reveal = selected !== null ? selected === this.#navigationEpoch : Boolean(cwd)
         if (left()) {
           reveal = false
-          sayStarted()
+          sayOnce()
         }
       }
+      // A first send that was meant to take the screen and did not — a newer
+      // navigation took it while the window moved to the conversation's
+      // folder — still says where it went. Without this the person stayed on
+      // the draft with nothing on screen to say the message had started.
+      if (wanted && !reveal) sayOnce()
       if (reveal) {
         this.#showInPane(key, options.split, options.area, draftPane?.id)
         const promoted = focusedPane(this.#snapshot.layout)

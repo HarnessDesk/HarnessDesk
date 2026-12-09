@@ -307,6 +307,23 @@ describe('where a draft starts', () => {
     expect(sessions.every(one => one.options.cwd !== REPO.path)).toBe(true)
   })
 
+  it('opens every conversation a New session send starts, the second as well as the first', async () => {
+    // Round 21: the first Send from New session opened its conversation; the
+    // second left the person on the empty composer with only a toast.
+    answers['worktree/create'] = ({ name }: { name: string }) => ({ path: `/state/${name}`, branch: `harnessdesk/${name}`, head: 'abc', isMain: false, managed: true })
+    answers['workspace/open'] = (params: { path: string }) => params.path.startsWith('/state/')
+      ? { path: params.path, name: params.path.split('/').at(-1), lastOpenedAt: 4, git: { branch: 'x' } }
+      : params.path === OTHER.path ? OTHER : REPO
+    answers['session/create'] = ({ options }: { options: { cwd: string } }) => conversation(options.cwd.split('/').at(-1)!, options.cwd)
+    for (const text of ['Fix the first bug', 'Fix the second bug', 'Fix the third bug']) {
+      store.newDraft()
+      expect(await store.queue([{ type: 'text', text }])).toBe(true)
+      const snapshot = store.getSnapshot()
+      expect(snapshot.activeSessionKey, text).not.toBeNull()
+      expect(snapshot.notices.filter(one => one.message.endsWith('started')), text).toEqual([])
+    }
+  })
+
   it('names the default worktree after the message that starts it, and keeps a name the person gave', async () => {
     answers['worktree/create'] = ({ name }: { name: string }) => ({ path: `/state/${name}`, branch: `harnessdesk/${name}`, head: 'abc', isMain: false, managed: true })
     answers['session/create'] = ({ options }: { options: { cwd: string } }) => conversation(options.cwd, options.cwd)
@@ -558,6 +575,27 @@ describe('where a draft starts', () => {
     expect(draftIdOf(snapshot)).toBe(fresh)
     expect(snapshot.workspace?.path).toBe(REPO.path)
     expect(snapshot.notices.at(-1)).toMatchObject({ level: 'info', message: '“Say hello” started', action: { label: 'Open' } })
+  })
+
+  it('says where a first send went when another page took the screen while its folder opened', async () => {
+    // Round 21: a start whose window move was overtaken by a newer navigation
+    // neither opened its conversation nor said it had started.
+    answers['worktree/create'] = { path: TREE, branch: 'harnessdesk/parser-fix', head: 'abc', isMain: false, managed: true }
+    answers['session/create'] = conversation('hello', TREE)
+    answers['workspace/open'] = (params: { path: string }) => params.path === TREE ? TREE_WORKSPACE : params.path === OTHER.path ? OTHER : REPO
+    let listed!: () => void
+    const gate = new Promise<void>(resolve => { listed = resolve })
+    let moving = false
+    answers['workspace/recent'] = async () => { if (moving) await gate; return [REPO, OTHER] }
+    expect(await store.armWorktree(REPO.path, 'parser fix', 'main')).toBe(true)
+    moving = true
+    const first = store.queue([{ type: 'text', text: 'Say hello' }])
+    await vi.waitFor(() => expect(calls('workspace/open').some(one => (one as { path: string }).path === TREE)).toBe(true))
+    await Promise.resolve()
+    store.openDestination({ kind: 'dashboard', view: 'overview', scope: null })
+    listed()
+    expect(await first).toBe(true)
+    expect(store.getSnapshot().notices.at(-1)).toMatchObject({ level: 'info', message: '“Say hello” started', action: { label: 'Open' } })
   })
 
   it('treats the draft left after closing a conversation as a fresh draft', async () => {
