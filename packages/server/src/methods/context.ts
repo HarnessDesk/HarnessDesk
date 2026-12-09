@@ -575,6 +575,11 @@ export interface HostContext {
   readonly grants: {
     view(at: { readonly runtime: RuntimeId; readonly sessionId: SessionId }): GrantView
     set(params: HostParams<'session/grant/set'>): Promise<GrantView>
+    /**
+     * Holds again, on the handle a conversation has now, the limits stored for it: for an open that does not go through the host's own
+     * reopen, since what an earlier handle was set to proves nothing of the one that opens after it. Nothing for one with no limits stored.
+     */
+    hold(at: { readonly runtime: RuntimeId; readonly sessionId: SessionId }): Promise<void>
     carry(from: { readonly runtime: string; readonly sessionId: string }, to: { readonly runtime: string; readonly sessionId: string }): void
   }
 

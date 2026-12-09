@@ -396,6 +396,8 @@ export const sessionMethods = {
       ctx.sessions.noteReconciled(resumedRecord, transcript)
       const resumed = resumedRecord.session
       ctx.sessionIndex.record(resumed)
+      // The limits it stores are held again on this handle, so what is handed back says how: an earlier handle's controls prove nothing of it.
+      await ctx.grants.hold({ runtime: runtime.info.id, sessionId: live.id })
       // A prior index miss is only retired by a new filesystem measurement.
       const folderGone = await ctx.sessionIndex.refreshMissingFolder(resumed.cwd, params.runtime, makeSessionId(params.sessionId))
       // Ordinary history resumes register directly above rather than through

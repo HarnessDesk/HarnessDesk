@@ -222,7 +222,8 @@ import { previewAgent } from './methods/agents.js'
 import { PERSON, type TurnCause } from './ceilings/cause.js'
 import { commitCoAuthorOf, DEFAULT_REVIEW_SIGNATURE } from '@harnessdesk/plugins'
 import { GatedRegistry, CeilingGate, type Conversation, type HeldQuestion } from './ceilings/gate.js'
-import { holdCeiling, type SeatHold } from './ceilings/hold.js'
+import { firstUnheld, holdCeiling, holdGrant, type GrantHold, type SeatHold } from './ceilings/hold.js'
+import { unheldPolicy } from './ceilings/policy.js'
 import { openedGrant, resolveGrant, type GrantPort } from './grants/resolve.js'
 import { grantedSession, grantedSettings } from './grants/settings.js'
 import type { InstallService } from './installs/service.js'
@@ -7808,6 +7809,7 @@ export class Host {
       grants: {
         view: (at) => this.#grantViewOf(String(at.runtime), String(at.sessionId)),
         set: (params) => this.#setGrant(params),
+        hold: (at) => this.#holdStored(at.runtime, at.sessionId),
         carry: () => { throw new Error('Not yet') },
       },
       questions: {
@@ -10189,13 +10191,30 @@ export class Host {
   }
 
   /**
-   * How the level is held: a consult by the desk itself, and a Seat only at the level its record proved, as that record says.
-   * `held` is the proof of one level, the one the agent was read back at: a grant that lowers a Seat, and a conversation above
-   * it that does, leave a level nothing proved, which is only asked. Anything else is asked.
+   * The last hold of each stored grant, by the handle it was read back on, with the grant it was run for. What one handle was set
+   * to proves nothing of the one that replaces it, so an entry is found only through the handle that is live now, and the hold is
+   * run again at every open (`#holdOpened`). Never persisted.
+   */
+  readonly #grantHolds = new WeakMap<AgentSession, { readonly grant: CapabilityGrant; readonly hold: GrantHold }>()
+
+  /** The hold of the handle a conversation has now, with the grant it was run for; none for a conversation that has no handle or was never held. */
+  #heldOn(runtime: string, sessionId: string): { readonly grant: CapabilityGrant; readonly hold: GrantHold } | undefined {
+    const live = this.registry.get(runtimeId(runtime), makeSessionId(sessionId))?.live
+    return live ? this.#grantHolds.get(live) : undefined
+  }
+
+  /**
+   * How the level is held: a consult by the desk itself, a Seat only at the level its record proved, as that record says, and
+   * a stored grant only at the level its runtime was read back at, on the handle it has now. `held` is the proof of one level:
+   * a grant that lowers a Seat, and a conversation above it that does, leave a level nothing proved, which is only asked.
+   * Anything else is asked.
    */
   #levelHoldOf(runtime: string, sessionId: string, source: GrantSource, level: CeilingLevel): 'held' | 'asked' {
     if (source === 'consult') return 'held'
-    if (source !== 'seat') return 'asked'
+    if (source !== 'seat') {
+      const proved = this.#heldOn(runtime, sessionId)?.hold.level
+      return proved?.ceiling.hold === 'held' && proved.ceiling.level === level ? 'held' : 'asked'
+    }
     const proved = this.registry.get(runtimeId(runtime), makeSessionId(sessionId))?.seatedAs?.ceiling
     return proved?.hold === 'held' && proved.level === level ? 'held' : 'asked'
   }
@@ -10206,12 +10225,21 @@ export class Host {
     if (resolution.kind === 'pending') return { grant: null, source: 'none', editable: false, pending: true, dims: {} }
     const grantable = typeof this.#grantableRecord(runtimeId(runtime), makeSessionId(sessionId)) !== 'string'
     if (resolution.kind === 'none') return { grant: null, source: 'none', editable: grantable, pending: false, dims: {} }
+    // A dimension is claimed only for the limit it was proved for: what a conversation above lowers or narrows, below what was
+    // held, was never set on this agent, and is only asked.
+    const held = this.#heldOn(runtime, sessionId)
+    const dims = {
+      ...(held?.hold.level && held.hold.level.ceiling.level === resolution.grant.level
+        ? { level: { hold: held.hold.level.ceiling.hold, how: held.hold.level.how, why: held.hold.level.why } }
+        : {}),
+      ...(held?.hold.write && sameFolders(held.grant.write, resolution.grant.write) ? { write: held.hold.write } : {}),
+    }
     return {
       grant: resolution.grant,
       source: resolution.source,
       editable: grantable && (resolution.source === 'person' || resolution.source === 'carried'),
       pending: false,
-      dims: {},
+      dims,
     }
   }
 
@@ -10292,17 +10320,78 @@ export class Host {
       if (before && this.#sessionIndex.conversations.clearGrant(at)) {
         this.#audit.append({ at: Date.now(), runtime, sessionId: String(id), ...cwd, kind: 'grant/cleared', detail: before.source })
       }
+      // Nothing is stored to hold now. The controls stay as they were set, which is no claim, and nothing is said of them.
+      if (record.live) this.#grantHolds.delete(record.live)
     } else {
       const real = await this.#realGrant(params.grant, record)
       // The disk was read while the conversation went on: it may have become a Seat, or been switched, since it was found
       // to take a grant, and what is stored must be what `#grantableRecord` says of it now, not as it was.
       const now = this.#grantableRecord(runtime, id)
       if (typeof now === 'string') throw new Error(now)
+      // Only now is the agent touched: the controls are set on the handle the conversation has, and read back. From here what an
+      // earlier hold proved of that handle is not true of it, however this attempt ends; it is claimed again only on its own proof.
+      if (now.live) this.#grantHolds.delete(now.live)
+      const { hold, on } = await this.#holdGrant(runtime, id, real, now.live ?? null)
+      // The runtime answered while the conversation went on, too: what was set on a conversation that has since become a Seat
+      // is not claimed, and no grant is stored for it.
+      const after = this.#grantableRecord(runtime, id)
+      if (typeof after === 'string') throw new Error(after)
+      const missing = firstUnheld(hold)
+      if (missing && unheldPolicy(this.#state.state.preferences) === 'refuse') {
+        throw new Error(`This agent cannot hold these limits here: ${missing.why}`)
+      }
+      if (on) this.#grantHolds.set(on, { grant: real, hold })
       this.#sessionIndex.conversations.setGrant(at, real, 'person')
       this.#audit.append({ at: Date.now(), runtime, sessionId: String(id), ...cwd, kind: 'grant/set' })
     }
     this.#pushGrantedSettings(runtime, id)
     return this.#grantViewOf(String(runtime), String(id))
+  }
+
+  /**
+   * Holds a grant on a handle by the controls its runtime names for each dimension the grant narrows, and reads each back: a
+   * dimension is `held` only on that proof. A conversation with no handle is held on nothing, so what the grant narrows is
+   * only asked. The hold is not kept here: the caller keeps it, or does not, once it knows the conversation still takes the grant.
+   */
+  async #holdGrant(runtime: RuntimeId, id: SessionId, grant: CapabilityGrant, on: AgentSession | null): Promise<{ readonly hold: GrantHold; readonly on: AgentSession | null }> {
+    const found = this.#runtimes.get(runtime)
+    const info = found ? this.#infoOf(found) : undefined
+    const controls = {
+      ...(grant.level !== 'any' && info?.ceilings?.[grant.level] ? { ceiling: info.ceilings[grant.level] } : {}),
+      ...(info?.grantControls?.write ? { write: info.grantControls.write } : {}),
+    }
+    const handle = on ?? { options: () => [], setOption: async () => undefined }
+    const hold = await holdGrant(handle, grant, controls, this.registry.get(runtime, id)?.session.cwd ?? '')
+    return { hold, on }
+  }
+
+  /**
+   * Holds the limits a conversation stores on the handle it has just been opened on, as `#setGrant` does when they are set:
+   * what an earlier handle was set to says nothing of this one. A conversation with no limits stored is left exactly as the
+   * agent opened it, and one that takes no grant (a Seat, a consult, a retired segment) keeps the limits it was opened with.
+   * A stored grant that can no longer be read is held at the narrowest there is, as everything else reads it. What cannot be
+   * held is only asked, whatever the policy for a person setting one: the conversation is already open, and the gate reads the
+   * limits themselves.
+   */
+  async #holdOpened(runtime: RuntimeId, id: SessionId, live: AgentSession): Promise<void> {
+    const stored = this.#sessionIndex.conversations.grant({ runtime, sessionId: id })
+    if (!stored || typeof this.#grantableRecord(runtime, id) === 'string') return
+    try {
+      const { hold } = await this.#holdGrant(runtime, id, stored.grant, live)
+      // The conversation may have become a Seat while its runtime answered; what was set on it is then not claimed.
+      if (typeof this.#grantableRecord(runtime, id) === 'string') return
+      this.#grantHolds.set(live, { grant: stored.grant, hold })
+    } catch (error) {
+      // An open does not fail for a hold that could not be run; nothing is claimed of it, which is what asked says.
+      this.#grantHolds.delete(live)
+      this.#logger.warn('the limits stored for a conversation could not be held on its new handle', { runtime: String(runtime), session: String(id), error: describeError(error) })
+    }
+  }
+
+  /** Holds the limits stored for a conversation on the handle it has now, for an open the host did not do itself. */
+  async #holdStored(runtime: RuntimeId, id: SessionId): Promise<void> {
+    const live = this.registry.get(runtime, id)?.live
+    if (live) await this.#holdOpened(runtime, id, live)
   }
 
   /** Tells every window the conversation's settings again, with the grant as the host now holds it. */
@@ -11064,6 +11153,10 @@ export class Host {
     check()
     if (reopened) this.registry.recordAttachmentSeat(runtime.info.id, live.id, reopened.seat.id)
     if (needsReceipt) this.#unfinalizedReopens.delete(live)
+    // The limits the conversation stores are held again on the handle it has now, before anything is said of it or asked of it:
+    // what the handle it had before was set to proves nothing of this one.
+    await this.#holdOpened(runtime.info.id, id, live)
+    check()
     // Loading can ask before upsert, including while a removed conversation is
     // still hidden. Neither policy nor a human may answer until finalization.
     const pending = this.#pendingReopenApprovals(runtime.info.id, id, runtime) ?? new Map<string, Approval>()
@@ -15543,6 +15636,10 @@ const ACCOUNT_NAME_DEADLINE_MS = 2_000
  */
 /** Whether one real, absolute path is the same as another or nested inside it. */
 const isInside = (path: string, base: string): boolean => path === base || path.startsWith(base.endsWith(sep) ? base : base + sep)
+
+/** Whether two write lists name the same folders: both unlimited, or each holding what the other holds. */
+const sameFolders = (a: CapabilityGrant['write'], b: CapabilityGrant['write']): boolean =>
+  a === 'any' || b === 'any' ? a === b : a.every((root) => b.includes(root)) && b.every((root) => a.includes(root))
 
 /** The SQLite joins use the stored spellings, including a native cwd and its captured physical path. */
 const collectIndexFolderKeys = (rows: readonly SessionSummary[], keys = new Set<string>()): Set<string> => {

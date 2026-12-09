@@ -228,7 +228,10 @@ test('a retired segment is read with the grant the host holds for it, as the act
   await until(() => h.host.registry.get(FAKE_RUNTIME_ID, original.id)?.session.settings !== undefined, 5_000, 'the settings the registry holds')
   await h.host.call('session/switchAgent', { ...source, targetRuntime: second.info.id, attemptId: 'grant-switch-read' })
   const read = await h.host.call('session/read', source)
-  assert.deepEqual(read.settings?.grant, { grant, source: 'person', editable: false, pending: false, dims: {} }, 'what the host holds for it, and no longer one a person can change')
+  // The hold run when the limits were set is told of this segment as of the active one, and this runtime has a control for neither
+  // the level nor the folders, so both are only asked.
+  const asked = { level: { hold: 'asked', how: null, why: null }, write: { hold: 'asked', how: null, why: 'This agent is told its folders, and nothing reads them back.' } }
+  assert.deepEqual(read.settings?.grant, { grant, source: 'person', editable: false, pending: false, dims: asked }, 'what the host holds for it, and no longer one a person can change')
 })
 
 // ----------------------------------------------------- a Seat that carries a grant is held to it, as to its ceiling

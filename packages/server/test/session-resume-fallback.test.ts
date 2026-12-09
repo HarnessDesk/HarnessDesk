@@ -78,7 +78,7 @@ const contextFor = (options: {
 
   return {
     conversations: { project: (session: Session) => session },
-    grants: { view: () => null },
+    grants: { view: () => null, hold: async () => {} },
     loadouts: { observe: () => {} },
     sessionIndex: { refreshMissingFolder: async (cwd: string) => { options.refreshedFolders?.push(cwd) }, reopen: () => {}, record: (session: Session) => indexed.push(session) },
     sessionWorktrees: { prepare: async () => ({}) },
