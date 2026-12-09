@@ -228,6 +228,12 @@ const emptyConversationStore = SHOW_EMPTY ? previewStore({
     itemsLoaded: true,
   }]]),
 }) : store
+/* The same empty conversation a moment after its first message went: the
+   agent has not taken it yet, so the pane shows the message as sent. */
+const startingConversationStore = SHOW_EMPTY ? previewStore({
+  ...emptyConversationStore.getSnapshot(),
+  firstSends: new Map([[PREVIEW_EMPTY_SESSION_KEY, { text: 'Add a dark mode toggle to the settings page.' }]]),
+}) : store
 const sidebarProjectsStore = previewStore(sidebarProjectsFixture(store.getSnapshot()))
 const sidebarFolderlessStore = previewStore(sidebarFolderlessFixture(store.getSnapshot()))
 const sidebarProjectsSearchStore = previewStore(sidebarProjectsUnloadedSearchFixture(store.getSnapshot()))
@@ -997,6 +1003,28 @@ const PreviewContent = () => {
               <PaneProvider
                 scope={{
                   paneId: 'preview-empty' as never,
+                  view: { kind: 'conversation', session: PREVIEW_EMPTY_SESSION_KEY } as never,
+                  sessionKey: PREVIEW_EMPTY_SESSION_KEY,
+                }}
+              >
+                <ConversationFrame><Conversation
+                  onChooseProject={() => {}}
+                  onSignIn={() => {}}
+                  onOpenUsage={() => {}}
+                  onOpenRuntimes={() => {}}
+                /></ConversationFrame>
+              </PaneProvider>
+            </StoreProvider>
+          </div>
+        </Frame>
+      )}
+      {SHOW_EMPTY && (
+        <Frame id="conversation-starting" title="Conversation — the first message on its way">
+          <div className="h-[560px]">
+            <StoreProvider store={startingConversationStore}>
+              <PaneProvider
+                scope={{
+                  paneId: 'preview-starting' as never,
                   view: { kind: 'conversation', session: PREVIEW_EMPTY_SESSION_KEY } as never,
                   sessionKey: PREVIEW_EMPTY_SESSION_KEY,
                 }}
