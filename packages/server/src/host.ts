@@ -10197,6 +10197,24 @@ export class Host {
    */
   readonly #grantHolds = new WeakMap<AgentSession, { readonly grant: CapabilityGrant; readonly hold: GrantHold }>()
 
+  /** The end of the last attempt queued on each live handle, by the handle: what `#holdingOn` makes the next wait for. Never persisted. */
+  readonly #holding = new WeakMap<AgentSession, Promise<void>>()
+
+  /**
+   * Runs `attempt` once every attempt queued before it on `handle` has ended, however it ended: one that fails leaves the next its
+   * turn. A hold sets the controls of a handle and reads them back, and what it read proves the handle only until another sets
+   * them: two that overlapped would each be right when it read and wrong once the other had set, and whichever the runtime answered
+   * last would be what is published, not the one asked last. So an attempt is whole before the next begins (the controls set, read
+   * back, and what is proved of them kept and stored), and the last published is the last asked. A conversation with no handle
+   * has no controls to share and takes no turn. An attempt that never ends holds up the ones behind it.
+   */
+  #holdingOn<T>(handle: AgentSession | null, attempt: () => Promise<T>): Promise<T> {
+    if (!handle) return attempt()
+    const turn = (this.#holding.get(handle) ?? Promise.resolve()).then(attempt)
+    this.#holding.set(handle, turn.then(() => undefined, () => undefined))
+    return turn
+  }
+
   /** The hold of the handle a conversation has now, with the grant it was run for; none for a conversation that has no handle or was never held. */
   #heldOn(runtime: string, sessionId: string): { readonly grant: CapabilityGrant; readonly hold: GrantHold } | undefined {
     const live = this.registry.get(runtimeId(runtime), makeSessionId(sessionId))?.live
@@ -10308,7 +10326,19 @@ export class Host {
     return parseGrant({ ...grant, write: real }) ?? UNREADABLE_GRANT
   }
 
+  /**
+   * A person's set of limits, one at a time on the handle the conversation has: a set that is asked while another is still being
+   * held waits for it, a clear too, so that what is published is what was asked last (`#holdingOn`). A conversation that takes no
+   * grant is refused at once, as it is again when the set has its turn.
+   */
   async #setGrant(params: HostParams<'session/grant/set'>): Promise<GrantView> {
+    const found = this.#grantableRecord(runtimeId(String(params.runtime)), makeSessionId(String(params.sessionId)))
+    if (typeof found === 'string') throw new Error(found)
+    return this.#holdingOn(found.live ?? null, () => this.#setGrantNow(params))
+  }
+
+  /** What `#setGrant` does once the set has its turn on the handle: the conversation is found again, as it is now. */
+  async #setGrantNow(params: HostParams<'session/grant/set'>): Promise<GrantView> {
     const runtime = runtimeId(String(params.runtime))
     const id = makeSessionId(String(params.sessionId))
     const record = this.#grantableRecord(runtime, id)
@@ -10374,6 +10404,13 @@ export class Host {
    * limits themselves.
    */
   async #holdOpened(runtime: RuntimeId, id: SessionId, live: AgentSession): Promise<void> {
+    // Nothing stored, nothing to hold, and so nothing to wait for.
+    if (!this.#sessionIndex.conversations.grant({ runtime, sessionId: id })) return
+    await this.#holdingOn(live, () => this.#holdOpenedNow(runtime, id, live))
+  }
+
+  /** What `#holdOpened` does once it has its turn on the handle: what is stored is read now, so a set that was held first is held again, not undone. */
+  async #holdOpenedNow(runtime: RuntimeId, id: SessionId, live: AgentSession): Promise<void> {
     const stored = this.#sessionIndex.conversations.grant({ runtime, sessionId: id })
     if (!stored || typeof this.#grantableRecord(runtime, id) === 'string') return
     try {

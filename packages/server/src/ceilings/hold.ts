@@ -1,3 +1,6 @@
+import { realpath } from 'node:fs/promises'
+import { isAbsolute } from 'node:path'
+
 import {
   findOption,
   within,
@@ -71,7 +74,20 @@ export interface GrantHold {
   readonly write: GrantDimHold | null
 }
 
-/** Hold each narrowed dimension a runtime can hold, and call it held only after its readback. */
+/**
+ * A folder as the disk has it, every `..` and link followed, or null when that cannot be said: a path that is not a full one (the
+ * disk would read it against this host's own working folder, which nobody chose), one that is not there, and a link that leads nowhere.
+ */
+const resolved = async (folder: string): Promise<string | null> => {
+  if (!isAbsolute(folder)) return null
+  try { return await realpath(folder) } catch { return null }
+}
+
+/**
+ * Hold each narrowed dimension a runtime can hold, and call it held only after its readback. The folders a runtime reads back are
+ * judged where they lead, not as they are spelled, against the grant's own, which the host stored as real paths: one that cannot be
+ * followed on the disk is only asked, never held.
+ */
 export const holdGrant = async (
   session: Pick<AgentSession, 'options' | 'setOption' | 'writeRoots'>,
   grant: CapabilityGrant,
@@ -98,8 +114,13 @@ export const holdGrant = async (
   }
   if (readback.why !== null) return asked(readback.why)
   if (readback.helpers === 'unknown') return asked('Helpers this agent starts may not keep these folders.')
-  const outside = readback.roots.find((root) => !allowed.some((entry) => within(root, entry)))
-  if (outside !== undefined) return asked(`It may also change ${outside}.`)
+  // `within` is a test of spelling: a root written inside a folder by a `..`, or through a link, can lead out of it. So each root is
+  // followed on the disk first, and what cannot be followed is one nothing can be said of.
+  for (const root of readback.roots) {
+    const real = await resolved(root)
+    if (real === null) return asked(`It may change ${root}, which could not be checked.`)
+    if (!allowed.some((entry) => within(real, entry))) return asked(`It may also change ${real}.`)
+  }
   return { level, write: { hold: 'held', how: control.how, why: null, temporary: readback.temporary } }
 }
 
