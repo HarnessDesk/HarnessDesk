@@ -248,6 +248,8 @@ export class PhoneScreen {
   /** The last phone went and the switch is off from that moment, but the file does not say so yet: the write is retried
    * until it does, so the switch never reads as on with no phone paired. */
   #offOwed = false
+  /** The switch went off with the last phone and nobody has set it or paired a phone since. In memory only. */
+  #offWithLastPhone = false
   #settling: Promise<void> | null = null
   #retry: ReturnType<typeof setTimeout> | null = null
   #retries = 0
@@ -329,6 +331,7 @@ export class PhoneScreen {
       enabled, available: reason === undefined, ...(reason ? { reason } : {}), permissions,
       ...(params.device ? { allowed } : {}),
       session: live && told ? { device: live.device, deviceName: live.deviceName, app: live.window.app, title: live.window.title } : null,
+      ...(!enabled && this.#offWithLastPhone ? { offWithLastPhone: true as const } : {}),
     }
   }
 
@@ -336,6 +339,7 @@ export class PhoneScreen {
   async setEnabled(enabled: boolean): Promise<ScreenState> {
     // The person's own choice supersedes a turn-off still owed for the last phone.
     if (enabled) this.#forgetOwedOff()
+    this.#offWithLastPhone = false
     await this.#settings.write(enabled)
     if (!enabled && this.#live) await this.#end(this.#live, 'turnedOff')
     this.#changed()
@@ -687,8 +691,11 @@ export class PhoneScreen {
     // phone keeps what the person set.
     const hadPhones = this.#hadPhones
     this.#hadPhones = link.paired() > 0
+    // A phone paired again: the switch's earlier turn-off is no longer the news beside it.
+    if (this.#hadPhones && this.#offWithLastPhone) { this.#offWithLastPhone = false; this.#changed() }
     if (hadPhones && !this.#hadPhones && this.#on()) {
       this.#offOwed = true
+      this.#offWithLastPhone = true
       this.#retries = 0
       const live = this.#live
       if (live) void this.#end(live, 'turnedOff')

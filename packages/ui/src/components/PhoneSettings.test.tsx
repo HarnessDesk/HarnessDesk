@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { PhoneLinkState, PhonePairing, ScreenState } from '@harnessdesk/protocol'
 import { createPhoneState } from '../state/phone'
-import { PHONE_ALLOW_WORDS, PhoneAsk, PhoneSettings, REMOVE_LAST_TURNS_OFF, PhoneSettingsSection, SWITCH_DESC, SWITCH_NO_PHONE, USE_APPS_CHOOSE, USE_APPS_NEEDS_SWITCH } from './PhoneSettings'
+import { PHONE_ALLOW_WORDS, PhoneAsk, PhoneSettings, REMOVE_LAST_TURNS_OFF, PhoneSettingsSection, SWITCH_DESC, SWITCH_NO_PHONE, SWITCH_OFF_WITH_LAST_PHONE, USE_APPS_CHOOSE, USE_APPS_NEEDS_SWITCH } from './PhoneSettings'
 import { StoreProvider } from '../state/context'
 import { previewStore } from '../preview/harness'
 
@@ -353,6 +353,14 @@ it('with a phone paired the switch keeps its own description, and off it never s
   const off = mountScreen(screenOff, { ...linked, devices: [], pending: [] }).box.textContent
   expect(off).toContain(SWITCH_DESC)
   expect(off).not.toContain(SWITCH_NO_PHONE)
+})
+
+it('off because the last phone was removed, the switch says so in its own line', () => {
+  const none = { ...linked, devices: [], pending: [] }
+  const box = mountScreen({ ...screenOff, offWithLastPhone: true }, none).box
+  expect(box.textContent).toContain(SWITCH_OFF_WITH_LAST_PHONE)
+  expect(box.textContent).not.toContain(SWITCH_DESC)
+  expect(mountScreen(screenOff, none).box.textContent).not.toContain(SWITCH_OFF_WITH_LAST_PHONE)
 })
 
 it('a live session names the phone, the app and the window, and Stop ends it', () => {

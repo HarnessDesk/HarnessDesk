@@ -60,6 +60,12 @@ export interface ScreenState {
   /** To a phone only: whether that phone holds the `screen` tier. */
   readonly allowed?: boolean
   readonly session: ScreenSession | null
+  /**
+   * The switch is off because the last paired phone was removed (at the desk or with Disconnect on the phone), and the
+   * person has not set it since: Settings › Mobile says so beside the switch. Held in memory until the switch is set or
+   * a phone pairs; left out otherwise, and by a desk older than this field.
+   */
+  readonly offWithLastPhone?: true
 }
 
 export interface ScreenWindow {

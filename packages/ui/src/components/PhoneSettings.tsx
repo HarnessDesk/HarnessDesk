@@ -118,6 +118,8 @@ const SWITCH_TURNING_OFF = 'Turning off.'
  */
 /** Said in the Remove confirmation, at the moment it happens, when removing this phone is what turns the switch off. */
 export const REMOVE_LAST_TURNS_OFF = 'It is the last paired phone, so Use this computer\'s apps from a phone turns off too.'
+/** The result of that, beside the switch, until it is set again or a phone pairs: the switch did not go off by itself. */
+export const SWITCH_OFF_WITH_LAST_PHONE = 'Turned off when the last phone was removed. Turn it on again whenever you like.'
 export const SWITCH_NO_PHONE = 'No phone is paired, so none can use this computer\'s apps. Removing the last phone turns this off.'
 /**
  * The per-phone list is there from the first paired phone, its switches held until the desk's switch is on. Said as
@@ -167,7 +169,7 @@ const PhoneScreenSettings = ({ screen, devices, busy, actions }: {
     <Rows>
       {/* With phones listed, Turning on / off is said in the note above their switches, so this row keeps its height. */}
       <Row title={SWITCH_LABEL} desc={devices.length > 0 ? SWITCH_DESC : turning === true ? SWITCH_TURNING_ON : turning === false ? SWITCH_TURNING_OFF
-        : screen.enabled ? SWITCH_NO_PHONE : SWITCH_DESC}
+        : screen.enabled ? SWITCH_NO_PHONE : screen.offWithLastPhone ? SWITCH_OFF_WITH_LAST_PHONE : SWITCH_DESC}
         control={<InlineParts>{turning != null && <Spinner size="sm" aria-hidden />}
           <Switch aria-label={SWITCH_LABEL} aria-busy={turning != null} checked={turning ?? screen.enabled} disabled={busy} onCheckedChange={enabled => actions.onEnable(enabled)} /></InlineParts>} />
       {session && <Row title={`${session.deviceName} is using ${session.app}`} desc={session.title || undefined} truncateDesc

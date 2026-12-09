@@ -87,7 +87,11 @@ for this phone**, even with only one phone paired: a phone that sees and drives
 the screen is an explicit choice, phone by phone.
 
 Removing the last paired phone — at the desk, or with Disconnect on the phone —
-turns the switch off, so it is never left on with nothing to use it. Turned on
+turns the switch off, so it is never left on with nothing to use it. The Remove
+confirmation at the desk says so when it is the last phone, and afterwards the
+switch's line reads **Turned off when the last phone was removed** (`screen/state`
+carries `offWithLastPhone`, held in memory until the switch is set or a phone
+pairs), so the switch is never found off with no word why. Turned on
 again before any phone is paired, it stays on, and its line says so: no phone is
 paired, so none can use this computer's apps. On the phone, Settings › Computer opens the paired
 computer's details (name, status, when it was last heard from, Disconnect), and
