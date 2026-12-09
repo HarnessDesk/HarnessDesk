@@ -251,7 +251,7 @@ it('says on a running conversation’s chip that its choice stays with it, and w
   </StoreProvider>))
   const chip = container.querySelector<HTMLButtonElement>('[data-composer-track="permissions"] button')!
   expect(chip.getAttribute('aria-label')).toBe('Permissions: Manual')
-  expect(chip.title.split('\n')[1]).toBe('This conversation only. New conversations start on the default in Settings › New conversations, or on what you pick before the first message.')
+  expect(chip.title.split('\n')[1]).toBe('A level picked here is where new conversations with this agent start too, unless it runs without asking. Settings › New conversations sets it as well.')
 })
 
 it('draws Work in for drafts and leaves its track out of a live conversation', () => {

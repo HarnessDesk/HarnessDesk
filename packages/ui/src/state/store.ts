@@ -9433,7 +9433,7 @@ export class AppStore {
     }
     // The host took it: an Approvals choice is the project's from now on.
     const session = this.#snapshot.sessions.get(key)
-    if (id === 'model' && typeof value === 'string' && session) this.#rememberConversationModel(key, session, value)
+    if (session && this.#carriesToNextChat(session, id, value)) this.#rememberConversationPick(key, session, id, value)
     if (id === HOST_APPROVALS_OPTION_ID && (value === 'ask' || value === 'allow') && session && hostApprovalsIn(session.options)) {
       const summary = this.#snapshot.history.find((one) => one.runtime === session.runtime && one.id === session.id)
       const repo = summary?.repo ?? (this.#snapshot.workspace?.path === session.cwd ? this.#snapshot.workspace.repo : undefined)
@@ -9653,8 +9653,28 @@ export class AppStore {
   #pendingDraftSetters: Partial<Record<RuntimeId, Promise<readonly ConfigOption[]>>> = {}
 
   /**
-   * A model the person picked in their own conversation is that agent's
-   * last-used one, so the next new chat with the agent starts on it — the
+   * Which picks made in a running conversation carry to the agent's next new
+   * one. The model does (blind test round 15), and so does a permission
+   * level (round 23: Manual set in one conversation was back to the default
+   * in the next). A high-risk level stays with its conversation, since new
+   * conversations start carefully and that one is chosen where it is meant;
+   * Plan is a collaboration choice, not a level; and Approvals is kept per
+   * project already.
+   */
+  #carriesToNextChat(session: Session, id: string, value: OptionValue): boolean {
+    if (id === 'model') return typeof value === 'string'
+    if (id === HOST_APPROVALS_OPTION_ID) return false
+    const option = session.options?.find((one) => one.id === id)
+    if (!option || option.category !== '_permissions' || option.type !== 'select') return false
+    if (option.collaboration?.planValue === value) return false
+    const choice = option.choices.find((one) => one.value === value)
+    return choice !== undefined && choice.risk !== 'high'
+  }
+
+  /**
+   * A model or permission level the person picked in their own conversation
+   * is that agent's last-used one, so the next new chat with the agent starts
+   * on it (`#carriesToNextChat` says which) — the
    * same as a pick made in a draft (blind test round 15: a new chat went back
    * to the agent's own default). It is only recorded: the runtime already
    * took it for this conversation, and the next new chat checks its saved
@@ -9665,7 +9685,7 @@ export class AppStore {
    * habit, and an open new chat or a pick still being answered keeps the
    * choice the person made there.
    */
-  #rememberConversationModel(key: SessionKey, session: Session, value: string): void {
+  #rememberConversationPick(key: SessionKey, session: Session, id: string, value: OptionValue): void {
     const runtime = session.runtime
     if (session.settings?.agent) return
     if ([...this.#snapshot.teams.values()].some((team) => team.members.includes(key))) return
@@ -9673,13 +9693,13 @@ export class AppStore {
     const draftOpen = panes(this.#snapshot.layout.root).some((pane) => pane.view.kind === 'conversation' && pane.view.session === null)
     if (draftOpen && this.#snapshot.activeRuntime === runtime) return
     const current = this.#draftsByRuntime[runtime] ?? {}
-    if (current['model'] === value) return
+    if (current[id] === value) return
     // An answer already on its way about the old picks no longer applies.
     this.#nextDraftRevision(runtime)
-    const values = { ...current, model: value }
+    const values = { ...current, [id]: value }
     this.#draftsByRuntime[runtime] = values
     const staleDraftDefaults = { ...this.#snapshot.staleDraftDefaults,
-      [runtime]: (this.#snapshot.staleDraftDefaults[runtime] ?? []).filter((one) => one.id !== 'model') }
+      [runtime]: (this.#snapshot.staleDraftDefaults[runtime] ?? []).filter((one) => one.id !== id) }
     this.#patch({ staleDraftDefaults, ...(this.#snapshot.activeRuntime === runtime ? { draftValues: values } : {}) })
     void this.#saveDraftDefaults()
   }

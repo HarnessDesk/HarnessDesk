@@ -667,16 +667,17 @@ export const PermissionControl = () => {
   // about what Auto lets through until the menu was opened (blind test round
   // 6, G5). The runtime's own words, in `title` rather than a second line.
   const meaning = preset?.description ?? (first?.type === 'select' ? selectedChoice(first)?.description : first?.description)
-  // Where the next conversation's value comes from. A choice made in a
-  // running conversation stays with it, so the next one starting on the
-  // agent's default read as the choice not sticking (blind test round 11).
-  // A pick before the first message becomes the agent's default
-  // (`#setDraftOption`); Approvals is kept per project instead.
+  // Where the next conversation's value comes from. A pick before the first
+  // message becomes the agent's default (`#setDraftOption`), and so does a
+  // level picked in a running conversation (blind test round 23: Manual set
+  // in one conversation was back to the default in the next), except one
+  // that runs without asking (`#carriesToNextChat`). Approvals is kept per
+  // project instead.
   const live = key !== null && snapshot.sessions.has(key)
   const origin = first?.id === HOST_APPROVALS_OPTION_ID
     ? 'Kept for this project: its next conversation starts on the same choice.'
     : live
-      ? 'This conversation only. New conversations start on the default in Settings › New conversations, or on what you pick before the first message.'
+      ? 'A level picked here is where new conversations with this agent start too, unless it runs without asking. Settings › New conversations sets it as well.'
       : 'New conversations with this agent start on this choice. Settings › New conversations sets it too.'
   // Name and hover both open on "Permissions:", so a chip reading only "Auto"
   // says which setting it is before what it is set to (blind test round 18).

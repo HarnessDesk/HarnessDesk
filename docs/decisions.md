@@ -4209,6 +4209,11 @@ conversation validates its saved picks against its own folder when it starts.
 A Team or Agent seat's pick, an open new chat's own pick and a pick still
 being answered are left alone.
 
+A permission level picked in a running conversation carries the same way
+(blind test round 23: Manual set in one conversation was back to the default
+in the next) — see "A permission level picked in a conversation is the next
+one's" below.
+
 ## 2026-10-16 — Project entry and finished Teams (#1675 D4, D5, D11)
 
 The owner chose D4 A+B: **Open a folder…** in an empty composer and
@@ -7514,4 +7519,13 @@ somewhere says so in that control's own line.
 - **The model's spare room is measured from its controls.** The fitted model was measured with a range over its track, which saw nothing past the wrapper that has no box, so it counted some 50px short and the folder's name was squeezed past its floor to pay for it.
 - **A conversation is unchanged.** Its order already put the kind word just after More's word, and it has no folder chip to make room for.
 - **Recorded, not just folded.** `composer-slot-record.json` now records each track's `fitted` state as well as its folds, so a kind word that never draws fails the record; `composer-slots.spec.ts` checks the 1280px window case by name.
+
+## A permission level picked in a conversation is the next one's — 2026-12-09
+
+*Blind UX round 23.* A tester set Manual in one conversation and found the next new one back on the default, and nothing on the chip said where the value came from. A level picked before the first message already became the agent's default; one picked in a running conversation stayed there, and its hover said "This conversation only".
+
+- **It carries like the model.** A permission level picked in a running conversation becomes the agent's saved pick for its next new conversation, through the same path the model has taken since round 15 (`#rememberConversationPick`), with the same exceptions: a Team's or an Agent's seat, an open new chat with its own pick, and a pick still being answered.
+- **Per agent, not per project.** The saved picks are kept per agent, as the model's are; only Approvals, the host's own choice for agents without one, is kept per project, and it stays that way.
+- **Never a level that runs without asking.** A choice the agent marks `risk: 'high'` stays with its conversation, so "New conversations start carefully" still holds: that level is chosen in the conversation it is meant for. Plan, the collaboration value carried on the same option, is not a level and does not carry either.
+- **The hover says so.** The live chip's hover now says where new conversations start, instead of "This conversation only".
 

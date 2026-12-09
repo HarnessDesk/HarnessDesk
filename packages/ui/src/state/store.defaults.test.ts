@@ -805,3 +805,31 @@ it('an open new chat keeps its own model pick when a conversation picks another'
   await store.setOption('model', 'current', key)
   expect(store.getSnapshot().draftValues).toEqual({ model: 'old' })
 })
+
+describe('a permission level picked in a conversation (blind test round 23)', () => {
+  const permissions: ConfigOption = { id: 'approval', label: 'Permissions', category: '_permissions', type: 'select', currentValue: 'auto',
+    collaboration: { planValue: 'plan', actValue: 'auto' },
+    choices: [{ value: 'manual', label: 'Manual' }, { value: 'auto', label: 'Auto' }, { value: 'plan', label: 'Plan' }, { value: 'full', label: 'Full access', risk: 'high' }] }
+  const running = (store: AppStore) => {
+    const key = sessionKey(runtime, sessionId('running'))
+    const session = { runtime, id: sessionId('running'), cwd: '/workspace', status: { type: 'idle' }, turns: [], createdAt: 0, updatedAt: 0, options: [permissions] } as unknown as Session
+    const layout = store.getSnapshot().layout
+    Object.assign(store.getSnapshot(), { activeRuntime: runtime, sessions: new Map([[key, session]]),
+      layout: { ...layout, root: { kind: 'pane', id: 'running-pane', view: { kind: 'conversation', session: key } } } })
+    return key
+  }
+
+  it('is the next new chat\'s level for that agent', async () => {
+    const store = new AppStore('ws://localhost:0/')
+    vi.spyOn(store.transport, 'request').mockResolvedValue(null as never)
+    await store.setOption('approval', 'manual', running(store))
+    expect(store.getSnapshot().draftValues).toEqual({ approval: 'manual' })
+  })
+
+  it.each([['a level that runs without asking', 'full'], ['Plan', 'plan']])('leaves %s with its conversation', async (_name, value) => {
+    const store = new AppStore('ws://localhost:0/')
+    vi.spyOn(store.transport, 'request').mockResolvedValue(null as never)
+    await store.setOption('approval', value, running(store))
+    expect(store.getSnapshot().draftValues?.['approval']).toBeUndefined()
+  })
+})
