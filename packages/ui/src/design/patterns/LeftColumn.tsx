@@ -180,7 +180,7 @@ export const LeftColumnSeat = ({ above, menu, notifications, settingsOpen, onSet
 }) => <>{above && <div data-left-seat-above><NoticeHost inset>{above}</NoticeHost></div>}<Bar inset="rail" size="lg" rule="top" paintedRule><div data-left-seat className={styles.seat}>
   <div className={styles.seatMenu}>{menu}</div>
   <div className={`${styles.topActions} hd-no-drag`}>{notifications}</div>
-  <Button variant="ghost" size="pattern" className={styles.topButton} aria-label="Settings" title="Settings"
+  <Button variant="ghost" size="pattern" className={styles.topButton} aria-label="Settings" title="Settings (⌘,)"
     aria-pressed={settingsOpen} onClick={onSettings}><SettingsIcon size={16} /></Button>
 </div></Bar></>
 export const LeftColumn = ({ top, head, body, footer, active = true }: {

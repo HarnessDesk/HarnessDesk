@@ -236,3 +236,9 @@ test('the seat owns an inset slot directly above its hairline', () => {
   expect(notice.querySelector('[data-sign-in-notice]')).not.toBeNull()
   expect(notice.nextElementSibling?.getAttribute('data-rule')).toBe('top')
 })
+
+test('the Settings gear is named Settings and its hover gives the shortcut', () => {
+  mount(<LeftColumnSeat menu={<button>Seat</button>} settingsOpen={false} onSettings={() => {}} />)
+  const gear = container.querySelector('[aria-label="Settings"]')!
+  expect(gear.getAttribute('title')).toBe('Settings (⌘,)')
+})
