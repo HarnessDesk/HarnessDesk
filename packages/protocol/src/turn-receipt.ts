@@ -62,6 +62,19 @@ export const effectiveItemStatus = (item: AgentItem): ItemStatus | undefined => 
   return item.status
 }
 
+/** A turn the person stopped, or one cut off when the app quit: the desk and the phone read a stop the same way. */
+export const turnWasStopped = (turn: Turn): boolean =>
+  turn.status === 'interrupted' || (turn.status === 'failed' && turn.error?.code === 'interrupted')
+
+/**
+ * A step a stop cut off before it landed: still marked in flight in a stopped
+ * turn (Stop declines a pending write's approval), with no completion time. A
+ * step with `completedAt` landed, whatever status a runtime left on it, so a
+ * file on disk is never said not to have been written.
+ */
+export const cutOffByStop = (item: AgentItem, turn: Turn): boolean =>
+  'status' in item && item.status === 'inProgress' && item.completedAt === undefined && turnWasStopped(turn)
+
 /** "39s", "1m 14s", "13m 42s", "1h 3m": how long a turn worked. */
 export const formatWorkDuration = (ms: number): string => {
   const seconds = Math.max(0, Math.round(ms / 1000))

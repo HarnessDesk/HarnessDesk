@@ -1,4 +1,4 @@
-import { effectiveItemStatus, formatWorkDuration, turnElapsedMs, turnWorkCounts, unwrapGitCommand } from '@harnessdesk/protocol'
+import { cutOffByStop, effectiveItemStatus, formatWorkDuration, turnElapsedMs, turnWorkCounts, unwrapGitCommand } from '@harnessdesk/protocol'
 import type { AgentItem, FileChange, Turn } from '@harnessdesk/protocol'
 
 import { changeLines, countChanges, splitByFile } from '../editor'
@@ -92,7 +92,6 @@ export const splitTurn = (turn: Turn): TurnView => {
   // steps pooled inside it, the two halves of the same story torn apart.
   // Errors and empty reasoning may sit among the closing messages without
   // ending the run.
-  const stopped = turn.status === 'interrupted' || (turn.status === 'failed' && turn.error?.code === 'interrupted')
   let boundary = turn.items.length
   for (let index = turn.items.length - 1; index >= 0; index -= 1) {
     const item = turn.items[index] as AgentItem
@@ -117,7 +116,8 @@ export const splitTurn = (turn: Turn): TurnView => {
     // person declined, is not a change the turn left behind (#2355). Nor is
     // one a stop cut off: Stop declines its approval, and the card said
     // "1 file changed" under "nothing was written" (blind test round 24).
-    if (item.type === 'fileChange' && item.status !== 'declined' && item.status !== 'failed' && !(item.status === 'inProgress' && (turn.status === 'inProgress' || stopped))) changes.push(...item.changes)
+    // One with a completion time landed, whatever its status says.
+    if (item.type === 'fileChange' && item.status !== 'declined' && item.status !== 'failed' && !(item.status === 'inProgress' && turn.status === 'inProgress') && !cutOffByStop(item, turn)) changes.push(...item.changes)
     if (index >= boundary && isAnswer(item)) {
       answer.push(item)
       return

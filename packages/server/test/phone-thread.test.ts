@@ -380,6 +380,20 @@ test('a write a stop cut off never reads as changed: no card, no "Edited" step (
   assert.deepEqual(card.files.map(file => file.path), ['first.txt'], 'an edit that landed before the stop still counts')
 })
 
+test('a write with a completion time landed, even when its runtime left it marked in flight, so a stop never says nothing was written', () => {
+  const landed: AgentItem = { id: itemId('w'), type: 'fileChange', status: 'inProgress', completedAt: 2, changes: [{ path: 'w.txt', kind: { type: 'add' }, diff: 'y\n' }] }
+  const turns = buildThread({
+    id, session: { id: sessionId('chat'), runtime: runtimeId('agent'), cwd, status: { type: 'idle' }, createdAt: 1, updatedAt: 1, itemsLoaded: true,
+      turns: [{ id: turnId('turn'), status: 'interrupted', items: [landed] }] } as Session,
+    running: false, project: 'project', pending: [], decided: [],
+  }, { home: null, seat: 'Agent' }).turns
+  const card = turns.find(t => t.type === 'changes') as Extract<typeof turns[number], { type: 'changes' }>
+  assert.deepEqual(card.files.map(file => file.path), ['w.txt'])
+  const work = turns.find(t => t.type === 'work') as Extract<typeof turns[number], { type: 'work' }>
+  assert.equal(work.steps[0]!.title, 'Edited w.txt')
+  assert.notEqual(work.summary, 'Stopped, nothing was written')
+})
+
 test('only the phone thread\'s latest stopped turn says how to carry on', () => {
   const stoppedTurn = (name: string) => ({ id: turnId(name), status: 'interrupted' as const, items: [{ id: itemId(`${name}-answer`), type: 'assistantMessage' as const, text: `${name} was cut` }] })
   const result = buildThread({

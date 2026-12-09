@@ -1,4 +1,4 @@
-import { carryOnMarkerLine, firstAsk, planOf, turnElapsedMs, turnWorkCounts, stoppedTurnLine, sessionLabel, isLeadMessageSource, LEAD_MESSAGE_PREFIX, leadMessageKey, leadMessageWords, splitContextContent, wrapContext, type LeadChatControl, type PhoneSessionPermission } from '@harnessdesk/protocol'
+import { carryOnMarkerLine, cutOffByStop, turnWasStopped, firstAsk, planOf, turnElapsedMs, turnWorkCounts, stoppedTurnLine, sessionLabel, isLeadMessageSource, LEAD_MESSAGE_PREFIX, leadMessageKey, leadMessageWords, splitContextContent, wrapContext, type LeadChatControl, type PhoneSessionPermission } from '@harnessdesk/protocol'
 import { basename, isAbsolute, relative } from 'node:path'
 import { createHash } from 'node:crypto'
 import type {
@@ -281,10 +281,7 @@ const commandStep = (item: CommandItem, cwd: string, noteTruncated: () => void):
 /** A cut-off write's step: no counts, like a proposal, but not one — nothing waits on it now. */
 const CUT_OFF_EDIT = 'Stopped before editing '
 
-/** A turn that was stopped (by the person, or cut off when the app quit): a step still in flight in it never finished. */
-const unlanded = (turn: Turn): boolean => turn.status === 'interrupted' || (turn.status === 'failed' && turn.error?.code === 'interrupted')
-
-const stepOf = (item: AgentItem, cwd: string, noteTruncated: () => void, waiting: ReadonlySet<string> = new Set(), stopped = false): PhoneWorkStep | null => {
+const stepOf = (item: AgentItem, cwd: string, noteTruncated: () => void, waiting: ReadonlySet<string> = new Set(), turn?: Turn): PhoneWorkStep | null => {
   const id = String(item.id)
   switch (item.type) {
     // A command still waiting on its approval has not run: the approval's own line ("Wants to run") and card say it, so
@@ -302,7 +299,7 @@ const stepOf = (item: AgentItem, cwd: string, noteTruncated: () => void, waiting
       }
       // A write the stop cut off before it landed (its approval declined by Stop) never happened: no "Edited" and no
       // counts, the same rule the turn's change card keeps (blind test round 24).
-      if (item.status === 'inProgress' && stopped) return step(id, 'edit', `${CUT_OFF_EDIT}${target}`, { files: merged.map(file => file.path) })
+      if (turn && cutOffByStop(item, turn)) return step(id, 'edit', `${CUT_OFF_EDIT}${target}`, { files: merged.map(file => file.path) })
       const added = merged.reduce((sum, file) => sum + file.added, 0), removed = merged.reduce((sum, file) => sum + file.removed, 0)
       return step(id, 'edit', `Edited ${target}`, {
         files: merged.map(file => file.path), added, removed, failed: item.status === 'failed', ...(seconds(item) !== undefined ? { seconds: seconds(item)! } : {}),
@@ -467,7 +464,7 @@ const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: Reado
     if (end !== undefined) fold.to = Math.max(fold.to, end)
     fold.spent += Math.round((item.durationMs ?? 0) / 1000)
   }
-  const stoppedTurn = unlanded(turn)
+  const stoppedTurn = turnWasStopped(turn)
   for (const [position, item] of turn.items.entries()) {
     if (item.type === 'userMessage') { close(); const you = youOf(item, noteTruncated, sent, chatId); if (you) turns.push({ ...you, id: rowId('you', position) }); continue }
     if (item.type === 'assistantMessage' && item.phase !== 'commentary') {
@@ -480,7 +477,7 @@ const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: Reado
     if (item.type === 'error') { close(); turns.push({ type: 'agent', id: rowId('agent', position), markdown: `Something went wrong: ${scrub(item.message, 300)}` }); continue }
     // A change of account, agent or model is never folded into the work: it stands as its own plain line, as the desk's marker does.
     if (item.type === 'carryOn') { close(); turns.push({ type: 'agent', id: rowId('agent', position), markdown: scrub(carryOnMarkerLine(item, resetTime), 300) }); continue }
-    const one = stepOf(item, cwd, noteTruncated, waiting, stoppedTurn)
+    const one = stepOf(item, cwd, noteTruncated, waiting, turn)
     // The same rule that names the step Thinking.
     const silent = item.type === 'reasoning' && scrub(item.summary[0] ?? '', TEXT_STEP_TITLE) === ''
     if (one) into({ id: String(item.id), startedAt: item.startedAt, completedAt: item.completedAt, durationMs: item.durationMs }, one, silent, position, item)
@@ -493,9 +490,10 @@ const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: Reado
   if (took !== null) turns[folded[0]!] = { ...turns[folded[0]!] as Extract<PhoneWorkTurn, { type: 'work' }>, seconds: Math.round(took / 1000) }
   // What the turn changed, once, at its end: the files by their project path and the size of each change.
   // A change still in flight in a running turn is not applied yet; the desk's card leaves it out by the same rule (turn-view).
-  // A change still marked in flight once the turn was stopped never landed either: Stop declines its approval.
+  // A change still marked in flight once the turn was stopped never landed either (Stop declines its approval),
+  // unless it carries a completion time: then it landed, whatever status the runtime left on it.
   const files = changesWithHunks(turn.items.flatMap(item => item.type === 'fileChange' && item.status !== 'failed' && item.status !== 'declined'
-    && !(item.status === 'inProgress' && (turn.status === 'inProgress' || stoppedTurn)) ? item.changes : []), cwd, noteTruncated)
+    && !(item.status === 'inProgress' && turn.status === 'inProgress') && !cutOffByStop(item, turn) ? item.changes : []), cwd, noteTruncated)
   // A stopped turn's last fold says it stopped. With nothing counted it read "Worked for 18s · Worked" (blind test
   // round 17); the desk's own fold says "Stopped after 18s · nothing was written" for the same turn. "Nothing was
   // written" is a claim about the whole turn, not the last fold: the desk folds a turn once, but the phone starts a

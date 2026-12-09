@@ -61,6 +61,11 @@ describe('splitTurn', () => {
     expect(splitTurn(turn([cut], { status: 'failed', error: { code: 'interrupted', message: 'Stopped when the app quit.' } })).changes).toEqual([])
   })
 
+  test('a write with a completion time landed, even when its runtime left it marked in flight, so a stop never hides it', () => {
+    const landed = item('fileChange', 'w', { changes: [{ path: '/p/w.txt', kind: { type: 'update' }, diff: '+x\n' }], status: 'inProgress', completedAt: 2 })
+    expect(splitTurn(turn([landed], { status: 'interrupted' })).changes.map(one => one.path)).toEqual(['/p/w.txt'])
+  })
+
   test('a message without a phase is an answer, so runtimes that do not narrate still answer', () => {
     const view = splitTurn(turn([item('userMessage', 'u'), item('assistantMessage', 'a')]))
     expect(view.work).toEqual([])
