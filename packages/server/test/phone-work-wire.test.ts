@@ -39,19 +39,22 @@ const conversation: Session = {
   }],
 }
 
-/** A session's controls as a Codex-like agent declares them: a sandbox, an approval policy, a reviewer and a model. */
+/** A session's controls as a Codex-like agent declares them, ranks included: a sandbox, an approval policy, a reviewer and a model. */
 const sessionOptions = (values: Record<string, string> = {}): ConfigOption[] => [
-  { id: 'permissions', label: 'Permissions', category: '_permissions', type: 'select', currentValue: values['permissions'] ?? ':workspace', choices: [
+  { id: 'permissions', label: 'Permissions', category: '_permissions', type: 'select', currentValue: values['permissions'] ?? ':workspace',
+    carefulOrder: [':read-only', ':workspace', ':danger-full-access'], choices: [
     { value: ':read-only', label: 'Read only', description: 'Can read the project but not change it.' },
     { value: ':workspace', label: 'Workspace write' },
     { value: ':danger-full-access', label: 'Full access', description: 'No sandbox. Use with care.', risk: 'high' },
   ] },
-  { id: 'approvals', label: 'Approvals', category: '_permissions', type: 'select', currentValue: values['approvals'] ?? 'on-request', choices: [
+  { id: 'approvals', label: 'Approvals', category: '_permissions', type: 'select', currentValue: values['approvals'] ?? 'on-request',
+    carefulOrder: ['untrusted', 'on-request', 'never'], choices: [
     { value: 'untrusted', label: 'Ask for everything' }, { value: 'on-request', label: 'Agent decides' },
     { value: 'on-failure', label: 'Ask on failure', disabled: 'A seat under a ceiling asks you before each action.' },
     { value: 'never', label: 'Never ask', risk: 'high' },
   ] },
-  { id: 'approvalsReviewer', label: 'Reviewed by', category: '_permissions', type: 'select', currentValue: 'user', choices: [
+  { id: 'approvalsReviewer', label: 'Reviewed by', category: '_permissions', type: 'select', currentValue: values['approvalsReviewer'] ?? 'user',
+    carefulOrder: ['user', 'auto_review', 'guardian_subagent'], choices: [
     { value: 'user', label: 'You' }, { value: 'guardian_subagent', label: 'Guardian sub-agent', risk: 'elevated' },
   ] },
   { id: 'model', label: 'Model', category: 'model', type: 'select', currentValue: 'one', choices: [{ value: 'one', label: 'One' }, { value: 'two', label: 'Two' }] },
@@ -478,22 +481,32 @@ test('a phone cannot use an ambiguous alias or a foreign session to answer an ap
   } finally { await d.done() }
 })
 
-test('a session’s thread lists its permission controls, with the choices a phone cannot make marked risky', async () => {
+test('a session’s thread lists only the permission choices a phone may make: the current one and the more careful ones', async () => {
   const d = await door()
   try {
     const phone = await d.pair(['read'])
-    const thread = await phone.request('workspace/thread/read', { id: KEY })
-    assert.deepEqual(thread.result.permissions, [
+    const permissions = async () => (await phone.request('workspace/thread/read', { id: KEY })).result.permissions
+    // The reviewer is already You, the most careful: nothing to offer, so it is left out.
+    assert.deepEqual(await permissions(), [
       { id: 'permissions', name: 'Permissions', value: ':workspace', choices: [
+        { value: ':read-only', name: 'Read only', description: 'Can read the project but not change it.' },
+        { value: ':workspace', name: 'Workspace write' },
+      ] },
+      { id: 'approvals', name: 'Approvals', value: 'on-request', choices: [{ value: 'untrusted', name: 'Ask for everything' }, { value: 'on-request', name: 'Agent decides' }] },
+    ])
+    // From full access, the current value stays marked risky; the wider choices are never listed.
+    d.state.values['permissions'] = ':danger-full-access'
+    d.state.values['approvals'] = 'untrusted'
+    assert.deepEqual(await permissions(), [
+      { id: 'permissions', name: 'Permissions', value: ':danger-full-access', choices: [
         { value: ':read-only', name: 'Read only', description: 'Can read the project but not change it.' },
         { value: ':workspace', name: 'Workspace write' },
         { value: ':danger-full-access', name: 'Full access', description: 'No sandbox. Use with care.', risky: true },
       ] },
-      { id: 'approvals', name: 'Approvals', value: 'on-request', choices: [
-        { value: 'untrusted', name: 'Ask for everything' }, { value: 'on-request', name: 'Agent decides' }, { value: 'never', name: 'Never ask', risky: true },
-      ] },
-      { id: 'approvalsReviewer', name: 'Reviewed by', value: 'user', choices: [{ value: 'user', name: 'You' }, { value: 'guardian_subagent', name: 'Guardian sub-agent', risky: true }] },
     ])
+    // While a reviewer answers in the person's place, only the reviewer can move, back to You.
+    d.state.values['approvalsReviewer'] = 'guardian_subagent'
+    assert.deepEqual((await permissions()).map((one: any) => [one.id, one.choices.map((choice: any) => choice.value)]), [['approvalsReviewer', ['user', 'guardian_subagent']]])
     phone.close()
   } finally { await d.done() }
 })
@@ -526,13 +539,11 @@ test('a phone can make a session ask more, through the desk’s own option chang
     for (const [optionId, value] of [['model', 'two'], ['nope', 'x']] as const) {
       assert.match((await set(optionId, value)).error.message, /cannot be changed from a phone/, optionId)
     }
-    assert.match((await set('approvals', 'sometimes')).error.message, /not available for this session/)
-    // Full access, Never ask and a reviewer that answers for the person are the desk's to choose.
-    for (const [optionId, value] of [['permissions', ':danger-full-access'], ['approvals', 'never'], ['approvalsReviewer', 'guardian_subagent']] as const) {
-      assert.match((await set(optionId, value)).error.message, /do more without asking you\. Choose it on the desk/, value)
+    // Anything wider than now, unranked or unknown is the desk's to choose.
+    for (const [optionId, value] of [['permissions', ':danger-full-access'], ['approvals', 'never'], ['approvalsReviewer', 'guardian_subagent'],
+      ['approvals', 'on-failure'], ['approvals', 'sometimes'], ['permissions', 'ci']] as const) {
+      assert.match((await set(optionId, value)).error.message, /can only be made more careful/, value)
     }
-    // A choice the desk greys (a Team seat's ceiling) is refused with the desk's own reason.
-    assert.equal((await set('approvals', 'on-failure')).error.message, 'A seat under a ceiling asks you before each action.')
     assert.deepEqual(d.state.actions, [], 'nothing refused reached the desk')
 
     assert.deepEqual((await set('approvals', 'untrusted')).result, {})
@@ -546,7 +557,28 @@ test('a phone can make a session ask more, through the desk’s own option chang
     d.state.values['permissions'] = ':danger-full-access'
     assert.deepEqual((await set('permissions', ':workspace')).result, {}, 'lowering from full access is always allowed')
     const thread = await (await d.pair(['read'])).request('workspace/thread/read', { id: KEY })
-    assert.deepEqual(thread.result.permissions.map((one: any) => [one.id, one.value]), [['permissions', ':workspace'], ['approvals', 'untrusted'], ['approvalsReviewer', 'user']])
+    assert.deepEqual(thread.result.permissions.map((one: any) => [one.id, one.value]), [['permissions', ':workspace']])
+    // Once more careful, never back: read only → workspace and ask for everything → agent decides are refused.
+    d.state.values['permissions'] = ':read-only'
+    assert.match((await set('permissions', ':workspace')).error.message, /can only be made more careful/)
+    assert.match((await set('approvals', 'on-request')).error.message, /can only be made more careful/)
+    phone.close()
+  } finally { await d.done() }
+})
+
+test('while a reviewer agent answers for the person, a phone moves only the reviewer, back to the person', async () => {
+  const d = await door()
+  try {
+    const phone = await d.pair(['run'])
+    const set = (optionId: string, value: string) => phone.request('workspace/session/option', { id: KEY, optionId, value })
+    d.state.values['approvals'] = 'never'
+    d.state.values['approvalsReviewer'] = 'guardian_subagent'
+    // Asking more would put more to the reviewer, not to the person.
+    assert.match((await set('approvals', 'on-request')).error.message, /only be changed on the desk/)
+    assert.match((await set('permissions', ':read-only')).error.message, /only be changed on the desk/)
+    assert.deepEqual(d.state.actions, [])
+    assert.deepEqual((await set('approvalsReviewer', 'user')).result, {})
+    assert.deepEqual(d.state.actions, [['option', { runtime: RT, sessionId: SID, optionId: 'approvalsReviewer', value: 'user' }]])
     phone.close()
   } finally { await d.done() }
 })

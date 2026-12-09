@@ -5980,7 +5980,16 @@ class AcpSession implements AgentSession {
       // The agent says where its control belongs; an unfamiliar or absent
       // category lands under "More", which is what `other` means.
       const category = acpCategory(option.id, option.category)
-      const metadata = option._meta?.['harnessdesk'] as { modelStatus?: unknown; recommendedValue?: unknown; notes?: unknown; collaboration?: { planValue?: unknown; actValue?: unknown } } | undefined
+      const metadata = option._meta?.['harnessdesk'] as { modelStatus?: unknown; recommendedValue?: unknown; notes?: unknown; collaboration?: { planValue?: unknown; actValue?: unknown }; carefulOrder?: unknown; risks?: unknown } | undefined
+      // A peer's own ranking of its permission values (`SelectOption.carefulOrder`) and the risk of each, both
+      // read only for values the option lists.
+      const listed = new Set((option.options ?? []).flatMap(choice => 'value' in choice ? [String(choice.value)] : []))
+      const carefulOrder = Array.isArray(metadata?.carefulOrder) && metadata.carefulOrder.every(value => typeof value === 'string' && listed.has(value))
+        && new Set(metadata.carefulOrder).size === metadata.carefulOrder.length && metadata.carefulOrder.length > 0
+        ? metadata.carefulOrder as string[] : undefined
+      const risks = typeof metadata?.risks === 'object' && metadata.risks !== null ? metadata.risks as Record<string, unknown> : {}
+      const riskOf = (value: string): { risk: 'high' | 'elevated' } | Record<string, never> =>
+        risks[value] === 'high' || risks[value] === 'elevated' ? { risk: risks[value] } : {}
       const modelStatus = metadata?.modelStatus
       const recommendation = metadata?.recommendedValue
       const split = metadata?.collaboration
@@ -6019,11 +6028,13 @@ class AcpSession implements AgentSession {
           ...(option.disabled ? { disabled: option.disabled } : {}),
           ...(option.confirm ? { confirm: acpConfirm(option.confirm) } : {}),
           ...(collaboration ? { collaboration } : {}),
+          ...(carefulOrder ? { carefulOrder } : {}),
           currentValue: String(option.currentValue),
           choices: (option.options ?? []).map((choice) => ({
             value: choice.value,
             label: choice.value === 'xhigh' ? 'Extra high' : choice.name,
             ...(choice.description ? { description: choice.description } : {}),
+            ...riskOf(choice.value),
             ...(choice.disabled ? { disabled: choice.disabled } : {}),
             ...aliasOf(choice, option.options ?? []),
             ...(choice._meta ? { _meta: choice._meta } : {}),

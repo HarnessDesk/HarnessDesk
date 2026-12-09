@@ -7369,22 +7369,36 @@ the person just made or chose is never parked at the end, and a keyboard user al
 Rejected: inserting new rows at the bottom always (the newest-first order is what the list is for), and holding only
 the hovered row (every row below an insertion still moves).
 
-## A phone can make a running session ask more, never less carefully — 2026-12-09
+## A phone can only make a running session more careful — 2026-12-09
 
 A phone used to start a session on a chosen permission level and then had no
 way to change it; the person walked to the desk to make a running session ask
 before an edit. `workspace/session/option` lets a Run phone set one control of
-the composer's Permissions slot, to a choice with no `risk`, through the desk's
-own `session/options/set`. Everything risky stays at the desk: full access,
-never ask, bypassing permissions, and a reviewer that answers approval requests
-in the person's place (`elevated`), because each lets the agent act without the
-person seeing the request, and a phone is the device most likely to be in
-someone else's hands. An option the desk puts behind a confirmation is refused
-too, since the phone has no way to show that confirmation's words. Going back
-to asking is never refused. Reusing the desk's own method rather than a phone
-path keeps the Team seat ceiling and the switch rule in one place.
-Rule: a phone method that changes what an agent may do refuses any choice with
-`risk`, and reaches the same host method the window uses.
+the composer's Permissions slot, through the desk's own `session/options/set`,
+and only toward more careful. A first version refused only choices marked
+`risk`, and review found that was not enough: a runtime's levels were not all
+marked (Claude Code's Bypass reached the phone unflagged once its mode moved
+to the Permissions slot), and an unmarked level can still be wider than the
+current one (Accept edits from Manual, Workspace from Read only). So the
+adapter, which knows what its values mean, ranks them most careful first in
+`SelectOption.carefulOrder`, and a phone may pick only the current value or
+one ranked before it, still never one with `risk`, a disabled one or one
+behind a confirmation (the phone cannot show its words). A value the adapter
+does not rank (a configured profile, Ask on failure, Custom, Don't ask) is
+never a target, and a control on one is left alone; a control with no ranking
+is never offered. Plan is refused: leaving it lets the agent act. Codex's
+three controls combine, and narrowing one can widen the whole: asking for
+more approvals while a reviewer agent answers them puts more to the agent, not
+the person. So while any Permissions control holds an `elevated` choice, the
+others are frozen and only that control may move, toward the person. Full
+access and Never ask route nothing elsewhere, so they do not freeze the
+others. The thread lists only the pickable values, so the
+phone never offers what the desk would refuse. Claude Code's Bypass is now
+marked `high` and Auto `elevated` on the desk too, so the composer colours
+them and the desk's own rules for risky choices apply.
+Rule: a phone method that changes what an agent may do moves it only toward the
+start of the adapter's `carefulOrder`, refuses any choice with `risk`, and
+reaches the same host method the window uses.
 
 
 ## A permission level says under its name what it lets through — 2026-12-09

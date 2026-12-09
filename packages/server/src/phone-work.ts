@@ -1,5 +1,5 @@
 import type { DispatchAdmission } from './dispatch-admission.js'
-import { brandKeyField } from '@harnessdesk/protocol'
+import { brandKeyField, phonePermissionValues } from '@harnessdesk/protocol'
 import type { LeadAutonomyView, LeadChatControl, LeadInbox, LeadWorkBoard, PhoneLeadMemory, UserContent, ModelInfo, PhoneAgentChoice, PhoneModelChoice, PhonePermissionControl, PhoneSessionPermission, PhoneStartDefaults } from '@harnessdesk/protocol'
 import { LEAD_MEMORY_LIMITS, LEAD_RULE_LIMITS } from '@harnessdesk/protocol'
 import {
@@ -162,23 +162,22 @@ export const phonePermissionControls = (options: readonly ConfigOption[]): Phone
 }
 
 /**
- * A running session's permission controls as the phone gets them: the selects in the composer's Permissions slot
- * (`_permissions`), each with its current value and every choice it can take. A choice that lets the agent do more
- * without asking (`risk` set: full access, never ask, bypass, a reviewer that answers for the person) is listed with
- * `risky` so the phone can show it, but `workspace/session/option` refuses it. A list that also carries planning keeps
- * only its permission levels, as the desk's composer does, and reads as the level Act returns to.
+ * A running session's permission controls as the phone gets them: each control a phone may change
+ * (`phonePermissionValues`), listing only its current value and the more careful values it may move to, so a phone never
+ * offers what the desk would refuse. The current value keeps `risky` when it is one. A control with nothing more
+ * careful to move to is left out.
  */
 export const phoneSessionPermissions = (options: readonly ConfigOption[]): PhoneSessionPermission[] => options.flatMap(option => {
-  if (option.type !== 'select' || option.category !== '_permissions' || option.disabled) return []
-  const plan = option.collaboration?.planValue
-  const choices = option.choices.filter(choice => !choice.disabled && choice.value !== plan)
-  if (choices.length < 2) return []
+  const pickable = phonePermissionValues(options, option)
+  if (option.type !== 'select' || !pickable || pickable.length < 2) return []
   return [{
     id: option.id, name: option.collaboration ? 'Permissions' : scrub(option.label, 60) || 'Permissions',
-    value: plan !== undefined && option.currentValue === plan ? option.collaboration!.actValue : option.currentValue,
-    choices: choices.map(choice => {
+    value: option.currentValue,
+    choices: pickable.flatMap(value => {
+      const choice = option.choices.find(one => one.value === value)
+      if (!choice) return []
       const said = scrub(choice.description ?? '', 200)
-      return { value: choice.value, name: scrub(choice.label, 60) || choice.value, ...(said ? { description: said } : {}), ...(choice.risk ? { risky: true as const } : {}) }
+      return [{ value: choice.value, name: scrub(choice.label, 60) || choice.value, ...(said ? { description: said } : {}), ...(choice.risk ? { risky: true as const } : {}) }]
     }),
   }]
 })
@@ -656,9 +655,10 @@ export class PhoneWork {
   }
 
   /**
-   * Sets one of a session's permission controls for a phone, through the desk's own option change. Only a select of
-   * the composer's Permissions slot, only a listed choice, and never one marked risky or one the desk would first put
-   * to the person in a confirmation: those are decided at the desk. Making the agent ask more is always allowed.
+   * Sets one of a session's permission controls for a phone, through the desk's own option change, and only ever
+   * toward more careful (`phonePermissionValues`): a control the adapter ranks, a value at or before the current one, never
+   * a risky, disabled or planning one, nothing that asks a confirmation.
+   * Everything else is decided at the desk.
    */
   async sessionOption(params: HostParams<'workspace/session/option'>): Promise<HostResult<'workspace/session/option'>> {
     const { runtime, session } = this.#target(params.id)
@@ -670,15 +670,11 @@ export class PhoneWork {
       const option = options.find(one => one.id === params.optionId)
       if (!option || option.type !== 'select' || option.category !== '_permissions') return refuse('That setting cannot be changed from a phone.')
       if (option.disabled) return refuse(scrub(option.disabled, 200) || 'That setting cannot be changed right now.')
-      const plan = option.collaboration?.planValue
-      const current = plan !== undefined && option.currentValue === plan ? option.collaboration!.actValue : option.currentValue
-      if (params.value === current) return {}
-      const choice = option.choices.find(one => one.value === params.value)
-      if (!choice || choice.value === plan) return refuse('That choice is not available for this session. Refresh and try again.')
-      if (choice.disabled) return refuse(scrub(choice.disabled, 200) || 'That choice is not available right now.')
-      if (choice.risk) return refuse('That choice lets the agent do more without asking you. Choose it on the desk.')
-      if (option.confirm) return refuse('This setting needs a decision on the desk.')
-      await set({ runtime, sessionId: session, optionId: option.id, value: choice.value })
+      if (params.value === option.currentValue) return {}
+      const pickable = phonePermissionValues(options, option)
+      if (!pickable) return refuse('This setting can only be changed on the desk.')
+      if (!pickable.includes(params.value)) return refuse('From a phone, a session can only be made more careful. Choose this on the desk.')
+      await set({ runtime, sessionId: session, optionId: option.id, value: params.value })
       return {}
     })
   }

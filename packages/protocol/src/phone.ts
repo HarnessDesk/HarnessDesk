@@ -1,4 +1,5 @@
 import type { TriggerUnconfirmedStop } from './intake.js'
+import type { ConfigOption } from './options.js'
 import type { LeadStage } from './lead-stage.js'
 import type { UsageStandingStatus } from './usage.js'
 
@@ -840,3 +841,32 @@ export type PhoneLeadSettingsProposal = import('./lead-autonomy.js').LeadSetting
  * the person's stops (and ones the desk did not see) count toward the two; the Lead's own stops do not.
  */
 export type PhoneLeadWorkStop = import('./lead-work.js').LeadWorkStop
+
+/**
+ * The values a phone may set on one of a session's permission controls: only ever as careful as now, or more.
+ *
+ * A control qualifies only when it is a select of the composer's Permissions slot (`_permissions`) whose adapter
+ * ranks its values (`carefulOrder`, most careful first), that is not disabled, asks no confirmation, is not planning
+ * (leaving Plan lets the agent act) and whose current value is ranked. Within it a phone may pick the current value
+ * or one ranked before it that is not disabled and carries no `risk`. Two more refusals keep a narrowing from
+ * widening what runs: none while another Permissions control holds a choice that answers in the person's place
+ * (`risk: 'elevated'`, such as a reviewer agent: asking more would put more to it), and none on any control with a
+ * boolean Permissions switch turned on. Null when the control offers a phone nothing.
+ */
+export const phonePermissionValues = (options: readonly ConfigOption[], option: ConfigOption): readonly string[] | null => {
+  if (option.type !== 'select' || option.category !== '_permissions' || option.disabled || option.confirm || !option.carefulOrder) return null
+  if (option.collaboration && option.currentValue === option.collaboration.planValue) return null
+  const order = option.carefulOrder
+  const at = order.indexOf(option.currentValue)
+  if (at < 0 || !option.choices.some(choice => choice.value === option.currentValue)) return null
+  const answeredElsewhere = options.some(other => other !== option && other.category === '_permissions' && (other.type === 'boolean'
+    ? other.currentValue === true
+    : other.choices.find(choice => choice.value === other.currentValue)?.risk === 'elevated'))
+  if (answeredElsewhere) return null
+  return order.slice(0, at + 1).filter(value => {
+    if (value === option.collaboration?.planValue) return false
+    if (value === option.currentValue) return true
+    const choice = option.choices.find(one => one.value === value)
+    return !!choice && !choice.disabled && !choice.risk
+  })
+}

@@ -481,6 +481,8 @@ export const sessionOptions = (state: ThreadState, catalog: Catalog): ConfigOpti
     category: '_permissions',
     label: 'Permissions',
     description: 'What the agent may touch without asking.',
+    // Configured profiles have no place in this order: their reach is their own.
+    carefulOrder: [':read-only', ':workspace', ':danger-full-access'],
     currentValue: state.permissions,
     choices: gate(
       withCurrent(
@@ -513,6 +515,8 @@ export const sessionOptions = (state: ThreadState, catalog: Catalog): ConfigOpti
     category: '_permissions',
     label: 'Approvals',
     description: 'How much the agent asks before acting.',
+    // Ask on failure and Custom are left unranked: neither is plainly more or less careful than Agent decides.
+    carefulOrder: ['untrusted', 'on-request', 'never'],
     currentValue: approvalValue,
     choices: gate(
       approvalValue === 'granular'
@@ -534,6 +538,7 @@ export const sessionOptions = (state: ThreadState, catalog: Catalog): ConfigOpti
     category: '_permissions',
     label: 'Reviewed by',
     description: 'Who answers when the agent asks for approval.',
+    carefulOrder: ['user', 'auto_review', 'guardian_subagent'],
     ...toolReviewerNotes(catalog.apps),
     currentValue: state.approvalsReviewer,
     choices: gate(withCurrent(REVIEWERS, state.approvalsReviewer), req?.allowedApprovalsReviewers),

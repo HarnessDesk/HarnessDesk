@@ -153,10 +153,10 @@ test('a phone changes a session’s Approvals through the desk’s own option ch
   assert.deepEqual((await approvals())?.choices.map(one => [one.value, one.risky ?? false]), [['ask', false], ['allow', true]])
   assert.equal((await approvals())?.value, 'allow')
   assert.deepEqual(await phoneCall(host, 'workspace/session/option', { id: created.id, optionId: HOST_APPROVALS_OPTION_ID, value: 'ask' }), {})
-  assert.equal((await approvals())?.value, 'ask', 'the desk’s own session now asks')
-  await assert.rejects(phoneCall(host, 'workspace/session/option', { id: created.id, optionId: HOST_APPROVALS_OPTION_ID, value: 'allow' }), /Choose it on the desk/)
+  assert.equal(await approvals(), undefined, 'already as careful as it goes: nothing left for a phone to offer')
+  // Refused rather than a no-op, so the desk's own session now asks.
+  await assert.rejects(phoneCall(host, 'workspace/session/option', { id: created.id, optionId: HOST_APPROVALS_OPTION_ID, value: 'allow' }), /can only be made more careful/)
   await assert.rejects(phoneCall(host, 'workspace/session/option', { id: created.id, optionId: 'model', value: 'fake-2' }), /cannot be changed from a phone/)
-  assert.equal((await approvals())?.value, 'ask')
   await assert.rejects(phoneCall(host, 'workspace/session/option', { id: `${runtime.info.id}:seat`, optionId: HOST_APPROVALS_OPTION_ID, value: 'ask' }), /not a session this desk can show/)
 })
 

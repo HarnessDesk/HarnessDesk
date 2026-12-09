@@ -14,7 +14,7 @@ export const recommendAcpOptions = (options: readonly ConfigOption[], defaultMod
     }
     // ACP's mode that skips every permission prompt is the widest grant a chat can have: it is marked high risk, so
     // the composer colours it and work the Lead starts never inherits it.
-    const marked = option.type === 'select' && option.category === 'mode' && option.choices.some(choice => choice.value === 'bypassPermissions' && choice.risk === undefined)
+    const marked = option.type === 'select' && (option.category === 'mode' || option.category === '_permissions') && option.choices.some(choice => choice.value === 'bypassPermissions' && choice.risk === undefined)
       ? { ...option, choices: option.choices.map(choice => choice.value === 'bypassPermissions' && choice.risk === undefined ? { ...choice, risk: 'high' as const } : choice) }
       : option
     return value !== undefined && refuseOptionValue(marked, value) === null ? { ...marked, recommendedValue: value } : marked

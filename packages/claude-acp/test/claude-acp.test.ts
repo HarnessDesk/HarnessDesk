@@ -9,11 +9,11 @@ import { scratch } from './scratch.js'
 import { ClaudeAcpAgent } from '@agentclientprotocol/claude-agent-acp'
 import type { CanUseTool } from '@anthropic-ai/claude-agent-sdk'
 import type { SessionNotification } from '@agentclientprotocol/sdk'
-import { HarnessDeskClaudeAgent, MANUAL_MODE_NOTE, PERMISSION_MODE_LINES, captureToolCall, captureStillHolds, recordToolCalls, recordedToolCallFor, withReadGuardAdmission, readCeilingHook, type RecordedToolCall, type ToolCallStore } from '../src/bridge.js'
+import { HarnessDeskClaudeAgent, MANUAL_MODE_NOTE, PERMISSION_MODE_LINES, PERMISSION_MODE_ORDER, captureToolCall, captureStillHolds, recordToolCalls, recordedToolCallFor, withReadGuardAdmission, readCeilingHook, type RecordedToolCall, type ToolCallStore } from '../src/bridge.js'
 
 import { AcpRuntime, type AcpAgentConfig } from '@harnessdesk/adapter-acp'
 import { describeAdapterConformance } from '@harnessdesk/adapter-testkit'
-import { wrapContext, type AgentEvent, type AgentItem, type AgentSession, type ConfigOption } from '@harnessdesk/protocol'
+import { phonePermissionValues, wrapContext, type AgentEvent, type AgentItem, type AgentSession, type ConfigOption, type SelectOption } from '@harnessdesk/protocol'
 
 import { acpSafeToolContent, withRawReadResult, classifyReplayed, commandsFor, firstPromptOf, optionsIn, storedTitle, unwrap, withFlowBoardToolProvenance, withOptions, withRealTitles, withThinkingDisplay } from '../src/index.js'
 
@@ -238,6 +238,40 @@ test('every permission mode carries one line saying what it does without asking'
     assert.ok(known.length >= 3)
     for (const choice of known) assert.equal(choice.description, PERMISSION_MODE_LINES[choice.value])
     for (const line of Object.values(PERMISSION_MODE_LINES)) assert.ok(!line.includes('\n') && line.length <= 90, line)
+  } finally {
+    await runtime.dispose()
+  }
+})
+
+// A phone may only make a session more careful. Run through the bridge's own options and the ACP adapter's mapping.
+test('the permission modes are ranked most careful first, and a phone can only move toward Manual', async () => {
+  const runtime = make()
+  await runtime.start()
+  try {
+    const session = await runtime.createSession({ cwd: WORKDIR })
+    const modeOf = () => session.options().find((option) => option.id === 'mode') as SelectOption
+    const mode = modeOf()
+    assert.deepEqual(mode.choices.map(choice => choice.value), ['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions'])
+    assert.deepEqual(mode.carefulOrder, ['default', 'acceptEdits', 'auto', 'bypassPermissions'])
+    assert.deepEqual(PERMISSION_MODE_ORDER, mode.carefulOrder)
+    assert.equal(mode.choices.find(choice => choice.value === 'bypassPermissions')?.risk, 'high')
+    assert.equal(mode.choices.find(choice => choice.value === 'auto')?.risk, 'elevated')
+    assert.equal(mode.choices.find(choice => choice.value === 'acceptEdits')?.risk, undefined)
+    // From Manual nothing wider is pickable: not Accept edits, Auto, Bypass or anything unranked such as Don't ask.
+    assert.equal(mode.currentValue, 'default')
+    assert.deepEqual(phonePermissionValues(session.options(), mode), ['default'])
+    // From Accept edits, back to Manual only.
+    await session.setOption('mode', 'acceptEdits')
+    assert.deepEqual(phonePermissionValues(session.options(), modeOf()), ['default', 'acceptEdits'])
+    // From Bypass, back to Manual or Accept edits; never Auto, whose check answers in the person's place.
+    await session.setOption('mode', 'bypassPermissions')
+    assert.deepEqual(phonePermissionValues(session.options(), modeOf()), ['default', 'acceptEdits', 'bypassPermissions'])
+    // Don't ask is unranked: from it a phone changes nothing, and it is never a target.
+    const dontAsk = { ...modeOf(), currentValue: 'dontAsk', choices: [...modeOf().choices, { value: 'dontAsk', label: "Don't ask" }] } as SelectOption
+    assert.equal(phonePermissionValues([dontAsk], dontAsk), null)
+    // While planning, nothing: leaving Plan lets the agent act.
+    await session.setOption('mode', 'plan')
+    assert.equal(phonePermissionValues(session.options(), modeOf()), null)
   } finally {
     await runtime.dispose()
   }

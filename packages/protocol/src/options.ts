@@ -122,6 +122,14 @@ export interface SelectOption extends OptionBase {
    * returns to actValue. Both controls still write this option's own id.
    */
   readonly collaboration?: { readonly planValue: string; readonly actValue: string }
+  /**
+   * The values of a permission list the adapter vouches for, from the most
+   * careful to the widest. Only these values are ranked; a choice missing
+   * here (a configured profile, a policy whose place is unclear) has none.
+   * A phone may move a session only toward the start of this list, and never
+   * touches a list without one.
+   */
+  readonly carefulOrder?: readonly string[]
 
   readonly type: 'select'
   readonly currentValue: string
@@ -253,6 +261,7 @@ export const hostApprovalsOption = (currentValue: HostApprovals, allowRefused?: 
   label: 'Approvals',
   description: 'What HarnessDesk does when the agent asks before acting.',
   recommendedValue: 'ask',
+  carefulOrder: ['ask', 'allow'],
   currentValue,
   choices: [
     { value: 'ask', label: 'Ask me' },

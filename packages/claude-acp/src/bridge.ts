@@ -96,6 +96,8 @@ export const PERMISSION_MODE_LINES: Readonly<Record<string, string>> = {
   dontAsk: 'Never asks: runs only what was allowed beforehand and refuses the rest.',
   bypassPermissions: 'Runs every edit and command without asking.',
 }
+/** Claude Code's permission modes, most careful first. */
+export const PERMISSION_MODE_ORDER: readonly string[] = ['default', 'acceptEdits', 'auto', 'bypassPermissions']
 const EFFORT_OPTION_ID = 'effort'
 const AUTOCOMPACT_OPTION_ID = 'autocompact'
 const OUTPUT_STYLE_OPTION_ID = 'output_style'
@@ -1060,6 +1062,11 @@ const decorateSessionOptions = <T extends { configOptions?: SessionConfigOption[
       return { ...option, options, category: '_permissions', _meta: { ...option._meta,
         harnessdesk: { ...option._meta?.['harnessdesk'] as Record<string, unknown>,
           collaboration: { planValue: 'plan', actValue: option.currentValue === 'plan' ? 'default' : option.currentValue },
+          // Claude Code's levels from the most careful to the widest (`SelectOption.carefulOrder`). Plan stands apart
+          // as the collaboration mode, and a level this list does not name (Don't ask) has no rank.
+          carefulOrder: PERMISSION_MODE_ORDER.filter(value => option.options.some(choice => 'value' in choice && choice.value === value)),
+          // Bypass skips every prompt; Auto has a check answer in the person's place.
+          risks: { bypassPermissions: 'high', auto: 'elevated' },
           // "Manual" reads as "asks for everything", and Claude Code's default
           // mode does not: it asks before changes, and runs the commands its
           // own list calls read-only (ls, cat, git status, and sleep) without asking.

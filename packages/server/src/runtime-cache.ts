@@ -57,6 +57,7 @@ const optionsDisplay = (options: readonly ConfigOption[]): readonly ConfigOption
   ...(entry.type === 'select' && entry.collaboration ? { collaboration: {
     planValue: entry.collaboration.planValue, actValue: entry.collaboration.actValue,
   } } : {}),
+  ...(entry.type === 'select' && Array.isArray(entry.carefulOrder) && entry.carefulOrder.every(value => typeof value === 'string') ? { carefulOrder: [...entry.carefulOrder] } : {}),
   ...(entry.confirm !== undefined ? { confirm: { title: entry.confirm.title, body: entry.confirm.body, action: entry.confirm.action, ...(entry.confirm.learnMore ? { learnMore: entry.confirm.learnMore } : {}) } } : {}),
   ...(entry.type === 'select' ? { choices: entry.choices.map(choice => ({ value: choice.value, label: choice.label,
     ...(choice.description !== undefined ? { description: choice.description } : {}),
