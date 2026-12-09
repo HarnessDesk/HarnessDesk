@@ -339,6 +339,19 @@ test('a stopped turn reaches the phone with the desk\'s Stopped line after its c
   assert.deepEqual(lines(stoppedThread({ status: 'failed', error: { code: 'network', message: 'Offline.' } })), ['Rivers carve valleys and ri'])
 })
 
+test('a stopped turn\'s fold says it stopped, never "Worked" twice (blind test round 17, P7)', () => {
+  const searching: AgentItem = { id: itemId('search'), type: 'command', command: 'rg --files src', cwd, origin: 'agent', status: 'inProgress', actions: [] }
+  const ran: AgentItem = { id: itemId('ran'), type: 'command', command: 'pnpm test', cwd, origin: 'agent', status: 'completed', actions: [], output: 'ok', exitCode: 0 }
+  const fold = (status: 'interrupted' | 'completed', items: AgentItem[]) => buildThread({
+    id, session: { id: sessionId('chat'), runtime: runtimeId('agent'), cwd, status: { type: 'idle' }, createdAt: 1, updatedAt: 1, itemsLoaded: true,
+      turns: [{ id: turnId('turn'), status, items }] } as Session,
+    running: false, project: 'project', pending: [], decided: [],
+  }, { home: null, seat: 'Agent' }).turns.find(t => t.type === 'work') as { summary: string }
+  assert.equal(fold('interrupted', [searching]).summary, 'Stopped, nothing was written')
+  assert.equal(fold('interrupted', [ran, { ...searching, id: itemId('later') }]).summary, 'Ran 1 command, then stopped')
+  assert.equal(fold('completed', [ran]).summary, 'Ran 1 command', 'a finished turn is unchanged')
+})
+
 test('only the phone thread\'s latest stopped turn says how to carry on', () => {
   const stoppedTurn = (name: string) => ({ id: turnId(name), status: 'interrupted' as const, items: [{ id: itemId(`${name}-answer`), type: 'assistantMessage' as const, text: `${name} was cut` }] })
   const result = buildThread({

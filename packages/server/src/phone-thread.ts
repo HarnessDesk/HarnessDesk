@@ -388,8 +388,11 @@ const summaryOf = (items: readonly AgentItem[], steps: readonly PhoneWorkStep[],
     proposed > 0 ? `wants to change ${plural(proposed, 'file')}` : proposals.length > 0 ? 'wants to make changes' : '',
   ].filter(Boolean)
   const text = parts.join(', ')
-  return text === '' ? 'Worked' : `${text[0]!.toUpperCase()}${text.slice(1)}`
+  return text === '' ? NOTHING_COUNTED : `${text[0]!.toUpperCase()}${text.slice(1)}`
 }
+
+/** A fold's summary when nothing it did is counted. */
+const NOTHING_COUNTED = 'Worked'
 
 /** A plan-writing tool call, read the way the desktop's fold reads one. */
 const isPlanCall = (item: AgentItem): boolean => item.type === 'toolCall' && planOf(item.args) !== null
@@ -478,6 +481,13 @@ const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: Reado
   const folded = turns.flatMap((one, index) => one.type === 'work' ? [index] : [])
   const took = turn.status === 'inProgress' || folded.length !== 1 ? null : turnElapsedMs(turn, Date.now())
   if (took !== null) turns[folded[0]!] = { ...turns[folded[0]!] as Extract<PhoneWorkTurn, { type: 'work' }>, seconds: Math.round(took / 1000) }
+  // A stopped turn's last fold says it stopped. With nothing counted it read "Worked for 18s · Worked" (blind test
+  // round 17); the desk's own fold says "Stopped after 18s · nothing was written" for the same turn.
+  const last = folded.at(-1)
+  if (last !== undefined && (turn.status === 'interrupted' || (turn.status === 'failed' && turn.error?.code === 'interrupted'))) {
+    const work = turns[last] as Extract<PhoneWorkTurn, { type: 'work' }>
+    turns[last] = { ...work, summary: work.summary === NOTHING_COUNTED ? 'Stopped, nothing was written' : `${work.summary}, then stopped` }
+  }
 
   // What the turn changed, once, at its end: the files by their project path and the size of each change.
   // A change still in flight in a running turn is not applied yet; the desk's card leaves it out by the same rule (turn-view).
