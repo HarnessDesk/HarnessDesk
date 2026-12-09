@@ -15,7 +15,7 @@ import { AcpRuntime, type AcpAgentConfig } from '@harnessdesk/adapter-acp'
 import { describeAdapterConformance } from '@harnessdesk/adapter-testkit'
 import { wrapContext, type AgentEvent, type AgentItem, type AgentSession, type ConfigOption } from '@harnessdesk/protocol'
 
-import { acpSafeToolContent, classifyReplayed, commandsFor, firstPromptOf, optionsIn, storedTitle, unwrap, withFlowBoardToolProvenance, withOptions, withRealTitles, withThinkingDisplay } from '../src/index.js'
+import { acpSafeToolContent, withRawReadResult, classifyReplayed, commandsFor, firstPromptOf, optionsIn, storedTitle, unwrap, withFlowBoardToolProvenance, withOptions, withRealTitles, withThinkingDisplay } from '../src/index.js'
 
 /**
  * claude-acp through HarnessDesk's ACP adapter, against a fake Claude Code
@@ -2057,6 +2057,62 @@ test('a stored Read of an image survives reopening', async () => {
     const image = call.result?.find((part) => part.type === 'image')
     assert.ok(image, 'the stored screenshot renders after reopening')
     assert.equal(image.url, 'data:image/png;base64,UE5HYnl0ZXM=')
+  } finally {
+    await runtime.dispose()
+  }
+})
+
+test('a finished text Read adds no placeholder block; a picture still comes through', () => {
+  type Update = Parameters<typeof withRawReadResult>[0]
+  const done = { sessionUpdate: 'tool_call_update', toolCallId: 'toolu_r', status: 'completed' } as Update
+  const text = withRawReadResult(done, '1\tconst muted = false\n') as { content?: unknown; rawOutput?: unknown }
+  assert.equal(text.content, undefined, 'a string result is no block, so it adds no content entry')
+  assert.equal(text.rawOutput, '1\tconst muted = false\n', 'the file text stays on the record')
+  assert.doesNotMatch(JSON.stringify(text), /unreadable/)
+
+  const picture = withRawReadResult(done, [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'UE5H' } }]) as { content?: unknown }
+  assert.deepEqual(picture.content, [{ type: 'content', content: { type: 'image', data: 'UE5H', mimeType: 'image/png' } }])
+
+  const shown = { ...done, content: [{ type: 'content', content: { type: 'text', text: 'shaped' } }] } as Update
+  assert.deepEqual((withRawReadResult(shown, [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'UE5H' } }]) as { content?: unknown }).content, shown.content, 'content the adapter shaped is kept')
+  assert.equal(withRawReadResult(done, undefined), done, 'no raw result, nothing to add')
+})
+
+test('a stored Read of a text file shows the file, never a placeholder', async () => {
+  const config = scratch('claude-config-')
+  const id = '5b2c3d4e-6f70-4a81-9c02-1d3e4f5a6b72'
+  storedSession(config, id, WORKDIR, [
+    said('read the sound file'),
+    {
+      type: 'assistant',
+      message: {
+        role: 'assistant',
+        content: [{ type: 'tool_use', id: 'toolu_replay_txt', name: 'Read', input: { file_path: 'src/audio.js' } }],
+      },
+    },
+    {
+      type: 'user',
+      message: {
+        role: 'user',
+        // Claude Code stores a text Read's result as a plain string, not blocks.
+        content: [{ type: 'tool_result', tool_use_id: 'toolu_replay_txt', content: '1\tconst muted = false\n' }],
+      },
+    },
+    answered('it keeps the mute flag'),
+  ])
+
+  const runtime = make({ CLAUDE_CONFIG_DIR: config })
+  await runtime.start()
+  try {
+    const session = await runtime.resumeSession(id as AgentSession['id'])
+    const turns = (await runtime.readSession(session.id)).turns
+    const call = turns
+      .flatMap((turn) => turn.items)
+      .find((item): item is Extract<AgentItem, { type: 'toolCall' }> => item.type === 'toolCall')
+    assert.ok(call, 'the stored Read is on the reopened transcript')
+    const shown = JSON.stringify(call.result ?? [])
+    assert.doesNotMatch(shown, /unreadable content/, 'a text result is never shown as unreadable')
+    assert.match(shown, /const muted = false/, 'the file text is on the row')
   } finally {
     await runtime.dispose()
   }

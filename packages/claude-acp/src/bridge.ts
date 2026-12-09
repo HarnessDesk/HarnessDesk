@@ -250,6 +250,25 @@ const safeBlock = (block: unknown): unknown => {
   }
   return { type: 'text', text: `[${typeof shaped.type === 'string' ? shaped.type : 'unknown'} content]` }
 }
+/**
+ * A finished Read, with Claude Code's own tool_result carried through: a
+ * picture or a document the adapter cannot shape arrives as raw blocks, and
+ * the record keeps the raw result whichever way it came.
+ *
+ * A text file's result is a plain string. That string is already the record
+ * (`rawOutput`, which the transcript shows), so it adds no content entry: a
+ * string is not a block, and shaping it as one put an "[unreadable content]"
+ * box above every text Read whose result came without content of its own.
+ */
+export const withRawReadResult = (
+  update: Extract<SessionNotification['update'], { sessionUpdate: 'tool_call_update' }>,
+  raw: unknown,
+): SessionNotification['update'] => {
+  if (raw === undefined || update.rawOutput !== undefined) return update
+  const hasContent = Array.isArray(update.content) && update.content.length > 0
+  const content = hasContent || !Array.isArray(raw) ? undefined : raw.map((block) => ({ type: 'content', content: safeBlock(block) }))
+  return { ...update, ...(content && content.length > 0 ? { content } : {}), rawOutput: raw } as SessionNotification['update']
+}
 export const acpSafeToolContent = (update: SessionNotification['update']): SessionNotification['update'] => {
   if (update.sessionUpdate !== 'tool_call' && update.sessionUpdate !== 'tool_call_update') return update
   const entries = (update as { content?: readonly unknown[] }).content
@@ -1256,10 +1275,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
       const update = next.update
       if (update.sessionUpdate === 'tool_call_update' && typeof update.toolCallId === 'string' && (update.status === 'completed' || update.status === 'failed')) {
         const raw = this.#rawToolResults.get(params.sessionId)?.get(update.toolCallId)
-        if (raw?.name === 'Read' && raw.content !== undefined && update.rawOutput === undefined) {
-          const content = Array.isArray(raw.content) ? raw.content.map((block) => ({ type: 'content', content: safeBlock(block) })) : [{ type: 'content', content: safeBlock(raw.content) }]
-          next = { ...params, update: { ...update, ...(Array.isArray(update.content) && update.content.length > 0 ? {} : { content }), rawOutput: raw.content } } as SessionNotification
-        }
+        if (raw?.name === 'Read') next = { ...params, update: withRawReadResult(update, raw.content) } as SessionNotification
         this.#rawToolResults.get(params.sessionId)?.delete(update.toolCallId)
       }
       if (next.update.sessionUpdate === 'config_option_update') {
