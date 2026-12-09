@@ -56,6 +56,18 @@ export interface LeftColumnRowProps {
   readonly onContextMenu?: (event: MouseEvent<HTMLDivElement>) => void
   readonly buttonProps?: Pick<ComponentProps<'button'>, 'aria-label' | 'aria-describedby' | 'onKeyDown' | 'onDragOver' | 'onDrop'>
 }
+/**
+ * The row's own hover, with what its state mark means. Pointing at a row
+ * swaps the mark for the row's ⋯ button, so the mark's own title could never
+ * be read with the pointer: the orange and blue dots had no legend anywhere
+ * (blind test round 19, G9). The row's hover now ends with the mark's.
+ */
+const rowTitle = (props: LeftColumnRowProps): string => {
+  const own = props.title ?? props.label
+  const mark = props.trailing?.kind === 'mark' ? props.trailing.title ?? props.trailing.label : null
+  return mark && mark !== own ? `${own}\n${mark}` : own
+}
+
 export const LeftColumnRow = forwardRef<HTMLButtonElement, LeftColumnRowProps>((props, ref) =>
   <div data-left-row data-multi-selected={props.multiSelected ? '' : undefined} data-left-disclosable={props.disclosure ? '' : undefined} data-left-prefix={props.trailing?.kind === 'mark' && props.trailing.prefix ? '' : undefined} data-left-nested={props.nested ? '' : undefined} data-left-tree={props.tree ? '' : undefined} data-letter={props.tree?.letter ?? undefined} data-left-project={props.project ? '' : undefined} data-insert={props.insertion} data-current={props.current ? '' : undefined} data-dragging={props.dragging ? '' : undefined} className={styles.row} onContextMenu={props.onContextMenu}>
     <SidebarMenuButton data-draggable={props.project ? '' : undefined} ref={ref} className={styles.button}
@@ -63,7 +75,7 @@ export const LeftColumnRow = forwardRef<HTMLButtonElement, LeftColumnRowProps>((
       label={props.tree ? <span className={styles.treeLabel}><span className={styles.treeIcon}>{props.icon}</span><span className={styles.treeName}>{props.label}</span></span> : props.disclosure ? <span data-left-fold-name className={styles.foldName}>{props.label}</span> : props.expanded === undefined ? props.label : <><span data-left-fold-name className={styles.foldName}>{props.label}</span><DisclosureChevron open={props.expanded} size="xs" className={styles.disclosure} /></>}
       labelEnd={props.trailing?.kind === 'mark' && props.trailing.prefix ? <Text role="meta" numeric data-left-mark-prefix className={styles.markPrefix}>{props.trailing.prefix}</Text> : undefined}
       icon={props.tree ? props.tree.expanded === undefined ? <span aria-hidden="true" /> : <DisclosureChevron open={props.tree.expanded} size="xs" /> : props.expanded === undefined ? props.icon ?? <span aria-hidden="true" /> : undefined} isActive={props.selected}
-      title={props.title ?? props.label} disabled={props.disabled}
+      title={rowTitle(props)} disabled={props.disabled}
       aria-pressed={props.multiSelected === undefined ? undefined : props.multiSelected}
       aria-current={props.selected ? 'page' : undefined} aria-expanded={props.disclosure?.open ?? (props.tree ? props.tree.expanded : props.expanded)}
       aria-label={props.label} onClick={props.onClick} onDoubleClick={props.onDoubleClick} {...props.buttonProps} />
