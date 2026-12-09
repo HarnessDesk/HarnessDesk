@@ -204,7 +204,8 @@
         },
         "live": {
           "folded": [
-            "agent"
+            "agent",
+            "more"
           ],
           "tight": []
         }
@@ -222,7 +223,9 @@
       ]
     },
     "live": {
-      "folded": [],
+      "folded": [
+        "more"
+      ],
       "tight": []
     },
     "overrides": {
@@ -230,6 +233,21 @@
         "draft": {
           "folded": [],
           "tight": []
+        },
+        "live": {
+          "folded": [],
+          "tight": []
+        }
+      },
+      "Assistant B": {
+        "draft": {
+          "folded": [
+            "more",
+            "context"
+          ],
+          "tight": [
+            "more"
+          ]
         },
         "live": {
           "folded": [],

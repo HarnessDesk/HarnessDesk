@@ -7433,7 +7433,9 @@ looking for Manual opened Collaboration mode first. The split now leaves the
 note with Permissions, Act and Plan each say on hover what they mean, and the
 mode chip's name and hover open on "Collaboration mode:" the way the
 permission chip's open on "Permissions:". No visible words were added; the
-chips keep their one-word values.
+chips keep their one-word values. *(Reversed for the permission chip on
+2026-12-09: see "The permission chip says Permissions while the row has
+room".)*
 
 ## A phone's Use apps switch turns the computer's switch on, for that phone only — 2026-12-09
 
@@ -7491,3 +7493,12 @@ somewhere says so in that control's own line.
 - **Said as a fact, with the step on it.** The `ready` state draws as a `ComposerNotice`: "1 commit is not in main yet.", the merge icon in the tile, **Merge into main** as the action, **Bring main in first** beside it when main has moved, and the × in place of **Not now** (the same dismissal, held until new work). The other states keep `DecisionNotice`.
 - **Still where the work is.** It stays over the composer of the conversation that made the commit rather than moving to the git control or the side panel, which the 2026-11-22 choice of the conversation carrying it already settled.
 - **Rejected:** showing nothing until the person opens a git surface — the work would sit unmerged with nothing to say so, which is what #2342 fixed.
+
+## The permission chip says Permissions while the row has room — 2026-12-09
+
+*Blind UX round 22.* Round 18 put "Permissions:" in the chip's hover and accessible name and left the visible chip at its value. A round-22 tester still had to try the neighbouring **Act** chip first, and scored finding the permission setting 3 of 5 because the shield chip read only **Auto**. A hover does not help someone who does not yet know which chip to hover.
+
+- **A kind word, quieter than the value.** The chip reads **Permissions** in the muted ink, then its value in the row ink: "Permissions Auto". The accessible name already said this, so the word is `aria-hidden` and the name is unchanged.
+- **Through the fold system, not beside it.** The word is a `fitted` stage of the permissions track, measured as the model's kept place is: the stepper records the chip's width without the word and, once fitted, keeps the whole width as last read, so the row does not flicker across the threshold.
+- **Its place in the order.** In a conversation More's word goes first and the kind word next, ahead of the agent's name; a folded More keeps its mark, hover and name, which the 2026-12-09 fold entry already counted as losing only a word. In a new conversation More and context fold first, as before, and then the kind word, so the agent's name — the choice being made there — is untouched. `composer-slot-record.json` records the one change: at the full composer width a conversation's More now folds to its mark when the kind word would not otherwise fit.
+- **Only Permissions.** The collaboration chip keeps its one word; nobody has yet failed to find it.

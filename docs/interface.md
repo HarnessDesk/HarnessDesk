@@ -1522,6 +1522,9 @@ in [extending.md](extending.md).
   runtime without collaboration modes has no collaboration control. Draft picks
   retain their selected label while the toolbar has room. Model and effort
   take their natural content width; actual toolbar overflow folds the label.
+  At rest the Permissions chip leads its value with the quieter word
+  **Permissions** ("Permissions Auto"); that word is the first thing the row
+  gives back after More's word, before any other chip loses its name.
   Overflow folds in stages: in a conversation the agent, More and context
   chips each give up their name, then their chevron; then the mode, which
   says how the agent works (a single mode keeps its mark, never nothing),

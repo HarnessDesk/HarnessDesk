@@ -13,7 +13,8 @@ test('permission modes keep their chosen label in draft and live composers', asy
     await expect(composer.getByText('This runtime has no permission setting', { exact: true })).toHaveCount(0)
     await expect(composer.locator('[title="This runtime has no permission setting"]')).toHaveCount(0)
     await expect(composer.locator('[data-composer-track="permissions"]')).toHaveCount(1)
-    const label = composer.locator('[data-composer-track="permissions"] [data-slot="text"]')
+    // The value, not the quieter kind word that leads it while there is room.
+    const label = composer.locator('[data-composer-track="permissions"] [data-slot="text"][data-role="row"]')
     await expect(label).toHaveText('Accept edits')
     await expect(label).toBeVisible()
     await expect(composer.getByRole('button', { name: 'Collaboration mode: Act' })).toBeVisible()

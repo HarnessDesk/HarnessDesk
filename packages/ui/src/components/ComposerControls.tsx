@@ -104,9 +104,16 @@ const Chevron = ({ size = 11 }: { size?: number }) => <ChevronIcon size={size} s
  * lose their chevrons too. Then the facts a person checks before sending give
  * up theirs: how the agent works (mode), what it may do, and which model
  * reads the message. Model is always last.
+ *
+ * The permission chip's kind word sits just above More's: at rest the chip
+ * reads "Permissions Auto", since "Auto" alone did not say which setting it
+ * was (blind tests rounds 18 and 22). More gives up its word first — its
+ * mark keeps its hover and name, and every menu it holds is one click away —
+ * then the kind word goes, before any other chip loses its name.
  */
 const FOLD_STAGES = [
-  ['agent', 'folded'], ['more', 'folded'], ['context', 'folded'],
+  ['more', 'folded'], ['permissions', 'fitted'],
+  ['agent', 'folded'], ['context', 'folded'],
   ['agent', 'tight'], ['more', 'tight'], ['context', 'tight'],
   ['mode', 'folded'], ['mode', 'tight'],
   ['permissions', 'folded'], ['model', 'folded'],
@@ -117,10 +124,10 @@ const FOLD_STAGES = [
  * the conversation is about to be started with — and a coloured mark alone
  * did not say which it was, so its name stays until only the model's is
  * left. In a conversation the agent is already decided, and its name goes
- * first.
+ * as soon as More's word and the permission kind word have.
  */
 const DRAFT_FOLD_STAGES = [
-  ['more', 'folded'], ['context', 'folded'],
+  ['more', 'folded'], ['context', 'folded'], ['permissions', 'fitted'],
   ['more', 'tight'], ['context', 'tight'],
   ['mode', 'folded'], ['mode', 'tight'],
   // The model's spare place for longer names goes before the agent's name.
@@ -183,6 +190,23 @@ const toolbarStepper = (toolbar: HTMLElement): ((width: number) => ToolbarStep) 
         width -= Math.max(0, word.getBoundingClientRect().width - floor)
     }
     track.style.flexShrink = previousShrink
+    if (trackName === 'permissions') {
+      // What the chip takes with its value alone, without the kind word and
+      // the gap before the value. A fitted track measures only that; its
+      // whole width stays as last read, as the model's does.
+      if (track.hasAttribute('data-fitted')) {
+        measuredWidths.set('permissions-fitted', width)
+        continue
+      }
+      const kind = track.querySelector<HTMLElement>('[data-composer-kind]')
+      if (kind) {
+        const value = kind.nextElementSibling?.getBoundingClientRect()
+        const start = kind.getBoundingClientRect().left
+        measuredWidths.set('permissions-fitted', Math.max(0, width - ((value ? value.left : kind.getBoundingClientRect().right) - start)))
+      } else {
+        measuredWidths.set('permissions-fitted', width)
+      }
+    }
     if (trackName === 'model') {
       // What the model's words take, without the place kept for longer names.
       // A fitted track measures only that; its full place stays as last read.
@@ -542,7 +566,7 @@ export const PermissionControl = () => {
   const key = useSessionKey()
   const runtime = useRuntime()?.id
   const snapshot = useSnapshot()
-  const { ref, folded, tight } = useNarrowToolbar('permissions')
+  const { ref, folded, tight, fitted } = useNarrowToolbar('permissions')
   const all = useComposerOptions()
   const slots = optionsBySlot(all)
   const options = slots.permissions
@@ -593,7 +617,7 @@ export const PermissionControl = () => {
     : current && current !== 'Permissions' ? `Permissions: ${current} — what the runtime may do` : 'Permissions: what the runtime may do'
 
   return (
-    <OptionTrack name="permissions" folded={folded} tight={tight} contentSized={!folded && !tight}>
+    <OptionTrack name="permissions" folded={folded} tight={tight} contentSized={!folded && !tight} fitted={fitted}>
       <InToolbar refer={ref}>
         <OptionPopover
           fullWidth
@@ -607,6 +631,9 @@ export const PermissionControl = () => {
             <>
               {(!tight || stale.length === 0) && shieldFor(tone)}
               {stale.length > 0 && <DefaultWarning />}
+              {/* The setting's kind, quieter than its value, while the row has room
+                  for it; the accessible name already opens on it. */}
+              {!folded && !fitted && current && current !== 'Permissions' && <Text role="muted" aria-hidden data-composer-kind="">Permissions</Text>}
               {!folded && <Text role="row" className="truncate">{current}</Text>}
               {!tight && <Chevron />}
             </>
