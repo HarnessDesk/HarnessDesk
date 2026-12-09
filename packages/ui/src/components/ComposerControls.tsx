@@ -665,6 +665,8 @@ export const ModelControl = () => {
   const agentName = useRuntime()?.presentation.name
   const slots = optionsBySlot(all)
   const stale = useStaleDefaults('model')
+  // A model picked from the catalogue while this folder's list is still being read (below).
+  const [earlyPick, setEarlyPick] = useState<string | null>(null)
   const models = slots.model.filter((option) => option.category === 'model')
   const levels = slots.model.filter((option) => option.category === 'thought_level')
   // A faster lane for the model — chosen here, beside what it speeds up, and
@@ -705,7 +707,13 @@ export const ModelControl = () => {
   // so a menu opened while waiting stays open when the list arrives.
   if (!model && !all && !session && stale.length === 0 && snapshot.health?.state !== 'unavailable') {
     const saved = Object.values(snapshot.draftValues ?? {})
-    const known = (snapshot.models ?? []).find((one) => saved.includes(one.id))
+    const known = (snapshot.models ?? []).find((one) => one.id === earlyPick) ?? (snapshot.models ?? []).find((one) => saved.includes(one.id))
+    // Reading this folder's list opens a conversation on the agent, which can
+    // take seconds (blind test round 18). The catalogue the desk already holds
+    // is offered meanwhile, so a pick need not wait for it: it goes through the
+    // same draft pick as the loaded menu and applies when the list arrives.
+    // Nothing is marked as the default — that is this folder's answer to give.
+    const early = earlyPick === null ? (snapshot.models ?? []).filter((one) => !hidden.includes(one.id)) : []
     const waitingFor = !snapshot.health || snapshot.health.state === 'starting'
       ? `${agentName ?? 'The runtime'} is starting. Its models appear here when it is ready.`
       : `Reading the models ${agentName ?? 'the runtime'} offers…`
@@ -729,6 +737,15 @@ export const ModelControl = () => {
             {(close) => (
               <Menu close={close}>
                 <MenuNote>{waitingFor}</MenuNote>
+                {early.map((one) => (
+                  <MenuItem
+                    key={one.id}
+                    icon={<ModelMark model={`${one.id} ${one.displayName}`} agent={agent} size={14} />}
+                    label={one.displayName}
+                    title="Applies to the next conversation once the list for this folder arrives."
+                    onSelect={() => { setEarlyPick(one.id); void store.setOption('model', one.id) }}
+                  />
+                ))}
                 {runtime && (
                   <MenuItem
                     icon={<SlidersIcon size={14} />}

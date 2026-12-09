@@ -300,6 +300,27 @@ it('names no guessed default while a new conversation waits for its agent, and o
   expect(after.textContent).toContain('Small model')
 })
 
+// Blind test round 18: reading a folder's list can take seconds, so the catalogue the desk holds is
+// offered meanwhile; a pick goes through the draft setter and names itself, with no default marked.
+it('offers the known models while the folder’s list is read, and a pick does not wait for it', async () => {
+  const setOption = vi.fn(async () => {})
+  const state = { ...snapshot(), health: { state: 'ready' }, hiddenModels: { 'agent-one': ['hidden'] }, models: [
+    { id: 'small', displayName: 'Small model', reasoningLevels: [], supportsImages: false },
+    { id: 'large', displayName: 'Large model', reasoningLevels: [], supportsImages: false, isDefault: true },
+    { id: 'hidden', displayName: 'Hidden model', reasoningLevels: [], supportsImages: false },
+  ] } as AppSnapshot
+  const store = { subscribe: () => () => {}, getSnapshot: () => state, setOption } as unknown as AppStore
+  act(() => root.render(<StoreProvider store={store}><ModelControl /></StoreProvider>))
+  const trigger = container.querySelector<HTMLButtonElement>('[data-composer-track="model"] button')!
+  await act(async () => { trigger.click() })
+  const rows = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+  expect(rows.map((row) => row.textContent)).toEqual(['Small model', 'Large model', 'Manage models…'])
+  expect(document.body.textContent).not.toContain('Default')
+  await act(async () => { rows[0]!.click() })
+  expect(setOption).toHaveBeenCalledWith('model', 'small')
+  expect(container.querySelector('[data-composer-track="model"] button')!.textContent).toContain('Small model')
+})
+
 it('names a saved pick over the default while waiting', () => {
   draw(false, {
     health: { state: 'ready' },
