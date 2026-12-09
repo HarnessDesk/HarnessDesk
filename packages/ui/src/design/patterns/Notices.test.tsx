@@ -1,4 +1,4 @@
-import { act } from 'react'
+import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
@@ -500,4 +500,19 @@ it('a result with Undo stays long enough to be reached, with a ×, unless it nam
   expect(ACTION_TOAST_MS).toBe(10_000)
   showToast({ tone: 'info', title: 'Done' })
   expect(toast).toHaveBeenLastCalledWith('Done', {})
+})
+
+it('a result can say where the thing went, as a link at the end of its body that closes the toast (round 19, G14)', () => {
+  toast.mockClear()
+  const open = vi.fn()
+  showToast({ id: 'archived-1', tone: 'info', title: 'Archived "Greeting test".', body: 'It is in', action: { label: 'Undo', onSelect: () => {} }, place: { label: 'Settings › Archive', onSelect: open } })
+  const options = toast.mock.lastCall![1] as { id: string; action: { label: string }; description: ReactNode }
+  expect(options.id).toBe('archived-1')
+  expect(options.action.label).toBe('Undo')
+  act(() => root.render(<>{options.description}</>))
+  expect(host.textContent).toBe('It is in Settings › Archive')
+  const link = host.querySelector<HTMLButtonElement>('[data-slot="toast-place"]')!
+  act(() => link.click())
+  expect(open).toHaveBeenCalledOnce()
+  expect(toast.dismiss).toHaveBeenCalledWith('archived-1')
 })

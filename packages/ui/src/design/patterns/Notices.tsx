@@ -108,6 +108,13 @@ export type NoticeMessage = {
   readonly title: ReactNode
   readonly body?: ReactNode
   readonly action?: NoticeAct
+  /**
+   * Where the thing it reports went, as a link at the end of the body
+   * ("Archived. It is in **Settings › Archive**."). A place to go, not a
+   * second button: a toast with two buttons is a dialog that moves. Only a
+   * toast draws it.
+   */
+  readonly place?: NoticeAct
   /** When it was raised, for the inbox's time column. */
   readonly at?: number
   /** Only the inbox keeps read state. */
@@ -798,14 +805,18 @@ export const showToast = (
   message: Omit<NoticeMessage, 'id'> & { id?: string },
   how: { readonly persist?: boolean; readonly stay?: boolean; readonly expiresAt?: number } = {},
 ): void => {
+  const key = message.id ?? `toast-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+  const place = message.place
+  const body = place ? <>{message.body}{message.body ? ' ' : null}<Button variant="link" size="inline-link" data-slot="toast-place"
+    onClick={() => { place.onSelect(); toast.dismiss(key) }}>{place.label}</Button></> : message.body
   const options = {
-    ...(message.id ? { id: message.id } : {}),
+    ...(message.id || place ? { id: key } : {}),
     ...(how.expiresAt === undefined ? {} : { duration: Math.max(0, how.expiresAt - Date.now()) }),
     // A failure stays long enough to be read and can be closed at once; it is
     // kept in the inbox, so leaving is not losing it.
     ...(message.action && !how.persist && how.expiresAt === undefined ? { duration: ACTION_TOAST_MS, closeButton: true } : {}),
     ...(how.persist ? { duration: how.stay ? Number.POSITIVE_INFINITY : FAILURE_TOAST_MS, closeButton: true } : {}),
-    ...(message.body ? { description: message.body } : {}),
+    ...(body ? { description: body } : {}),
     ...(message.action ? { action: { label: message.action.label, onClick: message.action.onSelect } } : {}),
   }
   const id = message.tone === 'danger' ? toast.error(message.title, options)

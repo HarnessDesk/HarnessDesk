@@ -158,6 +158,18 @@ it('archives, unarchives, renames and deletes with only their action request', a
   expect(request.mock.calls.map(([method]: readonly unknown[]) => method)).toEqual(['session/setTitle', 'session/archive', 'session/archive', 'session/delete'])
 })
 
+it('says where an archived conversation went, with Undo and a link there (round 19, G14)', async () => {
+  change([row('one')])
+  await store.archiveSession(sessionId('one'), runtime, 'Greeting test')
+  const notice = store.getSnapshot().notices.at(-1)!
+  expect(notice.message).toBe('Archived "Greeting test".')
+  expect(notice.action?.label).toBe('Undo')
+  expect(`${notice.place?.text} ${notice.place?.label}`).toBe('It is in Settings › Archive')
+  const open = vi.spyOn(store, 'openDestination').mockImplementation(() => {})
+  notice.place!.run()
+  expect(open).toHaveBeenCalledWith({ kind: 'settings', route: { kind: 'section', section: 'archive', focus: null } })
+})
+
 it('does not schedule list reloads from title or turn events', async () => {
   vi.useFakeTimers()
   try {

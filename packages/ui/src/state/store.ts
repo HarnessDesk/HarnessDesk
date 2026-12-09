@@ -5747,9 +5747,16 @@ export class AppStore {
         const drafted = left !== undefined && left.view.kind === 'conversation' && !sessionOf(left)
         if (wasFocused && drafted && this.#snapshot.workspace?.repo?.worktree) this.newProjectDraft()
       }
+      // And says where it went, with the way there: the row just leaves the
+      // list, and a person who did not see the toast's Undo could not tell
+      // where the conversation had gone (blind test round 19, G14).
       this.resultNotice('info', [label ? `Archived "${label}".` : 'Archived.', result?.warning].filter(Boolean).join(' '), {
         label: 'Undo',
         run: () => void this.unarchiveSession(id, owner),
+      }, {
+        text: 'It is in',
+        label: 'Settings › Archive',
+        run: () => this.openDestination({ kind: 'settings', route: { kind: 'section', section: 'archive', focus: null } }),
       })
     } catch (error) {
       this.resultNotice('error', describe(error))
@@ -11803,7 +11810,7 @@ export class AppStore {
     this.resultNotice(level, message, action)
   }
 
-  resultNotice(level: NoticeLevel, message: string, action?: NoticeAction): void {
+  resultNotice(level: NoticeLevel, message: string, action?: NoticeAction, place?: Notice['place']): void {
     // The same failure often reaches us twice — once as the turn's error and
     // once as the runtime's error notification. One toast is information;
     // two identical toasts is a bug report about the toasts. A toast that
@@ -11828,6 +11835,7 @@ export class AppStore {
       message,
       at: now,
       ...(action ? { action } : {}),
+      ...(place ? { place } : {}),
     }
     this.#patch({ notices: [...this.#snapshot.notices.slice(-4), notice] })
   }

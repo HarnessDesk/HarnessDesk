@@ -907,6 +907,8 @@ alone. Both are one click, followed by a toast with Undo. Remove's toast lasts
 about eight seconds; its body is kept during that window, then dropped. A running
 conversation is stopped before removal. The Remove tooltip says whether the
 runtime keeps its own copy or HarnessDesk holds the only readable record.
+Archive's toast also says where the conversation went, **It is in Settings ›
+Archive**, as a link that opens that page; a place to go, not a second button.
 
 Delete everywhere is a secondary, separated item. It is enabled only when the
 runtime can move its files to the Trash. The confirmation names the conversation,

@@ -205,6 +205,8 @@ export interface Notice {
    * toast expires.
    */
   readonly action?: NoticeAction
+  /** Where what it reports went: a sentence, then a link to that place, after the message. */
+  readonly place?: { readonly text: string; readonly label: string; readonly run: () => void }
 }
 
 export interface NoticeAction {
