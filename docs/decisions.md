@@ -7246,29 +7246,80 @@ its own folder, the caller's and then the repositories its project links outside
 it; one that does not is told nothing. The host judges which of the folders the
 agent reports it gave (`projectRoots`).
 
-One rule decides every open: **the host decides what the agent is told, and a
-missing list means leave it.** An adapter sends the folders the host states and
-nothing of its own. A list that is present is what the agent holds from then on,
-empty where the host named folders and none lies beyond the working folder; no
-list leaves the agent holding what it holds. A read of a conversation, and the
-load a branch is made from, name no folders, so neither changes what an agent
-holds.
+Two kinds of agent take them, and they differ in what an open that names no
+folders does. One that keeps what it was given (a Codex thread) goes on holding
+it. One that holds only the folders it is told
+(`capabilities.workspaceRootsOnlyTold`, which the ACP adapter says of any agent
+that takes a list, the Cursor bridge among them) does not, and ACP says so of
+`session/load` and `session/resume`, and of `session/fork` in the same words:
+"When omitted or empty, no additional roots are activated. When non-empty, this
+is the complete resulting additional-root list for the loaded session."
 
-- **Opened again, or branched:** the links as they stand now, with the folders
-  the agent holds that the host did not give. Folders a caller named are passed
-  as they came on a reopen; a branch of such a conversation is told the links
-  alone, where there are any, so an agent that replaces folders may drop them.
-- **A Seat, or a conversation of a Team:** given nothing, nothing taken; the
-  folders it holds stay. A branch is judged by its source.
-- **A conversation started under a route, as an ephemeral run, with a ceiling,
-  attachments, runtime servers or an environment, or with folders its caller
-  asked for:** reopened with nothing given and nothing taken, so the folders it
-  holds stay. A branch of one is a new conversation, told the links alone where
-  there are any.
-- **What cannot be read:** a link that does not answer in time is left out of
-  what the agent is told (one that replaces its folders loses it for that
-  open), and nothing is taken back for it; the conversation still opens. The
-  same holds while the project's links have not been read to the end.
+So for such an agent the rule is one sentence: **the host states the complete
+list at every open, and a list is never left out.** A read of a conversation,
+which loads it where there is no other way to read one, the resume that follows,
+and a branch, with the load of the conversation it is made from, each carry the
+complete list, `[]` where the conversation holds nothing beyond its working
+folder. Leaving a conversation as it is is not something such an agent can be
+asked, so the host does not try: it says what the conversation holds, every
+time. The adapter sends what the host states and, for an agent that declared
+`sessionCapabilities.additionalDirectories`, `[]` where it states none, never an
+omitted field; an agent that did not declare it is sent nothing.
+
+What the list is:
+
+- **An ordinary conversation:** the links its project has now, read as a
+  creation reads them, with the folders it holds that a person kept (not one the
+  host remembers giving, and not one the project still links). A repository
+  unlinked since is taken back by leaving it out, and one linked since is given.
+- **A Seat, or a conversation of a Team, and one started under a route, as an
+  ephemeral run, with a ceiling, attachments, runtime servers or an environment,
+  or with folders its caller asked for (a restricted one):** what the host
+  knows it holds, which is what its agent was last told, as its handle reports
+  it. The project says nothing of what a caller or a Team chose, so the host
+  gives such a conversation nothing and takes nothing from it. A branch of a
+  restricted conversation is restricted as it is.
+- **Folders a caller names** when it reopens or branches a conversation are the
+  list, as they came, and nothing is added to them.
+- **A branch** is told its own list, as a new conversation is, and the load of
+  its source, where the source is not open, the source's: they are not the same
+  when the branch is made in another folder.
+- **What cannot be read:** where the project's links have not been read to the
+  end, because a volume does not answer in time, what could be read is told with
+  everything the conversation held, so that nothing is taken for what the disk
+  would not say. The conversation still opens.
+
+A window opens a conversation by reading it and then resuming it. The read loads
+it with the list, so the agent holds the folders from that first load. The
+resume that would state the same list, in any order, takes the read's handle
+over, so that opening a conversation is one load. A resume that would state
+another, a repository linked or unlinked between the two, lets the handle go
+while it is idle and loads the conversation again with the list it names, which
+replaces the read's. A second window open reads and states again, and is one
+load as well. A conversation the host holds open is not loaded again to be
+branched.
+
+The handle an agent's open answers with reports what the agent was last sent,
+and nothing it was not: the working folder, then each of the others once. So the
+settings a window reads, the check that decides whether another agent can take
+the conversation over, and the check on the first message of a conversation
+another agent took over, which holds the agent to the folders the switch showed
+to be the project's, say only folders the agent holds. Which of them the host
+gave stays its judgement of exactly those folders (`projectRoots`), and a folder
+the handle names is not the project's until that judgement says so.
+
+What the host cannot tell is bounded by one rule, **fewer folders, never more.**
+It saves nothing of what an agent was told except whether a caller asked for
+folders (the restricted mark), so after a host restart:
+
+- an ordinary conversation is told what its project links, which is what it was
+  given. A folder a person kept beyond that is not told, since nothing holds it
+  now: a narrowing the person undoes by adding the folder again;
+- a Seat's, a Team's or a restricted conversation is told its working folder
+  alone. The host has no word of what it held, and the project's links are not
+  its to give. It holds the folder alone until it is given others;
+- where the project cannot be read to the end, only what could be read of it is
+  told, since nothing is known of what the conversation held to add to it.
 
 A repository that holds the project's own folder, a home folder of dotfiles or a
 monorepo the project is one folder of, is refused when the link is saved. It lies
@@ -7283,63 +7334,25 @@ saved, and not the conversation's: a conversation working inside a linked
 repository (`web/src`, say, of a project that links `web`) is still given that
 repository, which holds its working folder and is not the project.
 
-Where the project links none now, an agent that keeps what it held would keep
-every repository ever given it, so it is told what it holds less what the host
-gave: a link saved under any project whose links were ever decided, open or
-closed, or a folder the host remembers giving this conversation (`rootsGiven`),
-by spelling, then by where it leads. A folder the disk will not place, or one
-not spelled absolutely, stays; nothing is sent unless something is taken away.
+An agent that keeps what it was given is handled as it was. A read of a
+conversation names no folders, since a thread is read without being opened. A
+reopen or a branch states the links as they stand now with the folders the agent
+holds that the host did not give; a list it is not sent leaves what it holds,
+which is what such an agent does with none, so where the host has nothing to
+state the agent is left as it is. A Seat's, a Team's and a restricted
+conversation is reopened with nothing given and nothing taken, and a branch of a
+restricted one is told the links alone where there are any.
 
-A window opens a conversation by reading it and then resuming it, and the read
-loads it naming no folders. A resume that states folders loads it again, naming
-them, since the handle the read loaded was told none; a resume that states none
-takes that handle over, so opening a conversation is one load, as it was before
-folders were stated at all.
+Where the project links none now, such an agent would keep every repository ever
+given it, so it is told what it holds less what the host gave: a link saved
+under any project whose links were ever decided, open or closed, or a folder
+the host remembers giving this conversation (`rootsGiven`), by spelling, then
+by where it leads. A folder the disk will not place, or one not spelled
+absolutely, stays; nothing is sent unless something is taken away. A link that
+does not answer in time is left out of what the agent is told, and nothing is
+taken back for it.
 
-So that a conversation whose project has not changed is not loaded twice at
-every open, the host keeps, for each conversation of an agent that holds only the
-folders it is told (below), the list it last stated to the agent (`rootsStated`).
-It is memory of this host session and nothing is saved. It is recorded when the
-open that stated the list attaches, and only if the handle the agent answered
-with reports that it holds that list: an open the agent refused, or that was
-given up, has told it nothing, and an agent whose handle does not say what it
-holds is stated to as before. When the list the host would state is the one on
-record, in any order, it states nothing, and the window's resume takes the
-read's handle over: one load. A list that differs, a repository linked or
-unlinked since, is stated and loads the conversation once more, and it is the
-record from then on, so the open after that is one load again. What a caller
-names when it reopens a conversation is what the agent was told, and is recorded
-as it came. A branch is another conversation and is stated to as one, and
-creating a conversation records nothing. The same open retracts from what the
-host remembers giving (`rootsGiven`) whatever the list no longer holds, so a
-project that lost its links is not taken from at every open after. After a host
-restart there is no record, so the first open states once, as the restart rule
-below says. Closing a conversation on the desk leaves the record, as an agent
-that keeps running keeps what it was told. The agent saying it no longer has the
-conversation (`session/detached`), or its process going away or restarting,
-clears it: nothing says how much of what it was told it keeps across that, so the
-next open states again, as it does for a conversation that was never stated to.
-The record is cleared as well when a list is about to be handed over, before the
-open, and written again only when that open's handle attaches. From the moment
-the agent is handed a list, what it holds is not what was recorded, whether it
-takes the list, refuses it, or the open is given up, so an open that never
-attaches leaves no record and the next one states again.
-
-The handle a window takes over was loaded naming none, so it reports none beyond
-its working folder though the agent holds what it was told. The host lays the
-recorded folders over a handle that names none, as the agent reports them when it
-has been told them: the working folder, then each of the others once. What the
-conversation says of its folders is then the same after the second open as after
-the first: in the settings a window reads, in a body rebuilt from a stored one,
-in the check that decides whether another agent can take the conversation over,
-and in the check on the first message of a conversation another agent took over,
-which holds the agent to the folders the switch showed to be the project's. A
-handle that names folders is its own word and is left as it is. The record is a
-list of folders and not an attestation: which of them the host gave stays its
-judgement of exactly those folders (`projectRoots`), and a folder the record
-names is not the project's until that judgement says so.
-
-What the host cannot tell:
+What it cannot tell, for such an agent:
 
 - **After a restart** it knows neither what the agent holds nor what it gave.
   With links, the first reopen states the derivation alone, so an agent that
@@ -7349,25 +7362,26 @@ What the host cannot tell:
   limit for an agent that may hold folders the person added through its own
   settings, which the host cannot tell from the ones it gave (Codex), and it is
   unchanged.
-- **An agent that holds only the folders it is told**
-  (`capabilities.workspaceRootsOnlyTold`, which the ACP adapter says of any agent
-  that takes a list, the Cursor bridge among them) holds none of its own, so the
-  host can take a repository back at the first reopen after a restart. Where the
-  host has not held the conversation open since it started, and it is no Seat's
-  or Team's and not restricted, and its project was read to the end and links
-  none, or fewer than the agent may hold, and its working folder lies in a
-  project whose links were ever decided, open or closed, the host states the
-  working folder alone. The adapter sends an empty list and the Cursor bridge
-  drops the `--add-dir` it saved. Anywhere else it states nothing: a folder that
-  is in no such project, which is nearly every conversation, is opened as it
-  always was. A folder a caller named when it reopened a conversation goes with
-  the rest, unless the caller names it again; one named when it was created does
-  not, as such a conversation is restricted.
 - **A folder it gave, added back by hand,** goes at the next reopen, and **one
   unlinked before its first judgement** stays. **What the agent holds** is what
   it last said to the host.
 
-Rule: the host decides, and a missing list means leave it. It takes back only a
-folder that is a saved link or one it remembers giving, and, from an agent that
-holds only what it is told, what it held before a restart in a project it may
-have given from; any other folder is the person's.
+The Cursor bridge follows the same sentence. A load or resume that names folders
+runs the CLI with one `--add-dir` for each, and one that names none runs it with
+none, however the chat was opened before. It keeps nothing of an earlier open: a
+list the index once held for a chat is not read.
+
+Three things from the first version of this rule are gone, because each rested on
+an agent holding what it was told across a load that names none, which ACP says
+it does not: the rule that a missing list leaves an ACP agent as it is, the
+host's memory of the list it last stated, which stated nothing when the list was
+the same, and the bridge's fallback to the folders a chat was last opened with.
+Opening a conversation is one load because the read states what the resume
+will, and not because the resume states nothing.
+
+Rule: for an agent that holds only the folders it is told, the host states the
+complete list at every read, reopen and branch, `[]` for none, and never relies
+on the agent keeping what it held. For an agent that keeps what it was given, a
+list it is not sent leaves what it holds. The host takes back only a folder that
+is a saved link or one it remembers giving; any other folder is the person's,
+and what it cannot tell it does not give: fewer folders, never more.

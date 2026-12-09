@@ -461,23 +461,24 @@ sample.
   adapter sends `runtimeWorkspaceRoots` on create, resume and fork; the ACP
   adapter sends `additionalDirectories` on new, load, resume and fork, to an
   agent that declared `sessionCapabilities.additionalDirectories` and to no
-  other, and sends an empty list when roots were named but none lies beyond
-  the working folder, which retracts earlier ones. The adapter sends only what
-  the host states: no list leaves the agent as it is. It says an agent holds
-  only the folders it is told (`workspaceRootsOnlyTold`), so after a restart the
-  host can state the working folder alone and take back a repository unlinked
-  meanwhile. It also keeps, for the host session, the list it last stated to such
-  an agent once the open attached (`SessionRecord.rootsStated`), and states
-  nothing where the list it would state is that one, so a window's read and
-  resume of an unchanged conversation load it once. The record is cleared when a
-  list is about to be handed over, and written again only when that open's handle
-  attaches, and when the agent says it no longer has the conversation or its
-  process goes away: the next open states again. The handle a window takes over
-  names no folders, so the registry lays the recorded ones over it
-  (`statedSettings`), and the settings a window reads, the switch check, and the
+  other. ACP says what that list is: "When omitted or empty, no additional roots
+  are activated. When non-empty, this is the complete resulting additional-root
+  list for the loaded session." So the adapter never leaves it out for such an
+  agent, sending `[]` where there are none, and an agent that says it holds only
+  the folders it is told (`workspaceRootsOnlyTold`) is told the complete list at
+  every read, reopen and branch, by the host (`Host#withProjectRoots`): the
+  links of the conversation's project with the folders a person kept, or, for a
+  Seat's, a Team's or a restricted conversation, what the host knows it holds,
+  which is its working folder alone once the host has restarted (fewer folders,
+  never more). A window's read and the resume that follows it name the same list,
+  so the resume takes the read's handle over and the conversation is loaded
+  once; a list that differs loads it again. The handle reports only what the
+  agent was last sent, so the settings a window reads, the switch check and the
   check on the first message after a switch see the folders the agent holds, with
   `projectRoots` still the host's own judgement of exactly those. The Cursor
-  bridge advertises the capability and passes `--add-dir` for each directory.
+  bridge advertises the capability and passes `--add-dir` for each directory a
+  load, resume or new session names, and none where it names none: it keeps
+  nothing of an earlier open.
 - **Terminals** — PTYs that survive a client reload, with scrollback.
 - **Team rooms and shared boards** ([multi-agent.md](multi-agent.md)) — multi-agent
   coordination in `team/`: shared intent boards, non-overlapping file claim
