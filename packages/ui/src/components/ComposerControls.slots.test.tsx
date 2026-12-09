@@ -272,20 +272,32 @@ it('a named permission profile keeps its description on hover and its selection 
   expect(row.getAttribute('title')).toBe('Checks files using the project configuration.')
 })
 
-it('names the known model while a new conversation waits for its agent, and opens on what it is waiting for', async () => {
-  draw(false, {
+it('names no guessed default while a new conversation waits for its agent, and opens on what it is waiting for', async () => {
+  // Round 17: the catalogue's default (read in another folder) showed first,
+  // then the agent's own default for this folder replaced it on its own.
+  const waiting = {
     health: { state: 'ready' },
     models: [
       { id: 'small', displayName: 'Small model', reasoningLevels: [], supportsImages: false },
       { id: 'large', displayName: 'Large model', reasoningLevels: [], supportsImages: false, isDefault: true },
     ],
-  } as Partial<AppSnapshot>)
+  } as Partial<AppSnapshot>
+  draw(false, waiting)
   const model = container.querySelector<HTMLButtonElement>('[data-composer-track="model"] button')!
-  expect(model.textContent).toContain('Large model')
-  expect(model.title).toBe('Large model · Model and reasoning — Reading the models Agent One offers…')
+  expect(model.textContent).toContain('Model')
+  expect(model.textContent).not.toContain('Large model')
+  expect(model.title).toBe('Model and reasoning — Reading the models Agent One offers…')
   await act(async () => { model.click() })
   expect(document.body.textContent).toContain('Reading the models Agent One offers…')
   expect([...document.querySelectorAll('[role="menuitem"]')].map((row) => row.textContent)).toContain('Manage models…')
+  act(() => root.unmount())
+  root = createRoot(container)
+  // Once the agent says what this folder starts on, that is the one name shown.
+  const loaded: ConfigOption = { id: 'model', label: 'Model', category: 'model', type: 'select', currentValue: 'small',
+    choices: [{ value: 'small', label: 'Small model' }, { value: 'large', label: 'Large model' }] } as unknown as ConfigOption
+  draw(false, { ...waiting, draftOptions: [loaded] })
+  const after = container.querySelector<HTMLButtonElement>('[data-composer-track="model"] button')!
+  expect(after.textContent).toContain('Small model')
 })
 
 it('names a saved pick over the default while waiting', () => {

@@ -81,8 +81,11 @@ const trigger = (): HTMLButtonElement => document.querySelector<HTMLButtonElemen
  * model is listed once, and the row a new chat starts on is chipped.
  */
 it('names one model the same on the trigger, before and after the list arrives, and in the menu', () => {
+  // Round 17: before the list arrives nothing is guessed — the catalogue's
+  // default was read in another folder and could name another model.
   render(null)
-  expect(trigger().textContent).toContain('Sonnet 5.5')
+  expect(trigger().textContent).toContain('Model')
+  expect(trigger().textContent).not.toContain('Sonnet 5.5')
 
   render([model('default')])
   expect(trigger().textContent).toContain('Sonnet 5.5')
@@ -102,4 +105,26 @@ it('lists two models that only share a name as two pickable rows, neither chippe
   const rows = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')]
   expect(rows.map((row) => row.textContent?.trim())).toEqual(['Sonnet 5.5', 'Sonnet 5.5', 'Haiku 4.5'])
   expect(rows.map((row) => row.getAttribute('aria-checked'))).toEqual(['false', 'true', 'false'])
+})
+
+/**
+ * Round 17's blind test: the chip read "Sonnet 5.5" while the agent started
+ * — the catalogue's default — then "Opus 5.5" once the agent said what this
+ * folder starts on. Only the person's own remembered pick is named early,
+ * and that is the pick the agent then reports, so the name never changes on
+ * its own.
+ */
+it('never names one model while waiting and another once the agent answers', () => {
+  const opusDefault: ConfigOption = { ...model('default'), choices: [
+    { value: 'default', label: 'Opus 5.5', aliasOf: 'opus' },
+    { value: 'opus', label: 'Opus 5.5' },
+    { value: 'sonnet', label: 'Sonnet 5.5' },
+  ] } as ConfigOption
+  render(null)
+  const waiting = trigger().textContent ?? ''
+  render([opusDefault])
+  const loaded = trigger().textContent ?? ''
+  expect(loaded).toContain('Opus 5.5')
+  expect(waiting).not.toContain('Sonnet 5.5')
+  expect(waiting).not.toContain('Opus 5.5')
 })

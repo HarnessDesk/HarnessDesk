@@ -697,13 +697,15 @@ export const ModelControl = () => {
   const defaults = routed?.type === 'select' ? defaultValues(routed) : undefined
   // A new conversation's agent can take seconds to say what it offers — one
   // that has only just been picked is still starting. A greyed control read
-  // as broken; this one names the model it knows of, opens, and says what it
-  // is waiting for. The same tree as the loaded control below, so a menu
-  // opened while waiting stays open when the list arrives.
+  // as broken; this one opens, and says what it is waiting for. It names a
+  // model only when it is the person's own remembered pick: the catalogue's
+  // default was read in another folder, and the agent's default for this one
+  // can differ, so the chip read "Sonnet 5.5" and then, on its own, "Opus
+  // 5.5" (blind test round 17). The same tree as the loaded control below,
+  // so a menu opened while waiting stays open when the list arrives.
   if (!model && !all && !session && stale.length === 0 && snapshot.health?.state !== 'unavailable') {
     const saved = Object.values(snapshot.draftValues ?? {})
-    const models = snapshot.models ?? []
-    const known = models.find((one) => saved.includes(one.id)) ?? models.find((one) => one.isDefault)
+    const known = (snapshot.models ?? []).find((one) => saved.includes(one.id))
     const waitingFor = !snapshot.health || snapshot.health.state === 'starting'
       ? `${agentName ?? 'The runtime'} is starting. Its models appear here when it is ready.`
       : `Reading the models ${agentName ?? 'the runtime'} offers…`
