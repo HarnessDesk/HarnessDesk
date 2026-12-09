@@ -6290,7 +6290,11 @@ export class Host {
     // A conversation working in the project's main checkout while the desk has a linked worktree open falls back to the
     // main checkout, which the open workspace also admits; without entering it, a call ran in the open worktree and read
     // that checkout's files instead of the conversation's own (a phone-started session's `hello` read as missing).
-    const inFallback = ordinaryCwd !== undefined && (samePath(ordinaryCwd, cwd) || ordinaryCwd.startsWith(`${cwd}${sep}`))
+    // Both sides as real paths: the root may be spelt through a symlink (/tmp for /private/tmp) while the folder is not,
+    // and a root that cannot be resolved is no fallback (the call then stays where it was).
+    const realRoot = ordinaryCwd === undefined ? undefined : await realpath(cwd).catch(() => undefined)
+    const inFallback = ordinaryCwd !== undefined && realRoot !== undefined &&
+      (samePath(ordinaryCwd, realRoot) || ordinaryCwd.startsWith(`${realRoot}${sep}`))
     return { root: cwd, enterCheckout: (source === 'own' || inFallback) && !samePath(cwd, this.#shellCheckoutRoot ?? '') }
   }
 
