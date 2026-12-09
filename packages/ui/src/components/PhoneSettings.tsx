@@ -2,7 +2,7 @@ import { FeatureSettings } from './FeatureSettings'
 import { HarnessDeskMobileSection } from './HarnessDeskAccount'
 import { useSnapshot } from '../state/context'
 import { useEffect, useState, useSyncExternalStore } from 'react'
-import { PHONE_REFUSALS_COUNTED, PHONE_REFUSAL_TTL_MS, type PhoneDeviceView, type PhoneLinkState, type PhoneRefusalReason, type PhoneRefusalView, type PhonePairing, type PhonePendingView, type PhoneTier, type ScreenState } from '@harnessdesk/protocol'
+import { PHONE_REFUSALS_COUNTED, PHONE_REFUSAL_TTL_MS, type PhoneDeviceView, type PhoneLinkState, type PhoneRefusalReason, type PhoneRefusalView, type PhonePairing, type PhoneTier, type ScreenState } from '@harnessdesk/protocol'
 import { Banner, Button, Chip, ConfirmDialog, CopyButton, InlineParts, QrCode, Row, Rows, Section, SectionHead, Spinner, Switch, Text } from '../design'
 
 import { useStore } from '../state/context'
@@ -179,14 +179,12 @@ const PhoneScreenSettings = ({ screen, devices, busy, actions }: {
   </Section>
 }
 
-export const PhoneSettings = ({ state, pairing, error, busy, onPair, onAllow, onDeny, onRevoke, onCopyFailed, screen = null, screenActions }: {
+export const PhoneSettings = ({ state, pairing, error, busy, onPair, onRevoke, onCopyFailed, screen = null, screenActions }: {
   readonly state: PhoneLinkState
   readonly pairing: PhonePairing | null
   readonly error: string | null
   readonly busy: boolean
   readonly onPair: () => void
-  readonly onAllow: (pending: PhonePendingView) => void
-  readonly onDeny: (pending: PhonePendingView) => void
   readonly onRevoke: (device: PhoneDeviceView) => void
   /** The clipboard refused the pairing link. */
   readonly onCopyFailed?: () => void
@@ -232,11 +230,8 @@ export const PhoneSettings = ({ state, pairing, error, busy, onPair, onAllow, on
         {live && <Row title="Or paste the link on the phone" control={<CopyButton text={live.url} label="Copy the pairing link" caption="Copy link" onError={onCopyFailed} />} />}
       </Rows>
     </Section>
-    {state.pending.length > 0 && <Section title="Waiting for you">
-      <Rows>{state.pending.map(pending => <Row key={pending.id} title={`Allow ${pending.name}?`}
-        desc="It showed this desk's code. Allowing gives it Read, Run and Answer; Use apps stays off."
-        control={<InlineParts><Button disabled={busy} onClick={() => onAllow(pending)}>Allow</Button><Button variant="quiet" disabled={busy} onClick={() => onDeny(pending)}>Not now</Button></InlineParts>} />)}</Rows>
-    </Section>}
+    {/* A phone that showed the code is asked about once, in PhoneAsk's dialog, whatever page is open: a second
+        Allow / Not now on this page was the same question twice. */}
     <Section title="Phones">
       {state.devices.length === 0 ? <Text role="prose">No phone is paired.</Text> : <Rows>{state.devices.map(device =>
         <Row key={device.id} title={device.name} titleChip={<Chip tone="neutral">{tiersText(device.tiers)}</Chip>} desc={connection(device)}
@@ -288,7 +283,6 @@ const EnabledPhoneSettingsSection = () => {
   return <PhoneSettings state={state} pairing={pairing} error={error} busy={busy}
     onPair={() => void run(async () => setPairing(await store.phone.pairing()))}
     onCopyFailed={() => store.notice('warning', 'Could not copy to the clipboard.')}
-    onAllow={pending => void run(() => store.phone.allow(pending.id))} onDeny={pending => void run(() => store.phone.deny(pending.id))}
     onRevoke={device => void run(() => store.phone.revoke(device.id))}
     screen={screen} screenActions={{
       turning,

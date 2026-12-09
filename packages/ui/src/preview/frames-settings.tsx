@@ -134,19 +134,19 @@ export const SettingsFrames = () => {
       <Frame id="settings-phone" title="Settings › Phone">
         <div className="p-4">
           <PhoneSettings state={PHONE_LINK_FIXTURE} pairing={PHONE_PAIRING_FIXTURE} error={null} busy={false}
-            onPair={() => {}} onAllow={() => {}} onDeny={() => {}} onRevoke={() => {}} />
+            onPair={() => {}} onRevoke={() => {}} />
         </div>
       </Frame>
       <Frame id="settings-phone-code-used" title="Settings › Phone — a used code">
         <div className="p-4">
           <PhoneSettings state={PHONE_LINK_CODE_USED} pairing={PHONE_PAIRING_FIXTURE} error={null} busy={false}
-            onPair={() => {}} onAllow={() => {}} onDeny={() => {}} onRevoke={() => {}} />
+            onPair={() => {}} onRevoke={() => {}} />
         </div>
       </Frame>
       <Frame id="settings-phone-refused" title="Settings › Phone — a device was refused">
         <div className="p-4">
           <PhoneSettings state={PHONE_LINK_REFUSED} pairing={null} error={null} busy={false}
-            onPair={() => {}} onAllow={() => {}} onDeny={() => {}} onRevoke={() => {}} />
+            onPair={() => {}} onRevoke={() => {}} />
         </div>
       </Frame>
       <Frame id="settings-archive" title="Settings › Archive">

@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { PhoneLinkState, PhonePairing, ScreenState } from '@harnessdesk/protocol'
 import { createPhoneState } from '../state/phone'
-import { PHONE_ALLOW_WORDS, PhoneSettings, PhoneSettingsSection, SWITCH_DESC, SWITCH_NO_PHONE, USE_APPS_NEEDS_SWITCH } from './PhoneSettings'
+import { PHONE_ALLOW_WORDS, PhoneAsk, PhoneSettings, PhoneSettingsSection, SWITCH_DESC, SWITCH_NO_PHONE, USE_APPS_NEEDS_SWITCH } from './PhoneSettings'
 import { StoreProvider } from '../state/context'
 import { previewStore } from '../preview/harness'
 
@@ -24,7 +24,7 @@ const code = (expiresAt: number, away = false): PhonePairing => ({ id: 'code-1',
 const mount = (state: PhoneLinkState, pairing: PhonePairing | null = null) => {
   const box = document.createElement('div'); document.body.append(box)
   const root = createRoot(box)
-  const handlers = { onPair: vi.fn(), onAllow: vi.fn(), onDeny: vi.fn(), onRevoke: vi.fn(), onCopyFailed: vi.fn() }
+  const handlers = { onPair: vi.fn(), onRevoke: vi.fn(), onCopyFailed: vi.fn() }
   const render = (next: PhoneLinkState, shown: PhonePairing | null = pairing, busy = false) =>
     act(() => root.render(<PhoneSettings state={next} pairing={shown} error={null} busy={busy} {...handlers} />))
   render(state)
@@ -39,12 +39,26 @@ it('says the link is off when the desk was not started with it', () => {
   expect(box.textContent).toContain('The phone link is off on this desk.')
   expect(box.querySelector('button')).toBeNull()
 })
-it('lists paired phones and waiting ones, and answers each', () => {
-  const { box, onAllow, onDeny } = mount(linked)
+it('lists paired phones, and leaves a waiting one to the one Allow this phone? dialog', () => {
+  const { box } = mount(linked)
   expect(box.textContent).toContain('Jane Doe’s phone')
-  expect(box.textContent).toContain('Allow Jane Doe’s tablet?')
-  press('Allow', box); expect(onAllow).toHaveBeenCalledWith(linked.pending[0])
-  press('Not now', box); expect(onDeny).toHaveBeenCalledWith(linked.pending[0])
+  // The dialog asks whatever page is open; the page asking again was the same question twice.
+  expect(box.textContent).not.toContain('Jane Doe’s tablet')
+  expect([...box.querySelectorAll('button')].some(button => button.textContent === 'Allow' || button.textContent === 'Not now')).toBe(false)
+})
+it('asks about a waiting phone once, in the dialog, and answers it', async () => {
+  const store = previewStore({ features: { lead: false, mobile: true } })
+  store.phone.changed({ method: 'phone/changed', params: linked })
+  const allow = vi.spyOn(store.phone, 'allow').mockResolvedValue(undefined as never)
+  const box = document.createElement('div'); document.body.append(box)
+  const root = createRoot(box)
+  clean.push(() => { act(() => root.unmount()); box.remove() })
+  await act(async () => { root.render(<StoreProvider store={store}><PhoneAsk /></StoreProvider>) })
+  const dialog = document.querySelector('[role="alertdialog"]')!
+  expect(dialog.textContent).toContain('Jane Doe’s tablet showed this desk')
+  expect(dialog.textContent).toContain(PHONE_ALLOW_WORDS)
+  await act(async () => { [...dialog.querySelectorAll('button')].find(b => b.textContent?.startsWith('Allow'))!.click() })
+  expect(allow).toHaveBeenCalledWith('p1')
 })
 it('draws the code from the link and asks before removing a phone', () => {
   const { box, onRevoke, onPair } = mount(linked, code(Date.now() + 1000))
@@ -133,7 +147,7 @@ it('a code a phone used leaves the page with the host’s word, and stays used p
   expect(qr(box)).toBeNull(); expect(copyButton(box)).toBeNull()
   expect(box.textContent).toContain('A phone used this code.')
   render({ ...linked, usedCodes: ['code-0', pairing.id] })
-  expect(box.textContent).toContain('Allow Jane Doe’s tablet?')
+  expect(box.textContent).not.toContain('Jane Doe’s tablet') // asked in the dialog, not again on the page
   expect(qr(box)).toBeNull()
   act(() => { vi.advanceTimersByTime(600_000) })
   expect(box.textContent).toContain('A phone used this code.')
@@ -216,7 +230,7 @@ it('the page drops the code it showed once the host says a phone used it', async
   await act(async () => { store.phone.changed({ method: 'phone/changed', params: { ...linked, usedCodes: [id] } }) })
   expect(qr(box)).toBeNull()
   expect(box.textContent).toContain('A phone used this code.')
-  expect(box.textContent).toContain('Allow Jane Doe’s tablet?')
+  expect(box.textContent).not.toContain('Jane Doe’s tablet') // asked in the dialog, not again on the page
 })
 
 it('the state follows the host: notifications replace it, a reset turns it off, actions name the method', async () => {
@@ -239,7 +253,7 @@ const mountScreen = (screen: ScreenState, state: PhoneLinkState = linked) => {
   const box = document.createElement('div'); document.body.append(box)
   const root = createRoot(box)
   const actions = { onEnable: vi.fn(), onAllowPermission: vi.fn(), onUseApps: vi.fn(), onStop: vi.fn() }
-  act(() => root.render(<PhoneSettings state={state} pairing={null} error={null} busy={false} onPair={vi.fn()} onAllow={vi.fn()} onDeny={vi.fn()} onRevoke={vi.fn()}
+  act(() => root.render(<PhoneSettings state={state} pairing={null} error={null} busy={false} onPair={vi.fn()} onRevoke={vi.fn()}
     screen={screen} screenActions={actions} />))
   clean.push(() => { act(() => root.unmount()); box.remove() })
   return { box, ...actions }
@@ -461,11 +475,6 @@ it('shows "999+" once the count has reached its cap', () => {
   expect(box.textContent).toContain('and 999+ more')
 })
 
-it('says what Allow grants in the words of the scope chips, and that Use apps stays off', () => {
-  const { box } = mount(linked)
-  expect(box.textContent).toContain('Allowing gives it Read, Run and Answer; Use apps stays off.')
-  expect(box.textContent).not.toContain('read the Lead\'s conversation, send to it')
-})
 
 it('while the switch is turning on, it shows where it is going and says the desk is checking with macOS', async () => {
   const store = previewStore({ features: { lead: false, mobile: true } })
