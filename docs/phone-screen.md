@@ -17,7 +17,14 @@ reaches the program waiting there, exactly as if the person were sitting at it.
 ## What the person sees
 
 On the phone, **Computer** lists the open windows on the desk, grouped by app,
-and **Open** lists the desk's apps and takes a link. Tapping a window opens it
+and **Open** lists the desk's apps and takes a link. The window list is what
+`screen/windows` read at that moment: the windows on screen in the current
+Space, at least 100 points a side, of an app that is not never-allowed. A
+minimised window, one on another Space or full-screen Space, and the windows of
+a hidden app are not listed, and an app running with no window (TextEdit after
+its last document closed) has nothing to list; **Open** reaches it. No window
+change is published (see `screenState` below), so a phone that shows the list
+reads `screen/windows` again to follow it. Tapping a window opens it
 full screen; opening an app or a link starts that app on the desk (a link in the
 desk's default browser) and shows its first window. On the desk, the window
 changes shape to the phone's (top-left corner kept, nudged onto its display if
