@@ -487,14 +487,18 @@ test('a session’s thread lists only the permission choices a phone may make: t
   try {
     const phone = await d.pair(['read'])
     const permissions = async () => (await phone.request('workspace/thread/read', { id: KEY })).result.permissions
-    // The reviewer is already You, the most careful: nothing to offer, so it is left out.
+    // The reviewer is already You, the most careful: listed with that one choice, so the phone can say so.
     assert.deepEqual(await permissions(), [
       { id: 'permissions', name: 'Permissions', value: ':workspace', choices: [
         { value: ':read-only', name: 'Read only', description: 'Can read the project but not change it.' },
         { value: ':workspace', name: 'Workspace write' },
       ] },
       { id: 'approvals', name: 'Approvals', value: 'on-request', choices: [{ value: 'untrusted', name: 'Ask for everything' }, { value: 'on-request', name: 'Agent decides' }] },
+      { id: 'approvalsReviewer', name: 'Reviewed by', value: 'user', choices: [{ value: 'user', name: 'You' }] },
     ])
+    // Once the phone has made approvals ask for everything, the control stays listed, on its one choice.
+    d.state.values['approvals'] = 'untrusted'
+    assert.deepEqual((await permissions())[1], { id: 'approvals', name: 'Approvals', value: 'untrusted', choices: [{ value: 'untrusted', name: 'Ask for everything' }] })
     // From full access, the current value stays marked risky; the wider choices are never listed.
     d.state.values['permissions'] = ':danger-full-access'
     d.state.values['approvals'] = 'untrusted'
@@ -504,10 +508,18 @@ test('a session’s thread lists only the permission choices a phone may make: t
         { value: ':workspace', name: 'Workspace write' },
         { value: ':danger-full-access', name: 'Full access', description: 'No sandbox. Use with care.', risky: true },
       ] },
+      { id: 'approvals', name: 'Approvals', value: 'untrusted', choices: [{ value: 'untrusted', name: 'Ask for everything' }] },
+      { id: 'approvalsReviewer', name: 'Reviewed by', value: 'user', choices: [{ value: 'user', name: 'You' }] },
     ])
-    // While a reviewer answers in the person's place, only the reviewer can move, back to You.
+    // While a reviewer answers in the person's place, only the reviewer can move, back to You; the frozen controls are
+    // still shown, on their current value alone.
     d.state.values['approvalsReviewer'] = 'guardian_subagent'
-    assert.deepEqual((await permissions()).map((one: any) => [one.id, one.choices.map((choice: any) => choice.value)]), [['approvalsReviewer', ['user', 'guardian_subagent']]])
+    assert.deepEqual((await permissions()).map((one: any) => [one.id, one.choices.map((choice: any) => choice.value)]),
+      [['permissions', [':danger-full-access']], ['approvals', ['untrusted']], ['approvalsReviewer', ['user', 'guardian_subagent']]])
+    // An unranked current value is never listed.
+    d.state.values['approvals'] = 'on-failure'
+    d.state.values['approvalsReviewer'] = 'user'
+    assert.deepEqual((await permissions()).map((one: any) => one.id), ['permissions', 'approvalsReviewer'])
     // A conversation the Lead holds lists none.
     d.state.leadHolds = true
     assert.equal(await permissions(), undefined)
@@ -561,7 +573,9 @@ test('a phone can make a session ask more, through the desk’s own option chang
     d.state.values['permissions'] = ':danger-full-access'
     assert.deepEqual((await set('permissions', ':workspace')).result, {}, 'lowering from full access is always allowed')
     const thread = await (await d.pair(['read'])).request('workspace/thread/read', { id: KEY })
-    assert.deepEqual(thread.result.permissions.map((one: any) => [one.id, one.value]), [['permissions', ':workspace']])
+    // Approvals, now asking for everything, and the reviewer stay listed on their one choice.
+    assert.deepEqual(thread.result.permissions.map((one: any) => [one.id, one.value, one.choices.length]),
+      [['permissions', ':workspace', 2], ['approvals', 'untrusted', 1], ['approvalsReviewer', 'user', 1]])
     // Once more careful, never back: read only → workspace and ask for everything → agent decides are refused.
     d.state.values['permissions'] = ':read-only'
     assert.match((await set('permissions', ':workspace')).error.message, /can only be made more careful/)

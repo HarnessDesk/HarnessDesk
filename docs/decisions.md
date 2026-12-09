@@ -7397,6 +7397,14 @@ has no Lead rule of its own. The thread lists only the pickable values, so the
 phone never offers what the desk would refuse. Claude Code's Bypass is now
 marked `high` and Auto `elevated` on the desk too, so the composer colours
 them and the desk's own rules for risky choices apply.
+Round 20 found that leaving out a control with nothing left to move to hid
+its state: once the phone set Codex approvals to Ask for everything, the
+control vanished and the phone could no longer show it was on. A qualifying
+control at its most careful value is now listed with its current value as
+its only choice, and so is a control frozen by another, for display; the
+unranked, disabled, confirming and planning ones stay out. Setting the
+current value is a no-op that never reaches the desk, so this offers nothing
+new.
 Rule: a phone method that changes what an agent may do moves it only toward the
 start of the adapter's `carefulOrder`, refuses any choice with `risk`, and
 reaches the same host method the window uses.

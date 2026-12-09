@@ -166,12 +166,15 @@ export const phonePermissionControls = (options: readonly ConfigOption[]): Phone
 /**
  * A running session's permission controls as the phone gets them: each control a phone may change
  * (`phonePermissionValues`), listing only its current value and the more careful values it may move to, so a phone never
- * offers what the desk would refuse. The current value keeps `risky` when it is one. A control with nothing more
- * careful to move to is left out.
+ * offers what the desk would refuse. The current value keeps `risky` when it is one. A control already at its most
+ * careful value is still listed, with its current value as its only choice, so the phone can show the state it is in;
+ * so is a control frozen while another one answers in the person's place (the freeze is the one refusal read with the
+ * other controls taken away). Unranked, disabled, confirming and planning controls are left out. Showing the current
+ * value offers nothing: setting it is a no-op that `sessionOption` answers without reaching the desk.
  */
 export const phoneSessionPermissions = (options: readonly ConfigOption[]): PhoneSessionPermission[] => options.flatMap(option => {
-  const pickable = phonePermissionValues(options, option)
-  if (option.type !== 'select' || !pickable || pickable.length < 2) return []
+  const pickable = phonePermissionValues(options, option) ?? (phonePermissionValues([option], option) ? [option.currentValue] : null)
+  if (option.type !== 'select' || !pickable) return []
   return [{
     id: option.id, name: option.collaboration ? 'Permissions' : scrub(option.label, 60) || 'Permissions',
     value: option.currentValue,

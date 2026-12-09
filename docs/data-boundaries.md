@@ -194,10 +194,12 @@ option change, and only toward more careful: to the current value or one its
 agent ranks as more careful (`carefulOrder`), never a risky, disabled,
 unranked or planning one, nothing behind a confirmation, nothing while
 another control lets an agent answer in the person's place, and nothing on a
-conversation the Lead holds. A thread read carries only the controls with a
-more careful value to move to: each control's id, the agent's scrubbed label
-and choice descriptions, the current value and the pickable values, and
-whether the current one is risky; no path or account. New sessions may choose a model and effort from the default
+conversation the Lead holds. A thread read carries each ranked, enabled
+Permissions control that asks no confirmation and is not on Plan, including
+one already at its most careful value or frozen by another control, which
+lists its current value as its only choice: each control's id, the agent's
+scrubbed label and choice descriptions, the current value and the pickable
+values, and whether the current one is risky; no path or account. New sessions may choose a model and effort from the default
 runtime's own catalogue; the phone receives its model names, descriptions,
 effort choices and fast-tier capability, never a hard-coded model list. It
 also receives up to eight agents a session can start on, default first. Each
