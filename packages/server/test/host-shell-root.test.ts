@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url'
 
 import { AcpRuntime } from '@harnessdesk/adapter-acp'
 import { ExtensionKernel, type HarnessContext, type HarnessPlugin } from '@harnessdesk/cordis-host'
-import { gitPlugin } from '@harnessdesk/plugins'
+import { filesPlugin, gitPlugin } from '@harnessdesk/plugins'
 import { browserProfileStorageName, sessionBrowserProfile, sessionId, type AgentRuntime, type Session } from '@harnessdesk/protocol'
 
 import { bridgeCallerFor } from '../src/bootstrap.js'
@@ -858,6 +858,24 @@ test('browser admission reuses path checks and immediately invalidates on lane w
   assert.equal(host.browserProfileAllowed(profile), false, 'revocation invalidates a warm cache immediately')
 })
 
+
+// A phone (or any surface) can start a conversation in the project's main checkout while the desk has a linked
+// worktree open. The main checkout is admitted as the project's fallback, which ran the call in the open worktree:
+// the files tool then read `hello` from a different checkout and reported a failure for a file the agent had just made.
+test('an ordinary conversation in the main checkout reads its own files while a linked worktree is open', async t => {
+  const d = await rig(t)
+  await d.kernel.load(filesPlugin)
+  await new Promise((resolve) => setTimeout(resolve, 60))
+  const read = d.kernel.list('tool').find((entry) => entry.name === 'read_file')!
+  await writeFile(join(d.project, 'hello'), 'hi\n')
+  await d.host.call('workspace/open', { path: d.lane.path })
+  const scope = d.conversation(d.project, 'main-checkout')
+  assert.deepEqual(await d.kernel.invokeTool(read.id, { path: 'hello' }, scope), { ok: true, content: [{ type: 'text', text: 'hi\n' }] })
+  assert.deepEqual(await d.kernel.invokeTool(d.tool.id, {}, scope), { ok: true, content: [{ type: 'text', text: d.project }] })
+  // A conversation in the open worktree still runs there, and one in a foreign folder still falls back as before.
+  const lane = d.conversation(d.lane.path, 'lane')
+  assert.equal((await d.kernel.invokeTool(read.id, { path: 'hello' }, lane)).ok, false)
+})
 
 test('forge reads the same admitted fallback checkout as plugin shell', async t => {
   const d = await rig(t)
