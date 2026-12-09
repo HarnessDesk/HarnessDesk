@@ -53,7 +53,7 @@ import { HarnessMark, RuntimeMark } from './BrandIcons'
 import { HarnessDeskSignInPending, HarnessDeskSignOut, useHarnessDeskAccountAction } from './HarnessDeskAccount'
 import { Clipped, EmptyState } from '../design'
 import type { Section } from './Settings'
-import { describeHostReport, formatMoney, reportNeedsYou, workingAccount } from '../lib/usage'
+import { describeHostReport, formatMoney, reportNeedsYou, todaySpendTitle, workingAccount } from '../lib/usage'
 import { usageReadingTone } from '../lib/limits'
 import { usageAccount } from '../lib/usage-alerts'
 import { useInboxWaiting } from './use-inbox-waiting'
@@ -730,6 +730,6 @@ const SeatUsageFacts = ({ meter, now, hostTime, account }: { meter: StripMeter; 
       countdownTitle: lane.gatedUntil !== null ? `blocked until ${lane.gatedClock}` : lane.resetClock ? `resets ${lane.resetClock}` : undefined,
       tone: lane.tone === 'bad' ? 'danger' as const : lane.tone === 'warn' ? 'warning' as const : 'neutral' as const, barless: true }
   })} />
-  <MenuNote>{[meter.report.spend?.todayCost != null ? `${formatMoney(meter.report.spend.todayCost, meter.report.spend.currency)} today` : null,
-    meter.report.source.label, describeHostReport(meter.report, hostTime).age].filter(Boolean).join(' · ')}</MenuNote>
+  <MenuNote>{meter.report.spend?.todayCost != null && <><span title={todaySpendTitle(meter.report.spend.provenance)}>{`${formatMoney(meter.report.spend.todayCost, meter.report.spend.currency)} today`}</span>{' · '}</>}
+    {[meter.report.source.label, describeHostReport(meter.report, hostTime).age].filter(Boolean).join(' · ')}</MenuNote>
 </div>

@@ -29,6 +29,7 @@ import {
   standingSentence,
   usageStandingOf,
   workingAccount,
+  todaySpendTitle,
 } from './usage'
 
 const NOON = new Date('2026-08-22T12:00:00').getTime()
@@ -1098,4 +1099,10 @@ describe('Host time usage presentation', () => {
     expect(view.hero?.countdown).toBeNull()
     expect(view.hero?.resetClock).toBeNull()
   })
+})
+
+it("says what an agent's spend today counts, and whether it is a price or a bill", () => {
+  expect(todaySpendTitle('listPrice')).toBe('Everything this agent ran on this Mac today, in HarnessDesk or not, priced at public API rates. An estimate, not a bill.')
+  expect(todaySpendTitle('vendorMetered')).toBe('Everything this agent ran on this Mac today, in HarnessDesk or not, at the cost the agent recorded.')
+  expect(todaySpendTitle('mixed')).toMatch(/Not all of it is a bill\.$/)
 })

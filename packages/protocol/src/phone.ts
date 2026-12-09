@@ -448,6 +448,11 @@ export interface PhoneWorkPeriod {
 
 export interface PhoneWorkUsage {
   readonly spentToday: PhoneMoney
+  /**
+   * What `spentToday` counts, in a sentence for beside the figure: every agent's use on this Mac today, in HarnessDesk
+   * or not, and whether it is a price or a bill. Left out by a desk older than this field.
+   */
+  readonly spentTodaySaid?: string
   /** The desk has no daily allowance; left out. The monthly cap is in `phone/dashboard/read`. */
   readonly dailyCap?: PhoneMoney
   readonly resetsAt?: string

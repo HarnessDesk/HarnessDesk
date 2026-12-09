@@ -434,6 +434,22 @@ test('every row the phone draws an agent beside carries its mark\'s key, and a k
   } finally { await f.done() }
 })
 
+test('the phone says what today’s spend counts: every agent on this Mac, and whether it is a price or a bill', async () => {
+  const f = await fixture()
+  try {
+    f.ledger = () => ({ ...ledgerOf([], 3, [{ day: NOW, cost: 3 }]), provenance: 'listPrice' }) as LedgerReport
+    const listed = (await f.workspace.workUsage())!
+    assert.match(listed.spentTodaySaid ?? '', /every agent ran on this Mac today, in HarnessDesk or not/)
+    assert.match(listed.spentTodaySaid ?? '', /public API rates\. An estimate, not a bill\./)
+    const g = await fixture()
+    try {
+      g.ledger = () => ({ ...ledgerOf([], 3), provenance: 'vendorMetered' }) as LedgerReport
+      const metered = (await g.workspace.workUsage())!
+      assert.match(metered.spentTodaySaid ?? '', /at the cost each agent recorded\.$/)
+    } finally { await g.done() }
+  } finally { await f.done() }
+})
+
 test('a phone allowance says the desk’s own standing, counts down to times and names no account', async () => {
   const f = await fixture()
   try {

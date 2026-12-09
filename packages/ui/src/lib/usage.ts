@@ -13,6 +13,7 @@ import {
   type RuntimeId,
   remainingOf,
   type SpendSummary,
+  todaySpendSaid,
   type UsageLane,
   type UsagePreference,
   type UsageReport,
@@ -1002,6 +1003,9 @@ export const pricedNote = (
       return 'Every call in this window has a public price, so these figures are exact.'
   }
 }
+
+/** What an agent's "$… today" counts, said where the figure stands. */
+export const todaySpendTitle = todaySpendSaid
 
 export const provenanceLabel = (spend: Pick<SpendSummary, 'provenance'>): string => {
   switch (spend.provenance) {

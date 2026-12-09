@@ -1,5 +1,5 @@
 import type { RuntimeId } from './ids.js'
-import { usageStandingOf, type UsageReport } from './usage.js'
+import { usageStandingOf, type SpendProvenance, type UsageReport } from './usage.js'
 
 
 /**
@@ -139,4 +139,24 @@ export const supersededUsageNotices = (
     if (lane.resetsAt !== crossing.resetsAt || lane.usedPercent < crossing.threshold) gone.add(entry.id)
   }
   return gone
+}
+
+/**
+ * What an agent's "$… today" counts, said where the figure stands: as its
+ * title on the desktop, beside it on the phone. Read without it, a few
+ * dollars after a minute's task looked wrong (blind test round 15): the
+ * figure is everything that agent ran on this Mac today, in HarnessDesk or
+ * not, and mostly a price rather than a bill.
+ */
+export const todaySpendSaid = (provenance: SpendProvenance | undefined, whose: 'agent' | 'all' = 'agent'): string => {
+  const counted = `Everything ${whose === 'agent' ? 'this agent' : 'every agent'} ran on this Mac today, in HarnessDesk or not,`
+  const recorded = whose === 'agent' ? 'the agent recorded' : 'each agent recorded'
+  switch (provenance) {
+    case 'vendorMetered':
+      return `${counted} at the cost ${recorded}.`
+    case 'mixed':
+      return `${counted} at the cost ${recorded} where it did and public API rates for the rest. Not all of it is a bill.`
+    default:
+      return `${counted} priced at public API rates. An estimate, not a bill.`
+  }
 }

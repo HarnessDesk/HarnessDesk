@@ -1,4 +1,4 @@
-import { answeredWithNothing, brandKeyField, burn, elapsedMinutes, formatElapsed, formatResetIn, remainingOf, leadStage, isWaitingOnYou, isSilentUsage } from '@harnessdesk/protocol'
+import { answeredWithNothing, brandKeyField, burn, elapsedMinutes, formatElapsed, formatResetIn, remainingOf, leadStage, isWaitingOnYou, isSilentUsage, todaySpendSaid } from '@harnessdesk/protocol'
 import { teamLeadStage } from './work-stage.js'
 import {
   sessionIndexCursorOf, sessionLabel,
@@ -623,6 +623,7 @@ export class PhoneWorkspace {
     const pacing = pacingOf(seats, runtimes, now)
     return {
       spentToday: days[6]!.cost,
+      spentTodaySaid: todaySpendSaid(byRuntime7.provenance, 'all'),
       days,
       runtimes,
       week: period(7, byRuntime7, byProject7, total14),
