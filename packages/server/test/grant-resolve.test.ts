@@ -9,7 +9,7 @@ const key = (at: At) => `${at.runtime}/${at.sessionId}`
 const write = (...paths: string[]): CapabilityGrant => ({ ...NO_LIMITS, write: paths })
 const port = (over: Partial<GrantPort> = {}): GrantPort => ({
   consult: () => false, seat: () => null, flowSeat: () => null, row: () => null, parent: () => null,
-  registered: () => true, narrowsAny: () => false, ...over,
+  registered: () => true, narrowsAny: () => false, grantedIn: () => false, ...over,
 })
 const chat: At = { runtime: 'fake', sessionId: 'chat' }
 const helper: At = { runtime: 'fake', sessionId: 'helper' }
@@ -80,6 +80,28 @@ test('a chain that loops or runs too deep leaves a Seat, a Flow seat or a consul
   const stored: Partial<GrantPort> = { seat: (at) => (at.sessionId === 'a' ? { grant: { ...grantOfCeiling('edit'), write: ['/w'] }, level: 'edit' } : null) }
   assert.deepEqual(resolveGrant(loops(stored), a), { kind: 'pending' }, 'a Seat that carries a grant, in a loop')
   assert.deepEqual(resolveGrant(deep({ ...seat, row: (at) => (at.sessionId === 'a+' ? { grant: write('/w'), source: 'person' } : null) }), a), { kind: 'pending' }, 'a Seat above which a stored grant sits, too deep')
+})
+
+test('a chain that runs too deep is pending when a grant is stored anywhere in the runtime, live or not, and keeps the limit read so far only when none is; a loop has no unread part and keeps it either way', () => {
+  const a: At = { runtime: 'fake', sessionId: 'a' }
+  // A stored row ten up, past the first place the walk stops (the ninth conversation), held by a conversation that is not live: nothing
+  // narrows live, so only what is stored says there is something above to find.
+  const beyond = `a${'+'.repeat(MAX_GRANT_DEPTH + 2)}`
+  const row: Partial<GrantPort> = { row: (at) => (at.sessionId === beyond ? { grant: write('/w'), source: 'person' } : null) }
+  const deep = (over: Partial<GrantPort>) => port({ parent: (at) => ({ runtime: 'fake', sessionId: `${at.sessionId}+` }), narrowsAny: () => false, ...over })
+  const seat: Partial<GrantPort> = { seat: (at) => (at.sessionId === 'a' ? { grant: null, level: 'edit' } : null) }
+  const stored: Partial<GrantPort> = { grantedIn: () => true }
+  const asSeat = { kind: 'grant', grant: grantOfCeiling('edit'), source: 'seat', stored: false }
+  assert.deepEqual(resolveGrant(deep({ ...seat, ...row, ...stored }), a), { kind: 'pending' }, 'a Seat at the bottom, a stored row ten up')
+  assert.deepEqual(resolveGrant(deep({ flowSeat: (at) => (at.sessionId === 'a' ? 'publish' : null), ...row, ...stored }), a), { kind: 'pending' }, 'a Flow seat at the bottom')
+  assert.deepEqual(resolveGrant(deep({ consult: (at) => at.sessionId === 'a', ...row, ...stored }), a), { kind: 'pending' }, 'a consult at the bottom')
+  assert.deepEqual(resolveGrant(deep({ ...seat, ...stored }), a), { kind: 'pending' }, 'a grant stored somewhere in the runtime is not known to be above or not, so the cut says nothing of the Seat')
+  assert.deepEqual(resolveGrant(deep({ ...seat, ...row }), a), asSeat, 'the same chain with nothing stored in the runtime is held to what the Seat is')
+  assert.deepEqual(resolveGrant(deep({ ...row, ...stored }), a), { kind: 'pending' }, 'nothing met on the way up, a stored row ten up')
+  assert.deepEqual(resolveGrant(deep({}), a), { kind: 'none' }, 'nothing met and nothing stored anywhere')
+  const loops = (over: Partial<GrantPort>) => port({ parent: (at) => ({ runtime: 'fake', sessionId: at.sessionId === 'a' ? 'b' : 'a' }), narrowsAny: () => false, ...over })
+  assert.deepEqual(resolveGrant(loops({ ...seat, ...stored }), a), asSeat, 'a loop has nothing unread above it: everything in it was met, so a grant stored elsewhere says nothing of it')
+  assert.deepEqual(resolveGrant(loops({ ...stored }), a), { kind: 'none' }, 'and a loop that met nothing is none, as it was')
 })
 
 test('a parent that has no grant at all leaves its helper under its own, and under none when it has none', () => {

@@ -8012,6 +8012,19 @@ export class Host {
   }
 
   /**
+   * What `#askedFolders` and `#openedIn` hold of a conversation that was deleted or removed, let go with it: they belong to the
+   * life it ended. Opened again under the same id, it is a new one, handed its own folders by whoever opens it, and the folder it
+   * was first opened in, or a folder once asked for it, is neither the folder nor one of the folders it works in now. What is
+   * let go only ever leaves a grant refusing a folder it would have taken, as a restart does, until it is opened again with its
+   * folders; and it keeps these maps from growing with every conversation the desk has ever opened again.
+   */
+  #forgetFolders(runtime: RuntimeId, session: SessionId): void {
+    const key = sessionKey(runtime, session)
+    this.#askedFolders.delete(key)
+    this.#openedIn.delete(key)
+  }
+
+  /**
    * The folders a conversation is given beyond its working one when it is read, opened again or branched, as the options
    * that carry them (`#toldRoots` for an agent that holds only the folders it is told, `#keptRoots` for one that keeps
    * what it was given).
@@ -9657,6 +9670,8 @@ export class Host {
       this.#sessionIndex.conversations.grantedIn(runtimeId(runtime)).some((at) => !!this.registry.get(at.runtime, at.sessionId)?.live) ||
       this.registry.all().some((record) => String(record.session.runtime) === runtime && !!record.live &&
         isNarrowed(this.#seatGrantOf(runtime, String(record.session.id))?.grant ?? null)),
+    // Unlike `narrowsAny`, whether or not the conversation that holds it is live: a chain cut short of its top may have one above.
+    grantedIn: (runtime) => this.#sessionIndex.conversations.grantedIn(runtimeId(runtime)).length > 0 || this.#anySeatGrant(runtime),
   }
 
   /**
@@ -9675,6 +9690,18 @@ export class Host {
     const kept = this.#evidence.seats.latestKeptOf(runtime, sessionId)
     if (kept === null || kept.grant === undefined) return null
     return { grant: parseGrant(kept.grant) ?? UNREADABLE_GRANT, level: kept.ceiling?.level ?? 'read' }
+  }
+
+  /**
+   * Whether the Seat of any conversation of this runtime carries a grant, as `#seatGrantOf` reads each: the conversations the
+   * registry holds, live or not, and those the ledger has a Seat line for, which the desk may not hold at all.
+   */
+  #anySeatGrant(runtime: string): boolean {
+    const ids = new Set<string>()
+    for (const record of this.registry.all()) if (String(record.session.runtime) === runtime) ids.add(String(record.session.id))
+    for (const seat of this.#evidence.seats.all()) if (seat.session.runtime === runtime) ids.add(seat.session.sessionId)
+    for (const id of ids) if (this.#seatGrantOf(runtime, id)?.grant) return true
+    return false
   }
 
   /** A runtime epoch cannot vouch for the children its predecessor reported. */
@@ -15285,7 +15312,12 @@ export class Host {
   }
 
   #push(notification: WireNotification, goalApprovalChecked = false): void {
-    if (notification.method === 'session/removed') this.#clearPersonTurnMarkers(String(notification.params.runtime), String(notification.params.sessionId))
+    if (notification.method === 'session/removed') {
+      this.#clearPersonTurnMarkers(String(notification.params.runtime), String(notification.params.sessionId))
+      // A removal (with its Undo window), a deletion and a Seat deleted on its way out all say so here, so what the desk held of
+      // the folders its caller handed the conversation goes with it.
+      this.#forgetFolders(notification.params.runtime, notification.params.sessionId)
+    }
     if (!goalApprovalChecked && this.#leadHasWorkerRules?.() && this.#leadAutoApproval && notification.method === 'event' && notification.params.event.type === 'approval/requested' && !String(notification.params.event.approval.id).startsWith('held-') &&
       this.#leadOwnsWorker?.(String(notification.params.runtime), String(notification.params.event.approval.sessionId), false)) {
       const { runtime, event } = notification.params

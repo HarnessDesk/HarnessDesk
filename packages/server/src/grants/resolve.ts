@@ -21,6 +21,8 @@ export interface GrantPort {
   registered(at: At): boolean
   /** Whether a live conversation of this runtime holds a stored, narrowed grant. */
   narrowsAny(runtime: string): boolean
+  /** Whether any grant is stored in this runtime, a conversation's row or a Seat's, whether or not that conversation is live. */
+  grantedIn(runtime: string): boolean
 }
 
 export const MAX_GRANT_DEPTH = 8
@@ -46,12 +48,15 @@ export const resolveGrant = (port: GrantPort, at: At): GrantResolution => {
   let cursor: At | null = at
   for (let depth = 0; cursor !== null; depth += 1) {
     const key = `${cursor.runtime}\u0000${cursor.sessionId}`
-    if (depth > MAX_GRANT_DEPTH || seen.has(key)) {
+    const loop = seen.has(key)
+    if (depth > MAX_GRANT_DEPTH || loop) {
       // A chain that cannot be read to its end takes away no limit that nothing stored put there: what a Seat, a Flow seat or a
       // consult is held to is its own, and was before a grant could be stored at all. Only a stored grant, which what lies
-      // above may narrow further, is left open.
-      if (grant !== null && !stored) return { kind: 'grant', grant, source: source ?? 'parent', stored: false }
-      return isNarrowed(grant) || port.narrowsAny(at.runtime) ? { kind: 'pending' } : { kind: 'none' }
+      // above may narrow further, is left open. A loop leaves nothing unread: every conversation in it was met. A chain cut short
+      // of its top does, and a grant stored beyond the cut may narrow what was read. Which conversation holds it, live or not, is
+      // not known there, so a runtime that stores a grant anywhere reads as pending, whatever was met on the way.
+      if (grant !== null && !stored && (loop || !port.grantedIn(at.runtime))) return { kind: 'grant', grant, source: source ?? 'parent', stored: false }
+      return isNarrowed(grant) || port.narrowsAny(at.runtime) || (!loop && port.grantedIn(at.runtime)) ? { kind: 'pending' } : { kind: 'none' }
     }
     seen.add(key)
     const own = ownGrant(port, cursor)

@@ -16,6 +16,8 @@ const typed = (text: string): UserContent[] => [{ type: 'text', text }]
 const NONE: GrantView = { grant: null, source: 'none', editable: true, pending: false, dims: {} }
 /** What a conversation the desk does not hold reads as with nothing stored: no limit, and nothing a person can change. */
 const UNHELD: GrantView = { ...NONE, editable: false }
+/** What a conversation reads as when a grant stored above it cannot be read down to: nothing is said of it, and nothing can be changed. */
+const PENDING: GrantView = { grant: null, source: 'none', editable: false, pending: true, dims: {} }
 
 test('a chat with no grant reads as none, and a grant set on it is stored, audited and laid over its settings', async (t) => {
   const h = await start()
@@ -269,7 +271,7 @@ test('a Seat nothing stored holds above keeps its seat\'s limits when the helper
   assert.deepEqual(await view('seat-loop'), seatView(grantOfCeiling('edit')), 'a loop above it')
 })
 
-test('helpers an agent reports nine deep under a conversation with a grant leave a Seat at the bottom its own limits once the person clears that grant', async (t) => {
+test('helpers an agent reports nine deep under a conversation with a grant leave a Seat at the bottom its own limits once the person clears that grant, and not before', async (t) => {
   const h = await start()
   t.after(() => stop(h))
   const work = await realpath(tempDir('grant-reported-deep-'))
@@ -290,14 +292,60 @@ test('helpers an agent reports nine deep under a conversation with a grant leave
   const deepest = helpers.at(-1)!
   const view = () => h.host.call('session/grant', { runtime: FAKE_RUNTIME_ID, sessionId: sessionId(deepest) })
   assert.equal((await view()).pending, true, 'a grant stored above a chain this deep cannot be read down to, so nothing is said of it')
-  await h.host.call('session/grant/set', { ...at, grant: null })
+  // The agent announces the helper at the bottom and the desk seats it, with the grant still stored above the chain.
   h.runtime.emit({
     type: 'session/started',
     session: { id: sessionId(deepest), runtime: FAKE_RUNTIME_ID, title: null, cwd: work, status: { type: 'idle' }, createdAt: 0, updatedAt: 0, settings: { cwd: work, model: 'fake-1' }, options: [], turns: [], itemsLoaded: true },
   })
   await until(() => h.host.registry.get(FAKE_RUNTIME_ID, sessionId(deepest)) !== undefined, 5_000, 'the desk to hold the helper the agent announced')
   h.host.registry.seatAs(FAKE_RUNTIME_ID, sessionId(deepest), { ...seatedAs, ceiling: { level: 'edit', hold: 'held' } })
+  assert.deepEqual(await view(), PENDING, 'a Seat at the bottom is no more read as its own limits alone than any helper: what is stored above a chain this deep may narrow them')
+  await h.host.call('session/grant/set', { ...at, grant: null })
   assert.deepEqual(await view(), seatView(grantOfCeiling('edit')), 'the edges outlive the grant; nothing above holds one now, so the Seat is held as it was before grants')
+})
+
+/** A conversation its agent announces, and the desk seats with an Agent's ceiling, as a Seat at the bottom of a chain is. */
+const announcedSeat = async (view: Awaited<ReturnType<typeof deskWith>>, id: string, work: string, over: Record<string, unknown> = {}) => {
+  view.runtime.emit({
+    type: 'session/started',
+    session: { id: sessionId(id), runtime: FAKE_RUNTIME_ID, title: null, cwd: work, status: { type: 'idle' }, createdAt: 0, updatedAt: 0, settings: { cwd: work, model: 'fake-1' }, options: [], turns: [], itemsLoaded: true },
+  })
+  await until(() => view.host.registry.get(FAKE_RUNTIME_ID, sessionId(id)) !== undefined, 5_000, 'the desk to hold the conversation the agent announced')
+  view.host.registry.seatAs(FAKE_RUNTIME_ID, sessionId(id), { ...seatedAs, ceiling: { level: 'edit', hold: 'held' }, ...over })
+}
+/** Edges written down from `child` up through ten conversations, `above-0` to `above-9`: a stored grant on the last is ten above it. */
+const tenAbove = (child: string): Array<[string, string]> => {
+  const above = Array.from({ length: 10 }, (_, at) => `above-${at}`)
+  return [[child, above[0]!], ...above.slice(0, -1).map((id, at): [string, string] => [id, above[at + 1]!])]
+}
+
+test('what is stored ten conversations above a Seat, in a conversation nothing holds live, is found wherever it is stored: the cut is pending, never the Seat\'s own limits', async (t) => {
+  const work = await realpath(tempDir('grant-beyond-cut-'))
+  const stored: Record<string, Written> = {
+    'a stored row': { rows: [['above-9', JSON.stringify(narrowed)]] },
+    'a Seat line on the ledger': { seats: [ledgerSeat('above-9', { grant: narrowed })] },
+  }
+  for (const [what, written] of Object.entries(stored)) {
+    const view = await deskWith(t, { edges: tenAbove('seat-deep'), ...written })
+    await announcedSeat(view, 'seat-deep', work)
+    assert.deepEqual(await view('seat-deep'), PENDING, `${what}, with nothing live that holds it`)
+  }
+  // A Seat the desk holds in its registry, with a grant of its own, that no ledger line says and no conversation runs.
+  const held = await deskWith(t, { edges: tenAbove('seat-deep') })
+  await announcedSeat(held, 'above-9', work, { grant: narrowed })
+  await announcedSeat(held, 'seat-deep', work)
+  assert.deepEqual(await held('seat-deep'), PENDING, 'a Seat the registry holds with a grant')
+  // Nothing stored anywhere, or only a Seat that carries a ceiling and no grant: nothing above can narrow it.
+  const none = await deskWith(t, { edges: tenAbove('seat-deep'), seats: [ledgerSeat('above-9')] })
+  await announcedSeat(none, 'seat-deep', work)
+  assert.deepEqual(await none('seat-deep'), seatView(grantOfCeiling('edit')), 'no grant stored: held to its own limits')
+})
+
+test('a helper no Seat holds, nine deep under a stored row nothing holds live, is pending too: what is stored above a chain this deep may narrow it', async (t) => {
+  const stored = await deskWith(t, { edges: tenAbove('helper-deep'), rows: [['above-9', JSON.stringify(narrowed)]] })
+  assert.deepEqual(await stored('helper-deep'), PENDING)
+  const nothing = await deskWith(t, { edges: tenAbove('helper-deep') })
+  assert.deepEqual(await nothing('helper-deep'), UNHELD, 'with nothing stored it is no limit, as it was')
 })
 
 const syncOf = (client: Client) => {
@@ -587,6 +635,35 @@ test('the folder a conversation was opened again in is held for this run of the 
   await second.host.call('session/resume', { runtime: FAKE_RUNTIME_ID, sessionId: opened.id, options: { cwd: work } })
   assert.deepEqual((await set(second)(work)).grant?.write, [work], 'handed its folder again, the desk holds it again')
 })
+
+/**
+ * What the desk holds of the folders its caller handed a conversation (`#openedIn`, `#askedFolders`) belongs to that conversation's
+ * life: one that is deleted or removed is gone, and one opened again under the same id is a new one, whose folders are the ones
+ * its caller hands it then. Held on, the first folder it was ever opened in would stay the folder a grant is judged against, and a
+ * folder once asked for would stay one a grant may name, for a conversation nobody asked it for.
+ */
+for (const ended of ['removed', 'deleted'] as const) {
+  test(`a conversation that was ${ended} and is opened again works in the folders it is then handed, not in those it was handed before`, async (t) => {
+    const h = await start()
+    t.after(() => stop(h))
+    const base = await realpath(tempDir(`grant-${ended}-`))
+    const work = join(base, 'work'), asked = join(base, 'asked'), later = join(base, 'later')
+    for (const folder of [work, asked, later]) await mkdir(folder)
+    const at = { runtime: FAKE_RUNTIME_ID, sessionId: sessionId(`cold-${ended}`) }
+    const other = { runtime: FAKE_RUNTIME_ID, sessionId: sessionId(`cold-${ended}-other`) }
+    // Opened again by their caller, which the desk has no other record of: the folders they were handed are held in memory alone.
+    for (const opened of [at, other]) await h.host.call('session/resume', { ...opened, options: { cwd: work, workspaceRoots: [asked] } })
+    const set = (of: typeof at) => (...write: string[]) => h.host.call('session/grant/set', { ...of, grant: { ...NO_LIMITS, write } })
+    assert.deepEqual((await set(at)(work, asked)).grant?.write, [asked, work], 'the folder it was opened in, and the folder asked for it')
+    if (ended === 'removed') await h.host.call('session/remove', { ...at, removed: true })
+    else await h.host.call('session/delete', at)
+    await h.host.call('session/resume', { ...at, options: { cwd: later } })
+    assert.deepEqual((await set(at)(later)).grant?.write, [later], 'the folder it is opened in now is the one it works in')
+    await assert.rejects(set(at)(work), /Choose folders this conversation works in/)
+    await assert.rejects(set(at)(asked), /Choose folders this conversation works in/)
+    assert.deepEqual((await set(other)(work, asked)).grant?.write, [asked, work], 'a conversation nothing happened to keeps the folders it was handed')
+  })
+}
 
 test('a conversation its agent put in another folder than the one the host asked for takes no grant that names either', async (t) => {
   const runtime = new FakeRuntime()
