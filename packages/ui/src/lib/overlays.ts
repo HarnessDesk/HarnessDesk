@@ -95,7 +95,51 @@ const onKeyDown = (event: KeyboardEvent): void => {
   }
 }
 
-if (typeof window !== 'undefined') window.addEventListener('keydown', onKeyDown)
+/**
+ * A native `<select>` whose popup is open.
+ *
+ * The platform draws that popup outside the page and closes it on Escape
+ * without spending the key: the same keydown still arrives here, on the
+ * select, with `defaultPrevented` false. Every Escape surface and the page
+ * departure (`App`'s Settings handler) then read it as an Escape over nothing
+ * and closed the window under the popup. Nothing in the DOM says the popup is
+ * open, so the press that opened it is remembered instead, and the Escape
+ * that closes it goes no further than the select.
+ */
+let openSelect: HTMLSelectElement | null = null
+const singleSelect = (target: EventTarget | null): HTMLSelectElement | null =>
+  target instanceof HTMLSelectElement && !target.multiple && target.size <= 1 ? target : null
+const opensSelect = (event: KeyboardEvent): boolean =>
+  event.key === ' ' || event.key === 'F4' || (event.altKey && (event.key === 'ArrowDown' || event.key === 'ArrowUp'))
+
+const trackSelect = (event: Event): void => {
+  const select = singleSelect(event.target)
+  if (event.type === 'mousedown') {
+    // A press on the open select's own face closes it again.
+    openSelect = select && select !== openSelect && !select.disabled ? select : null
+    return
+  }
+  if (event.type === 'change' || event.type === 'focusout') {
+    if (select === openSelect) openSelect = null
+    return
+  }
+  if (!(event instanceof KeyboardEvent) || select === null) return
+  if (event.key === 'Escape' && select === openSelect) {
+    openSelect = null
+    // The popup took this key. Stopping it here, in the window's capture
+    // phase, keeps it from every listener after — this module's surfaces and
+    // the page's own departure — without touching the platform's default.
+    event.stopImmediatePropagation()
+    return
+  }
+  if (event.key === 'Enter' || event.key === 'Tab') openSelect = null
+  else if (opensSelect(event)) openSelect = openSelect === select ? null : select
+}
+
+if (typeof window !== 'undefined') {
+  for (const type of ['mousedown', 'keydown', 'change', 'focusout']) window.addEventListener(type, trackSelect, true)
+  window.addEventListener('keydown', onKeyDown)
+}
 
 /**
  * Joins the stack as the surface on top, until the function it answers with is
