@@ -90,7 +90,7 @@ export const MANUAL_MODE_NOTE = 'Manual asks before edits and commands that chan
  */
 export const PERMISSION_MODE_LINES: Readonly<Record<string, string>> = {
   default: 'Asks before edits and commands that change things.',
-  acceptEdits: 'Edits files without asking; still asks before commands that change things.',
+  acceptEdits: 'Edits files and runs file commands such as mkdir, mv or rm in the project without asking; asks before other commands.',
   plan: 'Reads and plans; changes nothing until you approve the plan.',
   auto: 'A safety check approves routine actions; risky ones are stopped or come to you.',
   dontAsk: 'Never asks: runs only what was allowed beforehand and refuses the rest.',

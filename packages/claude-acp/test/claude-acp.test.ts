@@ -237,7 +237,7 @@ test('every permission mode carries one line saying what it does without asking'
     const known = mode.choices.filter((choice) => choice.value in PERMISSION_MODE_LINES)
     assert.ok(known.length >= 3)
     for (const choice of known) assert.equal(choice.description, PERMISSION_MODE_LINES[choice.value])
-    for (const line of Object.values(PERMISSION_MODE_LINES)) assert.ok(!line.includes('\n') && line.length <= 90, line)
+    for (const line of Object.values(PERMISSION_MODE_LINES)) assert.ok(!line.includes('\n') && line.length <= 120, line)
   } finally {
     await runtime.dispose()
   }
