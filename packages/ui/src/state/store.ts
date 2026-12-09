@@ -12125,6 +12125,8 @@ export class AppStore {
 
     const target = 'sessionId' in event ? event.sessionId : undefined
     if (!target) return
+    // A conversation that closed or failed before its first turn shows that, not "Starting the session…".
+    if (event.type === 'session/closed' || event.type === 'error') this.#dropFirstSend(sessionKey(runtime, target))
     const existing = this.#snapshot.sessions.get(sessionKey(runtime, target))
     if (!existing) {
       if (event.type === 'session/closed') this.#pendingConversationNotices.delete(runtime, target)
@@ -12246,9 +12248,18 @@ export class AppStore {
       return destinationOf(view.kind === 'conversation' || view.kind === 'room' ? view : { kind: 'conversation', session: null })
     }, next.leadAvailable)
     if (navigation !== next.workbench.navigation) next.workbench = { ...next.workbench, navigation }
-    // A first message is pending only until its conversation shows a turn.
+    // A first message is pending only until its conversation shows a turn —
+    // or can no longer show one: the conversation was closed or removed, it
+    // failed, or it ran and went quiet again with nothing to show. Each of
+    // those has its own word in the pane; "Starting the session…" never
+    // outlasts them.
     if (patch.sessions && next.firstSends.size > 0) {
-      const arrived = [...next.firstSends.keys()].filter(key => next.sessions.get(key)?.turns.some(turn => !isNoticeTurn(turn)))
+      const arrived = [...next.firstSends.keys()].filter(key => {
+        const session = next.sessions.get(key)
+        if (!session || session.status.type === 'error') return true
+        if (session.turns.some(turn => !isNoticeTurn(turn))) return true
+        return session.status.type === 'idle' && this.#snapshot.sessions.get(key)?.status.type === 'active'
+      })
       if (arrived.length > 0) {
         const firstSends = new Map(next.firstSends)
         for (const key of arrived) firstSends.delete(key)

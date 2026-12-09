@@ -455,6 +455,35 @@ describe('where a draft starts', () => {
     expect(store.getSnapshot().firstSends.has(key)).toBe(false)
   })
 
+  it('a first message is no longer shown as on its way once its conversation closes, fails or goes quiet with nothing', async () => {
+    const handlers = (store.transport as unknown as { handlers: TransportEvents }).handlers
+    const pending = async (name: string): Promise<ReturnType<typeof sessionKey>> => {
+      answers['session/create'] = conversation(name, REPO.path)
+      answers['turn/queue'] = { queuedId: null, sent: true }
+      store.startDraftIn(null)
+      expect(await store.queue([{ type: 'text', text: 'Say hello' }])).toBe(true)
+      const key = sessionKey(AGENT, sessionId(name))
+      expect(store.getSnapshot().firstSends.has(key)).toBe(true)
+      return key
+    }
+    const closed = await pending('closed')
+    handlers.onEvent(AGENT, { type: 'session/closed', sessionId: sessionId('closed') } as never)
+    expect(store.getSnapshot().firstSends.has(closed)).toBe(false)
+
+    const failed = await pending('failed')
+    handlers.onEvent(AGENT, { type: 'session/status', sessionId: sessionId('failed'), status: { type: 'error', message: 'Stopped' } } as never)
+    expect(store.getSnapshot().firstSends.has(failed)).toBe(false)
+
+    const quiet = await pending('quiet')
+    handlers.onEvent(AGENT, { type: 'session/status', sessionId: sessionId('quiet'), status: { type: 'idle' } } as never)
+    // Still idle from its start: the agent has not taken the message yet.
+    expect(store.getSnapshot().firstSends.has(quiet)).toBe(true)
+    handlers.onEvent(AGENT, { type: 'session/status', sessionId: sessionId('quiet'), status: { type: 'active' } } as never)
+    expect(store.getSnapshot().firstSends.has(quiet)).toBe(true)
+    handlers.onEvent(AGENT, { type: 'session/status', sessionId: sessionId('quiet'), status: { type: 'idle' } } as never)
+    expect(store.getSnapshot().firstSends.has(quiet)).toBe(false)
+  })
+
   it('a first message the agent refused is no longer shown as on its way', async () => {
     answers['session/create'] = conversation('refused', REPO.path)
     store.startDraftIn(null)
