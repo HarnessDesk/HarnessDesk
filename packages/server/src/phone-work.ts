@@ -173,6 +173,8 @@ export const phonePermissionControls = (options: readonly ConfigOption[]): Phone
  * value offers nothing: setting it is a no-op that `sessionOption` answers without reaching the desk.
  */
 export const phoneSessionPermissions = (options: readonly ConfigOption[]): PhoneSessionPermission[] => options.flatMap(option => {
+  // The fallback is for display only: it lists a frozen control on its current value. Nothing here authorises a set;
+  // `sessionOption` recomputes `phonePermissionValues` with every control before it changes anything.
   const pickable = phonePermissionValues(options, option) ?? (phonePermissionValues([option], option) ? [option.currentValue] : null)
   if (option.type !== 'select' || !pickable) return []
   return [{

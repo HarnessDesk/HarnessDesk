@@ -151,7 +151,9 @@ export const Popover = ({
    * whose choice is a step on the way to something else — the composer's
    * place, picked before the message is sent — hands the keyboard on to that
    * thing, so the next key (Enter) does what it was going to do. `null` keeps
-   * the default: back to the trigger.
+   * the default: back to the trigger. Given, it takes the place of the
+   * `focusableWhenDisabled` return as well, so a trigger that may be disabled
+   * needs its own answer here.
    */
   returnFocusTo?: () => HTMLElement | null
   /** Fill a row or column instead of shrinking the trigger to its label. */

@@ -237,6 +237,7 @@ it('hands the keyboard back to the message once a place is picked, so Enter send
   act(() => { document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)) })
   expect(document.activeElement).not.toBe(text)
+  expect(document.activeElement).toBe(trigger())
 })
 
 it("offers HarnessDesk's own worktrees of this project to start in", () => {
