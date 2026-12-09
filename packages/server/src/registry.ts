@@ -14,6 +14,7 @@ import {
   type Approval,
   type ApprovalId,
   type BackgroundTask,
+  type CapabilityGrant,
   type OptionValue,
   type QueuedMessage,
   type RuntimeId,
@@ -182,6 +183,7 @@ export interface SeatedAs {
    */
   readonly ceiling: SeatCeiling | null
   readonly ceilingNote: string | null
+  readonly grant?: CapabilityGrant
 }
 
 /**

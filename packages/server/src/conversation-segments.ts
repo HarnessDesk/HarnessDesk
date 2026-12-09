@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
-import type { ConversationHandoff, ConversationLineage, ConversationSegment, HostParams, SessionId, RuntimeId, Turn, OptionValue, WorkspaceFolderBinding } from '@harnessdesk/protocol'
-import { deskContextContent, splitContext, splitContextContent, SwitchAgentError } from '@harnessdesk/protocol'
+import type { CapabilityGrant, ConversationHandoff, ConversationLineage, ConversationSegment, HostParams, SessionId, RuntimeId, Turn, OptionValue, WorkspaceFolderBinding } from '@harnessdesk/protocol'
+import { deskContextContent, parseGrant, splitContext, splitContextContent, SwitchAgentError, UNREADABLE_GRANT } from '@harnessdesk/protocol'
 import type { HandoffPacket } from './carry-on/handoff.js'
 import { transaction } from './session-database.js'
 
@@ -14,6 +14,11 @@ export interface HandoffScope {
   readonly folder: WorkspaceFolderBinding
   readonly permissions: Readonly<Record<string, OptionValue>>
   readonly roots?: readonly string[]
+}
+export interface StoredGrant {
+  readonly grant: CapabilityGrant
+  readonly source: 'person' | 'carried'
+  readonly setAt: number
 }
 type Switch = HostParams<'session/switchAgent'>
 const closed = () => new Error('This conversation switched agents. Open the active segment to continue.')
@@ -67,6 +72,41 @@ export class ConversationSegments {
 
   hasAskedFolders(at: Address): boolean {
     return !!this.db.prepare('SELECT 1 FROM conversation_asked_folders WHERE runtime=? AND id=?').get(at.runtime, at.sessionId)
+  }
+
+  /** The person's or a fork's grant for this conversation; null when none was ever stored. */
+  grant(at: Address): StoredGrant | null {
+    const row = this.db.prepare('SELECT body,source,set_at FROM conversation_grants WHERE runtime=? AND id=?').get(at.runtime, at.sessionId)
+    if (!row) return null
+    let parsed: CapabilityGrant | null = null
+    try { parsed = parseGrant(JSON.parse(String(row.body))) } catch { parsed = null }
+    return { grant: parsed ?? UNREADABLE_GRANT, source: row.source === 'carried' ? 'carried' : 'person', setAt: Number(row.set_at) }
+  }
+
+  setGrant(at: Address, grant: CapabilityGrant, source: 'person' | 'carried', now = Date.now()): void {
+    this.db.prepare(`INSERT INTO conversation_grants(runtime,id,body,source,set_at) VALUES(?,?,?,?,?)
+      ON CONFLICT(runtime,id) DO UPDATE SET body=excluded.body, source=excluded.source, set_at=excluded.set_at`)
+      .run(at.runtime, at.sessionId, JSON.stringify(grant), source, now)
+  }
+
+  clearGrant(at: Address): boolean {
+    return Number(this.db.prepare('DELETE FROM conversation_grants WHERE runtime=? AND id=?').run(at.runtime, at.sessionId).changes) > 0
+  }
+
+  /** Every conversation of a runtime with a stored grant. */
+  grantedIn(runtime: RuntimeId): Address[] {
+    return this.db.prepare('SELECT runtime,id FROM conversation_grants WHERE runtime=? ORDER BY id').all(runtime)
+      .map((row) => ({ runtime: row.runtime as RuntimeId, sessionId: row.id as SessionId }))
+  }
+
+  noteParent(child: Address, parent: Address): void {
+    this.db.prepare('INSERT OR REPLACE INTO conversation_parents(runtime,id,parent_runtime,parent_id) VALUES(?,?,?,?)')
+      .run(child.runtime, child.sessionId, parent.runtime, parent.sessionId)
+  }
+
+  parentOf(runtime: RuntimeId, id: SessionId): Address | null {
+    const row = this.db.prepare('SELECT parent_runtime,parent_id FROM conversation_parents WHERE runtime=? AND id=?').get(runtime, id)
+    return row ? { runtime: row.parent_runtime as RuntimeId, sessionId: row.parent_id as SessionId } : null
   }
 
   assertActive(at: Address): void {

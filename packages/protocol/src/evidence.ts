@@ -1,6 +1,7 @@
 import type { AgentId, AgentOrigin, SeatCandidate } from './agent.js'
 import type { FindingDetail } from './findings.js'
 import type { FlowPermission, FlowSeat } from './flow.js'
+import type { CapabilityGrant } from './grant.js'
 
 /**
  * The evidence ledger's nouns: what the desk observed, bound to the revision
@@ -125,6 +126,8 @@ export interface SeatRecord {
   readonly standing: StandingOrder
   /** The ceiling this seat actually ran under, and whether the runtime held it or it was only asked of the agent. Null until phase 3. */
   readonly ceiling: SeatCeiling | null
+  /** The grant this Seat was opened under, when one narrowed it beyond its ceiling; absent on Seats from before grants. */
+  readonly grant?: CapabilityGrant
   readonly checkout: SeatCheckout
   readonly session: SessionPointer
   /** The board it was seated to work on — a room's id, which phase 5 keeps as its Goal's; null for a conversation seated on its own. */

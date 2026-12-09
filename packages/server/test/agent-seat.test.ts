@@ -825,7 +825,7 @@ const rig = async (
       },
       recordAgent: (runtime: string, id: string, seated: SeatedAs): Session => {
         recorded.push(seated)
-        const { ceiling, ceilingNote, standing: _standing, ...settings } = seated
+        const { ceiling, ceilingNote, standing: _standing, grant: _grant, ...settings } = seated
         const permission = permissionOfCeiling(ceiling?.level ?? 'read')
         return {
           id: sessionId(id),

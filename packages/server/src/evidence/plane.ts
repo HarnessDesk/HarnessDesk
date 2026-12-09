@@ -218,6 +218,7 @@ export class EvidencePlane {
       name: seat.agent.name,
       briefDigest: seat.briefDigest,
       ...(seat.runtimeServers !== undefined ? { runtimeServers: seat.runtimeServers } : {}),
+      ...(seat.grant !== undefined ? { grant: seat.grant } : {}),
       standing: seat.standing,
       seatLabel: seat.seatLabel,
       passedOver: seat.passedOver,
