@@ -511,20 +511,20 @@ it('previews the recorded source and inputs without reading the current catalogu
 // #2316: an unreadable provider is never independent on its own, so the dry run asks once,
 // and the answer goes with the next dry run (and its token), never with the start request.
 it('asks once whether to treat a reviewer as independent, and the answer goes with the dry run', async () => {
-  const question = 'The reviewer step is there to catch what the fixer step missed, so it should use a model from a different provider: a model from the same provider tends to miss the same things. Which provider runs the model behind the agent doing fixer can’t be read here. If you know the two use different providers, say so; if not, choose a different agent for reviewer. The Team starts once you answer.'
+  const question = 'Does the agent doing reviewer run a model from a different company than the agent doing fixer? The reviewer step catches what fixer missed, and a model from the same company tends to miss the same things. The agent doing fixer can run another company’s model, so which one can’t be read here. If you know they differ, say so; if not, choose a different agent for reviewer. The Team starts once you answer.'
   const theStore = store({ entries: [], source: () => '', preview: (_source, options) => options?.independent?.includes('reviewer')
-    ? { ...emptyPreview(), problems: [{ level: 'warning', at: 'roles.reviewer', text: 'You said reviewer uses a different provider from fixer. They count as independent on your word, because which company runs each model can’t be told here.' }] }
+    ? { ...emptyPreview(), problems: [{ level: 'warning', at: 'roles.reviewer', text: 'You said reviewer runs a model from a different company than fixer. They count as independent on your word, because which company runs each model can’t be told here.' }] }
     : { ...emptyPreview(), token: null, problems: [{ level: 'error', at: 'roles.reviewer', text: question, confirm: { kind: 'independent', role: 'reviewer' } }] } })
   const initial = { source: 'saved', vars: {}, seats: {}, attended: true }
   const change = vi.fn()
   await act(async () => root.render(<StoreProvider store={theStore}><FlowStart root="/repo" initial={initial} onChange={change} /></StoreProvider>))
   expect(container.textContent).toContain(question)
   expect(change).toHaveBeenLastCalledWith(null)
-  const answer = [...container.querySelectorAll('button')].find(one => one.textContent === 'They use different providers')!
+  const answer = [...container.querySelectorAll('button')].find(one => one.textContent === 'Yes, a different company')!
   await act(async () => answer.click())
   expect(theStore.previewFlow).toHaveBeenLastCalledWith('/repo', 'saved', {}, { seats: {}, attended: true, independent: ['reviewer'] })
   expect(container.textContent).not.toContain(question)
-  expect(container.textContent).toContain('You said reviewer uses a different provider from fixer')
+  expect(container.textContent).toContain('You said reviewer runs a model from a different company than fixer')
   expect(change).toHaveBeenLastCalledWith({ source: 'saved', vars: {}, token: 't', seats: {}, attended: true })
 })
 
@@ -660,7 +660,7 @@ it('renders provider warnings, held-ceiling refusals, and additional provider re
       ],
     } as SeatPlan,
   }
-  const warning = 'You said reviewer uses a different provider from fixer. They count as independent on your word, because which company runs each model can’t be told here.'
+  const warning = 'You said reviewer runs a model from a different company than fixer. They count as independent on your word, because which company runs each model can’t be told here.'
   const preview: FlowPreview = { ...emptyPreview(), seats: [reviewer], problems: [{ level: 'warning', at: 'roles.reviewer', text: warning }] }
   const theStore = store({
     entries: [ENTRY('fix')], agents: [AGENT('reviewer', 'Reviewer')],
@@ -1285,7 +1285,7 @@ it('confirms each unreadable role separately and resets consent when the source 
   const buttons = () => [...container.querySelectorAll<HTMLButtonElement>('button')].filter(one => one.title.startsWith('Vouch that '))
   await render()
   expect(buttons()).toHaveLength(2)
-  await act(async () => buttons().find(one => one.textContent === 'Reviewer uses a different provider')!.click())
+  await act(async () => buttons().find(one => one.textContent === 'Reviewer uses another company’s model')!.click())
   expect(theStore.previewFlow).toHaveBeenLastCalledWith('/repo', 'saved', {}, expect.objectContaining({ independent: ['reviewer'] }))
   expect(change).toHaveBeenLastCalledWith(null)
   expect(buttons()).toHaveLength(1)
@@ -1310,7 +1310,7 @@ it('keeps the first confirmation after choosing a Flow with no input fields', as
   await act(async () => root.render(<StoreProvider store={theStore}><FlowStart root="/repo" onChange={change} /></StoreProvider>))
   const select = container.querySelector<HTMLSelectElement>('select[aria-label="Flow"]')!
   await act(async () => { select.value = 'review'; select.dispatchEvent(new Event('change', { bubbles: true })) })
-  const answer = [...container.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === 'They use different providers')!
+  const answer = [...container.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === 'Yes, a different company')!
   await act(async () => answer.click())
   expect(theStore.previewFlow).toHaveBeenLastCalledWith('/repo', 'source', {}, { independent: ['reviewer'] })
   expect(change).toHaveBeenLastCalledWith(expect.objectContaining({ token: 't' }))

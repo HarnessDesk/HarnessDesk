@@ -55,6 +55,22 @@ export interface FlowStartProps {
   readonly team?: TeamFormProps
 }
 
+/**
+ * The Team form's "Who does what" while its agents are still being checked:
+ * the same drawing, at the height the finished form gives it, with each step
+ * saying it is choosing. Before this the dialog showed two short "…" rows and
+ * then grew into the drawing once the check finished, so the whole dialog
+ * jumped under the pointer (blind test round 16).
+ */
+export const TeamPlanPending = ({ policy }: { readonly policy: FlowPolicy }) => {
+  const model = flowModel(policy)
+  const pending = new Map(model.steps.filter(step => step.kind === 'agent').map(step => [step.id,
+    <Text key={step.id} role="meta">Choosing an agent…</Text>]))
+  return <section aria-label="Who does what" aria-busy="true" className={styles.flow}>
+    <FlowGraph key={JSON.stringify(model.steps.map(step => step.id))} model={model} stepContent={pending} cardHeight={180} listPlacement="summary" showControls title="Who does what" inert />
+  </section>
+}
+
 export const FlowStart = (props: FlowStartProps) => props.team ? <TeamForm {...props.team} root={props.root} /> : <FlowStartContents {...props} />
 
 const FlowStartContents = ({ root, disabled, onChange, initial, continues, onStatus }: FlowStartProps) => {
@@ -501,8 +517,9 @@ const ProblemLine = ({ problem }: { readonly problem: FlowProblem }) => {
 /**
  * The answer to the independence question (docs/decisions.md): an agent
  * whose provider can't be read never counts as independent on its own, so
- * the person vouches for it. The label says what they vouch for — that the
- * two use different providers — and the rule behind it is the title.
+ * the person vouches for it. The label answers the question as asked — yes,
+ * the two run models from different companies — and the rule behind it is
+ * the title.
  */
 export const IndependentAnswers = ({ roles, disabled, onAnswer }: {
   readonly roles: readonly string[]
@@ -510,7 +527,7 @@ export const IndependentAnswers = ({ roles, disabled, onAnswer }: {
   readonly onAnswer: (role: string) => void
 }) => <>{roles.map(role => <Button key={role} variant="secondary" disabled={disabled}
   title={`Vouch that ${role} uses a model from a different company than the agent whose work it checks. When the company can’t be told, they never count as independent unless you say so.`}
-  onClick={() => onAnswer(role)}>{roles.length === 1 ? 'They use different providers' : `${stepName(role)} uses a different provider`}</Button>)}</>
+  onClick={() => onAnswer(role)}>{roles.length === 1 ? 'Yes, a different company' : `${stepName(role)} uses another company’s model`}</Button>)}</>
 
 /** Facts that qualify starting a Run stay visible even when its technical report is folded. */
 const FlowPreviewNotices = ({ preview, warnings }: {

@@ -184,17 +184,22 @@ const commandsOf = (root: string, compiled: CompiledFlow): FlowPreview['commands
 }
 
 /**
- * The independence question, for a newcomer: what the checking step is for,
- * what cannot be read, and the two ways on. It used to open on "Can't tell
- * which company runs the model behind Claude", which read as a fault with an
- * agent that was working, and never said why a different company mattered
- * (blind test round 13). `who` is an agent's own name, from its
- * presentation, or the step whose agent is unknown.
+ * The independence question, for a newcomer: what the person decides first,
+ * then why it matters, what cannot be read, and the two ways on. It used to
+ * open on "Can't tell which company runs the model behind Claude", which read
+ * as a fault with an agent that was working (blind test round 13), and then
+ * on "a different provider", which read as the agent's own maker — so a
+ * person looking at Claude beside Codex could not see why they were asked
+ * (round 16). It asks about the model's company, names the agents, and says
+ * why the obvious answer can't be taken for granted: an agent can run another
+ * company's model. `who` is the agent whose model can't be read — its own
+ * name, from its presentation, or "the agent doing <step>".
  */
-const independenceQuestion = (role: string, writers: string, who: string): string =>
-  `The ${role} step is there to catch what the ${writers} step missed, so it should use a model from a different provider: a model from the same provider tends to miss the same things. `
-  + `Which provider runs the model behind ${who} can’t be read here. `
-  + `If you know the two use different providers, say so; if not, choose a different agent for ${role}. The Team starts once you answer.`
+const independenceQuestion = (role: string, writers: string, who: string, unknownIsWriter = false): string =>
+  `Does ${unknownIsWriter ? `the agent doing ${role}` : who} run a model from a different company than the agent doing ${writers}? `
+  + `The ${role} step catches what ${writers} missed, and a model from the same company tends to miss the same things. `
+  + `${who.charAt(0).toUpperCase()}${who.slice(1)} can run another company’s model, so which one can’t be read here. `
+  + `If you know they differ, say so; if not, choose a different agent for ${role}. The Team starts once you answer.`
 
 export class FlowPreviews {
   readonly #port: FlowPreviewPort
@@ -452,14 +457,14 @@ export class FlowPreviews {
           const noteConfirmed = (): void => {
             if (asked.has(role.id)) return
             asked.add(role.id)
-            problems.push({ level: 'warning', at: `roles.${role.id}`, text: `You said ${role.id} uses a different provider from ${writers}. They count as independent on your word, because which company runs each model can’t be told here.` })
+            problems.push({ level: 'warning', at: `roles.${role.id}`, text: `You said ${role.id} runs a model from a different company than ${writers}. They count as independent on your word, because which company runs each model can’t be told here.` })
           }
           if (!canJudgeIndependence && confirmed === null) problems.push({
             level: 'warning',
             at: `roles.${role.id}`,
             text: `Can’t tell which company runs the model behind ${writers} here, so independence is checked when this step is reached.`,
           })
-          else if (!canJudgeIndependence && ask) askOnce(independenceQuestion(role.id, writers, `the agent doing ${writers}`))
+          else if (!canJudgeIndependence && ask) askOnce(independenceQuestion(role.id, writers, `the agent doing ${writers}`, true))
           else if (!canJudgeIndependence) noteConfirmed()
           const knownWriters = new Set<string | null>(writerProviders.length === 0 ? [null] : writerProviders)
           const warned = new Set<string>()

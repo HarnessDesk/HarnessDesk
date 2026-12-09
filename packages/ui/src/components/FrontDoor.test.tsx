@@ -288,7 +288,7 @@ it('names the first of several dry-run refusals and counts the others', async ()
 // #2316: the dry run asks once whether to treat an unreadable reviewer as independent;
 // the answer goes with every later dry run of this door, and another shape asks again.
 it('asks once whether to treat a reviewer as independent and starts only after the answer', async () => {
-  const question = 'The reviewer step is there to catch what the fixer step missed, so it should use a model from a different provider: a model from the same provider tends to miss the same things. Which provider runs the model behind the agent doing fixer can’t be read here. If you know the two use different providers, say so; if not, choose a different agent for reviewer. The Team starts once you answer.'
+  const question = 'Does the agent doing reviewer run a model from a different company than the agent doing fixer? The reviewer step catches what fixer missed, and a model from the same company tends to miss the same things. The agent doing fixer can run another company’s model, so which one can’t be read here. If you know they differ, say so; if not, choose a different agent for reviewer. The Team starts once you answer.'
   const store = new AppStore('ws://localhost:0/')
   const asked: (readonly string[] | undefined)[] = []
   requestSpy(store, {
@@ -312,7 +312,7 @@ it('asks once whether to treat a reviewer as independent and starts only after t
   const refusal = [...document.querySelectorAll('[data-slot="banner"], [role="alert"], section, div')].find(one => one.textContent?.startsWith('One question before it starts'))!
   const plan = document.querySelector('[aria-label="Who does what"]')
   if (plan) expect(refusal.compareDocumentPosition(plan) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-  await act(async () => button('They use different providers').click())
+  await act(async () => button('Yes, a different company').click())
   await settle()
   expect(asked.at(-1)).toEqual(['reviewer'])
   expect(document.body.textContent).not.toContain(question)
@@ -1907,6 +1907,33 @@ it('shows a saved Flow from the catalogue at once and says what the wait is for'
   await act(async () => answer(previewOf(emptyFlow('token'))))
 })
 
+// Blind test round 16: the dialog showed two short "…" rows, then grew into
+// the plan's drawing once the agents were checked, so it jumped. A known plan
+// now holds its place with the same drawing while the check runs.
+it('holds the plan’s drawing in place while its agents are checked', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  let answer!: (preview: FrontDoorPreview) => void
+  const base = emptyFlow('t').compiled.document.format === 'agents' ? emptyFlow('t').compiled.document.flow : neverFlow()
+  const policy = { ...base, roles: [{ id: 'reviewer', kind: 'agent', uses: ['reviewer'], seats: [], isolate: false, grant: 'read', independentOf: [] }] } as unknown as NonNullable<FlowEntry['policy']>
+  requestSpy(store, { 'flow/catalog': () => [ENTRY('review', 'Review', { policy })], 'agent/list': () => [],
+    'flow/source': () => 'source',
+    'authoring/start/preview': () => new Promise<FrontDoorPreview>(resolve => { answer = resolve }),
+  })
+  render(store)
+  await settle()
+  act(() => rowFor('Review').click())
+  await settle()
+  const plan = document.querySelector('section[aria-label="Who does what"]')
+  expect(plan?.getAttribute('aria-busy')).toBe('true')
+  expect(plan?.textContent).toContain('Choosing an agent…')
+  // No short placeholder rows to be replaced by a taller form.
+  expect(document.querySelector('[aria-label="Loading Team form"]')).toBeNull()
+  // The selected card stays one line; the drawing is below, where the checked one goes.
+  expect(document.querySelector('[aria-label="Selected Flow"] [data-slot="flow-graph"]')).toBeNull()
+  await act(async () => answer(previewOf(emptyFlow('token'))))
+  expect(document.querySelector('section[aria-label="Who does what"][aria-busy="true"]')).toBeNull()
+})
+
 it('keeps placeholder rows visible until the chosen form has loaded and explains disabled Start', async () => {
   const store = new AppStore('ws://localhost:0/')
   let release!: (source: string) => void
@@ -2002,7 +2029,7 @@ it('confirms every unreadable role separately and keeps those answers on a start
   await settle()
   const answers = () => [...document.querySelectorAll<HTMLButtonElement>('button')].filter(one => one.title.startsWith('Vouch that '))
   expect(answers()).toHaveLength(2)
-  await act(async () => answers().find(one => one.textContent === 'Reviewer uses a different provider')!.click())
+  await act(async () => answers().find(one => one.textContent === 'Reviewer uses another company’s model')!.click())
   await settle()
   expect(asked.at(-1)).toEqual(['reviewer'])
   expect(button('Start Team').disabled).toBe(true)

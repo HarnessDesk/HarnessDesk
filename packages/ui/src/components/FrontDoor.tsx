@@ -13,7 +13,7 @@ import { boundInputValues } from '../lib/shapes'
 import { workspaceFolderAt } from '../lib/chats'
 import { projectNeedsOpening } from '../lib/workspace-recovery'
 import { useSnapshot, useStore } from '../state/context'
-import { FlowPreviewReport, FlowStart, IndependentAnswers, previewAgentName } from './FlowStart'
+import { FlowPreviewReport, FlowStart, IndependentAnswers, previewAgentName, TeamPlanPending } from './FlowStart'
 import { TriggerCreate } from './TriggerCreate'
 
 /**
@@ -409,6 +409,8 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
      once; the host's preview, which reads every agent's account and models,
      replaces it when it answers (blind test, round 10: seconds of "Reading Flow…"). */
   const catalogPolicy = chosen?.kind === 'saved' ? entries?.find(one => one.id === chosen.id && one.origin === chosen.origin)?.policy ?? null : null
+  // A known plan, still being checked: its drawing holds the place the checked form takes.
+  const pendingPlan = !plainTeam && chosen && !flow && !problem ? catalogPolicy : null
   const sharedBriefChecked = !conversationReview || (!initializingChoice && preview?.vars['focus'] === task)
   const startable = sharedBriefChecked && preview !== null && !readingAccounts && !openingProject && !problem && flow !== null && flow.token !== null && compiled?.format === 'agents' && errors.length === 0
   const primary = inputs.find(input => !bound.has(input.id) && input.id !== 'brief')
@@ -668,7 +670,7 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
         {!conversationReview && !pickerOpen && (chosen || plainTeam) && <div ref={selectedRef}><SelectedFlow name={plainTeam ? 'Just a Team' : chosen!.name}
           origin={plainTeam || chosen?.origin === 'builtin' ? 'Built in' : chosen?.kind === 'draft' ? 'Draft' : chosen?.origin === 'project' ? project : 'Personal'}
           policy={compiled?.format === 'agents' ? compiled.flow : catalogPolicy ?? undefined} empty={plainTeam}
-          showGraph={plainTeam || !flow}
+          showGraph={plainTeam || (!flow && !pendingPlan)}
           loading={!plainTeam && initializingChoice && !compiled && !catalogPolicy && !problem}
           disabled={locked || policyPending || readingAccounts} onChange={changeFlow} /></div>}
         {!pickerOpen && unlisted !== null && <Banner measure="container" tone="danger" title="These Flows could not be read" actions={recovery(unlisted)}>{unlisted}</Banner>}
@@ -710,7 +712,8 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
           {query && cards.length === 0 && !showPlain && <Note>No matching Flows.</Note>}
         </section>}
         {chosen && <>
-          {!flow && !problem && <section aria-label="Loading Team form" aria-busy="true"><Rows>
+          {pendingPlan && <TeamPlanPending policy={pendingPlan} />}
+          {!flow && !problem && !pendingPlan && <section aria-label="Loading Team form" aria-busy="true"><Rows>
             {(chosen.id === 'comparison' ? ['Attempt A', 'Attempt B'] : ['Agents', 'Options']).map(label => <Row key={label} title={label} control={<Input aria-label={`${label} loading`} disabled placeholder="…" />} />)}
           </Rows></section>}
           {problem && failure(problem)}

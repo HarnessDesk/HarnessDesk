@@ -14,7 +14,7 @@ test('New Team asks plainly and keeps who does what in view at 1280×840', async
   await expect(plan).toBeVisible()
   await page.getByRole('textbox', { name: 'What should they do?' }).fill('Add one blank line to the end of README.md')
 
-  const answer = page.getByRole('button', { name: 'They use different providers', exact: true })
+  const answer = page.getByRole('button', { name: 'Yes, a different company', exact: true })
   await expect(answer).toHaveAttribute('title', /never count as independent unless you say so/)
   await expect(page.locator('#team-start-reason')).toHaveText('Answer “One question before it starts” first.')
 
@@ -31,7 +31,7 @@ test('New Team asks plainly and keeps who does what in view at 1280×840', async
 
   await answer.click()
   const warning = page.locator('[data-slot="alert"]').filter({ hasText: 'Worth reading first' })
-  await expect(warning).toContainText('You said reviewer uses a different provider from fixer.')
+  await expect(warning).toContainText('You said reviewer runs a model from a different company than fixer.')
   await expect(page.getByRole('dialog')).not.toContainText('roles.reviewer')
   await expect(page.getByRole('button', { name: 'Start Team', exact: true })).toBeEnabled()
   await cardsInView()

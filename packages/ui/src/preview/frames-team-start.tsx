@@ -110,9 +110,9 @@ export const teamStartStore = (): AppStore => {
       // host's own words.
       if (new URLSearchParams(location.search).get('ask') === 'independent' && policy.roles.some(role => role.id === 'reviewer')) {
         problems.push((input.independent ?? target.getSnapshot().frontDoor?.independent ?? []).includes('reviewer')
-          ? { level: 'warning', at: 'roles.reviewer', text: 'You said reviewer uses a different provider from fixer. They count as independent on your word, because which company runs each model can’t be told here.' }
+          ? { level: 'warning', at: 'roles.reviewer', text: 'You said reviewer runs a model from a different company than fixer. They count as independent on your word, because which company runs each model can’t be told here.' }
           : { level: 'error', at: 'roles.reviewer', confirm: { kind: 'independent', role: 'reviewer' },
-            text: 'The reviewer step is there to catch what the fixer step missed, so it should use a model from a different provider: a model from the same provider tends to miss the same things. Which provider runs the model behind Runtime 2 can’t be read here. If you know the two use different providers, say so; if not, choose a different agent for reviewer. The Team starts once you answer.' })
+            text: 'Does Runtime 2 run a model from a different company than the agent doing fixer? The reviewer step catches what fixer missed, and a model from the same company tends to miss the same things. Runtime 2 can run another company’s model, so which one can’t be read here. If you know they differ, say so; if not, choose a different agent for reviewer. The Team starts once you answer.' })
       }
       const flow: FlowPreview = { token: problems.some(one => one.level === 'error') ? null : 'synthetic-team-start', compiled: { document: { format: 'agents', flow: policy }, bindings: [], problems: [] }, seats, // hd-secrets-ok: invented preview token, never a host credential.
         commands: policy.roles.flatMap(role => role.kind === 'check' ? [{ role: role.id, run: role.check.run, cwd: TEAM_ROOT, timeout: role.check.timeout, permission: 'read' as const }] : []),

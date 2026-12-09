@@ -101,7 +101,7 @@ it('keeps independence confirmation while refreshing a redeemed token after a fa
   const root = createRoot(container)
   try {
     await act(async () => root.render(<StoreProvider store={store}><RunAgain execution={execution} root="/repo" sentence="Retry checkout" onStarted={onStarted} onClose={() => {}} /></StoreProvider>))
-    const answer = [...document.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === 'They use different providers')!
+    const answer = [...document.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === 'Yes, a different company')!
     await act(async () => answer.click())
     const start = [...document.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === 'Start')!
     await act(async () => start.click())

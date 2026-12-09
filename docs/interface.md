@@ -2635,12 +2635,13 @@ branch context to you; you decide whether to push the branch, open a pull
 request and merge it after checks, or drop it.
 
 When the reviewer's provider, or the writer's, cannot be read, **One question
-before it starts** asks once whether the reviewer uses a different provider
-from the writer. It opens on why that matters (the checking step should use a
-model from a different provider, which tends not to miss the same things),
-then says what cannot be read, behind which agent. The answer,
-**They use different providers** (**{Role} uses a different provider** when
-several roles ask), says what the person vouches for; its hover gives the rule.
+before it starts** asks once, in the person's terms: does that agent run a
+model from a different company than the agent it checks? Then why it matters
+(a model from the same company tends to miss the same things), and why it is
+asked at all when the two agents plainly come from different makers: an agent
+can run another company's model, and which one cannot be read. The answer,
+**Yes, a different company** (**{Role} uses another company's model** when
+several roles ask), answers the question as asked; its hover gives the rule.
 A note that follows names the role, never its key. The question names the
 other ways out: sign the agent in, or choose a different agent for the role in
 **Who does what**. It is a warning, not a failure, and Start Team waits for
