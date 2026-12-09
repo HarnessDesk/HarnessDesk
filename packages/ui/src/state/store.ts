@@ -5757,7 +5757,7 @@ export class AppStore {
         text: 'It is in',
         label: 'Settings › Archive',
         run: () => this.openDestination({ kind: 'settings', route: { kind: 'section', section: 'archive', focus: null } }),
-      })
+      }, `archived:${key}`)
     } catch (error) {
       this.resultNotice('error', describe(error))
     }
@@ -11810,7 +11810,7 @@ export class AppStore {
     this.resultNotice(level, message, action)
   }
 
-  resultNotice(level: NoticeLevel, message: string, action?: NoticeAction, place?: Notice['place']): void {
+  resultNotice(level: NoticeLevel, message: string, action?: NoticeAction, place?: Notice['place'], subject?: string): void {
     // The same failure often reaches us twice — once as the turn's error and
     // once as the runtime's error notification. One toast is information;
     // two identical toasts is a bug report about the toasts. A toast that
@@ -11836,6 +11836,7 @@ export class AppStore {
       at: now,
       ...(action ? { action } : {}),
       ...(place ? { place } : {}),
+      ...(subject ? { subject } : {}),
     }
     this.#patch({ notices: [...this.#snapshot.notices.slice(-4), notice] })
   }

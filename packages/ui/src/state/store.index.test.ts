@@ -165,6 +165,8 @@ it('says where an archived conversation went, with Undo and a link there (round 
   expect(notice.message).toBe('Archived "Greeting test".')
   expect(notice.action?.label).toBe('Undo')
   expect(`${notice.place?.text} ${notice.place?.label}`).toBe('It is in Settings › Archive')
+  // Keyed to the conversation: archive, Undo, archive again replaces its toast; another conversation gets its own.
+  expect(notice.subject).toBe(`archived:${sessionKey(runtime, sessionId('one'))}`)
   const open = vi.spyOn(store, 'openDestination').mockImplementation(() => {})
   notice.place!.run()
   expect(open).toHaveBeenCalledWith({ kind: 'settings', route: { kind: 'section', section: 'archive', focus: null } })

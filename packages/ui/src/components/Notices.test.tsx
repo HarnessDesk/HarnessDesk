@@ -1086,6 +1086,19 @@ it('an action toast still keeps its own id per occurrence, so two archives in a 
   expect(firstCall![0].id).not.toBe(secondCall![0].id)
 })
 
+it('a notice about one conversation replaces its own toast, and another conversation still gets its own', () => {
+  const store = makeStore({})
+  act(() => { root.render(<StoreProvider store={store}><Notices /></StoreProvider>) })
+  const push = (at: number, subject: string) =>
+    (store as unknown as { pushNotice(notice: Omit<StoreNotice, 'id'>): void }).pushNotice({
+      level: 'info', message: 'Archived "Checkout hardening".', at, subject, action: { label: 'Undo', run: () => {} },
+    })
+  act(() => push(1, 'archived:a'))
+  act(() => push(2, 'archived:a'))
+  act(() => push(3, 'archived:b'))
+  expect(showToast.mock.calls.map(([message]) => message.id)).toEqual(['archived:a', 'archived:a', 'archived:b'])
+})
+
 it('keeps a standing notice moved to "Inbox only" from Notices alone, with no composer mounted anywhere', () => {
   const policy = withSurface(emptyNoticePolicy(), 'agent:signin', 'inbox')
   const store = makeStore({

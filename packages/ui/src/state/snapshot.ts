@@ -207,6 +207,11 @@ export interface Notice {
   readonly action?: NoticeAction
   /** Where what it reports went: a sentence, then a link to that place, after the message. */
   readonly place?: { readonly text: string; readonly label: string; readonly run: () => void }
+  /**
+   * What the toast is about, when that is one thing: a second notice about the same thing replaces the toast on
+   * screen rather than stacking beside it (archive, Undo, archive again leaves one toast, not two).
+   */
+  readonly subject?: string
 }
 
 export interface NoticeAction {
