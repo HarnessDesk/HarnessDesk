@@ -1511,7 +1511,8 @@ in [extending.md](extending.md).
   `ls` without asking. **Collaboration mode** is separate: plan first or act directly. When
   a runtime mixes planning into its permission list, adapter metadata splits the
   list into those two controls; both still send the runtime's existing option id
-  and values. Choosing Act returns to the adapter-declared acting value;
+  and values. The note stays with Permissions, and each chip's name and hover
+  open on its setting (**Permissions: Auto**, **Collaboration mode: Act**). Choosing Act returns to the adapter-declared acting value;
   Permissions displays that acting level while Plan is selected. A
   runtime without collaboration modes has no collaboration control. Draft picks
   retain their selected label while the toolbar has room. Model and effort

@@ -16,7 +16,7 @@ test('permission modes keep their chosen label in draft and live composers', asy
     const label = composer.locator('[data-composer-track="permissions"] [data-slot="text"]')
     await expect(label).toHaveText('Accept edits')
     await expect(label).toBeVisible()
-    await expect(composer.getByRole('button', { name: 'Collaboration mode — Act' })).toBeVisible()
+    await expect(composer.getByRole('button', { name: 'Collaboration mode: Act' })).toBeVisible()
   }
 })
 

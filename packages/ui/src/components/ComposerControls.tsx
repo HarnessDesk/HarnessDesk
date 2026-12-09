@@ -1054,6 +1054,11 @@ export const ModeControl = () => {
   }
   const current = mode.type === 'select' ? selectedChoice(mode) : undefined
   const label = mode.type === 'select' ? currentLabel(mode) : mode.label
+  // Name and hover open on the setting's own name, the way Permissions does,
+  // so two adjacent chips reading "Auto" and "Act" say which is which
+  // (blind test round 20, G5); what the choice means follows on hover.
+  const named = `Collaboration mode: ${label}`
+  const what = current?.description ? `${named} — ${current.description}` : named
   const singleValue = !menu && mode.type === 'select' && mode.choices.length === 1 && current !== undefined && stale.length === 0
   // A single value has no menu, so it has no chevron to give up: in a new
   // conversation it folds to its mark and leaves at the tightest width, but in
@@ -1066,16 +1071,16 @@ export const ModeControl = () => {
       <InToolbar refer={ref}>
         {singleValue ? (
           showFoldedMark ? (
-            <Chip tone="neutral" title={`Collaboration mode — ${label}`}>
+            <Chip tone="neutral" title={what}>
               <ZapIcon size={13} />
               <span className="sr-only">{label}</span>
             </Chip>
-          ) : tight ? null : <Chip tone="neutral" title="Collaboration mode">{label}</Chip>
+          ) : tight ? null : <Chip tone="neutral" title={what}>{label}</Chip>
         ) : <OptionPopover
           fullWidth
           tightTrigger={tight}
-          aria-label={`Collaboration mode — ${label}`}
-          title={`Collaboration mode — ${label}`}
+          aria-label={named}
+          title={what}
           drop="up"
           align="left"
           label={

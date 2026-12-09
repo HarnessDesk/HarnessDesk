@@ -46,6 +46,10 @@ export const speedInUse = (option: ConfigOption): string | null => {
   return current === option.choices[0] ? null : current.label
 }
 
+/** What Act and Plan mean, on hover: one says how the work goes, the other chip what it may do. */
+export const ACT_MEANS = 'Works on the task directly; Permissions sets what it may do without asking.'
+export const PLAN_MEANS = 'Reads and plans; changes nothing until you approve the plan.'
+
 /** Groups one option list for the composer and the matching Settings view. */
 export const optionsBySlot = (options: readonly ConfigOption[] | undefined): ComposerOptionsBySlot => {
   const slots: ComposerOptionsBySlot = {
@@ -70,10 +74,18 @@ export const optionsBySlot = (options: readonly ConfigOption[] | undefined): Com
           currentValue: option.currentValue === planValue ? actValue : option.currentValue,
           choices: option.choices.filter(choice => choice.value !== planValue),
         })
-        slots.mode.push({ ...option, category: 'mode', label: 'Collaboration mode',
+        // The notes are about permission levels ("Manual asks before…"), so
+        // they stay with Permissions: printed under Act and Plan they sent a
+        // person looking for Manual into this menu (blind test round 20, G5).
+        const { notes: _permissionNotes, ...modeOption } = option
+        slots.mode.push({ ...modeOption, category: 'mode', label: 'Collaboration mode',
           currentValue: option.currentValue === planValue ? planValue : actValue,
-          // The description belongs to the permission level it came from, not to Act or Plan.
-          choices: [{ ...act, label: 'Act' }, { ...plan, label: 'Plan' }].map(({ description: _described, ...choice }) => choice),
+          // Act's description belonged to the permission level it came from,
+          // so each row says on hover what it means here instead.
+          choices: [
+            { ...act, label: 'Act', description: ACT_MEANS },
+            { ...plan, label: 'Plan', description: PLAN_MEANS },
+          ],
         })
         continue
       }

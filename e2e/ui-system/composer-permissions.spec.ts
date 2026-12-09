@@ -41,9 +41,12 @@ for (const theme of ['light', 'dark'] as const) test(`one Permissions slot and s
   }
   await page.getByRole('menuitemradio', { name: /^Manual/ }).click()
   await expect(mixed.getByRole('button', { name: 'Permissions: Manual' })).toContainText('Manual')
-  await mixed.getByRole('button', { name: 'Collaboration mode — Act' }).click()
+  await mixed.getByRole('button', { name: 'Collaboration mode: Act' }).click()
+  // The mode menu explains Act and Plan only; Manual's note stays with Permissions (blind test round 20).
+  await expect(page.getByRole('menuitemradio', { name: 'Act', exact: true })).toHaveCount(1)
+  await expect(page.getByRole('menu').getByText('Manual asks before edits', { exact: false })).toHaveCount(0)
   await page.getByRole('menuitemradio', { name: 'Plan', exact: true }).click()
-  await expect(mixed.getByRole('button', { name: 'Collaboration mode — Plan' })).toContainText('Plan')
+  await expect(mixed.getByRole('button', { name: 'Collaboration mode: Plan' })).toContainText('Plan')
   await mixed.getByRole('button', { name: 'Permissions: Manual' }).click()
   await expect(page.getByText('plan — Unavailable', { exact: true })).toHaveCount(0)
   await expect(page.getByRole('menuitemradio', { name: /^Manual/ })).toBeChecked()

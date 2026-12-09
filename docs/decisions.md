@@ -7417,6 +7417,14 @@ adapter's: the Claude bridge replaces its upstream lines that say who
 decides ("Accepts all permissions") with what then happens
 (`PERMISSION_MODE_LINES`), and every other runtime's lines pass through.
 
+Round 20 found the other half: the adapter's note about Manual printed under
+Act and Plan too, because the split copied it to both controls, so a tester
+looking for Manual opened Collaboration mode first. The split now leaves the
+note with Permissions, Act and Plan each say on hover what they mean, and the
+mode chip's name and hover open on "Collaboration mode:" the way the
+permission chip's open on "Permissions:". No visible words were added; the
+chips keep their one-word values.
+
 ## A phone's Use apps switch turns the computer's switch on, for that phone only — 2026-12-09
 
 Reverses the two-act flow from blind test round 10, which was recorded only in

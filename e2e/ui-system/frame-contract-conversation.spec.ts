@@ -75,8 +75,8 @@ for (const theme of WALL_THEMES) {
       if (trackName === 'mode') {
         // A chosen draft Mode keeps its whole label while the toolbar has room.
         await expect(track).not.toHaveAttribute('data-folded')
-        await expect(trigger).toHaveAccessibleName('Collaboration mode — Default')
-        await expect(trigger).toHaveAttribute('title', 'Collaboration mode — Default')
+        await expect(trigger).toHaveAccessibleName('Collaboration mode: Default')
+        await expect(trigger).toHaveAttribute('title', 'Collaboration mode: Default')
         await expect(trigger.locator('svg').first()).toBeVisible()
         const label = trigger.locator('[data-slot="text"][data-role="row"]')
         await expect(label).toHaveText(value)

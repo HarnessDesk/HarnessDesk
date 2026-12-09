@@ -352,7 +352,7 @@ it('uses the Mode mark instead of a clipped initial after the fact folds', () =>
   const chip = track?.querySelector<HTMLElement>('[data-slot="chip"]')
   expect(track?.hasAttribute('data-folded')).toBe(true)
   if (chip) {
-    expect(chip.title).toBe('Collaboration mode — Default')
+    expect(chip.title).toBe('Collaboration mode: Default')
     expect(chip.querySelector('svg')).not.toBeNull()
     expect(chip.querySelector('.sr-only')?.textContent).toBe('Default')
   }
@@ -363,7 +363,7 @@ it('keeps a conversation’s single Mode as its mark once the chip is tight, nev
   const track = container.querySelector<HTMLElement>('[data-composer-track="mode"]')
   expect(track?.hasAttribute('data-tight')).toBe(true)
   const chip = track?.querySelector<HTMLElement>('[data-slot="chip"]')
-  expect(chip?.title).toBe('Collaboration mode — Default')
+  expect(chip?.title).toBe('Collaboration mode: Default')
   expect(chip?.querySelector('svg')).not.toBeNull()
   expect(chip?.querySelector('.sr-only')?.textContent).toBe('Default')
   expect(chip?.querySelector('[data-slot="chip-words"] > span:not(.sr-only)')).toBeNull()
