@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { PhoneLinkState, PhonePairing, ScreenState } from '@harnessdesk/protocol'
 import { createPhoneState } from '../state/phone'
-import { PHONE_ALLOW_WORDS, PhoneAsk, PhoneSettings, PhoneSettingsSection, SWITCH_DESC, SWITCH_NO_PHONE, USE_APPS_NEEDS_SWITCH } from './PhoneSettings'
+import { PHONE_ALLOW_WORDS, PhoneAsk, PhoneSettings, REMOVE_LAST_TURNS_OFF, PhoneSettingsSection, SWITCH_DESC, SWITCH_NO_PHONE, USE_APPS_NEEDS_SWITCH } from './PhoneSettings'
 import { StoreProvider } from '../state/context'
 import { previewStore } from '../preview/harness'
 
@@ -491,4 +491,20 @@ it('while the switch is turning on, it shows where it is going and says the desk
   expect(switchOf(box)!.getAttribute('aria-checked')).toBe('true')
   await act(async () => { finish() })
   expect(box.textContent).not.toContain('Turning on')
+})
+
+it('says, as the last phone is removed, that the apps switch goes off with it', () => {
+  const removeDialog = () => document.querySelector('[role="alertdialog"]')
+  const { box } = mountScreen(ready)
+  press('Remove', box)
+  expect(removeDialog()?.textContent).toContain(REMOVE_LAST_TURNS_OFF)
+  press('Keep phone')
+  // With the switch off, or another phone still paired, there is nothing to say.
+  const off = mountScreen(screenOff)
+  press('Remove', off.box)
+  expect(removeDialog()?.textContent).not.toContain(REMOVE_LAST_TURNS_OFF)
+  press('Keep phone')
+  const two = mountScreen(ready, { ...linked, devices: [...linked.devices, { ...linked.devices[0]!, id: 'd3', name: 'Tablet' }] })
+  press('Remove', two.box)
+  expect(removeDialog()?.textContent).not.toContain(REMOVE_LAST_TURNS_OFF)
 })

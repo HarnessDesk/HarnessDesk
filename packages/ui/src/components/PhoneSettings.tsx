@@ -107,6 +107,8 @@ const SWITCH_TURNING_OFF = 'Turning off.'
  * with no phone paired when it was turned on before any phone; the row says so (a fact that varies), so On does not
  * read as a phone using this computer's apps.
  */
+/** Said in the Remove confirmation, at the moment it happens, when removing this phone is what turns the switch off. */
+export const REMOVE_LAST_TURNS_OFF = 'It is the last paired phone, so Use this computer\'s apps from a phone turns off too.'
 export const SWITCH_NO_PHONE = 'No phone is paired, so none can use this computer\'s apps. Removing the last phone turns this off.'
 /**
  * The per-phone list is there from the first paired phone, its switches held until the desk's switch is on. Said as
@@ -240,7 +242,7 @@ export const PhoneSettings = ({ state, pairing, error, busy, onPair, onRevoke, o
     {screenActions && <PhoneScreenSettings screen={screen} devices={state.devices} busy={busy} actions={screenActions} />}
     {removing && <ConfirmDialog title={`Remove ${removing.name}?`} confirmLabel="Remove phone" cancelLabel="Keep phone" tone="destructive" busy={busy}
       onConfirm={() => { onRevoke(removing); setRemoving(null) }} onCancel={() => setRemoving(null)}>
-      <Text role="prose">The phone is disconnected now and has to be paired again to come back.</Text>
+      <Text role="prose">The phone is disconnected now and has to be paired again to come back.{screen?.enabled && state.devices.length === 1 ? ` ${REMOVE_LAST_TURNS_OFF}` : ''}</Text>
     </ConfirmDialog>}
   </>
 }

@@ -819,7 +819,9 @@ dialog, which appears whatever page is open; Settings › Mobile does not ask a
 second time. Phones lists the name,
 Read/Run/Answer grants (and Use apps, below), and **Connected on this network**,
 **Connected through your account** or the last-seen time. Remove asks for
-confirmation, disconnects the device and requires a new pairing to return. This
+confirmation, disconnects the device and requires a new pairing to return;
+removing the last phone also turns **Use this computer's apps from a phone**
+off, and the confirmation says so while that switch is on. This
 local pairing requires no account link.
 
 **This computer's apps** holds one switch, **Use this computer's apps from a
