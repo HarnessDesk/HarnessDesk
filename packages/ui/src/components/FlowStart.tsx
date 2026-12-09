@@ -2,7 +2,7 @@ import { Fragment, useId, useCallback, useEffect, useRef, useState, type ReactNo
 
 import { runtimeId, DEFAULT_FLOW_BUDGET, type AgentEntry, type FlowAgentRole, type FlowEntry, type FlowPolicy, type FlowPreview, type FlowPreviewSeat, type FlowProblem, type FlowRunOptions, type FlowSeat, type ModelInfo, type SeatCandidate } from '@harnessdesk/protocol'
 
-import { ActionError, Banner, Button, Chip, CodeText, DisclosureChevron, Field, FlowGraph, FlowRoleConfiguration, Input, NativeSelect, Menu, MenuItem, Popover, Note, NoteList, Rows, Row, SectionHead, Segmented, Switch, Text, Textarea } from '../design'
+import { ActionError, Banner, Button, Chip, CodeText, DisclosureChevron, Field, Fieldset, FlowGraph, FlowRoleConfiguration, Input, NativeSelect, Menu, MenuItem, Popover, Note, NoteList, Rows, Row, SectionHead, Segmented, Switch, Text, Textarea } from '../design'
 import { agentName, firstReason, fixWords, markFor, matchesAgentDefinition, reasonWords, seatTaken } from '../lib/agents'
 import { boundInputValues } from '../lib/shapes'
 import { supportsAttemptCheck, supportsComparisonJudge, withAttemptCheck, withComparisonJudge, withReviewHandoff } from '../lib/team-start'
@@ -806,37 +806,53 @@ const TeamForm = ({ root, flow, template, preview, roster, vars, primary, disabl
     const label = role.id === flow.seed.role && hasReviewLoop ? 'Writes' : role.id === 'reviewer' ? 'Reviews' : role.id === 'competitor' ? `Attempt ${String.fromCharCode(65 + seat.index)}` : role.id === 'judge' ? 'Judge' : stepName(role.id)
     const repeatsInReviewLoop = seat.reviews && flow.rules.some(rule => rule.on === seat.role && rule.then.role === flow.seed.role)
     const alternative = alternativeFor(seat)
+    const controls = { label, root, optional: hasJudge && role.id === 'judge', seat: configured, automaticSeat: automatic?.seat, automaticName }
+    const mark = picked ? <RuntimeMark runtime={snapshot.runtimes.find(one => one.id === picked.runtime) ?? { id: picked.runtime, presentation: { name: 'Selected runtime' } }} size={16} /> : <AgentIcon size={16} />
     return {
       key: `${role.id}-${seat.index}`,
       title: label,
-      mark: picked ? <RuntimeMark runtime={snapshot.runtimes.find(one => one.id === picked.runtime) ?? { id: picked.runtime, presentation: { name: 'Selected runtime' } }} size={16} /> : <AgentIcon size={16} />,
+      mark,
       instructions: instructionName(seat),
       badge: repeatsInReviewLoop ? <Chip tone="neutral" size="sm" title="Each review round starts with a fresh session.">Fresh each round</Chip> : undefined,
-      control: <>
-        <TeamSeatControls flowRole={role.id} label={label} root={root} optional={hasJudge && role.id === 'judge'} seat={configured} automaticSeat={automatic?.seat} automaticName={automaticName} instructions={instructionControl(seat)} disabled={disabled} onChange={next => { if (hasJudge && role.id === 'judge') chooseJudge(next); else if (next) chooseSeat(seat, next) }} />
+      // The drawing names the agent; the row above it is where it is changed.
+      control: <TeamSeatControls {...controls} display onChange={() => {}} />,
+      picker: <div className={styles.roleControls}>
+        <TeamSeatControls flowRole={role.id} {...controls} instructions={instructionControl(seat)} disabled={disabled} onChange={next => { if (hasJudge && role.id === 'judge') chooseJudge(next); else if (next) chooseSeat(seat, next) }} />
         {alternative && <Button variant="secondary" size="sm" disabled={disabled} onClick={() => chooseSeat(seat, { runtime: alternative.id })}>Use {alternative.presentation.name}</Button>}
-      </>,
+      </div> as ReactNode,
       problem: !seatTaken(seat.plan) ? firstReason(seat.plan, snapshot.runtimes) : null,
     }
 
   }
   const model = flowModel(flow)
+  /* Who takes each step, one row per step with its agent, above the drawing:
+     the drawing's cards sat below the fold under the question and the cost
+     line, so a person looking for where to choose the reviewer's agent did
+     not find it (blind test round 19, G10). */
+  const assignments = model.steps.filter(step => step.kind === 'agent').flatMap(step =>
+    preview.seats.filter(seat => seat.role === step.id).flatMap(seat => {
+      const content = seatContent(seat)
+      return content ? [content] : []
+    }))
   const roleContent = new Map(model.steps.filter(step => step.kind === 'agent').map(step => [step.id,
     <FlowRoleConfiguration label={`${step.name} agents`} seats={preview.seats.filter(seat => seat.role === step.id).flatMap(seat => {
       const content = seatContent(seat)
       return content ? [content] : []
     }).concat(hasJudge && step.id === 'judge' && !judgePreview ? [{
       key: 'judge-pending', title: 'Judge', mark: <AgentIcon size={16} />, instructions: 'Reading agents…', badge: undefined,
-      control: <TeamSeatControls label="Judge" root={root} optional seat={judgeSeat} automaticName={null} disabled={disabled} onChange={chooseJudge} />, problem: null,
+      control: <TeamSeatControls label="Judge" root={root} optional seat={judgeSeat} automaticName={null} disabled={disabled} onChange={chooseJudge} />, picker: null, problem: null,
     }] : [])} />,
   ]))
   const mostSeats = Math.max(1, ...model.steps.map(step => preview.seats.filter(seat => seat.role === step.id).length))
   // A shared measured height keeps parallel roles aligned and leaves each seat editable.
-  const cardHeight = Math.max(180, 32 + mostSeats * 100)
+  const cardHeight = Math.max(132, 32 + mostSeats * 76)
   return <div className={styles.flow}>
     <FlowPreviewNotices preview={preview} warnings={preview.problems.filter(one => one.level === 'warning')} />
     <section aria-label="Who does what" className={styles.flow}>
-      <FlowGraph key={JSON.stringify(model.steps.map(step => step.id))} model={model} stepContent={roleContent} cardHeight={cardHeight} listPlacement="summary" showControls title="Who does what" />
+      {assignments.length > 0 && <Fieldset legend="Who does what"><Rows>
+        {assignments.map(one => <Row key={one.key} mark={one.mark} title={one.title} desc={one.problem ?? undefined} control={one.picker} />)}
+      </Rows></Fieldset>}
+      <FlowGraph key={JSON.stringify(model.steps.map(step => step.id))} model={model} stepContent={roleContent} cardHeight={cardHeight} listPlacement="summary" showControls title="How it runs" />
     </section>
     {flow.roles.filter(role => role.kind === 'check' && (!hasAttemptCheck || role.id !== 'verify')).map(role => role.kind === 'check' && <Field key={role.id} label={`Check · ${role.id}`}>{control => <Input {...control} disabled={editingDisabled} value={role.check.run} onChange={event => onPolicy({ ...flow, roles: flow.roles.map(one => one.id === role.id ? { ...role, check: { ...role.check, run: event.target.value } } : one) })} />}</Field>)}
     <FlowInputFields flow={{ ...flow, inputs: flow.inputs.filter(input => input.id !== primary && !boundInputValues(flow).has(input.id)) }} scope="team-start" vars={vars} disabled={disabled} onChange={onVar} onReadingChange={onReadingChange} />
@@ -877,7 +893,7 @@ const TeamSeatPicker = ({ label, title, value, choices, disabled, onChange }: {
     label={choice.label} selected={choice.value === value} onSelect={() => onChange(choice.value)} />)}</Menu>}
 </Popover>
 
-const TeamSeatControls = ({ flowRole, label, root, seat, automaticSeat, automaticName, instructions, disabled, optional, onChange }: { readonly flowRole?: string; readonly label: string; readonly root?: string; readonly seat?: FlowSeat; readonly automaticSeat?: FlowSeat; readonly automaticName: string | null; readonly instructions?: ReactNode; readonly disabled?: boolean; readonly optional?: boolean; readonly onChange: (seat: FlowSeat | undefined) => void }) => {
+const TeamSeatControls = ({ flowRole, label, root, seat, automaticSeat, automaticName, instructions, disabled, optional, display, onChange }: { readonly flowRole?: string; readonly label: string; readonly root?: string; readonly seat?: FlowSeat; readonly automaticSeat?: FlowSeat; readonly automaticName: string | null; readonly instructions?: ReactNode; readonly disabled?: boolean; readonly optional?: boolean; /** Only the agent and model, as words: where the choice is shown, not made. */ readonly display?: boolean; readonly onChange: (seat: FlowSeat | undefined) => void }) => {
   const store = useStore()
   const snapshot = useSnapshot()
   const effectiveSeat = seat ?? automaticSeat
@@ -918,6 +934,7 @@ const TeamSeatControls = ({ flowRole, label, root, seat, automaticSeat, automati
   const summary = [runtimeName, modelName].filter(Boolean).join(' · ')
   // The independence question's No finds this step's agent by its role (IndependentAnswers).
   const tagRole = useCallback((node: HTMLButtonElement | null) => { if (node && flowRole) node.dataset.flowRole = flowRole }, [flowRole])
+  if (display) return <Text role="meta" truncate title={summary}>{summary}</Text>
   return <Popover fullWidth aria-label={`Configure ${label}`} title={summary} disabled={disabled} focusableWhenDisabled align="left" panelWidth="wide" triggerRef={tagRole}
     triggerVariant={{ variant: 'outline', size: 'sm' }}
     label={<><Text role="row" truncate>{summary}</Text><CaretIcon size={13} /></>}>

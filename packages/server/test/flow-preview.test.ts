@@ -900,19 +900,29 @@ test('the independence question reads as a sentence for every step name, whichev
   // Round 17: "the agent doing fixer" — a step id is a noun or a verb, never a phrase.
   for (const [role, writers] of [['reviewer', ['writer']], ['reviewer', ['fixer']], ['referee', ['writer']], ['judge', ['competitor']], ['verify', ['implement']]] as const) {
     const known = independenceQuestion(role, writers, 'Runtime 2')
-    assert.equal(known, `Does Runtime 2 run a model from a different company than the agent on the ${writers[0]} step? `
+    assert.equal(known, `Is the model behind Runtime 2 on the ${role} step made by a different company than the one behind the agent on the ${writers[0]} step? `
       + `The ${role} step catches what the ${writers[0]} step missed, and a model from the same company tends to miss the same things. `
       + 'Runtime 2 can run another company’s model, so which one can’t be read here. '
       + `If you know they differ, say so; if not, choose a different agent for the ${role} step. The Team starts once you answer.`)
     const unknownWriter = independenceQuestion(role, writers, agentOnSteps(writers), true)
-    assert.match(unknownWriter, new RegExp(`^Does the agent on the ${role} step run a model from a different company than the agent on the ${writers[0]} step\\? `))
+    assert.match(unknownWriter, new RegExp(`^Is the model behind the agent on the ${role} step made by a different company than the one behind the agent on the ${writers[0]} step\\? `))
     assert.match(unknownWriter, new RegExp(`The agent on the ${writers[0]} step can run another company’s model`))
     for (const text of [known, unknownWriter]) assert.doesNotMatch(text, /doing|for \w+\. The Team|than \w+\?/, text)
   }
   assert.equal(stepsPhrase(['writer', 'fixer']), 'the writer and fixer steps')
   assert.equal(stepsPhrase(['a', 'b', 'c']), 'the a, b and c steps')
   assert.equal(agentOnSteps(['writer', 'fixer']), 'the agents on the writer and fixer steps')
-  assert.match(independenceQuestion('reviewer', ['writer', 'fixer'], 'Runtime 2'), /than the agents on the writer and fixer steps\? The reviewer step catches what the writer and fixer steps missed/)
+  assert.match(independenceQuestion('reviewer', ['writer', 'fixer'], 'Runtime 2'), /than the one behind the agents on the writer and fixer steps\? The reviewer step catches what the writer and fixer steps missed/)
+})
+
+test('the independence question names both agents when it knows them (round 19, G10)', () => {
+  assert.match(independenceQuestion('reviewer', ['fixer'], 'Claude', false, { checker: 'Claude', checked: 'Codex' }),
+    /^Is Claude’s model made by a different company than Codex’s\? The reviewer step catches what the fixer step missed/)
+  assert.match(independenceQuestion('reviewer', ['fixer'], 'Codex', true, { checker: 'Claude', checked: 'Codex' }),
+    /^Is Claude’s model made by a different company than Codex’s\? .* Codex can run another company’s model/)
+  // The same agent on both steps is told apart by its step.
+  assert.match(independenceQuestion('reviewer', ['fixer'], 'Claude', false, { checker: 'Claude', checked: 'Claude' }),
+    /^Is the model behind Claude on the reviewer step made by a different company than the one behind Claude on the fixer step\? /)
 })
 
 test('a person’s dry run asks once whether to treat an unreadable reviewer as independent, and nothing starts until they say so', async () => {
@@ -924,7 +934,7 @@ test('a person’s dry run asks once whether to treat an unreadable reviewer as 
   assert.deepEqual(question[0]!.confirm, { kind: 'independent', role: 'reviewer' })
   assert.match(question[0]!.text, /If you know they differ, say so; if not, choose a different agent for the reviewer step\./, 'the question says what the person can do')
   // It says why the question matters before what cannot be read, and never opens on a fault.
-  assert.match(question[0]!.text, /^Does the agent on the reviewer step run a model from a different company than the agent on the writer step\? The reviewer step catches what the writer step missed/, 'it asks what the person decides, then what the choice is for')
+  assert.match(question[0]!.text, /^Is reviewer’s model made by a different company than writer’s\? The reviewer step catches what the writer step missed/, 'it asks what the person decides, naming both agents, then what the choice is for')
   assert.doesNotMatch(question[0]!.text, /^Can’t/, 'it does not open on what cannot be done')
   // An unreadable provider is not a sign-in problem: the agent may be working.
   assert.doesNotMatch(question[0]!.text, /sign/i, 'the question does not suggest signing in')
@@ -933,7 +943,7 @@ test('a person’s dry run asks once whether to treat an unreadable reviewer as 
   const confirmed = await previews.preview('/repo', UNREADABLE_WRITER, {}, undefined, undefined, { independent: ['reviewer'] })
   assert.ok(confirmed.token, 'the answer lets the start go ahead')
   assert.ok(!confirmed.problems.some((problem) => problem.level === 'error'))
-  assert.ok(confirmed.problems.some((problem) => problem.level === 'warning' && /You said the agent on the reviewer step runs a model from a different company than the agent on the writer step\./.test(problem.text)), 'the choice stays visible')
+  assert.ok(confirmed.problems.some((problem) => problem.level === 'warning' && /You said reviewer’s model is made by a different company than writer’s\./.test(problem.text)), 'the choice stays visible')
   const redeemed = await previews.redeem(confirmed.token!, '/repo', UNREADABLE_WRITER, {})
   assert.deepEqual(redeemed?.independent, ['reviewer'], 'the token carries the answer to the run')
 })

@@ -146,7 +146,7 @@ it('keeps standalone Flow preview reports cost and warning notices by default', 
   expect(container.textContent).toContain(warning)
 })
 
-it('shows one compact role configuration with its resolved model and instructions', async () => {
+it('lists each step with its agent as a row above the drawing, and the drawing names the agent (round 19, G10)', async () => {
   const policy = TEAM_START_POLICIES['fix-and-review']
   const theStore = store({ entries: [], source: () => '', preview: emptyPreview,
     runtimes: [{ id: 'gamma', presentation: { name: 'Gamma' } } as never] })
@@ -156,7 +156,13 @@ it('shows one compact role configuration with its resolved model and instruction
     preview: { ...emptyPreview(), seats: [writer] }, roster: new Map([['builder', AGENT('builder', 'Builder instructions')]]), vars: {}, onVar: () => {}, onReadingChange: () => {}, onPolicy: () => {},
   }} /></StoreProvider>))
   expect(container.querySelectorAll('[aria-label="Configure Writes"]')).toHaveLength(1)
-  expect(container.querySelector('[data-step="fixer"] [aria-label="Configure Writes"]')).not.toBeNull()
+  // The choice is made in the step's own row, before the drawing, never inside a card below it.
+  const rows = container.querySelector('[data-slot="fieldset"]')!
+  expect(rows.textContent).toContain('Who does what')
+  expect(rows.querySelector('[aria-label="Configure Writes"]')).not.toBeNull()
+  expect(rows.compareDocumentPosition(container.querySelector('[data-slot="flow-graph"]')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(container.querySelector('[data-step="fixer"] [aria-label="Configure Writes"]')).toBeNull()
+  await vi.waitFor(() => expect(container.querySelector('[data-step="fixer"]')?.textContent).toContain('Gamma · Large model'))
   // The independence question's No finds a step's agent by this tag.
   expect(container.querySelector<HTMLElement>('[aria-label="Configure Writes"]')?.dataset.flowRole).toBe('fixer')
   expect(container.querySelectorAll('[data-slot="flow-graph"]')).toHaveLength(1)

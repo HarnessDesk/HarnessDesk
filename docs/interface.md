@@ -2628,7 +2628,11 @@ fields for its later Start a Team action. **Completion and dry run** reveals
 as the completion sentence. **Start Team** stays in the footer. **New session**
 (⌘N) continues to start a solo session directly.
 
-Cost and warning notices stay visible before the role graph. **Details** holds
+Cost and warning notices stay visible before the role graph. **Who does what**
+lists each step as a row with its agent's picker (**Writes**, **Reviews**),
+above the drawing of how the steps follow one another, whose cards name each
+step's agent but do not change it: in a card below the fold the choice was not
+found (blind test round 19). **Details** holds
 optional review and handoff choices, the optional judge and attempt check,
 recorded target facts and the full dry-run report; required inputs stay outside
 that fold. Write and review has one fresh independent reviewer and a maximum of one,
@@ -2638,8 +2642,9 @@ branch context to you; you decide whether to push the branch, open a pull
 request and merge it after checks, or drop it.
 
 When the reviewer's provider, or the writer's, cannot be read, **One question
-before it starts** asks once, in the person's terms: does that agent run a
-model from a different company than the agent it checks? Then why it matters
+before it starts** asks once, in the person's terms, naming both agents when
+it knows them: is Claude's model made by a different company than Codex's?
+Then why it matters
 (a model from the same company tends to miss the same things), and why it is
 asked at all when the two agents plainly come from different makers: an agent
 can run another company's model, and which one cannot be read. The answer,
