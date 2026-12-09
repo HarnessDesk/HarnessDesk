@@ -9413,6 +9413,12 @@ export class AppStore {
     }
     // The host took it: an Approvals choice is the project's from now on.
     const session = this.#snapshot.sessions.get(key)
+    // A model picked in a conversation is the agent's last-used one, so the
+    // next new chat with this agent starts on it — the same as a pick made in
+    // a draft. Otherwise a new chat went back to the agent's own default.
+    if (id === 'model' && typeof value === 'string' && session) {
+      void this.setNewSessionDefault(session.runtime, 'model', value).catch(() => {})
+    }
     if (id === HOST_APPROVALS_OPTION_ID && (value === 'ask' || value === 'allow') && session && hostApprovalsIn(session.options)) {
       const summary = this.#snapshot.history.find((one) => one.runtime === session.runtime && one.id === session.id)
       const repo = summary?.repo ?? (this.#snapshot.workspace?.path === session.cwd ? this.#snapshot.workspace.repo : undefined)

@@ -746,3 +746,24 @@ describe('a draft pick before the runtime answers', () => {
     expect(store.getSnapshot().draftOptions?.find((one) => one.id === 'model')?.currentValue).toBe('old')
   })
 })
+
+it('a model picked in a conversation is the next new chat\'s model for that agent', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  Object.assign(store.getSnapshot(), { activeRuntime: runtime, workspace: { path: '/workspace', name: 'workspace' } })
+  const request = vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName, params: { values?: Record<string, unknown> }) => {
+    if (method === 'runtime/sessionDefaults') return [{ ...declared[0]!, currentValue: params.values?.model ?? 'old' }]
+    if (method === 'session/create') return { runtime, id: sessionId('next'), cwd: '/workspace', status: { type: 'idle' }, turns: [], createdAt: 0, updatedAt: 0 }
+    return null
+  }) as never)
+  const key = sessionKey(runtime, sessionId('running'))
+  const running = { runtime, id: sessionId('running'), cwd: '/workspace', status: { type: 'idle' }, turns: [], createdAt: 0, updatedAt: 0 } as unknown as Session
+  Object.assign(store.getSnapshot(), { sessions: new Map([[key, running]]) })
+
+  await store.setOption('model', 'current', key)
+  await vi.waitFor(() => expect(store.getSnapshot().draftValues).toEqual({ model: 'current' }))
+
+  request.mockClear()
+  await store.newSession({ runtime, cwd: '/workspace', reveal: false })
+  expect(request.mock.calls.find(([method]) => method === 'session/create')?.[1])
+    .toMatchObject({ options: { options: { model: 'current' } } })
+})
