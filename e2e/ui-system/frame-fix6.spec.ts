@@ -220,7 +220,10 @@ const openInvestigation = async (page: Page, theme: 'light' | 'dark', width: num
     const seat = dialog.locator('[aria-label="Who does what"] [data-slot="team-role-seat"]').first()
     const role = seat.locator('[data-slot="team-role-mark"]').locator('..').locator('[data-slot="text"][data-role="row"]')
     await expect(seat).toBeVisible()
-    await expect(seat.getByRole('button', { name: 'Configure Research', exact: true })).toBeVisible()
+    // Since blind test round 19 (G10) each step's agent is picked in the
+    // Who does what list above the drawing; the drawing's card is read-only.
+    await expect(dialog.getByRole('group', { name: 'Who does what', exact: true }).getByRole('button', { name: 'Configure Research', exact: true })).toBeVisible()
+    await expect(seat.getByRole('button')).toHaveCount(0)
     // The graph seat's own role header keeps its sentence case, separately
     // from the selected instructions and runtime beneath it.
     await expect(role).toHaveText('Research')
