@@ -121,7 +121,8 @@ export const PHONE_POLICY: PhonePolicy = {
   },
   // `screenState` carries no state, only that `screen/state` may read differently now (a desk switch, a grant, a lock,
   // or a phone's own Use apps): read-tier, so a phone not yet allowed hears the change that allows it.
-  topics: { lead: 'read', workspace: 'read', notices: 'read', presence: 'read', screen: 'screen', screenState: 'read' },
+  // `thread` carries no words either, only which conversation moved (`{ v: 1, id }`), so a phone showing it reads it again.
+  topics: { lead: 'read', workspace: 'read', notices: 'read', presence: 'read', screen: 'screen', screenState: 'read', thread: 'read' },
   // A phone the person allows can answer a card, which is what a phone is for; the window can narrow it later.
   defaultTiers: ['read', 'run', 'answer'],
 }
@@ -137,6 +138,8 @@ export interface PhoneLinkOptions {
   readonly includeLoopback?: boolean
   /** How long changes to the work are gathered before one snapshot goes to the phones that are listening. */
   readonly workspaceDelayMs?: number
+  /** The least time between two `thread` events for one conversation. */
+  readonly threadIntervalMs?: number
   /** The desk's HarnessDesk account. With it, phones away from this network reach the desk through the relay. */
   readonly account?: PhoneRelayAccount
   /** For tests. */
@@ -170,6 +173,14 @@ const WORKSPACE_EVENTS = new Set([
   'session/started', 'session/status', 'session/title', 'session/closed', 'turn/started', 'turn/completed',
   'approval/requested', 'approval/resolved',
 ])
+/**
+ * What moves inside a conversation without moving the snapshot: a step starting or ending, a command printing, an
+ * answer being written, the plan, the turn's diff. None of these rebuilt anything for a phone, so one reading a
+ * working conversation saw it stand still between the turn's start and its end (or its next approval). They say only
+ * that the conversation moved, at most once per `threadIntervalMs` for each: the phone that has it open reads it again.
+ */
+const THREAD_EVENTS = new Set(['item/started', 'item/delta', 'item/completed', 'turn/plan', 'turn/diff'])
+const THREAD_INTERVAL_MS = 1000
 const WORKSPACE_METHODS = new Set(['goal/changed', 'team/changed', 'session/removed', 'seat/activity', 'lead/work/changed', 'lead/memory/changed', 'lead/autonomy/changed'])
 /** What may change what waits on the person, so the push sender reads the Inbox again: the workspace's own, and the Lead's. */
 const PUSH_METHODS = new Set([...WORKSPACE_METHODS, 'lead/changed', 'lead/presence/changed', 'session/indexChanged', 'lead/chats/controlChanged'])
@@ -286,7 +297,34 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
   }) : null
   // What a phone's `screen/state` turns on, as last heard from the window; a change to it is what `screenState` reports.
   let screenKey: string | undefined
+  // One `thread` event at once, then at most one per interval while the conversation keeps moving; the last change
+  // of a burst is always said, so the phone's final read is never older than what happened.
+  const threadInterval = options.threadIntervalMs ?? THREAD_INTERVAL_MS
+  const threadMoves = new Map<string, { timer: ReturnType<typeof setTimeout>; again: boolean }>()
+  const threadMoved = (id: string): void => {
+    if (!service.listening('thread')) return
+    const held = threadMoves.get(id)
+    if (held) { held.again = true; return }
+    service.publish('thread', { v: 1, id })
+    const arm = (): ReturnType<typeof setTimeout> => {
+      const timer = setTimeout(() => {
+        const entry = threadMoves.get(id)
+        if (!entry) return
+        if (!entry.again || !service.listening('thread')) { threadMoves.delete(id); return }
+        entry.again = false
+        service.publish('thread', { v: 1, id })
+        entry.timer = arm()
+      }, threadInterval)
+      timer.unref?.()
+      return timer
+    }
+    threadMoves.set(id, { timer: arm(), again: false })
+  }
   const detach = host.addBroadcaster((notification: WireNotification) => {
+    if (notification.method === 'event' && THREAD_EVENTS.has(notification.params.event.type)) {
+      const event = notification.params.event as { readonly sessionId?: unknown }
+      if (typeof event.sessionId === 'string') threadMoved(`${notification.params.runtime}:${event.sessionId}`)
+    }
     if (push) {
       if (notification.method === 'event') push.noteEvent(notification.params.runtime, notification.params.event)
       if (PUSH_METHODS.has(notification.method) || (notification.method === 'event' && WORKSPACE_EVENTS.has(notification.params.event.type))) push.poke()
@@ -416,7 +454,7 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
   log.info('phone link listening', { port: service.port, deskId: service.deskId })
   return {
     service, control,
-    close: async () => { closed = true; service.seal(); detach(); detachPush?.(); unfollow?.(); relay?.stop(); feed.dispose(); push?.dispose(); await Promise.allSettled([...controls]); await service.close(); await unlinks?.idle(); if (typeof detachControl === 'function') detachControl(); listeners.clear() },
+    close: async () => { closed = true; service.seal(); detach(); for (const held of threadMoves.values()) clearTimeout(held.timer); threadMoves.clear(); detachPush?.(); unfollow?.(); relay?.stop(); feed.dispose(); push?.dispose(); await Promise.allSettled([...controls]); await service.close(); await unlinks?.idle(); if (typeof detachControl === 'function') detachControl(); listeners.clear() },
   }
 }
 

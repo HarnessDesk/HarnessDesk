@@ -123,7 +123,7 @@ const door = async (chooseModel = false, canDelete = false) => {
     addBroadcaster: (listener: (notification: WireNotification) => void) => { broadcasters.add(listener); return () => { broadcasters.delete(listener) } },
     attachPhoneLink: (control: PhoneLinkControl) => { attached = control },
   }
-  const running = await startPhoneLink(host as never, new Logger('test', { console: false }), { home, host: '127.0.0.1', includeLoopback: true, name: 'Test desk', workspaceDelayMs: DELAY })
+  const running = await startPhoneLink(host as never, new Logger('test', { console: false }), { home, host: '127.0.0.1', includeLoopback: true, name: 'Test desk', workspaceDelayMs: DELAY, threadIntervalMs: DELAY * 2 })
   const pair = async (tiers?: readonly PhoneTier[]) => {
     const code = await running.control.pairing()
     const phone = await PhoneSim.fromCode(code.url)
@@ -150,6 +150,31 @@ test('index changes invalidate paged sessions even when the bounded snapshot is 
     d.emit({ method: 'session/indexChanged', params: { upserted: [], removed: [], firstPageCursor: null } })
     await d.settle()
     assert.equal(phone.inbox.filter(isSnapshot).length, 1, 'a change beyond the snapshot still tells the phone to refresh')
+    phone.close()
+  } finally { await d.done() }
+})
+
+test('a working conversation tells the phone it moved, at once and then at most once an interval, with no words', async () => {
+  const d = await door()
+  try {
+    const phone = await d.pair(['read'])
+    const moved = (m: any): boolean => m.t === 'evt' && m.topic === 'thread'
+    const item = (type: string, session: string = SID) => ({ method: 'event', params: { runtime: RT, event: { type, sessionId: session, turnId: 't1', itemId: 'i1', delta: { type: 'commandOutput', text: 'sk-abcdefghijklmnop /home/dev' } } } })
+    d.emit(item('item/delta'))
+    const first = await phone.next(moved)
+    assert.deepEqual(first.data, { v: 1, id: KEY }, 'which conversation, and nothing it said')
+    // A burst inside one interval is one more event, after it: the last change is never left unsaid.
+    for (let i = 0; i < 20; i++) d.emit(item('item/delta'))
+    d.emit(item('item/completed'))
+    await d.settle()
+    assert.equal(phone.inbox.filter(moved).length, 1)
+    assert.deepEqual(leaks(phone.inbox.filter(moved)), [])
+    // Another conversation is counted on its own, and what the snapshot already reports stays the snapshot's.
+    d.emit(item('item/started', 'other'))
+    d.emit({ method: 'event', params: { runtime: RT, event: { type: 'usage/updated', sessionId: SID, usage: {} } } })
+    await d.settle()
+    assert.deepEqual(phone.inbox.filter(moved).map((m: any) => m.data.id), [KEY, `${RT}:other`])
+    assert.equal(phone.inbox.filter(isSnapshot).length, 0, 'a step rebuilds no snapshot')
     phone.close()
   } finally { await d.done() }
 })
