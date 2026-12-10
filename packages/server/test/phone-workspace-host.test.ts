@@ -325,6 +325,16 @@ test('the host lets a phone answer an approval through the window’s own path, 
   const allowed = live.askApproval(approvalId('ap-once'))
   await host.call('workspace/approval/decide', { id: 'ap-once', session: id, allow: true })
   assert.deepEqual(await allowed, { type: 'option', optionId: 'opt-0' })
+
+  // Answered in the window while the phone shows the card: the phone's thread keeps it, as answered on the computer.
+  const atDesk = live.askApproval(approvalId('ap-desk'))
+  const card = (await host.call('workspace/thread/read', { id })).turns.at(-1)!
+  assert.deepEqual(card.type === 'approval' ? card.state : null, 'pending')
+  await host.call('approval/respond', { runtime: runtime.info.id, sessionId: created.id, approvalId: approvalId('ap-desk'), decision: { type: 'option', optionId: 'opt-0' } })
+  assert.deepEqual(await atDesk, { type: 'option', optionId: 'opt-0' })
+  const states = (await host.call('workspace/thread/read', { id })).turns.flatMap(one => one.type === 'approval' ? [[one.id, one.state]] : [])
+  assert.deepEqual(states.at(-1), [card.id, 'answered'])
+  assert.ok(!states.some(([, state]) => state === 'pending'))
 })
 
 

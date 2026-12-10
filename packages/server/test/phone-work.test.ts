@@ -418,6 +418,29 @@ test('allowing once picks the approval’s plain allow, and the thread then show
   await assert.rejects(r.work.approvalDecide({ id: 'ap-1', session: key, allow: true }), /not waiting any more/)
 })
 
+test('an approval answered on the desk stays in the phone’s thread as answered, and the phone’s own answer as what it chose', async () => {
+  const r = rig()
+  const asked = command('pnpm test')
+  r.setPending([asked])
+  const waiting = (await r.work.threadRead({ id: key })).turns.find(one => one.type === 'approval')!
+  // The window answers: the host tells the phone's door with the approval it still holds, then it stops waiting.
+  r.work.answeredElsewhere(RT, SID, asked)
+  r.setPending([])
+  const thread = await r.work.threadRead({ id: key })
+  assert.deepEqual(thread.turns.map(turn => turn.type === 'approval' ? [turn.id, turn.state] : turn.type), [[waiting.id, 'answered']], 'the same card, now answered')
+  assert.equal(thread.status, 'done')
+  // Another person's session, or a question a phone cannot answer, is never recorded.
+  r.work.answeredElsewhere(RT, sessionId('other'), asked)
+  assert.equal((await r.work.threadRead({ id: key })).turns.length, 1)
+
+  // The phone's own answer passes the same door on its way out: it is what the phone chose, not "answered".
+  let own: Rig
+  own = rig({ respond: async () => { own.work.answeredElsewhere(RT, SID, asked); own.setPending([]) } })
+  own.setPending([asked])
+  await own.work.approvalDecide({ id: 'ap-1', session: key, allow: true })
+  assert.deepEqual((await own.work.threadRead({ id: key })).turns.map(turn => turn.type === 'approval' ? turn.state : turn.type), ['allowed'])
+})
+
 test('allowing for the session picks the session-scoped option and nothing wider', async () => {
   const r = rig()
   r.setPending([command('pnpm test', { options: [allow, forever, forServer, loose, forTool, deny] })])

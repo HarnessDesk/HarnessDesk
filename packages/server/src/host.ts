@@ -5891,7 +5891,19 @@ export class Host {
     }
     const finish = method !== 'session/prepare-eviction' && method !== 'session/cache-snapshot' && typeof address?.runtime === 'string' && typeof address.sessionId === 'string'
       ? this.#beginTranscriptOperation(runtimeId(address.runtime), makeSessionId(address.sessionId)) : null
-    try { return await dispatch(context, method, params) }
+    // An approval answered through any door but the phone's own: the phone that had its card open sees where the answer
+    // came from, rather than a card that just leaves. Taken before the answer goes, while the approval is still held.
+    const answering = method === 'approval/respond' && this.#phoneWork
+      ? this.registry.get((params as HostParams<'approval/respond'>).runtime, (params as HostParams<'approval/respond'>).sessionId)
+        ?.approvals.get(String((params as HostParams<'approval/respond'>).approvalId)) : undefined
+    try {
+      const result = await dispatch(context, method, params)
+      if (answering) {
+        const answered = params as HostParams<'approval/respond'>
+        this.#phoneWork?.answeredElsewhere(answered.runtime, answered.sessionId, answering)
+      }
+      return result
+    }
     finally {
       finish?.()
       if (key) {

@@ -645,7 +645,7 @@ export interface PhoneWorkFileChange {
   readonly hunks: readonly PhoneDiffHunk[]
 }
 
-export type PhoneApprovalState = 'pending' | 'allowed' | 'allowedForSession' | 'denied'
+export type PhoneApprovalState = 'pending' | 'allowed' | 'allowedForSession' | 'denied' | 'answered'
 
 export type PhoneWorkTurn =
   | { readonly type: 'you'; readonly id: string; readonly text: string; readonly attachments: readonly string[]; readonly lead?: { readonly name: string } }

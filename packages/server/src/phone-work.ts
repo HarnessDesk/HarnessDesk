@@ -410,6 +410,8 @@ export class PhoneWork {
   readonly #ports: PhoneWorkPorts
   /** What the phone answered lately, so a thread read after the answer still shows it. In memory only. */
   readonly #decided = new Map<string, { turn: PhoneApprovalTurn; session: string; at: number }>()
+  /** Approvals this phone door is answering right now, by session and approval. */
+  readonly #answering = new Set<string>()
 
   constructor(ports: PhoneWorkPorts) { this.#ports = ports }
 
@@ -749,7 +751,12 @@ export class PhoneWork {
       }
     }
 
-    await guarded(() => this.#ports.respond({ runtime, sessionId: session, approvalId: approval.id, decision: { type: 'option', optionId: option.id } }))
+    // The phone's own answer goes through the desk's door like any other; it is recorded here as what the phone chose,
+    // never as answered elsewhere.
+    const own = `${key}\u0000${String(approval.id)}`
+    this.#answering.add(own)
+    try { await guarded(() => this.#ports.respond({ runtime, sessionId: session, approvalId: approval.id, decision: { type: 'option', optionId: option.id } })) }
+    finally { this.#answering.delete(own) }
     this.#remember(key, { ...assessed.turn, state })
     return {}
   }
@@ -760,6 +767,18 @@ export class PhoneWork {
     if (!wrap) return refuse('Wrap this Team on the desk.')
     await guarded(() => wrap(params.team))
     return {}
+  }
+
+  /**
+   * An approval of one of the person's own sessions was answered on the desk (the window, the Lead, anything but this
+   * phone's own answer). The thread keeps it as answered, with no word of which way: the step under it says what ran.
+   * Without this the card a phone had open simply left, and nothing said the question had been dealt with.
+   */
+  answeredElsewhere(runtime: RuntimeId, session: SessionId, approval: Approval): void {
+    const key = `${runtime}:${session}`
+    if (this.#answering.has(`${key}\u0000${String(approval.id)}`) || !this.#ports.isOwn(runtime, session, true)) return
+    const assessed = assessApproval(approval, this.#ports.live(runtime, session).cwd, this.#context(runtime), 'answered')
+    if (assessed) this.#remember(key, assessed.turn)
   }
 
   #remember(session: string, turn: PhoneApprovalTurn): void {
