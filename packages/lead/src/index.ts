@@ -16,6 +16,8 @@ export type { LeadJournalCheckpoint } from './checkpoint.js'
 export { leadRoundId, reduceLeadBudget, leadBudgetProjection, parseLeadBudgetLedger } from './budget.js'
 export type { LeadBudgetLedger } from './budget.js'
 export { createLeadMessages, parseLeadMessagesBody, parseLeadContextTurns, leadHistory, LEAD_HISTORY_TURNS, LEAD_HISTORY_BYTES, LEAD_MESSAGES_DEFAULTS } from './messages.js'
+export { leadRateLimitWait, leadRetryAfterMs } from './messages.js'
+export { LEAD_PROVIDER_NOT_SENT, LEAD_PROVIDER_TIMEOUT, LEAD_PROVIDER_REPLIES, type LeadProviderNotSent } from './messages-types.js'
 export type { LeadMessagesClient, LeadMessagesOptions, LeadMessagesRequest, LeadMessagesResult, LeadMessagesStatus,
   MessagesTransport, MessagesHttpRequest, MessagesHttpResponse, MessagesPrice, MessagesUsage, MessagesToolScope,
   MessagesTurn, MessagesText, MessagesThinking, MessagesRedactedThinking, MessagesToolUse, MessagesToolResult } from './messages-types.js'

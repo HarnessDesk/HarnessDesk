@@ -107,6 +107,18 @@ const resultSignature = (contract: string, assertions: readonly LeadAssertionRes
   budget: { caps: budget.caps, leadUsdMicros: budget.leadUsdMicros, workerUsdMicros: budget.workerUsdMicros,
     reservedUsdMicros: budget.reservedUsdMicros, spend: budget.spend, stop: budget.stop },
 })
+/**
+ * The wait a failed request's own cause names, or null when the result names none and its status says all there is.
+ * A timeout's billing is unknown and a refused key's is nothing; both are in the sentence each wait is shown with.
+ */
+const REQUEST_CAUSE_WAITS: Readonly<Record<string, string>> = Object.freeze({
+  'lead-messages-key-missing': 'lead-request-key-missing', 'lead-messages-key-unreadable': 'lead-request-key-unreadable',
+  'lead-messages-auth': 'lead-request-key-refused', 'lead-messages-request': 'lead-request-rejected', 'lead-messages-too-long': 'lead-request-too-long',
+  'lead-messages-transient': 'lead-request-provider-error', 'lead-messages-provider-error': 'lead-request-provider-error',
+  'lead-messages-unreachable': 'lead-request-unreachable', 'lead-messages-timeout': 'lead-request-timed-out',
+})
+export const leadRequestCauseWait = (result: Pick<LeadMessagesResult, 'reason'>): string | null =>
+  result.reason !== undefined && Object.hasOwn(REQUEST_CAUSE_WAITS, result.reason) ? REQUEST_CAUSE_WAITS[result.reason]! : null
 const empty = (): ClientSnapshot => ({ teams: [], runs: [], boards: [], seats: [], approvals: [], reviews: [], waiting: [] })
 // A tool reply must remain the next user turn after its tool use. Desk context
 // belongs in that same turn, after the correlated results, even during a wake.
@@ -562,10 +574,13 @@ export const createLeadLoop = (options: LeadLoopOptions) => {
       }
       await writeOffUncertain()
       // Not sent at all: settled at zero, and the person is told why rather than to send it again as it was.
+      // A result that names its cause (the key, the provider, the connection) waits under that cause, never under its
+      // status alone: "interrupted" told the person nothing they could act on.
       await waitForUser(pending.length && result.status === 'uncertain' ? 'lead-worker-completion-unconfirmed'
         : result.reason === 'lead-messages-withheld' ? 'lead-request-withheld'
         : result.reason === 'lead-messages-held' ? again ? 'lead-request-held-again' : 'lead-request-held'
-        : result.reason === 'lead-messages-unsent' ? again ? 'lead-request-unsent-again' : 'lead-request-unsent' : `lead-request-${result.status}`)
+        : result.reason === 'lead-messages-unsent' ? again ? 'lead-request-unsent-again' : 'lead-request-unsent'
+        : leadRequestCauseWait(result) ?? `lead-request-${result.status}`)
       return result
     }
     try { await tools.settleStarts() }
@@ -644,11 +659,12 @@ export const createLeadLoop = (options: LeadLoopOptions) => {
     finally {
       const state = journal.state, said = state.messages.filter(message => message.role === 'assistant' && message.revision > before.seq)
       const asked = said.some(message => !!message.proactive || !!message.ask || /\?/.test(message.text)) || state.cards.some(card => (state.cardPositions[card.id] ?? 0) > before.seq)
-      const known = !!result?.usage && !state.budget?.requests.some(request => request.uncertain)
+      const known = (!!result?.usage || result?.unbilled === true) && !state.budget?.requests.some(request => request.uncertain)
       const used = result ? stepUsage as MessagesUsage | undefined : undefined
       // A wake whose request did not complete failed; it did not choose silence. One the desk never sent had no model turn.
       const failed = !!result && !['completed', 'cancelled'].includes(result.status)
-      const unsent = result?.reason === 'lead-messages-unsent' || result?.reason === 'lead-messages-withheld' || result?.reason === 'lead-messages-held'
+      // Settled at zero (never sent, or refused by the provider before any processing): no model turn, and a cost known to be nothing.
+      const unsent = result?.unbilled === true || result?.reason === 'lead-messages-unsent' || result?.reason === 'lead-messages-withheld' || result?.reason === 'lead-messages-held'
       await journal.recordWake({ ...wake, modelTurn: !!result && !unsent && !['refused', 'cancelled'].includes(result.status), decision: asked ? 'asked' : said.length ? 'spoke' : failed ? 'failed' : 'silent',
         usdMicros: known ? Math.max(0, (state.budget?.leadUsdMicros ?? 0) - (before.budget?.leadUsdMicros ?? 0)) : null,
         ...(used ? { tokens: { input: used.inputTokens, output: used.outputTokens, cacheRead: used.cacheReadTokens, cacheWrite: used.cacheWriteTokens } } : {}) })

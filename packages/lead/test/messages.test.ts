@@ -393,7 +393,7 @@ test('an unbilled client error zero-settles, names its cause and leaves the budg
   for (const [status, reason] of [[401, 'lead-messages-auth'], [403, 'lead-messages-auth'], [400, 'lead-messages-request'], [413, 'lead-messages-request'], [408, 'lead-messages-transient'], [409, 'lead-messages-transient']] as const) {
     const s = await setup([{ status, processing: 'not-started', body: key }, message()])
     const result = await s.client.request(input, new AbortController().signal)
-    assert.deepEqual(result, { status: 'failed', reason })
+    assert.deepEqual(result, { status: 'failed', reason, unbilled: true })
     assert.equal(s.journal.state.budget!.spend, 'known')
     assert.equal(s.journal.state.budget!.reservedUsdMicros, 0)
     assert.equal((await s.client.request(input, new AbortController().signal)).status, 'completed')
@@ -1231,7 +1231,7 @@ test('a request the host refuses before sending settles at zero instead of being
   for (const [wireCode, reason] of [['lead-provider-refused', 'lead-messages-unsent'], ['lead-provider-withheld', 'lead-messages-held']] as const) {
     const s = await setup([async () => { throw Object.assign(new Error(wireCode), { wireCode }) }])
     const result = await s.client.request(input, new AbortController().signal)
-    assert.deepEqual(result, { status: 'failed', reason })
+    assert.deepEqual(result, { status: 'failed', reason, unbilled: true })
     const events = s.records.flatMap(r => r.type === 'budget' ? [r.event.type] : [])
     assert.deepEqual(events.slice(-2), ['reserve', 'settle'])
     const budget = s.journal.state.budget!
@@ -1241,6 +1241,64 @@ test('a request the host refuses before sending settles at zero instead of being
   const s = await setup([async () => { throw new Error('synthetic ETIMEDOUT') }])
   assert.equal((await s.client.request(input, new AbortController().signal)).status, 'uncertain')
   assert.equal(s.journal.state.budget!.requests[0]?.uncertain, true)
+})
+
+// The owner's desk: a build that could not decrypt the stored key. Nothing was sent, yet the whole reservation was
+// written off against the goal and the person was told the request "was interrupted".
+test('a request the host never made is settled at zero under its own cause: the key, the lifecycle, the connection', async () => {
+  for (const [wireCode, reason] of [
+    ['lead-provider-key-missing', 'lead-messages-key-missing'], ['lead-provider-key-unreadable', 'lead-messages-key-unreadable'],
+    ['lead-provider-unreachable', 'lead-messages-unreachable'], ['lead-provider-not-sent', 'lead-messages-unsent'],
+  ] as const) {
+    const s = await setup([async () => { throw Object.assign(new Error(wireCode), { wireCode }) }, message()])
+    assert.deepEqual(await s.client.request(input, new AbortController().signal), { status: 'failed', reason, unbilled: true }, wireCode)
+    const events = s.records.flatMap(r => r.type === 'budget' ? [r.event.type] : [])
+    assert.deepEqual(events.slice(-2), ['reserve', 'settle'], `${wireCode} is never uncertain or written off`)
+    const budget = s.journal.state.budget!
+    assert.equal(budget.requests.length, 0); assert.equal(budget.reservedUsdMicros, 0); assert.equal(budget.leadUsdMicros, 0); assert.equal(budget.spend, 'known')
+    // Nothing was spent, so the next request is admitted and answered.
+    assert.equal((await s.client.request(input, new AbortController().signal)).status, 'completed')
+  }
+  assert.deepEqual(Object.values(lead.LEAD_PROVIDER_NOT_SENT).sort(), ['lead-completion-stale', 'lead-messages-held', 'lead-messages-key-missing', 'lead-messages-key-unreadable', 'lead-messages-unreachable', 'lead-messages-unsent', 'lead-messages-unsent'])
+})
+
+test('a request that timed out after it was handed over names the timeout and keeps its billing unknown', async () => {
+  const s = await setup([async () => { throw Object.assign(new Error('lead-provider-timeout'), { wireCode: lead.LEAD_PROVIDER_TIMEOUT }) }])
+  assert.deepEqual(await s.client.request(input, new AbortController().signal), { status: 'uncertain', reason: 'lead-messages-timeout' })
+  assert.equal(s.journal.state.budget!.requests[0]?.uncertain, true)
+  // A name the host never gave proves nothing about the cause either.
+  const bare = await setup([async () => { throw Object.assign(new Error('x'), { wireCode: 'lead-provider-made-up' }) }])
+  assert.deepEqual(await bare.client.request(input, new AbortController().signal), { status: 'uncertain', reason: 'lead-messages-billing-unknown' })
+})
+
+// A provider that failed every time burned the goal: each Resume wrote the whole reservation off as "Cost unknown".
+test('a provider error answered without processing is settled at zero and named; one without that evidence stays uncertain', async () => {
+  for (const status of [500, 502, 503]) {
+    const s = await setup([{ status, processing: 'not-started', body: '{"type":"error","error":{"type":"api_error","message":"synthetic"}}' }, message()])
+    assert.deepEqual(await s.client.request(input, new AbortController().signal), { status: 'failed', reason: 'lead-messages-provider-error', unbilled: true })
+    assert.equal(s.fake.requests.length, 1, 'a server error is not retried inside the request')
+    const budget = s.journal.state.budget!
+    assert.equal(budget.requests.length, 0); assert.equal(budget.leadUsdMicros, 0); assert.equal(budget.spend, 'known')
+    assert.equal((await s.client.request(input, new AbortController().signal)).status, 'completed')
+  }
+  const unknown = await setup([{ status: 500, body: '<html>bad gateway</html>' }])
+  assert.deepEqual(await unknown.client.request(input, new AbortController().signal), { status: 'uncertain', reason: 'lead-messages-billing-unknown' })
+  assert.equal(unknown.journal.state.budget!.requests[0]?.uncertain, true)
+})
+
+test('a rate limit given up on is settled at zero, and the shared rule says when the child waits and when it stops', async () => {
+  const limited = { status: 429, processing: 'not-started' as const, retryAfter: '120', body: '' }
+  const s = await setup([limited])
+  assert.deepEqual(await s.client.request(input, new AbortController().signal), { status: 'rate-limited', reason: 'lead-messages-rate-limit', unbilled: true })
+  assert.deepEqual(s.waits, [], 'a wait longer than a request may sit out is not waited')
+  assert.equal(s.journal.state.budget!.leadUsdMicros, 0); assert.equal(s.journal.state.budget!.requests.length, 0)
+  assert.equal(lead.leadRateLimitWait(0, '2', 100), 2000)
+  assert.equal(lead.leadRateLimitWait(1, undefined, 100), 1000)
+  assert.equal(lead.leadRateLimitWait(2, '2', 100), null, 'the third answer is the last')
+  assert.equal(lead.leadRateLimitWait(0, '120', 100), null)
+  assert.equal(lead.leadRetryAfterMs('120', 100), 120_000)
+  assert.equal(lead.leadRetryAfterMs(undefined, 100), null)
+  assert.equal(lead.leadRetryAfterMs('soon', 100), null)
 })
 
 test('#2145: the host\'s stamp on a question stays the host\'s: the Lead reads back its question as it wrote it', () => {

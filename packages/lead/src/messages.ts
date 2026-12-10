@@ -9,6 +9,7 @@ import { LEAD_CONTEXT } from './context.js'
 import { LEAD_CHECKPOINT_OPEN } from './compaction.js'
 import { splitLeadOutput, stripLeadToolMarkup } from './envelope.js'
 import { leadContainsSecret, leadWithholdCredentialsReport, type LeadWithheldPiece } from './credential-screen.js'
+import { LEAD_PROVIDER_NOT_SENT, LEAD_PROVIDER_TIMEOUT, type LeadProviderNotSent } from './messages-types.js'
 import type { LeadMessagesClient, LeadMessagesOptions, LeadMessagesResult, MessagesHttpResponse, MessagesPrice,
   MessagesRedactedThinking, MessagesText, MessagesThinking, MessagesToolUse, MessagesToolResult, MessagesTurn, MessagesUsage } from './messages-types.js'
 
@@ -391,6 +392,20 @@ const retryDelay = (value: string | undefined, now: number): number | null => {
   const ms = seconds === null ? Date.parse(value) - now : Math.ceil(seconds * 1000)
   return Number.isFinite(ms) && ms <= LIMIT.retryMs ? Math.max(0, ms) : null
 }
+/** The wait a provider asked for, in milliseconds, however long; null when it gave none this client can read. */
+export const leadRetryAfterMs = (value: string | undefined, now: number): number | null => {
+  if (value === undefined || value.length > 128) return null
+  const seconds = /^\d+(?:\.\d+)?$/.test(value) ? Number(value) : null
+  const ms = seconds === null ? Date.parse(value) - now : Math.ceil(seconds * 1000)
+  return Number.isFinite(ms) && ms >= 0 && ms <= 86_400_000 ? ms : null
+}
+/**
+ * How long a rate-limited request waits before it is sent again, or null when it is given up: after the retries are
+ * used, or when the provider asks for longer than a request may wait. `retry` counts the answers already retried, from
+ * zero. The child decides with it and the host names the wait with it, so the two never disagree.
+ */
+export const leadRateLimitWait = (retry: number, retryAfter: string | undefined, now: number): number | null =>
+  retry >= LIMIT.retries ? null : retryDelay(retryAfter, now)
 
 export const createLeadMessages = (options: LeadMessagesOptions): LeadMessagesClient => {
   // Capture owner configuration once. Neither request arguments nor provider output
@@ -451,11 +466,12 @@ export const createLeadMessages = (options: LeadMessagesOptions): LeadMessagesCl
     const accounting = (event: Omit<Extract<LeadBudgetEvent, { type: 'settle' }>, 'version' | 'now' | 'requestId'> | { type: 'uncertain' }) =>
       journal.updateBudget({ version: 1, now: now(), requestId, ...event })
     const zero = () => accounting({ ...(input.workerCompletions?.length ? { workerCompletionsUnsent: true as const } : {}), type: 'settle', inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 })
-    const uncertain = async (): Promise<LeadMessagesResult> => {
+    // The cause, when one is known (a timeout, a provider error), names the wait; the billing stays unknown either way.
+    const uncertain = async (reason = 'lead-messages-billing-unknown'): Promise<LeadMessagesResult> => {
       try { await accounting({ type: 'uncertain' }) } catch { /* The durable reservation remains held; journal failures latch the writer. */ }
-      return { status: 'uncertain', reason: 'lead-messages-billing-unknown' }
+      return { status: 'uncertain', reason }
     }
-    let response!: MessagesHttpResponse, refusedBeforeSending: 'lead-provider-refused' | 'lead-provider-withheld' | 'lead-completion-stale' | null = null
+    let response!: MessagesHttpResponse, refusedBeforeSending: LeadProviderNotSent | null = null, timedOut = false
     for (let retry = 0; ; retry++) {
       if (signal.aborted) {
         try { await zero() } catch { return uncertain() }
@@ -466,10 +482,10 @@ export const createLeadMessages = (options: LeadMessagesOptions): LeadMessagesCl
           headers: Object.freeze({ 'content-type': 'application/json', 'anthropic-version': '2023-06-01', 'x-api-key': apiKey }),
           // What was withheld goes with the first send only, as counts, so the host reports it once per request.
           body, maxResponseBytes: LIMIT.bytes, signal, ...(retry === 0 && pieces.length ? { withheld: pieces } : {}) }), signal).catch(async (error: unknown) => {
-          // The host refused this body before it reached the provider, by name: nothing was sent, so nothing was spent.
+          // The host did not send this request, and says why by name: nothing was sent, so nothing was spent.
           const code = (error as { wireCode?: unknown })?.wireCode
-          if (code !== 'lead-provider-refused' && code !== 'lead-provider-withheld' && code !== 'lead-completion-stale') throw error
-          refusedBeforeSending = code
+          if (typeof code === 'string' && Object.hasOwn(LEAD_PROVIDER_NOT_SENT, code)) refusedBeforeSending = code as LeadProviderNotSent
+          else if (code === LEAD_PROVIDER_TIMEOUT) timedOut = true
           throw error
         }))
         // A reply of the wrong shape proves nothing about billing either.
@@ -479,21 +495,21 @@ export const createLeadMessages = (options: LeadMessagesOptions): LeadMessagesCl
         response = Object.freeze({ status: reply.status as number, body: reply.body as string,
           retryAfter: reply.retryAfter as string | undefined, processing: reply.processing as MessagesHttpResponse['processing'] })
       } catch {
-        if (refusedBeforeSending === null || signal.aborted) return uncertain()
+        if (refusedBeforeSending === null || signal.aborted) return uncertain(timedOut && !signal.aborted ? 'lead-messages-timeout' : undefined)
         try { await zero() } catch { return uncertain() }
         if (refusedBeforeSending === 'lead-completion-stale') return { status: 'refused', reason: 'lead-completion-stale' }
-        return { status: 'failed', reason: refusedBeforeSending === 'lead-provider-withheld' ? 'lead-messages-held' : 'lead-messages-unsent' }
+        return { status: 'failed', reason: LEAD_PROVIDER_NOT_SENT[refusedBeforeSending], unbilled: true }
       }
       if ((response.status === 429 || response.status === 529) && response.processing === 'not-started') {
-        const delay = retryDelay(response.retryAfter, now())
-        if (retry === LIMIT.retries || delay === null) {
+        const delay = leadRateLimitWait(retry, response.retryAfter, now())
+        if (delay === null) {
           try { await zero() } catch { return uncertain() }
-          return { status: 'rate-limited', reason: 'lead-messages-rate-limit' }
+          return { status: 'rate-limited', reason: 'lead-messages-rate-limit', unbilled: true }
         }
         try { await cancellable(() => wait(delay, signal), signal) }
         catch {
           try { await zero() } catch { return uncertain() }
-          return { status: signal.aborted ? 'cancelled' : 'failed', reason: 'lead-messages-delay' }
+          return { status: signal.aborted ? 'cancelled' : 'failed', reason: 'lead-messages-delay', unbilled: true }
         }
         continue
       }
@@ -501,10 +517,16 @@ export const createLeadMessages = (options: LeadMessagesOptions): LeadMessagesCl
       // Naming its cause lets the owner fix a key instead of losing the goal's budget.
       if (response.status >= 400 && response.status < 500 && response.processing === 'not-started') {
         try { await zero() } catch { return uncertain() }
-        return { status: 'failed', reason: response.status === 401 || response.status === 403 ? 'lead-messages-auth'
+        return { status: 'failed', unbilled: true, reason: response.status === 401 || response.status === 403 ? 'lead-messages-auth'
           // A timeout or conflict the provider names is about that moment, not the request: the same one may pass next.
           : response.status === 408 || response.status === 409 ? 'lead-messages-transient'
           : response.status === 400 && typeof response.body === 'string' && /prompt is too long|too many tokens|context (?:length|window)/i.test(response.body.slice(0, 4096)) ? 'lead-messages-too-long' : 'lead-messages-request' }
+      }
+      // A server error the host saw answered with the provider's own error and no usage was not billed either: it is
+      // settled at zero, so trying again never spends the goal's allowance on a provider that keeps failing.
+      if (response.status >= 500 && response.status <= 599 && response.processing === 'not-started') {
+        try { await zero() } catch { return uncertain() }
+        return { status: 'failed', reason: 'lead-messages-provider-error', unbilled: true }
       }
       // No other status or transport rejection proves a zero charge.
       if (response.status !== 200) return uncertain()
