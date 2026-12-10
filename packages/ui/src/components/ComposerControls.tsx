@@ -1370,7 +1370,7 @@ const InstalledOfferRows = () => {
             void installed.add(offer.key).then((added) => {
               if (!added || store.getSnapshot().activeRuntime === added) return
               void store.selectRuntime(added).then(() => {
-                // As choosing it under Start with: an idle agent loads its draft controls.
+                // As choosing it under Switch agent: an idle agent loads its draft controls.
                 if (store.getSnapshot().activeRuntime === added && store.getSnapshot().health?.state === 'idle') void store.loadDraftOptions()
               })
             }).catch(() => {
@@ -1634,7 +1634,11 @@ export const AgentControl = () => {
               </>
             ) : (
               <>
-                <MenuLabel>Start with</MenuLabel>
+                {/* The same group title a conversation's menu uses, so the
+                    words a person hunts for are the same in both places
+                    (blind test round 26). A draft has nothing to carry, so
+                    each row starts this chat with its agent. */}
+                <MenuLabel>Switch agent</MenuLabel>
                 {snapshot.runtimes.map((entry) => {
                   // A dead agent stays selectable — selecting it is how you
                   // reach the screen that says what to fix — but it must not
@@ -1647,7 +1651,7 @@ export const AgentControl = () => {
                       selected={entry.id === owner.id}
                       label={label(entry)}
                       value={down ? <IssueMark message="This runtime cannot start right now. Select it to see what to fix." /> : undefined}
-                      title={down ? undefined : entry.presentation.tagline}
+                      title={down ? undefined : [`Start this chat with ${entry.presentation.name}.`, entry.presentation.tagline].filter(Boolean).join(' ')}
                       // Hover is only intent to inspect this row. Starting a
                       // failed runtime here toggles its health through
                       // starting/unavailable and makes the menu change height.

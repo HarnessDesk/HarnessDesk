@@ -92,7 +92,7 @@ it('keeps an unavailable agent on one line with a hover explanation and does not
   expect(down?.querySelector('[data-slot="issue-mark"]')?.getAttribute('title')).toBe('This runtime cannot start right now. Select it to see what to fix.')
   expect(down?.title).toBe('')
   expect(ready?.textContent).not.toContain('The available agent.')
-  expect(ready?.title).toBe('The available agent.')
+  expect(ready?.title).toBe('Start this chat with Ready. The available agent.')
   expect(ready?.querySelector('[data-menu-hint]')).toBeNull()
   expect(rows.every(row => row.querySelector('[data-menu-icon]') !== null)).toBe(true)
   act(() => down?.dispatchEvent(new PointerEvent('pointerover', { bubbles: true })))
@@ -336,6 +336,9 @@ it('offers an agent installed on this Mac in the draft picker, and one Add start
   await act(async () => { await Promise.resolve(); await new Promise(resolve => setTimeout(resolve, 0)) })
 
   expect(document.body.textContent).toContain('Installed on this Mac')
+  // A draft's agents sit under the title a conversation's menu uses (blind test round 26).
+  expect(document.body.textContent).toContain('Switch agent')
+  expect(document.body.textContent).not.toContain('Start with')
   const offer = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
     .find(row => row.querySelector('[data-menu-label]')?.textContent === 'Other')
   expect(offer).toBeDefined()
