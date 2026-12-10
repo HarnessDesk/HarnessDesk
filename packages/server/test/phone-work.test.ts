@@ -160,7 +160,7 @@ test('everyday reads an agent sends are accounted for, each narrowly', () => {
     'sed -n 1,40p src/a.ts', 'sed -n 12p README.md', 'rg -n foo src | sed -n 1,40p',
     `rg -n foo -g "*.ts"`, `rg -n foo -g "*.ts" -g '!dist' src`, `rg -n foo --glob "src/**/*.tsx"`, `rg -l foo -g '!*.snap'`,
     'git branch', 'git --no-optional-locks branch',
-    'grep -rn foo src', 'grep -Rn foo src packages/ui', 'grep -rn -e foo src/lib',
+    'rg -n foo src', 'rg -n foo .', 'rg token src', 'rg -n secret', 'grep -n token src/a.ts', 'grep -c -e credentials src/a.ts',
     'echo hi', 'echo -n done', 'echo all good here',
     'pnpm test -- foo', 'pnpm test -- src/a.test.ts', 'pnpm -r test', 'pnpm --recursive run lint', 'npm test -- parser',
     'cd src && ls', 'cd packages/ui && pnpm test', 'cd src; rg -n foo', 'cd src && git status --short',
@@ -177,7 +177,9 @@ test('everyday reads an agent sends are accounted for, each narrowly', () => {
     'rg -n --hidden foo', `rg -n foo -g "*"`, `rg -n foo -g ".*"`, `rg -n foo -g "*.env"`, `rg -n foo -g "*.json"`, `rg -n foo -g ".e*"`, `rg -n foo -g "**"`, `rg -n foo -g "*.pem"`, `rg -n foo -g "src/*"`, `rg -n foo -g "*.ts" --hidden`, `rg -n foo --iglob "*.KEY"`,
     // git branch, bare.
     'git branch -D x', 'git branch new', 'git branch -m a b', 'git branch --edit-description',
-    // A recursive grep names its folders, and none of them is the project's own top or a place for secrets.
+    // grep goes through no folder; rg, which passes over dot-names, is not pointed at one.
+    'grep -rn foo src', 'grep -Rn foo src packages/ui', 'grep -rn -e foo src/lib', 'grep -r KEY apps', 'grep -nr KEY apps', 'grep --recursive KEY apps', 'grep --dereference-recursive KEY apps', 'grep -inR KEY apps',
+    'rg foo .cache', 'rg -n foo src/.cache', 'rg foo .hidden/a.ts', 'rg -n foo src/.secret.ts', 'rg -e foo .vscode',
     'grep -rn foo .', 'grep -rn foo ./', 'grep -rn foo', 'grep -r foo', 'grep -rn foo src .', 'grep -rn foo .config', 'grep -rn foo src/.aws', 'grep -rn foo ..', 'grep -rn foo /etc', `grep -rn foo ${CWD}`, 'grep -rn --include=*.env foo src', 'grep -rn foo src -f list',
     // echo says words; it writes nowhere and expands nothing.
     'echo hi > out', 'echo $HOME', 'echo `id`', 'echo hi | sh', 'echo hi | tee out',
@@ -202,7 +204,14 @@ test('names and folders that usually hold secrets need the closer look wherever 
   for (const folder of ['.kube', '.docker', '.gnupg', '.aws', '.config', 'a/.config']) {
     for (const command of [`ls ${folder}`, `grep -rn foo ${folder}`, `cd ${folder} && ls`, `find ${folder} -name x`, `tree ${folder}`]) assert.equal(isLowRiskCommand(command, CWD), false, command)
   }
+  for (const one of ['id_rsa', 'key.pem', 'server.KEY', 'credentials', 'credentials.json', 'config/secrets.yml', 'secrets.json', 'secrets.yaml', 'secrets', 'a/b/id_ed25519', 'cert.p12', 'cert.pfx', 'store.jks', 'token.txt']) {
+    assert.equal(isLowRiskCommand(`cat ${one}`, CWD), false, one)
+  }
   for (const one of ['cat src/environment.ts', 'cat docs/kube.md', 'cat src/config/index.ts', 'cat envelope.ts', 'cat docker-compose.yml']) assert.equal(isLowRiskCommand(one, CWD), true, one)
+  // Source and prose about a subject are ordinary files, whatever their names start with.
+  for (const one of ['src/token.ts', 'src/tokens.css', 'src/tokens/index.ts', 'src/tokenize.test.ts', 'src/tokenizer.ts', 'src/env.ts', 'src/secret.ts', 'src/secrets.ts', 'src/credentials.ts', 'src/secretary.ts']) {
+    for (const command of [`cat ${one}`, `head -20 ${one}`, `rg -n foo ${one}`, `sed -n 1,20p ${one}`]) assert.equal(isLowRiskCommand(command, CWD), true, command)
+  }
 })
 
 test('an approval is drawn without the machine, and only a low risk one offers the session grant', () => {

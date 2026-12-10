@@ -59,10 +59,23 @@ export interface Assessment {
 
 /** Shell syntax that chains, redirects, substitutes or backgrounds: the command is then more than its first word says. */
 const SHELL_SYNTAX = /[<>`$&|;\n\r(){}\\!]/
-/** Where a change is code that runs later, or holds a credential. Names are matched whatever their case. */
-const SENSITIVE_PATH = /(^|[/:=])(\.git|\.env[^/]*|\.ssh|\.aws|\.kube|\.docker|\.gnupg|\.config|\.github|\.husky|\.npmrc|\.netrc)(\/|$)/i
-/** File names that usually hold a key or a password, wherever they are. */
-const SENSITIVE_NAME = /^(?:id_.*|.*\.pem|.*\.key|.*\.keystore|.*\.tfstate|.*\.tfvars|credentials.*|secrets?.*|token.*|service-account.*\.json|env\..*|kubeconfig|\.htpasswd|\.pgpass|\.npmrc|\.netrc)$/i
+/**
+ * Dot-names that hold a credential or run later, as a file or a folder at any depth. Matched whatever their case.
+ */
+const SENSITIVE_PATH = /(^|[/:=])(\.git|\.env[^/]*|\.ssh|\.aws|\.kube|\.docker|\.gnupg|\.config|\.github|\.husky|\.npmrc|\.netrc|\.pgpass|\.htpasswd)(\/|$)/i
+/** Endings of key, certificate and state files. */
+const SENSITIVE_ENDING = /\.(?:pem|key|p12|pfx|keystore|jks|tfstate|tfvars)$/i
+/** Well-known names of files that hold a key, a password or a token. */
+const SENSITIVE_NAME = /^(?:id_.*|kubeconfig|credentials.*|secrets?(?:[._-].*)?|tokens?(?:[._-].*)?|service-account.*\.json|env\..*)$/i
+/** Endings of source and prose. A file with one is code or text about a subject, whatever its name starts with. */
+const SOURCE_ENDING = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs|py|go|rs|swift|kt|java|c|h|cc|cpp|hpp|m|mm|rb|php|cs|css|scss|less|html|vue|svelte|md|mdx|sql)$/i
+/** Whether a path names a file that usually holds a secret: by its ending anywhere, or by its own name. */
+const namesSecret = (path: string): boolean => {
+  const parts = path.split(/[/:=]/)
+  if (parts.some(part => SENSITIVE_ENDING.test(part))) return true
+  const name = parts.at(-1) ?? ''
+  return SENSITIVE_NAME.test(name) && !SOURCE_ENDING.test(name)
+}
 /** Characters a shell or a tool expands into more names than the word says. */
 const WILDCARD = /[*?[\]]/
 
@@ -111,18 +124,20 @@ const plainCommands = (text: string): string[][] | null => {
  *  - `name`: a plain identifier (a test, a package, a file type).
  *  - `number`: digits.
  *  - `rev`: a git revision or a path.
- *  - `folder`: a path that is not the project's own top, for a read that goes through everything under it.
+ *  - `folder`: a path that is not the project's own top.
+ *  - `shown`: a path with no dot-name in it, for a tool that passes over dot-names unless one is named to it.
  */
-type Kind = 'path' | 'folder' | 'names' | 'text' | 'name' | 'number' | 'rev' | RegExp
+type Kind = 'path' | 'folder' | 'shown' | 'names' | 'text' | 'name' | 'number' | 'rev' | RegExp
 
 const NAME = /^[A-Za-z0-9_][A-Za-z0-9_.:,@+-]*$/
 const REVISION = /^[A-Za-z0-9_][A-Za-z0-9_./^@~:+-]*$|^--$/
 
 /** A word that names nothing outside the project, and nothing that holds a credential or runs later. */
-const staysPut = (word: string, cwd: string | null | undefined): boolean => {
+const staysPut = (word: string, cwd: string | null | undefined, place = true): boolean => {
   const bare = word.split('\\').join('/')
   if (SENSITIVE_PATH.test(bare)) return false
-  if (bare.split(/[/:=]/).some(part => SENSITIVE_NAME.test(part))) return false
+  // Words searched for or said are not a place: "token" as what to look for is a word.
+  if (place && namesSecret(bare)) return false
   if (bare.startsWith('~') || bare.split('/').includes('..')) return false
   // A place after `name=` is still a place.
   const value = bare.includes('=') ? bare.slice(bare.indexOf('=') + 1) : ''
@@ -131,13 +146,14 @@ const staysPut = (word: string, cwd: string | null | undefined): boolean => {
 }
 
 const fits = (word: string, kind: Kind, cwd: string | null | undefined): boolean => {
-  if (!staysPut(word, cwd)) return false
+  if (!staysPut(word, cwd, kind !== 'text')) return false
   if (kind instanceof RegExp) return kind.test(word)
   switch (kind) {
     case 'text': return true
     case 'names': return !word.includes('=')
     case 'path': return !WILDCARD.test(word) && !word.includes('=') && !word.startsWith('-')
     case 'folder': return fits(word, 'path', cwd) && word.split('/').some(part => part !== '' && part !== '.')
+    case 'shown': return fits(word, 'path', cwd) && !word.split('/').some(part => part.startsWith('.') && part !== '.')
     case 'name': return NAME.test(word)
     case 'number': return /^\d+$/.test(word)
     case 'rev': return REVISION.test(word)
@@ -156,8 +172,6 @@ interface Usage {
   readonly assigned?: Readonly<Record<string, Kind>>
   /** What a word that is no option may be, by its place among such words; null when none may be given. */
   readonly rest?: (index: number) => Kind | null
-  /** How many such words there must be at least. */
-  readonly least?: number
 }
 
 const follows = (words: readonly string[], usage: Usage, cwd: string | null | undefined): boolean => {
@@ -180,15 +194,15 @@ const follows = (words: readonly string[], usage: Usage, cwd: string | null | un
     const kind = word.startsWith('-') && word !== '--' ? null : usage.rest?.(place++) ?? null
     if (kind === null || !fits(word, kind, cwd)) return false
   }
-  return place >= (usage.least ?? 0)
+  return true
 }
 
 const paths = (): Kind => 'path'
 const COUNT: Usage = { shapes: [/^-\d+$/, /^-[nc]\d+$/, /^-[qv]+$/], valued: { '-n': 'number', '-c': 'number' }, rest: paths }
 /** A search: the first word that is no option is what to look for, unless `-e` already said it; the rest are places. */
-const search = (words: readonly string[]): ((index: number) => Kind) => {
+const search = (words: readonly string[], place: Kind = 'path'): ((index: number) => Kind) => {
   const said = words.includes('-e')
-  return index => index === 0 && !said ? 'text' : 'path'
+  return index => index === 0 && !said ? 'text' : place
 }
 
 /**
@@ -218,27 +232,20 @@ const READERS: Readonly<Record<string, (words: readonly string[]) => Usage>> = {
   // Ordering what a read printed: nothing that names a file to write, a folder or a program.
   sort: () => ({ shapes: [/^-[bdfghiMnRrsuV]+$/] }),
   tree: () => ({ shapes: [/^-[adfhipsugDFCNqrtv]+$/], flags: ['--dirsfirst', '--noreport', '--gitignore'], valued: { '-L': 'number', '-I': 'names', '-P': 'names' }, rest: paths }),
-  // grep reads every file it is pointed at, hidden ones too. Going through folders (`-r`) it must be told which, and
-  // none of them may be the project's own top, where files that hold secrets usually sit.
-  grep: (words) => {
-    const through = words.some(word => /^-[A-Za-z]*[rR]/.test(word))
-    const first = words.includes('-e') ? 0 : 1
-    return {
-      shapes: [through ? /^-[inHhclLvwxEFoqsIrR]+$/ : /^-[inHhclLvwxEFoqsI]+$/],
-      flags: ['--color=never', '--color=auto', '--line-number', '--ignore-case', '--count', '--fixed-strings', '--extended-regexp'],
-      valued: { '-e': 'text', '-m': 'number', '-A': 'number', '-B': 'number', '-C': 'number' },
-      rest: index => index < first ? 'text' : through ? 'folder' : 'path',
-      ...(through ? { least: first + 1 } : {}),
-    }
-  },
+  // grep reads every file it is pointed at, dot-names included, so it is given its files by name: going through a
+  // folder (`-r` and its other spellings) is left for the closer look.
+  grep: words => ({
+    shapes: [/^-[inHhclLvwxEFoqsI]+$/], flags: ['--color=never', '--color=auto', '--line-number', '--ignore-case', '--count', '--fixed-strings', '--extended-regexp'],
+    valued: { '-e': 'text', '-m': 'number', '-A': 'number', '-B': 'number', '-C': 'number' }, rest: search(words),
+  }),
   // Listing names (`--files`) may look everywhere in the project; a search of what files hold keeps to what the
-  // project shows and tracks.
+  // project shows and tracks, so no place it is pointed at may be a dot-name.
   rg: (words): Usage => words.includes('--files') ? RG_NAMES : {
     shapes: [/^-[inwsSFlcHNoxv]+$/],
     flags: ['--line-number', '--no-line-number', '--heading', '--no-heading', '--ignore-case', '--smart-case', '--fixed-strings', '--count', '--files-with-matches', '--column', '--trim', '--color=never', '--color=auto'],
     valued: { '-e': 'text', '-m': 'number', '--max-count': 'number', '-A': 'number', '-B': 'number', '-C': 'number', '--max-depth': 'number', '--maxdepth': 'number', '-t': 'name', '--type': 'name', '-T': 'name', '--type-not': 'name', '-j': 'number',
       '-g': SOURCE_FILES, '--glob': SOURCE_FILES, '--iglob': SOURCE_FILES },
-    rest: search(words),
+    rest: search(words, 'shown'),
   },
   // Names only: where to look, then tests on a name, a kind or a depth. Nothing that acts on what it finds.
   find: () => ({
