@@ -1,22 +1,25 @@
 // packages/server/test/grant-acp-narrowed.test.ts
 import assert from 'node:assert/strict'
-import { realpath } from 'node:fs/promises'
+import { readFile, realpath, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { test, type TestContext } from 'node:test'
+import { test as run, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import { AcpRuntime } from '@harnessdesk/adapter-acp'
 import {
-  HOST_APPROVALS_LIMITS_REFUSAL, HOST_APPROVALS_OPTION_ID, NO_LIMITS, findOption,
-  type AgentSession, type CapabilityGrant, type OptionValue, type RuntimeId, type Session, type SessionId, type SessionOptions,
+  HOST_APPROVALS_LIMITS_REFUSAL, HOST_APPROVALS_OPTION_ID, NO_LIMITS, findOption, runtimeId, sessionId,
+  type AgentSession, type BackupFile, type CapabilityGrant, type OptionValue, type RuntimeId, type Session, type SessionId, type SessionOptions,
 } from '@harnessdesk/protocol'
 
 import type { AuditEntry } from '../src/audit.js'
 import { openSessionDatabase } from '../src/session-database.js'
 import { FAKE_RUNTIME_ID, FakeRuntime, type FakeSession } from './fixtures/fake-runtime.js'
-import { start, stop, until, type Harness } from './fixtures/harness.js'
+import { halt, start, stop, until, type Harness } from './fixtures/harness.js'
 import { HoldFake } from './fixtures/hold-runtime.js'
 import { tempDir } from './scratch.js'
+
+/** A test here drives a desk, and most of them a real agent process: one that hangs is stopped and fails, and the rest still run. */
+const test = (name: string, body: (t: TestContext) => void | Promise<void>): Promise<void> => run(name, { timeout: 30_000 }, body)
 
 /**
  * An agent of the ACP kind answers its own requests when its conversation is on Allow, before the desk sees them. A conversation
@@ -39,8 +42,11 @@ const deskOn = async (t: TestContext, runtime: AcpRuntime = peer()) => {
   return { h, runtime }
 }
 
-/** The scripted agent asks for this permission, and says what it was told: the outcome, as the agent received it. */
-const permission = (toolCall: Record<string, unknown>) => `ceiling permission ${JSON.stringify({ toolCall, reportOutcome: true })}`
+/**
+ * The scripted agent asks for this permission, and says what it was told: the outcome, as the agent received it. With a `gate` it asks only
+ * once that file exists, so that a turn can be running while the desk does something to its conversation.
+ */
+const permission = (toolCall: Record<string, unknown>, gate?: string) => `ceiling permission ${JSON.stringify({ toolCall, reportOutcome: true, ...(gate ? { gate } : {}) })}`
 const SHELL = { toolCallId: 'npm-dev', title: '`npm run dev`', kind: 'execute' }
 const writing = (path: string) => ({ toolCallId: 'write-out', title: 'Write a.ts', kind: 'edit', locations: [{ path }] })
 const told = (optionId: string): string => JSON.stringify({ outcome: 'selected', optionId })
@@ -72,6 +78,39 @@ const allowOf = (live: AgentSession) => {
   return { value: option.currentValue, refused: option.choices.find((choice) => choice.value === 'allow')?.disabled }
 }
 const refusedWith = (words: string) => (error: unknown): boolean => error instanceof Error && error.message === words
+
+/** Waits for a condition only the desk can make true, asked of it over the wire. */
+const eventually = async (check: () => Promise<boolean>, what: string, timeoutMs = 5_000): Promise<void> => {
+  const deadline = Date.now() + timeoutMs
+  while (!(await check())) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+}
+
+/** What the desk has written down of one conversation's Approvals choice, or undefined where it has written none. */
+const savedApprovals = async (stateDir: string, id: SessionId): Promise<string | undefined> => {
+  const saved = JSON.parse(await readFile(join(stateDir, 'session-picks.json'), 'utf8').catch(() => '{"entries":[]}')) as { entries: { sessionId: string; picks: Record<string, string> }[] }
+  return saved.entries.find((entry) => entry.sessionId === String(id))?.picks[HOST_APPROVALS_OPTION_ID]
+}
+
+/** A conversation recorded under another, as an earlier desk left it: written to the desk's index, which the desk reads as it goes. */
+const recordedUnder = (stateDir: string, child: At, parent: At): void => {
+  const db = openSessionDatabase(join(stateDir, 'sessions.sqlite'))
+  try {
+    db.prepare('INSERT INTO conversation_parents(runtime,id,parent_runtime,parent_id) VALUES(?,?,?,?)').run(String(child.runtime), String(child.sessionId), String(parent.runtime), String(parent.sessionId))
+  } finally { db.close() }
+}
+
+/** A desk started again on the state another left, over an agent that is a new process. */
+const deskAgain = async (t: TestContext, stateDir: string, runtime: AcpRuntime): Promise<Harness> => {
+  const h = await start({}, stateDir, runtime as unknown as FakeRuntime)
+  t.after(() => stop(h))
+  return h
+}
+
+/** A backup that says exactly this of what conversations are held to, whatever else it carries. */
+const listing = (backup: BackupFile, limits: unknown): BackupFile => ({ ...backup, limits }) as unknown as BackupFile
 
 // ---------------------------------------------------------------------------------------------------- limits set on a conversation that is open
 
@@ -105,10 +144,23 @@ test('through the host: limits set on an ACP conversation that answers for itsel
   await h.host.call('approval/respond', { ...at, approvalId: asked.id, decision: { type: 'option', optionId: 'yes' } })
   assert.deepEqual(await after.done, [told('yes')], 'and the agent was told what the person said')
 
-  // Clearing the limits does not stand it down: Allow stays greyed, which is the safe direction.
+  // Limits that are gone are no limits: the adapter is told, Allow is open again to choose, and it is not on. What the conversation
+  // was turned back to when the limits came is what it stays at, so nothing here brings Allow back by itself.
   await h.host.call('session/grant/set', { ...at, grant: null })
-  assert.equal(runtime.standsNarrowed(chat.id), true)
-  assert.equal(allowOf(live).refused, HOST_APPROVALS_LIMITS_REFUSAL)
+  assert.equal(runtime.standsNarrowed(chat.id), false, 'the adapter was told they are gone')
+  assert.deepEqual(allowOf(live), { value: 'ask', refused: undefined })
+  const stillAsked = turn(h, runtime, at, permission(SHELL))
+  await stillAsked.sent
+  await until(() => record.approvals.size === 1, 5_000, 'the request to reach the person')
+  assert.equal(requests.count, 2, 'with nothing narrowing it and Allow off, the next request is still the person\'s')
+  await h.host.call('approval/respond', { ...at, approvalId: [...record.approvals.values()][0]!.id, decision: { type: 'option', optionId: 'yes' } })
+  await stillAsked.done
+  // The person may choose Allow again, and then it answers as it did before any limit.
+  await turnAllowOn(h, at)
+  const free = turn(h, runtime, at, permission(SHELL))
+  await free.sent
+  assert.deepEqual(await free.done, [told('yes')])
+  assert.equal(requests.count, 2, 'and the desk is not asked')
 })
 
 test('through the host: a change outside the folders, asked by an ACP conversation that had been on Allow, is refused by the desk once limits are set', async (t) => {
@@ -156,6 +208,15 @@ test('through the host: an Allow that lands while limits are being set is taken 
   assert.equal(requests.count, 1)
   await h.host.call('approval/respond', { ...at, approvalId: [...record.approvals.values()][0]!.id, decision: { type: 'option', optionId: 'yes' } })
   await request.done
+  // The Allow that was taken back stays taken back when the limits go: Allow is open to choose, and it is not on.
+  await h.host.call('session/grant/set', { ...at, grant: null })
+  assert.deepEqual(allowOf(live), { value: 'ask', refused: undefined }, 'a lift does not bring Allow back')
+  const free = turn(h, runtime, at, permission(SHELL))
+  await free.sent
+  await until(() => record.approvals.size === 1, 5_000, 'the request to reach the person')
+  assert.equal(requests.count, 2, 'and the next request is still the person\'s')
+  await h.host.call('approval/respond', { ...at, approvalId: [...record.approvals.values()][0]!.id, decision: { type: 'option', optionId: 'yes' } })
+  await free.done
 })
 
 test('through the host: limits that narrow nothing leave an ACP conversation answering for itself, as it was', async (t) => {
@@ -196,6 +257,19 @@ test('through the host: limits that could not be stored leave an ACP conversatio
   assert.equal(requests.count, 0)
 })
 
+test('through the host: a mark nothing stores is not left standing: the desk says what it stores whenever limits are set or cleared, and the adapter works nothing out', async (t) => {
+  const { h, runtime } = await deskOn(t)
+  const work = await realpath(tempDir('grant-acp-stale-'))
+  const chat = await h.host.call('session/create', { runtime: runtime.info.id, options: { cwd: work } })
+  const at = { runtime: runtime.info.id, sessionId: chat.id }
+  // A mark the desk has no limits for: left from before, or put there by anything but the desk.
+  runtime.narrowSession(chat.id, true)
+  assert.equal(runtime.standsNarrowed(chat.id), true, 'the premise')
+  await h.host.call('session/grant/set', { ...at, grant: null })
+  assert.equal(runtime.standsNarrowed(chat.id), false, 'nothing is stored for it, and the adapter is told so')
+  assert.deepEqual(allowOf(h.host.registry.get(runtime.info.id, chat.id)!.live!), { value: 'ask', refused: undefined })
+})
+
 // ---------------------------------------------------------------------------------------------------- a conversation that is opened again
 
 test('through the host: an ACP conversation reopened with limits stored comes back standing narrowed, though Allow was remembered, and its first request is the person\'s', async (t) => {
@@ -226,6 +300,85 @@ test('through the host: an ACP conversation reopened with limits stored comes ba
   await request.done
 })
 
+// ---------------------------------------------------------------------------------------------------- a branch is a conversation of its own
+
+test('through the host: a branch of a conversation whose limits were cleared is held to nothing: narrow, clear, then fork leaves Allow open on the branch', async (t) => {
+  const { h, runtime } = await deskOn(t, peer({ FAKE_ACP_FORK: '1' }))
+  const work = await realpath(tempDir('grant-acp-fork-cleared-'))
+  const source = await h.host.call('session/create', { runtime: runtime.info.id, options: { cwd: work } })
+  const at = { runtime: runtime.info.id, sessionId: source.id }
+  await h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, write: [work] } })
+  assert.equal(runtime.standsNarrowed(source.id), true, 'the premise: it was stood narrowed')
+  await h.host.call('session/grant/set', { ...at, grant: null })
+  assert.equal(runtime.standsNarrowed(source.id), false, 'the premise: and is no longer')
+  const branch = await h.host.call('session/fork', { ...at, options: { cwd: work } })
+  const onBranch = { runtime: runtime.info.id, sessionId: branch.id }
+  assert.equal(storedFor(h.stateDir, onBranch), null, 'nothing is stored for the branch')
+  assert.equal(runtime.standsNarrowed(branch.id), false, 'so the branch is not stood narrowed')
+  const live = h.host.registry.get(runtime.info.id, branch.id)!.live!
+  assert.deepEqual(allowOf(live), { value: 'ask', refused: undefined }, 'and Allow is open to choose')
+  await turnAllowOn(h, onBranch)
+  const requests = counting(runtime)
+  const said = turn(h, runtime, onBranch, permission(SHELL))
+  await said.sent
+  assert.deepEqual(await said.done, [told('yes')], 'on Allow it answers for itself, as a conversation held to nothing does')
+  assert.equal(requests.count, 0)
+})
+
+test('through the host: a branch of a limited conversation is narrowed because limits are stored for it, whatever it asked for on its way in: Allow is greyed and its first request is the person\'s', async (t) => {
+  const { h, runtime } = await deskOn(t, peer({ FAKE_ACP_FORK: '1' }))
+  const work = await realpath(tempDir('grant-acp-fork-limited-'))
+  const source = await h.host.call('session/create', { runtime: runtime.info.id, options: { cwd: work } })
+  await h.host.call('session/grant/set', { runtime: runtime.info.id, sessionId: source.id, grant: { ...NO_LIMITS, write: [work] } })
+  const requests = counting(runtime)
+  const branch = await h.host.call('session/fork', { runtime: runtime.info.id, sessionId: source.id, options: { cwd: work, options: { [HOST_APPROVALS_OPTION_ID]: 'allow' } } })
+  const onBranch = { runtime: runtime.info.id, sessionId: branch.id }
+  assert.notEqual(storedFor(h.stateDir, onBranch), null, 'limits are stored for it: carried from its source')
+  assert.equal(runtime.standsNarrowed(branch.id), true, 'it was told so')
+  const record = h.host.registry.get(runtime.info.id, branch.id)!
+  assert.deepEqual(allowOf(record.live!), { value: 'ask', refused: HOST_APPROVALS_LIMITS_REFUSAL }, 'Allow, asked for on its way in, is not what it is on')
+  assert.equal(findOption(branch.options ?? [], HOST_APPROVALS_OPTION_ID)?.currentValue, 'ask', 'and it is handed back asking')
+  const request = turn(h, runtime, onBranch, permission(SHELL))
+  await request.sent
+  await until(() => record.approvals.size === 1, 5_000, 'the request to reach the person')
+  assert.equal(requests.count, 1, 'it was put to the desk')
+  await h.host.call('approval/respond', { ...onBranch, approvalId: [...record.approvals.values()][0]!.id, decision: { type: 'option', optionId: 'yes' } })
+  assert.deepEqual(await request.done, [told('yes')])
+})
+
+test('through the host: a branch is narrowed by what the desk stores for it and by nothing else: what the adapter happens to hold of its source is not inherited', async (t) => {
+  const { h, runtime } = await deskOn(t, peer({ FAKE_ACP_FORK: '1' }))
+  const work = await realpath(tempDir('grant-acp-fork-stale-'))
+  const source = await h.host.call('session/create', { runtime: runtime.info.id, options: { cwd: work } })
+  // The adapter stands the source narrowed, though the desk stores nothing for it.
+  runtime.narrowSession(source.id, true)
+  const branch = await h.host.call('session/fork', { runtime: runtime.info.id, sessionId: source.id, options: { cwd: work } })
+  const onBranch = { runtime: runtime.info.id, sessionId: branch.id }
+  assert.equal(storedFor(h.stateDir, onBranch), null)
+  assert.equal(runtime.standsNarrowed(branch.id), false, 'the branch does not take the mark of its source')
+  assert.deepEqual(allowOf(h.host.registry.get(runtime.info.id, branch.id)!.live!), { value: 'ask', refused: undefined })
+})
+
+test('through the host: the handle of a branch is told that limits are stored for it before anything is asked of its agent', async (t) => {
+  const h = await start({}, undefined, approving())
+  t.after(() => stop(h))
+  const work = await realpath(tempDir('grant-told-fork-'))
+  const source = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
+  await h.host.call('session/grant/set', { runtime: FAKE_RUNTIME_ID, sessionId: source.id, grant: { ...NO_LIMITS, write: [work] } })
+  const said: string[] = []
+  const forkSession = h.runtime.forkSession.bind(h.runtime)
+  t.mock.method(h.runtime, 'forkSession', async (...args: Parameters<FakeRuntime['forkSession']>) => {
+    const branch = await forkSession(...args)
+    const setOption = branch.setOption.bind(branch)
+    t.mock.method(branch, 'setOption', async (id: string, value: OptionValue) => { said.push(`${id}=${String(value)}`); return setOption(id, value) })
+    branch.standNarrowed = (narrowed: boolean) => { said.push(`narrowed=${narrowed}/stored=${storedFor(h.stateDir, { runtime: FAKE_RUNTIME_ID, sessionId: branch.id }) !== null}`) }
+    return branch
+  })
+  await h.host.call('session/fork', { runtime: FAKE_RUNTIME_ID, sessionId: source.id, options: { cwd: work, options: { [HOST_APPROVALS_OPTION_ID]: 'allow' } } })
+  assert.equal(said[0], 'narrowed=true/stored=true', 'told first, with the limits stored: nothing the agent is asked comes before it')
+  assert.ok(said.includes(`${HOST_APPROVALS_OPTION_ID}=ask`), 'and its agent is then asked to go back to asking, which it was on')
+})
+
 // ---------------------------------------------------------------------------------------------------- what the desk tells a runtime when it opens a conversation again
 
 /**
@@ -247,25 +400,25 @@ const reopened = async (t: TestContext, h: Harness, runtime: FakeRuntime, chat: 
   return handed
 }
 
-test('through the host: a conversation reopened with limits a person stored is told it is narrowed, and one with none is told nothing, though another conversation of the runtime is limited', async (t) => {
+test('through the host: a conversation reopened with limits a person stored is told it is narrowed, and one with none is told it is not, though another conversation of the runtime is limited', async (t) => {
   const h = await start()
   t.after(() => stop(h))
   const work = await realpath(tempDir('grant-reopen-'))
   const free = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
   const limited = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
   await h.host.call('session/grant/set', { runtime: FAKE_RUNTIME_ID, sessionId: limited.id, grant: { ...NO_LIMITS, write: [work] } })
-  assert.equal('narrowed' in await reopened(t, h, h.runtime, free, work), false, 'a conversation nothing limits is told nothing, though the runtime stores limits')
+  assert.equal((await reopened(t, h, h.runtime, free, work)).narrowed, false, 'a conversation nothing limits is told so, though the runtime stores limits: what it was told before is not left to be inferred')
   assert.equal((await reopened(t, h, h.runtime, limited, work)).narrowed, true)
   // And what a person stored for it is what it is told, as often as it is opened.
   assert.equal((await reopened(t, h, h.runtime, limited, work)).narrowed, true)
 })
 
-test('through the host: a conversation with nothing stored anywhere in its runtime is told nothing when it is reopened', async (t) => {
+test('through the host: a conversation with nothing stored anywhere in its runtime is told it is not narrowed when it is reopened', async (t) => {
   const h = await start()
   t.after(() => stop(h))
   const work = await realpath(tempDir('grant-reopen-none-'))
   const chat = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
-  assert.equal('narrowed' in await reopened(t, h, h.runtime, chat, work), false)
+  assert.equal((await reopened(t, h, h.runtime, chat, work)).narrowed, false)
 })
 
 /** A desk whose index already holds these rows and helper edges, as a desk that was started before has left them. */
@@ -292,7 +445,7 @@ test('through the host: a conversation whose limits cannot be read to the top is
   assert.equal((await reopened(t, h, holds, chat, work)).narrowed, true)
 })
 
-test('through the host: limits a person stored that narrow nothing are no limits: the conversation is told nothing when it is reopened', async (t) => {
+test('through the host: limits a person stored that narrow nothing are no limits: the conversation is told it is not narrowed when it is reopened', async (t) => {
   const holds = new HoldFake()
   const h = await deskStoring(t, holds, { rows: [['hold-session-1', body({})]] })
   const work = await realpath(tempDir('grant-reopen-unnarrowed-'))
@@ -300,7 +453,7 @@ test('through the host: limits a person stored that narrow nothing are no limits
   const view = await h.host.call('session/grant', { runtime: holds.info.id, sessionId: chat.id })
   assert.equal(view.pending, false)
   assert.equal(view.grant !== null && view.grant.level, 'any', 'a row is stored, and it narrows nothing')
-  assert.equal('narrowed' in await reopened(t, h, holds, chat, work), false)
+  assert.equal((await reopened(t, h, holds, chat, work)).narrowed, false)
 })
 
 /** A conversation of the fake runtime that the desk has seated as an Agent, held to the ceiling it was seated at and to a grant if it carries one. */
@@ -316,12 +469,12 @@ const seated = async (t: TestContext, grant?: CapabilityGrant) => {
   return { h, chat, work }
 }
 
-test('through the host: a Seat held only to the ceiling it was opened at is reopened as it was and is not told it is narrowed: no person stored a limit for it', async (t) => {
+test('through the host: a Seat held only to the ceiling it was opened at is reopened as it was and is told it is not narrowed: no person stored a limit for it', async (t) => {
   const { h, chat, work } = await seated(t)
   const view = await h.host.call('session/grant', { runtime: FAKE_RUNTIME_ID, sessionId: chat.id })
   assert.equal(view.source, 'seat')
   assert.equal(view.grant?.level, 'read', 'it is held to limits of its own, which narrow')
-  assert.equal('narrowed' in await reopened(t, h, h.runtime, chat, work), false, 'which are the Seat\'s, and the agent holds that ceiling its own way')
+  assert.equal((await reopened(t, h, h.runtime, chat, work)).narrowed, false, 'which are the Seat\'s, and the agent holds that ceiling its own way')
 })
 
 test('through the host: a Seat that carries a grant of its own is a conversation limits are stored for, and is told it is narrowed when it is reopened', async (t) => {
@@ -331,6 +484,172 @@ test('through the host: a Seat that carries a grant of its own is a conversation
   assert.equal(view.grant?.level, 'read')
   assert.equal((await reopened(t, h, h.runtime, chat, work)).narrowed, true)
 })
+
+test('through the host: a resume of a conversation that is already open hands its runtime what the desk stores for it, whether or not it stores limits, and never what the caller says', async (t) => {
+  const h = await start()
+  t.after(() => stop(h))
+  const work = await realpath(tempDir('grant-resume-open-'))
+  const free = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
+  const limited = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
+  await h.host.call('session/grant/set', { runtime: FAKE_RUNTIME_ID, sessionId: limited.id, grant: { ...NO_LIMITS, write: [work] } })
+  for (const [chat, stored] of [[limited, true], [free, false]] as const) {
+    h.runtime.lastResumeOptions = null
+    await h.host.call('session/resume', { runtime: FAKE_RUNTIME_ID, sessionId: chat.id, options: { cwd: work, narrowed: !stored } as never })
+    assert.ok(h.runtime.lastResumeOptions, 'the runtime was handed the reopening')
+    assert.equal((h.runtime.lastResumeOptions as Partial<SessionOptions>).narrowed, stored, stored ? 'told that limits are stored' : 'told that none are, though the caller said otherwise')
+  }
+})
+
+test('through the host: a resume that its agent does not coordinate hands its runtime what the desk stores too, said whether or not limits are stored', async (t) => {
+  const runtime = new FakeRuntime()
+  for (const verb of ['resumeOwner', 'beginResumeAttempt']) Object.defineProperty(runtime, verb, { value: undefined, configurable: true })
+  const h = await start({}, undefined, runtime)
+  t.after(() => stop(h))
+  const work = await realpath(tempDir('grant-resume-plain-'))
+  const free = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
+  const limited = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
+  await h.host.call('session/grant/set', { runtime: FAKE_RUNTIME_ID, sessionId: limited.id, grant: { ...NO_LIMITS, write: [work] } })
+  for (const [chat, stored] of [[limited, true], [free, false]] as const) {
+    runtime.lastResumeOptions = null
+    await h.host.call('session/resume', { runtime: FAKE_RUNTIME_ID, sessionId: chat.id, options: { cwd: work, narrowed: !stored } as never })
+    assert.ok(runtime.lastResumeOptions, 'the runtime was handed the reopening')
+    assert.equal((runtime.lastResumeOptions as Partial<SessionOptions>).narrowed, stored, stored ? 'told that limits are stored' : 'told that none are, though the caller said otherwise')
+  }
+})
+
+test('through the host: a conversation the desk has no place for is held when it is opened, where another conversation of its runtime stores a limit, and told it is not narrowed once the desk has a place for it', async (t) => {
+  const h = await start({}, undefined, approving())
+  t.after(() => stop(h))
+  const work = await realpath(tempDir('grant-resume-cold-'))
+  const other = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
+  await h.host.call('session/grant/set', { runtime: FAKE_RUNTIME_ID, sessionId: other.id, grant: { ...NO_LIMITS, write: [work] } })
+  // A conversation of the agent's own, which the desk has never held.
+  const cold = sessionId('cold-1')
+  assert.equal(h.host.registry.get(FAKE_RUNTIME_ID, cold), undefined, 'the premise: the desk has no place for it')
+  const calls: boolean[] = []
+  const resumeSession = h.runtime.resumeSession.bind(h.runtime)
+  t.mock.method(h.runtime, 'resumeSession', async (id: SessionId, options?: Partial<SessionOptions>) => {
+    const live = await resumeSession(id, options)
+    live.standNarrowed = (narrowed: boolean) => { calls.push(narrowed) }
+    return live
+  })
+  h.runtime.lastResumeOptions = null
+  await h.host.call('session/resume', { runtime: FAKE_RUNTIME_ID, sessionId: cold, options: { cwd: work } })
+  assert.equal((h.runtime.lastResumeOptions as Partial<SessionOptions> | null)?.narrowed, true, 'at the door it may lie under a limit the desk does not know of, and is held')
+  assert.deepEqual(calls, [false], 'and once the desk has a place for it, it is told that nothing narrows it: the first reading is not what it stays at')
+})
+
+test('through the host: a conversation opened by name that the desk has no place for yet is stood narrowed only until it has one: the mark is not locked in by what is known at the door', async (t) => {
+  const store = join(tempDir('grant-acp-cold-store-'), 'sessions.json')
+  const env = { FAKE_ACP_STORE: store, FAKE_ACP_STORE_DRAFTS: '1' }
+  const work = await realpath(tempDir('grant-acp-cold-'))
+  // Another desk made the conversation; this one has never heard of it.
+  const elsewhere = await start({}, undefined, peer(env) as unknown as FakeRuntime)
+  const made = await elsewhere.host.call('session/create', { runtime: runtimeId('fake-acp'), options: { cwd: work } })
+  await stop(elsewhere)
+  const runtime = peer(env)
+  const { h } = await deskOn(t, runtime)
+  // Another conversation of this runtime stores a limit, so one the desk has no place for may lie under it, and is held until it has.
+  const other = await h.host.call('session/create', { runtime: runtime.info.id, options: { cwd: work } })
+  await h.host.call('session/grant/set', { runtime: runtime.info.id, sessionId: other.id, grant: { ...NO_LIMITS, write: [work] } })
+  const at = { runtime: runtime.info.id, sessionId: made.id }
+  assert.equal(h.host.registry.get(at.runtime, at.sessionId), undefined, 'the premise: the desk has no place for it')
+  const narrowing = t.mock.method(runtime, 'narrowSession')
+  await h.host.call('session/resume', { ...at, options: { cwd: work } })
+  const told = narrowing.mock.calls.filter((call) => call.arguments[0] === made.id).map((call) => call.arguments[1])
+  assert.deepEqual(told, [true, false], 'held as it was opened, and then told nothing narrows it, as the desk has a place for it by then')
+  assert.equal(runtime.standsNarrowed(made.id), false, 'the reading at the door is not what it stays at')
+  const live = h.host.registry.get(at.runtime, at.sessionId)!.live!
+  assert.deepEqual(allowOf(live), { value: 'ask', refused: undefined }, 'and Allow is open to choose')
+  await turnAllowOn(h, at)
+  assert.equal(allowOf(live).value, 'allow')
+})
+
+/**
+ * What a runtime's `standsNarrowed` says of a conversation at the moment it hands the host its handle: said by the open itself, by
+ * whichever way the desk reopens it, before the host holds anything. A runtime whose agent does not coordinate its reopenings is
+ * one with neither verb, as the host's `session/resume` takes it. The open is kept from finishing for as long as `held` says, with
+ * the handle handed over and nothing of the host's done with it yet.
+ */
+const atHandOver = (t: TestContext, runtime: AcpRuntime, coordinated: boolean, held: Promise<void> = Promise.resolve()) => {
+  const seen = { marked: [] as boolean[] }
+  const handed = (id: SessionId, live: AgentSession) => async (): Promise<AgentSession> => {
+    seen.marked.push(runtime.standsNarrowed(id))
+    await held
+    return live
+  }
+  if (coordinated) {
+    const begin = runtime.beginResumeAttempt.bind(runtime)
+    t.mock.method(runtime, 'beginResumeAttempt', (id: SessionId, options: Partial<SessionOptions>, token: object) => {
+      const attempt = begin(id, options, token)
+      return { ...attempt, result: attempt.result.then((live) => handed(id, live)()) }
+    })
+    return seen
+  }
+  for (const verb of ['resumeOwner', 'beginResumeAttempt']) Object.defineProperty(runtime, verb, { value: undefined, configurable: true })
+  const resumeSession = runtime.resumeSession.bind(runtime)
+  t.mock.method(runtime, 'resumeSession', async (id: SessionId, options?: Partial<SessionOptions>) => handed(id, await resumeSession(id, options))())
+  return seen
+}
+
+for (const coordinated of [true, false]) {
+  const how = coordinated ? 'coordinates' : 'does not coordinate'
+
+  test(`through the host: a conversation that stores limits is stood narrowed by the time its runtime hands the handle over, when its agent ${how} its reopenings`, async (t) => {
+    const store = join(tempDir('grant-acp-plain-store-'), 'sessions.json')
+    const env = { FAKE_ACP_STORE: store, FAKE_ACP_STORE_DRAFTS: '1' }
+    const work = await realpath(tempDir('grant-acp-plain-'))
+    const first = await start({}, undefined, peer(env) as unknown as FakeRuntime)
+    const chat = await first.host.call('session/create', { runtime: runtimeId('fake-acp'), options: { cwd: work } })
+    await first.host.call('session/grant/set', { runtime: runtimeId('fake-acp'), sessionId: chat.id, grant: { ...NO_LIMITS, write: [work] } })
+    await halt(first)
+    const runtime = peer(env)
+    const seen = atHandOver(t, runtime, coordinated)
+    const again = await deskAgain(t, first.stateDir, runtime)
+    const at = { runtime: runtime.info.id, sessionId: chat.id }
+    await again.host.call('session/resume', { ...at, options: { cwd: work } })
+    assert.deepEqual(seen.marked, [true], 'the adapter stood it narrowed before the desk had the handle, not when the desk got round to holding it')
+    assert.deepEqual(allowOf(again.host.registry.get(at.runtime, at.sessionId)!.live!), { value: 'ask', refused: HOST_APPROVALS_LIMITS_REFUSAL })
+  })
+
+  test(`through the host: a request that comes while an open conversation on Allow is being opened again, after limits were recorded for it by a writer that told nobody, is the person's: its agent ${how} its reopenings`, async (t) => {
+    const store = join(tempDir('grant-acp-open-race-store-'), 'sessions.json')
+    const work = await realpath(tempDir('grant-acp-open-race-'))
+    const runtime = peer({ FAKE_ACP_STORE: store, FAKE_ACP_STORE_DRAFTS: '1' })
+    let release!: () => void
+    const seen = atHandOver(t, runtime, coordinated, new Promise<void>((resolve) => { release = resolve }))
+    const { h } = await deskOn(t, runtime)
+    const parent = await h.host.call('session/create', { runtime: runtime.info.id, options: { cwd: work } })
+    const chat = await h.host.call('session/create', { runtime: runtime.info.id, options: { cwd: work } })
+    const above = { runtime: runtime.info.id, sessionId: parent.id }
+    const at = { runtime: runtime.info.id, sessionId: chat.id }
+    await h.host.call('session/grant/set', { ...above, grant: { ...NO_LIMITS, write: [work] } })
+    await turnAllowOn(h, at)
+    // Another writer records the conversation under the limited one. Nobody is told: the conversation is open, on Allow, and held.
+    recordedUnder(h.stateDir, at, above)
+    assert.equal(runtime.standsNarrowed(chat.id), false, 'the premise: the adapter has not been told')
+    assert.equal(allowOf(h.host.registry.get(at.runtime, at.sessionId)!.live!).value, 'allow', 'the premise: it is on Allow')
+    const requests = counting(runtime)
+    const record = h.host.registry.get(at.runtime, at.sessionId)!
+    // A turn is running, and will ask for something once the gate is opened.
+    const gate = join(tempDir('grant-acp-open-race-gate-'), 'go')
+    const request = turn(h, runtime, at, permission(SHELL, gate))
+    await request.sent
+    const resumed = h.host.call('session/resume', { ...at, options: { cwd: work } })
+    await until(() => seen.marked.length === 1, 5_000, 'the open to have its handle')
+    // The open has its handle and the desk has done nothing with it yet: the turn that is running asks.
+    await writeFile(gate, 'go')
+    await until(() => record.approvals.size === 1, 5_000, 'the request to reach the person')
+    assert.equal(requests.count, 1, 'it was put to the desk: nothing answered it for the person')
+    // The open is let finish, and the person answers: the agent is told what they said.
+    release()
+    await resumed
+    assert.deepEqual(seen.marked, [true], 'the adapter stood it narrowed by the time its runtime handed the handle over')
+    assert.deepEqual(allowOf(record.live!), { value: 'ask', refused: HOST_APPROVALS_LIMITS_REFUSAL })
+    await h.host.call('approval/respond', { ...at, approvalId: [...record.approvals.values()][0]!.id, decision: { type: 'option', optionId: 'yes' } })
+    assert.deepEqual(await request.done, [told('yes')], 'the agent was told what the person said')
+  })
+}
 
 // ---------------------------------------------------------------------------------------------------- what the desk tells the handle, and when
 
@@ -348,9 +667,9 @@ const approving = (): FakeRuntime => {
 }
 
 /** What the handle of a conversation is told of limits, and whether they were already stored when it was told. */
-const listening = (live: AgentSession, stateDir: string, at: At): boolean[] => {
-  const calls: boolean[] = []
-  live.standNarrowed = () => { calls.push(storedFor(stateDir, at) !== null) }
+const listening = (live: AgentSession, stateDir: string, at: At): { readonly narrowed: boolean; readonly stored: boolean }[] => {
+  const calls: { readonly narrowed: boolean; readonly stored: boolean }[] = []
+  live.standNarrowed = (narrowed: boolean) => { calls.push({ narrowed, stored: storedFor(stateDir, at) !== null }) }
   return calls
 }
 
@@ -362,10 +681,10 @@ test('through the host: the handle is told once, and only after the limits are s
   const at = { runtime: FAKE_RUNTIME_ID, sessionId: chat.id }
   const calls = listening(h.runtime.sessions.get(String(chat.id)) as FakeSession, h.stateDir, at)
   await h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, write: [work] } })
-  assert.deepEqual(calls, [true], 'told once, and what it was told of was already stored')
+  assert.deepEqual(calls, [{ narrowed: true, stored: true }], 'told once, and what it was told of was already stored')
 })
 
-test('through the host: the handle is told nothing when limits are cleared, or set that narrow nothing', async (t) => {
+test('through the host: the handle is told they are not narrowing when limits are cleared, or set that narrow nothing', async (t) => {
   const h = await start({}, undefined, approving())
   t.after(() => stop(h))
   const work = await realpath(tempDir('grant-told-nothing-'))
@@ -374,7 +693,8 @@ test('through the host: the handle is told nothing when limits are cleared, or s
   const calls = listening(h.runtime.sessions.get(String(chat.id)) as FakeSession, h.stateDir, at)
   await h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS } })
   await h.host.call('session/grant/set', { ...at, grant: null })
-  assert.deepEqual(calls, [])
+  // Said each time, as the desk decides it each time: a mark is never left to be worked out from what the handle was told before.
+  assert.deepEqual(calls, [{ narrowed: false, stored: false }, { narrowed: false, stored: false }], 'told each time that nothing narrows it: limits that narrow nothing are stored as none')
 })
 
 test('through the host: the handle is told nothing of limits that were turned away', async (t) => {
@@ -434,6 +754,165 @@ test('through the host: limits are stored for a conversation whose handle has no
   assert.equal(live.standNarrowed, undefined, 'this handle has no such call')
   const view = await h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, write: [work] } })
   assert.deepEqual(view.grant?.write, [work])
+})
+
+test('through the host: limits are stored for a conversation whose handle fails when it is told of them, and setting or clearing them neither fails nor unstores them', async (t) => {
+  const h = await start({}, undefined, approving())
+  t.after(() => stop(h))
+  const work = await realpath(tempDir('grant-told-throws-'))
+  const chat = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
+  const at = { runtime: FAKE_RUNTIME_ID, sessionId: chat.id }
+  const live: AgentSession = h.runtime.sessions.get(String(chat.id))!
+  const said: boolean[] = []
+  live.standNarrowed = (narrowed: boolean) => { said.push(narrowed); throw new Error('the agent could not be told') }
+  const view = await h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, write: [work] } })
+  assert.deepEqual(view.grant?.write, [work], 'what a person stored is stored, though the handle could not be told of it')
+  assert.deepEqual(said, [true], 'it was asked, and its failure is the handle\'s own, not the set\'s')
+  assert.notEqual(storedFor(h.stateDir, at), null, 'and it stays stored')
+  await h.host.call('session/grant/set', { ...at, grant: null })
+  assert.equal(storedFor(h.stateDir, at), null, 'cleared the same way: a handle that fails when it is told they are gone does not keep them')
+  assert.deepEqual(said, [true, false])
+})
+
+// ---------------------------------------------------------------------------------------------------- limits stored by anything but a person's own set
+
+test('through the host: limits a restore stores over a conversation that is on Allow stand it narrowed at once, though an earlier set is still being held on it: a request that arrives meanwhile is the person\'s', async (t) => {
+  const { h, runtime } = await deskOn(t)
+  const work = await realpath(tempDir('grant-acp-restore-'))
+  const chat = await h.host.call('session/create', { runtime: runtime.info.id, options: { cwd: work } })
+  const at = { runtime: runtime.info.id, sessionId: chat.id }
+  const record = h.host.registry.get(runtime.info.id, chat.id)!
+  const live = record.live!
+  const requests = counting(runtime)
+  await turnAllowOn(h, at)
+  // A set is being held on this handle, and its agent has not yet answered the turn back to asking: nothing else is held on the
+  // handle until it has, and until then the conversation is on Allow, answering for itself.
+  let reached = false
+  let release = () => {}
+  const answer = new Promise<void>((resolve) => { release = resolve })
+  const setOption = live.setOption.bind(live)
+  t.mock.method(live, 'setOption', async (id: string, value: OptionValue) => {
+    if (id === HOST_APPROVALS_OPTION_ID && value === 'ask') { reached = true; await answer }
+    return setOption(id, value)
+  })
+  const setting = h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, level: 'read' } })
+  setting.catch(() => {})
+  try {
+    await until(() => reached, 5_000, 'the desk to be turning the conversation back to asking')
+    assert.equal(allowOf(live).value, 'allow', 'the premise: it is on Allow, answering for itself')
+    // A backup restores limits for it meanwhile.
+    const listed = [{ runtime: String(runtime.info.id), id: String(chat.id), grant: { grant: { ...NO_LIMITS, write: [work] }, source: 'person' } }]
+    await h.host.call('backup/import', { backup: listing(await h.host.call('backup/export', {}), listed) })
+    assert.equal(runtime.standsNarrowed(chat.id), true, 'it was told as the limits were stored, not when the hold behind the earlier set could be run')
+    assert.deepEqual(allowOf(live), { value: 'ask', refused: HOST_APPROVALS_LIMITS_REFUSAL })
+    // The request that arrives meanwhile is the person's, and nothing answers for them.
+    const request = turn(h, runtime, at, permission(SHELL))
+    await request.sent
+    await until(() => record.approvals.size === 1, 5_000, 'the request to reach the person')
+    assert.equal(requests.count, 1, 'it was put to the desk')
+    await h.host.call('approval/respond', { ...at, approvalId: [...record.approvals.values()][0]!.id, decision: { type: 'option', optionId: 'yes' } })
+    assert.deepEqual(await request.done, [told('yes')])
+  } finally { release() }
+  await setting
+  assert.equal(runtime.standsNarrowed(chat.id), true, 'and the set that was waiting ends as the limits stand')
+})
+
+test('through the host: a conversation recorded under another is stood narrowed when that one is given limits, though it has no row of its own, and it is lifted when they are cleared', async (t) => {
+  const { h, runtime } = await deskOn(t)
+  const work = await realpath(tempDir('grant-acp-edge-'))
+  const parent = await h.host.call('session/create', { runtime: runtime.info.id, options: { cwd: work } })
+  const child = await h.host.call('session/create', { runtime: runtime.info.id, options: { cwd: work } })
+  const atParent = { runtime: runtime.info.id, sessionId: parent.id }
+  const atChild = { runtime: runtime.info.id, sessionId: child.id }
+  const record = h.host.registry.get(runtime.info.id, child.id)!
+  const live = record.live!
+  const requests = counting(runtime)
+  // The child was recorded under the parent before it was opened as a conversation of its own.
+  recordedUnder(h.stateDir, atChild, atParent)
+  await turnAllowOn(h, atChild)
+  assert.equal(allowOf(live).value, 'allow', 'the premise: nothing limits the parent yet, so the child is on Allow')
+  assert.equal(runtime.standsNarrowed(child.id), false)
+
+  await h.host.call('session/grant/set', { ...atParent, grant: { ...NO_LIMITS, write: [work] } })
+  assert.equal(storedFor(h.stateDir, atChild), null, 'the premise: nothing is stored for the child itself')
+  assert.equal(runtime.standsNarrowed(child.id), true, 'it was told, though only what it is recorded under was given limits')
+  assert.deepEqual(allowOf(live), { value: 'ask', refused: HOST_APPROVALS_LIMITS_REFUSAL }, 'and its Allow is back to asking')
+  await eventually(async () => (await savedApprovals(h.stateDir, child.id)) === 'ask', 'the choice to be remembered as asking, so that a reopen does not bring Allow back')
+  const request = turn(h, runtime, atChild, permission(SHELL))
+  await request.sent
+  await until(() => record.approvals.size === 1, 5_000, 'the request to reach the person')
+  assert.equal(requests.count, 1, 'the child\'s next request is the person\'s')
+  await h.host.call('approval/respond', { ...atChild, approvalId: [...record.approvals.values()][0]!.id, decision: { type: 'option', optionId: 'yes' } })
+  await request.done
+
+  // Limits of its own that are then cleared leave it held by the one it is recorded under: they were never what held it.
+  await h.host.call('session/grant/set', { ...atChild, grant: { ...NO_LIMITS, write: [work] } })
+  await h.host.call('session/grant/set', { ...atChild, grant: null })
+  assert.equal(runtime.standsNarrowed(child.id), true, 'cleared of its own limits, it is still held by its parent\'s')
+  assert.deepEqual(allowOf(live), { value: 'ask', refused: HOST_APPROVALS_LIMITS_REFUSAL })
+
+  // The parent's limits are cleared: nothing narrows the child any more, and it is told so, though it holds none of its own.
+  await h.host.call('session/grant/set', { ...atParent, grant: null })
+  assert.equal(runtime.standsNarrowed(child.id), false, 'told that nothing narrows it')
+  assert.deepEqual(allowOf(live), { value: 'ask', refused: undefined }, 'Allow is open to choose, and is not on')
+  await turnAllowOn(h, atChild)
+  assert.equal(allowOf(live).value, 'allow')
+})
+
+test('through the host: limits a backup restores for a conversation stand narrowed the open conversations recorded under it', async (t) => {
+  const h = await start({}, undefined, approving())
+  t.after(() => stop(h))
+  const work = await realpath(tempDir('grant-told-restore-'))
+  const child = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
+  const atChild = { runtime: FAKE_RUNTIME_ID, sessionId: child.id }
+  const parent = { runtime: FAKE_RUNTIME_ID, sessionId: sessionId('parent-1') }
+  recordedUnder(h.stateDir, atChild, parent)
+  const calls = listening(h.runtime.sessions.get(String(child.id)) as FakeSession, h.stateDir, atChild)
+  const listed = [{ runtime: String(FAKE_RUNTIME_ID), id: 'parent-1', grant: { grant: { ...NO_LIMITS, write: [work] }, source: 'person' } }]
+  await h.host.call('backup/import', { backup: listing(await h.host.call('backup/export', {}), listed) })
+  assert.deepEqual(calls, [{ narrowed: true, stored: false }], 'told once, with nothing stored for it: what it is recorded under was given limits')
+})
+
+test('through the host: a conversation that comes back recorded under a limited conversation, on Allow remembered, is asking again before anything is said of it', async (t) => {
+  const stateDir = tempDir('grant-allow-edge-restart-')
+  const work = await realpath(tempDir('grant-allow-edge-restart-work-'))
+  const first = await start({}, stateDir, approving())
+  const chat = await first.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
+  await turnAllowOn(first, { runtime: FAKE_RUNTIME_ID, sessionId: chat.id })
+  await halt(first)
+  // While the desk is down, the conversation is recorded under another, which stores limits, as a restored list leaves them.
+  const db = openSessionDatabase(join(stateDir, 'sessions.sqlite'))
+  try {
+    db.prepare('INSERT INTO conversation_parents(runtime,id,parent_runtime,parent_id) VALUES(?,?,?,?)').run(FAKE_RUNTIME_ID, String(chat.id), FAKE_RUNTIME_ID, 'parent-1')
+    db.prepare('INSERT INTO conversation_grants(runtime,id,body,source,set_at) VALUES(?,?,?,?,?)').run(FAKE_RUNTIME_ID, 'parent-1', body({ write: [work] }), 'person', 0)
+  } finally { db.close() }
+  const second = await start({}, stateDir, approving())
+  t.after(() => stop(second))
+  const resumed = await second.host.call('session/resume', { runtime: FAKE_RUNTIME_ID, sessionId: chat.id })
+  assert.equal(storedFor(stateDir, { runtime: FAKE_RUNTIME_ID, sessionId: chat.id }), null, 'the premise: nothing is stored for it itself')
+  assert.equal((second.runtime.lastResumeOptions as Partial<SessionOptions> | null)?.narrowed, true, 'its agent was told when it was opened that what it is recorded under limits it, though nothing is stored for it')
+  assert.equal(allowOf(second.runtime.sessions.get(String(chat.id))!).value, 'ask', 'the agent is asking: what limits it is what it is recorded under')
+  assert.equal(findOption(resumed.options ?? [], HOST_APPROVALS_OPTION_ID)?.currentValue, 'ask', 'and so is what the window is handed')
+})
+
+test('through the host: a conversation whose place cannot be read when limits are set is stood narrowed: the desk never stands down what it could not read', async (t) => {
+  const h = await start({}, undefined, approving())
+  t.after(() => stop(h))
+  const work = await realpath(tempDir('grant-told-unread-'))
+  const parent = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
+  const other = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
+  const atOther = { runtime: FAKE_RUNTIME_ID, sessionId: other.id }
+  const calls = listening(h.runtime.sessions.get(String(other.id)) as FakeSession, h.stateDir, atOther)
+  // What the desk holds of this one cannot be read while the limits are set.
+  const get = h.host.registry.get.bind(h.host.registry)
+  const reading = t.mock.method(h.host.registry, 'get', (runtime: RuntimeId, id: SessionId) => {
+    if (String(id) === String(other.id)) throw new Error('the desk could not read what it holds of this conversation')
+    return get(runtime, id)
+  })
+  const view = await h.host.call('session/grant/set', { runtime: FAKE_RUNTIME_ID, sessionId: parent.id, grant: { ...NO_LIMITS, write: [work] } })
+  reading.mock.restore()
+  assert.deepEqual(view.grant?.write, [work], 'the set is not undone for it: what was asked of the person is stored')
+  assert.deepEqual(calls, [{ narrowed: true, stored: false }], 'and the one that could not be read is held, never stood down')
 })
 
 // ---------------------------------------------------------------------------------------------------- one text

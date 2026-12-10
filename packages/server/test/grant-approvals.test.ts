@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { mkdir, readFile, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
-import { test, type TestContext } from 'node:test'
+import { test as run, type TestContext, type TestOptions } from 'node:test'
 
 import { createLeadJournal, reduceLeadRecord } from '@harnessdesk/lead'
 import {
@@ -20,6 +20,18 @@ import { FAKE_RUNTIME_ID, FakeRuntime, type FakeSession } from './fixtures/fake-
 import { Client, halt, start, stop, until, type Harness } from './fixtures/harness.js'
 import { HoldFake, HoldSession } from './fixtures/hold-runtime.js'
 import { tempDir } from './scratch.js'
+
+type Body = (t: TestContext) => void | Promise<void>
+
+/**
+ * A test here drives a desk, and some of them a runtime that is made to answer late or never: one that hangs is stopped at its limit
+ * and fails, and the rest still run. A test that names a limit of its own keeps it.
+ */
+function test(name: string, body: Body): Promise<void>
+function test(name: string, options: TestOptions, body: Body): Promise<void>
+function test(name: string, second: TestOptions | Body, third?: Body): Promise<void> {
+  return typeof second === 'function' ? run(name, { timeout: 30_000 }, second) : run(name, { timeout: 30_000, ...second }, third!)
+}
 
 const base = { id: approvalId('a1'), sessionId: sessionId('s1'), requestedAt: 0 }
 const deny = [{ id: 'no', label: 'Deny', intent: 'deny' as const }]

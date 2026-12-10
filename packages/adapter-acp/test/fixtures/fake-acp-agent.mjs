@@ -696,6 +696,8 @@ const runPrompt = async (id, params) => {
   if (text.startsWith('ceiling permission ')) {
     const input = JSON.parse(text.slice('ceiling permission '.length))
     const toolCall = input.toolCall ?? input
+    // A request with a `gate` asks only once that file exists: a turn that is running while the desk does something to its conversation.
+    while (input.gate && !existsSync(input.gate)) await new Promise(resolve => setTimeout(resolve, 10))
     // The fork fixture's native guard uses only the ceiling actually received.
     if (process.env.FAKE_ACP_READ_CEILING === '1' && state.forkCeiling === 'read' && ['edit', 'execute'].includes(toolCall.kind)) {
       say('denied.')

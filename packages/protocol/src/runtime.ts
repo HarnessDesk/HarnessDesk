@@ -1517,8 +1517,14 @@ export interface AgentSession {
   setOption(id: string, value: OptionValue): Promise<void>
   /** The folders this conversation may change, as the runtime reports them now; absent when it reports none. */
   writeRoots?(): Promise<WriteRootsReadback>
-  /** Stand this conversation under the person's limits from now on: the adapter answers nothing on its own. */
-  standNarrowed?(): void
+  /**
+   * Tells the handle whether the limits a person stored narrow this conversation now. `true`: from now on the adapter answers
+   * nothing on its own, and what it was set to before is not what it stands on. `false`: the limits are gone, and it stands as a
+   * conversation nothing limits, but is not turned back to what it was: whatever it was turned to when it was narrowed stays,
+   * so that Allow is the person's to choose again and never comes back by itself. Said by the host whenever what it stores for
+   * the conversation changes, never worked out by an adapter from what it was told before.
+   */
+  standNarrowed?(narrowed: boolean): void
   setTitle(title: string): Promise<void>
 
   /** Detach from the live session. The transcript stays on disk. */

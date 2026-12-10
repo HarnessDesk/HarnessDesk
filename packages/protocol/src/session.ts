@@ -129,8 +129,11 @@ export type SessionOptions = Partial<SessionSettings> & {
   /** Host-only ceiling request applied before a seat opens; never accepted from wire input. */
   readonly requestedCeiling?: CeilingLevel
   /**
-   * Host-only: this conversation stands under a narrowed HarnessDesk grant, so an adapter answers nothing on its own
-   * (no allow-without-asking, no read auto-allow). Refused from a client like `withheldTools`.
+   * Host-only, and said at every open and reopen the host makes of a conversation: whether limits a person stored narrow it. `true`
+   * means an adapter answers nothing on its own (no allow-without-asking, no read auto-allow), `false` that nothing narrows it,
+   * which takes away a mark an earlier open put on it: what an adapter holds is only what the host last said, and a branch is told,
+   * not given its source's. An open that says nothing (a read, or the load of a conversation to be branched) changes no mark.
+   * Refused from a client like `withheldTools`.
    */
   readonly narrowed?: boolean
   /** Host-only native server narrowing, frozen by the Seat. */

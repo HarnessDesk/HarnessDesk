@@ -1131,14 +1131,20 @@ export class AcpRuntime implements AgentRuntime {
     return this.#standingCeilings.has(id) || this.#sessionCeilings.has(id)
   }
 
-  /** Whether this conversation stands under a narrowed grant; kept across reopen in this process. */
+  /** Whether limits a person stored narrow this conversation, as the host last said. */
   standsNarrowed(id: SessionId): boolean {
     return this.#narrowedSessions.has(id)
   }
 
-  /** Host-only: from now on nothing is answered for this conversation. */
-  narrowSession(id: SessionId): void {
-    this.#narrowedSessions.add(id)
+  /**
+   * Host-only: says whether limits a person stored narrow this conversation. Marked, nothing is answered for it here; not, what the
+   * host says is what it stands on, and no mark an earlier open or handle put there is. Whether this changed what it stood on.
+   */
+  narrowSession(id: SessionId, narrowed: boolean): boolean {
+    const was = this.#narrowedSessions.has(id)
+    if (narrowed) this.#narrowedSessions.add(id)
+    else this.#narrowedSessions.delete(id)
+    return was !== narrowed
   }
 
   get isUnifiedGrok(): boolean {
@@ -1208,9 +1214,10 @@ export class AcpRuntime implements AgentRuntime {
   readonly #standingCeilings = new Set<SessionId>()
   /**
    * Every conversation that stands under a narrowed HarnessDesk grant, which nothing here may answer for either: its requests
-   * reach the host, which holds them to the limits. Told by the host when it opens one (`narrowed`) or when limits are set on a
-   * live one (`standNarrowed`), and kept for as long as this process runs, across every reopen: whatever it was set to before is
-   * not what it stands on now, and nothing here lifts it.
+   * reach the host, which holds them to the limits. Whatever the host last said of it (`narrowed` at an open, `standNarrowed` on a
+   * live one) and never anything worked out here: an open that says nothing leaves it as it is (a read, or the load of a
+   * conversation to be branched, says nothing), one that says it is not narrowed takes it away, and a branch is told like any
+   * conversation, never given its source's.
    */
   readonly #narrowedSessions = new Set<SessionId>()
   /** Handles opened with the peer's native guard, distinct from a requested ceiling. */
@@ -4398,7 +4405,7 @@ export class AcpRuntime implements AgentRuntime {
     this.#invalidateSearchListing()
     if (options.requestedCeiling === 'read') this.#sessionCeilings.set(session.id, 'read')
     if (options.requestedCeiling) this.#standingCeilings.add(session.id)
-    if (options.narrowed) this.#narrowedSessions.add(session.id)
+    if (options.narrowed !== undefined) this.narrowSession(session.id, options.narrowed)
     if (heldCeiling) this.#readGuardedSessions.add(session)
     if (options.attachments) this.#attachmentInputs.set(session.id, options.attachments)
     this.#learnCatalog(result)
@@ -4485,8 +4492,14 @@ export class AcpRuntime implements AgentRuntime {
     const requestedCeiling = options.requestedCeiling ?? this.#sessionCeilings.get(id)
     if (requestedCeiling === 'read') this.#sessionCeilings.set(id, 'read')
     if (requestedCeiling) this.#standingCeilings.add(id)
-    // Told at an open, and never taken back by one that does not say it: the mark outlives every handle of the conversation.
-    if (options.narrowed) this.#narrowedSessions.add(id)
+    // Told at an open, as the host holds the conversation then, and whatever an earlier open said is not what this one stands on:
+    // an open that says it is narrowed marks it, one that says it is not takes the mark away, and one that says nothing leaves it.
+    // A handle that is live is told as the host tells it, so that the window is too.
+    if (options.narrowed !== undefined) {
+      const live = this.#sessions.get(id)
+      if (live) live.standNarrowed(options.narrowed)
+      else this.narrowSession(id, options.narrowed)
+    }
     const heldCeiling: CeilingLevel | undefined = this.#readCeiling && requestedCeiling === 'read' ? 'read' : undefined
     if (saved && environment && JSON.stringify(saved) !== JSON.stringify(environment)) {
       throw new Error('A live session cannot change its lane environment.')
@@ -4813,10 +4826,11 @@ export class AcpRuntime implements AgentRuntime {
     this.#sessions.set(session.id, session)
     this.#openedIn.set(session.id, cwd)
     if (readRequested) this.#sessionCeilings.set(session.id, 'read')
-    // A branch of a seat's conversation is still the seat's, and a branch of a narrowed one is as narrowed: whatever limits its
-    // source stands under, the branch stands under, and an open that says so (`narrowed`) says it of the branch, not of the source.
+    // A branch of a seat's conversation is still the seat's. A branch of a narrowed one is narrowed only if it is told so: it is a
+    // conversation of its own, whose limits are what is stored for it (the host carries its source's onto it and says so), and
+    // nothing here works that out from what the source stood on.
     if (requestedCeiling || this.standsUnderSeat(id)) this.#standingCeilings.add(session.id)
-    if (options.narrowed || this.#narrowedSessions.has(id)) this.#narrowedSessions.add(session.id)
+    if (options.narrowed !== undefined) this.narrowSession(session.id, options.narrowed)
     if (heldRead) this.#readGuardedSessions.add(session)
     if (attachments) this.#attachmentInputs.set(session.id, attachments)
     const warnings: string[] = []
@@ -6150,14 +6164,17 @@ class AcpSession implements AgentSession {
   }
 
   /**
-   * From now on this conversation stands under the limits a person put on it: nothing answers for them here, so every request
-   * reaches the host, which holds it to those limits. What it was set to before is not what it stands on now, and the window is
-   * told as it is for any change of the control.
+   * Says whether the limits a person put on this conversation narrow it now, as the host holds it. Narrowed, nothing answers for
+   * them here, so every request reaches the host, which holds it to those limits; what it was set to before is not what it stands on
+   * now. Not, it stands as a conversation nothing limits: Allow is open to choose again, and is not on, since what it was turned
+   * back to when the limits came is what it stays at. The window is told as it is for any change of the control, and not when
+   * nothing changed.
    */
-  standNarrowed(): void {
-    this.#host.narrowSession(this.id)
-    this.#approvals = 'ask'
-    this.#emit({ type: 'session/options', sessionId: this.id, options: this.options() })
+  standNarrowed(narrowed: boolean): void {
+    const changed = this.#host.narrowSession(this.id, narrowed)
+    const turnedBack = narrowed && this.#approvals !== 'ask'
+    if (turnedBack) this.#approvals = 'ask'
+    if (changed || turnedBack) this.#emit({ type: 'session/options', sessionId: this.id, options: this.options() })
   }
 
   /** Whether the host's approvals control is on this conversation right now. */
