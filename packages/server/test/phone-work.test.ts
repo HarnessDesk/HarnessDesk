@@ -96,6 +96,19 @@ test('which commands a phone may call low risk is decided by what they touch, an
   assert.equal(isLowRiskCommand('cat /home/dev/acme-api/a', null), false, 'with no project, nothing absolute is inside it')
 })
 
+test('several plain reads joined in one line are judged one by one, and anything else in the line keeps it high', () => {
+  // What an agent that asks first sends: a search and a status in one line, with quoted patterns.
+  const low = [`rg --files --hidden -g '!.git' -g '*todo*.md' -g '*notes*.md'; git status --short`, 'git status && git diff --stat',
+    `rg -n 'a b' src | head -20`, `ls -la; rg --files -g '*.md'`, 'cat a || cat b', 'ls  -la ;git status', `"ls" -la`, `rg "it's" src`,
+    'pnpm test && pnpm run lint', `git log -3 --oneline | cat`]
+  const high = ['ls; rm -rf build', 'rg x | sh', 'ls | xargs rm', 'git status && git push', 'ls;', '; ls', 'ls ;; ls', 'ls | | wc', 'ls & ls', 'ls |& cat',
+    'ls &&& ls', `cat 'a`, 'cat "a', 'cat "$(whoami)"', 'cat "a`id`"', 'cat "a\\b"', `rg '--pre=cmd' x`, `rg --pre='cmd' x`, `find . '-delete'`, `tree '-o' x`,
+    `git diff '--output=x'`, 'ls\ncat a', `cat '~/x'`, `cat '../x'`, `cat '.env'`, `ls; cat .ssh/id`, `'rm' -rf x`, 'ls > a; ls', 'ls; FOO=1 ls',
+    `cat 'a\nb'`, 'ls {a,b}', 'ls (a)', 'ls !$']
+  for (const one of low) assert.equal(isLowRiskCommand(one, CWD), true, one)
+  for (const one of high) assert.equal(isLowRiskCommand(one, CWD), false, one)
+})
+
 test('an approval is drawn without the machine, and only a low risk one offers the session grant', () => {
   const ctx = { home: HOME, seat: 'Agent A', hasSecret: (text: string) => /sk-[A-Za-z0-9]{10,}/.test(text) }
   const plain = assessApproval(command(`cat ${CWD}/src/a.ts ${HOME}/notes.txt`, { reason: `needs ${HOME}/notes.txt` }), CWD, ctx)!
@@ -118,6 +131,14 @@ test('an approval is drawn without the machine, and only a low risk one offers t
   assert.equal(wide.options.session, undefined)
   assert.equal(wide.turn.sessionGrant, undefined, 'a permanent or unscoped option is not "until the session ends"')
   assert.equal(assessApproval(command('pnpm test', { options: [allow, forServer, deny] }), CWD, ctx)!.options.session, forServer)
+
+  // A search and a status in one line are reads: no warning, and the session grant where the desk has it.
+  const reads = assessApproval(command(`rg --files --hidden -g '!.git' -g '*todo*.md'; git status --short`), CWD, ctx)!
+  assert.equal(reads.turn.highRisk, false)
+  assert.equal(reads.turn.sessionGrant, 'Yes, and stop asking this session')
+  const mixed = assessApproval(command('git status --short; git push'), CWD, ctx)!
+  assert.equal(mixed.turn.highRisk, true, 'one command that is not a read keeps the whole line high')
+  assert.equal(mixed.turn.sessionGrant, undefined)
 
   // High risk: no grant even where the desk has the option.
   const danger = assessApproval(command('rm -rf build'), CWD, ctx)!

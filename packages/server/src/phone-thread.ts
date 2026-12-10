@@ -69,16 +69,57 @@ const SHELL_SYNTAX = /[<>`$&|;\n\r(){}\\!]/
 const SENSITIVE_PATH = /(^|[/:=])(\.git|\.env[^/]*|\.ssh|\.aws|\.github|\.husky|\.npmrc|\.netrc)(\/|$)/
 
 /**
+ * A command line as the plain commands it runs and each one's words, or null when it is anything a phone cannot read
+ * at a glance. Commands may be joined by `;`, `&&`, `||` or one `|`; a word may be quoted. Everything else the shell
+ * gives a meaning to (a redirect, a substitution, a variable, a group, a background `&`, an escape, a line break)
+ * makes the whole line unreadable here, and so does an unclosed quote or an empty command. Inside single quotes every
+ * character is itself; inside double quotes the ones the shell still reads (`$`, a backtick, `\`, `!`) are refused.
+ * The words come back without their quotes, as the program will receive them, so a quoted option is judged as the
+ * option it is.
+ */
+const plainCommands = (text: string): string[][] | null => {
+  const commands: string[][] = []
+  let words: string[] = [], word: string | null = null
+  const endWord = (): void => { if (word !== null) { words.push(word); word = null } }
+  const endCommand = (): boolean => { endWord(); if (words.length === 0) return false; commands.push(words); words = []; return true }
+  for (let at = 0; at < text.length; at++) {
+    const char = text[at]!
+    if (char === '\'' || char === '"') {
+      const close = text.indexOf(char, at + 1)
+      if (close === -1) return null
+      const inside = text.slice(at + 1, close)
+      if (/[\n\r]/.test(inside) || (char === '"' && /[$`\\!]/.test(inside))) return null
+      word = (word ?? '') + inside
+      at = close
+    } else if (char === ' ' || char === '\t') endWord()
+    else if (char === ';') { if (!endCommand()) return null }
+    else if (char === '&' || char === '|') {
+      // `&&`, `||` and a single `|` join two commands; a lone `&` backgrounds one.
+      const double = text[at + 1] === char
+      if (char === '&' && !double) return null
+      if (!endCommand()) return null
+      if (double) at++
+    } else if (SHELL_SYNTAX.test(char)) return null
+    else word = (word ?? '') + char
+  }
+  return endCommand() ? commands : null
+}
+
+/**
  * Whether a command is one a person can wave through from a phone. The desk keeps no notion of risk, so this is the
  * phone's own and it errs the other way from an allow list in a window: a command is high risk unless it is known to
  * be a read or a project's own check, run plain, and touching nothing outside the project or in a place that holds
- * credentials or runs code later. A high risk command can still be allowed from the phone, once, but only behind the
- * phone's Face ID, and never "until the session ends".
+ * credentials or runs code later. Several such commands joined in one line are judged one by one (`plainCommands`):
+ * an agent that asks first sends a search and a `git status` as one line, and calling that line high risk put a
+ * warning and the phone's Face ID on what is only reads. A high risk command can still be allowed from the phone,
+ * once, but only behind the phone's Face ID, and never "until the session ends".
  */
 export const isLowRiskCommand = (command: string, cwd: string | null | undefined): boolean => {
-  const text = command.trim()
-  if (text === '' || SHELL_SYNTAX.test(text)) return false
-  const words = text.split(/\s+/)
+  const commands = plainCommands(command.trim())
+  return commands !== null && commands.every(words => isLowRiskPlain(words, cwd))
+}
+
+const isLowRiskPlain = (words: readonly string[], cwd: string | null | undefined): boolean => {
   const [program = '', sub = ''] = words
   if (!words.slice(1).every(word => wordStaysInProject(word, cwd))) return false
   if (READERS.has(program)) {
