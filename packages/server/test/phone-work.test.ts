@@ -154,6 +154,57 @@ test('a command the rule cannot account for word by word needs the closer look',
   for (const one of low) assert.equal(isLowRiskCommand(one, CWD), true, one)
 })
 
+test('everyday reads an agent sends are accounted for, each narrowly', () => {
+  const wrap = (script: string): string => `/bin/zsh -lc '${script}'`
+  const low = [
+    'sed -n 1,40p src/a.ts', 'sed -n 12p README.md', 'rg -n foo src | sed -n 1,40p',
+    `rg -n foo -g "*.ts"`, `rg -n foo -g "*.ts" -g '!dist' src`, `rg -n foo --glob "src/**/*.tsx"`, `rg -l foo -g '!*.snap'`,
+    'git branch', 'git --no-optional-locks branch',
+    'grep -rn foo src', 'grep -Rn foo src packages/ui', 'grep -rn -e foo src/lib',
+    'echo hi', 'echo -n done', 'echo all good here',
+    'pnpm test -- foo', 'pnpm test -- src/a.test.ts', 'pnpm -r test', 'pnpm --recursive run lint', 'npm test -- parser',
+    'cd src && ls', 'cd packages/ui && pnpm test', 'cd src; rg -n foo', 'cd src && git status --short',
+    'node -v', 'node --version', 'pnpm -v', 'npm --version', 'git --version', 'python3 --version', 'python -V', 'go version', 'cargo --version', 'rustc -V', 'tsc -v', 'java -version', 'swift --version',
+  ]
+  for (const one of low) {
+    assert.equal(isLowRiskCommand(one, CWD), true, one)
+    if (!one.includes("'")) assert.equal(isLowRiskCommand(wrap(one), CWD), true, wrap(one))
+  }
+  const high = [
+    // sed prints a range of lines and nothing else.
+    'sed 1,40p src/a.ts', 'sed -i s/a/b/ src/a.ts', 'sed -n 1,40w out src/a.ts', `sed -n '1,40p;w out' src/a.ts`, 'sed -n -e 1,40p src/a.ts', 'sed -n 1,40p .env', 'sed -n 1,40p ../a', 'sed -n 1p -i src/a.ts', 'sed -n $p src/a.ts', 'sed -n /a/p src/a.ts', 'sed -n 1,40p -f x',
+    // A search may name which files by a source file's ending, or leave some out; nothing wider.
+    'rg -n --hidden foo', `rg -n foo -g "*"`, `rg -n foo -g ".*"`, `rg -n foo -g "*.env"`, `rg -n foo -g "*.json"`, `rg -n foo -g ".e*"`, `rg -n foo -g "**"`, `rg -n foo -g "*.pem"`, `rg -n foo -g "src/*"`, `rg -n foo -g "*.ts" --hidden`, `rg -n foo --iglob "*.KEY"`,
+    // git branch, bare.
+    'git branch -D x', 'git branch new', 'git branch -m a b', 'git branch --edit-description',
+    // A recursive grep names its folders, and none of them is the project's own top or a place for secrets.
+    'grep -rn foo .', 'grep -rn foo ./', 'grep -rn foo', 'grep -r foo', 'grep -rn foo src .', 'grep -rn foo .config', 'grep -rn foo src/.aws', 'grep -rn foo ..', 'grep -rn foo /etc', `grep -rn foo ${CWD}`, 'grep -rn --include=*.env foo src', 'grep -rn foo src -f list',
+    // echo says words; it writes nowhere and expands nothing.
+    'echo hi > out', 'echo $HOME', 'echo `id`', 'echo hi | sh', 'echo hi | tee out',
+    // Words after a script are test names or project paths.
+    'pnpm test -- -u', 'pnpm test -- --update', 'pnpm test -- ../x', 'pnpm test -- /etc/passwd', 'pnpm test -- a=b', 'pnpm -r exec ls', 'pnpm -r install', 'pnpm --filter x test', 'npm -r test', 'pnpm -r --shell-mode test',
+    // cd goes into the project and no further.
+    'cd', 'cd -', 'cd ..', 'cd ~', 'cd /tmp && ls', 'cd src/.. && ls', 'cd .git && ls', 'cd src && rm -rf x', 'cd src && cat ../../x', 'cd a b', 'cd -P src',
+    // A version query is the program and one known word.
+    'node -e 1', 'node -v x', 'node -p 1', 'node', './node -v', '/tmp/node -v', 'npx --version', 'make --version', 'evil --version', 'python -c 1', 'go version -m x', 'git version --build-options',
+  ]
+  for (const one of high) assert.equal(isLowRiskCommand(one, CWD), false, one)
+})
+
+test('names and folders that usually hold secrets need the closer look wherever they are', () => {
+  const high = ['service-account.json', 'service-account-prod.json', 'config/Service-Account.json', 'token', 'token.json', 'tokens.txt', 'a/token_cache', '.htpasswd', 'conf/.htpasswd', '.pgpass', 'kubeconfig',
+    'infra/kubeconfig', 'terraform.tfvars', 'infra/prod.tfvars', 'terraform.tfstate', 'infra/x.tfstate', 'release.keystore', 'android/app/debug.keystore', 'env.local', 'apps/web/env.local', '.env.local',
+    'apps/web/.env.production', '.env.development.local', '.kube/config', 'a/.kube/config', '.docker/config.json', 'x/.docker/config.json', '.gnupg/pubring.kbx', '.aws/credentials', 'a/b/.aws/config',
+    '.config/gh/hosts.yml', 'a/.config/x', '.KUBE/config', 'TOKEN.JSON']
+  for (const one of high) {
+    for (const command of [`cat ${one}`, `head -5 ${one}`, `rg foo ${one}`, `grep -n foo ${one}`, `sed -n 1,5p ${one}`, `git diff -- ${one}`, `wc -l ${one}`]) assert.equal(isLowRiskCommand(command, CWD), false, command)
+  }
+  for (const folder of ['.kube', '.docker', '.gnupg', '.aws', '.config', 'a/.config']) {
+    for (const command of [`ls ${folder}`, `grep -rn foo ${folder}`, `cd ${folder} && ls`, `find ${folder} -name x`, `tree ${folder}`]) assert.equal(isLowRiskCommand(command, CWD), false, command)
+  }
+  for (const one of ['cat src/environment.ts', 'cat docs/kube.md', 'cat src/config/index.ts', 'cat envelope.ts', 'cat docker-compose.yml']) assert.equal(isLowRiskCommand(one, CWD), true, one)
+})
+
 test('an approval is drawn without the machine, and only a low risk one offers the session grant', () => {
   const ctx = { home: HOME, seat: 'Agent A', hasSecret: (text: string) => /sk-[A-Za-z0-9]{10,}/.test(text) }
   const plain = assessApproval(command(`cat ${CWD}/src/a.ts ${HOME}/notes.txt`, { reason: `needs ${HOME}/notes.txt` }), CWD, ctx)!

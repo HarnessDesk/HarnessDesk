@@ -73,7 +73,7 @@ const leaks = (value: unknown): string[] => {
 const door = async (chooseModel = false, canDelete = false) => {
   const home = await mkdtemp(join(tmpdir(), 'hd-phone-wire-'))
   const state = { title: 'Fix the importer', pending: [asked()], builds: 0, running: false, responded: [] as any[], actions: [] as any[],
-    values: {} as Record<string, string>, own: true, setRefusal: null as string | null, leadHolds: false }
+    values: {} as Record<string, string>, own: true, setRefusal: null as string | null, leadHolds: false, visibleAsked: 0 }
   const items = (): PhoneWorkItem[] => [{ id: KEY, kind: 'session', title: state.title, stage: 'working', stageReason: 'running', phase: 'running', line: 'Working', updatedAt: 1 }]
   const work = new PhoneWork({
     workspace: { workItems: async () => { state.builds++; return items() }, workUsage: async () => undefined, workSessions: () => ({ items: items(), nextCursor: null }) },
@@ -124,7 +124,7 @@ const door = async (chooseModel = false, canDelete = false) => {
     attachPhoneLink: (control: PhoneLinkControl) => { attached = control },
   }
   const running = await startPhoneLink(host as never, new Logger('test', { console: false }), { home, host: '127.0.0.1', includeLoopback: true, name: 'Test desk', workspaceDelayMs: DELAY, threadIntervalMs: DELAY * 2,
-    threadVisible: (runtime, id) => runtime === RT && (id === SID || id === 'second') })
+    threadVisible: (runtime, id) => { state.visibleAsked++; return runtime === RT && (id === SID || id === 'second') } })
   const pair = async (tiers?: readonly PhoneTier[]) => {
     const code = await running.control.pairing()
     const phone = await PhoneSim.fromCode(code.url)
@@ -167,6 +167,10 @@ test('a working conversation tells the phone it moved, at once and then at most 
     // A burst inside one interval is one more event, after it: the last change is never left unsaid.
     for (let i = 0; i < 20; i++) d.emit(item('item/delta'))
     d.emit(item('item/completed'))
+    assert.equal(d.state.visibleAsked, 1, 'a burst asks once whether the phone can open the conversation')
+    // One it cannot open is asked about once an interval too, however much it prints.
+    for (let i = 0; i < 20; i++) d.emit(item('item/delta', 'seat'))
+    assert.equal(d.state.visibleAsked, 2)
     await d.settle()
     assert.equal(phone.inbox.filter(moved).length, 1)
     assert.deepEqual(leaks(phone.inbox.filter(moved)), [])

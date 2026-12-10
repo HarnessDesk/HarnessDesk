@@ -305,17 +305,25 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
   // One `thread` event at once, then at most one per interval while the conversation keeps moving; the last change
   // of a burst is always said, so the phone's final read is never older than what happened.
   const threadInterval = options.threadIntervalMs ?? THREAD_INTERVAL_MS
-  const threadMoves = new Map<string, { timer: ReturnType<typeof setTimeout>; again: boolean }>()
-  const threadMoved = (id: string): void => {
+  const threadMoves = new Map<string, { timer: ReturnType<typeof setTimeout>; again: boolean; readonly visible: boolean }>()
+  /**
+   * A conversation moved. Whether a phone can open it is asked once per interval, when its entry is made: output
+   * arrives many times a second, and every later event inside the interval only marks the entry. A conversation the
+   * phone cannot open keeps a silent entry for the interval, so it is not asked about again either.
+   */
+  const threadMoved = (runtime: string, sessionId: string): void => {
     if (!service.listening('thread')) return
+    const id = `${runtime}:${sessionId}`
     const held = threadMoves.get(id)
     if (held) { held.again = true; return }
-    service.publish('thread', { v: 1, id })
+    // Only a conversation the phone can open is named: nothing is said of a Team's seat or the desk's own helpers.
+    const visible = options.threadVisible?.(runtime, sessionId) === true
+    if (visible) service.publish('thread', { v: 1, id })
     const arm = (): ReturnType<typeof setTimeout> => {
       const timer = setTimeout(() => {
         const entry = threadMoves.get(id)
         if (!entry) return
-        if (!entry.again || !service.listening('thread')) { threadMoves.delete(id); return }
+        if (!entry.visible || !entry.again || !service.listening('thread')) { threadMoves.delete(id); return }
         entry.again = false
         service.publish('thread', { v: 1, id })
         entry.timer = arm()
@@ -323,15 +331,12 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
       timer.unref?.()
       return timer
     }
-    threadMoves.set(id, { timer: arm(), again: false })
+    threadMoves.set(id, { timer: arm(), again: false, visible })
   }
   const detach = host.addBroadcaster((notification: WireNotification) => {
     if (notification.method === 'event' && THREAD_EVENTS.has(notification.params.event.type)) {
       const event = notification.params.event as { readonly sessionId?: unknown }
-      // Only a conversation the phone can open is named: nothing is said of a Team's seat or the desk's own helpers.
-      if (typeof event.sessionId === 'string' && options.threadVisible?.(notification.params.runtime, event.sessionId) === true) {
-        threadMoved(`${notification.params.runtime}:${event.sessionId}`)
-      }
+      if (typeof event.sessionId === 'string') threadMoved(notification.params.runtime, event.sessionId)
     }
     if (push) {
       if (notification.method === 'event') push.noteEvent(notification.params.runtime, notification.params.event)

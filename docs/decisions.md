@@ -7739,3 +7739,13 @@ A diff now outlines each character that passes for a plain one (the hyphen and d
 ## Siblings named alike are numbered in the sidebar — 2026-12-09
 
 *Blind UX round 25, G9.* Two conversations started side by side were both named "Sleep 20 seconds test" by their agent. Within one project's rows, a later conversation whose label repeats an earlier one's is drawn with " (2)", " (3)" in the order they started; the first keeps its name. Only the sidebar's drawing changes: the agent's own title, the index and rename are untouched (rule 3), so renaming one makes the number go.
+
+## A phone's quick allow is an allow-list — 2026-12-10
+
+*Feature sweep of the phone, F115.* On a paired phone an agent's request to run a command can either be allowed with one tap or needs a closer look: a warning on the card, Face ID before **Allow once**, and no choice for the session. An agent that asks first sends plain reads all day, alone, joined in one line or inside a shell wrapper, and every one of them got the closer look, so the warning said nothing.
+
+The rule (`isLowRiskCommand` in `packages/server/src/phone-thread.ts`) is an allow-list read word by word. Each program it counts as a read or a project check has a list of the options and the kinds of word it may be given. A program, an option or a word that is not listed needs the closer look, whatever it would do. A shell wrapper is read through only when its script is known exactly as written, and a path must stay in the project and away from the names and folders that usually hold credentials. When in doubt the answer is the closer look: a wrong one costs a Face ID, and the list grows by adding one narrow case with its tests.
+
+Two limits are accepted. A link that already sits inside the project and points outside it is followed like any other path in the project, and a git read honours what the project's own git configuration sets up. Putting either in place takes a command that itself needs the closer look, so the person was asked then. Test runners and the project's scripts run the project's code by design: allowing `pnpm test` trusts the project, as opening it did.
+
+Rejected: judging the wrapper's name, or a joined line as one unit, which sent everything to the closer look until nobody read the warning; and a list of forms to refuse, which is only as complete as the forms someone thought of.
