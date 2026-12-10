@@ -15,6 +15,9 @@ public enum ScreenCode {
     public static let busy = "busy"
     public static let windowGone = "windowGone"
     public static let noStream = "noStream"
+    /// Input at a point where something other than the streamed app is in front, or keys while the app could
+    /// not be brought to the front: nothing was sent, and the session goes on.
+    public static let covered = "covered"
     /// Not one of the phone-facing codes: an unexpected native failure (capture
     /// or encoder). The host ends the session as `failed`.
     public static let failed = "failed"
@@ -72,6 +75,7 @@ public struct ScreenRect: Equatable {
         guard right > left, bottom > top else { return nil }
         return ScreenRect(x: left, y: top, width: right - left, height: bottom - top)
     }
+    public func holds(_ px: Double, _ py: Double) -> Bool { px >= minX && px < maxX && py >= minY && py < maxY }
     public func contains(_ other: ScreenRect, tolerance: Double = 0.5) -> Bool {
         other.minX >= minX - tolerance && other.minY >= minY - tolerance && other.maxX <= maxX + tolerance && other.maxY <= maxY + tolerance
     }
@@ -138,6 +142,9 @@ public enum ScreenCommand: Equatable {
     case rate(fps: Int?, bitrate: Int?)
     case stop(restore: Bool)
     case restore([FitRecord])
+    /// Lets go of the mouse buttons where the pointer is: sent on a helper of its own after a session's helper
+    /// died without stopping, when a press it held would otherwise stay down.
+    case release
     /// The host's answer to the `fit` event numbered `seq`: whether its record is on disk.
     case recorded(seq: Int64, saved: Bool)
     /// Commands the host sends without waiting for a reply.
@@ -385,6 +392,8 @@ public func parseScreenRequest(_ line: String) throws -> ScreenRequest {
                              window: UInt32(try boundedInteger(fit["window"], 1...Double(UInt32.max), "window")),
                              before: try parseRect(fit["before"], "before"), afters: try afters.map { try parseRect($0, "afters") })
         })
+    case "release":
+        command = .release
     default:
         throw bad("Unknown op.")
     }

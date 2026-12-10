@@ -38,6 +38,9 @@ final class StreamFlag: @unchecked Sendable {
     private var lockReported = false
     private var finished = false
     private var exclusiveBusy = false
+    /// What the phone was last told has the keyboard, and the look that follows the phone's input.
+    private var toldFocus = ScreenFocus.none
+    private var focusLook: Task<Void, Never>?
     private var waiters: [CheckedContinuation<Void, Never>] = []
 
     init(desk: Desk, output: StreamOutput, pipeline: VideoPipeline, policy: AppPolicy) {
@@ -84,6 +87,7 @@ final class StreamFlag: @unchecked Sendable {
             case .input(let events):
                 guard streaming, let current = target else { throw ControlFailure(ScreenCode.noStream, "No window is streaming.") }
                 guard limiter.admit(events.count) else { throw ControlFailure(ScreenCode.badInput, "At most 240 input events a second.") }
+                defer { lookAtFocus() }
                 try await desk.input(events, target: current) { [stopping] in stopping.isSet }
                 output.reply(request.id)
             case .rate(let fps, _):
@@ -96,6 +100,9 @@ final class StreamFlag: @unchecked Sendable {
             case .restore(let fits):
                 if let failure = desk.availability() { throw failure }
                 output.reply(request.id, ["restored": stage.restore(fits).count])
+            case .release:
+                desk.recoverInput()
+                output.reply(request.id)
             }
         } catch let failure as ControlFailure {
             output.fail(request.id, failure)
@@ -155,6 +162,8 @@ final class StreamFlag: @unchecked Sendable {
         let pixels = next.pixels
         try pipeline.queue.sync { [pipeline] in try pipeline.configure(pixels: pixels) }
         try await desk.retarget(next)
+        // Another window, or the same one at another size: what the phone knew of the focus is of the old picture.
+        if target?.window.id != shown.id, toldFocus != .none { toldFocus = .none; output.event("focus", toldFocus.json) }
         target = next
         stack.show(shown.id)
         if announce {
@@ -162,6 +171,28 @@ final class StreamFlag: @unchecked Sendable {
             pipeline.queue.async { [pipeline] in pipeline.release() }
         }
         return next
+    }
+
+    /// After the phone's input settles, twice (a web page takes its focus late): tell the phone when what has
+    /// the keyboard changed between a text field and anything else, or the field moved, so its own keyboard
+    /// comes up for a field and the picture keeps the field in view. Only the phone's input is followed; the
+    /// app is not polled while nothing is sent.
+    private func lookAtFocus() {
+        focusLook?.cancel()
+        focusLook = Task { [weak self] in
+            for delay in [150, 450] as [UInt64] {
+                try? await Task.sleep(nanoseconds: delay * 1_000_000)
+                guard !Task.isCancelled, let self else { return }
+                await self.exclusive { self.tellFocus() }
+            }
+        }
+    }
+    private func tellFocus() {
+        guard streaming, !finished, let current = target else { return }
+        let focus = desk.focus(current)
+        guard focus != toldFocus else { return }
+        toldFocus = focus
+        output.event("focus", focus.json)
     }
 
     /// Four times a second: a lock, the shown window closing, another window of
@@ -235,6 +266,7 @@ final class StreamFlag: @unchecked Sendable {
     func finish(restore: Bool, replyTo: Int64?) async {
         guard !finished else { return }
         finished = true; streaming = false
+        focusLook?.cancel()
         stopping.set()
         receipts.close()
         desk.releaseInput()

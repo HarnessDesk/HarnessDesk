@@ -262,7 +262,8 @@ import MacControlCore
         let area = target.area
         config.sourceRect = CGRect(x: area.x - target.display.frame.x, y: area.y - target.display.frame.y, width: area.width, height: area.height)
         config.scalesToFit = true
-        config.showsCursor = false
+        // The pointer is the phone's own while it holds the session: the person sees where it is.
+        config.showsCursor = true
         config.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         config.colorMatrix = CGDisplayStream.yCbCrMatrix_ITU_R_709_2
         config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(fps))
@@ -320,10 +321,83 @@ import MacControlCore
     func input(_ events: [ScreenInputEvent], target: CaptureTarget, cancelled: @escaping () -> Bool) async throws {
         if let reason = desktopLockReason() { throw ControlFailure(ScreenCode.locked, reason) }
         guard let app = NSRunningApplication(processIdentifier: target.window.pid), !app.isTerminated else { throw ControlFailure(ScreenCode.windowGone, "The app is no longer running.") }
-        if NSWorkspace.shared.frontmostApplication?.processIdentifier != target.window.pid { raise(target.window) }
-        try await inputDevice.deliver(events, frame: target.area, pid: target.window.pid, cancelled: cancelled)
+        try await inputDevice.deliver(events, frame: target.area, pid: target.window.pid,
+                                      clear: { [unowned self] point in try await self.clear(point, target: target) },
+                                      front: { [unowned self] in try await self.bringFront(target) }, cancelled: cancelled)
     }
     func releaseInput() { inputDevice.release() }
+    func recoverInput() { inputDevice.recover() }
+
+    /// The desk app's own processes: this helper's ancestors. Their floating windows are looked through by the
+    /// cover check (the "… is using your computer" indicator takes no clicks).
+    private lazy var hostPids: Set<Int32> = {
+        var pids: Set<Int32> = [], pid = getppid()
+        while pid > 1, pids.count < 16, pids.insert(pid).inserted {
+            var info = kinfo_proc(), size = MemoryLayout<kinfo_proc>.stride
+            var name: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+            guard sysctl(&name, 4, &info, &size, nil, 0) == 0, size > 0 else { break }
+            pid = info.kp_eproc.e_ppid
+        }
+        return pids
+    }()
+    private func isFront(_ pid: Int32) -> Bool { NSWorkspace.shared.frontmostApplication?.processIdentifier == pid }
+    /// Every window on screen, front to back, whatever its layer.
+    private func layers() -> [ScreenLayerWindow] {
+        guard let infos = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return [] }
+        return infos.compactMap { info in
+            guard let pid = info[kCGWindowOwnerPID as String] as? Int32, let boundsObject = info[kCGWindowBounds as String] as? [String: Any],
+                  let bounds = CGRect(dictionaryRepresentation: boundsObject as CFDictionary) else { return nil }
+            return ScreenLayerWindow(pid: pid, layer: info[kCGWindowLayer as String] as? Int ?? 0, alpha: info[kCGWindowAlpha as String] as? Double ?? 1,
+                                     frame: ScreenRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: bounds.height))
+        }
+    }
+    /// The app that Accessibility finds at a point: the one a click there reaches, whatever sits above it unclickable.
+    private func appAt(_ point: ScreenPoint) -> Int32? {
+        let system = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(system, watchTimeout)
+        var element: AXUIElement?, pid: pid_t = 0
+        guard AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &element) == .success, let element,
+              AXUIElementGetPid(element, &pid) == .success else { return nil }
+        return pid
+    }
+    /// Waits, a few milliseconds at a time, for the desk to show what a raise asked for.
+    private func settle(_ done: () -> Bool) async {
+        for _ in 0..<15 where !done() { try? await Task.sleep(nanoseconds: 20_000_000) }
+    }
+    /// The streamed app is what a click at `point` reaches, or the click is refused: it is never let through to
+    /// another app's window. An app that is not in front, or is behind another app's window there, is raised first.
+    private func clear(_ point: ScreenPoint, target: CaptureTarget) async throws {
+        let pid = target.window.pid
+        func verdict() -> ScreenCoverVerdict { ScreenCover.verdict(at: point, pid: pid, host: hostPids, windows: layers()) }
+        var found = verdict()
+        if found == .coveredByApp || (found == .clear && !isFront(pid)) {
+            // In front, the first click presses the control; on an app behind, it would only bring the app forward.
+            raise(target.window)
+            await settle { self.isFront(pid) && verdict() == .clear }
+            found = verdict()
+        }
+        if found == .coveredBySystem, appAt(point) == pid { found = .clear }
+        guard found == .clear else { throw ControlFailure(ScreenCode.covered, "Something else is in front of that point.") }
+    }
+    /// Keys go to the streamed app's process; it is made the front app first, so its key window takes them.
+    private func bringFront(_ target: CaptureTarget) async throws {
+        let pid = target.window.pid
+        if isFront(pid) { return }
+        raise(target.window)
+        await settle { self.isFront(pid) }
+        guard isFront(pid) else { throw ControlFailure(ScreenCode.covered, "The app could not be brought to the front.") }
+    }
+
+    /// What has the keyboard in the streamed app: a text field, and where it is on the picture.
+    func focus(_ target: CaptureTarget) -> ScreenFocus {
+        let root = AXUIElementCreateApplication(target.window.pid)
+        AXUIElementSetMessagingTimeout(root, watchTimeout)
+        guard let value = copy(root, kAXFocusedUIElementAttribute), CFGetTypeID(value) == AXUIElementGetTypeID() else { return .none }
+        let element = unsafeBitCast(value, to: AXUIElement.self)
+        AXUIElementSetMessagingTimeout(element, watchTimeout)
+        return ScreenFocus.of(role: copy(element, kAXRoleAttribute) as? String, subrole: copy(element, kAXSubroleAttribute) as? String,
+                              frame: frame(of: element, timeout: watchTimeout), area: target.area)
+    }
 }
 
 /// ScreenCaptureKit's callbacks, on the video queue: complete frames go to the

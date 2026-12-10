@@ -76,9 +76,13 @@ struct CaptureTarget: Equatable {
     func setCaptureRate(fps: Int) async
     func stopCapture() async
 
-    // Input at the window's frame.
+    // Input at the window's frame. A point where another app is in front is refused with `covered`.
     func input(_ events: [ScreenInputEvent], target: CaptureTarget, cancelled: @escaping () -> Bool) async throws
     func releaseInput()
+    /// Lets go of the mouse buttons where the pointer is, after a helper that held one died.
+    func recoverInput()
+    /// What has the keyboard in the streamed app, for the phone's own keyboard.
+    func focus(_ target: CaptureTarget) -> ScreenFocus
 }
 
 /// Where a streamed window is shown. Phase 1 fits it in place on the desk
