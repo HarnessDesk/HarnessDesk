@@ -1269,6 +1269,43 @@ test('a restore narrows a conversation the desk already holds as carried, and ta
   assert.equal(storedRow(h.stateDir, 'new-to-the-desk')?.source, 'person', 'a conversation the desk has not seen is as the file says')
 })
 
+test('a conversation the desk knows from its index alone is held as one it already has: a restore narrows it as carried, whatever source the file names', async (t) => {
+  const h = await start()
+  t.after(() => stop(h))
+  const work = await realpath(tempDir('grant-restore-index-work-'))
+  const known = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
+  const indexed = (id: string): boolean => {
+    const db = new DatabaseSync(join(h.stateDir, 'sessions.sqlite'), { readOnly: true })
+    try { return db.prepare('SELECT 1 AS found FROM sessions WHERE runtime=? AND id=?').get(String(FAKE_RUNTIME_ID), id) !== undefined } finally { db.close() }
+  }
+  assert.equal(indexed(String(known.id)), true, 'the premise: the desk indexed the conversation when it was made')
+  // No longer open in this desk, but still one of the conversations it lists: what the person has, not what a file brings.
+  h.host.registry.delete(FAKE_RUNTIME_ID, known.id)
+  assert.equal(h.host.registry.get(FAKE_RUNTIME_ID, known.id), undefined)
+  const person = { grant: { ...NO_LIMITS, level: 'read' }, source: 'person' }
+  const listed = [{ runtime: FAKE_RUNTIME_ID, id: String(known.id), grant: person }, { runtime: FAKE_RUNTIME_ID, id: 'new-to-the-desk', grant: person }]
+  await h.host.call('backup/import', { backup: listing(await h.host.call('backup/export', {}), listed) })
+  assert.equal(storedRow(h.stateDir, String(known.id))?.source, 'carried', 'indexed is held, open or not')
+  assert.equal(storedRow(h.stateDir, 'new-to-the-desk')?.source, 'person', 'and one the desk knows nowhere is as the file says')
+})
+
+test('a list of folders in a backup is read to the same bound everywhere: a list within it is restored as it was, one beyond it is the narrowest there is', async (t) => {
+  const h = await start()
+  t.after(() => stop(h))
+  const work = await realpath(tempDir('grant-restore-bound-work-'))
+  const folders = await Promise.all(Array.from({ length: 65 }, async (_, index) => {
+    const folder = join(work, `folder-${String(index).padStart(2, '0')}`)
+    await mkdir(folder)
+    return folder
+  }))
+  const said = (id: string, write: readonly string[]) => ({ runtime: FAKE_RUNTIME_ID, id, grant: { grant: { ...NO_LIMITS, level: 'edit', write }, source: 'person' } })
+  const listed = [said('within-bound', folders.slice(0, 64)), said('beyond-bound', folders)]
+  await h.host.call('backup/import', { backup: listing(await h.host.call('backup/export', {}), listed) })
+  const within = JSON.parse(storedRow(h.stateDir, 'within-bound')?.body ?? 'null')
+  assert.deepEqual([within.level, within.write.length], ['edit', 64], 'every folder of a list within the bound is kept')
+  assert.deepEqual(JSON.parse(storedRow(h.stateDir, 'beyond-bound')?.body ?? 'null'), UNREADABLE_GRANT, 'a list beyond it cannot be read, and is held to the narrowest, never to none')
+})
+
 /** A backup carrying the preferences and the feature choices that a refused restore must not have applied, and these limits. */
 const withSideEffects = (backup: BackupFile, limits: unknown): BackupFile =>
   ({ ...backup, preferences: { theme: 'dark' }, features: { version: 1, choices: { lead: false } }, limits }) as unknown as BackupFile

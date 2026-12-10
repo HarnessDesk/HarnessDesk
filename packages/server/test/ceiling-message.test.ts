@@ -7,8 +7,10 @@ import { test, type TestContext } from 'node:test'
 import { ExtensionKernel, type HarnessPlugin } from '@harnessdesk/cordis-host'
 import {
   NO_LIMITS,
+  itemId,
   runtimeId,
   splitContextContent,
+  turnId,
   type Approval,
   type CapabilityGrant,
   type GoalView,
@@ -464,4 +466,91 @@ test("through the host: a Seat whose limits cannot be read to their top is still
   assert.ok(first.type === 'permission' && second.type === 'permission')
   assert.deepEqual([first.summary.includes(' in '), second.summary], [true, `Reviewer asked ${d.nameOf(d.receiver)} to open a pull request.`], 'the folders first, as nothing it carries can be changed, then its level')
   assert.equal((await opening).ok, true)
+})
+
+/** What a call comes to, or null when it is still waiting on someone after a moment: a question nobody answers is not an answer. */
+const comes = (call: Promise<ToolResult>): Promise<ToolResult | null> =>
+  Promise.race([call, new Promise<null>((resolve) => setTimeout(() => resolve(null), 750))])
+
+/** A message the sender wrote while its receiver was busy, read after the sender is no longer one of the desk's conversations. */
+const readAfterSenderLeft = async (d: Room, sender: { readonly session: Session; readonly name: string }): Promise<void> => {
+  assert.match(await d.host.teamPlane.send({ to: d.nameOf(d.receiver), text: 'Open a pull request for it.' }, { runtime: FAKE_RUNTIME_ID, sessionId: sender.session.id }), /^Queued/)
+  d.host.registry.delete(FAKE_RUNTIME_ID, sender.session.id)
+  d.live(d.receiver).finish()
+  await until(() => [...(d.host.registry.get(FAKE_RUNTIME_ID, d.receiver.id)?.running ?? [])].length > 0 ? true : null, 'the queued message to start a turn')
+}
+
+test("through the host: a message from a helper carries the helper's own folders, not only the folders of the conversation that started it", async (t) => {
+  const d = await room(t)
+  const real = await realpath(d.work)
+  const sub = join(real, 'sub')
+  await mkdir(sub)
+  // The receiver is busy with a first message, so the next one waits for its turn to end.
+  assert.match(await d.message('Look at the limiter.'), /^Delivered to /)
+  const starter = (await d.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: d.work } })) as Session
+  await d.host.call('turn/send', { runtime: FAKE_RUNTIME_ID, sessionId: starter.id, input: [{ type: 'text', text: 'Start a helper' }] })
+  // The helper may change only `sub`, and the conversation that started it holds no limit at all.
+  const helper = await joinedPlain(d, 'Change the limiter')
+  await d.host.call('session/grant/set', { runtime: FAKE_RUNTIME_ID, sessionId: helper.session.id, grant: { ...NO_LIMITS, write: [sub] } })
+  const turn = d.host.registry.get(FAKE_RUNTIME_ID, starter.id)?.session.turns.at(-1)
+  assert.ok(turn)
+  d.runtime.emit({
+    type: 'item/completed', sessionId: starter.id, turnId: turnId(String(turn.id)),
+    item: { id: itemId('spawn-helper'), type: 'subagent', action: 'spawn', status: 'completed', members: [{ sessionId: String(helper.session.id) }] },
+  })
+  await settle()
+  await readAfterSenderLeft(d, helper)
+  const opening = d.call('pr_create', d.receiver)
+  const words = heldWriteWords('pr_create', 'publish', helper.name, d.nameOf(d.receiver), real)
+  const asked = await answer(d, d.receiver, 'allow')
+  assert.ok(asked.type === 'permission')
+  assert.equal(asked.summary, words.question.summary, 'its message carries what it may change, not what the conversation behind it may')
+  assert.equal((await comes(opening))?.ok, true, 'and it is the one question')
+  assert.deepEqual(d.ran, ['pr_create'])
+})
+
+test('through the host: a message from a conversation the desk holds no longer, and can place only by a place recorded for it, carries the narrowest limits', async (t) => {
+  const d = await room(t)
+  const real = await realpath(d.work)
+  assert.match(await d.message('Look at the limiter.'), /^Delivered to /)
+  const sender = await joinedPlain(d, 'Change the limiter')
+  // Recorded under a conversation this desk does not hold, which may change everything it is asked to and says nothing of its level
+  // but that it may only read: what lies above may narrow it, so what is recorded for it is not what its message carries.
+  recordedUnder(d, String(sender.session.id), 'ghost-wide')
+  limitedTo(d, 'ghost-wide', { ...NO_LIMITS, level: 'read', write: [real] })
+  await readAfterSenderLeft(d, sender)
+  const opening = d.call('pr_create', d.receiver)
+  const words = heldWriteWords('pr_create', 'publish', sender.name, d.nameOf(d.receiver), real)
+  const asked = await answer(d, d.receiver, 'allow')
+  assert.ok(asked.type === 'permission')
+  assert.equal(asked.summary, words.question.summary)
+  assert.equal((await comes(opening))?.ok, true, 'the narrowest limits are asked once, and no ceiling is read from a place only written down')
+  assert.deepEqual(d.ran, ['pr_create'])
+})
+
+test('through the host: a message from a conversation the desk can no longer trace to the one that started it carries the narrowest limits', async (t) => {
+  const d = await room(t)
+  const real = await realpath(d.work)
+  assert.match(await d.message('Look at the limiter.'), /^Delivered to /)
+  const starter = (await d.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: d.work } })) as Session
+  await d.host.call('turn/send', { runtime: FAKE_RUNTIME_ID, sessionId: starter.id, input: [{ type: 'text', text: 'Start the helpers' }] })
+  const sender = await joinedPlain(d, 'Change the limiter')
+  const turn = d.host.registry.get(FAKE_RUNTIME_ID, starter.id)?.session.turns.at(-1)
+  assert.ok(turn)
+  // The desk remembers who started whom up to a bound. The helper it was told of first is let go when the bound is passed, and from
+  // then on what a runtime reports of who started whom is not something the desk can vouch for.
+  const crowd = Array.from({ length: 2_100 }, (_, n) => ({ sessionId: `crowd-${n}` }))
+  d.runtime.emit({
+    type: 'item/completed', sessionId: starter.id, turnId: turnId(String(turn.id)),
+    item: { id: itemId('spawn-crowd'), type: 'subagent', action: 'spawn', status: 'completed', members: [{ sessionId: String(sender.session.id) }, ...crowd] },
+  })
+  await settle()
+  await readAfterSenderLeft(d, sender)
+  const opening = d.call('pr_create', d.receiver)
+  const words = heldWriteWords('pr_create', 'publish', sender.name, d.nameOf(d.receiver), real)
+  const asked = await answer(d, d.receiver, 'allow')
+  assert.ok(asked.type === 'permission')
+  assert.equal(asked.summary, words.question.summary, 'nothing says what it may change, so it may change nothing')
+  assert.equal((await comes(opening))?.ok, true)
+  assert.deepEqual(d.ran, ['pr_create'])
 })

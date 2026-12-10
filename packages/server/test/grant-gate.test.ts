@@ -316,3 +316,95 @@ test('the gate asks for the grant of the conversation that made the call, as the
   await p.gate.admit({ tool: 'git_status', needs: 'read', scope: at('/w') })
   assert.deepEqual(seen, ['fake/s1', 'wait fake/s1', 'fake/s1'])
 })
+
+// ------------------------------------------------------------------------------------ the fixes the review of the first round asked for
+
+test('a folder a call names is read as the real folder it is: a spelling that leaves the list with ".." is outside it, and a name that is no full path names none', async () => {
+  const p = port({ grantOf: () => granted(inW) })
+  assert.deepEqual(await p.gate.admit({ tool: 'git_commit', needs: 'edit', scope: at('/w/../x') }), { admitted: false, refusal: writeScopeRefusal })
+  assert.equal((await p.gate.admit({ tool: 'git_commit', needs: 'edit', scope: at('/w/sub/../sub') })).admitted, true, 'the same folder spelled the long way is still inside')
+  // A name that is not a full path is read against nothing: were it read against the folder the desk is in, this one would be a folder
+  // in the list.
+  const here = port({ grantOf: () => granted({ ...NO_LIMITS, write: [process.cwd()] }) })
+  assert.deepEqual(await here.gate.admit({ tool: 'git_commit', needs: 'edit', scope: at('sub') }), { admitted: false, refusal: writeScopeRefusal })
+})
+
+test('the folder the desk names for a conversation is the one a call runs in: a folder the call names does not stand in for it', async () => {
+  // Inside the list as the desk says it, outside as the call says it: the desk runs the tool, so the desk's word is what is judged.
+  const inside = port({ grantOf: () => granted(inW), workspaceOf: () => '/w/sub' })
+  assert.equal((await inside.gate.admit({ tool: 'git_commit', needs: 'edit', scope: at('/x') })).admitted, true)
+  const outside = port({ grantOf: () => granted(inW), workspaceOf: () => '/x' })
+  assert.deepEqual(await outside.gate.admit({ tool: 'git_commit', needs: 'edit', scope: at('/w') }), { admitted: false, refusal: writeScopeRefusal })
+})
+
+test('the folder the desk names for a call may take a moment to find: it is waited for, asked once however it is used, and one it cannot name is no folder', async () => {
+  let asks = 0
+  const slow = port({
+    grantOf: () => granted(inW), causeOf: () => narrowSender,
+    askPerson: async () => 'allowed',
+    workspaceOf: async () => { asks += 1; await new Promise((resolve) => setTimeout(resolve, 5)); return '/w/a' },
+  })
+  // The list allows it, and the sender's does not: the folder is read for both questions, and the desk is asked for it once.
+  assert.equal((await slow.gate.admit({ tool: 'git_commit', needs: 'edit', scope: at() })).admitted, true)
+  assert.equal(asks, 1)
+  // Each of these calls names a folder inside the list: a desk that names none, or fails to, is not made good by what the call says.
+  const nowhere = port({ grantOf: () => granted(inW), workspaceOf: async () => null })
+  assert.deepEqual(await nowhere.gate.admit({ tool: 'git_commit', needs: 'edit', scope: at('/w/a') }), { admitted: false, refusal: writeScopeRefusal })
+  const failing = port({ grantOf: () => granted(inW), workspaceOf: async () => { throw new Error('The project checkout changed or is no longer open.') } })
+  assert.deepEqual(await failing.gate.admit({ tool: 'git_commit', needs: 'edit', scope: at('/w/a') }), { admitted: false, refusal: writeScopeRefusal }, 'a desk that fails to say is a desk that did not say')
+  const throwing = port({ grantOf: () => granted(inW), workspaceOf: () => { throw new Error('No project is open.') } })
+  assert.deepEqual(await throwing.gate.admit({ tool: 'git_commit', needs: 'edit', scope: at('/w/a') }), { admitted: false, refusal: writeScopeRefusal })
+})
+
+test('a call asked about again is judged where it is then, not where it was the first time', async () => {
+  let where = '/w/a'
+  const p = port({ grantOf: () => granted(inW), workspaceOf: async () => where })
+  const call = { tool: 'git_push', needs: 'publish', scope: at() } as const
+  assert.equal((await p.gate.admit(call)).admitted, true)
+  where = '/x'
+  assert.deepEqual(await p.gate.admit(call), { admitted: false, refusal: writeScopeRefusal }, 'the folder of an earlier question is not the answer to this one')
+})
+
+test('a conversation no limit judges by folder is never asked where it works, and a call from inside a tool asks no more than the first did', async () => {
+  let asks = 0
+  const open = port({ workspaceOf: async () => { asks += 1; return '/w' } })
+  const outer = { tool: 'git_push', needs: 'publish', scope: at() } as const
+  assert.deepEqual(await open.gate.admit(outer), { admitted: true })
+  assert.deepEqual(await open.gate.during(outer, () => open.gate.admit({ tool: 'git_push', needs: 'publish', scope: at() })), { admitted: true })
+  assert.equal(asks, 0, 'no limit on folders, and nothing a message could carry: the folder is nobody\'s question')
+})
+
+test('the level of the grant a call is held to is kept with the level of its root\'s ceiling: the narrower of the two stands', async () => {
+  // A helper held to a row narrower than its root's: the root's ceiling alone would let it publish.
+  const narrowed = port({ ceilingOf: () => ({ level: 'publish', hold: 'asked' }), grantOf: () => granted({ ...NO_LIMITS, level: 'edit' }) })
+  const refusal = refusalOf('git_push', 'publish', 'edit')
+  assert.deepEqual(await narrowed.gate.admit({ tool: 'git_push', needs: 'publish', scope: at('/w') }), { admitted: false, refusal })
+  assert.deepEqual(narrowed.said, [refusal], 'and the conversation is told what the call was told')
+  assert.equal((await narrowed.gate.admit({ tool: 'git_commit', needs: 'edit', scope: at('/w') })).admitted, true, 'what the narrower level reaches is not refused')
+  // A root that holds no ceiling at all does not leave a helper's own level unread, and a fork is told how to lift it.
+  const bare = port({ grantOf: () => granted({ ...NO_LIMITS, level: 'read' }, 'carried') })
+  assert.deepEqual(await bare.gate.admit({ tool: 'git_commit', needs: 'edit', scope: at('/w') }), { admitted: false, refusal: refusalOf('git_commit', 'edit', 'read') + CARRIED_SUFFIX })
+  // The ceiling alone still holds when the grant says nothing of level; and a level of "any" is no limit.
+  const ceilingOnly = port({ ceilingOf: () => ({ level: 'read', hold: 'asked' }), grantOf: () => granted(NO_LIMITS) })
+  assert.deepEqual(await ceilingOnly.gate.admit({ tool: 'git_commit', needs: 'edit', scope: at('/w') }), { admitted: false, refusal: refusalOf('git_commit', 'edit', 'read') })
+  assert.equal((await port({ grantOf: () => granted(NO_LIMITS) }).gate.admit({ tool: 'git_push', needs: 'publish', scope: at('/w') })).admitted, true)
+  // A wider level in the grant than in the ceiling cannot take the ceiling's away.
+  const wider = port({ ceilingOf: () => ({ level: 'read', hold: 'asked' }), grantOf: () => granted({ ...NO_LIMITS, level: 'merge' }) })
+  assert.equal((await wider.gate.admit({ tool: 'git_commit', needs: 'edit', scope: at('/w') })).admitted, false)
+})
+
+test('a helper that was waited for until it was placed is not let through if its conversation closed while it waited', async () => {
+  let closed: string | null = null
+  let placed = false
+  const reason = 'This conversation has closed.'
+  const recorded: string[] = []
+  const p = port({
+    grantOf: () => (placed ? granted(inW, 'parent') : { kind: 'pending' }),
+    whenPlaced: async () => { placed = true; closed = reason; return true },
+    closedOf: () => closed,
+    refused: async (_call, why) => void recorded.push(why),
+  })
+  assert.deepEqual(await p.gate.admit({ tool: 'git_status', needs: 'read', args: {}, scope: at('/w') }), { admitted: false, refusal: reason })
+  assert.deepEqual(recorded, [reason], 'recorded where a refusal is recorded')
+  assert.deepEqual(p.said, [], 'and said nowhere')
+})

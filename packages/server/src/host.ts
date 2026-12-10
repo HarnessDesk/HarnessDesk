@@ -9683,12 +9683,12 @@ export class Host {
         await new Promise((resolve) => setTimeout(resolve, 25))
       }
     },
-    // The checkout the desk gave the conversation, else the folder it was opened in. What a runtime says of where it works is a
-    // word, not a place, so it is read as the real folder it names, and a name that is no full path names none.
-    workspaceOf: (runtime, sessionId) => {
-      const record = this.registry.get(runtimeId(runtime), makeSessionId(sessionId))
-      const folder = record?.shellCheckout?.cwd ?? record?.session.cwd
-      return folder && isAbsolute(folder) ? canonicalPath(folder) : null
+    // Where the desk runs this conversation's tools: the one answer `#shellWorkspace` gives the kernel, so that a limit on folders is
+    // judged where the tool is and not where the conversation was opened. That root is a real, full path (`shellRoot` reads it so),
+    // and a desk with no project open has none. It does not catch: the desk failing to say is the gate's to read as none, and to refuse.
+    workspaceOf: async (runtime, sessionId) => {
+      const admitted = await this.#shellWorkspace({ runtime: runtimeId(runtime), sessionId: makeSessionId(sessionId) })
+      return (typeof admitted === 'string' ? admitted : admitted?.root) ?? null
     },
   })
 
@@ -9800,15 +9800,16 @@ export class Host {
   }
 
   #messageCause(from: TeamSender): TurnCause {
-    const sender = this.#rootOf(String(from.runtime), from.sessionId) ?? {
-      runtime: String(from.runtime), sessionId: from.sessionId,
-    }
-    const resolution = resolveGrant(this.#grantPort, sender)
+    const root = this.#rootOf(String(from.runtime), from.sessionId)
+    const sender = root ?? { runtime: String(from.runtime), sessionId: from.sessionId }
+    // The sender is held to what the gate holds a caller to (`#gateGrantOf`): a helper to its own limits and to the conversation that
+    // started it, whichever is narrower. One whose root cannot be confirmed is held to nothing the desk can read.
+    const held: GrantResolution = root === null ? { kind: 'pending' } : this.#gateGrantOf(String(from.runtime), from.sessionId)
     return {
       kind: 'message', from, ceiling: this.#ceilingOf(sender.runtime, sender.sessionId),
       // What the sender may change goes with the message, as what it may do already does. One that cannot be read to its top
       // may change nothing, as it is read everywhere else.
-      grant: resolution.kind === 'grant' ? resolution.grant : resolution.kind === 'pending' ? UNREADABLE_GRANT : null,
+      grant: held.kind === 'grant' ? held.grant : held.kind === 'pending' ? UNREADABLE_GRANT : null,
     }
   }
 
@@ -10247,7 +10248,7 @@ export class Host {
    */
   #ceilingOf(runtime: string, sessionId: string): SeatCeiling | null {
     const at = { runtime, sessionId }
-    const resolution = resolveGrant(this.#grantPort, at)
+    const resolution = this.#heldBy(at)
     // `pending` says that what lies above may narrow what was read, not that nothing holds the conversation. A consult, a Seat
     // and a Flow seat keep what they were opened with, as they did before a grant could be stored, so that is what the gate is
     // told of them; any other conversation has no ceiling until what lies above is read. Reading `pending` as the narrowest is
@@ -10270,6 +10271,25 @@ export class Host {
   }
 
   /**
+   * Whether the desk has no place for a caller: it is not a conversation the desk holds, nobody reported it as a helper, and it is not
+   * known as a consult or a Seat, which keep what they were opened with. A place that is only written down (an edge a restored list
+   * left, or a row stored under its name) says where it was once recorded, not who holds it now, and what lies above it may narrow it,
+   * so such a caller is unplaced until its conversation reports it. Only where the runtime stores a limit that could lie above it:
+   * with none anywhere there is nothing to wait for, as the resolver reads a chain cut short of its top.
+   */
+  #unplaced(at: At): boolean {
+    return !this.registry.get(runtimeId(at.runtime), makeSessionId(at.sessionId)) &&
+      !this.#delegatedBy.has(sessionKey(runtimeId(at.runtime), makeSessionId(at.sessionId))) &&
+      openedGrant(this.#grantPort, at) === null &&
+      this.#grantPort.grantedIn(at.runtime)
+  }
+
+  /** What a caller is held to as the desk can tell it: `pending` for one it has no place for, else what the resolver reads. */
+  #heldBy(at: At): GrantResolution {
+    return this.#unplaced(at) ? { kind: 'pending' } : resolveGrant(this.#grantPort, at)
+  }
+
+  /**
    * What the desk tools' gate holds a caller to: the grant it resolves to, met with the grant of the conversation it was
    * delegated from (`#rootOf`). A helper's place is an edge written down, and the edge may name a conversation that holds more
    * than the one that started the helper. So what the desk remembers of who started it is read as well, and the narrower of the
@@ -10277,10 +10297,10 @@ export class Host {
    * gate waits for either. A conversation that is its own root is held to its own, which nothing above it can widen.
    */
   #gateGrantOf(runtime: string, sessionId: string): GrantResolution {
-    const own = resolveGrant(this.#grantPort, { runtime, sessionId })
+    const own = this.#heldBy({ runtime, sessionId })
     const root = this.#rootOf(runtime, sessionId)
     if (root === null || (root.runtime === runtime && root.sessionId === sessionId)) return own
-    const above = resolveGrant(this.#grantPort, root)
+    const above = this.#heldBy(root)
     if (own.kind === 'pending' || above.kind === 'pending') return { kind: 'pending' }
     if (above.kind === 'none') return own
     if (own.kind === 'none') return above
@@ -10725,8 +10745,10 @@ export class Host {
       try {
         const own = record(saved['grant'])
         const kept = this.#stillThere(own === null ? UNREADABLE_GRANT : parseGrant(own['grant']) ?? UNREADABLE_GRANT)
-        // Who set a limit is taken from the file only for a conversation new to this desk; one the desk already holds is narrowed as carried.
-        const source = own?.['source'] === 'person' && !this.registry.get(at.runtime, at.sessionId) ? 'person' : 'carried'
+        // Who set a limit is taken from the file only for a conversation new to this desk; one the desk already holds, open or only
+        // listed in its index, is narrowed as carried.
+        const known = this.registry.get(at.runtime, at.sessionId) !== undefined || this.#sessionIndex.get(at.runtime, at.sessionId) !== null
+        const source = own?.['source'] === 'person' && !known ? 'person' : 'carried'
         if (isNarrowed(kept) && conversations.meetGrant(at, kept, source, now)) written.set(keyOf(at), at)
       } catch (error) {
         fail(at, error)
