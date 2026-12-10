@@ -368,7 +368,7 @@ export const LEAD_MANAGEMENT_REASONS = [
   'lead-card-too-large', 'lead-send-deadline', 'lead-request-refused', 'lead-request-rate-limited', 'lead-request-failed', 'lead-request-max-tokens', 'lead-request-invalid-response', 'lead-request-cancelled', 'lead-request-uncertain',
   'lead-request-unsent', 'lead-request-unsent-again', 'lead-request-withheld', 'lead-request-held', 'lead-request-held-again',
   // Why a request was not made, or failed, by its cause: each one is a sentence that says what to do (lead-recovery.ts).
-  'lead-request-key-missing', 'lead-request-key-unreadable', 'lead-request-key-refused', 'lead-request-rejected', 'lead-request-too-long',
+  'lead-request-key-missing', 'lead-request-key-unreadable', 'lead-request-key-locked', 'lead-request-key-refused', 'lead-request-rejected', 'lead-request-too-long',
   'lead-request-provider-error', 'lead-request-unreachable', 'lead-request-timed-out',
   'lead-worker-audit-failed', 'lead-chat-effect-uncertain', 'lead-run-not-started', 'lead-budget-unknown', 'lead-plan-unseatable', 'lead-plan-not-independent',
 ] as const
@@ -564,7 +564,7 @@ export interface LeadNameReceipt {
 export const LEAD_CONTROL_REFUSALS = ['lead-runtime-unsupported', 'lead-unavailable', 'lead-operation-refused', 'lead-secret-refused', 'lead-revision-stale',
   'lead-approval-not-live', 'lead-no-person-wait', 'lead-plan-pending', 'lead-card-stale', 'lead-card-decided', 'lead-worker-approval',
   'lead-gate-changed', 'lead-gate-save-failed', 'lead-settings-combination', 'lead-evidence-read-refused',
-  'lead-change-pending', 'lead-card-too-large', 'lead-projection-failed', 'lead-key-missing', 'lead-key-unreadable', 'lead-secret-in-thread',
+  'lead-change-pending', 'lead-card-too-large', 'lead-projection-failed', 'lead-key-missing', 'lead-key-unreadable', 'lead-key-locked', 'lead-secret-in-thread',
   'lead-chat-effect-uncertain', 'lead-thread-closed', 'lead-budget-stopped', 'lead-protection-unavailable', 'lead-request-in-flight', 'lead-project-missing', 'lead-steer-unavailable', 'lead-repeat-missing', 'lead-repeat-quiet', 'lead-repeat-cleanup-pending', 'lead-ask-expired', 'lead-ask-answered', 'lead-slot-reserved', 'lead-rules-stale', 'lead-rule-empty', 'lead-rule-version-missing', 'lead-deadline-goal', 'lead-deadline-past',
   'lead-memory-missing', 'lead-memory-stale', 'lead-memory-full', 'lead-memory-core-full', 'lead-memory-instruction-refused', 'lead-ask-replaced',
   'lead-proposal-missing', 'lead-proposal-decided', 'lead-proposal-desk-only'] as const

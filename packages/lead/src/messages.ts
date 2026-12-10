@@ -522,14 +522,9 @@ export const createLeadMessages = (options: LeadMessagesOptions): LeadMessagesCl
           : response.status === 408 || response.status === 409 ? 'lead-messages-transient'
           : response.status === 400 && typeof response.body === 'string' && /prompt is too long|too many tokens|context (?:length|window)/i.test(response.body.slice(0, 4096)) ? 'lead-messages-too-long' : 'lead-messages-request' }
       }
-      // A server error the host saw answered with the provider's own error and no usage was not billed either: it is
-      // settled at zero, so trying again never spends the goal's allowance on a provider that keeps failing.
-      if (response.status >= 500 && response.status <= 599 && response.processing === 'not-started') {
-        try { await zero() } catch { return uncertain() }
-        return { status: 'failed', reason: 'lead-messages-provider-error', unbilled: true }
-      }
-      // No other status or transport rejection proves a zero charge.
-      if (response.status !== 200) return uncertain()
+      // No other status or transport rejection proves a zero charge. A server error can follow a request the provider
+      // ran and billed, so it stays uncertain; it is named, so the person is told the model service failed.
+      if (response.status !== 200) return uncertain(response.status >= 500 && response.status <= 599 ? 'lead-messages-provider-error' : undefined)
       break
     }
     let parsed: Record<string, unknown>, used: MessagesUsage

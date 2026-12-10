@@ -27,11 +27,13 @@ const refusedBy = (guard: LeadRequestGuard) => Object.assign(new Error('lead-pro
  */
 export type LeadRequestStage = 'before-send' | 'transport' | 'provider'
 export interface LeadRequestFailed { readonly requestId: string; readonly stage: LeadRequestStage; readonly reason: string; readonly spent: 'nothing' | 'unknown'; readonly status?: number }
+/** How many tries, over at least how long, before a keystore that keeps refusing a key is read as a key to enter again. */
+export const LEAD_KEY_LOCKED_TRIES = 3, LEAD_KEY_LOCKED_MS = 60_000
 /** A provider send that failed for a cause this host can name. The message stays the one bare code a caller may see. */
 const sendFailed = (code: string) => Object.assign(new Error('lead-provider-failed'), { leadFailure: code })
 /** Causes that stop a send before the transport without touching its reservation: the child settles it at zero. */
 const NOT_SENT: Readonly<Record<string, LeadProviderNotSent>> = Object.freeze({
-  'lead-key-missing': 'lead-provider-key-missing', 'lead-key-unreadable': 'lead-provider-key-unreadable', 'lead-key-unavailable': 'lead-provider-not-sent',
+  'lead-key-missing': 'lead-provider-key-missing', 'lead-key-unreadable': 'lead-provider-key-unreadable', 'lead-key-locked': 'lead-provider-key-locked', 'lead-key-unavailable': 'lead-provider-not-sent',
   'lead-lifecycle-changed': 'lead-provider-not-sent', 'lead-closed': 'lead-provider-not-sent', 'lead-disabled': 'lead-provider-not-sent',
   'lead-cleanup-pending': 'lead-provider-not-sent', 'lead-send-cancelled': 'lead-provider-not-sent', 'lead-provider-unreachable': 'lead-provider-unreachable',
 })
@@ -71,6 +73,8 @@ export interface LeadServiceOptions {
   readonly onRequestRefused?: (refusal: LeadRequestRefusal) => void
   /** Told once for each request that failed any other way: the stage it reached and a reason code, never content. */
   readonly onRequestFailed?: (failure: LeadRequestFailed) => void
+  /** Test seam for the clock that spaces out repeated keystore failures. */
+  readonly now?: () => number
   readonly onRequestWithheld?: (report: LeadRequestWithheld) => void
   readonly journal: LeadJournal
   readonly project: LeadProject
@@ -129,6 +133,28 @@ export class LeadService {
   get rateLimit(): LeadRateLimitFacts | null { return this.#rateLimit }
   #requestFailed(failure: LeadRequestFailed): void {
     try { this.options.onRequestFailed?.(failure) } catch { /* A log never owns the request. */ }
+  }
+  /**
+   * Tries that met a keystore that would not release a key this process has never read: how many, and when the first
+   * was. One failure says nothing (a locked keystore after sleep throws once and then works), so the person is told to
+   * unlock and try again. Three tries over a minute or more, each the person's own send or Resume or a request made
+   * for them, are a keystore that will not give this key up: only then is the key called unreadable and entering it
+   * again offered. A read of the window never counts, and any success, or a new key, starts over.
+   */
+  #keyLocked: { readonly attempts: number; readonly firstAt: number } | null = null
+  #keyLockedAttempt(): void {
+    const now = (this.options.now ?? Date.now)()
+    this.#keyLocked = this.#keyLocked ? { attempts: this.#keyLocked.attempts + 1, firstAt: this.#keyLocked.firstAt } : { attempts: 1, firstAt: now }
+  }
+  /** The stored key's standing as every caller here reads it, with a keystore that keeps failing read as unreadable. */
+  async #keyStatus(attempt: boolean) {
+    const status = await this.options.broker.leadStatus('anthropic')
+    if (!status.locked) { this.#keyLocked = null; return status }
+    if (attempt) this.#keyLockedAttempt()
+    const tried = this.#keyLocked
+    if (!tried || tried.attempts < LEAD_KEY_LOCKED_TRIES || (this.options.now ?? Date.now)() - tried.firstAt < LEAD_KEY_LOCKED_MS) return status
+    const { locked: _locked, ...rest } = status
+    return { ...rest, readable: false }
   }
   get requestInFlight(): boolean { return this.#requestInFlight }
   /** Host dispatches, including accepted queued work, must observe lifecycle revocation immediately. */
@@ -284,7 +310,12 @@ export class LeadService {
           // A key that is missing, or that this build cannot decrypt, is a named cause: the request was never made.
           let key: string
           try { key = await options.broker.resolveLead('anthropic') }
-          catch (error) { const problem = leadKeyProblem(error); throw sendFailed(problem ? `lead-key-${problem}` : 'lead-key-unavailable') }
+          catch (error) {
+            const problem = leadKeyProblem(error)
+            // A request made and stopped by the keystore is one of the tries that decide whether the key is called unreadable.
+            if (problem === 'locked') this.#keyLockedAttempt()
+            throw sendFailed(problem ? `lead-key-${problem}` : 'lead-key-unavailable')
+          }
           this.#assertOpen()
           if (generation !== this.#generation || this.#changingKeys) throw new Error('lead-lifecycle-changed')
           if (signal.aborted) throw sendFailed('lead-send-cancelled')
@@ -544,11 +575,16 @@ export class LeadService {
       if (projection && this.#publicProjection?.revision === revision && this.#publicProjection.generation === generation) return
       let key: string | null
       try {
-        // A stored key this build cannot read cannot be compared against, and no child of this host can hold it
-        // either: the thread stays readable, and the person is told to enter the key again.
-        const status = await this.options.broker.leadStatus('anthropic')
+        // A key stored under another protection cannot be compared against, and no child of this host can hold it
+        // either: the thread stays readable, and the person is told to enter the key again. A keystore that did not
+        // release the key just now is different: the key may be in use, so nothing is shown unchecked, and the
+        // refusal says to unlock and try again.
+        const status = await this.#keyStatus(false)
+        if (status.locked) throw publicRefusal('lead-key-locked')
         key = status.configured && status.readable !== false ? await this.options.broker.resolveLead('anthropic') : null
-      } catch { throw publicRefusal('lead-protection-unavailable') }
+      } catch (error) {
+        throw publicRefusal((error as { wireCode?: unknown } | null)?.wireCode === 'lead-key-locked' || leadKeyProblem(error) === 'locked' ? 'lead-key-locked' : 'lead-protection-unavailable')
+      }
       if (generation !== this.#generation) return scan()
       if (key && leadContainsSecret(value, key)) throw publicRefusal('lead-secret-refused')
       if (projection && revision === this.options.journal.state.seq) this.#publicProjection = { revision, generation, clean: true }
@@ -564,9 +600,10 @@ export class LeadService {
     if (!this.#runtimeReported) { this.#runtimeReported = true; this.options.onRuntimeUnavailable?.(choice.reason) }
     return choice.reason
   }
-  async status(provider: 'anthropic') {
+  /** `attempt`: the person is sending or resuming, which counts toward calling a keystore that keeps failing unreadable. */
+  async status(provider: 'anthropic', attempt = false) {
     // Disabled owners can serve window reads and receipts without a child.
-    const status = await this.options.broker.leadStatus(provider)
+    const status: Awaited<ReturnType<CredentialBroker['leadStatus']>> = await this.#keyStatus(attempt)
     const reason = this.#enabled ? await this.#runtimeUnavailable() : null
     return { ...status, ...(reason === null ? {} : { unavailable: 'runtime' as const, unavailableReason: reason.slice(0, LEAD_LIMITS.unavailableReasonChars) }) }
   }
@@ -608,6 +645,7 @@ export class LeadService {
         finally { await this.#release() }
         // A child that could not start for want of a readable key made no request: the caller is told which, by name.
         const problem = leadKeyProblem(error)
+        if (problem === 'locked') this.#keyLockedAttempt()
         throw problem ? publicRefusal(`lead-key-${problem}`) : error
       }
     })
@@ -622,7 +660,7 @@ export class LeadService {
   #changeKey(provider: 'anthropic', write: () => Promise<unknown>, deleting = false): Promise<void> {
     if (provider !== 'anthropic') return Promise.reject(new Error('lead-provider-unsupported'))
     if (this.#closed) return Promise.reject(new Error('lead-closed'))
-    this.#publicProjection = null; this.#lastExit = null; this.#rateLimit = null
+    this.#publicProjection = null; this.#lastExit = null; this.#rateLimit = null; this.#keyLocked = null
     ++this.#generation; ++this.#changingKeys
     return this.#queue(async () => {
       try {

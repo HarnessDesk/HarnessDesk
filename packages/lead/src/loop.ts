@@ -112,9 +112,9 @@ const resultSignature = (contract: string, assertions: readonly LeadAssertionRes
  * A timeout's billing is unknown and a refused key's is nothing; both are in the sentence each wait is shown with.
  */
 const REQUEST_CAUSE_WAITS: Readonly<Record<string, string>> = Object.freeze({
-  'lead-messages-key-missing': 'lead-request-key-missing', 'lead-messages-key-unreadable': 'lead-request-key-unreadable',
+  'lead-messages-key-missing': 'lead-request-key-missing', 'lead-messages-key-unreadable': 'lead-request-key-unreadable', 'lead-messages-key-locked': 'lead-request-key-locked',
   'lead-messages-auth': 'lead-request-key-refused', 'lead-messages-request': 'lead-request-rejected', 'lead-messages-too-long': 'lead-request-too-long',
-  'lead-messages-transient': 'lead-request-provider-error', 'lead-messages-provider-error': 'lead-request-provider-error',
+  'lead-messages-provider-error': 'lead-request-provider-error',
   'lead-messages-unreachable': 'lead-request-unreachable', 'lead-messages-timeout': 'lead-request-timed-out',
 })
 export const leadRequestCauseWait = (result: Pick<LeadMessagesResult, 'reason'>): string | null =>

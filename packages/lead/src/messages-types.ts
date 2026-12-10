@@ -66,10 +66,10 @@ export interface MessagesHttpResponse {
   readonly status: number
   readonly body: string
   readonly retryAfter?: string
-  /** Trusted host evidence, never parsed from model text. Assert 'not-started' only for an
-   * error the provider answered without processing the request (a 4xx, a 529, or a 5xx that
-   * carries the provider's own error and no usage): a rate limit is then retried, anything
-   * else zero-settles as failed. Missing evidence means billing is unknown. */
+  /** Trusted host evidence, never parsed from model text. Assert 'not-started' only for a
+   * 4xx or 529 the provider refused before any processing: a rate limit is then retried,
+   * any other 4xx zero-settles as failed. A 5xx other than 529 is never zero. Missing
+   * evidence means billing is unknown. */
   readonly processing?: 'not-started' | 'unknown'
 }
 export interface MessagesTransport {
@@ -81,8 +81,8 @@ export interface MessagesTransport {
 /**
  * The host's named answers to a provider send it did not complete, and the result reason each one becomes.
  *
- * Every name here proves the request never left the machine (a refused body, a key that is missing or cannot be read
- * here, a lifecycle that changed first, a connection that was never made), so the child settles the reservation at
+ * Every name here proves the request never left the machine (a refused body, a key that is missing, cannot be read
+ * here or was not released by the keystore, a lifecycle that changed first, a connection that was never made), so the child settles the reservation at
  * zero. Anything else, a bare denial included, proves nothing: the request may have been sent, and stays uncertain.
  */
 export const LEAD_PROVIDER_NOT_SENT = Object.freeze({
@@ -91,6 +91,7 @@ export const LEAD_PROVIDER_NOT_SENT = Object.freeze({
   'lead-provider-withheld': 'lead-messages-held',
   'lead-provider-key-missing': 'lead-messages-key-missing',
   'lead-provider-key-unreadable': 'lead-messages-key-unreadable',
+  'lead-provider-key-locked': 'lead-messages-key-locked',
   'lead-provider-unreachable': 'lead-messages-unreachable',
   'lead-completion-stale': 'lead-completion-stale',
 } as const)

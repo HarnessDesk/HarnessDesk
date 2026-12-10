@@ -616,7 +616,8 @@ test('each cause of a failed Lead request is one sentence that says what to do, 
   assert.equal(said('lead-request-key-refused').detail, 'The model service refused the saved model key, so nothing was spent. Enter a working key in Settings › Lead.')
   assert.equal(said('lead-request-rejected').detail, "The model service refused Dex's request, so nothing was spent. Try again, or send it in other words.")
   assert.equal(said('lead-request-too-long').detail, "The conversation is too long for the model, so nothing was spent. Summarise it from Dex's menu, or start a new request.")
-  assert.equal(said('lead-request-provider-error').detail, 'The model service had an error, so nothing was spent. Try again.')
+  assert.equal(said('lead-request-provider-error').detail, "The model service had an error, so this try's cost is unknown and the amount held for it counts against this goal. Try again.")
+  assert.equal(said('lead-request-key-locked').detail, "The computer's keychain did not release the model key, so nothing was sent. Unlock the computer and try again.")
   assert.equal(said('lead-request-unreachable').detail, "This computer couldn't reach the model service, so nothing was sent. Check the connection, then try again.")
   assert.equal(said('lead-request-timed-out').detail, "The model service took too long to answer, so this try's cost is unknown and the amount held for it counts against this goal. Try again.")
   assert.equal(said('lead-request-uncertain').detail, "The request was interrupted before an answer came back, so this try's cost is unknown and the amount held for it counts against this goal. Try again.")
@@ -627,10 +628,11 @@ test('each cause of a failed Lead request is one sentence that says what to do, 
   assert.deepEqual([...protocol.LEAD_KEY_WAITS], ['lead-request-key-missing', 'lead-request-key-unreadable', 'lead-request-key-refused'])
   // The kind of cause, for a surface that marks a failure by kind: one for each named cause, none for the rest.
   assert.deepEqual(Object.fromEntries(protocol.LEAD_REQUEST_FAILURES.flatMap(reason => said(reason).cause ? [[reason.slice(13), said(reason).cause]] : [])), {
-    'key-missing': 'auth', 'key-unreadable': 'auth', 'key-refused': 'auth', unreachable: 'network', 'provider-error': 'provider',
+    'key-missing': 'auth', 'key-unreadable': 'auth', 'key-locked': 'auth', 'key-refused': 'auth', unreachable: 'network', 'provider-error': 'provider',
     'timed-out': 'timeout', 'rate-limited': 'rate-limit', rejected: 'request', 'too-long': 'request' })
   for (const reason of protocol.LEAD_KEY_WAITS) assert.equal(protocol.leadWaitNeedsChange(reason), true, `${reason} offers no Resume`)
-  for (const reason of ['lead-request-provider-error', 'lead-request-unreachable', 'lead-request-timed-out', 'lead-request-rate-limited', 'lead-request-rejected']) assert.equal(protocol.leadWaitNeedsChange(reason), false, `${reason} may be tried again`)
+  // A keystore that did not release the key may release it next time: it keeps Resume, and names no fix.
+  for (const reason of ['lead-request-key-locked', 'lead-request-provider-error', 'lead-request-unreachable', 'lead-request-timed-out', 'lead-request-rate-limited', 'lead-request-rejected']) assert.equal(protocol.leadWaitNeedsChange(reason), false, `${reason} may be tried again`)
 })
 
 test('a rate limit given up on says how long the model service asked to wait, when it said', () => {
@@ -658,6 +660,7 @@ test('the window carries a failure a reader of any age can show: a sentence, and
   assert.equal(unreadable.settings.key.unreadable, true)
   assert.equal(Object.hasOwn(protocol.parseLeadWindowProjection(window).settings.key, 'unreadable'), false)
   assert.ok((protocol.LEAD_CONTROL_REFUSALS as readonly string[]).includes('lead-key-unreadable'))
+  assert.ok((protocol.LEAD_CONTROL_REFUSALS as readonly string[]).includes('lead-key-locked'))
 })
 
 test('a request that did not complete reaches the window as a failure with its code and sentence; other waits carry none', () => {

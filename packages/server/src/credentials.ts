@@ -54,19 +54,27 @@ export interface LeadCredentialStatus {
   readonly configured: boolean
   readonly protection: string
   /**
-   * False when a key is stored and this host cannot read it: another build's keystore item encrypted it, or another
-   * cipher wrote it. Entering the key again fixes it. True whenever there is no key, since nothing is unreadable; a
-   * status without the field (a test's stand-in broker) is read as readable.
+   * False only when a key is stored under another protection than this host's cipher: a blob one cipher wrote means
+   * nothing to another, so entering the key again is the one fix. True whenever there is no key; a status without the
+   * field (a test's stand-in broker) is read as readable.
    */
   readonly readable?: boolean
+  /**
+   * The cipher threw when asked for the key just now: a locked keystore, or one that allows no interaction after
+   * sleep. Nothing is known about the key itself, so this is never remembered: the next call asks again.
+   */
+  readonly locked?: true
 }
-/** Why `resolveLead` has no key to give: none is stored, or the stored one cannot be read here. A code, never a value. */
-export type LeadKeyProblem = 'missing' | 'unreadable'
+/**
+ * Why `resolveLead` has no key to give. `missing`: none is stored. `unreadable`: it was stored under another
+ * protection, which is final. `locked`: the cipher would not decrypt it this time, which may pass. A code, never a value.
+ */
+export type LeadKeyProblem = 'missing' | 'unreadable' | 'locked'
 const leadKeyError = (problem: LeadKeyProblem, message: string) => Object.assign(new Error(message), { leadKey: problem })
 /** The problem a `resolveLead` rejection names, or null for any other failure (the cipher is absent, the store is broken). */
 export const leadKeyProblem = (error: unknown): LeadKeyProblem | null => {
   const problem = (error as { leadKey?: unknown } | null)?.leadKey
-  return problem === 'missing' || problem === 'unreadable' ? problem : null
+  return problem === 'missing' || problem === 'unreadable' || problem === 'locked' ? problem : null
 }
 
 export interface CredentialInfo {
@@ -210,15 +218,25 @@ export class CredentialBroker {
   async leadStatus(provider: LeadCredentialProvider): Promise<LeadCredentialStatus> {
     this.#leadProvider(provider)
     const entry = [...(await this.#load()).values()].find(one => one.writer === 'lead' && one.provider === provider)
-    return { configured: entry !== undefined, protection: entry?.protection ?? this.#cipher.protection, readable: entry === undefined || this.#leadReadable(entry) }
+    const problem = entry === undefined ? null : this.#leadProblem(entry)
+    return { configured: entry !== undefined, protection: entry?.protection ?? this.#cipher.protection, readable: problem !== 'unreadable', ...(problem === 'locked' ? { locked: true as const } : {}) }
   }
 
-  /** Whether this host can read a stored Lead key, decided once per stored entry: a status read never decrypts twice. */
-  readonly #leadRead = new WeakMap<StoredEntry, boolean>()
-  #leadReadable(entry: StoredEntry): boolean {
-    let readable = this.#leadRead.get(entry)
-    if (readable === undefined) { readable = !!this.#read(entry); this.#leadRead.set(entry, readable) }
-    return readable
+  /** Entries this host has decrypted. Only success is remembered: a failure is asked about again on the next call. */
+  readonly #leadDecrypted = new WeakSet<StoredEntry>()
+  /** A stored Lead key as its value, or why it cannot be had: written under another protection, or not released now. */
+  #leadValue(entry: StoredEntry): { readonly value: string } | { readonly problem: 'unreadable' | 'locked' } {
+    if ((entry.protection ?? plainCipher.protection) !== this.#cipher.protection) { this.#read(entry); return { problem: 'unreadable' } }
+    let value: string
+    try { value = this.#cipher.decrypt(Buffer.from(entry.blob, 'base64')) } catch { return { problem: 'locked' } }
+    if (!value) return { problem: 'locked' }
+    this.#leadDecrypted.add(entry)
+    return { value }
+  }
+  #leadProblem(entry: StoredEntry): 'unreadable' | 'locked' | null {
+    if (this.#leadDecrypted.has(entry)) return null
+    const read = this.#leadValue(entry)
+    return 'problem' in read ? read.problem : null
   }
 
   /** The service stops its old child before calling either provider mutation. */
@@ -255,9 +273,11 @@ export class CredentialBroker {
     this.#leadProtection()
     const entry = [...(await this.#load()).values()].find(one => one.writer === 'lead' && one.provider === provider)
     if (!entry) throw leadKeyError('missing', 'No Lead key is configured for this provider.')
-    const value = this.#read(entry)
-    if (!value) throw leadKeyError('unreadable', 'Lead provider key is unavailable. Enter it again with the current protection.')
-    return value
+    const read = this.#leadValue(entry)
+    if ('value' in read) return read.value
+    throw read.problem === 'unreadable'
+      ? leadKeyError('unreadable', 'Lead provider key is unavailable. Enter it again with the current protection.')
+      : leadKeyError('locked', 'Lead provider key is unavailable. The keystore did not release it.')
   }
 
   /**

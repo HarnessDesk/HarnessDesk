@@ -285,7 +285,8 @@ export class LeadControls {
     return this.#resumable(state, true) ? 'resume' : null
   }
   #publicFailure(error: unknown): never {
-    throw leadRefusal((error as { wireCode?: unknown })?.wireCode === 'lead-protection-unavailable' ? 'lead-protection-unavailable' : 'lead-secret-refused')
+    const code = (error as { wireCode?: unknown })?.wireCode
+    throw leadRefusal(code === 'lead-protection-unavailable' || code === 'lead-key-locked' ? code : 'lead-secret-refused')
   }
   #unanswered(): boolean {
     const state = this.options.journal.state
@@ -354,12 +355,14 @@ export class LeadControls {
     if (['accepted', 'declined', 'stopped'].includes(journal.state.phase) && !newGoal) throw leadRefusal('lead-thread-closed')
     if (this.#inFlight()) throw leadRefusal('lead-request-in-flight')
     let configured: boolean
-    const status = await service.status('anthropic').catch(() => { throw leadRefusal('lead-protection-unavailable') })
+    const status = await service.status('anthropic', !origin).catch(() => { throw leadRefusal('lead-protection-unavailable') })
     if (status.unavailable) throw leadRefusal('lead-runtime-unsupported')
     configured = status.configured
     if (!configured) throw leadRefusal('lead-key-missing')
     // A key this build cannot read sends nothing either: say so now, where the person can act, never after a request.
     if (status.readable === false) throw leadRefusal('lead-key-unreadable')
+    // A keystore that did not release the key this time may release it the next: unlock and try again, never enter it again.
+    if (status.locked) throw leadRefusal('lead-key-locked')
     try { await service.assertPublic(input) } catch (error) { this.#publicFailure(error) }
     if (origin && !idle()) throw leadRefusal('lead-request-in-flight')
     // Record terminal host observations before the new message, so an earlier
@@ -553,7 +556,7 @@ export class LeadControls {
       // this catch runs); a generic failure never overwrites it, whichever order the two arrive in.
       // A child that could not start for want of a key is that cause, by name, never a generic failed request.
       const code = (failure as { wireCode?: unknown } | null)?.wireCode
-      const reason = code === 'lead-key-missing' ? 'lead-request-key-missing' : code === 'lead-key-unreadable' ? 'lead-request-key-unreadable' : 'lead-request-failed'
+      const reason = code === 'lead-key-missing' ? 'lead-request-key-missing' : code === 'lead-key-unreadable' ? 'lead-request-key-unreadable' : code === 'lead-key-locked' ? 'lead-request-key-locked' : 'lead-request-failed'
       if (!['accepted', 'declined', 'stopped'].includes(journal.state.phase) && !['lead-child-exited-again', 'lead-worker-completion-unconfirmed'].includes(journal.state.managementReason ?? '')) await journal.setManagementPhase('waiting-for-user', reason)
       if (journal.state.seq === revision) await journal.settingsChanged()
     }
@@ -759,6 +762,7 @@ export class LeadControls {
     const status = await service.status('anthropic')
     if (!status.configured || status.unavailable) throw leadRefusal('lead-key-missing')
     if (status.readable === false) throw leadRefusal('lead-key-unreadable')
+    if (status.locked) throw leadRefusal('lead-key-locked')
     if (canBeginLeadGoal(journal.state)) {
       try { await this.options.stopRequest?.() } catch { throw leadRefusal('lead-repeat-cleanup-pending') }
       if (this.#continuation) await this.#continuation
@@ -894,7 +898,10 @@ export class LeadControls {
     // Resuming without a key the desk can use would only fail the same way: the reason comes back at once, nothing
     // is recorded, and the wait stands as it was.
     if (!status.configured) throw leadRefusal('lead-key-missing')
-    if (status.readable === false) throw leadRefusal('lead-key-unreadable')
+    // This press is one of the person's tries: asked again, and counted, here.
+    const now = await this.options.service.status('anthropic', true)
+    if (now.readable === false) throw leadRefusal('lead-key-unreadable')
+    if (now.locked) throw leadRefusal('lead-key-locked')
     await this.#commitRequest(committed => this.options.journal.resume(parsed.expectedRevision, this.#unanswered(), committed), false, reason, false)
     return this.#projection()
   }) }

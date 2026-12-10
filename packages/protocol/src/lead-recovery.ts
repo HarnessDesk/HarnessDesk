@@ -43,10 +43,13 @@ export const LEAD_REQUEST_FAILURE_TEXT = {
   // One cause, one sentence, and what to do. The words name no provider: a surface that shows one takes it from data.
   'lead-request-key-missing': '{label} has no model key, so nothing was sent. Add a model key in Settings › Lead.',
   'lead-request-key-unreadable': "This computer can't read the saved model key, so nothing was sent. Enter it again in Settings › Lead.",
+  // The keystore would not hand the key over just now (locked, or asleep): the key itself may be fine, so this one may be tried again.
+  'lead-request-key-locked': "The computer's keychain did not release the model key, so nothing was sent. Unlock the computer and try again.",
   'lead-request-key-refused': 'The model service refused the saved model key, so nothing was spent. Enter a working key in Settings › Lead.',
   'lead-request-rejected': "The model service refused {label}'s request, so nothing was spent. Try again, or send it in other words.",
   'lead-request-too-long': "The conversation is too long for the model, so nothing was spent. Summarise it from {label}'s menu, or start a new request.",
-  'lead-request-provider-error': 'The model service had an error, so nothing was spent. Try again.',
+  // A server error can follow a request the model service ran, so its cost is never called nothing.
+  'lead-request-provider-error': "The model service had an error, so this try's cost is unknown and the amount held for it counts against this goal. Try again.",
   'lead-request-unreachable': "This computer couldn't reach the model service, so nothing was sent. Check the connection, then try again.",
   'lead-request-timed-out': "The model service took too long to answer, so this try's cost is unknown and the amount held for it counts against this goal. Try again.",
 } as const
@@ -75,7 +78,7 @@ export interface LeadRequestFailure {
 export const LEAD_REQUEST_CAUSES = ['auth', 'network', 'provider', 'timeout', 'rate-limit', 'request'] as const
 export type LeadRequestCause = typeof LEAD_REQUEST_CAUSES[number]
 const REQUEST_CAUSES: Readonly<Partial<Record<LeadRequestFailureReason, LeadRequestCause>>> = {
-  'lead-request-key-missing': 'auth', 'lead-request-key-unreadable': 'auth', 'lead-request-key-refused': 'auth',
+  'lead-request-key-missing': 'auth', 'lead-request-key-unreadable': 'auth', 'lead-request-key-locked': 'auth', 'lead-request-key-refused': 'auth',
   'lead-request-unreachable': 'network', 'lead-request-provider-error': 'provider', 'lead-request-timed-out': 'timeout',
   'lead-request-rate-limited': 'rate-limit', 'lead-request-rejected': 'request', 'lead-request-too-long': 'request',
 }

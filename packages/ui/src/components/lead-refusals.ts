@@ -13,6 +13,7 @@ export const REFUSALS: Record<LeadControlRefusal, string> = {
   'lead-card-too-large': 'This request is too large to display safely.', 'lead-projection-failed': 'The Lead could not be read. Try again.',
   'lead-key-missing': 'Add a model key in Settings › Lead to continue.',
   'lead-key-unreadable': "This computer can't read the saved model key. Enter it again in Settings › Lead.",
+  'lead-key-locked': "The computer's keychain did not release the key. Unlock the computer and try again.",
   'lead-secret-in-thread': 'This key already appears in the thread. Use a different key.',
   'lead-chat-effect-uncertain': 'The chat operation may have started. Inspect that chat on the desk, then choose Start new request before sending your next message.',
   'lead-thread-closed': 'This Lead thread has finished.', 'lead-steer-unavailable': 'No worker is in a turn to steer right now.', 'lead-budget-stopped': 'This goal has used its allowance. Stop it to begin a new one.',

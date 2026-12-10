@@ -756,6 +756,37 @@ test('a key this build cannot read refuses a send and a Resume at once, by name,
   await assert.rejects(missing.controls.resume({ expectedRevision: missing.journal.state.seq }), code('lead-key-missing'))
 })
 
+// A locked keychain after sleep makes one decrypt throw. That is not a key to enter again: the person unlocks and retries.
+test('a keychain that did not release the key refuses a send and a Resume by that name, records nothing, and works once it does', async () => {
+  let locked = true, attempts = 0
+  const s = await rig({ configured: true, service: { async status(_provider: string, attempt = false) { if (attempt && locked) attempts++; return { configured: true, protection: 'synthetic cipher', ...(locked ? { locked: true } : {}) } } } })
+  await assert.rejects(s.controls.send({ idempotencyKey: 'locked', text: 'Inspect' }), code('lead-key-locked'))
+  assert.equal(s.sends.length, 0); assert.equal(s.journal.state.messages.length, 0)
+  assert.equal(attempts, 1, 'the send is one of the person\'s tries')
+  assert.equal((await s.controls.readThread()).settings.key.unreadable, undefined, 'the key is not called unreadable')
+  await s.journal.setManagementPhase('waiting-for-user', 'lead-request-key-locked')
+  const wait = await s.controls.readThread()
+  assert.equal(wait.wayOut, 'resume', 'trying again can work')
+  assert.deepEqual(wait.failure, { reason: 'lead-request-key-locked', cause: 'auth', detail: "The computer's keychain did not release the model key, so nothing was sent. Unlock the computer and try again." })
+  const before = s.journal.state.seq
+  await assert.rejects(s.controls.resume({ expectedRevision: before }), code('lead-key-locked'))
+  assert.equal(s.journal.state.seq, before); assert.equal(attempts, 2); assert.equal(s.sends.length, 0)
+  // Reads are not tries.
+  await s.controls.readThread(); assert.equal(attempts, 2)
+  // Unlocked: the same Resume goes through, with nothing entered again.
+  locked = false
+  await s.controls.resume({ expectedRevision: s.journal.state.seq }); await s.controls.idle()
+  assert.equal(s.sends.length, 1)
+  // A window whose scan met the locked keychain says so too, never that key storage is unavailable.
+  const scan = await rig({ configured: true, service: { assertPublic: async () => { throw Object.assign(new Error('x'), { wireCode: 'lead-key-locked' }) } } })
+  await assert.rejects(scan.controls.readThread(), code('lead-key-locked'))
+  // A Lead that could not start for it waits under that cause, and may be resumed.
+  const start = await rig({ configured: true, service: { async send() { throw Object.assign(new Error('lead-key-locked'), { wireCode: 'lead-key-locked' }) } } })
+  await start.controls.send({ idempotencyKey: 'start', text: 'Inspect' }); await start.controls.idle()
+  const parked = await start.controls.readThread()
+  assert.equal(parked.waitReason, 'lead-request-key-locked'); assert.equal(parked.wayOut, 'resume'); assert.equal(parked.failure?.fix, undefined)
+})
+
 test('a Lead that cannot start for want of a key waits under that cause, with the key as the fix and no Resume', async () => {
   for (const [wireCode, reason, words] of [
     ['lead-key-unreadable', 'lead-request-key-unreadable', "This computer can't read the saved model key, so nothing was sent. Enter it again in Settings › Lead."],
@@ -782,7 +813,7 @@ test('a Lead that cannot start for want of a key waits under that cause, with th
 test('every named cause reaches the window as a failure with its sentence; only a key problem withholds Resume', async () => {
   for (const [reason, resume] of [
     ['lead-request-key-missing', false], ['lead-request-key-unreadable', false], ['lead-request-key-refused', false],
-    ['lead-request-rejected', true], ['lead-request-too-long', true], ['lead-request-provider-error', true],
+    ['lead-request-key-locked', true], ['lead-request-rejected', true], ['lead-request-too-long', true], ['lead-request-provider-error', true],
     ['lead-request-unreachable', true], ['lead-request-timed-out', true], ['lead-request-rate-limited', true], ['lead-request-uncertain', true],
   ] as const) {
     const s = await rig({ configured: true })
