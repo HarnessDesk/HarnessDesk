@@ -1,11 +1,11 @@
-import { LEAD_LIMITS, LEAD_STEP_REPLYING, LEAD_STEP_THINKING, LEAD_STEP_WORKING, leadStepWords, type LeadAcceptanceContract, type LeadPermissionPolicy, type LeadProject, type LeadControlRefusal, type LeadPresence } from '@harnessdesk/protocol'
+import { LEAD_LIMITS, LEAD_STEP_REPLYING, LEAD_STEP_THINKING, LEAD_STEP_WORKING, leadRateLimitStep, leadStepWords, type LeadAcceptanceContract, type LeadRateLimitFacts, type LeadPermissionPolicy, type LeadProject, type LeadControlRefusal, type LeadPresence } from '@harnessdesk/protocol'
 import type { LeadAcceptanceEvidence, LeadJournal, LeadMessagesRequest, LeadMessagesResult, LeadPermissionCall, LeadResolvedTool, LeadSeatChoices, MessagesPrice, MessagesUsage, MessagesTransport, MessagesHttpResponse, LeadWithheldPiece } from '@harnessdesk/lead'
-import { LEAD_MESSAGES_DEFAULTS, leadRememberLines, parseLeadMessagesBody, resolveLeadChatCall } from '@harnessdesk/lead'
+import { LEAD_MESSAGES_DEFAULTS, LEAD_PROVIDER_TIMEOUT, leadRateLimitWait, leadRememberLines, leadRetryAfterMs, parseLeadMessagesBody, resolveLeadChatCall, type LeadProviderNotSent } from '@harnessdesk/lead'
 import { LeadSupervisor, chooseLeadRuntime, hostLeadRuntime, type LeadRuntime, type LeadRuntimeProber, type LeadSupervisorOptions } from '@harnessdesk/lead/supervisor'
-import type { CredentialBroker } from '../credentials.js'
+import { leadKeyProblem, type CredentialBroker } from '../credentials.js'
 import type { ClientDoor } from '../client-door.js'
 import type { LeadAdmission } from './admission.js'
-import { leadProviderTransport } from './provider-transport.js'
+import { leadProviderProcessing, leadProviderTransport } from './provider-transport.js'
 import { loadLeadProjectPolicy } from './project-policy.js'
 import { admitLeadCard } from './projection.js'
 import { leadContainsSecret, leadMessagesContainSecret } from './secrets.js'
@@ -18,6 +18,27 @@ export interface LeadRequestRefusal { readonly requestId: string; readonly guard
 /** A request the child built with parts withheld: where and how many, by kind. Like a refusal, it never carries content. */
 export interface LeadRequestWithheld { readonly requestId: string; readonly bodyBytes: number; readonly reservedTokens: number; readonly withheld: readonly LeadWithheldPiece[] }
 const refusedBy = (guard: LeadRequestGuard) => Object.assign(new Error('lead-provider-refused'), { leadRequestGuard: guard })
+/**
+ * One Lead request that failed, for the host log: how far it got and why, as static names. `before-send` is a request
+ * this host never handed to the transport, `transport` one handed over with no usable answer, `provider` one the model
+ * service answered with an error. `spent` is `nothing` when the host can
+ * prove the request never left or was refused before any processing, and `unknown` otherwise. Never the key, the body
+ * or a provider's words.
+ */
+export type LeadRequestStage = 'before-send' | 'transport' | 'provider'
+export interface LeadRequestFailed { readonly requestId: string; readonly stage: LeadRequestStage; readonly reason: string; readonly spent: 'nothing' | 'unknown'; readonly status?: number }
+/** A provider send that failed for a cause this host can name. The message stays the one bare code a caller may see. */
+const sendFailed = (code: string) => Object.assign(new Error('lead-provider-failed'), { leadFailure: code })
+/** Causes that stop a send before the transport without touching its reservation: the child settles it at zero. */
+const NOT_SENT: Readonly<Record<string, LeadProviderNotSent>> = Object.freeze({
+  'lead-key-missing': 'lead-provider-key-missing', 'lead-key-unreadable': 'lead-provider-key-unreadable', 'lead-key-unavailable': 'lead-provider-not-sent',
+  'lead-lifecycle-changed': 'lead-provider-not-sent', 'lead-closed': 'lead-provider-not-sent', 'lead-disabled': 'lead-provider-not-sent',
+  'lead-cleanup-pending': 'lead-provider-not-sent', 'lead-send-cancelled': 'lead-provider-not-sent', 'lead-provider-unreachable': 'lead-provider-unreachable',
+})
+const failureCode = (error: unknown): string => {
+  const named = (error as { leadFailure?: unknown } | null)?.leadFailure, message = (error as { message?: unknown } | null)?.message
+  return typeof named === 'string' ? named : typeof message === 'string' && /^lead-[a-z-]{1,60}$/.test(message) ? message : 'lead-provider-failed'
+}
 
 export interface LeadProcess {
   readonly live: boolean
@@ -48,6 +69,8 @@ export interface LeadServiceOptions {
   readonly onRuntimeUnavailable?: (reason: string) => void
   /** Told once for each request refused before it was sent: which check, the request id and the sizes, never content. */
   readonly onRequestRefused?: (refusal: LeadRequestRefusal) => void
+  /** Told once for each request that failed any other way: the stage it reached and a reason code, never content. */
+  readonly onRequestFailed?: (failure: LeadRequestFailed) => void
   readonly onRequestWithheld?: (report: LeadRequestWithheld) => void
   readonly journal: LeadJournal
   readonly project: LeadProject
@@ -97,6 +120,16 @@ export class LeadService {
   #step: string | null = null
   /** The current step in plain words while a request runs; null when none does. */
   get step(): string | null { return this.#requestInFlight ? this.#step ?? LEAD_STEP_THINKING : null }
+  // The step is the wait the model service asked for, until the request is sent again.
+  #rateLimitStep = false
+  // How many rate-limit answers each open request has had, so the host knows the one the child gives up on.
+  readonly #rateLimited = new Map<string, number>()
+  #rateLimit: LeadRateLimitFacts | null = null
+  /** The wait the model service asked for when the Lead last gave up on a rate limit, until a request is answered. */
+  get rateLimit(): LeadRateLimitFacts | null { return this.#rateLimit }
+  #requestFailed(failure: LeadRequestFailed): void {
+    try { this.options.onRequestFailed?.(failure) } catch { /* A log never owns the request. */ }
+  }
   get requestInFlight(): boolean { return this.#requestInFlight }
   /** Host dispatches, including accepted queued work, must observe lifecycle revocation immediately. */
   get managementAvailable(): boolean { return this.options.available?.() !== false && this.#enabled && !this.#closed && !this.#changingKeys && !this.#cleanupFailed }
@@ -108,7 +141,7 @@ export class LeadService {
     const next = busy && !this.#closed
     if (this.#requestInFlight === next) return
     this.#requestInFlight = next
-    this.#step = null
+    this.#step = null; this.#rateLimitStep = false
     if (!next) this.#activeTools.clear()
     // Activity outlives an individual send response; give its projection a fresh
     // revision without deriving liveness from durable billing reservations.
@@ -120,6 +153,9 @@ export class LeadService {
   #changingKeys = 0
   readonly #providerSends = new Set<string>()
   readonly #reservedHere = new Set<string>()
+  // Requests this host handed to the transport in this lifetime. One reserved here and never handed over was never
+  // sent: recovery settles it at zero instead of writing its reservation off.
+  readonly #handed = new Set<string>()
   // Final admission is synchronous; the journal's durable settlement may still
   // be queued when the next child frame arrives. Request ids cannot be reused.
   readonly #providerFinalized = new Set<string>()
@@ -216,11 +252,14 @@ export class LeadService {
       },
       committedBudgetEvent: event => {
         if (event.type === 'reserve') this.#reservedHere.add(event.requestId)
-        else if (event.type === 'settle' || event.type === 'write-off') this.#reservedHere.delete(event.requestId)
+        else if (event.type === 'settle' || event.type === 'write-off') { this.#reservedHere.delete(event.requestId); this.#handed.delete(event.requestId); this.#rateLimited.delete(event.requestId) }
       },
       providerSend: async (requestId, body, signal, withheld) => {
         let admitted = false, reservedTokens: number | null = null
+        // How far this send got. Nothing has left the machine before `transport`.
+        let stage: LeadRequestStage = 'before-send'
         const bodyBytes = Buffer.byteLength(body)
+        const logId = /^[A-Za-z0-9._:/-]{1,100}$/.test(requestId) ? requestId : 'invalid'
         try {
           this.#assertOpen()
           if (this.#changingKeys) throw new Error('lead-lifecycle-changed')
@@ -231,7 +270,7 @@ export class LeadService {
           if (Buffer.byteLength(body) > 1_048_576) throw refusedBy('size')
           const budget = options.journal.state.budget
           const request = budget?.requests.find(item => item.reservation.requestId === requestId)
-          if (!request || request.uncertain || this.#providerUsage.get(requestId) === null || this.#providerFinalized.has(requestId) || budget?.settled.some(item => item.id === requestId)) throw new Error('lead-provider-failed')
+          if (!request || request.uncertain || this.#providerUsage.get(requestId) === null || this.#providerFinalized.has(requestId) || budget?.settled.some(item => item.id === requestId)) throw sendFailed('lead-reservation-not-open')
           const reservation = request.reservation
           reservedTokens = reservation.inputTokens
           // Reported once, for a request this host reserved: the child sends its counts with the first send only.
@@ -239,37 +278,57 @@ export class LeadService {
           if (payload.model !== (options.model ?? LEAD_MESSAGES_DEFAULTS.model)) throw refusedBy('model')
           if (payload.max_tokens > reservation.maxOutputTokens) throw refusedBy('max-tokens')
           if (Buffer.byteLength(body) + 1024 > reservation.inputTokens) throw refusedBy('size')
-          if (this.#providerSends.has(requestId) || this.#providerSends.size >= 2) throw new Error('lead-provider-failed')
+          if (this.#providerSends.has(requestId) || this.#providerSends.size >= 2) throw sendFailed('lead-send-busy')
           // Hold the slot across key resolution and transport; retries may reuse it only after settlement of this send.
           this.#providerSends.add(requestId); admitted = true
-          const key = await options.broker.resolveLead('anthropic')
+          // A key that is missing, or that this build cannot decrypt, is a named cause: the request was never made.
+          let key: string
+          try { key = await options.broker.resolveLead('anthropic') }
+          catch (error) { const problem = leadKeyProblem(error); throw sendFailed(problem ? `lead-key-${problem}` : 'lead-key-unavailable') }
           this.#assertOpen()
           if (generation !== this.#generation || this.#changingKeys) throw new Error('lead-lifecycle-changed')
-          if (signal.aborted) throw new Error('lead-provider-failed')
+          if (signal.aborted) throw sendFailed('lead-send-cancelled')
           if (reservation.workerCompletions && !options.currentWorkerCompletions?.(reservation.workerCompletions)) throw refusedBy('worker-completion')
           if (leadMessagesContainSecret(payload, key)) throw refusedBy('credential')
-          const previousUsage = this.#providerUsage.get(requestId)
-          this.#providerUsage.set(requestId, null)
+          const previousUsage = this.#providerUsage.get(requestId), handedBefore = this.#handed.has(requestId)
+          this.#providerUsage.set(requestId, null); this.#handed.add(requestId)
+          // The wait the model service asked for is over: the step is the model's again.
+          if (this.#rateLimitStep) { this.#rateLimitStep = false; this.#step = null; void options.journal.settingsChanged().catch(() => {}) }
+          stage = 'transport'
+          const deadline = AbortSignal.timeout(30_000)
           const response = await (options.messagesTransport ?? leadProviderTransport).send({
             requestId, origin: 'https://api.anthropic.com', path: '/v1/messages', method: 'POST', body,
             headers: { 'content-type': 'application/json', 'anthropic-version': '2023-06-01', 'x-api-key': key },
-            maxResponseBytes: 1_048_576, signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
+            maxResponseBytes: 1_048_576, signal: AbortSignal.any([signal, deadline]),
+          }).catch((error: unknown) => {
+            const kind = (error as { leadTransport?: unknown } | null)?.leadTransport
+            if (kind === 'unreachable') {
+              // No connection was made, so no request left: the reservation stands as it did before this send.
+              if (previousUsage === undefined) this.#providerUsage.delete(requestId); else this.#providerUsage.set(requestId, previousUsage)
+              if (!handedBefore) this.#handed.delete(requestId)
+              throw sendFailed('lead-provider-unreachable')
+            }
+            throw sendFailed(kind === 'timeout' || deadline.aborted && !signal.aborted ? 'lead-provider-timeout' : 'lead-transport-failed')
           })
           if (typeof response.body !== 'string' || Buffer.byteLength(response.body) > 1_048_576 ||
             !Number.isSafeInteger(response.status) || response.status < 100 || response.status > 599 ||
             response.retryAfter !== undefined && (typeof response.retryAfter !== 'string' || response.retryAfter.length > 128) ||
-            response.processing !== undefined && !['unknown', 'not-started'].includes(response.processing)) throw new Error('lead-provider-failed')
+            response.processing !== undefined && !['unknown', 'not-started'].includes(response.processing)) throw sendFailed('lead-response-invalid')
+          let decoded: unknown
+          try { decoded = JSON.parse(response.body) } catch { /* Non-JSON errors still pass the literal scan. */ }
+          // An error the model service answered with its own error and no usage was not processed, whichever transport
+          // carried it: the child settles it at zero. A transport that says the billing is unknown is believed.
+          const processing = response.processing ?? leadProviderProcessing(response.status, decoded)
           const result: MessagesHttpResponse = { status: response.status, body: response.body,
             ...(response.retryAfter === undefined ? {} : { retryAfter: response.retryAfter }),
-            ...(response.processing === undefined ? {} : { processing: response.processing }) }
+            ...(processing === undefined ? {} : { processing }) }
           const scan = (value: unknown): void => {
-            if (typeof value === 'string' && value.includes(key)) throw new Error('lead-provider-failed')
+            if (typeof value === 'string' && value.includes(key)) throw sendFailed('lead-response-refused')
             if (value !== null && typeof value === 'object') for (const [name, child] of Object.entries(value)) { scan(name); scan(child) }
           }
           scan(result)
-          let decoded: unknown
-          try { decoded = JSON.parse(response.body) } catch { /* Non-JSON errors still pass the literal scan. */ }
           scan(decoded)
+          stage = 'provider'
           // A provider answer, whatever its status, proves the child got past every step before the request: the count of repeated exits starts over.
           this.#lastExit = null
           if (this.#providerFinalized.has(requestId)) return result
@@ -279,7 +338,7 @@ export class LeadService {
             const usage = rawUsage !== null && typeof rawUsage === 'object' && !Array.isArray(rawUsage) ? rawUsage as Record<string, unknown> : null
             const count = (name: string, optional = false): number => {
               const value = usage?.[name] ?? (optional && usage?.[name] === undefined ? 0 : NaN)
-              if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0 || value > 100_000_000) throw new Error('lead-provider-failed')
+              if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0 || value > 100_000_000) throw sendFailed('lead-response-usage')
               return value
             }
             const used: MessagesUsage = { inputTokens: count('input_tokens'), outputTokens: count('output_tokens'),
@@ -288,20 +347,47 @@ export class LeadService {
               inputTokens: (previousUsage?.inputTokens ?? 0) + used.inputTokens, outputTokens: (previousUsage?.outputTokens ?? 0) + used.outputTokens,
               cacheReadTokens: (previousUsage?.cacheReadTokens ?? 0) + used.cacheReadTokens, cacheWriteTokens: (previousUsage?.cacheWriteTokens ?? 0) + used.cacheWriteTokens,
             })
-          } else if (response.processing === 'not-started') {
+            this.#rateLimit = null
+            return result
+          }
+          if (processing === 'not-started') {
             if (previousUsage === undefined) this.#providerUsage.delete(requestId)
             else this.#providerUsage.set(requestId, previousUsage)
           }
+          if ((response.status === 429 || response.status === 529) && processing === 'not-started') {
+            // The child's own rule, read here: a wait it will sit out is named as the step, and one it gives up on
+            // is logged once, with the wait the model service asked for kept for the person.
+            const retry = this.#rateLimited.get(requestId) ?? 0, now = Date.now()
+            const wait = leadRateLimitWait(retry, response.retryAfter, now)
+            if (wait !== null) {
+              this.#rateLimited.set(requestId, retry + 1)
+              if (wait > 0 && this.#requestInFlight) { this.#rateLimitStep = true; this.#step = leadRateLimitStep(wait); void options.journal.settingsChanged().catch(() => {}) }
+              return result
+            }
+            const asked = leadRetryAfterMs(response.retryAfter, now)
+            this.#rateLimit = asked === null ? null : { retryAt: now + asked, waitMs: asked }
+            this.#requestFailed({ requestId: logId, stage, reason: 'lead-provider-rate-limit', spent: 'nothing', status: response.status })
+            return result
+          }
+          this.#requestFailed({ requestId: logId, stage, reason: 'lead-provider-http-error', spent: processing === 'not-started' ? 'nothing' : 'unknown', status: response.status })
           return result
         } catch (error) {
           // Refused by name and never handed to the transport: the child settles it at zero rather than writing it off.
           const guard = (error as { leadRequestGuard?: LeadRequestGuard }).leadRequestGuard
           const open = options.journal.state.budget?.requests.some(item => item.reservation.requestId === requestId && !item.uncertain)
-          if (guard && open && this.#reservedHere.has(requestId) && !this.#providerFinalized.has(requestId) && this.#providerUsage.get(requestId) !== null) {
-            options.onRequestRefused?.({ requestId: /^[A-Za-z0-9._:/-]{1,100}$/.test(requestId) ? requestId : 'invalid', guard, bodyBytes, reservedTokens })
+          const settleable = open && this.#reservedHere.has(requestId) && !this.#providerFinalized.has(requestId) && this.#providerUsage.get(requestId) !== null
+          if (guard && settleable) {
+            options.onRequestRefused?.({ requestId: logId, guard, bodyBytes, reservedTokens })
             throw Object.assign(new Error('lead-provider-refused'), { leadRequestRefused: guard })
           }
-          throw new Error('lead-provider-failed')
+          // Any other failure is logged once, by its stage and a code. One this host can prove never left (the key, the
+          // lifecycle, a connection never made) is named to the child, which settles it at zero; a timeout is named
+          // too, so the wait says so, and stays uncertain. Everything else is the bare failure it always was.
+          const code = guard ? `lead-refused-${guard}` : failureCode(error)
+          const notSent = settleable && !guard && (stage === 'before-send' || code === 'lead-provider-unreachable') && Object.hasOwn(NOT_SENT, code) ? NOT_SENT[code]! : null
+          this.#requestFailed({ requestId: logId, stage, reason: code, spent: stage === 'before-send' || code === 'lead-provider-unreachable' ? 'nothing' : 'unknown' })
+          const reply = notSent ?? (code === 'lead-provider-timeout' ? LEAD_PROVIDER_TIMEOUT : null)
+          throw Object.assign(new Error('lead-provider-failed'), reply ? { leadProviderReply: reply } : {})
         }
         finally { if (admitted) this.#providerSends.delete(requestId) }
       },
@@ -362,8 +448,13 @@ export class LeadService {
   async #recoverRequests(): Promise<void> {
     for (const request of this.options.journal.state.budget?.requests ?? []) {
       const requestId = request.reservation.requestId, usage = this.#providerUsage.get(requestId)
+      // Reserved by this host and never handed to its transport: nothing was sent, so nothing is written off. Any
+      // worker completions it carried were not delivered either, and are owed again.
+      const neverSent = this.#reservedHere.has(requestId) && !this.#handed.has(requestId) && !this.#providerUsage.has(requestId) && !this.#providerFinalized.has(requestId) && !request.uncertain
       this.#providerFinalized.add(requestId)
       if (usage) await this.options.journal.updateBudget({ version: 1, type: 'settle', now: this.options.journal.state.budget!.now, requestId, ...usage })
+      else if (neverSent) await this.options.journal.updateBudget({ version: 1, type: 'settle', now: this.options.journal.state.budget!.now, requestId,
+        ...(request.reservation.workerCompletions?.length ? { workerCompletionsUnsent: true as const } : {}), inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 })
       else {
         const { journal } = this.options
         if (request.reservation.workerCompletions?.length && !journal.state.budget?.stop &&
@@ -374,7 +465,7 @@ export class LeadService {
         await this.options.journal.updateBudget({ version: 1, type: 'write-off', now: this.options.journal.state.budget!.now, requestId })
       }
       this.#providerUsage.delete(requestId)
-      this.#reservedHere.delete(requestId)
+      this.#reservedHere.delete(requestId); this.#handed.delete(requestId); this.#rateLimited.delete(requestId)
     }
   }
   async #release(): Promise<void> {
@@ -453,7 +544,10 @@ export class LeadService {
       if (projection && this.#publicProjection?.revision === revision && this.#publicProjection.generation === generation) return
       let key: string | null
       try {
-        key = (await this.options.broker.leadStatus('anthropic')).configured ? await this.options.broker.resolveLead('anthropic') : null
+        // A stored key this build cannot read cannot be compared against, and no child of this host can hold it
+        // either: the thread stays readable, and the person is told to enter the key again.
+        const status = await this.options.broker.leadStatus('anthropic')
+        key = status.configured && status.readable !== false ? await this.options.broker.resolveLead('anthropic') : null
       } catch { throw publicRefusal('lead-protection-unavailable') }
       if (generation !== this.#generation) return scan()
       if (key && leadContainsSecret(value, key)) throw publicRefusal('lead-secret-refused')
@@ -478,7 +572,7 @@ export class LeadService {
   }
   setEnabled(enabled: boolean): Promise<void> {
     if (this.#closed) return Promise.reject(new Error('lead-closed'))
-    this.#enabled = enabled; this.#lastExit = null
+    this.#enabled = enabled; this.#lastExit = null; this.#rateLimit = null
     if (!enabled) this.options.onManagementStopped?.('lead-disabled')
     const generation = ++this.#generation
     return this.#queue(async () => {
@@ -512,7 +606,9 @@ export class LeadService {
         try { await this.#supervisor.stop('startup-failed') }
         catch { this.#cleanupFailed = true }
         finally { await this.#release() }
-        throw error
+        // A child that could not start for want of a readable key made no request: the caller is told which, by name.
+        const problem = leadKeyProblem(error)
+        throw problem ? publicRefusal(`lead-key-${problem}`) : error
       }
     })
     this.#assertOpen()
@@ -526,7 +622,7 @@ export class LeadService {
   #changeKey(provider: 'anthropic', write: () => Promise<unknown>, deleting = false): Promise<void> {
     if (provider !== 'anthropic') return Promise.reject(new Error('lead-provider-unsupported'))
     if (this.#closed) return Promise.reject(new Error('lead-closed'))
-    this.#publicProjection = null; this.#lastExit = null
+    this.#publicProjection = null; this.#lastExit = null; this.#rateLimit = null
     ++this.#generation; ++this.#changingKeys
     return this.#queue(async () => {
       try {

@@ -299,9 +299,9 @@ test('Lead provider keys expose only configured/protection metadata and are neve
   t.after(() => rm(dir, { recursive: true, force: true }))
   const path = join(dir, 'credentials.json'), key = 'sk-test-not-real-0000'
   const broker = new CredentialBroker(path, leadCipher)
-  assert.deepEqual(await broker.leadStatus('anthropic'), { configured: false, protection: leadCipher.protection })
+  assert.deepEqual(await broker.leadStatus('anthropic'), { configured: false, protection: leadCipher.protection, readable: true })
   await broker.storeLead('anthropic', key)
-  assert.deepEqual(await broker.leadStatus('anthropic'), { configured: true, protection: leadCipher.protection })
+  assert.deepEqual(await broker.leadStatus('anthropic'), { configured: true, protection: leadCipher.protection, readable: true })
   assert.equal(await broker.resolveLead('anthropic'), key)
   const listed = await credentialMethods['credentials/list']({ credentials: broker, accounts: { gatewayCredentials: () => [] } } as never)
   assert.equal(listed.find(entry => entry.name === 'lead:anthropic'), undefined)
@@ -310,6 +310,32 @@ test('Lead provider keys expose only configured/protection metadata and are neve
   assert.ok(!raw.includes(key)); assert.ok(!raw.includes(Buffer.from(key).toString('base64')))
   assert.equal(Object.values(JSON.parse(raw) as Record<string, { provider: string }>)[0]?.provider, 'anthropic')
   assert.equal(await new CredentialBroker(path, leadCipher).resolveLead('anthropic'), key)
+})
+
+test('a Lead key another build encrypted is configured but unreadable here, by name, until it is entered again', async t => {
+  const { leadKeyProblem } = await import('../src/credentials.js')
+  const dir = await mkdtemp(join(tmpdir(), 'hd-lead-keys-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const path = join(dir, 'credentials.json'), key = 'sk-test-not-real-0000'
+  await new CredentialBroker(path, leadCipher).storeLead('anthropic', key)
+  // The same store read by a build whose keystore item is another one: the cipher is the same kind, and decrypt throws.
+  let decrypts = 0
+  const other = new CredentialBroker(path, { ...leadCipher, decrypt() { decrypts++; throw new Error(`keystore refused ${key}`) } })
+  assert.deepEqual(await other.leadStatus('anthropic'), { configured: true, protection: leadCipher.protection, readable: false })
+  await other.leadStatus('anthropic'); await other.leadStatus('anthropic')
+  assert.equal(decrypts, 1, 'a status read decides once per stored key')
+  const refused = await other.resolveLead('anthropic').then(() => null, error => error)
+  assert.equal(leadKeyProblem(refused), 'unreadable'); assert.ok(!String(refused.message).includes(key))
+  // A different cipher altogether reads the same way.
+  assert.equal((await new CredentialBroker(path, { ...leadCipher, protection: 'another keystore' }).leadStatus('anthropic')).readable, false)
+  // Entering it again on this build fixes it.
+  const fixed = new CredentialBroker(path, leadCipher)
+  await fixed.storeLead('anthropic', 'sk-test-not-real-0001')
+  assert.deepEqual(await fixed.leadStatus('anthropic'), { configured: true, protection: leadCipher.protection, readable: true })
+  await fixed.deleteLead('anthropic')
+  assert.deepEqual(await fixed.leadStatus('anthropic'), { configured: false, protection: leadCipher.protection, readable: true })
+  assert.equal(leadKeyProblem(await fixed.resolveLead('anthropic').then(() => null, error => error)), 'missing')
+  assert.equal(leadKeyProblem(new Error('anything else')), null); assert.equal(leadKeyProblem(null), null)
 })
 
 test('Lead keys replace and delete by provider, and generic credential doors cannot resolve or delete them', async t => {
@@ -359,5 +385,5 @@ test('generic renderer credential projection carries no Lead name or reference',
   await broker.storeLead('anthropic', 'sk-test-not-real-0000')
   const list = await credentialMethods['credentials/list']({ credentials: broker, accounts: { gatewayCredentials: () => [] } } as never)
   assert.deepEqual(list, [])
-  assert.deepEqual(Object.keys(await broker.leadStatus('anthropic')).sort(), ['configured', 'protection'])
+  assert.deepEqual(Object.keys(await broker.leadStatus('anthropic')).sort(), ['configured', 'protection', 'readable'])
 })

@@ -53,6 +53,20 @@ export type LeadCredentialProvider = 'anthropic'
 export interface LeadCredentialStatus {
   readonly configured: boolean
   readonly protection: string
+  /**
+   * False when a key is stored and this host cannot read it: another build's keystore item encrypted it, or another
+   * cipher wrote it. Entering the key again fixes it. True whenever there is no key, since nothing is unreadable; a
+   * status without the field (a test's stand-in broker) is read as readable.
+   */
+  readonly readable?: boolean
+}
+/** Why `resolveLead` has no key to give: none is stored, or the stored one cannot be read here. A code, never a value. */
+export type LeadKeyProblem = 'missing' | 'unreadable'
+const leadKeyError = (problem: LeadKeyProblem, message: string) => Object.assign(new Error(message), { leadKey: problem })
+/** The problem a `resolveLead` rejection names, or null for any other failure (the cipher is absent, the store is broken). */
+export const leadKeyProblem = (error: unknown): LeadKeyProblem | null => {
+  const problem = (error as { leadKey?: unknown } | null)?.leadKey
+  return problem === 'missing' || problem === 'unreadable' ? problem : null
 }
 
 export interface CredentialInfo {
@@ -196,7 +210,15 @@ export class CredentialBroker {
   async leadStatus(provider: LeadCredentialProvider): Promise<LeadCredentialStatus> {
     this.#leadProvider(provider)
     const entry = [...(await this.#load()).values()].find(one => one.writer === 'lead' && one.provider === provider)
-    return { configured: entry !== undefined, protection: entry?.protection ?? this.#cipher.protection }
+    return { configured: entry !== undefined, protection: entry?.protection ?? this.#cipher.protection, readable: entry === undefined || this.#leadReadable(entry) }
+  }
+
+  /** Whether this host can read a stored Lead key, decided once per stored entry: a status read never decrypts twice. */
+  readonly #leadRead = new WeakMap<StoredEntry, boolean>()
+  #leadReadable(entry: StoredEntry): boolean {
+    let readable = this.#leadRead.get(entry)
+    if (readable === undefined) { readable = !!this.#read(entry); this.#leadRead.set(entry, readable) }
+    return readable
   }
 
   /** The service stops its old child before calling either provider mutation. */
@@ -232,9 +254,9 @@ export class CredentialBroker {
     this.#leadProvider(provider)
     this.#leadProtection()
     const entry = [...(await this.#load()).values()].find(one => one.writer === 'lead' && one.provider === provider)
-    if (!entry) throw new Error('No Lead key is configured for this provider.')
+    if (!entry) throw leadKeyError('missing', 'No Lead key is configured for this provider.')
     const value = this.#read(entry)
-    if (!value) throw new Error('Lead provider key is unavailable. Enter it again with the current protection.')
+    if (!value) throw leadKeyError('unreadable', 'Lead provider key is unavailable. Enter it again with the current protection.')
     return value
   }
 

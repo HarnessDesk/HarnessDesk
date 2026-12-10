@@ -4596,7 +4596,8 @@ export class Host {
         this.#mobileService ??= await startPhoneLink(this, this.#logger,
           { ...this.options.phoneLink, name: () => this.#harnessDeskAccount.deskName(), home: this.#state.directory, account: this.phoneRelayAccount(), available: () => !this.#disposed && !this.#features.read().problem })
         this.#harnessDeskAccount.watchPhones(true)
-      } else { this.#harnessDeskAccount.watchPhones(false); await this.#mobileService?.close(); this.#mobileService = null }
+      // The phone is told why it is dropped, so it can say Mobile was turned off here instead of that the computer sleeps.
+      } else { this.#harnessDeskAccount.watchPhones(false); await this.#mobileService?.close('mobile-off'); this.#mobileService = null }
       return
     }
     if (!enabled) {
@@ -5049,6 +5050,8 @@ export class Host {
         return serviceOptions.createSupervisor ? serviceOptions.createSupervisor(warned) : new LeadSupervisor(warned)
       },
       onRequestRefused: refusal => this.#logger.warn('Lead request refused before sending', { ...refusal }),
+      // One line for each request that failed any other way: how far it got, a reason code, and whether anything can have been spent.
+      onRequestFailed: failure => this.#logger.warn('Lead request failed', { ...failure }),
       // Where the Lead's child failed and the failure's code: a stop, or one it caught and carried on from. Never content.
       onFailure: failure => this.#logger.warn(failure.stopped ? 'Lead child stopped' : 'Lead child failed and carried on', { stage: failure.stage, code: failure.code }),
       onRequestWithheld: report => this.#logger.warn('Lead request sent with parts withheld', { ...report }),
@@ -5266,6 +5269,7 @@ export class Host {
       onFailure: (stage, failure) => this.#logger.warn('Lead request failed', { stage, code: leadFailureCode(failure) }),
       readActiveTool: () => this.#leadService?.activeTool ?? null,
       readActiveStep: () => this.#leadService?.step ?? null,
+      readRateLimit: () => this.#leadService?.rateLimit ?? null,
       readChatEffectQueued: () => this.#leadChats?.effectsQueued ?? false,
       service: this.#leadService, project, model: options.model ?? LEAD_MESSAGES_DEFAULTS.model,
       now: () => Date.now(), nextId: () => `lead-card-${randomUUID()}`, push: notification => this.#push(notification),
