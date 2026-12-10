@@ -7,6 +7,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **A phone shows answered requests where they happened.** A conversation the phone opened after its requests were answered listed every answered request after the whole conversation, out of order. Each one now follows the turn it was asked in, in the order it was asked, and a request still waiting stays at the end.
 - **A short window keeps the chat list above the sidebar card.** At 125% text size on a 1280×800 window the card at the foot of the sidebar, such as **Skills and servers to share**, took so much height that two chats were left in view. In a short window the card now shows its title and its button, and its sentence moves to the title's hover.
 - **A floating details rail no longer covers a Run's Flow.** Below 1100px, or at a larger text size, the Run and Seats cards float over the page, and the Flow drawing was fitted to the whole width, so its steps sat underneath them. The drawing now stops where the rail begins.
 - **Fast mode says what it costs.** Its hover in the model menu said only that answers come faster, so **Fast mode Off** could read as the cheaper or the dearer choice. It now says the same model answers faster at a higher price per token, and that Off is the usual speed and price.
