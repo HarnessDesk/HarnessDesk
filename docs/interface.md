@@ -3244,9 +3244,34 @@ continues with those instructions. A revised plan proposed in the refused-start
 turn is retained for approval before the Lead parks.
 Reads back off to 30 seconds, read once more, then wait for changes.
 
+A request that could not be made, or failed, waits under its own cause, and the
+notice is the host's sentence for it (`failure.detail`): no model key, a saved key
+this computer can't read, a keychain that did not release the key (unlock the
+computer and try again; Resume stays), a key the model service refused, a request it refused,
+a conversation too long, a model service error, a rate limit the Lead gave up on
+(with the wait the service asked for, when it named one), no connection, or no
+answer in time. Each sentence says what the try cost: nothing was sent or spent,
+or, for a model service error, a timeout or an interrupted request, the cost is
+unknown and the amount held for it counts against the goal. The
+three key causes offer **Open Lead settings** and no Resume, because Resume would
+fail the same way; a message or a Resume sent while the desk has no key it can
+read is refused at once, saying so. Every other cause keeps Resume. While a rate-limited
+request waits to be sent again, the live line reads **Waiting 20 seconds for the
+model service, then trying again**. The wake ledger shows Cost unknown only for a
+request whose cost is unknown; one that was never sent, or that the model service
+refused before running it, had no model turn and shows no cost. Nothing retries a
+failed request on its own: each further try is the person's Resume or message.
+
+The plan notice for a reviewer the desk can't confirm as independent says so in
+those words, and says to restart HarnessDesk after adding an agent: the Lead reads
+the desk's agents when it starts, and its instructions do not change while it runs.
+
 Settings › Lead always opens its enable control. Once enabled, its groups are Name,
 Provider key, Allowances, Permissions, Triggers and Memory. The chosen name saves immediately and changes
-no authority. The uncontrolled key input is emptied before its exclusive request,
+no authority. A stored key written under another protection, or one the keychain
+has refused on repeated tries, reads **Can't be read on this computer** on the Key
+row, with **Enter again…**, never Configured; a keychain that refused once is not
+called that. The uncontrolled key input is emptied before its exclusive request,
 including refusal; removing a key asks for confirmation. Changed authority groups
 have a trailing Save. Tightening applies immediately; widening creates a decision
 message and shows Waiting for your approval in the conversation with an Open
