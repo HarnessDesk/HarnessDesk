@@ -36,17 +36,17 @@ const tokenValue = (name: string): number => {
 const wideTracks = ['add', 'work-in', 'agent', 'permissions', 'mode', 'extension', 'more', 'context', 'model', 'send']
 /**
  * The stages the toolbar folds in: words first, then chevrons, Model last.
- * In a conversation the agent is decided and its name goes first; in a new
- * one the agent is the choice being made, so its name outlasts the chips
- * around it.
+ * In both the agent's name outlasts the mode's word: in a new conversation it
+ * is the choice being made, and in a running one it is the way to another
+ * agent (blind test round 25).
  */
 const foldStages = {
   live: [
-    ['agent', 'folded'], ['more', 'folded'], ['context', 'folded'],
-    ['agent', 'tight'], ['more', 'tight'], ['context', 'tight'],
-    ['mode', 'folded'], ['mode', 'tight'],
-    ['permissions', 'folded'], ['model', 'folded'],
-    ['permissions', 'tight'], ['model', 'tight'],
+    ['more', 'folded'], ['permissions', 'fitted'],
+    ['context', 'folded'], ['more', 'tight'], ['context', 'tight'],
+    ['agent', 'fitted'], ['mode', 'folded'], ['mode', 'tight'],
+    ['permissions', 'folded'], ['agent', 'folded'],
+    ['model', 'folded'], ['permissions', 'tight'], ['agent', 'tight'], ['model', 'tight'],
   ],
   draft: [
     ['more', 'folded'], ['context', 'folded'],
@@ -341,10 +341,17 @@ it('keeps a chosen permission label in the draft at a width with no collaboratio
   expect(container.querySelector('[data-composer-track="model"]')?.hasAttribute('data-tight')).toBe(true)
 })
 
-it('keeps the selected Mode fact whole at a 560px live toolbar width', () => {
-  draw(560, 'live')
-  const track = container.querySelector<HTMLElement>('[data-composer-track="mode"]')
-  expect(track?.querySelector('[data-slot="chip-words"] > span:not(.sr-only)')?.textContent).toBe('Default')
+// In a running conversation the agent's name outlasts the mode's word (blind
+// test round 25): the mode keeps its fact whole until that step, then keeps
+// its mark with the fact on hover.
+it('keeps the selected Mode fact whole in a live toolbar until the mode is the chip that folds', () => {
+  const at = foldThreshold('mode', 'folded', ['work-in'], 'live')
+  draw(at, 'live')
+  const track = (): HTMLElement => container.querySelector<HTMLElement>('[data-composer-track="mode"]')!
+  expect(track().querySelector('[data-slot="chip-words"] > span:not(.sr-only)')?.textContent).toBe('Default')
+  resize(at - 1)
+  expect(track().hasAttribute('data-folded')).toBe(true)
+  expect(track().querySelector<HTMLElement>('[data-slot="chip"]')?.title).toBe('Collaboration mode: Default')
 })
 
 it('uses the Mode mark instead of a clipped initial after the fact folds', () => {

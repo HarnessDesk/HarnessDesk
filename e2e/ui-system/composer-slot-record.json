@@ -32,7 +32,7 @@
         "model"
       ],
       "tight": [
-        "agent",
+        "permissions",
         "mode",
         "more",
         "context"
@@ -74,7 +74,7 @@
             "model"
           ],
           "tight": [
-            "agent",
+            "permissions",
             "mode",
             "more",
             "context"
@@ -109,7 +109,6 @@
             "model"
           ],
           "tight": [
-            "agent",
             "more",
             "context"
           ],
@@ -151,7 +150,6 @@
         "model"
       ],
       "tight": [
-        "agent",
         "mode",
         "more",
         "context"
@@ -193,7 +191,6 @@
             "model"
           ],
           "tight": [
-            "agent",
             "mode",
             "more",
             "context"
@@ -227,7 +224,6 @@
             "model"
           ],
           "tight": [
-            "agent",
             "more",
             "context"
           ],
@@ -257,14 +253,18 @@
     },
     "live": {
       "folded": [
-        "agent",
+        "permissions",
+        "mode",
         "more",
         "context"
       ],
       "tight": [
-        "agent"
+        "mode",
+        "more",
+        "context"
       ],
       "fitted": [
+        "agent",
         "permissions"
       ]
     },
@@ -289,15 +289,19 @@
         },
         "live": {
           "folded": [
-            "agent",
+            "permissions",
+            "mode",
             "more",
             "context"
           ],
           "tight": [
-            "agent",
-            "more"
+            "mode",
+            "more",
+            "context"
           ],
-          "fitted": []
+          "fitted": [
+            "agent"
+          ]
         }
       },
       "Assistant C": {
@@ -316,11 +320,16 @@
         },
         "live": {
           "folded": [
-            "agent",
-            "more"
+            "more",
+            "context"
           ],
-          "tight": [],
-          "fitted": []
+          "tight": [
+            "more",
+            "context"
+          ],
+          "fitted": [
+            "agent"
+          ]
         }
       }
     }

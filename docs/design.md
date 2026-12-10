@@ -873,8 +873,8 @@ select; the pass of 2026-11-25 below retired that predicate.
 | Refresh models | hint | hover — the label is the sentence |
 | Attach images… | hint | hover — a shortcut, not a consequence |
 | This chat: X (was Reply here with X) | hint | hover — the check mark already says it |
-| Continue in a new chat with X… (×N) | N identical hints | one `MenuNote` over the group |
-| Add (×N, Installed on this Mac) | what Add changes, nowhere | a draft: one `MenuNote` over the group, nothing installed. A conversation: no Add rows — the installed agents sit under their own `MenuLabel` inside **Start an empty chat with** and **Continue in a new chat with**, and choosing one adds it on the way (hover says so) |
+| Bring this chat’s work to X… (×N, was Continue in a new chat with) | N identical hints | one `MenuNote` over the group |
+| Add (×N, Installed on this Mac) | what Add changes, nowhere | a draft: one `MenuNote` over the group, nothing installed. A conversation: no Add rows — the installed agents sit under their own `MenuLabel` inside **Start fresh with** and **Bring this chat’s work to**, and choosing one adds it on the way (hover says so) |
 | Agent taglines (Start with) | hint on the one agent that had one | hover — a line only some rows have is a ragged edge, not a column |
 | Runtime tagline (Settings › Runtimes card) | truncated line | hover — a definition of a runtime you already installed; still shown in full in Add a runtime, first run and sign-in |
 | HarnessDesk, in the account menu | truncated line | a **Local** chip — earned, but a word, not a sentence; the clause is on `title` and on Settings › Account |

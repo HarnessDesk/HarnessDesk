@@ -114,13 +114,13 @@ it('offers hand-off once as a submenu whose recipient rows keep their agent mark
   const trigger = document.querySelector<HTMLButtonElement>('button[title="This conversation is with Current"]')!
   click(trigger)
   const handoff = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
-    .find(one => one.querySelector('[data-menu-label]')?.textContent?.trim() === 'Continue in a new chat with')
+    .find(one => one.querySelector('[data-menu-label]')?.textContent?.trim() === 'Bring this chat’s work to')
   expect(handoff).toBeDefined()
   expect(document.querySelectorAll('[role="menuitemradio"]')).toHaveLength(1)
-  // Start an empty chat with, Switch this chat to, Continue in a new chat with, and the way to Settings › Runtimes —
+  // Start fresh with, Switch this chat to, Bring this chat’s work to, and the way to Settings › Runtimes —
   // the plain new conversation first, the hand-off after it.
   expect([...document.querySelectorAll('[role="menuitem"]')].map(one => one.querySelector('[data-menu-label]')?.textContent?.trim()))
-    .toEqual(['Start an empty chat with', 'Switch this chat to', 'Continue in a new chat with', 'Add a runtime…'])
+    .toEqual(['Start fresh with', 'Switch this chat to', 'Bring this chat’s work to', 'Add a runtime…'])
   expect(document.body.textContent).toContain('Switch this chat to')
   const switchRow = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
     .find(one => one.querySelector('[data-menu-label]')?.textContent?.trim() === 'Switch this chat to')!
@@ -393,7 +393,7 @@ it('starts a new chat with another agent, carrying nothing, from a conversation 
   act(() => root.render(<StoreProvider store={store}><AgentControl /></StoreProvider>))
   click(document.querySelector<HTMLButtonElement>('button[title="This conversation is with Current"]')!)
   const newChat = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
-    .find(one => one.querySelector('[data-menu-label]')?.textContent?.trim() === 'Start an empty chat with')!
+    .find(one => one.querySelector('[data-menu-label]')?.textContent?.trim() === 'Start fresh with')!
   expect(newChat.title).toBe('Starts an empty conversation in this project. Nothing from this chat goes with it, and this chat stays as it is.')
   click(newChat)
   const targetRow = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
@@ -440,14 +440,14 @@ const menuRow = (text: string) => [...document.querySelectorAll<HTMLElement>('[r
 
 const settleMenu = () => act(async () => { await Promise.resolve(); await new Promise(resolve => setTimeout(resolve, 0)) })
 
-it('offers an agent installed but not added inside a conversation’s Continue in a new chat with, adding it on the way', async () => {
+it('offers an agent installed but not added inside a conversation’s Bring this chat’s work to, adding it on the way', async () => {
   const store = conversationWithOffer()
   act(() => root.render(<StoreProvider store={store}><AgentControl /></StoreProvider>))
   click(document.querySelector<HTMLButtonElement>('button[title="This conversation is with Current"]')!)
   await settleMenu()
   // No separate Add section saying this chat keeps its agent: the way on is the choice itself.
   expect(document.body.textContent).not.toContain('this chat keeps its agent')
-  click(menuRow('Continue in a new chat with')!)
+  click(menuRow('Bring this chat’s work to')!)
   expect(document.body.textContent).toContain('Installed on this Mac, not added yet')
   const offer = menuRow('Other')!
   expect(offer.title).toBe('Adds Other to your agents here, using its own sign-in, then asks what to bring from this chat. Nothing is installed.')
@@ -470,7 +470,7 @@ it('starts an empty chat with an agent installed but not added, once its row has
   act(() => root.render(<StoreProvider store={store}><AgentControl /></StoreProvider>))
   click(document.querySelector<HTMLButtonElement>('button[title="This conversation is with Current"]')!)
   await settleMenu()
-  click(menuRow('Start an empty chat with')!)
+  click(menuRow('Start fresh with')!)
   click(menuRow('Other')!)
   await settleMenu()
   expect(store.addAgent).toHaveBeenCalledWith({ template: 'other' })
@@ -489,7 +489,7 @@ const pickOffer = async (store: AppStore, submenu: string) => {
   expect(store.addAgent).toHaveBeenCalledWith({ template: 'other' })
 }
 
-it.each(['Start an empty chat with', 'Continue in a new chat with'])('drops an added agent picked from %s when the user leaves that chat before it arrives', async (submenu) => {
+it.each(['Start fresh with', 'Bring this chat’s work to'])('drops an added agent picked from %s when the user leaves that chat before it arrives', async (submenu) => {
   const store = conversationWithOffer({ holdRow: true })
   await pickOffer(store, submenu)
   store.switchChat()
@@ -507,7 +507,7 @@ it('drops an added agent whose row never arrives, so a late row acts on nothing'
     act(() => root.render(<StoreProvider store={store}><AgentControl /></StoreProvider>))
     click(document.querySelector<HTMLButtonElement>('button[title="This conversation is with Current"]')!)
     await act(async () => { await vi.advanceTimersByTimeAsync(1) })
-    click(menuRow('Start an empty chat with')!)
+    click(menuRow('Start fresh with')!)
     click(menuRow('Other')!)
     await act(async () => { await vi.advanceTimersByTimeAsync(1) })
     expect(store.addAgent).toHaveBeenCalled()

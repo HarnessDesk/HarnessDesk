@@ -39,8 +39,8 @@ const OfferedFrame = () => {
 
 /**
  * A conversation's agent menu with an agent installed on this Mac but not
- * added: it sits inside Start an empty chat with and Continue in a new chat
- * with, and choosing it adds it on the way (blind test round 16).
+ * added: it sits inside Start fresh with and Bring this chat’s work to, and
+ * choosing it adds it on the way (blind test round 16).
  */
 const ConversationFrame = () => {
   const key = sessionKey(runtimeId('alpha'), sessionId('installed-offer'))

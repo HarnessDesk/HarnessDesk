@@ -101,10 +101,15 @@ const Chevron = ({ size = 11 }: { size?: number }) => <ChevronIcon size={size} s
 
 /**
  * The order the toolbar gives up words, one stage at a time. The chips whose
- * words matter least — the agent, More and context — fold first and then
- * lose their chevrons too. Then the facts a person checks before sending give
- * up theirs: how the agent works (mode), what it may do, and which model
- * reads the message. Model is always last.
+ * words matter least — More and context — fold first and then lose their
+ * chevrons too. Then the agent gives up the spare room it keeps for a longer
+ * name, the mode its word, and only then the facts a person checks before sending: what the agent may
+ * do, who it is, and which model reads the message. Model is always last.
+ *
+ * The agent's name used to go third, leaving a coloured mark alone in every
+ * running conversation at 1280px with the side panel open; the chip was how
+ * to change agent, and nobody could tell it was one (blind test round 25, G2
+ * scored 3). Its name now outlasts the mode's word, as in a new conversation.
  *
  * The permission chip's kind word sits just above More's: at rest the chip
  * reads "Permissions Auto", since "Auto" alone did not say which setting it
@@ -114,18 +119,17 @@ const Chevron = ({ size = 11 }: { size?: number }) => <ChevronIcon size={size} s
  */
 const FOLD_STAGES = [
   ['more', 'folded'], ['permissions', 'fitted'],
-  ['agent', 'folded'], ['context', 'folded'],
-  ['agent', 'tight'], ['more', 'tight'], ['context', 'tight'],
-  ['mode', 'folded'], ['mode', 'tight'],
-  ['permissions', 'folded'], ['model', 'folded'],
-  ['permissions', 'tight'], ['model', 'tight'],
+  ['context', 'folded'], ['more', 'tight'], ['context', 'tight'],
+  ['agent', 'fitted'], ['mode', 'folded'], ['mode', 'tight'],
+  ['permissions', 'folded'], ['agent', 'folded'],
+  ['model', 'folded'], ['permissions', 'tight'], ['agent', 'tight'], ['model', 'tight'],
 ] as const
 /**
  * A new conversation's order. There the agent is the main choice — the one
  * the conversation is about to be started with — and a coloured mark alone
  * did not say which it was, so its name stays until only the model's is
- * left. In a conversation the agent is already decided, and its name goes
- * as soon as More's word and the permission kind word have.
+ * left. In a conversation it is the way to another agent, so there too its
+ * name outlasts the mode's word.
  *
  * A new conversation's row also carries the folder, so the permission kind
  * word went third and was never drawn there, even at the full column: a
@@ -1411,11 +1415,15 @@ const ConversationAgentRows = ({
   const any = others.length > 0 || offers.length > 0
   return (
     <>
-      {/* The plain switch comes first: a new conversation with
-          another agent, carrying nothing. Handing this one off
-          is the narrower thing, and sits below it. */}
+      {/* One titled group, in the words a person looks for (blind test
+          round 25 hunted for "switch agent"), and three choices whose
+          labels are opposites rather than near-synonyms: fresh, the same
+          chat, or this chat's work carried over. The plain new conversation
+          comes first; handing this one off is the narrower thing, and sits
+          below it. */}
+      {any && <MenuLabel>Switch agent</MenuLabel>}
       {any && <Submenu
-        label="Start an empty chat with"
+        label="Start fresh with"
         icon={<PlusIcon size={16} />}
         title="Starts an empty conversation in this project. Nothing from this chat goes with it, and this chat stays as it is."
         wide
@@ -1438,7 +1446,7 @@ const ConversationAgentRows = ({
           same for all of them, so N copies of it are N times the
           height and none of the information. */}
       {any && <Submenu
-        label="Continue in a new chat with"
+        label="Bring this chat’s work to"
         icon={<HandoffIcon size={16} />}
         title="Starts a new conversation with the agent you choose and brings this chat's history into it: a summary, the transcript or the changes, as you choose next. This chat stays as it is."
         wide
