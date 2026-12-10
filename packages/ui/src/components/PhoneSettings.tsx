@@ -28,36 +28,45 @@ export const expiresIn = (msLeft: number): string => {
   const seconds = Math.max(0, Math.ceil(msLeft / 1000))
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
 }
-const pairingText = (pairing: PhonePairing, now: number) => {
-  // A countdown, not a clock time: "until 4:12:47 PM" made the person do the sum (blind test round 25).
-  const left = `Expires in ${expiresIn(pairing.expiresAt - now)}.`
-  return pairing.away ? `Scan it with the phone, on this network or away from it. It works once. ${left}`
-    : `Scan it with the phone on this network. It works once. ${left}`
-}
-
-/** Where the page reads the time. Tests hand it their own clock; the app reads the system's. */
+/** Where the page reads the time. Tests hand it their own clock; the app reads the system's, the same one the host
+ *  minted the code's `expiresAt` with, on this machine. */
 export interface PairingClock {
   readonly now: () => number
+  /** Runs `tick` every `ms` until the returned function is called. */
   readonly every: (ms: number, tick: () => void) => () => void
+  /** Runs `done` once, `ms` from now, unless the returned function is called first. */
+  readonly after: (ms: number, done: () => void) => () => void
 }
 export const SYSTEM_CLOCK: PairingClock = {
   now: () => Date.now(),
   every: (ms, tick) => { const timer = window.setInterval(tick, ms); return () => window.clearInterval(timer) },
+  after: (ms, done) => { const timer = window.setTimeout(done, ms); return () => window.clearTimeout(timer) },
 }
 
 /**
- * The time, read again every second while a code counts down to `at`, and once more the moment it passes: the page
- * drops a code when its ten minutes are up, without waiting for anything else to change.
+ * Whether `at` has passed, read again the moment it does: the page drops a code when its ten minutes are up, without
+ * waiting for anything else to change. One timer for the page; only the countdown's own line ticks every second.
  */
-const useCountdown = (at: number | null, clock: PairingClock): { readonly now: number; readonly passed: boolean } => {
-  const [, setTick] = useState(0)
-  const now = clock.now()
-  const passed = at !== null && now >= at
+const usePassed = (at: number | null, clock: PairingClock): boolean => {
+  const [tick, setTick] = useState(0)
+  const passed = at !== null && clock.now() >= at
   useEffect(() => {
     if (at === null || passed) return
-    return clock.every(1000, () => setTick(next => next + 1))
-  }, [at, passed, clock])
-  return { now, passed }
+    return clock.after(Math.max(0, at - clock.now()), () => setTick(next => next + 1))
+  }, [at, passed, clock, tick])
+  return passed
+}
+
+/**
+ * The code's line, counting down. A countdown, not a clock time: "until 4:12:47 PM" made the person do the sum (blind
+ * test round 25). It re-renders itself every second, not the page around it.
+ */
+const PairingCountdown = ({ pairing, clock }: { readonly pairing: PhonePairing; readonly clock: PairingClock }) => {
+  const [, setTick] = useState(0)
+  useEffect(() => clock.every(1000, () => setTick(next => next + 1)), [clock])
+  const left = `Expires in ${expiresIn(pairing.expiresAt - clock.now())}.`
+  return <>{pairing.away ? `Scan it with the phone, on this network or away from it. It works once. ${left}`
+    : `Scan it with the phone on this network. It works once. ${left}`}</>
 }
 
 /**
@@ -245,7 +254,7 @@ export const PhoneSettings = ({ state, pairing, error, busy, onPair, onRevoke, o
   readonly clock?: PairingClock
 }) => {
   const [removing, setRemoving] = useState<PhoneDeviceView | null>(null)
-  const { now, passed: expired } = useCountdown(pairing?.expiresAt ?? null, clock)
+  const expired = usePassed(pairing?.expiresAt ?? null, clock)
   const used = !!pairing && state.usedCodes.includes(pairing.id)
   // A used code's story ends when the phone that used it has been answered. Allowed, it is a paired phone that was not
   // paired when the code was shown, however fast the answer came; turned away after "Allow this phone?" was seen, the
@@ -277,7 +286,7 @@ export const PhoneSettings = ({ state, pairing, error, busy, onPair, onRevoke, o
     <RefusedDevices refusals={state.refusals} more={state.refusalsMore} />
     <Section title="Add a phone">
       <Rows>
-        <Row title="Pairing code" desc={gone ? CODE_GONE[gone] : live ? pairingText(live, now) : 'Shows a code that works once, for ten minutes.'}
+        <Row title="Pairing code" desc={gone ? CODE_GONE[gone] : live ? <PairingCountdown pairing={live} clock={clock} /> : 'Shows a code that works once, for ten minutes.'}
           control={<Button variant="outline" disabled={busy} onClick={onPair}>{shown ? 'New code' : 'Show code'}</Button>} />
         {live && <Row title="Scan with the phone" desc="Open HarnessDesk on the phone and point it here." control={<QrCode text={live.url} label="Pairing code" />} />}
         {live && <Row title="Or paste the link on the phone" control={<CopyButton text={live.url} label="Copy the pairing link" caption="Copy link" onError={onCopyFailed} />} />}

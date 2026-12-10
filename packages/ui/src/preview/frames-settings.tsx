@@ -73,7 +73,7 @@ const PHONE_LINK_FIXTURE = {
 } as const satisfies PhoneLinkState
 const PHONE_PAIRING_FIXTURE = { id: 'code-preview', url: 'harnessdesk://pair?c=preview-frame', expiresAt: Date.now() + 600_000, addresses: [], away: true } as const satisfies PhonePairing
 /** A clock read eleven minutes after the code was shown: the row says the code expired, as a fact. */
-const PHONE_CLOCK_EXPIRED: PairingClock = { now: () => PHONE_PAIRING_FIXTURE.expiresAt + 60_000, every: () => () => {} }
+const PHONE_CLOCK_EXPIRED: PairingClock = { now: () => PHONE_PAIRING_FIXTURE.expiresAt + 60_000, every: () => () => {}, after: () => () => {} }
 /** The same page once the waiting tablet has used the code: the code goes, and the row says why. */
 const PHONE_LINK_CODE_USED = { ...PHONE_LINK_FIXTURE, usedCodes: [PHONE_PAIRING_FIXTURE.id] } as const satisfies PhoneLinkState
 

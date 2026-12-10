@@ -143,21 +143,32 @@ it('an expired code leaves the page at its time, and New code stays', () => {
 it('counts the code down every second on the page’s own clock, then says it expired', () => {
   let now = 5_000_000
   const ticks = new Set<() => void>()
-  const clock: PairingClock = { now: () => now, every: (_ms, tick) => { ticks.add(tick); return () => ticks.delete(tick) } }
-  const advance = (ms: number) => act(() => { now += ms; ticks.forEach(tick => tick()) })
+  const alarms = new Map<() => void, number>()
+  const clock: PairingClock = {
+    now: () => now,
+    every: (_ms, tick) => { ticks.add(tick); return () => ticks.delete(tick) },
+    after: (ms, done) => { alarms.set(done, now + ms); return () => alarms.delete(done) },
+  }
+  const advance = (ms: number) => act(() => {
+    now += ms
+    ticks.forEach(tick => tick())
+    alarms.forEach((at, done) => { if (now >= at) { alarms.delete(done); done() } })
+  })
   const box = document.createElement('div'); document.body.append(box)
   const root = createRoot(box)
   act(() => root.render(<PhoneSettings state={{ ...linked, pending: [] }} pairing={code(now + 272_000)} error={null} busy={false}
     onPair={vi.fn()} onRevoke={vi.fn()} clock={clock} />))
   clean.push(() => { act(() => root.unmount()); box.remove() })
   expect(box.textContent).toContain('Expires in 4:32.')
+  // One line ticks every second; the page itself waits on a single alarm at the code's end.
+  expect(ticks.size).toBe(1); expect([...alarms.values()]).toEqual([now + 272_000])
   expect(box.textContent).not.toMatch(/until|[AP]M/)
   advance(1000); expect(box.textContent).toContain('Expires in 4:31.')
   advance(500); expect(box.textContent).toContain('Expires in 4:31.')
   advance(270_000); expect(box.textContent).toContain('Expires in 0:01.')
   advance(500); expect(box.textContent).toContain('Expired. Choose New code.')
   expect(qr(box)).toBeNull()
-  expect(ticks.size).toBe(0)
+  expect(ticks.size).toBe(0); expect(alarms.size).toBe(0)
 })
 
 it('writes what is left as minutes and seconds, rounding a part second up', () => {
