@@ -1,4 +1,5 @@
 import { useMemo } from 'react'
+import { markResetSinceRead } from '@harnessdesk/protocol'
 import type { HostMethodName, HostParams, InsightQuery, LedgerQuery, LedgerReport, RuntimeId, UsageReport } from '@harnessdesk/protocol'
 import { App } from '../app/App'
 import type { DashboardView } from '../components/Usage'
@@ -7,15 +8,22 @@ import { frameDestinationStore } from './frame-destination-store'
 import { usagePreviewStore } from './usage-fixture'
 
 /** Lane-owned host answers around the real AppStore and App navigation. */
-export const dashboardDestinationStore = ({ view = 'overview', scope = null, borrowed = false, emptyUsage = false, unpricedPaid = false, paced = false }: {
+export const dashboardDestinationStore = ({ view = 'overview', scope = null, borrowed = false, emptyUsage = false, unpricedPaid = false, paced = false, resetSince = false }: {
   readonly view?: DashboardView; readonly scope?: RuntimeId | null; readonly borrowed?: boolean; readonly emptyUsage?: boolean; readonly unpricedPaid?: boolean
   /** One account whose refresh failed after a good reading (#2094), and one whose Weekly refills tomorrow mostly unspent (Q15). */
   readonly paced?: boolean
+  /** One account last read a week ago, before its Weekly refilled, and not read again since (2026-12-09). */
+  readonly resetSince?: boolean
 } = {}) => {
   const fixture = usagePreviewStore(), store = frameDestinationStore(fixture)
   const snapshot = store.getSnapshot()
   if (paced) {
     const usage = pacedUsage(snapshot.usage, Date.now())
+    Object.assign(snapshot, { usage })
+    Object.assign(fixture.getSnapshot(), { usage })
+  }
+  if (resetSince) {
+    const usage = resetSinceUsage(snapshot.usage, Date.now())
     Object.assign(snapshot, { usage })
     Object.assign(fixture.getSnapshot(), { usage })
   }
@@ -96,6 +104,19 @@ export const pacedUsage = (usage: readonly UsageReport[], now: number): UsageRep
     : at === 0
       ? { ...report, fetchedAt: now - 60_000, lanes: report.lanes.map((lane) => lane.id === 'weekly' ? { ...lane, usedPercent: 30, resetsAt: now + 20 * 3_600_000 } : lane) }
       : report)
+}
+/**
+ * A reading from a past window, as the host sends it: the second agent's first account was read a week ago, its Weekly
+ * refilled yesterday, and the latest refresh brought nothing newer. The host's mark is applied here, as the usage
+ * service applies it, so the Dashboard draws exactly what a desk would.
+ */
+export const resetSinceUsage = (usage: readonly UsageReport[], now: number): UsageReport[] => {
+  const old = usage.findIndex((report) => report.runtime !== usage[0]?.runtime && report.lanes.length > 0)
+  const DAY = 86_400_000
+  return usage.map((report, at) => at === old
+    ? markResetSinceRead({ ...report, fetchedAt: now - 7 * DAY, error: { message: 'no newer reading came back from the agent' },
+        lanes: report.lanes.map((lane) => ({ ...lane, usedPercent: 3, resetsAt: lane.id === 'weekly' || lane === report.lanes[0] ? now - DAY : lane.resetsAt })) }, now)
+    : report)
 }
 /** Task 9 can mount this fixture without introducing a second route state. */
 export const DashboardDestinationFixture = (input: {readonly view?:DashboardView;readonly scope?:RuntimeId|null;readonly borrowed?:boolean;readonly emptyUsage?:boolean;readonly unpricedPaid?:boolean;readonly paced?:boolean}) => {
