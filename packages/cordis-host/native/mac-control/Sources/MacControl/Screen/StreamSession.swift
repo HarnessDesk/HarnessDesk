@@ -84,11 +84,11 @@ final class StreamFlag: @unchecked Sendable {
                 let shown = try await show(current.window, raise: false, announce: false)
                 output.reply(request.id, ["size": shown.frame.size.json, "pixels": shown.pixels.json])
                 pipeline.queue.async { [pipeline] in pipeline.release() }
-            case .input(let events):
+            case .input(let events, let lookThrough):
                 guard streaming, let current = target else { throw ControlFailure(ScreenCode.noStream, "No window is streaming.") }
                 guard limiter.admit(events.count) else { throw ControlFailure(ScreenCode.badInput, "At most 240 input events a second.") }
                 defer { lookAtFocus() }
-                try await desk.input(events, target: current) { [stopping] in stopping.isSet }
+                try await desk.input(events, target: current, lookThrough: lookThrough) { [stopping] in stopping.isSet }
                 output.reply(request.id)
             case .rate(let fps, _):
                 // The pipeline already has the new rate; capture follows a new frame rate.
@@ -100,8 +100,8 @@ final class StreamFlag: @unchecked Sendable {
             case .restore(let fits):
                 if let failure = desk.availability() { throw failure }
                 output.reply(request.id, ["restored": stage.restore(fits).count])
-            case .release:
-                desk.recoverInput()
+            case .release(let button):
+                desk.recoverInput(button)
                 output.reply(request.id)
             }
         } catch let failure as ControlFailure {
@@ -139,6 +139,9 @@ final class StreamFlag: @unchecked Sendable {
             stack.show(shown.id)
             output.reply(id, ["size": frame.size.json, "pixels": pixels.json, "fitted": fitted, "window": shown.json(size: frame.size)])
             pipeline.queue.async { [pipeline] in pipeline.release() }
+            // A field that has the keyboard as the window opens is told once, so the phone knows where it is
+            // without taking it for something the person just did.
+            lookAtFocus()
             streamLog("streaming \(pixels.width)×\(pixels.height) at \(fps) fps, \(bitrate) bit/s, \(pipeline.queue.sync { pipeline.hardware } ? "hardware" : "software") encoder")
         } catch {
             started = false
@@ -163,7 +166,10 @@ final class StreamFlag: @unchecked Sendable {
         try pipeline.queue.sync { [pipeline] in try pipeline.configure(pixels: pixels) }
         try await desk.retarget(next)
         // Another window, or the same one at another size: what the phone knew of the focus is of the old picture.
-        if target?.window.id != shown.id, toldFocus != .none { toldFocus = .none; output.event("focus", toldFocus.json) }
+        if target?.window.id != shown.id {
+            if toldFocus != .none { toldFocus = .none; output.event("focus", toldFocus.json) }
+            lookAtFocus()
+        }
         target = next
         stack.show(shown.id)
         if announce {
@@ -173,10 +179,10 @@ final class StreamFlag: @unchecked Sendable {
         return next
     }
 
-    /// After the phone's input settles, twice (a web page takes its focus late): tell the phone when what has
-    /// the keyboard changed between a text field and anything else, or the field moved, so its own keyboard
-    /// comes up for a field and the picture keeps the field in view. Only the phone's input is followed; the
-    /// app is not polled while nothing is sent.
+    /// When a window is first shown, and after the phone's input settles, twice (a web page takes its focus
+    /// late): tell the phone when what has the keyboard changed between a text field and anything else, or the
+    /// field moved, so its own keyboard comes up for a field and the picture keeps the field in view. The app
+    /// is not polled while nothing is sent.
     private func lookAtFocus() {
         focusLook?.cancel()
         focusLook = Task { [weak self] in
@@ -303,14 +309,20 @@ final class StreamFlag: @unchecked Sendable {
         real.onCaptureFailure = { failure in Task { @MainActor in session?.captureFailed(failure) } }
         desk = real
         let input = real.inputDevice
-        releaseInput = { input.release() }
+        releaseInput = { input.release(); input.restorePointer() }
     }
     // SIGTERM or SIGINT: release held input and leave at once. A blocked AX or
     // capture call must not delay it; the host restores from fits.json.
     HDMacInstallCancellation()
     let watchdog = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .userInteractive))
     watchdog.schedule(deadline: .now(), repeating: .milliseconds(10))
-    watchdog.setEventHandler { [releaseInput] in if HDMacCancellationFlag() { releaseInput(); _exit(130) } }
+    // The host going away without closing this helper's input (it was killed, and something still holds the pipe)
+    // shows as a new parent: a held button is let go then too. The next host puts the windows back from fits.json.
+    let parent = getppid()
+    watchdog.setEventHandler { [releaseInput] in
+        if HDMacCancellationFlag() { releaseInput(); _exit(130) }
+        if getppid() != parent { releaseInput(); _exit(131) }
+    }
     watchdog.resume()
     streamWatchdog = watchdog
     let current = StreamSession(desk: desk, output: output, pipeline: pipeline, policy: policy)

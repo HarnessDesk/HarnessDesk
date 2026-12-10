@@ -79,10 +79,12 @@ struct CaptureTarget: Equatable {
     func tidyCapture() async
 
     // Input at the window's frame. A point where another app is in front is refused with `covered`.
-    func input(_ events: [ScreenInputEvent], target: CaptureTarget, cancelled: @escaping () -> Bool) async throws
+    /// `lookThrough` names the desk's click-through indicator windows, the only ones the cover check looks through.
+    func input(_ events: [ScreenInputEvent], target: CaptureTarget, lookThrough: [UInt32], cancelled: @escaping () -> Bool) async throws
+    /// Lets go of a held button and, unless the person has moved the pointer since, puts it back where it was.
     func releaseInput()
-    /// Lets go of the mouse buttons where the pointer is, after a helper that held one died.
-    func recoverInput()
+    /// Lets go of one mouse button where the pointer is, after a helper that held it for the phone died.
+    func recoverInput(_ button: PointerButton)
     /// What has the keyboard in the streamed app, for the phone's own keyboard.
     func focus(_ target: CaptureTarget) -> ScreenFocus
 }

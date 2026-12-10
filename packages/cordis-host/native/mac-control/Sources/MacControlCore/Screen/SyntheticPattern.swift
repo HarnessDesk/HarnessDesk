@@ -40,6 +40,11 @@ public struct SyntheticScene {
     /// The text field, and the corner that is another app's window, 0–1 across the picture.
     public static let field = ScreenRect(x: 0.1, y: 0.8, width: 0.8, height: 0.07)
     public static let covered = ScreenRect(x: 0.8, y: 0.1, width: 0.2, height: 0.14)
+    /// The desk's click-through indicator and the desk app's own menu, with their window numbers.
+    public static let indicator = ScreenRect(x: 0.2, y: 0.03, width: 0.6, height: 0.05)
+    public static let indicatorWindow: UInt32 = 9001
+    public static let deskMenu = ScreenRect(x: 0, y: 0.3, width: 0.25, height: 0.12)
+    public static let deskMenuWindow: UInt32 = 9002
     public init() {}
     public mutating func mark(_ mark: SyntheticMark) {
         marks.append(mark)
@@ -124,6 +129,9 @@ public final class SyntheticPattern {
         text(scene.focused ? "text field (focused)" : "text field", at: CGPoint(x: SyntheticScene.field.x * width + 6 * unit, y: top((SyntheticScene.field.y + SyntheticScene.field.height) * height) + 8 * unit), size: 12 * unit, in: context)
         context.setFillColor(CGColor(srgbRed: 0.45, green: 0.12, blue: 0.12, alpha: 0.9)); context.fill(box(SyntheticScene.covered))
         text("another app", at: CGPoint(x: SyntheticScene.covered.x * width + 4 * unit, y: top((SyntheticScene.covered.y + SyntheticScene.covered.height) * height) + 8 * unit), size: 9 * unit, in: context)
+        context.setFillColor(CGColor(srgbRed: 0.15, green: 0.3, blue: 0.45, alpha: 0.9)); context.fill(box(SyntheticScene.deskMenu))
+        text("desk menu", at: CGPoint(x: SyntheticScene.deskMenu.x * width + 4 * unit, y: top((SyntheticScene.deskMenu.y + SyntheticScene.deskMenu.height) * height) + 8 * unit), size: 9 * unit, in: context)
+        context.setLineWidth(unit); context.setStrokeColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.5)); context.stroke(box(SyntheticScene.indicator))
         // Input marks, oldest faintest.
         for (index, mark) in scene.marks.enumerated() {
             let alpha = 0.35 + 0.65 * Double(index + 1) / Double(scene.marks.count)

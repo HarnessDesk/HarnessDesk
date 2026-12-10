@@ -12,6 +12,9 @@ public struct ScreenPoint: Equatable {
     public func distance(to other: ScreenPoint) -> Double { ((x - other.x) * (x - other.x) + (y - other.y) * (y - other.y)).squareRoot() }
 }
 
+/// What a pointer event starts at its point (see `PointerDriver.start`).
+public enum PointerStart: Equatable { case press, scroll, hover }
+
 /// One step of system input, in the order it is posted.
 public enum PointerAction: Equatable {
     /// The pointer goes there with no button down.
@@ -42,14 +45,15 @@ public struct PointerDriver {
 
     public init() {}
 
-    /// Whether the event starts something at its point, so the point must be the
-    /// streamed app's: everything but a move with the button already held (a
-    /// drag belongs to the app that took the press) and a release.
-    public func startsAtPoint(_ event: ScreenInputEvent) -> Bool {
+    /// What the event starts at its point, so the point must be the streamed app's: a press (a click, a button
+    /// going down), a scroll, or a hover (a move with no button held). A move with the button already held (a drag
+    /// belongs to the app that took the press), a release, a key and text start nothing there.
+    public func start(of event: ScreenInputEvent) -> PointerStart? {
         switch event {
-        case .pointer(let phase, _, _, _): return phase == .down || (phase == .move && held == nil)
-        case .click, .scroll: return true
-        case .text, .key: return false
+        case .pointer(let phase, _, _, _): return phase == .down ? .press : phase == .move && held == nil ? .hover : nil
+        case .click: return .press
+        case .scroll: return .scroll
+        case .text, .key: return nil
         }
     }
 
@@ -120,8 +124,8 @@ public struct PointerDriver {
 
 /// A window on screen as the cover check reads it. The list is front to back.
 public struct ScreenLayerWindow: Equatable {
-    public let pid: Int32; public let layer: Int; public let alpha: Double; public let frame: ScreenRect
-    public init(pid: Int32, layer: Int, alpha: Double, frame: ScreenRect) { self.pid = pid; self.layer = layer; self.alpha = alpha; self.frame = frame }
+    public let id: UInt32; public let pid: Int32; public let layer: Int; public let alpha: Double; public let frame: ScreenRect
+    public init(id: UInt32, pid: Int32, layer: Int, alpha: Double, frame: ScreenRect) { self.id = id; self.pid = pid; self.layer = layer; self.alpha = alpha; self.frame = frame }
 }
 
 public enum ScreenCoverVerdict: Equatable {
@@ -129,23 +133,98 @@ public enum ScreenCoverVerdict: Equatable {
     case clear
     /// Another app's ordinary window is in front there: raising the streamed window may clear it.
     case coveredByApp
-    /// Something that is not an ordinary window is in front there (a system alert, the Dock, a notification), or
-    /// nothing of the streamed app is there at all.
+    /// Something that is not an ordinary window is in front there (a system alert, the Dock, a notification, any
+    /// app's floating window), or nothing of the streamed app is there at all. It is never clicked.
     case coveredBySystem
 }
 
+/// What to do about a point before anything starts there.
+public enum ScreenCoverStep: Equatable { case post, raise, refuse }
+
 public enum ScreenCover {
-    /// Who a click at `point` would reach. `host` is the desk app's own processes: their floating windows (the
-    /// "… is using your computer" indicator, which takes no clicks) are looked through; their ordinary windows
-    /// are another app's like any other.
-    public static func verdict(at point: ScreenPoint, pid: Int32, host: Set<Int32>, windows: [ScreenLayerWindow]) -> ScreenCoverVerdict {
+    /// Who a click at `point` would reach: the first window on screen that holds it. `lookThrough` names, by
+    /// window number, the only windows that are looked through: the desk's "… is using your computer" indicator,
+    /// which takes no clicks and which the host names exactly. Nothing else is, whoever owns it and whatever its
+    /// layer: the desk app's own menu, popover or floating window is in the way like any other app's.
+    public static func verdict(at point: ScreenPoint, pid: Int32, lookThrough: Set<UInt32>, windows: [ScreenLayerWindow]) -> ScreenCoverVerdict {
         for window in windows {
             guard window.alpha > 0, window.frame.holds(point.x, point.y) else { continue }
             if window.pid == pid { return .clear }
-            if host.contains(window.pid), window.layer != 0 { continue }
+            if lookThrough.contains(window.id) { continue }
             return window.layer == 0 ? .coveredByApp : .coveredBySystem
         }
         return .coveredBySystem
+    }
+
+    /// From what is in front at the point, to what the desk does. Nothing overrides a refusal: what the window
+    /// list says is covered is not clicked, whatever anything else (Accessibility's hit test, say) would answer.
+    /// A press raises the streamed app once when another app's ordinary window is over the point, or when the app
+    /// is not the front one (so the click presses the control, not only brings the app forward). A hover or a
+    /// scroll never raises anything: it goes ahead where the app is in front at the point, and is refused where
+    /// it is not, so moving the pointer never takes the focus from what the person at the desk is doing.
+    public static func step(_ verdict: ScreenCoverVerdict, front: Bool, start: PointerStart, raised: Bool) -> ScreenCoverStep {
+        switch verdict {
+        case .coveredBySystem: return .refuse
+        case .coveredByApp: return start == .press && !raised ? .raise : .refuse
+        case .clear: return start == .press && !front && !raised ? .raise : .post
+        }
+    }
+}
+
+/// The person at the desk wins the pointer. The phone's pointer is the desk's real one, so a move of the real
+/// mouse shows as the pointer not being where the phone last put it: the phone's pointer input then waits until
+/// the mouse has been still for `pause` seconds. Esc at the desk still ends the session at once.
+public struct DeskPointerWatch {
+    /// The pointer this far from anywhere the phone lately put it was moved by the person.
+    public static let slop = 3.0
+    public static let pause = 1.5
+    /// The system takes a moment to move the pointer to where an event put it, so the pointer may still be at
+    /// any place the phone put it this recently.
+    public static let settle = 0.3
+    private var puts: [(point: ScreenPoint, time: Double)] = []
+    private var seen: ScreenPoint?
+    private var quietFrom = -Double.infinity
+    /// Where the pointer was before the phone first moved it: it goes back there at the end.
+    public private(set) var home: ScreenPoint?
+
+    public init() {}
+
+    private func isPhones(_ pointer: ScreenPoint, now: Double) -> Bool {
+        guard let last = puts.last else { return false }
+        if pointer.distance(to: last.point) <= Self.slop { return true }
+        return puts.contains { now - $0.time <= Self.settle && pointer.distance(to: $0.point) <= Self.slop }
+    }
+
+    /// Before a pointer event is posted, with where the pointer is now: true while the person has the mouse.
+    public mutating func personHasIt(pointer: ScreenPoint, now: Double) -> Bool {
+        if home == nil { home = pointer }
+        if !puts.isEmpty {
+            if isPhones(pointer, now: now) { return false }
+            puts = []
+            seen = pointer
+            quietFrom = now
+            return true
+        }
+        guard let seen else { return false }
+        if pointer.distance(to: seen) > Self.slop { self.seen = pointer; quietFrom = now }
+        if now - quietFrom < Self.pause, now >= quietFrom { return true }
+        // Still again: the phone takes the pointer from where the person left it, and that is where it goes back to.
+        self.seen = nil
+        home = pointer
+        return false
+    }
+
+    /// The phone's event put the pointer at `point`.
+    public mutating func phonePut(_ point: ScreenPoint, now: Double) {
+        puts.removeAll { now - $0.time > Self.settle || now < $0.time }
+        puts.append((point, now))
+    }
+
+    /// At the end: where to put the pointer back, or nil when the person has moved it since (it is theirs) or the
+    /// phone never moved it.
+    public func restore(pointer: ScreenPoint, now: Double) -> ScreenPoint? {
+        guard let home, isPhones(pointer, now: now) else { return nil }
+        return home
     }
 }
 

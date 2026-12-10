@@ -22,11 +22,23 @@ final class StreamInput: @unchecked Sendable {
     private let lock = NSLock()
     private var driver = PointerDriver()
     private var pointer: CGPoint?
+    private var watch = DeskPointerWatch()
     /// The session's state, so a modifier or a button held at the desk's own keyboard and mouse is not read into
     /// the phone's events.
     private let source = CGEventSource(stateID: .combinedSessionState)
 
-    init() { driver.seriesGap = NSEvent.doubleClickInterval }
+    init() {
+        driver.seriesGap = NSEvent.doubleClickInterval
+        // By default the system holds back the desk's own mouse and keyboard for a quarter of a second after each
+        // posted event, so a stream of the phone's moves would leave the person at the desk with a dead mouse.
+        // The phone's events never hold the hardware's back.
+        source?.localEventsSuppressionInterval = 0
+        source?.setLocalEventsFilterDuringSuppressionState([.permitLocalMouseEvents, .permitLocalKeyboardEvents, .permitSystemDefinedEvents], state: .eventSuppressionStateSuppressionInterval)
+        source?.setLocalEventsFilterDuringSuppressionState([.permitLocalMouseEvents, .permitLocalKeyboardEvents, .permitSystemDefinedEvents], state: .eventSuppressionStateRemoteMouseDrag)
+    }
+
+    private static var pointerNow: ScreenPoint? { CGEvent(source: nil).map { ScreenPoint(x: $0.location.x, y: $0.location.y) } }
+    private static var now: Double { ProcessInfo.processInfo.systemUptime }
 
     /// Releases a held button (thread-safe; the signal watchdog calls it).
     func release() {
@@ -34,21 +46,29 @@ final class StreamInput: @unchecked Sendable {
         for action in driver.release() { post(action) }
     }
 
-    /// Lets go of both buttons where the pointer is, for a session whose helper died holding one. No press, no
-    /// move, no activation.
-    func recover() {
-        guard let location = CGEvent(source: nil)?.location else { return }
+    /// Lets go of one button where the pointer is, for a session whose helper died holding it for the phone. No
+    /// press, no move, no activation, and no other button: a drag the person has going is not the phone's to end.
+    func recover(_ button: PointerButton) {
+        guard let point = Self.pointerNow else { return }
         lock.lock(); defer { lock.unlock() }
-        let point = ScreenPoint(x: location.x, y: location.y)
-        post(.release(.left, at: point, clicks: 1))
-        post(.release(.right, at: point, clicks: 1))
+        post(.release(button, at: point, clicks: 1))
     }
 
-    /// `clear` confirms the streamed app is in front at a point, raising it if it can, and refuses with `covered`
-    /// when it is not; `front` does the same for the keyboard. A refusal lets go of a held button first.
+    /// At the end of the session: the pointer goes back to where it was before the phone first moved it, unless
+    /// the person has moved it since. Thread-safe; the signal watchdog calls it.
+    func restorePointer() {
+        lock.lock(); defer { lock.unlock() }
+        guard let pointer = Self.pointerNow, let home = watch.restore(pointer: pointer, now: Self.now) else { return }
+        CGWarpMouseCursorPosition(CGPoint(x: home.x, y: home.y))
+    }
+
+    /// `clear` confirms the streamed app is in front at a point before anything starts there, raising it for a
+    /// press if it can, and refuses with `covered` when it is not; `front` does the same for the keyboard, and
+    /// `unlocked` refuses once the screen has locked. A pointer event while the person at the desk has the mouse
+    /// is refused with `inUse`. A refusal lets go of a held button first.
     func deliver(_ events: [ScreenInputEvent], frame: ScreenRect, pid: pid_t,
-                 clear: @MainActor (ScreenPoint) async throws -> Void, front: @MainActor () async throws -> Void,
-                 cancelled: () -> Bool) async throws {
+                 clear: @MainActor (ScreenPoint, PointerStart) async throws -> Void, front: @MainActor () async throws -> Void,
+                 unlocked: () throws -> Void, cancelled: () -> Bool) async throws {
         do {
             for event in events {
                 if cancelled() { return }
@@ -56,12 +76,18 @@ final class StreamInput: @unchecked Sendable {
                 case .pointer(_, let x, let y, _), .click(let x, let y, _, _), .scroll(let x, let y, _, _):
                     let mapped = try ScreenFit.point(x: x, y: y, on: frame)
                     let point = ScreenPoint(x: mapped.x, y: mapped.y)
-                    if locked({ driver.startsAtPoint(event) }) { try await clear(point) }
-                    let actions = locked { driver.actions(for: event, at: point, now: ProcessInfo.processInfo.systemUptime) }
+                    try unlocked()
+                    // The person at the desk wins the pointer: the phone waits until their mouse is still.
+                    if let pointer = Self.pointerNow, locked({ watch.personHasIt(pointer: pointer, now: Self.now) }) {
+                        throw ControlFailure(ScreenCode.inUse, "Someone is using the mouse at this computer.")
+                    }
+                    if let start = locked({ driver.start(of: event) }) { try await clear(point, start) }
+                    let actions = locked { driver.actions(for: event, at: point, now: Self.now) }
                     for action in actions {
                         if case .wait(let milliseconds) = action { try await pause(UInt64(milliseconds)) } else { locked { post(action) } }
                     }
                 case .text(let text):
+                    try unlocked()
                     try await front()
                     for chunk in textChunks(text) {
                         if cancelled() { return }
@@ -70,6 +96,7 @@ final class StreamInput: @unchecked Sendable {
                     }
                 case .key(let name, let modifiers):
                     guard let pressed = screenKey(name) else { throw ControlFailure(ScreenCode.badInput, "Unsupported key.") }
+                    try unlocked()
                     try await front()
                     var flags: CGEventFlags = []
                     for modifier in modifiers {
@@ -100,8 +127,8 @@ final class StreamInput: @unchecked Sendable {
     private func post(_ action: PointerAction) {
         switch action {
         case .move(let point):
-            // The pointer is put there first, so the picture shows it at the point even when the app ignores moves.
-            CGWarpMouseCursorPosition(CGPoint(x: point.x, y: point.y))
+            // A move posted where the hardware's enter takes the pointer with it. The pointer is not warped: a
+            // warp holds the desk's own mouse back for a quarter of a second each time.
             mouse(.mouseMoved, at: point, button: .left, clicks: 0)
         case .press(let button, let point, let clicks):
             mouse(button == .left ? .leftMouseDown : .rightMouseDown, at: point, button: button, clicks: clicks)
@@ -114,6 +141,7 @@ final class StreamInput: @unchecked Sendable {
             event.location = CGPoint(x: point.x, y: point.y)
             event.flags = []
             event.post(tap: .cghidEventTap)
+            watch.phonePut(point, now: Self.now)
         case .wait:
             break
         }
@@ -131,6 +159,7 @@ final class StreamInput: @unchecked Sendable {
         event.flags = []
         event.post(tap: .cghidEventTap)
         pointer = location
+        watch.phonePut(point, now: Self.now)
     }
     private func key(_ code: CGKeyCode, flags: CGEventFlags, unicode: [UniChar]?, pid: pid_t) throws {
         for down in [true, false] {

@@ -324,11 +324,18 @@ final class ScreenCommandTests: XCTestCase {
         XCTAssertEqual(try parse(["id": 13, "op": "restore", "fits": [["pid": 42, "window": 3, "before": frame, "afters": [frame, later]]]]).command,
                        .restore([FitRecord(pid: 42, window: 3, before: ScreenRect(x: 10, y: 20, width: 300, height: 400),
                                            afters: [ScreenRect(x: 10, y: 20, width: 300, height: 400), ScreenRect(x: 10, y: 20, width: 320, height: 400)])]))
-        XCTAssertEqual(try parse(["id": 14, "op": "input", "events": [] as [Any]]).command, .input([]))
+        XCTAssertEqual(try parse(["id": 14, "op": "input", "events": [] as [Any]]).command, .input([], lookThrough: []))
+        XCTAssertEqual(try parse(["id": 18, "op": "input", "events": [] as [Any], "lookThrough": [9001, 77]]).command, .input([], lookThrough: [9001, 77]))
+        XCTAssertThrowsError(try parse(["id": 19, "op": "input", "events": [] as [Any], "lookThrough": Array(1...17)]))
+        XCTAssertThrowsError(try parse(["id": 20, "op": "input", "events": [] as [Any], "lookThrough": [0]]))
+        XCTAssertThrowsError(try parse(["id": 21, "op": "input", "events": [] as [Any], "lookThrough": "all"]))
         XCTAssertEqual(try parse(["id": 15, "op": "recorded", "seq": 3, "saved": true]).command, .recorded(seq: 3, saved: true))
         XCTAssertEqual(try parse(["id": 16, "op": "recorded", "seq": 4, "saved": false]).command, .recorded(seq: 4, saved: false))
-        XCTAssertEqual(try parse(["id": 17, "op": "release"]).command, .release)
-        XCTAssertTrue(ScreenCommand.release.replies)
+        XCTAssertEqual(try parse(["id": 17, "op": "release", "button": "left"]).command, .release(.left))
+        XCTAssertEqual(try parse(["id": 17, "op": "release", "button": "right"]).command, .release(.right))
+        // A release names the one button the session pressed: none, or both, is not a release.
+        XCTAssertThrowsError(try parse(["id": 17, "op": "release"]))
+        XCTAssertTrue(ScreenCommand.release(.left).replies)
     }
 
     func testOnlyCreditKeyframeRateAndRecordedGoUnanswered() {
@@ -499,7 +506,7 @@ final class ScreenInputTests: XCTestCase {
     func testAnInputCallCarriesAtMost64Events() throws {
         let one: [String: Any] = ["k": "text", "text": "a"]
         let ok = try JSONSerialization.data(withJSONObject: ["id": 1, "op": "input", "events": Array(repeating: one, count: 64)])
-        guard case .input(let events) = try parseScreenRequest(String(decoding: ok, as: UTF8.self)).command else { return XCTFail("not input") }
+        guard case .input(let events, _) = try parseScreenRequest(String(decoding: ok, as: UTF8.self)).command else { return XCTFail("not input") }
         XCTAssertEqual(events.count, 64)
         let over = try JSONSerialization.data(withJSONObject: ["id": 1, "op": "input", "events": Array(repeating: one, count: 65)])
         XCTAssertThrowsError(try parseScreenRequest(String(decoding: over, as: UTF8.self)))
@@ -879,16 +886,16 @@ final class PointerDriverTests: XCTestCase {
 
     func testOnlyWhatStartsAtAPointIsCheckedThere() {
         var driver = PointerDriver()
-        XCTAssertTrue(driver.startsAtPoint(click(1)))
-        XCTAssertTrue(driver.startsAtPoint(.scroll(x: 0.5, y: 0.5, dx: 0, dy: 10)))
-        XCTAssertTrue(driver.startsAtPoint(pointer(.down)))
-        XCTAssertTrue(driver.startsAtPoint(pointer(.move)))
-        XCTAssertFalse(driver.startsAtPoint(pointer(.up)))
-        XCTAssertFalse(driver.startsAtPoint(.text("a")))
-        XCTAssertFalse(driver.startsAtPoint(.key("tab", modifiers: [])))
+        XCTAssertEqual(driver.start(of: click(1)), .press)
+        XCTAssertEqual(driver.start(of: .scroll(x: 0.5, y: 0.5, dx: 0, dy: 10)), .scroll)
+        XCTAssertEqual(driver.start(of: pointer(.down)), .press)
+        XCTAssertEqual(driver.start(of: pointer(.move)), .hover)
+        XCTAssertNil(driver.start(of: pointer(.up)))
+        XCTAssertNil(driver.start(of: .text("a")))
+        XCTAssertNil(driver.start(of: .key("tab", modifiers: [])))
         // A drag belongs to the app that took the press, wherever it goes inside the window.
         _ = driver.actions(for: pointer(.down), at: here, now: 1)
-        XCTAssertFalse(driver.startsAtPoint(pointer(.move)))
+        XCTAssertNil(driver.start(of: pointer(.move)))
     }
 
     func testScrollTravelIsNeverRoundedAway() {
@@ -915,9 +922,10 @@ final class PointerDriverTests: XCTestCase {
 final class ScreenCoverTests: XCTestCase {
     private let app: Int32 = 500, other: Int32 = 600, host: Int32 = 700
     private let window = ScreenRect(x: 100, y: 100, width: 400, height: 600)
-    private func layer(_ pid: Int32, _ layer: Int, _ frame: ScreenRect, alpha: Double = 1) -> ScreenLayerWindow { ScreenLayerWindow(pid: pid, layer: layer, alpha: alpha, frame: frame) }
-    private func verdict(_ windows: [ScreenLayerWindow], x: Double = 200, y: Double = 200) -> ScreenCoverVerdict {
-        ScreenCover.verdict(at: ScreenPoint(x: x, y: y), pid: app, host: [host], windows: windows)
+    private let indicator = ScreenRect(x: 0, y: 90, width: 600, height: 44)
+    private func layer(_ pid: Int32, _ layer: Int, _ frame: ScreenRect, id: UInt32 = 1, alpha: Double = 1) -> ScreenLayerWindow { ScreenLayerWindow(id: id, pid: pid, layer: layer, alpha: alpha, frame: frame) }
+    private func verdict(_ windows: [ScreenLayerWindow], x: Double = 200, y: Double = 200, lookThrough: Set<UInt32> = []) -> ScreenCoverVerdict {
+        ScreenCover.verdict(at: ScreenPoint(x: x, y: y), pid: app, lookThrough: lookThrough, windows: windows)
     }
 
     func testTheStreamedAppInFrontIsClear() {
@@ -938,15 +946,86 @@ final class ScreenCoverTests: XCTestCase {
         // Nothing of the app at the point at all: the desktop is not the phone's to click.
         XCTAssertEqual(verdict([layer(app, 0, window)], x: 50, y: 50), .coveredBySystem)
         XCTAssertEqual(verdict([]), .coveredBySystem)
-    }
-
-    func testOnlyTheDeskAppsFloatingIndicatorIsLookedThrough() {
-        let indicator = ScreenRect(x: 0, y: 90, width: 600, height: 44)
-        XCTAssertEqual(verdict([layer(host, 1000, indicator), layer(app, 0, window)], x: 200, y: 110), .clear)
-        // The desk app's own ordinary window is another app's window: it is never clicked from a phone.
-        XCTAssertEqual(verdict([layer(host, 0, indicator), layer(app, 0, window)], x: 200, y: 110), .coveredByApp)
         // An invisible window takes nothing.
         XCTAssertEqual(verdict([layer(other, 0, window, alpha: 0), layer(app, 0, window)]), .clear)
+    }
+
+    func testOnlyTheWindowTheHostNamesIsLookedThrough() {
+        // The desk's indicator takes no clicks, and the host names it by its window number.
+        XCTAssertEqual(verdict([layer(host, 1000, indicator, id: 41), layer(app, 0, window)], x: 200, y: 110, lookThrough: [41]), .clear)
+        // Not named, it covers: nothing is looked through for being the desk app's, or for floating.
+        XCTAssertEqual(verdict([layer(host, 1000, indicator, id: 41), layer(app, 0, window)], x: 200, y: 110), .coveredBySystem)
+        // The desk app's own menu, popover, tooltip or always-on-top window is in the way: a click there would land on the desk.
+        let menu = ScreenRect(x: 150, y: 150, width: 200, height: 300)
+        XCTAssertEqual(verdict([layer(host, 101, menu, id: 42), layer(host, 1000, indicator, id: 41), layer(app, 0, window)], lookThrough: [41]), .coveredBySystem)
+        XCTAssertEqual(verdict([layer(host, 3, menu, id: 43), layer(app, 0, window)], lookThrough: [41]), .coveredBySystem)
+        // The desk app's ordinary window is another app's window like any other.
+        XCTAssertEqual(verdict([layer(host, 0, menu, id: 44), layer(app, 0, window)], lookThrough: [41]), .coveredByApp)
+    }
+
+    func testACoveredPointIsNeverPostedAndOnlyAPressRaises() {
+        for start in [PointerStart.press, .scroll, .hover] {
+            for front in [true, false] {
+                for raised in [true, false] {
+                    // Whatever is asked of anything else, a point the window list says is covered is refused.
+                    XCTAssertEqual(ScreenCover.step(.coveredBySystem, front: front, start: start, raised: raised), .refuse)
+                }
+            }
+        }
+        // Another app's ordinary window: a press raises the streamed app once, and is refused if that did not clear it.
+        XCTAssertEqual(ScreenCover.step(.coveredByApp, front: true, start: .press, raised: false), .raise)
+        XCTAssertEqual(ScreenCover.step(.coveredByApp, front: true, start: .press, raised: true), .refuse)
+        // A press on an app that is not the front one brings it forward first, so the click presses the control.
+        XCTAssertEqual(ScreenCover.step(.clear, front: false, start: .press, raised: false), .raise)
+        XCTAssertEqual(ScreenCover.step(.clear, front: false, start: .press, raised: true), .post)
+        XCTAssertEqual(ScreenCover.step(.clear, front: true, start: .press, raised: false), .post)
+        // Moving the pointer or scrolling never raises anything: it never takes the focus at the desk.
+        for start in [PointerStart.scroll, .hover] {
+            XCTAssertEqual(ScreenCover.step(.clear, front: false, start: start, raised: false), .post)
+            XCTAssertEqual(ScreenCover.step(.coveredByApp, front: false, start: start, raised: false), .refuse)
+            XCTAssertEqual(ScreenCover.step(.coveredByApp, front: true, start: start, raised: false), .refuse)
+        }
+    }
+}
+
+/// The person at the desk wins the pointer.
+final class DeskPointerWatchTests: XCTestCase {
+    private let a = ScreenPoint(x: 100, y: 100), b = ScreenPoint(x: 300, y: 200), mouse = ScreenPoint(x: 900, y: 500)
+
+    func testThePhoneHasThePointerUntilThePersonMovesIt() {
+        var watch = DeskPointerWatch()
+        XCTAssertFalse(watch.personHasIt(pointer: mouse, now: 1))
+        watch.phonePut(a, now: 1)
+        XCTAssertFalse(watch.personHasIt(pointer: a, now: 1.1))
+        // The system has not caught up with the last event yet: the pointer is still where the one before put it.
+        watch.phonePut(b, now: 1.1)
+        XCTAssertFalse(watch.personHasIt(pointer: a, now: 1.105))
+        XCTAssertFalse(watch.personHasIt(pointer: ScreenPoint(x: 301, y: 201), now: 1.2))
+        // The pointer is somewhere the phone never put it: the person moved the mouse.
+        XCTAssertTrue(watch.personHasIt(pointer: mouse, now: 2))
+        // While it keeps moving, and for a moment after it stops, the phone waits.
+        XCTAssertTrue(watch.personHasIt(pointer: ScreenPoint(x: 950, y: 520), now: 2.5))
+        XCTAssertTrue(watch.personHasIt(pointer: ScreenPoint(x: 950, y: 520), now: 2.5 + DeskPointerWatch.pause - 0.1))
+        XCTAssertFalse(watch.personHasIt(pointer: ScreenPoint(x: 950, y: 520), now: 2.5 + DeskPointerWatch.pause + 0.1))
+        // An old place of the phone's is not the phone's for ever.
+        watch.phonePut(a, now: 10)
+        watch.phonePut(b, now: 10 + DeskPointerWatch.settle + 0.1)
+        XCTAssertTrue(watch.personHasIt(pointer: a, now: 10 + DeskPointerWatch.settle + 0.2))
+    }
+
+    func testThePointerGoesBackWhereItWasUnlessThePersonMovedIt() {
+        var watch = DeskPointerWatch()
+        XCTAssertNil(watch.restore(pointer: mouse, now: 0), "the phone never moved it")
+        _ = watch.personHasIt(pointer: mouse, now: 1)
+        watch.phonePut(a, now: 1)
+        XCTAssertEqual(watch.restore(pointer: a, now: 5), mouse)
+        // Moved by the person since: it is theirs, and stays where they left it.
+        XCTAssertNil(watch.restore(pointer: ScreenPoint(x: 700, y: 700), now: 5))
+        // After the person had the mouse and let go, home is where they left it.
+        XCTAssertTrue(watch.personHasIt(pointer: b, now: 6))
+        XCTAssertFalse(watch.personHasIt(pointer: b, now: 6 + DeskPointerWatch.pause + 0.1))
+        watch.phonePut(a, now: 8)
+        XCTAssertEqual(watch.restore(pointer: a, now: 9), b)
     }
 }
 

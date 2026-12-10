@@ -30,14 +30,18 @@ import MacControlCore
         }
         return nil
     }
-    /// Reading the lock walks every running app (the screensaver is one), which costs a tap tens of milliseconds:
-    /// the session's watch reads it four times a second, and input goes by what that last read.
-    private var lockRead: (reason: String?, at: Double)?
+    /// The lock itself is read afresh before every input: it is one cheap call. Whether the screensaver runs
+    /// means walking every running app, which the session's watch does four times a second; input goes by what
+    /// that last read, and a pointer event under a screensaver is refused by the cover check anyway.
+    private var saverRead: (reason: String?, at: Double)?
     private func lockReason(fresh: Bool) -> String? {
         let now = ProcessInfo.processInfo.systemUptime
-        if !fresh, let lockRead, now - lockRead.at < 0.5, now >= lockRead.at { return lockRead.reason }
+        if !fresh {
+            if let reason = sessionLockReason() { return reason }
+            if let saverRead, now - saverRead.at < 0.5, now >= saverRead.at { return saverRead.reason }
+        }
         let reason = desktopLockReason()
-        lockRead = (reason, now)
+        saverRead = (reason, now)
         return reason
     }
     func locked() -> Bool { lockReason(fresh: true) != nil }
@@ -357,18 +361,22 @@ import MacControlCore
 
     // MARK: Input
 
-    func input(_ events: [ScreenInputEvent], target: CaptureTarget, cancelled: @escaping () -> Bool) async throws {
+    func input(_ events: [ScreenInputEvent], target: CaptureTarget, lookThrough: [UInt32], cancelled: @escaping () -> Bool) async throws {
         if let reason = lockReason(fresh: false) { throw ControlFailure(ScreenCode.locked, reason) }
         guard let app = NSRunningApplication(processIdentifier: target.window.pid), !app.isTerminated else { throw ControlFailure(ScreenCode.windowGone, "The app is no longer running.") }
+        let named = Set(lookThrough)
         try await inputDevice.deliver(events, frame: target.area, pid: target.window.pid,
-                                      clear: { [unowned self] point in try await self.clear(point, target: target) },
-                                      front: { [unowned self] in try await self.bringFront(target) }, cancelled: cancelled)
+                                      clear: { [unowned self] point, start in try await self.clear(point, start: start, target: target, lookThrough: named) },
+                                      front: { [unowned self] in try await self.bringFront(target) },
+                                      // The lock is read again before each event: a batch takes a moment, and nothing is posted to a locked screen.
+                                      unlocked: { if let reason = sessionLockReason() { throw ControlFailure(ScreenCode.locked, reason) } },
+                                      cancelled: cancelled)
     }
-    func releaseInput() { inputDevice.release() }
-    func recoverInput() { inputDevice.recover() }
+    func releaseInput() { inputDevice.release(); inputDevice.restorePointer() }
+    func recoverInput(_ button: PointerButton) { inputDevice.recover(button) }
 
-    /// The desk app's own processes: this helper's ancestors. Their floating windows are looked through by the
-    /// cover check (the "… is using your computer" indicator takes no clicks).
+    /// The desk app's own processes: this helper's ancestors. A window the host names as its indicator is looked
+    /// through only if one of them owns it.
     private lazy var hostPids: Set<Int32> = {
         var pids: Set<Int32> = [], pid = getppid()
         while pid > 1, pids.count < 16, pids.insert(pid).inserted {
@@ -380,46 +388,51 @@ import MacControlCore
         return pids
     }()
     private func isFront(_ pid: Int32) -> Bool { NSWorkspace.shared.frontmostApplication?.processIdentifier == pid }
-    /// Every window on screen, front to back, whatever its layer.
-    private func layers() -> [ScreenLayerWindow] {
+    private var layersRead: (windows: [ScreenLayerWindow], at: Double)?
+    /// Every window on screen, front to back, whatever its layer. A press reads the list afresh; a hover or a
+    /// scroll, which come sixty a second, may go by a list up to 50 ms old.
+    private func layers(fresh: Bool) -> [ScreenLayerWindow] {
+        let now = ProcessInfo.processInfo.systemUptime
+        if !fresh, let layersRead, now - layersRead.at < 0.05, now >= layersRead.at { return layersRead.windows }
         guard let infos = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return [] }
         // The pointer is a window of the system's own, on a layer by itself, and always at the point it was just put.
         let pointerLayer = Int(CGWindowLevelForKey(.cursorWindow))
-        return infos.compactMap { info in
+        let windows: [ScreenLayerWindow] = infos.compactMap { info in
             guard info[kCGWindowLayer as String] as? Int != pointerLayer else { return nil }
-            guard let pid = info[kCGWindowOwnerPID as String] as? Int32, let boundsObject = info[kCGWindowBounds as String] as? [String: Any],
+            guard let id = info[kCGWindowNumber as String] as? UInt32, let pid = info[kCGWindowOwnerPID as String] as? Int32,
+                  let boundsObject = info[kCGWindowBounds as String] as? [String: Any],
                   let bounds = CGRect(dictionaryRepresentation: boundsObject as CFDictionary) else { return nil }
-            return ScreenLayerWindow(pid: pid, layer: info[kCGWindowLayer as String] as? Int ?? 0, alpha: info[kCGWindowAlpha as String] as? Double ?? 1,
+            return ScreenLayerWindow(id: id, pid: pid, layer: info[kCGWindowLayer as String] as? Int ?? 0, alpha: info[kCGWindowAlpha as String] as? Double ?? 1,
                                      frame: ScreenRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: bounds.height))
         }
-    }
-    /// The app that Accessibility finds at a point: the one a click there reaches, whatever sits above it unclickable.
-    private func appAt(_ point: ScreenPoint) -> Int32? {
-        let system = AXUIElementCreateSystemWide()
-        AXUIElementSetMessagingTimeout(system, watchTimeout)
-        var element: AXUIElement?, pid: pid_t = 0
-        guard AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &element) == .success, let element,
-              AXUIElementGetPid(element, &pid) == .success else { return nil }
-        return pid
+        layersRead = (windows, now)
+        return windows
     }
     /// Waits, a few milliseconds at a time, for the desk to show what a raise asked for.
     private func settle(_ done: () -> Bool) async {
         for _ in 0..<15 where !done() { try? await Task.sleep(nanoseconds: 20_000_000) }
     }
-    /// The streamed app is what a click at `point` reaches, or the click is refused: it is never let through to
-    /// another app's window. An app that is not in front, or is behind another app's window there, is raised first.
-    private func clear(_ point: ScreenPoint, target: CaptureTarget) async throws {
+    /// The streamed app is what a click at `point` reaches, or the event is refused: it is never let through to
+    /// another app's window (`ScreenCover.step`). Only a press raises the app; a hover or a scroll never does.
+    private func clear(_ point: ScreenPoint, start: PointerStart, target: CaptureTarget, lookThrough: Set<UInt32>) async throws {
         let pid = target.window.pid
-        func verdict() -> ScreenCoverVerdict { ScreenCover.verdict(at: point, pid: pid, host: hostPids, windows: layers()) }
-        var found = verdict()
-        if found == .coveredByApp || (found == .clear && !isFront(pid)) {
-            // In front, the first click presses the control; on an app behind, it would only bring the app forward.
-            raise(target.window)
-            await settle { self.isFront(pid) && verdict() == .clear }
-            found = verdict()
+        func verdict(fresh: Bool) -> ScreenCoverVerdict {
+            let windows = layers(fresh: fresh)
+            // A number the host named is honoured only for a floating window of the desk app's own.
+            let named = Set(windows.filter { lookThrough.contains($0.id) && hostPids.contains($0.pid) && $0.layer != 0 }.map(\.id))
+            return ScreenCover.verdict(at: point, pid: pid, lookThrough: named, windows: windows)
         }
-        if found == .coveredBySystem, appAt(point) == pid { found = .clear }
-        guard found == .clear else { throw ControlFailure(ScreenCode.covered, "Something else is in front of that point.") }
+        var raised = false
+        while true {
+            switch ScreenCover.step(verdict(fresh: start == .press), front: isFront(pid), start: start, raised: raised) {
+            case .post: return
+            case .refuse: throw ControlFailure(ScreenCode.covered, "Something else is in front of that point.")
+            case .raise:
+                raised = true
+                raise(target.window)
+                await settle { self.isFront(pid) && verdict(fresh: true) == .clear }
+            }
+        }
     }
     /// Keys go to the streamed app's process; it is made the front app first, so its key window takes them.
     private func bringFront(_ target: CaptureTarget) async throws {

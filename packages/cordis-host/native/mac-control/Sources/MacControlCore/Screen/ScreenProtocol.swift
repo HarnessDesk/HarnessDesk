@@ -18,6 +18,8 @@ public enum ScreenCode {
     /// Input at a point where something other than the streamed app is in front, or keys while the app could
     /// not be brought to the front: nothing was sent, and the session goes on.
     public static let covered = "covered"
+    /// The person at the desk moved the real mouse: the phone's pointer input waits until it is still.
+    public static let inUse = "inUse"
     /// Not one of the phone-facing codes: an unexpected native failure (capture
     /// or encoder). The host ends the session as `failed`.
     public static let failed = "failed"
@@ -29,6 +31,7 @@ public enum ScreenLimits {
     public static let pixelScale: ClosedRange<Double> = 1...4
     public static let textScale: ClosedRange<Double> = 0.5...2
     public static let eventsPerCall = 64
+    public static let lookThrough = 16
     public static let eventsPerSecond = 240
     public static let textBytes: ClosedRange<Int> = 1...4096
     public static let scrollTravel = 10_000.0
@@ -136,15 +139,16 @@ public enum ScreenCommand: Equatable {
     case apps
     case start(StartTarget, viewport: ScreenViewport, fps: Int, bitrate: Int)
     case viewport(ScreenViewport)
-    case input([ScreenInputEvent])
+    /// `lookThrough`: the window numbers of the desk's click-through indicator, as the host names them now.
+    case input([ScreenInputEvent], lookThrough: [UInt32])
     case credit(Int)
     case keyframe
     case rate(fps: Int?, bitrate: Int?)
     case stop(restore: Bool)
     case restore([FitRecord])
-    /// Lets go of the mouse buttons where the pointer is: sent on a helper of its own after a session's helper
-    /// died without stopping, when a press it held would otherwise stay down.
-    case release
+    /// Lets go of one mouse button where the pointer is: sent on a helper of its own after a session's helper
+    /// died holding that button for the phone, when the press would otherwise stay down.
+    case release(PointerButton)
     /// The host's answer to the `fit` event numbered `seq`: whether its record is on disk.
     case recorded(seq: Int64, saved: Bool)
     /// Commands the host sends without waiting for a reply.
@@ -366,7 +370,12 @@ public func parseScreenRequest(_ line: String) throws -> ScreenRequest {
         command = .viewport(try parseViewport(object["viewport"]))
     case "input":
         guard let events = object["events"] as? [Any], events.count <= ScreenLimits.eventsPerCall else { throw bad("input takes at most 64 events.") }
-        command = .input(try events.map(parseInputEvent))
+        var lookThrough: [UInt32] = []
+        if let raw = object["lookThrough"] {
+            guard let list = raw as? [Any], list.count <= ScreenLimits.lookThrough else { throw bad("lookThrough names at most 16 windows.") }
+            lookThrough = try list.map { UInt32(try boundedInteger($0, 1...Double(UInt32.max), "lookThrough")) }
+        }
+        command = .input(try events.map(parseInputEvent), lookThrough: lookThrough)
     case "credit":
         command = .credit(try boundedInteger(object["n"], ScreenLimits.credit, "n"))
     case "keyframe":
@@ -393,7 +402,7 @@ public func parseScreenRequest(_ line: String) throws -> ScreenRequest {
                              before: try parseRect(fit["before"], "before"), afters: try afters.map { try parseRect($0, "afters") })
         })
     case "release":
-        command = .release
+        command = .release(try parseButton(object["button"]))
     default:
         throw bad("Unknown op.")
     }
