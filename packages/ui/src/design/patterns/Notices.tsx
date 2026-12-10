@@ -311,7 +311,7 @@ export const NoticeCard = ({
         <Pager at={pager.at} count={messages.length} onPrevious={pager.previous} onNext={pager.next} />
         <Dismiss onDismiss={() => onDismiss(message.id)} onMute={onMute?.(message.id)} />
       </div>
-      <Text as="div" role="subject" data-part="notice-title">
+      <Text as="div" role="subject" data-part="notice-title" title={typeof message.body === 'string' ? message.body : undefined}>
         {message.title}
       </Text>
       {message.body ? (

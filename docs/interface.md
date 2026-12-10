@@ -1489,7 +1489,7 @@ in [extending.md](extending.md).
   has not added, each with one **Add** (the welcome's and Settings › Runtimes'
   own detection and add path); on a draft the one added also starts it, so
   trying another agent is one menu, not a trip to Settings. **Add a runtime…**
-  closes the menu for everything else. The *Start with* picker on a new draft is
+  closes the menu for everything else. The *Switch agent* list on a new draft is
   this same control, not a second one.
 - **Model, effort, permissions and mode** are controls, not chips: they shape
   *how* the message is read, not what it says. Beside the model sits the

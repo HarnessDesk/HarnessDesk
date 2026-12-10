@@ -682,6 +682,12 @@ export type PhoneWorkTurn =
        * lines a file). Absent for anything but a file change.
        */
       readonly files?: readonly PhoneWorkFileChange[]
+      /**
+       * When the agent asked and, once answered, when the answer was given: epoch milliseconds. Optional and
+       * additive, so an older phone skips them; a desk that did not record a time leaves it out.
+       */
+      readonly requestedAt?: number
+      readonly decidedAt?: number
     }
 
 export interface PhoneWorkThread {

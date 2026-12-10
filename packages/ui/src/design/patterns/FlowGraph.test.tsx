@@ -575,3 +575,9 @@ it.each([500, 900])('reserves compact toolbar space for a configuration summary 
   }
   expect(container.querySelector('[aria-label="Center plan"]')).not.toBeNull()
 })
+
+it('stops its drawing where a floating rail begins, so no step is fitted under the rail (round 26)', async () => {
+  await draw(blueprint())
+  const graph = container.querySelector<HTMLElement>('[data-slot="flow-graph"]')!
+  expect(graph.getAttribute('style')).toContain('--frame-rail-cover')
+})

@@ -62,6 +62,16 @@ const scan = (store: AppStore) => {
 }
 
 /**
+ * What Add beside an agent found on this Mac does, for its hover. A bare
+ * "Add" next to an installed agent read as installing it, not as choosing it
+ * (blind test round 26). The button keeps its one word; the hover says that
+ * the agent joins HarnessDesk, that it is already installed, and whose
+ * sign-in it uses.
+ */
+export const addInstalledTitle = (name: string): string =>
+  `Add ${name} to HarnessDesk. It is already installed on this Mac, so nothing is installed; it uses its own sign-in.`
+
+/**
  * Uses exactly the Add a runtime page's detection and registration: a
  * template agent the host finds on this Mac, and a public-registry agent the
  * host reports as already installed. The two answers arrive independently, so

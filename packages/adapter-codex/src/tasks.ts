@@ -265,6 +265,30 @@ interface Remembered {
   alive: boolean
   /** True until a poll has had the chance to contradict the item stream. */
   unpolled: boolean
+  /**
+   * True while the turn that started it is still going. Codex opens every
+   * command it runs as a shell session — a `unifiedExecStartup` item with a
+   * process id — so a one-line `rg` is one too, and ends a millisecond later.
+   * Such a command lives and dies inside its turn and belongs to the
+   * transcript; only one still running when its turn ends is a background
+   * task. Listing them all made `rg`'s "no match" exit read as "Background
+   * tasks — 1 failed" after a one-sentence question (blind test round 26).
+   */
+  inTurn: boolean
+  /**
+   * Set when the startup item ended but no poll since has said whether its
+   * process is gone. Codex's own schema does not say which of two lifecycles
+   * it follows — the item completing when the process exits, or completing
+   * at start with the process left running — so an ended item proves nothing
+   * until the live list agrees. Hidden from the list until a poll that began
+   * after the item ended (`after`) settles it: still listed, it is a running
+   * session and the item's exit was its startup's; gone, it finished, and is
+   * kept only if it ended outside the turn that started it (`inTurn` false),
+   * as failed when its item said so.
+   */
+  ending?: { after: number; inTurn: boolean; failed: boolean }
+  /** How it exited, when Codex said. */
+  exitCode?: number | null
   osPid?: number | null
   cpuPercent?: number | null
   rssKb?: number | null
@@ -274,6 +298,10 @@ export class CodexTasks implements RuntimeTasks {
   readonly #threads = new Map<string, Map<string, Remembered>>()
   /** The last list published per thread, so an unchanged poll stays silent. */
   readonly #published = new Map<string, string>()
+  /** The turn each thread is running, and when this process saw it start. */
+  readonly #turns = new Map<string, { id: string; at: number }>()
+  /** Counts polls begun, so a poll that started before an item ended cannot settle it. */
+  #polls = 0
   #timer: ReturnType<typeof setInterval> | null = null
 
   constructor(
@@ -322,12 +350,13 @@ export class CodexTasks implements RuntimeTasks {
    * shell session are tasks; an ordinary command lives and dies inside its
    * turn and belongs to the transcript, not to a panel about what outlives it.
    */
-  noteItem(thread: string, item: CodexProtocol.v2.ThreadItem, ended: boolean): void {
+  noteItem(thread: string, item: CodexProtocol.v2.ThreadItem, ended: boolean, turnId?: string): void {
     if (item.type !== 'commandExecution') return
     if (item.source !== 'unifiedExecStartup') return
     if (!item.processId) return
     const sessions = this.#ensure(thread)
     const existing = sessions.get(item.processId)
+    if (ended && existing?.ending) return
     const entry: Remembered = existing ?? {
       processId: item.processId,
       label: taskLabel(item.command),
@@ -335,6 +364,9 @@ export class CodexTasks implements RuntimeTasks {
       startedAt: Date.now(),
       alive: true,
       unpolled: true,
+      // Seen first ended, after a reconnect or resume that missed its start: it
+      // belongs to this turn only if one is running and nothing says otherwise.
+      inTurn: !ended || !this.#outsideTurn(thread, turnId, item.durationMs),
     }
     entry.label = taskLabel(item.command)
     entry.command = item.command
@@ -346,13 +378,12 @@ export class CodexTasks implements RuntimeTasks {
     if (typeof item.aggregatedOutput === 'string' && item.aggregatedOutput.length > 0) {
       entry.output = item.aggregatedOutput
     }
-    // A startup that failed never left a shell behind, so it is finished the
-    // moment the item is — no poll needed to know that.
-    if (ended && item.status === 'failed') {
-      entry.outcome = 'failed'
-      entry.alive = false
-      entry.unpolled = false
-      entry.endedAt ??= Date.now()
+    if (typeof item.exitCode === 'number') entry.exitCode = item.exitCode
+    if (ended && entry.alive) {
+      // Whether the process is gone is the live list's to say (see `ending`).
+      // A failure outside its own turn is listed as soon as that is known.
+      entry.ending = { after: this.#polls, inTurn: entry.inTurn, failed: item.status === 'failed' }
+      entry.unpolled = true
     }
     sessions.set(item.processId, entry)
     this.#announce(thread as SessionId)
@@ -360,9 +391,45 @@ export class CodexTasks implements RuntimeTasks {
     void this.#poll(thread as SessionId).then(() => this.#announce(thread as SessionId))
   }
 
+  /** A turn began on this thread. */
+  noteTurnStarted(thread: string, turnId: string): void {
+    this.#turns.set(thread, { id: turnId, at: Date.now() })
+  }
+
+  /**
+   * Whether an ended item first seen now happened outside the turn running:
+   * none is running, Codex named another, or it ran longer than this one has.
+   */
+  #outsideTurn(thread: string, turnId: string | undefined, durationMs: number | null): boolean {
+    const turn = this.#turns.get(thread)
+    if (!turn) return true
+    if (turnId !== undefined && turnId !== turn.id) return true
+    return typeof durationMs === 'number' && Date.now() - durationMs < turn.at
+  }
+
+  /**
+   * A turn ended. What it started and is still running has outlived it, and
+   * is a background task from here on; what it started and is gone was a
+   * command of the turn, and is forgotten.
+   */
+  noteTurnEnded(thread: string): void {
+    this.#turns.delete(thread)
+    const sessions = this.#threads.get(thread)
+    if (!sessions) return
+    for (const [id, entry] of sessions) {
+      if (!entry.inTurn) continue
+      // One whose item ended still waits for its poll, which knows it ended inside this turn.
+      if (entry.ending || entry.alive || entry.unpolled) entry.inTurn = false
+      else sessions.delete(id)
+    }
+    this.#announce(thread as SessionId)
+    this.#ensureTimer()
+  }
+
   /** A thread closed; its shell sessions went with it. */
   forget(thread: string): void {
     this.#threads.delete(thread)
+    this.#turns.delete(thread)
     this.#published.delete(thread)
     this.#ensureTimer()
   }
@@ -370,6 +437,7 @@ export class CodexTasks implements RuntimeTasks {
   /** The app-server is gone, and every shell session with it. */
   dispose(): void {
     this.#threads.clear()
+    this.#turns.clear()
     this.#published.clear()
     if (this.#timer) clearInterval(this.#timer)
     this.#timer = null
@@ -391,6 +459,7 @@ export class CodexTasks implements RuntimeTasks {
    * sessions than one page would otherwise have the tail declared dead.
    */
   async #poll(thread: SessionId): Promise<void> {
+    const seq = ++this.#polls
     let cursor: string | null | undefined
     const alive = new Map<string, CodexProtocol.v2.ThreadBackgroundTerminal>()
     try {
@@ -418,6 +487,7 @@ export class CodexTasks implements RuntimeTasks {
         startedAt: Date.now(),
         alive: true,
         unpolled: false,
+        inTurn: false,
       }
       entry.alive = true
       entry.unpolled = false
@@ -437,14 +507,35 @@ export class CodexTasks implements RuntimeTasks {
       entry.cpuPercent = undefined
       entry.rssKb = undefined
     }
+    this.#settle(sessions, seq)
     this.#ensureTimer()
+  }
+
+  /** Decides the ended items a poll begun after them has now answered for. */
+  #settle(sessions: Map<string, Remembered>, seq: number): void {
+    for (const [id, entry] of sessions) {
+      const ending = entry.ending
+      if (!ending || seq <= ending.after || entry.unpolled) continue
+      entry.ending = undefined
+      if (entry.alive) {
+        // The item ended but the process runs on: what it reported was its
+        // startup, not how the session will end.
+        entry.exitCode = undefined
+        entry.outcome = undefined
+        continue
+      }
+      // Finished. Inside its own turn it was a command of that turn, and the
+      // transcript keeps it; outside, it is listed as it ended.
+      if (ending.inTurn) { sessions.delete(id); continue }
+      if (ending.failed) entry.outcome = 'failed'
+    }
   }
 
   #view(thread: SessionId): readonly BackgroundTask[] {
     const sessions = this.#threads.get(thread)
     if (!sessions) return []
     return orderTasks(
-      [...sessions.values()].map((entry) => {
+      [...sessions.values()].filter((entry) => !entry.inTurn && !entry.ending).map((entry) => {
         const running = entry.alive || entry.unpolled
         return {
           id: entry.processId,
@@ -461,6 +552,7 @@ export class CodexTasks implements RuntimeTasks {
           ...(entry.cpuPercent !== undefined ? { cpuPercent: entry.cpuPercent } : {}),
           ...(entry.rssKb !== undefined ? { rssKb: entry.rssKb } : {}),
           ...(entry.output !== undefined ? { output: entry.output } : {}),
+          ...(entry.exitCode !== undefined ? { exitCode: entry.exitCode } : {}),
         }
       }),
     )

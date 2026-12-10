@@ -403,6 +403,18 @@ const SESSION_ENV = { ...SHELL_APPROVAL_ENV, ...VENDOR_BROWSER_ENV }
 const THINKING_DISPLAY_FLAG = 'thinking-display'
 /** Claude Code's own id for its Fast mode switch. */
 const FAST_MODE_OPTION_ID = 'fast'
+/**
+ * What Fast mode trades, for its hover. Claude Code's own line says only
+ * "Faster responses on supported models", so "Fast mode Off" read as either
+ * cheaper or dearer (blind test round 26). The trade is the point: the same
+ * model answers faster and each token costs more.
+ */
+const FAST_MODE_LINE = 'The same model answers faster, at a higher price per token. Off is the usual speed and price.'
+/** Turns Claude Code's Fast mode line into ours, keeping any reason it adds for being unavailable. */
+export const fastModeDescription = (upstream: unknown): string => {
+  const reason = typeof upstream === 'string' ? upstream.split(' — ').slice(1).join(' — ') : ''
+  return reason ? `${FAST_MODE_LINE} ${reason}` : FAST_MODE_LINE
+}
 
 const withSessionGuards = (meta: Meta, cwd?: string) => {
   const claudeCode = (meta?.['claudeCode'] ?? {}) as { options?: Record<string, unknown> }
@@ -1075,7 +1087,7 @@ const decorateSessionOptions = <T extends { configOptions?: SessionConfigOption[
     }
     // Fast mode is a lane of the model, not a setting of the conversation:
     // it is shown beside the model, where the person chose what it speeds up.
-    if (option.id === FAST_MODE_OPTION_ID) return { ...option, category: '_speed' }
+    if (option.id === FAST_MODE_OPTION_ID) return { ...option, category: '_speed', description: fastModeDescription(option.description) }
     if (option.id !== 'model' || option.type !== 'select' || !Array.isArray(option.options)) return option
     const decorateChoice = (choice: (typeof option.options)[number]): (typeof option.options)[number] => {
       if ('value' in choice) {

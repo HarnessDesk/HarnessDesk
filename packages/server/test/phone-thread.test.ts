@@ -503,3 +503,25 @@ test('a write approval shows which files and their first lines before Allow (bli
   assert.equal(command.turn.files, undefined)
   assert.equal(command.turn.command, 'pwd; ls -l hello')
 })
+
+test('an answered ask follows the turn it was asked in, in time order, and a waiting ask stays last', () => {
+  const ask = (name: string, requestedAt: number, decidedAt: number) => ({ type: 'approval', id: name, title: `Run ${name}`, who: 'Agent', command: name,
+    why: '', highRisk: false, state: 'allowed', requestedAt, decidedAt } as const)
+  const said = (name: string, text: string): AgentItem => ({ id: itemId(name), type: 'assistantMessage', text })
+  const result = buildThread({ id, running: true, project: null,
+    // Out of order on purpose: the desk remembers decisions in the order they were made, not asked.
+    decided: [{ turn: ask('second', 25, 26), turnId: 'two' }, { turn: ask('first', 12, 14), turnId: 'one' }, { turn: ask('by-time', 22, 23) }],
+    pending: [{ id: approvalId('waiting'), sessionId: sessionId('chat'), requestedAt: 40, type: 'command', command: 'ls', cwd, actions: [], options: [] }],
+    session: { id: sessionId('chat'), runtime: runtimeId('agent'), cwd, status: { type: 'idle' }, createdAt: 1, updatedAt: 1, itemsLoaded: true,
+      turns: [
+        { id: turnId('one'), status: 'completed', startedAt: 10, items: [said('a', 'First answer')] },
+        { id: turnId('two'), status: 'completed', startedAt: 20, items: [said('b', 'Second answer')] },
+      ] } as Session,
+  }, { home: null, seat: 'Agent' })
+  const order = result.turns.map(row => row.type === 'approval' ? row.command : row.type === 'agent' ? row.markdown : row.type)
+  assert.deepEqual(order, ['First answer', 'first', 'Second answer', 'by-time', 'second', 'ls'])
+  const first = result.turns.find(row => row.type === 'approval' && row.command === 'first')
+  assert.deepEqual(first?.type === 'approval' ? [first.requestedAt, first.decidedAt] : [], [12, 14])
+  const waiting = result.turns.at(-1)
+  assert.equal(waiting?.type === 'approval' ? waiting.requestedAt : undefined, 40)
+})

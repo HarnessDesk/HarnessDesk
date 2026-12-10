@@ -116,18 +116,71 @@ test('a process that dies is finished, because the list stops naming it', async 
   assert.equal(finished[0]?.osPid, undefined)
 })
 
-test('a startup that failed is failed, and never had a process to poll for', async (t) => {
+// Blind test round 26: Codex opens every command as a shell session, so a
+// one-line `rg` that found nothing (exit 1) read as "Background tasks — 1
+// failed" after a one-sentence question. A command that ends inside its own
+// turn belongs to the transcript, not to the list of work that outlives it.
+test('a command that ends inside its own turn is not a background task, even when it failed', async (t) => {
   const runtime = await started(t)
   const session = await runtime.createSession({ cwd: '/w' })
 
-  await ask(session, 'failbg ./missing-binary')
-  const tasks = await settle(
+  await ask(session, 'failbg rg -n missing src/main.js')
+  await ask(session, 'bg tail -f server.log')
+  const tasks = await settle(() => runtime.tasks.list(session.id), (list) => list.length >= 1, 'the shell session')
+  assert.deepEqual(tasks.map((task) => [task.label, task.state]), [['tail -f server.log', 'running']])
+  // A later poll has nothing to bring back: the failed command is gone, not waiting.
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  assert.deepEqual((await runtime.tasks.list(session.id)).map((task) => task.label), ['tail -f server.log'])
+})
+
+test('a session that outlived its turn and then ended badly is failed, with its exit code', async (t) => {
+  const runtime = await started(t)
+  const session = await runtime.createSession({ cwd: '/w' })
+
+  await ask(session, 'bg ./serve --port 9')
+  const [running] = await settle(() => runtime.tasks.list(session.id), (list) => list.length === 1, 'a running task')
+  await ask(session, `crashbg ${running!.id}`)
+  const [failed] = await settle(
     () => runtime.tasks.list(session.id),
-    (list) => list.length === 1,
-    'the failed startup',
+    (list) => list[0]?.state !== 'running',
+    'the session to end',
   )
-  assert.equal(tasks[0]?.state, 'failed')
-  assert.equal(tasks[0]?.label, './missing-binary')
+  assert.equal(failed?.state, 'failed')
+  assert.equal(failed?.label, './serve --port 9')
+  assert.equal(failed?.exitCode, 2)
+  assert.equal(failed?.output, 'boom\n')
+})
+
+// Codex's schema does not say whether a startup item completes when its
+// process exits or as soon as the process is up. Under the second, an item
+// that ends inside its turn is a dev server still running, not a finished
+// command: the live list decides, and the startup's exit 0 is not the task's.
+test('a startup item that completes at once while its process runs on is still a running task', async (t) => {
+  const runtime = await started(t)
+  const session = await runtime.createSession({ cwd: '/w' })
+
+  await ask(session, 'bgstart pnpm dev')
+  const [running] = await settle(() => runtime.tasks.list(session.id), (list) => list.length === 1, 'the running session')
+  assert.deepEqual([running?.label, running?.state, running?.exitCode], ['pnpm dev', 'running', undefined])
+  // Still the session the item started, not one a later poll found and adopted with nothing known about it.
+  assert.equal(running?.itemId, 'call-bg1')
+  await ask(session, `endbg ${running!.id}`)
+  const [ended] = await settle(() => runtime.tasks.list(session.id), (list) => list[0]?.state !== 'running', 'the session to end')
+  assert.equal(ended?.state, 'completed')
+})
+
+// After a reconnect or resume the client may never have seen a session start.
+// When its item then ends badly, longer ago than the turn running began, it
+// failed outside its own turn and is listed rather than dropped.
+test('a session whose start was never seen and that then fails is listed as failed', async (t) => {
+  const runtime = await started(t)
+  const session = await runtime.createSession({ cwd: '/w' })
+
+  // No list read in between: nothing has polled the orphan into view.
+  await ask(session, 'orphanbg ./worker --queue jobs')
+  await ask(session, 'crashbg 1001')
+  const [failed] = await settle(() => runtime.tasks.list(session.id), (list) => list.length === 1 && list[0]?.state !== 'running', 'the failure')
+  assert.deepEqual([failed?.label, failed?.state, failed?.exitCode], ['./worker --queue jobs', 'failed', 2])
 })
 
 test('stopping terminates it; stopping it again says no rather than throwing', async (t) => {
