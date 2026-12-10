@@ -179,6 +179,8 @@ a session, including projects with no sessions yet; ambiguous names and the
 folders the desk makes for no-folder chats are omitted, and no project root
 paths are sent. A session with no title of its own is named, as on the desk,
 from the scrubbed first line of its opening message.
+A conversation it reads carries the name of the model the session is on, as
+the session's own list names it.
 While a conversation is working, a phone with Read is also told which
 conversation moved (its id, at most once a second for each, never a word of
 it), so the one it has open is read again as steps and output arrive.

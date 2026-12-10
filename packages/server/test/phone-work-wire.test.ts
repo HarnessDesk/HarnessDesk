@@ -296,6 +296,7 @@ test('a phone that may read gets the snapshot and a conversation, and both scrub
     const thread = await phone.request('workspace/thread/read', { id: KEY })
     assert.equal(thread.ok, true, JSON.stringify(thread))
     assert.equal(thread.result.status, 'asksYou')
+    assert.deepEqual(thread.result.agent, { name: 'Agent A', model: 'One' }, 'the model the session is on, by its own name')
     assert.deepEqual(thread.result.turns.map((turn: any) => turn.type), ['you', 'work', 'agent', 'approval'])
     const ask = thread.result.turns.at(-1)
     assert.notEqual(ask.id, 'ap-1')

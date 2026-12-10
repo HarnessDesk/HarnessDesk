@@ -189,6 +189,13 @@ export const phoneSessionPermissions = (options: readonly ConfigOption[]): Phone
   }]
 })
 
+/** The name of the model a session is on, from its own option list; undefined when the list has no model or no name for it. */
+export const phoneSessionModel = (options: readonly ConfigOption[] | null): string | undefined => {
+  const option = options?.find(one => one.type === 'select' && one.category === 'model')
+  if (!option || option.type !== 'select') return undefined
+  return scrub(option.choices.find(choice => choice.value === option.currentValue)?.label ?? '', 60) || undefined
+}
+
 /** The choice a cautious start takes in place of a high-risk one: the first that is neither high risk nor disabled.
  * Adapters list a permission list's choices from the most careful to the widest, so the first safe one is the safest. */
 const cautiousChoice = (option: Extract<ConfigOption, { type: 'select' }>) =>
@@ -577,9 +584,13 @@ export class PhoneWork {
     // Only what the desk already holds: reading a conversation never opens it, and an archived one is not offered.
     const options = this.#ports.setOption && !summary?.archived && !this.#ports.leadHolds?.(runtime, session) ? this.#ports.options?.(runtime, session) ?? read.options ?? null : null
     const permissions = options ? phoneSessionPermissions(options) : []
+    // The model the session runs on, as its own list names it: a fact for the conversation's header. A phone cannot
+    // change it, so it is read whatever the phone may set, and left out when the desk holds no list for the session.
+    const model = phoneSessionModel(this.#ports.options?.(runtime, session) ?? read.options ?? null)
     return buildThread({
       ...(control ? { leadControl: control } : {}),
       ...(permissions.length ? { permissions } : {}),
+      ...(model ? { model } : {}),
       id: key, session: read, running: live.running, pending: live.pending,
       project: summary?.repo ? folderName(summary.repo.root) : null, title: summary?.title, decided,
     }, this.#context(runtime))

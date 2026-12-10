@@ -598,6 +598,8 @@ export interface ThreadInput {
   readonly leadControl?: LeadChatControl
   /** The session's permission controls (`phoneSessionPermissions`), already projected. */
   readonly permissions?: readonly PhoneSessionPermission[]
+  /** The model the session is on, by the name its own list gives it (`phoneSessionModel`). */
+  readonly model?: string
   readonly id: string
   readonly session: Session
   readonly running: boolean
@@ -651,7 +653,7 @@ export const buildThread = (input: ThreadInput, context: ThreadContext): PhoneWo
     id: input.id,
     title: scrub(sessionLabel(input.title ?? session.title, session.preview, '') || firstAsk(session) || '') || 'Untitled',
     ...(project ? { project } : {}),
-    agent: { name: context.seat },
+    agent: { name: context.seat, ...(input.model ? { model: input.model } : {}) },
     status: input.pending.length > 0 ? 'asksYou' : input.running ? 'running' : 'done',
     turns: [
       ...turns,
