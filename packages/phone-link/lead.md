@@ -344,10 +344,11 @@ The reasons, with their `cause`, whether anything was spent, and the way out:
 | --- | --- | --- | --- |
 | `lead-request-key-missing` | `auth` | nothing | `null`, `fix: model-key` |
 | `lead-request-key-unreadable` | `auth` | nothing | `null`, `fix: model-key` |
+| `lead-request-key-locked` | `auth` | nothing | `resume` (no `fix`: the keychain did not release the key; unlock and try again) |
 | `lead-request-key-refused` | `auth` | nothing | `null`, `fix: model-key` |
 | `lead-request-rejected` | `request` | nothing | `resume` |
 | `lead-request-too-long` | `request` | nothing | `resume` |
-| `lead-request-provider-error` | `provider` | nothing | `resume` |
+| `lead-request-provider-error` | `provider` | unknown; the amount held is counted | `resume` |
 | `lead-request-rate-limited` | `rate-limit` | nothing | `resume` |
 | `lead-request-unreachable` | `network` | nothing | `resume` |
 | `lead-request-timed-out` | `timeout` | unknown; the amount held is counted | `resume` |
@@ -357,7 +358,7 @@ The reasons, with their `cause`, whether anything was spent, and the way out:
 
 A phone that does not know a reason shows `detail`; one that reads no `failure` at all falls back to its own generic sentence for `waitReason`. A desk older than these reasons sends `lead-request-failed` or `lead-request-uncertain` with their older sentences, and no `cause`, `fix` or `retryAt`.
 
-`lead/thread/send` and `lead/resume` refuse at once, with nothing recorded, when the desk has no usable key: `lead-key-missing`, or `lead-key-unreadable` when a key is stored and this computer cannot read it. `settings.key.unreadable` is `true` in that second case and absent otherwise; `settings.key.configured` stays `true`.
+`lead/thread/send` and `lead/resume` refuse at once, with nothing recorded, when the desk has no usable key: `lead-key-missing`; `lead-key-unreadable` when a key is stored and this computer cannot read it (enter it again on the computer); `lead-key-locked` when the computer's keychain did not release the key this time (unlock the computer and try again; the key is fine). While the keychain is locked `lead/thread/read` refuses with `lead-key-locked` too. `settings.key.unreadable` is `true` in the unreadable case only and absent otherwise; `settings.key.configured` stays `true`.
 
 While a rate-limited request waits to be sent again, `activity.step` reads `Waiting 20 seconds for the model service, then trying again`; it returns to the model's step when the request goes out.
 
