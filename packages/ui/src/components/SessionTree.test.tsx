@@ -2228,6 +2228,29 @@ it('starts Rename with the name the row shows, selected, even when that name is 
   expect(renameSession).not.toHaveBeenCalled()
 })
 
+it('starts Rename on a numbered row with the name alone, never its (2)', () => {
+  const runtime = { id: 'agent', name: 'Agent', capabilities: {}, presentation: { name: 'Agent' } } as unknown as RuntimeInfo
+  const asked = (id: string, createdAt: number) => ({
+    id, runtime: runtime.id, title: null, preview: 'Sleep 20 seconds test',
+    cwd: '/repo', status: { type: 'idle' }, createdAt, updatedAt: createdAt, archived: false,
+  } as unknown as SessionSummary)
+  const snapshot = { ...emptySnapshot(), status: 'open', activeRuntime: runtime.id, runtimes: [runtime], history: [asked('session-a', 1), asked('session-b', 2)] } as AppSnapshot
+  const renameSession = vi.fn()
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, openSession: vi.fn(), renameSession } as unknown as AppStore
+  act(() => { root.render(<StoreProvider store={store}><SessionTree now={3} /></StoreProvider>) })
+
+  const actions = [...container.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="menu"]')]
+    .find(button => button.getAttribute('aria-label') === 'Actions for Sleep 20 seconds test (2)')
+  expect(actions).toBeDefined()
+  act(() => actions!.click())
+  act(() => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.includes('Rename'))!.click())
+  const input = container.querySelector<HTMLInputElement>('[data-left-rename] input')!
+  expect(input.value).toBe('Sleep 20 seconds test')
+  // Left as offered, nothing is renamed, and the number never becomes part of a name.
+  act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
+  expect(renameSession).not.toHaveBeenCalled()
+})
+
 it('keeps a pinned gone-folder row’s worktree and Needs you marks without duplicate activity', () => {
   const one = summary({ id: 'four-marks', cwd: '/repo/gone', repo: { root: '/repo', worktree: true }, git: { branch: 'fix/rail' }, status: { type: 'active' } })
   const { update } = treeWith([], [one], [one], { pinnedSessions: [String(sessionKey(one.runtime, one.id))] })
