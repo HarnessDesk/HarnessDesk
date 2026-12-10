@@ -7,6 +7,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **A floating details rail no longer covers a Run's Flow.** Below 1100px, or at a larger text size, the Run and Seats cards float over the page, and the Flow drawing was fitted to the whole width, so its steps sat underneath them. The drawing now stops where the rail begins.
 - **Fast mode says what it costs.** Its hover in the model menu said only that answers come faster, so **Fast mode Off** could read as the cheaper or the dearer choice. It now says the same model answers faster at a higher price per token, and that Off is the usual speed and price.
 - **A new chat's agent menu uses the same words as a conversation's.** A new chat listed its agents under **Start with**, while a conversation's menu called the same thing **Switch agent**. Both now say **Switch agent**, and each agent's hover says it starts this chat with that agent. On the welcome and under a new chat, the hover on **Add** beside an agent found on this Mac now says it adds that agent to HarnessDesk and that it is already installed.
 - **Background tasks no longer counts a quick search as failed.** Every command one agent ran was listed as a background task, so a search that found nothing showed **Background tasks — 1 failed** after a one-sentence question. Only work still running when its turn ends is listed now, and hovering the **failed** count names the task and its exit code.

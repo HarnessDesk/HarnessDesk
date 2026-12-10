@@ -35,3 +35,8 @@ it('contains a floating cards rail within the main grid area beside an open tool
   expect(floating).toMatch(/width:\s*min\(var\(--frame-rail-width\), calc\(100% - var\(--hd-rail-inset\) \* 2\)\)/)
   expect(css).toMatch(/data-pane-expanded='true'\]\[data-rail-floats='true'\] \.rail \{ grid-area: right;/)
 })
+
+it('tells main how much of it a floating rail covers, and nothing when the rail stands beside it (round 26)', () => {
+  const cover = css.match(/\.shell\[data-rail-open='true'\]\[data-rail-floats='true'\]\[data-pane-expanded='false'\] \.main \{([^}]+)\}/)?.[1]
+  expect(cover).toContain('--frame-rail-cover: calc(var(--frame-rail-width) + var(--hd-rail-inset))')
+})
