@@ -47,6 +47,16 @@ export interface SessionSettings {
   readonly cwd: string
   /** Extra roots the agent may read or write beyond `cwd`. */
   readonly workspaceRoots?: readonly string[]
+  /**
+   * Of `workspaceRoots`, the folders other than `cwd` that the host itself gave this conversation — the repositories
+   * linked into its project — as against those a caller asked for. A conversation holding only the first can be carried
+   * to another agent, which is given them again; one holding any of the second cannot.
+   *
+   * Judged by the host alone, for exactly the folders it judged: it is laid back over whatever a runtime announces and
+   * taken off a conversation it has not judged, so a reader can trust it when it is there. Absent means the host has not
+   * said, which a reader takes as none of them being its own. A patch or an option that names it changes nothing.
+   */
+  readonly projectRoots?: readonly string[]
   /** What the session is currently on, for display. Changed through the `model` option. */
   readonly model: string
   readonly modelProvider?: string

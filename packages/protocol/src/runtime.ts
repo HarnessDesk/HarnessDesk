@@ -225,6 +225,19 @@ export interface RuntimeCapabilities {
   readonly sessionEnvironment: boolean
   readonly resume: boolean
   readonly fork: boolean
+  /** Accepts extra folders the agent may read and write beyond its working folder (`SessionSettings.workspaceRoots`). */
+  readonly workspaceRoots?: boolean
+  /**
+   * Of `workspaceRoots`: a load or resume without the list activates none. The agent holds exactly the folders the latest
+   * open of a conversation named, and no others, whatever the conversation held before it: ACP says of `session/load` and
+   * `session/resume` that "When omitted or empty, no additional roots are activated. When non-empty, this is the complete
+   * resulting additional-root list for the loaded session", and of `session/fork` the same. So every open of a
+   * conversation, a read of it included (`AgentRuntime.readSession`), carries the complete list, which is `[]` for none,
+   * and the host always supplies it (`Host#withProjectRoots`). Unset, an open that names no list leaves the agent with the
+   * folders it holds, as a thread does the ones a person added in its settings, and the host takes back only what it heard
+   * the agent hold.
+   */
+  readonly workspaceRootsOnlyTold?: boolean
   readonly steer: boolean
   readonly interrupt: boolean
   readonly listHistory: boolean
@@ -1339,8 +1352,13 @@ export interface AgentRuntime {
     /** A pre-binding conversation's checkout, from the Seat or the durable transcript. */
     recordedCwd?: (id: SessionId) => Promise<string | undefined>,
   ): void
-  /** Load a transcript without making the session live. */
-  readSession(id: SessionId): Promise<Session>
+  /**
+   * Load a transcript without making the session live. Where the runtime loads the conversation to read it, and what it
+   * loads holds only the folders it is told (`capabilities.workspaceRootsOnlyTold`), `options.workspaceRoots` is the
+   * complete list that load carries: a load that names none leaves the agent with none, so a read that is then opened has
+   * to be told them by the read itself. The host supplies it; a runtime that reads without loading ignores it.
+   */
+  readSession(id: SessionId, options?: Pick<SessionOptions, 'workspaceRoots'>): Promise<Session>
   /** Metadata only; null when no source can be named. Never reads the body. */
   sourceOf?(id: SessionId): Promise<SessionSource | null>
   /**
@@ -1385,7 +1403,12 @@ export interface AgentRuntime {
   beginResumeAttempt?(id: SessionId, options: Partial<SessionOptions>, owner: object): RuntimeResumeAttempt
   /** Report confirmed owner death and, for a deliberate release, its exact initiating handle. */
   onResumeOwnerDied?(listener: (owner: object, release?: RuntimeResumeRelease) => void): Unsubscribe
-  forkSession(id: SessionId, options?: Partial<SessionOptions>): Promise<AgentSession>
+  /**
+   * A branch of a conversation. `options.workspaceRoots` is the complete list the branch is told. Where the source has to
+   * be loaded to be branched, `source.workspaceRoots` is the complete list that load carries (`readSession`): the source
+   * holds its own folders, which are not the branch's when the branch is made elsewhere.
+   */
+  forkSession(id: SessionId, options?: Partial<SessionOptions>, source?: Pick<SessionOptions, 'workspaceRoots'>): Promise<AgentSession>
 
   /**
    * What this session actually loaded, in answer to the `attachments` this

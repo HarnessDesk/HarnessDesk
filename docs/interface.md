@@ -78,8 +78,9 @@ Before a draft has its first message, Changes stays disabled with
 
 The turn card and Changes label a reported file path **Outside** when it is
 outside the known open workspace and conversation roots, and **Location
-unknown** when its spelling cannot be placed. These are lexical labels, not
-access decisions. Turn counts describe observed edits; Git counts describe the
+unknown** when its spelling cannot be placed. The folders a conversation was
+given beyond its own, a repository its project links among them, are
+conversation roots. These are lexical labels, not access decisions. Turn counts describe observed edits; Git counts describe the
 current working tree. Both the turn card and Changes summarize outside files;
 filtering Changes narrows its displayed turn total and outside count.
 
@@ -3328,3 +3329,54 @@ managers' lockfiles, earn none, and a `package.json` with no lockfile earns
 `npm install` only when it declares dependencies. With nothing implied, Save setup
 command opens it. Once saved, Run setup works on a worktree that already
 exists too, so one created without its packages can be set up on demand. Setup uses the same host-selected command shell as Run, including on Windows. Setup output, Stop command and Run again use the existing terminal.
+
+### Projects with several repositories
+
+A folder that holds several git repositories side by side, a `web` and an `api`
+say, can be one project. Nothing is guessed: the repositories are the ones the
+person says make up the project.
+
+- **The first time it opens.** A dialog says **N repositories found**, with a
+  row for each repository, its branch and a switch, all on. **Open project**
+  links the ones left on and **Not now** links none; both are answers, and
+  neither asks again. Escape or a click outside puts the question away without
+  answering, so the folder is asked about the next time it is opened, though
+  not again while it stays open. A folder that is itself a repository, or has
+  fewer than two inside it, is not asked about.
+- **In the sidebar.** A project that links more than one repository shows how
+  many in a chip after its name. The count is read from what was saved, so
+  listing the projects searches no folder.
+- **On the project page.** **Repositories** lists the linked ones in order,
+  each with its path, arrows to move it and **Remove**; a repository the folder
+  holds that is not linked is listed after them, marked **Not linked**, with
+  **Add**, and **Add repository…** chooses another folder, which is linked
+  without being opened as a workspace.
+  A folder that is not a git repository is refused with the reason. So is a
+  repository that holds the project's own folder, a home folder kept under
+  version control say, which would give every conversation all of it. A
+  project links at most 64.
+- **In Changes.** A conversation working in the project's own folder sees one
+  group for each linked repository, in that order: its name, branch, how many
+  files changed and how far it is from its upstream on the heading's own line,
+  and **Commit…** for that repository alone. A repository with nothing
+  changed starts folded, and so does every one past the eighth with changes.
+  What the conversation committed since it started is listed in the group of
+  the repository it works in, and in no other, because its start is a commit
+  of that repository alone. A conversation working in a worktree, or a Changes
+  view History pointed at one checkout, stays one list.
+- **Commit all…** sits above the groups. It asks for one message and commits
+  every repository that had changes when its dialog opened, one after another,
+  each as its own commit. A repository with files in conflict is not
+  committed, and neither is one with a merge, cherry-pick or revert waiting
+  for its commit, whatever files it lists: that commit has a message of its
+  own, which one shared message would replace, so it is left for the
+  repository's own **Commit…** and the reason says so. One that git refuses is
+  reported and the rest go on. The dialog then lists each as **Committed** or
+  **Not committed**. There is no undoing it from here: each commit is undone in
+  its own repository.
+- **In a conversation.** On agents that accept extra folders, a conversation
+  started or opened again in the project is given the linked repositories to
+  read and change, as well as its own folder. Removing a link takes it back the
+  next time the conversation is opened, and a folder the person added themselves
+  is left. An agent that takes no extra folders works in the project's own
+  folder, as it always did ([why](decisions.md#a-conversation-in-a-project-carries-its-linked-repositories-and-the-host-takes-back-only-what-it-gave--2026-12-08)).

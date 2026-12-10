@@ -2,7 +2,7 @@ import type { MenuIcons } from '../ui/menu-row'
 import { Popover } from './Popover'
 import { NoticeHost } from '../primitives/Banner'
 import { CaretIcon } from '../../components/Icons'
-import { createContext, useContext, forwardRef, type ComponentProps, type MouseEvent, type ReactNode } from 'react'
+import { createContext, useContext, useId, forwardRef, type ComponentProps, type MouseEvent, type ReactNode } from 'react'
 import { Bar } from '../ui/bar'
 import { Button } from '../ui/button'
 import { SidebarMenu, SidebarMenuButton } from '../ui/sidebar'
@@ -49,6 +49,11 @@ export interface LeftColumnRowProps {
   readonly disclosure?: { readonly open: boolean; readonly onToggle: () => void }
   readonly nested?: boolean
   readonly trailing?: LeftColumnTrail
+  /**
+   * A short word about the row, on the label's own line after the name: a count of what the row holds, in a `Chip`.
+   * Never a second line, and never in the trailing slot, which belongs to the row's mark and action.
+   */
+  readonly badge?: ReactNode
   readonly action?: LeftColumnAction
   readonly onClick?: (event: MouseEvent<HTMLButtonElement>) => void
   readonly onDoubleClick?: (event: MouseEvent<HTMLButtonElement>) => void
@@ -70,17 +75,22 @@ const rowTitle = (props: LeftColumnRowProps): string => {
   return mark.startsWith(`${own}:`) || mark.startsWith(`${own} `) ? mark : `${own}\n${mark}`
 }
 
-export const LeftColumnRow = forwardRef<HTMLButtonElement, LeftColumnRowProps>((props, ref) =>
-  <div data-left-row data-multi-selected={props.multiSelected ? '' : undefined} data-left-disclosable={props.disclosure ? '' : undefined} data-left-prefix={props.trailing?.kind === 'mark' && props.trailing.prefix ? '' : undefined} data-left-nested={props.nested ? '' : undefined} data-left-tree={props.tree ? '' : undefined} data-letter={props.tree?.letter ?? undefined} data-left-project={props.project ? '' : undefined} data-insert={props.insertion} data-current={props.current ? '' : undefined} data-dragging={props.dragging ? '' : undefined} className={styles.row} onContextMenu={props.onContextMenu}>
+export const LeftColumnRow = forwardRef<HTMLButtonElement, LeftColumnRowProps>((props, ref) => {
+  // The button is named by the label alone; the badge is what the row says besides, so it describes the row.
+  const badgeId = useId()
+  return <div data-left-row data-multi-selected={props.multiSelected ? '' : undefined} data-left-disclosable={props.disclosure ? '' : undefined} data-left-prefix={props.trailing?.kind === 'mark' && props.trailing.prefix ? '' : undefined} data-left-nested={props.nested ? '' : undefined} data-left-tree={props.tree ? '' : undefined} data-letter={props.tree?.letter ?? undefined} data-left-badged={props.badge != null ? '' : undefined} data-left-project={props.project ? '' : undefined} data-insert={props.insertion} data-current={props.current ? '' : undefined} data-dragging={props.dragging ? '' : undefined} className={styles.row} onContextMenu={props.onContextMenu}>
     <SidebarMenuButton data-draggable={props.project ? '' : undefined} ref={ref} className={styles.button}
       style={props.tree ? { paddingInlineStart: `calc(var(--hd-space-2) + ${props.tree.depth} * var(--hd-space-4))` } : undefined}
       label={props.tree ? <span className={styles.treeLabel}><span className={styles.treeIcon}>{props.icon}</span><span className={styles.treeName}>{props.label}</span></span> : props.disclosure ? <span data-left-fold-name className={styles.foldName}>{props.label}</span> : props.expanded === undefined ? props.label : <><span data-left-fold-name className={styles.foldName}>{props.label}</span><DisclosureChevron open={props.expanded} size="xs" className={styles.disclosure} /></>}
-      labelEnd={props.trailing?.kind === 'mark' && props.trailing.prefix ? <Text role="meta" numeric data-left-mark-prefix className={styles.markPrefix}>{props.trailing.prefix}</Text> : undefined}
+      labelEnd={props.trailing?.kind === 'mark' && props.trailing.prefix || props.badge != null ? <>
+        {props.trailing?.kind === 'mark' && props.trailing.prefix && <Text role="meta" numeric data-left-mark-prefix className={styles.markPrefix}>{props.trailing.prefix}</Text>}
+        {props.badge != null && <span id={badgeId} data-left-badge className={styles.badge}>{props.badge}</span>}
+      </> : undefined}
       icon={props.tree ? props.tree.expanded === undefined ? <span aria-hidden="true" /> : <DisclosureChevron open={props.tree.expanded} size="xs" /> : props.expanded === undefined ? props.icon ?? <span aria-hidden="true" /> : undefined} isActive={props.selected}
       title={rowTitle(props)} disabled={props.disabled}
       aria-pressed={props.multiSelected === undefined ? undefined : props.multiSelected}
       aria-current={props.selected ? 'page' : undefined} aria-expanded={props.disclosure?.open ?? (props.tree ? props.tree.expanded : props.expanded)}
-      aria-label={props.label} onClick={props.onClick} onDoubleClick={props.onDoubleClick} {...props.buttonProps} />
+      aria-label={props.label} aria-describedby={props.badge != null ? badgeId : undefined} onClick={props.onClick} onDoubleClick={props.onDoubleClick} {...props.buttonProps} />
     {props.disclosure && <Button variant="ghost" size="pattern" className={styles.nameDisclosure} data-left-disclosure
       tabIndex={-1} aria-label={`${props.disclosure.open ? 'Hide' : 'Show'} the agents in ${props.label}`}
       onClick={event => {
@@ -100,7 +110,8 @@ export const LeftColumnRow = forwardRef<HTMLButtonElement, LeftColumnRowProps>((
   aria-haspopup={props.action.kind === 'new' ? undefined : 'menu'} aria-expanded={props.action.kind === 'new' ? undefined : props.action.expanded} tabIndex={props.action.kind === 'new' ? 0 : -1}
   onClick={event => { event.stopPropagation(); props.action?.onClick(event) }}>{props.action.kind === 'new' ? <PlusIcon size={16} /> : <MoreIcon size={16} />}</Button>}
     </span>
-  </div>)
+  </div>
+})
 LeftColumnRow.displayName = 'LeftColumnRow'
 export const LeftColumnGroup = forwardRef<HTMLElement, ComponentProps<'section'> & {
   label: string; children: ReactNode; heading?: boolean

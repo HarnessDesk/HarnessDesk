@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 
-import { allItems, currentTurn, type GitFileStatus, type GitStatus } from '@harnessdesk/protocol'
+import { allItems, currentTurn, type GitFileStatus, type GitStatus, type ProjectRepositories, type ProjectRepository } from '@harnessdesk/protocol'
 
 import { handOverToComposer } from '../lib/compose'
 import { LineNotes, useLineNoteTarget } from './LineNotes'
 import { landedEdits, useWorkingTree } from '../lib/tree-refresh'
 import { branchFailed, branchFiles, committedStatus, COMMITTED_FAILED, COMMITTED_TITLE, useBranchChanges } from '../lib/branch-changes'
 import { takeChangesReveal, useChangesReveal } from '../lib/changes-reveal'
+import { projectRootOf } from '../lib/projects'
 import { countChanges, splitByFile, DiffView, DiffFilesView } from '../editor'
 import { isPathInside, knownOpenRoots, reportedAbsolutePath, reportedPathsLocation } from '../lib/paths'
 import { useActiveSession, usePane, useSessionKey, useSnapshot, useStore } from '../state/context'
@@ -19,7 +20,7 @@ import { ConflictView } from './ConflictView'
 import { Agents, hasSessionAgents } from './Agents'
 import { SeatRecordBlock } from './SeatRecordBlock'
 import { FileIcon, ReviewIcon } from './Icons'
-import { Button, Chip, ConfirmDialog, ListRowDetail, ToolBodyControls, ToolBodySections, ToolFooterSuppressed, ToolSection, Switch, Tabs, TabsList, TabsTrigger } from '../design'
+import { Button, Chip, ConfirmDialog, Dialog, DisclosureChevron, InlineParts, ListRowDetail, Note, Row, Rows, Text, Textarea, ToolBodyControls, ToolBodySections, ToolFooterSuppressed, ToolSection, Switch, Tabs, TabsList, TabsTrigger } from '../design'
 import {
   Counts,
   GroupLine,
@@ -31,6 +32,7 @@ import {
   PanelRow,
 } from './Panel'
 import { Trajectory, trajectoryElapsed, trajectorySummary } from './Trajectory'
+import { useProjectRepositories } from './useProjectRepositories'
 import styles from './Details.module.css'
 
 /**
@@ -156,6 +158,42 @@ const useFoot = (): readonly [readonly [string, string], ReportFoot] => {
   return [foot, onFoot]
 }
 
+/**
+ * The folder the Changes view reads: the one it was pointed at, else the
+ * conversation's, else the open workspace's.
+ *
+ * A Changes History opened on its own repository shows that folder; the
+ * conversation's turn is about its own folder, and stays out of it (#2442).
+ */
+const useChangesRoot = (): { readonly root: string | null; readonly pinned: string | undefined } => {
+  const snapshot = useSnapshot()
+  const session = useActiveSession()
+  const pinned = changesRoot(useMount()?.view)
+  return { root: pinned ?? session?.cwd ?? snapshot.workspace?.path ?? null, pinned }
+}
+
+const NO_REPOSITORIES: readonly ProjectRepository[] = []
+
+const sameFolder = (a: string, b: string): boolean => isPathInside(a, b) && isPathInside(b, a)
+
+/**
+ * The linked repositories this view is grouped by, or none when it reads one folder as it always has.
+ *
+ * They are the project's — the folder that was opened, not the conversation's, which can be a repository inside it —
+ * and they group the view only when the folder it reads is that project's own folder or one of its repositories. A
+ * conversation working in some other folder, and a view pointed at one checkout by History, keep what they show.
+ */
+const groupedBy = (
+  repositories: ProjectRepositories | null,
+  project: string | null,
+  root: string | null,
+  pinned: string | undefined,
+): readonly ProjectRepository[] => {
+  if (!repositories || repositories.kind !== 'folder' || repositories.members.length === 0 || !root || pinned !== undefined) return NO_REPOSITORIES
+  const homes = [project, repositories.anchor, ...repositories.members.map(member => member.path)]
+  return homes.some(home => home !== null && sameFolder(root, home)) ? repositories.members : NO_REPOSITORIES
+}
+
 export const ChangesView = ({ turnReveal = 0 }: { turnReveal?: number }) => {
   const [query, setQuery] = useState('')
   const [empty, setEmpty] = useState(false)
@@ -166,13 +204,19 @@ export const ChangesView = ({ turnReveal = 0 }: { turnReveal?: number }) => {
   // rather than a merged diff that hides which is which.
   const [staged, setStaged] = useState(false)
   const [foot, onFoot] = useFoot()
+  const snapshot = useSnapshot()
+  const { root, pinned } = useChangesRoot()
+  const project = projectRootOf(snapshot.workspace)
+  // The count is all this needs of the project's repositories, so the folder is not searched for more.
+  const { repositories } = useProjectRepositories(project, { discover: false })
+  const members = groupedBy(repositories, project, root, pinned)
   return (
     <InspectorFrame
       find="Filter files"
       query={query}
       onQuery={setQuery}
       foot={foot}
-      showControls={!empty}
+      showControls={members.length > 0 || !empty}
       tools={
         <>
           <label className="inline-flex items-center gap-2"><Switch aria-label="Staged" checked={staged} onCheckedChange={setStaged} title="Show what is staged instead of what is not" />Staged</label>
@@ -190,7 +234,9 @@ export const ChangesView = ({ turnReveal = 0 }: { turnReveal?: number }) => {
         </>
       }
     >
-      <Changes query={query} staged={staged} onFoot={onFoot} onEmptyChange={setEmpty} turnReveal={turnReveal} />
+      {members.length > 0
+        ? <RepositoryChanges members={members} query={query} staged={staged} onFoot={onFoot} turnReveal={turnReveal} />
+        : <Changes query={query} staged={staged} onFoot={onFoot} onEmptyChange={setEmpty} turnReveal={turnReveal} />}
     </InspectorFrame>
   )
 }
@@ -258,6 +304,28 @@ export const AgentsView = ({ includeSeat = true }: { readonly includeSeat?: bool
 /** Kept imports and old routes reach the Events filter of the same ledger. */
 export const ActivityView = () => <TrajectoryView initialFilter="events" />
 
+interface ChangesProps {
+  turnReveal: number
+  query: string
+  staged: boolean
+  onFoot: ReportFoot
+  onEmptyChange: (empty: boolean) => void
+}
+
+/** What a group of a project's repositories adds to the one Changes list it is made of. */
+interface RepositoryGroupProps {
+  /** The linked repository this list is of: its own header and Commit…, read at its own root. */
+  repository?: ProjectRepository
+  /** The conversation's turn and its notes are one thing, shown once, in the first group. */
+  showTurn?: boolean
+  /** The list starts folded: a clean repository, or one past the eighth with changes. */
+  folded?: boolean
+  /** How many files the working tree holds whatever the view and filter, or `null` when git could not read it. */
+  onCount?: (count: number | null) => void
+  /** Moves when something outside this list committed, so the tree is read again at once. */
+  refresh?: number
+}
+
 /** What this conversation edited, and what the tree looks like now. */
 const Changes = ({
   query,
@@ -265,13 +333,12 @@ const Changes = ({
   onFoot,
   onEmptyChange,
   turnReveal,
-}: {
-  turnReveal: number
-  query: string
-  staged: boolean
-  onFoot: ReportFoot
-  onEmptyChange: (empty: boolean) => void
-}) => {
+  repository,
+  showTurn = true,
+  folded = false,
+  onCount,
+  refresh = 0,
+}: ChangesProps & RepositoryGroupProps) => {
   const store = useStore()
   const pane = usePane()
   const snapshot = useSnapshot()
@@ -296,17 +363,18 @@ const Changes = ({
   const [discarding, setDiscarding] = useState<readonly GitFileStatus[] | null>(null)
   const [working, setWorking] = useState(false)
 
-  // A Changes History opened on its own repository shows that folder; the
-  // conversation's turn is about its own folder, and stays out of it (#2442).
-  const pinned = changesRoot(useMount()?.view)
-  const root = pinned ?? session?.cwd ?? snapshot.workspace?.path ?? null
+  // A linked repository is read at its own root; otherwise see `useChangesRoot`.
+  const { root: viewRoot, pinned } = useChangesRoot()
+  const root = repository?.path ?? viewRoot
   // History names a checkout by its top level, so a conversation in one of
   // its subfolders is still at home there.
   const cwd = session?.cwd
   const ownTurn = pinned === undefined || (cwd != null && (cwd === pinned || cwd.startsWith(`${pinned.replace(/\/$/, '')}/`)))
   const turn = session && ownTurn ? currentTurn(session) : undefined
   const turnDiff = turn?.diff ?? null
-  const knownRoots = knownOpenRoots(snapshot.workspaces, snapshot.workspace, [...snapshot.sessions.values()].map(item => item.cwd), session?.cwd)
+  // The folders the conversation was given beyond its own count too: an edit in a repository its project links is the
+  // work it was sent to do, wherever that repository sits.
+  const knownRoots = knownOpenRoots(snapshot.workspaces, snapshot.workspace, [...snapshot.sessions.values()].map(item => item.cwd), session?.cwd, session?.settings?.workspaceRoots)
 
   // Refresh git whenever the agent stops working, since that is when the tree
   // has just changed and the user is most likely to look — and, without a turn,
@@ -325,11 +393,30 @@ const Changes = ({
   // counts as they were, so the old lines stayed up until the turn ended or the
   // person did something else (blind test round 19, G4).
   const edits = landedEdits(turn)
-  const { git, treeDiff } = useWorkingTree(root, staged, true, [busy, turn?.id, turn?.status, turnDiff, edits, moved], !busy)
+  const { git, treeDiff } = useWorkingTree(root, staged, true, [busy, turn?.id, turn?.status, turnDiff, edits, moved, refresh], !busy)
+
+  // What is committed from the commit dialog is read again when it closes, rather than at the next poll.
+  const committing = repository !== undefined && snapshot.commitFor === repository.path
+  const wasCommitting = useRef(false)
+  useEffect(() => {
+    if (wasCommitting.current && !committing) setMoved((count) => count + 1)
+    wasCommitting.current = committing
+  }, [committing])
+
+  // The group above reads how much each repository holds: all of it, not the part this view and filter show.
+  const held = git === undefined ? undefined : git === null ? null : distinctFiles(git.files)
+  const report = useRef(onCount)
+  report.current = onCount
+  useEffect(() => { if (held !== undefined) report.current?.(held) }, [held])
+
   /* What the conversation committed since it started. Only for its own
      folder: a Changes pinned to another checkout shows that checkout's tree. */
   const ownKey = session && ownTurn ? sessionKey : null
-  const branch = useBranchChanges(ownKey, root, git?.headSha)
+  /* The start it is read from is a commit of the checkout the conversation works in, and no other repository of a
+     project has it: a linked repository answers for the committed work only when that checkout is inside it, rather
+     than reading every other one against a commit it does not hold. */
+  const branchKey = repository && !(cwd != null && isPathInside(cwd, repository.path)) ? null : ownKey
+  const branch = useBranchChanges(branchKey, root, git?.headSha)
   const [committedOpen, setCommittedOpen] = useState<string | null>(null)
 
   /*
@@ -545,16 +632,8 @@ const Changes = ({
   const unstage = (paths: readonly string[]) => shape((at) => store.transport.request('git/unstage', { root: at, paths }))
   const discard = (paths: readonly string[]) => shape((at) => store.transport.request('git/discard', { root: at, paths }))
 
-  return empty ? <PanelEmpty>No changes yet</PanelEmpty> : (
+  const workingTree = (
     <>
-      <LineNotes sessionKey={noteKey} />
-      {turnFiles.length > 0 && (
-        <>
-          <GroupLine left={<span ref={turnHeading} tabIndex={-1}>{`This turn · ${turnFiles.length} file${turnFiles.length === 1 ? '' : 's'}`}</span>} right={outsideCount > 0 ? <Chip tone="neutral" size="sm" title="Reported path is outside the known open workspace and conversation roots.">{outsideCount} outside</Chip> : undefined} />
-          <DiffFilesView files={turnFiles} locationForPath={locationForTurnPath} />
-        </>
-      )}
-
       {!staged && branchFailed(branch) && (
         <>
           <GroupLine left={COMMITTED_TITLE} />
@@ -731,6 +810,21 @@ const Changes = ({
           ))}
         </>
       )}
+    </>
+  )
+
+  return empty && !repository ? <PanelEmpty>No changes yet</PanelEmpty> : (
+    <>
+      {showTurn && <LineNotes sessionKey={noteKey} />}
+      {showTurn && turnFiles.length > 0 && (
+        <>
+          <GroupLine left={<span ref={turnHeading} tabIndex={-1}>{`This turn · ${turnFiles.length} file${turnFiles.length === 1 ? '' : 's'}`}</span>} right={outsideCount > 0 ? <Chip tone="neutral" size="sm" title="Reported path is outside the known open workspace and conversation roots.">{outsideCount} outside</Chip> : undefined} />
+          <DiffFilesView files={turnFiles} locationForPath={locationForTurnPath} />
+        </>
+      )}
+      {repository
+        ? <RepositoryGroup repository={repository} git={git} folded={folded}>{workingTree}</RepositoryGroup>
+        : workingTree}
       {discarding && (
         <ConfirmDialog
           title={discarding.length === 1 ? 'Discard changes?' : `Discard changes to ${discarding.length} files?`}
@@ -745,6 +839,224 @@ const Changes = ({
         >
           <DiscardBody files={discarding} />
         </ConfirmDialog>
+      )}
+    </>
+  )
+}
+
+/** How many files a status lists: git lists a path twice when it is staged and has changed since, and it is one file. */
+const distinctFiles = (files: readonly GitFileStatus[]): number => new Set(files.map((file) => file.path)).size
+
+/**
+ * One linked repository's part of the Changes view: its own header — name, branch, how much has changed and how far
+ * it is from its upstream, all on the header's own line — and Commit…, over its list, which folds.
+ *
+ * The list starts as `folded` says (a clean repository has nothing to show) and goes on following that until the
+ * person opens or folds it themselves.
+ */
+const RepositoryGroup = ({
+  repository,
+  git,
+  folded,
+  children,
+}: {
+  repository: ProjectRepository
+  git: GitStatus | null | undefined
+  folded: boolean
+  children: ReactNode
+}) => {
+  const store = useStore()
+  const [chosen, setChosen] = useState<boolean | null>(null)
+  const open = chosen ?? !folded
+  const bodyId = useId()
+  const changed = git ? distinctFiles(git.files) : 0
+  // A merge whose last conflict was settled to what is already committed lists no file, and still waits for its commit.
+  const committable = changed > 0 || (git?.concluding ?? null) !== null
+  const apart = git ? [git.ahead > 0 ? `↑${git.ahead}` : null, git.behind > 0 ? `↓${git.behind}` : null].filter((part) => part !== null) : []
+  return (
+    <div role="group" aria-label={repository.folder} data-slot="repository-group">
+      <Row
+        tooltip={repository.path}
+        title={
+          /* The `row` variant, because an open fold is not a lit button: the chevron already says open. */
+          <Button variant="row" size="content-min" bordered={false} aria-expanded={open} aria-controls={bodyId}
+            onClick={() => setChosen(!open)}>
+            <Text role="row" ink="primary" truncate>{repository.folder}</Text><DisclosureChevron open={open} size="sm" />
+          </Button>
+        }
+        titleChip={
+          <InlineParts>
+            {git === null && <Chip tone="warning" size="sm" label="Unavailable" title="Git could not read this folder" />}
+            {git?.branch ? <Chip tone="neutral" size="sm" label={git.branch} title={`On ${git.branch}`} /> : null}
+            {changed > 0 && <Chip tone="neutral" size="sm" label={`${changed} changed`} title={`${changed} changed file${changed === 1 ? '' : 's'}`} />}
+            {apart.length > 0 && git && <Chip tone="neutral" size="sm" label={apart.join(' ')}
+              title={`${git.ahead} ahead of and ${git.behind} behind what ${git.branch ?? 'this branch'} tracks`} />}
+          </InlineParts>
+        }
+        control={
+          <Button variant="outline" size="sm" disabled={!committable} aria-label={`Commit ${repository.folder}…`}
+            onClick={() => store.askCommit(repository.path)}>Commit…</Button>
+        }
+      />
+      <div id={bodyId} hidden={!open}>{open && children}</div>
+    </div>
+  )
+}
+
+/** Past this many repositories with changes, the rest start folded: a header each, and a click for the files. */
+const FOLD_AFTER = 8
+
+const ignore = (): void => {}
+
+/** The Changes view of a project that links several repositories: one list for each, and Commit all… above them. */
+const RepositoryChanges = ({
+  members,
+  query,
+  staged,
+  onFoot,
+  turnReveal,
+}: { members: readonly ProjectRepository[] } & Omit<ChangesProps, 'onEmptyChange'>) => {
+  /* How much each working tree holds, by repository: `undefined` until read, `null` when git could not read it. */
+  const [held, setHeld] = useState<Readonly<Record<string, number | null>>>({})
+  // Moves when Commit all… has run, so every list reads its tree again at once.
+  const [committed, setCommitted] = useState(0)
+  const changed = members.filter((member) => (held[member.path] ?? 0) > 0)
+  const total = changed.reduce((sum, member) => sum + (held[member.path] ?? 0), 0)
+  useEffect(() => {
+    onFoot(total > 0 ? `${total} file${total === 1 ? '' : 's'}` : '', `${members.length} ${members.length === 1 ? 'repository' : 'repositories'}`)
+  }, [total, members.length, onFoot])
+  return (
+    <>
+      <CommitAll members={members} changed={changed} onRan={() => setCommitted((count) => count + 1)} />
+      {members.map((member, index) => {
+        const count = held[member.path]
+        return (
+          <Changes
+            key={member.path}
+            query={query}
+            staged={staged}
+            onFoot={ignore}
+            onEmptyChange={ignore}
+            turnReveal={turnReveal}
+            repository={member}
+            showTurn={index === 0}
+            folded={count === undefined || count === 0 || changed.indexOf(member) >= FOLD_AFTER}
+            refresh={committed}
+            onCount={(next) => setHeld((current) => (current[member.path] === next ? current : { ...current, [member.path]: next }))}
+          />
+        )
+      })}
+    </>
+  )
+}
+
+/** What one repository answered to Commit all…: committed, or why not. */
+interface CommitResult {
+  readonly path: string
+  readonly folder: string
+  readonly error: string | null
+}
+
+/**
+ * Commits the whole working tree of every repository that has changes, with one message, one after another. There is
+ * no undoing it, and each repository's commit stands on its own: one that is refused is reported and the rest go on.
+ *
+ * It commits the repositories the dialog counted when it opened, and only those: one that has changes since was not
+ * agreed to, and a repository that was clean then is left alone however it looks now. Each of them is read again as
+ * its turn comes. One committed meanwhile has nothing left to commit, and an empty commit is an error nobody asked
+ * for. One with files in conflict is not committed, and neither is one with a merge, cherry-pick or revert waiting for
+ * its commit, whatever files it lists: that commit has a message of its own, which one shared message would replace.
+ * Both are reported rather than finished here, and are the person's to settle from the repository's own Commit….
+ */
+const CommitAll = ({ members, changed, onRan }: { members: readonly ProjectRepository[]; changed: readonly ProjectRepository[]; onRan: () => void }) => {
+  const store = useStore()
+  // The dialog keeps the repositories it opened with: once the run is over there are none with changes left to count.
+  const [opened, setOpened] = useState<readonly ProjectRepository[] | null>(null)
+  const [message, setMessage] = useState('')
+  const [busy, setBusy] = useState(false)
+  const running = useRef(false)
+  const [results, setResults] = useState<readonly CommitResult[] | null>(null)
+
+  const run = async (): Promise<void> => {
+    const text = message.trim()
+    if (running.current || text.length === 0) return
+    running.current = true
+    setBusy(true)
+    const done: CommitResult[] = []
+    try {
+      for (const member of opened ?? []) {
+        try {
+          const status = await store.transport.request('git/status', { root: member.path })
+          if (!status) throw new Error('This folder is not a git repository.')
+          const conflicted = distinctFiles(status.files.filter((file) => file.status === 'conflicted'))
+          if (conflicted > 0) throw new Error(`${conflicted} file${conflicted === 1 ? '' : 's'} in conflict. Resolve ${conflicted === 1 ? 'it' : 'them'} first.`)
+          // A merge, cherry-pick or revert is finished by one commit that starts from git's own message, which the
+          // shared message here would replace: so it is refused whatever files it lists, or none.
+          if (status.concluding) throw new Error(`A ${status.concluding} waits for its commit, with a message of its own. Finish it from this repository's Commit… instead.`)
+          if (status.files.length === 0) continue
+          await store.transport.request('git/commitAll', { root: member.path, message: text })
+          done.push({ ...member, error: null })
+        } catch (thrown) {
+          done.push({ ...member, error: thrown instanceof Error ? thrown.message : String(thrown) })
+        }
+        setResults([...done])
+      }
+    } finally {
+      running.current = false
+      setResults([...done])
+      setBusy(false)
+      onRan()
+    }
+  }
+
+  return (
+    <>
+      <GroupLine
+        left={`Repositories · ${members.length}`}
+        actions={
+          <Button type="button" variant="ghost" size="xs" disabled={changed.length === 0 || busy}
+            title="Commit every repository that has changes, with one message"
+            onClick={() => { setMessage(''); setResults(null); setOpened(changed) }}>Commit all…</Button>
+        }
+      />
+      {opened !== null && (
+        <Dialog
+          title={results ? 'Commit results' : `Commit ${opened.length} ${opened.length === 1 ? 'repository' : 'repositories'}`}
+          {...(results ? {} : { description: 'Each repository gets its own commit with this message.' })}
+          onClose={() => { if (!busy) setOpened(null) }}
+          footer={results && !busy
+            ? <Button autoFocus onClick={() => setOpened(null)}>Done</Button>
+            : <>
+              <Button disabled={busy || message.trim().length === 0} onClick={() => void run()}>{busy ? 'Committing…' : 'Commit all'}</Button>
+              <Button variant="secondary" disabled={busy} onClick={() => setOpened(null)}>Cancel</Button>
+            </>}
+        >
+          {!results && (
+            <Textarea
+              variant="editor" controlSize="compact" rows={3}
+              aria-label="Commit message"
+              placeholder="What these commits do"
+              autoFocus
+              disabled={busy}
+              value={message}
+              onChange={(event) => setMessage(event.target.value)}
+            />
+          )}
+          {results && results.length === 0 && <Note>Nothing was left to commit.</Note>}
+          {results && results.length > 0 && (
+            <Rows>
+              {results.map((result) => (
+                <Row
+                  key={result.path}
+                  tooltip={result.path}
+                  title={result.folder}
+                  titleChip={<Chip size="sm" tone={result.error ? 'danger' : 'success'} label={result.error ? 'Not committed' : 'Committed'} />}
+                  {...(result.error ? { desc: result.error } : {})}
+                />
+              ))}
+            </Rows>
+          )}
+        </Dialog>
       )}
     </>
   )

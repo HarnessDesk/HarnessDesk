@@ -200,6 +200,7 @@ const CAPABILITIES = {
   sessionEnvironment: true,
   resume: true,
   fork: true,
+  workspaceRoots: true,
   steer: true,
   interrupt: true,
   listHistory: true,
@@ -1493,6 +1494,8 @@ export class CodexRuntime implements AgentRuntime {
       response = await this.#resumeThread({
         threadId: id,
         ...(options.cwd ? { cwd: options.cwd } : {}),
+        // The extra folders a reopen is given are sent as a first open sends them, not left to whatever the thread had.
+        ...(options.workspaceRoots ? { runtimeWorkspaceRoots: [...options.workspaceRoots] } : {}),
         ...this.#developerInstructions(),
         ...start,
         // The caller reads the transcript itself (`readSession`), and asked
@@ -1576,6 +1579,8 @@ export class CodexRuntime implements AgentRuntime {
     const response = await this.#server.request('thread/fork', {
       threadId: id,
       ...(options.cwd ? { cwd: options.cwd } : {}),
+      // A branch is a new thread: it is sent the extra folders it is asked for, as a first open is.
+      ...(options.workspaceRoots ? { runtimeWorkspaceRoots: [...options.workspaceRoots] } : {}),
       ...this.#developerInstructions(),
       ...start,
       excludeTurns: true,

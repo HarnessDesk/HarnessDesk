@@ -45,6 +45,15 @@ export interface AcpAgentCapabilities {
     readonly list?: object | null
     readonly resume?: object | null
     readonly fork?: object | null
+    /**
+     * The agent takes folders beyond a session's working folder, as
+     * `additionalDirectories` on the request that opens one (`session/new`,
+     * `session/load`, `session/resume`). An object is a yes. Unlike its
+     * neighbours this one is read as `typeof … === 'object' && … !== null`
+     * rather than `Boolean(…)`, so that nothing but an object, neither a bare
+     * `true` nor a `null`, sends an agent folders.
+     */
+    readonly additionalDirectories?: object | null
   }
   /**
    * Sign-out, the protocol's own. Read off Google Antigravity's ACP server

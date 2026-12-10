@@ -6,7 +6,15 @@ import type { HandoffPacket } from './carry-on/handoff.js'
 import { transaction } from './session-database.js'
 
 type Address = HostParams<'session/conversation'>
-export interface HandoffScope { readonly folder: WorkspaceFolderBinding; readonly permissions: Readonly<Record<string, OptionValue>> }
+/**
+ * What a handoff was confirmed against: the folder, the permissions, and the folders beyond its own that the new agent
+ * held when the switch checked them (its project's linked repositories, which the host gave it); none when it held none.
+ */
+export interface HandoffScope {
+  readonly folder: WorkspaceFolderBinding
+  readonly permissions: Readonly<Record<string, OptionValue>>
+  readonly roots?: readonly string[]
+}
 type Switch = HostParams<'session/switchAgent'>
 const closed = () => new Error('This conversation switched agents. Open the active segment to continue.')
 
@@ -45,6 +53,20 @@ export class ConversationSegments {
 
   restricted(at: Address): boolean {
     return !!this.db.prepare('SELECT 1 FROM conversation_restrictions WHERE runtime=? AND id=?').get(at.runtime, at.sessionId)
+  }
+
+  /**
+   * That a caller named folders for the conversation, or for the one it was branched from: folders beyond what its project
+   * links. `restricted` is written for other reasons as well (a route, a ceiling, attachments, runtime servers, an
+   * environment, an ephemeral run), so it does not say whose the conversation's folders are; this does. A conversation
+   * marked here is restricted too: the host writes both together (`Host#noteAskedFolders`).
+   */
+  noteAskedFolders(runtime: RuntimeId, sessionId: SessionId): void {
+    this.db.prepare('INSERT OR IGNORE INTO conversation_asked_folders(runtime,id) VALUES(?,?)').run(runtime, sessionId)
+  }
+
+  hasAskedFolders(at: Address): boolean {
+    return !!this.db.prepare('SELECT 1 FROM conversation_asked_folders WHERE runtime=? AND id=?').get(at.runtime, at.sessionId)
   }
 
   assertActive(at: Address): void {

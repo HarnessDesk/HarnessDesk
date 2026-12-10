@@ -12,7 +12,7 @@ import {
   type Turn,
 } from '@harnessdesk/protocol'
 
-import { SessionRegistry } from '../src/registry.js'
+import { SessionRegistry, type SeatedAs, type SessionRecord } from '../src/registry.js'
 import { OpenUnavailableError } from '../src/open-coordinator.js'
 
 /**
@@ -446,4 +446,113 @@ test('unbound admissions watch only their own observer; binding replaces that wa
   registry.coordinatedOwnerDied(RUNTIME, newOwner)
   await boundRefused
   releaseNext({})
+})
+
+
+/**
+ * Which of a conversation's extra folders the host itself gave it (`projectRoots`) is the host's to say, as the Agent it
+ * was seated as is: a runtime that re-announces its settings knows nothing of it, and one that echoes back what a
+ * caller patched in would otherwise let the caller say it.
+ */
+const held = { cwd: '/w', model: 'm', workspaceRoots: ['/w', '/api', '/notes'] }
+const judged = { cwd: '/w', workspaceRoots: ['/w', '/api', '/notes'], projectRoots: ['/api'] }
+
+test('the host\'s judgement of a conversation\'s extra folders is laid over what a runtime announces, for those folders only', () => {
+  const registry = new SessionRegistry()
+  const record = registry.upsert(session([], { settings: held }), null)
+  // Until the host has judged, nothing is said: a reader takes that as none of them being the host's.
+  assert.equal(record.session.settings?.projectRoots, undefined)
+  assert.equal(registry.judgeRoots(record, judged), true)
+  assert.deepEqual(record.session.settings?.projectRoots, ['/api'])
+  // Said again, it changes nothing.
+  assert.equal(registry.judgeRoots(record, { ...judged }), false)
+  // A runtime re-announcing the folders as they were, or claiming a judgement of its own, leaves the host's standing.
+  registry.apply(RUNTIME, { type: 'session/settings', sessionId: ID, settings: held })
+  assert.deepEqual(record.session.settings?.projectRoots, ['/api'])
+  registry.apply(RUNTIME, { type: 'session/settings', sessionId: ID, settings: { ...held, projectRoots: ['/notes', '/api'] } })
+  assert.deepEqual(record.session.settings?.projectRoots, ['/api'])
+  registry.apply(RUNTIME, { type: 'session/started', session: session([], { settings: { ...held, projectRoots: ['/notes'] } }) })
+  assert.deepEqual(record.session.settings?.projectRoots, ['/api'])
+})
+
+test('a judgement is not laid over other folders than the ones it was made of, and a claim nobody judged is taken off', () => {
+  const registry = new SessionRegistry()
+  const record = registry.upsert(session([], { settings: { ...held, projectRoots: ['/notes'] } }), null)
+  assert.equal(record.session.settings?.projectRoots, undefined)
+  registry.judgeRoots(record, judged)
+  // One more folder than were judged: what the host said holds for the folders it saw, and these are others.
+  registry.apply(RUNTIME, { type: 'session/settings', sessionId: ID, settings: { ...held, workspaceRoots: [...held.workspaceRoots, '/'], projectRoots: ['/'] } })
+  assert.equal(record.session.settings?.projectRoots, undefined)
+  // Back to the folders it judged, the judgement stands again.
+  registry.apply(RUNTIME, { type: 'session/settings', sessionId: ID, settings: held })
+  assert.deepEqual(record.session.settings?.projectRoots, ['/api'])
+  // Another working folder is another conversation to judge.
+  registry.apply(RUNTIME, { type: 'session/settings', sessionId: ID, settings: { ...held, cwd: '/elsewhere' } })
+  assert.equal(record.session.settings?.projectRoots, undefined)
+})
+
+test('a judgement is recorded only for the folders the conversation has, so one made of others never displaces it', () => {
+  const registry = new SessionRegistry()
+  const record = registry.upsert(session([], { settings: held }), null)
+  // Made of one folder fewer than the conversation has: it is of a conversation that has since moved on.
+  assert.equal(registry.judgeRoots(record, { cwd: '/w', workspaceRoots: ['/w', '/api'], projectRoots: ['/api'] }), false)
+  assert.equal(record.rootsJudged, null)
+  assert.equal(record.session.settings?.projectRoots, undefined)
+  // Of another working folder, it is as much of another conversation.
+  assert.equal(registry.judgeRoots(record, { ...judged, cwd: '/elsewhere' }), false)
+  assert.equal(record.rootsJudged, null)
+  assert.equal(registry.judgeRoots(record, judged), true)
+  // And one it is overtaken by leaves what is held where it was.
+  assert.equal(registry.judgeRoots(record, { cwd: '/w', workspaceRoots: ['/w', '/notes'], projectRoots: ['/notes'] }), false)
+  assert.equal(record.rootsJudged, judged)
+  assert.deepEqual(record.session.settings?.projectRoots, ['/api'])
+})
+
+test('forgetting a judgement takes it off the conversation, and off what a runtime announces after', () => {
+  const registry = new SessionRegistry()
+  const record = registry.upsert(session([], { settings: held }), null)
+  registry.judgeRoots(record, judged)
+  assert.deepEqual(record.session.settings?.projectRoots, ['/api'])
+  // It says whether what the conversation says of itself changed, which the caller tells the windows holding it.
+  assert.equal(registry.forgetRootsJudged(record), true)
+  assert.equal(record.rootsJudged, null)
+  assert.equal(record.session.settings?.projectRoots, undefined)
+  registry.apply(RUNTIME, { type: 'session/settings', sessionId: ID, settings: held })
+  assert.equal(record.session.settings?.projectRoots, undefined)
+  // Forgetting what was not judged changes nothing.
+  assert.equal(registry.forgetRootsJudged(record), false)
+  assert.equal(record.rootsJudged, null)
+})
+
+test('the folders the host judged its own are remembered for as long as the conversation is held, whatever is judged of it after', () => {
+  const registry = new SessionRegistry()
+  const record = registry.upsert(session([], { settings: held }), null)
+  assert.deepEqual(record.rootsGiven, [])
+  registry.judgeRoots(record, judged)
+  assert.deepEqual(record.rootsGiven, ['/api'])
+  // Judged again as the links stand, with the repository unlinked since: it was given, and the host remembers it.
+  assert.equal(registry.judgeRoots(record, { ...judged, projectRoots: [] }), true)
+  assert.deepEqual(record.session.settings?.projectRoots, [])
+  assert.deepEqual(record.rootsGiven, ['/api'])
+  // Another folder judged its own joins it, and one already remembered is not listed twice.
+  const more = [...held.workspaceRoots, '/lib']
+  registry.apply(RUNTIME, { type: 'session/settings', sessionId: ID, settings: { ...held, workspaceRoots: more } })
+  registry.judgeRoots(record, { cwd: '/w', workspaceRoots: more, projectRoots: ['/lib', '/api'] })
+  assert.deepEqual(record.rootsGiven, ['/api', '/lib'])
+  // What a runtime announces, and the judgement being taken off, leave it as it is: it is the host's own record.
+  registry.apply(RUNTIME, { type: 'session/settings', sessionId: ID, settings: { ...held, workspaceRoots: more } })
+  registry.forgetRootsJudged(record)
+  assert.deepEqual(record.rootsGiven, ['/api', '/lib'])
+})
+
+test('a judgement made of other folders than the conversation has is not remembered as given', () => {
+  const registry = new SessionRegistry()
+  const record = registry.upsert(session([], { settings: held }), null)
+  // Of one folder fewer than the conversation holds, and of another working folder: of conversations that moved on.
+  assert.equal(registry.judgeRoots(record, { cwd: '/w', workspaceRoots: ['/w', '/api'], projectRoots: ['/api'] }), false)
+  assert.equal(registry.judgeRoots(record, { ...judged, cwd: '/elsewhere' }), false)
+  assert.deepEqual(record.rootsGiven, [])
+  registry.judgeRoots(record, judged)
+  assert.equal(registry.judgeRoots(record, { cwd: '/w', workspaceRoots: ['/w', '/notes'], projectRoots: ['/notes'] }), false)
+  assert.deepEqual(record.rootsGiven, ['/api'])
 })

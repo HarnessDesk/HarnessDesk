@@ -1500,6 +1500,8 @@ export class AcpRuntime implements AgentRuntime {
    */
   #capabilities(): RuntimeInfo['capabilities'] {
     const shaken = this.#initialized !== null
+    const declared = this.#initialized?.agentCapabilities?.sessionCapabilities?.additionalDirectories
+    const takesFolders = typeof declared === 'object' && declared !== null
     return {
       ...NO_CAPABILITIES,
       metered: (this.#initialized?._meta?.['harnessdesk'] as Record<string, unknown> | undefined)?.[ACP_USAGE_CAPABILITY] === true,
@@ -1520,6 +1522,14 @@ export class AcpRuntime implements AgentRuntime {
               (this.#initialized?.agentCapabilities?.loadSession ?? false) ||
               Boolean(this.#initialized?.agentCapabilities?.sessionCapabilities?.resume),
             fork: Boolean(this.#initialized?.agentCapabilities?.sessionCapabilities?.fork),
+            // Extra folders ride on the open request, and only an agent that
+            // declared the capability is sent them. An object is a yes; a bare
+            // `true` or a `null` is not, so the host never attests roots the
+            // agent was not told about.
+            workspaceRoots: takesFolders,
+            // An ACP agent is given its extra folders by the list an open carries and by nothing else, and it takes the list
+            // as the whole of them: the folders it works across are the ones it was last told.
+            workspaceRootsOnlyTold: takesFolders,
             steer: supportsSteering(this.#initialized?._meta),
             goals: supportsGoals(this.#initialized?._meta),
             // Protocol-level: `session/cancel`, plan entries and thought
@@ -3089,7 +3099,7 @@ export class AcpRuntime implements AgentRuntime {
     return { path: source.path, mtimeMs: source.mtimeMs, size: source.size }
   }
 
-  async readSession(id: SessionId): Promise<Session> {
+  async readSession(id: SessionId, options: Pick<SessionOptions, 'workspaceRoots'> = {}): Promise<Session> {
     const reading = this.#reads.get(id)
     if (reading) return reading
     const resuming = this.#resuming.get(id)
@@ -3101,10 +3111,11 @@ export class AcpRuntime implements AgentRuntime {
     }
     // ACP has no read-only fetch; loading replays without prompting. A read
     // owns its temporary handle until an explicit resume takes ownership.
+    // The load is a load like any other: it names the folders the conversation holds, or the agent holds none of them.
     this.#transientReads.add(id)
     const read = (async () => {
       try {
-        const loaded = await this.#resumeSession(id)
+        const loaded = await this.#resumeSession(id, options)
         return (loaded as AcpSession).snapshot()
       } finally {
         if (this.#transientReads.has(id)) {
@@ -3169,9 +3180,14 @@ export class AcpRuntime implements AgentRuntime {
       const environment = this.#environments.get(id)
       const ceiling = this.#readCeiling && this.#readGuardedSessions.has(session) ? { harnessdesk: { ceiling: 'read' } } : null
       const folder = this.#reopenFolder?.(id)
+      const held = session.settings()
+      const cwd = folder?.path ?? held.cwd
       return await this.#openWithTools<AcpNewSessionResult>(verb, {
         sessionId: id,
-        cwd: folder?.path ?? session.settings().cwd,
+        cwd,
+        // The same conversation keeps the extra folders it was opened with: this handle goes on reporting them, so the
+        // reopen names them again, as the complete list a load takes, since an agent holds none an open does not name.
+        ...this.#additionalDirectories(cwd, held.workspaceRoots?.filter((root) => root !== held.cwd)),
         ...(environment
           ? { _meta: environmentMeta(ceiling ?? {}, environment, this.info.capabilities.sessionEnvironment) }
           : ceiling ? { _meta: ceiling } : {}),
@@ -3912,6 +3928,9 @@ export class AcpRuntime implements AgentRuntime {
     folder?: SessionReopenFolder,
   ): Promise<T> {
     const authGeneration = this.#authGeneration
+    // An agent that takes folders is told its list at every open, the helper's own included: it holds none an open does not
+    // name (`#additionalDirectories`), and a probe is a session that holds none.
+    if (this.info.capabilities.workspaceRoots && params.additionalDirectories === undefined) params = { ...params, additionalDirectories: [] }
     if (!probe) this.#sessionOpens++
     try {
       // The startup tool probe is scheduled after the switch; other probes
@@ -4299,6 +4318,27 @@ export class AcpRuntime implements AgentRuntime {
     if (this.#bridgeHandles.delete(handle)) this.#config.toolServer?.onRetire?.(handle)
   }
 
+  /**
+   * The extra folders an open hands an agent that said it accepts them (`sessionCapabilities.additionalDirectories`): the
+   * complete list, which is `[]` where there are none, and never an omitted field.
+   *
+   * ACP says what a list is. Of `session/load` and `session/resume`: "When omitted or empty, no additional roots are
+   * activated. When non-empty, this is the complete resulting additional-root list for the loaded session. It MAY differ
+   * from any previously used or reported list as long as the request `cwd` matches the session's `cwd`." `session/fork`
+   * says the same, and `session/new` names the new session's. An open that names no list therefore leaves the agent
+   * holding none, whatever the conversation held before it, and the list an open names replaces what the last one did. So
+   * the list is the caller's to state at every open of a conversation, a read of it included, and what is sent here is
+   * only ever what the caller stated: the complete list, or `[]` for none.
+   *
+   * cwd is the session's own folder and never repeats; a root named twice is sent once. An agent that did not declare the
+   * capability is sent nothing, whatever the caller held, so what a session reports is only ever what the agent was
+   * actually told.
+   */
+  #additionalDirectories(cwd: string, roots: readonly string[] | undefined): { additionalDirectories?: string[] } {
+    if (!this.info.capabilities.workspaceRoots) return {}
+    return { additionalDirectories: [...new Set((roots ?? []).filter((root) => root !== cwd))] }
+  }
+
   async createSession(options: SessionOptions): Promise<AgentSession> {
     this.#sessionOpens++
     try { return await this.#createSession(options) } finally {
@@ -4329,8 +4369,10 @@ export class AcpRuntime implements AgentRuntime {
     const sessionMeta = Object.keys(forAgent).length > 0 || heldCeiling
       ? { harnessdesk: { ...(Object.keys(forAgent).length > 0 ? { options: forAgent } : {}), ...(heldCeiling ? { ceiling: heldCeiling } : {}) } }
       : {}
+    const extra = this.#additionalDirectories(options.cwd, options.workspaceRoots)
     const result = await this.#openWithTools<AcpNewSessionResult>('session/new', {
       cwd: options.cwd,
+      ...extra,
       // The initial values ride along in ACP's extension slot too: a bridge
       // that can only apply a control when it spawns the agent (Claude
       // Code's `--effort`) reads them here; every other agent ignores the
@@ -4347,7 +4389,8 @@ export class AcpRuntime implements AgentRuntime {
           ? { _meta: sessionMeta }
           : {}),
     }, options.attachments)
-    const session = new AcpSession(this, result, options.cwd)
+    // The session reports the roots the agent was told, and only those.
+    const session = new AcpSession(this, result, options.cwd, undefined, heldFolders(options.cwd, extra))
     // A new real open owns its identity, even if an earlier helper used it
     // for an option probe. Retire the durable mark before exposing the handle.
     this.#retireProbe(session.id)
@@ -4457,6 +4500,8 @@ export class AcpRuntime implements AgentRuntime {
       return this.#resumeSession(id, options, track, takePreview)
     }
     const live = this.#sessions.get(id)
+    // The handle a read loaded, which an explicit open takes over just below.
+    const readLoaded = takePreview && live !== undefined && this.#transientReads.has(id)
     if (takePreview && this.#transientReads.has(id)) {
       if (live) {
         // A silent history read can have loaded this handle before the person
@@ -4487,7 +4532,14 @@ export class AcpRuntime implements AgentRuntime {
     // filter. A session already on a filter is the Seat's, whatever key a
     // second reopen carries; and a running turn is never cancelled by one.
     const unfiltered = live !== undefined && options.attachments !== undefined && !this.#attachmentInputs.has(id) && !live.busy
-    if (live && !unfiltered && !unguarded) {
+    // The handle a read loaded was told the folders it holds, and an agent holds the folders its latest open of the
+    // conversation named and no others. An open that names the same ones takes the handle over, so that a window's read and
+    // the resume that follows it are the one load. One that names others cannot: the handle is let go, while idle, and the
+    // conversation is loaded again with the list it names, which replaces the read's. An agent that does not take folders was
+    // told none, and has nothing to differ about.
+    const differs = live !== undefined && readLoaded && this.info.capabilities.workspaceRoots === true && !live.busy &&
+      !sameFolders(told(live), this.#additionalDirectories(live.settings().cwd, options.workspaceRoots).additionalDirectories ?? [])
+    if (live && !unfiltered && !differs && !unguarded) {
       if (environment && !saved) throw new Error('An already-open session cannot acquire a lane environment.')
       return live
     }
@@ -4538,7 +4590,10 @@ export class AcpRuntime implements AgentRuntime {
       if (folder) await folder.verify()
       check()
       const cwd = folder?.path ?? source
-      const session = AcpSession.forReplay(this, id, cwd, folder?.historyCwd)
+      // The roots are the caller's to name on every open, and are sent whole: nothing is read back from the agent, and a
+      // load or resume that names none tells it to hold none, which the session then reports (`#additionalDirectories`).
+      const extra = this.#additionalDirectories(cwd, options.workspaceRoots)
+      const session = AcpSession.forReplay(this, id, cwd, folder?.historyCwd, heldFolders(cwd, extra))
       this.#sessions.set(id, session)
       if (track) { track.replay = session; this.#trackOwnedReplay(track) }
       // An agent that keeps its conversations but cannot replay one offers
@@ -4552,6 +4607,7 @@ export class AcpRuntime implements AgentRuntime {
         const loaded = await this.#openWithTools<AcpNewSessionResult>(verb, {
           sessionId: id,
           cwd,
+          ...extra,
           ...(environment
             ? { _meta: environmentMeta(heldCeiling && this.#readCeiling ? { harnessdesk: { ceiling: heldCeiling } } : {}, environment, this.info.capabilities.sessionEnvironment) }
             : heldCeiling && this.#readCeiling ? { _meta: { harnessdesk: { ceiling: heldCeiling } } } : {}),
@@ -4721,9 +4777,11 @@ export class AcpRuntime implements AgentRuntime {
     this.#searchListing = null
   }
 
-  async forkSession(id: SessionId, options: Partial<SessionOptions> = {}): Promise<AgentSession> {
+  async forkSession(id: SessionId, options: Partial<SessionOptions> = {}, held: Pick<SessionOptions, 'workspaceRoots'> = {}): Promise<AgentSession> {
     if (!this.info.capabilities.fork) throw new Error(`${this.#name} does not support forking a session.`)
-    const source = await this.#resumeSession(id)
+    // Loaded to be branched, the source is a conversation like any other: it is told the folders it holds (`held`), which
+    // are its own and not the branch's, since a branch may be made in another folder.
+    const source = await this.#resumeSession(id, held)
     if (source.busy) throw new Error('Wait for the running turn to finish before forking this conversation.')
     const history = source.snapshot()
     const cwd = options.cwd ?? history.cwd
@@ -4737,14 +4795,18 @@ export class AcpRuntime implements AgentRuntime {
     // The filter is inherited, its staging directory is not: closing either
     // conversation must never remove files the other query still reads.
     const attachments = options.attachments ?? (sourceAttachments ? { ...sourceAttachments, key: randomUUID() } : undefined)
+    // A branch is a new conversation: it is told the complete list it is asked for, as a new one is, and none the source held
+    // but by that list. ACP says the same of a fork as of a load: "When omitted or empty, no additional roots are activated".
+    const extra = this.#additionalDirectories(cwd, options.workspaceRoots)
     const opened = await this.#openWithTools<AcpNewSessionResult>('session/fork', {
       sessionId: id, cwd,
+      ...extra,
       _meta: environment ? environmentMeta(meta, environment, this.info.capabilities.sessionEnvironment) : meta,
     }, attachments)
     // The peer has created a durable branch. From here on return it, even if
     // its display history or requested settings cannot be reproduced exactly.
     const changed = source.busy || source.snapshot().turns.length !== history.turns.length
-    const session = AcpSession.fromFork(this, opened, cwd, history, !changed)
+    const session = AcpSession.fromFork(this, opened, cwd, history, !changed, heldFolders(cwd, extra))
     this.#sessions.set(session.id, session)
     this.#openedIn.set(session.id, cwd)
     if (readRequested) this.#sessionCeilings.set(session.id, 'read')
@@ -5724,6 +5786,20 @@ const overlaid = (
   ]
 }
 
+/**
+ * What a conversation reports holding: its working folder first, then the folders its agent was told of. An agent that
+ * was told of none, including one that was told to hold none, is not said to hold any.
+ */
+const heldFolders = (cwd: string, sent: { readonly additionalDirectories?: readonly string[] }): string[] | undefined =>
+  sent.additionalDirectories?.length ? [cwd, ...sent.additionalDirectories] : undefined
+
+/** The extra folders a handle was told when it was opened: what it reports holding beyond its own folder, which is first. */
+const told = (session: AcpSession): string[] => (session.settings().workspaceRoots ?? []).slice(1)
+
+/** Whether two lists name the same folders, in whatever order: what an agent holds is the set it was told. */
+const sameFolders = (a: readonly string[], b: readonly string[]): boolean =>
+  a.every((folder) => b.includes(folder)) && b.every((folder) => a.includes(folder))
+
 /** The model a `model` control holds, when there is one holding a model id. */
 const modelIn = (options: readonly AcpConfigOption[]): string | null => {
   const control = options.find((option) => option.id === 'model')
@@ -5735,6 +5811,12 @@ class AcpSession implements AgentSession {
   readonly runtime
   readonly #host: AcpRuntime
   readonly #cwd: string
+  /**
+   * `[cwd, ...additionalDirectories]` as the agent was told them at the open,
+   * or undefined when it was told none. ACP has no read-back for them, so this
+   * is what was sent, never what the agent did with it.
+   */
+  readonly #workspaceRoots: readonly string[] | undefined
   #declaredModes: AcpSessionModeState | null = null
   #models: AcpModelState | null
   #declaredOptions: readonly AcpConfigOption[] = []
@@ -5827,11 +5909,12 @@ class AcpSession implements AgentSession {
    */
   #reopenPhase: 'closing' | 'opening' | null = null
 
-  constructor(host: AcpRuntime, opened: AcpNewSessionResult, cwd: string, private readonly historyCwd = cwd) {
+  constructor(host: AcpRuntime, opened: AcpNewSessionResult, cwd: string, private readonly historyCwd = cwd, workspaceRoots?: readonly string[]) {
     this.#host = host
     this.id = makeSessionId(opened.sessionId)
     this.runtime = host.info.id
     this.#cwd = cwd
+    this.#workspaceRoots = workspaceRoots
     this.#modes = opened.modes ?? null
     this.#models = opened.models ?? null
     this.#configOptions = flatConfigOptions(opened.configOptions)
@@ -5842,14 +5925,14 @@ class AcpSession implements AgentSession {
    * updates that arrive are history being re-read, not work being done:
    * they fold into turns silently, and nothing is emitted to the window.
    */
-  static forReplay(host: AcpRuntime, id: SessionId, cwd: string, historyCwd?: string): AcpSession {
-    const session = new AcpSession(host, { sessionId: String(id) }, cwd, historyCwd)
+  static forReplay(host: AcpRuntime, id: SessionId, cwd: string, historyCwd?: string, workspaceRoots?: readonly string[]): AcpSession {
+    const session = new AcpSession(host, { sessionId: String(id) }, cwd, historyCwd, workspaceRoots)
     session.#replaying = true
     return session
   }
 
-  static fromFork(host: AcpRuntime, opened: AcpNewSessionResult, cwd: string, source: Session, historyReliable = true): AcpSession {
-    const session = new AcpSession(host, opened, cwd)
+  static fromFork(host: AcpRuntime, opened: AcpNewSessionResult, cwd: string, source: Session, historyReliable = true, workspaceRoots?: readonly string[]): AcpSession {
+    const session = new AcpSession(host, opened, cwd, undefined, workspaceRoots)
     session.#turns = historyReliable ? [...source.turns] : []
     session.#turnPrefix = `turn-f${randomUUID()}-`
     session.#partialHistory = !historyReliable || (source.partialHistory ?? false)
@@ -5944,7 +6027,11 @@ class AcpSession implements AgentSession {
   settings(): SessionSettings {
     const declaredModel = this.#configOptions.find((option) => option.id === 'model')
     const model = declaredModel ? modelIn(this.#configOptions) : this.#models?.currentModelId
-    return { cwd: this.#cwd, model: model ?? this.#host.agentName }
+    return {
+      cwd: this.#cwd,
+      model: model ?? this.#host.agentName,
+      ...(this.#workspaceRoots?.length ? { workspaceRoots: [...this.#workspaceRoots] } : {}),
+    }
   }
 
   /**

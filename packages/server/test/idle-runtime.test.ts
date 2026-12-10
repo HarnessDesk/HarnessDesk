@@ -1144,7 +1144,11 @@ test('a terminal beside another runtime wakes its idle process provider exactly 
   })
   // Observe rejections immediately so the pre-fix refusal fails this assertion.
   const result = Promise.allSettled([opened])
-  await pause(10)
+  let answered = false
+  void result.then(() => { answered = true })
+  // The host reaches the restart when it gets to it, which a busy machine does late. An open that is answered by then
+  // was refused, and the assertion below says so.
+  await until(() => provider.starts === starts + 1 || answered)
   assert.equal(provider.starts, starts + 1, 'the fallback reaches the managed restart')
   assert.equal(provider.spawned.length, 0, 'spawn waits for startup to finish')
   provider.continueStart()
