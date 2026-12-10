@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import { runtimeId, type UsageReport } from '@harnessdesk/protocol'
+import { markResetSinceRead, runtimeId, type UsageReport } from '@harnessdesk/protocol'
 import { Card } from './shared'
 import { NOT_REPORTING_TITLE } from '../../lib/usage'
 
@@ -72,6 +72,25 @@ describe('plan card windows', () => {
     expect(host.textContent).not.toContain('Ready')
     expect([...host.querySelectorAll('[data-slot="chip"]')].map(chip => chip.textContent)).toContain('Not current')
     expect(host.textContent).toContain('Not read since Dec 2 — the window has reset since')
+  })
+  it('a short window that refilled since the reading loses only its own figure: the Weekly still in its window leads (review, 2026-12-09)', () => {
+    const HOUR = 3_600_000
+    const read = Date.UTC(2026, 11, 9, 12)
+    const now = read + 3 * HOUR
+    const marked = markResetSinceRead({ ...report, fetchedAt: read, reached: 'session', lanes: [
+      { id: 'session', label: 'Session', usedPercent: 100, windowMinutes: 300, resetsAt: read + 2 * HOUR },
+      { id: 'weekly', label: 'Weekly', usedPercent: 30, windowMinutes: 10080, resetsAt: read + 72 * HOUR },
+    ] }, now)
+    const host = document.createElement('div')
+    host.innerHTML = renderToStaticMarkup(<Card report={marked} info={null} now={now} onRefresh={() => {}} onStopTracking={() => {}} />)
+    expect(host.textContent).toContain('70%')
+    expect(host.textContent).not.toContain('Not current')
+    expect(host.textContent).not.toContain('Out')
+    const rows = [...host.querySelectorAll('[data-slot="usage-meter-row"]')]
+    expect(rows).toHaveLength(1)
+    expect(rows[0]?.textContent).toContain('Session')
+    expect(rows[0]?.textContent).toContain('Reset since it was read')
+    expect(rows[0]?.textContent).not.toContain('0%')
   })
   it('lists the windows the headline does not already say', () => {
     const host = render({ ...report, lanes: [

@@ -110,6 +110,8 @@ export interface LaneView {
   readonly scope: string | null
   /** Null when the source reported a window but no figure for it. */
   readonly remainingPercent: number | null
+  /** The host marked this window as refilled since the reading (`UsageLane.resetSinceRead`): its figure is gone. */
+  readonly resetSinceRead?: true
   readonly usedPercent: number | null
   readonly tone: Tone
   readonly resetsAt: number | null
@@ -244,6 +246,7 @@ export const describeLane = (
     title: lane.scope ? `${lane.label} · ${lane.scope}` : lane.label,
     scope: lane.scope ?? null,
     remainingPercent: remaining === null ? null : Math.round(remaining),
+    ...(lane.resetSinceRead ? { resetSinceRead: true as const } : {}),
     usedPercent: known ? clamp(lane.usedPercent, 0, 100) : null,
     tone: severityTone(lane) ?? toneForRemaining(remaining),
     resetsAt: lane.resetsAt,

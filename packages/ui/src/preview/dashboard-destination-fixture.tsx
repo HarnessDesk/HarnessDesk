@@ -107,14 +107,14 @@ export const pacedUsage = (usage: readonly UsageReport[], now: number): UsageRep
 }
 /**
  * A reading from a past window, as the host sends it: the second agent's first account was read a week ago, its Weekly
- * refilled yesterday, and the latest refresh brought nothing newer. The host's mark is applied here, as the usage
+ * refilled yesterday, and the latest refresh could not reach the agent. The host's mark is applied here, as the usage
  * service applies it, so the Dashboard draws exactly what a desk would.
  */
 export const resetSinceUsage = (usage: readonly UsageReport[], now: number): UsageReport[] => {
   const old = usage.findIndex((report) => report.runtime !== usage[0]?.runtime && report.lanes.length > 0)
   const DAY = 86_400_000
   return usage.map((report, at) => at === old
-    ? markResetSinceRead({ ...report, fetchedAt: now - 7 * DAY, error: { message: 'no newer reading came back from the agent' },
+    ? markResetSinceRead({ ...report, fetchedAt: now - 7 * DAY, error: { message: 'the agent could not be asked for a newer reading' },
         lanes: report.lanes.map((lane) => ({ ...lane, usedPercent: 3, resetsAt: lane.id === 'weekly' || lane === report.lanes[0] ? now - DAY : lane.resetsAt })) }, now)
     : report)
 }

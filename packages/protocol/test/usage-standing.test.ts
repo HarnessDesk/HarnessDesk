@@ -340,12 +340,52 @@ test('a reading whose window refilled since it was read is marked once and stand
   assert.equal(resetSinceRead(report, read + 5 * DAY), false)
   assert.equal(markResetSinceRead(report, read + 5 * DAY), report, 'old but inside its window: unchanged')
   const marked = markResetSinceRead(report, read + 7 * DAY)
-  assert.equal(marked.stale, 'reset')
+  assert.equal(marked.stale, undefined, 'the Monthly is still inside its window: the report as a whole is current')
   assert.equal(marked.lanes[0]?.usageKnown, false)
+  assert.equal(marked.lanes[0]?.resetSinceRead, true)
   assert.equal(marked.lanes[1]?.usageKnown, undefined, 'a window still inside its cycle keeps its figure')
-  assert.equal(usageStandingOf(marked, read + 7 * DAY).status, 'unknown')
+  assert.equal(usageStandingOf(marked, read + 7 * DAY).lane?.id, 'monthly')
+  const whole = markResetSinceRead(report, read + 21 * DAY)
+  assert.equal(whole.stale, 'reset', 'no window is still inside the cycle it was read in')
+  assert.equal(usageStandingOf(whole, read + 21 * DAY).status, 'unknown')
   assert.equal(usageStandingOf(report, read + 7 * DAY).status, 'ready', 'the standing reads the host\'s mark, not the clock')
-  assert.equal(markResetSinceRead(marked, read + 7 * DAY).stale, 'reset', 'idempotent')
-  assert.equal(markResetSinceRead({ ...marked, fetchedAt: read + 7 * DAY }, read + 7 * DAY).stale, undefined, 'a newer read takes the mark off')
+  assert.deepEqual(markResetSinceRead(whole, read + 21 * DAY), whole, 'idempotent')
+  assert.equal(markResetSinceRead({ ...whole, fetchedAt: read + 21 * DAY }, read + 21 * DAY).stale, undefined, 'a newer read takes the mark off')
   assert.equal(resetSinceRead({ ...report, fetchedAt: read + 7 * DAY }, read + 7 * DAY), false, 'read after its reset: current')
+})
+
+test('a short window that refilled costs only its own figure: the Weekly still inside its window decides (review, 2026-12-09)', () => {
+  const HOUR = 3_600_000
+  const read = 1_000 * HOUR
+  const report: UsageReport = {
+    runtime: runtimeId('alpha'), account: null, plan: 'Max', lanes: [
+      { id: 'session', label: 'Session', usedPercent: 100, windowMinutes: 300, resetsAt: read + 2 * HOUR, severity: 'critical' },
+      { id: 'weekly', label: 'Weekly', usedPercent: 30, windowMinutes: 10_080, resetsAt: read + 72 * HOUR },
+    ], credits: null, spend: null, reached: 'session', source: { kind: 'file', label: 'from its own cache' },
+    fetchedAt: read, staleAfterMs: 120_000, error: null,
+  }
+  const now = read + 3 * HOUR
+  assert.equal(usageStandingOf(report, now).status, 'out', 'unmarked, the spent Session still says Out')
+  const marked = markResetSinceRead(report, now)
+  assert.equal(marked.stale, undefined)
+  assert.equal(marked.reached, null, 'a limit hit in a window that has since refilled is not hit now')
+  assert.deepEqual(marked.lanes.map(lane => [lane.id, lane.usageKnown, lane.resetSinceRead ?? false, lane.severity ?? null]),
+    [['session', false, true, null], ['weekly', undefined, false, null]])
+  const standing = usageStandingOf(marked, now)
+  assert.equal(standing.status, 'ready', 'the Weekly has 70% left and decides')
+  assert.equal(standing.lane?.id, 'weekly')
+  assert.equal(standing.left, 70)
+})
+
+test('a read time ahead of the clock is an unknown age: a passed reset still marks the lane (review, 2026-12-09)', () => {
+  const DAY = 86_400_000
+  const now = 1_000 * DAY
+  const report: UsageReport = {
+    runtime: runtimeId('alpha'), account: null, plan: null, lanes: [
+      { id: 'weekly', label: 'Weekly', usedPercent: 3, windowMinutes: 10_080, resetsAt: now - DAY },
+    ], credits: null, spend: null, reached: null, source: { kind: 'file', label: 'from its own cache' },
+    fetchedAt: now + DAY, staleAfterMs: 120_000, error: null,
+  }
+  assert.equal(resetSinceRead(report, now), true)
+  assert.equal(markResetSinceRead(report, now).stale, 'reset')
 })

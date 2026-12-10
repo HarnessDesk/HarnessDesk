@@ -12,7 +12,8 @@ import type { MethodsUnder } from './context.js'
 export const usageMethods = {
   'usage/reports': async (ctx) => ctx.usage().reports(),
 
-  'usage/refresh': async (ctx, params) => ctx.usage().refresh(params.runtime),
+  // The person's own Refresh: the one caller that may wake an agent past the floor, or one signed out.
+  'usage/refresh': async (ctx, params) => ctx.usage().refresh(params.runtime, { byPerson: true }),
 
   'usage/plan/read': (ctx, params) => ctx.plans.read(params),
 

@@ -1,4 +1,4 @@
-import { answeredWithNothing, brandKeyField, burn, elapsedMinutes, formatElapsed, formatResetIn, remainingOf, leadStage, isWaitingOnYou, isSilentUsage, todaySpendSaid } from '@harnessdesk/protocol'
+import { answeredWithNothing, brandKeyField, isLaneKnown, burn, elapsedMinutes, formatElapsed, formatResetIn, remainingOf, leadStage, isWaitingOnYou, isSilentUsage, todaySpendSaid } from '@harnessdesk/protocol'
 import { teamLeadStage } from './work-stage.js'
 import {
   sessionIndexCursorOf, sessionLabel,
@@ -652,8 +652,9 @@ const allowanceFiguresOf = (seat: SeatRow, now: number): PhoneWorkAllowance => {
   // An account that answered with nothing to show reads the same: the Plans table's "plan usage unavailable · Not reporting".
   if (isSilentUsage(report) || answeredWithNothing(report, now)) return { id: seat.id, name: seat.label, models: [], running: [], last7: [], status: 'Not reporting', standing: 'unknown', notReporting: true }
   const standing = usageStandingOf(report, now)
-  // A window refilled since the reading (the host's mark, `UsageReport.stale`): its figures are last cycle's, so none
-  // of them goes out as what is left; the phone says when it was last read instead.
+  // No window still inside the cycle it was read in (the host's mark, `UsageReport.stale`): its figures are last
+  // cycle's, so none of them goes out as what is left; the phone says when it was last read instead. A reading where
+  // only some windows refilled goes out as usual, those lanes alone carrying `resetSinceRead` and no share.
   const resetSince = report.stale === 'reset'
   // A failed refresh that kept its last good figures: they stand, as a stale reading, never as Unknown (#2094).
   const refreshFailed = keptReading(report) && !resetSince
@@ -669,6 +670,8 @@ const allowanceFiguresOf = (seat: SeatRow, now: number): PhoneWorkAllowance => {
     ...(lane.scope ? { scope: scrub(lane.scope, 40) } : {}),
     ...(lane.usageKnown === false || !known ? {} : { left: fraction(100 - lane.usedPercent) }),
     ...(lane.resetsAt === null || lane.resetsAt <= now ? {} : { resetsAt: lane.resetsAt }),
+    // The host's mark on a window refilled since the reading: no share went out above, and the phone says so.
+    ...(lane.resetSinceRead ? { resetSinceRead: true as const } : {}),
   }))
   const lanes = laneRows(report.lanes, !unread)
   // Another sign-in's figures travel apart from the agent's own, as the desk's card keeps them: never a lane of its own.
@@ -812,9 +815,10 @@ const seatRows = (reports: readonly UsageReport[], seatName: PhoneWorkspacePorts
       report,
       label: several ? `${name} ${nth}` : name,
       ...brandKeyField(seatBrand?.(report.runtime)),
-      windowPercent: short ? Math.round(short.usedPercent) : null,
+      // A window with no figure (one refilled since the reading, say) sends none: an older phone reads these.
+      windowPercent: short && isLaneKnown(short) ? Math.round(short.usedPercent) : null,
       resetsAt: short?.resetsAt ?? null,
-      weekPercent: week ? Math.round(week.usedPercent) : null,
+      weekPercent: week && isLaneKnown(week) ? Math.round(week.usedPercent) : null,
     }
   })
 }

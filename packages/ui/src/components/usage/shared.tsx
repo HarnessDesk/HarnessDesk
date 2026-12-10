@@ -412,7 +412,8 @@ export const Card = ({
           <DashboardLanes>
             <Separator />
           {view.lanes.map((lane) => (
-            <UsageMeterRow key={lane.id} name={lane.title} percent={lane.remainingPercent} countdown={lane.resetCountdown} countdownTitle={lane.resetClock ? `resets ${lane.resetClock}` : undefined} tone={paletteTone(lane.tone)} />
+            <UsageMeterRow key={lane.id} name={lane.title} percent={lane.remainingPercent} countdown={lane.resetCountdown} countdownTitle={lane.resetClock ? `resets ${lane.resetClock}` : undefined} tone={paletteTone(lane.tone)}
+              note={lane.resetSinceRead ? RESET_SINCE_READ_LANE : undefined} />
           ))}
           {view.overflow > 0 && (
             <Text as="div" role="meta">
@@ -487,6 +488,9 @@ export const LanePace = ({ lane, now }: { lane: LaneView; now: number }) => {
     />
   )
 }
+
+/** A window's row once it has refilled since the reading: its old figure is gone, and the row says why. */
+const RESET_SINCE_READ_LANE = 'Reset since it was read'
 
 const describeMargin = (margin: number): string => {
   const points = Math.abs(Math.round(margin))

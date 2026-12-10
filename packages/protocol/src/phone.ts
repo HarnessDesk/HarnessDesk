@@ -338,6 +338,11 @@ export interface PhoneWorkLane {
   readonly left?: number
   /** Epoch milliseconds, so the phone counts down to a time rather than reading a string frozen when it was sent. */
   readonly resetsAt?: number
+  /**
+   * This window refilled since the desk read it (`UsageLane.resetSinceRead`): no `left` goes out, and the phone says it
+   * has reset since rather than Unknown. Only `true` is sent; a phone older than the field shows the lane as Unknown.
+   */
+  readonly resetSinceRead?: true
 }
 
 export interface PhoneWorkAllowance {

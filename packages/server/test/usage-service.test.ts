@@ -1339,55 +1339,128 @@ test('a reading whose window refilled since it was read leaves the host marked, 
   assert.equal(usage.cached(METERED)?.stale, 'reset', 'every decider reads the same mark')
 })
 
-test('an out-of-date reading wakes a resting agent once to ask again, and a refresh that brings nothing newer says so (owner, 2026-12-09)', async t => {
+// A metered agent at rest (`idle`) that answers only once woken, beside a file meter whose copy is two hours old.
+const restingAgent = (clock: { now: number }, options: { live?: () => number | null; state?: 'idle' | 'ready' | 'starting' } = {}) => {
   const HOUR = 3_600_000
-  let now = 1_000 * HOUR
-  let state: 'idle' | 'ready' = 'idle'
-  let live: number | null = null
-  const asked: (boolean | undefined)[] = []
-  const woken: RuntimeId[] = []
+  const seen = { state: options.state ?? 'idle' as 'idle' | 'ready' | 'starting', asked: [] as (boolean | undefined)[], woken: [] as RuntimeId[] }
   const agent = { ...runtime(METERED),
     info: { id: METERED, name: 'metered', capabilities: { metered: true }, presentation: { name: 'metered' } },
-    health: () => ({ state }),
-    getRateLimits: async (options?: { refresh?: boolean }) => {
-      asked.push(options?.refresh)
-      if (state !== 'ready' || live === null) return null
-      return { lanes: [{ id: 'weekly', label: 'Weekly', usedPercent: live, windowMinutes: 10_080, resetsAt: now + 48 * HOUR }], fetchedAt: now, staleAfterMs: 120_000 }
+    health: () => ({ state: seen.state }),
+    getRateLimits: async (options_?: { refresh?: boolean }) => {
+      seen.asked.push(options_?.refresh)
+      const live = options?.live?.() ?? null
+      if (seen.state !== 'ready' || live === null) return null
+      return { lanes: [{ id: 'weekly', label: 'Weekly', usedPercent: live, windowMinutes: 10_080, resetsAt: clock.now + 48 * HOUR }], fetchedAt: clock.now, staleAfterMs: 120_000 }
     },
   } as unknown as AgentRuntime
-  // The agent's own cache, last written two hours ago.
-  const usage = new UsageService({ runtimes: () => [agent], now: () => now, onReport: () => {},
-    meters: new Map([[METERED, { ...meter, read: async () => ({ ...(await meter.read())!, fetchedAt: 998 * HOUR, staleAfterMs: 120_000,
-      lanes: [{ id: 'weekly', label: 'Weekly', usedPercent: 3, windowMinutes: 10_080, resetsAt: now + 24 * HOUR }] }) }]]),
-    wakeRuntime: async (runtime, read) => { woken.push(runtime.info.id); state = 'ready'; return read() } })
+  const file = (): UsageMeter => ({ ...meter, read: async () => ({ ...(await meter.read())!, fetchedAt: clock.now - 2 * HOUR, staleAfterMs: 120_000,
+    lanes: [{ id: 'weekly', label: 'Weekly', usedPercent: 3, windowMinutes: 10_080, resetsAt: clock.now + 24 * HOUR }] }) })
+  const wakeRuntime = async (target: AgentRuntime, read: () => Promise<UsageReport | null>) => {
+    seen.woken.push(target.info.id)
+    if (seen.state === 'idle') seen.state = 'ready'
+    return read()
+  }
+  return { agent, file, wakeRuntime, seen }
+}
+
+test('an out-of-date reading wakes a resting agent once to ask again, at most once in 15 minutes (owner, 2026-12-09)', async t => {
+  const HOUR = 3_600_000
+  const clock = { now: 1_000 * HOUR }
+  let live: number | null = null
+  const { agent, file, wakeRuntime, seen } = restingAgent(clock, { live: () => live })
+  const usage = new UsageService({ runtimes: () => [agent], now: () => clock.now, onReport: () => {},
+    meters: new Map([[METERED, file()]]), wakeRuntime })
   t.after(() => usage.dispose())
 
   // First read: nothing cached, so nothing to call out of date; the old file stands and is not woken for.
   const [first] = await usage.reports()
   assert.equal(first?.lanes[0]?.usedPercent, 3)
-  assert.deepEqual(woken, [])
+  assert.deepEqual(seen.woken, [])
 
-  // A minute later the reading is two hours old: the agent is woken and asked to refresh; it has nothing newer.
-  now += 61_000
+  // A minute later the reading is two hours old: the agent is woken and asked to refresh. It answered and had nothing
+  // newer for the file to be replaced with: no failure, the figures stand with when they were read.
+  clock.now += 61_000
   const [second] = await usage.reports()
-  assert.deepEqual(woken, [METERED])
-  assert.equal(asked.at(-1), true)
-  assert.equal(second?.lanes[0]?.usedPercent, 3, 'the old figures stay, with when they were read')
-  assert.equal(second?.error?.message, 'no newer reading came back from the agent', 'never silently')
+  assert.deepEqual(seen.woken, [METERED])
+  assert.equal(seen.asked.at(-1), true)
+  assert.equal(second?.lanes[0]?.usedPercent, 3)
+  assert.equal(second?.error, null, 'a refresh that reached its source is no failure')
 
-  // Within the wake floor nothing wakes it again, however often a surface asks.
-  now += 5 * 60_000
+  // Within the floor nothing wakes it again, however often a surface or the host's own refresh asks.
+  seen.state = 'idle'
+  clock.now += 5 * 60_000
   await usage.reports()
-  assert.equal(woken.length, 1)
+  await usage.refresh(METERED)
+  await usage.refresh()
+  assert.equal(seen.woken.length, 1, 'the host\'s own refresh is held to the floor too')
 
-  // Past the floor the agent answers live, and the error goes.
-  now += 15 * 60_000
+  // Past the floor the agent answers live.
+  clock.now += 15 * 60_000
   live = 40
-  state = 'idle'
   const [third] = await usage.reports()
-  assert.equal(woken.length, 2)
+  assert.equal(seen.woken.length, 2)
   assert.equal(third?.lanes[0]?.usedPercent, 40)
   assert.equal(third?.error, null)
+})
+
+test('only the person\'s own refresh wakes an agent inside the floor; with no agent named, it asks every agent shown (review, 2026-12-09)', async t => {
+  const HOUR = 3_600_000
+  const clock = { now: 1_000 * HOUR }
+  const { agent, file, wakeRuntime, seen } = restingAgent(clock)
+  const usage = new UsageService({ runtimes: () => [agent], now: () => clock.now, onReport: () => {},
+    meters: new Map([[METERED, file()]]), wakeRuntime })
+  t.after(() => usage.dispose())
+  await usage.reports()
+  clock.now += 61_000
+  await usage.reports()
+  assert.equal(seen.woken.length, 1)
+  seen.state = 'idle'
+  clock.now += 61_000
+  // A goal's allowance check and the Lead's meter call refresh(id) with no person behind it.
+  await usage.refresh(METERED)
+  assert.equal(seen.woken.length, 1)
+  await usage.refresh(METERED, { byPerson: true })
+  assert.equal(seen.woken.length, 2, 'the person\'s Refresh is not held back')
+  seen.state = 'idle'
+  clock.now += 61_000
+  await usage.refresh(undefined, { byPerson: true })
+  assert.equal(seen.woken.length, 3, 'the Dashboard\'s one Refresh is the person\'s act for every agent it shows')
+})
+
+test('an agent whose last answer was that it needs signing in is never woken automatically; the person\'s refresh may (review, 2026-12-09)', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const HOUR = 3_600_000
+  const clock = { now: 1_000 * HOUR }
+  const { agent, wakeRuntime, seen } = restingAgent(clock)
+  const signedOut: UsageMeter = { ...meter, read: async () => { throw new MeterAuthError('Sign in again') } }
+  const usage = new UsageService({ runtimes: () => [agent], now: () => clock.now, onReport: () => {},
+    meters: new Map([[METERED, signedOut]]), wakeRuntime })
+  t.after(() => usage.dispose())
+  const [first] = await usage.reports()
+  assert.equal(first?.error?.needsSignIn, true)
+  for (const step of [61_000, 2 * HOUR, 3 * HOUR]) {
+    clock.now += step
+    t.mock.timers.tick(step)
+    for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve))
+    await usage.reports()
+    await usage.refresh(METERED)
+  }
+  assert.deepEqual(seen.woken, [], 'neither a poll, the recheck timer nor the host\'s refresh starts it')
+  await usage.refresh(METERED, { byPerson: true })
+  assert.deepEqual(seen.woken, [METERED])
+})
+
+test('a refresh that cannot reach the agent says so beside the old figures (review, 2026-12-09)', async t => {
+  const HOUR = 3_600_000
+  const clock = { now: 1_000 * HOUR }
+  const { agent, file, wakeRuntime } = restingAgent(clock, { state: 'starting' })
+  const usage = new UsageService({ runtimes: () => [agent], now: () => clock.now, onReport: () => {},
+    meters: new Map([[METERED, file()]]), wakeRuntime })
+  t.after(() => usage.dispose())
+  await usage.reports()
+  const [report] = await usage.refresh(METERED, { byPerson: true })
+  assert.equal(report?.lanes[0]?.usedPercent, 3)
+  assert.equal(report?.error?.message, 'the agent could not be asked for a newer reading')
 })
 
 test('a live read that fails is not cleared by an old file read beside it (owner, 2026-12-09)', async t => {

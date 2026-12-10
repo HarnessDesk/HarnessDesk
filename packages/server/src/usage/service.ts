@@ -101,10 +101,10 @@ export interface UsageServiceOptions {
 const DEFAULT_STALE_AFTER_MS = 5 * 60_000
 /** A reading older than this is asked again on its own, waking its agent if it rests; so is one whose window refilled. */
 const RECHECK_MS = 60 * 60_000
-/** At most one wake per agent in this long, whatever asks; an explicit refresh is the person's and is not held back. */
+/** At most one wake per agent in this long, whatever asks; only the person's own refresh (`byPerson`) is not held back. */
 const WAKE_FLOOR_MS = 15 * 60_000
-/** The words a refresh that came back with nothing newer is said in: the figures shown are then the old ones. */
-const NO_NEWER_READING = 'no newer reading came back from the agent'
+/** The words for a refresh that could not reach the agent at all: the figures shown are then the old ones. */
+const COULD_NOT_ASK = 'the agent could not be asked for a newer reading'
 
 const sameTurns = (left: UsageReport['turns'], right: UsageReport['turns']): boolean =>
   (!left && !right) || Boolean(left && right &&
@@ -136,7 +136,7 @@ export const lanesFrom = (limits: RateLimits): readonly UsageLane[] =>
 export class UsageService {
   readonly #options: UsageServiceOptions
   readonly #cache = new Map<RuntimeId, UsageReport>()
-  readonly #inFlight = new Map<RuntimeId, { report: Promise<UsageReport | null>; explicit: boolean }>()
+  readonly #inFlight = new Map<RuntimeId, { report: Promise<UsageReport | null>; explicit: boolean; byPerson: boolean }>()
   readonly #history: UsageHistory | null
   readonly #historical = new Map<RuntimeId, HistoricalUsage>()
   readonly #historicalShell = new Map<RuntimeId, UsageReport>()
@@ -180,12 +180,19 @@ export class UsageService {
     return settled.filter((report): report is UsageReport => report !== null).map(report => this.#display(report))
   }
 
-  /** Forces one agent, or every agent, to be asked again. */
-  async refresh(runtime?: RuntimeId): Promise<readonly UsageReport[]> {
+  /**
+   * Forces one agent, or every agent, to be asked again.
+   *
+   * `byPerson` is set only by the wire's `usage/refresh`, the person's own Refresh: it may wake a resting agent past
+   * WAKE_FLOOR_MS, and one signed out. With no agent named that is the Dashboard's one Refresh, the person's act for
+   * every agent it shows, so each of them is asked. Every other caller (a goal's allowance check, the Lead's meter
+   * before a dispatch) is held to the same floor and the same sign-in rule as an automatic read.
+   */
+  async refresh(runtime?: RuntimeId, options: { readonly byPerson?: boolean } = {}): Promise<readonly UsageReport[]> {
     const runtimes = this.#options
       .runtimes()
       .filter((entry) => runtime === undefined || entry.info.id === runtime)
-    const settled = await Promise.all(runtimes.map((entry) => this.#reportFor(entry, 'refresh')))
+    const settled = await Promise.all(runtimes.map((entry) => this.#reportFor(entry, options.byPerson ? 'person' : 'refresh')))
     return settled.filter((report): report is UsageReport => report !== null).map(report => this.#display(report))
   }
 
@@ -408,17 +415,19 @@ export class UsageService {
     this.#invalidations.set(id, timer)
   }
 
-  async #reportFor(runtime: AgentRuntime, reason: 'poll' | 'ledger' | 'refresh' | 'recheck' = 'poll', invalidated = false, fileOnly = false): Promise<UsageReport | null> {
+  async #reportFor(runtime: AgentRuntime, reason: 'poll' | 'ledger' | 'refresh' | 'person' | 'recheck' = 'poll', invalidated = false, fileOnly = false): Promise<UsageReport | null> {
     const id = runtime.info.id
     if (!this.#canReport(id)) return null
-    const force = reason === 'ledger' || reason === 'refresh'
-    const explicit = reason === 'refresh'
+    const byPerson = reason === 'person'
+    const force = reason === 'ledger' || reason === 'refresh' || byPerson
+    const explicit = reason === 'refresh' || byPerson
     const cached = this.#cache.get(id)
     const running = this.#inFlight.get(id)
     if (running) {
-      if (explicit && !running.explicit && runtime.getAccountForPolling) {
+      // The person's Refresh is not answered by an automatic read already under way, which may not have woken the agent.
+      if ((explicit && !running.explicit && runtime.getAccountForPolling) || (byPerson && !running.byPerson)) {
         await running.report
-        return this.#disposed ? null : this.#reportFor(runtime, 'refresh')
+        return this.#disposed ? null : this.#reportFor(runtime, reason)
       }
       return running.report
     }
@@ -426,17 +435,24 @@ export class UsageService {
     if (!force && !invalidated && cached && !cached.error && usageIsFresh(cached, this.#now())) return cached
     this.#dirty.delete(id)
     if (!fileOnly) this.#credentialChanges.delete(id)
-    // Out of date (a window refilled since, or older than RECHECK_MS): ask for a current reading, waking a resting agent
-    // that answers only while it runs. The person's own refresh always asks; nothing else wakes an agent more than once
-    // in WAKE_FLOOR_MS.
+    // Out of date (a window refilled since, older than RECHECK_MS, or read at a time the clock has not reached): ask for
+    // a current reading, waking a resting agent that answers only while it runs. Only the person's own refresh always
+    // asks. Nothing else wakes an agent more than once in WAKE_FLOOR_MS, or wakes one whose last answer was that it
+    // needs signing in: starting it would not read anything, and it is the person's to sign in again.
     const now = this.#now()
     const outOfDate = cached !== undefined && !usageIsFresh(cached, now) &&
-      (resetSinceRead(cached, now) || cached.fetchedAt <= 0 || now - cached.fetchedAt >= RECHECK_MS)
-    const refresh = !fileOnly && runtime.info.capabilities.metered && (explicit ||
-      (reason !== 'ledger' && (outOfDate || (reason === 'recheck' && cached === undefined)) && now - (this.#lastWake.get(id) ?? Number.NEGATIVE_INFINITY) >= WAKE_FLOOR_MS))
+      (resetSinceRead(cached, now) || cached.fetchedAt <= 0 || cached.fetchedAt > now || now - cached.fetchedAt >= RECHECK_MS)
+    const signedOut = cached?.error?.needsSignIn === true
+    const automatic = reason !== 'ledger' && !signedOut && (outOfDate || (reason === 'recheck' && cached === undefined)) &&
+      now - (this.#lastWake.get(id) ?? Number.NEGATIVE_INFINITY) >= WAKE_FLOOR_MS
+    const refresh = !fileOnly && runtime.info.capabilities.metered && (byPerson || automatic)
     const state = runtime.health().state
     const waking = refresh && this.#options.wakeRuntime !== undefined && (state === 'idle' || state === 'ready')
-    if (refresh) this.#lastWake.set(id, now)
+    // The floor counts wakes, so only a wake starts it.
+    if (waking) this.#lastWake.set(id, now)
+    // Whether the refresh reaches the agent at all: woken here, or already running. One that cannot (starting, or not
+    // available, or no host to start it) says so beside the old figures rather than show them as the answer.
+    const reachable = waking || state === 'ready'
     const pending = this.#invalidations.get(id)
     if (pending) { clearTimeout(pending); this.#invalidations.delete(id) }
 
@@ -448,8 +464,8 @@ export class UsageService {
     let historyToken: string | null = null
     const first = !this.#asked.has(id)
     const build = () => this.#history && this.#options.historyAllowed?.(id) !== false
-      ? this.#history.begin(id, historyAllowed).then(token => { historyToken = token; return historyAllowed() ? this.#build(runtime, fileOnly, explicit, refresh) : null })
-      : this.#build(runtime, fileOnly, explicit, refresh)
+      ? this.#history.begin(id, historyAllowed).then(token => { historyToken = token; return historyAllowed() ? this.#build(runtime, fileOnly, explicit, refresh, reachable) : null })
+      : this.#build(runtime, fileOnly, explicit, refresh, reachable)
     const needsRuntime = !fileOnly && (runtime.info.capabilities.metered || runtime.getAccountActivity)
     const building = needsRuntime && waking ? this.#options.wakeRuntime!(runtime, build)
       : needsRuntime && this.#options.withRuntimeRead ? this.#options.withRuntimeRead(runtime, build) : build()
@@ -492,7 +508,7 @@ export class UsageService {
         this.#inFlight.delete(id)
         if (this.#dirty.has(id)) this.#scheduleInvalidation(id)
       })
-    this.#inFlight.set(id, { report: work, explicit })
+    this.#inFlight.set(id, { report: work, explicit, byPerson })
     return work
   }
 
@@ -549,7 +565,7 @@ export class UsageService {
     return report
   }
 
-  async #build(runtime: AgentRuntime, fileOnly: boolean, explicit: boolean, refresh = false): Promise<UsageReport | null> {
+  async #build(runtime: AgentRuntime, fileOnly: boolean, explicit: boolean, refresh = false, reachable = true): Promise<UsageReport | null> {
     const id = runtime.info.id
     const meter = this.#options.meters.get(id) ?? null
     const spend = this.#options.spend?.spendFor(id) ?? null
@@ -708,12 +724,13 @@ export class UsageService {
 
     await take(meter)
 
-    // A refresh that failed, or that was asked for and came back with nothing newer, leaves the figures it has out of
-    // date: say so beside them ("Couldn't read usage: …") rather than show the old number as if it were the answer.
+    // A refresh that failed, or one that could not reach the agent at all, leaves the figures it has out of date: say so
+    // beside them ("Couldn't read usage: …") rather than show the old number as if it were the answer. A refresh that
+    // reached its source and got the same figures back is no failure: they stand, with when they were read.
     if (error === null && unverified === null && (lanes.length > 0 || credits) &&
         !usageIsFresh({ fetchedAt, staleAfterMs, lanes }, this.#now())) {
       if (liveError) error = liveError
-      else if (refresh && fetchedAt > 0) error = { message: NO_NEWER_READING, ...(signInStands ? { needsSignIn: true } : {}) }
+      else if (refresh && !reachable && fetchedAt > 0) error = { message: COULD_NOT_ASK, ...(signInStands ? { needsSignIn: true } : {}) }
     }
 
     // Another sign-in's source failing keeps its last figures with the failure
