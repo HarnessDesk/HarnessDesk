@@ -983,12 +983,16 @@ const playTurn = (openingAlreadySent = false) => {
  * - `failbg <command>` is a command that ran and failed inside its own turn,
  *   as every short command does (`rg` finding nothing exits 1);
  * - `crashbg <processId>` ends a running session badly in a later turn: its
- *   startup item completes as failed, with an exit code.
+ *   startup item completes as failed, with an exit code;
+ * - `bgstart <command>` is the other lifecycle Codex's schema leaves open: the
+ *   startup item completes at once, exit 0, while its process runs on;
+ * - `orphanbg <command>` is a session whose start this client never saw (a
+ *   reconnect or resume): the list names it, no item has.
  */
 const backgroundTerminals = new Map()
 let backgroundCounter = 0
 
-const startBackground = (command, { fails = false } = {}) => {
+const startBackground = (command, { fails = false, completesAtStart = false, unseen = false } = {}) => {
   backgroundCounter += 1
   const processId = String(1000 + backgroundCounter)
   const itemId = `call-bg${backgroundCounter}`
@@ -1004,12 +1008,20 @@ const startBackground = (command, { fails = false } = {}) => {
     exitCode: null,
     durationMs: null,
   }
-  notify('item/started', {
+  if (!unseen) notify('item/started', {
     threadId: THREAD,
     turnId: TURN,
     item: { ...base, status: 'inProgress' },
     startedAtMs: nowMs(),
   })
+  if (completesAtStart) {
+    notify('item/completed', {
+      threadId: THREAD,
+      turnId: TURN,
+      item: { ...base, status: 'completed', exitCode: 0, durationMs: 5 },
+      completedAtMs: nowMs(),
+    })
+  }
   if (!fails) {
     backgroundTerminals.set(processId, {
       base,
@@ -2829,7 +2841,7 @@ rl.on('line', (line) => {
         })
         return
       }
-      const background = /^(bg|failbg|endbg|crashbg)\s+(.+)$/.exec(said)
+      const background = /^(bg|failbg|endbg|crashbg|bgstart|orphanbg)\s+(.+)$/.exec(said)
       if (background) {
         send(response)
         setImmediate(() => {
@@ -2839,7 +2851,7 @@ rl.on('line', (line) => {
           })
           if (background[1] === 'endbg') backgroundTerminals.delete(background[2])
           else if (background[1] === 'crashbg') crashBackground(background[2])
-          else startBackground(background[2], { fails: background[1] === 'failbg' })
+          else startBackground(background[2], { fails: background[1] === 'failbg', completesAtStart: background[1] === 'bgstart', unseen: background[1] === 'orphanbg' })
           notify('turn/completed', {
             threadId: THREAD,
             turn: { id: TURN, items: [], itemsView: 'summary', status: 'completed', error: null },
