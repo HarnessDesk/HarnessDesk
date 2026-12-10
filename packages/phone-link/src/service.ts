@@ -62,6 +62,8 @@ export interface PairingCode {
 
 /** `codes`: a phone used a pairing code, or a new code replaced a live one. */
 export type PhoneLinkChange = 'devices' | 'pending' | 'codes' | 'refusals'
+/** Why the desk closed a phone's connection: the desk itself went away, or the person switched Mobile off on it. */
+export type PhoneLinkCloseReason = 'desk-closed' | 'mobile-off'
 
 /** A turned-away connection, as the desk keeps it for a few minutes. It holds no code, key or address. */
 export interface PhoneRefusal {
@@ -96,6 +98,7 @@ const MAX_FAILURE_REMOTES = 1024
  */
 export class PhoneLinkService {
   #closed = false
+  #closeReason: PhoneLinkCloseReason | null = null
   readonly #draining = new Set<Promise<void>>()
   readonly #endpoints = new Set<PhoneEndpoint>()
   readonly #sockets = new Map<PhoneEndpoint, WebSocket>()
@@ -288,7 +291,7 @@ export class PhoneLinkService {
    */
   attachRelay(conn: number, dev: string, transport: EndpointTransport): RelayAttachment {
     if (this.#closed) {
-      transport.close(1001, 'desk-closed')
+      transport.close(1001, this.#closeReason ?? 'desk-closed')
       return { receive: () => {}, gone: () => {} }
     }
     const remote = `relay:${dev}`
@@ -341,17 +344,24 @@ export class PhoneLinkService {
     return [...this.#endpoints].some(endpoint => endpoint.device !== null && endpoint.open && (this.registry.get(endpoint.device.id)?.tiers.includes(tier) ?? false))
   }
 
-  /** Stop admission immediately, even while already-admitted controls still drain. */
-  seal(): void {
+  /**
+   * Stop admission immediately, even while already-admitted controls still drain. `reason` is the close reason a
+   * phone on this network receives: `mobile-off` when the person switched Mobile off on the computer, so the phone
+   * can say so instead of taking the computer for asleep; `desk-closed` for everything else. A phone that does not
+   * read the reason behaves as it always did.
+   */
+  seal(reason: PhoneLinkCloseReason = 'desk-closed'): void {
+    // The first reason given stands: a close that follows a seal does not rename it.
+    this.#closeReason ??= reason
     this.#closed = true
     if (this.#refusalTimer) { clearTimeout(this.#refusalTimer); this.#refusalTimer = null }
     for (const id of [...this.#pending.keys()]) this.#settle(id, null)
-    for (const socket of this.wss.clients) socket.close(1001, 'desk-closed')
+    for (const socket of this.wss.clients) socket.close(1001, this.#closeReason)
     for (const endpoint of [...this.#endpoints]) this.#gone(endpoint)
   }
 
-  async close(): Promise<void> {
-    this.seal()
+  async close(reason: PhoneLinkCloseReason = 'desk-closed'): Promise<void> {
+    this.seal(reason)
     await new Promise<void>((resolve, reject) => this.wss.close(error => {
       if (error && (error as NodeJS.ErrnoException).code !== 'ERR_SERVER_NOT_RUNNING' && error.message !== 'The server is not running') reject(error)
       else resolve()
@@ -361,7 +371,7 @@ export class PhoneLinkService {
   }
 
   #accept(socket: WebSocket, remote: string): void {
-    if (this.#closed) return void socket.close(1001, 'desk-closed')
+    if (this.#closed) return void socket.close(1001, this.#closeReason ?? 'desk-closed')
     const limit = this.options.maxSockets ?? 16
     if (this.#sockets.size >= limit) return void socket.close(CloseCode.RATE_LIMITED, 'busy')
     const failures = this.#failures.get(remote)

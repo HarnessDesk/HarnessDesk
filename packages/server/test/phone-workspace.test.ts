@@ -1300,3 +1300,62 @@ test('#2174: Lead allowance says each reset and read age in the Dashboard\'s wor
     assert.equal(session!.resetPassed, undefined)
   } finally { await f.done() }
 })
+
+test('a reading whose window refilled since it was read goes to the phone as when it was read, never as a share left (owner, 2026-12-09)', async () => {
+  const read = NOW - 7 * 24 * HOUR
+  const runtime = {
+    info: { id: agent, name: 'fake', capabilities: { metered: true }, presentation: { name: 'Fake Agent' } },
+    health: () => ({ state: 'ready' }),
+    getRateLimits: async () => ({ planType: 'Max', fetchedAt: read, staleAfterMs: 120_000,
+      lanes: [{ id: 'weekly', label: 'Weekly', usedPercent: 3, windowMinutes: 10080, resetsAt: NOW - 24 * HOUR }] }),
+    getAccount: async () => ({ accounts: [], signInMethods: [] }),
+  } as unknown as import('@harnessdesk/protocol').AgentRuntime
+  const service = new UsageService({ runtimes: () => [runtime], meters: new Map(), onReport: () => undefined, now: () => NOW })
+  const reports = await service.refresh()
+  service.dispose()
+  const f = await fixture()
+  try {
+    f.ledger = () => ledgerOf([], 0)
+    f.reports = [...reports]
+    const row = (await f.workspace.workUsage())!.runtimes[0]!
+    assert.equal(row.resetSinceRead, true)
+    assert.equal(row.standing, 'unknown', 'never Ready on last cycle\'s figures')
+    assert.equal(row.left, undefined, 'no 97% left')
+    assert.equal(row.used, undefined)
+    assert.deepEqual(row.lanes, [{ label: 'Weekly', resetSinceRead: true }])
+    assert.equal(row.readAt, read, 'it says when it was read')
+    assert.equal(row.stale, true)
+    assert.equal(row.refreshFailed, undefined)
+    const lead = (await f.workspace.usageSummary(reports)).accounts[0]!
+    assert.equal(lead.windows[0]!.remainingPercent, null)
+    assert.equal(lead.windows[0]!.resetPassed, true)
+  } finally { await f.done() }
+})
+
+test('a short window that refilled since the reading goes to the phone as that lane alone, the Weekly keeping its share (review, 2026-12-09)', async () => {
+  const read = NOW - 3 * HOUR
+  const runtime = {
+    info: { id: agent, name: 'fake', capabilities: { metered: true }, presentation: { name: 'Fake Agent' } },
+    health: () => ({ state: 'ready' }),
+    getRateLimits: async () => ({ planType: 'Max', fetchedAt: read, staleAfterMs: 120_000, lanes: [
+      { id: 'session', label: 'Session', usedPercent: 100, windowMinutes: 300, resetsAt: NOW - HOUR },
+      { id: 'weekly', label: 'Weekly', usedPercent: 30, windowMinutes: 10080, resetsAt: NOW + 72 * HOUR },
+    ] }),
+    getAccount: async () => ({ accounts: [], signInMethods: [] }),
+  } as unknown as import('@harnessdesk/protocol').AgentRuntime
+  const service = new UsageService({ runtimes: () => [runtime], meters: new Map(), onReport: () => undefined, now: () => NOW })
+  const reports = await service.refresh()
+  service.dispose()
+  const f = await fixture()
+  try {
+    f.ledger = () => ledgerOf([], 0)
+    f.reports = [...reports]
+    const row = (await f.workspace.workUsage())!.runtimes[0]!
+    assert.equal(row.resetSinceRead, undefined, 'the Weekly is still inside its window')
+    assert.equal(row.standing, 'ready')
+    assert.equal(row.left, 0.7)
+    assert.equal(row.used, undefined, 'no old share of the refilled Session for an older phone')
+    assert.equal(row.weekUsed, 0.3)
+    assert.deepEqual(row.lanes, [{ label: 'Session', resetSinceRead: true }, { label: 'Weekly', left: 0.7, resetsAt: NOW + 72 * HOUR }])
+  } finally { await f.done() }
+})

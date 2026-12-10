@@ -157,7 +157,7 @@ test('refused, rate limited and failed Messages results wait with no event-drive
     const s = await fixture([reply]), loop = exported('createLeadLoop')(s.options)
     await loop.request(input)
     assert.equal(loop.state.phase, 'waiting-for-user')
-    assert.match(loop.state.reason, /^lead-request-(refused|rate-limited|failed)$/)
+    assert.match(loop.state.reason, /^lead-request-(failed|rate-limited|key-refused)$/)
     s.emit({ type: 'notice', team: null, text: 'Activity' }); await s.drain(); await s.tick(); await loop.idle()
     assert.equal(s.fake.requests.length, 1)
     await loop.close()
@@ -339,7 +339,7 @@ test('a refused request while a plan is pending still waits for the user', async
   await loop.request(input); assert.equal(loop.state.phase, 'awaiting-plan')
   await loop.request(input)
   assert.equal(loop.state.phase, 'waiting-for-user')
-  assert.equal(loop.state.reason, 'lead-request-failed')
+  assert.equal(loop.state.reason, 'lead-request-key-refused')
   await loop.close()
 })
 
@@ -642,8 +642,8 @@ test('request failure reason survives reopen/checkpoint and guarded resume is du
   const checkpoint = lead.parseLeadCheckpoint(lead.leadCheckpoint(s.journal.state, '0'.repeat(64))).state
   const recovered: any = await lead.createLeadJournal(s.storage)
   const next = exported('createLeadLoop')({ ...s.options, journal: recovered })
-  assert.equal(next.state.reason, 'lead-request-failed')
-  assert.equal((checkpoint as any).managementReason, 'lead-request-failed')
+  assert.equal(next.state.reason, 'lead-request-key-refused')
+  assert.equal((checkpoint as any).managementReason, 'lead-request-key-refused')
   await recovered.resume()
   assert.equal(recovered.state.phase, 'running')
   assert.equal(recovered.state.managementReason, null)
@@ -1648,7 +1648,7 @@ test('prose after a resume that no plan preceded is a question for the person, n
   const loop = exported('createLeadLoop')(s.options)
   try {
     await loop.request(input)
-    assert.equal(s.journal.state.managementReason, 'lead-request-failed')
+    assert.equal(s.journal.state.managementReason, 'lead-request-key-refused')
     await s.journal.resume()
     assert.equal(s.journal.state.phase, 'running')
     assert.equal(s.journal.state.contract, null)
@@ -2475,6 +2475,78 @@ test('a wake whose request was sent and lost is recorded as failed, not as silen
     const wake = s.journal.state.wakes.at(-1)!
     assert.equal(wake.decision, 'failed'); assert.equal(wake.modelTurn, true)
   } finally { await loop.close() }
+})
+
+// Each cause is its own wait, so the person reads what went wrong and what to do, never "the request was interrupted".
+test('a failed request waits under its own cause, and one that cost nothing is recorded with a known cost of nothing', async () => {
+  const unsent = (wireCode: string) => async () => { throw Object.assign(new Error(wireCode), { wireCode }) }
+  const envelope = '{"type":"error","error":{"type":"api_error","message":"synthetic"}}'
+  for (const [reply, reason, spent] of [
+    [unsent('lead-provider-key-missing'), 'lead-request-key-missing', 'nothing'],
+    [unsent('lead-provider-key-unreadable'), 'lead-request-key-unreadable', 'nothing'],
+    [unsent('lead-provider-key-locked'), 'lead-request-key-locked', 'nothing'],
+    [unsent('lead-provider-unreachable'), 'lead-request-unreachable', 'nothing'],
+    [{ status: 401, processing: 'not-started', body: '' }, 'lead-request-key-refused', 'nothing'],
+    [{ status: 403, processing: 'not-started', body: '' }, 'lead-request-key-refused', 'nothing'],
+    [{ status: 400, processing: 'not-started', body: 'synthetic invalid request' }, 'lead-request-rejected', 'nothing'],
+    [{ status: 400, processing: 'not-started', body: 'prompt is too long: 250000 tokens' }, 'lead-request-too-long', 'nothing'],
+    [{ status: 404, processing: 'not-started', body: 'synthetic not found' }, 'lead-request-rejected', 'nothing'],
+    // A server error may follow a request that was run: named for the person, never settled at zero.
+    [{ status: 500, processing: 'not-started', body: envelope }, 'lead-request-provider-error', 'unknown'],
+    [{ status: 504, body: envelope }, 'lead-request-provider-error', 'unknown'],
+    [{ status: 429, processing: 'not-started', retryAfter: '600', body: '' }, 'lead-request-rate-limited', 'nothing'],
+    [unsent('lead-provider-timeout'), 'lead-request-timed-out', 'unknown'],
+    [{ status: 500, body: 'no evidence' }, 'lead-request-provider-error', 'unknown'],
+    [{ status: 408, body: envelope }, 'lead-request-uncertain', 'unknown'],
+    [async () => { throw new Error('lost after send') }, 'lead-request-uncertain', 'unknown'],
+  ] as const) {
+    const s = await fixture([reply as any]), loop = exported('createLeadLoop')(s.options)
+    try {
+      await loop.request({ ...input, wakeSource: 'person' })
+      assert.equal(s.journal.state.phase, 'waiting-for-user', reason)
+      assert.equal(s.journal.state.managementReason, reason)
+      const wake = s.journal.state.wakes.at(-1)!, budget = s.journal.state.budget!
+      assert.equal(wake.decision, 'failed', reason)
+      if (spent === 'nothing') {
+        // Never uncertain, never written off: the goal's allowance is untouched and the ledger says so.
+        assert.equal(budget.leadUsdMicros, 0, reason); assert.equal(budget.requests.length, 0, reason)
+        assert.ok(!s.records.some((record: any) => record.type === 'budget' && ['uncertain', 'write-off'].includes(record.event.type)), reason)
+        assert.equal(wake.modelTurn, false, `${reason}: no model turn happened`); assert.equal(wake.usdMicros, 0, `${reason}: the cost is known`)
+      } else {
+        assert.ok(budget.leadUsdMicros > 0, `${reason}: the reservation is counted`)
+        assert.equal(wake.modelTurn, true, reason); assert.equal(wake.usdMicros, null, `${reason}: the cost is unknown, and says so`)
+      }
+    } finally { await loop.close() }
+  }
+})
+
+test('trying a request that was never sent again costs nothing again; trying against a failing service is counted each time', async () => {
+  const unreachable = async () => { throw Object.assign(new Error('lead-provider-unreachable'), { wireCode: 'lead-provider-unreachable' }) }
+  const s = await fixture([unreachable, unreachable, unreachable, unreachable]), loop = exported('createLeadLoop')(s.options)
+  try {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      await loop.request({ ...input, wakeSource: 'person' })
+      assert.equal(s.journal.state.managementReason, 'lead-request-unreachable')
+      assert.equal(s.journal.state.budget!.leadUsdMicros, 0, `attempt ${attempt + 1} spent nothing`)
+      await s.journal.resume()
+    }
+  } finally { await loop.close() }
+  // No retry loop exists: each try against a service that keeps failing is the person's own Resume, each one's
+  // reservation is counted, and each wake says its cost is unknown.
+  const failing = { status: 500, body: '{"type":"error","error":{"type":"api_error","message":"synthetic"}}' }
+  const f = await fixture([failing, failing, failing]), again = exported('createLeadLoop')(f.options)
+  try {
+    let spent = 0
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await again.request({ ...input, wakeSource: 'person' })
+      assert.equal(f.journal.state.managementReason, 'lead-request-provider-error')
+      assert.ok(f.journal.state.budget!.leadUsdMicros > spent, `attempt ${attempt + 1} is counted`)
+      spent = f.journal.state.budget!.leadUsdMicros
+      assert.equal(f.journal.state.wakes.at(-1)!.usdMicros, null)
+      await f.journal.resume()
+    }
+    assert.equal(f.fake.requests.length, 3, 'one request per try, never a retry of its own')
+  } finally { await again.close() }
 })
 
 test('#2172: the minute tick over an unchanged desk records no wake, while a desk change the gate lets pass records one wake', async () => {

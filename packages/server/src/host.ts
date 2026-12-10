@@ -3433,6 +3433,15 @@ export class Host {
     this.#usage ??= new UsageService({
       runtimes: () => this.#meteredRuntimes(),
       withRuntimeRead: (runtime, read) => this.#withRuntimeRead(runtime, read),
+      // An out-of-date reading may wake a resting agent once to ask again; it is activity like any read that starts
+      // the agent, so the quiet interval puts it back to rest afterwards. An agent removed, or with usage switched off,
+      // since the read was scheduled is never started for it: the read goes ahead without waking anything.
+      wakeRuntime: (runtime, read) => this.#meteredRuntimes().includes(runtime)
+        ? this.#withRuntimeActivity(runtime, async () => {
+          await this.#ensureStarted(runtime)
+          return read()
+        })
+        : this.#withRuntimeRead(runtime, read),
       meters: this.#meters,
       historyPath: join(this.#state.directory, 'usage-last-observation.json'),
       historyAllowed: id => this.#meteredRuntimes().some(runtime => runtime.info.id === id),
@@ -4597,7 +4606,8 @@ export class Host {
           { ...this.options.phoneLink, name: () => this.#harnessDeskAccount.deskName(), home: this.#state.directory, account: this.phoneRelayAccount(), available: () => !this.#disposed && !this.#features.read().problem,
             threadVisible: (runtime, id) => this.#sessionIndex.isOwn(runtimeId(runtime), makeSessionId(id), true) })
         this.#harnessDeskAccount.watchPhones(true)
-      } else { this.#harnessDeskAccount.watchPhones(false); await this.#mobileService?.close(); this.#mobileService = null }
+      // The phone is told why it is dropped, so it can say Mobile was turned off here instead of that the computer sleeps.
+      } else { this.#harnessDeskAccount.watchPhones(false); await this.#mobileService?.close('mobile-off'); this.#mobileService = null }
       return
     }
     if (!enabled) {
@@ -5050,6 +5060,8 @@ export class Host {
         return serviceOptions.createSupervisor ? serviceOptions.createSupervisor(warned) : new LeadSupervisor(warned)
       },
       onRequestRefused: refusal => this.#logger.warn('Lead request refused before sending', { ...refusal }),
+      // One line for each request that failed any other way: how far it got, a reason code, and whether anything can have been spent.
+      onRequestFailed: failure => this.#logger.warn('Lead request failed', { ...failure }),
       // Where the Lead's child failed and the failure's code: a stop, or one it caught and carried on from. Never content.
       onFailure: failure => this.#logger.warn(failure.stopped ? 'Lead child stopped' : 'Lead child failed and carried on', { stage: failure.stage, code: failure.code }),
       onRequestWithheld: report => this.#logger.warn('Lead request sent with parts withheld', { ...report }),
@@ -5267,6 +5279,7 @@ export class Host {
       onFailure: (stage, failure) => this.#logger.warn('Lead request failed', { stage, code: leadFailureCode(failure) }),
       readActiveTool: () => this.#leadService?.activeTool ?? null,
       readActiveStep: () => this.#leadService?.step ?? null,
+      readRateLimit: () => this.#leadService?.rateLimit ?? null,
       readChatEffectQueued: () => this.#leadChats?.effectsQueued ?? false,
       service: this.#leadService, project, model: options.model ?? LEAD_MESSAGES_DEFAULTS.model,
       now: () => Date.now(), nextId: () => `lead-card-${randomUUID()}`, push: notification => this.#push(notification),

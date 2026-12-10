@@ -167,7 +167,8 @@ export interface PhoneRelayAccount {
 export interface RunningPhoneLink {
   readonly service: PhoneLinkService
   readonly control: PhoneLinkControl
-  close(): Promise<void>
+  /** `mobile-off`: the person switched Mobile off here, which a phone on this network is told as it is dropped. */
+  close(reason?: import('@harnessdesk/phone-link').PhoneLinkCloseReason): Promise<void>
 }
 
 /**
@@ -467,7 +468,7 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
   log.info('phone link listening', { port: service.port, deskId: service.deskId })
   return {
     service, control,
-    close: async () => { closed = true; service.seal(); detach(); for (const held of threadMoves.values()) clearTimeout(held.timer); threadMoves.clear(); detachPush?.(); unfollow?.(); relay?.stop(); feed.dispose(); push?.dispose(); await Promise.allSettled([...controls]); await service.close(); await unlinks?.idle(); if (typeof detachControl === 'function') detachControl(); listeners.clear() },
+    close: async (reason = 'desk-closed') => { closed = true; service.seal(reason); detach(); for (const held of threadMoves.values()) clearTimeout(held.timer); threadMoves.clear(); detachPush?.(); unfollow?.(); relay?.stop(); feed.dispose(); push?.dispose(); await Promise.allSettled([...controls]); await service.close(); await unlinks?.idle(); if (typeof detachControl === 'function') detachControl(); listeners.clear() },
   }
 }
 

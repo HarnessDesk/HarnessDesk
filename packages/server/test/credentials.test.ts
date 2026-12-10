@@ -299,9 +299,9 @@ test('Lead provider keys expose only configured/protection metadata and are neve
   t.after(() => rm(dir, { recursive: true, force: true }))
   const path = join(dir, 'credentials.json'), key = 'sk-test-not-real-0000'
   const broker = new CredentialBroker(path, leadCipher)
-  assert.deepEqual(await broker.leadStatus('anthropic'), { configured: false, protection: leadCipher.protection })
+  assert.deepEqual(await broker.leadStatus('anthropic'), { configured: false, protection: leadCipher.protection, readable: true })
   await broker.storeLead('anthropic', key)
-  assert.deepEqual(await broker.leadStatus('anthropic'), { configured: true, protection: leadCipher.protection })
+  assert.deepEqual(await broker.leadStatus('anthropic'), { configured: true, protection: leadCipher.protection, readable: true })
   assert.equal(await broker.resolveLead('anthropic'), key)
   const listed = await credentialMethods['credentials/list']({ credentials: broker, accounts: { gatewayCredentials: () => [] } } as never)
   assert.equal(listed.find(entry => entry.name === 'lead:anthropic'), undefined)
@@ -310,6 +310,46 @@ test('Lead provider keys expose only configured/protection metadata and are neve
   assert.ok(!raw.includes(key)); assert.ok(!raw.includes(Buffer.from(key).toString('base64')))
   assert.equal(Object.values(JSON.parse(raw) as Record<string, { provider: string }>)[0]?.provider, 'anthropic')
   assert.equal(await new CredentialBroker(path, leadCipher).resolveLead('anthropic'), key)
+})
+
+test('a Lead key under another protection is unreadable for good; a keystore that throws is locked, and asked again every time', async t => {
+  const { leadKeyProblem } = await import('../src/credentials.js')
+  const dir = await mkdtemp(join(tmpdir(), 'hd-lead-keys-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const path = join(dir, 'credentials.json'), key = 'sk-test-not-real-0000'
+  await new CredentialBroker(path, leadCipher).storeLead('anthropic', key)
+  // A keystore that will not release the key right now (locked, or no interaction allowed after sleep): decrypt throws.
+  let locked = true, decrypts = 0
+  const keystore = new CredentialBroker(path, { ...leadCipher, decrypt(blob: Buffer) { decrypts++; if (locked) throw new Error(`keystore refused ${key}`); return leadCipher.decrypt(blob) } })
+  assert.deepEqual(await keystore.leadStatus('anthropic'), { configured: true, protection: leadCipher.protection, readable: true, locked: true })
+  const refused = await keystore.resolveLead('anthropic').then(() => null, error => error)
+  assert.equal(leadKeyProblem(refused), 'locked'); assert.ok(!String(refused.message).includes(key))
+  // Nothing about the failure is remembered: once the keystore opens, the very next call reads the key.
+  const before = decrypts
+  await keystore.leadStatus('anthropic')
+  assert.equal(decrypts, before + 1, 'a failure is asked about again')
+  locked = false
+  assert.deepEqual(await keystore.leadStatus('anthropic'), { configured: true, protection: leadCipher.protection, readable: true })
+  assert.equal(await keystore.resolveLead('anthropic'), key)
+  // Only success is remembered: a status read after it decrypts nothing, and a later lock is told by the resolve itself.
+  const settled = decrypts
+  await keystore.leadStatus('anthropic'); await keystore.leadStatus('anthropic')
+  assert.equal(decrypts, settled)
+  locked = true
+  assert.equal(leadKeyProblem(await keystore.resolveLead('anthropic').then(() => null, error => error)), 'locked')
+  // A blob another cipher wrote is the one case that is final, and is decided without asking the cipher at all.
+  let asked = 0
+  const other = new CredentialBroker(path, { ...leadCipher, protection: 'another keystore', decrypt(blob: Buffer) { asked++; return leadCipher.decrypt(blob) } })
+  assert.deepEqual(await other.leadStatus('anthropic'), { configured: true, protection: leadCipher.protection, readable: false })
+  assert.equal(leadKeyProblem(await other.resolveLead('anthropic').then(() => null, error => error)), 'unreadable')
+  assert.equal(asked, 0)
+  // Entering it again on that build fixes it.
+  await other.storeLead('anthropic', 'sk-test-not-real-0001')
+  assert.deepEqual(await other.leadStatus('anthropic'), { configured: true, protection: 'another keystore', readable: true })
+  await other.deleteLead('anthropic')
+  assert.deepEqual(await other.leadStatus('anthropic'), { configured: false, protection: 'another keystore', readable: true })
+  assert.equal(leadKeyProblem(await other.resolveLead('anthropic').then(() => null, error => error)), 'missing')
+  assert.equal(leadKeyProblem(new Error('anything else')), null); assert.equal(leadKeyProblem(null), null)
 })
 
 test('Lead keys replace and delete by provider, and generic credential doors cannot resolve or delete them', async t => {
@@ -359,5 +399,5 @@ test('generic renderer credential projection carries no Lead name or reference',
   await broker.storeLead('anthropic', 'sk-test-not-real-0000')
   const list = await credentialMethods['credentials/list']({ credentials: broker, accounts: { gatewayCredentials: () => [] } } as never)
   assert.deepEqual(list, [])
-  assert.deepEqual(Object.keys(await broker.leadStatus('anthropic')).sort(), ['configured', 'protection'])
+  assert.deepEqual(Object.keys(await broker.leadStatus('anthropic')).sort(), ['configured', 'protection', 'readable'])
 })

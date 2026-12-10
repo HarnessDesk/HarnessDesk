@@ -424,6 +424,7 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
     turn: {
       type: 'approval', id: String(approval.id), title, who: context.seat, command, why, highRisk, state,
       ...(files?.length ? { files } : {}),
+      ...(Number.isFinite(approval.requestedAt) ? { requestedAt: approval.requestedAt } : {}),
       // Offered only where it is safe and the desk has the option: never for a high risk request.
       ...(!highRisk && readable && session ? { sessionGrant: scrub(session.label, 80) || 'Allow for this session' } : {}),
       // Nothing that outlives the session is ever offered: an agent's lasting rule can reach wider than the request
@@ -812,7 +813,29 @@ export interface ThreadInput {
   readonly title?: string | null
   readonly pending: readonly Approval[]
   /** Approvals the phone decided lately, already projected, so the thread still shows what was answered. */
-  readonly decided: readonly PhoneApprovalTurn[]
+  readonly decided: readonly DecidedAsk[]
+}
+
+/** An answered approval and the source turn it was asked in, when the agent named one. */
+export interface DecidedAsk { readonly turn: PhoneApprovalTurn; readonly turnId?: string }
+
+/**
+ * Which shown source turn each answered ask belongs to: the turn the agent named, else the last turn that had started
+ * by the time it asked. An ask with neither (no turn shown it belongs to) stays after the conversation, as before.
+ */
+const placeDecided = (turns: readonly Turn[], first: number, decided: readonly DecidedAsk[]): { readonly at: Map<number, PhoneWorkTurn[]>; readonly rest: PhoneWorkTurn[] } => {
+  const at = new Map<number, PhoneWorkTurn[]>(), rest: PhoneWorkTurn[] = []
+  const ordered = [...decided].sort((a, b) => (a.turn.requestedAt ?? a.turn.decidedAt ?? 0) - (b.turn.requestedAt ?? b.turn.decidedAt ?? 0))
+  for (const ask of ordered) {
+    const row = { ...ask.turn, id: phoneApprovalId(ask.turn.id) }
+    let index = -1
+    if (ask.turnId !== undefined) index = turns.findLastIndex(turn => String(turn.id) === ask.turnId)
+    const when = ask.turn.requestedAt
+    if (index < 0 && when !== undefined) index = turns.findLastIndex(turn => typeof turn.startedAt === 'number' && turn.startedAt <= when)
+    if (index < first) { rest.push(row); continue }
+    at.set(index, [...at.get(index) ?? [], row])
+  }
+  return { at, rest }
 }
 
 export const buildThread = (input: ThreadInput, context: ThreadContext): PhoneWorkThread => {
@@ -825,6 +848,7 @@ export const buildThread = (input: ThreadInput, context: ThreadContext): PhoneWo
   // The items a pending approval belongs to, matched as the desk's rows match them.
   // An item whose own run waits on an approval. A stdin approval asks to type into a command that is already running,
   // so that command has run and keeps its step.
+  const answered = placeDecided(session.turns, omittedSourceTurns, input.decided)
   const waiting = new Set(input.pending.flatMap(approval =>
     approval.itemId !== undefined && !(approval.type === 'command' && approval.kind === 'stdin') ? [String(approval.itemId)] : []))
   for (const [index, turn] of session.turns.entries()) {
@@ -836,6 +860,8 @@ export const buildThread = (input: ThreadInput, context: ThreadContext): PhoneWo
     const turnIdentity = phoneRowId(['turn', sourceId, occurrence])
     turns.push(...turnsOf(turn, session.cwd, () => { truncated = true }, sent, input.id,
       (kind, position) => phoneRowId(['source', turnIdentity, kind, position]), index === session.turns.length - 1, waiting))
+    // What the person answered in this turn follows it, in the order it was asked; a waiting ask stays at the end.
+    turns.push(...answered.at.get(index) ?? [])
   }
   // The sessions list's own project, so a row and its conversation never name two.
   const { project } = input
@@ -860,7 +886,7 @@ export const buildThread = (input: ThreadInput, context: ThreadContext): PhoneWo
     status: input.pending.length > 0 ? 'asksYou' : input.running ? 'running' : 'done',
     turns: [
       ...turns,
-      ...input.decided.map(turn => ({ ...turn, id: phoneApprovalId(turn.id) })),
+      ...answered.rest,
       // A structured question cannot be answered from here; say so rather than leave an unexplained "asks you".
       ...(question ? [{ type: 'agent', id: phoneRowId(['question']), markdown: 'The agent asked a question. Answer it on the desk.' } as const] : []),
       ...asks,

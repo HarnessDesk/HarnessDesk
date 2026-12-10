@@ -361,6 +361,40 @@ it('forgets an early pick when the folder changes, so another folder starts with
   expect([...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].map((row) => row.textContent)).toEqual(['Small model', 'Large model', 'Manage models…'])
 })
 
+// Blind test round 26: the waiting menu listed "Opus 5.5" twice, then the
+// folder's list arrived and re-laid the open menu out under the pointer, so a
+// click meant for one model picked another.
+it('keeps an open waiting menu as it is when the list arrives, and lists each name once', async () => {
+  const setOption = vi.fn(async () => {})
+  const models = [
+    { id: 'default', displayName: 'Large model', reasoningLevels: [], supportsImages: false, isDefault: true },
+    { id: 'large', displayName: 'Large model', reasoningLevels: [], supportsImages: false },
+    { id: 'small', displayName: 'Small model', reasoningLevels: [], supportsImages: false },
+  ]
+  let state = { ...snapshot(), health: { state: 'ready' }, models } as unknown as AppSnapshot
+  const listeners = new Set<() => void>()
+  const store = { subscribe: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener) }, getSnapshot: () => state, setOption } as unknown as AppStore
+  act(() => root.render(<StoreProvider store={store}><ModelControl /></StoreProvider>))
+  const trigger = () => container.querySelector<HTMLButtonElement>('[data-composer-track="model"] button')!
+  const rows = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemradio"]')].map((row) => row.textContent)
+  await act(async () => { trigger().click() })
+  const waiting = rows()
+  expect(waiting).toEqual(['Large model', 'Small model', 'Manage models…'])
+
+  const loaded = { id: 'model', label: 'Model', category: 'model', type: 'select', currentValue: 'large',
+    choices: [{ value: 'small', label: 'Small model' }, { value: 'large', label: 'Large model' }] } as unknown as ConfigOption
+  state = { ...state, draftOptions: [loaded] } as unknown as AppSnapshot
+  act(() => { for (const listener of listeners) listener() })
+  expect(rows()).toEqual(waiting)
+  await act(async () => { [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')][1]!.click() })
+  expect(setOption).toHaveBeenCalledWith('model', 'small')
+
+  // Closed, it opens next time on the folder's own list.
+  await act(async () => { trigger().click() })
+  expect(document.body.textContent).not.toContain('Reading the models')
+  expect(rows()).toContain('Small model')
+})
+
 it('names a saved pick over the default while waiting', () => {
   draw(false, {
     health: { state: 'ready' },

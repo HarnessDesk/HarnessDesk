@@ -161,7 +161,11 @@ export const FlowGraph = ({ model, overlay, selectedStep, onSelectStep, stepCont
     }
   })
   return (
-    <div ref={ref} data-slot="flow-graph" style={{ containerType: 'inline-size' }} className="flex min-h-0 min-w-0 flex-1 flex-col gap-4">
+    /* A floating rail lies over the right of the page (#2353). Text under it
+       comes back when it is put away; a drawing fitted to its box does not —
+       its steps sat under the rail at 125% text size (blind test round 26) —
+       so the drawing's box stops where the rail begins. */
+    <div ref={ref} data-slot="flow-graph" style={{ containerType: 'inline-size', marginInlineEnd: 'min(var(--frame-rail-cover, 0px), 50%)' }} className="flex min-h-0 min-w-0 flex-1 flex-col gap-4">
       <div data-slot="flow-drawing" className="min-h-0 flex-1" style={listPlacement === 'inline' ? { height: 360, flex: 'none' } : listDocked ? undefined : narrow ? {
         minHeight: readingHeight,
         height: `calc(100cqw * ${(layout.height * yScale + FLOW_MARGIN) / (layout.width * xScale + FLOW_MARGIN)}${controlsSpace})`, flex: 'none',

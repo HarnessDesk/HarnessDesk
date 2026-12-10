@@ -36,6 +36,9 @@ export const LEAD_WAIT_STAGES = {
   'lead-plan-unseatable': 'you-blocked', 'lead-plan-not-independent': 'you-blocked',
   // The desk did not send the request: nothing waits on the person's answer, and the person is told why instead.
   'lead-request-unsent': 'idle', 'lead-request-unsent-again': 'idle', 'lead-request-withheld': 'idle', 'lead-request-held': 'idle', 'lead-request-held-again': 'idle',
+  // A cause the person can act on: a key to enter, a connection to check, or another try.
+  'lead-request-key-missing': 'you-blocked', 'lead-request-key-unreadable': 'you-blocked', 'lead-request-key-locked': 'you-blocked', 'lead-request-key-refused': 'you-blocked', 'lead-request-rejected': 'you-blocked', 'lead-request-too-long': 'you-blocked',
+  'lead-request-provider-error': 'you-blocked', 'lead-request-unreachable': 'you-blocked', 'lead-request-timed-out': 'you-blocked',
 } as const satisfies Record<typeof LEAD_MANAGEMENT_REASONS[number], 'you-answer' | 'you-blocked' | 'idle'>
 
 type Row = { readonly kind: LeadStageFacts['kind']; readonly when: (facts: LeadStageFacts) => boolean; readonly stage: LeadStage; readonly reason: string }

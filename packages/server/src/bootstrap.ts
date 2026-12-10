@@ -247,6 +247,8 @@ export interface BootstrapOptions {
   readonly syntheticScreen?: boolean
   /** Shows or withdraws the stop indicator; control waits for a returned promise. */
   readonly onComputerControl?: (control: ComputerLease | null) => unknown
+  /** The window numbers of the shell's computer-control indicator as shown now, for the phone screen's cover check. */
+  readonly computerIndicatorWindows?: () => readonly number[]
   readonly browserEngine?: BrowserEngine
 }
 
@@ -325,6 +327,7 @@ export const createDefaultHost = (
       permissions: () => syntheticScreen ? Promise.resolve({ accessibility: true, screenRecording: true }) : computerEngine.permissions(),
     },
     takeOver: id => host.stopComputerUse(id),
+    ...(options.computerIndicatorWindows ? { indicatorWindows: options.computerIndicatorWindows } : {}),
     logger: logger.child('phone-screen'),
   })
   const extensions = new SupervisedExtensionHost(

@@ -7,7 +7,7 @@ import type { FlowSeat } from './flow.js'
 import { flowSeatValidator } from './flow-seat.js'
 import { parseLeadDeviceRef } from './lead-presence.js'
 import { LEAD_AUTONOMY_KINDS } from './lead-autonomy.js'
-import { LEAD_REQUEST_FAILURES, type LeadRequestFailure } from './lead-recovery.js'
+import { LEAD_REQUEST_CAUSES, LEAD_REQUEST_FAILURES, LEAD_REQUEST_FIXES, type LeadRequestFailure } from './lead-recovery.js'
 import { isBoolean, isObject, literalUnion, optional, optionalNullable, ValidationError, type Validator } from './validate.js'
 import { formatElapsed } from './elapsed.js'
 
@@ -367,6 +367,9 @@ export const LEAD_MANAGEMENT_REASONS = [
   'lead-repair-failed', 'lead-repair-withdrawn', 'lead-repair-abandoned', 'lead-repair-unverified', 'lead-repair-recovery-failed',
   'lead-card-too-large', 'lead-send-deadline', 'lead-request-refused', 'lead-request-rate-limited', 'lead-request-failed', 'lead-request-max-tokens', 'lead-request-invalid-response', 'lead-request-cancelled', 'lead-request-uncertain',
   'lead-request-unsent', 'lead-request-unsent-again', 'lead-request-withheld', 'lead-request-held', 'lead-request-held-again',
+  // Why a request was not made, or failed, by its cause: each one is a sentence that says what to do (lead-recovery.ts).
+  'lead-request-key-missing', 'lead-request-key-unreadable', 'lead-request-key-locked', 'lead-request-key-refused', 'lead-request-rejected', 'lead-request-too-long',
+  'lead-request-provider-error', 'lead-request-unreachable', 'lead-request-timed-out',
   'lead-worker-audit-failed', 'lead-chat-effect-uncertain', 'lead-run-not-started', 'lead-budget-unknown', 'lead-plan-unseatable', 'lead-plan-not-independent',
 ] as const
 export interface LeadThread {
@@ -434,7 +437,9 @@ export interface LeadSettingsProjection {
   readonly name: LeadName
   readonly version: 1
   readonly model: string
-  readonly key: { readonly configured: boolean; readonly protection: 'encrypted' | 'unavailable' }
+  /** `unreadable`: a key is stored, but this build cannot decrypt it (another build's keystore item wrote it). It is
+   * sent only when true; a desk older than the field leaves it out, and a reader then takes the key as readable. */
+  readonly key: { readonly configured: boolean; readonly protection: 'encrypted' | 'unavailable'; readonly unreadable?: boolean }
   readonly policy: LeadPermissionPolicy
   readonly caps: LeadCaps
   /** The person's standing money limit per goal in USD micros; null is Off. Absent only on a desk that has not
@@ -559,7 +564,7 @@ export interface LeadNameReceipt {
 export const LEAD_CONTROL_REFUSALS = ['lead-runtime-unsupported', 'lead-unavailable', 'lead-operation-refused', 'lead-secret-refused', 'lead-revision-stale',
   'lead-approval-not-live', 'lead-no-person-wait', 'lead-plan-pending', 'lead-card-stale', 'lead-card-decided', 'lead-worker-approval',
   'lead-gate-changed', 'lead-gate-save-failed', 'lead-settings-combination', 'lead-evidence-read-refused',
-  'lead-change-pending', 'lead-card-too-large', 'lead-projection-failed', 'lead-key-missing', 'lead-secret-in-thread',
+  'lead-change-pending', 'lead-card-too-large', 'lead-projection-failed', 'lead-key-missing', 'lead-key-unreadable', 'lead-key-locked', 'lead-secret-in-thread',
   'lead-chat-effect-uncertain', 'lead-thread-closed', 'lead-budget-stopped', 'lead-protection-unavailable', 'lead-request-in-flight', 'lead-project-missing', 'lead-steer-unavailable', 'lead-repeat-missing', 'lead-repeat-quiet', 'lead-repeat-cleanup-pending', 'lead-ask-expired', 'lead-ask-answered', 'lead-slot-reserved', 'lead-rules-stale', 'lead-rule-empty', 'lead-rule-version-missing', 'lead-deadline-goal', 'lead-deadline-past',
   'lead-memory-missing', 'lead-memory-stale', 'lead-memory-full', 'lead-memory-core-full', 'lead-memory-instruction-refused', 'lead-ask-replaced',
   'lead-proposal-missing', 'lead-proposal-decided', 'lead-proposal-desk-only'] as const
@@ -1029,7 +1034,7 @@ export const migrateLeadThread: Validator<LeadThread> = (value, path = '') => {
 }
 export const parseLeadSettingsProjection: Validator<LeadSettingsProjection> = omitUnset(object<LeadSettingsProjection>({
   unavailable: optional(literalUnion('runtime')), unavailableReason: optional(text(LEAD_LIMITS.unavailableReasonChars)),
-  version, name: literalUnion('dex', 'lex'), nameChosen: optional(isBoolean), model: opaque, key: object({ configured: isBoolean, protection: literalUnion('encrypted', 'unavailable') }),
+  version, name: literalUnion('dex', 'lex'), nameChosen: optional(isBoolean), model: opaque, key: omitUnset(object({ configured: isBoolean, protection: literalUnion('encrypted', 'unavailable'), unreadable: optional(isBoolean) }), ['unreadable']),
   policy: parseLeadPermissionPolicy, caps: parseLeadCaps, follow: (value, path) => value === undefined ? { checks: true, reviews: true } : parseLeadFollowPreferences(value, path),
   // Zero is only an older desk's closed allowance carried over; a person sets 1 or more.
   spendLimitUsdMicros: optionalNullable(micros),
@@ -1103,7 +1108,7 @@ const parseLeadAction: Validator<LeadAction> = (value, path = '') => {
 }
 export const parseLeadWindowProjection: Validator<LeadWindowProjection> = ipc(object({
   version, revision, canStop: optional(isBoolean), stage: optional(literalUnion(...LEAD_STAGES)), stageReason: optional(text(80)), thread: parseLeadThread, settings: parseLeadSettingsProjection, requestInFlight: isBoolean, recordedStepInFlight: optional(isBoolean), activity: optional(object({ since: integer(0, Number.MAX_SAFE_INTEGER), method: nullable(text(120)), step: optional(text(80)) })), wayOut: nullable(literalUnion('resume', 'decide-plan')),
-  waitReason: nullable(literalUnion(...LEAD_MANAGEMENT_REASONS)), failure: optional(object<LeadRequestFailure>({ reason: literalUnion(...LEAD_REQUEST_FAILURES), detail: text(400) })), planConsentExpiresAt: nullable(integer(0, Number.MAX_SAFE_INTEGER)), progress: optional(parseLeadProgress), team: optional(id),
+  waitReason: nullable(literalUnion(...LEAD_MANAGEMENT_REASONS)), failure: optional(omitUnset(object<LeadRequestFailure>({ reason: literalUnion(...LEAD_REQUEST_FAILURES), detail: text(400), cause: optional(literalUnion(...LEAD_REQUEST_CAUSES)), fix: optional(literalUnion(...LEAD_REQUEST_FIXES)), retryAt: optional(integer(0, Number.MAX_SAFE_INTEGER)) }), ['cause', 'fix', 'retryAt'])), planConsentExpiresAt: nullable(integer(0, Number.MAX_SAFE_INTEGER)), progress: optional(parseLeadProgress), team: optional(id),
   savedApprovals: optional(list(object<LeadSavedApproval>({ id, target: text(240), count: integer(), uncertain: optional((value, path) => value === true ? true : fail(path ?? '', 'expected true')), entries: optional(parseLeadApprovalEntries) }), 128, 0, rule => rule.id)),
   revokedApprovals: optional(list(object<LeadSavedApproval>({ id, target: text(240), count: integer(), uncertain: optional((value, path) => value === true ? true : fail(path ?? '', 'expected true')), entries: optional(parseLeadApprovalEntries) }), 128, 0, rule => rule.id)),
   personActions: optional(list(parseLeadAction, 1024, 0, action => action.id)), presence: optional(parseLeadPresence),

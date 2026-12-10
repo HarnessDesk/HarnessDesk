@@ -14,6 +14,11 @@ import MacControlCore
 ///   (the stream follows it), ⌘W closes the key window (the stream returns, or
 ///   `gone` after the last), ⌘= and ⌘- resize the key window by itself
 ///   (`resized`), ⌘L locks the desk for three seconds (`locked`).
+/// - The pointer is drawn where the last pointer event put it. A box near the bottom is a text field: a click
+///   in it takes the keyboard (`focus` says so), a click elsewhere gives it up. The top right corner is
+///   another app's window: input there is refused with `covered`. A strip along the top is the desk's
+///   indicator (window 9001): it is looked through only when the host names that window, and covers otherwise.
+///   A box on the left is the desk app's own menu (window 9002): it always covers.
 /// - Windows are at least 320 × 240 points, so a small viewport shows the
 ///   read-back `fit` event.
 @MainActor final class SyntheticDesk: Desk {
@@ -30,6 +35,10 @@ import MacControlCore
     private var frames: [UInt32: Window] = [1: Window(frame: ScreenRect(x: 240, y: 120, width: 1280, height: 800), title: "Window 1")]
     private var lockedUntil = 0.0
     private let renderer = SyntheticRenderer()
+    private var driver = PointerDriver()
+    private var fieldFocused: [UInt32: Bool] = [:]
+    /// The windows the host named as its indicator in the last input.
+    private var named: Set<UInt32> = []
 
     init(policy: AppPolicy) { self.policy = policy }
 
@@ -85,20 +94,29 @@ import MacControlCore
     func retarget(_ target: CaptureTarget) async throws { renderer.retarget(target) }
     func setCaptureRate(fps: Int) async { renderer.setRate(fps: fps) }
     func stopCapture() async { renderer.stop() }
+    func tidyCapture() async {}
 
-    func input(_ events: [ScreenInputEvent], target: CaptureTarget, cancelled: @escaping () -> Bool) async throws {
+    func input(_ events: [ScreenInputEvent], target: CaptureTarget, lookThrough: [UInt32], cancelled: @escaping () -> Bool) async throws {
+        named = Set(lookThrough)
         if locked() { throw ControlFailure(ScreenCode.locked, "Unlock this computer first.") }
         guard frames[target.window.id] != nil else { throw ControlFailure(ScreenCode.windowGone, "That window is no longer open.") }
+        let id = target.window.id
         for event in events {
             if cancelled() { return }
+            // The same plan the real desk posts: here it only moves the drawn pointer and counts the presses.
+            if case .pointer(_, let x, let y, _) = event { try point(event, x, y, id) }
+            if case .click(let x, let y, _, _) = event { try point(event, x, y, id) }
+            if case .scroll(let x, let y, _, _) = event { try point(event, x, y, id) }
             switch event {
             case .pointer(let phase, let x, let y, let button):
                 let kind: SyntheticMark.Kind = phase == .down ? .down : phase == .up ? .up : .move
-                renderer.update(target.window.id) { $0.mark(SyntheticMark(x: x, y: y, kind: kind, button: button)) }
+                renderer.update(id) { $0.mark(SyntheticMark(x: x, y: y, kind: kind, button: button)) }
+                if phase == .down { fieldFocused[id] = SyntheticScene.field.holds(x, y) }
             case .click(let x, let y, let button, let count):
-                renderer.update(target.window.id) { $0.mark(SyntheticMark(x: x, y: y, kind: .click(count), button: button)) }
+                renderer.update(id) { $0.mark(SyntheticMark(x: x, y: y, kind: .click(count), button: button)) }
+                fieldFocused[id] = SyntheticScene.field.holds(x, y)
             case .scroll(let x, let y, let dx, let dy):
-                renderer.update(target.window.id) { $0.mark(SyntheticMark(x: x, y: y, kind: .scroll(dx: dx, dy: dy))) }
+                renderer.update(id) { $0.mark(SyntheticMark(x: x, y: y, kind: .scroll(dx: dx, dy: dy))) }
             case .text(let text):
                 renderer.update(target.window.id) { $0.type(text) }
             case .key(let name, let modifiers):
@@ -132,7 +150,37 @@ import MacControlCore
         }
         return true
     }
-    func releaseInput() {}
+    /// What is on the synthetic screen over the window, front to back, for the real cover check: the desk's
+    /// indicator and the desk's own menu (both the desk app's, both floating), and another app's window.
+    private func layers(_ id: UInt32) -> [ScreenLayerWindow] {
+        [ScreenLayerWindow(id: SyntheticScene.indicatorWindow, pid: 1, layer: 1000, alpha: 1, frame: SyntheticScene.indicator),
+         ScreenLayerWindow(id: SyntheticScene.deskMenuWindow, pid: 1, layer: 101, alpha: 1, frame: SyntheticScene.deskMenu),
+         ScreenLayerWindow(id: 9003, pid: 2, layer: 0, alpha: 1, frame: SyntheticScene.covered),
+         ScreenLayerWindow(id: id, pid: pid, layer: 0, alpha: 1, frame: ScreenRect(x: 0, y: 0, width: 1, height: 1))]
+    }
+    /// Where the pointer goes, or `covered` where something that is not the app's is in front; a refusal lets go
+    /// of a held button. The same decision as the real desk's, with nothing to raise.
+    private func point(_ event: ScreenInputEvent, _ x: Double, _ y: Double, _ id: UInt32) throws {
+        if let start = driver.start(of: event) {
+            let verdict = ScreenCover.verdict(at: ScreenPoint(x: x, y: y), pid: pid, lookThrough: named, windows: layers(id))
+            if ScreenCover.step(verdict, front: true, start: start, raised: true) == .refuse {
+                presses(driver.release(), id)
+                throw ControlFailure(ScreenCode.covered, "Something else is in front of that point.")
+            }
+        }
+        presses(driver.actions(for: event, at: ScreenPoint(x: x, y: y), now: now), id)
+        renderer.update(id) { $0.pointer = (x, y); $0.focused = self.fieldFocused[id] ?? false }
+    }
+    private func presses(_ actions: [PointerAction], _ id: UInt32) {
+        let count = actions.filter { if case .press = $0 { return true } else { return false } }.count
+        if count > 0 { renderer.update(id) { $0.presses += count } }
+    }
+    func releaseInput() { _ = driver.release() }
+    func recoverInput(_ button: PointerButton) {}
+    func focus(_ target: CaptureTarget) -> ScreenFocus {
+        guard fieldFocused[target.window.id] == true else { return .none }
+        return ScreenFocus(text: true, secure: false, rect: SyntheticScene.field)
+    }
 }
 
 /// Draws the scene of the window shown at the capture rate, on the video queue.

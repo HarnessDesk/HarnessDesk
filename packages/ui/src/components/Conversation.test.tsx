@@ -1369,7 +1369,7 @@ it('keeps template offers when the registry answers after the deadline', async (
     // An installed agent's Add says what it adds to, and that the Mac is left alone.
     expect(offered?.textContent).toContain('Installed on this Mac, not added yet')
     expect(offered?.querySelector('[aria-label="Add Beta"]')?.getAttribute('title'))
-      .toBe('Adds Beta to your agents here, using its own sign-in. Nothing is installed.')
+      .toBe('Add Beta to HarnessDesk. It is already installed on this Mac, so nothing is installed; it uses its own sign-in.')
   } finally { vi.useRealTimers() }
 })
 
@@ -1874,6 +1874,9 @@ describe('the first-run welcome (#2346)', () => {
     expect(rows.textContent).toContain('Runs your tasks.')
     // The offer is a row of the list, not the strip below the pane.
     expect(container.querySelector('[aria-label="Installed on this Mac"]')).toBeNull()
+    // Add read as installing (blind test round 26); its hover says it is not.
+    expect(rows.querySelector('button[aria-label="Add Beta"]')?.getAttribute('title'))
+      .toBe('Add Beta to HarnessDesk. It is already installed on this Mac, so nothing is installed; it uses its own sign-in.')
     await act(async () => rows.querySelector<HTMLButtonElement>('button[aria-label="Add Beta"]')!.click())
     expect(store.addAgent).toHaveBeenCalledWith({ template: 'beta' })
     expect(welcome()?.textContent).toContain('Working in repo')

@@ -1963,9 +1963,11 @@ export class CodexRuntime implements AgentRuntime {
         return
       case 'turn/started':
         this.#sessions.get(notification.params.threadId)?.noteTurnStarted(notification.params.turn.id)
+        this.tasks.noteTurnStarted(notification.params.threadId, notification.params.turn.id)
         return
       case 'turn/completed':
         this.#sessions.get(notification.params.threadId)?.noteTurnEnded(notification.params.turn.id)
+        this.tasks.noteTurnEnded(notification.params.threadId)
         // A stopped turn's open permission requests close with it, before the turn's own end is told; its questions stay.
         this.#approvals.endTurn(notification.params.threadId, notification.params.turn.id)
         return
@@ -2006,6 +2008,7 @@ export class CodexRuntime implements AgentRuntime {
           notification.params.threadId,
           item,
           notification.method === 'item/completed',
+          notification.params.turnId,
         )
         return
       }

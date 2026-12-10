@@ -338,6 +338,11 @@ export interface PhoneWorkLane {
   readonly left?: number
   /** Epoch milliseconds, so the phone counts down to a time rather than reading a string frozen when it was sent. */
   readonly resetsAt?: number
+  /**
+   * This window refilled since the desk read it (`UsageLane.resetSinceRead`): no `left` goes out, and the phone says it
+   * has reset since rather than Unknown. Only `true` is sent; a phone older than the field shows the lane as Unknown.
+   */
+  readonly resetSinceRead?: true
 }
 
 export interface PhoneWorkAllowance {
@@ -402,6 +407,13 @@ export interface PhoneWorkAllowance {
    * Left out when the latest refresh worked, and by a desk older than this field.
    */
   readonly refreshFailed?: true
+  /**
+   * A window of this account has refilled since `readAt` (`UsageReport.stale` is `'reset'`): the desk sends no share
+   * left for it, the standing is `unknown`, and `stale` is set. The phone says when it was last read and that the
+   * window has reset since, never a figure. Left out otherwise, and by a desk older than this field; a phone older than
+   * it shows Unknown with the read date.
+   */
+  readonly resetSinceRead?: true
   /**
    * A tracked agent nothing has read, or an account that answered with nothing to show (no window, balance or billing
    * shape, no other sign-in's figures, no failure): `isSilentUsage(report) || answeredWithNothing(report, now)`, the
@@ -682,6 +694,12 @@ export type PhoneWorkTurn =
        * lines a file). Absent for anything but a file change.
        */
       readonly files?: readonly PhoneWorkFileChange[]
+      /**
+       * When the agent asked and, once answered, when the answer was given: epoch milliseconds. Optional and
+       * additive, so an older phone skips them; a desk that did not record a time leaves it out.
+       */
+      readonly requestedAt?: number
+      readonly decidedAt?: number
     }
 
 export interface PhoneWorkThread {

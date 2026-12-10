@@ -313,6 +313,57 @@ Supply both caps, leaving either unchanged to raise only the other. Dollar value
 ```
 
 
+## A request that failed
+
+When the Lead's own request could not be made, or failed, the window carries `failure` beside `waitReason`. The person's message was delivered whenever `lead/thread/send` answered with its receipt (`messageId`, `revision`) and the message is in `thread.messages`; `failure` says only that the Lead's answer to it did not come. A send the desk did not accept is a refusal of the call itself, with no receipt.
+
+```json
+{
+  "waitReason": "lead-request-rate-limited",
+  "wayOut": "resume",
+  "failure": {
+    "reason": "lead-request-rate-limited",
+    "detail": "The model service is limiting requests and asked for a wait of about 2 minutes, so Dex stopped and nothing was spent. Try again after that.",
+    "cause": "rate-limit",
+    "retryAt": 1765312345000
+  }
+}
+```
+
+| Field | Values | Meaning |
+| --- | --- | --- |
+| `failure.reason` | a `lead-request-…` code, the same as `waitReason` | The cause, as a code. Never shown. |
+| `failure.detail` | one sentence, at most 400 characters | The desk's words for the cause, what the try cost and what to do. Show it as it is. |
+| `failure.cause` | `auth`, `network`, `provider`, `timeout`, `rate-limit`, `request`; optional | The kind of cause, for an icon or a short word. Absent when the reason has none. |
+| `failure.fix` | `model-key`; optional | The person must enter the model key in Settings › Lead on the computer before another try can work. `wayOut` is then `null`: offer no Resume. |
+| `failure.retryAt` | milliseconds since 1970; optional | With `lead-request-rate-limited` only: when the wait the model service asked for ends. `detail` already says how long. |
+
+The reasons, with their `cause`, whether anything was spent, and the way out:
+
+| `reason` | `cause` | Spent | `wayOut` |
+| --- | --- | --- | --- |
+| `lead-request-key-missing` | `auth` | nothing | `null`, `fix: model-key` |
+| `lead-request-key-unreadable` | `auth` | nothing | `null`, `fix: model-key` |
+| `lead-request-key-locked` | `auth` | nothing | `resume` (no `fix`: the keychain did not release the key; unlock and try again) |
+| `lead-request-key-refused` | `auth` | nothing | `null`, `fix: model-key` |
+| `lead-request-rejected` | `request` | nothing | `resume` |
+| `lead-request-too-long` | `request` | nothing | `resume` |
+| `lead-request-provider-error` | `provider` | unknown; the amount held is counted | `resume` |
+| `lead-request-rate-limited` | `rate-limit` | nothing | `resume` |
+| `lead-request-unreachable` | `network` | nothing | `resume` |
+| `lead-request-timed-out` | `timeout` | unknown; the amount held is counted | `resume` |
+| `lead-request-uncertain` | none | unknown; the amount held is counted | `resume` |
+| `lead-request-failed`, `lead-request-refused`, `lead-request-invalid-response`, `lead-request-max-tokens` | none | as settled | `resume` |
+| `lead-request-unsent`, `lead-request-unsent-again`, `lead-request-held`, `lead-request-held-again`, `lead-request-withheld` | none | nothing | `null` |
+
+A phone that does not know a reason shows `detail`; one that reads no `failure` at all falls back to its own generic sentence for `waitReason`. A desk older than these reasons sends `lead-request-failed` or `lead-request-uncertain` with their older sentences, and no `cause`, `fix` or `retryAt`.
+
+`lead/thread/send` and `lead/resume` refuse at once, with nothing recorded, when the desk has no usable key: `lead-key-missing`; `lead-key-unreadable` when a key is stored and this computer cannot read it (enter it again on the computer); `lead-key-locked` when the computer's keychain did not release the key this time (unlock the computer and try again; the key is fine). While the keychain is locked `lead/thread/read` refuses with `lead-key-locked` too. `settings.key.unreadable` is `true` in the unreadable case only and absent otherwise; `settings.key.configured` stays `true`.
+
+While a rate-limited request waits to be sent again, `activity.step` reads `Waiting 20 seconds for the model service, then trying again`; it returns to the model's step when the request goes out.
+
+When the person turns Mobile off on the computer, a phone connected on the same network receives WebSocket close code `1001` with reason `mobile-off`; a desk that is closing sends `1001` with `desk-closed`, as before. A phone reaching the desk through the account relay sees the desk leave, with no reason.
+
 ## Set or turn off the spending limit
 
 The spending limit is the person's standing dollar cap for each goal, and it is Off on a new desk. Off means no dollar cap: the goal still stops at its round cap, when the person stops it, on unknown or overflowing spend, and on the desk's own safety stops. Request:

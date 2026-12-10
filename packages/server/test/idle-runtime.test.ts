@@ -383,7 +383,8 @@ test('Dashboard usage polling every two minutes permits idle release and never w
   let observedAt = 0
   for (let n = 0; n < 6; n++) {
     const idle = runtime.health().state === 'idle'
-    const reports = await host.call('usage/refresh', { runtime: runtime.info.id })
+    // The Dashboard's own poll (`Usage.tsx`, every two minutes) asks `usage/reports`.
+    const reports = await host.call('usage/reports', {})
     assert.equal(reports[0]?.accountActivity?.lifetimeTokens, 4200)
     if (idle) assert.equal(reports[0]?.fetchedAt, observedAt, 'an idle snapshot retains its observation time')
     else observedAt = reports[0]!.fetchedAt
@@ -394,8 +395,11 @@ test('Dashboard usage polling every two minutes permits idle release and never w
   }
   assert.equal(runtime.stops, 1, 'scheduled observation does not restart the ten-minute quiet interval')
   assert.equal(runtime.health().state, 'idle')
-  await host.call('usage/refresh', { runtime: runtime.info.id })
+  await host.call('usage/reports', {})
   assert.equal(runtime.starts, 1, 'usage polls do not wake a resting runtime')
+  // The person's own Refresh is the one read that may start a resting agent to ask it (decisions, 2026-12-09).
+  await host.call('usage/refresh', { runtime: runtime.info.id })
+  assert.equal(runtime.starts, 2, 'the person\'s Refresh asks the agent itself')
 })
 
 test('an in-flight account activity read delays idle release without resetting the quiet interval', async (t) => {

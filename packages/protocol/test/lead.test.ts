@@ -606,7 +606,61 @@ test('every request failure sentence names the Lead the person chose, never "the
     assert.doesNotMatch(protocol.leadRequestFailure(reason, 'Lex')!.detail, /\bthe Lead\b|\{label\}/i, reason)
   }
   assert.equal(protocol.leadRequestFailure('lead-request-refused', 'Lex')!.detail, 'Lex could not send its request, so nothing was spent. Sending a message tries again.')
-  assert.equal(protocol.leadRequestFailure('lead-request-rate-limited', 'Lex')!.detail, 'The provider asked Lex to wait.')
+  assert.equal(protocol.leadRequestFailure('lead-request-rate-limited', 'Lex')!.detail, 'The model service is limiting requests, and Lex stopped retrying, so nothing was spent. Try again in a few minutes.')
+})
+
+test('each cause of a failed Lead request is one sentence that says what to do, and names no provider', () => {
+  const said = (reason: string) => protocol.leadRequestFailure(reason, 'Dex')!
+  assert.equal(said('lead-request-key-missing').detail, 'Dex has no model key, so nothing was sent. Add a model key in Settings › Lead.')
+  assert.equal(said('lead-request-key-unreadable').detail, "This computer can't read the saved model key, so nothing was sent. Enter it again in Settings › Lead.")
+  assert.equal(said('lead-request-key-refused').detail, 'The model service refused the saved model key, so nothing was spent. Enter a working key in Settings › Lead.')
+  assert.equal(said('lead-request-rejected').detail, "The model service refused Dex's request, so nothing was spent. Try again, or send it in other words.")
+  assert.equal(said('lead-request-too-long').detail, "The conversation is too long for the model, so nothing was spent. Summarise it from Dex's menu, or start a new request.")
+  assert.equal(said('lead-request-provider-error').detail, "The model service had an error, so this try's cost is unknown and the amount held for it counts against this goal. Try again.")
+  assert.equal(said('lead-request-key-locked').detail, "The computer's keychain did not release the model key, so nothing was sent. Unlock the computer and try again.")
+  assert.equal(said('lead-request-unreachable').detail, "This computer couldn't reach the model service, so nothing was sent. Check the connection, then try again.")
+  assert.equal(said('lead-request-timed-out').detail, "The model service took too long to answer, so this try's cost is unknown and the amount held for it counts against this goal. Try again.")
+  assert.equal(said('lead-request-uncertain').detail, "The request was interrupted before an answer came back, so this try's cost is unknown and the amount held for it counts against this goal. Try again.")
+  // Rule 8: a sentence about the model service never carries a runtime's or a provider's brand.
+  for (const reason of protocol.LEAD_REQUEST_FAILURES) assert.doesNotMatch(said(reason).detail, /anthropic|claude|openai|codex|cursor/i, reason)
+  // A key the person must enter first is the fix a surface offers in place of Resume; no other failure names one.
+  for (const reason of protocol.LEAD_REQUEST_FAILURES) assert.equal(said(reason).fix, protocol.leadWaitNeedsKey(reason) ? 'model-key' : undefined, reason)
+  assert.deepEqual([...protocol.LEAD_KEY_WAITS], ['lead-request-key-missing', 'lead-request-key-unreadable', 'lead-request-key-refused'])
+  // The kind of cause, for a surface that marks a failure by kind: one for each named cause, none for the rest.
+  assert.deepEqual(Object.fromEntries(protocol.LEAD_REQUEST_FAILURES.flatMap(reason => said(reason).cause ? [[reason.slice(13), said(reason).cause]] : [])), {
+    'key-missing': 'auth', 'key-unreadable': 'auth', 'key-locked': 'auth', 'key-refused': 'auth', unreachable: 'network', 'provider-error': 'provider',
+    'timed-out': 'timeout', 'rate-limited': 'rate-limit', rejected: 'request', 'too-long': 'request' })
+  for (const reason of protocol.LEAD_KEY_WAITS) assert.equal(protocol.leadWaitNeedsChange(reason), true, `${reason} offers no Resume`)
+  // A keystore that did not release the key may release it next time: it keeps Resume, and names no fix.
+  for (const reason of ['lead-request-key-locked', 'lead-request-provider-error', 'lead-request-unreachable', 'lead-request-timed-out', 'lead-request-rate-limited', 'lead-request-rejected']) assert.equal(protocol.leadWaitNeedsChange(reason), false, `${reason} may be tried again`)
+})
+
+test('a rate limit given up on says how long the model service asked to wait, when it said', () => {
+  const waited = protocol.leadRequestFailure('lead-request-rate-limited', 'Dex', { retryAt: 1_000_000, waitMs: 120_000 })!
+  assert.equal(waited.detail, 'The model service is limiting requests and asked for a wait of about 2 minutes, so Dex stopped and nothing was spent. Try again after that.')
+  assert.equal(waited.retryAt, 1_000_000)
+  assert.equal(protocol.leadRequestFailure('lead-request-rate-limited', 'Dex', null)!.retryAt, undefined)
+  // The wait belongs to the rate limit alone.
+  assert.equal(protocol.leadRequestFailure('lead-request-unreachable', 'Dex', { retryAt: 1, waitMs: 1 })!.retryAt, undefined)
+  assert.deepEqual([1, 45_000, 89_000, 90_000, 3_600_000, 5_400_000, 7_200_000].map(protocol.leadWaitWords), ['1 second', '45 seconds', '89 seconds', '2 minutes', '60 minutes', '2 hours', '2 hours'])
+  assert.equal(protocol.leadRateLimitStep(20_000), 'Waiting 20 seconds for the model service, then trying again')
+  assert.equal(protocol.leadRateLimitStep(400), 'Waiting 1 second for the model service, then trying again')
+  assert.ok(protocol.leadRateLimitStep(30_000).length <= 80)
+})
+
+test('the window carries a failure a reader of any age can show: a sentence, and optional facts it may not know', () => {
+  const window = { version: 1, revision: 2, thread, settings, requestInFlight: false, wayOut: null, waitReason: 'lead-request-key-unreadable', planConsentExpiresAt: null }
+  const failure = protocol.leadRequestFailure('lead-request-key-unreadable', 'Dex')!
+  assert.deepEqual(protocol.parseLeadWindowProjection({ ...window, failure }).failure, { reason: 'lead-request-key-unreadable', detail: failure.detail, cause: 'auth', fix: 'model-key' })
+  const limited = protocol.leadRequestFailure('lead-request-rate-limited', 'Dex', { retryAt: 5, waitMs: 5000 })!
+  assert.deepEqual(protocol.parseLeadWindowProjection({ ...window, waitReason: 'lead-request-rate-limited', failure: limited }).failure, limited)
+  assert.throws(() => protocol.parseLeadWindowProjection({ ...window, failure: { ...failure, fix: 'something-else' } }))
+  // A key this build cannot read is said in settings only when it is so; absent reads as readable.
+  const unreadable = protocol.parseLeadWindowProjection({ ...window, settings: { ...settings, key: { configured: true, protection: 'encrypted', unreadable: true } } })
+  assert.equal(unreadable.settings.key.unreadable, true)
+  assert.equal(Object.hasOwn(protocol.parseLeadWindowProjection(window).settings.key, 'unreadable'), false)
+  assert.ok((protocol.LEAD_CONTROL_REFUSALS as readonly string[]).includes('lead-key-unreadable'))
+  assert.ok((protocol.LEAD_CONTROL_REFUSALS as readonly string[]).includes('lead-key-locked'))
 })
 
 test('a request that did not complete reaches the window as a failure with its code and sentence; other waits carry none', () => {

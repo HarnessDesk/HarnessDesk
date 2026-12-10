@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { runtimeId, type RuntimeId, type RuntimeInfo } from '@harnessdesk/protocol'
 
 import { handOverToComposer } from '../lib/compose'
-import { useInstalledAgents, type InstalledOffer } from '../lib/first-run'
+import { addInstalledTitle, useInstalledAgents, type InstalledOffer } from '../lib/first-run'
 import { isBlocking, readinessOfRuntime, type Readiness } from '../lib/readiness'
 import { useShell } from '../panels/views'
 import { useRuntime, useSnapshot, useStore } from '../state/context'
@@ -173,7 +173,7 @@ export const FirstRunWelcome = ({
                 <Row key={`offer:${row.key}`} face={<OfferFace offer={offer} />} title={offer.name} desc="Installed on this Mac."
                   titleChip={offer.alias ? <Chip tone="neutral" size="sm" title={`Also known as ${offer.alias}`}>{offer.alias}</Chip> : undefined}
                   control={(
-                    <Button type="button" size="sm" variant={ready ? 'secondary' : 'default'} aria-label={`Add ${offer.name}`}
+                    <Button type="button" size="sm" variant={ready ? 'secondary' : 'default'} aria-label={`Add ${offer.name}`} title={addInstalledTitle(offer.name)}
                       disabled={installed.busy !== null} onClick={() => void installed.add(offer.key)}>
                       {installed.busy === offer.key ? 'Adding…' : ready ? 'Add' : 'Add and use'}
                     </Button>

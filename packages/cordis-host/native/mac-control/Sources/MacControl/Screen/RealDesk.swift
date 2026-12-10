@@ -15,6 +15,8 @@ import MacControlCore
     private var captureOutput: CaptureOutput?
     private var captureTarget: CaptureTarget?
     private var captureFps = ScreenLimits.defaultFps
+    /// Windows of other running copies of the streamed app that the capture leaves out.
+    private var captureOthers: Set<CGWindowID> = []
     /// The Accessibility timeout for a fit (the spec's one second per element)
     /// and for the four-times-a-second watch.
     private let fitTimeout: Float = 1.0, watchTimeout: Float = 0.25
@@ -28,7 +30,21 @@ import MacControlCore
         }
         return nil
     }
-    func locked() -> Bool { desktopLockReason() != nil }
+    /// The lock itself is read afresh before every input: it is one cheap call. Whether the screensaver runs
+    /// means walking every running app, which the session's watch does four times a second; input goes by what
+    /// that last read, and a pointer event under a screensaver is refused by the cover check anyway.
+    private var saverRead: (reason: String?, at: Double)?
+    private func lockReason(fresh: Bool) -> String? {
+        let now = ProcessInfo.processInfo.systemUptime
+        if !fresh {
+            if let reason = sessionLockReason() { return reason }
+            if let saverRead, now - saverRead.at < 0.5, now >= saverRead.at { return saverRead.reason }
+        }
+        let reason = desktopLockReason()
+        saverRead = (reason, now)
+        return reason
+    }
+    func locked() -> Bool { lockReason(fresh: true) != nil }
 
     // MARK: Windows
 
@@ -262,7 +278,8 @@ import MacControlCore
         let area = target.area
         config.sourceRect = CGRect(x: area.x - target.display.frame.x, y: area.y - target.display.frame.y, width: area.width, height: area.height)
         config.scalesToFit = true
-        config.showsCursor = false
+        // The pointer is the phone's own while it holds the session: the person sees where it is.
+        config.showsCursor = true
         config.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         config.colorMatrix = CGDisplayStream.yCbCrMatrix_ITU_R_709_2
         config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(fps))
@@ -276,8 +293,35 @@ import MacControlCore
         catch { throw ControlFailure(ScreenCode.permissions, "Screen Recording is needed. Turn it on in Settings › Mobile on this computer.") }
         guard let display = content.displays.first(where: { $0.displayID == target.display.id }) else { throw ControlFailure(ScreenCode.failed, "The window's display is unavailable.") }
         guard let app = content.applications.first(where: { $0.processID == target.window.pid }) else { throw ControlFailure(ScreenCode.windowGone, "The window's app is no longer running.") }
-        // The app's own windows only — its menus, pop-ups and sheets show; other apps' windows never do.
-        return SCContentFilter(display: display, including: [app], exceptingWindows: [])
+        // The app's own windows only — its menus, pop-ups and sheets show; other apps' windows never do. An app is
+        // matched by its bundle, so the windows of another running copy of it (a second browser profile, a second
+        // instance) are named and left out: they are not this process's, and input never reaches them either.
+        let others = content.windows.filter { window in
+            guard let owner = window.owningApplication else { return false }
+            return owner.processID != target.window.pid && owner.bundleIdentifier == app.bundleIdentifier
+        }
+        captureOthers = Set(others.map(\.windowID))
+        return SCContentFilter(display: display, including: [app], exceptingWindows: others)
+    }
+    /// The windows on screen now that belong to another running copy of the streamed app.
+    private func otherCopies(of target: CaptureTarget) -> Set<CGWindowID> {
+        guard let infos = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return [] }
+        var same: [Int32: Bool] = [:], found: Set<CGWindowID> = []
+        for info in infos {
+            guard let id = info[kCGWindowNumber as String] as? UInt32, let pid = info[kCGWindowOwnerPID as String] as? Int32, pid != target.window.pid else { continue }
+            if same[pid] == nil { same[pid] = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == target.window.bundleId }
+            if same[pid] == true { found.insert(id) }
+        }
+        return found
+    }
+    /// Another copy of the streamed app opened or closed a window: the capture leaves the new ones out too.
+    func tidyCapture() async {
+        guard let capture, let captureTarget else { return }
+        let now = otherCopies(of: captureTarget)
+        guard !now.isSubset(of: captureOthers) else { return }
+        if let filter = try? await filter(captureTarget) { try? await capture.updateContentFilter(filter) }
+        // Whatever the capture could not name is not asked for again every quarter second.
+        captureOthers.formUnion(now)
     }
     func startCapture(_ target: CaptureTarget, fps: Int, pipeline: VideoPipeline) async throws {
         await stopCapture()
@@ -317,13 +361,98 @@ import MacControlCore
 
     // MARK: Input
 
-    func input(_ events: [ScreenInputEvent], target: CaptureTarget, cancelled: @escaping () -> Bool) async throws {
-        if let reason = desktopLockReason() { throw ControlFailure(ScreenCode.locked, reason) }
+    func input(_ events: [ScreenInputEvent], target: CaptureTarget, lookThrough: [UInt32], cancelled: @escaping () -> Bool) async throws {
+        if let reason = lockReason(fresh: false) { throw ControlFailure(ScreenCode.locked, reason) }
         guard let app = NSRunningApplication(processIdentifier: target.window.pid), !app.isTerminated else { throw ControlFailure(ScreenCode.windowGone, "The app is no longer running.") }
-        if NSWorkspace.shared.frontmostApplication?.processIdentifier != target.window.pid { raise(target.window) }
-        try await inputDevice.deliver(events, frame: target.area, pid: target.window.pid, cancelled: cancelled)
+        let named = Set(lookThrough)
+        try await inputDevice.deliver(events, frame: target.area, pid: target.window.pid,
+                                      clear: { [unowned self] point, start in try await self.clear(point, start: start, target: target, lookThrough: named) },
+                                      front: { [unowned self] in try await self.bringFront(target) },
+                                      // The lock is read again before each event: a batch takes a moment, and nothing is posted to a locked screen.
+                                      unlocked: { if let reason = sessionLockReason() { throw ControlFailure(ScreenCode.locked, reason) } },
+                                      cancelled: cancelled)
     }
-    func releaseInput() { inputDevice.release() }
+    func releaseInput() { inputDevice.release(); inputDevice.restorePointer() }
+    func recoverInput(_ button: PointerButton) { inputDevice.recover(button) }
+
+    /// The desk app's own processes: this helper's ancestors. A window the host names as its indicator is looked
+    /// through only if one of them owns it.
+    private lazy var hostPids: Set<Int32> = {
+        var pids: Set<Int32> = [], pid = getppid()
+        while pid > 1, pids.count < 16, pids.insert(pid).inserted {
+            var info = kinfo_proc(), size = MemoryLayout<kinfo_proc>.stride
+            var name: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+            guard sysctl(&name, 4, &info, &size, nil, 0) == 0, size > 0 else { break }
+            pid = info.kp_eproc.e_ppid
+        }
+        return pids
+    }()
+    private func isFront(_ pid: Int32) -> Bool { NSWorkspace.shared.frontmostApplication?.processIdentifier == pid }
+    private var layersRead: (windows: [ScreenLayerWindow], at: Double)?
+    /// Every window on screen, front to back, whatever its layer. A press reads the list afresh; a hover or a
+    /// scroll, which come sixty a second, may go by a list up to 50 ms old.
+    private func layers(fresh: Bool) -> [ScreenLayerWindow] {
+        let now = ProcessInfo.processInfo.systemUptime
+        if !fresh, let layersRead, now - layersRead.at < 0.05, now >= layersRead.at { return layersRead.windows }
+        guard let infos = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return [] }
+        // The pointer is a window of the system's own, on a layer by itself, and always at the point it was just put.
+        let pointerLayer = Int(CGWindowLevelForKey(.cursorWindow))
+        let windows: [ScreenLayerWindow] = infos.compactMap { info in
+            guard info[kCGWindowLayer as String] as? Int != pointerLayer else { return nil }
+            guard let id = info[kCGWindowNumber as String] as? UInt32, let pid = info[kCGWindowOwnerPID as String] as? Int32,
+                  let boundsObject = info[kCGWindowBounds as String] as? [String: Any],
+                  let bounds = CGRect(dictionaryRepresentation: boundsObject as CFDictionary) else { return nil }
+            return ScreenLayerWindow(id: id, pid: pid, layer: info[kCGWindowLayer as String] as? Int ?? 0, alpha: info[kCGWindowAlpha as String] as? Double ?? 1,
+                                     frame: ScreenRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: bounds.height))
+        }
+        layersRead = (windows, now)
+        return windows
+    }
+    /// Waits, a few milliseconds at a time, for the desk to show what a raise asked for.
+    private func settle(_ done: () -> Bool) async {
+        for _ in 0..<15 where !done() { try? await Task.sleep(nanoseconds: 20_000_000) }
+    }
+    /// The streamed app is what a click at `point` reaches, or the event is refused: it is never let through to
+    /// another app's window (`ScreenCover.step`). Only a press raises the app; a hover or a scroll never does.
+    private func clear(_ point: ScreenPoint, start: PointerStart, target: CaptureTarget, lookThrough: Set<UInt32>) async throws {
+        let pid = target.window.pid
+        func verdict(fresh: Bool) -> ScreenCoverVerdict {
+            let windows = layers(fresh: fresh)
+            // A number the host named is honoured only for a floating window of the desk app's own.
+            let named = Set(windows.filter { lookThrough.contains($0.id) && hostPids.contains($0.pid) && $0.layer != 0 }.map(\.id))
+            return ScreenCover.verdict(at: point, pid: pid, lookThrough: named, windows: windows)
+        }
+        var raised = false
+        while true {
+            switch ScreenCover.step(verdict(fresh: start == .press), front: isFront(pid), start: start, raised: raised) {
+            case .post: return
+            case .refuse: throw ControlFailure(ScreenCode.covered, "Something else is in front of that point.")
+            case .raise:
+                raised = true
+                raise(target.window)
+                await settle { self.isFront(pid) && verdict(fresh: true) == .clear }
+            }
+        }
+    }
+    /// Keys go to the streamed app's process; it is made the front app first, so its key window takes them.
+    private func bringFront(_ target: CaptureTarget) async throws {
+        let pid = target.window.pid
+        if isFront(pid) { return }
+        raise(target.window)
+        await settle { self.isFront(pid) }
+        guard isFront(pid) else { throw ControlFailure(ScreenCode.covered, "The app could not be brought to the front.") }
+    }
+
+    /// What has the keyboard in the streamed app: a text field, and where it is on the picture.
+    func focus(_ target: CaptureTarget) -> ScreenFocus {
+        let root = AXUIElementCreateApplication(target.window.pid)
+        AXUIElementSetMessagingTimeout(root, watchTimeout)
+        guard let value = copy(root, kAXFocusedUIElementAttribute), CFGetTypeID(value) == AXUIElementGetTypeID() else { return .none }
+        let element = unsafeBitCast(value, to: AXUIElement.self)
+        AXUIElementSetMessagingTimeout(element, watchTimeout)
+        return ScreenFocus.of(role: copy(element, kAXRoleAttribute) as? String, subrole: copy(element, kAXSubroleAttribute) as? String,
+                              frame: frame(of: element, timeout: watchTimeout), area: target.area)
+    }
 }
 
 /// ScreenCaptureKit's callbacks, on the video queue: complete frames go to the

@@ -338,9 +338,11 @@ it('retains real task data on a failed optional refresh', async () => {
 
 
 it('keeps failed task records open and names the failure in the collapsed summary', async () => {
-  mount([done('broken', 'Failed build', { state: 'failed' })], { card: true })
+  mount([done('broken', 'Failed build', { state: 'failed', exitCode: 2 })], { card: true })
   await act(async () => {})
   const section = container.querySelector('[data-slot="tool-section"]')!
+  // The count says how many; its hover says which, and how it ended.
+  expect(section.querySelector('[data-slot="tool-section-value"] [title]')?.getAttribute('title')).toBe('Failed build — failed, exit 2')
   const toggle = section.querySelector<HTMLButtonElement>('[data-slot="tool-section-fold"]')!
   expect(toggle.getAttribute('aria-expanded')).toBe('true')
   expect(section.querySelector('[data-slot="tool-section-value"]')?.textContent).toBe('1 failed')
