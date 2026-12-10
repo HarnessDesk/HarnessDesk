@@ -5,7 +5,7 @@ import type {
   AgentItem, Approval, ApprovalOption, CommandItem, FileChange, PhoneApprovalState, PhoneDiffLine, PhoneDiffHunk, PhoneWorkFileChange, PhoneWorkStep, PhoneWorkThread, PhoneWorkTurn,
   PlanStep, Session, Turn, UserContent,
 } from '@harnessdesk/protocol'
-import { commandForApproval, commandTitle, projectPath, scrub, scrubText, scrubProjectText } from './phone-redact.js'
+import { commandForApproval, commandTitle, projectPath, scrub, scrubText, scrubProjectText, unwrapPhoneCommand } from './phone-redact.js'
 
 /**
  * A conversation as a paired phone reads it. Like the rest of what the phone sees it is built field by field and
@@ -62,6 +62,8 @@ const READERS = new Set(['ls', 'cat', 'head', 'tail', 'wc', 'pwd', 'grep', 'rg',
 const GIT_READS = new Set(['status', 'diff', 'log', 'show', 'rev-parse', 'ls-files', 'blame'])
 const PACKAGE_MANAGERS = new Set(['npm', 'pnpm', 'yarn', 'bun'])
 const PROJECT_CHECKS = new Set(['test', 'lint', 'build', 'typecheck', 'check'])
+/** `sort`'s flags that only say how to order: nothing that names an output file, a temporary folder or a program. */
+const SORT_FLAGS = /^-[bdfghiMnRrsuV]+$/
 const FIND_WRITES = new Set(['-delete', '-exec', '-execdir', '-ok', '-okdir', '-fprint', '-fprint0', '-fprintf', '-fls'])
 /** Shell syntax that chains, redirects, substitutes or backgrounds: the command is then more than its first word says. */
 const SHELL_SYNTAX = /[<>`$&|;\n\r(){}\\!]/
@@ -115,19 +117,25 @@ const plainCommands = (text: string): string[][] | null => {
  * once, but only behind the phone's Face ID, and never "until the session ends".
  */
 export const isLowRiskCommand = (command: string, cwd: string | null | undefined): boolean => {
-  const commands = plainCommands(command.trim())
+  // The script inside a shell wrapper is what runs, and what the card shows; a wrapper that cannot be read is high.
+  const script = unwrapPhoneCommand(command)
+  const commands = script === null ? null : plainCommands(script.trim())
   return commands !== null && commands.every(words => isLowRiskPlain(words, cwd))
 }
 
 const isLowRiskPlain = (words: readonly string[], cwd: string | null | undefined): boolean => {
-  const [program = '', sub = ''] = words
+  const [program = ''] = words
   if (!words.slice(1).every(word => wordStaysInProject(word, cwd))) return false
   if (READERS.has(program)) {
     if (program === 'rg' && words.some(word => word.startsWith('--pre'))) return false
     if (program === 'tree' && words.includes('-o')) return false
     return true
   }
+  // Ordering what a read printed, with ordering flags only: never a file to write, a program to run or an input list.
+  if (program === 'sort') return words.slice(1).every(word => SORT_FLAGS.test(word))
   if (program === 'find') return !words.some(word => FIND_WRITES.has(word))
+  // `--no-optional-locks` only keeps a read from taking the index lock; it changes nothing the subcommand may do.
+  const sub = words[words[1] === '--no-optional-locks' ? 2 : 1] ?? ''
   if (program === 'git') return GIT_READS.has(sub) && !words.some(word => word.startsWith('--output'))
   if (PACKAGE_MANAGERS.has(program)) {
     const script = sub === 'run' ? words[2] ?? '' : sub

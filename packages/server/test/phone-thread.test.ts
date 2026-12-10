@@ -216,12 +216,18 @@ test('shell-wrapped command steps expose the script title used by the phone outp
   assert.deepEqual(step.output, ['installed'])
 })
 
-test('phone approvals display the full unwrapped script without changing risk classification', () => {
-  const assessment = assessApproval({ id: approvalId('shell'), sessionId: sessionId('chat'), requestedAt: 1, type: 'command',
-    command: "bash -lc 'pnpm test && pnpm build'", cwd, actions: [], options: [{ id: 'allow', label: 'Allow', intent: 'approve' }] }, cwd, { home: '/Users/jane', seat: 'Agent' })!
-  assert.equal(assessment.turn.command, 'pnpm test && pnpm build')
-  assert.equal(assessment.readable, true)
-  assert.equal(assessment.turn.highRisk, true)
+test('phone approvals display the full unwrapped script, and judge the script they display', () => {
+  const ask = (command: string) => assessApproval({ id: approvalId('shell'), sessionId: sessionId('chat'), requestedAt: 1, type: 'command',
+    command, cwd, actions: [], options: [{ id: 'allow', label: 'Allow', intent: 'approve' }] }, cwd, { home: '/Users/jane', seat: 'Agent' })!
+  const checks = ask("bash -lc 'pnpm test && pnpm build'")
+  assert.equal(checks.turn.command, 'pnpm test && pnpm build')
+  assert.equal(checks.readable, true)
+  assert.equal(checks.turn.highRisk, false, 'two project checks, whatever wrapper carried them')
+  // The wrapper earns nothing by itself: what it runs is still judged, and one that cannot be read is high risk.
+  const push = ask("bash -lc 'pnpm test && git push'")
+  assert.deepEqual([push.turn.command, push.turn.highRisk], ['pnpm test && git push', true])
+  assert.equal(ask('bash -lc pnpm test').turn.highRisk, true)
+  assert.equal(ask("bash -lc 'pnpm test' && git push").turn.highRisk, true)
 })
 
 test('a run of reasoning with nothing to read shows as one Thinking step, as the desk folds it', () => {

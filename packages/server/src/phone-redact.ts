@@ -174,8 +174,13 @@ const quotedScript = (argument: string): string | null => {
   return quote === '' && script.trim() !== '' ? script : null
 }
 
-/** A display projection only: no shell runs, and a wrapper we cannot read whole is refused. */
-const unwrapPhoneCommand = (command: string): string | null => {
+/**
+ * The script a shell wrapper runs (`/bin/zsh -lc '…'`), or the command itself when it has none. No shell runs, and a
+ * wrapper we cannot read whole is refused. It is what the phone shows the person to approve, so the phone's risk rule
+ * reads the same script: an agent that sends every command inside a wrapper is judged by what it runs, not by the
+ * wrapper's name.
+ */
+export const unwrapPhoneCommand = (command: string): string | null => {
   let text = command.trim()
   for (let depth = 0; depth < 8; depth++) {
     const program = /^(\S+)(?:\s+|$)/.exec(text)

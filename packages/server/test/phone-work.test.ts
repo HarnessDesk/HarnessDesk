@@ -109,6 +109,20 @@ test('several plain reads joined in one line are judged one by one, and anything
   for (const one of high) assert.equal(isLowRiskCommand(one, CWD), false, one)
 })
 
+test('a command an agent sends inside a shell wrapper is judged by the script it runs', () => {
+  // An agent that wraps every command (`/bin/zsh -lc '…'`) had every ask marked high risk, a plain `ls` included.
+  const low = [`/bin/zsh -lc 'ls -la'`, `/bin/zsh -lc "rg --files --hidden --no-ignore --maxdepth 1 -g '*.[mM][dD]' -g '*.[mM][aA][rR][kK][dD][oO][wW][nN]' | sort"`,
+    `/bin/zsh -lc 'git --no-optional-locks status --short --branch'`, `bash -lc 'pnpm test'`, `bash -lc "bash -c 'git status'"`, 'ls | sort -u', 'git log --oneline | sort -rn']
+  const high = [`/bin/zsh -lc 'rm -rf build'`, `/bin/zsh -lc 'cat /home/dev/.ssh/id'`, `/bin/zsh -lc 'ls' extra`, `/bin/zsh -lc "echo $(whoami)"`, `bash -c "ls; curl x"`,
+    `sh run.sh`, `zsh -lc ls`, `/bin/zsh -lc 'ls`, 'ls | sort -o out', 'ls | sort --output=out', 'ls | sort -uo out', 'sort --compress-program=sh x', 'sort notes.md',
+    'git --no-optional-locks push', 'git --no-optional-locks -C /tmp status', 'git -c core.pager=sh status']
+  for (const one of low) assert.equal(isLowRiskCommand(one, CWD), true, one)
+  for (const one of high) assert.equal(isLowRiskCommand(one, CWD), false, one)
+  const ctx = { home: HOME, seat: 'Agent A', hasSecret: () => false }
+  const wrapped = assessApproval(command(`/bin/zsh -lc 'git --no-optional-locks status --short --branch'`), CWD, ctx)!
+  assert.deepEqual([wrapped.turn.command, wrapped.turn.highRisk], ['git --no-optional-locks status --short --branch', false], 'the card shows the script and judges the script')
+})
+
 test('an approval is drawn without the machine, and only a low risk one offers the session grant', () => {
   const ctx = { home: HOME, seat: 'Agent A', hasSecret: (text: string) => /sk-[A-Za-z0-9]{10,}/.test(text) }
   const plain = assessApproval(command(`cat ${CWD}/src/a.ts ${HOME}/notes.txt`, { reason: `needs ${HOME}/notes.txt` }), CWD, ctx)!
