@@ -25,8 +25,20 @@ export interface CarriedGrant {
   readonly at: Address
   readonly grant: CapabilityGrant
 }
+/** What the desk stores of what one conversation is held to: the limits of its own, and the conversation it is recorded under. */
+export interface StoredLimits {
+  readonly at: Address
+  readonly grant: StoredGrant | null
+  readonly parent: Address | null
+}
 /** Whether two grants limit the same, however their lists were written: both are put in the one canonical form first. */
 const sameLimits = (a: CapabilityGrant, b: CapabilityGrant): boolean => JSON.stringify(meet(a, a)) === JSON.stringify(meet(b, b))
+/** A stored row as the grant it holds: one that no longer parses is the narrowest there is, never none. */
+const storedGrant = (row: Record<string, unknown>): StoredGrant => {
+  let parsed: CapabilityGrant | null = null
+  try { parsed = parseGrant(JSON.parse(String(row['body']))) } catch { parsed = null }
+  return { grant: parsed ?? UNREADABLE_GRANT, source: row['source'] === 'carried' ? 'carried' : 'person', setAt: Number(row['set_at']) }
+}
 type Switch = HostParams<'session/switchAgent'>
 const closed = () => new Error('This conversation switched agents. Open the active segment to continue.')
 
@@ -84,10 +96,30 @@ export class ConversationSegments {
   /** The person's or a fork's grant for this conversation; null when none was ever stored. */
   grant(at: Address): StoredGrant | null {
     const row = this.db.prepare('SELECT body,source,set_at FROM conversation_grants WHERE runtime=? AND id=?').get(at.runtime, at.sessionId)
-    if (!row) return null
-    let parsed: CapabilityGrant | null = null
-    try { parsed = parseGrant(JSON.parse(String(row.body))) } catch { parsed = null }
-    return { grant: parsed ?? UNREADABLE_GRANT, source: row.source === 'carried' ? 'carried' : 'person', setAt: Number(row.set_at) }
+    return row ? storedGrant(row) : null
+  }
+
+  /**
+   * Everything the desk stores of what conversations are held to, as one list: a conversation for each row and each edge, once, with
+   * both when it has both. It is what a backup carries of them, so it does not depend on a transcript. A row that cannot be read is
+   * the narrowest grant there is, as it is everywhere else. In the order of the runtime, then the id.
+   */
+  limits(): StoredLimits[] {
+    const listed = new Map<string, { runtime: RuntimeId; id: SessionId; grant: StoredGrant | null; parent: Address | null }>()
+    const entry = (runtime: unknown, id: unknown) => {
+      const key = JSON.stringify([String(runtime), String(id)])
+      let found = listed.get(key)
+      if (!found) listed.set(key, found = { runtime: runtime as RuntimeId, id: id as SessionId, grant: null, parent: null })
+      return found
+    }
+    for (const row of this.db.prepare('SELECT runtime,id,body,source,set_at FROM conversation_grants').all()) entry(row.runtime, row.id).grant = storedGrant(row)
+    for (const row of this.db.prepare('SELECT runtime,id,parent_runtime,parent_id FROM conversation_parents').all()) {
+      entry(row.runtime, row.id).parent = { runtime: row.parent_runtime as RuntimeId, sessionId: row.parent_id as SessionId }
+    }
+    const order = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
+    return [...listed.values()]
+      .sort((a, b) => order(String(a.runtime), String(b.runtime)) || order(String(a.id), String(b.id)))
+      .map(({ runtime, id, grant, parent }) => ({ at: { runtime, sessionId: id }, grant, parent }))
   }
 
   setGrant(at: Address, grant: CapabilityGrant, source: 'person' | 'carried', now = Date.now()): void {
@@ -116,13 +148,15 @@ export class ConversationSegments {
   }
 
   /**
-   * What a backup brings back of one conversation that is here: the limits it was held to, met with any stored for it, and the
-   * conversation it was recorded under, if it is recorded under none (its first parent stands). Both are written or neither is.
+   * What a backup brings back of the place of a helper: the conversation it was recorded under, if it is recorded under none (its
+   * first parent stands), and, only when that place is written, the limits that conversation is held to (`inherited`) as a row of the
+   * helper's own, met with the one it has: a restored place can then only ever add limits, and the helper keeps them if the place is
+   * ever gone. Both are written or neither is. Says what was written.
    */
-  restoreLimits(at: Address, saved: { readonly grant: { readonly grant: CapabilityGrant; readonly source: 'person' | 'carried' } | null; readonly parent: Address | null }, now = Date.now()): void {
-    transaction(this.db, () => {
-      if (saved.grant) this.meetGrant(at, saved.grant.grant, saved.grant.source, now)
-      if (saved.parent) this.noteParent(at, saved.parent)
+  restoreEdge(child: Address, parent: Address, inherited: CapabilityGrant | null, now = Date.now()): { readonly edge: boolean; readonly row: boolean } {
+    return transaction(this.db, () => {
+      const edge = this.noteParent(child, parent)
+      return { edge, row: edge && inherited !== null && this.meetGrant(child, inherited, 'carried', now) }
     })
   }
 
@@ -136,10 +170,10 @@ export class ConversationSegments {
       .map((row) => ({ runtime: row.runtime as RuntimeId, sessionId: row.id as SessionId }))
   }
 
-  /** A helper's first parent stands: noting it again changes nothing, so a helper is never moved under a wider parent. */
-  noteParent(child: Address, parent: Address): void {
-    this.db.prepare('INSERT OR IGNORE INTO conversation_parents(runtime,id,parent_runtime,parent_id) VALUES(?,?,?,?)')
-      .run(child.runtime, child.sessionId, parent.runtime, parent.sessionId)
+  /** A helper's first parent stands: noting it again changes nothing, so a helper is never moved under a wider parent. Says whether it was written. */
+  noteParent(child: Address, parent: Address): boolean {
+    return Number(this.db.prepare('INSERT OR IGNORE INTO conversation_parents(runtime,id,parent_runtime,parent_id) VALUES(?,?,?,?)')
+      .run(child.runtime, child.sessionId, parent.runtime, parent.sessionId).changes) > 0
   }
 
   /** The conversations with an edge to this one, which is what it holds above them; the order is the ids'. */

@@ -7441,19 +7441,40 @@ model only narrows, so a carry that could loosen would be a way round it.
   the host has registered it, so the copy is first left at the narrowest limits
   there are, as a `carried` row, and only then closed: reopened, it opens
   closed, never as a conversation held to nothing.
-- **A restore** brings each transcript's stored limits and the conversation it
-  was recorded under. They are read as untrusted: unreadable limits are the
+- **A restore** brings back the limits a backup lists and the conversation each
+  was recorded under. The list is the backup's own, not part of any transcript:
+  a conversation whose cached body was evicted, or that was limited before it
+  said anything, is no less in it. It is read as untrusted and before any
+  transcript, whatever became of that transcript: unreadable limits are the
   narrowest there are, a folder is kept only if it is still the same real folder
   here (a link or a `..` is never followed), and what is kept is met with any row
   already stored, which a restore therefore never widens and leaves untouched
-  where it does not narrow. A parent is written only for a conversation that has
-  none. Nothing is written for a transcript the restore refused.
+  where it does not narrow.
+- **A place a restore writes** is one the host would write itself: for a
+  conversation the desk does not hold and has not heard reported as another's
+  helper (that report is how a Seat's helper is held to its Seat, and a place
+  written first would stand in front of it), under a conversation that holds
+  stored limits, here or written by this restore, and never under itself. What
+  that conversation is held to is met into the helper's own row as the place is
+  written, in one transaction with it, so a place only adds limits and the helper
+  keeps them were the place gone. A chain that cannot be read to its top leaves
+  the helper at the narrowest there is. A helper is placed after its parent, so
+  the order of the file does not matter.
 - **Switching a conversation to another agent** is refused while limits are set
   for it or above it, or cannot be read to the top, because the new conversation
   is opened under an agent that keeps none of them. The person is told to clear
   them in Access or to start a new conversation.
 
-What a restore does not do: it does not ask the person, count the limits it
-restored, or write an audit line. It can bring back a limit a person had cleared
-here since the backup was made; that is a narrowing, and clearing it again is the
-person's to do.
+What a restore says of itself: each row it writes or narrows is audited as a set
+is, with the detail `restored`; one entry that cannot be written does not stop the
+others, and is logged and counted in the line the restore logs when it ends, not in
+the report the person is shown. What it does not do: it does not ask the person,
+and it does not set the agent's own controls for a conversation that is open now,
+which are set when it is next opened (the gate reads the stored limits at once). It
+can bring back a limit a person had cleared here since the backup was made; that is
+a narrowing, and clearing it again is the person's to do. A backup made by a desk
+that did not yet carry limits has no list, and restores none.
+
+A place a restore writes stands first, as any place does: a helper has one parent,
+the first it was recorded under, and a later report of the same helper under
+another conversation does not move it.

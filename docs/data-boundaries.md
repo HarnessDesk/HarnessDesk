@@ -474,26 +474,46 @@ never authorize a fresh Goal. One damaged object in an otherwise-good backup
 is refused and counted, never silently dropped from a total that then reads
 as complete.
 
-### A backup carries a conversation's access limits, and a restore only narrows them
+### A backup carries the access limits of its conversations, and a restore only narrows them
 
-A backup carries, with each conversation's transcript, the access limits stored
-for that conversation (what they are, and whether the person set them or a fork
-carried them) and the conversation it was recorded under, so that a restore
-never brings a conversation back held to nothing. A conversation with no limits
-of its own and no parent adds nothing to its entry. They are folders and levels,
-never a credential, and leave the machine only inside the backup file the person
-exports.
+A backup carries the access limits stored for each conversation (what they are,
+and whether the person set them or a fork carried them) and the conversation it
+was recorded under, so that a restore never brings a conversation back held to
+nothing. They are a list of their own, and do not depend on transcripts: a
+conversation the desk keeps no body for, or one that was limited before it said
+anything, is in it all the same. A conversation with no limits of its own and no
+parent is not in it, and a desk that holds none writes no list at all. They are
+folders and levels, never a credential, and leave the machine only inside the
+backup file the person exports.
 
-A restore reads them as it reads everything else in a backup file, as untrusted.
-Limits that cannot be read are restored as the narrowest there are, never as
-none. A folder they name is kept only if it is still that same real folder on
-this machine: one that is gone, is now a file, is a link or lies under one, or
-is written with `..` is dropped, and a list that empties becomes none rather
-than any. What is kept is met with the limits this desk already holds for the
-conversation, so a restore never widens one, and leaves one it does not narrow
-exactly as it is. A parent is written only for a conversation that has none.
-Nothing is written for a transcript the restore refused. Restoring never widens
-what a conversation may do.
+A restore reads the list as it reads everything else in a backup file, as
+untrusted, and before any transcript, so a conversation it brings back is never
+listed or opened here without the limits it was held to. Limits that cannot be
+read are restored as the narrowest there are, never as none. A folder they name
+is kept only if it is still that same real folder on this machine: one that is
+gone, is now a file, is a link or lies under one, or is written with `..` is
+dropped, and a list that empties stays empty (the conversation may then change
+nowhere), never any. What is kept is met with the limits this desk already holds
+for the conversation, so a restore never widens one, and leaves one it does not
+narrow exactly as it is.
+
+A place (the conversation another was recorded under) is written only where the
+desk would write one itself: for a conversation the desk does not hold and has not
+heard reported as another's helper, under a conversation that holds limits of its
+own (here already, or written by this restore), and never under itself. What that
+conversation is held to, read to the top of its chain, is met into the helper's own
+limits as the place is written, so a place only ever adds limits to a helper, and
+the helper keeps them were the place ever gone. A helper is placed after the
+conversation it is recorded under, whatever order the file lists them in.
+
+One entry that cannot be written does not stop the others: it is logged (the
+conversation's id and the reason) and counted in the one line the restore logs
+when it ends. Each row a restore writes or narrows is audited as a person's set is,
+with the detail `restored`; the line names a folder only when the desk already holds
+the conversation. A restore writes what is stored. It does not set the agent's own
+controls for a conversation that is open now, which are set the next time it is
+opened, while the gate reads the stored limits at once. Restoring never widens what
+a conversation may do.
 
 ---
 

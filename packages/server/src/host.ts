@@ -228,7 +228,7 @@ import { GatedRegistry, CeilingGate, type Conversation, type HeldQuestion } from
 import { UNSETTLED, askedGrant, askedHold, currentSettings, firstUnheld, holdCeiling, holdGrant, restoreSettings, type GaveUp, type GrantHold, type LateEnd, type SeatHold } from './ceilings/hold.js'
 import { unheldPolicy } from './ceilings/policy.js'
 import type { CarriedGrant } from './conversation-segments.js'
-import { openedGrant, resolveGrant, type At, type GrantPort } from './grants/resolve.js'
+import { MAX_GRANT_DEPTH, openedGrant, resolveGrant, type At, type GrantPort } from './grants/resolve.js'
 import { grantedSession, grantedSettings } from './grants/settings.js'
 import type { InstallService } from './installs/service.js'
 import { AuditLog, type ClientAuditEntry } from './audit.js'
@@ -8604,6 +8604,7 @@ export class Host {
    */
   async #backupExport(): Promise<BackupFile> {
     await this.#goalStore.flush()
+    const limits = this.#limitsForBackup()
     const backup: BackupFile = {
       kind: 'harnessdesk-backup',
       version: 1,
@@ -8611,7 +8612,8 @@ export class Host {
       hostVersion: this.options.version ?? '0.1.0',
       agents: this.options.agents?.entries() ?? [],
       preferences: this.#state.state.preferences,
-      transcripts: (await this.#transcripts.exportAll()).map((entry) => this.#withLimits(entry)),
+      transcripts: await this.#transcripts.exportAll(),
+      ...(limits.length === 0 ? {} : { limits }),
       agentFolders: await exportAgentFolders(join(this.#state.directory, 'agents'), (message, details) =>
         this.#logger.warn(message, details),
       ),
@@ -8741,6 +8743,10 @@ export class Host {
       ).length
     }
 
+    // The access limits come first, before a conversation is restored or anything lists or opens one: no conversation is ever here
+    // without the limits it was held to. They do not wait on a transcript, which a conversation may not have.
+    const limits = this.#restoreLimits(file.limits)
+
     const transcripts = { restored: 0, skipped: 0 }
     for (const entry of Array.isArray(file.transcripts) ? file.transcripts : []) {
       if (typeof entry?.runtime !== 'string' || typeof entry?.id !== 'string') {
@@ -8748,8 +8754,6 @@ export class Host {
         continue
       }
       const outcome = await this.#transcripts.importOne(entry.runtime, entry.id, entry.data)
-      // Straight away, before anything lists or opens the conversation: a conversation is not restored without its limits.
-      if (outcome !== 'refused') this.#restoreLimits(entry)
       if (outcome === 'restored') {
         transcripts.restored += 1
         const restored = await this.#transcripts.readSummary(runtimeId(entry.runtime), makeSessionId(entry.id))
@@ -8859,7 +8863,7 @@ export class Host {
       }
     }
     const memory = await importMemory(this.#memoryBackupPort(), file.memory)
-    this.#logger.info('backup restored', { agents, preferences, transcripts, agentFolders, seating, evidence, provenance, goals, memory })
+    this.#logger.info('backup restored', { agents, preferences, transcripts, agentFolders, seating, evidence, provenance, goals, memory, limits })
     return { agents, preferences, transcripts, agentFolders, seating, evidence, provenance, memory, ...(goals ? { goals } : {}) }
   }
 
@@ -10566,46 +10570,115 @@ export class Host {
   }
 
   /**
-   * A transcript for a backup, with what the desk stored of its conversation's limits: its own row and the conversation it was
-   * recorded under. A restore that brought a conversation back without them would bring it back held to nothing. A conversation
-   * with neither adds nothing to its entry.
+   * What the desk stores of what its conversations are held to, as the list a backup carries: one entry for each conversation with
+   * limits of its own or recorded under another. It is a list of its own and not part of the transcripts, because a conversation
+   * limited before it said anything, or whose body the desk no longer keeps, has no transcript to carry them in, and a restore that
+   * brought it back without them would bring it back held to nothing.
    */
-  #withLimits(entry: { readonly runtime: string; readonly id: string; readonly data: unknown }): BackupFile['transcripts'][number] {
-    const at = { runtime: runtimeId(entry.runtime), sessionId: makeSessionId(entry.id) }
-    const stored = this.#sessionIndex.conversations.grant(at)
-    const parent = this.#sessionIndex.conversations.parentOf(at.runtime, at.sessionId)
-    return {
-      ...entry,
-      ...(stored ? { grant: { grant: stored.grant, source: stored.source } } : {}),
+  #limitsForBackup(): NonNullable<BackupFile['limits']> {
+    return this.#sessionIndex.conversations.limits().map(({ at, grant, parent }) => ({
+      runtime: String(at.runtime),
+      id: String(at.sessionId),
+      ...(grant ? { grant: { grant: grant.grant, source: grant.source } } : {}),
       ...(parent ? { parent: { runtime: String(parent.runtime), id: String(parent.sessionId) } } : {}),
-    }
+    }))
   }
 
   /**
-   * Puts back what a backup says its conversation was held to, for a conversation this desk has: one that was restored, or one
-   * already here whose copy was the newer. Never for one the store refused, which is not a conversation here, and a limit stored for
-   * it would stay, making every conversation nobody placed read as pending for as long as it did.
+   * Puts back what a backup says its conversations were held to: first each one's limits, then the conversation each was recorded
+   * under. It runs before any transcript is restored and does not wait on one, so a conversation that has none (it was limited before
+   * it said anything, or the desk no longer kept its body) comes back limited all the same, and no conversation is ever listed or
+   * opened here without the limits it was held to.
    *
-   * What the file says is only a file. A grant that does not parse is the narrowest there is, never none, and so is anything
-   * that is not a grant; one that limits nothing is not written. A folder is kept only if it is still the real folder it was saved as
-   * (`#stillThere`): one that is gone, a file, a link, or a path through `..` (which leads to a folder the person never gave) is
-   * dropped, and a list that empties is `[]`, never any. What is kept is met with the limits already stored for the conversation, so a
-   * restore only ever narrows what the desk holds, and the conversation it was recorded under is its first, as any helper's is.
+   * What the file says is only a file, and what is read from it only ever adds limits. A grant that does not parse is the narrowest
+   * there is, never none, and so is anything that is not a grant; one that limits nothing is not written. A folder is kept only if it
+   * is still the real folder it was saved as (`#stillThere`): one that is gone, a file, a link, or a path through `..` (which leads to
+   * a folder the person never gave) is dropped, and a list that empties is `[]`, never any. What is kept is met with the limits
+   * already stored for the conversation (`meetGrant`), so a restore only ever narrows what the desk holds.
+   *
+   * A place is written only where `#noteDelegation` would write one: for a helper no conversation holds, that no conversation the desk
+   * holds has reported (a Seat's helper is held to its Seat by `#delegatedBy`, and a place written first would stand in front of it),
+   * recorded under another conversation that holds limits stored, here already or written by this restore, and never under itself. A
+   * place nobody here would have written is the file's own, and it would stand first: a helper is never moved out from under it. A
+   * helper goes under its parent after it, so what the parent is held to is whole by then, whatever order the file lists them in.
+   * What is written with a place is what its parent is held to, met into the helper's own limits, so that it is held to no less than
+   * its parent is and keeps it were the place ever gone.
+   *
+   * One entry that cannot be written does not stop the others: it is said, counted, and left as it was.
    */
-  #restoreLimits(entry: BackupFile['transcripts'][number]): void {
+  #restoreLimits(raw: unknown): { readonly rows: number; readonly edges: number; readonly failed: number } {
+    type Placed = { readonly runtime: RuntimeId; readonly sessionId: SessionId }
     const record = (value: unknown): Record<string, unknown> | null =>
       typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : null
-    let grant: { readonly grant: CapabilityGrant; readonly source: 'person' | 'carried' } | null = null
-    if (entry.grant !== undefined) {
-      const saved = record(entry.grant)
-      const kept = this.#stillThere(saved === null ? UNREADABLE_GRANT : parseGrant(saved['grant']) ?? UNREADABLE_GRANT)
-      if (isNarrowed(kept)) grant = { grant: kept, source: saved?.['source'] === 'person' ? 'person' : 'carried' }
+    /** A conversation as the file names it: two strings, or nothing. */
+    const placedAs = (value: unknown): Placed | null => {
+      const named = record(value)
+      return named !== null && typeof named['runtime'] === 'string' && typeof named['id'] === 'string'
+        ? { runtime: runtimeId(named['runtime']), sessionId: makeSessionId(named['id']) } : null
     }
-    const above = record(entry.parent)
-    const parent = above !== null && typeof above['runtime'] === 'string' && typeof above['id'] === 'string'
-      ? { runtime: runtimeId(above['runtime']), sessionId: makeSessionId(above['id']) } : null
-    if (grant === null && parent === null) return
-    this.#sessionIndex.conversations.restoreLimits({ runtime: runtimeId(entry.runtime), sessionId: makeSessionId(entry.id) }, { grant, parent })
+    const keyOf = (at: Placed): SessionKey => sessionKey(at.runtime, at.sessionId)
+    const conversations = this.#sessionIndex.conversations
+    const now = Date.now()
+    const entries = (Array.isArray(raw) ? raw : []).flatMap((one) => {
+      const saved = record(one)
+      const at = placedAs(saved)
+      return saved !== null && at !== null ? [{ at, saved, above: placedAs(saved['parent']) }] : []
+    })
+    // The conversations whose limits were written or narrowed, each said once however many ways it was touched; and those that failed.
+    const written = new Map<SessionKey, Placed>()
+    const failed = new Set<SessionKey>()
+    let edges = 0
+    const fail = (at: Placed, error: unknown): void => {
+      failed.add(keyOf(at))
+      this.#logger.warn('limits from a backup could not be restored', { id: loggedId(String(at.sessionId)), error: describeError(error) })
+    }
+
+    for (const { at, saved } of entries) {
+      if (saved['grant'] === undefined) continue
+      try {
+        const own = record(saved['grant'])
+        const kept = this.#stillThere(own === null ? UNREADABLE_GRANT : parseGrant(own['grant']) ?? UNREADABLE_GRANT)
+        if (isNarrowed(kept) && conversations.meetGrant(at, kept, own?.['source'] === 'person' ? 'person' : 'carried', now)) written.set(keyOf(at), at)
+      } catch (error) {
+        fail(at, error)
+      }
+    }
+
+    const places = entries.flatMap(({ at, above }) => (above === null ? [] : [{ at, above }]))
+    const upward = new Map(places.map(({ at, above }) => [keyOf(at), keyOf(above)]))
+    /** How far up the file's own places a conversation lies, no further than any chain is ever read to: a loop ends there too. */
+    const hops = (at: Placed): number => {
+      let key = keyOf(at)
+      let count = 0
+      for (let next = upward.get(key); next !== undefined && count <= MAX_GRANT_DEPTH; next = upward.get(key)) {
+        key = next
+        count += 1
+      }
+      return count
+    }
+    for (const { at, above } of places.map((place) => ({ ...place, hops: hops(place.at) })).sort((a, b) => a.hops - b.hops)) {
+      const child = keyOf(at)
+      // A conversation whose own limits could not be written is left as it was, whole.
+      if (failed.has(child)) continue
+      try {
+        if (this.registry.get(at.runtime, at.sessionId) || this.#delegatedBy.has(child) || child === keyOf(above) || conversations.grant(above) === null) continue
+        // What the parent is held to, read as everything else reads it: a chain that cannot be read to its top is the narrowest there is.
+        const held = resolveGrant(this.#grantPort, { runtime: String(above.runtime), sessionId: String(above.sessionId) })
+        const inherited = held.kind === 'pending' ? UNREADABLE_GRANT : held.kind === 'grant' && isNarrowed(held.grant) ? this.#stillThere(held.grant) : null
+        const outcome = conversations.restoreEdge(at, above, inherited, now)
+        if (outcome.edge) edges += 1
+        if (outcome.row) written.set(child, at)
+      } catch (error) {
+        fail(at, error)
+      }
+    }
+
+    // Audited as a person's set is, once for each row written or narrowed, and none for one left as it was.
+    for (const at of written.values()) {
+      const cwd = this.registry.get(at.runtime, at.sessionId)?.session.cwd
+      this.#audit.append({ at: Date.now(), runtime: at.runtime, sessionId: String(at.sessionId), ...(cwd ? { cwd } : {}), kind: 'grant/set', detail: 'restored' })
+    }
+    return { rows: written.size, edges, failed: failed.size }
   }
 
   /**

@@ -193,8 +193,8 @@ export interface TranscriptHit {
 
 /**
  * Everything HarnessDesk keeps for itself, as one restorable file: the agent
- * registry, the preferences, and the host's transcripts, each with the access
- * limits its conversation was held to. Deliberately not in it: credentials,
+ * registry, the preferences, the host's transcripts, and the access limits its
+ * conversations were held to. Deliberately not in it: credentials,
  * which live in the OS keystore and would not decrypt on another machine
  * anyway — a restore is followed by signing in again — and the agents' own
  * history, which belongs to each agent and never left it.
@@ -212,13 +212,20 @@ export interface BackupFile {
     readonly runtime: string
     readonly id: string
     readonly data: unknown
-    /**
-     * The limits the desk stored for this conversation, and whether the person set them or a fork carried them; absent when it was
-     * held to none of its own. Read as untrusted on restore: what cannot be read becomes the narrowest limits there are, and what is
-     * read is only ever met with what the desk holds, never written over it.
-     */
+  }[]
+  /**
+   * What the desk stores of what conversations are held to, as a list of its own: one entry for each conversation with limits of
+   * its own or recorded under another. It is not part of `transcripts`, because a conversation limited before it said anything, or
+   * whose body the desk no longer keeps, has no transcript and must still come back limited. Absent in a backup from before it
+   * existed, and when the desk held none. Read as untrusted on restore: what cannot be read becomes the narrowest limits there are,
+   * and what is read is only ever met with what the desk holds, never written over it.
+   */
+  readonly limits?: readonly {
+    readonly runtime: string
+    readonly id: string
+    /** The limits the desk stored for this conversation, and whether the person set them or a fork carried them; absent when it holds none of its own. */
     readonly grant?: { readonly grant: unknown; readonly source: 'person' | 'carried' }
-    /** The conversation this one was recorded under, which holds it to what that one is held to; absent when it was under none. */
+    /** The conversation this one was recorded under, which holds it to what that one is held to; absent when it is under none. */
     readonly parent?: { readonly runtime: string; readonly id: string }
   }[]
   /**
