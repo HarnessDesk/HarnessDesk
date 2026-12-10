@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path'
 import { ComputerBusyError, computerNeverAllowed, ScreenHelperError, type ComputerControl, type ScreenStream, type ScreenStreams } from '@harnessdesk/cordis-host'
 import {
   SCREEN_ERROR_CODES, SCREEN_LIMITS, type ComputerPermissions, type LeadDeviceRef, type PhoneTier, type ScreenApp, type ScreenAppsParams,
-  type ScreenEndedReason, type ScreenErrorCode, type ScreenEvent, type ScreenInputParams, type ScreenKeyframeParams, type ScreenSize,
+  type ScreenEndedReason, type ScreenErrorCode, type ScreenEvent, type ScreenInputParams, type ScreenKeyframeParams, type ScreenRect, type ScreenSize,
   type ScreenStartParams, type ScreenStarted, type ScreenState, type ScreenStateParams, type ScreenStatsParams, type ScreenStopParams,
   type ScreenViewport, type ScreenViewportParams, type ScreenWindow, type ScreenWindowList, type ScreenWindowsParams,
 } from '@harnessdesk/protocol'
@@ -80,6 +80,7 @@ const SENTENCES: Record<ScreenErrorCode, string> = {
   noStream: 'That stream has ended.',
   badInput: 'The request is not valid.',
   failed: 'Something went wrong on this computer.',
+  covered: 'Something else is in front of that on this computer.',
 }
 const screenError = (code: ScreenErrorCode, message = SENTENCES[code]) => Object.assign(new Error(message), { wireCode: code })
 const isCode = (code: string): code is ScreenErrorCode => (SCREEN_ERROR_CODES as readonly string[]).includes(code)
@@ -100,6 +101,12 @@ const windowOf = (value: unknown): ScreenWindow | null => {
   const size = sizeOf(v.size), app = text(v.app, 200), title = text(v.title, 300)
   if (!size || app === null || title === null || typeof v.frontmost !== 'boolean' || typeof v.fullScreen !== 'boolean') return null
   return { id: v.id, app, bundleId: v.bundleId, title, size, frontmost: v.frontmost, fullScreen: v.fullScreen }
+}
+/** A place on the picture, 0–1 each way, as the helper's `focus` event gives it; anything else is no place. */
+const unitRectOf = (value: unknown): ScreenRect | null => {
+  const v = record(value)
+  const unit = (n: unknown): n is number => typeof n === 'number' && n >= 0 && n <= 1
+  return v && unit(v.x) && unit(v.y) && unit(v.width) && unit(v.height) ? { x: v.x, y: v.y, width: v.width, height: v.height } : null
 }
 interface Frame { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
 /**
@@ -599,9 +606,19 @@ export class PhoneScreen {
         return reply.restored === true
       } catch { helper.kill() }
     }
-    // The helper is gone without putting its windows back: the host does, from what it recorded.
+    // The helper is gone without putting its windows back: the host does, from what it recorded. It may have gone
+    // with a mouse button held for the phone, which only another helper can let go of.
     await this.#fits.idle()
+    await this.#releasePointer()
     return this.restoreLeftovers()
+  }
+
+  /** After a helper died: lets go of the mouse buttons where the pointer is, so a press it held does not stay down. */
+  async #releasePointer(): Promise<void> {
+    if (!this.options.streams.supported()) return
+    try { await this.options.streams.once('release') } catch (error) {
+      this.options.logger.info('phone screen pointer not released', { code: error instanceof ScreenHelperError ? error.code : 'failed' })
+    }
   }
 
   #end(live: Live, reason: ScreenEndedReason): Promise<boolean> {
@@ -635,6 +652,16 @@ export class PhoneScreen {
         live.pixels = pixels
         this.#link?.publish({ kind: 'resized', device: live.device, stream: live.stream, size, pixels, window })
         if (titled) this.#changed()
+        return
+      }
+      case 'focus': {
+        // What has the keyboard, never what is in it: a flag or two and a place on the picture.
+        if (typeof event.text !== 'boolean') return
+        const rect = event.text ? unitRectOf(event.rect) : null
+        this.#link?.publish({
+          kind: 'focus', device: live.device, stream: live.stream, text: event.text,
+          ...(event.text ? { secure: event.secure === true } : {}), ...(rect ? { rect } : {}),
+        })
         return
       }
       case 'gone': void this.#end(live, 'windowClosed'); return

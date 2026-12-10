@@ -28,10 +28,13 @@ export const SCREEN_LIMITS = Object.freeze({
 /**
  * `busy` is an agent holding the computer, which `takeOver` can end; `phoneBusy` is another phone's session, which
  * nothing from this phone ends. `failed` is a native failure on the computer (no encoder, the display went away,
- * capture stopped): nothing the phone can fix.
+ * capture stopped): nothing the phone can fix. `covered` answers `screen/input` alone: something other than the
+ * streamed app is in front where the input pointed (or the app could not be brought to the front for keys), so nothing
+ * was sent; the session goes on. A phone older than the code reads it as a refusal it does not know and carries on.
  */
 export const SCREEN_ERROR_CODES = [
   'screenOff', 'permissions', 'locked', 'appNotAllowed', 'appNotFound', 'noWindow', 'busy', 'phoneBusy', 'windowGone', 'noStream', 'badInput', 'failed',
+  'covered',
 ] as const
 export type ScreenErrorCode = typeof SCREEN_ERROR_CODES[number]
 
@@ -127,10 +130,25 @@ export type ScreenInput =
 
 export type ScreenEndedReason = 'stopped' | 'stoppedAtDesk' | 'windowClosed' | 'revoked' | 'turnedOff' | 'phoneAway' | 'failed'
 
-/** Topic `screen`. A phone ignores an event that names another device. */
+/** A place on the picture: 0–1 across the streamed window, from its top left. */
+export interface ScreenRect {
+  readonly x: number
+  readonly y: number
+  readonly width: number
+  readonly height: number
+}
+
+/**
+ * Topic `screen`. A phone ignores an event that names another device, and one whose kind it does not know.
+ *
+ * `focus` follows the phone's own input: what has the keyboard in the streamed app changed between a text field and
+ * anything else, or the field moved. `text` says whether it takes typing, `secure` that it hides it (a password),
+ * and `rect` where it is, when the app says. The phone brings its keyboard up for a field and keeps the field in view.
+ */
 export type ScreenEvent =
   | { readonly kind: 'ended'; readonly device: string; readonly stream: number; readonly reason: ScreenEndedReason }
   | { readonly kind: 'resized'; readonly device: string; readonly stream: number; readonly size: ScreenSize; readonly pixels: ScreenSize; readonly window: ScreenWindow }
+  | { readonly kind: 'focus'; readonly device: string; readonly stream: number; readonly text: boolean; readonly secure?: boolean; readonly rect?: ScreenRect }
 
 /** What the phone link adds to a phone's call: which phone is asking. The window's calls carry none. */
 export interface ScreenCaller { readonly device?: LeadDeviceRef }

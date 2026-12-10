@@ -677,6 +677,53 @@ test('typed text reaches the helper as text input and is never written to the lo
   assert.equal(JSON.stringify(r.link.events).includes('correct horse'), false)
 })
 
+test('input where another app is in front is refused as covered, in the host’s words, and the session goes on', async t => {
+  const r = await rig(t, { config: { frameMs: 1000 } })
+  const started = await r.start()
+  const tap = (x: number, y: number) => ({ k: 'click' as const, x, y, button: 'left' as const, count: 1 as const })
+  await assert.rejects(
+    r.screen.input({ device: ref(), stream: started.stream, events: [tap(0.5, 0.5), tap(0.9, 0.1), { k: 'text', text: 'never sent' }] }),
+    (error: Error & { wireCode?: string }) => error.wireCode === 'covered' && error.message === 'Something else is in front of that on this computer.',
+  )
+  // What came before the refused point went in; nothing after it did.
+  assert.deepEqual(((await r.helper().request('inspect')).inputs as { k: string; x?: number }[]).map(e => [e.k, e.x]), [['click', 0.5]])
+  assert.equal(r.link.ended().length, 0)
+  assert.equal((await r.screen.state()).session?.device, PHONE)
+  await r.screen.input({ device: ref(), stream: started.stream, events: [tap(0.2, 0.8)] })
+  assert.equal(((await r.helper().request('inspect')).inputs as unknown[]).length, 2)
+})
+
+test('what has the keyboard is told to the phone as a flag and a place, and nothing else of it', async t => {
+  const r = await rig(t, { config: { frameMs: 1000 } })
+  const started = await r.start()
+  const focus = () => r.link.events.filter((event): event is Extract<ScreenEvent, { kind: 'focus' }> => event.kind === 'focus')
+  await r.helper().request('simulate', { focus: { text: true, secure: true, rect: { x: 0.1, y: 0.8, width: 0.8, height: 0.07 }, value: 'never forwarded' } })
+  await until(() => focus().length === 1, 5000, 'the focus')
+  assert.deepEqual(focus()[0], { kind: 'focus', device: PHONE, stream: started.stream, text: true, secure: true, rect: { x: 0.1, y: 0.8, width: 0.8, height: 0.07 } })
+  // A place that is not on the picture is no place; a field that is not text carries neither.
+  await r.helper().request('simulate', { focus: { text: true, rect: { x: 0.5, y: 1.4, width: 0.2, height: 0.1 } } })
+  await r.helper().request('simulate', { focus: { text: false, secure: true, rect: { x: 0.1, y: 0.8, width: 0.8, height: 0.07 } } })
+  await r.helper().request('simulate', { focus: { text: 'yes' } })
+  await until(() => focus().length === 3, 5000, 'the later focus events')
+  assert.deepEqual(focus().slice(1), [
+    { kind: 'focus', device: PHONE, stream: started.stream, text: true, secure: false },
+    { kind: 'focus', device: PHONE, stream: started.stream, text: false },
+  ])
+  assert.equal(JSON.stringify(r.link.events).includes('never forwarded'), false)
+})
+
+test('a helper that died is followed by one that lets go of the mouse buttons; a clean stop needs none', async t => {
+  const r = await rig(t, { config: { frameMs: 1000 } })
+  const started = await r.start()
+  await r.screen.input({ device: ref(), stream: started.stream, events: [{ k: 'pointer', phase: 'down', x: 0.5, y: 0.5, button: 'left' }] })
+  await r.helper().request('simulate', { crash: true }).catch(() => {})
+  await until(() => r.link.ended().length === 1, 5000, 'the end')
+  await until(async () => (await r.lines('releases.ndjson')).length === 1, 5000, 'the release')
+  const again = await r.start()
+  await r.screen.stop({ device: ref(), stream: again.stream })
+  assert.equal((await r.lines('releases.ndjson')).length, 1)
+})
+
 test('viewport refits the window; a stale or foreign stream is noStream', async t => {
   const r = await rig(t, { config: { frameMs: 1000 } })
   const started = await r.start()
@@ -757,6 +804,28 @@ test('the real helper, synthetic desk: a lock ends the session at the desk and r
   assert.equal((await r.screen.state()).reason, 'locked')
   await until(async () => { try { await r.screen.windows({ device: ref() }); return true } catch { return false } }, 15_000, 'the lock to lift')
   assert.equal((await r.screen.state()).reason, undefined)
+})
+
+test('the real helper, synthetic desk: a covered point is refused, and a text field taking the keyboard is told with its place', { skip: skipReal, timeout: 60_000 }, async t => {
+  const r = await rig(t, { streams: synthetic() })
+  r.link.ack = (stream, seq) => r.screen.stats({ device: ref(), stream, seq })
+  const started = await r.start({ window: 1 })
+  const tap = (x: number, y: number) => ({ k: 'click' as const, x, y, button: 'left' as const, count: 1 as const })
+  const focus = () => r.link.events.filter((event): event is Extract<ScreenEvent, { kind: 'focus' }> => event.kind === 'focus')
+  // The synthetic desk's top right corner is another app's window.
+  await assert.rejects(r.screen.input({ device: ref(), stream: started.stream, events: [tap(0.9, 0.15)] }), code('covered'))
+  assert.equal(r.link.ended().length, 0)
+  // A press held when a later point is refused is let go, and the session takes input again.
+  await assert.rejects(r.screen.input({ device: ref(), stream: started.stream, events: [
+    { k: 'pointer', phase: 'down', x: 0.5, y: 0.5, button: 'left' }, { k: 'pointer', phase: 'up', x: 0.5, y: 0.5, button: 'left' }, tap(0.95, 0.12),
+  ] }), code('covered'))
+  await r.screen.input({ device: ref(), stream: started.stream, events: [tap(0.5, 0.83)] })
+  await until(() => focus().length === 1, 10_000, 'the text field taking the keyboard')
+  assert.deepEqual(focus()[0], { kind: 'focus', device: PHONE, stream: started.stream, text: true, secure: false, rect: { x: 0.1, y: 0.8, width: 0.8, height: 0.07 } })
+  await r.screen.input({ device: ref(), stream: started.stream, events: [tap(0.3, 0.4)] })
+  await until(() => focus().length === 2, 10_000, 'the text field giving the keyboard up')
+  assert.deepEqual(focus()[1], { kind: 'focus', device: PHONE, stream: started.stream, text: false })
+  await r.screen.stop({ device: ref(), stream: started.stream })
 })
 
 test('the real helper, synthetic desk: a window whose record cannot be saved is streamed where it is', { skip: skipReal, timeout: 60_000 }, async t => {

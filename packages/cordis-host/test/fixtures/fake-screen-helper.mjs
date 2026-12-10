@@ -22,6 +22,9 @@
  *   {resize: {width, height}}                              {locked: true}  the screen locks
  *   {error: code}  the stream cannot continue              {crash: true}  exit at once, restoring nothing
  *   {garbage: true}  write a record the host cannot accept
+ *   {focus: {text, secure?, rect?}}  what has the keyboard changed
+ * An `input` whose pointer, click or scroll lands in the picture's top right corner (x ≥ 0.8, y ≤ 0.2) is refused with
+ * `covered`, as the helper refuses a point where another app is in front. `release` is noted in releases.ndjson.
  * and `inspect` answers with what it holds: credit, rate, inputs, current window, fits.
  */
 import { appendFileSync, readFileSync } from 'node:fs'
@@ -196,6 +199,7 @@ const simulate = async (id, command) => {
   reply(id, {})
   if (command.locked) json({ event: 'locked' })
   if (command.error) json({ event: 'error', code: command.error, message: 'The stream cannot continue.' })
+  if (command.focus) json({ event: 'focus', ...command.focus })
   if (!stream) return
   if (command.resize) {
     stream.window.size = command.resize
@@ -243,7 +247,11 @@ const handle = async command => {
     }
     case 'input': {
       if (!stream) return refuse(id, 'noStream', 'Nothing is streaming.')
-      inputs.push(...command.events)
+      for (const event of command.events) {
+        // Nothing after a refused event is sent, and the refusal names no text.
+        if (typeof event.x === 'number' && event.x >= 0.8 && event.y <= 0.2) return refuse(id, 'covered', 'Something else is in front of that point.')
+        inputs.push(event)
+      }
       return reply(id, {})
     }
     // No reply, unless the command fails validation: then a refusal with its id, as the helper does.
@@ -262,6 +270,7 @@ const handle = async command => {
       note('restores.ndjson', { from: 'restore', fits: command.fits })
       return reply(id, { restored: command.fits.length })
     }
+    case 'release': note('releases.ndjson', { from: 'release' }); return reply(id, {})
     case 'inspect': return reply(id, { credit, rate, inputs, window: stream?.window ? windowView(stream.window) : null, fits: [...fits.values()], seq })
     case 'simulate': return simulate(id, command)
     default: return refuse(id, 'badInput', 'Unknown op.')
