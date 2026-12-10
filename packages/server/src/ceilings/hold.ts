@@ -42,6 +42,13 @@ export interface Patience {
 /** What a hold says of an agent that did not answer it in time. */
 export const UNANSWERED = 'This agent did not answer in time.'
 
+/**
+ * Told, once, when an attempt that was given up on has ended at last, however it ended. A control it had already asked its agent for
+ * is taken, or turned away, whenever the agent answers, and that can be after a later hold has read the handle back: what that hold
+ * proved is then not known to be true of it. An attempt that ended in time is never told of, nor one that never ends.
+ */
+export type LateEnd = () => void
+
 /** Set every setting, then read each back; the first that does not take says why, or null when all did. */
 export const setAndReadBack = async (
   session: Pick<AgentSession, 'options' | 'setOption'>,
@@ -100,12 +107,23 @@ export const askedGrant = (grant: CapabilityGrant, why: string): GrantHold => ({
 /**
  * Runs `work` for no longer than `waitMs`. Past it the answer is `late`, and `work` has been told it was given up on, so that what it
  * would go on to set on its agent is not set: an attempt that waits for ever would hold up every one queued behind it on a handle.
+ * `lateEnd` is told when `work` then ends, if it does, by which time the answer it gave up on may be one the caller no longer trusts.
  */
-const bounded = async <T>(waitMs: number, work: (patience: Patience) => Promise<T>, late: T): Promise<T> => {
+const bounded = async <T>(waitMs: number, work: (patience: Patience) => Promise<T>, late: T, lateEnd?: LateEnd): Promise<T> => {
   const patience: Patience = { spent: false }
   let timer: ReturnType<typeof setTimeout> | undefined
   const given = new Promise<T>((resolve) => { timer = setTimeout(() => { patience.spent = true; resolve(late) }, waitMs) })
-  try { return await Promise.race([work(patience), given]) } finally { clearTimeout(timer) }
+  try {
+    const running = work(patience)
+    if (lateEnd) {
+      const ended = (): void => {
+        if (!patience.spent) return
+        try { lateEnd() } catch { /* a notice that fails is not a failure of the attempt it tells of */ }
+      }
+      void running.then(ended, ended)
+    }
+    return await Promise.race([running, given])
+  } finally { clearTimeout(timer) }
 }
 
 /**
@@ -121,7 +139,7 @@ const resolved = async (folder: string): Promise<string | null> => {
  * Hold each narrowed dimension a runtime can hold, and call it held only after its readback. The folders a runtime reads back, and
  * the folder the agent works in, are judged where they lead, not as they are spelled, against the grant's own, which the host stored
  * as real paths: one that cannot be followed on the disk is only asked, never held. An agent that does not answer within `waitMs` is
- * only asked too, and is set nothing more.
+ * only asked too, and is set nothing more; `lateEnd` is told when the attempt that was given up on ends at last.
  */
 export const holdGrant = (
   session: Pick<AgentSession, 'options' | 'setOption' | 'writeRoots'>,
@@ -129,7 +147,8 @@ export const holdGrant = (
   controls: { readonly ceiling?: CeilingControl; readonly write?: GrantControl },
   cwd: string,
   waitMs: number = HOLD_WAIT_MS,
-): Promise<GrantHold> => bounded(waitMs, (patience) => holdWithin(session, grant, controls, cwd, patience), askedGrant(grant, UNANSWERED))
+  lateEnd?: LateEnd,
+): Promise<GrantHold> => bounded(waitMs, (patience) => holdWithin(session, grant, controls, cwd, patience), askedGrant(grant, UNANSWERED), lateEnd)
 
 const holdWithin = async (
   session: Pick<AgentSession, 'options' | 'setOption' | 'writeRoots'>,
@@ -187,20 +206,21 @@ export const currentSettings = (
 
 /**
  * Sets each option of `settings` that is not at its value back to it, one by one: one that cannot be set does not stop the rest, and
- * the agent that does not answer is waited on no longer than a hold waits. Nothing is claimed of an option put back; it is only not
- * left where a hold that was not kept set it.
+ * the agent that does not answer is waited on no longer than a hold waits, and `lateEnd` is told when it then answers, or refuses, at
+ * last. Nothing is claimed of an option put back; it is only not left where a hold that was not kept set it.
  */
 export const restoreSettings = (
   session: Pick<AgentSession, 'options' | 'setOption'>,
   settings: readonly CeilingSetting[],
   waitMs: number = HOLD_WAIT_MS,
+  lateEnd?: LateEnd,
 ): Promise<void> => bounded(waitMs, async (patience) => {
   for (const setting of settings) {
     if (patience.spent) return
     if (findOption(session.options(), setting.option)?.currentValue === setting.value) continue
     try { await session.setOption(setting.option, setting.value) } catch { /* the agent keeps what it has */ }
   }
-}, undefined)
+}, undefined, lateEnd)
 
 /** The first dimension of a hold that is only asked of its agent, and why; null when every one is held. */
 export const firstUnheld = (hold: GrantHold): { readonly dim: 'level' | 'write'; readonly why: string } | null => {

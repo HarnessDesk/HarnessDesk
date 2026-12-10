@@ -606,7 +606,7 @@ test('a conversation that became a Seat while a second set was setting its limit
   h.host.registry.seatAs(holds.info.id, chat.id, { agent: 'writer', name: 'Writer', briefDigest: 'digest', standing: { kind: 'permission', permission: 'read' }, seatLabel: 'Hold Fake', passedOver: [], ceiling: { level: 'read', hold: 'asked' }, ceilingNote: null })
   release()
   await assert.rejects(setting, /A seat keeps the limits it was opened with/)
-  assert.deepEqual(sets, ['workspace', 'read-only'], 'the attempt did set the control, and then put it back to what the limits stored for it had set')
+  assert.deepEqual(sets, ['workspace', 'read-only'], 'the attempt did set the control, and then put it back to what it was')
   assert.equal(handle.sandbox, 'read-only')
   assert.deepEqual(await h.host.call('session/grant', at), { grant: grantOfCeiling('read'), source: 'seat', editable: false, pending: false, dims: {} }, 'the Seat is not said to hold what the first set read back: the handle has been set to something else since')
 })
@@ -926,11 +926,114 @@ test('a conversation whose agent never answers a hold has the limits stored and 
   assert.equal(handle.sandbox, 'workspace')
 })
 
+// ------------------------------------------------------------ an attempt that was given up on is told of, once it has ended at last
+
+/** How a control that was asked for, and not answered in time, is answered in the end: it takes, or the agent turns it away. */
+type Ending = 'lands' | 'refuses'
+const ENDINGS: readonly Ending[] = ['lands', 'refuses']
+
+/** An agent whose `nth` control (the first, unless said) is not answered until `answer(ending)`; every other is taken at once. It records what it is asked. */
+const answeringLate = (options: () => readonly ConfigOption[], apply: (id: string, value: OptionValue) => Promise<void>, nth = 1) => {
+  const asked: string[] = []
+  let answer: (ending: Ending) => void = () => {}
+  const late = new Promise<Ending>((resolve) => { answer = resolve })
+  return {
+    asked,
+    answer: (ending: Ending = 'lands') => answer(ending),
+    options,
+    setOption: async (id: string, value: OptionValue): Promise<void> => {
+      asked.push(`${id}=${String(value)}`)
+      if (asked.length === nth && (await late) === 'refuses') throw new Error('the agent turned it away late')
+      return apply(id, value)
+    },
+  }
+}
+/** The same on a handle of the desk: its `nth` control waits for `answer`, and the others are set as they are asked. */
+const lateOn = (handle: HoldSession, nth = 1) => {
+  const agent = answeringLate(() => handle.options(), handle.setOption.bind(handle), nth)
+  handle.setOption = agent.setOption
+  return agent
+}
+/** What the last settings event a window was told of a conversation says of how its level is held; none when nothing is claimed of it. */
+const claimedTo = (client: Client, id: SessionId): 'held' | 'asked' | undefined =>
+  client.events.filter((event): event is Extract<AgentEvent, { type: 'session/settings' }> => event.type === 'session/settings' && event.sessionId === id).at(-1)?.settings.grant?.dims.level?.hold
+
+for (const ending of ENDINGS) {
+  test(`a hold that was given up on is told of once its agent has answered at last, whether the control ${ending === 'lands' ? 'took' : 'was turned away'}: the limits it read back may have been undone by then`, { timeout: 10_000 }, async () => {
+    const inner = session('absent')
+    const agent = answeringLate(inner.options, inner.setOption)
+    let ended = 0
+    const control = { settings: [{ option: 'sandbox', value: 'read-only' }, { option: 'network', value: false }], how: 'Read-only sandbox' }
+    const hold = await holdGrant(agent, { ...NO_LIMITS, level: 'read' }, { ceiling: control }, '/w', 30, () => { ended += 1 })
+    assert.deepEqual(hold, { level: { ceiling: { level: 'read', hold: 'asked' }, how: null, why: 'This agent did not answer in time.' }, write: null })
+    await settle()
+    assert.equal(ended, 0, 'nothing has ended while the agent has not answered')
+    agent.answer(ending)
+    await settle()
+    assert.equal(ended, 1, 'and once it has, whoever asked is told, once')
+    assert.deepEqual(agent.asked, ['sandbox=read-only'], 'the attempt that was given up on sets nothing more')
+  })
+}
+
+test('a hold that ended inside the time it waits has nothing to tell of, and neither has one whose agent never answers', { timeout: 10_000 }, async () => {
+  let ended = 0
+  const tell = () => { ended += 1 }
+  const control = { settings: [{ option: 'sandbox', value: 'read-only' }], how: 'Read-only sandbox' }
+  const kept = await holdGrant(session('absent'), { ...NO_LIMITS, level: 'read' }, { ceiling: control }, '/w', 1_000, tell)
+  assert.equal(kept.level?.ceiling.hold, 'held', 'it answered in time')
+  const refused = await holdGrant(session('absent', 'refuses'), { ...NO_LIMITS, level: 'read' }, { ceiling: control }, '/w', 1_000, tell)
+  assert.equal(refused.level?.ceiling.hold, 'asked', 'it was turned away in time')
+  const never = await holdGrant({ options: session('absent').options, setOption: () => new Promise<void>(() => {}) }, { ...NO_LIMITS, level: 'read' }, { ceiling: control }, '/w', 30, tell)
+  assert.equal(never.level?.why, 'This agent did not answer in time.')
+  await settle()
+  assert.equal(ended, 0)
+})
+
+test('a notice that fails when a hold that was given up on is told of does not become an unhandled rejection, and the hold is still told of once', { timeout: 10_000 }, async () => {
+  const unhandled: unknown[] = []
+  const listen = (reason: unknown) => { unhandled.push(reason) }
+  process.on('unhandledRejection', listen)
+  try {
+    const inner = session('absent')
+    const agent = answeringLate(inner.options, inner.setOption)
+    let ended = 0
+    await holdGrant(agent, { ...NO_LIMITS, level: 'read' }, { ceiling: { settings: [{ option: 'sandbox', value: 'read-only' }], how: 'Read-only sandbox' } }, '/w', 30, () => { ended += 1; throw new Error('the notice failed') })
+    agent.answer('lands')
+    await settle()
+    assert.equal(ended, 1)
+    assert.deepEqual(unhandled, [])
+  } finally { process.off('unhandledRejection', listen) }
+})
+
+test('a hold that was given up on and then ends in an error, its agent not being readable once it has answered, is told of once, and the error is not an unhandled rejection', { timeout: 10_000 }, async () => {
+  const unhandled: unknown[] = []
+  const listen = (reason: unknown) => { unhandled.push(reason) }
+  process.on('unhandledRejection', listen)
+  try {
+    const inner = session('absent')
+    const agent = answeringLate(inner.options, inner.setOption)
+    let readable = true
+    // The control is taken at last, and what the agent reports after it cannot be read: the read-back of the attempt that was given up on throws.
+    const unreadable = {
+      options: (): readonly ConfigOption[] => { if (!readable) throw new Error('the options could not be read'); return agent.options() },
+      setOption: async (id: string, value: OptionValue): Promise<void> => { await agent.setOption(id, value); readable = false },
+    }
+    let ended = 0
+    const hold = await holdGrant(unreadable, { ...NO_LIMITS, level: 'read' }, { ceiling: { settings: [{ option: 'sandbox', value: 'read-only' }], how: 'Read-only sandbox' } }, '/w', 30, () => { ended += 1 })
+    assert.equal(hold.level?.why, 'This agent did not answer in time.')
+    await settle()
+    assert.equal(ended, 0, 'nothing has ended while the agent has not answered')
+    agent.answer('lands')
+    await settle()
+    assert.equal(ended, 1, 'an attempt that ends in an error is told of too')
+    assert.deepEqual(unhandled, [])
+  } finally { process.off('unhandledRejection', listen) }
+})
+
 // ------------------------------------------------------------------------------------- a set that is refused leaves the controls as they were
 
 /** A desk whose runtime holds levels by a sandbox control and whose watched chats refuse limits that cannot be held, and a chat of it. */
-const refusing = async (t: TestContext, options: Parameters<typeof start>[0] = {}) => {
-  const holds = new HoldFake()
+const refusing = async (t: TestContext, options: Parameters<typeof start>[0] = {}, holds: HoldFake = new HoldFake()) => {
   const h = await start(options, undefined, holds)
   t.after(() => stop(h))
   await h.host.call('app/state/set', { patch: { unheldCeilings: { watched: 'refuse' } } })
@@ -1162,6 +1265,161 @@ test('a set that is refused is refused for its own reason when its controls cann
   const view = await h.host.call('session/grant', at)
   assert.equal(view.grant?.level, 'read', 'what is stored is what was stored')
   assert.deepEqual(view.dims, {}, 'and nothing is claimed of a handle that cannot be read')
+  assert.deepEqual(told(h, String(chat.id)), { level: 'read', hold: 'asked' })
+})
+
+// -------------------------------------------------------- what an attempt that was given up on does to a claim a later hold has made
+
+for (const ending of ENDINGS) {
+  test(`a control that an attempt given up on ${ending === 'lands' ? 'sets' : 'is turned away for'} after a later hold proved the handle leaves nothing claimed of it, in the view and for the gate, and every window is told`, { timeout: 10_000 }, async (t) => {
+    const holds = new HoldFake()
+    const h = await start({ holdWaitMs: 50 }, undefined, holds)
+    t.after(() => stop(h))
+    const work = await realpath(tempDir('grant-late-hold-'))
+    const chat = await h.host.call('session/create', { runtime: holds.info.id, options: { cwd: work } })
+    const at = { runtime: holds.info.id, sessionId: chat.id }
+    const client = await Client.connect(h.server)
+    t.after(() => client.close())
+    const handle = holds.held[0]!
+    const agent = lateOn(handle)
+    try {
+      // The agent does not answer the first set in time: what was asked is stored and only asked, and the hold is given up on.
+      const first = await h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, level: 'read' } })
+      assert.equal(first.dims.level?.hold, 'asked')
+      // The second set has its turn and is proved: the handle reads back as it was set.
+      const second = await h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, level: 'edit' } })
+      assert.deepEqual(second.dims, { level: { hold: 'held', how: 'Workspace sandbox', why: null } })
+      assert.deepEqual(told(h, String(chat.id)), { level: 'edit', hold: 'held' })
+      await until(() => claimedTo(client, chat.id) === 'held', 5_000, 'the window to be told the limits are held')
+      assert.deepEqual(agent.asked, ['sandbox=read-only', 'sandbox=workspace'])
+      // The agent answers the first at last. What it read back of the handle in between is no longer known to be true of it.
+      agent.answer(ending)
+      await until(() => claimedTo(client, chat.id) === undefined, 5_000, 'the window to be told nothing is claimed any more')
+      const view = await h.host.call('session/grant', at)
+      assert.equal(view.grant?.level, 'edit', 'what is stored is what was asked last')
+      assert.deepEqual(view.dims, {}, 'and nothing is claimed of a handle an earlier attempt may have set since')
+      assert.deepEqual(told(h, String(chat.id)), { level: 'edit', hold: 'asked' })
+      assert.equal(handle.sandbox, ending === 'lands' ? 'read-only' : 'workspace', 'the control is where the agent left it')
+    } finally { agent.answer() }
+  })
+
+  test(`a put-back that was given up on and ${ending === 'lands' ? 'sets' : 'is turned away for'} its control after a later hold proved the handle leaves nothing claimed of it either`, { timeout: 10_000 }, async (t) => {
+    const { h, work, chat, at, handle } = await refusing(t, { holdWaitMs: 50 })
+    const client = await Client.connect(h.server)
+    t.after(() => client.close())
+    // The refused set's own control is the first the agent is asked for, and the put-back's is the second: that is the one it does not answer in time.
+    const agent = lateOn(handle, 2)
+    try {
+      await assert.rejects(h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, level: 'edit', write: [work] } }), /cannot hold these limits here/)
+      assert.deepEqual(agent.asked, ['sandbox=workspace', 'sandbox=full'], 'the options were asked to go back, and the refusal was not held up by the agent that did not answer')
+      const second = await h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, level: 'read' } })
+      assert.deepEqual(second.dims, { level: { hold: 'held', how: 'Read-only sandbox', why: null } })
+      assert.deepEqual(told(h, String(chat.id)), { level: 'read', hold: 'held' })
+      await until(() => claimedTo(client, chat.id) === 'held', 5_000, 'the window to be told the limits are held')
+      agent.answer(ending)
+      await until(() => claimedTo(client, chat.id) === undefined, 5_000, 'the window to be told nothing is claimed any more')
+      const view = await h.host.call('session/grant', at)
+      assert.equal(view.grant?.level, 'read', 'what is stored is what was asked last')
+      assert.deepEqual(view.dims, {})
+      assert.deepEqual(told(h, String(chat.id)), { level: 'read', hold: 'asked' })
+      assert.equal(handle.sandbox, ending === 'lands' ? 'full' : 'read-only', 'the control is where the agent left it')
+    } finally { agent.answer() }
+  })
+
+  test(`a put-back whose restore was given up on and ${ending === 'lands' ? 'sets' : 'is turned away for'} its control after the limits stored were held again leaves nothing claimed of them`, { timeout: 10_000 }, async (t) => {
+    const { h, work, chat, at, handle } = await refusing(t, { holdWaitMs: 50 })
+    const client = await Client.connect(h.server)
+    t.after(() => client.close())
+    assert.equal((await h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, level: 'read' } })).dims.level?.hold, 'held')
+    handle.sandbox = 'full'
+    // From here the agent is asked for the refused set's own control, then for what puts it back, which it does not answer in time, and then for what is stored.
+    const agent = lateOn(handle, 2)
+    try {
+      await assert.rejects(h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, level: 'edit', write: [work] } }), /cannot hold these limits here/)
+      assert.deepEqual(agent.asked, ['sandbox=workspace', 'sandbox=full', 'sandbox=read-only'], 'what is stored is held again, on top of what was asked to go back')
+      assert.deepEqual((await h.host.call('session/grant', at)).dims, { level: { hold: 'held', how: 'Read-only sandbox', why: null } })
+      assert.deepEqual(told(h, String(chat.id)), { level: 'read', hold: 'held' })
+      await until(() => claimedTo(client, chat.id) === 'held', 5_000, 'the window to be told the limits are held')
+      agent.answer(ending)
+      await until(() => claimedTo(client, chat.id) === undefined, 5_000, 'the window to be told nothing is claimed any more')
+      assert.deepEqual((await h.host.call('session/grant', at)).dims, {})
+      assert.deepEqual(told(h, String(chat.id)), { level: 'read', hold: 'asked' })
+      assert.equal(handle.sandbox, ending === 'lands' ? 'full' : 'read-only', 'the control is where the agent left it')
+    } finally { agent.answer() }
+  })
+}
+
+// ----------------------------------------------------- what a set that is turned away puts back, and in what order, and where it is not held
+
+test('a set that is turned away puts back everything it set before it holds what is stored again: an option it changed that those limits do not name is back where it was, and what they name is held on top of it', { timeout: 10_000 }, async (t) => {
+  const holds = new HoldFake()
+  // The level an edit set holds is two controls, and the read level stored holds only the first.
+  ;(holds as { info: RuntimeInfo }).info = { ...holds.info, ceilings: { ...HOLD_CEILINGS, edit: { settings: [{ option: 'sandbox', value: 'workspace' }, { option: 'uppercase', value: true }], how: 'Workspace sandbox' } } }
+  const { h, work, chat, at, handle } = await refusing(t, {}, holds)
+  assert.equal((await h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, level: 'read' } })).dims.level?.hold, 'held')
+  // Someone with the agent loosens its sandbox: what is stored is not what the handle is at, and what a put-back restores is that.
+  handle.sandbox = 'full'
+  const asked: string[] = []
+  const original = handle.setOption.bind(handle)
+  handle.setOption = async (id: string, value: OptionValue) => { asked.push(`${id}=${String(value)}`); return original(id, value) }
+  await assert.rejects(h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, level: 'edit', write: [work] } }), /cannot hold these limits here/)
+  assert.deepEqual(asked, ['sandbox=workspace', 'uppercase=true', 'sandbox=full', 'uppercase=false', 'sandbox=read-only'], 'what the set changed goes back first, and the limits stored are held after it')
+  assert.equal(handle.options().find((option) => option.id === 'uppercase')?.currentValue, false, 'the option the stored limits do not name is where it was')
+  assert.equal(handle.sandbox, 'read-only', 'the stored limits are what the sandbox is held at')
+  assert.deepEqual((await h.host.call('session/grant', at)).dims, { level: { hold: 'held', how: 'Read-only sandbox', why: null } })
+  assert.deepEqual(told(h, String(chat.id)), { level: 'read', hold: 'held' })
+})
+
+test('a set that is turned away on a conversation that became a Seat meanwhile puts its controls back to what they were, and holds nothing of what is stored: a Seat keeps the limits it was opened with', { timeout: 10_000 }, async (t) => {
+  const { holds, h, work, chat, at, handle } = await refusing(t)
+  assert.equal((await h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, level: 'read' } })).dims.level?.hold, 'held')
+  handle.sandbox = 'full'
+  const asked: string[] = []
+  let reached = false
+  let release = () => {}
+  const answer = new Promise<void>((resolve) => { release = resolve })
+  const original = handle.setOption.bind(handle)
+  handle.setOption = async (id: string, value: OptionValue) => {
+    asked.push(`${id}=${String(value)}`)
+    if (asked.length === 1) { reached = true; await answer }
+    return original(id, value)
+  }
+  const setting = h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, level: 'edit', write: [work] } })
+  setting.catch(() => {})
+  await until(() => reached, 5_000, 'the host to be setting the limits')
+  h.host.registry.seatAs(holds.info.id, chat.id, { agent: 'writer', name: 'Writer', briefDigest: 'digest', standing: { kind: 'permission', permission: 'read' }, seatLabel: 'Hold Fake', passedOver: [], ceiling: { level: 'read', hold: 'asked' }, ceilingNote: null })
+  release()
+  await assert.rejects(setting, /A seat keeps the limits it was opened with/)
+  assert.deepEqual(asked, ['sandbox=workspace', 'sandbox=full'], 'the control was put back to what it was, and what is stored was not set on a Seat')
+  assert.equal(handle.sandbox, 'full')
+  assert.deepEqual(await h.host.call('session/grant', at), { grant: grantOfCeiling('read'), source: 'seat', editable: false, pending: false, dims: {} })
+  assert.deepEqual(told(h, String(chat.id)), { level: 'read', hold: 'asked' })
+})
+
+test('a set that is turned away on a conversation that became a Seat while the limits stored were being held again does not claim them: a Seat keeps the limits it was opened with', { timeout: 10_000 }, async (t) => {
+  const { holds, h, work, chat, at, handle } = await refusing(t)
+  assert.equal((await h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, level: 'read' } })).dims.level?.hold, 'held')
+  handle.sandbox = 'full'
+  const asked: string[] = []
+  let reached = false
+  let release = () => {}
+  const answer = new Promise<void>((resolve) => { release = resolve })
+  const original = handle.setOption.bind(handle)
+  handle.setOption = async (id: string, value: OptionValue) => {
+    asked.push(`${id}=${String(value)}`)
+    // The third is the hold of what is stored: after the set's own control, and after its put-back.
+    if (asked.length === 3) { reached = true; await answer }
+    return original(id, value)
+  }
+  const setting = h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, level: 'edit', write: [work] } })
+  setting.catch(() => {})
+  await until(() => reached, 5_000, 'the host to be holding what is stored again')
+  h.host.registry.seatAs(holds.info.id, chat.id, { agent: 'writer', name: 'Writer', briefDigest: 'digest', standing: { kind: 'permission', permission: 'read' }, seatLabel: 'Hold Fake', passedOver: [], ceiling: { level: 'read', hold: 'asked' }, ceilingNote: null })
+  release()
+  await assert.rejects(setting, /cannot hold these limits here/)
+  assert.deepEqual(asked, ['sandbox=workspace', 'sandbox=full', 'sandbox=read-only'], 'the stored limits were being held when the conversation became a Seat')
+  // The Seat's level is the stored one, so a claim that was kept would read as held: the Seat is not said to hold what a person stored.
+  assert.deepEqual(await h.host.call('session/grant', at), { grant: grantOfCeiling('read'), source: 'seat', editable: false, pending: false, dims: {} })
   assert.deepEqual(told(h, String(chat.id)), { level: 'read', hold: 'asked' })
 })
 

@@ -1061,6 +1061,13 @@ export class Host {
   readonly #indexPending = new Map<string, Session>()
   #removalSweep: ReturnType<typeof setTimeout> | undefined
   #removalSweepWork: Promise<void> | null = null
+  /**
+   * Whether what a conversation leaves its helpers can be read: it is read from the Seats the ledger keeps and from the flow
+   * runs, which a launch reads after its first sweep, and which may not be read at all. Until they are, and for the whole run
+   * if they could not be, the sweep forgets no limits, as a conversation read as holding nothing would leave its helpers
+   * nothing (`#forgetExpiredLimits`).
+   */
+  #limitsReady = false
   readonly #indexTimers = new Map<string, ReturnType<typeof setTimeout>>()
   readonly #indexTeams = new Map<string, string>()
   /** Agent-reported composition lives beside the transcript, with its own retention. */
@@ -3562,7 +3569,9 @@ export class Host {
     this.#applyTeamSettings()
     await this.#applyPluginSettings()
     await this.#evidence.recoverProcesses()
+    let limitsReadable = true
     await this.#evidence.load().catch((error: unknown) => {
+      limitsReadable = false
       this.#logger.error('the Seat records this desk keeps could not be read', {
         error: error instanceof Error ? error.message : String(error),
       })
@@ -3626,10 +3635,16 @@ export class Host {
        shut. The engine keeps the reason and refuses to start a flow with it,
        which is where somebody meets it; this line is the record. */
     await this.#flows.load().catch((error: unknown) => {
+      limitsReadable = false
       this.#logger.error('the flow runs this desk keeps could not be read', {
         error: error instanceof Error ? error.message : String(error),
       })
     })
+    /* The Seats the ledger keeps and the flow runs are read now, so what a removal whose Undo window ended while this desk was off
+       left its helpers can be told: the sweep that began this launch could not, and forgot no limits. Where either could not be
+       read, nothing is forgotten for the whole run: a limit that is forgotten is gone, and one that is kept costs nothing. */
+    this.#limitsReady = limitsReadable
+    this.#forgetExpiredLimits(Date.now() - SESSION_REMOVE_UNDO_MS)
     if (this.#leadEnabled === true) await this.#leadBudgets.recover().catch((error: unknown) => {
       this.#logger.warn('Lead recovery cleanup remains pending', { error: error instanceof Error ? error.message : String(error) })
     })
@@ -10411,24 +10426,36 @@ export class Host {
 
   /**
    * A set that was turned away, or ended in a way that stored nothing, leaves the handle as it found it, inside the turn it held:
-   * where a grant was stored, that grant is held again and claimed as it is proved again; where none was, the options the attempt
-   * set are put back to the values they had, and nothing is claimed. Windows are told what is claimed now either way.
+   * the options the attempt set are put back to the values they had, and nothing is claimed of them. Where a grant is stored, and the
+   * conversation still takes one, it is then held again, on top of what was put back, and claimed as it is proved again: a
+   * conversation that became a Seat meanwhile keeps the limits it was opened with, and is not held to what a person stored before
+   * that. Windows are told what is claimed now either way.
    */
   async #putBack(runtime: RuntimeId, id: SessionId, live: AgentSession, stored: CapabilityGrant | null, settings: readonly CeilingSetting[]): Promise<void> {
     try {
-      if (stored) {
+      await restoreSettings(live, settings, this.options.holdWaitMs, this.#afterLateEnd(runtime, id, live))
+      if (stored && typeof this.#grantableRecord(runtime, id) !== 'string') {
         const { hold } = await this.#holdGrant(runtime, id, stored, live)
         if (typeof this.#grantableRecord(runtime, id) === 'string') this.#grantHolds.delete(live)
         else this.#grantHolds.set(live, { grant: stored, hold })
-      } else {
-        await restoreSettings(live, settings, this.options.holdWaitMs)
-        this.#grantHolds.delete(live)
       }
     } catch (error) {
       this.#grantHolds.delete(live)
       this.#logger.warn('the controls of a conversation could not be put back after limits were turned away', { runtime: String(runtime), session: String(id), error: describeError(error) })
     }
     this.#pushGrantedSettings(runtime, id)
+  }
+
+  /**
+   * What is done once an attempt on `on` that was given up on has ended at last: a control it had asked its agent for may have been
+   * taken since, after a later hold read the handle back, so what is kept of the handle is no longer known to be true of it. It is
+   * dropped, and every window is told that nothing is claimed of it, until the next hold proves it again.
+   */
+  #afterLateEnd(runtime: RuntimeId, id: SessionId, on: AgentSession): () => void {
+    return () => {
+      this.#grantHolds.delete(on)
+      this.#pushGrantedSettings(runtime, id)
+    }
   }
 
   /** The controls its runtime names for each dimension a grant narrows: what a hold sets on a handle, and a refused one puts back. */
@@ -10449,21 +10476,23 @@ export class Host {
    */
   async #holdGrant(runtime: RuntimeId, id: SessionId, grant: CapabilityGrant, on: AgentSession | null): Promise<{ readonly hold: GrantHold; readonly on: AgentSession | null }> {
     if (!on) return { hold: askedGrant(grant, NO_AGENT_TO_HOLD_ON), on: null }
-    const hold = await holdGrant(on, grant, this.#controlsFor(runtime, grant), this.registry.get(runtime, id)?.session.cwd ?? '', this.options.holdWaitMs)
+    const hold = await holdGrant(on, grant, this.#controlsFor(runtime, grant), this.registry.get(runtime, id)?.session.cwd ?? '', this.options.holdWaitMs, this.#afterLateEnd(runtime, id, on))
     return { hold, on }
   }
 
   /**
    * What a conversation that is deleted leaves each helper recorded under it: the limits it held, as the host reads them, its own
    * and everything above it, so that deleting it takes none from them (the stored edge to it goes, and with it the only thing that
-   * held them). A conversation nothing held leaves nothing; one whose chain cannot be read leaves the narrowest limits there are,
-   * as that is how everything else reads what it cannot read, and nothing will say more once it is gone.
+   * held them). A conversation nothing stored a limit for leaves nothing, whatever it was opened with: a ceiling a Seat, a Flow seat
+   * or a consult was opened with was never written down, and writing it down for its helpers now would store a limit where
+   * nothing was. One whose chain cannot be read leaves the narrowest limits there are, as that is how everything else reads what it
+   * cannot read, and nothing will say more once it is gone.
    */
   #leftToHelpers(runtime: RuntimeId, id: SessionId): CarriedGrant[] {
     const helpers = this.#sessionIndex.conversations.helpersOf(runtime, id)
     if (helpers.length === 0) return []
     const held = resolveGrant(this.#grantPort, { runtime: String(runtime), sessionId: String(id) })
-    const grant = held.kind === 'pending' ? UNREADABLE_GRANT : held.kind === 'grant' ? held.grant : null
+    const grant = held.kind === 'pending' ? UNREADABLE_GRANT : held.kind === 'grant' && held.stored ? held.grant : null
     if (grant === null || !isNarrowed(grant)) return []
     return helpers.map((at) => ({ at, grant }))
   }
@@ -12893,8 +12922,30 @@ export class Host {
     return read
   }
 
+  /**
+   * What a removal keeps because it can be undone, its stored grant and the helper edges it is on, is forgotten once it cannot, as a
+   * delete forgets it, and the helpers recorded under it are left the limits it held. Synchronous, so that no removal is undone,
+   * nor a conversation read, between the finding and the forgetting. Idempotent: what is forgotten is no longer found.
+   */
+  #forgetExpiredLimits(before: number): void {
+    if (!this.#limitsReady) return
+    // It runs in a timer's callback and in the launch, and fails in neither: what is not forgotten now is found again by the next sweep.
+    try {
+      for (const row of this.#sessionIndex.expiredLimits(before)) {
+        try {
+          this.#sessionIndex.conversations.forget(row.runtime, row.id, this.#leftToHelpers(row.runtime, row.id))
+        } catch (error) {
+          this.#logger.warn('the limits stored for a removed conversation could not be forgotten', { runtime: String(row.runtime), session: String(row.id), error: describeError(error) })
+        }
+      }
+    } catch (error) {
+      this.#logger.warn('the removed conversations whose limits are to be forgotten could not be found', { error: describeError(error) })
+    }
+  }
+
   #sweepRemoved(before: number): Promise<void> {
     if (!this.#startCalled || this.#disposed) return Promise.resolve()
+    this.#forgetExpiredLimits(before)
     if (this.#removalSweepWork) return this.#removalSweepWork
     this.#removalSweepWork = (async () => {
       const records = this.#sessionIndex.expiredWorktrees(before)

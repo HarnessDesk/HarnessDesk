@@ -750,6 +750,18 @@ export class SessionIndex {
       WHERE removed_at<=? AND w.state='present'`).all(before) as unknown as { runtime: RuntimeId; id: SessionId }[]
   }
 
+  /**
+   * The removed conversations whose Undo window has ended and which still have something stored for them: a grant, or helpers
+   * recorded under them or over them. A removal keeps these because it can be undone; once it cannot, they are forgotten as a delete
+   * forgets them (`ConversationSegments.forget`).
+   */
+  expiredLimits(before: number): readonly { runtime: RuntimeId; id: SessionId }[] {
+    return this.#db.prepare(`SELECT s.runtime,s.id FROM sessions s WHERE s.removed_at<=? AND (
+        EXISTS (SELECT 1 FROM conversation_grants g WHERE g.runtime=s.runtime AND g.id=s.id)
+        OR EXISTS (SELECT 1 FROM conversation_parents p WHERE (p.runtime=s.runtime AND p.id=s.id) OR (p.parent_runtime=s.runtime AND p.parent_id=s.id)))
+      ORDER BY s.runtime,s.id`).all(before) as unknown as { runtime: RuntimeId; id: SessionId }[]
+  }
+
   teamMembers(team: string): readonly SessionSummary[] {
     return (this.#db.prepare(`${SELECT} WHERE s.team_id=? AND s.removed_at IS NULL`).all(team) as unknown as Row[]).map(summaryOf)
   }
