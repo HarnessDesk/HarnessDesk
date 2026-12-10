@@ -100,7 +100,8 @@ it('folds a bar notice’s action by the room its words get, never by a width', 
   expect(ruleOf(".tile[data-size='sm']")).toMatch(/width:\s*var\(--hd-space-5\)/)
   // No width threshold and no reordering: the room decides, in reading order.
   const css = noticeCss.replace(/\/\*[\s\S]*?\*\//g, '')
-  expect(css).not.toMatch(/@container|@media/)
+  // (A short window's height query is not a width threshold: it only shortens the sidebar card.)
+  expect(css).not.toMatch(/@container|@media[^{]*width/)
   expect(css).not.toMatch(/\border:/)
   expect(ruleOf('.strip')).not.toMatch(/container|width:/)
 })
@@ -515,4 +516,11 @@ it('a result can say where the thing went, as a link at the end of its body that
   act(() => link.click())
   expect(open).toHaveBeenCalledOnce()
   expect(toast.dismiss).toHaveBeenCalledWith('archived-1')
+})
+
+it('keeps a sidebar card to its title and action in a short window, with its sentence on the title\'s hover (round 26)', () => {
+  const css = noticeCss.replace(/\/\*[\s\S]*?\*\//g, '')
+  expect(css).toMatch(/@media \(max-height: 720px\)\s*\{[^@]*\.cardBody\s*\{\s*display:\s*none/s)
+  act(() => root.render(<NoticeCard messages={[offer]} onDismiss={vi.fn()} />))
+  expect(host.querySelector('[data-part="notice-title"]')?.getAttribute('title')).toBe(offer.body)
 })
