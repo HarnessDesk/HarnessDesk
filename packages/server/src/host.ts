@@ -225,7 +225,7 @@ import { previewAgent } from './methods/agents.js'
 import { PERSON, type TurnCause } from './ceilings/cause.js'
 import { commitCoAuthorOf, DEFAULT_REVIEW_SIGNATURE } from '@harnessdesk/plugins'
 import { GatedRegistry, CeilingGate, type Conversation, type HeldQuestion } from './ceilings/gate.js'
-import { askedGrant, currentSettings, firstUnheld, holdCeiling, holdGrant, restoreSettings, type GrantHold, type SeatHold } from './ceilings/hold.js'
+import { UNSETTLED, askedGrant, askedHold, currentSettings, firstUnheld, holdCeiling, holdGrant, restoreSettings, type GaveUp, type GrantHold, type LateEnd, type SeatHold } from './ceilings/hold.js'
 import { unheldPolicy } from './ceilings/policy.js'
 import type { CarriedGrant } from './conversation-segments.js'
 import { openedGrant, resolveGrant, type GrantPort } from './grants/resolve.js'
@@ -1061,13 +1061,6 @@ export class Host {
   readonly #indexPending = new Map<string, Session>()
   #removalSweep: ReturnType<typeof setTimeout> | undefined
   #removalSweepWork: Promise<void> | null = null
-  /**
-   * Whether what a conversation leaves its helpers can be read: it is read from the Seats the ledger keeps and from the flow
-   * runs, which a launch reads after its first sweep, and which may not be read at all. Until they are, and for the whole run
-   * if they could not be, the sweep forgets no limits, as a conversation read as holding nothing would leave its helpers
-   * nothing (`#forgetExpiredLimits`).
-   */
-  #limitsReady = false
   readonly #indexTimers = new Map<string, ReturnType<typeof setTimeout>>()
   readonly #indexTeams = new Map<string, string>()
   /** Agent-reported composition lives beside the transcript, with its own retention. */
@@ -3569,9 +3562,7 @@ export class Host {
     this.#applyTeamSettings()
     await this.#applyPluginSettings()
     await this.#evidence.recoverProcesses()
-    let limitsReadable = true
     await this.#evidence.load().catch((error: unknown) => {
-      limitsReadable = false
       this.#logger.error('the Seat records this desk keeps could not be read', {
         error: error instanceof Error ? error.message : String(error),
       })
@@ -3635,16 +3626,10 @@ export class Host {
        shut. The engine keeps the reason and refuses to start a flow with it,
        which is where somebody meets it; this line is the record. */
     await this.#flows.load().catch((error: unknown) => {
-      limitsReadable = false
       this.#logger.error('the flow runs this desk keeps could not be read', {
         error: error instanceof Error ? error.message : String(error),
       })
     })
-    /* The Seats the ledger keeps and the flow runs are read now, so what a removal whose Undo window ended while this desk was off
-       left its helpers can be told: the sweep that began this launch could not, and forgot no limits. Where either could not be
-       read, nothing is forgotten for the whole run: a limit that is forgotten is gone, and one that is kept costs nothing. */
-    this.#limitsReady = limitsReadable
-    this.#forgetExpiredLimits(Date.now() - SESSION_REMOVE_UNDO_MS)
     if (this.#leadEnabled === true) await this.#leadBudgets.recover().catch((error: unknown) => {
       this.#logger.warn('Lead recovery cleanup remains pending', { error: error instanceof Error ? error.message : String(error) })
     })
@@ -7436,7 +7421,11 @@ export class Host {
         },
         deleted: (runtime, id) => {
           this.#cancelSessionIndex(runtime, id)
+          // Read before the delete takes the edges they are found by. A helper is held to what it was left, which is not what it was
+          // held to as a helper (its source was its parent), so every window that shows one is told, whether or not a row was written.
+          const helpers = this.#sessionIndex.conversations.helpersOf(runtime, id)
           this.#sessionIndex.deleted(runtime, id, this.#leftToHelpers(runtime, id))
+          for (const at of helpers) this.#pushGrantedSettings(at.runtime, at.sessionId)
         },
         remove: (runtime, id) => {
           this.#cancelSessionIndex(runtime, id)
@@ -10223,6 +10212,25 @@ export class Host {
   readonly #holding = new WeakMap<AgentSession, Promise<void>>()
 
   /**
+   * What each handle's agent has not yet answered of the calls a hold, or a put-back, gave up on, by the handle: `calls` of them are
+   * outstanding, and `epoch` counts those that have ended at last. A call that was given up on goes on, and an agent can apply a
+   * write before it replies, so while one is outstanding nothing a hold reads back of that handle is known to be where it stays, and
+   * neither is what a hold read that was running when one ended. A handle that is replaced starts clean: what its agent was not
+   * asked of the new one says nothing of it. A call that is never answered is outstanding for as long as the handle is live, which
+   * keeps every hold on it only asked. Never persisted.
+   */
+  readonly #abandoned = new WeakMap<AgentSession, { calls: number; epoch: number }>()
+
+  #abandonedOn(on: AgentSession): { calls: number; epoch: number } {
+    let state = this.#abandoned.get(on)
+    if (!state) {
+      state = { calls: 0, epoch: 0 }
+      this.#abandoned.set(on, state)
+    }
+    return state
+  }
+
+  /**
    * Runs `attempt` once every attempt queued before it on `handle` has ended, however it ended: one that fails leaves the next its
    * turn. A hold sets the controls of a handle and reads them back, and what it read proves the handle only until another sets
    * them: two that overlapped would each be right when it read and wrong once the other had set, and whichever the runtime answered
@@ -10433,7 +10441,8 @@ export class Host {
    */
   async #putBack(runtime: RuntimeId, id: SessionId, live: AgentSession, stored: CapabilityGrant | null, settings: readonly CeilingSetting[]): Promise<void> {
     try {
-      await restoreSettings(live, settings, this.options.holdWaitMs, this.#afterLateEnd(runtime, id, live))
+      const { gaveUp, lateEnd } = this.#abandonment(runtime, id, live)
+      await restoreSettings(live, settings, this.options.holdWaitMs, lateEnd, gaveUp)
       if (stored && typeof this.#grantableRecord(runtime, id) !== 'string') {
         const { hold } = await this.#holdGrant(runtime, id, stored, live)
         if (typeof this.#grantableRecord(runtime, id) === 'string') this.#grantHolds.delete(live)
@@ -10447,14 +10456,22 @@ export class Host {
   }
 
   /**
-   * What is done once an attempt on `on` that was given up on has ended at last: a control it had asked its agent for may have been
-   * taken since, after a later hold read the handle back, so what is kept of the handle is no longer known to be true of it. It is
-   * dropped, and every window is told that nothing is claimed of it, until the next hold proves it again.
+   * What is done as an attempt on `on` gives up on its agent, and once the call it gave up on has ended at last. As it gives up, one
+   * more call is outstanding on the handle. When it ends, a control it had asked its agent for has been taken, or turned away, after
+   * a later hold may have read the handle back, so what is kept of the handle is no longer known to be true of it: the call is no
+   * longer outstanding and the epoch moves on, which a hold that was running reads as an end it did not see; what is kept is dropped,
+   * and every window is told that nothing is claimed of it, until a hold that began after proves the handle again.
    */
-  #afterLateEnd(runtime: RuntimeId, id: SessionId, on: AgentSession): () => void {
-    return () => {
-      this.#grantHolds.delete(on)
-      this.#pushGrantedSettings(runtime, id)
+  #abandonment(runtime: RuntimeId, id: SessionId, on: AgentSession): { readonly gaveUp: GaveUp; readonly lateEnd: LateEnd } {
+    const state = this.#abandonedOn(on)
+    return {
+      gaveUp: () => { state.calls += 1 },
+      lateEnd: () => {
+        state.calls -= 1
+        state.epoch += 1
+        this.#grantHolds.delete(on)
+        this.#pushGrantedSettings(runtime, id)
+      },
     }
   }
 
@@ -10473,11 +10490,20 @@ export class Host {
    * dimension is `held` only on that proof. A conversation with no handle has nothing to hold it on, so what the grant narrows is
    * only asked, and says so: it is never read back against a handle that is not there. The hold is not kept here: the caller keeps
    * it, or does not, once it knows the conversation still takes the grant.
+   *
+   * What it proved is `held` only if it can be relied on when it is kept: no call that was given up on is outstanding on the handle,
+   * and none ended while this hold ran (an agent can apply a write before it replies, and a hold that read the handle back in
+   * between read what that write then changed). Otherwise it is only asked, and says why (`UNSETTLED`). Every keep of a hold runs
+   * through here and nothing awaits between this answer and the keep, so the one check covers a person's set, its put-back, the
+   * limits stored for an open, and the limits a Seat is admitted on.
    */
   async #holdGrant(runtime: RuntimeId, id: SessionId, grant: CapabilityGrant, on: AgentSession | null): Promise<{ readonly hold: GrantHold; readonly on: AgentSession | null }> {
     if (!on) return { hold: askedGrant(grant, NO_AGENT_TO_HOLD_ON), on: null }
-    const hold = await holdGrant(on, grant, this.#controlsFor(runtime, grant), this.registry.get(runtime, id)?.session.cwd ?? '', this.options.holdWaitMs, this.#afterLateEnd(runtime, id, on))
-    return { hold, on }
+    const state = this.#abandonedOn(on)
+    const since = state.epoch
+    const { gaveUp, lateEnd } = this.#abandonment(runtime, id, on)
+    const hold = await holdGrant(on, grant, this.#controlsFor(runtime, grant), this.registry.get(runtime, id)?.session.cwd ?? '', this.options.holdWaitMs, lateEnd, gaveUp)
+    return { hold: state.calls === 0 && state.epoch === since ? hold : askedHold(hold, UNSETTLED), on }
   }
 
   /**
@@ -12922,30 +12948,8 @@ export class Host {
     return read
   }
 
-  /**
-   * What a removal keeps because it can be undone, its stored grant and the helper edges it is on, is forgotten once it cannot, as a
-   * delete forgets it, and the helpers recorded under it are left the limits it held. Synchronous, so that no removal is undone,
-   * nor a conversation read, between the finding and the forgetting. Idempotent: what is forgotten is no longer found.
-   */
-  #forgetExpiredLimits(before: number): void {
-    if (!this.#limitsReady) return
-    // It runs in a timer's callback and in the launch, and fails in neither: what is not forgotten now is found again by the next sweep.
-    try {
-      for (const row of this.#sessionIndex.expiredLimits(before)) {
-        try {
-          this.#sessionIndex.conversations.forget(row.runtime, row.id, this.#leftToHelpers(row.runtime, row.id))
-        } catch (error) {
-          this.#logger.warn('the limits stored for a removed conversation could not be forgotten', { runtime: String(row.runtime), session: String(row.id), error: describeError(error) })
-        }
-      }
-    } catch (error) {
-      this.#logger.warn('the removed conversations whose limits are to be forgotten could not be found', { error: describeError(error) })
-    }
-  }
-
   #sweepRemoved(before: number): Promise<void> {
     if (!this.#startCalled || this.#disposed) return Promise.resolve()
-    this.#forgetExpiredLimits(before)
     if (this.#removalSweepWork) return this.#removalSweepWork
     this.#removalSweepWork = (async () => {
       const records = this.#sessionIndex.expiredWorktrees(before)

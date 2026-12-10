@@ -6,13 +6,9 @@ import { test, type TestContext } from 'node:test'
 
 import { NO_LIMITS, UNREADABLE_GRANT, grantOfCeiling, itemId, sessionId, turnId, type AgentEvent, type CapabilityGrant, type FlowSeatRecord, type GrantView, type SeatCeiling, type SessionId, type UserContent } from '@harnessdesk/protocol'
 
-import { ConversationSegments } from '../src/conversation-segments.js'
-import { EvidencePlane } from '../src/evidence/plane.js'
 import { EvidenceStore } from '../src/evidence/store.js'
-import { Flows } from '../src/flows.js'
 import type { ForgePort } from '../src/forge.js'
 import { openSessionDatabase } from '../src/session-database.js'
-import { SessionIndex } from '../src/session-index.js'
 import { FakeRuntime, FAKE_RUNTIME_ID } from './fixtures/fake-runtime.js'
 import { Client, halt, start, stop, until, type Harness } from './fixtures/harness.js'
 import { makeRepo } from './fixtures/provenance-repo.js'
@@ -203,7 +199,7 @@ const deskWith = async (t: TestContext, stored: Written & { readonly stateDir?: 
   const h = await start({}, stateDir)
   t.after(() => stop(h))
   const view = (id: string) => h.host.call('session/grant', { runtime: FAKE_RUNTIME_ID, sessionId: sessionId(id) })
-  return Object.assign(view, { host: h.host, runtime: h.runtime, stateDir })
+  return Object.assign(view, { host: h.host, runtime: h.runtime, stateDir, server: h.server })
 }
 const seatView = (grant: CapabilityGrant, source: GrantView['source'] = 'seat'): GrantView => ({ grant, source, editable: false, pending: false, dims: {} })
 
@@ -1005,167 +1001,112 @@ const removedAt = (stateDir: string, id: string, at: number): void => {
   } finally { db.close() }
 }
 
-test('a removal whose Undo window has ended forgets what the conversation stored, as a delete does, and leaves its helpers the limits it held: inside the window nothing is forgotten, and nothing of any other conversation ever is', async (t) => {
-  t.after(() => t.mock.timers.reset())
+/** What a removal does while its Undo window runs out on a desk that is running: the window's end is reached, and the sweep that follows it has run. */
+const windowEnds = async (t: TestContext, view: Desk, id: string): Promise<void> => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() })
+  try {
+    await view.host.call('session/remove', { runtime: FAKE_RUNTIME_ID, sessionId: sessionId(id), removed: true })
+    t.mock.timers.tick(8_000)
+    await new Promise((resolve) => setImmediate(resolve))
+  } finally { t.mock.timers.reset() }
+}
+
+test('a removal whose Undo window has ended keeps what the conversation stored, and the helpers recorded under it stay held by it: only a delete forgets them, so a conversation opened again after its window has its own limits', async (t) => {
   const { view, id, stateDir } = await withHelpers(t, (chat) => ({
     rows: [[chat, JSON.stringify(narrowed)], ['active-chat', JSON.stringify(narrowed)]],
     edges: [['helper-a', chat], ['helper-b', chat], ['helper-o', 'active-chat']],
   }), ['helper-a', 'helper-b', 'helper-o'])
   const chat = String(id)
-  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() })
-  await view.host.call('session/remove', { runtime: FAKE_RUNTIME_ID, sessionId: id, removed: true })
-  t.mock.timers.tick(7_999)
-  await new Promise((resolve) => setImmediate(resolve))
-  assert.deepEqual(storedRows(stateDir), ['active-chat', chat].sort(), 'inside its window a removal can be undone, and keeps its grant')
-  assert.deepEqual(storedEdges(stateDir), [`helper-a>${chat}`, `helper-b>${chat}`, 'helper-o>active-chat'], 'and the helpers it started')
-  t.mock.timers.tick(1)
-  await new Promise((resolve) => setImmediate(resolve))
-  assert.deepEqual(storedRows(stateDir), ['active-chat', 'helper-a', 'helper-b'], 'once it cannot be, its grant is gone, and the helpers it started hold what it held, as rows of their own')
-  assert.deepEqual(storedEdges(stateDir), ['helper-o>active-chat'], 'the edges of its helpers, whose parent is gone, are gone; another conversation\'s are not')
+  await windowEnds(t, view, chat)
+  assert.deepEqual(storedRows(stateDir), ['active-chat', chat].sort(), 'the window has ended, and a removal is not a delete: it keeps its grant')
+  assert.deepEqual(storedEdges(stateDir), [`helper-a>${chat}`, `helper-b>${chat}`, 'helper-o>active-chat'], 'and the edges of the helpers it started')
   for (const helper of ['helper-a', 'helper-b']) {
-    assert.deepEqual(await view(helper), { grant: narrowed, source: 'carried', editable: true, pending: false, dims: {} }, `${helper}: held to what its parent held`)
+    assert.deepEqual(await view(helper), seatView(narrowed, 'parent'), `${helper}: held by its parent still`)
     assert.deepEqual(gateTold(view, helper), { level: 'edit', hold: 'asked' }, `${helper}: and so at the gate`)
   }
-  assert.deepEqual(await view('helper-o'), seatView(narrowed, 'parent'), 'a helper of a conversation that was not removed is held by it still')
+  // It is opened again after its window, as a removal can be at any time: it is held to the limits it stored.
+  await view.host.call('session/resume', { runtime: FAKE_RUNTIME_ID, sessionId: id })
+  const reopened = await view(chat)
+  assert.equal(reopened.source, 'person')
+  assert.deepEqual(reopened.grant, narrowed, 'the conversation reads its own row')
+  assert.deepEqual(gateTold(view, chat), { level: 'edit', hold: 'asked' })
+  for (const helper of ['helper-a', 'helper-b']) assert.deepEqual(await view(helper), seatView(narrowed, 'parent'), `${helper}: and its helper still reads its parent's limits`)
+  assert.deepEqual(await view('helper-o'), seatView(narrowed, 'parent'), 'as a helper of a conversation that was not removed does')
 })
 
-test('a desk started after a removal\'s Undo window ended forgets what the conversation stored, as the timer would have, and leaves its helpers the limits it held', async (t) => {
+test('a desk started after a removal\'s Undo window ended keeps what the conversation stored, as one started inside it does, and the removal has its limits when it is opened again', async (t) => {
   const stateDir = tempDir('grant-removed-launch-')
-  for (const gone of ['gone-chat', 'lonely-gone', 'gone-helper']) removedAt(stateDir, gone, Date.now() - 60_000)
+  removedAt(stateDir, 'gone-chat', Date.now() - 60_000)
+  removedAt(stateDir, 'kept-chat', Date.now() - 1_000)
+  removedAt(stateDir, 'gone-helper', Date.now() - 60_000)
   const desk = await deskWith(t, {
     stateDir,
-    rows: [['gone-chat', JSON.stringify(narrowed)], ['lonely-gone', JSON.stringify(narrowed)], ['active-chat', JSON.stringify(narrowed)]],
-    edges: [['helper-a', 'gone-chat'], ['helper-b', 'gone-chat'], ['helper-o', 'active-chat'], ['gone-helper', 'active-chat']],
+    rows: [['gone-chat', JSON.stringify(narrowed)], ['kept-chat', JSON.stringify(narrowed)], ['active-chat', JSON.stringify(narrowed)]],
+    edges: [['helper-a', 'gone-chat'], ['helper-k', 'kept-chat'], ['helper-o', 'active-chat'], ['gone-helper', 'active-chat']],
   })
-  assert.deepEqual(storedRows(stateDir), ['active-chat', 'helper-a', 'helper-b'], 'a removal that stored a grant, with helpers or none, is forgotten, and leaves its helpers what it held')
-  assert.deepEqual(storedEdges(stateDir), ['helper-o>active-chat'], 'and one that is itself a helper leaves the edge it was on, as a delete does')
+  assert.deepEqual(storedRows(stateDir), ['active-chat', 'gone-chat', 'kept-chat'], 'a removal keeps its grant, whether its window has ended or not')
+  assert.deepEqual(storedEdges(stateDir), ['gone-helper>active-chat', 'helper-a>gone-chat', 'helper-k>kept-chat', 'helper-o>active-chat'], 'and the edges of its helpers, and the edge of one that is itself a removal')
   const work = await realpath(tempDir('grant-removed-launch-work-'))
-  for (const helper of ['helper-a', 'helper-b']) {
-    await announced(desk, helper, work)
-    assert.deepEqual(await desk(helper), { grant: narrowed, source: 'carried', editable: true, pending: false, dims: {} }, `${helper}: held to what its parent held`)
+  await announced(desk, 'helper-a', work)
+  assert.deepEqual(await desk('helper-a'), seatView(narrowed, 'parent'), 'the helper of a removal whose window ended is held by it still')
+  await desk.host.call('session/resume', { runtime: FAKE_RUNTIME_ID, sessionId: sessionId('gone-chat'), options: { cwd: work } })
+  const reopened = await desk('gone-chat')
+  assert.equal(reopened.source, 'person')
+  assert.deepEqual(reopened.grant, narrowed, 'the removal reads its own row when it is opened again')
+  assert.deepEqual(await desk('helper-a'), seatView(narrowed, 'parent'))
+})
+
+test('a conversation that is deleted after it was removed and its window ended, whether or not it was opened again in between, leaves its helpers the limits it held: the delete is what forgets, and nothing before it does', async (t) => {
+  for (const how of ['while it is removed', 'after it was opened again'] as const) {
+    const { view, id, stateDir } = await withHelpers(t, (chat) => ({ rows: [[chat, JSON.stringify(narrowed)]], edges: [['helper-a', chat], ['helper-b', chat]] }), ['helper-a', 'helper-b'])
+    const chat = String(id)
+    await windowEnds(t, view, chat)
+    if (how === 'after it was opened again') await view.host.call('session/resume', { runtime: FAKE_RUNTIME_ID, sessionId: id })
+    assert.deepEqual(storedRows(stateDir), [chat], `${how}: its grant is stored until it is deleted`)
+    await deleteChat(view, chat)
+    assert.deepEqual(storedRows(stateDir), ['helper-a', 'helper-b'], `${how}: the delete forgets its grant, and the helpers it started hold what it held, as rows of their own`)
+    assert.deepEqual(storedEdges(stateDir), [], `${how}: and no edge is left on it`)
+    for (const helper of ['helper-a', 'helper-b']) {
+      assert.deepEqual(await view(helper), { grant: narrowed, source: 'carried', editable: true, pending: false, dims: {} }, `${how}: ${helper} is held to what its parent held`)
+      assert.deepEqual(gateTold(view, helper), { level: 'edit', hold: 'asked' }, `${how}: and so at the gate`)
+    }
   }
 })
 
-test('a desk started while a removal is still inside its Undo window keeps what the conversation stored: it can still be undone', async (t) => {
-  const stateDir = tempDir('grant-removed-inside-')
-  removedAt(stateDir, 'kept-chat', Date.now() - 1_000)
-  await deskWith(t, { stateDir, rows: [['kept-chat', JSON.stringify(narrowed)]], edges: [['helper-a', 'kept-chat']] })
-  assert.deepEqual(storedRows(stateDir), ['kept-chat'])
-  assert.deepEqual(storedEdges(stateDir), ['helper-a>kept-chat'])
+/** The settings events a window has been told of a conversation, in the order it was told them. */
+const settingsTold = (client: Client, id: string) =>
+  client.events.filter((event): event is Extract<AgentEvent, { type: 'session/settings' }> => event.type === 'session/settings' && event.sessionId === sessionId(id))
+
+test('a window that shows a helper is told the limits it is held to once the conversation it started under is deleted: they are the ones it was left, and their source is no longer its parent; a helper the desk holds no handle for has no window to tell', async (t) => {
+  const { view, id, work } = await withHelpers(t, (chat) => ({ rows: [[chat, JSON.stringify(narrowed)]], edges: [['helper-a', chat], ['helper-x', chat]] }), ['helper-a'])
+  // The helper is open on this desk, as one a window shows is: the desk holds a handle for it.
+  await view.host.call('session/resume', { runtime: FAKE_RUNTIME_ID, sessionId: sessionId('helper-a'), options: { cwd: work } })
+  const client = await Client.connect(view.server)
+  t.after(() => client.close())
+  assert.equal((await view('helper-a')).source, 'parent', 'held by its parent while it is there')
+  assert.equal((await view('helper-x')).source, 'parent', 'as is one the desk holds no handle for')
+  const before = settingsTold(client, 'helper-a').length
+  await deleteChat(view, String(id))
+  assert.deepEqual(await view('helper-x'), { grant: narrowed, source: 'carried', editable: false, pending: false, dims: {} }, 'a helper the desk holds no handle for is held to what it was left all the same')
+  await until(() => settingsTold(client, 'helper-a').length > before, 5_000, 'the window to be told what the helper is held to now')
+  assert.equal(settingsTold(client, 'helper-a').at(-1)?.settings.grant?.source, 'carried', 'it is held to what it was left')
+  assert.deepEqual(settingsTold(client, 'helper-a').at(-1)?.settings.grant?.grant, narrowed)
+  assert.equal(settingsTold(client, 'helper-x').length, 0, 'and a helper the desk holds no handle for has no window to tell')
 })
 
-test('a desk started after a removal\'s Undo window ended reads the Seats it keeps before it forgets: what a Seat\'s ledger line carries is left to the helpers recorded under it, and not lost to a ledger that was not read yet', async (t) => {
-  const stateDir = tempDir('grant-removed-ledger-')
-  removedAt(stateDir, 'seat-gone', Date.now() - 60_000)
-  const desk = await deskWith(t, { stateDir, seats: [ledgerSeat('seat-gone', { grant: narrowed })], edges: [['helper-s', 'seat-gone']] })
-  assert.deepEqual(storedRows(stateDir), ['helper-s'], 'the Seat\'s own conversation has nothing stored, and its helper has the limits the Seat held')
-  assert.deepEqual(storedEdges(stateDir), [])
-  const work = await realpath(tempDir('grant-removed-ledger-work-'))
-  await announced(desk, 'helper-s', work)
-  assert.deepEqual(await desk('helper-s'), { grant: narrowed, source: 'carried', editable: true, pending: false, dims: {} })
-  assert.deepEqual(gateTold(desk, 'helper-s'), { level: 'edit', hold: 'asked' })
-})
-
-test('a Seat the desk holds, once removed, is no longer in the registry when its Undo window ends, and the Seat\'s limits are read from its ledger line all the same: they are left to the helpers recorded under it', async (t) => {
-  t.after(() => t.mock.timers.reset())
-  const { view, id, work } = await secondRun(t, (chat) => ({ seats: [ledgerSeat(chat, { grant: narrowed })], edges: [['helper-s', chat]] }))
-  await announced(view, 'helper-s', work)
-  view.host.registry.seatAs(FAKE_RUNTIME_ID, id, { ...seatedAs, grant: narrowed, ceiling: { level: 'edit', hold: 'held' } })
-  assert.deepEqual(await view('helper-s'), seatView(narrowed, 'parent'), 'a helper under a Seat is held to what it was opened with')
-  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() })
-  await view.host.call('session/remove', { runtime: FAKE_RUNTIME_ID, sessionId: id, removed: true })
-  assert.equal(view.host.registry.get(FAKE_RUNTIME_ID, id), undefined, 'the registry holds a removal outside its lookups')
-  t.mock.timers.tick(8_000)
-  await new Promise((resolve) => setImmediate(resolve))
-  assert.deepEqual(storedRows(view.stateDir), ['helper-s'], 'the Seat has no row of its own, and its helper has the limits the Seat held')
-  assert.deepEqual(storedEdges(view.stateDir), [])
-  assert.deepEqual(await view('helper-s'), { grant: narrowed, source: 'carried', editable: true, pending: false, dims: {} })
-})
-
-test('a removed conversation that held nothing leaves its helpers the narrowest limits there are while a limit is stored elsewhere in the runtime, as they read while it was out of the registry, and nothing when none is stored anywhere', async (t) => {
-  t.after(() => t.mock.timers.reset())
-  for (const elsewhere of [true, false]) {
-    const { view, id, stateDir } = await withHelpers(t, (chat) => ({
-      rows: elsewhere ? [['other-chat', JSON.stringify(narrowed)]] : [],
-      edges: [['helper-a', chat]],
-    }), ['helper-a'])
-    t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() })
-    await view.host.call('session/remove', { runtime: FAKE_RUNTIME_ID, sessionId: id, removed: true })
-    assert.deepEqual(await view('helper-a'), elsewhere ? PENDING : NONE, `${elsewhere}: what its helper reads while it is out of the registry`)
-    t.mock.timers.tick(8_000)
-    await new Promise((resolve) => setImmediate(resolve))
-    assert.deepEqual(storedEdges(stateDir), [], `${elsewhere}: its edges are gone`)
-    assert.deepEqual(storedRows(stateDir), elsewhere ? ['helper-a', 'other-chat'] : [], `${elsewhere}: the narrowest limits are written for its helper where it read as pending, and no row where it read as none`)
-    t.mock.timers.reset()
-  }
-})
-
-test('a sweep that cannot find what a removal kept fails neither the launch nor the timer: what is left is found again by the next sweep', async (t) => {
-  t.after(() => t.mock.timers.reset())
-  const stateDir = tempDir('grant-sweep-blind-')
-  removedAt(stateDir, 'gone-chat', Date.now() - 60_000)
-  const find = t.mock.method(SessionIndex.prototype, 'expiredLimits', () => { throw new Error('the index cannot be read') })
-  const desk = await deskWith(t, { stateDir, rows: [['gone-chat', JSON.stringify(narrowed)]], edges: [['helper-a', 'gone-chat']] })
-  assert.ok(find.mock.callCount() > 0, 'the launch looked')
-  assert.deepEqual(storedRows(stateDir), ['gone-chat'], 'and found nothing to forget, and the desk is up')
-  assert.deepEqual(storedEdges(stateDir), ['helper-a>gone-chat'])
-  // The timer: a removal's window ends, and the sweep it starts looks too.
-  const work = await realpath(tempDir('grant-sweep-blind-work-'))
-  const chat = await desk.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
-  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() })
-  await desk.host.call('session/remove', { runtime: FAKE_RUNTIME_ID, sessionId: chat.id, removed: true })
-  const looked = find.mock.callCount()
-  assert.doesNotThrow(() => t.mock.timers.tick(8_000), 'a timer that fails would take the desk with it')
-  await new Promise((resolve) => setImmediate(resolve))
-  assert.ok(find.mock.callCount() > looked, 'the timer looked')
-  assert.deepEqual(storedRows(stateDir), ['gone-chat'])
-  await desk.host.call('session/grant', { runtime: FAKE_RUNTIME_ID, sessionId: chat.id })
-})
-
-test('a removal whose limits cannot be forgotten does not stop the removal after it from being forgotten, and what could not be is kept', async (t) => {
-  const stateDir = tempDir('grant-sweep-busy-')
-  removedAt(stateDir, 'aaa-gone', Date.now() - 60_000)
-  removedAt(stateDir, 'bbb-gone', Date.now() - 60_000)
-  const forgetOne = ConversationSegments.prototype.forget
-  let tried = 0
-  t.mock.method(ConversationSegments.prototype, 'forget', function (this: ConversationSegments, ...args: Parameters<ConversationSegments['forget']>) {
-    tried += 1
-    if (tried === 1) throw new Error('the store is busy')
-    return forgetOne.apply(this, args)
-  })
-  await deskWith(t, {
-    stateDir,
-    rows: [['aaa-gone', JSON.stringify(narrowed)], ['bbb-gone', JSON.stringify(narrowed)]],
-    edges: [['helper-a', 'aaa-gone'], ['helper-b', 'bbb-gone']],
-  })
-  assert.equal(tried, 2, 'both were tried')
-  assert.deepEqual(storedRows(stateDir), ['aaa-gone', 'helper-b'], 'the first was kept, and the second forgotten, and left its helper what it held')
-  assert.deepEqual(storedEdges(stateDir), ['helper-a>aaa-gone'])
-})
-
-test('a desk that could not read its Seat ledger or its flow runs forgets no limits, at launch or when a removal\'s window ends: a limit that is forgotten is gone, and one that is kept costs nothing', async (t) => {
-  t.after(() => t.mock.timers.reset())
-  for (const unread of ['ledger', 'flows'] as const) {
-    const failing = unread === 'ledger'
-      ? t.mock.method(EvidencePlane.prototype, 'load', async () => { throw new Error('the Seat ledger cannot be read') })
-      : t.mock.method(Flows.prototype, 'load', async () => { throw new Error('the flow runs cannot be read') })
-    const stateDir = tempDir(`grant-unread-${unread}-`)
-    removedAt(stateDir, 'gone-chat', Date.now() - 60_000)
-    const desk = await deskWith(t, { stateDir, rows: [['gone-chat', JSON.stringify(narrowed)]], edges: [['helper-a', 'gone-chat']] })
-    assert.ok(failing.mock.callCount() > 0, `${unread}: the desk tried to read it`)
-    assert.deepEqual(storedRows(stateDir), ['gone-chat'], `${unread}: a removal past its window is not forgotten at launch`)
-    assert.deepEqual(storedEdges(stateDir), ['helper-a>gone-chat'])
-    const work = await realpath(tempDir(`grant-unread-${unread}-work-`))
-    const chat = await desk.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
-    await desk.host.call('session/grant/set', { runtime: FAKE_RUNTIME_ID, sessionId: chat.id, grant: { ...NO_LIMITS, level: 'edit', write: [work] } })
-    t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() })
-    await desk.host.call('session/remove', { runtime: FAKE_RUNTIME_ID, sessionId: chat.id, removed: true })
-    t.mock.timers.tick(8_000)
-    await new Promise((resolve) => setImmediate(resolve))
-    assert.deepEqual(storedRows(stateDir), ['gone-chat', String(chat.id)].sort(), `${unread}: nor is one whose window ends while the desk runs`)
-    t.mock.timers.reset()
-    failing.mock.restore()
-  }
+test('a window that shows a helper is told it is held to nothing once what it was held to by its parent is not written down for it: a ceiling is not carried', async (t) => {
+  const { view, id, work } = await withHelpers(t, (chat) => ({ rows: [[chat, JSON.stringify(narrowed)]], edges: [['helper-c', chat]] }), ['helper-c'])
+  await view.host.call('session/resume', { runtime: FAKE_RUNTIME_ID, sessionId: sessionId('helper-c'), options: { cwd: work } })
+  const client = await Client.connect(view.server)
+  t.after(() => client.close())
+  await view.host.call('session/grant/set', { runtime: FAKE_RUNTIME_ID, sessionId: id, grant: null })
+  view.host.registry.seatAs(FAKE_RUNTIME_ID, id, { ...seatedAs, ceiling: { level: 'edit', hold: 'held' } })
+  assert.deepEqual(await view('helper-c'), seatView(grantOfCeiling('edit'), 'parent'), 'while it is there, its helper is held to its ceiling')
+  const before = settingsTold(client, 'helper-c').length
+  await deleteChat(view, String(id))
+  assert.deepEqual(await view('helper-c'), NONE, 'nothing was left to it')
+  await until(() => settingsTold(client, 'helper-c').length > before, 5_000, 'the window to be told the helper is held to nothing now')
+  assert.equal(settingsTold(client, 'helper-c').at(-1)?.settings.grant, undefined)
 })
 
 test('a deleted conversation stops making the conversations nobody placed pending; one that is only removed does not, because it can be opened again with its limits', async (t) => {
