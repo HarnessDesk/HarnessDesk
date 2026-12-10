@@ -30,7 +30,10 @@ describe('characters that pass for a plain one', () => {
     const after = renderToStaticMarkup(<DiffView diff={'@@ -1 +1 @@\n-# Lantern Drift — beta\n+# Lantern Drift - beta'} />)
     expect(after.match(/data-lookalike/g)).toHaveLength(1)
     expect(after.replace(/<!-- -->|<[^>]+>/g, '')).toContain('Lantern Drift - beta')
+    // Only a line the change touched is marked: prose that keeps its em
+    // dashes would otherwise be covered in outlines.
     const unchanged = renderToStaticMarkup(<DiffView diff={'@@ -1,2 +1,2 @@\n a — b\n-old\n+new'} />)
-    expect(unchanged).toContain('data-lookalike')
+    expect(unchanged).not.toContain('data-lookalike')
+    expect(unchanged.replace(/<!-- -->|<[^>]+>/g, '')).toContain('a — b')
   })
 })

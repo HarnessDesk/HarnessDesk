@@ -403,7 +403,7 @@ const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = tru
                   <span className={styles.marker}>
                     {line.kind === 'add' ? '+' : line.kind === 'remove' ? '−' : ''}
                   </span>
-                  {line.words ? line.words.map((part, index) => part.changed
+                  {line.kind !== 'add' && line.kind !== 'remove' ? line.text : line.words ? line.words.map((part, index) => part.changed
                     ? <span key={index} data-changed-word="" className={styles.word}><Marked text={part.text} /></span>
                     : <Marked key={index} text={part.text} />) : <Marked text={line.text} />}
                 </td>
