@@ -8,6 +8,7 @@ import styles from './DiffView.module.css'
 import { DiffOptions, useDiffPreferences } from './DiffOptions'
 import { DiffFilesView } from './DiffFilesView'
 import { quoteDiffLines } from './quote'
+import { lookalikeParts } from './lookalikes'
 import { useOptionalStore } from '../state/context'
 import { isSilenced, type NoticeIdentity } from '../lib/notice-policy'
 import type { DiffPrefs } from './diff-prefs'
@@ -403,8 +404,8 @@ const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = tru
                     {line.kind === 'add' ? '+' : line.kind === 'remove' ? '−' : ''}
                   </span>
                   {line.words ? line.words.map((part, index) => part.changed
-                    ? <span key={index} data-changed-word="" className={styles.word}>{part.text}</span>
-                    : part.text) : line.text}
+                    ? <span key={index} data-changed-word="" className={styles.word}><Marked text={part.text} /></span>
+                    : <Marked key={index} text={part.text} />) : <Marked text={line.text} />}
                 </td>
               </tr>
             ))}
@@ -423,6 +424,19 @@ const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = tru
   )
 }
 
+
+/**
+ * A line's text with each character that passes for a plain one marked and
+ * named on hover: an em dash and a hyphen are one cell each in a code face,
+ * and a dash-to-hyphen edit was invisible in the diff (`./lookalikes`).
+ */
+const Marked = ({ text }: { readonly text: string }) => (
+  <>
+    {lookalikeParts(text).map((part, index) => typeof part === 'string'
+      ? part
+      : <span key={index} data-lookalike="" className={styles.lookalike} title={part.name}>{part.char}</span>)}
+  </>
+)
 
 /** Aggregate payloads use the same file controls as the Changes inspector. */
 export const DiffView = (props: DiffViewProps) => {
