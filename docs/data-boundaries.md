@@ -183,7 +183,8 @@ A conversation it reads carries the name of the model the session is on, as
 the session's own list names it.
 While a conversation is working, a phone with Read is also told which
 conversation moved (its id, at most once a second for each, never a word of
-it), so the one it has open is read again as steps and output arrive.
+it), so the one it has open is read again as steps and output arrive. Only
+the person's own conversations, the ones the phone can open, are named.
 Command output tails are limited to 40 lines, 300 characters per line and 8 KB
 per step. Diff hunks carry at most 400 lines per file and 1,500 per turn,
 300 characters per line; totals remain complete. Both are scrubbed like

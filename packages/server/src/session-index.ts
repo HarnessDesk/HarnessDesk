@@ -600,6 +600,13 @@ export class SessionIndex {
     return new Set(this.#db.prepare('SELECT id FROM sessions WHERE runtime=?').all(runtime).map(row => row.id as SessionId))
   }
 
+  /** The opening of a row that has neither a title nor an opening; any other row is left as it is. */
+  fillOpening(runtime: RuntimeId, id: SessionId, opening: string): void {
+    const result = this.#db.prepare('UPDATE sessions SET preview=? WHERE runtime=? AND id=? AND title IS NULL AND preview IS NULL AND removed_at IS NULL')
+      .run(opening, runtime, id)
+    if (result.changes) this.#notify(runtime, id, false)
+  }
+
   setTitle(runtime: RuntimeId, id: SessionId, title: string | null): void {
     this.#transaction(() => {
       if (!this.#row(runtime, id)) this.#saveFacts(runtime, id, { title })

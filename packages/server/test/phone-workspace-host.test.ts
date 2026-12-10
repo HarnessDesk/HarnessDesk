@@ -207,6 +207,28 @@ test('a session started here keeps its opening-message name on the phone after i
   assert.equal(await listed(true), expected, 'and so does the archive')
 })
 
+test('a row kept without an opening gets one the first time its body is read', async t => {
+  const { host, root, runtime, state } = await desk(t)
+  await state.setPreferences({ chatsFolder: join(root, 'chats') })
+  runtime.onSend = live => live.finish()
+  const expected = 'List the files in this project.'
+  const created = await host.call('workspace/session/start', { text: expected })
+  const id = sessionId(created.id.slice(created.id.indexOf(':') + 1))
+  await host.call('session/close', { runtime: runtime.info.id, sessionId: id })
+  // As a desk before this one left it: the row has no title and no opening.
+  const db = new DatabaseSync(join(root, 'sessions.sqlite'))
+  db.prepare('UPDATE sessions SET preview=NULL WHERE id=?').run(id)
+  db.close()
+  const listed = async () => (await host.call('workspace/sessions/list', {})).items.find(item => item.id === created.id)?.title
+  assert.equal(await listed(), 'Untitled')
+  assert.equal((await host.call('workspace/thread/read', { id: created.id })).title, expected)
+  assert.equal(await listed(), expected, 'reading the conversation filled the row')
+  // A row with a name of its own is never touched.
+  await host.call('session/setTitle', { runtime: runtime.info.id, sessionId: id, title: 'Chosen title' })
+  await host.call('workspace/thread/read', { id: created.id })
+  assert.equal((await host.call('session/index', {})).data.find(row => row.id === id)?.title, 'Chosen title')
+})
+
 test('phone project selection accepts a known displayed name and refuses unknown or ambiguous names', async t => {
   const { host, root, runtime, state } = await desk(t)
   const project = join(root, 'acme-api')

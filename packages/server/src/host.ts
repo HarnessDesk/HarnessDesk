@@ -4594,7 +4594,8 @@ export class Host {
       // Off goes first, so a phone link that fails to close cannot leave the poll running.
       if (enabled) {
         this.#mobileService ??= await startPhoneLink(this, this.#logger,
-          { ...this.options.phoneLink, name: () => this.#harnessDeskAccount.deskName(), home: this.#state.directory, account: this.phoneRelayAccount(), available: () => !this.#disposed && !this.#features.read().problem })
+          { ...this.options.phoneLink, name: () => this.#harnessDeskAccount.deskName(), home: this.#state.directory, account: this.phoneRelayAccount(), available: () => !this.#disposed && !this.#features.read().problem,
+            threadVisible: (runtime, id) => this.#sessionIndex.isOwn(runtimeId(runtime), makeSessionId(id), true) })
         this.#harnessDeskAccount.watchPhones(true)
       } else { this.#harnessDeskAccount.watchPhones(false); await this.#mobileService?.close(); this.#mobileService = null }
       return
@@ -11058,7 +11059,9 @@ export class Host {
       }
       if (pending) this.#clearSettledHistoryPending(pending)
       try {
-        return await this.#readTranscriptUntracked(runtime, id, allowReopen, admitCwd, check)
+        const read = await this.#readTranscriptUntracked(runtime, id, allowReopen, admitCwd, check)
+        this.#backfillOpening(read)
+        return read
       } catch (error) {
         check()
         // Only a refused persistence operation permits this projection. Runtime,
@@ -11072,6 +11075,19 @@ export class Host {
       }
     }
     finally { finishHistoryRead(); finishRead() }
+  }
+
+  /**
+   * A row written before the index kept openings has neither a title nor an opening, and every list that reads it
+   * calls it untitled. The first whole body read for it (the window opening it, a phone reading it) fills the opening
+   * in; a row that has either is left as it is.
+   */
+  #backfillOpening(session: Session): void {
+    if (!session.itemsLoaded || session.partialHistory) return
+    const row = this.#sessionIndex.get(session.runtime, session.id)
+    if (!row || row.title || row.preview) return
+    const opening = (session.preview ?? firstAsk(session))?.slice(0, 120)
+    if (opening) this.#sessionIndex.fillOpening(session.runtime, session.id, opening)
   }
 
   /** Check a silent read against the exact retained body before it can be saved. */
@@ -14990,6 +15006,7 @@ export class Host {
             ? await this.#pendingTranscriptView(held) : held.session
           : await this.#readTranscript(this.#runtime({ runtime }), id, false, admitCwd)
         if (!this.#sessionIndex.isOwn(runtime, id, true)) throw new Error('That is not a session this desk can show.')
+        this.#backfillOpening(session)
         const protectedBase = this.#protectedReadBases.get(session)
         if (protectedBase) return this.#holdProtectedRead(session, protectedBase)
         return session

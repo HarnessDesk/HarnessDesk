@@ -140,6 +140,11 @@ export interface PhoneLinkOptions {
   readonly workspaceDelayMs?: number
   /** The least time between two `thread` events for one conversation. */
   readonly threadIntervalMs?: number
+  /**
+   * Whether a phone can read this conversation (one of the person's own, as `workspace/thread/read` admits). A
+   * `thread` event is published only for those; with no answer given, for none.
+   */
+  readonly threadVisible?: (runtime: string, sessionId: string) => boolean
   /** The desk's HarnessDesk account. With it, phones away from this network reach the desk through the relay. */
   readonly account?: PhoneRelayAccount
   /** For tests. */
@@ -323,7 +328,10 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
   const detach = host.addBroadcaster((notification: WireNotification) => {
     if (notification.method === 'event' && THREAD_EVENTS.has(notification.params.event.type)) {
       const event = notification.params.event as { readonly sessionId?: unknown }
-      if (typeof event.sessionId === 'string') threadMoved(`${notification.params.runtime}:${event.sessionId}`)
+      // Only a conversation the phone can open is named: nothing is said of a Team's seat or the desk's own helpers.
+      if (typeof event.sessionId === 'string' && options.threadVisible?.(notification.params.runtime, event.sessionId) === true) {
+        threadMoved(`${notification.params.runtime}:${event.sessionId}`)
+      }
     }
     if (push) {
       if (notification.method === 'event') push.noteEvent(notification.params.runtime, notification.params.event)

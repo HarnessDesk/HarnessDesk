@@ -123,7 +123,8 @@ const door = async (chooseModel = false, canDelete = false) => {
     addBroadcaster: (listener: (notification: WireNotification) => void) => { broadcasters.add(listener); return () => { broadcasters.delete(listener) } },
     attachPhoneLink: (control: PhoneLinkControl) => { attached = control },
   }
-  const running = await startPhoneLink(host as never, new Logger('test', { console: false }), { home, host: '127.0.0.1', includeLoopback: true, name: 'Test desk', workspaceDelayMs: DELAY, threadIntervalMs: DELAY * 2 })
+  const running = await startPhoneLink(host as never, new Logger('test', { console: false }), { home, host: '127.0.0.1', includeLoopback: true, name: 'Test desk', workspaceDelayMs: DELAY, threadIntervalMs: DELAY * 2,
+    threadVisible: (runtime, id) => runtime === RT && (id === SID || id === 'second') })
   const pair = async (tiers?: readonly PhoneTier[]) => {
     const code = await running.control.pairing()
     const phone = await PhoneSim.fromCode(code.url)
@@ -170,10 +171,13 @@ test('a working conversation tells the phone it moved, at once and then at most 
     assert.equal(phone.inbox.filter(moved).length, 1)
     assert.deepEqual(leaks(phone.inbox.filter(moved)), [])
     // Another conversation is counted on its own, and what the snapshot already reports stays the snapshot's.
-    d.emit(item('item/started', 'other'))
+    d.emit(item('item/started', 'second'))
     d.emit({ method: 'event', params: { runtime: RT, event: { type: 'usage/updated', sessionId: SID, usage: {} } } })
+    // A conversation the phone cannot open (a Team's seat, a helper) is never named.
+    d.emit(item('item/started', 'seat'))
+    d.emit({ method: 'event', params: { runtime: 'other', event: { type: 'item/started', sessionId: SID, turnId: 't1' } } })
     await d.settle()
-    assert.deepEqual(phone.inbox.filter(moved).map((m: any) => m.data.id), [KEY, `${RT}:other`])
+    assert.deepEqual(phone.inbox.filter(moved).map((m: any) => m.data.id), [KEY, `${RT}:second`])
     assert.equal(phone.inbox.filter(isSnapshot).length, 0, 'a step rebuilds no snapshot')
     phone.close()
   } finally { await d.done() }
