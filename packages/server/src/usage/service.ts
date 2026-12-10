@@ -7,6 +7,7 @@ import {
   hasReading,
   isLaneKnown,
   markResetSinceRead,
+  resetSinceRead,
   usageIsFresh,
   type AgentRuntime,
   type AccountActivity,
@@ -64,6 +65,12 @@ export interface UsageServiceOptions {
   readonly runtimes: () => readonly AgentRuntime[]
   /** Protect a live reading across its history check without waking the runtime or extending its idle deadline. */
   readonly withRuntimeRead?: (runtime: AgentRuntime, read: () => Promise<UsageReport | null>) => Promise<UsageReport | null>
+  /**
+   * Start a resting runtime and hold it as activity while `read` runs. Used only to replace a reading that is out of
+   * date (`RECHECK_MS`, or a window refilled since): an agent that answers usage only while it runs would otherwise
+   * keep its last reading for as long as nobody opens a conversation with it. Without it, no read wakes anything.
+   */
+  readonly wakeRuntime?: (runtime: AgentRuntime, read: () => Promise<UsageReport | null>) => Promise<UsageReport | null>
   /** Meters bound to a runtime id by the registry, or inferred at bootstrap. */
   readonly meters: ReadonlyMap<RuntimeId, UsageMeter>
   readonly spend?: SpendSource | null
@@ -92,6 +99,12 @@ export interface UsageServiceOptions {
 }
 
 const DEFAULT_STALE_AFTER_MS = 5 * 60_000
+/** A reading older than this is asked again on its own, waking its agent if it rests; so is one whose window refilled. */
+const RECHECK_MS = 60 * 60_000
+/** At most one wake per agent in this long, whatever asks; an explicit refresh is the person's and is not held back. */
+const WAKE_FLOOR_MS = 15 * 60_000
+/** The words a refresh that came back with nothing newer is said in: the figures shown are then the old ones. */
+const NO_NEWER_READING = 'no newer reading came back from the agent'
 
 const sameTurns = (left: UsageReport['turns'], right: UsageReport['turns']): boolean =>
   (!left && !right) || Boolean(left && right &&
@@ -138,6 +151,9 @@ export class UsageService {
   readonly #readFailed = new Set<RuntimeId>()
   readonly #meterDenied = new Set<RuntimeId>()
   readonly #invalidations = new Map<RuntimeId, ReturnType<typeof setTimeout>>()
+  /** One timer per metered agent: when its reading goes out of date, it is asked again without anyone looking. */
+  readonly #rechecks = new Map<RuntimeId, ReturnType<typeof setTimeout>>()
+  readonly #lastWake = new Map<RuntimeId, number>()
   /** true: ingest the file only; false: activity also asks the live source. Activity wins when coalesced. */
   readonly #dirty = new Map<RuntimeId, boolean>()
   #disposed = false
@@ -346,6 +362,8 @@ export class UsageService {
     this.#watchers.length = 0
     for (const timer of this.#invalidations.values()) clearTimeout(timer)
     this.#invalidations.clear()
+    for (const timer of this.#rechecks.values()) clearTimeout(timer)
+    this.#rechecks.clear()
     this.#dirty.clear()
     this.#credentialChanges.clear()
   }
@@ -390,10 +408,10 @@ export class UsageService {
     this.#invalidations.set(id, timer)
   }
 
-  async #reportFor(runtime: AgentRuntime, reason: 'poll' | 'ledger' | 'refresh' = 'poll', invalidated = false, fileOnly = false): Promise<UsageReport | null> {
+  async #reportFor(runtime: AgentRuntime, reason: 'poll' | 'ledger' | 'refresh' | 'recheck' = 'poll', invalidated = false, fileOnly = false): Promise<UsageReport | null> {
     const id = runtime.info.id
     if (!this.#canReport(id)) return null
-    const force = reason !== 'poll'
+    const force = reason === 'ledger' || reason === 'refresh'
     const explicit = reason === 'refresh'
     const cached = this.#cache.get(id)
     const running = this.#inFlight.get(id)
@@ -408,6 +426,17 @@ export class UsageService {
     if (!force && !invalidated && cached && !cached.error && usageIsFresh(cached, this.#now())) return cached
     this.#dirty.delete(id)
     if (!fileOnly) this.#credentialChanges.delete(id)
+    // Out of date (a window refilled since, or older than RECHECK_MS): ask for a current reading, waking a resting agent
+    // that answers only while it runs. The person's own refresh always asks; nothing else wakes an agent more than once
+    // in WAKE_FLOOR_MS.
+    const now = this.#now()
+    const outOfDate = cached !== undefined && !usageIsFresh(cached, now) &&
+      (resetSinceRead(cached, now) || cached.fetchedAt <= 0 || now - cached.fetchedAt >= RECHECK_MS)
+    const refresh = !fileOnly && runtime.info.capabilities.metered && (explicit ||
+      (reason !== 'ledger' && (outOfDate || (reason === 'recheck' && cached === undefined)) && now - (this.#lastWake.get(id) ?? Number.NEGATIVE_INFINITY) >= WAKE_FLOOR_MS))
+    const state = runtime.health().state
+    const waking = refresh && this.#options.wakeRuntime !== undefined && (state === 'idle' || state === 'ready')
+    if (refresh) this.#lastWake.set(id, now)
     const pending = this.#invalidations.get(id)
     if (pending) { clearTimeout(pending); this.#invalidations.delete(id) }
 
@@ -419,10 +448,11 @@ export class UsageService {
     let historyToken: string | null = null
     const first = !this.#asked.has(id)
     const build = () => this.#history && this.#options.historyAllowed?.(id) !== false
-      ? this.#history.begin(id, historyAllowed).then(token => { historyToken = token; return historyAllowed() ? this.#build(runtime, fileOnly, explicit) : null })
-      : this.#build(runtime, fileOnly, explicit)
+      ? this.#history.begin(id, historyAllowed).then(token => { historyToken = token; return historyAllowed() ? this.#build(runtime, fileOnly, explicit, refresh) : null })
+      : this.#build(runtime, fileOnly, explicit, refresh)
     const needsRuntime = !fileOnly && (runtime.info.capabilities.metered || runtime.getAccountActivity)
-    const building = needsRuntime && this.#options.withRuntimeRead ? this.#options.withRuntimeRead(runtime, build) : build()
+    const building = needsRuntime && waking ? this.#options.wakeRuntime!(runtime, build)
+      : needsRuntime && this.#options.withRuntimeRead ? this.#options.withRuntimeRead(runtime, build) : build()
     const work = building
       .catch((cause: unknown) => this.#failed(id, cause))
       .then(async (report) => {
@@ -455,6 +485,7 @@ export class UsageService {
           reached: null, source: RUNTIME_SOURCE, fetchedAt: this.#now(), staleAfterMs: DEFAULT_STALE_AFTER_MS, error: { message: 'Usage refresh failed.' } } : null)
         if (!report && visible) this.#historicalShell.set(id, visible)
         if (visible && this.#historical.has(id) && !this.#disposed) this.#options.onReport(this.#display(visible))
+        this.#scheduleRecheck(id, visible)
         return visible
       })
       .finally(() => {
@@ -463,6 +494,32 @@ export class UsageService {
       })
     this.#inFlight.set(id, { report: work, explicit })
     return work
+  }
+
+  /**
+   * The next time this agent's reading goes out of date — a minute after its next window refills, or RECHECK_MS from
+   * now — it is asked again with nobody looking (`'recheck'`), so a desk left running keeps its readings current on
+   * its own. One timer per agent, replaced by every read; only a host that can wake an agent (`wakeRuntime`) keeps one.
+   */
+  #scheduleRecheck(id: RuntimeId, report: UsageReport | null): void {
+    const previous = this.#rechecks.get(id)
+    if (previous) clearTimeout(previous)
+    this.#rechecks.delete(id)
+    if (this.#disposed || !this.#options.wakeRuntime) return
+    if (!this.#options.runtimes().find(entry => entry.info.id === id)?.info.capabilities.metered) return
+    const now = this.#now()
+    const refills = (report?.lanes ?? []).flatMap(lane =>
+      lane.placeholder !== true && lane.resetsAt !== null && lane.resetsAt > now ? [lane.resetsAt + 60_000] : [])
+    const due = Math.min(now + RECHECK_MS, ...refills)
+    const timer = setTimeout(() => {
+      this.#rechecks.delete(id)
+      const runtime = this.#options.runtimes().find(entry => entry.info.id === id)
+      if (!runtime || this.#disposed) return
+      void this.#reportFor(runtime, 'recheck')
+        .then(next => { if (!this.#rechecks.has(id)) this.#scheduleRecheck(id, next) }, () => { if (!this.#rechecks.has(id)) this.#scheduleRecheck(id, null) })
+    }, Math.max(60_000, due - now))
+    timer.unref()
+    this.#rechecks.set(id, timer)
   }
 
   /**
@@ -492,7 +549,7 @@ export class UsageService {
     return report
   }
 
-  async #build(runtime: AgentRuntime, fileOnly: boolean, explicit: boolean): Promise<UsageReport | null> {
+  async #build(runtime: AgentRuntime, fileOnly: boolean, explicit: boolean, refresh = false): Promise<UsageReport | null> {
     const id = runtime.info.id
     const meter = this.#options.meters.get(id) ?? null
     const spend = this.#options.spend?.spendFor(id) ?? null
@@ -519,12 +576,14 @@ export class UsageService {
     // Another sign-in's source failing, kept apart from the agent's own error.
     let unverifiedFailure: string | null = null
     let meterAllowed = !this.#meterDenied.has(id)
+    // The live source's own failure, kept apart: a file read below may clear `error`, but an old file is not recovery.
+    let liveError: UsageReport['error'] = null
 
     // The runtime first: it is the only source that can be live.
     if (!fileOnly && (runtime.info.capabilities.metered || runtime.getAccountActivity)) {
       const [limitsResult, activityResult] = await Promise.all([
         runtime.info.capabilities.metered
-          ? Promise.resolve().then(() => runtime.getRateLimits())
+          ? Promise.resolve().then(() => refresh ? runtime.getRateLimits({ refresh: true }) : runtime.getRateLimits())
             .then((limits) => ({ limits }), (cause: unknown) => ({ error: cause }))
           : Promise.resolve({ limits: null as RateLimits | null }),
         runtime.getAccountActivity
@@ -536,6 +595,7 @@ export class UsageService {
         this.#readFailed.add(id)
         const cause = limitsResult.error
         error = { message: cause instanceof Error ? cause.message : String(cause), ...(signInStands ? { needsSignIn: true } : {}) }
+        liveError = error
       } else {
         const limits = limitsResult.limits
         // A successful check with no live reading retires old exclusion evidence. File-only ingestion and a
@@ -647,6 +707,14 @@ export class UsageService {
     }
 
     await take(meter)
+
+    // A refresh that failed, or that was asked for and came back with nothing newer, leaves the figures it has out of
+    // date: say so beside them ("Couldn't read usage: …") rather than show the old number as if it were the answer.
+    if (error === null && unverified === null && (lanes.length > 0 || credits) &&
+        !usageIsFresh({ fetchedAt, staleAfterMs, lanes }, this.#now())) {
+      if (liveError) error = liveError
+      else if (refresh && fetchedAt > 0) error = { message: NO_NEWER_READING, ...(signInStands ? { needsSignIn: true } : {}) }
+    }
 
     // Another sign-in's source failing keeps its last figures with the failure
     // on them, and leaves the agent's own standing — and its error — alone.

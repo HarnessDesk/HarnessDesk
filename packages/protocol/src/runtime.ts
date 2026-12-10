@@ -1322,7 +1322,12 @@ export interface AgentRuntime {
    */
   submitLoginCode?(loginId: string, code: string): Promise<void>
   logout?(): Promise<void>
-  getRateLimits(): Promise<RateLimits | null>
+  /**
+   * The account's quota windows. `refresh` is the desk asking for a current reading because the one it holds is out of
+   * date: an agent that answers only from an open conversation may open its silent draft to answer (never a model
+   * turn). Without it, a read uses only what is already open.
+   */
+  getRateLimits(options?: { readonly refresh?: boolean }): Promise<RateLimits | null>
   /** Account-wide usage across machines; unavailable runtimes omit this advisory source. */
   getAccountActivity?(): Promise<AccountActivity | null>
 

@@ -14,7 +14,12 @@ The owner's phone said **97% left · Ready · Read Dec 2** for Claude on Dec 9. 
 - **The host decides, the surfaces read.** The renderer and the phone never compare a reset with a read time themselves; the cache keeps the reading as read and the mark is applied as it leaves. Rejected: a rule in each surface (three clocks that can disagree), and dropping the lanes (the Lead and the detail still need the window and its reset).
 - **Only the refilled lanes lose their figure.** A monthly lane still inside its cycle is still a fact; the standing is Unknown because the account's own windows no longer agree on a moment.
 
-**Rule:** no surface shows a percentage for a lane whose window reset after it was read; the host marks it.
+The same reading had not moved for a week because nothing asked a source that could move it. Claude Code's bridge answers `_harnessdesk/usage/read` only from a live query (an open conversation), and the runtime rests when no conversation is open; the file fallback is Claude Code's own `cachedUsageUtilization`, which only the CLI rewrites. Its account file is rewritten often, so the watcher kept re-ingesting the Dec 2 figures, without an error. Now:
+
+- **An out-of-date reading is asked again, on a clock of its own.** A reading an hour old, or one whose window has refilled, is re-read with `getRateLimits({ refresh: true })`; the host may start a resting agent for it (`wakeRuntime`, counted as activity, so the quiet interval stops it again), and the ACP adapter answers through its silent draft when no conversation is open — the catalogue's probe, never a model turn. One unref'd timer per metered agent fires a minute after its next reset or an hour on, whichever is first. Nothing but the person's own refresh wakes an agent more than once in 15 minutes. This revises "no permanent host poller" (2026-11-14) at the owner's request: the timer follows the reading's own clock, not an interval.
+- **An old number is never the answer to a refresh.** A live read that fails is no longer cleared by an old file read beside it, and a refresh that brings nothing newer says so; both reach the card as "Couldn't read usage: …" beside the old figures, and back off like any failure.
+
+**Rule:** no surface shows a percentage for a lane whose window reset after it was read; the host marks it, and asks again.
 
 ## Fork falls back to a transcript hand-off, not a refusal — 2026-12-06
 

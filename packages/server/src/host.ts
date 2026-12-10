@@ -3363,6 +3363,12 @@ export class Host {
     this.#usage ??= new UsageService({
       runtimes: () => this.#meteredRuntimes(),
       withRuntimeRead: (runtime, read) => this.#withRuntimeRead(runtime, read),
+      // An out-of-date reading may wake a resting agent once to ask again; it is activity like any read that starts
+      // the agent, so the quiet interval puts it back to rest afterwards.
+      wakeRuntime: (runtime, read) => this.#withRuntimeActivity(runtime, async () => {
+        await this.#ensureStarted(runtime)
+        return read()
+      }),
       meters: this.#meters,
       historyPath: join(this.#state.directory, 'usage-last-observation.json'),
       historyAllowed: id => this.#meteredRuntimes().some(runtime => runtime.info.id === id),

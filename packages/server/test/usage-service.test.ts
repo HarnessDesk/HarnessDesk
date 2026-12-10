@@ -1338,3 +1338,86 @@ test('a reading whose window refilled since it was read leaves the host marked, 
   assert.equal(after?.fetchedAt, read, 'the read time stays the source\'s own')
   assert.equal(usage.cached(METERED)?.stale, 'reset', 'every decider reads the same mark')
 })
+
+test('an out-of-date reading wakes a resting agent once to ask again, and a refresh that brings nothing newer says so (owner, 2026-12-09)', async t => {
+  const HOUR = 3_600_000
+  let now = 1_000 * HOUR
+  let state: 'idle' | 'ready' = 'idle'
+  let live: number | null = null
+  const asked: (boolean | undefined)[] = []
+  const woken: RuntimeId[] = []
+  const agent = { ...runtime(METERED),
+    info: { id: METERED, name: 'metered', capabilities: { metered: true }, presentation: { name: 'metered' } },
+    health: () => ({ state }),
+    getRateLimits: async (options?: { refresh?: boolean }) => {
+      asked.push(options?.refresh)
+      if (state !== 'ready' || live === null) return null
+      return { lanes: [{ id: 'weekly', label: 'Weekly', usedPercent: live, windowMinutes: 10_080, resetsAt: now + 48 * HOUR }], fetchedAt: now, staleAfterMs: 120_000 }
+    },
+  } as unknown as AgentRuntime
+  // The agent's own cache, last written two hours ago.
+  const usage = new UsageService({ runtimes: () => [agent], now: () => now, onReport: () => {},
+    meters: new Map([[METERED, { ...meter, read: async () => ({ ...(await meter.read())!, fetchedAt: 998 * HOUR, staleAfterMs: 120_000,
+      lanes: [{ id: 'weekly', label: 'Weekly', usedPercent: 3, windowMinutes: 10_080, resetsAt: now + 24 * HOUR }] }) }]]),
+    wakeRuntime: async (runtime, read) => { woken.push(runtime.info.id); state = 'ready'; return read() } })
+  t.after(() => usage.dispose())
+
+  // First read: nothing cached, so nothing to call out of date; the old file stands and is not woken for.
+  const [first] = await usage.reports()
+  assert.equal(first?.lanes[0]?.usedPercent, 3)
+  assert.deepEqual(woken, [])
+
+  // A minute later the reading is two hours old: the agent is woken and asked to refresh; it has nothing newer.
+  now += 61_000
+  const [second] = await usage.reports()
+  assert.deepEqual(woken, [METERED])
+  assert.equal(asked.at(-1), true)
+  assert.equal(second?.lanes[0]?.usedPercent, 3, 'the old figures stay, with when they were read')
+  assert.equal(second?.error?.message, 'no newer reading came back from the agent', 'never silently')
+
+  // Within the wake floor nothing wakes it again, however often a surface asks.
+  now += 5 * 60_000
+  await usage.reports()
+  assert.equal(woken.length, 1)
+
+  // Past the floor the agent answers live, and the error goes.
+  now += 15 * 60_000
+  live = 40
+  state = 'idle'
+  const [third] = await usage.reports()
+  assert.equal(woken.length, 2)
+  assert.equal(third?.lanes[0]?.usedPercent, 40)
+  assert.equal(third?.error, null)
+})
+
+test('a live read that fails is not cleared by an old file read beside it (owner, 2026-12-09)', async t => {
+  const agent = { ...runtime(METERED),
+    info: { id: METERED, name: 'metered', capabilities: { metered: true }, presentation: { name: 'metered' } },
+    getRateLimits: async () => { throw new Error('Could not refresh usage from the running agent.') },
+  } as unknown as AgentRuntime
+  const usage = new UsageService({ runtimes: () => [agent], now: () => 10_000_000, onReport: () => {},
+    meters: new Map([[METERED, meter]]) })
+  t.after(() => usage.dispose())
+  const [report] = await usage.reports()
+  assert.equal(report?.lanes[0]?.usedPercent, 40)
+  assert.equal(report?.error?.message, 'Could not refresh usage from the running agent.')
+})
+
+test('a host that can wake agents rechecks a metered reading on its own after its window refills (owner, 2026-12-09)', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let now = 1_000_000
+  let calls = 0
+  const agent = { ...runtime(METERED),
+    info: { id: METERED, name: 'metered', capabilities: { metered: true }, presentation: { name: 'metered' } },
+    getRateLimits: async () => { calls++; return { lanes: [{ id: 'session', label: 'Session', usedPercent: 10, windowMinutes: 300, resetsAt: now + 10 * 60_000 }], fetchedAt: now, staleAfterMs: 120_000 } },
+  } as unknown as AgentRuntime
+  const usage = new UsageService({ runtimes: () => [agent], now: () => now, onReport: () => {}, meters: new Map(),
+    wakeRuntime: async (_runtime, read) => read() })
+  t.after(() => usage.dispose())
+  await usage.reports()
+  assert.equal(calls, 1)
+  now += 11 * 60_000
+  t.mock.timers.tick(11 * 60_000)
+  for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve))
+  assert.equal(calls, 2, 'asked again a minute after the window refilled, with no surface open')
+})

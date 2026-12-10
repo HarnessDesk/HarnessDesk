@@ -2822,12 +2822,23 @@ export class AcpRuntime implements AgentRuntime {
     }
   }
 
-  async getRateLimits(): Promise<RateLimits | null> {
+  async getRateLimits(options?: { readonly refresh?: boolean }): Promise<RateLimits | null> {
     if (!this.info.capabilities.metered || this.#health.state !== 'ready') return null
+    const ask = async () => usageLimits(await this.#connection.request(ACP_USAGE_READ, {}, 10_000))
+    let limits: RateLimits | null
     try {
-      return usageLimits(await this.#connection.request(ACP_USAGE_READ, {}, 10_000))
+      limits = await ask()
     } catch {
       throw new Error('Could not refresh usage from the running agent.')
+    }
+    // An agent that answers usage only from an open conversation says nothing while none is open, and the desk's
+    // last reading then never moves (the owner's Claude reading stood at Dec 2 for a week). Asked to refresh, the
+    // silent draft is that open conversation: it is opened, asked, and reaped like any catalogue read.
+    if (limits !== null || options?.refresh !== true) return limits
+    try {
+      return await this.#useProbe(undefined, ask)
+    } catch {
+      throw new Error('Could not open the agent to read its usage.')
     }
   }
 
