@@ -1,7 +1,7 @@
 import { act, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
-import { LEAD_CONTROL_REFUSALS, LEAD_LIMITS, type LeadWindowProjection } from '@harnessdesk/protocol'
+import { LEAD_CONTROL_REFUSALS, LEAD_LIMITS, leadRequestFailure, type LeadWindowProjection } from '@harnessdesk/protocol'
 import { AppStore } from '../state/store'
 import { StoreProvider } from '../state/context'
 import { previewStore } from '../preview/harness'
@@ -125,6 +125,61 @@ it.each([
   expect(box.textContent?.includes('desk log')).toBe(log)
   // Only the instructions refusal blames the instructions, memory or rules.
   expect(box.textContent?.includes('memory or rules')).toBe(waitReason === 'lead-request-withheld')
+})
+// A failed request used to read "The request was interrupted" whatever went wrong. Each cause is now its own sentence.
+it.each([
+  ['lead-request-key-missing', 'Dex has no model key, so nothing was sent. Add a model key in Settings › Lead.'],
+  ['lead-request-key-unreadable', "This computer can't read the saved model key, so nothing was sent. Enter it again in Settings › Lead."],
+  ['lead-request-key-refused', 'The model service refused the saved model key, so nothing was spent. Enter a working key in Settings › Lead.'],
+] as const)('says %s, offers Lead settings as the fix, and never Resume', async (waitReason, words) => {
+  const base = leadProjection(), { box } = await mount({ ...base, wayOut: null, waitReason, failure: leadRequestFailure(waitReason, 'Dex')!, thread: { ...base.thread, state: 'waiting-for-user' } })
+  expect(box.textContent).toContain(words)
+  expect(box.textContent).not.toContain('was interrupted')
+  expect(button('Resume')).toBeUndefined()
+  // The action is the fix: it opens Settings › Lead, where the key row is.
+  await act(async () => button('Open Lead settings').click())
+  expect([...document.querySelectorAll('[data-slot="row"]')].some(row => row.textContent?.startsWith('Key'))).toBe(true)
+})
+it.each([
+  ['lead-request-rejected', "The model service refused Dex's request, so nothing was spent. Try again, or send it in other words."],
+  ['lead-request-too-long', "The conversation is too long for the model, so nothing was spent. Summarise it from Dex's menu, or start a new request."],
+  ['lead-request-provider-error', 'The model service had an error, so nothing was spent. Try again.'],
+  ['lead-request-unreachable', "This computer couldn't reach the model service, so nothing was sent. Check the connection, then try again."],
+  ['lead-request-timed-out', "The model service took too long to answer, so this try's cost is unknown and the amount held for it counts against this goal. Try again."],
+  ['lead-request-rate-limited', 'The model service is limiting requests, and Dex stopped retrying, so nothing was spent. Try again in a few minutes.'],
+  ['lead-request-uncertain', "The request was interrupted before an answer came back, so this try's cost is unknown and the amount held for it counts against this goal. Try again."],
+] as const)('says %s in its own sentence beside Resume', async (waitReason, words) => {
+  const base = leadProjection(), { box } = await mount({ ...base, wayOut: 'resume', waitReason, failure: leadRequestFailure(waitReason, 'Dex')!, thread: { ...base.thread, state: 'waiting-for-user' } })
+  expect(box.textContent).toContain(words)
+  expect(box.textContent).not.toContain('{label}')
+  expect(button('Resume')).toBeDefined()
+  expect(button('Open Lead settings')).toBeUndefined()
+})
+it('says how long the model service asked to wait, in the host\'s own sentence', async () => {
+  const base = leadProjection(), failure = leadRequestFailure('lead-request-rate-limited', 'Dex', { retryAt: Date.parse('2026-10-18T12:10:00Z'), waitMs: 600_000 })!
+  const { box } = await mount({ ...base, wayOut: 'resume', waitReason: 'lead-request-rate-limited', failure, thread: { ...base.thread, state: 'waiting-for-user' } })
+  expect(box.textContent).toContain('The model service is limiting requests and asked for a wait of about 10 minutes, so Dex stopped and nothing was spent. Try again after that.')
+  expect(box.textContent).not.toContain('Try again in a few minutes')
+})
+it('says a stored key this computer cannot read is not Configured, and offers to enter it again', async () => {
+  const base = leadProjection()
+  await mount({ ...base, settings: { ...base.settings, key: { configured: true, protection: 'encrypted', unreadable: true } } })
+  await act(async () => button('Settings').click())
+  const row = [...document.querySelectorAll('[data-slot="row"]')].find(row => row.textContent?.startsWith('Key'))!
+  expect(row.textContent).toContain("Can't be read on this computer")
+  expect(row.textContent).not.toContain('Configured')
+  expect(row.textContent).toContain('Nothing is sent until you enter it again.')
+  expect(button('Enter again…')).toBeDefined(); expect(button('Replace…')).toBeUndefined()
+  // A key this computer reads keeps the row it had.
+  clean.splice(0).forEach(fn => fn())
+  await mount(); await act(async () => button('Settings').click())
+  const plain = [...document.querySelectorAll('[data-slot="row"]')].find(row => row.textContent?.startsWith('Key'))!
+  expect(plain.textContent).toContain('Configured'); expect(plain.textContent).not.toContain("Can't be read")
+})
+it('tells the person to restart after adding an agent the plan needs, and does not call an unconfirmed provider a different one', async () => {
+  const base = leadProjection(), { box } = await mount({ ...base, wayOut: null, waitReason: 'lead-plan-not-independent', thread: { ...base.thread, state: 'waiting-for-user' } })
+  expect(box.textContent).toContain("The desk can't confirm that the plan's reviewer uses a different provider from the agent that writes. Add an agent from another provider and restart HarnessDesk so Dex sees it, or ask for an ordinary chat for this task.")
+  expect(box.textContent).not.toContain('Add one on the desk')
 })
 it('names a second stop at the same step and points at the desk log, without offering Resume again', async () => {
   const base = leadProjection(), { box } = await mount({ ...base, wayOut: null, waitReason: 'lead-child-exited-again', thread: { ...base.thread, state: 'waiting-for-user' } })
