@@ -46,6 +46,11 @@ export interface UsageLane {
    */
   readonly usageKnown?: boolean
   /**
+   * Set by the host (`markResetSinceRead`), never by a source: this lane's window has refilled since the reading, so
+   * its figure is last cycle's and `usageKnown` is false. The other lanes of the report keep theirs.
+   */
+  readonly resetSinceRead?: true
+  /**
    * True when this lane was synthesized to stand in for one the source did not
    * actually report — a zeroed session window for an account with no live
    * session. A real lane freshly reset to zero is not a placeholder.
@@ -292,6 +297,13 @@ export interface UsageReport {
   readonly unverified?: UnverifiedUsage | null
   /** A dated earlier observation for an unverified account, for display only. */
   readonly historical?: { readonly lanes: readonly UsageLane[]; readonly credits: UsageCredits | null; readonly fetchedAt: number }
+  /**
+   * Set by the host, never derived by a surface: `'reset'` when no window of this reading is still inside the cycle
+   * it was read in (`markResetSinceRead`), so nothing it says is current and the standing is Unknown. A reading where
+   * only some windows refilled is not marked as a whole: those lanes alone carry `resetSinceRead` and
+   * `usageKnown: false`. Absent on a current reading, and from a desk older than this field.
+   */
+  readonly stale?: 'reset'
   /**
    * A stand-in, not a reading: the agent is tracked, it has been asked since the desk started, and nothing answered for
    * it. Every surface says "Not reporting" for it and shows no figures. Set only by `trackedUsage`.
@@ -766,7 +778,77 @@ export const usageIsFresh = (report: Pick<UsageReport, 'fetchedAt' | 'staleAfter
   now - report.fetchedAt < report.staleAfterMs &&
   !report.lanes.some(lane => lane.placeholder !== true && lane.resetsAt !== null && lane.resetsAt <= now)
 
+/**
+ * Whether a window this reading covers has refilled since it was read: its figure describes the previous cycle, not
+ * what is left now. A reading taken after its window's reset (the source said a reset that had already passed) is not
+ * one; a reading with no read time is.
+ */
+export const resetSinceRead = (report: Pick<UsageReport, 'fetchedAt' | 'lanes'>, now: number): boolean =>
+  report.lanes.some((lane) => lanePassedSinceRead(lane, report.fetchedAt, now))
+
+// A read time ahead of the clock (the clock was moved back) says nothing about when it was read: its age is unknown,
+// so a reset that has passed counts as passed since.
+const lanePassedSinceRead = (lane: UsageLane, fetchedAt: number, now: number): boolean =>
+  lane.placeholder !== true && lane.resetsAt !== null && lane.resetsAt <= now &&
+  (!Number.isFinite(fetchedAt) || fetchedAt <= 0 || fetchedAt > now || lane.resetsAt > fetchedAt)
+
+/**
+ * Each lane read at `fetchedAt` whose window has refilled since, marked (`resetSinceRead`, `usageKnown: false`, no
+ * severity); a mark the clock no longer supports is taken off. The same array back when nothing changes. For a report,
+ * `markResetSinceRead`; this is the lane half, which a dated earlier observation (`UsageReport.historical`) shares.
+ */
+export const markLanesResetSinceRead = (lanes: readonly UsageLane[], fetchedAt: number, now: number): readonly UsageLane[] => {
+  let changed = false
+  const marked = lanes.map((lane): UsageLane => {
+    if (lanePassedSinceRead(lane, fetchedAt, now)) {
+      if (lane.resetSinceRead) return lane
+      changed = true
+      return { ...lane, usageKnown: false, resetSinceRead: true, severity: null }
+    }
+    if (!lane.resetSinceRead) return lane
+    changed = true
+    const { resetSinceRead: _mark, usageKnown: _known, ...unmarked } = lane
+    return unmarked
+  })
+  return changed ? marked : lanes
+}
+
+/**
+ * The host's one decision about a reading whose windows have refilled since it was read, made per lane: each lane
+ * that refilled is marked `resetSinceRead` with `usageKnown: false` (and loses its severity, and a `reached` naming
+ * it), so nothing draws last cycle's share as what is left; lanes still inside their window keep their figures and
+ * decide the standing. Only when no lane still has a figure is the report itself marked (`stale: 'reset'`), and its
+ * standing is Unknown. Idempotent, and a mark the clock no longer supports is taken off.
+ */
+export const markResetSinceRead = (report: UsageReport, now: number): UsageReport => {
+  const passed = (lane: UsageLane) => lanePassedSinceRead(lane, report.fetchedAt, now)
+  const historical = report.historical && markLanesResetSinceRead(report.historical.lanes, report.historical.fetchedAt, now)
+  const withHistorical = historical && historical !== report.historical!.lanes ? { historical: { ...report.historical!, lanes: historical } } : {}
+  if (!report.lanes.some(passed)) {
+    if (report.stale === undefined && !report.lanes.some((lane) => lane.resetSinceRead)) {
+      return 'historical' in withHistorical ? { ...report, ...withHistorical } : report
+    }
+    const { stale: _stale, ...current } = report
+    return { ...current, ...withHistorical, lanes: markLanesResetSinceRead(report.lanes, report.fetchedAt, now) }
+  }
+  const lanes = markLanesResetSinceRead(report.lanes, report.fetchedAt, now)
+  const refilled = new Set(lanes.filter((lane) => lane.resetSinceRead).map((lane) => lane.id))
+  const current = lanes.some((lane) => lane.placeholder !== true && isLaneKnown(lane))
+  const { stale: _stale, ...rest } = report
+  return {
+    ...rest,
+    ...withHistorical,
+    ...(current ? {} : { stale: 'reset' as const }),
+    // A limit hit in a window that has since refilled is not hit now.
+    reached: report.reached !== null && refilled.has(report.reached) ? null : report.reached,
+    lanes,
+  }
+}
+
 export const usageStandingOf = (report: UsageReport, now: number): UsageStanding => {
+  // A window has refilled since this was read: the figures are last cycle's, so nothing is known about now. Never
+  // Ready (which would say there is room) and never Out (a spent window has since come back).
+  if (report.stale === 'reset') return { status: 'unknown', lane: null, left: null, runsOutAt: null, backAt: null, scopedOut: null }
   const lane = bindingLane(report.lanes)
   const left = lane ? remainingOf(lane) : null
   const reached = reachedLaneOf(report)

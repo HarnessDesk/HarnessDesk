@@ -23,7 +23,7 @@ const make = (payload: unknown, extra: Record<string, string> = {}, fetchedAt = 
       FAKE_CLAUDE_LOG: log, FAKE_CLAUDE_USAGE: JSON.stringify(payload),
       FAKE_CLAUDE_ACCOUNT: JSON.stringify({ email: 'dev@example.com', subscriptionType: 'max', apiProvider: 'firstParty' }), ...extra },
   })
-  return { runtime, calls: () => readFileSync(log, 'utf8').split('\n').filter(line => line.startsWith('usage-skip-behaviors')) }
+  return { runtime, log, calls: () => readFileSync(log, 'utf8').split('\n').filter(line => line.startsWith('usage-skip-behaviors')) }
 }
 
 const response = {
@@ -55,6 +55,18 @@ test('reads current subscription usage through the existing process without a pr
   assert.equal(calls()[0], 'usage-skip-behaviors true')
   await runtime.getRateLimits()
   assert.equal(calls().length, 1, 'repeated menu/turn reads respect the cooldown')
+})
+
+test('a refresh with no conversation open reads usage through the silent draft, without a prompt (owner, 2026-12-09)', async t => {
+  const { runtime, calls, log } = make(response)
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  assert.equal(await runtime.getRateLimits(), null, 'an ordinary read still opens nothing')
+  const reading = await runtime.getRateLimits({ refresh: true })
+  assert.equal(reading?.lanes?.find(lane => lane.id === 'weekly')?.usedPercent, 99)
+  assert.equal(calls().length, 1)
+  assert.doesNotMatch(readFileSync(log, 'utf8'), /^(user|replying) /m, 'no model turn')
+  assert.deepEqual((await runtime.listSessions()).data, [], 'and no conversation is listed')
 })
 
 test('an account without subscription limits has no invented percentage', async t => {
