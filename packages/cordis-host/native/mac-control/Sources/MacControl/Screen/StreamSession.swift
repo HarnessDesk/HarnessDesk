@@ -211,6 +211,7 @@ final class StreamFlag: @unchecked Sendable {
             return
         }
         lockReported = false
+        await desk.tidyCapture()
         let pid = current.window.pid
         let appWindows = desk.appWindows(pid: pid)
         let open = Set(stack.shown.filter { desk.window($0) != nil })

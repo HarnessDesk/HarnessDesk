@@ -75,6 +75,8 @@ struct CaptureTarget: Equatable {
     func retarget(_ target: CaptureTarget) async throws
     func setCaptureRate(fps: Int) async
     func stopCapture() async
+    /// Keeps what the capture leaves out up to date: called on the session's watch.
+    func tidyCapture() async
 
     // Input at the window's frame. A point where another app is in front is refused with `covered`.
     func input(_ events: [ScreenInputEvent], target: CaptureTarget, cancelled: @escaping () -> Bool) async throws

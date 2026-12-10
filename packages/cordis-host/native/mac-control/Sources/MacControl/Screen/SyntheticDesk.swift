@@ -90,6 +90,7 @@ import MacControlCore
     func retarget(_ target: CaptureTarget) async throws { renderer.retarget(target) }
     func setCaptureRate(fps: Int) async { renderer.setRate(fps: fps) }
     func stopCapture() async { renderer.stop() }
+    func tidyCapture() async {}
 
     func input(_ events: [ScreenInputEvent], target: CaptureTarget, cancelled: @escaping () -> Bool) async throws {
         if locked() { throw ControlFailure(ScreenCode.locked, "Unlock this computer first.") }

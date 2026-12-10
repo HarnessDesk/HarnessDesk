@@ -15,6 +15,8 @@ import MacControlCore
     private var captureOutput: CaptureOutput?
     private var captureTarget: CaptureTarget?
     private var captureFps = ScreenLimits.defaultFps
+    /// Windows of other running copies of the streamed app that the capture leaves out.
+    private var captureOthers: Set<CGWindowID> = []
     /// The Accessibility timeout for a fit (the spec's one second per element)
     /// and for the four-times-a-second watch.
     private let fitTimeout: Float = 1.0, watchTimeout: Float = 0.25
@@ -287,8 +289,35 @@ import MacControlCore
         catch { throw ControlFailure(ScreenCode.permissions, "Screen Recording is needed. Turn it on in Settings › Mobile on this computer.") }
         guard let display = content.displays.first(where: { $0.displayID == target.display.id }) else { throw ControlFailure(ScreenCode.failed, "The window's display is unavailable.") }
         guard let app = content.applications.first(where: { $0.processID == target.window.pid }) else { throw ControlFailure(ScreenCode.windowGone, "The window's app is no longer running.") }
-        // The app's own windows only — its menus, pop-ups and sheets show; other apps' windows never do.
-        return SCContentFilter(display: display, including: [app], exceptingWindows: [])
+        // The app's own windows only — its menus, pop-ups and sheets show; other apps' windows never do. An app is
+        // matched by its bundle, so the windows of another running copy of it (a second browser profile, a second
+        // instance) are named and left out: they are not this process's, and input never reaches them either.
+        let others = content.windows.filter { window in
+            guard let owner = window.owningApplication else { return false }
+            return owner.processID != target.window.pid && owner.bundleIdentifier == app.bundleIdentifier
+        }
+        captureOthers = Set(others.map(\.windowID))
+        return SCContentFilter(display: display, including: [app], exceptingWindows: others)
+    }
+    /// The windows on screen now that belong to another running copy of the streamed app.
+    private func otherCopies(of target: CaptureTarget) -> Set<CGWindowID> {
+        guard let infos = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return [] }
+        var same: [Int32: Bool] = [:], found: Set<CGWindowID> = []
+        for info in infos {
+            guard let id = info[kCGWindowNumber as String] as? UInt32, let pid = info[kCGWindowOwnerPID as String] as? Int32, pid != target.window.pid else { continue }
+            if same[pid] == nil { same[pid] = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == target.window.bundleId }
+            if same[pid] == true { found.insert(id) }
+        }
+        return found
+    }
+    /// Another copy of the streamed app opened or closed a window: the capture leaves the new ones out too.
+    func tidyCapture() async {
+        guard let capture, let captureTarget else { return }
+        let now = otherCopies(of: captureTarget)
+        guard !now.isSubset(of: captureOthers) else { return }
+        if let filter = try? await filter(captureTarget) { try? await capture.updateContentFilter(filter) }
+        // Whatever the capture could not name is not asked for again every quarter second.
+        captureOthers.formUnion(now)
     }
     func startCapture(_ target: CaptureTarget, fps: Int, pipeline: VideoPipeline) async throws {
         await stopCapture()
