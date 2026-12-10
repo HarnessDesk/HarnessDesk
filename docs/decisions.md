@@ -7449,17 +7449,23 @@ model only narrows, so a carry that could loosen would be a way round it.
   narrowest there are, a folder is kept only if it is still the same real folder
   here (a link or a `..` is never followed), and what is kept is met with any row
   already stored, which a restore therefore never widens and leaves untouched
-  where it does not narrow.
+  where it does not narrow. Who set a limit is taken from the file only for a
+  conversation this desk has not seen; one it already holds is narrowed as
+  `carried`. The list is read before anything else in the backup is written, and a
+  list of more than ten thousand entries or sixty-four megabytes refuses the whole
+  restore, so nothing is half restored.
 - **A place a restore writes** is one the host would write itself: for a
   conversation the desk does not hold and has not heard reported as another's
   helper (that report is how a Seat's helper is held to its Seat, and a place
-  written first would stand in front of it), under a conversation that holds
-  stored limits, here or written by this restore, and never under itself. What
-  that conversation is held to is met into the helper's own row as the place is
-  written, in one transaction with it, so a place only adds limits and the helper
-  keeps them were the place gone. A chain that cannot be read to its top leaves
-  the helper at the narrowest there is. A helper is placed after its parent, so
-  the order of the file does not matter.
+  written first would stand in front of it), under a conversation that is read to
+  a stored limit (its own, or one above it, stored here already or written by this
+  restore), and never under itself. What that conversation is held to is met into
+  the helper's own row as the place is written, in one transaction with it, so a
+  place only adds limits and the helper keeps them were the place gone. A
+  conversation that holds none, or cannot be read to its top, is no place to give,
+  as it is none for a report: the helper is left unplaced, which reads as closed
+  until a report of it places it. A helper is placed after its parent, so the
+  order of the file does not matter.
 - **Switching a conversation to another agent** is refused while limits are set
   for it or above it, or cannot be read to the top, because the new conversation
   is opened under an agent that keeps none of them. The person is told to clear
@@ -7468,12 +7474,14 @@ model only narrows, so a carry that could loosen would be a way round it.
 What a restore says of itself: each row it writes or narrows is audited as a set
 is, with the detail `restored`; one entry that cannot be written does not stop the
 others, and is logged and counted in the line the restore logs when it ends, not in
-the report the person is shown. What it does not do: it does not ask the person,
-and it does not set the agent's own controls for a conversation that is open now,
-which are set when it is next opened (the gate reads the stored limits at once). It
-can bring back a limit a person had cleared here since the backup was made; that is
-a narrowing, and clearing it again is the person's to do. A backup made by a desk
-that did not yet carry limits has no list, and restores none.
+the report the person is shown. A conversation that is open when its limits are
+written or narrowed is held to them on the handle it has, as a person's set is, and
+every window is told, at once and again once the agent has answered; one that is
+not open is held when it is opened (the gate reads the stored limits at once). What it
+does not do: it does not ask the person. It can bring back a limit a person had
+cleared here since the backup was made; that is a narrowing, and clearing it again is
+the person's to do. A backup made by a desk that did not yet carry limits has no
+list, and restores none.
 
 A place a restore writes stands first, as any place does: a helper has one parent,
 the first it was recorded under, and a later report of the same helper under

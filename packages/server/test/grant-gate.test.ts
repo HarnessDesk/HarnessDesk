@@ -1,0 +1,318 @@
+// The desk-tool gate and a conversation's grant: what a write list and a read scope refuse, a helper that is not yet placed (waited for,
+// then refused, never let through), the words of a limit a fork carries, and a message that cannot carry more than its sender may change.
+// The first seven cases are the plan's own; the rest are the pins its carry-overs ask for, each a guard something else leans on.
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+
+import { NO_LIMITS, runtimeId, type CapabilityGrant, type ScopeQuery } from '@harnessdesk/protocol'
+
+import { PERSON, type TurnCause } from '../src/ceilings/cause.js'
+import {
+  CARRIED_SUFFIX, CeilingGate, PLACEMENT_WAIT_MS, heldWords, heldWriteWords, notPlacedRefusal, readScopeRefusal, refusalOf, unresolvedDelegationRefusal, writeScopeRefusal,
+  type CeilingGatePort, type HeldQuestion,
+} from '../src/ceilings/gate.js'
+import { HOLD_WAIT_MS } from '../src/ceilings/hold.js'
+import type { GrantResolution } from '../src/grants/resolve.js'
+
+const port = (over: Partial<CeilingGatePort> = {}) => {
+  const said: string[] = []
+  const asked: HeldQuestion[] = []
+  const gatePort: CeilingGatePort = {
+    rootOf: (runtime, sessionId) => ({ runtime, sessionId }),
+    ceilingOf: () => null,
+    causeOf: () => PERSON,
+    nameOf: () => 'Lander',
+    say: (_runtime, _sessionId, text) => void said.push(text),
+    askPerson: async (_runtime, _sessionId, question) => { asked.push(question); return 'refused' },
+    ...over,
+  }
+  return { gate: new CeilingGate(gatePort), said, asked }
+}
+const at = (workspaceRoot?: string): ScopeQuery => ({ runtime: runtimeId('fake'), sessionId: 's1' as never, ...(workspaceRoot ? { workspaceRoot } : {}) })
+const granted = (grant: CapabilityGrant, source: 'person' | 'carried' | 'parent' = 'person'): GrantResolution => ({ kind: 'grant', grant, source, stored: true })
+const inW: CapabilityGrant = { ...NO_LIMITS, write: ['/w'] }
+
+test('with no grant, an edit tool runs wherever it is called, as today', async () => {
+  assert.equal((await port().gate.admit({ tool: 'git_commit', needs: 'edit', scope: at('/x') })).admitted, true)
+  assert.equal((await port({ grantOf: () => ({ kind: 'none' }) }).gate.admit({ tool: 'git_commit', needs: 'edit', scope: at('/x') })).admitted, true)
+})
+
+test('a write list admits an edit tool inside it and refuses one outside it, and says so', async () => {
+  const p = port({ grantOf: () => granted(inW) })
+  assert.equal((await p.gate.admit({ tool: 'git_commit', needs: 'edit', scope: at('/w/sub') })).admitted, true)
+  assert.deepEqual(await p.gate.admit({ tool: 'git_commit', needs: 'edit', scope: at('/x') }), { admitted: false, refusal: writeScopeRefusal })
+  assert.deepEqual(p.said, [writeScopeRefusal])
+  assert.equal((await p.gate.admit({ tool: 'git_status', needs: 'read', scope: at('/x') })).admitted, true, 'reading outside is not narrowed')
+})
+
+test('a call with no folder of its own is judged at the conversation folder, and refused when there is none', async () => {
+  assert.equal((await port({ grantOf: () => granted(inW), workspaceOf: () => '/w' }).gate.admit({ tool: 'git_commit', needs: 'edit', scope: at() })).admitted, true)
+  assert.deepEqual(await port({ grantOf: () => granted(inW), workspaceOf: () => null }).gate.admit({ tool: 'git_commit', needs: 'edit', scope: at() }),
+    { admitted: false, refusal: writeScopeRefusal })
+})
+
+test('read scope "write" refuses even a read outside the write list', async () => {
+  const p = port({ grantOf: () => granted({ ...inW, read: 'write' }) })
+  assert.deepEqual(await p.gate.admit({ tool: 'git_status', needs: 'read', scope: at('/x') }), { admitted: false, refusal: readScopeRefusal })
+  assert.equal((await p.gate.admit({ tool: 'git_status', needs: 'read', scope: at('/w') })).admitted, true)
+})
+
+test('a helper not yet placed waits, then is judged as placed; one never placed is refused (R2-3)', async () => {
+  let placed = false
+  const later = port({
+    grantOf: () => (placed ? granted(inW, 'parent') : { kind: 'pending' }),
+    whenPlaced: async () => { placed = true; return true },
+  })
+  assert.deepEqual(await later.gate.admit({ tool: 'git_commit', needs: 'edit', scope: at('/x') }), { admitted: false, refusal: writeScopeRefusal })
+  const never = port({ grantOf: () => ({ kind: 'pending' }), whenPlaced: async () => false })
+  assert.deepEqual(await never.gate.admit({ tool: 'git_status', needs: 'read', scope: at('/w') }), { admitted: false, refusal: notPlacedRefusal })
+  const noWait = port({ grantOf: () => ({ kind: 'pending' }) })
+  assert.deepEqual(await noWait.gate.admit({ tool: 'git_status', needs: 'read', scope: at('/w') }), { admitted: false, refusal: notPlacedRefusal })
+})
+
+test('a fork that carries a Seat\'s limits says how to lift them (R2-5)', async () => {
+  const p = port({ ceilingOf: () => ({ level: 'edit', hold: 'asked' }), grantOf: () => granted({ ...NO_LIMITS, level: 'edit' }, 'carried') })
+  const pushed = await p.gate.admit({ tool: 'git_push', needs: 'publish', scope: at('/w') })
+  assert.equal(pushed.admitted, false)
+  assert.ok(!pushed.admitted && pushed.refusal.endsWith(CARRIED_SUFFIX))
+  assert.equal(CARRIED_SUFFIX, ' Clear the limits in Access to do this from this copy.')
+})
+
+test('a message cannot carry write beyond its sender\'s folders: the person is asked', async () => {
+  const fromNarrowSender: TurnCause = {
+    kind: 'message',
+    from: { runtime: runtimeId('fake'), sessionId: 's-sender', name: 'Reviewer' },
+    ceiling: null,
+    grant: { ...NO_LIMITS, write: ['/a'] },
+  }
+  const p = port({ causeOf: () => fromNarrowSender })
+  const result = await p.gate.admit({ tool: 'git_commit', needs: 'edit', scope: at('/b') })
+  assert.equal(result.admitted, false)
+  assert.equal(p.asked.length, 1)
+  assert.match(p.asked[0]?.summary ?? '', /Reviewer asked Lander to .* in \/b\./)
+  assert.equal((await p.gate.admit({ tool: 'git_commit', needs: 'edit', scope: at('/a/x') })).admitted, true)
+})
+
+// ---------------------------------------------------------------------------------------- the pins the carry-overs ask for
+
+const sentBy = (grant?: CapabilityGrant | null): TurnCause => ({
+  kind: 'message',
+  from: { runtime: runtimeId('fake'), sessionId: 's-sender', name: 'Reviewer' },
+  ceiling: null,
+  ...(grant === undefined ? {} : { grant }),
+})
+const narrowSender = sentBy({ ...NO_LIMITS, write: ['/a'] })
+
+test('one bound for a hold and for a helper not yet placed: the same ten seconds, not two constants that can part', () => {
+  assert.equal(PLACEMENT_WAIT_MS, 10_000)
+  assert.equal(PLACEMENT_WAIT_MS, HOLD_WAIT_MS)
+})
+
+test('a helper not yet placed is waited for as long as that bound, once; a conversation that is placed, or that no grant concerns, is not waited for', async () => {
+  const waits: number[] = []
+  const wait = async (_runtime: string, _sessionId: string, timeoutMs: number) => { waits.push(timeoutMs); return false }
+  await port({ grantOf: () => ({ kind: 'pending' }), whenPlaced: wait }).gate.admit({ tool: 'git_status', needs: 'read', scope: at('/w') })
+  assert.deepEqual(waits, [PLACEMENT_WAIT_MS])
+  for (const resolution of [{ kind: 'none' } as const, granted(inW)]) {
+    await port({ grantOf: () => resolution, whenPlaced: wait }).gate.admit({ tool: 'git_status', needs: 'read', scope: at('/w') })
+  }
+  assert.deepEqual(waits, [PLACEMENT_WAIT_MS])
+})
+
+test('a helper that is never placed is refused as a refusal is: recorded where a refusal is recorded, and said nowhere', async () => {
+  const recorded: string[] = []
+  const p = port({ grantOf: () => ({ kind: 'pending' }), whenPlaced: async () => false, refused: async (_call, reason) => void recorded.push(reason) })
+  assert.deepEqual(await p.gate.admit({ tool: 'git_status', needs: 'read', args: {}, scope: at('/w') }), { admitted: false, refusal: notPlacedRefusal })
+  assert.deepEqual(recorded, [notPlacedRefusal])
+  assert.deepEqual(p.said, [])
+})
+
+test('once a helper is placed, the conversation that started it is its root: its ceiling answers, and it is the one told', async () => {
+  let placed = false
+  const told: string[] = []
+  const p = port({
+    rootOf: (runtime, sessionId) => ({ runtime, sessionId: placed ? 'chat' : sessionId }),
+    ceilingOf: (_runtime, sessionId) => (sessionId === 'chat' ? { level: 'read', hold: 'asked' } : null),
+    grantOf: () => (placed ? granted({ ...NO_LIMITS, level: 'read' }, 'parent') : { kind: 'pending' }),
+    whenPlaced: async () => { placed = true; return true },
+    say: (_runtime, sessionId, text) => void told.push(`${sessionId}: ${text}`),
+  })
+  const refusal = refusalOf('pr_create', 'publish', 'read')
+  assert.deepEqual(await p.gate.admit({ tool: 'pr_create', needs: 'publish', scope: at('/w') }), { admitted: false, refusal })
+  assert.deepEqual(told, [`chat: ${refusal}`])
+})
+
+test('a blind round that holds the conversation a helper was placed under holds the helper back', async () => {
+  let placed = false
+  const embargo = 'Refused: this Seat is reviewing in a blind round that has not closed.'
+  const p = port({
+    rootOf: (runtime, sessionId) => ({ runtime, sessionId: placed ? 'chat' : sessionId }),
+    grantOf: () => (placed ? granted({ ...NO_LIMITS, level: 'merge' }, 'parent') : { kind: 'pending' }),
+    whenPlaced: async () => { placed = true; return true },
+    embargoOf: (_runtime, sessionId) => (sessionId === 'chat' ? embargo : null),
+  })
+  assert.deepEqual(await p.gate.admit({ tool: 'pr_review', needs: 'publish', publishes: true, scope: at('/w') }), { admitted: false, refusal: embargo })
+})
+
+test('a helper placed under a root the desk cannot confirm is refused as unresolved, not judged on a guess', async () => {
+  let placed = false
+  const p = port({
+    rootOf: (runtime, sessionId) => (placed ? null : { runtime, sessionId }),
+    grantOf: () => (placed ? granted(inW, 'parent') : { kind: 'pending' }),
+    whenPlaced: async () => { placed = true; return true },
+  })
+  assert.deepEqual(await p.gate.admit({ tool: 'git_status', needs: 'read', scope: at('/w') }), { admitted: false, refusal: unresolvedDelegationRefusal })
+})
+
+test('a publish or a merge is a change too: a folder limit judges it where it judges an edit', async () => {
+  const p = port({ grantOf: () => granted(inW) })
+  for (const [tool, needs] of [['git_push', 'publish'], ['pr_merge', 'merge']] as const) {
+    assert.deepEqual(await p.gate.admit({ tool, needs, scope: at('/x') }), { admitted: false, refusal: writeScopeRefusal }, tool)
+    assert.equal((await p.gate.admit({ tool, needs, scope: at('/w') })).admitted, true, tool)
+  }
+})
+
+test('read "write" with no folder list limits nothing, and an edit refused under both is refused for where it writes, not for what it reads', async () => {
+  const open = port({ grantOf: () => granted({ ...NO_LIMITS, read: 'write' }) })
+  assert.equal((await open.gate.admit({ tool: 'git_status', needs: 'read', scope: at('/x') })).admitted, true)
+  const scoped = port({ grantOf: () => granted({ ...inW, read: 'write' }) })
+  assert.deepEqual(await scoped.gate.admit({ tool: 'git_commit', needs: 'edit', scope: at('/x') }), { admitted: false, refusal: writeScopeRefusal })
+})
+
+test('the suffix belongs to a ceiling refusal from a carried row, and to nothing else', async () => {
+  const held = { level: 'edit', hold: 'asked' } as const
+  const person = port({ ceilingOf: () => held, grantOf: () => granted({ ...NO_LIMITS, level: 'edit' }, 'person') })
+  assert.deepEqual(await person.gate.admit({ tool: 'git_push', needs: 'publish', scope: at('/w') }), { admitted: false, refusal: refusalOf('git_push', 'publish', 'edit') })
+  const carried = port({ ceilingOf: () => held, grantOf: () => granted({ ...NO_LIMITS, level: 'edit', write: ['/w'] }, 'carried') })
+  const ceilingRefusal = refusalOf('git_push', 'publish', 'edit') + CARRIED_SUFFIX
+  assert.deepEqual(await carried.gate.admit({ tool: 'git_push', needs: 'publish', scope: at('/w') }), { admitted: false, refusal: ceilingRefusal })
+  assert.deepEqual(await carried.gate.admit({ tool: 'git_commit', needs: 'edit', scope: at('/x') }), { admitted: false, refusal: writeScopeRefusal })
+  assert.deepEqual(carried.said, [ceilingRefusal, writeScopeRefusal], 'the conversation is told what the call was told')
+})
+
+test('a quiet discovery is refused by a folder limit, and nothing is said into the conversation', async () => {
+  const p = port({ grantOf: () => granted(inW) })
+  assert.deepEqual(await p.gate.admit({ tool: 'git_commit', needs: 'edit', scope: at('/x'), quiet: true }), { admitted: false, refusal: writeScopeRefusal })
+  assert.deepEqual(p.said, [])
+})
+
+test('what the receiver itself may change is judged before the person is asked about its sender', async () => {
+  const p = port({ grantOf: () => granted(inW), causeOf: () => narrowSender })
+  assert.deepEqual(await p.gate.admit({ tool: 'git_commit', needs: 'edit', scope: at('/x') }), { admitted: false, refusal: writeScopeRefusal })
+  assert.deepEqual(p.asked, [])
+})
+
+test('the person answers a message that carries write beyond its sender: allowed goes on, refused and unanswered stop it, each in its words', async () => {
+  const words = heldWriteWords('run_tests', 'edit', 'Reviewer', 'Lander', '/b')
+  assert.equal(words.question.summary, 'Reviewer asked Lander to run the tests in /b.')
+  for (const answer of ['allowed', 'refused', 'unanswered'] as const) {
+    const asked: HeldQuestion[] = []
+    const p = port({ causeOf: () => narrowSender, askPerson: async (_runtime, _sessionId, question) => { asked.push(question); return answer } })
+    const result = await p.gate.admit({ tool: 'run_tests', needs: 'edit', scope: at('/b') })
+    assert.deepEqual(asked, [words.question], answer)
+    if (answer === 'allowed') {
+      assert.deepEqual(result, { admitted: true })
+      assert.deepEqual(p.said, [words.waiting, words.allowed])
+    } else {
+      const refusal = answer === 'refused' ? words.refused : words.unanswered
+      assert.deepEqual(result, { admitted: false, refusal })
+      assert.deepEqual(p.said, [words.waiting, refusal])
+    }
+  }
+})
+
+test('a quiet discovery of what a message could not carry says it waits for the person, and asks nobody', async () => {
+  const p = port({ causeOf: () => narrowSender })
+  const words = heldWriteWords('run_tests', 'edit', 'Reviewer', 'Lander', '/b')
+  assert.deepEqual(await p.gate.admit({ tool: 'run_tests', needs: 'edit', scope: at('/b'), quiet: true }), { admitted: false, refusal: words.waiting })
+  assert.deepEqual(p.asked, [])
+  assert.deepEqual(p.said, [])
+})
+
+test('a publish is a change the sender could not make either, and a call with no folder at all asks about an unknown one', async () => {
+  const publishing = port({ causeOf: () => narrowSender })
+  assert.equal((await publishing.gate.admit({ tool: 'git_push', needs: 'publish', scope: at('/b') })).admitted, false)
+  assert.equal(publishing.asked.length, 1)
+  const unplaced = port({ causeOf: () => narrowSender, workspaceOf: () => null })
+  assert.equal((await unplaced.gate.admit({ tool: 'git_commit', needs: 'edit', scope: at() })).admitted, false)
+  assert.match(unplaced.asked[0]?.summary ?? '', /in an unknown folder\.$/)
+})
+
+test('a message whose sender has no folder limit, or a call that changes nothing, asks nobody', async () => {
+  for (const grant of [undefined, null, NO_LIMITS, { ...NO_LIMITS, level: 'read' as const }]) {
+    const p = port({ causeOf: () => sentBy(grant) })
+    assert.equal((await p.gate.admit({ tool: 'git_commit', needs: 'edit', scope: at('/b') })).admitted, true)
+    assert.deepEqual(p.asked, [])
+  }
+  const reading = port({ causeOf: () => narrowSender })
+  assert.equal((await reading.gate.admit({ tool: 'git_status', needs: 'read', scope: at('/b') })).admitted, true, 'a read is not a change')
+  assert.deepEqual(reading.asked, [])
+})
+
+test('a sender that may change files anywhere is not put to the folder check, even for a call that runs in no folder the desk can name', async () => {
+  for (const grant of [NO_LIMITS, { ...NO_LIMITS, level: 'read' as const }]) {
+    const p = port({ causeOf: () => sentBy(grant), workspaceOf: () => null })
+    assert.equal((await p.gate.admit({ tool: 'git_commit', needs: 'edit', scope: at() })).admitted, true)
+    assert.deepEqual(p.asked, [])
+  }
+  // The control: a sender with a list of folders, and a call that runs in none the desk can name, is asked.
+  const listed = port({ causeOf: () => narrowSender, workspaceOf: () => null })
+  assert.equal((await listed.gate.admit({ tool: 'git_commit', needs: 'edit', scope: at() })).admitted, false)
+  assert.equal(listed.asked.length, 1)
+})
+
+test('a call the person was just asked about, made again from inside the tool that was admitted, is not asked about again', async () => {
+  const asked: HeldQuestion[] = []
+  let reads = 0
+  const p = port({ causeOf: () => { reads += 1; return narrowSender }, workspaceOf: () => '/b', askPerson: async (_runtime, _sessionId, question) => { asked.push(question); return 'allowed' } })
+  const outer = { tool: 'git_push', needs: 'publish', scope: at('/b') } as const
+  assert.deepEqual(await p.gate.admit(outer), { admitted: true })
+  assert.equal(asked.length, 1)
+  assert.equal(reads, 1)
+  // The forge asks the gate again, from inside the tool, for the same tool in the same turn, and without a folder of its own.
+  assert.deepEqual(await p.gate.during(outer, () => p.gate.admit({ tool: 'git_push', needs: 'publish', scope: at() })), { admitted: true })
+  assert.equal(asked.length, 1, 'once')
+  assert.equal(reads, 1, 'and what the turn was started by is not read a second time for a question that is answered')
+  // Another tool, or an edit, is another question.
+  assert.equal((await p.gate.during(outer, () => p.gate.admit({ tool: 'pr_create', needs: 'publish', scope: at() }))).admitted, true)
+  assert.equal(asked.length, 2)
+})
+
+test('the same tool asking again from inside, for another folder than the one the person answered for, is another question', async () => {
+  const asked: HeldQuestion[] = []
+  let folder = '/b'
+  const p = port({ causeOf: () => narrowSender, workspaceOf: () => folder, askPerson: async (_runtime, _sessionId, question) => { asked.push(question); return 'allowed' } })
+  const outer = { tool: 'git_push', needs: 'publish', scope: at('/b') } as const
+  assert.deepEqual(await p.gate.admit(outer), { admitted: true })
+  folder = '/c'
+  assert.deepEqual(await p.gate.during(outer, () => p.gate.admit({ tool: 'git_push', needs: 'publish', scope: at() })), { admitted: true })
+  assert.deepEqual(asked.map((one) => one.summary), ['Reviewer asked Lander to push a branch in /b.', 'Reviewer asked Lander to push a branch in /c.'])
+})
+
+test('a conversation that closed while the person was being asked is not let through by the answer', async () => {
+  let closed: string | null = null
+  const reason = 'This conversation has closed.'
+  const p = port({ causeOf: () => narrowSender, closedOf: () => closed, askPerson: async () => { closed = reason; return 'allowed' } })
+  assert.deepEqual(await p.gate.admit({ tool: 'git_commit', needs: 'edit', scope: at('/b') }), { admitted: false, refusal: reason })
+  assert.equal(p.said.includes(heldWriteWords('git_commit', 'edit', 'Reviewer', 'Lander', '/b').allowed), false, 'and nobody is told it was allowed')
+})
+
+test('a conversation that closed while the person was being asked about a sender\'s ceiling is not let through by the answer either', async () => {
+  let closed: string | null = null
+  const reason = 'This conversation has closed.'
+  const fromReader: TurnCause = { kind: 'message', from: { runtime: runtimeId('fake'), sessionId: 's-sender', name: 'Reviewer' }, ceiling: { level: 'read', hold: 'held' } }
+  const p = port({ causeOf: () => fromReader, closedOf: () => closed, askPerson: async () => { closed = reason; return 'allowed' } })
+  assert.deepEqual(await p.gate.admit({ tool: 'git_push', needs: 'publish', scope: at('/w') }), { admitted: false, refusal: reason })
+  assert.equal(p.said.includes(heldWords('git_push', 'publish', { name: 'Reviewer', level: 'read' }, 'Lander').allowed), false, 'and nobody is told it was allowed')
+})
+
+test('the gate asks for the grant of the conversation that made the call, as the call named it, and nothing else', async () => {
+  const seen: string[] = []
+  let placed = false
+  const p = port({
+    grantOf: (runtime, sessionId) => { seen.push(`${runtime}/${sessionId}`); return placed ? granted(inW) : { kind: 'pending' } },
+    whenPlaced: async (runtime, sessionId) => { seen.push(`wait ${runtime}/${sessionId}`); placed = true; return true },
+  })
+  await p.gate.admit({ tool: 'git_status', needs: 'read', scope: at('/w') })
+  assert.deepEqual(seen, ['fake/s1', 'wait fake/s1', 'fake/s1'])
+})

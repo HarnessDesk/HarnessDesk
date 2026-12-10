@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, realpath, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import type { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
 
 import { ExtensionKernel, type HarnessPlugin } from '@harnessdesk/cordis-host'
 import {
+  NO_LIMITS,
   runtimeId,
   splitContextContent,
   type Approval,
+  type CapabilityGrant,
   type GoalView,
   type NoticeItem,
   type ScopeQuery,
@@ -21,8 +24,9 @@ import {
 } from '@harnessdesk/protocol'
 
 import { PERSON, type TurnCause } from '../src/ceilings/cause.js'
-import { CeilingGate, GatedRegistry, type CeilingGatePort, type HeldQuestion } from '../src/ceilings/gate.js'
+import { CeilingGate, GatedRegistry, heldWriteWords, type CeilingGatePort, type HeldQuestion } from '../src/ceilings/gate.js'
 import { Host, StateStore, type HostOptions } from '../src/index.js'
+import { openSessionDatabase } from '../src/session-database.js'
 import { FAKE_RUNTIME_ID, FakeRuntime, type FakeSession } from './fixtures/fake-runtime.js'
 import { silent } from './fixtures/harness.js'
 import { tempDir } from './scratch.js'
@@ -103,7 +107,7 @@ const until = async <T>(read: () => T | null | undefined, what: string, ms = 5_0
   }
 }
 
-const room = async (t: TestContext, options: Partial<HostOptions> = {}) => {
+const room = async (t: TestContext, options: Partial<HostOptions> = {}, reviewer: SeatCeiling['level'] = 'read') => {
   const stateDir = tempDir('hd-message-state-')
   const host = new Host({ logger: silent, state: new StateStore(join(stateDir, 'state.json')), builtinAgents: tempDir('hd-message-builtins-'), catalogRefreshMs: 0, heldWaitMs: 5_000, ...options })
   const runtime = new FakeRuntime(); host.register(runtime); await host.start()
@@ -113,9 +117,10 @@ const room = async (t: TestContext, options: Partial<HostOptions> = {}) => {
   const gated = new GatedRegistry(kernel, () => host.ceilingGate)
   const work = tempDir('hd-message-work-'); await host.call('workspace/open', { path: work })
   await mkdir(join(stateDir, 'agents', 'reviewer'), { recursive: true })
-  await writeFile(join(stateDir, 'agents', 'reviewer', 'AGENT.md'), '---\nname: Reviewer\nceiling: read\nprefer: [fake]\n---\nRead.\n', 'utf8')
+  await writeFile(join(stateDir, 'agents', 'reviewer', 'AGENT.md'), `---\nname: Reviewer\nceiling: ${reviewer}\nprefer: [fake]\n---\nRead.\n`, 'utf8')
   const { board } = await host.call('goal/create', { root: work, sentence: 'Room', checkout: 'shared' }) as GoalView
-  const sender = await host.call('goal/seat', { goal: board.id, agent: 'reviewer' }) as SeatRecord
+  // A seating grants no more than `edit` unless it is told to: the Agent's own ceiling is what it may never exceed, not what it is given.
+  const sender = await host.call('goal/seat', { goal: board.id, agent: 'reviewer', ...(reviewer === 'read' ? {} : { grant: { kind: 'ceiling' as const, level: reviewer } }) }) as SeatRecord
   const receiver = (await host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })) as Session
   const card = await host.call('team/add', { room: board.id, title: 'Receive the review' }) as { id: number }
   await host.call('goal/assign', { goal: board.id, card: card.id, session: { runtime: FAKE_RUNTIME_ID, sessionId: receiver.id } })
@@ -126,7 +131,7 @@ const room = async (t: TestContext, options: Partial<HostOptions> = {}) => {
   const said = (session: Session): string[] => (host.registry.get(FAKE_RUNTIME_ID, session.id)?.session.turns ?? []).flatMap((turn) => turn.items).filter((item): item is NoticeItem => item.type === 'notice').map((item) => item.text)
   const message = (text: string, wake = false) => host.teamPlane.send({ to: nameOf(receiver), text, wake }, sender.session)
   const live = (session: Session): FakeSession => { const found = runtime.sessions.get(String(session.id)); assert.ok(found); return found }
-  return { host, runtime, ran, call, waiting, said, message, receiver, nameOf, live }
+  return { host, runtime, ran, call, waiting, said, message, receiver, nameOf, live, stateDir, work, board, sender }
 }
 
 for (const owner of ['runtime', 'session'] as const) {
@@ -361,4 +366,102 @@ test('through the host: steering keeps another agent’s message recorded as con
   assert.equal(folded.injections.length, 1)
   assert.match(folded.injections[0]?.label ?? '', /^Message from Reviewer \(read\)/)
   assert.match(folded.injections[0]?.text ?? '', /Also check the queue\./)
+})
+
+// What a message carries of its sender's own limits: the folders a sender may change, and what a sender is taken to hold when its
+// limits cannot be read to their top. The ask itself, case by case, is in grant-gate.test.ts.
+
+type Room = Awaited<ReturnType<typeof room>>
+
+/** A conversation a person started, in the room, with no Agent behind it, on a card of its own. */
+const joinedPlain = async (d: Room, title: string): Promise<{ readonly session: Session; readonly name: string }> => {
+  const session = (await d.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: d.work } })) as Session
+  const card = (await d.host.call('team/add', { room: d.board.id, title })) as { id: number }
+  await d.host.call('goal/assign', { goal: d.board.id, card: card.id, session: { runtime: FAKE_RUNTIME_ID, sessionId: session.id } })
+  const peers = (await d.host.call('team/peers', { room: d.board.id })) as TeamPeerInfo[]
+  const name = peers.find((one) => one.sessionId === String(session.id))?.nickname
+  assert.ok(name)
+  return { session, name }
+}
+
+/** The desk's index, written to from a second connection as a backup or an older desk leaves it, while the desk runs. */
+const inIndex = (d: Room, write: (db: DatabaseSync) => void): void => {
+  const db = openSessionDatabase(join(d.stateDir, 'sessions.sqlite'))
+  try { write(db) } finally { db.close() }
+}
+const recordedUnder = (d: Room, id: string, parent: string): void => inIndex(d, (db) => {
+  db.prepare('INSERT INTO conversation_parents(runtime,id,parent_runtime,parent_id) VALUES(?,?,?,?)').run(String(FAKE_RUNTIME_ID), id, String(FAKE_RUNTIME_ID), parent)
+})
+const limitedTo = (d: Room, id: string, grant: CapabilityGrant): void => inIndex(d, (db) => {
+  db.prepare('INSERT INTO conversation_grants(runtime,id,body,source,set_at) VALUES(?,?,?,?,?)').run(String(FAKE_RUNTIME_ID), id, JSON.stringify(grant), 'person', 0)
+})
+const answer = async (d: Room, session: Session, optionId: 'allow' | 'refuse', after: readonly string[] = []): Promise<Approval> => {
+  const approval = await until(() => d.waiting(session).find((one) => !after.includes(String(one.id))), 'the question')
+  await d.host.call('approval/respond', { runtime: FAKE_RUNTIME_ID, sessionId: session.id, approvalId: approval.id, decision: { type: 'option', optionId } })
+  return approval
+}
+
+for (const reach of ['inside', 'outside'] as const) {
+  test(`through the host: the folders a plain chat may change go with its message — a receiver working ${reach} them ${reach === 'inside' ? 'asks nobody' : 'asks the person first'}`, async (t) => {
+    const d = await room(t)
+    const real = await realpath(d.work)
+    const sub = join(real, 'sub')
+    await mkdir(sub)
+    const writer = await joinedPlain(d, 'Change the limiter')
+    await d.host.call('session/grant/set', { runtime: FAKE_RUNTIME_ID, sessionId: writer.session.id, grant: { ...NO_LIMITS, write: [reach === 'inside' ? real : sub] } })
+    assert.match(await d.host.teamPlane.send({ to: d.nameOf(d.receiver), text: 'Open a pull request for it.' }, { runtime: FAKE_RUNTIME_ID, sessionId: writer.session.id }), /^Delivered to /)
+    const opening = d.call('pr_create', d.receiver)
+    if (reach === 'inside') {
+      assert.equal((await opening).ok, true, 'the receiver works where its sender may')
+      assert.deepEqual(d.waiting(d.receiver), [])
+      assert.deepEqual(d.ran, ['pr_create'])
+      return
+    }
+    const words = heldWriteWords('pr_create', 'publish', writer.name, d.nameOf(d.receiver), real)
+    const asked = await answer(d, d.receiver, 'refuse')
+    assert.ok(asked.type === 'permission')
+    assert.equal(asked.summary, words.question.summary)
+    assert.deepEqual(await opening, { ok: false, error: words.refused })
+    assert.deepEqual(d.ran, [])
+    assert.deepEqual(d.said(d.receiver), [words.waiting, words.refused])
+  })
+}
+
+test('through the host: a sender whose limits cannot be read to their top carries none it can change — its receiver asks the person, in whatever folder', async (t) => {
+  const free = await room(t, {}, 'publish')
+  await free.message('Open a pull request.')
+  assert.equal((await free.call('pr_create', free.receiver)).ok, true, 'a Seat that may publish, with nothing above it, asks nobody')
+  assert.deepEqual(free.waiting(free.receiver), [])
+
+  const d = await room(t, {}, 'publish')
+  const real = await realpath(d.work)
+  // Recorded under a conversation this desk does not hold, in a runtime that stores a limit: what lies above may narrow it.
+  recordedUnder(d, String(d.sender.session.sessionId), 'ghost-above')
+  limitedTo(d, 'someone-else', { ...NO_LIMITS, level: 'edit' })
+  await d.message('Open a pull request.')
+  const opening = d.call('pr_create', d.receiver)
+  const words = heldWriteWords('pr_create', 'publish', 'Reviewer', d.nameOf(d.receiver), real)
+  const asked = await answer(d, d.receiver, 'allow')
+  assert.ok(asked.type === 'permission')
+  assert.equal(asked.summary, words.question.summary)
+  assert.equal((await opening).ok, true)
+  assert.deepEqual(d.ran, ['pr_create'])
+})
+
+test("through the host: a Seat whose limits cannot be read to their top is still held to the limit a person stored for it — its message says so, and it is held to it", async (t) => {
+  const d = await room(t, {}, 'publish')
+  const seat = String(d.sender.session.sessionId)
+  recordedUnder(d, seat, 'ghost-above')
+  limitedTo(d, seat, { ...NO_LIMITS, level: 'read' })
+  await d.message('Please look at the limiter.')
+  const parts = (d.host.registry.get(FAKE_RUNTIME_ID, d.receiver.id)?.session.turns ?? []).flatMap((turn) => turn.items).flatMap((item) => item.type === 'userMessage' ? item.content : [])
+  const part = parts[0]
+  assert.ok(part?.type === 'text')
+  assert.match(part.text, /^<context source="Message from Reviewer \(read\) — /m, 'what it was opened with, met with what a person stored for it, not what it was opened with alone')
+  const opening = d.call('pr_create', d.receiver)
+  const first = await answer(d, d.receiver, 'allow')
+  const second = await answer(d, d.receiver, 'allow', [String(first.id)])
+  assert.ok(first.type === 'permission' && second.type === 'permission')
+  assert.deepEqual([first.summary.includes(' in '), second.summary], [true, `Reviewer asked ${d.nameOf(d.receiver)} to open a pull request.`], 'the folders first, as nothing it carries can be changed, then its level')
+  assert.equal((await opening).ok, true)
 })

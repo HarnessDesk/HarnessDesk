@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, realpath, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
 import { ExtensionKernel, type HarnessPlugin } from '@harnessdesk/cordis-host'
 import { builtinPlugins } from '@harnessdesk/plugins'
 import {
+  NO_LIMITS,
   itemId,
   runtimeId,
   sessionId,
@@ -439,4 +440,22 @@ test('a blind reviewer, or anything it delegated to, cannot post however high it
   assert.equal((await call('pr_review', 'child')).ok, true, 'once the round closed, the same call goes through')
   assert.deepEqual(ran, ['pr_view', 'pr_threads', 'pr_review'])
   assert.ok(said.every((line) => /blind round/.test(line)))
+})
+
+test('through the host: a helper call that arrives before its spawn item waits, then is held to the chat that started it (R2-3)', async (t) => {
+  const { host, runtime, ran, call, work } = await desk(t)
+  const chat = (await host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: await realpath(work) } })) as Session
+  await host.call('session/grant/set', { runtime: FAKE_RUNTIME_ID, sessionId: chat.id, grant: { ...NO_LIMITS, level: 'read' } })
+  await host.call('turn/send', { runtime: FAKE_RUNTIME_ID, sessionId: chat.id, input: [{ type: 'text', text: 'Start a helper' }] })
+  const turn = host.registry.get(FAKE_RUNTIME_ID, chat.id)?.session.turns.at(-1)
+  assert.ok(turn)
+  const early = call('pr_create', { runtime: FAKE_RUNTIME_ID, sessionId: sessionId('early-helper') })
+  runtime.emit({
+    type: 'item/completed', sessionId: chat.id, turnId: turnId(String(turn.id)),
+    item: { id: itemId('spawn-early'), type: 'subagent', action: 'spawn', status: 'completed', members: [{ sessionId: 'early-helper' }] },
+  })
+  const result = await early
+  assert.equal(result.ok, false)
+  assert.match(result.ok ? '' : result.error, /^Publish refused: this seat may read/)
+  assert.deepEqual(ran, [])
 })

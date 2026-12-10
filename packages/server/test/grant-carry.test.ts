@@ -7,13 +7,13 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { DatabaseSync } from 'node:sqlite'
 
-import { NO_LIMITS, UNREADABLE_GRANT, grantOfCeiling, itemId, runtimeId, sessionId, turnId, type BackupFile, type CapabilityGrant, type Session, type UserContent } from '@harnessdesk/protocol'
+import { NO_LIMITS, UNREADABLE_GRANT, grantOfCeiling, itemId, runtimeId, sessionId, turnId, type AgentEvent, type BackupFile, type CapabilityGrant, type Session, type UserContent } from '@harnessdesk/protocol'
 
 import { ConversationSegments } from '../src/conversation-segments.js'
 import { Host, Logger, StateStore } from '../src/index.js'
 import { openSessionDatabase } from '../src/session-database.js'
 import { FAKE_RUNTIME_ID, FakeRuntime } from './fixtures/fake-runtime.js'
-import { silent, start, stop, until, type Harness } from './fixtures/harness.js'
+import { Client, silent, start, stop, until, type Harness } from './fixtures/harness.js'
 import { HoldFake, type HoldSession } from './fixtures/hold-runtime.js'
 import { tempDir } from './scratch.js'
 
@@ -757,7 +757,7 @@ test('what a parent is held to is written into a restored helper only as far as 
   assert.ok(!(own?.body ?? '').includes(outside), 'nor is the folder it leads to')
 })
 
-test('what a parent cannot be read to hold leaves the helper written under it the narrowest limits there are, as everything else reads what it cannot read', async (t) => {
+test('a backup places no helper under a conversation that cannot be read to the top of its limits: the helper is left as one nobody placed is, closed, and the end of the chain, which reads, is as it was', async (t) => {
   const from = await start()
   t.after(() => stop(from))
   const work = await realpath(tempDir('grant-backup-deep-work-'))
@@ -769,8 +769,14 @@ test('what a parent cannot be read to hold leaves the helper written under it th
   }))
   const listed = [...links, { runtime: FAKE_RUNTIME_ID, id: 'below', parent: { runtime: FAKE_RUNTIME_ID, id: LONG_CHAIN[0] } }]
   await from.host.call('backup/import', { backup: listing(await from.host.call('backup/export', {}), listed) })
-  assert.deepEqual(JSON.parse(storedRow(from.stateDir, 'below')?.body ?? 'null'), UNREADABLE_GRANT, 'what it is held to cannot be read, so it is held to the narrowest there is')
+  assert.equal((await viewOf(from, sessionId(LONG_CHAIN[0]!))).pending, true, 'the head of the chain cannot be read to its top')
+  // A place is written where a report of the helper would write it (`#noteDelegation`), which is under a conversation that is read to a stored limit.
+  assert.equal(storedParent(from.stateDir, 'below'), null, 'so it is not placed under the one that cannot be read')
+  assert.equal(storedRow(from.stateDir, 'below'), null, 'and nothing of what that conversation holds is written into it')
+  const view = await viewOf(from, sessionId('below'))
+  assert.deepEqual([view.pending, view.grant], [true, null], 'it reads as every helper nobody placed does: closed, until a report of it places it')
   assert.deepEqual(JSON.parse(storedRow(from.stateDir, LONG_CHAIN[9]!)?.body ?? 'null'), read, 'and the end of the chain, which reads, is as it was')
+  assert.deepEqual(storedParent(from.stateDir, LONG_CHAIN[0]!), { runtime: FAKE_RUNTIME_ID, id: LONG_CHAIN[1]! }, 'the places within the chain, each of which reads, are written')
 })
 
 test('one conversation whose limits cannot be written does not stop the import: the rest are restored, nothing is placed under it, and it is said', async (t) => {
@@ -1184,4 +1190,175 @@ test('what a restore writes of the place of one conversation is written together
   const bare = { runtime: runtimeId('fake'), sessionId: sessionId('bare') }
   assert.deepEqual(store.restoreEdge(bare, above, null, 3), { edge: true, row: false })
   assert.equal(store.grant(bare), null)
+})
+
+// ------------------------------------------------------------------------------ what a restore may and may not do (the carry-overs of its review)
+
+/** The settings the desk last told its windows of a conversation. */
+const settingsOf = (events: readonly AgentEvent[], id: unknown) =>
+  events.filter((e): e is Extract<AgentEvent, { type: 'session/settings' }> => e.type === 'session/settings' && e.sessionId === id).at(-1)
+
+test('a backup places a helper under a conversation that holds limits only through the conversation it is recorded under, as a report of the helper would, and writes into it what that conversation is held to', async (t) => {
+  const stateDir = tempDir('grant-place-through-desk-')
+  const work = await realpath(tempDir('grant-place-through-work-'))
+  const read: CapabilityGrant = { ...NO_LIMITS, level: 'read', write: [work] }
+  const db = openSessionDatabase(join(stateDir, 'sessions.sqlite'))
+  try {
+    db.prepare('INSERT INTO conversation_grants(runtime,id,body,source,set_at) VALUES(?,?,?,?,?)').run(String(FAKE_RUNTIME_ID), 'top', JSON.stringify(read), 'person', 0)
+    // `mid` holds no row of its own: it is a helper the desk placed under `top` when `top` reported it.
+    db.prepare('INSERT INTO conversation_parents(runtime,id,parent_runtime,parent_id) VALUES(?,?,?,?)').run(String(FAKE_RUNTIME_ID), 'mid', String(FAKE_RUNTIME_ID), 'top')
+  } finally { db.close() }
+  const h = await start({}, stateDir)
+  t.after(() => stop(h))
+  assert.equal(storedRow(stateDir, 'mid'), null)
+  assert.deepEqual((await viewOf(h, sessionId('mid'))).grant, read, 'it is held to what lies above it')
+  const listed = [{ runtime: FAKE_RUNTIME_ID, id: 'deep', parent: { runtime: FAKE_RUNTIME_ID, id: 'mid' } }]
+  await h.host.call('backup/import', { backup: listing(await h.host.call('backup/export', {}), listed) })
+  assert.deepEqual(storedParent(stateDir, 'deep'), { runtime: FAKE_RUNTIME_ID, id: 'mid' }, 'a report of it by `mid` would place it there')
+  const own = storedRow(stateDir, 'deep')
+  assert.deepEqual([own?.source, JSON.parse(own?.body ?? 'null')], ['carried', read], 'and it is held to what `mid` is held to, written into it')
+  assert.equal(storedRow(stateDir, 'mid'), null, 'the conversation it is under is given no row it never had')
+})
+
+test('a backup places no helper under a conversation whose chain is cut short of its top, as a report of the helper would place none: it reads as closed, and nothing narrower is written', async (t) => {
+  const stateDir = tempDir('grant-place-cut-desk-')
+  const db = openSessionDatabase(join(stateDir, 'sessions.sqlite'))
+  try {
+    // A conversation that holds a limit and is recorded under one nobody holds and no row says anything of: what lies above is not known.
+    db.prepare('INSERT INTO conversation_grants(runtime,id,body,source,set_at) VALUES(?,?,?,?,?)').run(String(FAKE_RUNTIME_ID), 'cut', JSON.stringify({ ...NO_LIMITS, level: 'read' }), 'person', 0)
+    db.prepare('INSERT INTO conversation_parents(runtime,id,parent_runtime,parent_id) VALUES(?,?,?,?)').run(String(FAKE_RUNTIME_ID), 'cut', String(FAKE_RUNTIME_ID), 'ghost-above')
+  } finally { db.close() }
+  const h = await start({}, stateDir)
+  t.after(() => stop(h))
+  assert.equal((await viewOf(h, sessionId('cut'))).pending, true, 'the premise: it cannot be read to its top')
+  const listed = [{ runtime: FAKE_RUNTIME_ID, id: 'helper', parent: { runtime: FAKE_RUNTIME_ID, id: 'cut' } }]
+  await h.host.call('backup/import', { backup: listing(await h.host.call('backup/export', {}), listed) })
+  assert.equal(storedParent(stateDir, 'helper'), null, 'no place was written')
+  assert.equal(storedRow(stateDir, 'helper'), null, 'and no row: the narrowest limits are not stored for what a report would have left unwritten')
+  const view = await viewOf(h, sessionId('helper'))
+  assert.deepEqual([view.pending, view.grant], [true, null], 'it reads as closed, as every helper nobody placed does')
+})
+
+test('a backup places no helper under a Seat that is held only to the ceiling it was opened with: nothing is stored there for the helper to keep', async (t) => {
+  const h = await start()
+  t.after(() => stop(h))
+  const work = await realpath(tempDir('grant-place-seat-work-'))
+  const seat = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
+  h.host.registry.seatAs(FAKE_RUNTIME_ID, seat.id, { ...bareSeat, ceiling: { level: 'read', hold: 'asked' } })
+  const held = await viewOf(h, seat.id)
+  assert.deepEqual([held.source, held.grant], ['seat', grantOfCeiling('read')], 'the premise: it is held to a ceiling, and no row says so')
+  const listed = [{ runtime: FAKE_RUNTIME_ID, id: 'under-seat', parent: { runtime: FAKE_RUNTIME_ID, id: String(seat.id) } }]
+  await h.host.call('backup/import', { backup: listing(await h.host.call('backup/export', {}), listed) })
+  assert.equal(storedParent(h.stateDir, 'under-seat'), null, 'a report of a helper by a Seat writes no place, and neither does a file')
+  assert.equal(storedRow(h.stateDir, 'under-seat'), null)
+})
+
+test('a restore narrows a conversation the desk already holds as carried, and takes the source the file names only for one new to the desk', async (t) => {
+  const h = await start()
+  t.after(() => stop(h))
+  const work = await realpath(tempDir('grant-restore-source-work-'))
+  const held = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
+  const person = { grant: { ...NO_LIMITS, level: 'read' }, source: 'person' }
+  const listed = [
+    { runtime: FAKE_RUNTIME_ID, id: String(held.id), grant: person },
+    { runtime: FAKE_RUNTIME_ID, id: 'new-to-the-desk', grant: person },
+  ]
+  await h.host.call('backup/import', { backup: listing(await h.host.call('backup/export', {}), listed) })
+  assert.deepEqual(JSON.parse(storedRow(h.stateDir, String(held.id))?.body ?? 'null'), { ...NO_LIMITS, level: 'read' }, 'it is narrowed all the same')
+  assert.equal(storedRow(h.stateDir, String(held.id))?.source, 'carried', 'who set it is taken from the file only for a conversation the desk has not seen')
+  assert.equal(storedRow(h.stateDir, 'new-to-the-desk')?.source, 'person', 'a conversation the desk has not seen is as the file says')
+})
+
+/** A backup carrying the preferences and the feature choices that a refused restore must not have applied, and these limits. */
+const withSideEffects = (backup: BackupFile, limits: unknown): BackupFile =>
+  ({ ...backup, preferences: { theme: 'dark' }, features: { version: 1, choices: { lead: false } }, limits }) as unknown as BackupFile
+
+/** What a restore that is refused whole leaves: the desk exactly as it was, in every part a restore writes before it reads the limits. */
+const untouchedBy = async (h: Harness): Promise<void> => {
+  assert.deepEqual(heldRows(h.stateDir), { grants: 0, parents: 0 }, 'no row and no place')
+  assert.equal((await h.host.call('app/state/get', {}))['theme'], undefined, 'no preference')
+  assert.deepEqual((await h.host.call('backup/export', {})).features?.choices, {}, 'no feature choice')
+}
+
+test('limits in a backup that are more than any desk holds refuse the whole restore before anything is written, and what is within the cap is read as it was', async (t) => {
+  const h = await start()
+  t.after(() => stop(h))
+  const base = await h.host.call('backup/export', {})
+  const nothing = { grant: NO_LIMITS, source: 'person' }
+  const entries = (count: number) => Array.from({ length: count }, (_, index) => ({ runtime: FAKE_RUNTIME_ID, id: `many-${index}`, grant: nothing }))
+  await assert.rejects(h.host.call('backup/import', { backup: withSideEffects(base, entries(10_001)) }), /limits in that backup are too many to restore, so nothing was restored/)
+  await untouchedBy(h)
+  // At the cap it is read, and what it holds is restored with the rest of the backup.
+  await h.host.call('backup/import', { backup: withSideEffects(base, entries(10_000)) })
+  assert.equal((await h.host.call('app/state/get', {}))['theme'], 'dark', 'the same backup, within the cap, is restored')
+})
+
+test('limits in a backup that are too large in bytes, or that cannot be read as text, refuse the whole restore before anything is written', async (t) => {
+  const h = await start()
+  t.after(() => stop(h))
+  const base = await h.host.call('backup/export', {})
+  const big = [{ runtime: FAKE_RUNTIME_ID, id: 'big', grant: { grant: NO_LIMITS, source: 'person' }, note: 'x'.repeat(65 * 1024 * 1024) }]
+  await assert.rejects(h.host.call('backup/import', { backup: withSideEffects(base, big) }), /limits in that backup are too large to restore, so nothing was restored/)
+  await untouchedBy(h)
+  const loop: Record<string, unknown> = { runtime: FAKE_RUNTIME_ID, id: 'loop' }
+  loop['grant'] = loop
+  await assert.rejects(h.host.call('backup/import', { backup: withSideEffects(base, [loop]) }), /limits in that backup cannot be read, so nothing was restored/)
+  await untouchedBy(h)
+})
+
+test('a restore that narrows a conversation that is open holds the limits on the handle it has and tells every window, at once and again once the agent has taken them', async (t) => {
+  const holds = new HoldFake()
+  const h = await start({}, undefined, holds)
+  t.after(() => stop(h))
+  const work = await realpath(tempDir('grant-restore-live-work-'))
+  const chat = await h.host.call('session/create', { runtime: holds.info.id, options: { cwd: work } })
+  const left = await h.host.call('session/create', { runtime: holds.info.id, options: { cwd: work } })
+  const client = await Client.connect(h.server)
+  t.after(() => client.close())
+  const handle = holds.sessions.get(String(chat.id)) as HoldSession
+  const untouched = holds.sessions.get(String(left.id)) as HoldSession
+  assert.deepEqual([handle.sandbox, untouched.sandbox], ['full', 'full'])
+  // The agent takes a control only when it is let: the limits are asked of it, and stored, before it has answered.
+  let release!: () => void
+  const letGo = new Promise<void>((resolve) => { release = resolve })
+  const take = handle.setOption.bind(handle)
+  handle.setOption = async (option, value) => { await letGo; return take(option, value) }
+  const said = (id: Session['id'], grant: CapabilityGrant) => ({ runtime: holds.info.id, id: String(id), grant: { grant, source: 'person' } })
+  const listed = [said(chat.id, { ...NO_LIMITS, level: 'read' }), said(left.id, NO_LIMITS)]
+  await h.host.call('backup/import', { backup: listing(await h.host.call('backup/export', {}), listed) })
+  await until(() => settingsOf(client.events, chat.id)?.settings.grant?.source === 'carried', 5_000, 'every window told of the limits at once')
+  assert.notEqual(settingsOf(client.events, chat.id)?.settings.grant?.dims.level?.hold, 'held', 'as asked of the agent, not as held by it')
+  assert.equal(handle.sandbox, 'full', 'the agent has not taken them yet')
+  release()
+  await until(() => handle.sandbox === 'read-only', 5_000, 'the limits held on the handle')
+  await until(() => settingsOf(client.events, chat.id)?.settings.grant?.dims.level?.hold === 'held', 5_000, 'every window told again what the agent holds')
+  assert.equal(untouched.sandbox, 'full', 'a conversation the restore did not narrow is left as it is')
+  assert.equal(settingsOf(client.events, left.id)?.settings.grant, undefined, 'and is told nothing')
+})
+
+test('a conversation that stores no limit is not asked where a helper it reports is placed, as nothing it could write depends on the answer; one that stores a limit is', async (t) => {
+  const stateDir = tempDir('grant-report-free-desk-')
+  const db = openSessionDatabase(join(stateDir, 'sessions.sqlite'))
+  try {
+    // A helper that has a place elsewhere already: the one case where a report of it asks the store anything of the helper.
+    db.prepare('INSERT INTO conversation_parents(runtime,id,parent_runtime,parent_id) VALUES(?,?,?,?)').run(String(FAKE_RUNTIME_ID), 'helper-placed', String(FAKE_RUNTIME_ID), 'elsewhere')
+  } finally { db.close() }
+  const h = await start({}, stateDir)
+  t.after(() => stop(h))
+  const work = await realpath(tempDir('grant-report-free-work-'))
+  const asked: string[] = []
+  const parentOf = ConversationSegments.prototype.parentOf
+  t.mock.method(ConversationSegments.prototype, 'parentOf', function (this: ConversationSegments, runtime: Parameters<typeof parentOf>[0], id: Parameters<typeof parentOf>[1]) {
+    asked.push(String(id))
+    return parentOf.call(this, runtime, id)
+  })
+  const free = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
+  reported(h, free.id, 'helper-placed')
+  assert.deepEqual(asked.filter((id) => id === 'helper-placed'), [], 'nothing was asked of where the helper is')
+  assert.equal(storedRow(stateDir, 'helper-placed'), null, 'and nothing was written')
+  // A conversation that stores a limit is: its limit is written into a helper that has another place.
+  const limited = await limitedChat(h, work, { ...NO_LIMITS, level: 'read', write: [work] })
+  reported(h, limited.id, 'helper-placed')
+  assert.deepEqual(asked.filter((id) => id === 'helper-placed'), ['helper-placed'], 'it is asked once')
+  assert.equal(storedRow(stateDir, 'helper-placed')?.source, 'carried')
 })

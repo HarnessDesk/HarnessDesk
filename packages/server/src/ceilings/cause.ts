@@ -1,4 +1,4 @@
-import type { SeatCeiling } from '@harnessdesk/protocol'
+import type { CapabilityGrant, SeatCeiling } from '@harnessdesk/protocol'
 
 import type { TeamSender } from '../team.js'
 
@@ -17,7 +17,7 @@ export interface TriggerTurnCause {
 
 export type TurnCause =
   | { readonly kind: 'person' }
-  | { readonly kind: 'message'; readonly from: TeamSender; readonly ceiling: SeatCeiling | null }
+  | { readonly kind: 'message'; readonly from: TeamSender; readonly ceiling: SeatCeiling | null; readonly grant?: CapabilityGrant | null }
   | TriggerTurnCause
 
 export const PERSON: TurnCause = { kind: 'person' }

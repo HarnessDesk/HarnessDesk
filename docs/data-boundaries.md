@@ -495,15 +495,20 @@ gone, is now a file, is a link or lies under one, or is written with `..` is
 dropped, and a list that empties stays empty (the conversation may then change
 nowhere), never any. What is kept is met with the limits this desk already holds
 for the conversation, so a restore never widens one, and leaves one it does not
-narrow exactly as it is.
+narrow exactly as it is. Who set a limit is taken from the file only for a
+conversation this desk has not seen; one it already holds is narrowed as `carried`.
+The list is read before anything else in the backup is written, and one of more
+than ten thousand entries or sixty-four megabytes refuses the whole restore.
 
 A place (the conversation another was recorded under) is written only where the
 desk would write one itself: for a conversation the desk does not hold and has not
-heard reported as another's helper, under a conversation that holds limits of its
-own (here already, or written by this restore), and never under itself. What that
-conversation is held to, read to the top of its chain, is met into the helper's own
-limits as the place is written, so a place only ever adds limits to a helper, and
-the helper keeps them were the place ever gone. A helper is placed after the
+heard reported as another's helper, under a conversation that is read to a stored
+limit (its own or one above it, here already or written by this restore), and never
+under itself. What that conversation is held to, read to the top of its chain, is met
+into the helper's own limits as the place is written, so a place only ever adds
+limits to a helper, and the helper keeps them were the place ever gone. A
+conversation that holds none, or cannot be read to its top, is no place to give: the
+helper is left unplaced, which reads as closed. A helper is placed after the
 conversation it is recorded under, whatever order the file lists them in. A place
 stands first, so a conversation that reports the helper afterwards does not move it,
 but what that conversation holds is met into the helper's own limits too, and a place
@@ -513,10 +518,10 @@ One entry that cannot be written does not stop the others: it is logged (the
 conversation's id and the reason) and counted in the one line the restore logs
 when it ends. Each row a restore writes or narrows is audited as a person's set is,
 with the detail `restored`; the line names a folder only when the desk already holds
-the conversation. A restore writes what is stored. It does not set the agent's own
-controls for a conversation that is open now, which are set the next time it is
-opened, while the gate reads the stored limits at once. Restoring never widens what
-a conversation may do.
+the conversation. A conversation that is open when its limits are written or
+narrowed is held to them on the handle it has, as a person's set is, and every window
+is told; one that is not open is held when it is opened, and the gate reads the stored
+limits at once. Restoring never widens what a conversation may do.
 
 ---
 

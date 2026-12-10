@@ -86,6 +86,7 @@ import {
   FLOW_BOARD_TOOL_NAMES,
   ceilingOfPermission,
   isNarrowed,
+  meet,
   parseGrant,
   UNREADABLE_GRANT,
   holderOf,
@@ -722,7 +723,7 @@ export interface HostOptions {
   readonly consultTimers?: QuestionTimers
   /** How many retired consults stay refused by id, for tests only; `CONSULT_RETIRED_KEPT` everywhere else. */
   readonly consultsRetiredKept?: number
-  /** How long a hold of limits waits on its agent, for tests only. */
+  /** How long a hold of limits waits on its agent, and a call from a helper not yet placed waits for its place, for tests only. */
   readonly holdWaitMs?: number
   /**
    * How to give an agent one more account. Supplied by the wiring, because
@@ -8683,6 +8684,15 @@ export class Host {
       }
     }
 
+    // The list of access limits is read before anything is written too, and no desk holds more than this: one entry for each conversation
+    // it keeps limits for. Anything that is not a list is no limits at all, and is left as that, as it always was.
+    if (Array.isArray(file.limits)) {
+      if (file.limits.length > 10_000) throw new Error('The limits in that backup are too many to restore, so nothing was restored.')
+      let bytes = 0
+      try { bytes = Buffer.byteLength(JSON.stringify(file.limits)) } catch { throw new Error('The limits in that backup cannot be read, so nothing was restored.') }
+      if (bytes > 64 * 1024 * 1024) throw new Error('The limits in that backup are too large to restore, so nothing was restored.')
+    }
+
     // Like Goal preflight, reject the entire sidecar before any mutation. An absent key
     // is not an explicit Off; older backups leave this desk's feature choices alone.
     let featureChoices: NonNullable<BackupFile['features']>['choices'] = {}
@@ -9664,6 +9674,22 @@ export class Host {
     say: (runtime, sessionId, text) => void this.#say(runtime, sessionId, text),
     askPerson: (runtime, sessionId, question) => this.#askPerson(runtime, sessionId, question),
     embargoOf: (runtime, sessionId) => this.#findings?.embargoOf(runtime, sessionId) ?? null,
+    grantOf: (runtime, sessionId) => this.#gateGrantOf(runtime, sessionId),
+    whenPlaced: async (runtime, sessionId, timeoutMs) => {
+      const deadline = Date.now() + (this.options.holdWaitMs ?? timeoutMs)
+      for (;;) {
+        if (this.#gateGrantOf(runtime, sessionId).kind !== 'pending') return true
+        if (Date.now() >= deadline) return false
+        await new Promise((resolve) => setTimeout(resolve, 25))
+      }
+    },
+    // The checkout the desk gave the conversation, else the folder it was opened in. What a runtime says of where it works is a
+    // word, not a place, so it is read as the real folder it names, and a name that is no full path names none.
+    workspaceOf: (runtime, sessionId) => {
+      const record = this.registry.get(runtimeId(runtime), makeSessionId(sessionId))
+      const folder = record?.shellCheckout?.cwd ?? record?.session.cwd
+      return folder && isAbsolute(folder) ? canonicalPath(folder) : null
+    },
   })
 
   /** A reported child conversation to the conversation that delegated it. */
@@ -9777,7 +9803,13 @@ export class Host {
     const sender = this.#rootOf(String(from.runtime), from.sessionId) ?? {
       runtime: String(from.runtime), sessionId: from.sessionId,
     }
-    return { kind: 'message', from, ceiling: this.#ceilingOf(sender.runtime, sender.sessionId) }
+    const resolution = resolveGrant(this.#grantPort, sender)
+    return {
+      kind: 'message', from, ceiling: this.#ceilingOf(sender.runtime, sender.sessionId),
+      // What the sender may change goes with the message, as what it may do already does. One that cannot be read to its top
+      // may change nothing, as it is read everywhere else.
+      grant: resolution.kind === 'grant' ? resolution.grant : resolution.kind === 'pending' ? UNREADABLE_GRANT : null,
+    }
   }
 
   #turnKey(runtime: string, sessionId: string, turnId: string): string {
@@ -10086,13 +10118,15 @@ export class Host {
    *
    * A helper under no place is left as it is: it is held through what the desk remembers of who started it, and given its place
    * when the conversation that started it stores a limit. One already under this conversation is held to what it holds through
-   * its place, and a row of its own would say it twice.
+   * its place, and a row of its own would say it twice. What is owed is read first: a conversation that stores no limit leaves a
+   * helper nothing, wherever the helper is placed, so the store is not asked.
    */
   #holdToReporter(helper: { readonly runtime: RuntimeId; readonly sessionId: SessionId }, reporter: { readonly runtime: RuntimeId; readonly sessionId: SessionId }, held: GrantResolution): void {
+    const owed = limitsLeftToHelpers(held)
+    if (owed === null) return
     const placed = this.#sessionIndex.conversations.parentOf(helper.runtime, helper.sessionId)
     if (placed === null || (placed.runtime === reporter.runtime && placed.sessionId === reporter.sessionId)) return
-    const owed = limitsLeftToHelpers(held)
-    if (owed !== null) this.#storeCarried(helper, owed)
+    this.#storeCarried(helper, owed)
   }
 
   #rootOf(runtime: string, sessionId: string): Conversation | null {
@@ -10218,9 +10252,40 @@ export class Host {
     // and a Flow seat keep what they were opened with, as they did before a grant could be stored, so that is what the gate is
     // told of them; any other conversation has no ceiling until what lies above is read. Reading `pending` as the narrowest is
     // not decided here.
-    const held = resolution.kind === 'pending' ? openedGrant(this.#grantPort, at) : resolution.kind === 'grant' ? resolution : null
+    const held = resolution.kind === 'pending' ? this.#openedAndRow(at) : resolution.kind === 'grant' ? resolution : null
     if (held === null || held.grant.level === 'any') return null
     return { level: held.grant.level, hold: this.#levelHoldOf(runtime, sessionId, held.source, held.grant.level) }
+  }
+
+  /**
+   * What a Seat, a Flow seat or a consult was opened with, met with the row stored for that conversation when there is one: its own
+   * limits, whatever lies above it. Read when its chain cannot be read to its top, so that a row a person stored for it still
+   * narrows what it was opened with, as it does when the chain can be read. The source stays the one it was opened with.
+   */
+  #openedAndRow(at: At): { readonly grant: CapabilityGrant; readonly source: GrantSource } | null {
+    const opened = openedGrant(this.#grantPort, at)
+    if (opened === null) return null
+    const row = this.#grantPort.row(at)
+    return { grant: row ? meet(opened.grant, row.grant) : opened.grant, source: opened.source }
+  }
+
+  /**
+   * What the desk tools' gate holds a caller to: the grant it resolves to, met with the grant of the conversation it was
+   * delegated from (`#rootOf`). A helper's place is an edge written down, and the edge may name a conversation that holds more
+   * than the one that started the helper. So what the desk remembers of who started it is read as well, and the narrower of the
+   * two stands; a helper is never held to more than the conversation it works for. Unplaced on either side is unplaced, as the
+   * gate waits for either. A conversation that is its own root is held to its own, which nothing above it can widen.
+   */
+  #gateGrantOf(runtime: string, sessionId: string): GrantResolution {
+    const own = resolveGrant(this.#grantPort, { runtime, sessionId })
+    const root = this.#rootOf(runtime, sessionId)
+    if (root === null || (root.runtime === runtime && root.sessionId === sessionId)) return own
+    const above = resolveGrant(this.#grantPort, root)
+    if (own.kind === 'pending' || above.kind === 'pending') return { kind: 'pending' }
+    if (above.kind === 'none') return own
+    if (own.kind === 'none') return above
+    // Its limits are the narrower of the two; how they got there is the root's, whose limits they are.
+    return { kind: 'grant', grant: meet(own.grant, above.grant), source: above.source, stored: own.stored || above.stored }
   }
 
   /**
@@ -10613,16 +10678,19 @@ export class Host {
    * there is, never none, and so is anything that is not a grant; one that limits nothing is not written. A folder is kept only if it
    * is still the real folder it was saved as (`#stillThere`): one that is gone, a file, a link, or a path through `..` (which leads to
    * a folder the person never gave) is dropped, and a list that empties is `[]`, never any. What is kept is met with the limits
-   * already stored for the conversation (`meetGrant`), so a restore only ever narrows what the desk holds.
+   * already stored for the conversation (`meetGrant`), so a restore only ever narrows what the desk holds. Who set a limit is the
+   * file's word, and is taken only for a conversation new to the desk: one it already holds is narrowed as `carried`.
    *
    * A place is written only where `#noteDelegation` would write one: for a helper no conversation holds, that no conversation the desk
    * holds has reported (a Seat's helper is held to its Seat by `#delegatedBy`, and a place written first would stand in front of it),
-   * recorded under another conversation that holds limits stored, here already or written by this restore, and never under itself. A
-   * place nobody here would have written is the file's own, and it would stand first: a helper is never moved out from under it. A
-   * helper goes under its parent after it, so what the parent is held to is whole by then, whatever order the file lists them in.
-   * What is written with a place is what its parent is held to, met into the helper's own limits, so that it is held to no less than
-   * its parent is and keeps it were the place ever gone.
+   * recorded under another conversation that is read to a stored limit (its own, or one above it, stored here already or written by
+   * this restore; one that holds none, or cannot be read to its top, is no place to give), and never under itself. A place nobody here
+   * would have written is the file's own, and it would stand first: a helper is never moved out from under it. A helper goes under its
+   * parent after it, so what the parent is held to is whole by then, whatever order the file lists them in. What is written with a
+   * place is what its parent is held to, met into the helper's own limits, so that it is held to no less than its parent is and keeps
+   * it were the place ever gone.
    *
+   * A conversation that is open when its limits are written or narrowed is held to them on the handle it has, and every window is told.
    * One entry that cannot be written does not stop the others: it is said, counted, and left as it was.
    */
   #restoreLimits(raw: unknown): { readonly rows: number; readonly edges: number; readonly failed: number } {
@@ -10657,7 +10725,9 @@ export class Host {
       try {
         const own = record(saved['grant'])
         const kept = this.#stillThere(own === null ? UNREADABLE_GRANT : parseGrant(own['grant']) ?? UNREADABLE_GRANT)
-        if (isNarrowed(kept) && conversations.meetGrant(at, kept, own?.['source'] === 'person' ? 'person' : 'carried', now)) written.set(keyOf(at), at)
+        // Who set a limit is taken from the file only for a conversation new to this desk; one the desk already holds is narrowed as carried.
+        const source = own?.['source'] === 'person' && !this.registry.get(at.runtime, at.sessionId) ? 'person' : 'carried'
+        if (isNarrowed(kept) && conversations.meetGrant(at, kept, source, now)) written.set(keyOf(at), at)
       } catch (error) {
         fail(at, error)
       }
@@ -10680,10 +10750,12 @@ export class Host {
       // A conversation whose own limits could not be written is left as it was, whole.
       if (failed.has(child)) continue
       try {
-        if (this.registry.get(at.runtime, at.sessionId) || this.#delegatedBy.has(child) || child === keyOf(above) || conversations.grant(above) === null) continue
-        // What the parent is held to, read as everything else reads it: a chain that cannot be read to its top is the narrowest there is.
+        if (this.registry.get(at.runtime, at.sessionId) || this.#delegatedBy.has(child) || child === keyOf(above)) continue
+        // What the parent is held to, read as everything else reads it, and the place `#noteDelegation` writes: under a conversation that
+        // holds a stored limit, here or anywhere above it. One that holds none, or cannot be read to its top, is no place to give.
         const held = resolveGrant(this.#grantPort, { runtime: String(above.runtime), sessionId: String(above.sessionId) })
-        const inherited = held.kind === 'pending' ? UNREADABLE_GRANT : held.kind === 'grant' && isNarrowed(held.grant) ? this.#stillThere(held.grant) : null
+        if (held.kind !== 'grant' || !held.stored) continue
+        const inherited = isNarrowed(held.grant) ? this.#stillThere(held.grant) : null
         const outcome = conversations.restoreEdge(at, above, inherited, now)
         if (outcome.edge) edges += 1
         if (outcome.row) written.set(child, at)
@@ -10696,8 +10768,23 @@ export class Host {
     for (const at of written.values()) {
       const cwd = this.registry.get(at.runtime, at.sessionId)?.session.cwd
       this.#audit.append({ at: Date.now(), runtime: at.runtime, sessionId: String(at.sessionId), ...(cwd ? { cwd } : {}), kind: 'grant/set', detail: 'restored' })
+      // A conversation that is open is held to what is stored for it now, on the handle it has, and every window is told as it is:
+      // at once, and again once the agent has answered. One with no handle is held when it is opened, as any conversation is.
+      this.#pushGrantedSettings(at.runtime, at.sessionId)
+      void this.#holdRestored(at.runtime, at.sessionId).catch((error) => {
+        this.#logger.warn('the limits restored onto a conversation could not be held on it', { runtime: String(at.runtime), session: loggedId(String(at.sessionId)), error: describeError(error) })
+      })
     }
     return { rows: written.size, edges, failed: failed.size }
+  }
+
+  /** Holds what is stored for a conversation on its handle, as an open does, and tells every window what is claimed of it once the agent has answered. */
+  async #holdRestored(runtime: RuntimeId, id: SessionId): Promise<void> {
+    try {
+      await this.#holdStored(runtime, id)
+    } finally {
+      this.#pushGrantedSettings(runtime, id)
+    }
   }
 
   /**
