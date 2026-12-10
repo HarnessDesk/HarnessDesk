@@ -28,7 +28,17 @@ import MacControlCore
         }
         return nil
     }
-    func locked() -> Bool { desktopLockReason() != nil }
+    /// Reading the lock walks every running app (the screensaver is one), which costs a tap tens of milliseconds:
+    /// the session's watch reads it four times a second, and input goes by what that last read.
+    private var lockRead: (reason: String?, at: Double)?
+    private func lockReason(fresh: Bool) -> String? {
+        let now = ProcessInfo.processInfo.systemUptime
+        if !fresh, let lockRead, now - lockRead.at < 0.5, now >= lockRead.at { return lockRead.reason }
+        let reason = desktopLockReason()
+        lockRead = (reason, now)
+        return reason
+    }
+    func locked() -> Bool { lockReason(fresh: true) != nil }
 
     // MARK: Windows
 
@@ -319,7 +329,7 @@ import MacControlCore
     // MARK: Input
 
     func input(_ events: [ScreenInputEvent], target: CaptureTarget, cancelled: @escaping () -> Bool) async throws {
-        if let reason = desktopLockReason() { throw ControlFailure(ScreenCode.locked, reason) }
+        if let reason = lockReason(fresh: false) { throw ControlFailure(ScreenCode.locked, reason) }
         guard let app = NSRunningApplication(processIdentifier: target.window.pid), !app.isTerminated else { throw ControlFailure(ScreenCode.windowGone, "The app is no longer running.") }
         try await inputDevice.deliver(events, frame: target.area, pid: target.window.pid,
                                       clear: { [unowned self] point in try await self.clear(point, target: target) },
@@ -344,7 +354,10 @@ import MacControlCore
     /// Every window on screen, front to back, whatever its layer.
     private func layers() -> [ScreenLayerWindow] {
         guard let infos = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return [] }
+        // The pointer is a window of the system's own, on a layer by itself, and always at the point it was just put.
+        let pointerLayer = Int(CGWindowLevelForKey(.cursorWindow))
         return infos.compactMap { info in
+            guard info[kCGWindowLayer as String] as? Int != pointerLayer else { return nil }
             guard let pid = info[kCGWindowOwnerPID as String] as? Int32, let boundsObject = info[kCGWindowBounds as String] as? [String: Any],
                   let bounds = CGRect(dictionaryRepresentation: boundsObject as CFDictionary) else { return nil }
             return ScreenLayerWindow(pid: pid, layer: info[kCGWindowLayer as String] as? Int ?? 0, alpha: info[kCGWindowAlpha as String] as? Double ?? 1,

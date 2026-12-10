@@ -51,7 +51,10 @@ export interface PhoneScreenOptions {
 
 /** Flow control and pacing (docs/phone-screen.md, "Flow control"). */
 export const SCREEN_FLOW = Object.freeze({
-  startFps: 30,
+  /** On the local network the picture keeps a phone's own pace, so a tap shows a frame sooner and a scroll is smooth. */
+  startFps: 60,
+  /** Through the relay the bits go further at half the frames. */
+  relayFps: 30,
   startBitrate: 2_000_000,
   floorBitrate: 300_000,
   nearbyCeiling: 8_000_000,
@@ -464,9 +467,12 @@ export class PhoneScreen {
       live.calmSince = now
     }
     if (connection) bitrate = Math.min(bitrate, ceiling)
-    if (bitrate !== live.bitrate) {
+    // The frame rate follows the route the phone is on now: a phone that left the local network keeps its session.
+    const fps = !connection ? live.fps : connection.route === 'account' ? SCREEN_FLOW.relayFps : SCREEN_FLOW.startFps
+    if (bitrate !== live.bitrate || fps !== live.fps) {
       live.bitrate = bitrate
-      live.helper.send('rate', { fps: live.fps, bitrate })
+      live.fps = fps
+      live.helper.send('rate', { fps, bitrate })
     }
   }
 
@@ -550,9 +556,10 @@ export class PhoneScreen {
       throw screenError('failed', 'This computer cannot share its apps right now.')
     }
     const target = params.window !== undefined ? { window: params.window } : { open: params.open }
+    const fps = this.#link?.connection(phone.id)?.route === 'account' ? SCREEN_FLOW.relayFps : SCREEN_FLOW.startFps
     let reply: Record<string, unknown>
     try {
-      reply = await helper.request('start', { ...target, viewport: params.viewport, fps: SCREEN_FLOW.startFps, bitrate: SCREEN_FLOW.startBitrate })
+      reply = await helper.request('start', { ...target, viewport: params.viewport, fps, bitrate: SCREEN_FLOW.startBitrate })
     } catch (error) {
       if (error instanceof ScreenHelperError && error.code === 'locked') { this.#locked = true; this.#changed() }
       await this.#abandon(helper, fitted, lease)
@@ -578,7 +585,7 @@ export class PhoneScreen {
     live = {
       device: phone.id, deviceName: phone.name, stream: this.#nextStream, lease, helper, fitted, window, size, pixels,
       owed: 0, handed: [], lastStatsAt: now, lastHandedAt: now, stallSince: null, calmSince: now,
-      bitrate: SCREEN_FLOW.startBitrate, fps: SCREEN_FLOW.startFps, inputFrom: now, inputCount: 0, ending: null,
+      bitrate: SCREEN_FLOW.startBitrate, fps, inputFrom: now, inputCount: 0, ending: null,
     }
     this.#nextStream = this.#nextStream >= SCREEN_LIMITS.u32 ? 1 : this.#nextStream + 1
     this.#live = live

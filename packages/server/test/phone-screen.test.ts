@@ -316,6 +316,21 @@ test('the bitrate halves after a two-second stall down to the floor, and rises b
   r.link.connections.set(PHONE, { route: 'account', pressure: 0 })
   r.screen.tick()
   assert.equal(r.screen.flow()!.bitrate, SCREEN_FLOW.relayCeiling)
+  // The frame rate follows the route too: a phone's own pace on the local network, half of it through the relay.
+  const rate = async () => (await r.helper().request('inspect')).rate as { fps: number; bitrate: number }
+  assert.deepEqual(await rate(), { fps: SCREEN_FLOW.relayFps, bitrate: SCREEN_FLOW.relayCeiling })
+  r.link.connections.set(PHONE, { route: 'nearby', pressure: 0 })
+  r.screen.tick()
+  assert.equal((await rate()).fps, SCREEN_FLOW.startFps)
+  assert.equal(SCREEN_FLOW.startFps, 60)
+  assert.equal(SCREEN_FLOW.relayFps, 30)
+})
+
+test('a session that starts through the relay starts at the relay’s frame rate', async t => {
+  const r = await rig(t, { config: { frameMs: 1000 } })
+  r.link.connections.set(PHONE, { route: 'account', pressure: 0 })
+  await r.start()
+  assert.equal(((await r.helper().request('inspect')).rate as { fps: number }).fps, SCREEN_FLOW.relayFps)
 })
 
 test('a frame the link cannot send, or one over a megabyte, is dropped for a keyframe and never stops the session', async t => {
