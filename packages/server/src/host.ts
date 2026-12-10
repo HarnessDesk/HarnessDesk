@@ -228,7 +228,7 @@ import { GatedRegistry, CeilingGate, type Conversation, type HeldQuestion } from
 import { UNSETTLED, askedGrant, askedHold, currentSettings, firstUnheld, holdCeiling, holdGrant, restoreSettings, type GaveUp, type GrantHold, type LateEnd, type SeatHold } from './ceilings/hold.js'
 import { unheldPolicy } from './ceilings/policy.js'
 import type { CarriedGrant } from './conversation-segments.js'
-import { MAX_GRANT_DEPTH, openedGrant, resolveGrant, type At, type GrantPort } from './grants/resolve.js'
+import { MAX_GRANT_DEPTH, openedGrant, resolveGrant, type At, type GrantPort, type GrantResolution } from './grants/resolve.js'
 import { grantedSession, grantedSettings } from './grants/settings.js'
 import type { InstallService } from './installs/service.js'
 import { AuditLog, type ClientAuditEntry } from './audit.js'
@@ -10059,8 +10059,12 @@ export class Host {
       // The id is the agent's word, and the edge is written down for good and read before anything else. A conversation the
       // desk already holds under that id is its own, with a place nobody here gave it, so only a helper no conversation
       // holds is placed under its parent: the edge is for a conversation not yet announced.
-      if (keepsEdge && !this.registry.get(runtime, makeSessionId(member.sessionId))) {
-        this.#sessionIndex.conversations.noteParent({ runtime, sessionId: makeSessionId(member.sessionId) }, { runtime, sessionId: event.sessionId })
+      if (!this.registry.get(runtime, makeSessionId(member.sessionId))) {
+        const helper = { runtime, sessionId: makeSessionId(member.sessionId) }
+        const reporter = { runtime, sessionId: event.sessionId }
+        const written = keepsEdge && this.#sessionIndex.conversations.noteParent(helper, reporter)
+        // A helper's first place stands, so one that already has another is not moved: it is held to this conversation as well.
+        if (!written) this.#holdToReporter(helper, reporter, above)
       }
       if (this.#delegatedBy.size > 2000) {
         const oldest = this.#delegatedBy.keys().next().value
@@ -10070,6 +10074,25 @@ export class Host {
         }
       }
     }
+  }
+
+  /**
+   * What a conversation that reports a helper holds it to when the helper is already placed under another conversation. A helper's
+   * first place stands, whatever wrote it (an earlier report, a restore), so it is not moved: the helper is held to this conversation
+   * as well, as a `carried` row of its own, met with the one it has and audited as a set is. A helper
+   * held to a place alone could be held to more than the conversation that started it is, and a row can only narrow it. The limits
+   * are what the conversation leaves a helper when it is deleted (`limitsLeftToHelpers`): the ones it stores, as it reads them, or
+   * the narrowest there are when it cannot be read to its top; none when it stores nothing, and then nothing is written.
+   *
+   * A helper under no place is left as it is: it is held through what the desk remembers of who started it, and given its place
+   * when the conversation that started it stores a limit. One already under this conversation is held to what it holds through
+   * its place, and a row of its own would say it twice.
+   */
+  #holdToReporter(helper: { readonly runtime: RuntimeId; readonly sessionId: SessionId }, reporter: { readonly runtime: RuntimeId; readonly sessionId: SessionId }, held: GrantResolution): void {
+    const placed = this.#sessionIndex.conversations.parentOf(helper.runtime, helper.sessionId)
+    if (placed === null || (placed.runtime === reporter.runtime && placed.sessionId === reporter.sessionId)) return
+    const owed = limitsLeftToHelpers(held)
+    if (owed !== null) this.#storeCarried(helper, owed)
   }
 
   #rootOf(runtime: string, sessionId: string): Conversation | null {
@@ -10520,18 +10543,14 @@ export class Host {
   /**
    * What a conversation that is deleted leaves each helper recorded under it: the limits it held, as the host reads them, its own
    * and everything above it, so that deleting it takes none from them (the stored edge to it goes, and with it the only thing that
-   * held them). A conversation nothing stored a limit for leaves nothing, whatever it was opened with: a ceiling a Seat, a Flow seat
-   * or a consult was opened with was never written down, and writing it down for its helpers now would store a limit where
-   * nothing was. One whose chain cannot be read leaves the narrowest limits there are, as that is how everything else reads what it
-   * cannot read, and nothing will say more once it is gone.
+   * held them). What it leaves is what `limitsLeftToHelpers` says: nothing for a conversation nothing stored a limit for, and the
+   * narrowest limits there are for one whose chain cannot be read, as nothing will say more once it is gone.
    */
   #leftToHelpers(runtime: RuntimeId, id: SessionId): CarriedGrant[] {
     const helpers = this.#sessionIndex.conversations.helpersOf(runtime, id)
     if (helpers.length === 0) return []
-    const held = resolveGrant(this.#grantPort, { runtime: String(runtime), sessionId: String(id) })
-    const grant = held.kind === 'pending' ? UNREADABLE_GRANT : held.kind === 'grant' && held.stored ? held.grant : null
-    if (grant === null || !isNarrowed(grant)) return []
-    return helpers.map((at) => ({ at, grant }))
+    const grant = limitsLeftToHelpers(resolveGrant(this.#grantPort, { runtime: String(runtime), sessionId: String(id) }))
+    return grant === null ? [] : helpers.map((at) => ({ at, grant }))
   }
 
   /**
@@ -15994,6 +16013,18 @@ const MOVED = Symbol('the conversation has another handle now')
 /** Whether two write lists name the same folders: both unlimited, or each holding what the other holds. */
 const sameFolders = (a: CapabilityGrant['write'], b: CapabilityGrant['write']): boolean =>
   a === 'any' || b === 'any' ? a === b : a.every((root) => b.includes(root)) && b.every((root) => a.includes(root))
+
+/**
+ * The limits a conversation leaves a helper that is held to it, from what it resolved to, or null when it leaves none. A
+ * conversation nothing stored a limit for leaves nothing, whatever it was opened with: a ceiling a Seat, a Flow seat or a consult
+ * was opened with was never written down, and writing it down for its helpers would store a limit where nothing was. One that
+ * cannot be read to its top leaves the narrowest limits there are, as that is how everything else reads what it cannot read. And
+ * limits that narrow nothing are no limits to leave.
+ */
+const limitsLeftToHelpers = (held: GrantResolution): CapabilityGrant | null => {
+  const grant = held.kind === 'pending' ? UNREADABLE_GRANT : held.kind === 'grant' && held.stored ? held.grant : null
+  return grant !== null && isNarrowed(grant) ? grant : null
+}
 
 /** The SQLite joins use the stored spellings, including a native cwd and its captured physical path. */
 const collectIndexFolderKeys = (rows: readonly SessionSummary[], keys = new Set<string>()): Set<string> => {

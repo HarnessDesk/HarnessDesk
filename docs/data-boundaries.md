@@ -504,7 +504,10 @@ own (here already, or written by this restore), and never under itself. What tha
 conversation is held to, read to the top of its chain, is met into the helper's own
 limits as the place is written, so a place only ever adds limits to a helper, and
 the helper keeps them were the place ever gone. A helper is placed after the
-conversation it is recorded under, whatever order the file lists them in.
+conversation it is recorded under, whatever order the file lists them in. A place
+stands first, so a conversation that reports the helper afterwards does not move it,
+but what that conversation holds is met into the helper's own limits too, and a place
+written first is no way round it.
 
 One entry that cannot be written does not stop the others: it is logged (the
 conversation's id and the reason) and counted in the one line the restore logs

@@ -7477,4 +7477,15 @@ that did not yet carry limits has no list, and restores none.
 
 A place a restore writes stands first, as any place does: a helper has one parent,
 the first it was recorded under, and a later report of the same helper under
-another conversation does not move it.
+another conversation does not move it. But it is held to that conversation too:
+the limits of the conversation that reports a helper already placed elsewhere (the
+ones it stores, or the narrowest there are when it cannot be read to its top) are
+met into the helper's own row, as a `carried` row, audited as a set is. A helper is
+then held to every conversation that reported it, and a place written first, by a
+restore or by an earlier report, is no way round a narrower one.
+It writes nothing for a helper under no place yet (the desk holds it through what
+it remembers of who started it), when the conversation that reports it is the one
+the helper is placed under already, when it stores no limit (what a Seat, a Flow
+seat or a consult was opened with was never written down, and is not written down
+for a helper now), when what it stores narrows nothing, or when the desk holds a
+conversation of that id, which is its own.
