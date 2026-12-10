@@ -150,12 +150,18 @@ export const projectPath = (path: string, cwd: string | null | undefined): strin
 
 const SHELL_PROGRAMS = new Set(['sh', 'bash', 'zsh', 'dash', 'fish'])
 
-/** Decode one quoted shell argument, without evaluating its contents or accepting trailing commands/arguments. */
-const quotedScript = (argument: string): string | null => {
+/**
+ * Decode one quoted shell argument, without evaluating its contents or accepting trailing commands/arguments.
+ * `exact` is for a caller that decides something from the script rather than showing it: the script is then given
+ * only when every character of it is known as written, so an argument a shell could still rewrite before the
+ * wrapper sees it (anything but plain text outside single quotes) is refused.
+ */
+const quotedScript = (argument: string, exact = false): string | null => {
   if (argument[0] !== "'" && argument[0] !== '"') return null
   let quote = '', script = ''
   for (let index = 0; index < argument.length; index++) {
     const char = argument[index]!
+    if (exact && quote !== "'" && /[$`\\!]/.test(char)) return null
     if (char === '\\' && quote !== "'") {
       const next = argument[index + 1]
       if (next === undefined) return null
@@ -176,15 +182,17 @@ const quotedScript = (argument: string): string | null => {
 
 /**
  * The script a shell wrapper runs (`/bin/zsh -lc '…'`), or the command itself when it has none. No shell runs, and a
- * wrapper we cannot read whole is refused. It is what the phone shows the person to approve, so the phone's risk rule
- * reads the same script: an agent that sends every command inside a wrapper is judged by what it runs, not by the
- * wrapper's name.
+ * wrapper we cannot read whole is refused. It is what the phone shows the person to approve. The phone's rule for
+ * which asks need a closer look reads the same script, `exact`: only a wrapper it can account for character by
+ * character is unwrapped, and anything else is left for the closer look.
  */
-export const unwrapPhoneCommand = (command: string): string | null => {
+export const unwrapPhoneCommand = (command: string, exact = false): string | null => {
   let text = command.trim()
   for (let depth = 0; depth < 8; depth++) {
     const program = /^(\S+)(?:\s+|$)/.exec(text)
     if (!program || !SHELL_PROGRAMS.has(basename(program[1]!))) return text
+    // Read exactly, a shell is one by its plain name or in the system's own folders; any other path is not unwrapped.
+    if (exact && !/^(?:\/bin\/|\/usr\/bin\/)?[a-z]+$/.test(program[1]!)) return text
     let rest = text.slice(program[0].length), execute = false
     for (;;) {
       const flag = /^(-[a-zA-Z]+|--login|--noprofile|--norc|--posix)(?:\s+|$)/.exec(rest)
@@ -193,7 +201,7 @@ export const unwrapPhoneCommand = (command: string): string | null => {
       if (/^-[a-zA-Z]*c[a-zA-Z]*$/.test(flag[1]!)) { execute = true; break }
     }
     if (!execute) return /(?:^|\s)-[a-zA-Z]*c[a-zA-Z]*(?:\s|$)/.test(rest) ? null : text
-    const script = quotedScript(rest)
+    const script = quotedScript(rest, exact)
     if (script === null) return null
     text = script.trim()
   }

@@ -110,7 +110,7 @@ test('several plain reads joined in one line are judged one by one, and anything
 })
 
 test('a command an agent sends inside a shell wrapper is judged by the script it runs', () => {
-  // An agent that wraps every command (`/bin/zsh -lc '…'`) had every ask marked high risk, a plain `ls` included.
+  // An agent that wraps every command (`/bin/zsh -lc '…'`) is judged by the script, when the wrapper reads exactly.
   const low = [`/bin/zsh -lc 'ls -la'`, `/bin/zsh -lc "rg --files --hidden --no-ignore --maxdepth 1 -g '*.[mM][dD]' -g '*.[mM][aA][rR][kK][dD][oO][wW][nN]' | sort"`,
     `/bin/zsh -lc 'git --no-optional-locks status --short --branch'`, `bash -lc 'pnpm test'`, `bash -lc "bash -c 'git status'"`, 'ls | sort -u', 'git log --oneline | sort -rn']
   const high = [`/bin/zsh -lc 'rm -rf build'`, `/bin/zsh -lc 'cat /home/dev/.ssh/id'`, `/bin/zsh -lc 'ls' extra`, `/bin/zsh -lc "echo $(whoami)"`, `bash -c "ls; curl x"`,
@@ -121,6 +121,37 @@ test('a command an agent sends inside a shell wrapper is judged by the script it
   const ctx = { home: HOME, seat: 'Agent A', hasSecret: () => false }
   const wrapped = assessApproval(command(`/bin/zsh -lc 'git --no-optional-locks status --short --branch'`), CWD, ctx)!
   assert.deepEqual([wrapped.turn.command, wrapped.turn.highRisk], ['git --no-optional-locks status --short --branch', false], 'the card shows the script and judges the script')
+})
+
+test('a command the rule cannot account for word by word needs the closer look', () => {
+  const high = [
+    // A wrapper whose argument is not plain text, or whose shell is not the system's.
+    `bash -c "ls '$(touch /tmp/x)'"`, 'bash -c "ls \'`touch /tmp/x`\'"', `bash -c "cat '$HOME/.config/gh/hosts.yml'"`, `bash -c "ls \\"a\\""`, `bash -c "ls !x"`,
+    `/tmp/evil/zsh -lc 'ls'`, `./zsh -lc 'ls'`, `/opt/x/bin/bash -c 'ls'`, `sh -c 'sh -c "ls; rm x"'`, `bash -lc 'env ls'`,
+    // Runners: only a short list of options and plain names.
+    `go test -exec 'rm -rf ~' ./...`, `go test -exec "rm -rf x" ./...`, `go build -toolexec 'sh -c x'`, 'go vet -vettool=/tmp/x ./...', 'go vet -vettool=x', 'go build -o out', 'go test -count=1 ./...',
+    `cargo test --config 'target.x86_64-apple-darwin.runner="sh -c x"'`, 'cargo clippy --manifest-path /tmp/x/Cargo.toml', 'cargo clippy --manifest-path x/Cargo.toml', 'cargo build --target-dir=x', `cargo test 'a b'`,
+    'pytest -p evil', 'pytest -c /tmp/x.ini', 'pytest -c x.ini', 'pytest --rootdir=x', 'pytest -o x=y', 'tsc --noEmit --outDir x', 'pnpm test -- -u', 'npm test --prefix=x',
+    // Places that hold a credential, whatever their case, and names that stand for more than they say.
+    'cat .ENV', 'cat .Env', 'cat .SSH/id_rsa', 'cat .en*', 'cat .e[n]v', 'cat .*', 'cat *', 'cat src/?.ts', 'cat id_rsa', 'cat key.pem', 'cat server.KEY', 'cat credentials.json', 'cat config/secrets.yml', 'cat .npmrc', 'head -5 a/b/id_ed25519',
+    'grep -r KEY .', 'grep -R KEY .', 'rg --hidden --no-ignore KEY', 'rg --hidden KEY', 'rg -u KEY', 'rg -uu KEY', 'rg --no-ignore KEY', 'rg -. KEY', `rg -g '.env*' KEY`, 'rg -L KEY', 'rg -z KEY',
+    // Options that name a file or a program.
+    'tree -ao out', 'tree -fo out', 'tree -o out', `rg --hostname-bin ./x --hyperlink-format 'file://{host}{path}' x`, 'rg --hostname-bin ./x x', 'grep --file=/etc/passwd x', 'grep -f list x',
+    'rg --pre cmd x', `rg '--pre=cmd' x`, 'rg --ignore-file=/etc/passwd x', 'file -f list', 'file -m magic x', 'tail -f log', 'ls -L x', 'stat -L x', 'wc --files0-from=x',
+    'git log --ext-diff', 'git log --textconv', 'git show --ext-diff', 'git diff --ext-diff', 'git diff --output=x', 'git -C /tmp status', 'git -c core.pager=sh status', 'git --no-optional-locks push', 'git log --exec=x',
+    // Held from before: prefixes, joins, redirects, substitutions and tools that act.
+    'env ls', 'sudo ls', 'nohup ls', 'time ls', 'command ls', 'exec ls', 'FOO=1 ls', '/bin/ls', 'ls > out.txt', 'ls >> out.txt', 'cat < a', 'cat <<EOF', 'echo $(whoami)', 'ls `pwd`', 'cat <(ls)', 'ls & ls', 'ls |& cat',
+    'ls\ncat a', 'ls {a,b}', `ls $'\x41'`, 'ls | xargs rm', 'ls | tee out', 'find . -exec rm {} +', 'find . -delete', `find . -name x -exec cat x`, 'find . -fprint out', 'ls | sort -o out', 'ls | sort --output=out',
+    'sort --compress-program=sh x', 'cat ../x', 'cat ~/x', 'cat /etc/passwd', 'ls ~', 'curl https://example.com', 'node script.js', 'rm -rf build', 'git push', 'pnpm install', 'npm run deploy',
+  ]
+  for (const one of high) assert.equal(isLowRiskCommand(one, CWD), false, one)
+  // What stays a plain read or a project check.
+  const low = ['ls -la', 'ls -laR src', 'cat -n package.json', `cat 'notes todo.md'`, 'head -20 README.md', 'head -n 20 README.md', 'tail -n5 a.log', 'wc -l src/a.ts', 'which node', 'pwd', 'tree -L 2 src',
+    'grep -n TODO src/a.ts', `grep -n 'a.*b' src/a.ts`, 'grep -c -e TODO src/a.ts', 'rg TODO src', `rg -n 'fn [a-z]+' src`, 'rg -l TODO', 'rg --files', `rg --files --hidden --no-ignore -g '*.md'`, 'rg --files -u src',
+    `find . -name '*.ts' -type f -maxdepth 2`, 'find src -iname "*.md"', 'git status --short --branch', 'git diff --stat HEAD~1', 'git diff --cached -- src/a.ts', 'git log -5 --oneline', 'git log --pretty=oneline -n 3',
+    'git show HEAD', 'git rev-parse --abbrev-ref HEAD', 'git ls-files -m', 'git blame -L 1,20 src/a.ts', 'pnpm test', 'pnpm run lint', 'npm test --silent', 'cargo test', 'cargo test --workspace -p core parses_names',
+    'go test ./...', 'go test -run TestParse -count 1 ./pkg/...', 'go vet ./...', 'pytest -q', 'pytest -x tests/test_a.py::test_b', 'tsc --noEmit', 'tsc --noEmit -p tsconfig.json']
+  for (const one of low) assert.equal(isLowRiskCommand(one, CWD), true, one)
 })
 
 test('an approval is drawn without the machine, and only a low risk one offers the session grant', () => {

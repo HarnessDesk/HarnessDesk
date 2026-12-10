@@ -57,27 +57,22 @@ export interface Assessment {
   readonly readable: boolean
 }
 
-/** Programs that only read, or that run a project's own checks. Anything else is not low risk. */
-const READERS = new Set(['ls', 'cat', 'head', 'tail', 'wc', 'pwd', 'grep', 'rg', 'tree', 'stat', 'file', 'which'])
-const GIT_READS = new Set(['status', 'diff', 'log', 'show', 'rev-parse', 'ls-files', 'blame'])
-const PACKAGE_MANAGERS = new Set(['npm', 'pnpm', 'yarn', 'bun'])
-const PROJECT_CHECKS = new Set(['test', 'lint', 'build', 'typecheck', 'check'])
-/** `sort`'s flags that only say how to order: nothing that names an output file, a temporary folder or a program. */
-const SORT_FLAGS = /^-[bdfghiMnRrsuV]+$/
-const FIND_WRITES = new Set(['-delete', '-exec', '-execdir', '-ok', '-okdir', '-fprint', '-fprint0', '-fprintf', '-fls'])
 /** Shell syntax that chains, redirects, substitutes or backgrounds: the command is then more than its first word says. */
 const SHELL_SYNTAX = /[<>`$&|;\n\r(){}\\!]/
-/** Where a change is code that runs later, or holds a credential. */
-const SENSITIVE_PATH = /(^|[/:=])(\.git|\.env[^/]*|\.ssh|\.aws|\.github|\.husky|\.npmrc|\.netrc)(\/|$)/
+/** Where a change is code that runs later, or holds a credential. Names are matched whatever their case. */
+const SENSITIVE_PATH = /(^|[/:=])(\.git|\.env[^/]*|\.ssh|\.aws|\.github|\.husky|\.npmrc|\.netrc)(\/|$)/i
+/** File names that usually hold a key or a password, wherever they are. */
+const SENSITIVE_NAME = /^(?:id_.*|.*\.pem|.*\.key|credentials.*|secrets?.*|\.npmrc|\.netrc)$/i
+/** Characters a shell or a tool expands into more names than the word says. */
+const WILDCARD = /[*?[\]]/
 
 /**
- * A command line as the plain commands it runs and each one's words, or null when it is anything a phone cannot read
- * at a glance. Commands may be joined by `;`, `&&`, `||` or one `|`; a word may be quoted. Everything else the shell
- * gives a meaning to (a redirect, a substitution, a variable, a group, a background `&`, an escape, a line break)
- * makes the whole line unreadable here, and so does an unclosed quote or an empty command. Inside single quotes every
- * character is itself; inside double quotes the ones the shell still reads (`$`, a backtick, `\`, `!`) are refused.
- * The words come back without their quotes, as the program will receive them, so a quoted option is judged as the
- * option it is.
+ * A command line as the plain commands it runs and each one's words, or null when it is anything the rule below
+ * cannot read word for word. Commands may be joined by `;`, `&&`, `||` or one `|`; a word may be quoted. Everything
+ * else the shell gives a meaning to (a redirect, a substitution, a variable, a group, a background `&`, an escape, a
+ * line break) makes the whole line unreadable here, and so does an unclosed quote or an empty command. Inside single
+ * quotes every character is itself; inside double quotes the ones the shell still reads are refused. The words come
+ * back without their quotes, as the program receives them.
  */
 const plainCommands = (text: string): string[][] | null => {
   const commands: string[][] = []
@@ -108,52 +103,210 @@ const plainCommands = (text: string): string[][] | null => {
 }
 
 /**
+ * What one word of a command may be. Every word is first held to `staysPut` (inside the project, and nowhere that
+ * holds a credential or runs later); the kind then says what else it may contain.
+ *  - `path`: a file or folder, named whole: no wildcard, no `=`.
+ *  - `names`: a pattern for a tool that only lists names, so a wildcard is allowed.
+ *  - `text`: words searched for, which are not a place: anything.
+ *  - `name`: a plain identifier (a test, a package, a file type).
+ *  - `number`: digits.
+ *  - `rev`: a git revision or a path.
+ */
+type Kind = 'path' | 'names' | 'text' | 'name' | 'number' | 'rev' | RegExp
+
+const NAME = /^[A-Za-z0-9_][A-Za-z0-9_.:,@+-]*$/
+const REVISION = /^[A-Za-z0-9_][A-Za-z0-9_./^@~:+-]*$|^--$/
+
+/** A word that names nothing outside the project, and nothing that holds a credential or runs later. */
+const staysPut = (word: string, cwd: string | null | undefined): boolean => {
+  const bare = word.split('\\').join('/')
+  if (SENSITIVE_PATH.test(bare)) return false
+  if (bare.split(/[/:=]/).some(part => SENSITIVE_NAME.test(part))) return false
+  if (bare.startsWith('~') || bare.split('/').includes('..')) return false
+  // A place after `name=` is still a place.
+  const value = bare.includes('=') ? bare.slice(bare.indexOf('=') + 1) : ''
+  if (value.startsWith('~') || (isAbsolute(value) && !insideProject(value, cwd))) return false
+  return !isAbsolute(bare) || insideProject(bare, cwd)
+}
+
+const fits = (word: string, kind: Kind, cwd: string | null | undefined): boolean => {
+  if (!staysPut(word, cwd)) return false
+  if (kind instanceof RegExp) return kind.test(word)
+  switch (kind) {
+    case 'text': return true
+    case 'names': return !word.includes('=')
+    case 'path': return !WILDCARD.test(word) && !word.includes('=') && !word.startsWith('-')
+    case 'name': return NAME.test(word)
+    case 'number': return /^\d+$/.test(word)
+    case 'rev': return REVISION.test(word)
+  }
+}
+
+/** The arguments one program may be given. A word that fits nothing here leaves the command for the closer look. */
+interface Usage {
+  /** Options that stand alone, by exact name. */
+  readonly flags?: readonly string[]
+  /** Options that stand alone, by shape: joined short letters, `-20`. */
+  readonly shapes?: readonly RegExp[]
+  /** Options that take the next word, and what that word may be. */
+  readonly valued?: Readonly<Record<string, Kind>>
+  /** `--name=value` options, and what the value may be. */
+  readonly assigned?: Readonly<Record<string, Kind>>
+  /** What a word that is no option may be, by its place among such words; null when none may be given. */
+  readonly rest?: (index: number) => Kind | null
+}
+
+const follows = (words: readonly string[], usage: Usage, cwd: string | null | undefined): boolean => {
+  let place = 0
+  for (let at = 0; at < words.length; at++) {
+    const word = words[at]!
+    if (usage.flags?.includes(word) || usage.shapes?.some(shape => shape.test(word))) continue
+    const valued = usage.valued && Object.hasOwn(usage.valued, word) ? usage.valued[word] : undefined
+    if (valued !== undefined) {
+      const value = words[++at]
+      if (value === undefined || !fits(value, valued, cwd)) return false
+      continue
+    }
+    const equals = word.indexOf('=')
+    const assigned = equals > 0 && usage.assigned && Object.hasOwn(usage.assigned, word.slice(0, equals)) ? usage.assigned[word.slice(0, equals)] : undefined
+    if (assigned !== undefined) {
+      if (!fits(word.slice(equals + 1), assigned, cwd)) return false
+      continue
+    }
+    const kind = word.startsWith('-') && word !== '--' ? null : usage.rest?.(place++) ?? null
+    if (kind === null || !fits(word, kind, cwd)) return false
+  }
+  return true
+}
+
+const paths = (): Kind => 'path'
+const COUNT: Usage = { shapes: [/^-\d+$/, /^-[nc]\d+$/, /^-[qv]+$/], valued: { '-n': 'number', '-c': 'number' }, rest: paths }
+/** A search: the first word that is no option is what to look for, unless `-e` already said it; the rest are places. */
+const search = (words: readonly string[]): ((index: number) => Kind) => {
+  const said = words.includes('-e')
+  return index => index === 0 && !said ? 'text' : 'path'
+}
+
+const RG_NAMES: Usage = {
+    flags: ['--files', '--hidden', '--no-ignore', '--no-ignore-vcs', '-u', '-uu', '-uuu', '-.'],
+    valued: { '-g': 'names', '--glob': 'names', '--iglob': 'names', '--max-depth': 'number', '--maxdepth': 'number', '-d': 'number', '--sort': 'name', '--sortr': 'name', '-t': 'name', '--type': 'name', '-T': 'name', '--type-not': 'name' },
+    rest: paths,
+}
+
+/** Programs that only read, and how each may be asked to. */
+const READERS: Readonly<Record<string, (words: readonly string[]) => Usage>> = {
+  ls: () => ({ shapes: [/^-[1AaCcdFfGghiklnopqRrSsTtuUx]+$/], rest: paths }),
+  pwd: () => ({ shapes: [/^-[LP]$/] }),
+  cat: () => ({ shapes: [/^-[benstuv]+$/], rest: paths }),
+  head: () => COUNT,
+  tail: () => COUNT,
+  wc: () => ({ shapes: [/^-[clmwL]+$/], rest: paths }),
+  stat: () => ({ shapes: [/^-[Fnqrsx]+$/], rest: paths }),
+  file: () => ({ shapes: [/^-[bhiI]+$/], rest: paths }),
+  which: () => ({ shapes: [/^-[as]+$/], rest: () => 'name' }),
+  // Ordering what a read printed: nothing that names a file to write, a folder or a program.
+  sort: () => ({ shapes: [/^-[bdfghiMnRrsuV]+$/] }),
+  tree: () => ({ shapes: [/^-[adfhipsugDFCNqrtv]+$/], flags: ['--dirsfirst', '--noreport', '--gitignore'], valued: { '-L': 'number', '-I': 'names', '-P': 'names' }, rest: paths }),
+  grep: words => ({
+    shapes: [/^-[inHhclLvwxEFoqsI]+$/], flags: ['--color=never', '--color=auto', '--line-number', '--ignore-case', '--count', '--fixed-strings', '--extended-regexp'],
+    valued: { '-e': 'text', '-m': 'number', '-A': 'number', '-B': 'number', '-C': 'number' }, rest: search(words),
+  }),
+  // Listing names (`--files`) may look everywhere in the project; a search of what files hold keeps to what the
+  // project shows and tracks.
+  rg: (words): Usage => words.includes('--files') ? RG_NAMES : {
+    shapes: [/^-[inwsSFlcHNoxv]+$/],
+    flags: ['--line-number', '--no-line-number', '--heading', '--no-heading', '--ignore-case', '--smart-case', '--fixed-strings', '--count', '--files-with-matches', '--column', '--trim', '--color=never', '--color=auto'],
+    valued: { '-e': 'text', '-m': 'number', '--max-count': 'number', '-A': 'number', '-B': 'number', '-C': 'number', '--max-depth': 'number', '--maxdepth': 'number', '-t': 'name', '--type': 'name', '-T': 'name', '--type-not': 'name', '-j': 'number' },
+    rest: search(words),
+  },
+  // Names only: where to look, then tests on a name, a kind or a depth. Nothing that acts on what it finds.
+  find: () => ({
+    flags: ['-print', '-prune', '-o', '-a', '-not', '-empty'],
+    valued: { '-name': 'names', '-iname': 'names', '-path': 'names', '-ipath': 'names', '-type': /^[fdl]$/, '-maxdepth': 'number', '-mindepth': 'number' },
+    rest: paths,
+  }),
+}
+
+const GIT_READS = new Set(['status', 'diff', 'log', 'show', 'rev-parse', 'ls-files', 'blame'])
+/** What a git read may be given: how to print, how far back, which revisions and paths. Nothing that names a program,
+ * a driver or a file to write. */
+const GIT_READ: Usage = {
+  flags: ['--short', '-s', '--branch', '-b', '--porcelain', '--porcelain=v1', '--porcelain=v2', '-z', '--ignored', '-uno', '-uall', '-unormal',
+    '--untracked-files=no', '--untracked-files=all', '--untracked-files=normal', '--stat', '--shortstat', '--numstat', '--name-only', '--name-status',
+    '--cached', '--staged', '--no-color', '--color=never', '-w', '--no-ext-diff', '--no-textconv', '--word-diff', '--oneline', '--graph', '--decorate',
+    '--all', '--no-merges', '--merges', '--reverse', '--abbrev-commit', '--first-parent', '-p', '--patch', '--no-patch', '--follow', '--abbrev-ref',
+    '--show-toplevel', '--git-dir', '--is-inside-work-tree', '--verify', '--others', '--modified', '--deleted', '--exclude-standard', '-m', '-o', '-d', '-c', '--'],
+  shapes: [/^-\d+$/, /^-U\d+$/],
+  valued: { '-n': 'number', '--max-count': 'number', '-L': /^\d+,\+?\d+$/ },
+  assigned: { '--pretty': 'text', '--format': 'text', '--since': 'text', '--until': 'text', '--author': 'text', '--grep': 'text', '--date': 'name' },
+  rest: () => 'rev',
+}
+
+const PACKAGE_MANAGERS = new Set(['npm', 'pnpm', 'yarn', 'bun'])
+const PROJECT_CHECKS = new Set(['test', 'lint', 'build', 'typecheck', 'check'])
+/**
+ * Programs that run a project's own checks, by subcommand. Each takes a short fixed list of options and plain names:
+ * nothing that names another program, a configuration, a manifest or an output, and no word with a space or `=`.
+ */
+const RUNNERS: Readonly<Record<string, { readonly subs: readonly string[]; readonly usage: Usage }>> = {
+  cargo: {
+    subs: ['test', 'check', 'build', 'clippy'],
+    usage: {
+      flags: ['--release', '--all', '--workspace', '--all-targets', '--all-features', '--no-default-features', '--lib', '--bins', '--tests', '--quiet', '-q', '--verbose', '-v', '--locked', '--offline', '--frozen', '--no-run'],
+      valued: { '-p': 'name', '--package': 'name', '--features': 'name', '-j': 'number' }, rest: () => 'name',
+    },
+  },
+  go: {
+    subs: ['test', 'build', 'vet'],
+    usage: {
+      flags: ['-v', '-race', '-short', '-cover', '-failfast', '-json'],
+      valued: { '-run': 'name', '-count': 'number', '-p': 'number', '-timeout': /^\d+[smh]$/ },
+      rest: () => /^\.(?:\/[A-Za-z0-9_][A-Za-z0-9_.-]*)*(?:\/\.\.\.)?$/,
+    },
+  },
+}
+const PYTEST: Usage = {
+  flags: ['-q', '-qq', '-v', '-vv', '-x', '-s', '-l', '--lf', '--ff', '--co', '--collect-only'],
+  valued: { '-k': 'name', '-m': 'name' }, rest: () => /^[A-Za-z0-9_][A-Za-z0-9_./-]*(?:::[A-Za-z0-9_-]+)*$/,
+}
+const TSC: Usage = { flags: ['--noEmit', '--pretty', '--skipLibCheck'], valued: { '-p': 'path', '--project': 'path' } }
+const SCRIPT: Usage = { flags: ['--silent', '-s', '--if-present'] }
+
+/**
  * Whether a command is one a person can wave through from a phone. The desk keeps no notion of risk, so this is the
  * phone's own and it errs the other way from an allow list in a window: a command is high risk unless it is known to
  * be a read or a project's own check, run plain, and touching nothing outside the project or in a place that holds
- * credentials or runs code later. Several such commands joined in one line are judged one by one (`plainCommands`):
- * an agent that asks first sends a search and a `git status` as one line, and calling that line high risk put a
- * warning and the phone's Face ID on what is only reads. A high risk command can still be allowed from the phone,
- * once, but only behind the phone's Face ID, and never "until the session ends".
+ * credentials or runs code later. Known means accounted for word by word (`READERS`, `GIT_READ`, `RUNNERS`): a
+ * program, an option or a word this file does not list makes the command high risk, whatever it would do. The script
+ * inside a shell wrapper is read where the wrapper can be read exactly, and several commands joined in one line are
+ * judged one by one (`plainCommands`). A high risk command can still be allowed from the phone, once, but only behind
+ * the phone's Face ID, and never "until the session ends".
  */
 export const isLowRiskCommand = (command: string, cwd: string | null | undefined): boolean => {
-  // The script inside a shell wrapper is what runs, and what the card shows; a wrapper that cannot be read is high.
-  const script = unwrapPhoneCommand(command)
+  const script = unwrapPhoneCommand(command, true)
   const commands = script === null ? null : plainCommands(script.trim())
   return commands !== null && commands.every(words => isLowRiskPlain(words, cwd))
 }
 
 const isLowRiskPlain = (words: readonly string[], cwd: string | null | undefined): boolean => {
-  const [program = ''] = words
-  if (!words.slice(1).every(word => wordStaysInProject(word, cwd))) return false
-  if (READERS.has(program)) {
-    if (program === 'rg' && words.some(word => word.startsWith('--pre'))) return false
-    if (program === 'tree' && words.includes('-o')) return false
-    return true
+  const [program = '', ...given] = words
+  if (Object.hasOwn(READERS, program)) return follows(given, READERS[program]!(given), cwd)
+  if (program === 'git') {
+    // `--no-optional-locks` only keeps a read from taking the index lock; it changes nothing the subcommand may do.
+    const after = given[0] === '--no-optional-locks' ? given.slice(1) : given
+    return GIT_READS.has(after[0] ?? '') && follows(after.slice(1), GIT_READ, cwd)
   }
-  // Ordering what a read printed, with ordering flags only: never a file to write, a program to run or an input list.
-  if (program === 'sort') return words.slice(1).every(word => SORT_FLAGS.test(word))
-  if (program === 'find') return !words.some(word => FIND_WRITES.has(word))
-  // `--no-optional-locks` only keeps a read from taking the index lock; it changes nothing the subcommand may do.
-  const sub = words[words[1] === '--no-optional-locks' ? 2 : 1] ?? ''
-  if (program === 'git') return GIT_READS.has(sub) && !words.some(word => word.startsWith('--output'))
   if (PACKAGE_MANAGERS.has(program)) {
-    const script = sub === 'run' ? words[2] ?? '' : sub
-    return PROJECT_CHECKS.has(script) && !words.some(word => /^--(?:script-shell|userconfig|registry)\b/.test(word))
+    const after = given[0] === 'run' ? given.slice(1) : given
+    return PROJECT_CHECKS.has(after[0] ?? '') && follows(after.slice(1), SCRIPT, cwd)
   }
-  if (program === 'cargo') return ['test', 'check', 'build', 'clippy'].includes(sub)
-  if (program === 'go') return ['test', 'build', 'vet'].includes(sub)
-  if (program === 'pytest') return true
-  if (program === 'tsc') return words.includes('--noEmit')
+  if (Object.hasOwn(RUNNERS, program)) {
+    const runner = RUNNERS[program]!
+    return runner.subs.includes(given[0] ?? '') && follows(given.slice(1), runner.usage, cwd)
+  }
+  if (program === 'pytest') return follows(given, PYTEST, cwd)
+  if (program === 'tsc') return given.includes('--noEmit') && follows(given, TSC, cwd)
   return false
-}
-
-/** An argument that names nothing outside the project, and nothing that holds a credential or runs later. */
-const wordStaysInProject = (word: string, cwd: string | null | undefined): boolean => {
-  const bare = word.replace(/^["']|["']$/g, '')
-  if (SENSITIVE_PATH.test(bare.split('\\').join('/'))) return false
-  if (bare.startsWith('~') || bare.split(/[\\/]/).includes('..')) return false
-  return !isAbsolute(bare) || insideProject(bare, cwd)
 }
 
 const insideProject = (path: string, cwd: string | null | undefined): boolean => {
