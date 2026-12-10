@@ -1,0 +1,585 @@
+// packages/server/test/grant-approvals.test.ts
+import assert from 'node:assert/strict'
+import { mkdir, readFile, realpath } from 'node:fs/promises'
+import { join } from 'node:path'
+import { test, type TestContext } from 'node:test'
+
+import {
+  HOST_APPROVALS_CEILING_REFUSAL, HOST_APPROVALS_OPTION_ID, NO_LIMITS, approvalId, grantOfCeiling, itemId, sessionId, turnId,
+  type AgentEvent, type AgentSession, type Approval, type ApprovalDecision, type ApprovalOption, type CapabilityGrant, type ConfigOption, type GrantControl, type OptionValue, type RuntimeId, type RuntimeInfo, type Session, type SessionId, type SessionOptions,
+} from '@harnessdesk/protocol'
+
+import type { AuditEntry } from '../src/audit.js'
+import { judgeApproval } from '../src/grants/approvals.js'
+import type { GrantResolution } from '../src/grants/resolve.js'
+import { UNSETTLED } from '../src/ceilings/hold.js'
+import { openSessionDatabase } from '../src/session-database.js'
+import { switchPermissions, verifySwitchPermissions } from '../src/switch-permissions.js'
+import { evidenceDesk, writeAgent } from './fixtures/evidence-desk.js'
+import { FAKE_RUNTIME_ID, FakeRuntime, type FakeSession } from './fixtures/fake-runtime.js'
+import { Client, halt, start, stop, until, type Harness } from './fixtures/harness.js'
+import { HoldFake, HoldSession } from './fixtures/hold-runtime.js'
+import { tempDir } from './scratch.js'
+
+const base = { id: approvalId('a1'), sessionId: sessionId('s1'), requestedAt: 0 }
+const deny = [{ id: 'no', label: 'Deny', intent: 'deny' as const }]
+const command: Approval = { ...base, type: 'command', command: 'rm -rf build', cwd: '/w', actions: [], options: deny }
+const change = (path: string): Approval => ({ ...base, type: 'fileChange', changes: [{ path, kind: { type: 'update' }, diff: '' }], options: deny } as Approval)
+const permission = (file: string): Approval => ({ ...base, type: 'permission', summary: 'Write a file', facts: [{ label: 'File', value: file }], options: deny })
+const granted = (grant: CapabilityGrant): GrantResolution => ({ kind: 'grant', grant, source: 'person', stored: true })
+const inW = granted({ ...NO_LIMITS, write: ['/w'] })
+
+test('with no grant, or one that narrows nothing, approvals take today\'s path', () => {
+  assert.deepEqual(judgeApproval(command, { kind: 'none' }, '/w'), { kind: 'rules' })
+  assert.deepEqual(judgeApproval(command, granted(NO_LIMITS), '/w'), { kind: 'rules' })
+})
+
+test('a narrowed conversation\'s commands and permissions go to the person; no approve rule answers them', () => {
+  assert.deepEqual(judgeApproval(command, inW, '/w'), { kind: 'person' })
+  assert.deepEqual(judgeApproval(permission('/w/a.ts'), inW, '/w'), { kind: 'person' })
+  assert.deepEqual(judgeApproval(change('/w/a.ts'), inW, '/w'), { kind: 'person' })
+  assert.deepEqual(judgeApproval(command, { kind: 'pending' }, null), { kind: 'person' }, 'an unplaced helper is the person\'s too')
+})
+
+test('a change outside the write list is declined, whether the agent names it as a change or as a permission fact', () => {
+  assert.deepEqual(judgeApproval(change('/x/a.ts'), inW, '/w'), { kind: 'decline', reason: '/x/a.ts is outside the folders this conversation may change.' })
+  assert.deepEqual(judgeApproval(permission('/x/a.ts'), inW, '/w'), { kind: 'decline', reason: '/x/a.ts is outside the folders this conversation may change.' })
+  assert.deepEqual(judgeApproval(change('src/a.ts'), inW, '/w'), { kind: 'person' }, 'relative to the conversation folder')
+  assert.equal(judgeApproval(change('src/a.ts'), inW, null).kind, 'decline', 'relative with no folder to resolve against')
+  assert.equal(judgeApproval(change('/w/a.ts'), granted(grantOfCeiling('read')), '/w').kind, 'decline', 'a read level changes nothing')
+})
+
+test('through the host: an approve rule answers a command in a chat with no grant, and not in one with a grant', async (t) => {
+  const h = await start()
+  t.after(() => stop(h))
+  await h.host.call('app/state/set', { patch: { permissionPolicy: [{ id: 'r1', name: 'Allow cleanup', match: { type: 'command', pattern: 'rm -rf' }, action: 'approve' }] } })
+  const work = await realpath(tempDir('grant-approve-'))
+  const plain = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
+  const answered = await (h.runtime.sessions.get(String(plain.id)) as FakeSession).askApproval(approvalId('ap-plain'))
+  assert.deepEqual(answered, { type: 'option', optionId: 'opt-0' }, 'today: the rule approves')
+  const limited = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
+  await h.host.call('session/grant/set', { runtime: FAKE_RUNTIME_ID, sessionId: limited.id, grant: { ...NO_LIMITS, write: [work] } })
+  const waiting = (h.runtime.sessions.get(String(limited.id)) as FakeSession).askApproval(approvalId('ap-limited'))
+  await until(() => (h.host.registry.get(FAKE_RUNTIME_ID, limited.id)?.approvals.size ?? 0) === 1, 5_000, 'the approval to reach the person')
+  await h.host.call('approval/respond', { runtime: FAKE_RUNTIME_ID, sessionId: limited.id, approvalId: approvalId('ap-limited'), decision: { type: 'option', optionId: 'opt-1' } })
+  assert.deepEqual(await waiting, { type: 'option', optionId: 'opt-1' }, 'the person answered, not the rule')
+})
+
+test('through the host: a deny rule still answers in a chat with a grant', async (t) => {
+  const h = await start()
+  t.after(() => stop(h))
+  await h.host.call('app/state/set', { patch: { permissionPolicy: [{ id: 'r1', name: 'No rm -rf', match: { type: 'command', pattern: 'rm -rf' }, action: 'deny' }] } })
+  const work = await realpath(tempDir('grant-deny-'))
+  const limited = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
+  await h.host.call('session/grant/set', { runtime: FAKE_RUNTIME_ID, sessionId: limited.id, grant: { ...NO_LIMITS, write: [work] } })
+  assert.deepEqual(await (h.runtime.sessions.get(String(limited.id)) as FakeSession).askApproval(approvalId('ap-deny')), { type: 'option', optionId: 'opt-1' })
+})
+
+test('through the host: a held setting cannot be changed, and Allow is reset to asking when a chat is narrowed', async (t) => {
+  const holds = new HoldFake()
+  const h = await start({}, undefined, holds)
+  t.after(() => stop(h))
+  const work = await realpath(tempDir('grant-options-'))
+  const chat = await h.host.call('session/create', { runtime: holds.info.id, options: { cwd: work } })
+  const live = holds.sessions.get(String(chat.id))!
+  const set: [string, unknown][] = []
+  const approvals: ConfigOption = {
+    type: 'select', id: HOST_APPROVALS_OPTION_ID, category: '_permissions', label: 'Approvals', currentValue: 'allow',
+    choices: [{ value: 'ask', label: 'Ask' }, { value: 'allow', label: 'Allow' }],
+  }
+  const realOptions = live.options.bind(live)
+  const realSet = live.setOption.bind(live)
+  t.mock.method(live, 'options', () => [...realOptions(), approvals])
+  t.mock.method(live, 'setOption', async (id: string, value: string) => { set.push([id, value]); if (id !== HOST_APPROVALS_OPTION_ID) await realSet(id, value) })
+  await h.host.call('session/grant/set', { runtime: holds.info.id, sessionId: chat.id, grant: { ...NO_LIMITS, level: 'read' } })
+  assert.ok(set.some(([id, value]) => id === HOST_APPROVALS_OPTION_ID && value === 'ask'), 'Allow was reset to asking')
+  await assert.rejects(h.host.call('session/options/set', { runtime: holds.info.id, sessionId: chat.id, optionId: 'sandbox', value: 'full' }), /limits hold this setting/)
+  await assert.rejects(h.host.call('session/options/set', { runtime: holds.info.id, sessionId: chat.id, optionId: HOST_APPROVALS_OPTION_ID, value: 'allow' }), /put every request to you/)
+})
+
+// ---------------------------------------------------------------------------------------------------- beyond the plan's tests
+
+const approveCleanup = { id: 'r-cleanup', name: 'Allow cleanup', match: { type: 'command', pattern: 'rm -rf' }, action: 'approve' }
+const approvePermissions = { id: 'r-permission', name: 'Allow edits', match: { type: 'permission' }, action: 'approve' }
+const ASKS: readonly ApprovalOption[] = [{ id: 'ok', label: 'Allow', intent: 'approve' }, { id: 'no', label: 'Deny', intent: 'deny' }]
+/** Lets what the host does a moment after an event, not within it, be done. */
+const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 40))
+/** Waits for a condition only the desk can make true, asked of it over the wire. */
+const eventually = async (check: () => Promise<boolean>, what: string, timeoutMs = 5_000): Promise<void> => {
+  const deadline = Date.now() + timeoutMs
+  while (!(await check())) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+}
+const raise = (h: Harness, runtimeSays: HoldFake | Harness['runtime'], chat: SessionId, id: string, over: Record<string, unknown>): void =>
+  runtimeSays.emit({ type: 'approval/requested', approval: { id: approvalId(id), sessionId: chat, requestedAt: 0, ...over } as Approval })
+const editing = (file: string, options: readonly ApprovalOption[] = ASKS): Record<string, unknown> =>
+  ({ type: 'permission', summary: 'Write a file', facts: [{ label: 'File', value: file }], options })
+
+/** A chat of `h` held to `grant`, with what the host says to its agent recorded instead of done. */
+const limited = async (t: TestContext, h: Harness, grant: CapabilityGrant, cwd: string) => {
+  const chat = await h.host.call('session/create', { runtime: h.runtime.info.id, options: { cwd } })
+  await h.host.call('session/grant/set', { runtime: h.runtime.info.id, sessionId: chat.id, grant })
+  const live = h.runtime.sessions.get(String(chat.id)) as FakeSession
+  const told: { readonly id: string; readonly decision: ApprovalDecision }[] = []
+  t.mock.method(live, 'respondToApproval', async (id: string, decision: ApprovalDecision) => { told.push({ id: String(id), decision }) })
+  return { chat, live, told }
+}
+
+test('through the host: a change outside the folders is refused at once, even where a rule would approve it; it is said, audited, and counted as a denial', async (t) => {
+  const h = await start()
+  t.after(() => stop(h))
+  await h.host.call('app/state/set', { patch: { permissionPolicy: [approvePermissions] } })
+  const work = await realpath(tempDir('grant-decline-'))
+  const outside = join(await realpath(tempDir('grant-decline-outside-')), 'a.ts')
+  const { chat, told } = await limited(t, h, { ...NO_LIMITS, write: [work] }, work)
+  const client = await Client.connect(h.server)
+  t.after(() => client.close())
+  const denials: string[] = []
+  const team = h.host.teamPlane
+  const noted = team.noteDenial.bind(team)
+  team.noteDenial = (runtime, id) => { denials.push(id); noted(runtime, id) }
+  raise(h, h.runtime, chat.id, 'ap-out', editing(outside))
+  await until(() => told.length === 1, 5_000, 'the agent to be answered')
+  assert.deepEqual(told, [{ id: 'ap-out', decision: { type: 'option', optionId: 'no' } }], 'the agent was told no, not yes')
+  const record = h.host.registry.get(FAKE_RUNTIME_ID, chat.id)!
+  assert.equal(record.approvals.size, 0, 'it never reached the person')
+  assert.deepEqual(denials, [String(chat.id)], 'the relay guard is armed, as it is for a rule that denies')
+  const said = `Refused by this conversation's limits: ${outside} is outside the folders this conversation may change.`
+  await until(() => client.events.some((event: AgentEvent) => event.type === 'notice' && event.sessionId === chat.id && event.message === said), 5_000, 'the refusal to be said in the conversation')
+  const audit = (await h.host.call('audit/query', { root: work })) as AuditEntry[]
+  assert.ok(audit.some((entry) => entry.kind === 'approval/autoDecided' && entry.sessionId === String(chat.id) && entry.decision === 'deny' && entry.rule === 'Access limits' && entry.approvalType === 'permission'), 'and it is in the log')
+  // A change inside the folders is the person's to allow, and the rule that approves permissions does not answer it.
+  raise(h, h.runtime, chat.id, 'ap-in', editing(join(work, 'a.ts')))
+  await until(() => record.approvals.size === 1, 5_000, 'the change inside the folders to reach the person')
+  await settle()
+  assert.equal(told.length, 1, 'no rule answered it')
+  // A change the agent names relative to the conversation's folder is judged where that folder puts it.
+  raise(h, h.runtime, chat.id, 'ap-relative', editing('src/b.ts'))
+  await until(() => record.approvals.size === 2 || told.length === 2, 5_000, 'the change named relative to the folder to be answered')
+  assert.equal(record.approvals.size, 2, 'it falls inside the folders, so it reaches the person')
+  assert.equal(told.length, 1, 'and is not refused')
+})
+
+test('through the host: a refusal by the limits picks the deny that is for this once, and cancels where the agent offers no deny', async (t) => {
+  const h = await start()
+  t.after(() => stop(h))
+  const work = await realpath(tempDir('grant-decline-options-'))
+  const outside = join(await realpath(tempDir('grant-decline-options-outside-')), 'a.ts')
+  const { chat, told } = await limited(t, h, { ...NO_LIMITS, write: [work] }, work)
+  raise(h, h.runtime, chat.id, 'ap-forever', editing(outside, [{ id: 'never', label: 'Never allow', intent: 'deny', once: false }, { id: 'once', label: 'Deny', intent: 'deny' }]))
+  raise(h, h.runtime, chat.id, 'ap-none', editing(outside, [{ id: 'ok', label: 'Allow', intent: 'approve' }]))
+  await until(() => told.length === 2, 5_000, 'both to be answered')
+  assert.deepEqual(told, [
+    { id: 'ap-forever', decision: { type: 'option', optionId: 'once' } },
+    { id: 'ap-none', decision: { type: 'cancel' } },
+  ])
+})
+
+/** A desk whose index already holds these rows and helper edges, as a desk that was started before has left them. */
+const deskStoring = async (t: TestContext, holds: HoldFake, stored: { readonly rows: ReadonlyArray<readonly [id: string, body: string]>; readonly edges?: ReadonlyArray<readonly [child: string, parent: string]> }, options: Parameters<typeof start>[0] = {}): Promise<Harness> => {
+  const stateDir = tempDir('grant-approvals-desk-')
+  const db = openSessionDatabase(join(stateDir, 'sessions.sqlite'))
+  try {
+    for (const [child, parent] of stored.edges ?? []) db.prepare('INSERT INTO conversation_parents(runtime,id,parent_runtime,parent_id) VALUES(?,?,?,?)').run(holds.info.id, child, holds.info.id, parent)
+    for (const [id, body] of stored.rows) db.prepare('INSERT INTO conversation_grants(runtime,id,body,source,set_at) VALUES(?,?,?,?,?)').run(holds.info.id, id, body, 'person', 0)
+  } finally { db.close() }
+  const h = await start(options, stateDir, holds)
+  t.after(() => stop(h))
+  return h
+}
+const body = (grant: Partial<CapabilityGrant>): string => JSON.stringify({ ...NO_LIMITS, ...grant })
+
+test('through the host: a conversation whose limits cannot be read to the top is the person\'s to answer, and no rule approves for it', async (t) => {
+  const holds = new HoldFake()
+  // The first chat this desk opens is `hold-session-1`; it is recorded under a conversation nothing knows, in a desk that stores a limit.
+  const h = await deskStoring(t, holds, { rows: [['elsewhere', body({ level: 'read' })]], edges: [['hold-session-1', 'nobody-knows']] })
+  await h.host.call('app/state/set', { patch: { permissionPolicy: [approveCleanup] } })
+  const work = await realpath(tempDir('grant-pending-'))
+  const chat = await h.host.call('session/create', { runtime: holds.info.id, options: { cwd: work } })
+  assert.equal(String(chat.id), 'hold-session-1')
+  assert.equal((await h.host.call('session/grant', { runtime: holds.info.id, sessionId: chat.id })).pending, true, 'its chain is cut short')
+  const waiting = holds.held[0]!.askApproval(approvalId('ap-pending'))
+  await until(() => (h.host.registry.get(holds.info.id, chat.id)?.approvals.size ?? 0) === 1, 5_000, 'the approval to reach the person')
+  await h.host.call('approval/respond', { runtime: holds.info.id, sessionId: chat.id, approvalId: approvalId('ap-pending'), decision: { type: 'option', optionId: 'opt-1' } })
+  assert.deepEqual(await waiting, { type: 'option', optionId: 'opt-1' }, 'the person answered, not the rule')
+})
+
+test('through the host: a caller the desk has no place for is judged as the gate judges it, not by the row stored under its name', async (t) => {
+  const holds = new HoldFake()
+  const work = await realpath(tempDir('grant-unplaced-'))
+  const elsewhere = join(await realpath(tempDir('grant-unplaced-elsewhere-')), 'a.ts')
+  // A row is only written down for it: it is no conversation of this desk, and nobody has reported it as a helper.
+  const h = await deskStoring(t, holds, { rows: [['c-ghost', body({ write: [work] })]] })
+  const client = await Client.connect(h.server)
+  t.after(() => client.close())
+  raise(h, holds, sessionId('c-ghost'), 'ap-ghost', editing(elsewhere))
+  // Whatever the desk would say of it is said by now: it is said as the approval is folded.
+  await client.call('session/grant', { runtime: holds.info.id, sessionId: 'c-ghost' })
+  assert.equal(client.events.some((event: AgentEvent) => event.type === 'notice' && /Refused by this conversation/.test(event.message)), false, 'nothing is refused for a caller the desk cannot place')
+  const audit = (await h.host.call('audit/query', {})) as AuditEntry[]
+  assert.equal(audit.some((entry) => entry.kind === 'approval/autoDecided' && entry.rule === 'Access limits'), false, 'and nothing is audited as refused')
+})
+
+test('through the host: a helper started by a narrowed chat is judged as that chat is held, though it is recorded under a conversation that holds more', async (t) => {
+  const holds = new HoldFake()
+  const work = await realpath(tempDir('grant-helper-'))
+  const narrow = join(work, 'narrow')
+  await mkdir(narrow)
+  // What a restored list can say: the helper is recorded under a conversation this desk does not hold, which may change the whole project.
+  const h = await deskStoring(t, holds, { rows: [['ghost-wide', body({ write: [work] })]], edges: [['late-helper', 'ghost-wide']] })
+  const at = { runtime: holds.info.id, sessionId: (await h.host.call('session/create', { runtime: holds.info.id, options: { cwd: work } })).id }
+  await h.host.call('turn/send', { ...at, input: [{ type: 'text', text: 'Start a helper' }] })
+  const turn = h.host.registry.get(holds.info.id, at.sessionId)?.session.turns.at(-1)
+  assert.ok(turn, 'the chat has a turn to report in')
+  holds.emit({ type: 'item/completed', sessionId: at.sessionId, turnId: turnId(String(turn.id)), item: { id: itemId('spawn-late'), type: 'subagent', action: 'spawn', status: 'completed', members: [{ sessionId: 'late-helper' }] } })
+  await h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, write: [narrow] } })
+  raise(h, holds, sessionId('late-helper'), 'ap-helper', editing(join(work, 'a.ts')))
+  const audit = (await h.host.call('audit/query', {})) as AuditEntry[]
+  assert.ok(audit.some((entry) => entry.kind === 'approval/autoDecided' && entry.sessionId === 'late-helper' && entry.rule === 'Access limits'),
+    'the folder is the project\'s, which the chat that started the helper may not change')
+})
+
+
+// ---------------------------------------------------------------------------------------------------- the settings the limits hold
+
+const CONTROL: GrantControl = {
+  settings: [{ option: 'sandbox', value: 'workspace' }],
+  how: 'Workspace sandbox',
+  includesCwd: true,
+  folderOff: 'Turning this off removes this folder for this agent.',
+}
+
+/** A desk on a runtime that holds a level by its sandbox, with one chat open in a folder of its own. */
+const sandboxed = async (t: TestContext, options: Parameters<typeof start>[0] = {}, holds = new HoldFake()) => {
+  const h = await start(options, undefined, holds)
+  t.after(() => stop(h))
+  const work = await realpath(tempDir('grant-sandboxed-'))
+  const chat = await h.host.call('session/create', { runtime: holds.info.id, options: { cwd: work } })
+  const at = { runtime: holds.info.id, sessionId: chat.id }
+  const change = (value = 'full') => h.host.call('session/options/set', { ...at, optionId: 'sandbox', value })
+  return { h, holds, work, chat, at, change, handle: holds.held[0]! }
+}
+
+/** How the level of a conversation is held, as the last settings event a window was told of it says; none when nothing is claimed. */
+const claimedTo = (client: Client, id: SessionId): 'held' | 'asked' | undefined =>
+  client.events.filter((event): event is Extract<AgentEvent, { type: 'session/settings' }> => event.type === 'session/settings' && event.sessionId === id).at(-1)?.settings.grant?.dims.level?.hold
+
+/** An agent whose `nth` control is not answered until `answer()`; every other is taken at once. */
+const lateOn = (handle: HoldSession, nth = 1) => {
+  const asked: string[] = []
+  let answer: () => void = () => {}
+  const late = new Promise<void>((resolve) => { answer = resolve })
+  const apply = handle.setOption.bind(handle)
+  handle.setOption = async (id: string, value: OptionValue): Promise<void> => {
+    asked.push(`${id}=${String(value)}`)
+    if (asked.length === nth) await late
+    return apply(id, value)
+  }
+  return { asked, answer: () => answer() }
+}
+
+/** An agent whose `nth` control is taken at once and not replied to until `reply()`: the write is done and what says so comes late. */
+const replyingLateOn = (handle: HoldSession, nth = 1) => {
+  const asked: string[] = []
+  let reply: () => void = () => {}
+  const replied = new Promise<void>((resolve) => { reply = resolve })
+  const apply = handle.setOption.bind(handle)
+  handle.setOption = async (id: string, value: OptionValue): Promise<void> => {
+    asked.push(`${id}=${String(value)}`)
+    await apply(id, value)
+    if (asked.length === nth) await replied
+  }
+  return { asked, reply: () => reply() }
+}
+
+/** A runtime that hands an open of a conversation it has no handle for a handle of its own, as an agent that has restarted does. */
+class OpensAgain extends HoldFake {
+  /** Told of each handle it opens again, before it is handed out. */
+  opened: ((handle: HoldSession) => void) | null = null
+
+  override async resumeSession(id: SessionId, options?: Partial<SessionOptions>): Promise<AgentSession> {
+    if (!this.sessions.has(String(id))) {
+      const cwd = options?.cwd ?? '/'
+      const fresh = new HoldSession(this, id, { cwd, model: 'fake-1' }, { model: 'fake-1', tone: 'plain', uppercase: false }, this)
+      this.opened?.(fresh)
+      this.sessions.set(String(id), fresh)
+      this.minted.set(String(id), cwd)
+      this.held.push(fresh)
+    }
+    return super.resumeSession(id, options)
+  }
+}
+
+test('through the host: the person is kept from changing only what the limits are proved to hold, and what was held is theirs again once the limits are cleared', async (t) => {
+  const { h, holds, at, change } = await sandboxed(t)
+  holds.habit = 'settlesElsewhere'
+  const asked = await h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, level: 'read' } })
+  assert.equal(asked.dims.level?.hold, 'asked', 'its agent did not put the sandbox where it was asked')
+  assert.equal(await change(), null, 'nothing is proved held, so nothing is kept from them')
+  holds.habit = 'takes'
+  assert.equal((await h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, level: 'read' } })).dims.level?.hold, 'held')
+  await assert.rejects(change(), /limits hold this setting/)
+  await h.host.call('session/grant/set', { ...at, grant: null })
+  assert.equal(await change(), null, 'limits that are cleared hold nothing')
+})
+
+test('through the host: what the limits were proved to hold is kept from the person on the handle it was proved on, and not on one put in its place that nothing has proved', async (t) => {
+  const { h, holds, work, chat, at, change } = await sandboxed(t)
+  await h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, level: 'read' } })
+  await assert.rejects(change(), /limits hold this setting/)
+  // The conversation is handed another handle, with no hold kept for it: what a reopen has until it has been held.
+  const replacement = new HoldSession(holds, chat.id, { cwd: work, model: 'fake-1' }, { model: 'fake-1', tone: 'plain', uppercase: false }, holds)
+  h.host.registry.upsert(h.host.registry.get(holds.info.id, chat.id)!.session, replacement)
+  assert.equal(await change(), null, 'what one handle was proved to hold is not claimed of the one that replaces it')
+  assert.equal(replacement.sandbox, 'full', 'and it is where the person put it')
+})
+
+test('through the host: a hold that read back as held while an earlier control on the handle is not over is only asked, and keeps the person from nothing', { timeout: 15_000 }, async (t) => {
+  const { h, at, change, handle } = await sandboxed(t, { holdWaitMs: 50 })
+  const agent = lateOn(handle)
+  try {
+    assert.equal((await h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, level: 'read' } })).dims.level?.hold, 'asked', 'the agent did not answer in time')
+    // The second set reads the handle back as it set it. The first control is not over, and may still change the handle, so what it
+    // read is not known to stay where it is: it is only asked, and so it keeps nothing from the person.
+    const second = await h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, level: 'edit' } })
+    assert.deepEqual(second.dims, { level: { hold: 'asked', how: null, why: UNSETTLED } })
+    assert.equal(await change(), null)
+  } finally { agent.answer() }
+})
+
+test('through the host: the setting a held list of folders is kept by is held by the limits too', async (t) => {
+  const holds = new HoldFake()
+  ;(holds as { info: RuntimeInfo }).info = { ...holds.info, grantControls: { write: CONTROL } }
+  const { h, work, at, change, handle } = await sandboxed(t, {}, holds)
+  Object.assign(handle, { writeRoots: async () => ({ roots: [work], temporary: true, helpers: 'none', why: null }) })
+  const view = await h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, write: [work] } })
+  assert.equal(view.dims.write?.hold, 'held')
+  assert.equal(view.dims.level, undefined, 'no level is asked, so the sandbox is held for the folders alone')
+  await assert.rejects(change(), /limits hold this setting/)
+})
+
+test('through the host: Allow is refused for a conversation whose limits cannot be read to the top, as for one that is narrowed; a conversation held to nothing turns it on', async (t) => {
+  const holds = new HoldFake()
+  holds.hostApprovalsOffered = true
+  const h = await deskStoring(t, holds, { rows: [['elsewhere', body({ level: 'read' })]], edges: [['hold-session-1', 'nobody-knows']] })
+  const work = await realpath(tempDir('grant-allow-pending-'))
+  const chat = await h.host.call('session/create', { runtime: holds.info.id, options: { cwd: work } })
+  const free = await h.host.call('session/create', { runtime: holds.info.id, options: { cwd: work } })
+  assert.equal((await h.host.call('session/grant', { runtime: holds.info.id, sessionId: chat.id })).pending, true, 'its chain is cut short')
+  const allow = (id: SessionId) => h.host.call('session/options/set', { runtime: holds.info.id, sessionId: id, optionId: HOST_APPROVALS_OPTION_ID, value: 'allow' })
+  await assert.rejects(allow(chat.id), /put every request to you/)
+  assert.equal(await allow(free.id), null, 'one that nothing limits may')
+})
+
+test('through the host: limits stored for a conversation that narrow nothing limit nothing, so Allow may be turned on there', async (t) => {
+  const holds = new HoldFake()
+  holds.hostApprovalsOffered = true
+  // What an older desk, or a hand, can leave in the index: a row that says no more than no row does.
+  const h = await deskStoring(t, holds, { rows: [['hold-session-1', body({})]] })
+  const work = await realpath(tempDir('grant-allow-unnarrowed-'))
+  const chat = await h.host.call('session/create', { runtime: holds.info.id, options: { cwd: work } })
+  assert.equal(String(chat.id), 'hold-session-1')
+  const view = await h.host.call('session/grant', { runtime: holds.info.id, sessionId: chat.id })
+  assert.equal(view.pending, false)
+  assert.equal(view.grant !== null && view.grant.level, 'any', 'a row is stored, and it narrows nothing')
+  assert.equal(await h.host.call('session/options/set', { runtime: holds.info.id, sessionId: chat.id, optionId: HOST_APPROVALS_OPTION_ID, value: 'allow' }), null)
+})
+
+test('through the host: a Seat that is held to its own limits is given the Seat\'s refusal of Allow, and not the refusal for limits a person stored', async (t) => {
+  const { host, repo, stateDir } = await evidenceDesk(t)
+  await writeAgent(stateDir)
+  const root = await realpath(repo.dir)
+  const seat = await host.call('agent/seat', { id: 'scout', cwd: root, project: root })
+  assert.equal((await host.call('session/grant', { runtime: FAKE_RUNTIME_ID, sessionId: seat.id })).source, 'seat')
+  await assert.rejects(
+    host.call('session/options/set', { runtime: FAKE_RUNTIME_ID, sessionId: seat.id, optionId: HOST_APPROVALS_OPTION_ID, value: 'allow' }),
+    (error: Error) => error.message === HOST_APPROVALS_CEILING_REFUSAL,
+  )
+})
+
+test('through the host: a change of another permission that leaves the limits not held is found out: the claim is withdrawn, and every window is told', async (t) => {
+  const holds = new HoldFake()
+  holds.hostApprovalsOffered = true
+  const { h, at } = await sandboxed(t, {}, holds)
+  const client = await Client.connect(h.server)
+  t.after(() => client.close())
+  assert.equal((await h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, level: 'read' } })).dims.level?.hold, 'held')
+  holds.habit = 'settlesElsewhere' // From now on its agent puts the sandbox elsewhere when it is set.
+  // A setting that is no permission leaves the limits as they were proved.
+  await h.host.call('session/options/set', { ...at, optionId: 'model', value: 'fake-2' })
+  await settle()
+  assert.equal((await h.host.call('session/grant', at)).dims.level?.hold, 'held', 'nothing was asked of the sandbox again')
+  await h.host.call('session/options/set', { ...at, optionId: HOST_APPROVALS_OPTION_ID, value: 'ask' })
+  await eventually(async () => (await h.host.call('session/grant', at)).dims.level?.hold === 'asked', 'the limits to be found no longer held')
+  await until(() => claimedTo(client, at.sessionId) === 'asked', 5_000, 'the window to be told')
+})
+
+test('through the host: what a handle that is gone was told late does not undo what the conversation is held to on the handle it has now', { timeout: 15_000 }, async (t) => {
+  const holds = new OpensAgain()
+  const work = await realpath(tempDir('grant-stale-handle-'))
+  const h = await deskStoring(t, holds, { rows: [['c-open', body({ level: 'read' })]] }, { holdWaitMs: 50 })
+  const at = { runtime: holds.info.id, sessionId: sessionId('c-open') }
+  const resume = () => h.host.call('session/resume', { ...at, options: { cwd: work } })
+  const change = () => h.host.call('session/options/set', { ...at, optionId: 'sandbox', value: 'full' })
+  await resume()
+  const old = holds.held.at(-1)!
+  const agent = replyingLateOn(old)
+  try {
+    // A set whose agent takes the control and does not reply in time: the hold is given up on, and its reply is still to come.
+    assert.equal((await h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, level: 'read' } })).dims.level?.hold, 'asked')
+    // The conversation is opened again, on a handle of its own, and the limits it stores are held on that one.
+    await h.host.call('session/close', at)
+    holds.sessions.delete('c-open')
+    await resume()
+    assert.notEqual(holds.held.at(-1), old, 'a handle of its own')
+    await assert.rejects(change(), /limits hold this setting/)
+    // The old handle's agent replies at last. What that says of the old handle is not for this one.
+    agent.reply()
+    await settle()
+    await assert.rejects(change(), /limits hold this setting/, 'still held on the handle it has now')
+  } finally { agent.reply() }
+})
+
+test('through the host: what a handle that has been replaced is read back to hold, when its agent answers at last, is not claimed of the handle that replaced it', { timeout: 15_000 }, async (t) => {
+  const { h, holds, work, chat, at, change, handle } = await sandboxed(t)
+  const agent = lateOn(handle)
+  const limits = { ...NO_LIMITS, level: 'read' as const }
+  try {
+    // A set on the handle the conversation has, whose agent has not yet answered the control it was asked for.
+    const first = h.host.call('session/grant/set', { ...at, grant: limits })
+    await until(() => agent.asked.length === 1, 5_000, 'the agent to be asked for the sandbox')
+    // The conversation is handed another handle, whose agent does not put the sandbox where it is asked: its limits are only asked.
+    const replacement = new HoldSession(holds, chat.id, { cwd: work, model: 'fake-1' }, { model: 'fake-1', tone: 'plain', uppercase: false }, holds)
+    h.host.registry.upsert(h.host.registry.get(holds.info.id, chat.id)!.session, replacement)
+    holds.habit = 'settlesElsewhere'
+    assert.equal((await h.host.call('session/grant/set', { ...at, grant: limits })).dims.level?.hold, 'asked')
+    // The first handle's agent answers at last, and read back, it holds. That is of the first handle.
+    holds.habit = 'takes'
+    agent.answer()
+    await first
+    assert.equal(await change(), null, 'nothing proved of the handle that is gone is kept from the person on the one that replaced it')
+  } finally { agent.answer() }
+})
+
+
+// ---------------------------------------------------------------------------------------------------- Allow is asked again, wherever limits are put on
+
+/** A runtime whose agent has no permission control of its own, so that the host offers its Approvals control. */
+const approving = (): FakeRuntime => {
+  const runtime = new FakeRuntime()
+  runtime.hostApprovalsOffered = true
+  return runtime
+}
+const approvalsOn = (live: { options(): readonly ConfigOption[] } | undefined): unknown =>
+  live?.options().find((option) => option.id === HOST_APPROVALS_OPTION_ID)?.currentValue
+const approvalsOf = (session: Session): unknown =>
+  session.options?.find((option) => option.id === HOST_APPROVALS_OPTION_ID)?.currentValue
+/** What the desk has written down of one conversation's Approvals choice, or undefined where it has written none. */
+const savedApprovals = async (stateDir: string, id: SessionId): Promise<string | undefined> => {
+  const saved = JSON.parse(await readFile(join(stateDir, 'session-picks.json'), 'utf8').catch(() => '{"entries":[]}')) as { entries: { sessionId: string; picks: Record<string, string> }[] }
+  return saved.entries.find((entry) => entry.sessionId === String(id))?.picks[HOST_APPROVALS_OPTION_ID]
+}
+/** The Approvals choice the last `session/options` event told the windows of a conversation. */
+const toldApprovals = (client: Client, id: SessionId): unknown =>
+  client.events.filter((event): event is Extract<AgentEvent, { type: 'session/options' }> => event.type === 'session/options' && event.sessionId === id)
+    .at(-1)?.options.find((option) => option.id === HOST_APPROVALS_OPTION_ID)?.currentValue
+const turnAllowOn = (h: Harness, at: { readonly runtime: RuntimeId; readonly sessionId: SessionId }) =>
+  h.host.call('session/options/set', { ...at, optionId: HOST_APPROVALS_OPTION_ID, value: 'allow' })
+
+test('through the host: narrowing a conversation that is on Allow turns it back to asking, and asking is what it is remembered as', async (t) => {
+  const h = await start({}, undefined, approving())
+  t.after(() => stop(h))
+  const work = await realpath(tempDir('grant-allow-reset-'))
+  const chat = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
+  const at = { runtime: FAKE_RUNTIME_ID, sessionId: chat.id }
+  const live = h.runtime.sessions.get(String(chat.id)) as FakeSession
+  await turnAllowOn(h, at)
+  assert.equal(approvalsOn(live), 'allow', 'a conversation held to nothing may')
+  await h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, write: [work] } })
+  assert.equal(approvalsOn(live), 'ask', 'once it is limited, every request is the person\'s')
+  await eventually(async () => (await savedApprovals(h.stateDir, chat.id)) === 'ask', 'the choice to be remembered as asking')
+})
+
+test('through the host: a conversation that comes back with limits stored and Allow remembered is asking again before anything is said of it', async (t) => {
+  const stateDir = tempDir('grant-allow-restart-')
+  const work = await realpath(tempDir('grant-allow-restart-work-'))
+  const first = await start({}, stateDir, approving())
+  const chat = await first.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
+  await turnAllowOn(first, { runtime: FAKE_RUNTIME_ID, sessionId: chat.id })
+  await halt(first)
+  // The limits are stored while the desk is down, as a restored list leaves them.
+  const db = openSessionDatabase(join(stateDir, 'sessions.sqlite'))
+  try { db.prepare('INSERT INTO conversation_grants(runtime,id,body,source,set_at) VALUES(?,?,?,?,?)').run(FAKE_RUNTIME_ID, String(chat.id), body({ write: [work] }), 'person', 0) } finally { db.close() }
+  const second = await start({}, stateDir, approving())
+  t.after(() => stop(second))
+  const resumed = await second.host.call('session/resume', { runtime: FAKE_RUNTIME_ID, sessionId: chat.id })
+  assert.equal(approvalsOn(second.runtime.sessions.get(String(chat.id))), 'ask', 'the agent is asking')
+  assert.equal(approvalsOf(resumed), 'ask', 'and so is what the window is handed')
+})
+
+test('through the host: a fork of a conversation on Allow does not inherit it, whether or not the source is limited', async (t) => {
+  const h = await start({}, undefined, approving())
+  t.after(() => stop(h))
+  const work = await realpath(tempDir('grant-allow-fork-'))
+  const free = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
+  await turnAllowOn(h, { runtime: FAKE_RUNTIME_ID, sessionId: free.id })
+  const copy = await h.host.call('session/fork', { runtime: FAKE_RUNTIME_ID, sessionId: free.id, options: { cwd: work } })
+  assert.equal(approvalsOn(h.runtime.sessions.get(String(copy.id))), 'ask', 'a choice made in one conversation was made there')
+  // A caller that hands a fork the choice it wants is held to the limits it carries, as the source is.
+  const limited = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
+  await h.host.call('session/grant/set', { runtime: FAKE_RUNTIME_ID, sessionId: limited.id, grant: { ...NO_LIMITS, write: [work] } })
+  const client = await Client.connect(h.server)
+  t.after(() => client.close())
+  const pushed = await h.host.call('session/fork', { runtime: FAKE_RUNTIME_ID, sessionId: limited.id, options: { cwd: work, options: { [HOST_APPROVALS_OPTION_ID]: 'allow' } } })
+  assert.equal(approvalsOn(h.runtime.sessions.get(String(pushed.id))), 'ask', 'it carries the limits, so it asks')
+  await until(() => toldApprovals(client, pushed.id) === 'ask', 5_000, 'the windows to be told that the fork asks')
+  await eventually(async () => (await savedApprovals(h.stateDir, pushed.id)) === 'ask', 'the fork to be remembered as asking')
+})
+
+test('through the host: a restored backup does not bring Allow back, and limits it restores over a conversation on Allow put it back to asking', async (t) => {
+  const from = await start({}, undefined, approving())
+  t.after(() => stop(from))
+  const work = await realpath(tempDir('grant-allow-backup-'))
+  const chat = await from.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
+  const at = { runtime: FAKE_RUNTIME_ID, sessionId: chat.id }
+  await turnAllowOn(from, at)
+  const plain = await from.host.call('backup/export', {})
+  assert.doesNotMatch(JSON.stringify(plain), /harnessdesk\.approvals/, 'what a conversation was turned to is not in the backup')
+  await from.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, write: [work] } })
+  const limited = await from.host.call('backup/export', {})
+  assert.doesNotMatch(JSON.stringify(limited), /harnessdesk\.approvals/)
+
+  // A desk that has never seen the conversation opens it on asking.
+  const fresh = await start({}, undefined, approving())
+  t.after(() => stop(fresh))
+  await fresh.host.call('backup/import', { backup: plain })
+  await fresh.host.call('session/resume', at)
+  assert.equal(approvalsOn(fresh.runtime.sessions.get(String(chat.id))), 'ask')
+
+  // A desk that holds a conversation of that name on Allow is told its limits, and the conversation asks from then on.
+  const over = await start({}, undefined, approving())
+  t.after(() => stop(over))
+  const mine = await over.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
+  assert.equal(String(mine.id), String(chat.id), 'the same name, on a desk of its own')
+  await turnAllowOn(over, { runtime: FAKE_RUNTIME_ID, sessionId: mine.id })
+  await over.host.call('backup/import', { backup: limited })
+  await eventually(async () => approvalsOn(over.runtime.sessions.get(String(mine.id))) === 'ask', 'the restored limits to put it back to asking')
+})
+
+test('a switch to another slot of the same agent keeps its permissions, and asks again where the conversation was on Allow', () => {
+  const approvals = (value: string): ConfigOption => ({
+    type: 'select', id: HOST_APPROVALS_OPTION_ID, category: '_permissions', label: 'Approvals', currentValue: value,
+    choices: [{ value: 'ask', label: 'Ask' }, { value: 'allow', label: 'Allow' }],
+  })
+  const sandbox = (value: string): ConfigOption => ({
+    type: 'select', id: 'sandbox', category: '_permissions', label: 'Sandbox', currentValue: value,
+    choices: [{ value: 'workspace', label: 'Workspace' }, { value: 'full', label: 'Full access' }],
+  })
+  const kept = switchPermissions([approvals('allow'), sandbox('workspace')], [], [approvals('ask'), sandbox('full')], true)
+  assert.deepEqual(kept, { [HOST_APPROVALS_OPTION_ID]: 'ask', sandbox: 'workspace' })
+  assert.doesNotThrow(() => verifySwitchPermissions([approvals('ask'), sandbox('workspace')], kept), 'a new agent that is asking is what was asked for')
+  assert.throws(() => verifySwitchPermissions([approvals('allow'), sandbox('workspace')], kept), /did not confirm/, 'one that is on Allow is not')
+  assert.deepEqual(switchPermissions([approvals('ask'), sandbox('workspace')], [], [approvals('ask'), sandbox('full')], true), { [HOST_APPROVALS_OPTION_ID]: 'ask', sandbox: 'workspace' }, 'asking stays asking')
+})
