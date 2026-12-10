@@ -116,18 +116,36 @@ test('a process that dies is finished, because the list stops naming it', async 
   assert.equal(finished[0]?.osPid, undefined)
 })
 
-test('a startup that failed is failed, and never had a process to poll for', async (t) => {
+// Blind test round 26: Codex opens every command as a shell session, so a
+// one-line `rg` that found nothing (exit 1) read as "Background tasks — 1
+// failed" after a one-sentence question. A command that ends inside its own
+// turn belongs to the transcript, not to the list of work that outlives it.
+test('a command that ends inside its own turn is not a background task, even when it failed', async (t) => {
   const runtime = await started(t)
   const session = await runtime.createSession({ cwd: '/w' })
 
-  await ask(session, 'failbg ./missing-binary')
-  const tasks = await settle(
+  await ask(session, 'failbg rg -n missing src/main.js')
+  await ask(session, 'bg tail -f server.log')
+  const tasks = await settle(() => runtime.tasks.list(session.id), (list) => list.length >= 1, 'the shell session')
+  assert.deepEqual(tasks.map((task) => [task.label, task.state]), [['tail -f server.log', 'running']])
+})
+
+test('a session that outlived its turn and then ended badly is failed, with its exit code', async (t) => {
+  const runtime = await started(t)
+  const session = await runtime.createSession({ cwd: '/w' })
+
+  await ask(session, 'bg ./serve --port 9')
+  const [running] = await settle(() => runtime.tasks.list(session.id), (list) => list.length === 1, 'a running task')
+  await ask(session, `crashbg ${running!.id}`)
+  const [failed] = await settle(
     () => runtime.tasks.list(session.id),
-    (list) => list.length === 1,
-    'the failed startup',
+    (list) => list[0]?.state !== 'running',
+    'the session to end',
   )
-  assert.equal(tasks[0]?.state, 'failed')
-  assert.equal(tasks[0]?.label, './missing-binary')
+  assert.equal(failed?.state, 'failed')
+  assert.equal(failed?.label, './serve --port 9')
+  assert.equal(failed?.exitCode, 2)
+  assert.equal(failed?.output, 'boom\n')
 })
 
 test('stopping terminates it; stopping it again says no rather than throwing', async (t) => {

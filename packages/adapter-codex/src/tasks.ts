@@ -265,6 +265,18 @@ interface Remembered {
   alive: boolean
   /** True until a poll has had the chance to contradict the item stream. */
   unpolled: boolean
+  /**
+   * True while the turn that started it is still going. Codex opens every
+   * command it runs as a shell session — a `unifiedExecStartup` item with a
+   * process id — so a one-line `rg` is one too, and ends a millisecond later.
+   * Such a command lives and dies inside its turn and belongs to the
+   * transcript; only one still running when its turn ends is a background
+   * task. Listing them all made `rg`'s "no match" exit read as "Background
+   * tasks — 1 failed" after a one-sentence question (blind test round 26).
+   */
+  inTurn: boolean
+  /** How it exited, when Codex said. */
+  exitCode?: number | null
   osPid?: number | null
   cpuPercent?: number | null
   rssKb?: number | null
@@ -328,6 +340,16 @@ export class CodexTasks implements RuntimeTasks {
     if (!item.processId) return
     const sessions = this.#ensure(thread)
     const existing = sessions.get(item.processId)
+    // A command that ends inside the turn that started it was never in the
+    // background: it is forgotten, and the transcript keeps its row.
+    if (ended && (existing === undefined || existing.inTurn)) {
+      if (existing) {
+        sessions.delete(item.processId)
+        this.#announce(thread as SessionId)
+        this.#ensureTimer()
+      }
+      return
+    }
     const entry: Remembered = existing ?? {
       processId: item.processId,
       label: taskLabel(item.command),
@@ -335,6 +357,7 @@ export class CodexTasks implements RuntimeTasks {
       startedAt: Date.now(),
       alive: true,
       unpolled: true,
+      inTurn: !ended,
     }
     entry.label = taskLabel(item.command)
     entry.command = item.command
@@ -346,8 +369,9 @@ export class CodexTasks implements RuntimeTasks {
     if (typeof item.aggregatedOutput === 'string' && item.aggregatedOutput.length > 0) {
       entry.output = item.aggregatedOutput
     }
-    // A startup that failed never left a shell behind, so it is finished the
-    // moment the item is — no poll needed to know that.
+    if (typeof item.exitCode === 'number') entry.exitCode = item.exitCode
+    // A session that outlived its turn and has now ended badly is finished
+    // the moment its item is — no poll needed to know that.
     if (ended && item.status === 'failed') {
       entry.outcome = 'failed'
       entry.alive = false
@@ -358,6 +382,23 @@ export class CodexTasks implements RuntimeTasks {
     this.#announce(thread as SessionId)
     this.#ensureTimer()
     void this.#poll(thread as SessionId).then(() => this.#announce(thread as SessionId))
+  }
+
+  /**
+   * A turn ended. What it started and is still running has outlived it, and
+   * is a background task from here on; what it started and is gone was a
+   * command of the turn, and is forgotten.
+   */
+  noteTurnEnded(thread: string): void {
+    const sessions = this.#threads.get(thread)
+    if (!sessions) return
+    for (const [id, entry] of sessions) {
+      if (!entry.inTurn) continue
+      if (entry.alive || entry.unpolled) entry.inTurn = false
+      else sessions.delete(id)
+    }
+    this.#announce(thread as SessionId)
+    this.#ensureTimer()
   }
 
   /** A thread closed; its shell sessions went with it. */
@@ -418,6 +459,7 @@ export class CodexTasks implements RuntimeTasks {
         startedAt: Date.now(),
         alive: true,
         unpolled: false,
+        inTurn: false,
       }
       entry.alive = true
       entry.unpolled = false
@@ -444,7 +486,7 @@ export class CodexTasks implements RuntimeTasks {
     const sessions = this.#threads.get(thread)
     if (!sessions) return []
     return orderTasks(
-      [...sessions.values()].map((entry) => {
+      [...sessions.values()].filter((entry) => !entry.inTurn).map((entry) => {
         const running = entry.alive || entry.unpolled
         return {
           id: entry.processId,
@@ -461,6 +503,7 @@ export class CodexTasks implements RuntimeTasks {
           ...(entry.cpuPercent !== undefined ? { cpuPercent: entry.cpuPercent } : {}),
           ...(entry.rssKb !== undefined ? { rssKb: entry.rssKb } : {}),
           ...(entry.output !== undefined ? { output: entry.output } : {}),
+          ...(entry.exitCode !== undefined ? { exitCode: entry.exitCode } : {}),
         }
       }),
     )

@@ -7,6 +7,11 @@ the rule is the last line of its section.
 
 ---
 
+## A command that ends inside its turn is not a background task — 2026-12-09
+
+Codex opens every command it runs as a shell session: a `unifiedExecStartup` item with a process id, completed when the process exits. The adapter listed each one as a background task, so after a one-sentence question the panel read **Background tasks — 1 failed** because `rg` found nothing and exited 1 (blind test round 26). The adapter now holds a session back while the turn that started it is going: if it ends inside that turn it is forgotten, and the transcript keeps its row; if it is still running when the turn ends, it is a background task from then on, and a later failure keeps its exit code. The summary chip's hover names each failed or stopped task and how it ended.
+
+**Rule:** a background task is work that outlives its turn; a runtime's way of starting a command does not make it one.
 ## Fork falls back to a transcript hand-off, not a refusal — 2026-12-06
 
 Fork is offered for every conversation, but only agents that declare
