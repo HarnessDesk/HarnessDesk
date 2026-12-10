@@ -41,6 +41,11 @@ export interface PhoneScreenOptions {
   readonly stateDir: string
   readonly streams: Pick<ScreenStreams, 'supported' | 'open' | 'once'>
   readonly lease: PhoneScreenLease
+  /**
+   * The window numbers of the "… is using your computer" indicator as shown now, from the shell that draws it. They
+   * are the only windows the helper's cover check looks through; a host with no shell names none.
+   */
+  readonly indicatorWindows?: () => readonly number[]
   /** Stops an agent's control as Esc would, for a phone that asked to take over. */
   readonly takeOver: (conversationId: string) => Promise<void>
   readonly logger: Logger
@@ -52,8 +57,8 @@ export interface PhoneScreenOptions {
 /** Flow control and pacing (docs/phone-screen.md, "Flow control"). */
 export const SCREEN_FLOW = Object.freeze({
   /** On the local network the picture keeps a phone's own pace, so a tap shows a frame sooner and a scroll is smooth. */
-  startFps: 60,
-  /** Through the relay the bits go further at half the frames. */
+  nearbyFps: 60,
+  /** Through the relay the bits go further at half the frames. A phone whose route is not known gets this one too. */
   relayFps: 30,
   startBitrate: 2_000_000,
   floorBitrate: 300_000,
@@ -84,6 +89,7 @@ const SENTENCES: Record<ScreenErrorCode, string> = {
   badInput: 'The request is not valid.',
   failed: 'Something went wrong on this computer.',
   covered: 'Something else is in front of that on this computer.',
+  inUse: 'Someone is using the mouse at this computer.',
 }
 const screenError = (code: ScreenErrorCode, message = SENTENCES[code]) => Object.assign(new Error(message), { wireCode: code })
 const isCode = (code: string): code is ScreenErrorCode => (SCREEN_ERROR_CODES as readonly string[]).includes(code)
@@ -104,6 +110,14 @@ const windowOf = (value: unknown): ScreenWindow | null => {
   const size = sizeOf(v.size), app = text(v.app, 200), title = text(v.title, 300)
   if (!size || app === null || title === null || typeof v.frontmost !== 'boolean' || typeof v.fullScreen !== 'boolean') return null
   return { id: v.id, app, bundleId: v.bundleId, title, size, frontmost: v.frontmost, fullScreen: v.fullScreen }
+}
+/** The button left pressed after a run of events: a press holds it, a release or a click lets it go. */
+const heldAfter = (held: 'left' | 'right' | null, events: ScreenInputParams['events']): 'left' | 'right' | null => {
+  for (const event of events) {
+    if (event.k === 'pointer') held = event.phase === 'down' ? event.button : event.phase === 'up' ? null : held
+    else if (event.k === 'click') held = null
+  }
+  return held
 }
 /** A place on the picture, 0–1 each way, as the helper's `focus` event gives it; anything else is no place. */
 const unitRectOf = (value: unknown): ScreenRect | null => {
@@ -202,6 +216,11 @@ export class PhoneScreenFits {
   }
 }
 const fitKey = (fit: { pid: number; window: number }) => `${fit.pid}:${fit.window}`
+/** The local network's frame rate only for a phone known to be on it: an unknown route gets the relay's. */
+const fpsFor = (connection: { readonly route: 'nearby' | 'account' } | null): number =>
+  connection?.route === 'nearby' ? SCREEN_FLOW.nearbyFps : SCREEN_FLOW.relayFps
+/** How many indicator windows one input names at most; the helper refuses more. */
+const LOOK_THROUGH_MAX = 16
 
 /**
  * Whether frame `seq` comes after frame `than`. The helper numbers a stream's frames itself, a u32 from 1 that wraps
@@ -244,6 +263,8 @@ interface Live {
   fps: number
   inputFrom: number
   inputCount: number
+  /** The mouse button the phone's last input left pressed, as far as the host can tell from what it passed on. */
+  held: 'left' | 'right' | null
   ending: Promise<boolean> | null
 }
 
@@ -413,7 +434,16 @@ export class PhoneScreen {
     if (now - live.inputFrom >= 1000) { live.inputFrom = now; live.inputCount = 0 }
     if (live.inputCount + params.events.length > SCREEN_LIMITS.eventsPerSecond) throw screenError('badInput', 'Too much input at once.')
     live.inputCount += params.events.length
-    try { await live.helper.request('input', { events: params.events }) } catch (error) { throw fromHelper(error) }
+    // The shell's indicator takes no clicks and may sit over the window: its windows, named exactly and afresh with
+    // every input, are the only ones the helper looks through.
+    const lookThrough = (this.options.indicatorWindows?.() ?? []).filter(id => whole(id, 1, SCREEN_LIMITS.u32)).slice(0, LOOK_THROUGH_MAX)
+    try { await live.helper.request('input', { events: params.events, lookThrough }) } catch (error) {
+      // A refusal lets go of whatever the call held, in the helper.
+      if (error instanceof ScreenHelperError && live.helper.running) live.held = null
+      else live.held = heldAfter(live.held, params.events)
+      throw fromHelper(error)
+    }
+    live.held = heldAfter(live.held, params.events)
     return {}
   }
 
@@ -467,8 +497,9 @@ export class PhoneScreen {
       live.calmSince = now
     }
     if (connection) bitrate = Math.min(bitrate, ceiling)
-    // The frame rate follows the route the phone is on now: a phone that left the local network keeps its session.
-    const fps = !connection ? live.fps : connection.route === 'account' ? SCREEN_FLOW.relayFps : SCREEN_FLOW.startFps
+    // The frame rate follows the route the phone is on now: a phone that left the local network keeps its session,
+    // and one with no connection is not known to be local.
+    const fps = fpsFor(connection)
     if (bitrate !== live.bitrate || fps !== live.fps) {
       live.bitrate = bitrate
       live.fps = fps
@@ -556,7 +587,7 @@ export class PhoneScreen {
       throw screenError('failed', 'This computer cannot share its apps right now.')
     }
     const target = params.window !== undefined ? { window: params.window } : { open: params.open }
-    const fps = this.#link?.connection(phone.id)?.route === 'account' ? SCREEN_FLOW.relayFps : SCREEN_FLOW.startFps
+    const fps = fpsFor(this.#link?.connection(phone.id) ?? null)
     let reply: Record<string, unknown>
     try {
       reply = await helper.request('start', { ...target, viewport: params.viewport, fps, bitrate: SCREEN_FLOW.startBitrate })
@@ -585,7 +616,7 @@ export class PhoneScreen {
     live = {
       device: phone.id, deviceName: phone.name, stream: this.#nextStream, lease, helper, fitted, window, size, pixels,
       owed: 0, handed: [], lastStatsAt: now, lastHandedAt: now, stallSince: null, calmSince: now,
-      bitrate: SCREEN_FLOW.startBitrate, fps, inputFrom: now, inputCount: 0, ending: null,
+      bitrate: SCREEN_FLOW.startBitrate, fps, inputFrom: now, inputCount: 0, held: null, ending: null,
     }
     this.#nextStream = this.#nextStream >= SCREEN_LIMITS.u32 ? 1 : this.#nextStream + 1
     this.#live = live
@@ -604,7 +635,7 @@ export class PhoneScreen {
   }
 
   /** Ends a helper and makes sure every window it fitted is back. True when a window was put back. */
-  async #finishHelper(helper: ScreenStream, fitted: Set<string>): Promise<boolean> {
+  async #finishHelper(helper: ScreenStream, fitted: Set<string>, held: 'left' | 'right' | null = null): Promise<boolean> {
     if (helper.running) {
       try {
         const reply = await helper.request('stop', { restore: true })
@@ -613,17 +644,18 @@ export class PhoneScreen {
         return reply.restored === true
       } catch { helper.kill() }
     }
-    // The helper is gone without putting its windows back: the host does, from what it recorded. It may have gone
-    // with a mouse button held for the phone, which only another helper can let go of.
+    // The helper is gone without putting its windows back: the host does, from what it recorded. If it went with a
+    // mouse button held for the phone, only another helper can let go of it; no button is released that this
+    // session did not press, since a mouse-up could end a drag the person at the desk has going.
     await this.#fits.idle()
-    await this.#releasePointer()
+    if (held) await this.#releasePointer(held)
     return this.restoreLeftovers()
   }
 
-  /** After a helper died: lets go of the mouse buttons where the pointer is, so a press it held does not stay down. */
-  async #releasePointer(): Promise<void> {
+  /** After a helper died holding `button` for the phone: lets go of it where the pointer is, so it does not stay down. */
+  async #releasePointer(button: 'left' | 'right'): Promise<void> {
     if (!this.options.streams.supported()) return
-    try { await this.options.streams.once('release') } catch (error) {
+    try { await this.options.streams.once('release', { button }) } catch (error) {
       this.options.logger.info('phone screen pointer not released', { code: error instanceof ScreenHelperError ? error.code : 'failed' })
     }
   }
@@ -633,7 +665,7 @@ export class PhoneScreen {
     if (this.#live === live) this.#live = null
     this.#stopTimer()
     const ending = live.ending = (async () => {
-      const restored = await this.#finishHelper(live.helper, live.fitted).catch(() => false)
+      const restored = await this.#finishHelper(live.helper, live.fitted, live.held).catch(() => false)
       this.options.lease.releaseExternal(live.lease)
       this.#link?.publish({ kind: 'ended', device: live.device, stream: live.stream, reason })
       this.options.logger.info('phone screen ended', { device: live.device, reason })

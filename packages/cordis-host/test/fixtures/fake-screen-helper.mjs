@@ -58,6 +58,8 @@ let seq = config.seqBefore ?? 0
 let keyframe = true
 let nextWindow = 100
 const inputs = []
+/** The indicator windows the host named with the last input, or null when it named none. */
+let lookThrough = null
 /** pid:window → {pid, window, before, afters}, in fit order: the first `before`, the latest four frames fitted to. */
 const fits = new Map()
 /** Windows shown in this session, most recent last. */
@@ -247,6 +249,7 @@ const handle = async command => {
     }
     case 'input': {
       if (!stream) return refuse(id, 'noStream', 'Nothing is streaming.')
+      lookThrough = command.lookThrough ?? null
       for (const event of command.events) {
         // Nothing after a refused event is sent, and the refusal names no text.
         if (typeof event.x === 'number' && event.x >= 0.8 && event.y <= 0.2) return refuse(id, 'covered', 'Something else is in front of that point.')
@@ -270,8 +273,8 @@ const handle = async command => {
       note('restores.ndjson', { from: 'restore', fits: command.fits })
       return reply(id, { restored: command.fits.length })
     }
-    case 'release': note('releases.ndjson', { from: 'release' }); return reply(id, {})
-    case 'inspect': return reply(id, { credit, rate, inputs, window: stream?.window ? windowView(stream.window) : null, fits: [...fits.values()], seq })
+    case 'release': note('releases.ndjson', { from: 'release', button: command.button ?? null }); return reply(id, {})
+    case 'inspect': return reply(id, { credit, rate, inputs, lookThrough, window: stream?.window ? windowView(stream.window) : null, fits: [...fits.values()], seq })
     case 'simulate': return simulate(id, command)
     default: return refuse(id, 'badInput', 'Unknown op.')
   }

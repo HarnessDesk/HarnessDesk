@@ -30,11 +30,13 @@ export const SCREEN_LIMITS = Object.freeze({
  * nothing from this phone ends. `failed` is a native failure on the computer (no encoder, the display went away,
  * capture stopped): nothing the phone can fix. `covered` answers `screen/input` alone: something other than the
  * streamed app is in front where the input pointed (or the app could not be brought to the front for keys), so nothing
- * was sent; the session goes on. A phone older than the code reads it as a refusal it does not know and carries on.
+ * was sent; the session goes on. `inUse` answers it too: the person at the desk moved the real mouse, and the phone's
+ * pointer input waits until it has been still for a moment. A phone older than either code reads it as a refusal it
+ * does not know and carries on.
  */
 export const SCREEN_ERROR_CODES = [
   'screenOff', 'permissions', 'locked', 'appNotAllowed', 'appNotFound', 'noWindow', 'busy', 'phoneBusy', 'windowGone', 'noStream', 'badInput', 'failed',
-  'covered',
+  'covered', 'inUse',
 ] as const
 export type ScreenErrorCode = typeof SCREEN_ERROR_CODES[number]
 

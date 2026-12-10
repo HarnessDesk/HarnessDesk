@@ -24,6 +24,7 @@ function rig({ registered = true, displays = null, load = async () => {}, readyM
     setVisibleOnAllWorkspaces(...args) { calls.push(['spaces', ...args]) }
     loadURL(url) { this.url = url; return load(this) }
     showInactive() { this.shown = true; calls.push(['showInactive']) }
+    getMediaSourceId() { return this.sourceId ?? `window:${1000 + windows.indexOf(this)}:0` }
     close() { this.destroyed = true; calls.push(['close']); this.handlers.closed?.() }
     /** Closed by something other than the indicator itself. */
     vanish() { this.destroyed = true; this.handlers.closed?.() }
@@ -212,4 +213,17 @@ test('a phone using this computer shows its own name, and Esc stops it by the ph
   assert.equal(html.includes('<b>'), false)
   r.shortcuts.get('Escape')()
   assert.deepEqual(r.stoppedConversations, ['phone:AAAAAAAAAAAAAAAAAAAAAA'])
+})
+
+test('the indicator names its windows by their system numbers, and only the ones on screen', async () => {
+  const displays = [{ workArea: { x: 0, y: 0, width: 1000, height: 800 } }, { workArea: { x: 1000, y: 0, width: 1000, height: 800 } }]
+  const r = rig({ displays })
+  assert.deepEqual(r.control.windowNumbers(), [])
+  await r.control.show({ conversationId: 'phone:1', agentName: 'Jane’s iPhone' })
+  assert.deepEqual(r.control.windowNumbers(), [1000, 1001])
+  // A window whose number cannot be read is not named, and so is not looked through.
+  r.windows[1].sourceId = 'screen:0:0'
+  assert.deepEqual(r.control.windowNumbers(), [1000])
+  await r.control.show(null)
+  assert.deepEqual(r.control.windowNumbers(), [])
 })

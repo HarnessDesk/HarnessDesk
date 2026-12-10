@@ -776,6 +776,8 @@ const start = async () => {
     syntheticScreen: syntheticScreen({ packaged: app.isPackaged, env: process.env }),
     // Control is granted once every display shows the indicator.
     onComputerControl: control => computerIndicator.show(control),
+    // The indicator takes no clicks: a phone using an app may click what is under it, and under nothing else of ours.
+    computerIndicatorWindows: () => computerIndicator.windowNumbers(),
     // The host pins the service origin and sign-in path before calling this.
     // Cloud sign-in always leaves the embedded pane for the system browser.
     accountOpenExternal: url => shell.openExternal(url),
