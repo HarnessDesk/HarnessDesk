@@ -230,7 +230,7 @@ import { GatedRegistry, CeilingGate, type Conversation, type HeldQuestion } from
 import { UNSETTLED, askedGrant, askedHold, currentSettings, firstUnheld, holdCeiling, holdGrant, restoreSettings, type GaveUp, type GrantHold, type LateEnd, type SeatHold } from './ceilings/hold.js'
 import { unheldPolicy } from './ceilings/policy.js'
 import type { CarriedGrant } from './conversation-segments.js'
-import { LIMITS_ASK_EVERY_TIME, LIMITS_HOLD_SETTING, judgeApproval } from './grants/approvals.js'
+import { LIMITS_AGENT_WILL_NOT_ASK, LIMITS_ASK_EVERY_TIME, LIMITS_HOLD_SETTING, judgeApproval, type ApprovalVerdict } from './grants/approvals.js'
 import { MAX_GRANT_DEPTH, openedGrant, resolveGrant, type At, type GrantPort, type GrantResolution } from './grants/resolve.js'
 import { grantedSession, grantedSettings } from './grants/settings.js'
 import type { InstallService } from './installs/service.js'
@@ -10605,9 +10605,14 @@ export class Host {
           throw new Error(`This agent cannot hold these limits here: ${missing.why}`)
         }
         if (live) this.#keepHold(runtime, id, live, real, hold)
-        this.#sessionIndex.conversations.setGrant(at, real, 'person')
-        // A conversation that is limited asks. One left on Allow would answer its own requests before the host saw them.
+        // A conversation that is limited asks. One left on Allow would answer its own requests before the host saw them, so nothing is
+        // stored until it has been turned back: a conversation whose agent would not is not limited, and the person is told so, rather
+        // than left with limits that nothing enforces.
         if (live) await this.#turnApprovalsBackToAsk(runtime, id, live)
+        // The agent was asked again: the conversation may have become a Seat since, which takes no grant.
+        const stillTakes = this.#grantableRecord(runtime, id)
+        if (typeof stillTakes === 'string') throw new Error(stillTakes)
+        this.#sessionIndex.conversations.setGrant(at, real, 'person')
       } catch (error) {
         // What is stored is what the host claims, as it is now: another writer may have changed the row while the agent answered.
         if (live) await this.#putBack(runtime, id, live, this.#sessionIndex.conversations.grant(at)?.grant ?? null, settings)
@@ -10627,6 +10632,9 @@ export class Host {
    * that. Windows are told what is claimed now either way.
    */
   async #putBack(runtime: RuntimeId, id: SessionId, live: AgentSession, stored: CapabilityGrant | null, settings: readonly CeilingSetting[]): Promise<void> {
+    // What the attempt kept of the handle is of limits that were never stored: it may not keep the person from a setting, and a
+    // grant that is stored is held again below, on its own proof.
+    this.#dropHold(runtime, id, live)
     try {
       const { gaveUp, lateEnd } = this.#abandonment(runtime, id, live)
       await restoreSettings(live, settings, this.options.holdWaitMs, lateEnd, gaveUp)
@@ -10897,16 +10905,20 @@ export class Host {
    * agent opened it, and one that takes no grant (a Seat, a consult, a retired segment) keeps the limits it was opened with.
    * A stored grant that can no longer be read is held at the narrowest there is, as everything else reads it. What cannot be
    * held is only asked, whatever the policy for a person setting one: the conversation is already open, and the gate reads the
-   * limits themselves.
+   * limits themselves. One that is on Allow, and whose agent will not go back to asking, is not left running: it is closed, and
+   * this fails (`#closeUnasked`).
    */
-  async #holdOpened(runtime: RuntimeId, id: SessionId, live: AgentSession): Promise<void> {
+  async #holdOpened(runtime: RuntimeId, id: SessionId, live: AgentSession, authority?: OpenAuthority): Promise<void> {
     // Nothing stored, nothing to hold, and so nothing to wait for.
     if (!this.#sessionIndex.conversations.grant({ runtime, sessionId: id })) return
-    await this.#holdingOn(live, () => this.#holdOpenedNow(runtime, id, live))
+    await this.#holdingOn(live, () => this.#holdOpenedNow(runtime, id, live, authority))
   }
 
-  /** What `#holdOpened` does once it has its turn on the handle: what is stored is read now, so a set that was held first is held again, not undone. */
-  async #holdOpenedNow(runtime: RuntimeId, id: SessionId, live: AgentSession): Promise<void> {
+  /**
+   * What `#holdOpened` does once it has its turn on the handle: what is stored is read now, so a set that was held first is held again,
+   * not undone. `authority` is the coordinated reopen this is part of, where there is one.
+   */
+  async #holdOpenedNow(runtime: RuntimeId, id: SessionId, live: AgentSession, authority?: OpenAuthority): Promise<void> {
     const stored = this.#sessionIndex.conversations.grant({ runtime, sessionId: id })
     if (!stored || typeof this.#grantableRecord(runtime, id) === 'string') return
     try {
@@ -10920,12 +10932,28 @@ export class Host {
       this.#logger.warn('the limits stored for a conversation could not be held on its new handle', { runtime: String(runtime), session: String(id), error: describeError(error) })
     }
     // A conversation that stores limits asks, however its handle was opened: on what a fork was handed, or on an Allow remembered
-    // from before. Nor does an open fail for a choice that could not be turned back.
+    // from before. One whose agent will not go back to asking answers its own requests before the host sees them, so its limits say
+    // nothing of them: it is not left running, and what opened it is refused.
     try {
       await this.#turnApprovalsBackToAsk(runtime, id, live)
     } catch (error) {
-      this.#logger.warn('a conversation with limits stored could not be set back to asking', { runtime: String(runtime), session: String(id), error: describeError(error) })
+      await this.#closeUnasked(runtime, id, live, error, authority)
     }
+  }
+
+  /**
+   * What is done with a conversation that stores limits and is on Allow on a handle that would not be turned back: the handle is
+   * closed and let go, as a reopen does with one it cannot finish (`#finishReopen`), and whatever wanted it fails with the reason.
+   * Whatever opens it again meets the same refusal until its agent does as it is asked, or the person clears the limits.
+   */
+  async #closeUnasked(runtime: RuntimeId, id: SessionId, live: AgentSession, cause: unknown, authority?: OpenAuthority): Promise<never> {
+    this.#logger.warn('a conversation with limits stored could not be set back to asking, and was closed', { runtime: String(runtime), session: String(id), error: describeError(cause) })
+    const failure = new Error(LIMITS_AGENT_WILL_NOT_ASK)
+    // The close revokes the open that is waiting on this handle: it is to fail with the reason, not with the retirement of the open.
+    authority?.closeFailure(failure)
+    await this.#letGo(runtime, id, live).catch((error: unknown) =>
+      this.#logger.warn('a conversation that could not be set back to asking could not be let go', { runtime: String(runtime), session: String(id), error: describeError(error) }))
+    throw failure
   }
 
   /**
@@ -10942,21 +10970,14 @@ export class Host {
 
   /**
    * What a person's change of a permission leaves of the limits a conversation stores: they are held again on its handle, as an open
-   * holds them, and every window is told how they are held now. One that is then no longer held, in a Seat, stops the Seat: a Seat
-   * is held to what it was admitted on, and nothing may go on under limits that are not.
+   * holds them, and every window is told how they are held now.
    */
   async #reholdAfterChange(runtime: RuntimeId, id: SessionId): Promise<void> {
     const live = this.registry.get(runtime, id)?.live
     if (!live || !this.#sessionIndex.conversations.grant({ runtime, sessionId: id })) return
     await this.#holdOpened(runtime, id, live)
     this.#pushGrantedSettings(runtime, id)
-    const kept = this.#heldOn(String(runtime), String(id))
-    const missing = kept ? firstUnheld(kept.hold) : null
-    const record = this.registry.get(runtime, id)
-    if (missing && record?.live && (record.seatedAs || this.#flows.seatOf(String(runtime), String(id)) !== null)) {
-      await record.live.interrupt().catch(() => undefined)
-      this.#push({ method: 'event', params: { runtime, event: { type: 'notice', sessionId: id, level: 'warning', message: `Stopped: this seat's limits are no longer held. ${missing.why}` } } })
-    }
+    // Seats never get a hold of this kind: what stops a Seat whose limits are no longer held is handled in Task 9.
   }
 
   /** Holds the limits stored for a conversation on the handle it has now, for an open the host did not do itself. */
@@ -11726,7 +11747,7 @@ export class Host {
     if (needsReceipt) this.#unfinalizedReopens.delete(live)
     // The limits the conversation stores are held again on the handle it has now, before anything is said of it or asked of it:
     // what the handle it had before was set to proves nothing of this one.
-    await this.#holdOpened(runtime.info.id, id, live)
+    await this.#holdOpened(runtime.info.id, id, live, authority)
     check()
     // Loading can ask before upsert, including while a removed conversation is
     // still hidden. Neither policy nor a human may answer until finalization.
@@ -14570,21 +14591,49 @@ export class Host {
   }
 
   /**
+   * What this conversation's limits say of an approval. The limits are read as the desk tools' gate reads them (`#gateGrantOf`): for a
+   * helper, met with the conversation it works for; for a caller the desk has no place for, `pending`, which is the person's, never a
+   * rule's.
+   */
+  #judgedByLimits(runtime: RuntimeId, approval: Approval): ApprovalVerdict {
+    return judgeApproval(approval, this.#gateGrantOf(String(runtime), String(approval.sessionId)), this.registry.get(runtime, approval.sessionId)?.session.cwd ?? null)
+  }
+
+  /**
+   * Whether a goal's saved "yes" may not answer this request. The saved rule is a person's rule, made for the Seats of one goal, and it
+   * is no more a way round a conversation's limits than any other rule is: what the limits leave to the person (`judgeApproval`: it
+   * narrows the conversation, or it cannot be placed under one) is theirs to answer. A Seat held only to what it was opened with has no
+   * such limit, and the saved rule answers it as it did before limits could be stored.
+   */
+  #savedRuleBarred(runtime: RuntimeId, approval: Approval): boolean {
+    return this.#judgedByLimits(runtime, approval).kind !== 'rules'
+  }
+
+  /**
    * A consult conversation asked for something: it is declined at once and
    * never shown. A consult is read-only and nobody is watching it; anything
    * it wants beyond reading is refused, a question is cancelled.
    */
   #declineConsultApproval(runtime: RuntimeId, approval: Approval): boolean {
-    const key = sessionKey(runtime, approval.sessionId)
-    if (!this.#consulting.has(key)) return false
-    const live = this.registry.get(runtime, approval.sessionId)?.live ?? this.#seating.get(key)?.live
+    if (!this.#consulting.has(sessionKey(runtime, approval.sessionId))) return false
+    this.#declineAtOnce(runtime, approval, 'a consult’s approval could not be declined')
+    return true
+  }
+
+  /**
+   * Tells an agent no to a request nobody is to be asked, at once: the deny that is for this once where the agent offers one, any
+   * deny where it offers no other, and a cancel where it offers none. The answer goes out a moment after the event that raised the
+   * request has been handled, and one that cannot be given is only said (`warning`): the request is counted as answered by the
+   * caller either way.
+   */
+  #declineAtOnce(runtime: RuntimeId, approval: Approval, warning: string): void {
+    const live = this.registry.get(runtime, approval.sessionId)?.live ?? this.#seating.get(sessionKey(runtime, approval.sessionId))?.live
     const options = 'options' in approval && Array.isArray(approval.options) ? approval.options : []
     const deny = options.find((option) => option.intent === 'deny' && option.once !== false) ?? options.find((option) => option.intent === 'deny')
     const decision: ApprovalDecision = deny ? { type: 'option', optionId: deny.id } : { type: 'cancel' }
     void Promise.resolve()
       .then(() => live?.respondToApproval(approval.id, decision))
-      .catch((error: unknown) => this.#logger.warn('a consult’s approval could not be declined', { runtime: String(runtime), error: describeError(error) }))
-    return true
+      .catch((error: unknown) => this.#logger.warn(warning, { runtime: String(runtime), error: describeError(error) }))
   }
 
   /**
@@ -14593,14 +14642,8 @@ export class Host {
    * denial for the relay guard: an agent refused here must not quietly ask a teammate to do it instead.
    */
   #declineForGrant(runtime: RuntimeId, approval: Approval, reason: string): boolean {
-    const live = this.registry.get(runtime, approval.sessionId)?.live ?? this.#seating.get(sessionKey(runtime, approval.sessionId))?.live
-    const options = 'options' in approval && Array.isArray(approval.options) ? approval.options : []
-    const deny = options.find((option) => option.intent === 'deny' && option.once !== false) ?? options.find((option) => option.intent === 'deny')
-    const decision: ApprovalDecision = deny ? { type: 'option', optionId: deny.id } : { type: 'cancel' }
     this.#team.noteDenial(runtime, String(approval.sessionId))
-    void Promise.resolve()
-      .then(() => live?.respondToApproval(approval.id, decision))
-      .catch((error: unknown) => this.#logger.warn('an approval outside a grant could not be declined', { runtime: String(runtime), error: describeError(error) }))
+    this.#declineAtOnce(runtime, approval, 'an approval outside a grant could not be declined')
     const cwd = this.registry.get(runtime, approval.sessionId)?.session.cwd
     this.#audit.append({
       at: Date.now(), runtime, sessionId: String(approval.sessionId), ...(cwd ? { cwd } : {}),
@@ -14622,10 +14665,7 @@ export class Host {
     // it. A rule written to allow `npm test` must not answer "y" to whatever
     // that test run is now asking, so stdin approvals always reach a person.
     if (approval.type === 'command' && approval.kind === 'stdin') return false
-    // What this conversation's limits say of it, as the desk tools' gate reads them (`#gateGrantOf`): for a helper, met with the
-    // conversation it works for; for a caller the desk has no place for, `pending`, which is the person's, never a rule's.
-    const verdict = judgeApproval(approval, this.#gateGrantOf(String(runtime), String(approval.sessionId)),
-      this.registry.get(runtime, approval.sessionId)?.session.cwd ?? null)
+    const verdict = this.#judgedByLimits(runtime, approval)
     if (verdict.kind === 'decline') return this.#declineForGrant(runtime, approval, verdict.reason)
     const denyOnly = verdict.kind === 'person'
     if (approval.type === 'command' || approval.type === 'permission' && !String(approval.id).startsWith('held-')) {
@@ -16050,7 +16090,8 @@ export class Host {
       this.#forgetFolders(notification.params.runtime, notification.params.sessionId)
     }
     if (!goalApprovalChecked && this.#leadHasWorkerRules?.() && this.#leadAutoApproval && notification.method === 'event' && notification.params.event.type === 'approval/requested' && !String(notification.params.event.approval.id).startsWith('held-') &&
-      this.#leadOwnsWorker?.(String(notification.params.runtime), String(notification.params.event.approval.sessionId), false)) {
+      this.#leadOwnsWorker?.(String(notification.params.runtime), String(notification.params.event.approval.sessionId), false) &&
+      !this.#savedRuleBarred(notification.params.runtime, notification.params.event.approval)) {
       const { runtime, event } = notification.params
       void this.#leadAutoApproval(String(runtime), String(event.approval.sessionId), String(event.approval.id))
         .then(answered => { if (!answered && this.registry.hasApproval(runtime, event.approval.sessionId, event.approval.id)) this.#push(notification, true) })

@@ -401,10 +401,11 @@ export const sessionMethods = {
       ctx.sessionIndex.reopen(session)
       const resumedRecord = ctx.registry.upsert(session, live)
       ctx.sessions.noteReconciled(resumedRecord, transcript)
-      const resumed = resumedRecord.session
-      ctx.sessionIndex.record(resumed)
+      ctx.sessionIndex.record(resumedRecord.session)
       // The limits it stores are held again on this handle, so what is handed back says how: an earlier handle's controls prove nothing of it.
       await ctx.grants.hold({ runtime: runtime.info.id, sessionId: live.id })
+      // The hold moves the controls and the agent reports each, to the record: what is handed back is what it holds now, read after the hold.
+      const resumed = resumedRecord.session
       // A prior index miss is only retired by a new filesystem measurement.
       const folderGone = await ctx.sessionIndex.refreshMissingFolder(resumed.cwd, params.runtime, makeSessionId(params.sessionId))
       // Ordinary history resumes register directly above rather than through
@@ -451,9 +452,10 @@ export const sessionMethods = {
     }
     const attached = await ctx.sessions.attach(runtime, live.id, live)
     // The carry holds what it wrote on the fork's handle without waiting for the agent. A fork is handed back only once that is done,
-    // as a conversation opened again is (`session/resume`), so the controls it is shown with are the ones it was given.
+    // as a conversation opened again is (`session/resume`), and as the desk has it then: the hold moves the controls, the agent reports
+    // each, and the session `attach` returned is how it was before.
     await ctx.grants.hold({ runtime: runtime.info.id, sessionId: live.id })
-    return grantedSession(attached, ctx.grants.view)
+    return grantedSession(ctx.registry.get(runtime.info.id, live.id)?.session ?? attached, ctx.grants.view)
   },
 
   'session/opened': (ctx, params) => { ctx.sessionIndex.opened(params.runtime, params.sessionId); return null },

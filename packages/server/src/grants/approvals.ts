@@ -1,4 +1,4 @@
-import { isAbsolute, join } from 'node:path'
+import { isAbsolute, join, normalize } from 'node:path'
 
 import { allowsWrite, isNarrowed, type Approval } from '@harnessdesk/protocol'
 
@@ -9,6 +9,10 @@ export const LIMITS_HOLD_SETTING = 'This conversation\'s limits hold this settin
 
 /** What stands in a person's way when they turn Allow on in a conversation whose limits put every request to them. */
 export const LIMITS_ASK_EVERY_TIME = 'This conversation\'s limits put every request to you.'
+
+/** What a person is told when a conversation that stores limits was opened on Allow and its agent would not go back to asking, so it was closed. */
+export const LIMITS_AGENT_WILL_NOT_ASK =
+  'This conversation is held to limits, and its agent would not go back to asking before each request, so it was closed. Clear the limits in Access to open it without them.'
 
 /**
  * Who answers an approval in a conversation with limits.
@@ -35,16 +39,20 @@ const pathsOf = (approval: Approval): readonly string[] =>
  * Judge an approval against what its conversation may do. A change to a file the limits do not let it change is refused, whether or not
  * anyone would have said yes; what the limits do let it do is the person's to allow, not a rule's, and a conversation that cannot yet be
  * placed is a person's to decide too.
+ *
+ * Only limits that something stored are judged here. A Seat, a Flow seat or a consult that is held to what it was opened with has the
+ * limit of its level and no other, and its approvals go where they went before limits could be stored: a rule may answer them.
  */
 export const judgeApproval = (approval: Approval, resolution: GrantResolution, cwd: string | null): ApprovalVerdict => {
   if (resolution.kind === 'none') return { kind: 'rules' }
   if (resolution.kind === 'pending') return { kind: 'person' }
   const grant = resolution.grant
-  if (!isNarrowed(grant)) return { kind: 'rules' }
+  if (!resolution.stored || !isNarrowed(grant)) return { kind: 'rules' }
   const paths = pathsOf(approval)
   if (paths.length && grant.level === 'read') return { kind: 'decline', reason: 'This conversation may only read.' }
   for (const path of paths) {
-    const absolute = isAbsolute(path) ? path : cwd ? join(cwd, path) : null
+    // Where the file lands, not how the agent spelled it: a folder is a prefix of a path, and `/w/../x` begins with `/w`.
+    const absolute = isAbsolute(path) ? normalize(path) : cwd ? join(cwd, path) : null
     if (absolute === null || !allowsWrite(grant, absolute)) return { kind: 'decline', reason: `${path} is outside the folders this conversation may change.` }
   }
   if (approval.type === 'command' || approval.type === 'permission' || approval.type === 'fileChange') return { kind: 'person' }

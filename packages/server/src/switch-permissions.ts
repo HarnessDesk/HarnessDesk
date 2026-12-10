@@ -1,4 +1,4 @@
-import { HOST_APPROVALS_OPTION_ID, refuseOptionValue, type ConfigOption, type OptionValue } from '@harnessdesk/protocol'
+import { refuseOptionValue, type ConfigOption, type OptionValue } from '@harnessdesk/protocol'
 
 export const isSwitchPermission = (option: ConfigOption): boolean =>
   option.category === '_permissions' || option.category === 'mode' ||
@@ -21,8 +21,7 @@ export function switchPermissions(source: readonly ConfigOption[], sourceDefault
     for (const option of from) {
       const match = to.find(one => one.id === option.id && one.type === option.type)
       if (!match || refuseOptionValue(match, option.currentValue)) throw new Error('The new agent cannot preserve this permission setting.')
-      // Allow was turned on in the conversation it was turned on in: the new one asks, and the person may turn it on there.
-      result[option.id] = option.id === HOST_APPROVALS_OPTION_ID ? 'ask' : option.currentValue
+      result[option.id] = option.currentValue
     }
   } else {
     for (const option of from) {
