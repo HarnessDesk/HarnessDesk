@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { PhoneLinkState, PhonePairing, ScreenState } from '@harnessdesk/protocol'
 import { createPhoneState } from '../state/phone'
-import { PHONE_ALLOW_WORDS, PhoneAsk, PhoneSettings, REMOVE_LAST_TURNS_OFF, PhoneSettingsSection, SWITCH_DESC, SWITCH_NO_PHONE, SWITCH_OFF_WITH_LAST_PHONE, USE_APPS_CHOOSE, USE_APPS_NEEDS_SWITCH, USE_APPS_ONLY_THIS } from './PhoneSettings'
+import { expiresIn, type PairingClock, PHONE_ALLOW_WORDS, PhoneAsk, PhoneSettings, REMOVE_LAST_TURNS_OFF, PhoneSettingsSection, SWITCH_DESC, SWITCH_NO_PHONE, SWITCH_OFF_WITH_LAST_PHONE, USE_APPS_CHOOSE, USE_APPS_NEEDS_SWITCH, USE_APPS_ONLY_THIS } from './PhoneSettings'
 import { StoreProvider } from '../state/context'
 import { previewStore } from '../preview/harness'
 
@@ -133,9 +133,39 @@ it('an expired code leaves the page at its time, and New code stays', () => {
   expect(qr(box)).not.toBeNull()
   act(() => { vi.advanceTimersByTime(1) })
   expect(qr(box)).toBeNull(); expect(copyButton(box)).toBeNull()
-  expect(box.textContent).toContain('This code expired.')
-  expect(box.textContent).not.toContain('It works once, until')
+  expect(box.textContent).toContain('Expired. Choose New code.')
+  expect(box.textContent).not.toContain('Expires in')
+  // A fact on the row, not an alarm.
+  expect(box.querySelector('[role=alert]')).toBeNull()
   press('New code', box); expect(onPair).toHaveBeenCalled()
+})
+
+it('counts the code down every second on the page’s own clock, then says it expired', () => {
+  let now = 5_000_000
+  const ticks = new Set<() => void>()
+  const clock: PairingClock = { now: () => now, every: (_ms, tick) => { ticks.add(tick); return () => ticks.delete(tick) } }
+  const advance = (ms: number) => act(() => { now += ms; ticks.forEach(tick => tick()) })
+  const box = document.createElement('div'); document.body.append(box)
+  const root = createRoot(box)
+  act(() => root.render(<PhoneSettings state={{ ...linked, pending: [] }} pairing={code(now + 272_000)} error={null} busy={false}
+    onPair={vi.fn()} onRevoke={vi.fn()} clock={clock} />))
+  clean.push(() => { act(() => root.unmount()); box.remove() })
+  expect(box.textContent).toContain('Expires in 4:32.')
+  expect(box.textContent).not.toMatch(/until|[AP]M/)
+  advance(1000); expect(box.textContent).toContain('Expires in 4:31.')
+  advance(500); expect(box.textContent).toContain('Expires in 4:31.')
+  advance(270_000); expect(box.textContent).toContain('Expires in 0:01.')
+  advance(500); expect(box.textContent).toContain('Expired. Choose New code.')
+  expect(qr(box)).toBeNull()
+  expect(ticks.size).toBe(0)
+})
+
+it('writes what is left as minutes and seconds, rounding a part second up', () => {
+  expect(expiresIn(600_000)).toBe('10:00')
+  expect(expiresIn(272_000)).toBe('4:32')
+  expect(expiresIn(59_001)).toBe('1:00')
+  expect(expiresIn(1)).toBe('0:01')
+  expect(expiresIn(-5)).toBe('0:00')
 })
 
 it('a code a phone used leaves the page with the host’s word, and stays used past its time', () => {

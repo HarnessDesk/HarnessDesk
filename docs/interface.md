@@ -801,12 +801,14 @@ paired yet, it shows the pairing code at once, which is the step a phone's
 instructions name; with a phone already paired, it only brings that phone back.
 With Mobile on, Show code displays a QR code that works once for
 ten minutes; New code creates another. Scan it from a phone on the same network,
-or, while Reachable from your phone is on, from anywhere: the row says which.
-**Or paste the link on the phone** copies the code's link, which the page never
+or, while Reachable from your phone is on, from anywhere: the row says which,
+and counts the time left down every second, **Expires in 4:32**, as the phone
+does. **Or paste the link on the phone** copies the code's link, which the page never
 prints, for pasting on the phone's Connect screen (Universal Clipboard carries
 it). Once a phone has used the code, which happens the moment it shows it, or
 the ten minutes are up, the QR code and the copy go, and the row says **A phone
-used this code.** or **This code expired.**; New code stays.
+used this code.** or, as a fact on the row rather than a warning, **Expired.
+Choose New code.**; New code stays.
 When a device tried to connect and the desk turned it away (not paired, removed,
 a code that had expired, been replaced or been used, a code this desk cannot
 match, a device that could not prove it is the phone it claims to be, or a desk

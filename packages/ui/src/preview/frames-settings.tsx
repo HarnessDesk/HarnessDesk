@@ -16,7 +16,7 @@ import { SchemaForm } from '../components/SchemaForm'
 import { SetupDesk } from '../components/SetupDesk'
 import { UsageSection } from '../components/SettingsAgents'
 import { McpSheet } from '../components/McpSheet'
-import { PhoneSettings } from '../components/PhoneSettings'
+import { PhoneSettings, type PairingClock } from '../components/PhoneSettings'
 import { Boundary } from './boundary'
 import { Dial, Frame } from './main'
 import { libraryColumnsFor, LIBRARY } from './harness'
@@ -72,6 +72,8 @@ const PHONE_LINK_FIXTURE = {
   refusalsMore: 0,
 } as const satisfies PhoneLinkState
 const PHONE_PAIRING_FIXTURE = { id: 'code-preview', url: 'harnessdesk://pair?c=preview-frame', expiresAt: Date.now() + 600_000, addresses: [], away: true } as const satisfies PhonePairing
+/** A clock read eleven minutes after the code was shown: the row says the code expired, as a fact. */
+const PHONE_CLOCK_EXPIRED: PairingClock = { now: () => PHONE_PAIRING_FIXTURE.expiresAt + 60_000, every: () => () => {} }
 /** The same page once the waiting tablet has used the code: the code goes, and the row says why. */
 const PHONE_LINK_CODE_USED = { ...PHONE_LINK_FIXTURE, usedCodes: [PHONE_PAIRING_FIXTURE.id] } as const satisfies PhoneLinkState
 
@@ -147,6 +149,12 @@ export const SettingsFrames = () => {
         <div className="p-4">
           <PhoneSettings state={PHONE_LINK_CODE_USED} pairing={PHONE_PAIRING_FIXTURE} error={null} busy={false}
             onPair={() => {}} onRevoke={() => {}} />
+        </div>
+      </Frame>
+      <Frame id="settings-phone-code-expired" title="Settings › Phone — an expired code">
+        <div className="p-4">
+          <PhoneSettings state={{ ...PHONE_LINK_FIXTURE, pending: [] }} pairing={PHONE_PAIRING_FIXTURE} error={null} busy={false}
+            onPair={() => {}} onRevoke={() => {}} clock={PHONE_CLOCK_EXPIRED} />
         </div>
       </Frame>
       <Frame id="settings-phone-refused" title="Settings › Phone — a device was refused">

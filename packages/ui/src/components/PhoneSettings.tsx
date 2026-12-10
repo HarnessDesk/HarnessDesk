@@ -23,32 +23,48 @@ const tiersTitle = (tiers: readonly PhoneTier[]) => tiers.length === 0 ? 'This p
 const lastSeen = (at: number | null) => at === null ? 'Not connected yet' : `Last seen ${new Date(at).toLocaleString()}`
 const connection = (device: PhoneDeviceView) => device.route === 'nearby' ? 'Connected on this network'
   : device.route === 'account' ? 'Connected through your account' : lastSeen(device.lastSeenAt)
-const pairingText = (pairing: PhonePairing) => {
-  const until = new Date(pairing.expiresAt).toLocaleTimeString()
-  return pairing.away ? `Scan it with the phone, on this network or away from it. It works once, until ${until}.`
-    : `Scan it with the phone on this network. It works once, until ${until}.`
+/** What is left of a code's ten minutes, as the phone also says it: "4:32", whole seconds rounded up. */
+export const expiresIn = (msLeft: number): string => {
+  const seconds = Math.max(0, Math.ceil(msLeft / 1000))
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
+}
+const pairingText = (pairing: PhonePairing, now: number) => {
+  // A countdown, not a clock time: "until 4:12:47 PM" made the person do the sum (blind test round 25).
+  const left = `Expires in ${expiresIn(pairing.expiresAt - now)}.`
+  return pairing.away ? `Scan it with the phone, on this network or away from it. It works once. ${left}`
+    : `Scan it with the phone on this network. It works once. ${left}`
+}
+
+/** Where the page reads the time. Tests hand it their own clock; the app reads the system's. */
+export interface PairingClock {
+  readonly now: () => number
+  readonly every: (ms: number, tick: () => void) => () => void
+}
+export const SYSTEM_CLOCK: PairingClock = {
+  now: () => Date.now(),
+  every: (ms, tick) => { const timer = window.setInterval(tick, ms); return () => window.clearInterval(timer) },
 }
 
 /**
- * Whether `at` has passed, read again the moment it does: the page drops a code when its ten minutes are up, without
- * waiting for anything else to change.
+ * The time, read again every second while a code counts down to `at`, and once more the moment it passes: the page
+ * drops a code when its ten minutes are up, without waiting for anything else to change.
  */
-const usePassed = (at: number | null): boolean => {
-  const [tick, setTick] = useState(0)
-  const passed = at !== null && Date.now() >= at
+const useCountdown = (at: number | null, clock: PairingClock): { readonly now: number; readonly passed: boolean } => {
+  const [, setTick] = useState(0)
+  const now = clock.now()
+  const passed = at !== null && now >= at
   useEffect(() => {
     if (at === null || passed) return
-    const timer = window.setTimeout(() => setTick(next => next + 1), Math.max(0, at - Date.now()))
-    return () => window.clearTimeout(timer)
-  }, [at, passed, tick])
-  return passed
+    return clock.every(1000, () => setTick(next => next + 1))
+  }, [at, passed, clock])
+  return { now, passed }
 }
 
 /**
  * What became of the code on the page, as the host tells it: a phone used it (which is also what puts "Allow this
  * phone?" up), a newer code replaced it, or its time ran out. Either way it pairs nothing now, so the page stops offering it.
  */
-const CODE_GONE = { used: 'A phone used this code.', expired: 'This code expired.', replaced: 'A newer code replaced this one.' } as const
+const CODE_GONE = { used: 'A phone used this code.', expired: 'Expired. Choose New code.', replaced: 'A newer code replaced this one.' } as const
 
 const REFUSAL_WHY: Readonly<Record<PhoneRefusalReason, string>> = {
   'not-paired': 'it is not paired. Pair it with a new code.',
@@ -214,7 +230,7 @@ const PhoneScreenSettings = ({ screen, devices, busy, actions }: {
   </Section>
 }
 
-export const PhoneSettings = ({ state, pairing, error, busy, onPair, onRevoke, onCopyFailed, screen = null, screenActions }: {
+export const PhoneSettings = ({ state, pairing, error, busy, onPair, onRevoke, onCopyFailed, screen = null, screenActions, clock = SYSTEM_CLOCK }: {
   readonly state: PhoneLinkState
   readonly pairing: PhonePairing | null
   readonly error: string | null
@@ -225,9 +241,11 @@ export const PhoneSettings = ({ state, pairing, error, busy, onPair, onRevoke, o
   readonly onCopyFailed?: () => void
   readonly screen?: ScreenState | null
   readonly screenActions?: PhoneScreenActions
+  /** Where the countdown reads the time; the system clock unless a test hands it one. */
+  readonly clock?: PairingClock
 }) => {
   const [removing, setRemoving] = useState<PhoneDeviceView | null>(null)
-  const expired = usePassed(pairing?.expiresAt ?? null)
+  const { now, passed: expired } = useCountdown(pairing?.expiresAt ?? null, clock)
   const used = !!pairing && state.usedCodes.includes(pairing.id)
   // A used code's story ends when the phone that used it has been answered. Allowed, it is a paired phone that was not
   // paired when the code was shown, however fast the answer came; turned away after "Allow this phone?" was seen, the
@@ -259,7 +277,7 @@ export const PhoneSettings = ({ state, pairing, error, busy, onPair, onRevoke, o
     <RefusedDevices refusals={state.refusals} more={state.refusalsMore} />
     <Section title="Add a phone">
       <Rows>
-        <Row title="Pairing code" desc={gone ? CODE_GONE[gone] : live ? pairingText(live) : 'Shows a code that works once, for ten minutes.'}
+        <Row title="Pairing code" desc={gone ? CODE_GONE[gone] : live ? pairingText(live, now) : 'Shows a code that works once, for ten minutes.'}
           control={<Button variant="outline" disabled={busy} onClick={onPair}>{shown ? 'New code' : 'Show code'}</Button>} />
         {live && <Row title="Scan with the phone" desc="Open HarnessDesk on the phone and point it here." control={<QrCode text={live.url} label="Pairing code" />} />}
         {live && <Row title="Or paste the link on the phone" control={<CopyButton text={live.url} label="Copy the pairing link" caption="Copy link" onError={onCopyFailed} />} />}
