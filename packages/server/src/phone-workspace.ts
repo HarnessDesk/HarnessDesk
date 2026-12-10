@@ -652,8 +652,11 @@ const allowanceFiguresOf = (seat: SeatRow, now: number): PhoneWorkAllowance => {
   // An account that answered with nothing to show reads the same: the Plans table's "plan usage unavailable · Not reporting".
   if (isSilentUsage(report) || answeredWithNothing(report, now)) return { id: seat.id, name: seat.label, models: [], running: [], last7: [], status: 'Not reporting', standing: 'unknown', notReporting: true }
   const standing = usageStandingOf(report, now)
+  // A window refilled since the reading (the host's mark, `UsageReport.stale`): its figures are last cycle's, so none
+  // of them goes out as what is left; the phone says when it was last read instead.
+  const resetSince = report.stale === 'reset'
   // A failed refresh that kept its last good figures: they stand, as a stale reading, never as Unknown (#2094).
-  const refreshFailed = keptReading(report)
+  const refreshFailed = keptReading(report) && !resetSince
   const reset = seat.resetsAt === null ? null : resetsIn(seat.resetsAt - now)
   const fraction = (left: number): number => Math.round(Math.min(100, Math.max(0, left)) * 10) / 1000
   // Unknown means nothing has been read at all; a kept reading is not unknown, so its figures go out with it.
@@ -694,9 +697,10 @@ const allowanceFiguresOf = (seat: SeatRow, now: number): PhoneWorkAllowance => {
     ...(report.unverified && borrowed.length ? { unverified: { whose: scrub(report.unverified.whose, 60), lanes: borrowed, readAt: report.unverified.fetchedAt,
       ...(report.unverified.error || !usageIsFresh(report.unverified, now) ? { stale: true as const } : {}) } } : {}),
     readAt: report.fetchedAt,
-    ...(!usageIsFresh(report, now) || refreshFailed ? { stale: true } : {}),
+    ...(!usageIsFresh(report, now) || refreshFailed || resetSince ? { stale: true } : {}),
     ...(report.error ? { problem: scrub(report.error.message, 120) } : {}),
     ...(refreshFailed ? { refreshFailed: true as const } : {}),
+    ...(resetSince ? { resetSinceRead: true as const } : {}),
   }
 }
 

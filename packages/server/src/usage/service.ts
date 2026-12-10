@@ -5,6 +5,8 @@ import { isDeepStrictEqual } from 'node:util'
 import {
   bindingLane,
   hasReading,
+  isLaneKnown,
+  markResetSinceRead,
   usageIsFresh,
   type AgentRuntime,
   type AccountActivity,
@@ -171,9 +173,14 @@ export class UsageService {
     return settled.filter((report): report is UsageReport => report !== null).map(report => this.#display(report))
   }
 
+  /**
+   * Every report leaves this service through here or `cached()`, so a window that has refilled since its reading is
+   * marked once, by the host (`markResetSinceRead`), and no surface re-derives it. The cache keeps the reading as read.
+   */
   #display(report: UsageReport): UsageReport {
     const historical = this.#historical.get(report.runtime)
-    return historical && this.#options.historyAllowed?.(report.runtime) !== false && !report.lanes.length && !report.credits && !report.unverified ? { ...report, historical } : report
+    const shown = historical && this.#options.historyAllowed?.(report.runtime) !== false && !report.lanes.length && !report.credits && !report.unverified ? { ...report, historical } : report
+    return markResetSinceRead(shown, this.#now())
   }
 
   /** A cleanup failure cannot prevent logout; the store suppresses history and warns. */
@@ -201,13 +208,15 @@ export class UsageService {
       (own.account ?? '') === (cached.account ?? '') && !cached.error && usageIsFresh(cached, this.#now()) &&
       (!Number.isFinite(own.fetchedAt) || own.fetchedAt < cached.fetchedAt) ? cached : null
     if (!newer && own && (own.lanes?.length || own.windows?.length)) return own
-    const report = newer ?? await this.#reportFor(runtime)
+    const read = newer ?? await this.#reportFor(runtime)
+    const report = read && markResetSinceRead(read, this.#now())
     if (!report || report.lanes.length === 0) return own
     return {
       planType: report.plan,
       ...(report.planLabel ? { planLabel: report.planLabel } : {}),
       lanes: report.lanes,
-      windows: report.lanes.map((lane) => ({
+      // A window carries no "unknown": one that refilled since the reading is left out rather than drawn at last cycle's figure.
+      windows: report.lanes.filter(isLaneKnown).map((lane) => ({
         label: lane.scope ? `${lane.label} · ${lane.scope}` : lane.label,
         usedPercent: lane.usedPercent,
         windowMinutes: lane.windowMinutes,
@@ -246,7 +255,8 @@ export class UsageService {
 
   /** The last reading for one agent, without asking anyone. */
   cached(runtime: RuntimeId): UsageReport | null {
-    return this.#canReport(runtime) ? this.#cache.get(runtime) ?? null : null
+    const report = this.#canReport(runtime) ? this.#cache.get(runtime) ?? null : null
+    return report && markResetSinceRead(report, this.#now())
   }
 
   /**
@@ -477,7 +487,7 @@ export class UsageService {
         }
     this.#cache.set(id, report)
     if (!this.#disposed) {
-      try { this.#options.onReport(report) } catch { /* a listener failing is not this agent's read failing */ }
+      try { this.#options.onReport(this.#display(report)) } catch { /* a listener failing is not this agent's read failing */ }
     }
     return report
   }

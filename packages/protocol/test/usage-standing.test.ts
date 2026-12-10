@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { bindingLane, isBlocked, keptReading, laneRunsOutAt, overageCovering, usageStandingOf, type UsageLane, type UsageReport } from '../src/index.js'
+import { bindingLane, isBlocked, keptReading, laneRunsOutAt, markResetSinceRead, overageCovering, resetSinceRead, runtimeId, usageStandingOf, type UsageLane, type UsageReport } from '../src/index.js'
 
 const NOW = Date.UTC(2026, 10, 1, 12, 0)
 const HOUR = 3_600_000
@@ -325,4 +325,27 @@ test('covered allowances do not supply low or short standing; the overage can st
   assert.equal(standing.status, 'low')
   assert.equal(standing.lane, lowOverage)
   assert.equal(standing.left, 10)
+})
+
+test('a reading whose window refilled since it was read is marked once and stands Unknown, never Ready (owner, 2026-12-09)', () => {
+  const DAY = 86_400_000
+  const read = 1_000 * DAY
+  const report: UsageReport = {
+    runtime: runtimeId('alpha'), account: null, plan: 'Max', lanes: [
+      { id: 'weekly', label: 'Weekly', usedPercent: 3, windowMinutes: 10_080, resetsAt: read + 6 * DAY },
+      { id: 'monthly', label: 'Monthly', usedPercent: 40, windowMinutes: 43_200, resetsAt: read + 20 * DAY },
+    ], credits: null, spend: null, reached: null, source: { kind: 'file', label: 'from its own cache' },
+    fetchedAt: read, staleAfterMs: 120_000, error: null,
+  }
+  assert.equal(resetSinceRead(report, read + 5 * DAY), false)
+  assert.equal(markResetSinceRead(report, read + 5 * DAY), report, 'old but inside its window: unchanged')
+  const marked = markResetSinceRead(report, read + 7 * DAY)
+  assert.equal(marked.stale, 'reset')
+  assert.equal(marked.lanes[0]?.usageKnown, false)
+  assert.equal(marked.lanes[1]?.usageKnown, undefined, 'a window still inside its cycle keeps its figure')
+  assert.equal(usageStandingOf(marked, read + 7 * DAY).status, 'unknown')
+  assert.equal(usageStandingOf(report, read + 7 * DAY).status, 'ready', 'the standing reads the host\'s mark, not the clock')
+  assert.equal(markResetSinceRead(marked, read + 7 * DAY).stale, 'reset', 'idempotent')
+  assert.equal(markResetSinceRead({ ...marked, fetchedAt: read + 7 * DAY }, read + 7 * DAY).stale, undefined, 'a newer read takes the mark off')
+  assert.equal(resetSinceRead({ ...report, fetchedAt: read + 7 * DAY }, read + 7 * DAY), false, 'read after its reset: current')
 })

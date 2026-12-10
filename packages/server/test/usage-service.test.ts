@@ -1317,3 +1317,24 @@ test('a different process forgetting during a captured file reading cannot be un
   await fresh.refresh(); await fresh.flushHistory()
   assert.equal((await new UsageHistory(path, () => 110_000).read(METERED))?.lanes[0]?.usedPercent, 55, 'a new read can save after the forget')
 })
+
+test('a reading whose window refilled since it was read leaves the host marked, with no current figure (owner, 2026-12-09)', async t => {
+  const DAY = 86_400_000
+  const read = 1_000 * DAY, resets = read + 6 * DAY
+  let now = read + 60_000
+  const pushed: UsageReport[] = []
+  const usage = new UsageService({ runtimes: () => [runtime(METERED)],
+    meters: new Map([[METERED, { ...meter, read: async () => ({ ...(await meter.read())!, fetchedAt: read,
+      lanes: [{ id: 'weekly', label: 'Weekly', usedPercent: 3, windowMinutes: 10_080, resetsAt: resets }] }) }]]),
+    now: () => now, onReport: report => pushed.push(report) })
+  t.after(() => usage.dispose())
+  const [inside] = await usage.reports()
+  assert.equal(inside?.stale, undefined, 'an old reading still inside its window is kept as it is')
+  assert.equal(inside?.lanes[0]?.usageKnown, undefined)
+  now = resets + DAY
+  const [after] = await usage.reports()
+  assert.equal(after?.stale, 'reset')
+  assert.equal(after?.lanes[0]?.usageKnown, false, 'last cycle\'s 3% is never drawn as 97% left')
+  assert.equal(after?.fetchedAt, read, 'the read time stays the source\'s own')
+  assert.equal(usage.cached(METERED)?.stale, 'reset', 'every decider reads the same mark')
+})

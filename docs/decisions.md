@@ -7,6 +7,15 @@ the rule is the last line of its section.
 
 ---
 
+## A reading from a past window is not what is left — 2026-12-09
+
+The owner's phone said **97% left · Ready · Read Dec 2** for Claude on Dec 9. The figure was a weekly read on Dec 2 whose window had reset on Dec 8, so it described a cycle that was over. The host now marks such a reading once (`markResetSinceRead`, `UsageReport.stale: 'reset'`), on every report that leaves the usage service: each lane that refilled since the read says `usageKnown: false`, and `usageStandingOf` answers Unknown for the report. The Dashboard card and agent pages say **Not current** and "Not read since Dec 2 — the window has reset since"; the phone gets `resetSinceRead` with the read time and no share left, and a phone older than the field shows Unknown with the read date. A reading that is old but still inside its window keeps its figure and its read time.
+
+- **The host decides, the surfaces read.** The renderer and the phone never compare a reset with a read time themselves; the cache keeps the reading as read and the mark is applied as it leaves. Rejected: a rule in each surface (three clocks that can disagree), and dropping the lanes (the Lead and the detail still need the window and its reset).
+- **Only the refilled lanes lose their figure.** A monthly lane still inside its cycle is still a fact; the standing is Unknown because the account's own windows no longer agree on a moment.
+
+**Rule:** no surface shows a percentage for a lane whose window reset after it was read; the host marks it.
+
 ## Fork falls back to a transcript hand-off, not a refusal — 2026-12-06
 
 Fork is offered for every conversation, but only agents that declare

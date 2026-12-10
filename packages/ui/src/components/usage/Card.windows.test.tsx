@@ -59,8 +59,19 @@ describe('plan card windows', () => {
     expect(host.textContent).toContain('75%')
     expect(host.textContent).not.toContain('Unknown')
     expect(host.querySelector('[data-slot="chip"][data-stale]')?.textContent).toContain('Ready')
-    expect(host.textContent).toContain("Couldn't refresh — HTTP 503")
+    expect(host.textContent).toContain("Couldn't read usage: HTTP 503")
     expect(host.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('75')
+  })
+  it('draws no figure and says when it was read once the host marks a window as refilled since the reading', () => {
+    const read = Date.UTC(2026, 11, 2, 12)
+    const host = document.createElement('div')
+    const marked: UsageReport = { ...report, fetchedAt: read, stale: 'reset',
+      lanes: [{ ...report.lanes[0]!, usedPercent: 3, resetsAt: read + 6 * 86_400_000, usageKnown: false }] }
+    host.innerHTML = renderToStaticMarkup(<Card report={marked} info={null} now={read + 7 * 86_400_000} onRefresh={() => {}} onStopTracking={() => {}} />)
+    expect(host.textContent).not.toContain('97%')
+    expect(host.textContent).not.toContain('Ready')
+    expect([...host.querySelectorAll('[data-slot="chip"]')].map(chip => chip.textContent)).toContain('Not current')
+    expect(host.textContent).toContain('Not read since Dec 2 — the window has reset since')
   })
   it('lists the windows the headline does not already say', () => {
     const host = render({ ...report, lanes: [

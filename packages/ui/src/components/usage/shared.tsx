@@ -3,7 +3,7 @@ import { type ReactNode, useMemo, useState } from 'react'
 import type { AccountStatus, LedgerReport, LedgerRow, RuntimeId, RuntimeInfo, UsageReport } from '@harnessdesk/protocol'
 import { isSilentUsage, keptReading } from '@harnessdesk/protocol'
 
-import { dashboardReadLabel } from '../../lib/dashboard-read'
+import { dashboardReadLabel, resetSinceReadLine } from '../../lib/dashboard-read'
 import { prefsForUsage, runtimeTint, type AccountPrefs, type AccountPrefsMap } from '../../lib/accounts'
 import { formatTokens } from '../../lib/context-usage'
 import { useAccountLabel } from '../../state/context'
@@ -325,6 +325,8 @@ export const Card = ({
   // keeps that reading — its figures, its standing, marked stale, with the read time in the foot (#2094).
   // (Another sign-in's cached figures are labelled as such in the note.)
   const unread = !borrowed && ownStanding.status === 'unknown'
+  // The host marked a window as refilled since this reading: no figure is current, and the card says when it was read.
+  const resetSince = !borrowed && report.stale === 'reset'
   const kept = !borrowed && keptReading(report)
   const figure = unread
     ? '—'
@@ -336,7 +338,7 @@ export const Card = ({
       ? amount(Math.abs(balance.remaining), balance.unit)
       : (money ?? '—')
   const word = hero
-    ? unread ? 'not reporting' : view.all.length === 1 ? `left · ${hero.title}` : 'left'
+    ? resetSince ? 'not current' : unread ? 'not reporting' : view.all.length === 1 ? `left · ${hero.title}` : 'left'
     : balance && !unread
       ? balance.remaining < 0 ? 'overdrawn' : 'left on the balance'
       : unread || report.error
@@ -348,6 +350,11 @@ export const Card = ({
   // or usually does and did not this time.
   const note = silent
     ? { text: 'Nothing came back when it was last asked.' }
+    : resetSince
+      ? {
+          text: report.error ? `${resetSinceReadLine(report.fetchedAt, now)}. Couldn't read usage: ${report.error.message}` : resetSinceReadLine(report.fetchedAt, now),
+          tone: 'warn' as const,
+        }
     : uncertainStanding && !drawn.error
       ? { text: 'Last known figures — it may have used more since', title: NOT_CURRENT_TITLE, tone: 'warn' as const }
     : borrowed && !drawn.error && view.blocked
@@ -371,8 +378,8 @@ export const Card = ({
       {/* The canonical card inset holds the recorded heading and its state. */}
       <DashboardAccountHead mark={info ? <RuntimeMark runtime={info} size={15} /> : undefined}
         name={agent} agent={account ?? undefined}
-        states={<>{shapeChip}{plan && <Chip tone="neutral" label={plan} title={report.plan ?? undefined} />}<Chip tone={uncertainStanding ? 'warning' : STANDING_TONE[ownStanding.status]} label={onDetails && unread && report.error?.needsSignIn ? UNAVAILABLE_LABEL : silent ? NOT_REPORTING_LABEL : uncertainStanding ? NOT_CURRENT_LABEL : STANDING_LABEL[ownStanding.status]}
-          title={onDetails && unread && report.error?.needsSignIn ? UNAVAILABLE_TITLE : silent ? NOT_REPORTING_TITLE : uncertainStanding ? NOT_CURRENT_TITLE : STANDING_TITLE[ownStanding.status]} stale={kept} /></>} />
+        states={<>{shapeChip}{plan && <Chip tone="neutral" label={plan} title={report.plan ?? undefined} />}<Chip tone={uncertainStanding || resetSince ? 'warning' : STANDING_TONE[ownStanding.status]} label={onDetails && unread && report.error?.needsSignIn ? UNAVAILABLE_LABEL : silent ? NOT_REPORTING_LABEL : uncertainStanding || resetSince ? NOT_CURRENT_LABEL : STANDING_LABEL[ownStanding.status]}
+          title={onDetails && unread && report.error?.needsSignIn ? UNAVAILABLE_TITLE : silent ? NOT_REPORTING_TITLE : uncertainStanding || resetSince ? NOT_CURRENT_TITLE : STANDING_TITLE[ownStanding.status]} stale={kept} /></>} />
 
       {moneyRow}
 
@@ -684,7 +691,7 @@ export const noteOf = (
   now: number,
 ): { text: string; tone?: Tone } | null => {
   // A refresh that failed after a good reading: the figures above are that reading, and the foot says how old.
-  if (report.error && keptReading(report)) return { text: `Couldn't refresh — ${report.error.message}`, tone: 'warn' }
+  if (report.error && keptReading(report)) return { text: `Couldn't read usage: ${report.error.message}`, tone: 'warn' }
   if (report.error) return { text: report.error.message, tone: 'bad' }
   const standing = usageStandingOf(report, now)
   // The balance decides when there is no plan lane, or when the source says the credits are what it hit.

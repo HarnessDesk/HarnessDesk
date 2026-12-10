@@ -293,6 +293,12 @@ export interface UsageReport {
   /** A dated earlier observation for an unverified account, for display only. */
   readonly historical?: { readonly lanes: readonly UsageLane[]; readonly credits: UsageCredits | null; readonly fetchedAt: number }
   /**
+   * Set by the host, never derived by a surface: `'reset'` when a window of this reading has refilled since it was
+   * read (`markResetSinceRead`). Those lanes then carry `usageKnown: false`, so no surface draws their old figure as
+   * what is left now, and the standing is Unknown. Absent on a current reading, and from a desk older than this field.
+   */
+  readonly stale?: 'reset'
+  /**
    * A stand-in, not a reading: the agent is tracked, it has been asked since the desk started, and nothing answered for
    * it. Every surface says "Not reporting" for it and shows no figures. Set only by `trackedUsage`.
    */
@@ -766,7 +772,41 @@ export const usageIsFresh = (report: Pick<UsageReport, 'fetchedAt' | 'staleAfter
   now - report.fetchedAt < report.staleAfterMs &&
   !report.lanes.some(lane => lane.placeholder !== true && lane.resetsAt !== null && lane.resetsAt <= now)
 
+/**
+ * Whether a window this reading covers has refilled since it was read: its figure describes the previous cycle, not
+ * what is left now. A reading taken after its window's reset (the source said a reset that had already passed) is not
+ * one; a reading with no read time is.
+ */
+export const resetSinceRead = (report: Pick<UsageReport, 'fetchedAt' | 'lanes'>, now: number): boolean =>
+  report.lanes.some((lane) => lanePassedSinceRead(lane, report.fetchedAt, now))
+
+const lanePassedSinceRead = (lane: UsageLane, fetchedAt: number, now: number): boolean =>
+  lane.placeholder !== true && lane.resetsAt !== null && lane.resetsAt <= now &&
+  (!Number.isFinite(fetchedAt) || fetchedAt <= 0 || lane.resetsAt > fetchedAt)
+
+/**
+ * The host's one decision about a reading whose window has refilled since it was read (`UsageReport.stale`): the
+ * report is marked `'reset'`, and each lane that refilled says its figure is unknown, so nothing draws last cycle's
+ * share as what is left. Lanes still inside their window keep their figures. Idempotent, and a mark the clock no
+ * longer supports is taken off.
+ */
+export const markResetSinceRead = (report: UsageReport, now: number): UsageReport => {
+  if (!resetSinceRead(report, now)) {
+    if (report.stale === undefined) return report
+    const { stale: _stale, ...current } = report
+    return current
+  }
+  return {
+    ...report,
+    stale: 'reset',
+    lanes: report.lanes.map((lane) => lanePassedSinceRead(lane, report.fetchedAt, now) && lane.usageKnown !== false ? { ...lane, usageKnown: false } : lane),
+  }
+}
+
 export const usageStandingOf = (report: UsageReport, now: number): UsageStanding => {
+  // A window has refilled since this was read: the figures are last cycle's, so nothing is known about now. Never
+  // Ready (which would say there is room) and never Out (a spent window has since come back).
+  if (report.stale === 'reset') return { status: 'unknown', lane: null, left: null, runsOutAt: null, backAt: null, scopedOut: null }
   const lane = bindingLane(report.lanes)
   const left = lane ? remainingOf(lane) : null
   const reached = reachedLaneOf(report)
