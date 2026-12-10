@@ -7,6 +7,9 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **A tap from the phone now works in every app.** Using one of this computer's app windows from a paired phone showed the picture, but a tap, a drag or a scroll did nothing in most apps. The phone's pointer is now the computer's real one while the phone holds the session: it moves to where you touch and clicks there, and it shows in the picture. A tap where another app's window or a system alert is in front is refused, and the phone says **Something else is in front of that on the computer.** instead of doing nothing. Typing still goes only to the app you opened.
+- **A second copy of an app no longer shows in the phone's picture.** With two copies of one app running, such as two browser profiles, the phone showing a window of one could also show the other's windows over it. Only the windows of the copy you opened are shown.
+- **The phone's picture keeps pace on the local network.** It now runs at up to 60 frames a second there, and 30 through the account relay.
 - **A folder holding several repositories opens as one project.** Changes shows each repository, Commit all commits each repository in turn with one message, and a conversation there can work across all of them.
 - **A diff shows a dash that is not a hyphen.** An em dash, en dash, minus sign or non-breaking space looks like a hyphen or a space in the diff's monospace font, so a change between them seemed not to happen. Such a character is now outlined in the diff, and its hover names it, for example **Em dash (U+2014), not a hyphen**.
 - **Switching agent is easier to find.** In a conversation the agent menu groups its choices under **Switch agent**: **Start fresh with**, **Switch this chat to** and **Bring this chat’s work to**. The agent chip under a running conversation keeps the agent's name at the widths where it used to shrink to an icon; the permission and mode chips fold first.

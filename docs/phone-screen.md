@@ -43,21 +43,50 @@ Switching to another app on the phone — a password manager, Messages for a cod
 (user name, password, one-time code) and a Paste key. Coming back within a
 minute picks up where it was; after a minute away the desk ends the session.
 
+While a phone holds the session the desk's pointer is the phone's: a tap moves
+the real pointer to the point and clicks there, as a mouse would, so every app
+answers it. The pointer shows in the picture. Touch is direct by default — a
+finger acts where it lands — and **Trackpad**, on the keys row, turns the glass
+into a trackpad for small targets.
+
 | On the phone | Does on the desk |
 | --- | --- |
-| Tap | Click there (two quick taps: double click) |
-| Drag one finger | Scroll the content under it, with the finger |
+| Tap | Click there (two quick taps: double click, three: triple). A ring marks the tap at once, before the picture changes |
+| Drag one finger | Scroll the content under it, with the finger; after the lift it coasts and slows as a phone's own lists do, and the next touch stops it |
 | Hold, then move | Press and drag (select text, move a slider or a window part) |
 | Hold and lift | Right click |
 | Two-finger tap | Right click |
 | Pinch | Zoom the *picture* on the phone (up to 4×); the window is unchanged |
 | Two-finger drag | Pan a zoomed picture; nothing goes to the desk for it |
 | Keyboard button | The phone's own keyboard types into the focused field, input methods, dictation and AutoFill included |
+| A tap on a text field | The phone's keyboard comes up by itself when the desk reports that a text field took the keyboard, with the password keyboard for a field that hides its text; it goes down when the field gives the keyboard up. The picture is not shrunk: it moves up just far enough to keep the field (in a document, the line that was touched) above the keyboard, and back when the keyboard goes |
 | Paste key | Types the phone's clipboard into the focused field |
 | Keys row | Esc, Tab, ⌘ ⌥ ⌃ ⇧ (latched for the next key), arrows, Return, Delete |
+| **Trackpad** | Touches move the pointer instead of acting where they land (table below); it stays on for the next window |
 | **Aa** | Text size: the window is refitted at 75 %, 100 %, 125 %, 150 % or 200 % |
 | Turning the phone | The window is refitted to the new shape |
 | Back | The same as Stop: the session ends and the window goes back |
+
+In **Trackpad** mode a ring on the picture marks where the phone has put the
+pointer, ahead of the pointer the picture carries:
+
+| On the phone, Trackpad on | Does on the desk |
+| --- | --- |
+| Drag one finger | Moves the pointer by the finger's travel: a slow move goes less far than the finger (0.6×) for small targets, a quick one up to three times as far. On a zoomed picture the same travel moves it less far, and the picture follows the pointer |
+| Tap | Click where the pointer is (two quick taps: double click) |
+| Tap, then touch again and move | Press and drag from the pointer; lifting lets go |
+| Two-finger drag | Scroll at the pointer, with the fingers; it coasts after the lift |
+| Two-finger tap | Right click where the pointer is |
+| Pinch | Zoom the picture, as before |
+
+When the desk does not take an input, the phone says so in one line over the
+keys row for three seconds, and the session goes on: **Something else is in
+front of that on the computer.** (`covered`), **The computer is locked.**,
+**That window has closed.**, **The computer didn't answer. It may be out of
+reach.** A tap, a press, a key or text the desk has not answered within a
+second and a half shows **The computer hasn't answered that yet.** until it
+does. A refusal that means the session is over (`noStream`, `screenOff`, the
+tier taken away) ends it as before.
 
 The phone keeps the last picture while the screen is still; nothing is sent then.
 
@@ -181,8 +210,13 @@ screen/stop ──────────────────────�
 3. **Capture.** ScreenCaptureKit on the window's display, including every
    on-screen window owned by the app's process, cropped to the window's frame.
    The app's own menus, pop-ups and sheets therefore show; other apps' windows
-   never do. The pointer is left out. Output size is the window's pixels, never
-   larger than the phone pane's pixels.
+   never do. ScreenCaptureKit names an app by its bundle, so the windows of
+   another running copy of the same app (a second browser profile, a second
+   instance) are excepted by name, at the start and, on the session's watch,
+   as they open. The pointer is in the picture: it is the phone's while the
+   session lasts, and the person sees where it is and what shape the app gives
+   it. Output size is the window's pixels, never larger than the phone pane's
+   pixels.
 4. **Encode.** VideoToolbox H.264, real time, no reordering, a keyframe on
    demand and at least every ten seconds. Parameter sets travel in front of
    every keyframe.
@@ -194,8 +228,60 @@ screen/stop ──────────────────────�
    the picture is never more than one frame stale and no reference frame is
    ever lost.
 6. **Input.** Phone events carry picture-normalised coordinates (0–1); the
-   helper maps them onto the window frame it last captured and posts CGEvents.
-   A point outside the window is refused, never sent to the desktop.
+   helper maps them onto the window frame it last captured. A point outside the
+   window is refused, never sent to the desktop.
+
+   *Pointer, click and scroll events are real system input*: the pointer is
+   moved to the point and the press, the drag and the wheel are posted where
+   the hardware's own events enter, so every app reads them as its mouse. (A
+   mouse event posted to one process was dropped by every app it was tried on;
+   see [decisions](decisions.md).) Before anything starts at a point — a click,
+   a press, a hover, a scroll — the helper reads the windows on screen front to
+   back and takes the first one that holds the point. The streamed app's own
+   window there (the window, a menu, a pop-up, a sheet) is clear. Another app's
+   ordinary window there is raised over once (the streamed app is activated and
+   its window raised, up to 300 ms) and read again; an app that is not the
+   front app is raised the same way first, so the click presses the control
+   instead of only bringing the app forward. Anything else in front — a system
+   alert, a notification, the Dock, another app's floating window — or nothing
+   of the streamed app at the point at all, refuses the whole call with
+   `covered`, after letting go of any button the call held. Two things are
+   looked through: the pointer's own window, and the desk app's floating
+   "… is using your computer" indicator, which takes no clicks; the desk app's
+   ordinary windows are another app's like any other. For a floating window of
+   another app the helper asks Accessibility which app a click there reaches,
+   so one that passes clicks through does not block the phone. A move with the
+   button already held, and the release, are not checked: a drag belongs to the
+   app that took the press, and still never leaves the window's frame.
+
+   Clicks are counted as the system counts a mouse's: a click within the
+   system's double-click time of the last one, at the same place, carries the
+   next click number, and a `click` whose `count` continues the last one's adds
+   only the presses not yet made. A double tap (a `click` of one, then of two)
+   is therefore two presses, never three. Scroll travel is posted in whole
+   points and the remainder carried to the next event, so slow travel is not
+   rounded away. Pointer events carry no modifiers, whatever is held at the
+   desk's keyboard.
+
+   *Keys and text go to the streamed app's process alone*, as before. They
+   arrive that way, they cannot reach another app, and a shortcut the system or
+   the desk owns — Esc to stop, the app switcher, Spotlight — is never the
+   phone's to press: Esc from the phone's keys row reaches the app, and Esc at
+   the desk's keyboard still ends the session. Before a key or text event the
+   helper confirms the app is the front app and raises it if not; one that
+   cannot be brought forward refuses with `covered`.
+
+   A held button is let go where it is on `stop`, on Esc at the desk, on a
+   refusal, on the end of input and on a signal. A helper that died without
+   stopping is followed by a short-lived one that lets go of both buttons
+   (`release`), since a press it held would otherwise stay down.
+
+   After the phone's input settles (150 ms, and once more 450 ms later, since a
+   web page takes its focus late) the helper reads what has the keyboard in the
+   app through Accessibility and, when that changed between a text field and
+   anything else or the field moved, sends a `focus` event: whether it takes
+   text, whether it hides it, and its frame on the picture. The app is not
+   polled while the phone sends nothing, and nothing in the field is read.
 7. **Follow.** When another window of the streamed app's process (normal layer)
    becomes its key or main window — a sign-in pop-up, a new browser window, a
    dialog window — the stream moves to it: the helper fits it (recording its
@@ -278,6 +364,12 @@ keeps painting while covered. The wire contract below does not change.
   One phone session per desk; a second phone is refused with `phoneBusy`, which
   `takeOver` never ends: one phone cannot take the computer from another.
 - **Esc at the desk wins** and ends the phone session.
+- **The pointer never clicks through.** The phone's pointer is the desk's real
+  one, so each point is checked before anything starts there: what is not the
+  streamed app's is refused with `covered`, never clicked. The app's menu bar,
+  the Dock and the desktop are outside the window's frame and are never
+  reached. Keys never leave the streamed app's process, so the phone cannot
+  switch apps, open Spotlight or type into a never-allowed app.
 - **Bounds.** Viewport sides 100–4096 points, pixel scale 1–4, text scale
   0.5–2, at most 64 input events per call and 240 a second, text 1–4,096 UTF-8
   bytes per event, coordinates inside 0–1, scroll travel at most 10,000 points
@@ -341,7 +433,11 @@ type ScreenInput =
 `pageDown`, `space`, single characters). Click and pointer events carry no
 modifiers. Error codes: `screenOff`, `permissions`, `locked`, `appNotAllowed`,
 `appNotFound`, `noWindow`, `busy`, `phoneBusy`, `windowGone`, `noStream`,
-`badInput`, `failed`. `busy` is an agent holding the computer, which `takeOver`
+`badInput`, `failed`, `covered`. `covered` answers `screen/input` alone:
+something other than the streamed app is in front where the input pointed, or
+the app could not be brought to the front for keys; nothing after the refused
+event was sent, and the session goes on. A phone older than the code reads it
+as a refusal it does not know and carries on. `busy` is an agent holding the computer, which `takeOver`
 ends, and the only code for which the phone offers Take over; `phoneBusy` is
 another phone's session. `failed` is a native failure on the desk — no encoder,
 the display went away, capture stopped — and the phone says only that something
@@ -373,8 +469,15 @@ Topic `screen` (tier `screen`) carries
 windowClosed | revoked | turnedOff | phoneAway | failed`, and
 `{kind: 'resized', device, stream, size, pixels, window}` when the window changed
 by itself or the stream followed another window of the app (`window` is the
-`ScreenWindow` now shown, so the phone can update its title). A phone ignores
-events naming another device. Events are filtered by tier like every topic, so a
+`ScreenWindow` now shown, so the phone can update its title), and
+`{kind: 'focus', device, stream, text, secure?, rect?}` when what has the
+keyboard in the app changed after the phone's input: `text` is whether it takes
+typing, `secure` whether it hides it, and `rect` (`{x, y, width, height}`, 0–1
+across the picture) where it is, when the app says. The host passes on the two
+flags and a rect that lies on the picture, and nothing else. A phone ignores
+events naming another device, and an event whose kind it does not know: an
+older phone drops `focus`, and a newer phone with an older desk never hears it
+and leaves the keyboard to its button. Events are filtered by tier like every topic, so a
 phone whose **Use apps** was just removed does not hear its own
 `ended: revoked`; its next call is refused with the tier error, which the phone
 treats as the end. Turning Mobile off disconnects every phone, so no `ended`
@@ -429,7 +532,10 @@ stall raise it by a quarter (ceiling 8 Mbit/s on the local network, 3 Mbit/s
 through the relay). A decode error on the phone asks `screen/keyframe`, which
 also forgets the frames still unacknowledged: the phone has dropped them.
 
-The stream starts at 30 frames a second and 2 Mbit/s. The helper holds no credit
+The stream starts at 60 frames a second on the local network and 30 through
+the relay, at 2 Mbit/s, and the frame rate follows the route the phone is on
+(`rate`). A tap's effect showed about 40 ms sooner at 60 than at 30, and a
+scroll keeps a phone's own pace; nothing is sent while the picture is still. The helper holds no credit
 until the host's first `credit {n: 2}`, sent right after the `start` reply;
 credit carries over a `viewport` change and a followed window. A frame the
 transport cannot take (no connection, or the media lane is full) is dropped,
@@ -465,13 +571,14 @@ once the phone has a connection again.
 | `apps` | `{}` | `{apps}`; running regular apps first, then those in `/Applications` and `~/Applications`; allowed apps only; at most 500 |
 | `start` | `{window, viewport, fps, bitrate}` or `{open: {bundleId?, url?}, viewport, fps, bitrate}` | `{size, pixels, fitted, window}`; `window` is the `ScreenWindow` streamed |
 | `viewport` | `{viewport}` | `{size, pixels}`; the next frame is a keyframe |
-| `input` | `{events}` | `{}`; more than 240 events in a second refuses the whole call with `badInput` |
+| `input` | `{events}` | `{}`; more than 240 events in a second refuses the whole call with `badInput`; a point where the streamed app is not in front refuses it with `covered` |
 | `credit` | `{n}` | none |
 | `keyframe` | `{}` | none |
 | `rate` | `{fps, bitrate}` | none |
 | `recorded` | `{seq, saved}` | none; the host's answer to the `fit` event numbered `seq`, read as soon as it arrives |
 | `stop` | `{restore}` | `{restored}`: true when at least one window went back and none was left in place; then the process exits |
 | `restore` | `{fits: [{pid, window, before, afters}]}`, oldest first in fit order; `afters` holds one to four frames | `{restored: number}`, the count put back |
+| `release` | `{}` | `{}`; lets go of both mouse buttons where the pointer is, with no press, move or activation. The host sends it on a helper of its own after a session's helper died without stopping |
 
 Events:
 
@@ -498,6 +605,9 @@ Events:
 - `{"event":"resized","size","pixels","window"}` — the window changed by itself,
   or the stream followed another window; `window` is the `ScreenWindow` shown
   now. A window resized at the desk is not refitted; only `viewport` refits.
+- `{"event":"focus","text","secure"?,"rect"?}` — what has the keyboard changed
+  after the phone's input (step 6). `secure` and `rect` come only with
+  `text: true`; `rect` is 0–1 across the captured area.
 - `{"event":"gone"}` — the app has no window left.
 - `{"event":"locked"}` — the screen locked or the screensaver started; once per
   lock, and the helper only reports it. The host ends the session as
@@ -512,7 +622,11 @@ earlier one), the most recently fitted first.
 The synthetic desk is for development and tests. With `HD_SCREEN_SYNTHETIC=1`,
 `windows` lists one synthetic window (id 1), `apps` one synthetic app, and
 `start` — for window 1 or any `open` target — streams a drawn test pattern
-through the real encoder, marking each input point on the picture. It needs no
+through the real encoder, marking each input point on the picture. It draws
+the pointer where the last pointer event put it, counts the presses the real
+desk would post, holds a text field near the bottom (a click in it sends
+`focus`, a click elsewhere gives it up) and treats its top right corner as
+another app's window (`covered`). It needs no
 macOS grants, and the host reports both grants to the phone (computer use still
 asks macOS), so the phone and the host can be developed and checked end to end
 without touching a real app.

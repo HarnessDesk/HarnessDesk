@@ -252,9 +252,13 @@ computer use blocks outright, HarnessDesk included. During a session it receives
 frames, sealed in the paired phone's existing end-to-end session (plaintext
 kind `0x02`), over the local network or the account relay, which sees only
 ciphertext and frame sizes. The phone sends pointer, scroll, key and text
-events into that window. Frames exist only in memory between capture and the
-socket: nothing is recorded, transcribed or sent to an agent or provider, and
-typed text never appears in a log, the stats or an error.
+events into that window. After the phone's own input the desk also tells it
+what has the keyboard in that app: whether it is a text field, whether it
+hides its text, and its frame on the picture — never the field's name or
+contents. The picture carries the pointer, and leaves out the windows of any
+other running copy of the same app. Frames exist only in memory between
+capture and the socket: nothing is recorded, transcribed or sent to an agent
+or provider, and typed text never appears in a log, the stats or an error.
 
 The one thing written down is where a fitted window was: the helper reports a
 window's frame before it moves it, and the host keeps those frames in
