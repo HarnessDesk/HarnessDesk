@@ -85,8 +85,11 @@ front of that on the computer.** (`covered`), **The computer is locked.**,
 **That window has closed.**, **The computer didn't answer. It may be out of
 reach.** A tap, a press, a key or text the desk has not answered within a
 second and a half shows **The computer hasn't answered that yet.** until it
-does. A refusal that means the session is over (`noStream`, `screenOff`, the
-tier taken away) ends it as before.
+does. A refusal that means the session is over (`screenOff`, the tier taken
+away) ends it as before. For `noStream` the phone stops sending and waits up
+to two seconds for the desk's `ended` event first: the desk forgets the stream
+at once and publishes the event when the window is back, so the reason shown
+is the desk's (**Stopped at the computer.**) and not only that it ended.
 
 The phone keeps the last picture while the screen is still; nothing is sent then.
 
