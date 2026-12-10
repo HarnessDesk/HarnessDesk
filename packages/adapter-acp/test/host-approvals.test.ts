@@ -368,22 +368,23 @@ test('a seat whose limits are gone is the seat\'s still: its ceiling is what it 
   assert.equal(asked.length, 1)
 })
 
-test('an open that says the conversation is not narrowed takes a mark away that an earlier one put on it, and an open that says nothing leaves it', async (t) => {
+test('a conversation that is live stands on what the host told it: an open that says nothing leaves it, and one worked out before the host\'s last tell does not lift the mark that tell put on it', async (t) => {
   const { runtime, asked, send } = await start(t)
-  const session = await runtime.createSession({ cwd: '/tmp/acp-open-says-so', narrowed: true })
+  const session = await runtime.createSession({ cwd: '/tmp/acp-open-says-so' })
+  session.standNarrowed?.(true)
   assert.equal(runtime.standsNarrowed(session.id), true)
   await runtime.resumeSession(session.id, {})
   assert.equal(runtime.standsNarrowed(session.id), true, 'an open that says nothing leaves what it was told')
+  // The host began an open when nothing narrowed the conversation, then told the handle that limits do, and the open reaches the runtime after.
   const again = await runtime.resumeSession(session.id, { narrowed: false })
   assert.equal(again.id, session.id)
-  assert.equal(runtime.standsNarrowed(session.id), false, 'one that says it is not narrowed takes the mark away')
-  assert.equal(allowChoice(again)?.disabled, undefined)
-  assert.equal(findOption(again.options(), HOST_APPROVALS_OPTION_ID)?.currentValue, 'ask', 'and does not turn on what the limits turned off')
+  assert.equal(runtime.standsNarrowed(session.id), true, 'a handle that is live is told by the host, so what an open says that was worked out earlier does not lift its mark')
+  assert.equal(allowChoice(again)?.disabled, HOST_APPROVALS_LIMITS_REFUSAL, 'and Allow stays refused')
   await send(again, permission(SHELL, ONE_ALLOW))
-  assert.equal(asked.length, 1)
+  assert.equal(asked.length, 1, 'and the request is the person\'s')
 })
 
-test('an open that says a conversation on Allow is narrowed stands it down as a tell does: the window is told, and Allow is not on again when a later open says the limits are gone', async (t) => {
+test('an open that says a conversation that is live is narrowed puts no mark on it either: the host tells a live handle itself, and an open only says what a handle opened from nothing starts on', async (t) => {
   const { runtime, asked, send } = await start(t)
   const session = await runtime.createSession({ cwd: '/tmp/acp-open-narrows-live' })
   await session.setOption(HOST_APPROVALS_OPTION_ID, 'allow')
@@ -391,21 +392,19 @@ test('an open that says a conversation on Allow is narrowed stands it down as a 
   assert.equal(asked.length, 0, 'today: Allow answers')
   const heard: Extract<AgentEvent, { type: 'session/options' }>[] = []
   runtime.subscribe((event) => { if (event.type === 'session/options' && event.sessionId === session.id) heard.push(event) })
-  const limited = await runtime.resumeSession(session.id, { narrowed: true })
-  assert.equal(limited.id, session.id)
-  const greyed = heard.filter((event) => {
-    const control = findOption(event.options, HOST_APPROVALS_OPTION_ID)
-    return control?.type === 'select' && control.choices.find((choice) => choice.value === 'allow')?.disabled === HOST_APPROVALS_LIMITS_REFUSAL
-  })
-  assert.equal(greyed.length, 1, 'the window is told Allow is greyed, as it is when the host tells the handle')
-  assert.equal(allowChoice(limited)?.disabled, HOST_APPROVALS_LIMITS_REFUSAL)
-  await send(limited, permission(SHELL, ONE_ALLOW))
-  assert.equal(asked.length, 1, 'and the next request is the person\'s')
-  const freed = await runtime.resumeSession(session.id, { narrowed: false })
-  assert.equal(findOption(freed.options(), HOST_APPROVALS_OPTION_ID)?.currentValue, 'ask', 'the limits are gone, and what they turned off stays off')
-  assert.equal(allowChoice(freed)?.disabled, undefined, 'Allow is the person\'s to choose again')
-  await send(freed, permission(SHELL, ONE_ALLOW))
-  assert.equal(asked.length, 2, 'so the next request is still the person\'s')
+  const opened = await runtime.resumeSession(session.id, { narrowed: true })
+  assert.equal(opened.id, session.id)
+  assert.equal(runtime.standsNarrowed(session.id), false, 'no mark: the handle is live, and what it stands on is what the host last told it')
+  assert.equal(findOption(opened.options(), HOST_APPROVALS_OPTION_ID)?.currentValue, 'allow')
+  assert.equal(heard.length, 0, 'and the window is told nothing')
+  await send(opened, permission(SHELL, ONE_ALLOW))
+  assert.equal(asked.length, 0, 'it answers as it did, until the host tells it')
+  opened.standNarrowed?.(true)
+  await send(opened, permission(SHELL, ONE_ALLOW))
+  assert.equal(asked.length, 1, 'and told, the next request is the person\'s')
+  opened.standNarrowed?.(false)
+  assert.equal(findOption(opened.options(), HOST_APPROVALS_OPTION_ID)?.currentValue, 'ask', 'the limits are gone, and what they turned off stays off')
+  assert.equal(allowChoice(opened)?.disabled, undefined, 'Allow is the person\'s to choose again')
 })
 
 test('a conversation opened again from nothing is held to what the open says, and to no mark an earlier handle of it had', async (t) => {
@@ -436,11 +435,15 @@ const allowChoice = (session: AgentSession) => {
   return option.choices.find((choice) => choice.value === 'allow')
 }
 
-test('a conversation reopened under limits stops answering, whatever it was set to before, and a reopen that does not say so keeps that', async (t) => {
-  const { runtime, asked, send } = await start(t)
-  const session = await runtime.createSession({ cwd: '/tmp/acp-reopened-narrowed' })
+test('a conversation reopened from nothing under limits stops answering, whatever it was set to before, and a reopen that does not say so keeps that', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'acp-host-approvals-reopened-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const { runtime, asked, send } = await start(t, { ...NO_CONTROL, FAKE_ACP_STORE: join(dir, 'sessions.json'), FAKE_ACP_STORE_DRAFTS: '1' })
+  const session = await runtime.createSession({ cwd: dir })
   await session.setOption(HOST_APPROVALS_OPTION_ID, 'allow')
-  const reopened = await runtime.resumeSession(session.id, { narrowed: true })
+  await session.close()
+  const reopened = await runtime.resumeSession(session.id, { narrowed: true, options: { [HOST_APPROVALS_OPTION_ID]: 'allow' } })
+  assert.notEqual(reopened, session, 'a handle of its own')
   assert.equal(findOption(reopened.options(), HOST_APPROVALS_OPTION_ID)?.currentValue, 'ask', 'a remembered Allow has no place under limits')
   assert.equal(allowChoice(reopened)?.disabled, HOST_APPROVALS_LIMITS_REFUSAL)
   await send(reopened, permission(SHELL, ONE_ALLOW))

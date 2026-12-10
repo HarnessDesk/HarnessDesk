@@ -4492,14 +4492,12 @@ export class AcpRuntime implements AgentRuntime {
     const requestedCeiling = options.requestedCeiling ?? this.#sessionCeilings.get(id)
     if (requestedCeiling === 'read') this.#sessionCeilings.set(id, 'read')
     if (requestedCeiling) this.#standingCeilings.add(id)
-    // Told at an open, as the host holds the conversation then, and whatever an earlier open said is not what this one stands on:
-    // an open that says it is narrowed marks it, one that says it is not takes the mark away, and one that says nothing leaves it.
-    // A handle that is live is told as the host tells it, so that the window is too.
-    if (options.narrowed !== undefined) {
-      const live = this.#sessions.get(id)
-      if (live) live.standNarrowed(options.narrowed)
-      else this.narrowSession(id, options.narrowed)
-    }
+    // Told at an open that starts from nothing, as the host holds the conversation then, and whatever an earlier open said is not
+    // what this one stands on: an open that says it is narrowed marks it, one that says it is not takes the mark away, and one
+    // that says nothing leaves it. A handle that is live is told by the host, as limits change and as every open reaches it
+    // (`standNarrowed`), and what an open says was worked out before this got round to it: a set that came between would be
+    // undone by it. So a live handle stands on what it was last told, and an open leaves it.
+    if (options.narrowed !== undefined && !this.#sessions.get(id)) this.narrowSession(id, options.narrowed)
     const heldCeiling: CeilingLevel | undefined = this.#readCeiling && requestedCeiling === 'read' ? 'read' : undefined
     if (saved && environment && JSON.stringify(saved) !== JSON.stringify(environment)) {
       throw new Error('A live session cannot change its lane environment.')

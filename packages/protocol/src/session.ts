@@ -132,8 +132,10 @@ export type SessionOptions = Partial<SessionSettings> & {
    * Host-only, and said at every open and reopen the host makes of a conversation: whether limits a person stored narrow it. `true`
    * means an adapter answers nothing on its own (no allow-without-asking, no read auto-allow), `false` that nothing narrows it,
    * which takes away a mark an earlier open put on it: what an adapter holds is only what the host last said, and a branch is told,
-   * not given its source's. An open that says nothing (a read, or the load of a conversation to be branched) changes no mark.
-   * Refused from a client like `withheldTools`.
+   * not given its source's. It is what a handle that starts from nothing is opened on. A handle that is live is not changed by it:
+   * what an open says was worked out before the open got to the adapter, and the host tells a live handle itself
+   * (`AgentSession.standNarrowed`), as limits change and as every open reaches it. An open that says nothing (a read, or the load
+   * of a conversation to be branched) changes no mark. Refused from a client like `withheldTools`.
    */
   readonly narrowed?: boolean
   /** Host-only native server narrowing, frozen by the Seat. */

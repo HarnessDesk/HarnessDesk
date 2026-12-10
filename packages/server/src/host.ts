@@ -3165,7 +3165,7 @@ export class Host {
                 selected = await this.#withProjectRoots(target, 'resumeSession', session, options) ?? options
                 // Whether limits narrow the conversation is said at every reopen, true or false and whatever the caller or an earlier
                 // reopen said: the agent stands as the desk says, from the first moment there is a handle, and works nothing out itself.
-                selected = { ...selected, narrowed: this.#narrowedOrHeld(id, session) }
+                selected = { ...selected, narrowed: this.#narrowedAtOpen(id, session) }
                 check()
                 const live = await start()
                 if (askedRoots.length) this.#noteAskedFolders(id, live.id, askedRoots)
@@ -3248,7 +3248,7 @@ export class Host {
               // A conversation opened again is told whether limits narrow it, as it is opened: true or false, whatever the caller or an
               // earlier open said, so that the agent stands as the desk says from the first moment there is a handle. A branch is told
               // once it has one (`#carryGrant`), since it has no name to be read by until its agent has made it.
-              if (key === 'resumeSession') args[1] = { ...(args[1] as Partial<SessionOptions> | undefined), narrowed: this.#narrowedOrHeld(id, makeSessionId(String(args[0]))) }
+              if (key === 'resumeSession') args[1] = { ...(args[1] as Partial<SessionOptions> | undefined), narrowed: this.#narrowedAtOpen(id, makeSessionId(String(args[0]))) }
               // A conversation read is loaded to be read where its agent has no other way to, and a load names the folders its
               // conversation holds. So does the load a branch is made from: the source's own, not the branch's.
               if (key === 'readSession') {
@@ -10373,31 +10373,65 @@ export class Host {
   }
 
   /**
+   * What an open of a conversation hands its runtime to say whether limits narrow it (`SessionOptions.narrowed`), as it begins. A
+   * handle the conversation has that is open is told it in this same tick, as the host tells one whenever what is stored changes:
+   * an open reaches its runtime after awaits, in which a set may come between, so a runtime puts that word on a handle it opens from
+   * nothing and leaves a live one standing on what it was last told. A request that comes while the open is under way is then the
+   * person's, whichever writer stored the limits, and whether or not it told anybody.
+   */
+  #narrowedAtOpen(runtime: RuntimeId, id: SessionId): boolean {
+    const live = this.registry.get(runtime, id)?.live
+    return live ? this.#standNarrowed(runtime, id, live).narrowed : this.#narrowedOrHeld(runtime, id)
+  }
+
+  /**
    * Tells a handle whether limits a person stored narrow its conversation, as the host reads them now, and says what it told. An agent
    * that answers its own requests when it is on Allow stands as it is told, and works nothing out of its own: the host says it at every
    * open, and again whenever what is stored changes, so that a mark is never left that nothing stores, and a conversation that is
    * narrowed is never left unmarked (`#holdOpened`, `#standLiveNarrowed`). A lift is not a turn back to Allow: what it was on is gone.
-   * A conversation that was on Allow and is turned back to asking by it has that remembered, so that an open does not bring Allow back.
-   * Nothing here awaits or throws: it runs inside the call that stored what it says, whose own failure would otherwise unstore it.
+   * A conversation that is narrowed and asking has that remembered where it was on Allow (a choice that is not written down yet would
+   * land after the limits), or has Allow saved for it from before: the saved choice would otherwise bring Allow back by itself, at
+   * the next start, once the limits are gone. Nothing is written for a conversation that has no Allow saved and was not on it, so
+   * telling is not a write.
+   *
+   * A handle that cannot be told that limits narrow it may go on answering for the person, and is not left open: it is closed as one
+   * whose agent will not go back to asking is (`#closeUnasked`). The close is started here and not waited on, and handed back as
+   * `closing` for an open to fail with its reason. A handle that cannot be told the limits are gone is left as it is, asking, which
+   * is the safe way for it to be wrong. Nothing here awaits or throws: it runs inside the call that stored what it says, whose own
+   * failure would otherwise unstore it, and one handle's failure leaves every other to be told.
    */
-  #standNarrowed(runtime: RuntimeId, id: SessionId, live: AgentSession): boolean {
+  #standNarrowed(runtime: RuntimeId, id: SessionId, live: AgentSession, authority?: OpenAuthority): { readonly narrowed: boolean; readonly closing: Promise<never> | null } {
     const narrowed = this.#narrowedOrHeld(runtime, id)
-    if (!live.standNarrowed) return narrowed
+    if (!live.standNarrowed) return { narrowed, closing: null }
     const approvals = () => live.options().find((option) => option.id === HOST_APPROVALS_OPTION_ID)?.currentValue
+    let onAllow = false
     try {
-      const onAllow = approvals() === 'allow'
+      onAllow = approvals() === 'allow'
       live.standNarrowed(narrowed)
-      if (narrowed && onAllow && approvals() !== 'allow') this.#rememberApprovals(runtime, id)
     } catch (error) {
       this.#logger.warn('a conversation could not be told whether its limits narrow it', { runtime: String(runtime), session: String(id), error: describeError(error) })
+      if (!narrowed) return { narrowed, closing: null }
+      const closing = this.#closeUnasked(runtime, id, live, error, authority)
+      // Nothing waits on it here, and a failure of it is what an open waits on to fail with; never an unhandled one.
+      void closing.catch(() => undefined)
+      return { narrowed, closing }
     }
-    return narrowed
+    try {
+      const now = approvals()
+      const ended = onAllow && now !== 'allow'
+      const saved = now === 'ask' && this.#lastPicks.of(runtime, id)?.picks[HOST_APPROVALS_OPTION_ID] === 'allow'
+      if (narrowed && (ended || saved)) this.#rememberApprovals(runtime, id)
+    } catch (error) {
+      this.#logger.warn('what a conversation was set to could not be remembered as asking', { runtime: String(runtime), session: String(id), error: describeError(error) })
+    }
+    return { narrowed, closing: null }
   }
 
   /**
    * Tells every conversation that is open what is stored for it now: what a set, a clear or a restore wrote may narrow or free more
    * than the conversation it was written for, since a conversation with no row of its own is held by the one it is recorded under. A
-   * handle that cannot be told is not read for. Runs in the same tick as the write it follows, with nothing awaited between.
+   * handle that cannot be told is not read for. Runs in the same tick as the write it follows, with nothing awaited between: one that
+   * could not be told that limits narrow it is being closed (`#standNarrowed`), and the rest are told all the same.
    */
   #standLiveNarrowed(): void {
     for (const record of this.registry.all()) {
@@ -10987,15 +11021,17 @@ export class Host {
    * A stored grant that can no longer be read is held at the narrowest there is, as everything else reads it. What cannot be
    * held is only asked, whatever the policy for a person setting one: the conversation is already open, and the gate reads the
    * limits themselves. One that is on Allow, and whose agent will not go back to asking, is not left running: it is closed, and
-   * this fails (`#closeUnasked`).
+   * this fails (`#closeUnasked`). So is one that could not be told that limits narrow it (`#standNarrowed`).
    */
   async #holdOpened(runtime: RuntimeId, id: SessionId, live: AgentSession, authority?: OpenAuthority): Promise<void> {
     // The handle is told what is stored for its conversation first of all, before anything is awaited and before it takes its turn
     // behind a hold that is running: a request that comes to a conversation that stores limits while it waits is the person's, and
     // nothing answers it for them. What an open handed its agent (`narrowed`) is only what was known then, and is said again here.
-    const narrowed = this.#standNarrowed(runtime, id, live)
+    const told = this.#standNarrowed(runtime, id, live, authority)
+    // A handle that could not be told that limits narrow it is being closed, and what opened it fails with the reason.
+    if (told.closing) await told.closing
     // Nothing stored for it and nothing above it narrows it: nothing to hold, and so nothing to wait for.
-    if (!this.#sessionIndex.conversations.grant({ runtime, sessionId: id }) && !narrowed) return
+    if (!this.#sessionIndex.conversations.grant({ runtime, sessionId: id }) && !told.narrowed) return
     await this.#holdingOn(live, () => this.#holdOpenedNow(runtime, id, live, authority))
   }
 
