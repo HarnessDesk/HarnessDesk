@@ -7418,3 +7418,42 @@ on the agent keeping what it held. For an agent that keeps what it was given, a
 list it is not sent leaves what it holds. The host takes back only a folder that
 is a saved link or one it remembers giving; any other folder is the person's,
 and what it cannot tell it does not give: fewer folders, never more.
+
+## Access limits survive a fork and a restore, and a loosening never carries — 2026-12-09
+
+A conversation's access limits (the grant stored for it, and for every
+conversation above it) are what stop an agent doing more than the person
+allowed. Two ways of making a conversation out of another used to lose them
+without a word: a fork was a new conversation with no row, and a restore brought
+a conversation back with its transcript and nothing else. Both now carry them,
+on one rule: **a restriction is carried, a loosening never is, and what is
+carried is met with what is already there, never written over it.** The grant
+model only narrows, so a carry that could loosen would be a way round it.
+
+- **A fork** is written the limits its source resolves to, before the fork is
+  handed back, as a `carried` row the person may clear, audited as a set is, and
+  held on the copy's handle. Only folders that are still the real folders they
+  were stored as are kept, and a list that empties is `[]`, never any. A source
+  held to nothing leaves the fork with no row at all; a row that limits nothing
+  is never written.
+- **A source that cannot be read to its top** (a helper no conversation has yet
+  been placed above) refuses the fork. The agent has made the copy by then, and
+  the host has registered it, so the copy is first left at the narrowest limits
+  there are, as a `carried` row, and only then closed: reopened, it opens
+  closed, never as a conversation held to nothing.
+- **A restore** brings each transcript's stored limits and the conversation it
+  was recorded under. They are read as untrusted: unreadable limits are the
+  narrowest there are, a folder is kept only if it is still the same real folder
+  here (a link or a `..` is never followed), and what is kept is met with any row
+  already stored, which a restore therefore never widens and leaves untouched
+  where it does not narrow. A parent is written only for a conversation that has
+  none. Nothing is written for a transcript the restore refused.
+- **Switching a conversation to another agent** is refused while limits are set
+  for it or above it, or cannot be read to the top, because the new conversation
+  is opened under an agent that keeps none of them. The person is told to clear
+  them in Access or to start a new conversation.
+
+What a restore does not do: it does not ask the person, count the limits it
+restored, or write an audit line. It can bring back a limit a person had cleared
+here since the backup was made; that is a narrowing, and clearing it again is the
+person's to do.

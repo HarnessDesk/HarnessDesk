@@ -1,16 +1,18 @@
-// What a fork keeps of the limits its source was held to, and what a switch refuses while limits are set. The first five cases are the
-// plan's own; the rest are the pins its carry-overs ask for, each a guard something else leans on.
+// What a fork keeps of the limits its source was held to, what a switch refuses while limits are set, and what a backup brings back of
+// them. The first four cases are the plan's own (its fifth, a backup carrying no limit, was replaced by the restore cases at the end
+// when the owner ruled that a restore carries them); the rest are the pins its carry-overs ask for, each a guard something else leans on.
 import assert from 'node:assert/strict'
 import { mkdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { DatabaseSync } from 'node:sqlite'
 
-import { NO_LIMITS, runtimeId, sessionId, type CapabilityGrant, type Session, type UserContent } from '@harnessdesk/protocol'
+import { NO_LIMITS, UNREADABLE_GRANT, runtimeId, sessionId, type BackupFile, type CapabilityGrant, type Session, type UserContent } from '@harnessdesk/protocol'
 
+import { ConversationSegments } from '../src/conversation-segments.js'
 import { openSessionDatabase } from '../src/session-database.js'
 import { FAKE_RUNTIME_ID, FakeRuntime } from './fixtures/fake-runtime.js'
-import { start, stop, until } from './fixtures/harness.js'
+import { start, stop, until, type Harness } from './fixtures/harness.js'
 import { HoldFake, type HoldSession } from './fixtures/hold-runtime.js'
 import { tempDir } from './scratch.js'
 
@@ -71,16 +73,6 @@ test('switching agents in a chat with a grant is refused, and a chat without one
     h.host.call('session/switchAgent', { runtime: FAKE_RUNTIME_ID, sessionId: limited.id, targetRuntime: target.info.id, attemptId: 'grant-1' }),
     /Switching keeps no access limits yet/,
   )
-})
-
-test('a backup carries no grant: rows are live state, like approvals', async (t) => {
-  const h = await start()
-  t.after(() => stop(h))
-  const work = await realpath(tempDir('grant-backup-'))
-  const chat = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
-  await h.host.call('session/grant/set', { runtime: FAKE_RUNTIME_ID, sessionId: chat.id, grant: { ...NO_LIMITS, write: [work] } })
-  const backup = await h.host.call('backup/export', {})
-  assert.equal(JSON.stringify(backup).includes('"approvers"'), false)
 })
 
 // ---------------------------------------------------------------------------------------- the pins the carry-overs ask for
@@ -275,6 +267,18 @@ test('a source that turns unreadable while the agent copies it is refused, and t
   await assert.rejects(h.host.call('session/fork', { runtime: FAKE_RUNTIME_ID, sessionId: ghost }), /This helper is not yet placed under its conversation/)
   assert.deepEqual(closed, [copied], 'the copy the agent made was closed')
   assert.equal(h.host.registry.get(h.runtime.info.id, sessionId(copied!))?.live ?? null, null, 'and the desk holds no handle for it')
+  // Closed, not gone: the agent made it and the desk's index has it, so it can be opened again, and a copy nothing was written for opens
+  // as a conversation with no limits. It is left at the narrowest there is instead, which the person may clear, and it is audited as a carry is.
+  const copyId = String(copied)
+  const at = { runtime: FAKE_RUNTIME_ID, sessionId: sessionId(copyId) }
+  const left = await h.host.call('session/grant', at)
+  assert.deepEqual([left.source, left.grant], ['carried', UNREADABLE_GRANT])
+  assert.equal(storedSource(h.stateDir, copyId), 'carried')
+  const audited = (await h.host.call('audit/query', {})).filter((entry) => entry.kind === 'grant/set' && entry.sessionId === copyId)
+  assert.deepEqual(audited.map((entry) => entry.detail), ['carried'])
+  const reopened = await h.host.call('session/resume', { ...at, options: { cwd: work } })
+  assert.deepEqual([reopened.settings?.grant?.source, reopened.settings?.grant?.grant], ['carried', UNREADABLE_GRANT], 'it opens closed')
+  assert.deepEqual((await h.host.call('session/grant', at)).grant, UNREADABLE_GRANT)
 })
 
 test('the limits are stored before the fork call attaches the copy, so nothing is handed one that has none', async (t) => {
@@ -359,4 +363,236 @@ test('the limits are asked of the agent twice for a fork: as they are written, a
   const fork = await h.host.call('session/fork', { runtime: holds.info.id, sessionId: chat.id })
   assert.equal((await h.host.call('session/grant', { runtime: holds.info.id, sessionId: fork.id })).dims.level?.hold, 'held')
   assert.deepEqual(sets, ['sandbox=read-only', 'sandbox=read-only'])
+})
+
+// ---------------------------------------------------------------------------------------- a fork the desk already holds limits for
+
+test('a fork whose id the desk already holds limits for meets them and never replaces them, and a row the carry does not narrow is left as it was', async (t) => {
+  const stateDir = tempDir('grant-fork-held-')
+  const work = await realpath(tempDir('grant-fork-held-work-'))
+  const db = openSessionDatabase(join(stateDir, 'sessions.sqlite'))
+  try {
+    const put = (id: string, grant: CapabilityGrant) => db.prepare('INSERT INTO conversation_grants(runtime,id,body,source,set_at) VALUES(?,?,?,?,?)').run(String(FAKE_RUNTIME_ID), id, JSON.stringify(grant), 'person', 7)
+    // The ids the desk mints for its first two forks, each held to something already: the first narrower in its level and wider in its folders
+    // than what is carried, the second narrower in both.
+    put('fake-session-2', { ...NO_LIMITS, level: 'read' })
+    put('fake-session-3', { ...NO_LIMITS, level: 'read', write: [work] })
+  } finally { db.close() }
+  const h = await start({}, stateDir)
+  t.after(() => stop(h))
+  const chat = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
+  assert.equal(chat.id, 'fake-session-1')
+  await h.host.call('session/grant/set', { runtime: FAKE_RUNTIME_ID, sessionId: chat.id, grant: { ...NO_LIMITS, level: 'edit', write: [work] } })
+  const met = await h.host.call('session/fork', { runtime: FAKE_RUNTIME_ID, sessionId: chat.id })
+  const kept = await h.host.call('session/fork', { runtime: FAKE_RUNTIME_ID, sessionId: chat.id })
+  assert.deepEqual([met.id, kept.id], ['fake-session-2', 'fake-session-3'])
+  const view = await viewOf(h, met.id)
+  assert.deepEqual([view.source, view.grant], ['carried', { ...NO_LIMITS, level: 'read', write: [work] }], 'met: read from the row it had, the folders from the limits carried; never the edit the source holds')
+  const untouched = storedRow(stateDir, 'fake-session-3')
+  assert.deepEqual([untouched?.source, untouched?.setAt, JSON.parse(untouched?.body ?? 'null')], ['person', 7, { ...NO_LIMITS, level: 'read', write: [work] }], 'a row the carried limits do not narrow is left exactly as it is: its source and its time too')
+  const lines = (await h.host.call('audit/query', { root: work })).filter((entry) => entry.kind === 'grant/set')
+  assert.deepEqual(lines.filter((entry) => entry.sessionId === 'fake-session-2').map((entry) => entry.detail), ['carried'])
+  assert.deepEqual(lines.filter((entry) => entry.sessionId === 'fake-session-3'), [], 'and nothing was written for it, so nothing is said')
+})
+
+// ---------------------------------------------------------------------------------------- what a backup brings back
+
+/** What a chat's limits are stored as, with who set them and when, read by a second connection to the desk's index. */
+const storedRow = (stateDir: string, id: string): { body: string; source: string; setAt: number } | null => {
+  const db = new DatabaseSync(join(stateDir, 'sessions.sqlite'), { readOnly: true })
+  try {
+    const row = db.prepare('SELECT body,source,set_at FROM conversation_grants WHERE runtime=? AND id=?').get(String(FAKE_RUNTIME_ID), id)
+    return row ? { body: String(row['body']), source: String(row['source']), setAt: Number(row['set_at']) } : null
+  } finally { db.close() }
+}
+
+/** The conversation a chat is recorded under, as the desk's index has it. */
+const storedParent = (stateDir: string, id: string): { runtime: string; id: string } | null => {
+  const db = new DatabaseSync(join(stateDir, 'sessions.sqlite'), { readOnly: true })
+  try {
+    const row = db.prepare('SELECT parent_runtime,parent_id FROM conversation_parents WHERE runtime=? AND id=?').get(String(FAKE_RUNTIME_ID), id)
+    return row ? { runtime: String(row['parent_runtime']), id: String(row['parent_id']) } : null
+  } finally { db.close() }
+}
+
+/** A chat that has said something, so that the desk keeps its transcript and a backup carries it. */
+const spoken = async (h: Harness, work: string): Promise<Session> => {
+  const chat = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
+  await h.host.call('turn/send', { runtime: FAKE_RUNTIME_ID, sessionId: chat.id, input: typed('Describe the layout') })
+  h.runtime.sessions.get(String(chat.id))!.finish('It is small.')
+  await until(() => h.host.registry.get(h.runtime.info.id, chat.id)?.session.turns.at(-1)?.status === 'completed', 5_000, 'the turn to complete')
+  return chat
+}
+
+/** A backup with what it says of the chats named changed, as a hand-edited or damaged file would say it. */
+const saying = (backup: BackupFile, changes: Readonly<Record<string, Record<string, unknown>>>): BackupFile =>
+  ({ ...backup, transcripts: backup.transcripts.map((entry) => (changes[entry.id] ? { ...entry, ...changes[entry.id] } : entry)) }) as BackupFile
+
+test('a backup restored on a fresh desk keeps what each conversation was held to and the conversation it was recorded under, and brings nothing for one held to nothing', async (t) => {
+  const stateDir = tempDir('grant-backup-desk-')
+  const db = openSessionDatabase(join(stateDir, 'sessions.sqlite'))
+  try {
+    // The desk's second chat is a helper recorded under its first.
+    db.prepare('INSERT INTO conversation_parents(runtime,id,parent_runtime,parent_id) VALUES(?,?,?,?)').run(String(FAKE_RUNTIME_ID), 'fake-session-2', String(FAKE_RUNTIME_ID), 'fake-session-1')
+  } finally { db.close() }
+  const from = await start({}, stateDir)
+  t.after(() => stop(from))
+  const work = await realpath(tempDir('grant-backup-work-'))
+  const parent = await spoken(from, work)
+  const helper = await spoken(from, work)
+  const free = await spoken(from, work)
+  assert.deepEqual([parent.id, helper.id, free.id], ['fake-session-1', 'fake-session-2', 'fake-session-3'])
+  const above: CapabilityGrant = { ...NO_LIMITS, level: 'edit', write: [work] }
+  await from.host.call('session/grant/set', { runtime: FAKE_RUNTIME_ID, sessionId: parent.id, grant: above })
+  await from.host.call('session/grant/set', { runtime: FAKE_RUNTIME_ID, sessionId: helper.id, grant: { ...NO_LIMITS, level: 'read' } })
+  const backup = await from.host.call('backup/export', {})
+  const entry = (id: Session['id']) => backup.transcripts.find((one) => one.id === String(id))
+  assert.deepEqual(entry(parent.id)?.grant, { grant: above, source: 'person' })
+  assert.deepEqual(entry(helper.id)?.parent, { runtime: FAKE_RUNTIME_ID, id: 'fake-session-1' })
+  assert.deepEqual(Object.keys(entry(free.id) ?? {}).sort(), ['data', 'id', 'runtime'], 'a conversation held to nothing and recorded under none brings neither')
+
+  const to = await start()
+  t.after(() => stop(to))
+  const report = await to.host.call('backup/import', { backup })
+  assert.equal(report.transcripts.restored, 3)
+  const restored = await viewOf(to, parent.id)
+  assert.deepEqual([restored.source, restored.grant], ['person', above])
+  assert.deepEqual((await viewOf(to, helper.id)).grant, { ...NO_LIMITS, level: 'read', write: [work] }, 'its own limit, met with the one above it through the edge the backup brought')
+  assert.deepEqual(storedParent(to.stateDir, 'fake-session-2'), { runtime: FAKE_RUNTIME_ID, id: 'fake-session-1' })
+  assert.equal(storedRow(to.stateDir, 'fake-session-3'), null, 'nothing is stored for the one held to nothing')
+  assert.equal(storedParent(to.stateDir, 'fake-session-3'), null)
+})
+
+test('a restore over limits the desk already holds only narrows them: a row it does not narrow is left as it was, one it does is met, and a helper keeps the parent it has', async (t) => {
+  const stateDir = tempDir('grant-backup-over-')
+  const db = openSessionDatabase(join(stateDir, 'sessions.sqlite'))
+  try {
+    // The desk's third chat is a helper recorded under its first.
+    db.prepare('INSERT INTO conversation_parents(runtime,id,parent_runtime,parent_id) VALUES(?,?,?,?)').run(String(FAKE_RUNTIME_ID), 'fake-session-3', String(FAKE_RUNTIME_ID), 'fake-session-1')
+  } finally { db.close() }
+  const h = await start({}, stateDir)
+  t.after(() => stop(h))
+  const work = await realpath(tempDir('grant-backup-over-work-'))
+  const inner = await spoken(h, work)
+  const mixed = await spoken(h, work)
+  const helper = await spoken(h, work)
+  assert.deepEqual([inner.id, mixed.id, helper.id], ['fake-session-1', 'fake-session-2', 'fake-session-3'])
+  const wide: CapabilityGrant = { ...NO_LIMITS, level: 'edit', write: [work] }
+  for (const chat of [inner, mixed]) await h.host.call('session/grant/set', { runtime: FAKE_RUNTIME_ID, sessionId: chat.id, grant: wide })
+  const backup = await h.host.call('backup/export', {})
+  // Since the backup each was narrowed: the first in every way, the second in its level alone.
+  await h.host.call('session/grant/set', { runtime: FAKE_RUNTIME_ID, sessionId: inner.id, grant: { ...NO_LIMITS, level: 'read', write: [] } })
+  await h.host.call('session/grant/set', { runtime: FAKE_RUNTIME_ID, sessionId: mixed.id, grant: { ...NO_LIMITS, level: 'read' } })
+  const before = storedRow(stateDir, 'fake-session-1')
+  assert.equal(before?.source, 'person')
+  // The file says the helper was under the second chat; it is under the first, and the first parent stands.
+  const report = await h.host.call('backup/import', { backup: saying(backup, { 'fake-session-3': { parent: { runtime: FAKE_RUNTIME_ID, id: 'fake-session-2' } } }) })
+  assert.deepEqual(report.transcripts, { restored: 0, skipped: 3 }, 'every conversation is here already, and none is rolled back')
+  assert.deepEqual(storedRow(stateDir, 'fake-session-1'), before, 'a row the backup does not narrow is left exactly as it was: its source and its time too')
+  const met = await viewOf(h, mixed.id)
+  assert.deepEqual(met.grant, { ...NO_LIMITS, level: 'read', write: [work] }, 'a row it does narrow is met with it, in each way, and is wider in none')
+  assert.equal(storedRow(stateDir, 'fake-session-2')?.source, 'carried')
+  assert.deepEqual(storedParent(stateDir, 'fake-session-3'), { runtime: FAKE_RUNTIME_ID, id: 'fake-session-1' })
+})
+
+test('a limit in a backup that cannot be read is restored as the narrowest there is, never as none', async (t) => {
+  const from = await start()
+  t.after(() => stop(from))
+  const work = await realpath(tempDir('grant-backup-bad-work-'))
+  const unread: Array<readonly [string, unknown]> = [
+    ['another version', { grant: { ...NO_LIMITS, v: 2 }, source: 'person' }],
+    ['a key the grant does not have', { grant: { ...NO_LIMITS, level: 'edit', extra: true }, source: 'person' }],
+    ['a prototype slipped in', { grant: JSON.parse('{"v":1,"level":"any","write":"any","read":"any","delegate":"any","approvers":["person"],"__proto__":{"level":"read"}}'), source: 'person' }],
+    ['a folder that is not a full path', { grant: { ...NO_LIMITS, write: ['not/a/full/path'] }, source: 'person' }],
+    ['no grant in it', { grant: null, source: 'person' }],
+    ['no more than a word', 'read everything'],
+  ]
+  const chats: Session[] = []
+  for (const _ of unread) chats.push(await spoken(from, work))
+  const backup = await from.host.call('backup/export', {})
+  const damaged = saying(backup, Object.fromEntries(chats.map((chat, index) => [String(chat.id), { grant: unread[index]![1] }])))
+  const to = await start()
+  t.after(() => stop(to))
+  assert.equal((await to.host.call('backup/import', { backup: damaged })).transcripts.restored, unread.length)
+  for (const [index, [what]] of unread.entries()) {
+    const chat = chats[index]!
+    assert.deepEqual((await viewOf(to, chat.id)).grant, UNREADABLE_GRANT, what)
+    assert.deepEqual(JSON.parse(storedRow(to.stateDir, String(chat.id))?.body ?? 'null'), UNREADABLE_GRANT, what)
+  }
+})
+
+test('a restore writes no limit for a conversation it did not restore and none that limits nothing, reads no edge it cannot, and takes a source it does not know as carried', async (t) => {
+  const from = await start()
+  t.after(() => stop(from))
+  const work = await realpath(tempDir('grant-backup-skip-work-'))
+  const refused = await spoken(from, work)
+  const open = await spoken(from, work)
+  const odd = await spoken(from, work)
+  const odder = await spoken(from, work)
+  const oddest = await spoken(from, work)
+  const seated = await spoken(from, work)
+  const backup = await from.host.call('backup/export', {})
+  const read: CapabilityGrant = { ...NO_LIMITS, level: 'read' }
+  const changed = saying(backup, {
+    // Not a transcript, so not a conversation the desk has: it has no limits to hold, and no place under another.
+    [String(refused.id)]: { data: {}, grant: { grant: read, source: 'person' }, parent: { runtime: FAKE_RUNTIME_ID, id: 'fake-session-1' } },
+    [String(open.id)]: { grant: { grant: NO_LIMITS, source: 'person' } },
+    // An edge is two strings. A number is one the database would take as text, and so would the wrong place; the others it would not take at all.
+    [String(odd.id)]: { parent: { runtime: 7, id: 'fake-session-1' } },
+    [String(odder.id)]: { parent: { runtime: FAKE_RUNTIME_ID, id: null } },
+    [String(oddest.id)]: { parent: 'fake-session-1' },
+    [String(seated.id)]: { grant: { grant: { ...NO_LIMITS, level: 'edit' }, source: 'seat' } },
+  })
+  const to = await start()
+  t.after(() => stop(to))
+  const report = await to.host.call('backup/import', { backup: changed })
+  assert.deepEqual(report.transcripts, { restored: 5, skipped: 1 })
+  assert.equal(storedRow(to.stateDir, String(refused.id)), null)
+  assert.equal(storedParent(to.stateDir, String(refused.id)), null)
+  assert.equal(storedRow(to.stateDir, String(open.id)), null, 'a limit that limits nothing is not written')
+  for (const chat of [odd, odder, oddest]) assert.equal(storedParent(to.stateDir, String(chat.id)), null, 'an edge that is not two strings is not an edge')
+  const view = await viewOf(to, seated.id)
+  assert.deepEqual([view.source, view.grant], ['carried', { ...NO_LIMITS, level: 'edit' }])
+})
+
+test('a restore keeps only the folders that are still the real folders they were saved as: one that is gone, a file, a link and a path through .. are dropped, and a list that empties is [], never any', async (t) => {
+  const from = await start()
+  t.after(() => stop(from))
+  const work = await realpath(tempDir('grant-backup-folders-'))
+  const outside = await realpath(tempDir('grant-backup-outside-'))
+  const [kept, file, linked, sub, target, gone] = ['kept', 'file', 'linked', 'sub', 'target', 'gone'].map((name) => join(work, name)) as [string, string, string, string, string, string]
+  for (const folder of [kept, sub, target]) await mkdir(folder)
+  await writeFile(file, 'not a folder')
+  await symlink(outside, linked)
+  const some = await spoken(from, work)
+  const none = await spoken(from, work)
+  const backup = await from.host.call('backup/export', {})
+  const changed = saying(backup, {
+    // `..` leads to a folder that exists, and a link leads to one: following either is a folder the person never gave.
+    [String(some.id)]: { grant: { grant: { ...NO_LIMITS, level: 'edit', write: [kept, gone, file, linked, `${sub}/../target`] }, source: 'person' } },
+    [String(none.id)]: { grant: { grant: { ...NO_LIMITS, level: 'edit', write: [gone] }, source: 'person' } },
+  })
+  const to = await start()
+  t.after(() => stop(to))
+  await to.host.call('backup/import', { backup: changed })
+  assert.deepEqual((await viewOf(to, some.id)).grant, { ...NO_LIMITS, level: 'edit', write: [kept] })
+  const body = storedRow(to.stateDir, String(some.id))?.body ?? ''
+  assert.ok(!body.includes(outside) && !body.includes(target), 'what a link or a .. led to was never kept')
+  assert.deepEqual((await viewOf(to, none.id)).grant, { ...NO_LIMITS, level: 'edit', write: [] }, 'a conversation whose folders have all gone may change nowhere, not anywhere')
+})
+
+test('what a restore writes for one conversation is written together: an edge that cannot be written leaves no limit behind, and the two written one after the other keep both', (t) => {
+  const db = openSessionDatabase(':memory:')
+  t.after(() => db.close())
+  const store = new ConversationSegments(db, () => {})
+  const here = { runtime: runtimeId('fake'), sessionId: sessionId('s1') }
+  const above = { runtime: runtimeId('fake'), sessionId: sessionId('above') }
+  const limits: CapabilityGrant = { ...NO_LIMITS, level: 'edit', write: ['/w'] }
+  assert.throws(() => store.restoreLimits(here, { grant: { grant: limits, source: 'person' }, parent: { runtime: {}, sessionId: sessionId('above') } as never }, 1), /cannot be bound/)
+  assert.equal(store.grant(here), null, 'the limit that was written first is rolled back with the edge that failed')
+  store.restoreLimits(here, { grant: { grant: limits, source: 'person' }, parent: above }, 1)
+  assert.deepEqual(store.grant(here), { grant: limits, source: 'person', setAt: 1 })
+  assert.deepEqual(store.parentOf(here.runtime, here.sessionId), above)
+  store.restoreLimits(here, { grant: null, parent: { runtime: runtimeId('fake'), sessionId: sessionId('elsewhere') } }, 2)
+  assert.deepEqual(store.parentOf(here.runtime, here.sessionId), above, 'the first parent stands')
 })

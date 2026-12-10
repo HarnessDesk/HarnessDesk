@@ -96,6 +96,36 @@ export class ConversationSegments {
       .run(at.runtime, at.sessionId, JSON.stringify(grant), source, now)
   }
 
+  /**
+   * Stores a grant for a conversation by meeting it with the one already stored, which is how everything that is written for a
+   * conversation that may have limits of its own is written: with none stored it is stored as it is, and with one stored the two are
+   * met and the row is written only if the meet narrows it. What is written this way can never widen a row, and a row it does not
+   * narrow is left exactly as it is, its source and its time too. A row it does narrow is no longer only what the person set, and is
+   * written `carried`. Says whether a row was written.
+   */
+  meetGrant(at: Address, grant: CapabilityGrant, source: 'person' | 'carried', now = Date.now()): boolean {
+    const own = this.grant(at)
+    if (!own) {
+      this.setGrant(at, grant, source, now)
+      return true
+    }
+    const met = meet(own.grant, grant)
+    if (sameLimits(met, own.grant)) return false
+    this.setGrant(at, met, 'carried', now)
+    return true
+  }
+
+  /**
+   * What a backup brings back of one conversation that is here: the limits it was held to, met with any stored for it, and the
+   * conversation it was recorded under, if it is recorded under none (its first parent stands). Both are written or neither is.
+   */
+  restoreLimits(at: Address, saved: { readonly grant: { readonly grant: CapabilityGrant; readonly source: 'person' | 'carried' } | null; readonly parent: Address | null }, now = Date.now()): void {
+    transaction(this.db, () => {
+      if (saved.grant) this.meetGrant(at, saved.grant.grant, saved.grant.source, now)
+      if (saved.parent) this.noteParent(at, saved.parent)
+    })
+  }
+
   clearGrant(at: Address): boolean {
     return Number(this.db.prepare('DELETE FROM conversation_grants WHERE runtime=? AND id=?').run(at.runtime, at.sessionId).changes) > 0
   }
@@ -137,15 +167,7 @@ export class ConversationSegments {
    */
   forget(runtime: RuntimeId, id: SessionId, carry: readonly CarriedGrant[] = [], now = Date.now()): void {
     transaction(this.db, () => {
-      for (const { at, grant } of carry) {
-        const own = this.grant(at)
-        if (!own) {
-          this.setGrant(at, grant, 'carried', now)
-          continue
-        }
-        const met = meet(own.grant, grant)
-        if (!sameLimits(met, own.grant)) this.setGrant(at, met, 'carried', now)
-      }
+      for (const { at, grant } of carry) this.meetGrant(at, grant, 'carried', now)
       this.db.prepare('DELETE FROM conversation_grants WHERE runtime=? AND id=?').run(runtime, id)
       this.db.prepare('DELETE FROM conversation_parents WHERE (runtime=? AND id=?) OR (parent_runtime=? AND parent_id=?)').run(runtime, id, runtime, id)
     })

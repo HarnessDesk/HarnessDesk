@@ -193,10 +193,11 @@ export interface TranscriptHit {
 
 /**
  * Everything HarnessDesk keeps for itself, as one restorable file: the agent
- * registry, the preferences, and the host's transcripts. Deliberately not in
- * it: credentials, which live in the OS keystore and would not decrypt on
- * another machine anyway — a restore is followed by signing in again — and
- * the agents' own history, which belongs to each agent and never left it.
+ * registry, the preferences, and the host's transcripts, each with the access
+ * limits its conversation was held to. Deliberately not in it: credentials,
+ * which live in the OS keystore and would not decrypt on another machine
+ * anyway — a restore is followed by signing in again — and the agents' own
+ * history, which belongs to each agent and never left it.
  */
 export interface BackupFile {
   readonly kind: 'harnessdesk-backup'
@@ -211,6 +212,14 @@ export interface BackupFile {
     readonly runtime: string
     readonly id: string
     readonly data: unknown
+    /**
+     * The limits the desk stored for this conversation, and whether the person set them or a fork carried them; absent when it was
+     * held to none of its own. Read as untrusted on restore: what cannot be read becomes the narrowest limits there are, and what is
+     * read is only ever met with what the desk holds, never written over it.
+     */
+    readonly grant?: { readonly grant: unknown; readonly source: 'person' | 'carried' }
+    /** The conversation this one was recorded under, which holds it to what that one is held to; absent when it was under none. */
+    readonly parent?: { readonly runtime: string; readonly id: string }
   }[]
   /**
    * This machine's own Agents, as text files relative to each Agent folder.

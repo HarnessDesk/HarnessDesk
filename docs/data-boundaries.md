@@ -474,6 +474,27 @@ never authorize a fresh Goal. One damaged object in an otherwise-good backup
 is refused and counted, never silently dropped from a total that then reads
 as complete.
 
+### A backup carries a conversation's access limits, and a restore only narrows them
+
+A backup carries, with each conversation's transcript, the access limits stored
+for that conversation (what they are, and whether the person set them or a fork
+carried them) and the conversation it was recorded under, so that a restore
+never brings a conversation back held to nothing. A conversation with no limits
+of its own and no parent adds nothing to its entry. They are folders and levels,
+never a credential, and leave the machine only inside the backup file the person
+exports.
+
+A restore reads them as it reads everything else in a backup file, as untrusted.
+Limits that cannot be read are restored as the narrowest there are, never as
+none. A folder they name is kept only if it is still that same real folder on
+this machine: one that is gone, is now a file, is a link or lies under one, or
+is written with `..` is dropped, and a list that empties becomes none rather
+than any. What is kept is met with the limits this desk already holds for the
+conversation, so a restore never widens one, and leaves one it does not narrow
+exactly as it is. A parent is written only for a conversation that has none.
+Nothing is written for a transcript the restore refused. Restoring never widens
+what a conversation may do.
+
 ---
 
 ## Nothing reports home

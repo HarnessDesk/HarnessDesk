@@ -8611,7 +8611,7 @@ export class Host {
       hostVersion: this.options.version ?? '0.1.0',
       agents: this.options.agents?.entries() ?? [],
       preferences: this.#state.state.preferences,
-      transcripts: await this.#transcripts.exportAll(),
+      transcripts: (await this.#transcripts.exportAll()).map((entry) => this.#withLimits(entry)),
       agentFolders: await exportAgentFolders(join(this.#state.directory, 'agents'), (message, details) =>
         this.#logger.warn(message, details),
       ),
@@ -8748,6 +8748,8 @@ export class Host {
         continue
       }
       const outcome = await this.#transcripts.importOne(entry.runtime, entry.id, entry.data)
+      // Straight away, before anything lists or opens the conversation: a conversation is not restored without its limits.
+      if (outcome !== 'refused') this.#restoreLimits(entry)
       if (outcome === 'restored') {
         transcripts.restored += 1
         const restored = await this.#transcripts.readSummary(runtimeId(entry.runtime), makeSessionId(entry.id))
@@ -10532,31 +10534,85 @@ export class Host {
    * Writes onto a fork the limits its source is held to, before `session/fork` hands it back and anything can send it a turn: the
    * grant the source resolves to (what it was opened with, met with its own row and every conversation above it), as a `carried`
    * row the person may clear, and audited as a set is. A source held to no limit leaves the fork exactly as it was, with no row: one
-   * that limits nothing is never written. A source whose chain cannot be read to its top throws and writes nothing, as what lies
-   * above may narrow it and a copy would run wider than it should.
+   * that limits nothing is never written. A source whose chain cannot be read to its top refuses the fork, as what lies above may
+   * narrow it and a copy would run wider than it should; but the agent has made the copy by then, and the host has registered it, so
+   * it is left at the narrowest limits there are, as a `carried` row the person may clear: closed again, it opens as that, never as a
+   * conversation held to nothing.
    *
-   * What is written only ever narrows (`#stillThere`). It is held on the handle the fork has, behind any hold already running there,
-   * without waiting for the agent; the host's runtime has already registered a conversation it created, so the handle is normally
-   * there. A fork with no handle yet is held when it is opened, as any conversation is.
+   * What is written only ever narrows: the folders are only those that are still what they were (`#stillThere`), and a row the copy
+   * already has is met with what is carried, never replaced by it (`meetGrant`). It is held on the handle the fork has, behind any
+   * hold already running there, without waiting for the agent; the host's runtime has already registered a conversation it created,
+   * so the handle is normally there. A fork with no handle yet is held when it is opened, as any conversation is.
    */
   #carryGrant(from: At, to: At): void {
-    const resolution = resolveGrant(this.#grantPort, from)
-    if (resolution.kind === 'pending') throw new Error(UNPLACED_HELPER)
-    if (resolution.kind !== 'grant' || !isNarrowed(resolution.grant)) return
     const target = { runtime: runtimeId(to.runtime), sessionId: makeSessionId(to.sessionId) }
-    this.#sessionIndex.conversations.setGrant(target, this.#stillThere(resolution.grant), 'carried')
-    const cwd = this.registry.get(target.runtime, target.sessionId)?.session.cwd
-    this.#audit.append({ at: Date.now(), runtime: target.runtime, sessionId: String(target.sessionId), ...(cwd ? { cwd } : {}), kind: 'grant/set', detail: 'carried' })
+    const resolution = resolveGrant(this.#grantPort, from)
+    if (resolution.kind === 'pending') {
+      this.#storeCarried(target, UNREADABLE_GRANT)
+      throw new Error(UNPLACED_HELPER)
+    }
+    if (resolution.kind !== 'grant' || !isNarrowed(resolution.grant)) return
+    this.#storeCarried(target, this.#stillThere(resolution.grant))
     void this.#holdStored(target.runtime, target.sessionId).catch((error) => {
       this.#logger.warn('the limits carried onto a fork could not be held on it', { runtime: String(target.runtime), session: String(target.sessionId), error: describeError(error) })
     })
   }
 
+  /** Meets the limits into what the conversation already stores, as a `carried` row; audited as a set is when a row was written, and not when it was left as it was. */
+  #storeCarried(target: { readonly runtime: RuntimeId; readonly sessionId: SessionId }, grant: CapabilityGrant): void {
+    if (!this.#sessionIndex.conversations.meetGrant(target, grant, 'carried')) return
+    const cwd = this.registry.get(target.runtime, target.sessionId)?.session.cwd
+    this.#audit.append({ at: Date.now(), runtime: target.runtime, sessionId: String(target.sessionId), ...(cwd ? { cwd } : {}), kind: 'grant/set', detail: 'carried' })
+  }
+
+  /**
+   * A transcript for a backup, with what the desk stored of its conversation's limits: its own row and the conversation it was
+   * recorded under. A restore that brought a conversation back without them would bring it back held to nothing. A conversation
+   * with neither adds nothing to its entry.
+   */
+  #withLimits(entry: { readonly runtime: string; readonly id: string; readonly data: unknown }): BackupFile['transcripts'][number] {
+    const at = { runtime: runtimeId(entry.runtime), sessionId: makeSessionId(entry.id) }
+    const stored = this.#sessionIndex.conversations.grant(at)
+    const parent = this.#sessionIndex.conversations.parentOf(at.runtime, at.sessionId)
+    return {
+      ...entry,
+      ...(stored ? { grant: { grant: stored.grant, source: stored.source } } : {}),
+      ...(parent ? { parent: { runtime: String(parent.runtime), id: String(parent.sessionId) } } : {}),
+    }
+  }
+
+  /**
+   * Puts back what a backup says its conversation was held to, for a conversation this desk has: one that was restored, or one
+   * already here whose copy was the newer. Never for one the store refused, which is not a conversation here, and a limit stored for
+   * it would stay, making every conversation nobody placed read as pending for as long as it did.
+   *
+   * What the file says is only a file. A grant that does not parse is the narrowest there is, never none, and so is anything
+   * that is not a grant; one that limits nothing is not written. A folder is kept only if it is still the real folder it was saved as
+   * (`#stillThere`): one that is gone, a file, a link, or a path through `..` (which leads to a folder the person never gave) is
+   * dropped, and a list that empties is `[]`, never any. What is kept is met with the limits already stored for the conversation, so a
+   * restore only ever narrows what the desk holds, and the conversation it was recorded under is its first, as any helper's is.
+   */
+  #restoreLimits(entry: BackupFile['transcripts'][number]): void {
+    const record = (value: unknown): Record<string, unknown> | null =>
+      typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : null
+    let grant: { readonly grant: CapabilityGrant; readonly source: 'person' | 'carried' } | null = null
+    if (entry.grant !== undefined) {
+      const saved = record(entry.grant)
+      const kept = this.#stillThere(saved === null ? UNREADABLE_GRANT : parseGrant(saved['grant']) ?? UNREADABLE_GRANT)
+      if (isNarrowed(kept)) grant = { grant: kept, source: saved?.['source'] === 'person' ? 'person' : 'carried' }
+    }
+    const above = record(entry.parent)
+    const parent = above !== null && typeof above['runtime'] === 'string' && typeof above['id'] === 'string'
+      ? { runtime: runtimeId(above['runtime']), sessionId: makeSessionId(above['id']) } : null
+    if (grant === null && parent === null) return
+    this.#sessionIndex.conversations.restoreLimits({ runtime: runtimeId(entry.runtime), sessionId: makeSessionId(entry.id) }, { grant, parent })
+  }
+
   /**
    * The grant with only the folders that are still the real folders they were stored as. One that is gone, is no longer a folder, or
    * leads somewhere else now (it is a link, or lies under one) is left out: kept as it was written it would name what is no longer
-   * there, and followed to where it leads it would give a copy a folder its source was never given. A list only ever shrinks, to
-   * none at all if it must, which is a conversation that may change nowhere, not one that may change anywhere.
+   * there, and followed to where it leads it would give a copy (or a restored conversation) a folder it was never given. A list only
+   * ever shrinks, to none at all if it must, which is a conversation that may change nowhere, not one that may change anywhere.
    */
   #stillThere(grant: CapabilityGrant): CapabilityGrant {
     if (grant.write === 'any') return grant
