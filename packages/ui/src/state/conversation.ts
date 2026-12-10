@@ -12,6 +12,16 @@ export const activeSegmentKey = (lineages: AppSnapshot['conversationLineages'], 
   return segment ? segmentKey(segment) : key
 }
 
+/**
+ * Whether the conversation holds a folder besides its working folder that a caller asked for. The host is the one that
+ * says which of them it gave the conversation itself (`projectRoots`, for the repositories linked into its project), and
+ * those do not stop a switch; any other, and every folder when the host has not said, does.
+ */
+const holdsRequestedRoots = (session: Session): boolean => {
+  const given = session.settings?.projectRoots
+  return Boolean(session.settings?.workspaceRoots?.some(path => path !== session.cwd && !given?.includes(path)))
+}
+
 export const canSwitchConversation = (snapshot: AppSnapshot, session: Session): boolean => {
   const key = sessionKey(session.runtime, session.id)
   // A failed turn leaves the status at `error`, and that is exactly when a
@@ -19,7 +29,7 @@ export const canSwitchConversation = (snapshot: AppSnapshot, session: Session): 
   const resting = session.status.type === 'error' || session.status.type === 'idle' && !session.status.subagentsRunning
   return resting && !isBusy(session) &&
     !session.archived && !session.deskCopy && !session.historyPending && session.itemsLoaded &&
-    !session.settings?.agent && !session.settings?.ceiling && !session.settings?.workspaceRoots?.some(path => path !== session.cwd) &&
+    !session.settings?.agent && !session.settings?.ceiling && !holdsRequestedRoots(session) &&
     (!session.goal || session.goal.status === 'complete') &&
     !snapshot.switchingConversations.has(key) && !snapshot.loadingSessions.has(key) &&
     activeSegmentKey(snapshot.conversationLineages, key) === key &&

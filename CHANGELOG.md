@@ -7,6 +7,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **A folder holding several repositories opens as one project.** Changes shows each repository, Commit all commits each repository in turn with one message, and a conversation there can work across all of them.
 - **A diff shows a dash that is not a hyphen.** An em dash, en dash, minus sign or non-breaking space looks like a hyphen or a space in the diff's monospace font, so a change between them seemed not to happen. Such a character is now outlined in the diff, and its hover names it, for example **Em dash (U+2014), not a hyphen**.
 - **Switching agent is easier to find.** In a conversation the agent menu groups its choices under **Switch agent**: **Start fresh with**, **Switch this chat to** and **Bring this chat’s work to**. The agent chip under a running conversation keeps the agent's name at the widths where it used to shrink to an icon; the permission and mode chips fold first.
 - **Conversations with the same name are told apart.** When two conversations in one project end up with the same title, the later one shows **(2)** after it in the sidebar, the next **(3)**, and so on.

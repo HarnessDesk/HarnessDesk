@@ -26,6 +26,7 @@ import {
 
 import { createChatFolder, rememberChatFolder } from '../chats.js'
 import * as gitOps from '../git-ops.js'
+import { projectRootsWith } from '../project-repositories.js'
 import { resumeSeatSession } from '../session-resume.js'
 import { OpenUnavailableError } from '../open-coordinator.js'
 import { laneEnvironmentFor } from '../goals/lane-environment.js'
@@ -197,11 +198,17 @@ export async function createConversation(ctx: HostContext, params: HostParams<'s
     await ctx.runtimes.ensureStarted(runtime)
     // An explicit start can wait for the disk longer than the passive folder status shown in a menu.
     const cwd = await workspaceActionPath(rest.cwd ?? allocated!, params.expectedFolder, CONFINE_DEADLINE_MS)
+    // Asked only now that the runtime has started: one that is not up yet reports no capabilities.
+    const derived = runtime.info.capabilities.workspaceRoots ? await projectRootsWith(ctx.state, path => ctx.workspaces.realPath(path), cwd, rest.workspaceRoots) : undefined
     // A person's own chat is never offered the Flow seat's ask_agent tool.
-    const options: SessionOptions = { ...rest, cwd, ...(route ? { route } : {}), withheldTools: ['ask_agent'] }
+    const options: SessionOptions = { ...rest, cwd, ...(derived?.roots ? { workspaceRoots: derived.roots } : {}), ...(route ? { route } : {}), withheldTools: ['ask_agent'] }
     const environment = laneEnvironmentFor(runtime, ctx.laneEnvironment.forCheckout(cwd))
     effectStarted?.()
-    live = await runtime.createSession({ ...options, ...(environment ? { environment } : {}) })
+    const request: SessionOptions = { ...options, ...(environment ? { environment } : {}) }
+    // Which of its folders the project gave is settled here, once: the creation is judged by this and not by reading the
+    // project's links again, which a moment's silence from the disk would turn against the conversation for good.
+    if (derived) ctx.sessions.noteProjectRoots(request, derived.project)
+    live = await runtime.createSession(request)
   } catch (error) {
     // Never remove a caller's folder or files a runtime managed to write.
     if (allocated) await rmdir(allocated).catch(() => {})

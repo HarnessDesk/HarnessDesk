@@ -583,3 +583,51 @@ it('keeps a conversation whose own worktree was removed under its project, while
   expect(titles()).not.toContain('branch forgotten')
   expect(goneLine()?.textContent).toContain('1 folder is gone')
 })
+
+// ------------------------------------------------------------ linked repositories
+
+const repositories = (anchor: string, members: readonly string[]) => ({
+  anchor, kind: 'folder', decided: members.length > 0, found: [],
+  members: members.map(path => ({ path, folder: path.split('/').at(-1)! })),
+})
+const heading = (project: string): HTMLElement =>
+  container.querySelector<HTMLElement>(`[data-project-root="${project}"] [data-left-row]`)!
+
+it('says how many repositories a project links on its own heading, and says nothing for a project that links one or none', async () => {
+  const OTHER = '/acme/other', SOLO = '/acme/solo'
+  const request = vi.fn(async (method: string, params: { root: string }) => {
+    if (method !== 'workspace/repositories/read') throw new Error(`unexpected ${method}`)
+    return params.root === WIDGETS ? repositories(WIDGETS, ['/acme/web', '/acme/api'])
+      : params.root === SOLO ? repositories(SOLO, ['/acme/solo']) : repositories(OTHER, [])
+  })
+  mount([
+    row('a', WIDGETS),
+    row('b', OTHER, { repo: at(OTHER, 'github.com/acme/other') }),
+    row('c', SOLO, { repo: at(SOLO, 'github.com/acme/solo') }),
+  ], { listPrefs: { ...emptySnapshot().listPrefs, othersOpen: true } }, {}, { transport: { request } } as unknown as Partial<AppStore>)
+  await act(async () => {})
+  // The heading counts the linked ones; it has no use for a search of the folder, which is the host's walk of every child.
+  expect(request).toHaveBeenCalledWith('workspace/repositories/read', { root: WIDGETS, discover: false })
+  expect(request).toHaveBeenCalledWith('workspace/repositories/read', { root: OTHER, discover: false })
+  expect(request.mock.calls.every(([, params]) => (params as { discover?: boolean }).discover === false)).toBe(true)
+  const chip = heading(WIDGETS).querySelector('[data-slot="chip"]')
+  expect(chip?.textContent).toBe('2 repos')
+  // A sidebar state is a word in fact ink, not a pill beside the name.
+  expect(chip?.getAttribute('data-variant')).toBe('quiet')
+  // On the name's own line, inside the button, not a line beneath it and not the trailing slot.
+  expect(chip?.closest('[data-slot="sidebar-menu-label"]')).not.toBeNull()
+  expect(heading(WIDGETS).querySelector('[data-left-trailing]')?.contains(chip!)).toBe(false)
+  expect(heading(OTHER).querySelector('[data-slot="chip"]')).toBeNull()
+  expect(heading(SOLO).querySelector('[data-slot="chip"]')).toBeNull()
+  expect(heading(WIDGETS).querySelector('button')!.getAttribute('aria-label')).toBe('widgets')
+  expect(projects()).toContain('widgets')
+})
+
+it('draws the same heading when the host cannot say which repositories a project links', async () => {
+  const request = vi.fn(async () => { throw new Error('This folder is not open.') })
+  mount([row('a', WIDGETS)], {}, {}, { transport: { request } } as unknown as Partial<AppStore>)
+  await act(async () => {})
+  expect(request).toHaveBeenCalledWith('workspace/repositories/read', { root: WIDGETS, discover: false })
+  expect(heading(WIDGETS).querySelector('[data-slot="chip"]')).toBeNull()
+  expect(projects()).toEqual(['widgets'])
+})

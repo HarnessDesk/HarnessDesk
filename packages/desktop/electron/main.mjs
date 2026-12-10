@@ -137,11 +137,13 @@ const primaryInstance = attachAppProtocol({ app, currentWindow: () => mainWindow
 // Draft text only: the renderer puts it in a new chat's composer, unsent.
 ipcMain.handle('harnessdesk:prompt-link-take', event => promptLinks.take(event.sender))
 
-const pickDirectory = async () => {
+/** The native folder dialog. Asked for nothing, it is the one that opens a project; the options re-word it for another choice. */
+const pickDirectory = async ({ start, title = 'Choose a project folder', buttonLabel = 'Open' } = {}) => {
   const result = await dialog.showOpenDialog(mainWindow ?? undefined, {
-    title: 'Choose a project folder',
+    ...(start ? { defaultPath: start } : {}),
+    title,
     properties: ['openDirectory', 'createDirectory'],
-    buttonLabel: 'Open',
+    buttonLabel,
   })
   return result.canceled ? null : (result.filePaths[0] ?? null)
 }

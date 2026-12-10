@@ -100,3 +100,38 @@ it.each([
     expect(chips.includes('Location unknown')).toBe(location === 'unknown')
   } finally { await act(async () => root.unmount()); host.remove() }
 })
+
+it('does not call an edit in a folder the conversation was given outside, and still does for one it was not', async () => {
+  const host = document.createElement('div'); document.body.append(host); const root = createRoot(host)
+  const key = sessionKey('fixture', 'given')
+  const diff = [
+    'diff --git a/src/a.ts b/src/a.ts', '@@ -1 +1 @@', '-a', '+b',
+    // A repository the project links from beside its own folder: the host gave it to the conversation.
+    'diff --git a//work/lib/src/x.ts b//work/lib/src/x.ts', '@@ -1 +1 @@', '-a', '+b',
+    'diff --git a//tmp/check.js b//tmp/check.js', '@@ -1 +1 @@', '-a', '+b',
+  ].join('\n')
+  const session = (workspaceRoots: readonly string[]) => ({
+    cwd: '/work/app',
+    status: { type: 'idle' },
+    settings: { cwd: '/work/app', workspaceRoots },
+    turns: [{ id: turnId('one'), status: 'completed', items: [], diff }],
+  }) as unknown as Session
+  let snapshot = { ...emptySnapshot(), activeSessionKey: key, sessions: new Map([[key, session(['/work/app', '/work/lib'])]]), workspace: { path: '/work/app', name: 'app', lastOpenedAt: 1 } } as AppSnapshot
+  const listeners = new Set<() => void>()
+  const store = { subscribe: (fn: () => void) => { listeners.add(fn); return () => listeners.delete(fn) }, getSnapshot: () => snapshot, notice: vi.fn(), transport: { request: vi.fn(async (method: string) => method === 'git/status' ? { root: '/work/app', branch: 'main', ahead: 0, behind: 0, files: [{ path: 'a.ts', status: 'modified', staged: false }] } : { diff: '' }) } } as unknown as AppStore
+  try {
+    await act(async () => root.render(<StoreProvider store={store}><PaneProvider scope={{ paneId: 'owner', view: { kind: 'conversation', session: key }, sessionKey: key }}><ChangesView /></PaneProvider></StoreProvider>))
+    const summary = () => [...host.querySelectorAll('[data-slot="inspector-group"]')].find(el => el.textContent?.includes('This turn'))!
+    expect(summary().textContent).toContain('This turn · 3 files')
+    // Only the file in /tmp is outside what the conversation was given.
+    expect(summary().textContent).toContain('1 outside')
+    expect([...host.querySelectorAll('[data-slot="chip"]')].filter(el => el.textContent === 'Outside')).toHaveLength(2)
+    // The same turn in a conversation that was not given the folder: it is outside, as it always was.
+    await act(async () => { snapshot = { ...snapshot, sessions: new Map([[key, session(['/work/app'])]]) }; listeners.forEach(fn => fn()) })
+    expect(summary().textContent).toContain('2 outside')
+    expect([...host.querySelectorAll('[data-slot="chip"]')].filter(el => el.textContent === 'Outside')).toHaveLength(4)
+    // And one whose host has not said what it holds.
+    await act(async () => { snapshot = { ...snapshot, sessions: new Map([[key, { ...session(['/work/app']), settings: undefined } as unknown as Session]]) }; listeners.forEach(fn => fn()) })
+    expect(summary().textContent).toContain('2 outside')
+  } finally { await act(async () => root.unmount()); host.remove() }
+})

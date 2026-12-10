@@ -77,13 +77,19 @@ const lexicalAbsolute = (input: string): string | null => {
   return prefix + parts.join('/')
 }
 
+/**
+ * The absolute folders a reported path may sit in without being outside: those opened as workspaces, each
+ * conversation's own folder, and `heldRoots`, the folders the displayed conversation was given beyond its own, such as
+ * a repository its project links from beside the project's folder.
+ */
 export const knownOpenRoots = (
   workspaces: readonly { readonly path: string }[],
   workspace: { readonly path: string } | null,
   sessionCwds: Iterable<string>,
   displayedCwd: string | null | undefined,
+  heldRoots: Iterable<string> = [],
 ): string[] => {
-  const candidates = [...workspaces.map(entry => entry.path), ...(workspace ? [workspace.path] : []), ...sessionCwds, ...(displayedCwd ? [displayedCwd] : [])]
+  const candidates = [...workspaces.map(entry => entry.path), ...(workspace ? [workspace.path] : []), ...sessionCwds, ...(displayedCwd ? [displayedCwd] : []), ...heldRoots]
   return candidates.flatMap(path => { const normalized = lexicalAbsolute(path); return normalized === null ? [] : [normalized] })
 }
 

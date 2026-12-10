@@ -83,7 +83,11 @@ it('refreshes folder facts from room events and list reloads without extra reque
   await paint()
   expect(store.getSnapshot().foldersGone.has(gone)).toBe(true)
   expect(store.getSnapshot().goals.size).toBe(views.length)
-  expect(vi.mocked(store.transport.request).mock.calls.every(([method]) => method === 'goal/list')).toBe(true)
+  // A project's heading asks which repositories it links, once, when it is drawn; that is the only thing besides the reload.
+  const calls = vi.mocked(store.transport.request).mock.calls as unknown as readonly (readonly [HostMethodName, { root?: string }?])[]
+  const linked = calls.filter(([method]) => method === 'workspace/repositories/read').map(([, params]) => params?.root)
+  expect(new Set(linked).size).toBe(linked.length)
+  expect(calls.every(([method]) => method === 'goal/list' || method === 'workspace/repositories/read')).toBe(true)
 })
 
 it('keeps a gone alias out of an existing project even when recent folders remember its resolved path', async () => {

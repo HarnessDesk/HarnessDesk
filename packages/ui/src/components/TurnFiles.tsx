@@ -46,8 +46,10 @@ export const TurnFiles = ({ turn, changes, root }: { turn: Turn; changes: readon
   // A workspace refresh invalidates Git evidence even when this turn's
   // checkout is not the open folder (or is absent from the recent list).
   const workspaces = useSelect((snapshot) => snapshot.workspaces)
+  // The folders this conversation was given beyond its own count too: an edit in a repository its project links is the
+  // work it was sent to do, not a stray one.
   const openRoots = useSnapshotSelector(
-    snapshot => knownOpenRoots(snapshot.workspaces, snapshot.workspace, [...snapshot.sessions.values()].map(session => session.cwd), null),
+    snapshot => knownOpenRoots(snapshot.workspaces, snapshot.workspace, [...snapshot.sessions.values()].map(session => session.cwd), null, key ? snapshot.sessions.get(key)?.settings?.workspaceRoots : undefined),
     (a, b) => a.length === b.length && a.every((value, index) => value === b[index]),
   )
   const roots = knownOpenRoots([], null, openRoots, root)

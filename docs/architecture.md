@@ -437,6 +437,50 @@ sample.
   named it before a listing, inventory or destination uses it. Worktree
   listings use NUL delimiters; individual path probes remove only Git's final
   newline, so whitespace in a checkout's name stays part of its identity.
+- **Project repositories** (`project-repositories.ts`, `roots-judge.ts`) — a
+  folder that holds several git repositories can be one project. Discovery
+  reads the filesystem only: it never runs git, never reads a remote and never
+  follows a `.git` file, so a worktree or a submodule is not a member. It looks
+  at a folder's direct children and one level inside a child that is not itself
+  a repository, skips hidden folders and `node_modules`, and stops at 64. What
+  the person chose is the preference `projectRepositories`, keyed by the
+  anchor's real path, `{ members }`, each member stored as a real path;
+  `decided` is whether an answer was ever saved, an empty one included, and a
+  folder that is itself a repository has no members. The wire is
+  `workspace/repositories/read` (with `discover: false`, only what is saved, no
+  walk), `set`, and `pick`, a folder dialog that opens nothing. A linked
+  member is an open root of the host only while its anchor project is open or
+  remembered, and only while it is still the repository that was linked, so a
+  link saved under one repository vouches for nothing else. A conversation in
+  the project is given the members as `SessionSettings.workspaceRoots`, and
+  `RootsJudge` attests which of them the host itself gave
+  (`SessionSettings.projectRoots`), so that a reopen or a branch takes back
+  only what the host gave ([why](decisions.md#a-conversation-in-a-project-carries-its-linked-repositories-and-the-host-takes-back-only-what-it-gave--2026-12-08)).
+  An agent is handed them only when `RuntimeCapabilities.workspaceRoots` says
+  it takes extra folders, and each adapter maps that its own way: the Codex
+  adapter sends `runtimeWorkspaceRoots` on create, resume and fork; the ACP
+  adapter sends `additionalDirectories` on new, load, resume and fork, to an
+  agent that declared `sessionCapabilities.additionalDirectories` and to no
+  other. ACP says what that list is: "When omitted or empty, no additional roots
+  are activated. When non-empty, this is the complete resulting additional-root
+  list for the loaded session." So the adapter never leaves it out for such an
+  agent, sending `[]` where there are none, and an agent that says it holds only
+  the folders it is told (`workspaceRootsOnlyTold`) is told the complete list at
+  every read, reopen and branch, by the host (`Host#withProjectRoots`): the
+  links of the conversation's project with the folders a person kept, or, for a
+  Seat's, a Team's or a conversation a caller asked folders for, what the host
+  knows it holds, which is its working folder alone once the host has restarted
+  (fewer folders, never more). A conversation restricted for another reason (a
+  route, a ceiling, an ephemeral run) is not one a caller asked folders for, and
+  is told its project's links as any is. A window's read and the resume that follows it name the same list,
+  so the resume takes the read's handle over and the conversation is loaded
+  once; a list that differs loads it again. The handle reports only what the
+  agent was last sent, so the settings a window reads, the switch check and the
+  check on the first message after a switch see the folders the agent holds, with
+  `projectRoots` still the host's own judgement of exactly those. The Cursor
+  bridge advertises the capability and passes `--add-dir` for each directory a
+  load, resume or new session names, and none where it names none: it keeps
+  nothing of an earlier open.
 - **Terminals** — PTYs that survive a client reload, with scrollback.
 - **Team rooms and shared boards** ([multi-agent.md](multi-agent.md)) — multi-agent
   coordination in `team/`: shared intent boards, non-overlapping file claim

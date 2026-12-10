@@ -940,6 +940,22 @@ export interface ProjectCommandsRead extends ProjectCommands {
   readonly installFirst?: string
 }
 
+/** A repository the person linked into a multi-repository project. `folder` is its name relative to the anchor, unique in the project. */
+export interface ProjectRepository { readonly path: string; readonly folder: string }
+
+/** A repository discovery saw under the anchor; `branch` is read from `.git/HEAD`, null when detached or unreadable. */
+export interface FoundRepository { readonly path: string; readonly folder: string; readonly branch: string | null }
+
+/** The repositories of one project folder, and whether the person has answered the first-open question. */
+export interface ProjectRepositories {
+  readonly anchor: string
+  /** 'repository' when the anchor itself is a git repository; members are then always empty. */
+  readonly kind: 'folder' | 'repository'
+  readonly members: readonly ProjectRepository[]
+  readonly found: readonly FoundRepository[]
+  readonly decided: boolean
+}
+
 export interface HostMethods {
   'account/status': { params: Record<string, never>; result: HarnessDeskAccountStatus }
   'account/signIn': { params: Record<string, never>; result: HarnessDeskAccountStatus }
@@ -2137,6 +2153,19 @@ export interface HostMethods {
   'workspace/commands/read': { params: { readonly root: string }; result: ProjectCommandsRead }
   /** Saves the project's commands. A field left out keeps its saved value, so a caller saving one cannot undo a newer edit of the other. */
   'workspace/commands/set': { params: { readonly root: string; readonly run?: string | null; readonly setup?: string | null }; result: ProjectCommands }
+  /**
+   * The repositories inside a project folder, and the ones the person linked. `discover: false` is for a reader that
+   * only counts the linked ones (the sidebar's heading): the host then walks no folder and answers `found: []`.
+   */
+  'workspace/repositories/read': { params: { readonly root: string; readonly discover?: boolean }; result: ProjectRepositories }
+  /** Replace the linked repositories; an empty list records "Not now". */
+  'workspace/repositories/set': { params: { readonly root: string; readonly paths: readonly string[] }; result: ProjectRepositories }
+  /**
+   * The native folder dialog, opened in the project folder `root`, to choose a repository to link. It answers where the
+   * chosen folder really is, or null when the person cancelled, and opens nothing: unlike `workspace/pick` the folder
+   * is not added to the opened workspaces, and the host's workspace and its plugins' scope stay where they were.
+   */
+  'workspace/repositories/pick': { params: { readonly root: string }; result: { readonly path: string } | null }
   'workspace/open': { params: { readonly path: string; readonly expectedFolder?: WorkspaceFolderBinding }; result: WorkspaceEntry }
   'workspace/pick': { params: Record<string, never>; result: WorkspaceEntry | null }
   /** Removes a folder from the opened-workspaces list. The folder itself is untouched. */

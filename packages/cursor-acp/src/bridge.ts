@@ -16,7 +16,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { basename, join, resolve } from 'node:path'
+import { basename, isAbsolute, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import type { Readable, Writable } from 'node:stream'
 import { stripVTControlCharacters } from 'node:util'
@@ -602,6 +602,18 @@ const briefingOf = (params: Record<string, unknown>): string | null => {
   return typeof text === 'string' && text.trim() !== '' ? text.trim() : null
 }
 
+/**
+ * The extra folders a client names for a conversation, as the CLI is given
+ * them: absolute, distinct, and never the conversation's own folder. Whatever
+ * else arrives — a relative path, which the CLI would read against a folder
+ * the client never meant, a flag-shaped string, a value that is no string at
+ * all — is dropped.
+ */
+const extraDirectories = (cwd: string, value: unknown): string[] =>
+  Array.isArray(value)
+    ? [...new Set(value.filter((entry): entry is string => typeof entry === 'string' && isAbsolute(entry) && !entry.includes('\0') && entry !== cwd))]
+    : []
+
 const readIndex = (): StoredSession[] => {
   try {
     const parsed = JSON.parse(readFileSync(join(stateDir(), 'sessions.json'), 'utf8')) as {
@@ -901,6 +913,12 @@ interface Session {
   readonly chatId: string
   readonly cwd: string
   readonly environment?: Readonly<Record<string, string>>
+  /**
+   * The other folders the conversation works across, each handed to the CLI
+   * as `--add-dir` on every turn. Set when the conversation is opened and
+   * never changed after: a client that wants others opens it again.
+   */
+  readonly additionalDirectories: readonly string[]
   modeId: string
   /** The resolved concrete catalog id ('auto' when the family is auto). */
   modelId: string
@@ -1038,7 +1056,9 @@ export class CursorAcpBridge {
           protocolVersion: PROTOCOL_VERSION,
           agentCapabilities: {
             loadSession: true,
-            sessionCapabilities: { list: {}, resume: {}, close: {} },
+            // `additionalDirectories`: a conversation may be opened with folders
+            // beyond its own, which reach the CLI as `--add-dir`.
+            sessionCapabilities: { list: {}, resume: {}, close: {}, additionalDirectories: {} },
             // Images: cursor-agent has no image flag, but it reads an image
             // file the prompt names with `@path` — so each image block is
             // written to disk and referenced. See #textOf.
@@ -1343,12 +1363,14 @@ export class CursorAcpBridge {
     pluginDir: string | null = null,
     briefing: string | null = null,
     environment?: Readonly<Record<string, string>>,
+    additionalDirectories: readonly string[] = [],
   ): Promise<unknown> {
     const families = await this.#families()
     const session: Session = {
       chatId,
       cwd,
       ...(environment ? { environment: laneEnvironmentOf(environment) } : {}),
+      additionalDirectories,
       modeId: modeId ?? 'default',
       modelId: 'auto',
       familyId: 'auto',
@@ -1449,6 +1471,7 @@ export class CursorAcpBridge {
       servers ? writeToolPlugin(chatId, servers) : null,
       briefingOf(params),
       environmentIn(params['_meta']),
+      extraDirectories(cwd, params['additionalDirectories']),
     )
   }
 
@@ -1487,6 +1510,13 @@ export class CursorAcpBridge {
         { code: -32602 },
       )
     }
+    // ACP says what the list of a load is: "When omitted or empty, no additional
+    // roots are activated. When non-empty, this is the complete resulting
+    // additional-root list for the loaded session." So the folders are the ones
+    // this open names and no others: none where it names none, however the chat
+    // was opened before, which is how a client takes them all back. Nothing is
+    // kept of an earlier open.
+    const additionalDirectories = extraDirectories(cwd, params['additionalDirectories'])
     return this.#openSession(
       sessionId,
       cwd,
@@ -1494,6 +1524,7 @@ export class CursorAcpBridge {
       servers ? writeToolPlugin(sessionId, servers) : null,
       briefingOf(params),
       environmentIn(params['_meta']) ?? indexed?.environment,
+      additionalDirectories,
     )
   }
 
@@ -1793,6 +1824,10 @@ export class CursorAcpBridge {
         // CLI's per-server approval prompt, and the only server in this
         // directory is the one HarnessDesk itself offered.
         ...(session.pluginDir ? ['--plugin-dir', session.pluginDir, '--approve-mcps'] : []),
+        // The folders beyond its own the conversation works across: one flag
+        // and one argument each, never through a shell. They stay among the
+        // flags — after the terminator below they would be part of the prompt.
+        ...session.additionalDirectories.flatMap((directory) => ['--add-dir', directory]),
         '--', // a prompt that begins with `-` must stay a prompt
         // The client's briefing rides ahead of the first prompt only; the chat
         // remembers it from there. Marked briefed only once a turn has run

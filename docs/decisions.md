@@ -7363,6 +7363,186 @@ dialog has taken it. The sitting's "Escape left Settings while a dropdown was op
 select, whose macOS menu is drawn by the system, so a page screenshot never shows it and a key sent through the debugger
 bypasses it. A person's Escape closes that menu first.
 
+## A conversation in a project carries its linked repositories, and the host takes back only what it gave — 2026-12-08
+
+An agent that takes extra folders (`capabilities.workspaceRoots`) is told, after
+its own folder, the caller's and then the repositories its project links outside
+it; one that does not is told nothing. The host judges which of the folders the
+agent reports it gave (`projectRoots`).
+
+Two kinds of agent take them, and they differ in what an open that names no
+folders does. One that keeps what it was given (a Codex thread) goes on holding
+it. One that holds only the folders it is told
+(`capabilities.workspaceRootsOnlyTold`, which the ACP adapter says of any agent
+that takes a list, the Cursor bridge among them) does not, and ACP says so of
+`session/load` and `session/resume`, and of `session/fork` in the same words:
+"When omitted or empty, no additional roots are activated. When non-empty, this
+is the complete resulting additional-root list for the loaded session."
+
+So for such an agent the rule is one sentence: **the host states the complete
+list at every open, and a list is never left out.** A read of a conversation,
+which loads it where there is no other way to read one, the resume that follows,
+and a branch, with the load of the conversation it is made from, each carry the
+complete list, `[]` where the conversation holds nothing beyond its working
+folder. Leaving a conversation as it is is not something such an agent can be
+asked, so the host does not try: it says what the conversation holds, every
+time. The adapter sends what the host states and, for an agent that declared
+`sessionCapabilities.additionalDirectories`, `[]` where it states none, never an
+omitted field; an agent that did not declare it is sent nothing.
+
+What the list is:
+
+- **An ordinary conversation, and one that is restricted for a reason that says
+  nothing of its folders** (started under a route, as an ephemeral run, with a
+  ceiling, attachments, runtime servers or an environment): the links its project
+  has now, read as a creation reads them, with the folders it holds that a person
+  kept (not one the host remembers giving, and not one the project still links).
+  A repository unlinked since is taken back by leaving it out, and one linked
+  since is given. Such a conversation was given its project's links when it was
+  created, as any is, so the project is the one to say them again: it is
+  restricted so that another agent is not handed what carries the option, and
+  that says nothing of whose its folders are.
+- **A Seat, or a conversation of a Team, and one a caller asked folders for:**
+  what the host knows it holds, which is what its agent was last told, as its
+  handle reports it. A caller asks for folders by naming some beyond what the
+  project links, when it starts a conversation, reopens one or branches one;
+  naming the working folder alone, or exactly the project's links, asks for
+  nothing, so the project's links go on being the project's to give and to take
+  back. The project says nothing of what a caller or a Team chose, so the host
+  gives such a conversation nothing and takes nothing from it. A branch of one a
+  caller asked folders for is one too, since it holds what its source held; a
+  branch of a conversation that is restricted for another reason is restricted
+  as it is, and is not.
+- **Folders a caller names** when it reopens or branches a conversation are the
+  list, as they came, and nothing is added to them.
+- **A branch** is told its own list, as a new conversation is, and the load of
+  its source, where the source is not open, the source's: they are not the same
+  when the branch is made in another folder.
+- **What cannot be read:** where the project's links have not been read to the
+  end, because a volume does not answer in time, what could be read is told with
+  everything the conversation held, so that nothing is taken for what the disk
+  would not say. The conversation still opens.
+
+A window opens a conversation by reading it and then resuming it. The read loads
+it with the list, so the agent holds the folders from that first load. The
+resume that would state the same list, in any order, takes the read's handle
+over, so that opening a conversation is one load. A resume that would state
+another, a repository linked or unlinked between the two, lets the handle go
+while it is idle and loads the conversation again with the list it names, which
+replaces the read's. A second window open reads and states again, and is one
+load as well. A conversation the host holds open is not loaded again to be
+branched.
+
+The handle an agent's open answers with reports what the agent was last sent,
+and nothing it was not: the working folder, then each of the others once. So the
+settings a window reads, the check that decides whether another agent can take
+the conversation over, and the check on the first message of a conversation
+another agent took over, which holds the agent to the folders the switch showed
+to be the project's, say only folders the agent holds. Which of them the host
+gave stays its judgement of exactly those folders (`projectRoots`), and a folder
+the handle names is not the project's until that judgement says so.
+
+What the host cannot tell is bounded by one rule, **fewer folders, never more.**
+It saves nothing of what an agent was told except whether a caller asked for
+folders, which is a mark of its own and not the restricted one: a conversation is
+restricted for a route, a ceiling, attachments, runtime servers, an environment
+and an ephemeral run as well, and none of them says whose its folders are. So
+after a host restart:
+
+- an ordinary conversation, and one restricted for one of those other reasons, is
+  told what its project links, which is what it was given. A folder a person kept
+  beyond that is not told, since nothing holds it now: a narrowing the person
+  undoes by adding the folder again;
+- a Seat's, a Team's or a conversation a caller asked folders for is told its
+  working folder alone. The host has no word of what it held, and the project's
+  links are not its to give. It holds the folder alone until it is given others;
+- where the project cannot be read to the end, only what could be read of it is
+  told, since nothing is known of what the conversation held to add to it. Where
+  the mark itself cannot be read, no list is stated, which such an agent reads as
+  none: fewer folders, never more.
+
+A conversation saved before the mark existed (an index older than schema 15)
+carries a restriction that cannot say why it was written, so each one is read as
+one a caller asked folders for (the fail-closed reading), because the other would
+give it the project's links on the strength of a guess. So an old route
+conversation is treated as caller-asked: whichever kind of agent holds it, it is
+given no links until a caller names its folders again, and a person who wants it
+to follow its project starts a new conversation, which is marked for what it is.
+An agent that holds only what it is told is told its working folder alone, as it
+was then; one that keeps what it was given is left as it is when it is opened
+again.
+
+A repository that holds the project's own folder, a home folder of dotfiles or a
+monorepo the project is one folder of, is refused when the link is saved. It lies
+outside the working folder, so an agent would be given all of it as a folder of
+its own, which is far more than the repository beside the project that linking
+one means. Reading repeats the refusal: a link already saved, as a backup or a
+version from before the refusal can carry, to a repository that holds the
+project's own folder is left out of what the agent is told, as a link that no
+longer leads to the repository that was linked is. It is the project's folder,
+resolved to where it really is, that the link is compared with, as when it is
+saved, and not the conversation's: a conversation working inside a linked
+repository (`web/src`, say, of a project that links `web`) is still given that
+repository, which holds its working folder and is not the project.
+
+An agent that keeps what it was given is handled as it was. A read of a
+conversation names no folders, since a thread is read without being opened. A
+reopen or a branch states the links as they stand now with the folders the agent
+holds that the host did not give; a list it is not sent leaves what it holds,
+which is what such an agent does with none, so where the host has nothing to
+state the agent is left as it is. A Seat's, a Team's and a conversation a caller
+asked folders for is reopened with nothing given and nothing taken, and a branch
+of one a caller asked folders for is told the links alone where there are any.
+One restricted for another reason (a route, a ceiling, attachments, runtime
+servers, an environment, an ephemeral run) says nothing of its folders and is
+ordinary here, as it is for an agent that holds only what it is told: it was
+given its project's links when it was created, so one linked since is given to it
+and one unlinked since is taken back, and a folder a person added stays, since
+the host takes back only what it gave.
+
+Where the project links none now, such an agent would keep every repository ever
+given it, so it is told what it holds less what the host gave: a link saved
+under any project whose links were ever decided, open or closed, or a folder
+the host remembers giving this conversation (`rootsGiven`), by spelling, then
+by where it leads. A folder the disk will not place, or one not spelled
+absolutely, stays; nothing is sent unless something is taken away. A link that
+does not answer in time is left out of what the agent is told, and nothing is
+taken back for it.
+
+What it cannot tell, for such an agent:
+
+- **After a restart** it knows neither what the agent holds nor what it gave.
+  With links, the first reopen states the derivation alone, so an agent that
+  replaces its folders drops the ones the person added (a narrowing). With none,
+  it takes nothing from a thread: from the second reopen a saved link goes, and
+  a repository unlinked before the restart, saved nowhere, stays. That is the
+  limit for an agent that may hold folders the person added through its own
+  settings, which the host cannot tell from the ones it gave (Codex), and it is
+  unchanged.
+- **A folder it gave, added back by hand,** goes at the next reopen, and **one
+  unlinked before its first judgement** stays. **What the agent holds** is what
+  it last said to the host.
+
+The Cursor bridge follows the same sentence. A load or resume that names folders
+runs the CLI with one `--add-dir` for each, and one that names none runs it with
+none, however the chat was opened before. It keeps nothing of an earlier open: a
+list the index once held for a chat is not read.
+
+Three things from the first version of this rule are gone, because each rested on
+an agent holding what it was told across a load that names none, which ACP says
+it does not: the rule that a missing list leaves an ACP agent as it is, the
+host's memory of the list it last stated, which stated nothing when the list was
+the same, and the bridge's fallback to the folders a chat was last opened with.
+Opening a conversation is one load because the read states what the resume
+will, and not because the resume states nothing.
+
+Rule: for an agent that holds only the folders it is told, the host states the
+complete list at every read, reopen and branch, `[]` for none, and never relies
+on the agent keeping what it held. For an agent that keeps what it was given, a
+list it is not sent leaves what it holds. The host takes back only a folder that
+is a saved link or one it remembers giving; any other folder is the person's,
+and what it cannot tell it does not give: fewer folders, never more.
+
 ## The sidebar's rows hold still under the pointer — 2026-12-09
 
 The sidebar lists conversations and projects newest first, so a conversation that starts or moves pushes the rows below

@@ -138,11 +138,17 @@ const desk = async (t: TestContext, env: Readonly<Record<string, string>> = {}):
         (answer) => (answer as { branch?: string | null }).branch,
         (error: Error) => error.message,
       ),
+    // What these tests ask of an open is the folder it was for. The record
+    // carries more (the extra directories an agent was sent), so only the
+    // fields `Opened` names are kept, and an open compares whole.
     opened: async () =>
       (await readFile(opens, 'utf8').catch(() => ''))
         .split('\n')
         .filter(Boolean)
-        .map((line) => JSON.parse(line) as Opened),
+        .map((line) => {
+          const { method, sessionId, cwd } = JSON.parse(line) as Opened
+          return { method, sessionId, cwd }
+        }),
   }
 }
 

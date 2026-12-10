@@ -5,6 +5,7 @@ import {
 } from '@harnessdesk/protocol'
 
 import { detectMissingInstall, detectSetupCommand, detectRunCommand, readProjectCommands, saveProjectCommands } from '../project-commands.js'
+import { readProjectRepositories, saveProjectRepositories } from '../project-repositories.js'
 import { within, type Within } from '../seat-reads.js'
 import { isShellProjectIdentity } from '../shell-project.js'
 import { savedWorkspaceBinding, savedWorkspaceFolder, type WorkspaceRecord } from '../state.js'
@@ -13,6 +14,7 @@ import { expectedRecentFolderPath, recoverRecentWorkspaceFolder } from '../works
 import {
   PathUnresolvableError,
   asText,
+  assertAbsolute,
   browseDirectories,
   browseWorkspaceEntries,
   confine,
@@ -133,6 +135,33 @@ export const workspaceMethods = {
   'workspace/commands/set': async (ctx, params) => {
     const project = await ctx.workspaces.realPath(await ctx.workspaces.confineProjectRoot(params.root))
     return saveProjectCommands(ctx.state, project, { ...(params.run !== undefined ? { run: params.run } : {}), ...(params.setup !== undefined ? { setup: params.setup } : {}) })
+  },
+
+  'workspace/repositories/read': async (ctx, params) => {
+    const anchor = await ctx.workspaces.realPath(await ctx.workspaces.confineProjectRoot(params.root))
+    return readProjectRepositories(ctx.state, anchor, params.discover !== false)
+  },
+
+  'workspace/repositories/set': async (ctx, params) => {
+    const anchor = await ctx.workspaces.realPath(await ctx.workspaces.confineProjectRoot(params.root))
+    // Each repository is kept where the host says it really is, as the anchor is.
+    const saved = await saveProjectRepositories(ctx.state, anchor, params.paths, path => ctx.workspaces.realPath(path))
+    ctx.workspaces.refreshRoots()
+    return saved
+  },
+
+  'workspace/repositories/pick': async (ctx, params) => {
+    if (!ctx.options.pickDirectory) {
+      throw new Error('A native directory picker is not available in this build.')
+    }
+    // Held to the project as reading and saving its repositories are, and the dialog opens in its folder. The answer is
+    // where the chosen folder really is, so a caller can tell it from one already linked. Nothing is opened: the
+    // folder does not join the workspaces, the host's workspace stays, and it is not linked until `set` links it.
+    const start = await ctx.workspaces.realPath(await ctx.workspaces.confineProjectRoot(params.root))
+    const picked = await ctx.options.pickDirectory({ start, title: 'Choose a repository to link', buttonLabel: 'Link' })
+    if (!picked) return null
+    assertAbsolute(picked)
+    return { path: await ctx.workspaces.realPath(picked) }
   },
 
   'workspace/verifyFolder': async (ctx, { folder }) => {

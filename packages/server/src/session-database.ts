@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite'
 
 import { splitContext } from '@harnessdesk/protocol'
 
-const SCHEMA_VERSION = 14
+const SCHEMA_VERSION = 15
 
 /** The index and transcript bodies share this schema and one database file. */
 export const transaction = <T>(db: DatabaseSync, write: () => T): T => {
@@ -180,6 +180,15 @@ export function openSessionDatabase(file: string): DatabaseSync {
     if (version < 14) migrate(14, () => {
       db.exec(`ALTER TABLE conversation_switches ADD COLUMN abandoned INTEGER NOT NULL DEFAULT 0;
         PRAGMA user_version = 14`)
+    })
+    if (version < 15) migrate(15, () => {
+      // Whether a caller asked for a conversation's folders is a fact of its own: a restriction is also written for a route, a
+      // ceiling, attachments, runtime servers, an environment and an ephemeral run, none of which says whose the folders are.
+      // A restriction saved before this table cannot say which of those wrote it, so each is carried over as a caller's ask:
+      // a conversation is then held to the folders it holds, fewer and never more, until a caller names them again.
+      db.exec(`CREATE TABLE conversation_asked_folders (runtime TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY(runtime,id));
+        INSERT INTO conversation_asked_folders(runtime,id) SELECT runtime,id FROM conversation_restrictions;
+        PRAGMA user_version = 15`)
     })
     return db
   } catch (error) { db.close(); throw error }

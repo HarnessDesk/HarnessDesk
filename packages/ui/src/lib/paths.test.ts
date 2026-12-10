@@ -126,4 +126,8 @@ describe('reported locations', () => {
   it('uses only absolute opened and conversation roots', () => {
     expect(knownOpenRoots([{ path: '/a' }, { path: 'relative' }], { path: '/b' }, ['/c', 'bad'], '/d')).toEqual(['/a', '/b', '/c', '/d'])
   })
+  it('counts the folders a conversation was given beyond its own, when they are absolute', () => {
+    expect(knownOpenRoots([{ path: '/a' }], null, ['/c'], '/d', ['/e', 'bad', '/f/../g'])).toEqual(['/a', '/c', '/d', '/e', '/g'])
+    expect(knownOpenRoots([{ path: '/a' }], null, ['/c'], '/d', undefined)).toEqual(['/a', '/c', '/d'])
+  })
 })

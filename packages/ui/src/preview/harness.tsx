@@ -45,6 +45,7 @@ import {
   type FlowUpdateResult,
   type FrontDoorPreview,
   type FrontDoorPreviewInput,
+  type GitStatus,
   type GoalView,
   type MachineSeating,
   type ProjectChecks,
@@ -54,6 +55,7 @@ import {
   type PlanFeeEntry,
   type PlanRead,
   type PlanSuggestion,
+  type ProjectRepositories,
   type RuntimeId,
   type RuntimeInfo,
   type SeatRecord,
@@ -947,6 +949,38 @@ export const PREVIEW_PLANS: ReadonlyMap<string, SeatPlan> = new Map([
   ],
   ['draft', { id: 'draft', identity: previewAgentIdentity('draft'), from: 'prefer', winner: null, blocked: 'its file will not parse', ceiling: null, candidates: [] }],
 ])
+
+/**
+ * The demo folder is a project of two repositories, `web` and `api`, so the Changes view, the sidebar's count and the
+ * project page show the several-repository layout; every other folder is one repository on its own. Placeholder names
+ * only. The saved choice is `decided`, so the first-open question does not cover every frame.
+ */
+const PREVIEW_REPOSITORIES = [
+  { path: `${PREVIEW_ROOT}/web`, folder: 'web', branch: 'main' },
+  { path: `${PREVIEW_ROOT}/api`, folder: 'api', branch: 'develop' },
+] as const
+
+const previewRepositories = (root: string, paths: readonly string[] | null, discover: boolean): ProjectRepositories => {
+  if (root !== PREVIEW_ROOT) return { anchor: root, kind: 'repository', members: [], found: [], decided: true }
+  const members = (paths ?? PREVIEW_REPOSITORIES.map((repository) => repository.path)).map((path) => ({ path, folder: path.split('/').at(-1) ?? path }))
+  return { anchor: root, kind: 'folder', members, found: discover ? PREVIEW_REPOSITORIES : [], decided: true }
+}
+
+/** What each of the demo folder's repositories holds, so both groups of Changes have something to commit. */
+const previewRepositoryStatus = (root: string): GitStatus | null => {
+  const repository = PREVIEW_REPOSITORIES.find((one) => one.path === root)
+  if (!repository) return null
+  return {
+    root,
+    branch: repository.branch,
+    ahead: 0,
+    behind: 0,
+    files: repository.folder === 'web'
+      ? [{ path: 'src/checkout.ts', status: 'modified', staged: false }, { path: 'src/cart.ts', status: 'modified', staged: false }]
+      : [{ path: 'src/orders.ts', status: 'modified', staged: false }],
+    concluding: null,
+  }
+}
 
 /** The smallest store the mounted screens call. */
 class PreviewStore {
@@ -2463,6 +2497,17 @@ class PreviewStore {
       // Like the host: while no setup is saved, the command the project's lockfile implies.
       if (method === 'workspace/commands/read') return { ...this.#projectCommands, ...(this.#projectCommands.setup ? {} : { suggestedSetup: 'pnpm install' }), ...(this.#projectCommands.run ? {} : { suggestedRun: 'pnpm dev' }) }
       if (method === 'workspace/commands/set') { this.#projectCommands = { ...this.#projectCommands, ...Object.fromEntries(Object.entries(params as { run?: string | null; setup?: string | null }).filter(([key, value]) => key !== 'root' && value !== undefined)) }; return this.#projectCommands }
+      /* A project folder's repositories. A save is echoed, as the commands are, and the folder dialog opens nothing: no
+         native dialog here, so it answers that it was cancelled. */
+      if (method === 'workspace/repositories/read') {
+        const read = params as { root: string; discover?: boolean }
+        return previewRepositories(read.root, null, read.discover !== false)
+      }
+      if (method === 'workspace/repositories/set') {
+        const save = params as { root: string; paths: readonly string[] }
+        return previewRepositories(save.root, save.paths, true)
+      }
+      if (method === 'workspace/repositories/pick') return null
       if (method === 'terminal/stop') {
         for (const listener of this.#terminalListeners.get('frame-pty') ?? []) listener({ method: 'terminal/exited', params: { terminalId: 'frame-pty', exitCode: 0 } })
         return null
@@ -2503,7 +2548,7 @@ class PreviewStore {
       }
       if (method === 'git/log') return gitLog()
       if (method === 'git/refs') return gitRefs()
-      if (method === 'git/status') return gitStatus()
+      if (method === 'git/status') return previewRepositoryStatus((params as { root?: string } | undefined)?.root ?? '') ?? gitStatus()
       // A forge remote, so the branch menu's Create pull request… is live; a
       // remote that is not one answers `{ url: null }` and greys the row.
       if (method === 'git/pullRequestUrl') return { url: `https://github.com/acme/app/compare/${(params as { branch: string }).branch}?expand=1` }

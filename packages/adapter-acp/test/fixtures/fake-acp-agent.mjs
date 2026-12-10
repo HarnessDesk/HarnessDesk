@@ -52,7 +52,22 @@ const STORE = process.env.FAKE_ACP_STORE ?? null
  * FAKE_ACP_UNLOADABLE=<id> is the other way round: listed, and refused when
  * it is loaded, with the reason in `data` the way Claude Code gives one.
  * FAKE_ACP_OPENS=<file> records every session it is asked to open, new or
- * loaded, with the folder it was handed, one JSON line each.
+ * loaded, with the folder it was handed, one JSON line each, and the extra
+ * folders (`additionalDirectories`) the open carried, null where it carried none.
+ * FAKE_ACP_ADDITIONAL_DIRECTORIES=1 declares that it accepts them
+ * (`sessionCapabilities.additionalDirectories`, an object); without it the
+ * capability is absent, as it is on an agent that has never heard of them.
+ * `null` and `true` are the two other things a peer can put there, and neither
+ * is a yes.
+ * FAKE_ACP_ACTIVE=<file> reports what each session holds beyond its own folder,
+ * as the protocol says an agent does: a session opened by `session/new`,
+ * `session/load`, `session/resume` or `session/fork` holds the extra folders
+ * that request carried and no others. "When omitted or empty, no additional
+ * roots are activated. When non-empty, this is the complete resulting
+ * additional-root list": an open that names none leaves its session holding
+ * none, whatever an earlier open of it carried, and a process that has just
+ * started holds nothing. The file maps each session id to its list, and is
+ * rewritten at every open.
  */
 const UNLISTED = new Set((process.env.FAKE_ACP_UNLISTED ?? '').split(',').filter(Boolean))
 const LIST_PAGE = Number(process.env.FAKE_ACP_LIST_PAGE ?? 0)
@@ -73,8 +88,28 @@ const GREY_ON_LOAD = new Set((process.env.FAKE_ACP_GREY_ON_LOAD ?? '').split(','
 const sequence = (line) => {
   if (process.env.FAKE_ACP_SEQUENCE) appendFileSync(process.env.FAKE_ACP_SEQUENCE, `${line}\n`)
 }
-const recordOpen = (method, sessionId, cwd, meta, mcpServers) => {
+// What each session holds beyond its own folder (FAKE_ACP_ACTIVE): what the latest open of it carried, and nothing from
+// an open before it.
+const active = new Map()
+const persistActive = () => {
+  const file = process.env.FAKE_ACP_ACTIVE
+  if (!file) return
+  const temp = `${file}.${process.pid}.tmp`
+  writeFileSync(temp, JSON.stringify(Object.fromEntries(active)))
+  renameSync(temp, file)
+}
+persistActive()
+const OPENS = new Set(['session/new', 'session/load', 'session/resume', 'session/fork'])
+// `additionalDirectories` is what the open carried beyond `cwd`, and null where
+// it carried none: an agent that never declared the capability must be sent no
+// such field at all, which only an absent list (null here) can tell from an
+// empty one.
+const recordOpen = (method, sessionId, cwd, meta, mcpServers, additionalDirectories) => {
   sequence(`${method} ${sessionId}`)
+  if (OPENS.has(method)) {
+    active.set(sessionId, Array.isArray(additionalDirectories) ? [...additionalDirectories] : [])
+    persistActive()
+  }
   if (process.env.FAKE_ACP_OPENS) {
     // With the attachment extension on, each line also says whether the open
     // carried a Seat's filter — the one fact a test of "never unfiltered" needs.
@@ -82,7 +117,7 @@ const recordOpen = (method, sessionId, cwd, meta, mcpServers) => {
     const ceiling = process.env.FAKE_ACP_READ_CEILING === '1' ? { ceiling: meta?.harnessdesk?.ceiling ?? null } : {}
     const servers = process.env.FAKE_ACP_OPENS_CAPTURE_MCP === '1' ? { mcpServers: mcpServers ?? [] } : {}
     const options = process.env.FAKE_ACP_OPENS_CAPTURE_OPTIONS === '1' ? { options: meta?.harnessdesk?.options ?? null } : {}
-    appendFileSync(process.env.FAKE_ACP_OPENS, `${JSON.stringify({ method, sessionId, cwd, ...filtered, ...ceiling, ...servers, ...options, ...(method === 'session/fork' ? { _meta: meta ?? null } : {}) })}\n`)
+    appendFileSync(process.env.FAKE_ACP_OPENS, `${JSON.stringify({ method, sessionId, cwd, additionalDirectories, ...filtered, ...ceiling, ...servers, ...options, ...(method === 'session/fork' ? { _meta: meta ?? null } : {}) })}\n`)
   }
 }
 const CONFIG_MODEL_ONLY = process.env.FAKE_ACP_CONFIG_MODEL_ONLY === '1'
@@ -1375,7 +1410,12 @@ const handlers = {
         // FAKE_ACP_NO_IMAGES=1 plays an agent that cannot look at pictures.
         promptCapabilities: { image: process.env.FAKE_ACP_NO_IMAGES !== '1' },
         sessionCapabilities: { ...(process.env.FAKE_ACP_FORK === '1' ? { fork: {} } : process.env.FAKE_ACP_FORK === 'null' ? { fork: null } : {}), ...(STORE && !NO_LIST ? { list: {}, resume: {} } : {}),
-          ...(process.env.FAKE_ACP_NO_CLOSE ? {} : { close: {} }) },
+          ...(process.env.FAKE_ACP_NO_CLOSE ? {} : { close: {} }),
+          // An object is the only yes. `null` is a no spelled out, and `true` is not an object: both are
+          // what a peer can put on the wire, and neither is a yes.
+          ...(process.env.FAKE_ACP_ADDITIONAL_DIRECTORIES === 'null' ? { additionalDirectories: null }
+            : process.env.FAKE_ACP_ADDITIONAL_DIRECTORIES === 'true' ? { additionalDirectories: true }
+              : process.env.FAKE_ACP_ADDITIONAL_DIRECTORIES ? { additionalDirectories: {} } : {}) },
         /* `{}` is the only yes; `null` is a no that is spelled out rather
            than omitted, and both are on the wire. */
         ...(LOGS_OUT ? { auth: { logout: {} } } : LOGOUT_NULL ? { auth: { logout: null } } : {}),
@@ -1594,7 +1634,7 @@ const handlers = {
       } catch {}
     }
     const state = newSession(undefined, params?.cwd)
-    recordOpen('session/new', state.id, params?.cwd, params?._meta, params?.mcpServers)
+    recordOpen('session/new', state.id, params?.cwd, params?._meta, params?.mcpServers, params?.additionalDirectories ?? null)
     // Some agents store unprompted drafts as soon as session/new answers.
     if (STORE && process.env.FAKE_ACP_STORE_DRAFTS === '1') {
       writeStore({ ...readStore(), [state.id]: { sessionId: state.id, cwd: state.cwd, title: 'Draft', updatedAt: new Date().toISOString(), turns: [] } })
@@ -1720,7 +1760,7 @@ const handlers = {
     state.options = { ...state.options, ...source.options }
     if (ATTACHMENTS && params._meta?.harnessdesk?.attachments) attachmentsBySession.set(state.id, params._meta.harnessdesk.attachments.input)
     state.forkCeiling = params._meta?.harnessdesk?.ceiling
-    recordOpen('session/fork', state.id, params.cwd, params._meta, params?.mcpServers)
+    recordOpen('session/fork', state.id, params.cwd, params._meta, params?.mcpServers, params?.additionalDirectories ?? null)
     if (STORE) {
       const store = readStore()
       store[state.id] = { ...store[params.sessionId], sessionId: state.id, cwd: params.cwd, options: state.options, turns: store[params.sessionId]?.turns ?? [], updatedAt: new Date().toISOString() }
@@ -1828,7 +1868,7 @@ const handlers = {
   },
   'session/resume': async (id, params) => {
     if (!RESUME_ONLY) return send({ jsonrpc: '2.0', id, error: { code: -32601, message: 'Method not found' } })
-    recordOpen('session/resume', params.sessionId, params.cwd, params?._meta, params?.mcpServers)
+    recordOpen('session/resume', params.sessionId, params.cwd, params?._meta, params?.mcpServers, params?.additionalDirectories ?? null)
     const firstGate = process.env.FAKE_ACP_FIRST_RESUME_GATE
     const heldFirst = !!firstGate && !existsSync(`${firstGate}.entered`)
     if (heldFirst) {
@@ -1861,7 +1901,7 @@ const handlers = {
   },
   'session/load': async (id, params) => {
     if (RESUME_ONLY) return send({ jsonrpc: '2.0', id, error: { code: -32601, message: 'Method not found', data: { method: 'session/load' } } })
-    recordOpen('session/load', params.sessionId, params.cwd, params?._meta, params?.mcpServers)
+    recordOpen('session/load', params.sessionId, params.cwd, params?._meta, params?.mcpServers, params?.additionalDirectories ?? null)
     // A file gate lets a test promote an in-flight read without racing a timer.
     const gate = process.env.FAKE_ACP_LOAD_GATE
     while (gate && !existsSync(gate)) await new Promise(resolve => setTimeout(resolve, 10))
