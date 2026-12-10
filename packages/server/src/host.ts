@@ -12553,9 +12553,17 @@ export class Host {
       return
     }
     const named = this.#names.nameOf(session.runtime, session.id)
+    // An agent names a conversation's opening only once it has stored a turn, and the copy held here is the one
+    // from before that. So a conversation started on this desk had no opening in its row, and was named only from
+    // the body in memory: once that body was released, every list that reads the row (a paired phone's, this
+    // window's after a restart) called it untitled. The row keeps the opening the body shows, cut where the
+    // agents cut theirs; a released body says nothing either way, so it leaves the row's opening as it is.
+    const opening = session.preview ?? (session.itemsLoaded && !session.partialHistory
+      ? firstAsk(session)?.slice(0, 120) || null
+      : this.#sessionIndex.get(session.runtime, session.id)?.preview ?? null)
     this.#sessionIndex.upsert({
       id: session.id, runtime: session.runtime, cwd: session.cwd,
-      title: named ?? session.title ?? null, preview: session.preview ?? null,
+      title: named ?? session.title ?? null, preview: opening,
       createdAt: session.createdAt, updatedAt: session.updatedAt,
       status: session.status, git: session.git ?? null,
     }, { origin: 'imported', teamId: this.#indexTeamOf(session.runtime, session.id) })

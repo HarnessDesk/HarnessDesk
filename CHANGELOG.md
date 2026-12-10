@@ -7,6 +7,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **A paired phone keeps a conversation's name.** A conversation started here and never renamed is called by its first message. Once it had been idle for a while, the phone listed it as **Untitled** in Sessions, its menu and the archive, while this window still showed the name. The name is now kept with the conversation, so the phone, and this window after a restart, go on showing it.
 - **A folder holding several repositories opens as one project.** Changes shows each repository, Commit all commits each repository in turn with one message, and a conversation there can work across all of them.
 - **A diff shows a dash that is not a hyphen.** An em dash, en dash, minus sign or non-breaking space looks like a hyphen or a space in the diff's monospace font, so a change between them seemed not to happen. Such a character is now outlined in the diff, and its hover names it, for example **Em dash (U+2014), not a hyphen**.
 - **Switching agent is easier to find.** In a conversation the agent menu groups its choices under **Switch agent**: **Start fresh with**, **Switch this chat to** and **Bring this chat’s work to**. The agent chip under a running conversation keeps the agent's name at the widths where it used to shrink to an icon; the permission and mode chips fold first.

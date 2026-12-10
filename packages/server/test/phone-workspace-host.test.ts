@@ -187,6 +187,26 @@ test('phone starts use the desktop opening-message name in the list and header w
   assert.equal((await host.call('workspace/read', {})).items.find(item => item.id === long.id)?.title, longTitle)
 })
 
+test('a session started here keeps its opening-message name on the phone after its body is released', async t => {
+  const { host, root, runtime, state } = await desk(t)
+  await state.setPreferences({ chatsFolder: join(root, 'chats') })
+  runtime.onSend = live => live.finish()
+  const expected = 'Run sleep 20 and then say done'
+  const created = await host.call('workspace/session/start', { text: expected })
+  assert.ok(!created.problem)
+  const id = sessionId(created.id.slice(created.id.indexOf(':') + 1))
+  const listed = async (archived = false) => (await host.call('workspace/sessions/list', { archived })).items.find(item => item.id === created.id)?.title
+  assert.equal(await listed(), expected)
+  // The desk lets go of a quiet conversation's body; the list must not lose the name with it.
+  await host.call('session/close', { runtime: runtime.info.id, sessionId: id })
+  assert.equal(host.registry.get(runtime.info.id, id)!.session.itemsLoaded, false)
+  assert.equal(await listed(), expected, 'the list names it as the open chat does')
+  assert.equal((await host.call('workspace/read', {})).items.find(item => item.id === created.id)?.title, expected)
+  assert.equal((await host.call('session/index', {})).data.find(row => row.id === id)?.preview, expected, 'the desk’s own list keeps it too')
+  await host.call('session/archive', { runtime: runtime.info.id, sessionId: id, archived: true })
+  assert.equal(await listed(true), expected, 'and so does the archive')
+})
+
 test('phone project selection accepts a known displayed name and refuses unknown or ambiguous names', async t => {
   const { host, root, runtime, state } = await desk(t)
   const project = join(root, 'acme-api')
