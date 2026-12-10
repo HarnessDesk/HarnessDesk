@@ -87,6 +87,7 @@ import {
   ceilingOfPermission,
   isNarrowed,
   meet,
+  narrower,
   parseGrant,
   UNREADABLE_GRANT,
   holderOf,
@@ -9686,6 +9687,8 @@ export class Host {
     // Where the desk runs this conversation's tools: the one answer `#shellWorkspace` gives the kernel, so that a limit on folders is
     // judged where the tool is and not where the conversation was opened. That root is a real, full path (`shellRoot` reads it so),
     // and a desk with no project open has none. It does not catch: the desk failing to say is the gate's to read as none, and to refuse.
+    // Asking has effects: `#shellWorkspace` recovers a placement and writes `shellCheckout` on the conversation's record, as it does
+    // when a tool runs. The gate asks only where a limit on folders has to judge the call, and once each time it is judged.
     workspaceOf: async (runtime, sessionId) => {
       const admitted = await this.#shellWorkspace({ runtime: runtimeId(runtime), sessionId: makeSessionId(sessionId) })
       return (typeof admitted === 'string' ? admitted : admitted?.root) ?? null
@@ -9806,11 +9809,25 @@ export class Host {
     // started it, whichever is narrower. One whose root cannot be confirmed is held to nothing the desk can read.
     const held: GrantResolution = root === null ? { kind: 'pending' } : this.#gateGrantOf(String(from.runtime), from.sessionId)
     return {
-      kind: 'message', from, ceiling: this.#ceilingOf(sender.runtime, sender.sessionId),
+      kind: 'message', from, ceiling: this.#messageCeilingOf(sender, held),
       // What the sender may change goes with the message, as what it may do already does. One that cannot be read to its top
       // may change nothing, as it is read everywhere else.
       grant: held.kind === 'grant' ? held.grant : held.kind === 'pending' ? UNREADABLE_GRANT : null,
     }
+  }
+
+  /**
+   * The level a message carries from its sender: the one that holds the sender at the gate, which is the ceiling of the conversation
+   * it is rooted in and the level of the grant it resolves to, the narrower of the two. A helper held to a row narrower than the
+   * conversation that started it carries its own, not the conversation's. A sender that cannot be read to its top is taken to read, as
+   * its grant is taken to change nothing. A level lowered here is only asked, as nothing proved it (`#levelHoldOf`).
+   */
+  #messageCeilingOf(root: At, held: GrantResolution): SeatCeiling | null {
+    const ceiling = this.#ceilingOf(root.runtime, root.sessionId)
+    const level: CeilingLevel | null = held.kind === 'pending' ? 'read'
+      : held.kind === 'grant' && held.grant.level !== 'any' ? (ceiling ? narrower(ceiling.level, held.grant.level) : held.grant.level)
+      : null
+    return level === null || level === ceiling?.level ? ceiling : { level, hold: 'asked' }
   }
 
   #turnKey(runtime: string, sessionId: string, turnId: string): string {

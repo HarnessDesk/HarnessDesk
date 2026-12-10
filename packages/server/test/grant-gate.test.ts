@@ -8,7 +8,7 @@ import { NO_LIMITS, runtimeId, type CapabilityGrant, type ScopeQuery } from '@ha
 
 import { PERSON, type TurnCause } from '../src/ceilings/cause.js'
 import {
-  CARRIED_SUFFIX, CeilingGate, PLACEMENT_WAIT_MS, heldWords, heldWriteWords, notPlacedRefusal, readScopeRefusal, refusalOf, unresolvedDelegationRefusal, writeScopeRefusal,
+  CARRIED_SUFFIX, CeilingGate, PLACEMENT_WAIT_MS, heldWords, heldWriteWords, noFolderRefusal, notPlacedRefusal, readScopeRefusal, refusalOf, unresolvedDelegationRefusal, writeScopeRefusal,
   type CeilingGatePort, type HeldQuestion,
 } from '../src/ceilings/gate.js'
 import { HOLD_WAIT_MS } from '../src/ceilings/hold.js'
@@ -48,7 +48,30 @@ test('a write list admits an edit tool inside it and refuses one outside it, and
 test('a call with no folder of its own is judged at the conversation folder, and refused when there is none', async () => {
   assert.equal((await port({ grantOf: () => granted(inW), workspaceOf: () => '/w' }).gate.admit({ tool: 'git_commit', needs: 'edit', scope: at() })).admitted, true)
   assert.deepEqual(await port({ grantOf: () => granted(inW), workspaceOf: () => null }).gate.admit({ tool: 'git_commit', needs: 'edit', scope: at() }),
-    { admitted: false, refusal: writeScopeRefusal })
+    { admitted: false, refusal: noFolderRefusal })
+  // Nor does a desk that has no word of where a conversation works, and a call that names no folder, make one.
+  assert.deepEqual(await port({ grantOf: () => granted(inW) }).gate.admit({ tool: 'git_commit', needs: 'edit', scope: at() }), { admitted: false, refusal: noFolderRefusal })
+})
+
+test('a call that runs in no folder the desk can name is told so, in words of its own: not that it chose a folder it was not given', async () => {
+  // Pinned as written: a person reads this when a project has gone, and it must say where the trouble is.
+  assert.equal(noFolderRefusal, 'No project folder is open for this conversation, so this tool cannot run under its access limits.')
+  assert.notEqual(noFolderRefusal, writeScopeRefusal)
+  assert.notEqual(noFolderRefusal, readScopeRefusal)
+  // An edit, a read under a read scope, and a publish: each with no folder is refused for that, and the conversation is told it as well.
+  const nowhere = port({ grantOf: () => granted({ ...inW, read: 'write' }), workspaceOf: () => null })
+  for (const [tool, needs] of [['git_commit', 'edit'], ['git_status', 'read'], ['git_push', 'publish']] as const) {
+    assert.deepEqual(await nowhere.gate.admit({ tool, needs, scope: at() }), { admitted: false, refusal: noFolderRefusal }, tool)
+  }
+  assert.deepEqual(nowhere.said, [noFolderRefusal, noFolderRefusal, noFolderRefusal])
+  assert.deepEqual(await nowhere.gate.admit({ tool: 'git_commit', needs: 'edit', scope: at(), quiet: true }), { admitted: false, refusal: noFolderRefusal })
+  assert.equal(nowhere.said.length, 3, 'a quiet discovery says nothing')
+  // A folder that is named, and is outside the list, is still the scope's words; so is one inside it, which is let through.
+  const named = port({ grantOf: () => granted({ ...inW, read: 'write' }), workspaceOf: () => '/x' })
+  assert.deepEqual(await named.gate.admit({ tool: 'git_commit', needs: 'edit', scope: at() }), { admitted: false, refusal: writeScopeRefusal })
+  assert.deepEqual(await named.gate.admit({ tool: 'git_status', needs: 'read', scope: at() }), { admitted: false, refusal: readScopeRefusal })
+  // A conversation that no limit judges by folder does not need one.
+  assert.equal((await port({ grantOf: () => granted({ ...NO_LIMITS, level: 'merge' }), workspaceOf: () => null }).gate.admit({ tool: 'git_commit', needs: 'edit', scope: at() })).admitted, true)
 })
 
 test('read scope "write" refuses even a read outside the write list', async () => {
@@ -326,7 +349,7 @@ test('a folder a call names is read as the real folder it is: a spelling that le
   // A name that is not a full path is read against nothing: were it read against the folder the desk is in, this one would be a folder
   // in the list.
   const here = port({ grantOf: () => granted({ ...NO_LIMITS, write: [process.cwd()] }) })
-  assert.deepEqual(await here.gate.admit({ tool: 'git_commit', needs: 'edit', scope: at('sub') }), { admitted: false, refusal: writeScopeRefusal })
+  assert.deepEqual(await here.gate.admit({ tool: 'git_commit', needs: 'edit', scope: at('sub') }), { admitted: false, refusal: noFolderRefusal })
 })
 
 test('the folder the desk names for a conversation is the one a call runs in: a folder the call names does not stand in for it', async () => {
@@ -349,11 +372,11 @@ test('the folder the desk names for a call may take a moment to find: it is wait
   assert.equal(asks, 1)
   // Each of these calls names a folder inside the list: a desk that names none, or fails to, is not made good by what the call says.
   const nowhere = port({ grantOf: () => granted(inW), workspaceOf: async () => null })
-  assert.deepEqual(await nowhere.gate.admit({ tool: 'git_commit', needs: 'edit', scope: at('/w/a') }), { admitted: false, refusal: writeScopeRefusal })
+  assert.deepEqual(await nowhere.gate.admit({ tool: 'git_commit', needs: 'edit', scope: at('/w/a') }), { admitted: false, refusal: noFolderRefusal })
   const failing = port({ grantOf: () => granted(inW), workspaceOf: async () => { throw new Error('The project checkout changed or is no longer open.') } })
-  assert.deepEqual(await failing.gate.admit({ tool: 'git_commit', needs: 'edit', scope: at('/w/a') }), { admitted: false, refusal: writeScopeRefusal }, 'a desk that fails to say is a desk that did not say')
+  assert.deepEqual(await failing.gate.admit({ tool: 'git_commit', needs: 'edit', scope: at('/w/a') }), { admitted: false, refusal: noFolderRefusal }, 'a desk that fails to say is a desk that did not say')
   const throwing = port({ grantOf: () => granted(inW), workspaceOf: () => { throw new Error('No project is open.') } })
-  assert.deepEqual(await throwing.gate.admit({ tool: 'git_commit', needs: 'edit', scope: at('/w/a') }), { admitted: false, refusal: writeScopeRefusal })
+  assert.deepEqual(await throwing.gate.admit({ tool: 'git_commit', needs: 'edit', scope: at('/w/a') }), { admitted: false, refusal: noFolderRefusal })
 })
 
 test('a call asked about again is judged where it is then, not where it was the first time', async () => {

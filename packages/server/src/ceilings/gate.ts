@@ -48,6 +48,9 @@ export interface CeilingGatePort {
    * The folder the desk runs a conversation's tools in, as the real folder it is: `null` when it names none. Where the desk has a word
    * of it, that word is what a limit on folders judges, and a folder a call names for itself is not (the desk does not run it there).
    * It may take a moment to find, and it may fail: a desk that cannot say is a desk that did not say.
+   * Asking is not a look. The host's answer is `#shellWorkspace`, which has effects of its own: it recovers a placement, and it writes
+   * the checkout it found on the conversation's record (`shellCheckout`), as it does when a tool runs. So the gate asks only where a
+   * limit on folders has to judge the call (the conversation's own, or the one its message carries), and once each time it is judged.
    */
   workspaceOf?(runtime: string, sessionId: string): string | null | Promise<string | null>
 }
@@ -90,6 +93,7 @@ export const unresolvedDelegationRefusal = 'Delegated tool call refused: its roo
 export const PLACEMENT_WAIT_MS = HOLD_WAIT_MS
 export const writeScopeRefusal = 'Edit refused: this conversation may change files only in the folders it was given.'
 export const readScopeRefusal = 'Read refused: this conversation may read only in the folders it was given.'
+export const noFolderRefusal = 'No project folder is open for this conversation, so this tool cannot run under its access limits.'
 export const notPlacedRefusal = 'Refused: this helper is not yet placed under its conversation, so the desk cannot tell what it may do. Try again in a moment.'
 export const CARRIED_SUFFIX = ' Clear the limits in Access to do this from this copy.'
 
@@ -220,10 +224,15 @@ export class CeilingGate {
       }
       return found
     }
-    if (grant && grant.write !== 'any' && (edits || grant.read === 'write') && !allowsAt(grant, await whereOf())) {
-      const refusal = edits ? writeScopeRefusal : readScopeRefusal
-      if (!call.quiet) this.port.say(root.runtime, root.sessionId, refusal)
-      return this.#refused(call, refusal)
+    if (grant && grant.write !== 'any' && (edits || grant.read === 'write')) {
+      const where = await whereOf()
+      // A call that runs in no folder the desk can name is neither inside the list nor outside it, so it is told that, in words that say
+      // where the trouble is, and not that it chose a folder it was not given.
+      const refusal = where === null ? noFolderRefusal : allowsWrite(grant, where) ? null : edits ? writeScopeRefusal : readScopeRefusal
+      if (refusal !== null) {
+        if (!call.quiet) this.port.say(root.runtime, root.sessionId, refusal)
+        return this.#refused(call, refusal)
+      }
     }
     const own = root.runtime === String(runtime) && root.sessionId === String(sessionId)
     const turnId = own && call.scope.turnId !== undefined ? String(call.scope.turnId) : undefined

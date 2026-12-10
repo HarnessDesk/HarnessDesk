@@ -13,7 +13,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { ExtensionKernel, type HarnessPlugin } from '@harnessdesk/cordis-host'
 import { NO_LIMITS, itemId, sessionId, turnId, type CapabilityGrant, type ScopeQuery, type Session, type ToolResult } from '@harnessdesk/protocol'
 
-import { CARRIED_SUFFIX, GatedRegistry, notPlacedRefusal, refusalOf, writeScopeRefusal } from '../src/ceilings/gate.js'
+import { CARRIED_SUFFIX, GatedRegistry, noFolderRefusal, notPlacedRefusal, refusalOf, writeScopeRefusal } from '../src/ceilings/gate.js'
 import { EvidenceStore } from '../src/evidence/store.js'
 import { Host, StateStore, type HostOptions } from '../src/index.js'
 import { openSessionDatabase } from '../src/session-database.js'
@@ -340,6 +340,26 @@ test('a conversation in a linked checkout of the project is judged at the root o
   assert.deepEqual(d.roots, [checkout])
 })
 
+test('in a project of several repositories, a limit that lists one of them refuses a tool that changes files: the desk runs it at the project root, which is none of them', async (t) => {
+  // Pinned as it is today, not as it is meant to stay. Desk tools run at the primary project root, never in the member repository a
+  // conversation works in, so a limit that lists a member and not the root refuses them. Running them in the member is tracked
+  // separately, and this case changes with it.
+  const d = await desk(t)
+  const web = join(d.work, 'web')
+  const api = join(d.work, 'api')
+  for (const member of [web, api]) await run('git', ['init', '-q', '-b', 'main', member])
+  await d.host.call('workspace/repositories/set', { root: d.work, paths: [web, api] })
+  const chat = await d.chat(web)
+  await d.limit(chat, { ...NO_LIMITS, write: [web] })
+  assert.deepEqual(await d.call('run_tests', scopeOf(chat)), refusedForFolders, 'the root is outside the member it was limited to')
+  assert.deepEqual(d.ran, [], 'and the tool did not run')
+  // The control: the folder a tool runs in is the project root. The app does not let a person list a folder beside the one the chat
+  // works in, so the list that shows it is the one a backup could leave.
+  d.index((db) => restated(db, String(chat.id), { ...NO_LIMITS, write: [d.work] }))
+  assert.equal((await d.call('run_tests', scopeOf(chat))).ok, true)
+  assert.deepEqual(d.roots, [d.work], 'the root of the project, not the repository it was opened in')
+})
+
 test('a call whose folder the desk cannot name, under a limit on folders, is refused and does not run', async (t) => {
   const d = await desk(t)
   const chat = await d.chat()
@@ -348,7 +368,7 @@ test('a call whose folder the desk cannot name, under a limit on folders, is ref
   // The project is moved away, so there is no folder for the tool to run in; it is put back for the desk to be cleaned up.
   await rename(d.work, `${d.work}-moved`)
   try {
-    assert.deepEqual(await d.call('run_tests', scopeOf(chat)), refusedForFolders)
+    assert.deepEqual(await d.call('run_tests', scopeOf(chat)), { ok: false, error: noFolderRefusal }, 'it is told there is no folder, not that it chose one it was not given')
   } finally {
     await rename(`${d.work}-moved`, d.work)
   }

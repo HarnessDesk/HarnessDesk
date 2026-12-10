@@ -26,7 +26,7 @@ import {
 } from '@harnessdesk/protocol'
 
 import { PERSON, type TurnCause } from '../src/ceilings/cause.js'
-import { CeilingGate, GatedRegistry, heldWriteWords, type CeilingGatePort, type HeldQuestion } from '../src/ceilings/gate.js'
+import { CeilingGate, GatedRegistry, heldWords, heldWriteWords, type CeilingGatePort, type HeldQuestion } from '../src/ceilings/gate.js'
 import { Host, StateStore, type HostOptions } from '../src/index.js'
 import { openSessionDatabase } from '../src/session-database.js'
 import { FAKE_RUNTIME_ID, FakeRuntime, type FakeSession } from './fixtures/fake-runtime.js'
@@ -429,7 +429,7 @@ for (const reach of ['inside', 'outside'] as const) {
   })
 }
 
-test('through the host: a sender whose limits cannot be read to their top carries none it can change — its receiver asks the person, in whatever folder', async (t) => {
+test('through the host: a sender whose limits cannot be read to their top carries none it can change and may only read — its receiver asks the person, in whatever folder, and for the level', async (t) => {
   const free = await room(t, {}, 'publish')
   await free.message('Open a pull request.')
   assert.equal((await free.call('pr_create', free.receiver)).ok, true, 'a Seat that may publish, with nothing above it, asks nobody')
@@ -443,9 +443,15 @@ test('through the host: a sender whose limits cannot be read to their top carrie
   await d.message('Open a pull request.')
   const opening = d.call('pr_create', d.receiver)
   const words = heldWriteWords('pr_create', 'publish', 'Reviewer', d.nameOf(d.receiver), real)
-  const asked = await answer(d, d.receiver, 'allow')
-  assert.ok(asked.type === 'permission')
-  assert.equal(asked.summary, words.question.summary)
+  const level = heldWords('pr_create', 'publish', { name: 'Reviewer', level: 'read' }, d.nameOf(d.receiver))
+  const first = await answer(d, d.receiver, 'allow')
+  const second = await answer(d, d.receiver, 'allow', [String(first.id)])
+  assert.ok(first.type === 'permission' && second.type === 'permission')
+  assert.equal(first.summary, words.question.summary, 'the folders first, as nothing it carries can be changed')
+  // What it was opened with is not what its message carries: it is taken to hold the least there is, a level too, until what lies
+  // above it can be read.
+  assert.equal(second.summary, level.question.summary, 'then its level, which is read')
+  assert.equal(second.reason, level.question.reason)
   assert.equal((await opening).ok, true)
   assert.deepEqual(d.ran, ['pr_create'])
 })
@@ -509,6 +515,53 @@ test("through the host: a message from a helper carries the helper's own folders
   assert.deepEqual(d.ran, ['pr_create'])
 })
 
+/** A conversation (limited by a person, or not), and a helper it reports having started, which holds a limit of its own; the receiver is busy, so the helper's message waits. */
+const startedHelper = async (d: Room, starting: CapabilityGrant | null, own: CapabilityGrant): Promise<{ readonly session: Session; readonly name: string }> => {
+  assert.match(await d.message('Look at the limiter.'), /^Delivered to /)
+  const starter = (await d.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: d.work } })) as Session
+  if (starting) await d.host.call('session/grant/set', { runtime: FAKE_RUNTIME_ID, sessionId: starter.id, grant: starting })
+  await d.host.call('turn/send', { runtime: FAKE_RUNTIME_ID, sessionId: starter.id, input: [{ type: 'text', text: 'Start a helper' }] })
+  const helper = await joinedPlain(d, 'Change the limiter')
+  await d.host.call('session/grant/set', { runtime: FAKE_RUNTIME_ID, sessionId: helper.session.id, grant: own })
+  const turn = d.host.registry.get(FAKE_RUNTIME_ID, starter.id)?.session.turns.at(-1)
+  assert.ok(turn)
+  d.runtime.emit({
+    type: 'item/completed', sessionId: starter.id, turnId: turnId(String(turn.id)),
+    item: { id: itemId('spawn-helper'), type: 'subagent', action: 'spawn', status: 'completed', members: [{ sessionId: String(helper.session.id) }] },
+  })
+  await settle()
+  return helper
+}
+
+for (const [under, starting] of [['may publish', { ...NO_LIMITS, level: 'publish' }], ['holds no limit', null]] as const) {
+  test(`through the host: a message from a helper carries the helper's own level, not only the level of the conversation that started it (it may read; that conversation ${under})`, async (t) => {
+    // What the helper asks of another agent is what it may do itself: its receiver is asked about a publish the helper could not make,
+    // whatever the conversation behind it may do.
+    const d = await room(t)
+    const helper = await startedHelper(d, starting, { ...NO_LIMITS, level: 'read' })
+    await readAfterSenderLeft(d, helper)
+    const opening = d.call('pr_create', d.receiver)
+    const words = heldWords('pr_create', 'publish', { name: helper.name, level: 'read' }, d.nameOf(d.receiver))
+    assert.equal(await comes(opening), null, 'the call waits for the person; it is not let through')
+    const asked = await answer(d, d.receiver, 'refuse')
+    assert.ok(asked.type === 'permission')
+    assert.equal(asked.summary, words.question.summary)
+    assert.equal(asked.reason, words.question.reason, 'it says what the helper may do, not what the conversation behind it may')
+    assert.deepEqual(await opening, { ok: false, error: words.refused })
+    assert.deepEqual(d.ran, [], 'refused, nothing ran')
+  })
+}
+
+test('through the host: a helper held to what the conversation that started it is held to carries that level, and its receiver asks nobody', async (t) => {
+  // The control: the narrower of the two is taken, and here neither is narrower, so nothing is lowered.
+  const d = await room(t)
+  const helper = await startedHelper(d, { ...NO_LIMITS, level: 'publish' }, { ...NO_LIMITS, level: 'publish' })
+  await readAfterSenderLeft(d, helper)
+  assert.equal((await comes(d.call('pr_create', d.receiver)))?.ok, true, 'a helper that may publish, asked to publish, asks nobody')
+  assert.deepEqual(d.waiting(d.receiver), [])
+  assert.deepEqual(d.ran, ['pr_create'])
+})
+
 test('through the host: a message from a conversation the desk holds no longer, and can place only by a place recorded for it, carries the narrowest limits', async (t) => {
   const d = await room(t)
   const real = await realpath(d.work)
@@ -521,10 +574,13 @@ test('through the host: a message from a conversation the desk holds no longer, 
   await readAfterSenderLeft(d, sender)
   const opening = d.call('pr_create', d.receiver)
   const words = heldWriteWords('pr_create', 'publish', sender.name, d.nameOf(d.receiver), real)
-  const asked = await answer(d, d.receiver, 'allow')
-  assert.ok(asked.type === 'permission')
-  assert.equal(asked.summary, words.question.summary)
-  assert.equal((await comes(opening))?.ok, true, 'the narrowest limits are asked once, and no ceiling is read from a place only written down')
+  const level = heldWords('pr_create', 'publish', { name: sender.name, level: 'read' }, d.nameOf(d.receiver))
+  const first = await answer(d, d.receiver, 'allow')
+  const second = await answer(d, d.receiver, 'allow', [String(first.id)])
+  assert.ok(first.type === 'permission' && second.type === 'permission')
+  assert.equal(first.summary, words.question.summary)
+  assert.equal(second.summary, level.question.summary, 'the narrowest limits are asked in full, the folders and then the level: what is written for a place it was not found in is not what its message carries')
+  assert.equal((await comes(opening))?.ok, true)
   assert.deepEqual(d.ran, ['pr_create'])
 })
 
@@ -548,9 +604,12 @@ test('through the host: a message from a conversation the desk can no longer tra
   await readAfterSenderLeft(d, sender)
   const opening = d.call('pr_create', d.receiver)
   const words = heldWriteWords('pr_create', 'publish', sender.name, d.nameOf(d.receiver), real)
-  const asked = await answer(d, d.receiver, 'allow')
-  assert.ok(asked.type === 'permission')
-  assert.equal(asked.summary, words.question.summary, 'nothing says what it may change, so it may change nothing')
+  const level = heldWords('pr_create', 'publish', { name: sender.name, level: 'read' }, d.nameOf(d.receiver))
+  const first = await answer(d, d.receiver, 'allow')
+  const second = await answer(d, d.receiver, 'allow', [String(first.id)])
+  assert.ok(first.type === 'permission' && second.type === 'permission')
+  assert.equal(first.summary, words.question.summary, 'nothing says what it may change, so it may change nothing')
+  assert.equal(second.summary, level.question.summary, 'nor what it may do beyond reading')
   assert.equal((await comes(opening))?.ok, true)
   assert.deepEqual(d.ran, ['pr_create'])
 })
