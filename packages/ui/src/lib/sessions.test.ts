@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { wrapContext } from '@harnessdesk/protocol'
 
-import { sessionLabel, shortLabel } from './sessions'
+import { repeatedLabelNumbers, sessionLabel, shortLabel } from './sessions'
 
 describe('sessionLabel', () => {
   it('keeps words that only start with <context as the name (review of #207)', () => {
@@ -84,5 +84,21 @@ describe('sessionLabel, for a message that is only blocks', () => {
     const handOff = `${wrapContext('Handed off from Claude — “Migrate”', '## Goal\nMigrate')}\n${wrapContext('Git', 'On main')}`
     expect(sessionLabel(null, handOff)).toBe('Handed off from Claude — “Migrate”')
     expect(sessionLabel(null, handOff, 'New session')).toBe('Handed off from Claude — “Migrate”')
+  })
+})
+
+describe('repeatedLabelNumbers', () => {
+  it('numbers later rows named alike from 2, in the order they started, ignoring case', () => {
+    const numbers = repeatedLabelNumbers([
+      { key: 'c', label: 'Sleep test', createdAt: 30 },
+      { key: 'a', label: 'Sleep test', createdAt: 10 },
+      { key: 'b', label: 'sleep test ', createdAt: 20 },
+      { key: 'd', label: 'Other', createdAt: 1 },
+    ])
+    expect([...numbers.entries()].sort()).toEqual([['b', 2], ['c', 3]])
+  })
+
+  it('leaves conversations with no name of their own unnumbered', () => {
+    expect(repeatedLabelNumbers([{ key: 'a', label: '', createdAt: 1 }, { key: 'b', label: ' ', createdAt: 2 }]).size).toBe(0)
   })
 })

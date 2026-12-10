@@ -3517,3 +3517,14 @@ it('says how long ago a conversation was last active on its row\'s hover, with n
   expect(button.title.split(' · ')).toContain('3h ago')
   expect(button.textContent).not.toContain('3h ago')
 })
+
+// Blind test round 25 (G9): two conversations started side by side were both
+// named "Sleep 20 seconds test" by their agent and could not be told apart.
+// The later one is numbered in the list; the first keeps its name.
+it('numbers a later conversation whose name repeats a sibling’s in the same project', () => {
+  const first = summary({ id: 'session-a', title: 'session-sleep test', createdAt: 10, updatedAt: 30 })
+  const second = summary({ id: 'session-b', title: 'session-sleep test', createdAt: 20, updatedAt: 40 })
+  const other = summary({ id: 'session-c', title: 'session-other', createdAt: 5, updatedAt: 5 })
+  const { container: tree } = treeWith([], [first, second, other])
+  expect(rowTitles(tree)).toEqual(['session-sleep test (2)', 'session-sleep test', 'session-other'])
+})
