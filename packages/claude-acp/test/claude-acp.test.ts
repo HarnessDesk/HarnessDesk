@@ -9,7 +9,7 @@ import { scratch } from './scratch.js'
 import { ClaudeAcpAgent } from '@agentclientprotocol/claude-agent-acp'
 import type { CanUseTool } from '@anthropic-ai/claude-agent-sdk'
 import type { SessionNotification } from '@agentclientprotocol/sdk'
-import { HarnessDeskClaudeAgent, MANUAL_MODE_NOTE, PERMISSION_MODE_LINES, PERMISSION_MODE_ORDER, captureToolCall, captureStillHolds, recordToolCalls, recordedToolCallFor, withReadGuardAdmission, readCeilingHook, type RecordedToolCall, type ToolCallStore } from '../src/bridge.js'
+import { HarnessDeskClaudeAgent, MANUAL_MODE_NOTE, fastModeDescription, PERMISSION_MODE_LINES, PERMISSION_MODE_ORDER, captureToolCall, captureStillHolds, recordToolCalls, recordedToolCallFor, withReadGuardAdmission, readCeilingHook, type RecordedToolCall, type ToolCallStore } from '../src/bridge.js'
 
 import { AcpRuntime, type AcpAgentConfig } from '@harnessdesk/adapter-acp'
 import { describeAdapterConformance } from '@harnessdesk/adapter-testkit'
@@ -2655,4 +2655,14 @@ test('a revived read-ceiling query that fails enforcement is closed, so the next
   await agent.prompt({ sessionId: id, prompt: [] })
   assert.equal(calls.resumed, 2, 'the next send revived again rather than reuse the unenforced query')
   assert.equal(calls.prompts, 2)
+})
+
+// Blind test round 26: "Fast mode Off" read as either cheaper or dearer,
+// because the agent's own line said only that it was faster.
+test('Fast mode says what it trades, and keeps the reason the agent gives for not offering it', () => {
+  assert.equal(fastModeDescription('Faster responses on supported models'),
+    'The same model answers faster, at a higher price per token. Off is the usual speed and price.')
+  assert.equal(fastModeDescription('Faster responses on supported models — Not available on this plan.'),
+    'The same model answers faster, at a higher price per token. Off is the usual speed and price. Not available on this plan.')
+  assert.equal(fastModeDescription(undefined), 'The same model answers faster, at a higher price per token. Off is the usual speed and price.')
 })
