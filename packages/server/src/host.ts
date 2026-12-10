@@ -59,7 +59,7 @@ import { Storage } from './storage.js'
 import { SessionWorktrees } from './session-worktrees.js'
 import { ReviewBase } from './review-base.js'
 import { queueTurn, sendTurn } from './methods/turns.js'
-import { archiveConversation, createConversation } from './methods/sessions.js'
+import { archiveConversation, createConversation, UNPLACED_HELPER } from './methods/sessions.js'
 import { readProcessTable, resourcesFromProcessTable } from './runtime-resources.js'
 import { retainRuntimeNotice } from './runtime-notices.js'
 import { AccountReads } from './account-reads.js'
@@ -67,7 +67,7 @@ import { resumeSeatSession } from './session-resume.js'
 import { SeatActivities, deriveSeatActivity } from './seat-activity.js'
 import { CLIENT_TIERS_GRANTED_BY_DEFAULT, type ClientTier, type SeatActivity, type LeadPresence } from '@harnessdesk/protocol'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
-import { constants } from 'node:fs'
+import { constants, realpathSync, statSync } from 'node:fs'
 import { access, readFile, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
@@ -228,7 +228,7 @@ import { GatedRegistry, CeilingGate, type Conversation, type HeldQuestion } from
 import { UNSETTLED, askedGrant, askedHold, currentSettings, firstUnheld, holdCeiling, holdGrant, restoreSettings, type GaveUp, type GrantHold, type LateEnd, type SeatHold } from './ceilings/hold.js'
 import { unheldPolicy } from './ceilings/policy.js'
 import type { CarriedGrant } from './conversation-segments.js'
-import { openedGrant, resolveGrant, type GrantPort } from './grants/resolve.js'
+import { openedGrant, resolveGrant, type At, type GrantPort } from './grants/resolve.js'
 import { grantedSession, grantedSettings } from './grants/settings.js'
 import type { InstallService } from './installs/service.js'
 import { AuditLog, type ClientAuditEntry } from './audit.js'
@@ -7248,6 +7248,11 @@ export class Host {
           (source.session.status.type === 'error' && source.session.turns.at(-1)?.status === 'inProgress') || source.running.size || source.approvals.size ||
           source.queue.messages.length || source.tasks.some(task => task.state === 'running') || this.registry.opens(runtime, sessionId).pending)
         throw new Error('Wait for the conversation to become idle and finish any queued work before switching agents.')
+      // A switch opens a new conversation under another agent, which keeps none of the limits this one is held to. Refused while any
+      // are stored for it or above it, or while they cannot be read to the top, and the person is told where they are set.
+      const limits = resolveGrant(this.#grantPort, { runtime: String(runtime), sessionId: String(sessionId) })
+      if (limits.kind === 'pending' || limits.kind === 'grant' && limits.stored)
+        throw new Error('Switching keeps no access limits yet. Clear the limits in Access, or start a new conversation.')
       if (!this.#sessionIndex.isOwn(runtime, sessionId) ||
           source.session.archived || source.session.deskCopy || this.#indexTeamOf(runtime, sessionId) || this.#evidence.seats.latestOf(runtime, sessionId) ||
           source.session.settings?.agent || source.session.settings?.ceiling || source.session.goal && source.session.goal.status !== 'complete' ||
@@ -7821,7 +7826,7 @@ export class Host {
         view: (at) => this.#grantViewOf(String(at.runtime), String(at.sessionId)),
         set: (params) => this.#setGrant(params),
         hold: (at) => this.#holdStored(at.runtime, at.sessionId),
-        carry: () => { throw new Error('Not yet') },
+        carry: (from, to) => this.#carryGrant(from, to),
       },
       questions: {
         answerStopped: (runtime, sessionId, approvalId, decision, delivering) => this.#answerStoppedQuestion(runtime, sessionId, approvalId, decision, delivering),
@@ -10521,6 +10526,44 @@ export class Host {
     const grant = held.kind === 'pending' ? UNREADABLE_GRANT : held.kind === 'grant' && held.stored ? held.grant : null
     if (grant === null || !isNarrowed(grant)) return []
     return helpers.map((at) => ({ at, grant }))
+  }
+
+  /**
+   * Writes onto a fork the limits its source is held to, before `session/fork` hands it back and anything can send it a turn: the
+   * grant the source resolves to (what it was opened with, met with its own row and every conversation above it), as a `carried`
+   * row the person may clear, and audited as a set is. A source held to no limit leaves the fork exactly as it was, with no row: one
+   * that limits nothing is never written. A source whose chain cannot be read to its top throws and writes nothing, as what lies
+   * above may narrow it and a copy would run wider than it should.
+   *
+   * What is written only ever narrows (`#stillThere`). It is held on the handle the fork has, behind any hold already running there,
+   * without waiting for the agent; the host's runtime has already registered a conversation it created, so the handle is normally
+   * there. A fork with no handle yet is held when it is opened, as any conversation is.
+   */
+  #carryGrant(from: At, to: At): void {
+    const resolution = resolveGrant(this.#grantPort, from)
+    if (resolution.kind === 'pending') throw new Error(UNPLACED_HELPER)
+    if (resolution.kind !== 'grant' || !isNarrowed(resolution.grant)) return
+    const target = { runtime: runtimeId(to.runtime), sessionId: makeSessionId(to.sessionId) }
+    this.#sessionIndex.conversations.setGrant(target, this.#stillThere(resolution.grant), 'carried')
+    const cwd = this.registry.get(target.runtime, target.sessionId)?.session.cwd
+    this.#audit.append({ at: Date.now(), runtime: target.runtime, sessionId: String(target.sessionId), ...(cwd ? { cwd } : {}), kind: 'grant/set', detail: 'carried' })
+    void this.#holdStored(target.runtime, target.sessionId).catch((error) => {
+      this.#logger.warn('the limits carried onto a fork could not be held on it', { runtime: String(target.runtime), session: String(target.sessionId), error: describeError(error) })
+    })
+  }
+
+  /**
+   * The grant with only the folders that are still the real folders they were stored as. One that is gone, is no longer a folder, or
+   * leads somewhere else now (it is a link, or lies under one) is left out: kept as it was written it would name what is no longer
+   * there, and followed to where it leads it would give a copy a folder its source was never given. A list only ever shrinks, to
+   * none at all if it must, which is a conversation that may change nowhere, not one that may change anywhere.
+   */
+  #stillThere(grant: CapabilityGrant): CapabilityGrant {
+    if (grant.write === 'any') return grant
+    const kept = grant.write.filter((path) => {
+      try { return samePath(realpathSync.native(path), path) && statSync(path).isDirectory() } catch { return false }
+    })
+    return kept.length === grant.write.length ? grant : parseGrant({ ...grant, write: kept }) ?? UNREADABLE_GRANT
   }
 
   /**

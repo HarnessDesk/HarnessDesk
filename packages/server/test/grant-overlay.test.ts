@@ -110,7 +110,9 @@ test('a conversation handed back by session/create, session/resume and session/f
   assert.equal(resumed.settings?.grant?.source, 'person', 'resume: the limit the person set')
   assert.deepEqual(resumed.settings?.grant?.grant, grant)
   const branch = await h.host.call('session/fork', { runtime: FAKE_RUNTIME_ID, sessionId: chat.id, options: { cwd: work } })
-  assert.equal(branch.settings?.grant, undefined, 'fork: a branch is a new conversation, with no grant of its own and none its agent echoed')
+  // A branch is a new conversation that keeps what its source was held to (grant-carry.test.ts), as the host holds it: carried, and not the one its agent echoed.
+  assert.equal(branch.settings?.grant?.source, 'carried', 'fork: the limits its source was held to, and none its agent echoed')
+  assert.deepEqual(branch.settings?.grant?.grant, grant)
 })
 
 test('a conversation resumed through the host\'s own reopen, for an agent that does not coordinate its reopenings, carries the grant the host holds', async (t) => {

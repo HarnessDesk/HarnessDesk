@@ -52,7 +52,7 @@ const laneContext = (supported: boolean) => {
   }
   const ctx = {
     conversations: { project: (session: Session) => session },
-    grants: { view: () => null },
+    grants: { view: () => ({ grant: null, source: 'none', editable: true, pending: false, dims: {} }), carry: () => {}, hold: async () => {} },
     loadouts: { observe: () => {} },
     runtimes: { resolve: () => runtime, ensureStarted },
     laneEnvironment: {

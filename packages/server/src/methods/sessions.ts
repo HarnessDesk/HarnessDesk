@@ -37,6 +37,13 @@ import { checkOption } from './runtimes.js'
 
 const OPTION_CALLER_WAIT_MS = 5_000
 
+/**
+ * What a fork of a helper the desk cannot yet place under the conversation that started it is refused with: what it is held to is not
+ * yet known, and a copy of it would run without. Said before the agent is asked to copy anything, and by the carry if it turns out so
+ * after, so a person reads the same sentence either way.
+ */
+export const UNPLACED_HELPER = 'This helper is not yet placed under its conversation. Fork it once it is.'
+
 /** Bound only the public caller; the shared open and dispatched RPC continue. */
 const setOptionForCaller = (acquire: () => Promise<AgentSession>, optionId: string, value: OptionValue): Promise<null> => {
   const deadline = performance.now() + OPTION_CALLER_WAIT_MS
@@ -426,11 +433,27 @@ export const sessionMethods = {
     if (refusal) throw new Error(refusal)
     await ctx.runtimes.ensureStarted(runtime)
     const environment = await ctx.laneEnvironment.forSession(String(runtime.info.id), params.sessionId)
+    // A fork is a new conversation that would otherwise run without what its source is held to. A source whose limits cannot be read
+    // yet is refused here, before the agent is asked to copy it: a copy refused afterwards is still there, in the agent's own history.
+    if (ctx.grants.view({ runtime: runtime.info.id, sessionId: makeSessionId(params.sessionId) }).pending) throw new Error(UNPLACED_HELPER)
     const live = await runtime.forkSession(makeSessionId(params.sessionId), {
       ...options,
       ...(environment ? { environment } : {}),
     })
-    return grantedSession(await ctx.sessions.attach(runtime, live.id, live), ctx.grants.view)
+    // A fork is a new conversation that would otherwise run without limits; it keeps what its source was held to. The row is written
+    // before the fork is attached here, and before anything can send it a turn.
+    try {
+      ctx.grants.carry({ runtime: String(runtime.info.id), sessionId: String(params.sessionId) }, { runtime: String(runtime.info.id), sessionId: String(live.id) })
+    } catch (error) {
+      // The source turned unreadable while the agent was copying it. The copy is handed to no one, and is not left running.
+      await ctx.sessions.closePane({ runtime: runtime.info.id, sessionId: live.id }).catch(() => undefined)
+      throw error
+    }
+    const attached = await ctx.sessions.attach(runtime, live.id, live)
+    // The carry holds what it wrote on the fork's handle without waiting for the agent. A fork is handed back only once that is done,
+    // as a conversation opened again is (`session/resume`), so the controls it is shown with are the ones it was given.
+    await ctx.grants.hold({ runtime: runtime.info.id, sessionId: live.id })
+    return grantedSession(attached, ctx.grants.view)
   },
 
   'session/opened': (ctx, params) => { ctx.sessionIndex.opened(params.runtime, params.sessionId); return null },

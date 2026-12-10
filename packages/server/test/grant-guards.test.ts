@@ -222,16 +222,16 @@ test('a retired segment is read with the grant the host holds for it, as the act
   const original = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
   const source = { runtime: FAKE_RUNTIME_ID, sessionId: original.id }
   const grant = edit(work)
-  await h.host.call('session/grant/set', { ...source, grant })
   await h.host.call('turn/send', { ...source, input: said('Keep the original request') })
   h.runtime.sessions.get(original.id)!.finish('I have read the source.')
   await until(() => h.host.registry.get(FAKE_RUNTIME_ID, original.id)?.session.settings !== undefined, 5_000, 'the settings the registry holds')
   await h.host.call('session/switchAgent', { ...source, targetRuntime: second.info.id, attemptId: 'grant-switch-read' })
+  // A chat with limits is no longer switched (grant-carry.test.ts), so the host never leaves a retired segment a row of its own; one it
+  // was left by a desk that did, is put there, and no hold was ever run for it.
+  const db = openSessionDatabase(join(h.stateDir, 'sessions.sqlite'))
+  try { db.prepare('INSERT INTO conversation_grants(runtime,id,body,source,set_at) VALUES(?,?,?,?,?)').run(String(FAKE_RUNTIME_ID), String(original.id), JSON.stringify(grant), 'person', 0) } finally { db.close() }
   const read = await h.host.call('session/read', source)
-  // The hold run when the limits were set is told of this segment as of the active one, and this runtime has a control for neither
-  // the level nor the folders, so both are only asked.
-  const asked = { level: { hold: 'asked', how: null, why: null }, write: { hold: 'asked', how: null, why: 'This agent is told its folders, and nothing reads them back.' } }
-  assert.deepEqual(read.settings?.grant, { grant, source: 'person', editable: false, pending: false, dims: asked }, 'what the host holds for it, and no longer one a person can change')
+  assert.deepEqual(read.settings?.grant, { grant, source: 'person', editable: false, pending: false, dims: {} }, 'what the host holds for it, and no longer one a person can change')
 })
 
 // ----------------------------------------------------- a Seat that carries a grant is held to it, as to its ceiling
