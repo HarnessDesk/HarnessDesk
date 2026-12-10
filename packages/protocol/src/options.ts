@@ -261,6 +261,9 @@ export const hostApprovalsOption = (currentValue: HostApprovals, allowRefused?: 
 /** Why a seat's conversation cannot be set to allow without asking. */
 export const HOST_APPROVALS_CEILING_REFUSAL = 'A seat under a ceiling asks you before each action.'
 
+/** Why a conversation held to limits a person stored cannot be set to allow without asking. */
+export const HOST_APPROVALS_LIMITS_REFUSAL = 'This conversation\'s limits put every request to you.'
+
 /**
  * The app preference that remembers Approvals per project folder: the saved
  * projects (each a `WorkspaceEntry.path`) whose new conversations start on

@@ -1517,6 +1517,8 @@ export interface AgentSession {
   setOption(id: string, value: OptionValue): Promise<void>
   /** The folders this conversation may change, as the runtime reports them now; absent when it reports none. */
   writeRoots?(): Promise<WriteRootsReadback>
+  /** Stand this conversation under the person's limits from now on: the adapter answers nothing on its own. */
+  standNarrowed?(): void
   setTitle(title: string): Promise<void>
 
   /** Detach from the live session. The transcript stays on disk. */

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { HOST_APPROVALS_CEILING_REFUSAL, HOST_APPROVALS_OPTION_ID, findOption, type AgentEvent, type AgentSession, type Approval } from '@harnessdesk/protocol'
+import { HOST_APPROVALS_CEILING_REFUSAL, HOST_APPROVALS_LIMITS_REFUSAL, HOST_APPROVALS_OPTION_ID, findOption, type AgentEvent, type AgentSession, type Approval } from '@harnessdesk/protocol'
 import { AcpRuntime } from '../src/index.js'
 
 /**
@@ -277,4 +277,166 @@ test('a control the agent declares under the host’s own id is never written to
   assert.deepEqual(sent.filter((one) => one.method === 'session/new').map((one) => one.options), [null], 'nothing under the host’s id rode the open')
   await send(session, permission(SHELL, ONE_ALLOW))
   assert.equal(asked.length, 1, 'the request is the person’s')
+})
+
+test('a narrowed conversation is never answered for: a saved Allow is dropped, Allow is greyed with the limits\' words, and every request reaches the host', async (t) => {
+  const { runtime, asked, send } = await start(t)
+  const session = await runtime.createSession({ cwd: '/tmp/acp-narrowed', narrowed: true, options: { [HOST_APPROVALS_OPTION_ID]: 'allow' } })
+  const option = findOption(session.options(), HOST_APPROVALS_OPTION_ID)
+  assert.ok(option?.type === 'select')
+  assert.equal(option.currentValue, 'ask')
+  assert.equal(option.choices.find((choice) => choice.value === 'allow')?.disabled, HOST_APPROVALS_LIMITS_REFUSAL)
+  await assert.rejects(session.setOption(HOST_APPROVALS_OPTION_ID, 'allow'), new RegExp(HOST_APPROVALS_LIMITS_REFUSAL))
+  for (const call of [SHELL, WRITE]) await send(session, permission(call, ONE_ALLOW))
+  assert.deepEqual(asked.map((one) => one.itemId), ['npm-dev', 'write-hud'])
+})
+
+test('limits set on a live conversation stop Allow at once, and survive a reopen', async (t) => {
+  const { runtime, asked, send } = await start(t)
+  const session = await runtime.createSession({ cwd: '/tmp/acp-narrowed-live' })
+  await session.setOption(HOST_APPROVALS_OPTION_ID, 'allow')
+  await send(session, permission(SHELL, ONE_ALLOW))
+  assert.equal(asked.length, 0, 'today: Allow answers')
+  session.standNarrowed?.()
+  assert.equal(findOption(session.options(), HOST_APPROVALS_OPTION_ID)?.currentValue, 'ask')
+  await send(session, permission(SHELL, ONE_ALLOW))
+  assert.equal(asked.length, 1)
+  const reopened = await runtime.resumeSession(session.id, {})
+  assert.equal(runtime.standsNarrowed(reopened.id), true)
+})
+
+test('a conversation with no limits keeps Allow exactly as before', async (t) => {
+  const { runtime, asked, send } = await start(t)
+  const session = await runtime.createSession({ cwd: '/tmp/acp-not-narrowed' })
+  await session.setOption(HOST_APPROVALS_OPTION_ID, 'allow')
+  await send(session, permission(SHELL, ONE_ALLOW))
+  assert.equal(asked.length, 0)
+  assert.equal(runtime.standsNarrowed(session.id), false)
+})
+
+// ---------------------------------------------------------------------------------------------------- beyond the plan's tests
+
+const allowChoice = (session: AgentSession) => {
+  const option = findOption(session.options(), HOST_APPROVALS_OPTION_ID)
+  assert.ok(option?.type === 'select')
+  return option.choices.find((choice) => choice.value === 'allow')
+}
+
+test('a conversation reopened under limits stops answering, whatever it was set to before, and a reopen that does not say so keeps that', async (t) => {
+  const { runtime, asked, send } = await start(t)
+  const session = await runtime.createSession({ cwd: '/tmp/acp-reopened-narrowed' })
+  await session.setOption(HOST_APPROVALS_OPTION_ID, 'allow')
+  const reopened = await runtime.resumeSession(session.id, { narrowed: true })
+  assert.equal(findOption(reopened.options(), HOST_APPROVALS_OPTION_ID)?.currentValue, 'ask', 'a remembered Allow has no place under limits')
+  assert.equal(allowChoice(reopened)?.disabled, HOST_APPROVALS_LIMITS_REFUSAL)
+  await send(reopened, permission(SHELL, ONE_ALLOW))
+  assert.equal(asked.length, 1)
+  const again = await runtime.resumeSession(session.id, {})
+  assert.equal(runtime.standsNarrowed(again.id), true, 'a reopen of it that says nothing does not lift the limits')
+  await send(again, permission(WRITE, ONE_ALLOW))
+  assert.deepEqual(asked.map((one) => one.itemId), ['npm-dev', 'write-hud'])
+})
+
+test('limits the person set tell the window at once: asking is chosen and Allow is greyed in the limits\' words', async (t) => {
+  const { runtime } = await start(t)
+  const session = await runtime.createSession({ cwd: '/tmp/acp-narrowed-told' })
+  await session.setOption(HOST_APPROVALS_OPTION_ID, 'allow')
+  const heard: Extract<AgentEvent, { type: 'session/options' }>[] = []
+  runtime.subscribe((event) => { if (event.type === 'session/options' && event.sessionId === session.id) heard.push(event) })
+  session.standNarrowed?.()
+  assert.equal(heard.length, 1, 'the window is told')
+  const told = findOption(heard[0]!.options, HOST_APPROVALS_OPTION_ID)
+  assert.ok(told?.type === 'select')
+  assert.equal(told.currentValue, 'ask')
+  assert.equal(told.choices.find((choice) => choice.value === 'allow')?.disabled, HOST_APPROVALS_LIMITS_REFUSAL)
+})
+
+test('a seat that limits narrow too is given the seat\'s words: its ceiling is what it stands under first', async (t) => {
+  const { runtime, asked, send } = await start(t)
+  const session = await runtime.createSession({ cwd: '/tmp/acp-narrowed-seat', requestedCeiling: 'edit', narrowed: true })
+  assert.equal(runtime.standsUnderSeat(session.id), true)
+  assert.equal(runtime.standsNarrowed(session.id), true)
+  assert.equal(allowChoice(session)?.disabled, HOST_APPROVALS_CEILING_REFUSAL)
+  await assert.rejects(session.setOption(HOST_APPROVALS_OPTION_ID, 'allow'), new RegExp(HOST_APPROVALS_CEILING_REFUSAL))
+  await send(session, permission(SHELL, ONE_ALLOW))
+  assert.equal(asked.length, 1)
+})
+
+test('a seat that nothing narrows is no narrowed conversation: its words stay the seat\'s, and limits are not claimed for it', async (t) => {
+  const { runtime } = await start(t)
+  const session = await runtime.createSession({ cwd: '/tmp/acp-seat-only', requestedCeiling: 'merge' })
+  assert.equal(runtime.standsUnderSeat(session.id), true)
+  assert.equal(runtime.standsNarrowed(session.id), false)
+  assert.equal(allowChoice(session)?.disabled, HOST_APPROVALS_CEILING_REFUSAL)
+})
+
+test('a branch of a narrowed conversation stands under the same limits in the limits\' own words, and is no seat', async (t) => {
+  const { runtime, asked, send } = await start(t, { ...NO_CONTROL, FAKE_ACP_FORK: '1' })
+  const source = await runtime.createSession({ cwd: '/tmp/acp-narrowed-fork', narrowed: true })
+  const branch = await runtime.forkSession(source.id)
+  assert.notEqual(branch.id, source.id)
+  assert.equal(runtime.standsNarrowed(branch.id), true, 'the branch is as limited as its source')
+  assert.equal(runtime.standsUnderSeat(branch.id), false, 'and a branch of a conversation that is no seat is no seat')
+  assert.equal(allowChoice(branch)?.disabled, HOST_APPROVALS_LIMITS_REFUSAL)
+  await send(branch, permission(SHELL, ONE_ALLOW))
+  assert.equal(asked.length, 1)
+})
+
+test('a branch of a seat is still the seat\'s, in the seat\'s words, and carries no limits it was not given', async (t) => {
+  const { runtime, asked, send } = await start(t, { ...NO_CONTROL, FAKE_ACP_FORK: '1' })
+  const source = await runtime.createSession({ cwd: '/tmp/acp-seat-fork', requestedCeiling: 'edit' })
+  const branch = await runtime.forkSession(source.id)
+  assert.equal(runtime.standsUnderSeat(branch.id), true)
+  assert.equal(runtime.standsNarrowed(branch.id), false)
+  assert.equal(allowChoice(branch)?.disabled, HOST_APPROVALS_CEILING_REFUSAL)
+  await send(branch, permission(SHELL, ONE_ALLOW))
+  assert.equal(asked.length, 1)
+})
+
+test('a branch of a conversation with no limits keeps Allow open, and is no more limited than its source', async (t) => {
+  const { runtime, asked, send } = await start(t, { ...NO_CONTROL, FAKE_ACP_FORK: '1' })
+  const source = await runtime.createSession({ cwd: '/tmp/acp-free-fork' })
+  const branch = await runtime.forkSession(source.id)
+  assert.equal(runtime.standsNarrowed(branch.id), false)
+  assert.equal(runtime.standsUnderSeat(branch.id), false)
+  assert.equal(allowChoice(branch)?.disabled, undefined)
+  await branch.setOption(HOST_APPROVALS_OPTION_ID, 'allow')
+  await send(branch, permission(SHELL, ONE_ALLOW))
+  assert.equal(asked.length, 0)
+})
+
+test('a branch opened as narrowed is the one that stands under the limits: its source is not narrowed by it', async (t) => {
+  const { runtime, asked, send } = await start(t, { ...NO_CONTROL, FAKE_ACP_FORK: '1' })
+  const source = await runtime.createSession({ cwd: '/tmp/acp-narrowed-branch' })
+  await source.setOption(HOST_APPROVALS_OPTION_ID, 'allow')
+  const branch = await runtime.forkSession(source.id, { narrowed: true })
+  assert.equal(runtime.standsNarrowed(branch.id), true)
+  assert.equal(runtime.standsUnderSeat(branch.id), false)
+  assert.equal(allowChoice(branch)?.disabled, HOST_APPROVALS_LIMITS_REFUSAL)
+  assert.equal(runtime.standsNarrowed(source.id), false, 'what limits one conversation does not limit the one it was branched from')
+  assert.equal(allowChoice(source)?.disabled, undefined)
+  await send(source, permission(SHELL, ONE_ALLOW))
+  assert.equal(asked.length, 0, 'its source still answers for itself')
+})
+
+test('a narrowed read seat is not answered for either: what its ceiling admits reaches the host, whether it opened narrowed or was narrowed while live', async (t) => {
+  const { runtime, asked, send } = await start(t, NO_CONTROL, { trustsBridgeProvenance: true })
+  // A desk read tool inside a read seat's ceiling. The seat's own grant is the approval, so with nothing narrowing it
+  // the adapter answers it and asks no one: the premise this test then takes away.
+  const deskRead = `ceiling permission ${JSON.stringify({
+    toolCall: { toolCallId: 'read_file', title: 'harnessdesk__read_file', kind: 'other' },
+    _meta: { harnessdesk: { flowBoardTool: { server: 'harnessdesk', tool: 'mcp__harnessdesk__read_file' } } },
+  })}`
+  const seat = await runtime.createSession({ cwd: '/tmp/acp-narrowed-read', requestedCeiling: 'read' })
+  assert.deepEqual(await send(seat, deskRead), ['allowed.'])
+  assert.equal(asked.length, 0, 'a read seat that nothing narrows answers what its ceiling admits itself')
+
+  const opened = await runtime.createSession({ cwd: '/tmp/acp-narrowed-read', requestedCeiling: 'read', narrowed: true })
+  assert.equal(runtime.standsNarrowed(opened.id), true)
+  assert.deepEqual(await send(opened, deskRead), ['allowed.'], 'the person said yes, so the agent is told yes')
+  assert.deepEqual(asked.map((one) => one.sessionId), [opened.id], 'opened narrowed, the same request is no longer answered here: it reaches the host')
+
+  seat.standNarrowed?.()
+  assert.deepEqual(await send(seat, deskRead), ['allowed.'])
+  assert.deepEqual(asked.map((one) => one.sessionId), [opened.id, seat.id], 'narrowed while live, the next request reaches the host too')
 })

@@ -72,6 +72,7 @@ import {
   findOption,
   hostApprovalsOption,
   HOST_APPROVALS_CEILING_REFUSAL,
+  HOST_APPROVALS_LIMITS_REFUSAL,
   HOST_APPROVALS_OPTION_ID,
   type HostApprovals,
   peelUserContent,
@@ -1120,9 +1121,24 @@ export class AcpRuntime implements AgentRuntime {
     const chosen = this.#discoveredLaunch === undefined ? this.#launch : this.#discoveredLaunch
     return chosen && 'command' in chosen ? chosen : null
   }
-  /** Whether this conversation stands under a seat's ceiling, at any level. */
+  /** Whether this conversation stands under a seat's ceiling, at any level, or under a narrowed grant. */
   standsUnderCeiling(id: SessionId): boolean {
+    return this.#standingCeilings.has(id) || this.#sessionCeilings.has(id) || this.#narrowedSessions.has(id)
+  }
+
+  /** Whether this conversation stands under a seat's ceiling, at any level, and so is a seat's. */
+  standsUnderSeat(id: SessionId): boolean {
     return this.#standingCeilings.has(id) || this.#sessionCeilings.has(id)
+  }
+
+  /** Whether this conversation stands under a narrowed grant; kept across reopen in this process. */
+  standsNarrowed(id: SessionId): boolean {
+    return this.#narrowedSessions.has(id)
+  }
+
+  /** Host-only: from now on nothing is answered for this conversation. */
+  narrowSession(id: SessionId): void {
+    this.#narrowedSessions.add(id)
   }
 
   get isUnifiedGrok(): boolean {
@@ -1190,6 +1206,13 @@ export class AcpRuntime implements AgentRuntime {
    * whole of its enforcement, and nothing here may answer for them.
    */
   readonly #standingCeilings = new Set<SessionId>()
+  /**
+   * Every conversation that stands under a narrowed HarnessDesk grant, which nothing here may answer for either: its requests
+   * reach the host, which holds them to the limits. Told by the host when it opens one (`narrowed`) or when limits are set on a
+   * live one (`standNarrowed`), and kept for as long as this process runs, across every reopen: whatever it was set to before is
+   * not what it stands on now, and nothing here lifts it.
+   */
+  readonly #narrowedSessions = new Set<SessionId>()
   /** Handles opened with the peer's native guard, distinct from a requested ceiling. */
   readonly #readGuardedSessions = new WeakSet<AcpSession>()
   /**
@@ -4375,6 +4398,7 @@ export class AcpRuntime implements AgentRuntime {
     this.#invalidateSearchListing()
     if (options.requestedCeiling === 'read') this.#sessionCeilings.set(session.id, 'read')
     if (options.requestedCeiling) this.#standingCeilings.add(session.id)
+    if (options.narrowed) this.#narrowedSessions.add(session.id)
     if (heldCeiling) this.#readGuardedSessions.add(session)
     if (options.attachments) this.#attachmentInputs.set(session.id, options.attachments)
     this.#learnCatalog(result)
@@ -4461,6 +4485,8 @@ export class AcpRuntime implements AgentRuntime {
     const requestedCeiling = options.requestedCeiling ?? this.#sessionCeilings.get(id)
     if (requestedCeiling === 'read') this.#sessionCeilings.set(id, 'read')
     if (requestedCeiling) this.#standingCeilings.add(id)
+    // Told at an open, and never taken back by one that does not say it: the mark outlives every handle of the conversation.
+    if (options.narrowed) this.#narrowedSessions.add(id)
     const heldCeiling: CeilingLevel | undefined = this.#readCeiling && requestedCeiling === 'read' ? 'read' : undefined
     if (saved && environment && JSON.stringify(saved) !== JSON.stringify(environment)) {
       throw new Error('A live session cannot change its lane environment.')
@@ -4787,8 +4813,10 @@ export class AcpRuntime implements AgentRuntime {
     this.#sessions.set(session.id, session)
     this.#openedIn.set(session.id, cwd)
     if (readRequested) this.#sessionCeilings.set(session.id, 'read')
-    // A branch of a seat's conversation is still the seat's.
-    if (requestedCeiling || this.standsUnderCeiling(id)) this.#standingCeilings.add(session.id)
+    // A branch of a seat's conversation is still the seat's, and a branch of a narrowed one is as narrowed: whatever limits its
+    // source stands under, the branch stands under, and an open that says so (`narrowed`) says it of the branch, not of the source.
+    if (requestedCeiling || this.standsUnderSeat(id)) this.#standingCeilings.add(session.id)
+    if (options.narrowed || this.#narrowedSessions.has(id)) this.#narrowedSessions.add(session.id)
     if (heldRead) this.#readGuardedSessions.add(session)
     if (attachments) this.#attachmentInputs.set(session.id, attachments)
     const warnings: string[] = []
@@ -5037,7 +5065,9 @@ export class AcpRuntime implements AgentRuntime {
       // A seat's grant is the approval. A call the seat's ceiling already
       // admits is answered here instead of being put to the person once per
       // read. Only an option that allows once is taken, never an always-allow.
-      if (this.#sessionCeilings.get(session.id) === 'read' && this.#admittedByReadCeiling(request)) {
+      // Not where limits a person stored narrow the conversation: nothing answers for them, a seat's ceiling included, so what
+      // the ceiling admits is put to the host like every other request (the refusal above stays: it asks no one).
+      if (this.#sessionCeilings.get(session.id) === 'read' && !this.standsNarrowed(session.id) && this.#admittedByReadCeiling(request)) {
         const allow = request.options.find(option => option.kind === 'allow_once')
         if (allow) return { outcome: { outcome: 'selected', optionId: allow.optionId } }
       }
@@ -6098,10 +6128,11 @@ class AcpSession implements AgentSession {
     // `session/request_permission`; the host answers those, so the host's
     // own control stands in the Permissions slot. One the agent declares,
     // here or after any later change, takes the slot back.
-    // A seat's conversation shows the control asking, with Allow greyed.
+    // A seat's conversation shows the control asking, with Allow greyed, and so does one held to limits a person stored: in the
+    // seat's words where it is a seat, which stands under its ceiling first, and in the limits' words where it is not.
     if (this.#hostHoldsApprovals(options)) {
       options.push(this.#host.standsUnderCeiling(this.id)
-        ? hostApprovalsOption('ask', HOST_APPROVALS_CEILING_REFUSAL)
+        ? hostApprovalsOption('ask', this.#host.standsNarrowed(this.id) && !this.#host.standsUnderSeat(this.id) ? HOST_APPROVALS_LIMITS_REFUSAL : HOST_APPROVALS_CEILING_REFUSAL)
         : hostApprovalsOption(this.#approvals))
     }
     return options
@@ -6116,6 +6147,17 @@ class AcpSession implements AgentSession {
   /** Whether the Approvals control on this conversation is the host's own, not one the agent declared. */
   holdsHostApprovals(): boolean {
     return this.#approvalsHeld()
+  }
+
+  /**
+   * From now on this conversation stands under the limits a person put on it: nothing answers for them here, so every request
+   * reaches the host, which holds it to those limits. What it was set to before is not what it stands on now, and the window is
+   * told as it is for any change of the control.
+   */
+  standNarrowed(): void {
+    this.#host.narrowSession(this.id)
+    this.#approvals = 'ask'
+    this.#emit({ type: 'session/options', sessionId: this.id, options: this.options() })
   }
 
   /** Whether the host's approvals control is on this conversation right now. */

@@ -230,7 +230,7 @@ import { GatedRegistry, CeilingGate, type Conversation, type HeldQuestion } from
 import { UNSETTLED, askedGrant, askedHold, currentSettings, firstUnheld, holdCeiling, holdGrant, restoreSettings, type GaveUp, type GrantHold, type LateEnd, type SeatHold } from './ceilings/hold.js'
 import { unheldPolicy } from './ceilings/policy.js'
 import type { CarriedGrant } from './conversation-segments.js'
-import { LIMITS_AGENT_WILL_NOT_ASK, LIMITS_ASK_EVERY_TIME, LIMITS_HOLD_SETTING, judgeApproval, type ApprovalVerdict } from './grants/approvals.js'
+import { LIMITS_AGENT_WILL_NOT_ASK, LIMITS_HOLD_SETTING, judgeApproval, type ApprovalVerdict } from './grants/approvals.js'
 import { MAX_GRANT_DEPTH, openedGrant, resolveGrant, type At, type GrantPort, type GrantResolution } from './grants/resolve.js'
 import { grantedSession, grantedSettings } from './grants/settings.js'
 import type { InstallService } from './installs/service.js'
@@ -301,6 +301,7 @@ import {
   carryOnFor,
   carryOnPolicyOf,
   CARRY_ON_PREFERENCE,
+  HOST_APPROVALS_LIMITS_REFUSAL,
   HOST_APPROVALS_OPTION_ID,
   isBlocked as usageBlocked,
   overageCovering as usageOverageCovering,
@@ -7354,11 +7355,7 @@ export class Host {
           const runtime = this.#runtime(params).info.id
           const held = this.#heldOn(String(runtime), String(params.sessionId)) ? this.#grantHeldOptions.get(String(sessionKey(runtime, params.sessionId))) : undefined
           if (held?.has(params.optionId)) throw new Error(LIMITS_HOLD_SETTING)
-          if (params.optionId === HOST_APPROVALS_OPTION_ID && params.value === 'allow') {
-            // Read as the gate reads it, met with the conversation it works for: a conversation whose limits cannot be read is no freer.
-            const limits = this.#gateGrantOf(String(runtime), String(params.sessionId))
-            if (limits.kind === 'pending' || limits.kind === 'grant' && limits.stored && isNarrowed(limits.grant)) throw new Error(LIMITS_ASK_EVERY_TIME)
-          }
+          if (params.optionId === HOST_APPROVALS_OPTION_ID && params.value === 'allow' && this.#storedNarrowed(runtime, params.sessionId)) throw new Error(HOST_APPROVALS_LIMITS_REFUSAL)
           const seatRefusal = seatApprovalsRefusal(params.optionId, params.value,
             this.#evidence.seats.latestOf(runtime, String(params.sessionId))?.standing)
           if (seatRefusal) throw new Error(seatRefusal)
@@ -10344,6 +10341,18 @@ export class Host {
   }
 
   /**
+   * Whether a person's limits narrow this conversation, so that nothing may answer for them: what a conversation is told when it
+   * opens (an agent that answers its own requests stops doing so) and what turns Allow away. Read as the gate reads it
+   * (`#gateGrantOf`), met with the conversation it works for, and only what was stored counts: a Seat or a consult keeps the
+   * limits it was opened with, which no person stored, and is held to them by the gate as it always was. One whose limits cannot
+   * be read to the top (`pending`) is held, never stood down: it may be narrowed by what lies above it.
+   */
+  #storedNarrowed(runtime: RuntimeId, id: SessionId): boolean {
+    const limits = this.#gateGrantOf(String(runtime), String(id))
+    return limits.kind === 'pending' || limits.kind === 'grant' && limits.stored && isNarrowed(limits.grant)
+  }
+
+  /**
    * Whether the merge checks (`mergeFence`, `mergeAuthority`, `mergeStep`) may take this conversation for a merger: it is held at
    * `merge` by the grant it resolves to, and only by that. A chain that cannot be read to its top (`pending`) is not one: what
    * lies above may lower the level, and a merge cannot be taken back. `#ceilingOf` still answers a Seat, a Flow seat or a
@@ -10613,6 +10622,10 @@ export class Host {
         const stillTakes = this.#grantableRecord(runtime, id)
         if (typeof stillTakes === 'string') throw new Error(stillTakes)
         this.#sessionIndex.conversations.setGrant(at, real, 'person')
+        // The row is stored and nothing is awaited before this: an agent that answers its own requests is told, by the handle the
+        // conversation has now, to stop, so that no request after this one is answered for the person. An Allow that landed
+        // while the agent was being turned back to asking is ended here, which turning it back could not do.
+        this.registry.get(runtime, id)?.live?.standNarrowed?.()
       } catch (error) {
         // What is stored is what the host claims, as it is now: another writer may have changed the row while the agent answered.
         if (live) await this.#putBack(runtime, id, live, this.#sessionIndex.conversations.grant(at)?.grant ?? null, settings)
@@ -11671,6 +11684,8 @@ export class Host {
         ...(route ? { route } : {}),
         ...(frozen?.runtimeServers !== undefined ? { runtimeServers: frozen.runtimeServers } : {}),
         ...(standing?.kind === 'ceiling' ? { requestedCeiling: standing.level } : {}),
+        // Limits a person stored are not asked of the agent's own approvals: it answers nothing on its own in a conversation they narrow.
+        ...(this.#storedNarrowed(runtime.info.id, id) ? { narrowed: true } : {}),
         ...(environment ? { environment } : {}),
         ...(reopened ? { attachments: reopened.prepared.input } : {}),
       }, this.#evidence.seats.latestOf(runtime.info.id, String(id))?.checkout.cwd)
