@@ -5697,9 +5697,11 @@ const forTheAgent = (values: Readonly<Record<string, OptionValue>> | undefined):
 /**
  * Mode ids an agent uses for a permission posture of its own — one that lets
  * it act without asking. A mode list says nothing about what a mode allows,
- * so these are the wire ids agents are known to send; a mode choice the
- * adapter marks high risk counts too. Either means the agent holds its own
- * control, and two never sit in one slot.
+ * so these are the wire ids agents are known to send, and only the id is read
+ * here. The risk a mode is marked with (high for one that skips every prompt,
+ * elevated for Auto) is put on the list afterwards, in `recommendations.ts`,
+ * and takes no part in this check. A mode list that offers one of these means
+ * the agent holds its own control, and two never sit in one slot.
  */
 const PERMISSION_MODE_IDS = new Set(['bypassPermissions', 'acceptEdits', 'dontAsk', 'yolo', 'autoEdit', 'auto_edit', 'auto-edit', 'autoApprove', 'auto_approve', 'full-access', 'full_access'])
 

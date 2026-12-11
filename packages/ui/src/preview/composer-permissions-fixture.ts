@@ -7,7 +7,7 @@ const permissionMode: ConfigOption = {
     { value: 'default', label: 'Manual', description: 'Asks before every edit and command.' },
     { value: 'acceptEdits', label: 'Accept edits', description: 'Edits files without asking; commands still ask.' },
     { value: 'plan', label: 'Plan', description: 'Plans without changing anything.' },
-    { value: 'auto', label: 'Auto', description: 'Decides which actions need your approval.' },
+    { value: 'auto', label: 'Auto', description: 'Decides which actions need your approval.', risk: 'elevated' },
     { value: 'bypassPermissions', label: 'Bypass permissions', description: 'Runs everything without asking.', risk: 'high' },
   ],
 }

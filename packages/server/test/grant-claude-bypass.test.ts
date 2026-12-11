@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -10,10 +11,11 @@ import { start, stop } from './fixtures/harness.js'
 import { tempDir } from './scratch.js'
 
 /*
- * Claude declares its modes as a permission list, not as a mode list, and Bypass permissions is one of them. The rules that
- * clear a mode that approves everything (a chat moved to another account of the same agent asks again, and work the Lead
- * starts never inherits it) read the mark the adapter puts on that mode. These run Claude's own bridge against its scripted
- * SDK peer, so the mark is looked for on the list Claude really sends.
+ * Claude declares its modes as a permission list, not as a mode list. Bypass permissions is one of them and Auto another.
+ * The rules that clear a mode that widens what the agent may do (a chat moved to another account of the same agent asks
+ * again, and work the Lead starts never inherits it) read the mark the adapter puts on that mode: high for Bypass, which
+ * approves everything, and elevated for Auto, which leaves the approving to the agent. These run Claude's own bridge against
+ * its scripted SDK peer, so the mark is looked for on the list Claude really sends.
  */
 
 const BRIDGE = fileURLToPath(new URL('../../../claude-acp/dist/src/main.js', import.meta.url))
@@ -66,4 +68,62 @@ test('a chat the Lead starts does not take Claude’s bypass mode, and a person�
   // Accepting edits is not Bypass, so it is the Lead's to inherit like any other saved choice.
   const edits = { draftValues: { [id]: { mode: 'acceptEdits' } } }
   assert.equal((await phoneSessionValues(id, home, edits, resolve, {}, true))['mode'], 'acceptEdits')
+})
+
+test('an account whose own settings open new chats on Bypass receives a chat from Bypass on a mode that asks', async t => {
+  const h = await start({ accounts })
+  t.after(() => stop(h))
+  // This account's settings open every new chat on Bypass, so what it recommends and what it opens on both approve everything.
+  const second = join(h.stateDir, 'second')
+  mkdirSync(join(second, 'config'), { recursive: true })
+  writeFileSync(join(second, 'config', 'settings.json'), JSON.stringify({ permissions: { defaultMode: 'bypassPermissions' } }))
+  const mine = account('claude-code', join(h.stateDir, 'first')), other = account('claude-code-2', second)
+  h.host.register(mine)
+  h.host.register(other)
+  const runtime = mine.info.id
+  // Read on a bridge of its own, so the desk meets the account only when the chat reaches it.
+  const probe = account('claude-code-2', second)
+  await probe.start()
+  const opensOn = findOption(await probe.defaultSessionOptions(h.stateDir, {}, { fresh: true }), 'mode')
+  await probe.dispose()
+  assert.equal(opensOn?.currentValue, 'bypassPermissions', 'the second account opens a new chat on Bypass')
+  assert.equal(opensOn?.recommendedValue, undefined, 'and recommends nothing else')
+  const modeOf = (id: string): OptionValue | undefined => findOption(h.host.registry.get(other.info.id, id as never)!.live!.options(), 'mode')?.currentValue
+  // A chat that was on Bypass lands on Claude's first mode, which asks. One that was not on it keeps its mode, as it would anywhere.
+  for (const [mode, expected] of [['bypassPermissions', 'default'], ['default', 'default'], ['acceptEdits', 'acceptEdits'], ['plan', 'plan']] as const) {
+    const original = await h.host.call('session/create', { runtime, options: { cwd: h.stateDir } })
+    await h.host.call('session/options/set', { runtime, sessionId: original.id, optionId: 'mode', value: mode })
+    const line = await h.host.call('session/switchAgent', { runtime, sessionId: original.id, targetRuntime: other.info.id, attemptId: `bypass-account-${mode}` })
+    const landed = modeOf(String(line.segments[1]!.sessionId))
+    assert.equal(landed, expected, `a chat on ${mode} lands on ${expected}`)
+    assert.notEqual(landed, 'bypassPermissions', 'the new chat does not approve everything')
+  }
+})
+
+test('Claude’s list marks Bypass high and Auto elevated, and the modes that ask or only accept edits neither', async t => {
+  const home = tempDir('grant-claude-marks-')
+  const runtime = account('claude-code', home)
+  await runtime.start()
+  t.after(() => runtime.dispose())
+  const mode = findOption(await runtime.defaultSessionOptions(home, {}, { fresh: true }), 'mode')
+  assert.equal(mode?.type, 'select')
+  const marks = Object.fromEntries(mode?.type === 'select' ? mode.choices.map(choice => [choice.value, choice.risk ?? null]) : [])
+  assert.deepEqual(marks, { default: null, acceptEdits: null, plan: null, auto: 'elevated', bypassPermissions: 'high' })
+})
+
+test('a chat the Lead starts does not take Claude’s Auto mode either', async t => {
+  const home = tempDir('grant-claude-auto-')
+  const runtime = account('claude-code', home)
+  await runtime.start()
+  t.after(() => runtime.dispose())
+  const asked: (Readonly<Record<string, OptionValue>> | undefined)[] = []
+  const resolve: Parameters<typeof phoneSessionValues>[3] = async params => {
+    asked.push(params.values)
+    return runtime.defaultSessionOptions(params.cwd ?? home, params.values, { fresh: true })
+  }
+  const id = runtime.info.id
+  // The scripted peer cannot hold Auto, so only the Lead's start is run here: it is the one that must never ask for it.
+  const auto = { draftValues: { [id]: { mode: 'auto' } } }
+  assert.notEqual((await phoneSessionValues(id, home, auto, resolve, {}, true))['mode'], 'auto', 'the Lead’s start does not take it')
+  assert.ok(asked.every(values => values?.['mode'] !== 'auto'), 'and never asks the account for it')
 })

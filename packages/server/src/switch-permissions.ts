@@ -1,4 +1,5 @@
 import { HOST_APPROVALS_OPTION_ID, refuseOptionValue, type ConfigOption, type OptionValue } from '@harnessdesk/protocol'
+import { fallbackValue } from './option-fallback.js'
 
 export const isSwitchPermission = (option: ConfigOption): boolean =>
   option.category === '_permissions' || option.category === 'mode' ||
@@ -20,16 +21,18 @@ const widened = (option: ConfigOption, value: OptionValue): boolean => elevated(
 /** What a control holds when nobody has chosen: the value its agent recommends, or else the one it opens on. */
 const ordinary = (option: ConfigOption): OptionValue => option.recommendedValue ?? option.currentValue
 
-const NO_ORDINARY_SETTING = 'The new account has no ordinary permission setting to start this chat on. Choose ordinary permission settings before switching.'
+const NO_ORDINARY_SETTING = 'The new account has no ordinary permission setting to start this chat on: every setting it offers either widens what the agent may do or is not available. The original chat remains active.'
 
 /**
  * Option ids are portable only across slots of the same agent. Different agents must both be on ordinary defaults.
  *
  * A conversation moved to another account of the same agent carries what it was set to, except a choice that widens what the agent
  * may do (Allow without asking, a bypass or yolo mode, an approval policy of never, a full-access sandbox, any choice a runtime marks
- * with a risk). That is not carried: the new account opens on its own ordinary default for the control and asks again, and a control
- * with no such default to open on refuses the switch rather than keep the elevation. Whether a choice is elevated is read as the
- * conversation lists it and as the new account lists it, which can mark more, and the reset is never itself an elevated value.
+ * with a risk). That is not carried: the new account starts the control on the first setting that widens nothing and that it accepts,
+ * and asks again. That is the setting its agent recommends, else the one it opens on, else its first choice that is neither elevated
+ * nor switched off, the same order the Lead's own start uses. A control with none of them refuses the switch, before anything is
+ * created, rather than keep the elevation. Whether a choice is elevated is read as the conversation lists it and as the new account
+ * lists it, which can mark more, and the reset is never itself an elevated value.
  */
 export function switchPermissions(source: readonly ConfigOption[], sourceDefaults: readonly ConfigOption[], target: readonly ConfigOption[], sameAgent: boolean): Record<string, OptionValue> {
   if ([...source, ...target].some(option => option.category === '_profile' && !!option.currentValue))
@@ -42,8 +45,8 @@ export function switchPermissions(source: readonly ConfigOption[], sourceDefault
       const match = to.find(one => one.id === option.id && one.type === option.type)
       if (!match) throw new Error('The new agent cannot preserve this permission setting.')
       if (widened(option, option.currentValue) || widened(match, option.currentValue)) {
-        const value = ordinary(match)
-        if (widened(match, value) || widened(option, value) || refuseOptionValue(match, value)) throw new Error(NO_ORDINARY_SETTING)
+        const value = fallbackValue(match, one => !widened(match, one) && !widened(option, one) && refuseOptionValue(match, one) === null)
+        if (value === undefined) throw new Error(NO_ORDINARY_SETTING)
         result[option.id] = value
       } else {
         if (refuseOptionValue(match, option.currentValue)) throw new Error('The new agent cannot preserve this permission setting.')

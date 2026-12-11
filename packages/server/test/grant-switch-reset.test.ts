@@ -14,8 +14,10 @@ import { start, stop } from './fixtures/harness.js'
 
 /*
  * A conversation with no access limits that moves to another account of the same agent keeps none of its elevated choices:
- * Allow without asking, an agent's own bypass or accept-edits modes, an approval policy of never, a full-access sandbox. The new
- * account asks again, on the settings an account starts on. Settings that are not elevated carry as they were.
+ * Allow without asking, a mode the runtime marks (an agent's bypass or yolo mode), an approval policy of never, a full-access
+ * sandbox. The new account asks again, on the first of these that widens nothing on either list and that it accepts: the setting
+ * its agent recommends, the one it opens on, then its first choice. An account with none of them is refused. Settings that are
+ * not elevated carry as they were.
  */
 
 type Values = Record<string, OptionValue>
@@ -30,10 +32,13 @@ const control = (id: string, currentValue: string, offered: readonly OptionChoic
 const toggle = (id: string, currentValue: boolean, more: More = {}): BooleanOption =>
   ({ type: 'boolean', id, label: id, category: '_permissions', currentValue, ...more })
 
-/** An agent's modes. `marked` says whether it flags the ones that widen what it may do. */
+/**
+ * An agent's modes. `marked` says whether it flags the ones that widen what it may do: `raised` stands for any mode a runtime
+ * marks elevated, and `yolo` and `bypassPermissions` for those it marks high.
+ */
 const modes = (current: string, marked: boolean, recommended?: string): SelectOption => control('mode', current, [
   choice('plan'), choice('default'),
-  choice('acceptEdits', marked ? 'elevated' : undefined),
+  choice('raised', marked ? 'elevated' : undefined),
   choice('yolo', marked ? 'high' : undefined),
   choice('bypassPermissions', marked ? 'high' : undefined),
 ], { category: 'mode', ...(recommended ? { recommendedValue: recommended } : {}) })
@@ -70,7 +75,7 @@ const resets: readonly Reset[] = [
     expected: { [HOST_APPROVALS_OPTION_ID]: 'ask' } },
   { name: 'the agent’s bypass mode', source: [modes('bypassPermissions', true)], target: [modes('default', true, 'default')], expected: { mode: 'default' } },
   { name: 'the agent’s yolo mode', source: [modes('yolo', true)], target: [modes('default', true, 'default')], expected: { mode: 'default' } },
-  { name: 'the agent’s accept-edits mode', source: [modes('acceptEdits', true)], target: [modes('default', true, 'default')], expected: { mode: 'default' } },
+  { name: 'a mode the runtime marks elevated', source: [modes('raised', true)], target: [modes('default', true, 'default')], expected: { mode: 'default' } },
   { name: 'an approval policy of never, a full-access sandbox and an automatic reviewer', source: [policy('never'), sandbox(':danger-full-access'), reviewer('auto_review')],
     target: [policy('on-request'), sandbox(':workspace'), reviewer('user')], expected: { approvals: 'on-request', permissions: ':workspace', approvalsReviewer: 'user' } },
   { name: 'a permission switch that is on', source: [toggle('auto_approve', true)], target: [toggle('auto_approve', false, { recommendedValue: false })],
@@ -101,32 +106,101 @@ test('settings that are not elevated carry to the other account unchanged, whate
   assert.deepEqual(sameAgentSwitch(source, target), { mode: 'plan', approvals: 'untrusted', permissions: ':read-only', approvalsReviewer: 'user', auto_approve: false, [HOST_APPROVALS_OPTION_ID]: 'ask' })
 })
 
-test('an elevated choice with no ordinary default to put in its place refuses the switch and says what to do', () => {
-  const sentence = /Choose ordinary permission settings before switching/
-  const refused = (source: ConfigOption, target: ConfigOption) => assert.throws(() => sameAgentSwitch([source], [target]), sentence)
-  // The new account opens on the elevated choice itself and recommends nothing else.
-  refused(policy('never'), unrecommended(policy('never')))
-  // It recommends the elevated choice.
-  refused(policy('never'), { ...policy('on-request'), recommendedValue: 'never' })
-  // It recommends a value it does not offer.
-  refused(policy('never'), { ...policy('untrusted'), recommendedValue: 'on-demand' })
-  // It recommends a choice that its policy has switched off.
-  refused(policy('never'), { ...policy('untrusted'), choices: policy('untrusted').choices.map(one => one.value === 'on-request' ? { ...one, disabled: 'Set by policy.' } : one) })
-  // The whole control is switched off, so nothing can be put on it.
-  refused(policy('never'), { ...policy('untrusted'), disabled: 'Set by policy.' })
-  // A switch that is on, where the new account opens with it on.
-  refused(toggle('auto_approve', true), toggle('auto_approve', true))
-  // The host's Approvals, where the new account offers nothing to ask on.
-  refused(hostApprovalsOption('allow'), { ...hostApprovalsOption('allow'), recommendedValue: 'allow' })
-  // The same where no runtime marks Allow without asking: the control’s id and the value say it.
-  refused(unmarkedApprovals('allow'), { ...unmarkedApprovals('ask'), recommendedValue: 'allow' })
-  // Only the new account marks what it opens on: the conversation lists no marks at all.
-  refused(modes('bypassPermissions', false), unrecommended(modes('bypassPermissions', true)))
-  // The conversation marks the ordinary default itself as elevated, though the new account does not.
-  refused({ ...modes('bypassPermissions', true), choices: modes('bypassPermissions', true).choices.map(one => one.value === 'default' ? { ...one, risk: 'elevated' as const } : one) }, modes('default', false, 'default'))
-  // Nothing is carried when one of several controls cannot be reset: the whole switch is refused.
-  assert.throws(() => sameAgentSwitch([modes('plan', true), policy('never')], [modes('default', true, 'default'), unrecommended(policy('never'))]), sentence)
+/** What a switch is refused with when the new account has no ordinary setting at all to put in an elevated one's place. */
+const NO_ORDINARY = /has no ordinary permission setting to start this chat on/
+
+/** A control with some of its choices switched off by a policy. */
+const unavailable = (option: SelectOption, ...values: string[]): SelectOption =>
+  ({ ...option, choices: option.choices.map(one => values.includes(one.value) ? { ...one, disabled: 'Set by policy.' } : one) })
+
+/** A control offering only some of its choices. */
+const only = (option: SelectOption, ...values: string[]): SelectOption =>
+  ({ ...option, choices: option.choices.filter(one => values.includes(one.value)) })
+
+/** A control with some choices marked on its own list. */
+const marking = (option: SelectOption, risk: NonNullable<OptionChoice['risk']>, ...values: string[]): SelectOption =>
+  ({ ...option, choices: option.choices.map(one => values.includes(one.value) ? { ...one, risk } : one) })
+
+interface Fall { readonly name: string; readonly source: readonly ConfigOption[]; readonly target: readonly ConfigOption[]; readonly lands: Values }
+
+// An elevated choice is replaced by the first of what the new account recommends, what it opens on and its first choice that is
+// marked on neither list and that it accepts. Each row has the steps before it fail, so each step is the one that decides.
+const falls: readonly Fall[] = [
+  { name: 'the setting the new account recommends', source: [policy('never')], target: [policy('untrusted')], lands: { approvals: 'on-request' } },
+  { name: 'the setting it opens on, when it recommends nothing', source: [policy('never')], target: [unrecommended(policy('untrusted'))], lands: { approvals: 'untrusted' } },
+  { name: 'the setting it opens on, when it recommends the elevated one', source: [policy('never')], target: [{ ...policy('on-failure'), recommendedValue: 'never' }], lands: { approvals: 'on-failure' } },
+  { name: 'the setting it opens on, when it recommends one it does not offer', source: [policy('never')], target: [{ ...policy('untrusted'), recommendedValue: 'on-demand' }], lands: { approvals: 'untrusted' } },
+  { name: 'the setting it opens on, when its policy has switched off the one it recommends', source: [policy('never')], target: [unavailable(policy('untrusted'), 'on-request')], lands: { approvals: 'untrusted' } },
+  { name: 'the setting it opens on, though its whole control is switched off', source: [policy('never')], target: [{ ...policy('untrusted'), disabled: 'Set by policy.' }], lands: { approvals: 'untrusted' } },
+  { name: 'its first choice, when it opens on the elevated one and recommends nothing else', source: [policy('never')], target: [unrecommended(policy('never'))], lands: { approvals: 'untrusted' } },
+  { name: 'its first choice, when it recommends the elevated one and opens on it', source: [policy('never')], target: [{ ...policy('never'), recommendedValue: 'never' }], lands: { approvals: 'untrusted' } },
+  { name: 'its first choice that is not elevated, when the first one is', source: [policy('never')],
+    target: [control('approvals', 'never', [choice('never', 'high'), choice('on-request')])], lands: { approvals: 'on-request' } },
+  { name: 'its first choice that is switched on, when the first one is switched off', source: [policy('never')],
+    target: [unrecommended(unavailable(policy('never'), 'untrusted'))], lands: { approvals: 'on-failure' } },
+  { name: 'its first choice that the conversation does not mark, when the conversation marks the first one', source: [marking(policy('never'), 'elevated', 'untrusted')],
+    target: [unrecommended(policy('never'))], lands: { approvals: 'on-failure' } },
+  { name: 'off, for a switch that is on where the new account opens with it on', source: [toggle('auto_approve', true)], target: [toggle('auto_approve', true)], lands: { auto_approve: false } },
+  { name: 'Ask me, where the new account recommends Allow without asking', source: [hostApprovalsOption('allow')],
+    target: [{ ...hostApprovalsOption('allow'), recommendedValue: 'allow' }], lands: { [HOST_APPROVALS_OPTION_ID]: 'ask' } },
+  // Nothing but the control's id and its value say this is the host's own Approvals, so a runtime that does not mark Allow is still read.
+  { name: 'Ask me, where no runtime marks Allow without asking and the new account recommends it', source: [unmarkedApprovals('allow')],
+    target: [{ ...unmarkedApprovals('ask'), recommendedValue: 'allow' }], lands: { [HOST_APPROVALS_OPTION_ID]: 'ask' } },
+  { name: 'Ask me, where no runtime marks Allow without asking and the new account opens on it', source: [unmarkedApprovals('allow')],
+    target: [{ ...unmarkedApprovals('allow'), recommendedValue: 'allow' }], lands: { [HOST_APPROVALS_OPTION_ID]: 'ask' } },
+  // A running conversation lists no marks on an agent's modes, but what a new one opens on does.
+  { name: 'its first mode, where only the new account marks the one it opens on', source: [modes('bypassPermissions', false)],
+    target: [unrecommended(modes('bypassPermissions', true))], lands: { mode: 'plan' } },
+  { name: 'its first mode that the conversation does not mark, where the conversation marks the ordinary default itself', source: [marking(modes('bypassPermissions', true), 'elevated', 'default')],
+    target: [modes('default', false, 'default')], lands: { mode: 'plan' } },
+  { name: 'each control of several on its own, and the ordinary ones as they were', source: [modes('plan', true), policy('never'), sandbox(':danger-full-access'), toggle('auto_approve', false)],
+    target: [modes('default', true, 'default'), unrecommended(policy('never')), sandbox(':workspace'), toggle('auto_approve', false, { recommendedValue: false })],
+    lands: { mode: 'plan', approvals: 'untrusted', permissions: ':workspace', auto_approve: false } },
+]
+
+for (const one of falls) {
+  test(`an elevated choice falls back to ${one.name}`, () => {
+    assert.deepEqual(sameAgentSwitch(one.source, one.target), one.lands)
+  })
+}
+
+// Codex lists its sandbox as profiles: read only, workspace write and full access, and recommends workspace write.
+test('a Codex-shaped account whose recommended workspace profile is refused and whose own is full access falls back to read only', () => {
+  const refused = unavailable(sandbox(':danger-full-access'), ':workspace')
+  assert.equal(refuseOptionValue(refused, ':workspace'), 'Set by policy.', 'the account refuses what it recommends')
+  assert.deepEqual(sameAgentSwitch([sandbox(':danger-full-access')], [refused]), { permissions: ':read-only' })
+  // Before it is refused, the recommendation is what it lands on.
+  assert.deepEqual(sameAgentSwitch([sandbox(':danger-full-access')], [sandbox(':danger-full-access')]), { permissions: ':workspace' })
 })
+
+const nowhere: readonly { readonly name: string; readonly source: readonly ConfigOption[]; readonly target: readonly ConfigOption[] }[] = [
+  { name: 'every setting the new account offers is elevated', source: [policy('never')],
+    target: [control('approvals', 'never', [choice('never', 'high'), choice('always', 'elevated')])] },
+  { name: 'every ordinary setting it offers is switched off', source: [policy('never')], target: [unavailable(policy('never'), 'untrusted', 'on-failure', 'on-request')] },
+  { name: 'its whole control is switched off on the elevated setting', source: [policy('never')], target: [{ ...policy('never'), disabled: 'Set by policy.' }] },
+  { name: 'a switch is on and cannot be turned off', source: [toggle('auto_approve', true)], target: [{ ...toggle('auto_approve', true), disabled: 'Set by policy.' }] },
+  { name: 'the host’s Approvals offers only Allow without asking', source: [hostApprovalsOption('allow')],
+    target: [only({ ...hostApprovalsOption('allow'), recommendedValue: 'allow' }, 'allow')] },
+  { name: 'the new account marks everything it offers for a mode', source: [modes('bypassPermissions', false)],
+    target: [control('mode', 'bypassPermissions', [choice('bypassPermissions', 'high'), choice('yolo', 'high')], { category: 'mode' })] },
+  { name: 'the conversation marks everything the new account offers for a mode', source: [control('mode', 'yolo', [choice('yolo', 'high'), choice('default', 'elevated')], { category: 'mode' })],
+    target: [control('mode', 'default', [choice('default')], { category: 'mode', recommendedValue: 'default' })] },
+  // Nothing is carried when one of several controls has nowhere to go: the whole switch is refused.
+  { name: 'one of several controls has nowhere to go', source: [modes('plan', true), policy('never')],
+    target: [modes('default', true, 'default'), control('approvals', 'never', [choice('never', 'high')])] },
+]
+
+for (const one of nowhere) {
+  test(`a switch is refused, and says why, when ${one.name}`, () => {
+    assert.throws(() => sameAgentSwitch(one.source, one.target), error => {
+      assert.match((error as Error).message, NO_ORDINARY)
+      // Nothing the person chooses on the conversation puts an ordinary setting on an account that offers none.
+      assert.doesNotMatch((error as Error).message, /Choose ordinary permission settings/)
+      assert.match((error as Error).message, /original chat remains active/)
+      return true
+    })
+  })
+}
 
 test('a choice that is not elevated is still refused when the new account cannot hold it', () => {
   assert.throws(() => sameAgentSwitch([modes('plan', true)], [control('mode', 'default', [choice('default')], { category: 'mode' })]), /cannot preserve this permission setting/)
@@ -135,29 +209,36 @@ test('a choice that is not elevated is still refused when the new account cannot
   assert.throws(() => sameAgentSwitch([modes('plan', true), { ...control('profile', 'work', [choice('work')]), category: '_profile' }], [modes('default', true, 'default')]), /custom agent profile/)
 })
 
-test('switching accounts never sets an option to a value more elevated than its ordinary default, whichever side marks it', () => {
+test('switching accounts puts the first setting that neither list marks in an elevated one’s place, and refuses only when there is none', () => {
   const values = ['safe', 'plan', 'raised', 'high']
   const marks: Readonly<Record<string, OptionChoice['risk']>> = { raised: 'elevated', high: 'high' }
-  const level = (current: string, marked: boolean, recommended?: string): SelectOption =>
-    control('level', current, values.map(value => choice(value, marked ? marks[value] : undefined)), recommended === undefined ? {} : { recommendedValue: recommended })
-  const seen = { carried: 0, reset: 0, refused: 0 }
-  for (const sourceMarked of [true, false]) for (const held of values) for (const opens of values) for (const recommended of [undefined, ...values]) {
-    const where = `source ${held}${sourceMarked ? '' : ' (unmarked)'}, new account opens on ${opens}, recommends ${recommended ?? 'nothing'}`
-    const ordinary = recommended ?? opens
-    try {
-      const picked = sameAgentSwitch([level(held, sourceMarked)], [level(opens, true, recommended)])['level']!
-      assert.equal(marks[String(picked)], undefined, `${where}: a marked value was set`)
-      if (marks[held] === undefined) { assert.equal(picked, held, `${where}: an ordinary value is carried`); seen.carried += 1 }
-      else { assert.equal(picked, ordinary, `${where}: an elevated value is replaced by the ordinary default`); seen.reset += 1 }
-    } catch (error) {
-      if (error instanceof assert.AssertionError) throw error
-      assert.match(String((error as Error).message), /Choose ordinary permission settings before switching/, where)
-      assert.notEqual(marks[held], undefined, `${where}: only an elevated value is refused`)
-      assert.notEqual(marks[ordinary], undefined, `${where}: refused only where the ordinary default is itself elevated`)
-      seen.refused += 1
+  const level = (current: string, offered: readonly string[], marked: boolean, recommended?: string): SelectOption =>
+    control('level', current, offered.map(value => choice(value, marked ? marks[value] : undefined)), recommended === undefined ? {} : { recommendedValue: recommended })
+  // Every non-empty set of the choices a new account may offer.
+  const subsets = values.reduce<string[][]>((sets, value) => sets.flatMap(set => [set, [...set, value]]), [[]]).filter(set => set.length > 0)
+  const seen = { carried: 0, unlisted: 0, replaced: 0, refused: 0 }
+  for (const sourceMarks of [true, false]) for (const targetMarks of [true, false]) for (const held of values)
+    for (const offered of subsets) for (const opens of offered) for (const recommended of [undefined, ...values]) {
+      const where = `source ${held}${sourceMarks ? '' : ' (unmarked)'}, new account offers ${offered.join('/')}${targetMarks ? '' : ' (unmarked)'}, opens on ${opens}, recommends ${recommended ?? 'nothing'}`
+      // A choice is elevated when a list that carries it marks it, whichever list that is.
+      const raised = (value: string): boolean => marks[value] !== undefined && (sourceMarks || targetMarks && offered.includes(value))
+      const run = () => sameAgentSwitch([level(held, values, sourceMarks)], [level(opens, offered, targetMarks, recommended)])['level']
+      if (!raised(held)) {
+        if (offered.includes(held)) { assert.equal(run(), held, `${where}: an ordinary value is carried`); seen.carried += 1 }
+        else { assert.throws(run, /cannot preserve this permission setting/, where); seen.unlisted += 1 }
+        continue
+      }
+      // The first of what it recommends, what it opens on and its choices in the order it lists them that it offers and no list marks.
+      const expected = [recommended, opens, ...offered].find(value => value !== undefined && offered.includes(value) && !raised(value))
+      if (expected === undefined) { assert.throws(run, NO_ORDINARY, where); seen.refused += 1 }
+      else {
+        const picked = run()
+        assert.equal(picked, expected, `${where}: an elevated value is replaced by the first ordinary setting`)
+        assert.equal(raised(String(picked)), false, `${where}: a marked value was set`)
+        seen.replaced += 1
+      }
     }
-  }
-  assert.ok(seen.carried > 0 && seen.reset > 0 && seen.refused > 0, JSON.stringify(seen))
+  assert.ok(seen.carried > 0 && seen.unlisted > 0 && seen.replaced > 0 && seen.refused > 0, JSON.stringify(seen))
 })
 
 /** The rules for two different agents as they were written before an account of the same agent was handled apart. */
@@ -305,7 +386,7 @@ test('a conversation on Allow without asking reaches the other account on Ask me
   assert.equal(approvalsOf(live), 'ask', 'the handoff turn runs on Ask me')
 })
 
-test('an agent’s own bypass, yolo and accept-edits modes are not carried to the other account', async t => {
+test('a mode the runtime marks, such as bypass or yolo, is not carried to the other account', async t => {
   const h = await start({ accounts })
   t.after(() => stop(h))
   const other = new FakeRuntime({ id: runtimeId('fake-2') })
@@ -313,7 +394,7 @@ test('an agent’s own bypass, yolo and accept-edits modes are not carried to th
   const mine = governed(h.runtime, shape, ordinary)
   const theirs = governed(other, shape, ordinary)
   const runtime = h.runtime.info.id
-  for (const mode of ['bypassPermissions', 'yolo', 'acceptEdits']) {
+  for (const mode of ['bypassPermissions', 'yolo', 'raised']) {
     const original = await h.host.call('session/create', { runtime, options: { cwd: h.stateDir } })
     mine.held.get(String(original.id))!['mode'] = mode
     const line = await h.host.call('session/switchAgent', { runtime, sessionId: original.id, targetRuntime: other.info.id, attemptId: `mode-${mode}` })
@@ -357,19 +438,41 @@ test('settings that are not elevated carry to the other account as they were', a
   assert.deepEqual(theirs.asked.get(opened), held)
 })
 
-test('an elevated setting the other account has no ordinary default for refuses the switch, and the original chat stays active', async t => {
+test('an elevated setting the other account recommends nothing for lands on its first ordinary choice', async t => {
   const h = await start({ accounts })
   t.after(() => stop(h))
   const other = new FakeRuntime({ id: runtimeId('fake-2') })
   h.host.register(other)
   const mine = governed(h.runtime, shape, ordinary)
   // The other account opens on Never ask and recommends nothing else.
-  governed(other, values => shape(values).map(option => option.id === 'approvals' ? unrecommended(option) : option), { ...ordinary, approvals: 'never' })
+  const theirs = governed(other, values => shape(values).map(option => option.id === 'approvals' ? unrecommended(option) : option), { ...ordinary, approvals: 'never' })
+  const runtime = h.runtime.info.id
+  const original = await h.host.call('session/create', { runtime, options: { cwd: h.stateDir } })
+  mine.held.get(String(original.id))!['approvals'] = 'never'
+  const line = await h.host.call('session/switchAgent', { runtime, sessionId: original.id, targetRuntime: other.info.id, attemptId: 'first-ordinary' })
+  const opened = String(line.segments[1]!.sessionId)
+  const expected = { ...ordinary, approvals: 'untrusted' }
+  assert.deepEqual(theirs.held.get(opened), expected, 'the new chat holds its first ordinary choice')
+  assert.deepEqual(theirs.asked.get(opened), expected, 'and was asked for it')
+})
+
+test('an account that offers no ordinary setting for an elevated one refuses the switch, and the original chat stays active', async t => {
+  const h = await start({ accounts })
+  t.after(() => stop(h))
+  const other = new FakeRuntime({ id: runtimeId('fake-2') })
+  h.host.register(other)
+  const mine = governed(h.runtime, shape, ordinary)
+  // The other account opens on Never ask, and it is all it offers for that control.
+  governed(other, values => shape(values).map(option => option.id === 'approvals' ? control('approvals', String(values['approvals']), [choice('never', 'high')]) : option), { ...ordinary, approvals: 'never' })
   const runtime = h.runtime.info.id
   const original = await h.host.call('session/create', { runtime, options: { cwd: h.stateDir } })
   const source = { runtime, sessionId: original.id }
   mine.held.get(String(original.id))!['approvals'] = 'never'
-  await assert.rejects(h.host.call('session/switchAgent', { ...source, targetRuntime: other.info.id, attemptId: 'no-ordinary' }), /Choose ordinary permission settings before switching/)
+  await assert.rejects(h.host.call('session/switchAgent', { ...source, targetRuntime: other.info.id, attemptId: 'no-ordinary' }), error => {
+    assert.match((error as Error).message, NO_ORDINARY)
+    assert.doesNotMatch((error as Error).message, /Choose ordinary permission settings/)
+    return true
+  })
   assert.equal(other.sessions.size, 0, 'nothing was opened on the other account')
   assert.equal(await h.host.call('session/conversation', source), null, 'the chat was not switched')
   await h.host.call('turn/send', { ...source, input: typed('Carry on here') })
@@ -407,20 +510,21 @@ const PEER = fileURLToPath(new URL('../../../adapter-acp/test/fixtures/fake-acp-
 
 /**
  * Two accounts of one ACP agent, the way the adapter reports it: a running conversation lists its modes with no marks, and what
- * a new one is opened on marks the modes that skip every prompt and recommends the one that accepts edits only.
+ * a new one is opened on marks the modes that skip every prompt high and Auto elevated, and recommends the one that accepts
+ * edits only.
  */
-test('an ACP agent’s yolo, bypass and accept-edits modes are not carried to the other account, and its own modes are', async t => {
+test('an ACP agent’s yolo, bypass and auto modes are not carried to the other account, and its accept-edits and own modes are', async t => {
   const h = await start({ accounts })
   t.after(() => stop(h))
   // The peer keeps a store so that it can reopen a conversation, which a switch needs of the agent it moves to.
   const account = (id: string) => new AcpRuntime({ id, name: id, command: process.execPath, args: [PEER],
-    env: { FAKE_ACP_EXTRA_MODES: 'yolo,bypassPermissions,acceptEdits', FAKE_ACP_STORE: join(h.stateDir, `${id}.json`) } })
+    env: { FAKE_ACP_EXTRA_MODES: 'yolo,bypassPermissions,acceptEdits,auto', FAKE_ACP_STORE: join(h.stateDir, `${id}.json`) } })
   const mine = account('fake-acp'), other = account('fake-acp-2')
   h.host.register(mine)
   h.host.register(other)
   const runtime = mine.info.id
   const modeOf = (id: string): OptionValue | undefined => findOption(h.host.registry.get(other.info.id, id as never)!.live!.options(), 'mode')?.currentValue
-  const held = [['yolo', 'acceptEdits'], ['bypassPermissions', 'acceptEdits'], ['acceptEdits', 'acceptEdits'], ['terse', 'terse'], ['chatty', 'chatty']] as const
+  const held = [['yolo', 'acceptEdits'], ['bypassPermissions', 'acceptEdits'], ['auto', 'acceptEdits'], ['acceptEdits', 'acceptEdits'], ['terse', 'terse'], ['chatty', 'chatty']] as const
   for (const [mode, expected] of held) {
     const original = await h.host.call('session/create', { runtime, options: { cwd: h.stateDir } })
     await h.host.call('session/options/set', { runtime, sessionId: original.id, optionId: 'mode', value: mode })

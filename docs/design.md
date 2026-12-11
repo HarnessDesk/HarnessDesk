@@ -632,7 +632,9 @@ in Permissions, a choice marked high risk (**Full access**, **Never ask**,
 of a mode-shaped list (one the adapter splits into Permissions and Collaboration
 mode) whose levels each carry a distinct sentence, because names such as **Auto**
 and **Accept edits** do not say what they let the agent do. Other choice
-descriptions go in `title`.
+descriptions go in `title`. The Permissions chip takes the tone of the choice it
+shows: alert, with the shield that is off, for one marked high risk; warn, with a
+warning shield, for one marked elevated (**Auto**); calm for any other.
 An identical sentence belongs once in a `MenuNote`. A menu holds rows, not
 panels: the model's update advisory is one **Update <agent> to <version>** row,
 with the install command in its title or a copy action, rather than prose and

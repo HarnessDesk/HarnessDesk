@@ -7,6 +7,7 @@ import {
   type PhoneWorkThread, type RuntimeId, type Session, type SessionId, type SessionSummary,
 } from '@harnessdesk/protocol'
 import { assessApproval, buildThread, phoneApprovalId, type PhoneApprovalTurn, type ThreadContext } from './phone-thread.js'
+import { fallbackValue } from './option-fallback.js'
 import { folderName, phoneAppliesAtDesk, phoneProposalLine, scrub, scrubText } from './phone-redact.js'
 import type { PhoneWorkspace } from './phone-workspace.js'
 
@@ -111,8 +112,8 @@ export async function phoneSessionValues(
   runtime: RuntimeId, cwd: string | undefined, preferences: Readonly<Record<string, unknown>>,
   resolve: (params: HostParams<'runtime/sessionDefaults'>) => Promise<readonly ConfigOption[]>,
   choices: PhoneStartChoices = {},
-  /** Work the Lead starts, not the person: a saved or recommended choice that widens what the agent may do the most
-   * (`risk: 'high'`, such as bypassing permissions) is never carried into it. The safest choice stands in. */
+  /** Work the Lead starts, not the person: a saved or recommended choice that widens what the agent may do (any `risk` the
+   * runtime marks, such as bypassing permissions or an automatic approver) is never carried into it. An ordinary choice stands in. */
   cautious = false,
 ): Promise<Readonly<Record<string, OptionValue>>> {
   const drafts = preferences['draftValues']
@@ -138,18 +139,19 @@ export async function phoneSessionValues(
     }
   }
   const base = await read({})
-  // High risk: a choice the runtime marks so, or a permissions switch turned on (approving everything without asking).
-  const highRisk = (options: readonly ConfigOption[], id: string, value: OptionValue) => {
+  // Widening: a choice the runtime marks with a risk, elevated or high, or a permissions switch turned on (approving everything
+  // without asking).
+  const widens = (options: readonly ConfigOption[], id: string, value: OptionValue) => {
     const option = findOption(options, id)
     if (option?.type === 'boolean') return option.category === '_permissions' && value === true
-    return option?.type === 'select' && option.choices.some(choice => choice.value === value && choice.risk === 'high')
+    return option?.type === 'select' && option.choices.some(choice => choice.value === value && choice.risk !== undefined)
   }
-  if (cautious) for (const [id, value] of Object.entries(saved)) if (highRisk(base, id, value)) delete saved[id]
+  if (cautious) for (const [id, value] of Object.entries(saved)) if (widens(base, id, value)) delete saved[id]
   // The host's own Approvals Allow is a choice the person makes on the desk,
   // per project, where they can see it: a phone start never takes it from a
   // saved default either, and starts on Ask me.
   const approvals = saved[HOST_APPROVALS_OPTION_ID]
-  if (approvals !== undefined && highRisk(base, HOST_APPROVALS_OPTION_ID, approvals)) delete saved[HOST_APPROVALS_OPTION_ID]
+  if (approvals !== undefined && widens(base, HOST_APPROVALS_OPTION_ID, approvals)) delete saved[HOST_APPROVALS_OPTION_ID]
   if (choices.model !== undefined) {
     for (const option of base) if (selector(option) || option.category === 'thought_level') delete saved[option.id]
     const model = base.find(option => option.category === 'model')
@@ -174,27 +176,26 @@ export async function phoneSessionValues(
     if (!option || !value || refuseOptionValue(option, value)) return refuse('That effort is not available for this model.')
     saved[option.id] = value
   }
-  // A model or profile can declare a value high risk that the base read did not, so a cautious start checks the saved
+  // A model or profile can declare a value widening that the base read did not, so a cautious start checks the saved
   // dependent values again against what the chosen selectors declare.
-  if (cautious) for (const [id, value] of Object.entries(saved)) if (!(id in savedSelectors) && highRisk(declared, id, value)) delete saved[id]
+  if (cautious) for (const [id, value] of Object.entries(saved)) if (!(id in savedSelectors) && widens(declared, id, value)) delete saved[id]
   const dependentSaved = Object.fromEntries(Object.entries(saved).filter(([id]) => !(id in savedSelectors)))
   validate(dependentSaved, declared)
   const dependentRecommendations = (options: readonly ConfigOption[]) => {
     const recommended = Object.fromEntries(
       Object.entries(recommendedOptionValues(options)).filter(([id]) => !options.some(option => option.id === id && selector(option))))
     if (!cautious) return recommended
-    // A cautious start also holds every permission-like list to a choice that is not high risk, whatever the runtime
-    // would start on: the recommendation when it is safe, else the first choice that is.
+    // A cautious start also holds every permission-like list to a choice that widens nothing, whatever the runtime would
+    // start on: the recommendation when it is ordinary, else the setting it opens on when that is, else the first choice that is.
     for (const option of options) {
       if (option.type === 'boolean' && !(option.id in saved)) {
-        if (highRisk(options, option.id, recommended[option.id] ?? option.currentValue)) recommended[option.id] = false
+        if (widens(options, option.id, recommended[option.id] ?? option.currentValue)) recommended[option.id] = false
         continue
       }
       if (option.type !== 'select' || selector(option) || option.id in saved) continue
-      const value = recommended[option.id] ?? option.currentValue
-      if (!highRisk(options, option.id, value)) continue
-      const safe = option.choices.find(choice => choice.risk !== 'high' && !choice.disabled)
-      if (safe) recommended[option.id] = safe.value
+      if (!widens(options, option.id, recommended[option.id] ?? option.currentValue)) continue
+      const ordinary = fallbackValue(option, value => !widens(options, option.id, value) && option.choices.some(choice => choice.value === value && !choice.disabled))
+      if (ordinary !== undefined) recommended[option.id] = ordinary
       else delete recommended[option.id]
     }
     return recommended

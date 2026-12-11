@@ -543,6 +543,41 @@ test('a chat the Lead starts never inherits a high-risk permission the person sa
   assert.deepEqual(await phoneSessionValues(RT, undefined, {}, risky, {}, true), { mode: 'default' })
 })
 
+test('a chat the Lead starts never inherits a permission the runtime marks elevated, such as Auto, saved or started on', async () => {
+  const modes = (recommended: string | undefined) => async (params: { values?: Record<string, unknown> }) => [
+    { id: 'mode', type: 'select' as const, category: '_permissions' as const, label: 'Mode', currentValue: (params.values?.['mode'] ?? 'default') as string,
+      choices: [{ value: 'default', label: 'Manual' }, { value: 'acceptEdits', label: 'Accept edits' }, { value: 'plan', label: 'Plan' },
+        { value: 'auto', label: 'Auto', risk: 'elevated' as const }, { value: 'bypassPermissions', label: 'Bypass permissions', risk: 'high' as const }],
+      ...(recommended ? { recommendedValue: recommended } : {}) },
+  ]
+  const preferences = { draftValues: { [RT]: { mode: 'auto' } } }
+  assert.deepEqual(await phoneSessionValues(RT, undefined, preferences, modes('acceptEdits')), { mode: 'auto' }, 'the person’s own start keeps their pick')
+  assert.deepEqual(await phoneSessionValues(RT, undefined, preferences, modes('acceptEdits'), {}, true), { mode: 'acceptEdits' }, 'the Lead’s start takes the recommendation')
+  assert.deepEqual(await phoneSessionValues(RT, undefined, preferences, modes(undefined), {}, true), {}, 'with none, the Lead’s start leaves the account to open on its own')
+  // A runtime that would start on Auto, by recommending it, is held to a choice that is not elevated.
+  assert.deepEqual(await phoneSessionValues(RT, undefined, {}, modes('auto'), {}, true), { mode: 'default' })
+  // High risk is held off as it was.
+  assert.deepEqual(await phoneSessionValues(RT, undefined, { draftValues: { [RT]: { mode: 'bypassPermissions' } } }, modes('acceptEdits'), {}, true), { mode: 'acceptEdits' })
+  // A choice that is not marked is the Lead's to inherit like any other saved one.
+  assert.deepEqual(await phoneSessionValues(RT, undefined, { draftValues: { [RT]: { mode: 'plan' } } }, modes('acceptEdits'), {}, true), { mode: 'plan' })
+})
+
+test('a chat the Lead starts that would begin on a risky recommendation takes what the account opens on before its first choice', async () => {
+  const resolve = (opens: string, off: readonly string[] = []) => async (params: { values?: Record<string, unknown> }) => [
+    { id: 'mode', type: 'select' as const, category: 'mode' as const, label: 'Mode', currentValue: (params.values?.['mode'] ?? opens) as string,
+      choices: [{ value: 'plan', label: 'Plan' }, { value: 'default', label: 'Default' }, { value: 'auto', label: 'Auto', risk: 'elevated' as const }, { value: 'yolo', label: 'Yolo', risk: 'high' as const }]
+        .map(choice => off.includes(choice.value) ? { ...choice, disabled: 'Set by policy.' } : choice),
+      recommendedValue: 'auto' },
+  ]
+  // The recommendation is held off, and the account opens on an ordinary mode: that mode, not the list's first.
+  assert.deepEqual(await phoneSessionValues(RT, undefined, {}, resolve('default'), {}, true), { mode: 'default' })
+  // The account opens on a mode that is not ordinary either: the first choice that is.
+  assert.deepEqual(await phoneSessionValues(RT, undefined, {}, resolve('yolo'), {}, true), { mode: 'plan' })
+  // A choice its policy has switched off is passed over, whether it is the first one listed or the one the account opens on.
+  assert.deepEqual(await phoneSessionValues(RT, undefined, {}, resolve('yolo', ['plan']), {}, true), { mode: 'default' })
+  assert.deepEqual(await phoneSessionValues(RT, undefined, {}, resolve('default', ['default']), {}, true), { mode: 'plan' })
+})
+
 test('neither a folder remembered as Allow without asking nor a saved Allow default reaches a phone start or a chat the Lead starts', async () => {
   const resolve = async (params: { values?: Record<string, unknown> }) => [
     hostApprovalsOption(params.values?.[HOST_APPROVALS_OPTION_ID] === 'allow' ? 'allow' : 'ask'),
