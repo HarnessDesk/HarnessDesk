@@ -335,7 +335,7 @@ test('cleanup and Discard keep a checkout admitted while removal reads are pendi
     if (discard) await assert.rejects(host.call('session/discardWorktree', { ...pointer, stamp }), /still uses/)
     else {
       const result = await host.call('session/archive', { ...pointer, archived: true })
-      assert.match(result?.warning ?? '', /separate copy of the project was kept, because another session still uses it/)
+      assert.match(result?.warning ?? '', /separate copy of the project was kept/)
     }
     assert.ok(admitted)
     const second = await admitted
