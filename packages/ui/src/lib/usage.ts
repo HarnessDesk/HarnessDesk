@@ -12,6 +12,7 @@ import {
   reachedLaneOf,
   type RuntimeId,
   remainingOf,
+  usageLaneNote,
   type SpendSummary,
   todaySpendSaid,
   type UsageLane,
@@ -112,6 +113,13 @@ export interface LaneView {
   readonly remainingPercent: number | null
   /** The host marked this window as refilled since the reading (`UsageLane.resetSinceRead`): its figure is gone. */
   readonly resetSinceRead?: true
+  /** Extra credit on top of the plan (`UsageLane.beyondPlan`), not a window the plan runs on. */
+  readonly extra?: true
+  /**
+   * The one sentence for this window where its figure alone would mislead (`usageLaneNote`): an empty credit cap
+   * under an account that is Ready, a model used up while others work. Null when the figure says it all.
+   */
+  readonly note: string | null
   readonly usedPercent: number | null
   readonly tone: Tone
   readonly resetsAt: number | null
@@ -247,6 +255,8 @@ export const describeLane = (
     scope: lane.scope ?? null,
     remainingPercent: remaining === null ? null : Math.round(remaining),
     ...(lane.resetSinceRead ? { resetSinceRead: true as const } : {}),
+    ...(lane.beyondPlan === true ? { extra: true as const } : {}),
+    note: known ? usageLaneNote(lane, siblings.length > 0 ? siblings : [lane]) : null,
     usedPercent: known ? clamp(lane.usedPercent, 0, 100) : null,
     tone: severityTone(lane) ?? toneForRemaining(remaining),
     resetsAt: lane.resetsAt,

@@ -412,7 +412,9 @@ export const Card = ({
           <DashboardLanes>
             <Separator />
           {view.lanes.map((lane) => (
-            <UsageMeterRow key={lane.id} name={lane.title} percent={lane.remainingPercent} countdown={lane.resetCountdown} countdownTitle={lane.resetClock ? `resets ${lane.resetClock}` : undefined} tone={paletteTone(lane.tone)}
+            // Extra credit says what it is on its own line, and its hover says what an empty one means: "0%" under
+            // an account that is Ready read as a fault with no word why.
+            <UsageMeterRow key={lane.id} name={lane.extra ? `${lane.title} · extra credit` : lane.title} percent={lane.remainingPercent} countdown={lane.resetCountdown} countdownTitle={lane.note ? `${lane.note}${lane.resetClock ? ` Resets ${lane.resetClock}.` : ''}` : lane.resetClock ? `resets ${lane.resetClock}` : undefined} tone={paletteTone(lane.tone)}
               note={lane.resetSinceRead ? RESET_SINCE_READ_LANE : undefined} />
           ))}
           {view.overflow > 0 && (
