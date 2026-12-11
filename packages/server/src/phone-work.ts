@@ -92,6 +92,9 @@ export class PhoneWorkRefusal extends Error {}
 
 const refuse = (message: string): never => { throw new PhoneWorkRefusal(message) }
 
+/** A chat the Lead starts has to open on a setting that asks, and this agent offers none: every setting it lists widens what the agent may do or is not available. */
+const NO_ORDINARY_START_SETTING = 'This agent has no ordinary permission setting to start a chat on: every setting it offers either widens what the agent may do or is not available.'
+
 type PhoneStartChoices = Pick<HostParams<'workspace/session/start'>, 'model' | 'effort'>
 
 /** The phone has one step above high; use the highest step the runtime declares. */
@@ -181,6 +184,11 @@ export async function phoneSessionValues(
   if (cautious) for (const [id, value] of Object.entries(saved)) if (!(id in savedSelectors) && widens(declared, id, value)) delete saved[id]
   const dependentSaved = Object.fromEntries(Object.entries(saved).filter(([id]) => !(id in savedSelectors)))
   validate(dependentSaved, declared)
+  // What a cautious start puts a control on, once it has, it keeps. A control that reads its replacement no longer widens, so
+  // judging it afresh on the next read dropped the replacement and let the account's own choice back: an account that opens on
+  // Bypass swung between the two until the attempts ran out, and with nothing else to send its values came out empty and the
+  // chat opened on Bypass.
+  const pinned: Record<string, OptionValue> = {}
   const dependentRecommendations = (options: readonly ConfigOption[]) => {
     const recommended = Object.fromEntries(
       Object.entries(recommendedOptionValues(options)).filter(([id]) => !options.some(option => option.id === id && selector(option))))
@@ -188,27 +196,34 @@ export async function phoneSessionValues(
     // A cautious start also holds every permission-like list to a choice that widens nothing, whatever the runtime would
     // start on: the recommendation when it is ordinary, else the setting it opens on when that is, else the first choice that is.
     for (const option of options) {
-      if (option.type === 'boolean' && !(option.id in saved)) {
-        if (widens(options, option.id, recommended[option.id] ?? option.currentValue)) recommended[option.id] = false
-        continue
+      if (option.id in saved || (option.type === 'select' && selector(option))) continue
+      if (!(option.id in pinned)) {
+        if (!widens(options, option.id, recommended[option.id] ?? option.currentValue)) continue
+        const ordinary = option.type === 'boolean' ? false
+          : fallbackValue(option, value => !widens(options, option.id, value) && option.choices.some(choice => choice.value === value && !choice.disabled))
+        // Nowhere that does not widen: the recommendation is dropped, and what the account opens on is refused below.
+        if (ordinary === undefined) { delete recommended[option.id]; continue }
+        pinned[option.id] = ordinary
       }
-      if (option.type !== 'select' || selector(option) || option.id in saved) continue
-      if (!widens(options, option.id, recommended[option.id] ?? option.currentValue)) continue
-      const ordinary = fallbackValue(option, value => !widens(options, option.id, value) && option.choices.some(choice => choice.value === value && !choice.disabled))
-      if (ordinary !== undefined) recommended[option.id] = ordinary
-      else delete recommended[option.id]
+      recommended[option.id] = pinned[option.id]!
     }
     return recommended
+  }
+  // A cautious start never goes ahead on an account that would still open a control on a choice that widens: whatever the
+  // control was sent, it reads what it opens on, and that is judged, so no path leaves it there unseen, an empty list included.
+  const opensOrdinary = (options: readonly ConfigOption[]): void => {
+    if (cautious && options.some(option => widens(options, option.id, option.currentValue))) refuse(NO_ORDINARY_START_SETTING)
   }
   // Recommendations dependent on a model/profile are read only after those
   // selectors resolve. An old model's effort must never ride a new model.
   let values = { ...selectors, ...dependentRecommendations(declared), ...dependentSaved }
   for (let attempt = 0; attempt < 3; attempt++) {
-    if (Object.keys(values).length === 0) return values
+    // Nothing to send is nothing the start was asked to read under: `declared` is the account as it opens.
+    if (Object.keys(values).length === 0) { opensOrdinary(declared); return values }
     const options = await read(values)
     validate(values, options, true)
     const next = { ...selectors, ...dependentRecommendations(options), ...dependentSaved }
-    if (Object.keys(next).length === Object.keys(values).length && Object.entries(next).every(([id, value]) => values[id] === value)) return values
+    if (Object.keys(next).length === Object.keys(values).length && Object.entries(next).every(([id, value]) => values[id] === value)) { opensOrdinary(options); return values }
     values = next
   }
   return refuse('New-session choices changed while starting. Try again on the desk.')

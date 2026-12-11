@@ -100,6 +100,34 @@ test('an account whose own settings open new chats on Bypass receives a chat fro
   }
 })
 
+test('a chat the Lead starts on an account whose own settings open new chats on Bypass starts on a mode that asks, and does not fail', async t => {
+  const h = await start({ accounts })
+  t.after(() => stop(h))
+  // The same kind of account as above: its settings open every new chat on Bypass, and it recommends nothing else, so the
+  // Lead's start has nothing recommended to take. Its start used to swing between the account's choice and the replacement
+  // until it gave up ("New-session choices changed while starting"), or, with no model to choose, come out empty and open on Bypass.
+  const second = join(h.stateDir, 'second')
+  mkdirSync(join(second, 'config'), { recursive: true })
+  writeFileSync(join(second, 'config', 'settings.json'), JSON.stringify({ permissions: { defaultMode: 'bypassPermissions' } }))
+  const other = account('claude-code-2', second)
+  h.host.register(other)
+  const runtime = other.info.id
+  const resolve: Parameters<typeof phoneSessionValues>[3] = params => h.host.call('runtime/sessionDefaults', { ...params, fresh: true })
+  const opensOn = findOption(await resolve({ runtime, cwd: h.stateDir }), 'mode')
+  assert.equal(opensOn?.currentValue, 'bypassPermissions', 'the account opens a new chat on Bypass')
+  assert.equal(opensOn?.recommendedValue, undefined, 'and recommends nothing else')
+  const modeOf = (id: string): OptionValue | undefined => findOption(h.host.registry.get(runtime, id as never)!.live!.options(), 'mode')?.currentValue
+  // The Lead's start is sent a mode that asks, and the chat opens on it.
+  const values = await phoneSessionValues(runtime, h.stateDir, {}, resolve, {}, true)
+  assert.equal(values['mode'], 'default', 'the Lead’s start is sent the first mode that asks')
+  const lead = await h.host.call('session/create', { runtime, options: { cwd: h.stateDir, options: values } })
+  assert.notEqual(modeOf(String(lead.id)), 'bypassPermissions', 'the Lead’s chat does not open on Bypass')
+  assert.equal(modeOf(String(lead.id)), 'default')
+  // A person's own start is not held to anything: it opens as the account's own settings say.
+  const own = await h.host.call('session/create', { runtime, options: { cwd: h.stateDir, options: await phoneSessionValues(runtime, h.stateDir, {}, resolve) } })
+  assert.equal(modeOf(String(own.id)), 'bypassPermissions', 'a person’s own start still opens on what their account is set to')
+})
+
 test('Claude’s list marks Bypass high and Auto elevated, and the modes that ask or only accept edits neither', async t => {
   const home = tempDir('grant-claude-marks-')
   const runtime = account('claude-code', home)

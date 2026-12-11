@@ -7734,6 +7734,19 @@ agent. How an adapter holds a list is in `docs/extending.md`.
   confirmed this on 2026-12-11. `OptionChoice.risk` says so, because a mark that
   colours and also decides should not be left off a value that widens, or put on
   one that does not.
+- **A start the Lead makes keeps what it replaces.** An account whose own
+  settings open a control on a choice its runtime marks, and that recommends
+  nothing else, is sent the first ordinary choice on every read of the start, so
+  the account reads back on it and the start goes ahead. Judged afresh on each
+  read, the replacement was dropped as soon as the control read it and no longer
+  widened, and the start swung between the two until it gave up ("New-session
+  choices changed while starting"), or, with no model to choose and nothing else
+  to send, sent nothing and opened the chat on Bypass. The owner decided on
+  2026-12-11 that a Lead start on such an account goes ahead on a mode that
+  asks. An agent that offers a control no choice that does not widen is refused
+  with "This agent has no ordinary permission setting to start a chat on…",
+  before anything is created, and is never opened on it. A person's own start is
+  not held to any of this.
 
 ### What the panel says
 

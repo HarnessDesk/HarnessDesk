@@ -578,6 +578,62 @@ test('a chat the Lead starts that would begin on a risky recommendation takes wh
   assert.deepEqual(await phoneSessionValues(RT, undefined, {}, resolve('default', ['default']), {}, true), { mode: 'plan' })
 })
 
+/*
+ * An account whose own settings open new chats on a permission that widens, and that recommends nothing else. What its list
+ * reads for the control depends on what the start sent for it, as a real account's does: sent the safe choice, it reads
+ * that choice. A start that replaced the account's choice and then judged the replacement afresh on the next read dropped
+ * it again (the control no longer widened), and the values swung between the two.
+ */
+const opensOnBypass = (withModel: boolean) => async (params: { values?: Record<string, unknown> }) => [
+  ...(withModel ? [{ id: 'model', type: 'select' as const, category: 'model' as const, label: 'Model', currentValue: (params.values?.['model'] ?? 'one') as string,
+    choices: [{ value: 'one', label: 'One' }, { value: 'two', label: 'Two' }], recommendedValue: 'two' }] : []),
+  { id: 'mode', type: 'select' as const, category: 'mode' as const, label: 'Mode', currentValue: (params.values?.['mode'] ?? 'bypassPermissions') as string,
+    choices: [{ value: 'default', label: 'Default' }, { value: 'acceptEdits', label: 'Accept edits' }, { value: 'plan', label: 'Plan' },
+      { value: 'bypassPermissions', label: 'Bypass permissions', risk: 'high' as const }] },
+]
+
+test('a chat the Lead starts on an account that opens on Bypass, with a model to choose, is moved off Bypass and does not fail', async () => {
+  const values = await phoneSessionValues(RT, undefined, {}, opensOnBypass(true), {}, true)
+  assert.equal(values['mode'], 'default', 'the Lead’s start asks on the first mode that asks')
+  assert.equal(values['model'], 'two')
+})
+
+test('a chat the Lead starts on an account that opens on Bypass, with no model to choose, is sent the mode that asks and not nothing', async () => {
+  const seen: (Record<string, unknown> | undefined)[] = []
+  const values = await phoneSessionValues(RT, undefined, {}, async params => { seen.push(params.values); return opensOnBypass(false)(params) }, {}, true)
+  assert.deepEqual(values, { mode: 'default' }, 'not an empty list, which would let the account open on Bypass')
+  assert.deepEqual(seen.at(-1), { mode: 'default' }, 'and the account was read under it')
+})
+
+test('a person’s own start on an account that opens on Bypass is left as the account opens', async () => {
+  assert.deepEqual(await phoneSessionValues(RT, undefined, {}, opensOnBypass(false)), {})
+  assert.deepEqual(await phoneSessionValues(RT, undefined, {}, opensOnBypass(true)), { model: 'two' })
+})
+
+test('a chat the Lead starts on an account that opens with an approve-everything switch on is sent the switch off and not nothing', async () => {
+  const resolve = async (params: { values?: Record<string, unknown> }) => [
+    { id: 'autoApprove', type: 'boolean' as const, category: '_permissions' as const, label: 'Approve everything', currentValue: (params.values?.['autoApprove'] ?? true) as boolean },
+  ]
+  assert.deepEqual(await phoneSessionValues(RT, undefined, {}, resolve, {}, true), { autoApprove: false })
+  assert.deepEqual(await phoneSessionValues(RT, undefined, {}, resolve), {}, 'a person’s own start leaves it as the account opens')
+})
+
+test('a chat the Lead starts on an account with nowhere that asks to put a control that widens is refused, not opened on it', async () => {
+  const resolve = (off: boolean, withModel = false) => async (params: { values?: Record<string, unknown> }) => [
+    ...(withModel ? [{ id: 'model', type: 'select' as const, category: 'model' as const, label: 'Model', currentValue: (params.values?.['model'] ?? 'one') as string,
+      choices: [{ value: 'one', label: 'One' }, { value: 'two', label: 'Two' }], recommendedValue: 'two' }] : []),
+    { id: 'mode', type: 'select' as const, category: 'mode' as const, label: 'Mode', currentValue: (params.values?.['mode'] ?? 'bypassPermissions') as string,
+      choices: [{ value: 'default', label: 'Default', ...(off ? { disabled: 'Set by policy.' } : {}) }, { value: 'bypassPermissions', label: 'Bypass permissions', risk: 'high' as const }] },
+  ]
+  // Nothing to send but the mode that has nowhere to go, and the model to send beside it: both are refused, before anything is created.
+  await assert.rejects(phoneSessionValues(RT, undefined, {}, resolve(true), {}, true), /no ordinary permission setting/i)
+  await assert.rejects(phoneSessionValues(RT, undefined, {}, resolve(true, true), {}, true), /no ordinary permission setting/i)
+  // The same account with its mode that asks switched on is moved to it, and a person's own start is never refused.
+  assert.deepEqual(await phoneSessionValues(RT, undefined, {}, resolve(false), {}, true), { mode: 'default' })
+  assert.deepEqual(await phoneSessionValues(RT, undefined, {}, resolve(true)), {})
+  assert.deepEqual(await phoneSessionValues(RT, undefined, {}, resolve(true, true)), { model: 'two' })
+})
+
 test('neither a folder remembered as Allow without asking nor a saved Allow default reaches a phone start or a chat the Lead starts', async () => {
   const resolve = async (params: { values?: Record<string, unknown> }) => [
     hostApprovalsOption(params.values?.[HOST_APPROVALS_OPTION_ID] === 'allow' ? 'allow' : 'ask'),
