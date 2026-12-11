@@ -366,6 +366,129 @@ test('the limits are asked of the agent twice for a fork: as they are written, a
   assert.deepEqual(sets, ['sandbox=read-only', 'sandbox=read-only'])
 })
 
+// ---------------------------------------------------------------------------------------- a review in a conversation of its own
+
+/** A review that runs in a conversation of its own, which the one it was asked from never hears about: a new conversation made from it. */
+const SIDE = { type: 'uncommitted', delivery: 'detached' } as const
+
+test('a review on a side thread keeps the limits its source is held to, and one of a chat with none starts with none (final review I5)', async (t) => {
+  const h = await start()
+  t.after(() => stop(h))
+  const work = await realpath(tempDir('grant-review-carry-'))
+  const chat = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
+  const free = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
+  const grant: CapabilityGrant = { ...NO_LIMITS, level: 'edit', write: [work] }
+  await h.host.call('session/grant/set', { runtime: FAKE_RUNTIME_ID, sessionId: chat.id, grant })
+  const side = await h.host.call('session/review', { runtime: FAKE_RUNTIME_ID, sessionId: chat.id, target: SIDE })
+  assert.ok(side, 'a review on a side thread is a conversation of its own')
+  const view = await viewOf(h, side.id)
+  assert.deepEqual([view.source, view.grant], ['carried', grant], 'it runs with no more than what its source was held to')
+  assert.equal(storedSource(h.stateDir, String(side.id)), 'carried')
+  assert.deepEqual(side.settings?.grant, view, 'and the conversation it is handed back as says so')
+  const audited = (await h.host.call('audit/query', {})).filter((entry) => entry.kind === 'grant/set' && entry.sessionId === String(side.id))
+  assert.deepEqual(audited.map((entry) => entry.detail), ['carried'], 'audited as a fork\'s carry is')
+  assert.equal((await h.host.call('session/grant/set', { runtime: FAKE_RUNTIME_ID, sessionId: side.id, grant: null })).source, 'none', 'and the person may clear it, as a fork\'s')
+  // A chat held to nothing has a review held to nothing, with no row written for it: no stored limit, no change.
+  const bare = await h.host.call('session/review', { runtime: FAKE_RUNTIME_ID, sessionId: free.id, target: SIDE })
+  assert.ok(bare)
+  assert.deepEqual([(await viewOf(h, bare.id)).source, storedSource(h.stateDir, String(bare.id)), bare.settings?.grant], ['none', null, undefined])
+  // A review in the chat's own thread makes no conversation, so nothing is carried and nothing is made.
+  const before = h.runtime.sessions.size
+  assert.equal(await h.host.call('session/review', { runtime: FAKE_RUNTIME_ID, sessionId: chat.id, target: { type: 'uncommitted' } }), null)
+  assert.equal(h.runtime.sessions.size, before)
+})
+
+test('a review on a side thread of a chat that cannot be read to the top of its limits is refused before the agent is asked to start it, and one in its own thread is not', async (t) => {
+  const stateDir = tempDir('grant-review-pending-desk-')
+  const db = openSessionDatabase(join(stateDir, 'sessions.sqlite'))
+  try {
+    // A chat the desk will open as `fake-session-1`, recorded under a conversation it cannot place, on a runtime that stores a limit somewhere.
+    db.prepare('INSERT INTO conversation_grants(runtime,id,body,source,set_at) VALUES(?,?,?,?,?)').run(String(FAKE_RUNTIME_ID), 'elsewhere', JSON.stringify({ ...NO_LIMITS, level: 'read' }), 'person', 0)
+    db.prepare('INSERT INTO conversation_parents(runtime,id,parent_runtime,parent_id) VALUES(?,?,?,?)').run(String(FAKE_RUNTIME_ID), 'fake-session-1', String(FAKE_RUNTIME_ID), 'ghost-parent')
+  } finally { db.close() }
+  const h = await start({}, stateDir)
+  t.after(() => stop(h))
+  const work = await realpath(tempDir('grant-review-pending-'))
+  const chat = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
+  assert.equal(chat.id, 'fake-session-1')
+  assert.equal((await viewOf(h, chat.id)).pending, true, 'the premise: what it is held to is not yet known')
+  await assert.rejects(
+    h.host.call('session/review', { runtime: FAKE_RUNTIME_ID, sessionId: chat.id, target: SIDE }),
+    /This helper is not yet placed under its conversation\. Review it once it is\./,
+  )
+  assert.equal(h.runtime.sessions.size, 1, 'the agent was never asked to start it, and no review is left running')
+  assert.equal(await h.host.call('session/review', { runtime: FAKE_RUNTIME_ID, sessionId: chat.id, target: { type: 'uncommitted' } }), null, 'a review in its own thread starts no conversation, and is as it was')
+})
+
+test('a source that turns unreadable while the agent starts its review is refused, and the conversation the agent made is closed rather than left running', async (t) => {
+  const stateDir = tempDir('grant-review-race-desk-')
+  const db = openSessionDatabase(join(stateDir, 'sessions.sqlite'))
+  try {
+    // A chat the desk will open as `fake-session-1`, recorded under a conversation it cannot place. Nothing is limited yet, so that is no limit to wait for.
+    db.prepare('INSERT INTO conversation_parents(runtime,id,parent_runtime,parent_id) VALUES(?,?,?,?)').run(String(FAKE_RUNTIME_ID), 'fake-session-1', String(FAKE_RUNTIME_ID), 'ghost-parent')
+  } finally { db.close() }
+  const h = await start({}, stateDir)
+  t.after(() => stop(h))
+  const work = await realpath(tempDir('grant-review-race-'))
+  const chat = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
+  const other = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
+  assert.equal(chat.id, 'fake-session-1')
+  assert.equal((await viewOf(h, chat.id)).pending, false, 'the premise: nothing is limited yet')
+  const closed: string[] = []
+  let made: string | null = null
+  const source = h.runtime.sessions.get(String(chat.id))!
+  const review = source.review.bind(source)
+  source.review = async (target) => {
+    const side = await review(target)
+    made = String(side!.id)
+    const close = side!.close.bind(side)
+    side!.close = async () => { closed.push(String(side!.id)); await close() }
+    // While the agent was starting it, a person limited a chat: the conversation the source is recorded under may be held by it.
+    await h.host.call('session/grant/set', { runtime: FAKE_RUNTIME_ID, sessionId: other.id, grant: { ...NO_LIMITS, write: [work] } })
+    return side
+  }
+  await assert.rejects(h.host.call('session/review', { runtime: FAKE_RUNTIME_ID, sessionId: chat.id, target: SIDE }), /This helper is not yet placed under its conversation\. Review it once it is\./)
+  assert.ok(made, 'the premise: the agent had started it')
+  assert.deepEqual(closed, [made], 'the conversation the agent made was closed')
+  assert.equal(h.host.registry.get(h.runtime.info.id, sessionId(made!))?.live ?? null, null, 'and the desk holds no handle for it')
+  // Closed, not gone: the agent made it and the desk's index has it. It is left at the narrowest there is, which the person may clear, as a fork's copy is.
+  const left = await h.host.call('session/grant', { runtime: FAKE_RUNTIME_ID, sessionId: sessionId(made!) })
+  assert.deepEqual([left.source, left.grant], ['carried', UNREADABLE_GRANT])
+  assert.equal(storedSource(h.stateDir, made!), 'carried')
+})
+
+test('the limits a review on a side thread carries are held on its own handle and read back, and it is not handed back before they are', async (t) => {
+  const holds = new HoldFake()
+  const h = await start({}, undefined, holds)
+  t.after(() => stop(h))
+  const work = await realpath(tempDir('grant-review-hold-'))
+  const chat = await h.host.call('session/create', { runtime: holds.info.id, options: { cwd: work } })
+  await h.host.call('session/grant/set', { runtime: holds.info.id, sessionId: chat.id, grant: { ...NO_LIMITS, level: 'read' } })
+  let open!: () => void
+  const gate = new Promise<void>((resolve) => { open = resolve })
+  let asked = 0
+  const source = holds.sessions.get(String(chat.id)) as HoldSession
+  const review = source.review.bind(source)
+  source.review = async (target) => {
+    const side = (await review(target)) as HoldSession
+    const set = side.setOption.bind(side)
+    side.setOption = async (id, value) => { asked += 1; await gate; await set(id, value) }
+    return side
+  }
+  let handedBack = false
+  const reviewing = h.host.call('session/review', { runtime: holds.info.id, sessionId: chat.id, target: SIDE }).then((side) => { handedBack = true; return side })
+  await until(() => asked > 0, 5_000, 'the agent to be asked for the limits')
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  assert.equal(handedBack, false, 'not handed back while the agent has yet to take the limits it carries')
+  open()
+  const side = (await reviewing)!
+  assert.equal((holds.sessions.get(String(side.id)) as HoldSession).sandbox, 'read-only', 'the control the runtime names was set on the side thread')
+  const view = await h.host.call('session/grant', { runtime: holds.info.id, sessionId: side.id })
+  assert.equal(view.source, 'carried')
+  assert.equal(view.dims.level?.hold, 'held')
+  assert.deepEqual(side.settings?.grant, view, 'and the conversation it is handed back as says how')
+})
+
 // ---------------------------------------------------------------------------------------- a fork the desk already holds limits for
 
 test('a fork whose id the desk already holds limits for meets them and never replaces them, and a row the carry does not narrow is left as it was', async (t) => {

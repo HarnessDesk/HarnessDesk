@@ -7458,6 +7458,21 @@ model only narrows, so a carry that could loosen would be a way round it.
   the host has registered it, so the copy is first left at the narrowest limits
   there are, as a `carried` row, and only then closed: reopened, it opens
   closed, never as a conversation held to nothing.
+- **A review in a conversation of its own** (one asked for on a side thread,
+  which comes back as a new conversation) is a fork in this respect, and is
+  carried the same limits the same way: written, as a `carried` row the person
+  may clear and audited as a set is, as soon as the agent hands the new
+  conversation back; held on its own handle and read back before it is handed on.
+  A source that cannot be read to its top refuses the review before the agent is
+  asked to start anything, with the fork's sentence but for the verb. One that
+  turns unreadable while the agent is starting it is refused, and the
+  conversation the agent made is left at the narrowest limits there are and
+  closed, as a fork's copy is. A review in the conversation's own thread makes
+  no conversation, and carries nothing. The agent has begun the review's first
+  turn by the time the host writes the row, so a request it asks in that instant
+  reads the conversation as held to nothing (listed under Not done); the control
+  that holds the level is inherited from the source on the runtimes that carry
+  one, and the hold sets it again.
 - **A restore** brings back the limits a backup lists and the conversation each
   was recorded under. The list is the backup's own, not part of any transcript:
   a conversation whose cached body was evicted, or that was limited before it

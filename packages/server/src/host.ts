@@ -59,7 +59,7 @@ import { Storage } from './storage.js'
 import { SessionWorktrees } from './session-worktrees.js'
 import { ReviewBase } from './review-base.js'
 import { queueTurn, sendTurn } from './methods/turns.js'
-import { archiveConversation, createConversation, UNPLACED_HELPER } from './methods/sessions.js'
+import { archiveConversation, createConversation, unplacedHelper } from './methods/sessions.js'
 import { readProcessTable, resourcesFromProcessTable } from './runtime-resources.js'
 import { retainRuntimeNotice } from './runtime-notices.js'
 import { AccountReads } from './account-reads.js'
@@ -7866,7 +7866,7 @@ export class Host {
         view: (at) => this.#grantViewOf(String(at.runtime), String(at.sessionId)),
         set: (params) => this.#setGrant(params),
         hold: (at) => this.#holdStored(at.runtime, at.sessionId),
-        carry: (from, to) => this.#carryGrant(from, to),
+        carry: (from, to, act) => this.#carryGrant(from, to, act),
         assertFoldersMayChange: (at) => {
           if (this.#storedNarrowed(at.runtime, at.sessionId)) throw new Error(LIMITS_HOLD_FOLDERS)
         },
@@ -10956,7 +10956,8 @@ export class Host {
   }
 
   /**
-   * Writes onto a fork the limits its source is held to, before `session/fork` hands it back and anything can send it a turn: the
+   * Writes onto a fork the limits its source is held to, before `session/fork` hands it back and anything can send it a turn (and onto
+   * a review's conversation of its own, which the agent has started a turn in already, as `session/review` hands it back): the
    * grant the source resolves to (what it was opened with, met with its own row and every conversation above it), as a `carried`
    * row the person may clear, and audited as a set is. A source held to no limit leaves the fork exactly as it was, with no row: one
    * that limits nothing is never written. A source whose chain cannot be read to its top refuses the fork, as what lies above may
@@ -10971,12 +10972,12 @@ export class Host {
    * that limits narrow it in this same tick, before anything is awaited (`#holdOpened`): a branch is narrowed by what is stored for
    * it and by nothing else, never by what its source stood on, and a source that stores nothing leaves it unmarked.
    */
-  #carryGrant(from: At, to: At): void {
+  #carryGrant(from: At, to: At, act: 'fork' | 'review' = 'fork'): void {
     const target = { runtime: runtimeId(to.runtime), sessionId: makeSessionId(to.sessionId) }
     const resolution = resolveGrant(this.#grantPort, from)
     if (resolution.kind === 'pending') {
       this.#storeCarried(target, UNREADABLE_GRANT)
-      throw new Error(UNPLACED_HELPER)
+      throw new Error(unplacedHelper(act))
     }
     if (resolution.kind !== 'grant' || !isNarrowed(resolution.grant)) return
     this.#storeCarried(target, this.#stillThere(resolution.grant))

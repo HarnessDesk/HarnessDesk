@@ -588,7 +588,7 @@ export interface HostContext {
     settleHeld(runtime: string, sessionId: string): void
   }
 
-  /** HarnessDesk's own grants: read a conversation's, let the person set a chat's, and carry one onto a fork. */
+  /** HarnessDesk's own grants: read a conversation's, let the person set a chat's, and carry one onto a fork, or a review's conversation of its own. */
   readonly grants: {
     view(at: { readonly runtime: RuntimeId; readonly sessionId: SessionId }): GrantView
     set(params: HostParams<'session/grant/set'>): Promise<GrantView>
@@ -597,7 +597,8 @@ export interface HostContext {
      * reopen, since what an earlier handle was set to proves nothing of the one that opens after it. Nothing for one with no limits stored.
      */
     hold(at: { readonly runtime: RuntimeId; readonly sessionId: SessionId }): Promise<void>
-    carry(from: { readonly runtime: string; readonly sessionId: string }, to: { readonly runtime: string; readonly sessionId: string }): void
+    /** `act` is what the new conversation is, so that a source that cannot be read says what to ask again: a fork unless said. */
+    carry(from: { readonly runtime: string; readonly sessionId: string }, to: { readonly runtime: string; readonly sessionId: string }, act?: 'fork' | 'review'): void
     /**
      * Throws a sentence when the limits of a conversation narrow it, or may: limits name folders, and a hold proved them on the folders
      * the handle had, so a conversation moved to others is held to nothing that was proved. Nothing for one whose limits narrow nothing.

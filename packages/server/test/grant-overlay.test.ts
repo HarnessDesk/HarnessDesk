@@ -140,11 +140,16 @@ test('a review on a side thread is handed back with the grant the host holds for
   t.after(() => stop(h))
   const work = await realpath(tempDir('grant-review-'))
   const chat = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
+  const free = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
   await h.host.call('session/grant/set', { runtime: FAKE_RUNTIME_ID, sessionId: chat.id, grant: edit(work) })
   const side = await h.host.call('session/review', { runtime: FAKE_RUNTIME_ID, sessionId: chat.id, target: { type: 'uncommitted', delivery: 'detached' } })
   assert.ok(side, 'a review on a side thread is a conversation of its own')
   assert.notEqual(side.id, chat.id)
-  assert.equal(side.settings?.grant, undefined, 'it holds no grant of its own, and what its agent echoed is not one')
+  // It keeps what its source was held to (grant-carry.test.ts), as the host holds it: carried, and not the one its agent echoed.
+  assert.equal(side.settings?.grant?.source, 'carried')
+  assert.deepEqual(side.settings?.grant?.grant, edit(work))
+  const bare = await h.host.call('session/review', { runtime: FAKE_RUNTIME_ID, sessionId: free.id, target: { type: 'uncommitted', delivery: 'detached' } })
+  assert.equal(bare?.settings?.grant, undefined, 'one of a chat that holds no grant holds none, and what its agent echoed is not one')
 })
 
 test('an Agent seated by agent/seat is handed back with the grant its seat gives it, and none its agent echoed', async (t) => {
