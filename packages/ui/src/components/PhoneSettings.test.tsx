@@ -1,9 +1,9 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
-import type { PhoneLinkState, PhonePairing, ScreenState } from '@harnessdesk/protocol'
+import { PHONE_ALERTS_REASONS, phoneAlertsOf, type PhoneLinkState, type PhonePairing, type ScreenState } from '@harnessdesk/protocol'
 import { createPhoneState } from '../state/phone'
-import { expiresIn, type PairingClock, PHONE_ALLOW_WORDS, PhoneAsk, PhoneSettings, REMOVE_LAST_TURNS_OFF, PhoneSettingsSection, SWITCH_DESC, SWITCH_NO_PHONE, SWITCH_OFF_WITH_LAST_PHONE, USE_APPS_CHOOSE, USE_APPS_NEEDS_SWITCH, USE_APPS_ONLY_THIS } from './PhoneSettings'
+import { ALERTS_WHILE_CLOSED, alertsWhileClosed, expiresIn, type PairingClock, PHONE_ALLOW_WORDS, PhoneAsk, PhoneSettings, REMOVE_LAST_TURNS_OFF, PhoneSettingsSection, SWITCH_DESC, SWITCH_NO_PHONE, SWITCH_OFF_WITH_LAST_PHONE, USE_APPS_CHOOSE, USE_APPS_NEEDS_SWITCH, USE_APPS_ONLY_THIS } from './PhoneSettings'
 import { StoreProvider } from '../state/context'
 import { previewStore } from '../preview/harness'
 
@@ -79,6 +79,25 @@ it('says how each phone is connected, and whether the code works away from this 
   expect(box.textContent).toContain('Connected through your account')
   expect(box.textContent).toContain('Connected on this network')
   expect(box.textContent).toContain('on this network or away from it')
+})
+// Account-mode check, 2026-12-11: Settings › Mobile never said whether a phone could be alerted with its app closed.
+it('says on each phone whether alerts reach it with its app closed, and why not, by the reason the phone is given', () => {
+  const phone = linked.devices[0]!
+  const { box } = mount({ ...linked, devices: [
+    { ...phone, id: 'a', name: 'Ready', alerts: phoneAlertsOf(null) },
+    { ...phone, id: 'b', name: 'Old', alerts: phoneAlertsOf('unconfirmed') },
+    { ...phone, id: 'c', name: 'Denied', alerts: phoneAlertsOf('not-allowed') },
+    { ...phone, id: 'd', name: 'Unregistered', alerts: phoneAlertsOf('not-registered') },
+    { ...phone, id: 'e', name: 'Nearby', alerts: phoneAlertsOf('no-account') },
+  ] }, null)
+  const row = (name: string) => [...box.querySelectorAll('[data-slot="row"]')].find(one => one.textContent?.includes(name))!.textContent!
+  expect(row('Ready')).toContain('Not connected yet. Alerts reach it with its app closed.')
+  expect(row('Old')).toContain('the phone has not said whether it allows them')
+  expect(row('Denied')).toContain('only while its app is open: notifications are not allowed for the app on the phone')
+  expect(row('Unregistered')).toContain('has not registered for notifications with your account yet')
+  expect(row('Nearby')).toContain('this computer is not signed in to a HarnessDesk account')
+  // Every reason the phone can be given has its sentence here.
+  for (const reason of PHONE_ALERTS_REASONS) expect(alertsWhileClosed(phoneAlertsOf(reason))).toBe(ALERTS_WHILE_CLOSED[reason])
 })
 it('Allow this phone? says what the phone may do in plain words, with no tier codes in the sentence', () => {
   expect(PHONE_ALLOW_WORDS).toContain('see your sessions')

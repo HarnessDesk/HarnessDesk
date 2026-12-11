@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { PushPlaintext } from '@harnessdesk/contract'
 import { fromB64u, sealPushJson } from '@harnessdesk/crypto'
-import type { AgentEvent, Approval, HarnessDeskAccountStatus, LeadInbox, LeadInboxItem, PhoneAlertsReason } from '@harnessdesk/protocol'
+import type { AgentEvent, Approval, HarnessDeskAccountStatus, LeadInbox, LeadInboxItem, PhoneAlertsReason, PhoneAlertsReport } from '@harnessdesk/protocol'
 import type { Device } from '@harnessdesk/phone-link'
 import { accountRefusalStatus, type PhonePushStatus, type SealedPhonePush } from './harnessdesk-account.js'
 import { scrub } from './phone-redact.js'
@@ -107,6 +107,26 @@ export const pushBody = (ref: string, title: string, body: string, ts: number, w
 }
 
 /**
+ * Whether a push can reach this phone while its app is closed, and the first reason it cannot: the desk's own facts
+ * first (signed in, Reachable, linked by the account, a push key), then what the phone last said of itself. The
+ * account service tells the desk nothing about a phone's push registration, so a phone that reported nothing gets
+ * `'unconfirmed'`: the desk sends, and claims nothing about whether it arrives. `null` is a yes the phone confirmed.
+ */
+export const phoneReach = (status: HarnessDeskAccountStatus | null, devices: readonly Device[], deviceId: string,
+  report?: PhoneAlertsReport): PhoneAlertsReason | 'unconfirmed' | null => {
+  if (status?.status !== 'signedIn') return 'no-account'
+  if (!status.desk.reachable) return 'not-reachable'
+  // The phone that asks holds the read tier (the method needs it), which is the sender's last condition; a phone
+  // this desk does not hold is not linked to it either.
+  const device = devices.find(one => one.id === deviceId)
+  if (!device || !status.phones.some(phone => phone.deviceId === deviceId)) return 'not-linked'
+  if (!(typeof device.pushKey === 'string' && device.pushKey.length > 0 && Number.isInteger(device.kid) && device.kid >= 1)) return 'no-push-key'
+  if (report?.notifications !== undefined && report.notifications !== 'allowed') return 'not-allowed'
+  if (report?.registered === false) return 'not-registered'
+  return report?.notifications === 'allowed' && report.registered === true ? null : 'unconfirmed'
+}
+
+/**
  * Sends one push to each phone the account linked to this desk when something newly needs the person. "Needs the
  * person" is the Inbox's own list (`lead/inbox/read`), the one the bell and the phone show, so a push never says
  * something waits that the Inbox does not list. Each push is sealed with the phone's own key on this desk: the account
@@ -197,18 +217,12 @@ export class PhonePushSender {
 
   /**
    * Whether a push can reach this phone, by the same facts `#targets` sends by, and the first reason it cannot. A
-   * push is the only thing that reaches a phone whose app is closed.
+   * push is the only thing that reaches a phone whose app is closed. See `phoneReach` for the phone's own report.
    */
-  async reach(deviceId: string): Promise<PhoneAlertsReason | null> {
+  async reach(deviceId: string, report?: PhoneAlertsReport): Promise<PhoneAlertsReason | 'unconfirmed' | null> {
     let status: HarnessDeskAccountStatus
     try { status = await this.#options.account.status() } catch { return 'no-account' }
-    if (status.status !== 'signedIn') return 'no-account'
-    if (!status.desk.reachable) return 'not-reachable'
-    // The phone that asks holds the read tier (the method needs it), which is the sender's last condition; a phone
-    // this desk does not hold is not linked to it either.
-    const device = this.#options.devices().find(one => one.id === deviceId)
-    if (!device || !status.phones.some(phone => phone.deviceId === deviceId)) return 'not-linked'
-    return typeof device.pushKey === 'string' && device.pushKey.length > 0 && Number.isInteger(device.kid) && device.kid >= 1 ? null : 'no-push-key'
+    return phoneReach(status, this.#options.devices(), deviceId, report)
   }
 
   async #targets(): Promise<Device[]> {
