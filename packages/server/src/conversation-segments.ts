@@ -198,12 +198,15 @@ export class ConversationSegments {
    * conversation held, as a row of its own, met with the row it already has, and never a wider one. A helper whose row the carried
    * limits do not narrow is left exactly as it is, its source and its time too. Everything is written in one transaction: a limit
    * that cannot be written leaves the conversation, its edges and every helper's row as they were.
+   * Says which helpers a row was written for, so that each can be audited as a carry is: a row the carry left as it was is not among them.
    */
-  forget(runtime: RuntimeId, id: SessionId, carry: readonly CarriedGrant[] = [], now = Date.now()): void {
-    transaction(this.db, () => {
-      for (const { at, grant } of carry) this.meetGrant(at, grant, 'carried', now)
+  forget(runtime: RuntimeId, id: SessionId, carry: readonly CarriedGrant[] = [], now = Date.now()): Address[] {
+    return transaction(this.db, () => {
+      const written: Address[] = []
+      for (const { at, grant } of carry) if (this.meetGrant(at, grant, 'carried', now)) written.push(at)
       this.db.prepare('DELETE FROM conversation_grants WHERE runtime=? AND id=?').run(runtime, id)
       this.db.prepare('DELETE FROM conversation_parents WHERE (runtime=? AND id=?) OR (parent_runtime=? AND parent_id=?)').run(runtime, id, runtime, id)
+      return written
     })
   }
 

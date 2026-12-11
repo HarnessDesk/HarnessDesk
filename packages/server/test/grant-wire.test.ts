@@ -979,6 +979,26 @@ test('a conversation that is deleted while what lies above it cannot be read lea
   assert.deepEqual(storedRows(view.stateDir), ['above-9', 'kid'])
 })
 
+test('what deleting a conversation leaves the helpers recorded under it is audited as any carry is: once for each helper whose row was written, and not for one it left as it was (final review T4d)', async (t) => {
+  const wide: CapabilityGrant = { ...NO_LIMITS, level: 'read' }
+  const held: CapabilityGrant = { ...NO_LIMITS, level: 'read', write: ['/w'] }
+  const { view, id, work } = await withHelpers(t, (chat) => ({
+    // `helper-none` has no row, `helper-wide` has one the parent's folders narrow, and `helper-held` has one that is already as narrow as the parent's.
+    rows: [[chat, JSON.stringify(narrowed)], ['helper-wide', JSON.stringify(wide)], ['helper-held', JSON.stringify(held)]],
+    edges: [['helper-none', chat], ['helper-wide', chat], ['helper-held', chat]],
+  }), ['helper-none', 'helper-wide', 'helper-held'])
+  const carriedLines = async () => (await view.host.call('audit/query', {})).filter((entry) => entry.kind === 'grant/set' || entry.kind === 'grant/cleared')
+  assert.deepEqual(await carriedLines(), [], 'nothing was audited before: what a desk was started on is not a set')
+  await deleteChat(view, String(id))
+  const lines = (await carriedLines()).map((entry) => ({ sessionId: entry.sessionId, kind: entry.kind, detail: entry.detail, cwd: entry.cwd }))
+  lines.sort((a, b) => String(a.sessionId).localeCompare(String(b.sessionId)))
+  assert.deepEqual(lines, [
+    { sessionId: 'helper-none', kind: 'grant/set', detail: 'carried', cwd: work },
+    { sessionId: 'helper-wide', kind: 'grant/set', detail: 'carried', cwd: work },
+  ], 'a row written for a helper is audited as a carry, with the folder the helper works in; the one left as it was, and the conversation deleted, are not')
+  assert.deepEqual([(await view('helper-held')).source, (await view('helper-wide')).source], ['person', 'carried'], 'the row that was left is read as it was written, a person\'s; the one that was narrowed is a carried copy')
+})
+
 test('a helper that has limits of its own keeps the narrower of them and its parent\'s when the parent is deleted', async (t) => {
   const low: CapabilityGrant = { ...NO_LIMITS, level: 'read' }
   const folder: CapabilityGrant = { ...NO_LIMITS, write: ['/w/sub'] }

@@ -7468,7 +7468,8 @@ export class Host {
           // Read before the delete takes the edges they are found by. A helper is held to what it was left, which is not what it was
           // held to as a helper (its source was its parent), so every window that shows one is told, whether or not a row was written.
           const helpers = this.#sessionIndex.conversations.helpersOf(runtime, id)
-          this.#sessionIndex.deleted(runtime, id, this.#leftToHelpers(runtime, id))
+          // Audited as a carry onto a copy is, once for each helper a row was written for: what it was left is not a thing a person set.
+          for (const at of this.#sessionIndex.deleted(runtime, id, this.#leftToHelpers(runtime, id))) this.#auditCarried(at)
           for (const at of helpers) this.#pushGrantedSettings(at.runtime, at.sessionId)
         },
         remove: (runtime, id) => {
@@ -11034,6 +11035,11 @@ export class Host {
   /** Meets the limits into what the conversation already stores, as a `carried` row; audited as a set is when a row was written, and not when it was left as it was. */
   #storeCarried(target: { readonly runtime: RuntimeId; readonly sessionId: SessionId }, grant: CapabilityGrant): void {
     if (!this.#sessionIndex.conversations.meetGrant(target, grant, 'carried')) return
+    this.#auditCarried(target)
+  }
+
+  /** The line a carried row is audited with: a set, said to be a carry, with the folder the conversation works in where the desk holds it. */
+  #auditCarried(target: { readonly runtime: RuntimeId; readonly sessionId: SessionId }): void {
     const cwd = this.registry.get(target.runtime, target.sessionId)?.session.cwd
     this.#audit.append({ at: Date.now(), runtime: target.runtime, sessionId: String(target.sessionId), ...(cwd ? { cwd } : {}), kind: 'grant/set', detail: 'carried' })
   }
