@@ -169,6 +169,42 @@ test('options only the host sets are dropped on a resume too when the agent does
   assert.deepEqual(decidedByDesk(runtime.lastResumeOptions), { grant: false, narrowed: false, grantWrite: false }, 'the desk says nothing is stored, though the caller said otherwise')
 })
 
+test('an empty write list from a caller is dropped like any other: only the desk says that no list narrows writes', async (t) => {
+  const h = await start()
+  t.after(() => stop(h))
+  const work = await realpath(tempDir('grant-empty-list-'))
+  const chat = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
+  const at = { runtime: FAKE_RUNTIME_ID, sessionId: chat.id }
+  await h.host.call('session/close', at)
+  await h.host.call('session/resume', { ...at, options: { cwd: work, narrowed: true, grantWrite: [] } as never })
+  assert.deepEqual(decidedByDesk(h.runtime.lastResumeOptions), { grant: false, narrowed: false, grantWrite: false }, 'nothing is stored, so nothing is said, whatever the caller named')
+})
+
+test('what a reopening is told of the folders it may change: the list a person stored, an empty list where the limits leave writes alone but narrow something else, and nothing where nothing can be said', async (t) => {
+  const h = await start()
+  t.after(() => stop(h))
+  const work = await realpath(tempDir('grant-told-list-'))
+  const chat = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
+  const at = { runtime: FAKE_RUNTIME_ID, sessionId: chat.id }
+  const toldAtReopen = async (): Promise<Partial<{ grantWrite: readonly string[]; narrowed: boolean }>> => {
+    await h.host.call('session/close', at)
+    await h.host.call('session/resume', at)
+    const options = (h.runtime.lastResumeOptions ?? {}) as { grantWrite?: readonly string[]; narrowed?: boolean }
+    return { ...(Object.hasOwn(options, 'grantWrite') ? { grantWrite: options.grantWrite } : {}), narrowed: options.narrowed }
+  }
+  assert.deepEqual(await toldAtReopen(), { narrowed: false }, 'nothing stored: no list is said, and nothing narrows it')
+  await h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, write: [work] } })
+  assert.deepEqual(await toldAtReopen(), { grantWrite: [work], narrowed: true }, 'the list a person stored')
+  // Writes are no longer narrowed but delegation is: the conversation is still narrowed, and an agent that was given folders is told none apply.
+  await h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, delegate: [] } })
+  assert.deepEqual(await toldAtReopen(), { grantWrite: [], narrowed: true }, 'an empty list says that no list narrows writes')
+  // A stored list of no folders is a list that allows nowhere, and is no way of saying that no list narrows writes: it is told nothing.
+  await h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, write: [] } })
+  assert.deepEqual(await toldAtReopen(), { narrowed: true }, 'a stored empty list is not told as an empty one')
+  await h.host.call('session/grant/set', { ...at, grant: null })
+  assert.deepEqual(await toldAtReopen(), { narrowed: false }, 'limits that are gone say nothing of a list')
+})
+
 const narrowed: CapabilityGrant = { ...NO_LIMITS, level: 'edit', write: ['/w'] }
 /** A Seat no Agent holds, as a flow's runtime Seat is on the ledger; `over` is what a line can carry beyond that. */
 const ledgerSeat = (id: string, over: Record<string, unknown> = {}) => ({

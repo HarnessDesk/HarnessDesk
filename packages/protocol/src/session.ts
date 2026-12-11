@@ -138,7 +138,11 @@ export type SessionOptions = Partial<SessionSettings> & {
    * of a conversation to be branched) changes no mark. Refused from a client like `withheldTools`.
    */
   readonly narrowed?: boolean
-  /** Host-only: the write list an adapter that guards folders is told; never accepted from wire input. */
+  /**
+   * Host-only: the write list an adapter that guards folders is told; never accepted from wire input. An empty list is the host
+   * saying that no list narrows the conversation's writes, which makes the adapter forget the one it was last given; leaving it out
+   * says nothing, and the adapter keeps that one for as long as `narrowed` is not `false`.
+   */
   readonly grantWrite?: readonly string[]
   /** Host-only native server narrowing, frozen by the Seat. */
   readonly runtimeServers?: readonly string[]

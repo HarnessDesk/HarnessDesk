@@ -191,3 +191,26 @@ test('through the host: an agent whose reopenings the desk does not coordinate i
   await h.host.call('session/resume', at)
   assert.deepEqual((await told(log, chat.id)).slice(2), [['session/load', null]])
 })
+
+test('through the host: limits that stop narrowing writes while still narrowing something else take the list away from the agent, and it is not given back at the next open', async (t) => {
+  const { h, runtime, log } = await deskOn(t)
+  const work = await realpath(tempDir('grant-wr-widened-'))
+  const chat = await h.host.call('session/create', { runtime: runtime.info.id, options: { cwd: work } })
+  const at = { runtime: runtime.info.id, sessionId: chat.id }
+  await h.host.call('session/close', at)
+  await h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, write: [work] } })
+  await h.host.call('session/resume', at)
+  await eventually(() => h.host.call('session/grant', at), (now) => now.dims.write?.hold === 'held', 'the list to be read back as held')
+  // A person lets it write anywhere again but still narrows who it may hand work to.
+  await h.host.call('session/close', at)
+  await h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, delegate: [] } })
+  await h.host.call('session/resume', at)
+  assert.deepEqual((await told(log, chat.id)).slice(2), [['session/load', null]], 'the folders it was given are not told again, though the conversation is narrowed')
+  const view = await h.host.call('session/grant', at)
+  assert.equal(view.grant?.write, 'any', 'what the person sees is writes that are not limited')
+  assert.notEqual(view.dims.write?.hold, 'held', 'and nothing says a list is held')
+  // And it stays so at every open after.
+  await h.host.call('session/close', at)
+  await h.host.call('session/resume', at)
+  assert.deepEqual((await told(log, chat.id)).slice(3), [['session/load', null]])
+})

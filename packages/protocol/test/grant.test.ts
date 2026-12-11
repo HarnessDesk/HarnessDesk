@@ -92,6 +92,8 @@ test('a client cannot open a conversation with a grant or the narrowed flag: the
     for (const key of ['grant', 'narrowed', 'grantWrite']) {
       assert.throws(() => request(method, { runtime: 'fake', sessionId: 's', options: { cwd: '/w', [key]: true } }), /host only/)
     }
+    // An empty list is the host's way of saying no list narrows writes, which makes an agent forget the one it was given.
+    assert.throws(() => request(method, { runtime: 'fake', sessionId: 's', options: { cwd: '/w', grantWrite: [] } }), /host only/, `${method}: an empty list`)
   }
 })
 

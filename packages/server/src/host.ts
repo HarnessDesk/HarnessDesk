@@ -10404,15 +10404,19 @@ export class Host {
 
   /**
    * The folders an open of a conversation tells its agent that it may change (`SessionOptions.grantWrite`): the write list of the
-   * limits a person stored for it, as the gate reads them (`#storedLimits`), and nothing where no limits are stored, where they leave
-   * writes alone, or where they cannot be read: such a conversation is held as narrowed (`#narrowedOrHeld`) and is told no list, so
-   * what its agent reads back of it is asked and never held. It says the list at every open that reopens a conversation, whatever the
-   * caller sent, and an agent that is not told it is left on the list it was last given only while the host says limits narrow it.
+   * limits a person stored for it, as the gate reads them (`#storedLimits`); an empty list where those limits leave writes alone while
+   * something else is narrowed, which says that no list narrows them and makes an agent forget the one it was last given; and nothing
+   * where no limits are stored, where they cannot be read, or where the list they hold names no folder at all (writes nowhere, which
+   * is no way of saying that none is limited). Such a conversation is held as narrowed (`#narrowedOrHeld`) and is told no list, so
+   * what its agent reads back of it is asked and never held. It says this at every open that reopens a conversation, whatever the
+   * caller sent, and an agent that is told nothing is left on the list it was last given only while the host says limits narrow it.
    */
   #writeListAtOpen(runtime: RuntimeId, id: SessionId): { readonly grantWrite?: readonly string[] } {
     try {
       const limits = this.#storedLimits(runtime, id)
-      return limits?.kind === 'grant' && limits.grant.write !== 'any' ? { grantWrite: limits.grant.write } : {}
+      if (limits?.kind !== 'grant') return {}
+      if (limits.grant.write === 'any') return { grantWrite: [] }
+      return limits.grant.write.length ? { grantWrite: limits.grant.write } : {}
     } catch (error) {
       this.#logger.warn('the folders a conversation may change could not be read, so its agent was told none', { runtime: String(runtime), session: String(id), error: describeError(error) })
       return {}

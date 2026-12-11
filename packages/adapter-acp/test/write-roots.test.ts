@@ -209,6 +209,32 @@ test('a reopen that says no limits narrow the conversation sends no list, and th
   assert.deepEqual(await carried(log), [['session/new', [dir]], ['session/load', null], ['session/load', null]])
 })
 
+test('a reopen whose limits leave writes alone but narrow something else says so with an empty list, which takes the list away, and the conversation is not told one again', async t => {
+  const { dir, log, runtime } = await rig(t)
+  const a = join(dir, 'a')
+  const session = await runtime.createSession({ cwd: dir, narrowed: true, grantWrite: [a] })
+  await session.close()
+  // Still narrowed (delegation, say), so an open that said no limits narrow it is not what the host says; the folders are not, and
+  // the host says so by naming none. That is a list taken away, not a list left out, so the one the conversation had does not stand.
+  const widened = await runtime.resumeSession(session.id, { narrowed: true, grantWrite: [] })
+  assert.deepEqual(await readBack(widened), asked, 'the agent is not asked to hold folders, and says nothing of them')
+  await widened.close()
+  const later = await runtime.resumeSession(session.id, { narrowed: true })
+  assert.deepEqual(await readBack(later), asked, 'what was taken away is not given back by an open that names none')
+  assert.deepEqual(await carried(log), [['session/new', [a]], ['session/load', null], ['session/load', null]])
+})
+
+test('the open that follows a read that held a list loads the conversation again without it when the host names an empty one', async t => {
+  const { dir, log, runtime } = await rig(t)
+  const a = join(dir, 'a')
+  const session = await runtime.createSession({ cwd: dir, narrowed: true, grantWrite: [a] })
+  await session.close()
+  await runtime.readSession(session.id)
+  const widened = await runtime.resumeSession(session.id, { narrowed: true, grantWrite: [] })
+  assert.deepEqual(await carried(log), [['session/new', [a]], ['session/load', [a]], ['session/load', null]])
+  assert.deepEqual(await readBack(widened), asked, 'the guard the read held is not left on a conversation whose writes nothing limits')
+})
+
 test('a handle that is live is handed back as it is, and reads back what it was opened with, not what was asked since', async t => {
   const { dir, log, runtime } = await rig(t)
   const a = join(dir, 'a')

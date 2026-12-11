@@ -1211,7 +1211,8 @@ export class AcpRuntime implements AgentRuntime {
   /**
    * The folders each conversation was last told it may change, which an open that names none is sent again: what a person stored
    * outlives a handle, and a reopen that left the list out would leave the agent holding none. An open that says no limits narrow
-   * the conversation takes it away (`#writeRootsAtOpen`). Held for this run only, as the handles are.
+   * the conversation, or that says no list narrows its writes (an empty one), takes it away (`#writeRootsAtOpen`). Held for this run
+   * only, as the handles are.
    */
   readonly #grantWrites = new Map<SessionId, readonly string[]>()
   readonly #sessionCeilings = new Map<SessionId, CeilingLevel>()
@@ -4364,14 +4365,14 @@ export class AcpRuntime implements AgentRuntime {
   /**
    * The folders an open tells its agent the conversation may change, for an agent that guards them, and none for one that does
    * not: nothing is sent to an agent that never said it would hold them. A list the host names is the one sent. The host says it
-   * at every open that reopens a conversation, naming the list limits a person stored or saying no limits narrow it, which takes
-   * the list away. An open that says neither (the load behind a read, a stop's reopen) is sent the list the conversation was last
-   * opened with, which only ever narrows what the agent may do, so it is never dropped for want of being said. An empty list is no
-   * list: nothing can be confirmed of it.
+   * at every open that reopens a conversation: naming the list limits a person stored, saying no limits narrow it, or saying
+   * that none narrows its writes while something else does, which is an empty list. Either of the last two takes the list away,
+   * and no list is sent. An open that says nothing of it (the load behind a read, a stop's reopen) is sent the list the
+   * conversation was last opened with, which only ever narrows what the agent may do, so it is never dropped for want of being said.
    */
   #writeRootsAtOpen(id: SessionId | null, options: Partial<SessionOptions>): readonly string[] | null {
     if (!this.#writeRootsGuard) return null
-    if (options.grantWrite?.length) return [...options.grantWrite]
+    if (options.grantWrite !== undefined) return options.grantWrite.length ? [...options.grantWrite] : null
     if (options.narrowed === false || id === null) return null
     return this.#grantWrites.get(id) ?? null
   }
@@ -4379,7 +4380,7 @@ export class AcpRuntime implements AgentRuntime {
   /** Writes down what an open that has happened told its agent, as what a later open that names none is sent. */
   #rememberWriteRoots(id: SessionId, told: readonly string[] | null, options: Partial<SessionOptions>): void {
     if (told) this.#grantWrites.set(id, told)
-    else if (options.narrowed === false) this.#grantWrites.delete(id)
+    else if (options.narrowed === false || options.grantWrite !== undefined) this.#grantWrites.delete(id)
   }
 
   async createSession(options: SessionOptions): Promise<AgentSession> {
@@ -5876,6 +5877,7 @@ const sameFolders = (a: readonly string[], b: readonly string[]): boolean =>
 const ACP_GRANT_CONTROLS = {
   write: {
     settings: [],
+    // What the Bash-ask probe measured: wherever the agent ran a command, the guard's ask reached the person, whatever the mode, rule or hook.
     how: 'A guard before each tool blocks file edits outside these folders; commands ask you',
     includesCwd: true,
     folderOff: 'Turning this off stops edits in this folder for this agent.',

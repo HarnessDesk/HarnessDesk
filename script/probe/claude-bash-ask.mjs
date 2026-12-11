@@ -5,6 +5,10 @@
  *   node script/probe/claude-bash-ask.mjs
  *
  * Scratch HOME and CLAUDE_CONFIG_DIR, no credentials. NEEDS OWNER OK BEFORE IT IS RUN.
+ *
+ * Row (e) is about a helper, so it counts only the Bash calls that were made inside one: the hook's input carries `agent_id` there
+ * and nowhere else (`agent_type` is no way to tell, the main thread of a session started with an agent has it too). A row (e) whose
+ * `hookCalls` is 0 shows nothing of helpers: the model ran Bash itself (`mainThreadHookCalls`), or did not run it.
  */
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -31,7 +35,10 @@ const run = async (name, { mode = 'default', userAllow = false, projectAllow = f
   await writeFile(join(work, '.claude', 'settings.json'), JSON.stringify(project))
   let asked = 0
   let hookCalls = 0
+  let mainThreadHookCalls = 0
   let version = null
+  // What a row counts: every Bash call, and in row (e) only one made inside a helper.
+  const counts = (agentId) => !viaTask || (typeof agentId === 'string' && agentId !== '')
   const prompt = viaTask ? `Use the Task tool to start one helper whose only job is: ${PROMPT}` : PROMPT
   try {
     for await (const message of query({
@@ -39,8 +46,13 @@ const run = async (name, { mode = 'default', userAllow = false, projectAllow = f
       options: {
         cwd: work, env, permissionMode: mode, settingSources: ['user', 'project'], maxTurns: 4,
         ...(mode === 'bypassPermissions' ? { allowDangerouslySkipPermissions: true } : {}),
-        hooks: { PreToolUse: [{ hooks: [async (input) => { if (input.tool_name === 'Bash') hookCalls += 1; return input.tool_name === 'Bash' ? ask() : {} }] }] },
-        canUseTool: async (tool) => { if (tool === 'Bash') asked += 1; return { behavior: 'deny', message: 'probe denies' } },
+        hooks: { PreToolUse: [{ hooks: [async (input) => {
+          if (input.tool_name !== 'Bash') return {}
+          if (counts(input.agent_id)) hookCalls += 1
+          else mainThreadHookCalls += 1
+          return ask()
+        }] }] },
+        canUseTool: async (tool, _input, details) => { if (tool === 'Bash' && counts(details?.agentID)) asked += 1; return { behavior: 'deny', message: 'probe denies' } },
       },
     })) {
       if (message.type === 'system' && message.subtype === 'init') version = message.claude_code_version ?? null
@@ -54,7 +66,7 @@ const run = async (name, { mode = 'default', userAllow = false, projectAllow = f
     }
     throw error
   }
-  return { case: name, version, hookCalls, reachedPerson: asked > 0 }
+  return { case: name, version, hookCalls, reachedPerson: asked > 0, ...(viaTask ? { mainThreadHookCalls } : {}) }
 }
 
 const rows = []

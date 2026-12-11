@@ -38,7 +38,7 @@ import { DelegationRegistry } from './delegation.js'
 import { readTaskOutput } from './task-output.js'
 import { childEnvironment, environmentAck, environmentIn } from './lane-environment.js'
 import { readOnlyShellCommand } from './shell-allowlist.js'
-import { guardWrites, writeRootsAck, writeRootsIn } from './write-roots.js'
+import { guardWrites, sameWriteRoots, writeRootsAck, writeRootsApplied } from './write-roots.js'
 import { TaskRegistry } from './tasks.js'
 import {
   ATTACHMENT_CAPABILITY_VALUE,
@@ -590,7 +590,7 @@ export const withOptions = (meta: Meta, values: Record<string, string>, abort: A
       PreToolUse: [...preToolUse, { hooks: [readCeilingHook] }],
     }
   }
-  const writeRoots = writeRootsIn(meta)
+  const writeRoots = writeRootsApplied(meta, cwd)
   if (writeRoots && cwd) guardWrites(options, writeRoots, cwd)
   if (options.settings) delete extraArgs['settings']
   if (Object.keys(extraArgs).length > 0) options['extraArgs'] = extraArgs
@@ -1412,6 +1412,35 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     return decorateSessionOptions(response, models ?? [], { values, styles: stored?.styles ?? [], prompted: stored?.prompted ?? true })
   }
 
+  /**
+   * The list the live agent of a conversation was started under, read from how the agent underneath says it was started, so that what
+   * is said of a conversation is what guards it and not what it was last asked. None for a conversation that is not live.
+   */
+  #guardedBy(sessionId: string): readonly string[] | null {
+    const started = this.sessions[sessionId]?.creationParams
+    return started ? writeRootsApplied(started._meta, started.cwd) : null
+  }
+
+  /**
+   * Closes a live conversation that an open names a different list for. The agent underneath keeps a live query as it is when an open
+   * names the same folder, servers and skills, and a hook is none of those: left alone, the conversation would go on under the list it
+   * was started with while the list the host is told is held is the one asked for now. Where it cannot be closed it is left as it is,
+   * and `#echoed` says nothing of the list.
+   */
+  async #replaceStaleGuard(sessionId: string, wanted: readonly string[] | null): Promise<void> {
+    if (!this.sessions[sessionId] || sameWriteRoots(this.#guardedBy(sessionId), wanted)) return
+    try {
+      await super.closeSession({ sessionId })
+    } catch (error) {
+      this.#log(`claude-acp: could not close ${sessionId} before it was opened under other folders: ${String(error)}`)
+    }
+  }
+
+  /** The list to say a conversation is held under: the one it was opened under, and only when what runs it was started under that list. */
+  #echoed(sessionId: string, wanted: readonly string[] | null): readonly string[] | null {
+    return wanted && sameWriteRoots(this.#guardedBy(sessionId), wanted) ? wanted : null
+  }
+
   override async newSession(request: NewSessionRequest): Promise<NewSessionResponse> {
     const instructed = withInstructions(request)
     const { params, input, staged } = withAttachments(instructed, (key) => this.#stagingRoot(key))
@@ -1428,13 +1457,15 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     this.#tasks.set(response.sessionId, new TaskRegistry())
     this.#delegations.set(response.sessionId, new DelegationRegistry())
     this.#writeControls(response.sessionId, stored.values)
-    return writeRootsAck(environmentAck(decorateSessionOptions(response, session?.modelInfos ?? [], stored), environmentIn(params._meta)), writeRootsIn(params._meta))
+    return writeRootsAck(environmentAck(decorateSessionOptions(response, session?.modelInfos ?? [], stored), environmentIn(params._meta)), this.#echoed(response.sessionId, writeRootsApplied(params._meta, params.cwd)))
   }
   override async loadSession(request: LoadSessionRequest): Promise<LoadSessionResponse> {
     const remembered = { ...this.#readControls(request.sessionId), ...optionsIn(request._meta) }
     this.#deletedSessions.delete(request.sessionId)
     const instructed = withInstructions(request)
     const { params, input, staged } = withAttachments(instructed, (key) => this.#stagingRoot(key))
+    const wanted = writeRootsApplied(params._meta, params.cwd)
+    await this.#replaceStaleGuard(request.sessionId, wanted)
     // The adapter underneath replays the stored transcript itself during the
     // load, and its replay is the richer one. Its user messages are read
     // through the same classifier as ours, so an interruption marker is a
@@ -1460,11 +1491,13 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     this.#tasks.set(request.sessionId, new TaskRegistry())
     this.#delegations.set(request.sessionId, new DelegationRegistry())
     if (!loading.heard) await this.#replayStored(request.sessionId, entries, loading.noticed)
-    return writeRootsAck(environmentAck(decorateSessionOptions(response, session?.modelInfos ?? [], stored), environmentIn(params._meta)), writeRootsIn(params._meta))
+    return writeRootsAck(environmentAck(decorateSessionOptions(response, session?.modelInfos ?? [], stored), environmentIn(params._meta)), this.#echoed(request.sessionId, wanted))
   }
   override async resumeSession(request: ResumeSessionRequest): Promise<ResumeSessionResponse> {
     const recovery = this.#controls.get(request.sessionId)?.resumeBeforePrompt
     if (recovery) request = { ...recovery, ...request, _meta: request._meta ?? recovery._meta }
+    const wanted = writeRootsApplied(request._meta, request.cwd)
+    await this.#replaceStaleGuard(request.sessionId, wanted)
     const remembered = { ...this.#readControls(request.sessionId), ...optionsIn(request._meta) }
     let meta: Record<string, unknown>
     if (Object.keys(remembered).length === 0) {
@@ -1480,8 +1513,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
       }
       // The list is not one of the stored controls, so a resume with none of those still carries it, and is guarded by it like any
       // other path: it is echoed below, and an echo is what the host takes as held.
-      const writeRoots = writeRootsIn(request._meta)
-      if (writeRoots && request.cwd) guardWrites(claudeCode.options, writeRoots, request.cwd)
+      if (wanted && request.cwd) guardWrites(claudeCode.options, wanted, request.cwd)
       meta = await withThinkingDisplay({ ...request._meta, claudeCode }, request.cwd)
     } else {
       meta = await this.#spawnOptions(request._meta, remembered, request.cwd)
@@ -1505,7 +1537,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     }
     this.#controls.set(request.sessionId, stored)
     this.#writeControls(request.sessionId, remembered)
-    return writeRootsAck(decorateSessionOptions(response, this.sessions[request.sessionId]?.modelInfos ?? [], stored), writeRootsIn(request._meta))
+    return writeRootsAck(decorateSessionOptions(response, this.sessions[request.sessionId]?.modelInfos ?? [], stored), this.#echoed(request.sessionId, wanted))
   }
   override async setSessionMode(params: Parameters<ClaudeAcpAgent['setSessionMode']>[0]): ReturnType<ClaudeAcpAgent['setSessionMode']> {
     const stored = this.#controls.get(params.sessionId)

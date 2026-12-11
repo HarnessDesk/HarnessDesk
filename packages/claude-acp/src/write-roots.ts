@@ -1,7 +1,7 @@
 import { existsSync, lstatSync, realpathSync } from 'node:fs'
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join } from 'node:path'
 
-import { within } from '@harnessdesk/protocol'
+import { DESK_TOOL_CEILINGS, within } from '@harnessdesk/protocol'
 
 import { readOnlyShellCommand } from './shell-allowlist.js'
 
@@ -12,6 +12,34 @@ export const HELPER_TOOLS = ['Task', 'Agent'] as const
 
 const EDIT_TOOLS: Readonly<Record<string, string>> = { Write: 'file_path', Edit: 'file_path', MultiEdit: 'file_path', NotebookEdit: 'notebook_path' }
 const READ_ONLY_TOOLS = new Set(['Read', 'Grep', 'Glob', 'LS', 'WebFetch', 'WebSearch', 'TodoWrite', 'TaskStop', 'ExitPlanMode'])
+
+/**
+ * The desk's own tools, by the names it ships them under, whatever each one's ceiling: the set the read ceiling names its own from.
+ * A cloned project can declare a server called `harnessdesk` of its own, so the prefix is not who is speaking, and only a name the
+ * desk ships is left to the desk's own gate.
+ */
+const DESK_TOOLS: ReadonlySet<string> = new Set(Object.values(DESK_TOOL_CEILINGS).flatMap((tools) => Object.keys(tools)))
+const DESK_TOOL = /^mcp__harnessdesk__(.+)$/
+
+/** Whether Claude Code says a call came from the desk's own server: the one the desk serves its tools from while it runs. */
+const fromDeskServer = (server: unknown): boolean =>
+  typeof server === 'object' && server !== null &&
+  (server as { name?: unknown }).name === 'harnessdesk' && (server as { source?: unknown }).source === 'dynamic'
+
+/**
+ * The list a conversation started with `meta` in `cwd` is guarded by: the one `meta` names, where there is a folder to start the
+ * conversation in, and none otherwise. The guard, the helpers turned off and the echo all read it here, so a list the host is told
+ * is held is never one that nothing guards.
+ */
+export const writeRootsApplied = (meta: Meta, cwd: string | undefined): readonly string[] | null => (cwd ? writeRootsIn(meta) : null)
+
+/** Whether two lists name the same folders, in any order and however often; a conversation with no list is its own kind of list. */
+export const sameWriteRoots = (a: readonly string[] | null, b: readonly string[] | null): boolean => {
+  if (a === null || b === null) return a === b
+  const left = new Set(a)
+  const right = new Set(b)
+  return left.size === right.size && [...left].every((root) => right.has(root))
+}
 
 /** The write list the host sent, or null when it sent none or anything that is not a list of absolute paths. */
 export const writeRootsIn = (meta: Meta): readonly string[] | null => {
@@ -49,33 +77,49 @@ const deny = (reason: string) => ({ permissionDecision: 'deny' as const, permiss
 const ask = (reason: string) => ({ permissionDecision: 'ask' as const, permissionDecisionReason: reason })
 
 const UNCHECKABLE = 'This edit names its file in a way that cannot be checked against the folders this conversation may change.'
+const RELATIVE = 'This edit names its file without its full path, so it cannot be checked against the folders this conversation may change. Name it by its full path.'
+const GOES_UP = 'This edit names its file by a path with ".." in it, which cannot be checked against the folders this conversation may change. Name it by its full path, without "..".'
 
-/** What the write-root guard says of one tool call; undefined lets it through to the read guard and the engine. */
-export const writeRootsDecision = (toolName: string, toolInput: unknown, roots: readonly string[], cwd: string) => {
+/**
+ * What the write-root guard says of one tool call; undefined lets it through to the read guard and the engine. `server` is what
+ * Claude Code says a call came from, where it says (`mcp_server` of the hook's input): a call of an MCP tool that is not from the
+ * desk's own server is refused whatever its name. `_cwd` is the folder the conversation was opened in and places nothing: the agent's
+ * own working folder is wherever a `cd` has taken it, so a file is judged by its full path or refused.
+ */
+export const writeRootsDecision = (toolName: string, toolInput: unknown, roots: readonly string[], _cwd: string, server?: unknown) => {
   const input = typeof toolInput === 'object' && toolInput !== null ? toolInput as Record<string, unknown> : {}
   const field = EDIT_TOOLS[toolName]
   if (field !== undefined) {
     const raw = input[field]
     if (typeof raw !== 'string' || !raw) return deny('This edit names no file, so it cannot be shown to be inside the folders this conversation may change.')
-    // The agent reads a path trimmed, and `~` or `~/` as the home folder. `resolve` does neither, so a path spelled either way would
-    // be judged as a file in the working folder and written somewhere else.
-    if (raw !== raw.trim() || raw.startsWith('~')) return deny(UNCHECKABLE)
-    const path = realish(resolve(cwd, raw))
+    // The agent reads a path trimmed, which a path as it is judged here is not.
+    if (raw !== raw.trim()) return deny(UNCHECKABLE)
+    // Every other name (`src/a.ts`, `./a.ts`, `~/a.ts`) is read from the agent's own working folder, or from the home folder, and
+    // not from anywhere this can place it.
+    if (!isAbsolute(raw)) return deny(RELATIVE)
+    // The file system follows a link before it goes up a `..`, and a string goes up first: where the two end up is not the same.
+    if (raw.split(/[\\/]/).includes('..')) return deny(GOES_UP)
+    const path = realish(raw)
     if (path === null) return deny(UNCHECKABLE)
     return roots.some((root) => within(path, root)) ? undefined : deny(`${raw} is outside the folders this conversation may change.`)
   }
   if (toolName === 'Bash') return readOnlyShellCommand(input['command']) ? undefined : ask('This conversation may change files only in some folders, and a command cannot be checked for that.')
-  if (toolName.startsWith('mcp__')) return toolName.startsWith('mcp__harnessdesk__') ? undefined : deny('This conversation\'s limits block tools from other servers.')
+  if (toolName.startsWith('mcp__')) {
+    const desk = DESK_TOOL.exec(toolName)?.[1]
+    if (desk === undefined || (server !== undefined && !fromDeskServer(server))) return deny('This conversation\'s limits block tools from other servers.')
+    // The desk's own gate judges what the desk ships; a name it never shipped, even from its own server, is put to the person.
+    return DESK_TOOLS.has(desk) ? undefined : ask('This conversation\'s limits put this tool to you.')
+  }
   if (READ_ONLY_TOOLS.has(toolName)) return undefined
   return ask('This conversation\'s limits put this tool to you.')
 }
 
 export const writeRootsHook = (roots: readonly string[], cwd: string) =>
-  async (input: { readonly tool_name: string; readonly tool_input: unknown }) => {
+  async (input: { readonly tool_name: string; readonly tool_input: unknown; readonly mcp_server?: unknown }) => {
     // Claude Code runs a call unless a hook refuses it, so a call this cannot judge is refused, never let through by an error.
     const decision = (() => {
       try {
-        return writeRootsDecision(input.tool_name, input.tool_input, roots, cwd)
+        return writeRootsDecision(input.tool_name, input.tool_input, roots, cwd, input.mcp_server)
       } catch {
         return deny('This conversation\'s limits could not be checked for this call.')
       }
