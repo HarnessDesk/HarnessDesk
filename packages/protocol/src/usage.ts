@@ -555,6 +555,28 @@ export const usageLaneNote = (lane: UsageLane, lanes: readonly UsageLane[]): str
 }
 
 /**
+ * Whether a used-up window is what holds the account now: it is spent, it is not a cap the plan still pays ahead of
+ * (`idleCap`), and it is account-wide or the one window that decided. A spent window that is none of these is a fact
+ * about one model or about extra credit, and stops nothing.
+ */
+export const usageLaneBlocks = (lane: UsageLane, lanes: readonly UsageLane[], deciding: UsageLane | null): boolean => {
+  const left = remainingOf(lane)
+  return lane.placeholder !== true && left !== null && left <= 0 && !idleCap(lane, lanes) && (!lane.scope || lane === deciding)
+}
+
+/**
+ * The standing in one sentence, naming the window it rests on: which window limits work now, and whether it stops it.
+ * Null when no window decided (a prepaid balance, nothing read), where the standing's own word is the whole story.
+ */
+export const usageStandingSaid = (status: string, lane: UsageLane | null, left: number | null): string | null => {
+  if (lane === null || left === null) return null
+  const name = lane.scope ? `${lane.label} · ${lane.scope}` : lane.label
+  if (status === 'out') return `${name} is used up, and work waits until it refills.`
+  if (status === 'ready' || status === 'low' || status === 'short') return `${name} is the window that limits work now, with ${Math.round(left)}% left.`
+  return null
+}
+
+/**
  * The metered overage that carries the work once this allowance lane is spent:
  * a `layer: 'overage'` lane of the same scope with room left, or null.
  *

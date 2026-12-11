@@ -1,5 +1,5 @@
 import { leadThreadStage } from './projection.js'
-import { LEAD_STEP_THINKING, LEAD_STOP_RECORD, boundLeadApprovalHistory, leadFailureRecord, leadSurfaceOf, leadDisplayName, leadRequestFailure, leadWorkerApprovalEntries } from '@harnessdesk/protocol'
+import { LEAD_STEP_THINKING, LEAD_STOP_RECORD, boundLeadApprovalHistory, leadFailureRecord, leadModelName, leadSurfaceOf, leadDisplayName, leadRequestFailure, leadWorkerApprovalEntries } from '@harnessdesk/protocol'
 import {
   parseLeadApprovalRevoke, parseLeadMessage, parseLeadAsk, parseLeadProactiveOutput, leadProactiveReport, leadWaitNeedsChange, LEAD_CONTROL_REFUSALS, LEAD_MANAGEMENT_REASONS, parseLeadCardDecisionFor, parseLeadWindowProjection, parseLeadSettingsProjection, parseLeadSettingsUpdate, parseLeadNameReceipt,
   parseLeadOrigin, type LeadOrigin, type LeadMessageTrigger, parseLeadThreadSend, parseLeadResume, parseLeadActionInput, parseLeadSteerInput, type LeadSteer, type LeadAction, type LeadActionInput,
@@ -201,7 +201,7 @@ export class LeadControls {
     const { policy, budget } = this.options.journal.state
     if (!policy || !budget) throw leadRefusal('lead-unavailable')
     const key = await this.options.service.status('anthropic')
-    return parseLeadSettingsProjection({ version: 1, name: this.options.journal.state.name, nameChosen: this.options.journal.state.nameChosen, model: this.options.model,
+    return parseLeadSettingsProjection({ version: 1, name: this.options.journal.state.name, nameChosen: this.options.journal.state.nameChosen, model: this.options.model, ...(leadModelName(this.options.model) ? { modelName: leadModelName(this.options.model)! } : {}),
       ...(key.unavailable ? { unavailable: key.unavailable, ...(key.unavailableReason ? { unavailableReason: key.unavailableReason } : {}) } : {}),
       follow: this.options.journal.state.follow, key: { configured: key.configured, protection: key.protection === 'file permissions only' ? 'unavailable' : 'encrypted', ...(key.configured && key.readable === false ? { unreadable: true } : {}) }, policy, caps: budget.caps,
       ...(this.options.journal.state.spendLimit ? { spendLimitUsdMicros: this.options.journal.state.spendLimit.usdMicros } : {}) })

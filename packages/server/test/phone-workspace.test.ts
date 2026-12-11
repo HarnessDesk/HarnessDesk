@@ -1376,6 +1376,7 @@ test('an agent that is ready on its plan names the deciding window, and an empty
   }
   const ready = await read([weekly, credits])
   assert.deepEqual([ready.standing, ready.window, ready.left], ['ready', 'Weekly', 0.48])
+  assert.equal(ready.standingSaid, 'Weekly is the window that limits work now, with 48% left.')
   assert.deepEqual(ready.lanes, [
     { label: 'Weekly', deciding: true, left: 0.48, resetsAt: weekly.resetsAt },
     { label: 'Monthly credits', extra: true, note: 'Extra credit on top of the plan. None is left, which stops nothing while the plan still has room.', left: 0, resetsAt: credits.resetsAt },
@@ -1385,6 +1386,10 @@ test('an agent that is ready on its plan names the deciding window, and an empty
   // The plan spent and the credit empty: the agent is out, and the sentence no longer says nothing stops.
   const out = await read([{ ...weekly, usedPercent: 100 }, credits])
   assert.equal(out.standing, 'out')
+  // Both are used up: the hold lasts until the later of them refills, so that one is named.
+  assert.equal(out.standingSaid, 'Monthly credits is used up, and work waits until it refills.')
+  assert.deepEqual(out.lanes!.map(lane => lane.blocks), [true, true], 'the plan window and the empty credit both hold it')
+  assert.deepEqual(ready.lanes!.map(lane => lane.blocks), [undefined, undefined], 'an empty credit cap under a plan with room blocks nothing')
   assert.match(out.lanes![1]!.note!, /the plan is used up too, so work waits/)
   // A window with nothing to explain carries no note, and a cap that is the whole allowance none either.
   assert.deepEqual(Object.keys((await read([weekly])).lanes![0]!).sort(), ['deciding', 'label', 'left', 'resetsAt'])

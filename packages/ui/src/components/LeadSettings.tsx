@@ -100,7 +100,7 @@ export const LeadSettings = ({ settings, expiry, update, setSpendLimit, onError,
             : <Button variant="outline" disabled={pending} onClick={() => setEditingKey(true)}>{keyUnreadable ? 'Enter again…' : settings.key.configured ? 'Replace…' : 'Add…'}</Button>}
           {settings.key.configured && <Button variant="destructive" disabled={pending} onClick={() => setRemove(true)}>Remove</Button>}
         </InlineParts>} />
-        <Row title="Model" desc={settings.model} />
+        <Row title="Model" desc={settings.modelName ?? settings.model} />
       </Rows>
       {settings.key.protection !== 'encrypted' && <Banner>Encrypted key storage is unavailable.</Banner>}
       </Section>

@@ -359,6 +359,11 @@ export interface PhoneWorkLane {
    * given and writes no explanation of its own. Left out when the figure says it all, and by a desk older than this field.
    */
   readonly note?: string
+  /**
+   * This window is used up and is what holds the agent now (`usageLaneBlocks`). Only `true` is sent: a used-up window
+   * without it (one model's, or extra credit while the plan has room) stops nothing.
+   */
+  readonly blocks?: true
 }
 
 export interface PhoneWorkAllowance {
@@ -389,6 +394,12 @@ export interface PhoneWorkAllowance {
    * prepaid balance, nothing read yet), and by a desk older than this field.
    */
   readonly window?: string
+  /**
+   * The standing in one sentence that names its window (`usageStandingSaid`): which window limits work now, and
+   * whether it stops it. A phone shows it as given instead of wording a conclusion from the figures. Left out when
+   * no window decided, and by a desk older than this field.
+   */
+  readonly standingSaid?: string
   /** 0–1 left of the window that decides the standing, clamped. */
   readonly left?: number
   /** When the window that decides the standing refills, in epoch milliseconds. */

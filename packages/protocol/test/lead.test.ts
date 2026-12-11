@@ -782,3 +782,10 @@ test('Lead recorded-step readiness is optional for older hosts and validates boo
   assert.equal(protocol.parseLeadWindowProjection({ ...old, recordedStepInFlight: false }).recordedStepInFlight, false)
   for (const value of [0, 'true', {}, []]) assert.throws(() => protocol.parseLeadWindowProjection({ ...old, recordedStepInFlight: value }))
 })
+
+test('a model id reads as a name only when its shape is plain, and the settings carry it beside the id', () => {
+  assert.equal(protocol.leadModelName('claude-sonnet-5-5'), 'Claude Sonnet 5.5')
+  assert.equal(protocol.leadModelName('claude-opus-5'), 'Claude Opus 5')
+  assert.equal(protocol.leadModelName('claude-haiku-5-5-20261001'), 'Claude Haiku 5.5')
+  for (const id of ['scripted', 'gpt-6.2-sol', 'a/b', '', 'claude-sonnet']) assert.equal(protocol.leadModelName(id), null, id)
+})

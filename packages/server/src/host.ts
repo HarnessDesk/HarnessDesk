@@ -5486,10 +5486,10 @@ export class Host {
    * One host notice in the Lead's thread for a change the person's own press made: a kept memory, an applied settings
    * proposal (#2176). Both surfaces draw it as a host notice. A thread that cannot take it leaves the change as it is.
    */
-  async #leadReceipt(text: string, after?: number): Promise<void> {
+  async #leadReceipt(text: string, after?: number, proposal?: string): Promise<void> {
     const journal = this.#leadJournal
     if (!journal) return
-    await journal.receipt(text.length > 600 ? `${text.slice(0, 599)}…` : text, after).catch(error => { this.#logger.warn(`lead receipt not written: ${(error as Error).message}`) })
+    await journal.receipt(text.length > 600 ? `${text.slice(0, 599)}…` : text, after, proposal && /^[A-Za-z0-9._:-]{1,128}$/.test(proposal) ? proposal : undefined).catch(error => { this.#logger.warn(`lead receipt not written: ${(error as Error).message}`) })
   }
 
   /** The board with the Lead's open question on it, by the desk's ask states; the board as it is when none is open. */
@@ -7563,14 +7563,17 @@ export class Host {
       leadMemoryUpdate: async params => (await this.#leadMemory()).replaceLegacy(params.memory, this.#leadJournal?.state.seq ?? 0),
       leadMemoryView: async () => this.#leadMemoryShown((await this.#leadMemory()).view()),
       leadMemoryChange: async params => {
-        // Keep says what it kept in the thread, in the words and kind it was kept with (#2176). No leaves no receipt. The
-        // store names the entry this Keep made, so two Keeps at once never both name the same one.
+        // Keep says what it kept in the thread, in the words and kind it was kept with (#2176), and No says what was
+        // not kept: an answered card is part of the record either way, where the card sat. The store names the entry
+        // this Keep made, so two Keeps at once never both name the same one.
         let kept = undefined as { readonly kind: keyof typeof LEAD_MEMORY_KIND_LABELS; readonly text: string } | undefined
         const memory = await this.#leadMemory()
-        // Where the proposal's card sits in the thread: the receipt takes that place, so an answered card never moves.
-        const proposedAt = params.action === 'keep' ? memory.view().inbox.find(candidate => candidate.id === params.id)?.afterSeq : undefined
+        // The proposal as it stood when answered: where its card sits in the thread, and the words a No declined.
+        const proposed = params.action === 'keep' || params.action === 'dismiss' ? memory.view().inbox.find(candidate => candidate.id === params.id) : undefined
         const view = await memory.change(params, this.#leadJournal?.state.seq ?? 0, entry => { kept = entry })
-        if (kept) await this.#leadReceipt(`Kept · ${LEAD_MEMORY_KIND_LABELS[kept.kind]}: ${kept.text}`, proposedAt)
+        if (kept) await this.#leadReceipt(`Kept · ${LEAD_MEMORY_KIND_LABELS[kept.kind]}: ${kept.text}`, proposed?.afterSeq, proposed?.id)
+        else if (params.action === 'dismiss' && proposed && !view.inbox.some(candidate => candidate.id === proposed.id))
+          await this.#leadReceipt(`Not kept · ${LEAD_MEMORY_KIND_LABELS[proposed.kind]}: ${proposed.text}`, proposed.afterSeq, proposed.id)
         return this.#leadMemoryShown(view)
       },
       leadMemoryPropose: async params => (await this.#leadMemory()).propose(params, this.#leadJournal?.state.seq ?? 0, this.#leadPersonSeq()),

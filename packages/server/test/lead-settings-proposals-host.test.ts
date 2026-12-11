@@ -297,17 +297,20 @@ test('#2176: Keep on a memory proposal leaves one receipt naming what was kept; 
   const inbox = (await r.host.call('lead/memory/view', {})).inbox
   const id = (text: string) => inbox.find(one => one.text === text)!.id
   await r.host.call('lead/memory/change', { action: 'dismiss', id: id('Deploys happen on Tuesdays.') })
-  assert.deepEqual(receipts(r), [], 'No is its own answer: the card goes and nothing is said')
+  // No is part of the record too: the card is answered where it sat, in the words that were declined (round 28).
+  assert.deepEqual(receipts(r), ['Not kept · Fact: Deploys happen on Tuesdays.'])
   await r.host.call('lead/memory/change', { action: 'keep', id: id('Reports go in Chinese.') })
-  assert.deepEqual(receipts(r), ['Kept · Preference: Reports go in Chinese.'])
+  assert.deepEqual(receipts(r).slice(1), ['Kept · Preference: Reports go in Chinese.'])
   // The person's own wording is what was kept, so it is what the receipt says.
   await r.tool('memory_propose', { text: 'The release train leaves on Fridays.', kind: 'fact' })
   const third = (await r.host.call('lead/memory/view', {})).inbox.find(one => one.text.startsWith('The release train'))!.id
   await r.host.call('lead/memory/change', { action: 'keep', id: third, text: 'The release train leaves on Thursdays.' })
-  assert.deepEqual(receipts(r), ['Kept · Preference: Reports go in Chinese.', 'Kept · Fact: The release train leaves on Thursdays.'])
+  assert.deepEqual(receipts(r).slice(1), ['Kept · Preference: Reports go in Chinese.', 'Kept · Fact: The release train leaves on Thursdays.'])
+  // Each receipt names the proposal it answers, for a surface that still holds the card.
+  assert.deepEqual(r.journal.state.messages.filter(message => message.id.startsWith('receipt-')).map(message => message.answers), [id('Deploys happen on Tuesdays.'), id('Reports go in Chinese.'), third])
   // The phone draws the same notice from the same thread.
   const thread = await r.host.call('lead/thread/read', {})
-  assert.deepEqual(thread.thread.messages.filter(message => message.role === 'system').map(message => message.text), receipts(r))
+  assert.deepEqual(thread.thread.messages.filter(message => message.role === 'system').map(message => message.text).sort(), [...receipts(r)].sort())
 })
 
 test('#2176: Apply on a settings proposal leaves one receipt with the section and its new version; No leaves none', async t => {

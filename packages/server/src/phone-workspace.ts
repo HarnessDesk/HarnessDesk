@@ -6,7 +6,7 @@ import {
   type GoalView, type LedgerQuery, type LedgerReport, type PhoneDashboard, type PhoneProjectShare, type PhoneRange, type PhoneSeatUsage,
   type PhoneSessionRow, type PhoneSessionsList, type PhoneSessionState, type PhoneTeamRow, type PhoneTeamsList, type PhoneTeamStage,
   type PhoneTeamStatus, type PhoneWorkAllowance, type PhoneWorkItem, type PhoneWorkPeriod, type PhoneWorkUsage, type PhoneWorkWorker,
-  type RuntimeId, type SessionId, type SessionSummary, type UsageLane, type UsageReport, type UsageStandingStatus, useFirstNote, usageLaneNote, usageStandingOf, usageIsFresh, keptReading, pacingAdvice, type PhoneWorkPacing,
+  type RuntimeId, type SessionId, type SessionSummary, type UsageLane, type UsageReport, type UsageStandingStatus, useFirstNote, usageLaneBlocks, usageLaneNote, usageStandingSaid, usageStandingOf, usageIsFresh, keptReading, pacingAdvice, type PhoneWorkPacing,
 } from '@harnessdesk/protocol'
 import { folderName, micros, money, scrub } from './phone-redact.js'
 
@@ -671,6 +671,7 @@ const allowanceFiguresOf = (seat: SeatRow, now: number): PhoneWorkAllowance => {
     label: scrub(lane.label, 40),
     ...(own && known && lane === standing.lane ? { deciding: true as const } : {}),
     ...(lane.beyondPlan === true ? { extra: true as const } : {}),
+    ...(own && known && standing.status === 'out' && usageLaneBlocks(lane, from, standing.lane) ? { blocks: true as const } : {}),
     ...(own && known && lane.usageKnown !== false && usageLaneNote(lane, from) ? { note: scrub(usageLaneNote(lane, from)!, 200) } : {}),
     ...(lane.scope ? { scope: scrub(lane.scope, 40) } : {}),
     ...(lane.usageKnown === false || !known ? {} : { left: fraction(100 - lane.usedPercent) }),
@@ -694,6 +695,7 @@ const allowanceFiguresOf = (seat: SeatRow, now: number): PhoneWorkAllowance => {
     status: STANDING_WORD[standing.status],
     standing: standing.status,
     ...(standing.left === null || unread ? {} : { left: fraction(standing.left) }),
+    ...(unread || !usageStandingSaid(standing.status, standing.lane, standing.left) ? {} : { standingSaid: scrub(usageStandingSaid(standing.status, standing.lane, standing.left)!, 200) }),
     ...(standing.lane === null || standing.left === null || unread ? {} : { window: scrub(standing.lane.scope ? `${standing.lane.label} · ${standing.lane.scope}` : standing.lane.label, 60) }),
     ...(standing.lane?.resetsAt != null && standing.lane.resetsAt > now ? { resetsAt: standing.lane.resetsAt } : {}),
     ...(standing.backAt === null ? {} : { backAt: standing.backAt }),

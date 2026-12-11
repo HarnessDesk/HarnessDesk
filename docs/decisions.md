@@ -7845,7 +7845,7 @@ A running turn's fold is timed by the turn so far, by the rule a finished turn a
 
 The journal is append-only and already has a host line (`receipt`, a `system` message both surfaces draw). Just before an admitted message or Resume moves the thread on, the window writes the line the thread stands on as a receipt (`LeadWindow#keepStanding`: the stop's reason, or the first sentence of the failure, which states the fact without the way out). It is written lazily, not when the stop happens, because while the stop is the latest thing both surfaces already draw it, with its way out; a second line then would say it twice. It is written only once nothing can still refuse the message, so a refused message writes nothing.
 
-A receipt that answers a proposal carries the journal position the proposal was made at (`receipt.after`, kept on the message as `under`). The projection places the line under the reply the card sat under, by the rule both surfaces place the card with, giving it that reply's revision; `under` is not sent. No surface changes: a phone already draws `system` lines in order of revision.
+A receipt that answers a proposal carries the journal position the proposal was made at (`receipt.after`, kept on the message as `under`) and the proposal's id (`receipt.proposal`, sent as `answers`, so a surface that still holds the card knows the line is its answer). A declined note is recorded too (**Not kept · …**): #2176 left No without a line, on the reasoning that the card going was its own answer, but a card that vanishes is a record that changed. The projection places the line under the reply the card sat under, by the rule both surfaces place the card with, giving it that reply's revision; `under` is not sent. No surface changes: a phone already draws `system` lines in order of revision.
 
 Not covered: a failure the Lead recovers from with no person step (a wake that retries) leaves no line.
 
@@ -7855,7 +7855,9 @@ Rejected: writing the line when the stop happens and teaching each surface to hi
 
 *Blind review of the phone, round 28.* A phone showed **Ready** and **48% left** over **Monthly credits · 0% left**, and wrote its own sentence for why. The standing was right: a cap on spend past the plan (`beyondPlan`) stops nothing while a plan window has room (`idleCap`, #2564). What was missing was the desk saying so.
 
-`usageLaneNote` (protocol) is the one sentence for a window whose figure alone would mislead: extra credit that is empty, in use or waiting its turn, and a model-scoped window that is used up while others work. The phone's allowance carries `window` (the name of the window that decided the standing), and each lane `deciding`, `extra` and `note`. A phone shows the note as given.
+`usageLaneNote` (protocol) is the one sentence for a window whose figure alone would mislead: extra credit that is empty, in use or waiting its turn, and a model-scoped window that is used up while others work. The phone's allowance carries `window` (the name of the window that decided the standing), and each lane `deciding`, `extra` and `note`. A phone shows the note as given. `standingSaid` is the standing in one sentence that names its window (`usageStandingSaid`), and a lane's `blocks` marks a used-up window that holds the agent now (`usageLaneBlocks`): the phone no longer words a conclusion from the figures. The Dashboard's own window rows carry the same sentence on hover and name extra credit on the row.
+
+The Lead's model goes out with a name beside its id (`LeadSettingsProjection.modelName`, read off the id's shape by `leadModelName`, never looked up), so no surface shows `claude-sonnet-5-5` to a person.
 
 **Rule:** a reassuring word and an exhausted window never sit together without the desk's own sentence between them.
 

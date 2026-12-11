@@ -142,7 +142,7 @@ export type LeadJournalEvent =
   /** Host only. A host notice in the thread that says what the person's own press changed: "Kept · Fact: …" when they
    * keep a memory the Lead proposed, "Applied · <section>, version N" when they apply a settings proposal (#2176). */
   /** `after`: the journal position of the proposal this line answers, so a thread shows the line where the proposal sat. */
-  | { readonly type: 'receipt'; readonly text: string; readonly after?: number }
+  | { readonly type: 'receipt'; readonly text: string; readonly after?: number; readonly proposal?: string }
   /** The Core one epoch's standing instructions were built with, so a restart in that epoch builds them again byte
    * for byte. `goal` is the logical goal id, empty between goals. `rules` are the person's sections those instructions
    * hold, which the settings note compares against; absent in a record written before they were kept (#2165). */
@@ -155,6 +155,11 @@ export type LeadJournalEvent =
 /** The journal position a receipt answers: a whole number, never ahead of the journal's own range. */
 export const leadReceiptAfter = (value: unknown): number => {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) throw new Error('lead-journal-record')
+  return value
+}
+/** The id of the proposal a receipt answers: a short opaque name, as the memory store gives one. */
+export const leadReceiptProposal = (value: unknown): string => {
+  if (typeof value !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(value)) throw new Error('lead-journal-record')
   return value
 }
 export const leadReceiptText = (value: unknown): string => {
@@ -255,7 +260,7 @@ export const parseLeadJournalRecord = (value: unknown): LeadJournalRecord => {
     'context-pruned': ['id', 'at', 'beforeTokens', 'afterTokens'],
     'context-withheld': [],
     'memory-core': ['memory'],
-    receipt: ['text', ...(Object.hasOwn(source, 'after') ? ['after'] : [])],
+    receipt: ['text', ...(Object.hasOwn(source, 'after') ? ['after'] : []), ...(Object.hasOwn(source, 'proposal') ? ['proposal'] : [])],
     'memory-epoch': ['goal', 'epoch', 'memory', ...(Object.hasOwn(source, 'rules') ? ['rules'] : [])],
     'chat-handles': ['namings'],
   }
@@ -355,7 +360,7 @@ export const parseLeadJournalRecord = (value: unknown): LeadJournalRecord => {
     case 'context-pruned': event = { type, id: identifier(source.id), at: integer(source.at), beforeTokens: integer(source.beforeTokens), afterTokens: integer(source.afterTokens) }; break
     case 'context-withheld': event = { type }; break
     case 'memory-core': event = { type, memory: parseLeadMemoryCore(source.memory) }; break
-    case 'receipt': event = { type, text: leadReceiptText(source.text), ...(Object.hasOwn(source, 'after') ? { after: leadReceiptAfter(source.after) } : {}) }; break
+    case 'receipt': event = { type, text: leadReceiptText(source.text), ...(Object.hasOwn(source, 'after') ? { after: leadReceiptAfter(source.after) } : {}), ...(Object.hasOwn(source, 'proposal') ? { proposal: leadReceiptProposal(source.proposal) } : {}) }; break
     case 'memory-epoch': event = { type, goal: leadMemoryEpochGoal(source.goal), epoch: integer(source.epoch), memory: parseLeadMemoryCore(source.memory),
       ...(Object.hasOwn(source, 'rules') ? { rules: parseLeadAutonomyRules(source.rules) } : {}) }; break
     case 'chat-handles': {
@@ -575,7 +580,7 @@ export class LeadJournal {
   }) }
   contextWithheld(): Promise<void> { return this.#queue(async () => this.#append({ type: 'context-withheld' })) }
   /** Host only. One receipt notice in the thread for something the person's own press changed. */
-  receipt(text: string, after?: number): Promise<void> { return this.#queue(async () => this.#append({ type: 'receipt', text: leadReceiptText(text), ...(after === undefined ? {} : { after: leadReceiptAfter(after) }) })) }
+  receipt(text: string, after?: number, proposal?: string): Promise<void> { return this.#queue(async () => this.#append({ type: 'receipt', text: leadReceiptText(text), ...(after === undefined ? {} : { after: leadReceiptAfter(after) }), ...(proposal === undefined ? {} : { proposal: leadReceiptProposal(proposal) }) })) }
   /** Host only. Core changed in the memory store; a revision already journaled is not written twice. */
   memoryCore(memory: LeadMemoryCore): Promise<void> { return this.#queue(async () => {
     if (memory.format !== undefined && memory.format !== 2) throw new Error('lead-memory-core')

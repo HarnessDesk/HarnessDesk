@@ -295,6 +295,11 @@ export interface LeadMessage {
    */
   readonly under?: number
   /**
+   * On a host receipt that answers a proposal (a note kept or declined): the proposal's id, so a surface that still
+   * holds the card knows this line is its answer. Optional; an older reader ignores it.
+   */
+  readonly answers?: string
+  /**
    * A line the desk wrote in the Lead's name to say the person's reminder `reminded` while the thread waited on them:
    * no model wrote it, so it is not the Lead's reply to what came before (the chats it started since its last reply
    * still count).
@@ -399,6 +404,18 @@ export interface LeadThread {
   readonly handback?: LeadHandback | null
   readonly pr?: LeadPullRequest | null
 }
+/**
+ * A model id in the words a person says: `claude-sonnet-5-5` reads "Claude Sonnet 5.5". Only an id of that plain
+ * shape (a maker, a family, a version, and at most a date) is named; anything else has no name, and a surface shows
+ * the id. The name is read off the id, never looked up: a model this build has not heard of is named the same way.
+ */
+export const leadModelName = (id: string): string | null => {
+  const match = /^([a-z]+)-([a-z]+)-(\d{1,2})(?:-(\d{1,2}))?(?:-\d{8})?$/.exec(id)
+  if (!match) return null
+  const word = (part: string) => part[0]!.toUpperCase() + part.slice(1)
+  return `${word(match[1]!)} ${word(match[2]!)} ${match[3]}${match[4] === undefined ? '' : `.${match[4]}`}`
+}
+
 export type LeadName = 'dex' | 'lex'
 
 const LEAD_DISPLAY_NAMES: Readonly<Record<LeadName, string>> = { dex: 'Dex', lex: 'Lex' }
@@ -442,6 +459,8 @@ export interface LeadSettingsProjection {
   readonly name: LeadName
   readonly version: 1
   readonly model: string
+  /** The model in the words a person says (`leadModelName`), when its id reads as one. Optional; `model` is always sent. */
+  readonly modelName?: string
   /** `unreadable`: a key is stored, but this build cannot decrypt it (another build's keystore item wrote it). It is
    * sent only when true; a desk older than the field leaves it out, and a reader then takes the key as readable. */
   readonly key: { readonly configured: boolean; readonly protection: 'encrypted' | 'unavailable'; readonly unreadable?: boolean }
@@ -931,7 +950,7 @@ export const parseLeadMessageTrigger: Validator<LeadMessageTrigger> = (value, pa
   if (trigger.from !== undefined && trigger.event !== 'mentioned') fail(`${path}.from`, 'who asked belongs to a request')
   return trigger
 }
-const leadMessageShape = omitUnset(object<LeadMessage>({ version, id, revision, source: optional(literalUnion('person', 'automatic', 'schedule')), proactive: optional(parseLeadProactive), ask: optional(parseLeadAsk), approval: optional(parseLeadApprovalAudit), role: literalUnion('user', 'assistant', 'system', 'notice'), text: content, checkpoint: optional(parseLeadCheckpointMarker), refs: optional(parseLeadMessageRefs), wake: optional(parseLeadMessageWake), reminded: optional(id), under: optional(revision), surface: optional(literalUnion(...LEAD_MESSAGE_SURFACES)), trigger: optional(parseLeadMessageTrigger) }), ['proactive', 'ask', 'approval', 'source', 'checkpoint', 'refs', 'wake', 'reminded', 'under', 'surface', 'trigger'])
+const leadMessageShape = omitUnset(object<LeadMessage>({ version, id, revision, source: optional(literalUnion('person', 'automatic', 'schedule')), proactive: optional(parseLeadProactive), ask: optional(parseLeadAsk), approval: optional(parseLeadApprovalAudit), role: literalUnion('user', 'assistant', 'system', 'notice'), text: content, checkpoint: optional(parseLeadCheckpointMarker), refs: optional(parseLeadMessageRefs), wake: optional(parseLeadMessageWake), reminded: optional(id), under: optional(revision), answers: optional(opaque), surface: optional(literalUnion(...LEAD_MESSAGE_SURFACES)), trigger: optional(parseLeadMessageTrigger) }), ['proactive', 'ask', 'approval', 'source', 'checkpoint', 'refs', 'wake', 'reminded', 'under', 'answers', 'surface', 'trigger'])
 export const parseLeadMessage: Validator<LeadMessage> = (value, path = '') => {
   const message = leadMessageShape(value, path)
   if (message.approval !== undefined && message.role !== 'notice' || message.role === 'notice' && message.proactive) fail(path, 'invalid host notice')
@@ -1039,11 +1058,11 @@ export const migrateLeadThread: Validator<LeadThread> = (value, path = '') => {
 }
 export const parseLeadSettingsProjection: Validator<LeadSettingsProjection> = omitUnset(object<LeadSettingsProjection>({
   unavailable: optional(literalUnion('runtime')), unavailableReason: optional(text(LEAD_LIMITS.unavailableReasonChars)),
-  version, name: literalUnion('dex', 'lex'), nameChosen: optional(isBoolean), model: opaque, key: omitUnset(object({ configured: isBoolean, protection: literalUnion('encrypted', 'unavailable'), unreadable: optional(isBoolean) }), ['unreadable']),
+  version, name: literalUnion('dex', 'lex'), nameChosen: optional(isBoolean), model: opaque, modelName: optional(opaque), key: omitUnset(object({ configured: isBoolean, protection: literalUnion('encrypted', 'unavailable'), unreadable: optional(isBoolean) }), ['unreadable']),
   policy: parseLeadPermissionPolicy, caps: parseLeadCaps, follow: (value, path) => value === undefined ? { checks: true, reviews: true } : parseLeadFollowPreferences(value, path),
   // Zero is only an older desk's closed allowance carried over; a person sets 1 or more.
   spendLimitUsdMicros: optionalNullable(micros),
-}), ['nameChosen', 'unavailable', 'unavailableReason', 'spendLimitUsdMicros'])
+}), ['nameChosen', 'unavailable', 'unavailableReason', 'spendLimitUsdMicros', 'modelName'])
 export const parseLeadHostProjection: Validator<LeadHostProjection> = object({
   version, revision, thread: parseLeadThread, settings: parseLeadSettingsProjection,
 })
