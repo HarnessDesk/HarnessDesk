@@ -16672,14 +16672,15 @@ const sameFolders = (a: CapabilityGrant['write'], b: CapabilityGrant['write']): 
 /**
  * Whether a patch of a conversation's settings moves its folders, against the folders it has now. Naming the folders as they stand
  * moves none; naming others does, and so does anything that cannot be compared: a patch is any JSON a caller sends, and what is not
- * shown to be the same is not the same. A list is compared as the set it is. Settings that cannot be read leave nothing to compare
- * with, so what names a folder then moves one.
+ * shown to be the same is not the same. The working folder is compared as the desk compares one folder with another (`samePath`), and
+ * a list is compared as the set it is. Settings that cannot be read leave nothing to compare with, so what names a folder then moves
+ * one.
  */
 const movesFolders = (patch: Readonly<Record<string, unknown>>, now: { readonly cwd: string; readonly workspaceRoots?: readonly string[] | undefined } | undefined): boolean => {
   const names = (key: 'cwd' | 'workspaceRoots') => Object.hasOwn(patch, key)
   if (!names('cwd') && !names('workspaceRoots')) return false
   if (now === undefined) return true
-  if (names('cwd') && patch['cwd'] !== now.cwd) return true
+  if (names('cwd') && !(typeof patch['cwd'] === 'string' && samePath(patch['cwd'], now.cwd))) return true
   if (!names('workspaceRoots')) return false
   const roots = patch['workspaceRoots']
   return !(Array.isArray(roots) && roots.every((root): root is string => typeof root === 'string') && now.workspaceRoots !== undefined && sameFolders(roots, now.workspaceRoots))
