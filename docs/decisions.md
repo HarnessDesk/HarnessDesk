@@ -7641,6 +7641,25 @@ agent. How an adapter holds a list is in `docs/extending.md`.
     desk's gate, and a tool the guard does not know asks.
   - The agent's own helpers (`Task` and `Agent`) are off under a list, because
     nothing shows the guard reaches what a helper does.
+  - **A conversation under a list starts without what a cloned folder can bring
+    it that the guard cannot see** (the final review of this phase). The hooks
+    its settings name do not run (`disableAllHooks`: a hook that runs a command
+    writes wherever it likes, and one that answers allow skips the guard); only
+    the person's own settings load (`settingSources` is `user` alone, and a
+    source the options had left out stays out); and only the servers the bridge
+    is handed start (`strictMcpConfig`), so a project's own server, or one it
+    names `harnessdesk`, does not. The bridge's callback hooks stay, the guard
+    among them. The read ceiling starts the same way, and both go through
+    `closeAmbientConfig`, which every way of opening a conversation under a list
+    reaches through `guardWrites`, so a list that is echoed is a list the agent
+    started under. The cost is the read ceiling's: the project's own settings
+    and memory file (the SDK loads `CLAUDE.md` only with the `project` source)
+    are not read in a conversation limited to some folders. The desk's own
+    server is one the host hands the bridge, and a test on the scripted CLI
+    shows it still starts under the strict setting; what a real Claude Code does
+    with the flag is the SDK's own description ("only use MCP servers passed via
+    the `mcpServers` option"), which the read ceiling already relies on, and no
+    sitting here measured it.
   - A path guard is a path guard: a hard link inside the list to a file outside
     it, and a link swapped between the check and the write, are beyond it, and a
     skill's own shell lines are not tool calls and are not seen by it.
@@ -7801,12 +7820,12 @@ Open:
   without the guard; both read back as asked, which the unattended policy
   refuses. The list is to be carried on the Seat's open, and a Seat's list is
   not yet confined to its work folder.
-- **Strict tool-server configuration under a list.** A server a project names
-  `harnessdesk` is judged by its tool's name where Claude Code does not say
-  where a call came from, so one of its tools named like a tool the desk ships
-  passes the guard. Starting every limited conversation with only the servers
-  the host hands it would close that, and changes how a project's own servers
-  load, so it is the owner's call.
+- **A limited Claude conversation does not read the project's own settings or
+  memory file.** Starting it with only the person's settings and the servers the
+  host hands it closes what a cloned folder can bring (hooks, servers), and the
+  SDK loads a project's `CLAUDE.md` only with the `project` source, so it is not
+  read there, as in a read-only conversation. Keeping the source with hooks and
+  servers off has not been measured on a real Claude Code, so it is not done.
 - **A guard for "may change nowhere".** A list that names no folder (a person
   switched every folder off, or limits that could not be read, which are held at
   the narrowest there are) is only asked on both agents: both need the working

@@ -128,11 +128,32 @@ export const writeRootsHook = (roots: readonly string[], cwd: string) =>
   }
 
 /**
- * Puts the guard on the options one conversation's agent is started with: the helper tools off, and the guard before every other
- * hook, so that an earlier `allow` from another of the desk's hooks cannot skip it. Every way of starting an agent that carries a
- * list goes through here, because a list that is echoed back is a list the host takes as held.
+ * Starts Claude Code without what a cloned folder can bring it that no guard of ours sees: the hooks its settings name (one that
+ * runs a command writes wherever it likes, and one that answers `allow` skips the guard), the settings of its project and local
+ * files, and every tool server but the ones this bridge hands it. The callback hooks the bridge adds are not hooks of a settings
+ * file and stay, the guard among them. A source the options had left out stays out. `settings` is what the conversation's settings
+ * are to be, the options' own where it has them; a settings file named on the command line is the same flag, so it is dropped.
+ * The read ceiling starts the same way, so what one reads back as held the other does.
  */
-export const guardWrites = (options: Record<string, unknown>, roots: readonly string[], cwd: string): void => {
+export const closeAmbientConfig = (options: Record<string, unknown>, settings: Record<string, unknown>): void => {
+  settings['disableAllHooks'] = true
+  options['settings'] = settings
+  const sources = options['settingSources']
+  options['settingSources'] = Array.isArray(sources) ? sources.filter((source) => source === 'user') : ['user']
+  options['strictMcpConfig'] = true
+  const { settings: _file, ...extraArgs } = (options['extraArgs'] as Record<string, string | null> | undefined) ?? {}
+  if (Object.keys(extraArgs).length > 0) options['extraArgs'] = extraArgs
+  else delete options['extraArgs']
+}
+
+/**
+ * Puts the guard on the options one conversation's agent is started with: the helper tools off, the guard before every other hook,
+ * so that an earlier `allow` from another of the desk's hooks cannot skip it, and what the guard cannot see closed (see
+ * `closeAmbientConfig`). Every way of starting an agent that carries a list goes through here, because a list that is echoed back is
+ * a list the host takes as held.
+ */
+export const guardWrites = (options: Record<string, unknown>, roots: readonly string[], cwd: string, settings: Record<string, unknown>): void => {
+  closeAmbientConfig(options, settings)
   options['disallowedTools'] = [...new Set([...((options['disallowedTools'] as string[] | undefined) ?? []), ...HELPER_TOOLS])]
   const hooks = (options['hooks'] ?? {}) as Record<string, unknown>
   options['hooks'] = { ...hooks, PreToolUse: [{ hooks: [writeRootsHook(roots, cwd)] }, ...((hooks['PreToolUse'] as unknown[] | undefined) ?? [])] }

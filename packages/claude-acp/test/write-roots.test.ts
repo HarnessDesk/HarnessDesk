@@ -380,6 +380,14 @@ const guardOf = (spawned: Spawned): Hook => {
   return entries[0].hooks[0]
 }
 
+/** What a conversation nothing limits is started with: Claude Code reads the settings, hooks and servers of the project, as it always did. */
+const assertConfigOpen = (spawned: Spawned): void => {
+  const options = spawned.claudeCode.options
+  assert.equal((options['settings'] as Record<string, unknown> | undefined)?.['disableAllHooks'], undefined, 'its hooks run')
+  assert.equal(options['settingSources'], undefined, 'its settings load from every place')
+  assert.equal(options['strictMcpConfig'], undefined, 'and its servers from every place')
+}
+
 for (const verb of ['newSession', 'loadSession', 'resumeSession'] as const) {
   test(`${verb}: given a write list, the conversation is guarded by it, its helpers are off, and the list is echoed`, async (t) => {
     const { base, w } = await roots()
@@ -400,8 +408,50 @@ for (const verb of ['newSession', 'loadSession', 'resumeSession'] as const) {
     const entries = (spawned.claudeCode.options['hooks'] as { PreToolUse?: { hooks: Hook[] }[] } | undefined)?.PreToolUse ?? []
     for (const hook of entries.flatMap((entry) => entry.hooks)) assert.equal((await hook({ tool_name: 'Bash', tool_input: { command: 'npm test' } })).hookSpecificOutput?.permissionDecision, undefined, 'nothing asks')
     assert.equal(echoOf(response), undefined, 'and nothing is said of a list that was not given')
+    assertConfigOpen(spawned)
+  })
+
+  test(`${verb}: given a write list, what a cloned folder brings is off: its hooks, its settings and its servers, and the callback hooks stay (I1)`, async (t) => {
+    const { w } = await roots()
+    const { spawned } = await open(t, verb, { harnessdesk: { writeRoots: [w] } }, w)
+    const options = spawned.claudeCode.options
+    assert.equal((options['settings'] as Record<string, unknown>)['disableAllHooks'], true, 'a hook named in settings does not run: one that answers `allow` would skip the guard, and one that runs a command writes anywhere')
+    assert.deepEqual(options['settingSources'], ['user'], 'only the person\'s own settings load, not the project\'s or its local file')
+    assert.equal(options['strictMcpConfig'], true, 'only the servers the bridge is handed start, never one a project names')
+    assert.equal((options['settings'] as { env?: Record<string, string> }).env?.['CLAUDE_CODE_ENABLE_CFC'], '0', 'what every conversation is started with stays')
+    assert.ok(guardOf(spawned), 'the guard is a callback hook, which disableAllHooks leaves running')
+  })
+
+  test(`${verb}: given a write list and a settings file named on the command line, the file is not kept beside the settings that turn hooks off (I1)`, async (t) => {
+    const { w } = await roots()
+    const { spawned } = await open(t, verb, { harnessdesk: { writeRoots: [w] }, claudeCode: { options: { extraArgs: { settings: join(w, 'own-settings.json'), 'some-flag': null } } } }, w)
+    const options = spawned.claudeCode.options
+    assert.equal((options['settings'] as Record<string, unknown>)['disableAllHooks'], true)
+    const extraArgs = options['extraArgs'] as Record<string, string | null>
+    assert.equal(Object.hasOwn(extraArgs, 'settings'), false, 'the file would be a second source of the settings, and the one that could name hooks')
+    assert.equal(extraArgs['some-flag'], null, 'while every other flag stays')
   })
 }
+
+test('a write list closes the same three doors on whatever options the conversation came with: sources it excluded stay excluded, and what the settings said stays said (I1)', async () => {
+  const { w } = await roots()
+  const spawn = (options: Record<string, unknown>) =>
+    (withOptions({ claudeCode: { options }, harnessdesk: { writeRoots: [w] } }, {}, new AbortController(), w) as Spawned).claudeCode.options
+  assert.deepEqual(spawn({ settingSources: ['user', 'project', 'local'] })['settingSources'], ['user'])
+  assert.deepEqual(spawn({ settingSources: [] })['settingSources'], [], 'an isolated conversation does not get the person\'s settings back')
+  assert.deepEqual(spawn({ settingSources: ['project'] })['settingSources'], [])
+  const kept = spawn({ settings: { outputStyle: 'Explanatory', hooks: { SessionStart: [{ hooks: [] }] } } })['settings']
+  assert.deepEqual(kept, { outputStyle: 'Explanatory', hooks: { SessionStart: [{ hooks: [] }] }, disableAllHooks: true, env: { CLAUDE_CODE_DISABLE_SHELL_HEAD_START: '1', CLAUDE_CODE_ENABLE_CFC: '0', CLAUDE_CODE_DISABLE_CFC_PROMPT: '1' } })
+  // A settings file named on the command line is read as settings at the one place `disableAllHooks` has to be said, so it is not kept.
+  const named = spawn({ extraArgs: { settings: join(w, 'own-settings.json'), 'some-flag': null } })
+  assert.equal((named['settings'] as Record<string, unknown>)['disableAllHooks'], true)
+  assert.deepEqual(named['extraArgs'], { 'some-flag': null }, 'and does not ride along as a second source of the same settings')
+  // The read ceiling already did all three, and a list on top of it changes none of it.
+  const both = withOptions({ harnessdesk: { writeRoots: [w] } }, { ceiling: 'read' }, new AbortController(), w) as Spawned
+  assert.equal(both.claudeCode.options['strictMcpConfig'], true)
+  assert.deepEqual(both.claudeCode.options['settingSources'], ['user'])
+  assert.equal((both.claudeCode.options['settings'] as Record<string, unknown>)['disableAllHooks'], true)
+})
 
 for (const verb of ['newSession', 'loadSession', 'resumeSession'] as const) {
   test(`${verb}: given a list but no working folder, nothing guards the conversation, so nothing is echoed (M4)`, async (t) => {
@@ -412,6 +462,7 @@ for (const verb of ['newSession', 'loadSession', 'resumeSession'] as const) {
     const entries = (spawned.claudeCode.options['hooks'] as { PreToolUse?: { hooks: Hook[] }[] } | undefined)?.PreToolUse ?? []
     for (const hook of entries.flatMap((entry) => entry.hooks)) assert.equal((await hook({ tool_name: 'Bash', tool_input: { command: 'npm test' } })).hookSpecificOutput?.permissionDecision, undefined, 'nothing asks')
     assert.equal(echoOf(response), undefined, 'a list that nothing guards is not said to be held')
+    assertConfigOpen(spawned)
   })
 }
 
@@ -683,4 +734,18 @@ test('loadSession, against the agent underneath: where the live agent cannot be 
   const reopened = await agent.loadSession({ sessionId: made.sessionId, cwd: w, mcpServers: [], _meta: { harnessdesk: { writeRoots: [sub] } } } as never)
   assert.equal(echoOf(reopened), undefined, 'nothing says the second list is held: it is not')
   assert.equal(await turn(made.sessionId, writing(join(w, 'outside-the-second-list.txt'))), 'permission allowed.', 'and the first list is what the conversation is still guarded by')
+})
+
+test('against the agent underneath: under a write list the desk\'s own server is still the one the conversation starts with, though no other server loads (I1)', { timeout: 60_000 }, async (t) => {
+  const { w } = await roots()
+  const { agent } = await inProcess(t)
+  const desk = { name: 'harnessdesk', command: process.execPath, args: [], env: [] }
+  const made = await agent.newSession({ cwd: w, mcpServers: [desk], _meta: { harnessdesk: { writeRoots: [w] } } } as never)
+  const live = agent.sessions[made.sessionId] as unknown as {
+    creationParams: { _meta: Spawned }
+    query: { mcpServerStatus(): Promise<{ name: string; source?: string }[]> }
+  }
+  assert.equal(live.creationParams._meta.claudeCode.options['strictMcpConfig'], true, 'the premise: the conversation was started under the strict configuration')
+  // What the scripted CLI lists is what the SDK handed it in its initialize request: the servers of the options, not of any file.
+  assert.deepEqual((await live.query.mcpServerStatus()).map((server) => [server.name, server.source]), [['harnessdesk', 'dynamic']])
 })

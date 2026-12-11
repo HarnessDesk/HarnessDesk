@@ -38,7 +38,7 @@ import { DelegationRegistry } from './delegation.js'
 import { readTaskOutput } from './task-output.js'
 import { childEnvironment, environmentAck, environmentIn } from './lane-environment.js'
 import { readOnlyShellCommand } from './shell-allowlist.js'
-import { guardWrites, sameWriteRoots, writeRootsAck, writeRootsApplied } from './write-roots.js'
+import { closeAmbientConfig, guardWrites, sameWriteRoots, writeRootsAck, writeRootsApplied } from './write-roots.js'
 import { TaskRegistry } from './tasks.js'
 import {
   ATTACHMENT_CAPABILITY_VALUE,
@@ -576,13 +576,7 @@ export const withOptions = (meta: Meta, values: Record<string, string>, abort: A
     ])]
     // The SDK's flag-settings tier is applied before the CLI starts hooks.
     // SDK callback hooks (including our PreToolUse ceiling guard) remain active.
-    settings['disableAllHooks'] = true
-    options.settings = settings
-    const settingSources = options['settingSources']
-    options['settingSources'] = Array.isArray(settingSources)
-      ? settingSources.filter((source) => source === 'user')
-      : ['user']
-    options['strictMcpConfig'] = true
+    closeAmbientConfig(options, settings)
     const hooks = (options['hooks'] ?? {}) as Record<string, unknown>
     const preToolUse = (hooks['PreToolUse'] as unknown[] | undefined) ?? []
     options['hooks'] = {
@@ -591,7 +585,7 @@ export const withOptions = (meta: Meta, values: Record<string, string>, abort: A
     }
   }
   const writeRoots = writeRootsApplied(meta, cwd)
-  if (writeRoots && cwd) guardWrites(options, writeRoots, cwd)
+  if (writeRoots && cwd) guardWrites(options, writeRoots, cwd, settings)
   if (options.settings) delete extraArgs['settings']
   if (Object.keys(extraArgs).length > 0) options['extraArgs'] = extraArgs
   else delete options['extraArgs']
@@ -1513,7 +1507,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
       }
       // The list is not one of the stored controls, so a resume with none of those still carries it, and is guarded by it like any
       // other path: it is echoed below, and an echo is what the host takes as held.
-      if (wanted && request.cwd) guardWrites(claudeCode.options, wanted, request.cwd)
+      if (wanted && request.cwd) guardWrites(claudeCode.options, wanted, request.cwd, claudeCode.options.settings ?? { env: { ...SESSION_ENV } })
       meta = await withThinkingDisplay({ ...request._meta, claudeCode }, request.cwd)
     } else {
       meta = await this.#spawnOptions(request._meta, remembered, request.cwd)
