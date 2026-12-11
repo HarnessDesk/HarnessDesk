@@ -80,11 +80,23 @@ import MacControlCore
         }
     }
     /// What a phone picks from: every allowed window but an app's Open or Save panel, which browses the person's
-    /// folders and is not a window of the app's work. Each app with a window is asked once for its windows' names.
+    /// folders and is not a window of the app's work. Each app with a window is asked for its windows' names, and
+    /// the asking is bounded: an app's answer is kept for a second, each app gets a tenth of a second, and the whole
+    /// list four tenths. An app that does not answer in time is listed without the filter, never waited for.
+    private var panelsRead: [Int32: (panels: Set<UInt32>, at: Double)] = [:]
     func windows() -> [DeskWindow] {
         let allowed = listed().filter { !$0.denied }.map(\.window)
+        let begin = ProcessInfo.processInfo.systemUptime
         var panels: Set<UInt32> = []
-        for (pid, own) in Dictionary(grouping: allowed, by: \.pid) { panels.formUnion(filePanels(pid: pid, among: own) ?? []) }
+        for (pid, own) in Dictionary(grouping: allowed, by: \.pid) {
+            let now = ProcessInfo.processInfo.systemUptime
+            if let read = panelsRead[pid], now - read.at < 1, now >= read.at { panels.formUnion(read.panels); continue }
+            guard now - begin < 0.4 else { continue }
+            let found = fileWindows(pid: pid, among: own, timeout: 0.1).panels
+            panelsRead[pid] = (found, now)
+            panels.formUnion(found)
+        }
+        panelsRead = panelsRead.filter { begin - $0.value.at < 5 }
         return allowed.filter { !panels.contains($0.id) }
     }
     /// Any eligible window, never-allowed ones included, so a start can say why it is refused.
@@ -99,12 +111,14 @@ import MacControlCore
     /// gives them, and those read to be something else. A window in neither set has not been read yet (the app did
     /// not answer, or the window is still moving into place and matches no Accessibility window): nothing is known
     /// of it. A sheet on a document window is part of that window and is not one of these.
-    private func fileWindows(pid: Int32, among windows: [DeskWindow]) -> (panels: Set<UInt32>, plain: Set<UInt32>) {
+    private func fileWindows(pid: Int32, among windows: [DeskWindow], timeout: Float? = nil) -> (panels: Set<UInt32>, plain: Set<UInt32>) {
+        let watchTimeout = timeout ?? self.watchTimeout
         let root = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(root, watchTimeout)
         guard let list = copy(root, kAXWindowsAttribute) as? [AXUIElement] else { return ([], []) }
         var panels: Set<UInt32> = [], plain: Set<UInt32> = []
-        for element in list.prefix(64) {
+        // Only as many as the app has on screen, plus a few it may have just opened.
+        for element in list.prefix(min(64, windows.count + 4)) {
             AXUIElementSetMessagingTimeout(element, watchTimeout)
             guard let id = match(element, among: windows, timeout: watchTimeout) else { continue }
             if screenFilePanel(identifier: copy(element, "AXIdentifier") as? String) { panels.insert(id) } else { plain.insert(id) }
@@ -115,23 +129,21 @@ import MacControlCore
     func isFilePanel(_ window: DeskWindow) -> Bool {
         filePanels(pid: window.pid, among: listed().filter { $0.window.pid == window.pid }.map(\.window))?.contains(window.id) ?? false
     }
-    /// Presses the app's plain New command (⌘N in its menus) so it makes an empty document. False when the app has
-    /// none, or it is disabled, or the command on that key is something else.
+    /// Presses the New command of the app's File menu (`screenNewCommand`) so it makes an empty document. False when
+    /// the menu has none or it is disabled.
     private func pressNew(pid: Int32) -> Bool {
         let root = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(root, fitTimeout)
         guard let bar = copy(root, kAXMenuBarAttribute), CFGetTypeID(bar) == AXUIElementGetTypeID(),
-              let titles = copy(unsafeBitCast(bar, to: AXUIElement.self), kAXChildrenAttribute) as? [AXUIElement] else { return false }
-        for title in titles.prefix(8) {
-            guard let menu = (copy(title, kAXChildrenAttribute) as? [AXUIElement])?.first else { continue }
-            for item in (copy(menu, kAXChildrenAttribute) as? [AXUIElement] ?? []).prefix(48) {
-                guard (copy(item, kAXMenuItemCmdCharAttribute) as? String)?.uppercased() == "N",
-                      (copy(item, kAXMenuItemCmdModifiersAttribute) as? Int) == 0 else { continue }
-                guard screenPlainNewCommand(copy(item, kAXTitleAttribute) as? String ?? ""), copy(item, kAXEnabledAttribute) as? Bool == true else { return false }
-                return AXUIElementPerformAction(item, kAXPressAction as CFString) == .success
-            }
+              let titles = copy(unsafeBitCast(bar, to: AXUIElement.self), kAXChildrenAttribute) as? [AXUIElement], titles.count > screenFileMenuIndex,
+              let menu = (copy(titles[screenFileMenuIndex], kAXChildrenAttribute) as? [AXUIElement])?.first else { return false }
+        let items = Array((copy(menu, kAXChildrenAttribute) as? [AXUIElement] ?? []).prefix(48))
+        let read = items.map { item in
+            ScreenMenuItem(key: copy(item, kAXMenuItemCmdCharAttribute) as? String, modifiers: copy(item, kAXMenuItemCmdModifiersAttribute) as? Int,
+                           enabled: copy(item, kAXEnabledAttribute) as? Bool == true)
         }
-        return false
+        guard let index = screenNewCommand(in: read) else { return false }
+        return AXUIElementPerformAction(items[index], kAXPressAction as CFString) == .success
     }
 
     func keyWindow(pid: Int32) -> UInt32? {
@@ -242,6 +254,15 @@ import MacControlCore
         }
         return icons
     }
+    func iconStamps(_ bundleIds: [String]) -> [String: Double] {
+        var stamps: [String: Double] = [:]
+        for bundleId in bundleIds {
+            guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleId),
+                  let changed = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date else { continue }
+            stamps[bundleId] = changed.timeIntervalSince1970.rounded()
+        }
+        return stamps
+    }
     private func iconPNG(_ image: NSImage) -> Data? {
         guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 64, pixelsHigh: 64, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
                                             isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
@@ -306,7 +327,7 @@ import MacControlCore
         // is taken only once the app has had a moment to bring its own forward.
         //
         // An app with no document open may show only its Open panel (TextEdit does): a browser of the person's
-        // folders, which is never the window shown. The app's plain New command is pressed once, so it makes an empty
+        // folders, which is never the window a session starts on. The File menu's New command is pressed once, so it makes an empty
         // document, and that window is taken. An app with no such command is waiting for a file to be chosen at the
         // computer, and the start says so.
         // A window is taken only once it has been read not to be a panel: one that has just appeared can match no

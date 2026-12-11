@@ -7871,11 +7871,15 @@ Copy uses the clipboard API and, when that refuses (a window that does not hold 
 
 *Blind review of the phone, round 28.* Opening TextEdit from the phone showed its Open panel: the app was running with no document, and the panel was its only window. The phone got a list of the person's folders where it asked for an app. The same review could not find Calculator: the apps list read `/Applications` and `~/Applications`, and the apps macOS ships are in `/System/Applications`.
 
-A file panel is never where a session starts (docs/phone-screen.md, **Open and Save panels**). `open` asks the app for an empty document through its plain New command, and refuses with `fileChoice` when there is none. The command is found by its key, never by its name in one language; a name longer than one word is another command on the same key and is left alone.
+The desk never puts a file panel in front of a phone on its own account (docs/phone-screen.md, **Open and Save panels**; `screenShowsFilePanel` is the rule in one place). Opening an app asks it for an empty document, and refuses with `fileChoice` when it has no way to make one; a panel standing alone is not in the list a phone picks from. A panel the person opens during a session, from the phone's own keys, is followed like any other window of that app: they asked for it, and they need to see it to choose a file. So "never shown" is not the rule; "never shown unasked" is.
 
-App icons travel by `screen/icons`, 64 apps a call, not inside `screen/apps`: 500 icons are several megabytes, past one frame, and a list draws a screenful at a time.
+The document is asked for through the app's File menu: the menu after the Apple menu and the app's own, and in it the item whose key equivalent is ⌘N with no other modifier (`screenNewCommand`). The item is found by its place and its key, never by its name: a rule on the name's shape ("one word") told New from New Window only in languages written with spaces. One consequence is accepted: an app that puts another command on that key runs that command. Preview's is New from Clipboard, which is disabled without a picture on the clipboard (the phone is then told a file choice is waiting) and makes a document from the picture when there is one.
 
-Rejected: opening a temporary file in the app (which file type, and a file left behind); sending ⌘N as a key (it would reach whatever has the keyboard in the app, the panel included).
+Reading which windows are panels asks every app with a window through Accessibility, and a phone that shows the list reads it again to follow it. The reading is bounded: an app gets a tenth of a second and the whole list four tenths, an app that does not answer is listed without the filter, and the host answers every read of the list from one helper answer for a second.
+
+App icons travel by `screen/icons`, 64 apps a call, not inside `screen/apps`: 500 icons are several megabytes, past one frame, and a list draws a screenful at a time. The host keeps an icon by its app's bundle id and the app's modification time: a read within a minute asks the helper nothing, a later one sends the stamps held and the helper draws only the apps that changed. One phone may ask 30 times a minute.
+
+Rejected: opening a temporary file in the app (which file type, and a file left behind); sending ⌘N as a key (it would reach whatever has the keyboard in the app, the panel included); never following a panel (a person who pressed ⌘O on the phone would be left with a picture that takes no taps and a panel they cannot see).
 
 ## A push carries how many things wait — 2026-12-10
 

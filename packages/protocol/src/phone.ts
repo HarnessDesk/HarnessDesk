@@ -180,10 +180,11 @@ export type PhoneRange = 'today' | '7d' | '30d'
  * a HarnessDesk account, and a notification travels only through one. `not-reachable`: it is signed in, with
  * Reachable from your phone off. `not-linked`: this phone is not signed in to the same account. `no-push-key`: the
  * phone has not given this computer a key to seal notifications with (notifications not allowed on the phone, or the
- * app not opened since they were). `no-read`: this phone is not allowed to read this computer's work.
+ * app not opened since they were). A phone without the read tier is sent no notification either, but it cannot ask:
+ * the method is read-tier, so that is not one of the reasons.
  */
-export type PhoneAlertsReason = 'no-account' | 'not-reachable' | 'not-linked' | 'no-push-key' | 'no-read'
-export const PHONE_ALERTS_REASONS = ['no-account', 'not-reachable', 'not-linked', 'no-push-key', 'no-read'] as const satisfies readonly PhoneAlertsReason[]
+export type PhoneAlertsReason = 'no-account' | 'not-reachable' | 'not-linked' | 'no-push-key'
+export const PHONE_ALERTS_REASONS = ['no-account', 'not-reachable', 'not-linked', 'no-push-key'] as const satisfies readonly PhoneAlertsReason[]
 
 /**
  * `phone/alerts/read`: whether this computer can alert this phone, and by which way. While the app is open and
@@ -205,7 +206,6 @@ export const PHONE_ALERTS_SAID: Readonly<Record<PhoneAlertsReason | 'yes', strin
   'not-reachable': 'This computer can tell this phone that something waits on you only while the app is open. For notifications while it is closed, turn on Reachable from your phone in Settings › Account on the computer.',
   'not-linked': 'This computer can tell this phone that something waits on you only while the app is open. For notifications while it is closed, sign in on this phone with the account the computer uses.',
   'no-push-key': 'This computer can tell this phone that something waits on you only while the app is open. For notifications while it is closed, allow notifications for the app on this phone, then open it once.',
-  'no-read': 'This phone is not allowed to see this computer’s work, so the computer sends it no notifications.',
 }
 /** The answer for one reason, or for none. */
 export const phoneAlertsOf = (reason: PhoneAlertsReason | null): PhoneAlerts =>

@@ -678,6 +678,39 @@ test('icons: the apps a phone names get their icons, never a never-allowed app, 
   await assert.rejects(r.screen.icons({ device: ref(OTHER), bundleIds: ['com.apple.calculator'] }), code('screenOff'))
 })
 
+test('icons are kept by app and stamp: a read within a minute asks nothing, a later one draws only what changed, and a phone is held to 30 calls a minute', async t => {
+  const r = await rig(t)
+  const ids = ['com.apple.calculator', 'com.apple.TextEdit']
+  const first = await r.screen.icons({ device: ref(), bundleIds: ids })
+  assert.deepEqual(await r.screen.icons({ device: ref(), bundleIds: ids }), first)
+  assert.equal((await r.lines('icons.ndjson')).length, 1, 'the second read is answered from what is kept')
+  // A minute on the helper is told the stamps held; both apps are the same on disk, so nothing is drawn again.
+  r.clock.now += 61_000
+  assert.deepEqual(await r.screen.icons({ device: ref(), bundleIds: ids }), first)
+  assert.deepEqual((await r.lines('icons.ndjson')).at(-1), { bundleIds: ids, have: { 'com.apple.calculator': 7, 'com.apple.TextEdit': 7 } })
+  // The bound: 30 calls a minute for one phone, counted whether or not the helper was asked.
+  r.clock.now += 61_000
+  for (let call = 0; call < 30; call++) await r.screen.icons({ device: ref(), bundleIds: ['com.apple.calculator'] })
+  await assert.rejects(r.screen.icons({ device: ref(), bundleIds: ['com.apple.calculator'] }), (error: Error & { wireCode?: string }) => error.wireCode === 'badInput' && /Too many icon requests/.test(error.message))
+  r.clock.now += 61_000
+  assert.deepEqual(Object.keys((await r.screen.icons({ device: ref(), bundleIds: ['com.apple.calculator'] })).icons), ['com.apple.calculator'])
+})
+
+test('the window list is read from the helper once a second however often a phone asks', async t => {
+  const r = await rig(t)
+  const reads = async () => (await r.lines('ops.ndjson')).filter(o => o.op === 'windows').length
+  const before = await reads()
+  const first = await r.screen.windows({ device: ref() })
+  assert.deepEqual(await r.screen.windows({ device: ref() }), first)
+  assert.equal(await reads(), before + 1)
+  // A read that wants icons is not answered from one that carried none.
+  assert.ok((await r.screen.windows({ device: ref(), icons: true })).icons)
+  assert.equal(await reads(), before + 2)
+  r.clock.now += 1_001
+  await r.screen.windows({ device: ref() })
+  assert.equal(await reads(), before + 3)
+})
+
 test('open: a link in the default browser, an app, and every refusal', async t => {
   const r = await rig(t, { config: { frameMs: 1000 } })
   const link = await r.start({ open: { url: 'https://accounts.example.com/sign-in?next=%2F' } })

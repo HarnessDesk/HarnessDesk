@@ -317,13 +317,12 @@ test('the phone link pushes through the account when the Inbox changes', async (
 
 // Blind review, round 28: the phone promised "hear when something waits on you" where no notification could arrive.
 test('the sender says whether a push can reach a phone, by the facts it sends by, and the first reason it cannot', async () => {
-  const linked = device('Linked phone'), nearby = device('Nearby only'), keyless = device('No push key', { pushKey: '' }), readless = device('Answer only', { tiers: ['answer'] })
-  const { account, sender } = rig([linked, nearby, keyless, readless], [linked, keyless, readless])
+  const linked = device('Linked phone'), nearby = device('Nearby only'), keyless = device('No push key', { pushKey: '' })
+  const { account, sender } = rig([linked, nearby, keyless], [linked, keyless])
   assert.equal(await sender.reach(linked.id), null)
   assert.equal(await sender.reach(nearby.id), 'not-linked', 'paired on this network, not signed in to the account')
   assert.equal(await sender.reach(keyless.id), 'no-push-key')
-  assert.equal(await sender.reach(readless.id), 'no-read')
-  assert.equal(await sender.reach('nobody'), 'no-read')
+  assert.equal(await sender.reach('nobody'), 'not-linked', 'a phone this desk does not hold')
   account.snapshot = signedIn([linked], false)
   assert.equal(await sender.reach(linked.id), 'not-reachable')
   account.snapshot = { status: 'signedOut', desk: { name: 'Test desk', reachable: true }, phones: [] }

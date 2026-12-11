@@ -492,7 +492,7 @@ export const reduceLeadRecord = (previous: LeadState, value: unknown): LeadState
     case 'receipt': {
       // A host line, drawn as a notice on the desktop and as a grey line on the phone, which shows `system` lines and not
       // every `notice`. It is neither the person's message nor the Lead's, so it never answers or closes a question.
-      const all = [...state.messages, { version: 1, id: `receipt-${event.seq}`, revision: event.seq, role: 'system', text: event.text, ...(event.after === undefined ? {} : { under: event.after }), ...(event.proposal === undefined ? {} : { answers: event.proposal }) } satisfies LeadMessage]
+      const all = [...state.messages, { version: 1, id: `receipt-${event.seq}`, revision: event.seq, role: 'system', text: event.text, ...(event.after === undefined ? {} : { under: Math.min(event.after, event.seq) }), ...(event.proposal === undefined ? {} : { answers: event.proposal }) } satisfies LeadMessage]
       const thread = windowLeadThread({ version: 1, id: 'lead', revision: state.seq, state: state.phase, project: null,
         messages: all.slice(Math.max(0, all.length - 256)), olderMessages: state.olderMessages + Math.max(0, all.length - 256), cards: [] }, 131072)
       state = { ...state, messages: thread.messages, olderMessages: thread.olderMessages }

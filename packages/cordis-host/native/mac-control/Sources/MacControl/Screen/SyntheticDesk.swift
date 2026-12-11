@@ -63,6 +63,7 @@ import MacControlCore
         return [Self.bundleId: png.base64EncodedString()]
     }
     func isFilePanel(_ window: DeskWindow) -> Bool { false }
+    func iconStamps(_ bundleIds: [String]) -> [String: Double] { bundleIds.contains(Self.bundleId) ? [Self.bundleId: 1] : [:] }
     func apps() -> [CatalogApp] { [CatalogApp(bundleId: Self.bundleId, name: Self.appName, running: true)] }
     func open(bundleId: String?, url: String?) async throws -> DeskWindow {
         if let bundleId {

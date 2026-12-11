@@ -35,7 +35,7 @@ export const SCREEN_LIMITS = Object.freeze({
  * was sent; the session goes on. `inUse` answers it too: the person at the desk moved the real mouse, and the phone's
  * pointer input waits until it has been still for a moment. A phone older than either code reads it as a refusal it
  * does not know and carries on. `fileChoice` answers `screen/start`: the only window the app has is its Open or Save
- * panel, a browser of the person's folders, which is never streamed; the app waits for a file to be chosen at the
+ * panel, a browser of the person's folders, which a session never starts on; the app waits for a file to be chosen at the
  * computer. A phone older than the code shows the sentence that comes with it.
  */
 export const SCREEN_ERROR_CODES = [

@@ -71,6 +71,8 @@ export const SCREEN_FLOW = Object.freeze({
   calmMs: 2000,
   awayMs: 60_000,
   tickMs: 250,
+  /** How often one phone may ask for icons: 64 apps a call, so a list of 500 twice over. */
+  iconCallsPerMinute: 30,
   /** The transport's frame limit, less the stream id the host puts in front. */
   maxMediaBytes: 1024 * 1024 - 64,
 })
@@ -381,7 +383,9 @@ export class PhoneScreen {
   async windows(params: ScreenWindowsParams): Promise<ScreenWindowList> {
     this.#phone(params.device)
     await this.#ready()
-    const reply = await this.#once('windows', params.icons ? { icons: true } : {})
+    // A phone that shows the list reads it again to follow it, and each read asks every app with a window what its
+    // windows are. One answer serves every read for a second.
+    const reply = await this.#windowsRead(params.icons === true)
     const windows = (Array.isArray(reply.windows) ? reply.windows : []).map(windowOf)
       .filter((w): w is ScreenWindow => w !== null && computerNeverAllowed(w.bundleId) === null).slice(0, SCREEN_LIMITS.apps)
     const icons: Record<string, string> = {}
@@ -407,22 +411,57 @@ export class PhoneScreen {
     return { apps: [...apps.filter(a => a.running), ...apps.filter(a => !a.running)].slice(0, SCREEN_LIMITS.apps) }
   }
 
+  #windowsHeld: { readonly icons: boolean; readonly at: number; readonly reply: Promise<Record<string, unknown>> } | null = null
+  #windowsRead(icons: boolean): Promise<Record<string, unknown>> {
+    const held = this.#windowsHeld, now = this.#now()
+    if (held && (held.icons || !icons) && now - held.at < 1000 && now >= held.at) return held.reply
+    const reply = this.#once('windows', icons ? { icons: true } : {})
+    this.#windowsHeld = { icons, at: now, reply }
+    // A read that failed is not kept: the next one asks again.
+    reply.catch(() => { if (this.#windowsHeld?.reply === reply) this.#windowsHeld = null })
+    return reply
+  }
+
+  /** An app's icon as last read, under the stamp of the app it was read from (when the app was last changed on disk). */
+  readonly #iconsHeld = new Map<string, { readonly icon: string; readonly stamp: number; at: number }>()
+  /** When each phone last asked for icons, for the bound on how often it may. */
+  readonly #iconCalls = new Map<string, number[]>()
+
   /**
    * The icons of the apps a list is about to draw. `screen/apps` names up to 500 apps and carries no pictures: a
    * phone asks for the ones its rows show, a screenful at a time. A never-allowed app has no icon here, as it has
    * no row; only an icon asked for, of the size and alphabet a PNG in base64 has, is passed on.
+   *
+   * An icon is kept by its app's bundle id and the stamp of the app on disk. One read within a minute is answered
+   * from what is kept; after that the helper is told the stamps held and draws only the apps that changed. A phone
+   * may ask 30 times a minute, enough for a list of 500 apps drawn twice over; past that the call is refused.
    */
   async icons(params: ScreenIconsParams): Promise<ScreenIcons> {
-    this.#phone(params.device)
+    const phone = this.#phone(params.device)
     await this.#ready()
+    const now = this.#now()
+    const calls = (this.#iconCalls.get(phone.id) ?? []).filter(at => now - at < 60_000 && at <= now)
+    if (calls.length >= SCREEN_FLOW.iconCallsPerMinute) throw screenError('badInput', 'Too many icon requests at once. Try again in a minute.')
+    this.#iconCalls.set(phone.id, [...calls, now])
     const asked = [...new Set(params.bundleIds)].filter(id => computerNeverAllowed(id) === null)
-    if (asked.length === 0) return { icons: {} }
-    const given = record((await this.#once('icons', { bundleIds: asked })).icons)
-    const icons: Record<string, string> = {}
-    if (given) for (const id of asked) {
-      const icon = given[id]
-      if (typeof icon === 'string' && icon.length <= 64 * 1024 && /^[A-Za-z0-9+/=]+$/.test(icon)) icons[id] = icon
+    const stale = asked.filter(id => { const held = this.#iconsHeld.get(id); return !held || now - held.at >= 60_000 || held.at > now })
+    if (stale.length > 0) {
+      const have = Object.fromEntries(stale.flatMap(id => { const held = this.#iconsHeld.get(id); return held ? [[id, held.stamp]] : [] }))
+      const reply = await this.#once('icons', { bundleIds: stale, ...(Object.keys(have).length ? { have } : {}) })
+      const given = record(reply.icons), stamps = record(reply.stamps)
+      const same = new Set(Array.isArray(reply.same) ? reply.same.filter((id): id is string => typeof id === 'string') : [])
+      for (const id of stale) {
+        const icon = given?.[id], stamp = stamps?.[id], held = this.#iconsHeld.get(id)
+        if (typeof icon === 'string' && icon.length <= 64 * 1024 && /^[A-Za-z0-9+/=]+$/.test(icon)) this.#iconsHeld.set(id, { icon, stamp: typeof stamp === 'number' && Number.isFinite(stamp) ? stamp : 0, at: now })
+        else if (held && same.has(id)) held.at = now
+        // No picture and not the same app as before: the app is gone, or has no icon to give.
+        else this.#iconsHeld.delete(id)
+      }
+      // The oldest go first once more are held than any list names.
+      for (const id of this.#iconsHeld.keys()) { if (this.#iconsHeld.size <= SCREEN_LIMITS.apps * 2) break; this.#iconsHeld.delete(id) }
     }
+    const icons: Record<string, string> = {}
+    for (const id of asked) { const held = this.#iconsHeld.get(id); if (held) icons[id] = held.icon }
     return { icons }
   }
 

@@ -76,8 +76,12 @@ final class StreamFlag: @unchecked Sendable {
                 output.reply(request.id, reply)
             case .apps:
                 output.reply(request.id, ["apps": desk.apps().map(\.json)])
-            case .icons(let bundleIds):
-                output.reply(request.id, ["icons": desk.icons(bundleIds.filter { !policy.neverAllowed($0) })])
+            case .icons(let bundleIds, let have):
+                // An app whose stamp the host already holds is named in `same` and not drawn again.
+                let allowed = bundleIds.filter { !policy.neverAllowed($0) }
+                let stamps = desk.iconStamps(allowed)
+                let same = allowed.filter { id in have[id] != nil && have[id] == stamps[id] }
+                output.reply(request.id, ["icons": desk.icons(allowed.filter { !same.contains($0) }), "stamps": stamps, "same": same])
             case .start(let startTarget, let viewport, let fps, let bitrate):
                 try await start(request.id, startTarget, viewport: viewport, fps: fps, bitrate: bitrate)
             case .viewport(let viewport):
@@ -121,7 +125,7 @@ final class StreamFlag: @unchecked Sendable {
         case .window(let windowId):
             guard let found = desk.window(windowId) else { throw ControlFailure(ScreenCode.windowGone, "That window is no longer open.") }
             // An Open or Save panel is not in the list a phone picks from; a stale id that names one is refused the same way.
-            guard !desk.isFilePanel(found) else { throw ControlFailure(ScreenCode.fileChoice, "The app is waiting for a file to be chosen on this computer.") }
+            guard screenShowsFilePanel(.picked) || !desk.isFilePanel(found) else { throw ControlFailure(ScreenCode.fileChoice, "The app is waiting for a file to be chosen on this computer.") }
             window = found
         case .open(let bundleId, let url):
             window = try await desk.open(bundleId: bundleId, url: url)
@@ -228,8 +232,11 @@ final class StreamFlag: @unchecked Sendable {
         do {
             switch stack.reconcile(open: open, appWindows: appWindows) {
             case .same:
+                // Another window of the app took the keyboard: a pop-up, a dialog, and an Open or Save panel too. A
+                // panel here is one the person opened from the phone, and they need to see it to choose a file.
                 if let key = desk.keyWindow(pid: pid), key != current.window.id, appWindows.contains(key),
-                   let window = desk.window(key), !policy.neverAllowed(window.bundleId) {
+                   let window = desk.window(key), !policy.neverAllowed(window.bundleId),
+                   screenShowsFilePanel(.followed) || !desk.isFilePanel(window) {
                     try await show(window, raise: false, announce: true)
                 } else if let now = desk.window(current.window.id) {
                     try await followFrame(now, current: current)

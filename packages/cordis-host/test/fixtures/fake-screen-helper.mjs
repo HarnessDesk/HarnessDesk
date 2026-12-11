@@ -240,8 +240,15 @@ const handle = async command => {
   switch (op) {
     case 'windows': return reply(id, { windows: windows.map(windowView), ...(command.icons ? { icons: Object.fromEntries(windows.map(w => [w.bundleId, 'iVBORw0KGgo='])) } : {}) })
     case 'apps': return reply(id, { apps })
-    // Every app asked for but one with no icon to give, and one extra the host never asked for.
-    case 'icons': note('icons.ndjson', { bundleIds: command.bundleIds }); return reply(id, { icons: { ...Object.fromEntries((command.bundleIds ?? []).filter(one => one !== 'com.example.NoIcon').map(one => [one, 'iVBORw0KGgo='])), 'com.example.Unasked': 'iVBORw0KGgo=' } })
+    // Every app asked for but one with no icon to give, and one extra the host never asked for. An app whose stamp
+    // the host already holds is named in `same` and gets no picture again.
+    case 'icons': {
+      note('icons.ndjson', { bundleIds: command.bundleIds, ...(command.have ? { have: command.have } : {}) })
+      const known = (command.bundleIds ?? []).filter(one => one !== 'com.example.NoIcon')
+      const same = known.filter(one => command.have?.[one] === 7)
+      return reply(id, { icons: { ...Object.fromEntries(known.filter(one => !same.includes(one)).map(one => [one, 'iVBORw0KGgo='])), 'com.example.Unasked': 'iVBORw0KGgo=' },
+        stamps: Object.fromEntries(known.map(one => [one, 7])), same })
+    }
     case 'start': return start(id, command)
     case 'viewport': {
       if (!stream) return refuse(id, 'noStream', 'Nothing is streaming.')

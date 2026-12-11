@@ -12,7 +12,7 @@ public enum ScreenCode {
     public static let appNotAllowed = "appNotAllowed"
     public static let appNotFound = "appNotFound"
     public static let noWindow = "noWindow"
-    /// The window the app has is its Open or Save panel, a browser of the person's folders: it is never streamed.
+    /// The window the app has is its Open or Save panel, a browser of the person's folders: a session never starts on it.
     /// The app waits for a file to be chosen at the computer.
     public static let fileChoice = "fileChoice"
     public static let busy = "busy"
@@ -143,7 +143,8 @@ public enum ScreenCommand: Equatable {
     case windows(icons: Bool)
     case apps
     /// The icons of the apps named, for a list that shows apps with no window open. Never-allowed apps get none.
-    case icons([String])
+    /// `have`: the stamp the host already holds for an app's icon; an app whose stamp is the same gets no picture again.
+    case icons([String], have: [String: Double])
     case start(StartTarget, viewport: ScreenViewport, fps: Int, bitrate: Int)
     case viewport(ScreenViewport)
     /// `lookThrough`: the window numbers of the desk's click-through indicator, as the host names them now.
@@ -366,10 +367,18 @@ public func parseScreenRequest(_ line: String) throws -> ScreenRequest {
         command = .apps
     case "icons":
         guard let ids = object["bundleIds"] as? [Any], (1...ScreenLimits.iconsPerCall).contains(ids.count) else { throw bad("icons takes 1 to \(ScreenLimits.iconsPerCall) bundle ids.") }
+        var have: [String: Double] = [:]
+        if let given = object["have"] {
+            guard let stamps = given as? [String: Any], stamps.count <= ScreenLimits.iconsPerCall else { throw bad("have names at most \(ScreenLimits.iconsPerCall) apps.") }
+            for (id, value) in stamps {
+                guard validBundleId(id), let stamp = finiteNumber(value), stamp >= 0 else { throw bad("have maps a bundle id to a stamp.") }
+                have[id] = stamp
+            }
+        }
         command = .icons(try ids.map { value in
             guard let id = value as? String, validBundleId(id) else { throw bad("Each bundle id is 1 to 255 letters, digits, dots and hyphens.") }
             return id
-        })
+        }, have: have)
     case "start":
         let hasWindow = object["window"] != nil, hasOpen = object["open"] != nil
         guard hasWindow != hasOpen else { throw bad("start takes exactly one of window and open.") }

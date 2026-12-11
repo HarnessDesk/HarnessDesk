@@ -58,6 +58,8 @@ struct CaptureTarget: Equatable {
     func appWindows(pid: Int32) -> [UInt32]
     func keyWindow(pid: Int32) -> UInt32?
     func icons(_ bundleIds: [String]) -> [String: String]
+    /// When each app was last changed on disk, in seconds: an icon read under one stamp is still right under the same one.
+    func iconStamps(_ bundleIds: [String]) -> [String: Double]
     /// Whether the window is the app's Open or Save panel: a browser of the person's folders, never listed or streamed on its own.
     func isFilePanel(_ window: DeskWindow) -> Bool
     func apps() -> [CatalogApp]

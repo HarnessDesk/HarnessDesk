@@ -193,7 +193,8 @@ screen/stop ──────────────────────�
    only window is its Open panel (TextEdit with no document open) is asked for
    an empty document instead: the helper presses the app's plain New command
    once and takes the window that makes. An app with no such command is not
-   shown; the start is refused with `fileChoice`.
+   shown; the start is refused with `fileChoice`. The desk never starts a
+   session on a file panel; one the person opens later is followed (step 6).
 1. **Fit.** The phone sends its picture pane in points and a text scale. The
    window's target size in desk points is `round(pane ÷ textScale)`, clamped to
    the visible frame of the display the window is on. The helper sets position
@@ -340,22 +341,34 @@ screen/stop ──────────────────────�
    panel that an app shows in a window of another process would read as
    `covered`; none was found.
 
-   A panel is never where a session *starts*. It lists the person's folders and
-   files, and a phone that asked for TextEdit was shown that list instead of a
-   document. The helper tells a panel by the identifier AppKit gives its window
-   (`open-panel`, `save-panel`), read through Accessibility. `windows` leaves
-   such a window out; `start` on one (a stale id) is refused with `fileChoice`;
-   and `open` steps past it as step 0 says. `open` takes a window only once it
-   has been read not to be a panel: a window that has just appeared matches no
-   Accessibility window for a moment, and taken then, the panel was shown. A
-   window that is never read (an app that does not answer Accessibility) is
-   taken when the ten seconds are up. The New command it presses is the
-   menu item on ⌘N with no other modifier, enabled, whose name is one word
-   ("New", "New…"): a longer name is another command on the same key (Preview's
-   "New from Clipboard" would put the clipboard's picture in a window) and is
-   left alone. A panel the person opens during a session (⌘O from the keys row)
-   is still followed: they asked for it. A Save sheet is part of its document
+   The desk never puts a panel in front of a phone on its own account. It
+   lists the person's folders and files, and a phone that asked for TextEdit
+   was shown that list instead of a document. The helper tells a panel by the
+   identifier AppKit gives its window (`open-panel`, `save-panel`), read
+   through Accessibility. `windows` leaves such a window out; `start` on one (a
+   stale id) is refused with `fileChoice`; and `open` steps past it as step 0
+   says. `open` takes a window only once it has been read not to be a panel: a
+   window that has just appeared matches no Accessibility window for a moment,
+   and taken then, the panel was shown. A window that is never read (an app
+   that does not answer Accessibility) is taken when the ten seconds are up.
+
+   The New command `open` presses is the item of the app's File menu (the menu
+   after the Apple menu and the app's own) whose key equivalent is ⌘N with no
+   other modifier, when it is enabled. It is found by its place and key, never
+   by its name, so it is the same item in every language. An app that puts
+   another command there runs that one: Preview's is New from Clipboard, which
+   is disabled with no picture on the clipboard (the start is then `fileChoice`).
+
+   A panel the person opens *during* a session (⌘O from the keys row) is
+   followed like any other window of the app (step 7): they asked for it, and
+   they need to see it to choose a file. A Save sheet is part of its document
    window, not a window of its own.
+
+   Reading which windows are panels is bounded, because a phone that shows the
+   list reads it again and again: each app gets a tenth of a second and the
+   whole list four tenths, an app's answer is kept for a second, and an app
+   that does not answer in time is listed without the filter. The host answers
+   every `screen/windows` within one second from one helper answer.
 7. **Follow.** When another window of the streamed app's process (normal layer)
    becomes its key or main window — a sign-in pop-up, a new browser window, a
    dialog window — the stream moves to it: the helper fits it (recording its
@@ -544,7 +557,11 @@ never-allowed apps left out. It carries no pictures: `screen/icons` returns the
 icons of the apps a phone names, at most 64 a call, so a list of 500 apps is
 drawn a screenful at a time and no answer nears the frame limit. An app with no
 icon to give, or a never-allowed one, has no entry; a desk older than the
-method refuses it, and the phone keeps its letter tiles.
+method refuses it, and the phone keeps its letter tiles. The host keeps
+each icon by its app's bundle id and the app's modification time: a read within
+a minute asks the helper nothing, a later one names the stamps held (`have`)
+and the helper draws only the apps that changed. One phone may ask 30 times a
+minute; past that the call is refused with `badInput`.
 An `open` target: `url` without `bundleId` opens in the desk's default browser;
 `bundleId` without `url` launches or activates the app; both open the link in
 that app. No window within ten seconds is `noWindow`; an app that is not
@@ -659,7 +676,7 @@ once the phone has a connection again.
 | --- | --- | --- |
 | `windows` | `{icons?}` | `{windows, icons?}`; allowed apps only, layer-0 windows at least 100 points a side, an app's Open or Save panel left out |
 | `apps` | `{}` | `{apps}`; running regular apps first, then those in `/Applications`, `/System/Applications` and `~/Applications`; allowed apps only; at most 500 |
-| `icons` | `{bundleIds}`, 1 to 64 | `{icons}`; allowed apps only, 600 KiB of base64 at most |
+| `icons` | `{bundleIds, have?}`, 1 to 64; `have` maps a bundle id to the stamp the host holds | `{icons, stamps, same}`; allowed apps only, 600 KiB of base64 at most; `stamps` is each app's modification time in seconds, and an app whose stamp equals `have`'s is named in `same` and not drawn |
 | `start` | `{window, viewport, fps, bitrate}` or `{open: {bundleId?, url?}, viewport, fps, bitrate}` | `{size, pixels, fitted, window}`; `window` is the `ScreenWindow` streamed |
 | `viewport` | `{viewport}` | `{size, pixels}`; the next frame is a keyframe |
 | `input` | `{events, lookThrough?}` | `{}`; more than 240 events in a second refuses the whole call with `badInput`; a point where the streamed app is not in front refuses it with `covered`, and a pointer event while the person at the desk has the mouse with `inUse`. `lookThrough` is at most 16 window numbers: the desk's indicator, the only windows looked through |

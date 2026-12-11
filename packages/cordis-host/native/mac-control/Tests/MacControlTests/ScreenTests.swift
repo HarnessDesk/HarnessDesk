@@ -1064,7 +1064,7 @@ final class ScreenFocusTests: XCTestCase {
     // Blind review, round 28: the apps list drew letter tiles, and opening TextEdit showed its file panel.
     func testIconsNamesOneToSixtyFourBundleIds() throws {
         XCTAssertEqual(try parseScreenRequest(#"{"id":1,"op":"icons","bundleIds":["com.apple.calculator","com.apple.TextEdit"]}"#).command,
-                       .icons(["com.apple.calculator", "com.apple.TextEdit"]))
+                       .icons(["com.apple.calculator", "com.apple.TextEdit"], have: [:]))
         XCTAssertThrowsError(try parseScreenRequest(#"{"id":1,"op":"icons","bundleIds":[]}"#))
         XCTAssertThrowsError(try parseScreenRequest(#"{"id":1,"op":"icons","bundleIds":["has space"]}"#))
         XCTAssertThrowsError(try parseScreenRequest(#"{"id":1,"op":"icons"}"#))
@@ -1077,8 +1077,33 @@ final class ScreenFocusTests: XCTestCase {
         XCTAssertFalse(screenFilePanel(identifier: nil))
         XCTAssertFalse(screenFilePanel(identifier: "_NS:8"))
     }
-    func testOnlyThePlainNewCommandIsPressedForAnEmptyDocument() {
-        for plain in ["New", "New…", "New...", "Neu", "Nouveau", "新建"] { XCTAssertTrue(screenPlainNewCommand(plain), plain) }
-        for other in ["New from Clipboard", "New Window", "New Remote Connection…", "", "…"] { XCTAssertFalse(screenPlainNewCommand(other), other) }
+    func testTheNewCommandIsTheFileMenusCommandNWhateverItIsCalled() {
+        let new = ScreenMenuItem(key: "N", modifiers: 0, enabled: true)
+        let open = ScreenMenuItem(key: "O", modifiers: 0, enabled: true)
+        let newWindow = ScreenMenuItem(key: "N", modifiers: 1, enabled: true)
+        XCTAssertEqual(screenNewCommand(in: [new, open]), 0)
+        XCTAssertEqual(screenNewCommand(in: [open, newWindow, ScreenMenuItem(key: "n", modifiers: 0, enabled: true)]), 2, "⌘⇧N is another command")
+        XCTAssertNil(screenNewCommand(in: [open, newWindow]), "no ⌘N: the app waits for a file")
+        XCTAssertNil(screenNewCommand(in: [ScreenMenuItem(key: "N", modifiers: 0, enabled: false), open]), "disabled")
+        XCTAssertNil(screenNewCommand(in: [ScreenMenuItem(key: nil, modifiers: nil, enabled: true)]))
+        XCTAssertEqual(screenFileMenuIndex, 2)
+    }
+    /// The rule in one place: the desk never shows a file panel on its own account, and follows one the person opens.
+    func testAFilePanelIsNeverTheFirstWindowAndIsFollowedWhenThePersonOpensIt() {
+        XCTAssertFalse(screenShowsFilePanel(.opened), "opening an app steps past its panel")
+        XCTAssertFalse(screenShowsFilePanel(.picked), "a panel is not a window a phone picks")
+        XCTAssertTrue(screenShowsFilePanel(.followed), "a panel that takes the keyboard mid-session is followed like any window of the app")
+        // Mid-session the panel is one more window of the app that became key: the stack follows it and comes back.
+        var stack = WindowStack()
+        stack.show(1)
+        XCTAssertEqual(stack.reconcile(open: [1], appWindows: [1, 2]), .same)
+        stack.show(2)
+        XCTAssertEqual(stack.reconcile(open: [1], appWindows: [1]), .returnTo(1))
+    }
+    func testIconsTakesTheStampsTheHostHolds() throws {
+        XCTAssertEqual(try parseScreenRequest(#"{"id":1,"op":"icons","bundleIds":["com.apple.calculator"],"have":{"com.apple.calculator":1796000000}}"#).command,
+                       .icons(["com.apple.calculator"], have: ["com.apple.calculator": 1796000000]))
+        XCTAssertThrowsError(try parseScreenRequest(#"{"id":1,"op":"icons","bundleIds":["com.apple.calculator"],"have":{"bad id":1}}"#))
+        XCTAssertThrowsError(try parseScreenRequest(#"{"id":1,"op":"icons","bundleIds":["com.apple.calculator"],"have":{"com.apple.calculator":"x"}}"#))
     }
 }

@@ -152,7 +152,7 @@ export type LeadJournalEvent =
   | { readonly type: 'chat-handles'; readonly namings: readonly LeadChatNaming[] }
 /** A receipt is one line the host wrote, at most 600 characters. Line breaks and tabs in what was kept fold to single
  * spaces first, so a kept memory written over two lines still gets its receipt; any other control character refuses. */
-/** The journal position a receipt answers: a whole number, never ahead of the journal's own range. */
+/** The journal position a receipt answers: a whole number. The writer and the reducer each hold it to the journal's own range. */
 export const leadReceiptAfter = (value: unknown): number => {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) throw new Error('lead-journal-record')
   return value
@@ -580,7 +580,7 @@ export class LeadJournal {
   }) }
   contextWithheld(): Promise<void> { return this.#queue(async () => this.#append({ type: 'context-withheld' })) }
   /** Host only. One receipt notice in the thread for something the person's own press changed. */
-  receipt(text: string, after?: number, proposal?: string): Promise<void> { return this.#queue(async () => this.#append({ type: 'receipt', text: leadReceiptText(text), ...(after === undefined ? {} : { after: leadReceiptAfter(after) }), ...(proposal === undefined ? {} : { proposal: leadReceiptProposal(proposal) }) })) }
+  receipt(text: string, after?: number, proposal?: string): Promise<void> { return this.#queue(async () => this.#append({ type: 'receipt', text: leadReceiptText(text), ...(after === undefined ? {} : { after: Math.min(leadReceiptAfter(after), this.#state.seq) }), ...(proposal === undefined ? {} : { proposal: leadReceiptProposal(proposal) }) })) }
   /** Host only. Core changed in the memory store; a revision already journaled is not written twice. */
   memoryCore(memory: LeadMemoryCore): Promise<void> { return this.#queue(async () => {
     if (memory.format !== undefined && memory.format !== 2) throw new Error('lead-memory-core')
