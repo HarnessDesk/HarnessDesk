@@ -7545,11 +7545,21 @@ left.
   starts from what a conversation was opened with (a consult's limits, a Seat's,
   or a Flow seat's), meets the row stored for it, and then meets what every
   conversation above it holds, to a depth of eight. A chain it cannot read to
-  its top, such as a helper no one has yet placed under the conversation that
-  started it, answers `pending` in a runtime that stores any limit, and every
-  place that enforces reads `pending` as closed, never as no limit. A consult, a
-  Seat and a Flow seat keep what they were opened with whatever a row says, so a
-  row stored for one can only take more away.
+  its top answers `pending`, and every place that enforces reads `pending` as
+  closed, never as no limit. Two kinds of chain cannot be read. A chain cut short
+  above a conversation the desk has no place for (a recorded parent it does not
+  hold) answers `pending` in a runtime that stores any limit, live or not. A
+  caller nobody has placed, such as a helper that has not yet been reported under
+  the conversation that started it, answers `pending` only while a live
+  conversation of its runtime holds a stored limit that narrows, or cannot be
+  read to its top itself, since what started a helper is a conversation that is
+  live (the final review of this phase, I3). A limit stored for a conversation
+  nothing holds live, such as one that was closed, a row left for a conversation
+  the desk no longer holds, or a Seat the desk kept, is no reason to wait for a
+  helper of a chat with no limit, and with none live such a caller is read as
+  any other is: by the row and the place it has, and by none when it has
+  neither. A consult, a Seat and a Flow seat keep what they were opened with
+  whatever a row says, so a row stored for one can only take more away.
 - **No stored limit, no check.** A conversation with no row and none above it
   resolves to none, and nothing is done for it: its agent is told no folders, no
   setting is touched, and its approvals go where they always went. That is not
@@ -7557,7 +7567,11 @@ left.
   It reaches Seats too: a Seat or a Flow seat held only to what it was opened
   with has that level's limit and no stored one, and its approvals still go to
   the rules that answered them before limits could be stored, a Goal's saved yes
-  included.
+  included. It reaches a helper nobody has placed as well, until a live
+  conversation holds a limit: then that helper waits, as the next bullet says,
+  because the conversation that started it may be the one limited. The wait is
+  the cost of not knowing who started it, and it ends when the helper is
+  reported, or when nothing live is limited.
 - **A consult keeps `write: 'any'`.** It is held to the read level and may ask
   nobody. Its folder list stays open on purpose: a held read level already bars
   every write, and a list under a read-only sandbox could never read back as
@@ -7710,12 +7724,14 @@ agent. How an adapter holds a list is in `docs/extending.md`.
   adapter makes are listed in the 2026-12-07 entry above.
 - **An unplaced helper waits ten seconds, then is refused.** A helper is held to
   its own row met with every conversation above it. One the desk cannot yet
-  place reads as `pending`: a desk tool call from it waits for its place to be
-  reported, for as long as a hold waits on its agent (ten seconds, one constant
-  for both), and is refused with "Refused: this helper is not yet placed under
-  its conversation, so the desk cannot tell what it may do. Try again in a
-  moment." if none is, never let through on a guess. An approval from it goes to
-  the person with no rule applied.
+  place reads as `pending` while a live conversation of its runtime is limited
+  or cannot be read to its top (the first bullet of this section says when):
+  a desk tool call from it waits for its place to be reported, for as long as a
+  hold waits on its agent (ten seconds, one constant for both), and is refused
+  with "Refused: this helper is not yet placed under its conversation, so the
+  desk cannot tell what it may do. Try again in a moment." if none is, never let
+  through on a guess. An approval from it goes to the person with no rule
+  applied. While no live conversation is limited, none of this applies to it.
 - **Whom a conversation may ask.** The agents it may ask are what its role
   lists, narrowed by the list in its limits (`grants/delegate.ts`). `ask_agent`
   is withheld when that leaves nobody, and a tool that was withheld already

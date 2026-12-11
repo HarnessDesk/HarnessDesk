@@ -26,6 +26,13 @@ export interface GrantPort {
   narrowsAny(runtime: string): boolean
   /** Whether any grant is stored in this runtime, a conversation's row or a Seat's, whether or not that conversation is live. */
   grantedIn(runtime: string): boolean
+  /**
+   * Whether a conversation nothing places could be under one that holds a limit. What started a helper is a conversation that is live,
+   * so only a live one says so: one that holds a stored limit that narrows, or whose own limits cannot be read to their top, for what
+   * lies above it may narrow what it started. A limit stored for a conversation that is not live, and one nobody holds, says nothing.
+   * Where no grant is stored in the runtime, none does.
+   */
+  mayLimitUnplaced(runtime: string): boolean
 }
 
 export const MAX_GRANT_DEPTH = 8
@@ -83,9 +90,12 @@ export const resolveGrant = (port: GrantPort, at: At): GrantResolution => {
       stored ||= own.stored
     }
     const parent = port.parent(cursor)
-    // A conversation nobody placed may be under a conversation that holds a grant, live or not: so a runtime that stores a grant
-    // anywhere cannot say it is under none.
-    if (parent === null && own === null && !port.registered(cursor) && port.grantedIn(cursor.runtime)) return { kind: 'pending' }
+    // A conversation nobody placed may be under a conversation that holds a limit. For the one asked of, what started it is a conversation
+    // that is live, so only a live one that holds a limit, or cannot be read to its top, makes it pending (`mayLimitUnplaced`): a limit
+    // stored for a conversation nothing holds live is none of its business, and a helper of a conversation with no limit is none. One
+    // that the chain names above another was recorded as its place and the desk has none for it, and what started it is not known to be
+    // live or not, so a runtime that stores a grant anywhere cannot say that it is under none.
+    if (parent === null && own === null && !port.registered(cursor) && (depth === 0 ? port.mayLimitUnplaced(cursor.runtime) : port.grantedIn(cursor.runtime))) return { kind: 'pending' }
     cursor = parent
   }
   return grant === null ? { kind: 'none' } : { kind: 'grant', grant, source: source ?? 'parent', stored }

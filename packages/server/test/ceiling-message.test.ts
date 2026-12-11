@@ -562,7 +562,7 @@ test('through the host: a helper held to what the conversation that started it i
   assert.deepEqual(d.ran, ['pr_create'])
 })
 
-test('through the host: a message from a conversation the desk holds no longer, and can place only by a place recorded for it, carries the narrowest limits', async (t) => {
+test('through the host: a message from a conversation the desk holds no longer, and can place only by a place recorded for it, carries the narrowest limits while a live conversation holds a limit that may have started it', async (t) => {
   const d = await room(t)
   const real = await realpath(d.work)
   assert.match(await d.message('Look at the limiter.'), /^Delivered to /)
@@ -571,6 +571,9 @@ test('through the host: a message from a conversation the desk holds no longer, 
   // but that it may only read: what lies above may narrow it, so what is recorded for it is not what its message carries.
   recordedUnder(d, String(sender.session.id), 'ghost-wide')
   limitedTo(d, 'ghost-wide', { ...NO_LIMITS, level: 'read', write: [real] })
+  // What started a conversation nobody places is a conversation that is live: here one holds a limit, and may be the one.
+  const limited = (await d.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: d.work } })) as Session
+  await d.host.call('session/grant/set', { runtime: FAKE_RUNTIME_ID, sessionId: limited.id, grant: { ...NO_LIMITS, level: 'edit', write: [real] } })
   await readAfterSenderLeft(d, sender)
   const opening = d.call('pr_create', d.receiver)
   const words = heldWriteWords('pr_create', 'publish', sender.name, d.nameOf(d.receiver), real)
@@ -581,6 +584,24 @@ test('through the host: a message from a conversation the desk holds no longer, 
   assert.equal(first.summary, words.question.summary)
   assert.equal(second.summary, level.question.summary, 'the narrowest limits are asked in full, the folders and then the level: what is written for a place it was not found in is not what its message carries')
   assert.equal((await comes(opening))?.ok, true)
+  assert.deepEqual(d.ran, ['pr_create'])
+})
+
+test('through the host: a message from a conversation the desk holds no longer carries what the place recorded for it is held to, where no live conversation holds a limit that could have started it elsewhere', async (t) => {
+  const d = await room(t)
+  const real = await realpath(d.work)
+  assert.match(await d.message('Look at the limiter.'), /^Delivered to /)
+  const sender = await joinedPlain(d, 'Change the limiter')
+  recordedUnder(d, String(sender.session.id), 'ghost-wide')
+  limitedTo(d, 'ghost-wide', { ...NO_LIMITS, level: 'read', write: [real] })
+  await readAfterSenderLeft(d, sender)
+  const opening = d.call('pr_create', d.receiver)
+  const level = heldWords('pr_create', 'publish', { name: sender.name, level: 'read' }, d.nameOf(d.receiver))
+  const asked = await answer(d, d.receiver, 'allow')
+  assert.ok(asked.type === 'permission')
+  assert.equal(asked.summary, level.question.summary, 'the place it is recorded under lets it change this folder and lets it only read, so only the level is asked')
+  assert.equal((await comes(opening))?.ok, true)
+  assert.deepEqual(d.waiting(d.receiver), [], 'and nothing is asked beyond that')
   assert.deepEqual(d.ran, ['pr_create'])
 })
 

@@ -9782,6 +9782,14 @@ export class Host {
         isNarrowed(this.#seatGrantOf(runtime, String(record.session.id))?.grant ?? null)),
     // Unlike `narrowsAny`, whether or not the conversation that holds it is live: a chain cut short of its top may have one above.
     grantedIn: (runtime) => this.#sessionIndex.conversations.grantedIn(runtimeId(runtime)).length > 0 || this.#anySeatGrant(runtime),
+    // Only where a grant is stored (nothing stored, nothing to wait for), and then only a live conversation: one that holds a stored
+    // limit that narrows, or that the resolver cannot read to its top. A live conversation is read as any registered one is, so this never
+    // asks the resolver about a caller nobody placed, and does not ask itself.
+    mayLimitUnplaced: (runtime) =>
+      this.#grantPort.grantedIn(runtime) &&
+      (this.#grantPort.narrowsAny(runtime) ||
+        this.registry.all().some((record) => String(record.session.runtime) === runtime && !!record.live &&
+          resolveGrant(this.#grantPort, { runtime, sessionId: String(record.session.id) }).kind === 'pending')),
   }
 
   /**
@@ -10348,14 +10356,16 @@ export class Host {
    * Whether the desk has no place for a caller: it is not a conversation the desk holds, nobody reported it as a helper, and it is not
    * known as a consult or a Seat, which keep what they were opened with. A place that is only written down (an edge a restored list
    * left, or a row stored under its name) says where it was once recorded, not who holds it now, and what lies above it may narrow it,
-   * so such a caller is unplaced until its conversation reports it. Only where the runtime stores a limit that could lie above it:
-   * with none anywhere there is nothing to wait for, as the resolver reads a chain cut short of its top.
+   * so such a caller is unplaced until its conversation reports it. Only where something could lie above it: what started a helper
+   * is a conversation that is live, so it is only where a live conversation of the runtime holds a limit or cannot be read to its
+   * top (`mayLimitUnplaced`). Where none does, the caller is read as the resolver reads any, by the place and the row it has, and a
+   * helper of a conversation with no limit is held to none, as it was before a limit could be stored.
    */
   #unplaced(at: At): boolean {
     return !this.registry.get(runtimeId(at.runtime), makeSessionId(at.sessionId)) &&
       !this.#delegatedBy.has(sessionKey(runtimeId(at.runtime), makeSessionId(at.sessionId))) &&
       openedGrant(this.#grantPort, at) === null &&
-      this.#grantPort.grantedIn(at.runtime)
+      this.#grantPort.mayLimitUnplaced(at.runtime)
   }
 
   /** What a caller is held to as the desk can tell it: `pending` for one it has no place for, else what the resolver reads. */
@@ -14879,8 +14889,8 @@ export class Host {
 
   /**
    * What this conversation's limits say of an approval. The limits are read as the desk tools' gate reads them (`#gateGrantOf`): for a
-   * helper, met with the conversation it works for; for a caller the desk has no place for, `pending`, which is the person's, never a
-   * rule's.
+   * helper, met with the conversation it works for; for a caller the desk has no place for, `pending` where a live conversation holds
+   * a limit that may have started it (`#unplaced`), which is the person's, never a rule's, and what its row and place say where none does.
    */
   #judgedByLimits(runtime: RuntimeId, approval: Approval): ApprovalVerdict {
     return judgeApproval(approval, this.#gateGrantOf(String(runtime), String(approval.sessionId)), this.registry.get(runtime, approval.sessionId)?.session.cwd ?? null)

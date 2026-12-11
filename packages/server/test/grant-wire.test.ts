@@ -433,15 +433,23 @@ test('a Seat that what is stored above reads as pending keeps its own ceiling at
   assert.equal(gateTold(view, 'helper-plain'), null, 'and a helper no one seated has none')
 })
 
-test('a conversation no one placed is pending wherever its runtime stores a grant, whether or not what holds it is live, and none only when nothing is stored', async (t) => {
+test('a conversation no one placed is pending only where a live conversation holds a limit that may have started it, and none where none does, whatever is stored; one recorded under a place nothing holds is pending wherever its runtime stores a grant', async (t) => {
   const stored: Record<string, Written> = {
     'a stored row of a conversation nothing holds': { rows: [['row-elsewhere', JSON.stringify(narrowed)]] },
     'a Seat line on the ledger that carries a grant': { seats: [ledgerSeat('seat-elsewhere', { grant: narrowed })] },
   }
   for (const [what, written] of Object.entries(stored)) {
     const view = await deskWith(t, { edges: [['helper-under-ghost', 'ghost-parent']], ...written })
-    assert.deepEqual(await view('ghost-1'), PENDING, `${what}: a conversation nothing placed`)
-    assert.deepEqual(await view('helper-under-ghost'), PENDING, `${what}: a helper whose recorded parent nothing holds`)
+    assert.deepEqual(await view('ghost-1'), UNHELD, `${what}: what started a conversation nobody placed is live, and nothing live holds a limit`)
+    assert.deepEqual(await view('helper-under-ghost'), PENDING, `${what}: a helper whose recorded parent nothing holds, which is not known to be live or not`)
+    // A conversation that is live and holds a limit may be the one that started it.
+    const work = await realpath(tempDir('grant-unplaced-live-'))
+    const live = await view.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
+    const at = { runtime: FAKE_RUNTIME_ID, sessionId: live.id }
+    await view.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, level: 'edit', write: [work] } })
+    assert.deepEqual(await view('ghost-1'), PENDING, `${what}: a live conversation holds a limit, and may have started it`)
+    await view.host.call('session/grant/set', { ...at, grant: null })
+    assert.deepEqual(await view('ghost-1'), UNHELD, `${what}: and when that limit is gone, nothing live holds one`)
   }
   const none = await deskWith(t, { edges: [['helper-under-ghost', 'ghost-parent']], seats: [ledgerSeat('seat-elsewhere')] })
   assert.deepEqual(await none('ghost-1'), UNHELD, 'a Seat that carries a ceiling and no grant stores nothing')
@@ -1155,42 +1163,53 @@ test('a window that shows a helper is told it is held to nothing once what it wa
   assert.equal(settingsTold(client, 'helper-c').at(-1)?.settings.grant, undefined)
 })
 
-test('a deleted conversation stops making the conversations nobody placed pending; one that is only removed does not, because it can be opened again with its limits', async (t) => {
+test('a deleted conversation stops making the conversations recorded under a place nothing holds pending; one that is only removed does not, because it can be opened again with its limits', async (t) => {
   for (const how of ['removed', 'deleted'] as const) {
-    const desk = await deskWith(t, {})
+    // A helper recorded under a conversation nothing holds: what started it is not known to be live or not, so it is pending
+    // wherever its runtime stores a grant, and none only when nothing is stored.
+    const desk = await deskWith(t, { edges: [['ghost-helper', 'ghost-parent']] })
     const work = await realpath(tempDir(`grant-${how}-stored-`))
     const chat = await desk.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
     const at = { runtime: FAKE_RUNTIME_ID, sessionId: chat.id }
     await desk.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, level: 'edit', write: [work] } })
-    assert.deepEqual(await desk('ghost-1'), PENDING, `${how}: a grant is stored in the runtime, and a conversation nobody placed may be under it`)
+    assert.deepEqual(await desk('ghost-helper'), PENDING, `${how}: a grant is stored in the runtime, and what lies above this helper may hold it`)
     if (how === 'removed') await desk.host.call('session/remove', { ...at, removed: true })
     else await desk.host.call('session/delete', at)
     if (how === 'deleted') {
-      assert.deepEqual(await desk('ghost-1'), UNHELD, 'what a conversation that is gone stored is not stored any more')
+      assert.deepEqual(await desk('ghost-helper'), UNHELD, 'what a conversation that is gone stored is not stored any more')
       continue
     }
-    assert.deepEqual(await desk('ghost-1'), PENDING, 'a removed conversation can still be opened again, so what it stored stays stored')
+    assert.deepEqual(await desk('ghost-helper'), PENDING, 'a removed conversation can still be opened again, so what it stored stays stored')
     await desk.host.call('session/remove', { ...at, removed: false })
     assert.equal((await desk(String(chat.id))).source, 'person', 'and it comes back with the grant it had')
   }
 })
 
-test('a Seat the desk let go carries a grant nobody is held to any more: it stops making the conversations nobody placed pending, and its own conversation keeps the limits it was opened with', async (t) => {
-  const open = await deskWith(t, { seats: [ledgerSeat('flow-narrowed', { grant: narrowed })] })
-  assert.deepEqual(await open('ghost-1'), PENDING, 'a Seat that carries a grant is a grant stored in the runtime')
-  const closed = await deskWith(t, { seats: [ledgerSeat('flow-narrowed', { grant: narrowed })], closings: ['flow-narrowed'] })
-  assert.deepEqual(await closed('ghost-1'), UNHELD, 'a Seat the desk let go is history')
+test('a Seat the desk let go carries a grant nobody is held to any more: it stops making the conversations recorded under a place nothing holds pending, and its own conversation keeps the limits it was opened with', async (t) => {
+  const under: ReadonlyArray<readonly [string, string]> = [['ghost-helper', 'ghost-parent']]
+  const open = await deskWith(t, { edges: under, seats: [ledgerSeat('flow-narrowed', { grant: narrowed })] })
+  assert.deepEqual(await open('ghost-helper'), PENDING, 'a Seat that carries a grant is a grant stored in the runtime')
+  const closed = await deskWith(t, { edges: under, seats: [ledgerSeat('flow-narrowed', { grant: narrowed })], closings: ['flow-narrowed'] })
+  assert.deepEqual(await closed('ghost-helper'), UNHELD, 'a Seat the desk let go is history')
   assert.deepEqual(await closed('flow-narrowed'), seatView(narrowed), 'and the conversation it was opened on is held to it as ever')
+  // Its conversation is live and held to what it carried all the same, and that is no grant stored here: it makes nothing pending, as it did not.
+  const live = await deskWith(t, { seats: [ledgerSeat('fake-session-1', { grant: narrowed })], closings: ['fake-session-1'] })
+  const work = await realpath(tempDir('grant-let-go-live-'))
+  const chat = await live.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
+  assert.equal(String(chat.id), 'fake-session-1', 'the premise: the conversation is the one the ledger holds a closed Seat line for')
+  live.host.registry.seatAs(FAKE_RUNTIME_ID, chat.id, { ...seatedAs, ceiling: { level: 'edit', hold: 'held' }, grant: narrowed })
+  assert.equal((await live(String(chat.id))).source, 'seat', 'the premise: it is held to the grant its Seat carried')
+  assert.deepEqual(await live('ghost-1'), UNHELD, 'and a conversation nobody placed is none')
 })
 
-test('a Seat the desk held and passed over carries no grant any more: its record is out of the registry, and what it carried stops making the conversations nobody placed pending', async (t) => {
-  const desk = await deskWith(t, {})
+test('a Seat the desk held and passed over carries no grant any more: its record is out of the registry, and what it carried stops making the conversations recorded under a place nothing holds pending', async (t) => {
+  const desk = await deskWith(t, { edges: [['ghost-helper', 'ghost-parent']] })
   const work = await realpath(tempDir('grant-passed-over-'))
   await announcedSeat(desk, 'seat-passed-over', work, { grant: narrowed })
-  assert.deepEqual(await desk('ghost-1'), PENDING, 'a Seat the registry holds with a grant is a grant stored in the runtime')
+  assert.deepEqual(await desk('ghost-helper'), PENDING, 'a Seat the registry holds with a grant is a grant stored in the runtime')
   // What `#discardSeat` does to a conversation the seating opened and passed over.
   desk.host.registry.delete(FAKE_RUNTIME_ID, sessionId('seat-passed-over'))
-  assert.deepEqual(await desk('ghost-1'), UNHELD)
+  assert.deepEqual(await desk('ghost-helper'), UNHELD)
 })
 
 /** The three checks the Git plugin's `pr_merge` asks of the host before it merges, reached where the forge plane keeps its port. */

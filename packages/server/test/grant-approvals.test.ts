@@ -251,12 +251,15 @@ test('through the host: a conversation whose limits cannot be read to the top is
   assert.deepEqual(await waiting, { type: 'option', optionId: 'opt-1' }, 'the person answered, not the rule')
 })
 
-test('through the host: a caller the desk has no place for is judged as the gate judges it, not by the row stored under its name', async (t) => {
+test('through the host: a caller the desk has no place for is judged as the gate judges it, not by the row stored under its name, while a live conversation holds a limit that may have started it', async (t) => {
   const holds = new HoldFake()
   const work = await realpath(tempDir('grant-unplaced-'))
   const elsewhere = join(await realpath(tempDir('grant-unplaced-elsewhere-')), 'a.ts')
   // A row is only written down for it: it is no conversation of this desk, and nobody has reported it as a helper.
   const h = await deskStoring(t, holds, { rows: [['c-ghost', body({ write: [work] })]] })
+  // What started a caller nobody places is a conversation that is live: here one holds a limit, and may be the one.
+  const chat = await h.host.call('session/create', { runtime: holds.info.id, options: { cwd: work } })
+  await h.host.call('session/grant/set', { runtime: holds.info.id, sessionId: chat.id, grant: { ...NO_LIMITS, write: [work] } })
   const client = await Client.connect(h.server)
   t.after(() => client.close())
   raise(h, holds, sessionId('c-ghost'), 'ap-ghost', editing(elsewhere))
@@ -265,6 +268,41 @@ test('through the host: a caller the desk has no place for is judged as the gate
   assert.equal(client.events.some((event: AgentEvent) => event.type === 'notice' && /Refused by this conversation/.test(event.message)), false, 'nothing is refused for a caller the desk cannot place')
   const audit = (await h.host.call('audit/query', {})) as AuditEntry[]
   assert.equal(audit.some((entry) => entry.kind === 'approval/autoDecided' && entry.rule === 'Access limits'), false, 'and nothing is audited as refused')
+})
+
+test('through the host: where no live conversation holds a limit, a caller the desk has no place for is judged by the row stored under its name, as any is', async (t) => {
+  const holds = new HoldFake()
+  const work = await realpath(tempDir('grant-unplaced-row-'))
+  const elsewhere = join(await realpath(tempDir('grant-unplaced-row-elsewhere-')), 'a.ts')
+  const h = await deskStoring(t, holds, { rows: [['c-ghost', body({ write: [work] })]] })
+  const client = await Client.connect(h.server)
+  t.after(() => client.close())
+  raise(h, holds, sessionId('c-ghost'), 'ap-ghost', editing(elsewhere))
+  const said = `Refused by this conversation's limits: ${elsewhere} is outside the folders this conversation may change.`
+  await until(() => client.events.some((event: AgentEvent) => event.type === 'notice' && event.sessionId === sessionId('c-ghost') && event.message === said), 5_000, 'the refusal to be said in the conversation')
+  const audit = (await h.host.call('audit/query', {})) as AuditEntry[]
+  assert.ok(audit.some((entry) => entry.kind === 'approval/autoDecided' && entry.sessionId === 'c-ghost' && entry.rule === 'Access limits'), 'and it is in the log')
+})
+
+test('through the host: a conversation of another runtime that is live and cannot be read to its top makes no caller nobody placed here pending', async (t) => {
+  const holds = new HoldFake()
+  const stateDir = tempDir('grant-approvals-other-runtime-')
+  const db = openSessionDatabase(join(stateDir, 'sessions.sqlite'))
+  try {
+    // Each runtime stores a limit for a conversation nothing holds, and the first chat of the other is recorded under one nobody knows.
+    db.prepare('INSERT INTO conversation_grants(runtime,id,body,source,set_at) VALUES(?,?,?,?,?)').run(FAKE_RUNTIME_ID, 'row-elsewhere', body({ level: 'read' }), 'person', 0)
+    db.prepare('INSERT INTO conversation_grants(runtime,id,body,source,set_at) VALUES(?,?,?,?,?)').run(holds.info.id, 'row-elsewhere', body({ level: 'read' }), 'person', 0)
+    db.prepare('INSERT INTO conversation_parents(runtime,id,parent_runtime,parent_id) VALUES(?,?,?,?)').run(holds.info.id, 'hold-session-1', holds.info.id, 'nobody-knows')
+  } finally { db.close() }
+  const h = await start({}, stateDir, holds)
+  t.after(() => stop(h))
+  const work = await realpath(tempDir('grant-other-runtime-'))
+  const chat = await h.host.call('session/create', { runtime: holds.info.id, options: { cwd: work } })
+  assert.equal(String(chat.id), 'hold-session-1')
+  const view = (runtime: RuntimeId, id: string) => h.host.call('session/grant', { runtime, sessionId: sessionId(id) })
+  assert.equal((await view(holds.info.id, 'hold-session-1')).pending, true, 'the premise: a conversation that is live cannot be read to its top')
+  assert.equal((await view(holds.info.id, 'ghost-1')).pending, true, 'a caller nobody placed in its runtime may be under it')
+  assert.equal((await view(FAKE_RUNTIME_ID, 'ghost-1')).pending, false, 'and none in a runtime where nothing live is limited')
 })
 
 test('through the host: a helper started by a narrowed chat is judged as that chat is held, though it is recorded under a conversation that holds more', async (t) => {

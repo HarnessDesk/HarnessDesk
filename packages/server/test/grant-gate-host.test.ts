@@ -263,6 +263,9 @@ test('a helper that is not yet reported is not judged by the place stored for it
     edgeFor(db, 'early-outer', 'ghost-wide')
   })
   const chat = await d.chat()
+  // The chat that may only read is live, so it may be the one that started a helper nobody has placed (and one that no chat is limited
+  // to read is another case: the next test).
+  await d.limit(chat, { ...NO_LIMITS, level: 'read' })
   await d.start(chat)
   // The call comes before the chat has said it started the helper: nothing says who did, and the stored place is not its place yet.
   const started = Date.now()
@@ -272,7 +275,6 @@ test('a helper that is not yet reported is not judged by the place stored for it
   // The report comes, to a chat that may only read: that is what holds it from then on, whatever the stored place allows.
   await d.report(chat, 'early-helper', 'spawn-early-ghost')
   await settle()
-  await d.limit(chat, { ...NO_LIMITS, level: 'read' })
   assert.deepEqual(await d.call('pr_create', helperScope('early-helper')), { ok: false, error: refusalOf('pr_create', 'publish', 'read') })
   assert.equal((await d.call('git_status', helperScope('early-helper'))).ok, true)
   assert.deepEqual(d.ran, ['git_status'])
@@ -296,9 +298,102 @@ test('a conversation the desk does not hold, which it knows was opened with limi
   assert.equal((await d.call('git_status', helperScope('kept-seat'))).ok, true, 'what it was opened with allows it')
   assert.deepEqual(await d.call('pr_create', helperScope('kept-seat')), { ok: false, error: refusalOf('pr_create', 'publish', 'read') }, 'and no more')
   assert.ok(Date.now() - started < 250, 'it was not made to wait for a place')
-  // One the desk has no word of is another matter: the desk stores a limit, so it cannot tell what the stranger may do.
+  // One the desk has no word of is another matter, but a limit the desk stores for a conversation it does not hold is no reason to wait for
+  // it: what started it is a conversation that is live, and none is limited. It is what it was before a limit could be stored.
+  assert.equal((await d.call('pr_create', helperScope('stranger'))).ok, true, 'nothing live is limited, so the stranger is not held')
+  assert.ok(Date.now() - started < 250, 'and was not made to wait for a place')
+  assert.deepEqual(d.ran, ['git_status', 'pr_create'], 'what the Seat may do, and what the stranger may')
+  // Once a conversation that is live is limited it may be the one that started the stranger, and the desk cannot tell what it may do.
+  await d.limit(await d.chat(), { ...NO_LIMITS, level: 'read' })
   assert.deepEqual(await d.call('git_status', helperScope('stranger')), { ok: false, error: notPlacedRefusal })
-  assert.deepEqual(d.ran, ['git_status'], 'only what the Seat may do ran')
+  assert.deepEqual(d.ran, ['git_status', 'pr_create'], 'and it ran nothing')
+})
+
+/** What a desk can be left holding of limits that no conversation it holds open keeps: each is stored, and none is live. */
+const UNHELD: ReadonlyArray<readonly [what: string, make: (t: TestContext, options: Partial<HostOptions>) => Promise<Awaited<ReturnType<typeof desk>>>]> = [
+  ['a chat a person limited, closed since', async (t, options) => {
+    const d = await desk(t, options)
+    const old = await d.chat()
+    await d.limit(old, { ...NO_LIMITS, write: [d.work] })
+    await d.host.call('session/close', { runtime: FAKE_RUNTIME_ID, sessionId: old.id })
+    assert.equal(d.host.registry.get(FAKE_RUNTIME_ID, old.id)?.live ?? null, null, 'the premise: nothing holds it live now')
+    return d
+  }],
+  ['a row stored for a conversation the desk does not hold', (t, options) => desk(t, options, (db) => rowFor(db, 'long-gone', { ...NO_LIMITS, level: 'read' }))],
+  ['a Seat the desk kept with a limit, whose conversation it does not hold', (t, options) => desk(t, options, undefined, false, [ledgerSeat('kept-seat', { grant: { ...NO_LIMITS, level: 'read' } })])],
+]
+
+test('a helper nobody has placed, of a chat with no limit, is not slowed or refused for limits that no live conversation holds (final review I3)', async (t) => {
+  for (const [what, make] of UNHELD) {
+    await t.test(what, async (u) => {
+      const d = await make(u, { holdWaitMs: 1_500 })
+      const free = await d.chat()
+      await d.start(free)
+      const started = Date.now()
+      assert.equal((await d.call('git_status', helperScope('late-helper'))).ok, true)
+      assert.equal((await d.call('create_checkpoint', helperScope('late-helper'))).ok, true)
+      assert.equal((await d.call('pr_create', helperScope('late-helper'))).ok, true)
+      assert.ok(Date.now() - started < 1_000, 'and none of its calls was made to wait for a place')
+      assert.deepEqual(d.ran, ['git_status', 'create_checkpoint', 'pr_create'])
+    })
+  }
+})
+
+test('a helper nobody has placed still waits, and is refused, while a conversation that is live holds a limit or cannot be read to its top: that one may have started it', async (t) => {
+  const d = await desk(t, { holdWaitMs: 300 }, (db) => rowFor(db, 'long-gone', { ...NO_LIMITS, level: 'read' }))
+  const free = await d.chat()
+  await d.start(free)
+  const stranger = helperScope('late-helper')
+  assert.equal((await d.call('git_status', stranger)).ok, true, 'with only what nothing live holds stored, it is let through')
+  // A live chat that is limited may have started it.
+  const limited = await d.chat()
+  await d.limit(limited, { ...NO_LIMITS, level: 'read' })
+  const started = Date.now()
+  assert.deepEqual(await d.call('git_status', stranger), { ok: false, error: notPlacedRefusal })
+  assert.ok(Date.now() - started >= 250, 'after it waited for a place')
+  // The limit is lifted, and what is live holds none again.
+  await d.limit(limited, null)
+  assert.equal((await d.call('git_status', stranger)).ok, true, 'once nothing live is limited it is what it was')
+  // A live chat whose own limits cannot be read to the top may be under one that holds a limit, and so may what it started.
+  const lost = await d.chat()
+  d.index((db) => edgeFor(db, String(lost.id), 'ghost-above'))
+  assert.equal(((await d.host.call('session/grant', { runtime: FAKE_RUNTIME_ID, sessionId: lost.id })) as { pending: boolean }).pending, true, 'the premise: it is cut short of its top')
+  assert.deepEqual(await d.call('git_status', stranger), { ok: false, error: notPlacedRefusal })
+  // Closed, it starts nothing.
+  await d.host.call('session/close', { runtime: FAKE_RUNTIME_ID, sessionId: lost.id })
+  assert.equal(d.host.registry.get(FAKE_RUNTIME_ID, lost.id)?.live ?? null, null, 'the premise: it is not live now')
+  assert.equal((await d.call('git_status', stranger)).ok, true)
+  assert.deepEqual(d.ran, ['git_status', 'git_status', 'git_status'], 'each time the helper was let through, and only then')
+})
+
+test('a helper reported by a chat that holds no limit is held to none, whatever another chat of the desk is limited to', async (t) => {
+  const d = await desk(t, { holdWaitMs: 1_500 })
+  const free = await d.chat()
+  const limited = await d.chat()
+  await d.limit(limited, { ...NO_LIMITS, level: 'read' })
+  await d.start(free)
+  await d.report(free, 'free-helper', 'spawn-free-of-limited')
+  await settle()
+  const started = Date.now()
+  assert.equal((await d.call('pr_create', helperScope('free-helper'))).ok, true, 'it may do what its own chat may')
+  assert.equal((await d.call('create_checkpoint', helperScope('free-helper'))).ok, true)
+  assert.ok(Date.now() - started < 1_000, 'and was not slowed')
+  assert.deepEqual(d.ran, ['pr_create', 'create_checkpoint'])
+})
+
+test('a helper nobody has placed, which is recorded under a place the desk can read, is held to that place while no live conversation could have started it elsewhere', async (t) => {
+  // What a restored list can say: the helper is recorded under a conversation this desk does not hold, which may only read.
+  const d = await desk(t, { holdWaitMs: 1_500 }, (db) => {
+    rowFor(db, 'ghost-read', { ...NO_LIMITS, level: 'read' })
+    edgeFor(db, 'early-helper', 'ghost-read')
+  })
+  const chat = await d.chat()
+  await d.start(chat)
+  const started = Date.now()
+  assert.deepEqual(await d.call('pr_create', helperScope('early-helper')), { ok: false, error: refusalOf('pr_create', 'publish', 'read') }, 'the place it was recorded under holds it')
+  assert.equal((await d.call('git_status', helperScope('early-helper'))).ok, true)
+  assert.ok(Date.now() - started < 1_000, 'and it was not made to wait: nothing live is limited')
+  assert.deepEqual(d.ran, ['git_status'])
 })
 
 test('a helper nobody places is waited for, and then refused: where a desk stores limits, it is not let through on a guess', async (t) => {

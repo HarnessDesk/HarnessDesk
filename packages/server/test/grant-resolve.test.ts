@@ -9,7 +9,7 @@ const key = (at: At) => `${at.runtime}/${at.sessionId}`
 const write = (...paths: string[]): CapabilityGrant => ({ ...NO_LIMITS, write: paths })
 const port = (over: Partial<GrantPort> = {}): GrantPort => ({
   consult: () => false, seat: () => null, flowSeat: () => null, row: () => null, parent: () => null,
-  registered: () => true, narrowsAny: () => false, grantedIn: () => false, ...over,
+  registered: () => true, narrowsAny: () => false, grantedIn: () => false, mayLimitUnplaced: () => false, ...over,
 })
 const chat: At = { runtime: 'fake', sessionId: 'chat' }
 const helper: At = { runtime: 'fake', sessionId: 'helper' }
@@ -93,19 +93,26 @@ test('a helper is met with every conversation above it, and never gets more than
   assert.deepEqual(resolveGrant(chain, helper), { kind: 'grant', grant: write('/w'), source: 'carried', stored: true })
 })
 
-test('an unplaced conversation of a runtime that stores a grant anywhere is pending, never none, whether or not what holds the grant is live', () => {
-  // `narrowsAny` is false throughout: the grant is stored by a conversation nothing holds live, which is the one a helper nobody
-  // placed may be under, so only what is stored says there is something to find.
-  const unplaced = port({ registered: () => false, grantedIn: (runtime) => runtime === 'fake' })
+test('a conversation nobody placed is pending where a live conversation could have started it under a limit, and none where none could, whatever is stored', () => {
+  // What started a helper is a live conversation, so a grant stored by one that is not live says nothing of a caller nobody placed: only
+  // what the port says may limit it (`mayLimitUnplaced`) makes it pending, and a runtime that stores a grant somewhere does not.
+  const unplaced = port({ registered: () => false, mayLimitUnplaced: (runtime) => runtime === 'fake' })
   assert.deepEqual(resolveGrant(unplaced, helper), { kind: 'pending' })
-  assert.deepEqual(resolveGrant(unplaced, { runtime: 'other', sessionId: 'x' }), { kind: 'none' }, 'another runtime stores nothing')
-  assert.deepEqual(resolveGrant(port({ registered: () => false }), helper), { kind: 'none' }, 'nothing is stored in the runtime')
-  assert.deepEqual(resolveGrant(port({ grantedIn: () => true }), chat), { kind: 'none' }, 'a registered chat with nothing stored above it is none')
-  // The conversation nobody placed may be a parent, not the one asked of: a helper whose recorded parent nothing holds.
+  assert.deepEqual(resolveGrant(unplaced, { runtime: 'other', sessionId: 'x' }), { kind: 'none' }, 'another runtime has nothing live that limits it')
+  assert.deepEqual(resolveGrant(port({ registered: () => false }), helper), { kind: 'none' }, 'nothing live limits it')
+  assert.deepEqual(resolveGrant(port({ registered: () => false, grantedIn: () => true, narrowsAny: () => false }), helper), { kind: 'none' },
+    'a grant stored in the runtime that no live conversation holds does not make it pending: that is the helper of a conversation with no limit')
+  assert.deepEqual(resolveGrant(port({ mayLimitUnplaced: () => true }), chat), { kind: 'none' }, 'a registered chat with nothing stored above it is none')
+  // A conversation that is not the caller but is named above one is a different matter: it was recorded as the place of one that is
+  // placed, and the desk has none for it, so a runtime that stores a grant anywhere, live or not, cannot say that it is under none.
   const ghost: At = { runtime: 'fake', sessionId: 'ghost' }
   const under = port({ registered: (at) => at.sessionId !== 'ghost', parent: (at) => (at.sessionId === 'helper' ? ghost : null), grantedIn: () => true })
   assert.deepEqual(resolveGrant(under, helper), { kind: 'pending' }, 'a helper whose parent nothing holds')
+  assert.deepEqual(resolveGrant({ ...under, mayLimitUnplaced: () => false }, helper), { kind: 'pending' }, 'whatever a live conversation holds')
   assert.deepEqual(resolveGrant({ ...under, grantedIn: () => false }, helper), { kind: 'none' }, 'and none when nothing is stored in the runtime')
+  // The caller that nobody placed and that is recorded under a parent nothing holds is read by the parent, as that helper is.
+  const recorded = port({ registered: (at) => at.sessionId !== 'ghost' && at.sessionId !== 'helper', parent: (at) => (at.sessionId === 'helper' ? ghost : null), grantedIn: () => true })
+  assert.deepEqual(resolveGrant(recorded, helper), { kind: 'pending' }, 'an unregistered helper under a ghost')
 })
 
 test('what a conversation was opened with is a consult, a Seat or a Flow seat, in that order, and never a stored row or what lies above it', () => {

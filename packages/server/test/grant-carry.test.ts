@@ -775,7 +775,12 @@ test('a backup places no helper under a conversation that cannot be read to the 
   assert.equal(storedParent(from.stateDir, 'below'), null, 'so it is not placed under the one that cannot be read')
   assert.equal(storedRow(from.stateDir, 'below'), null, 'and nothing of what that conversation holds is written into it')
   const view = await viewOf(from, sessionId('below'))
-  assert.deepEqual([view.pending, view.grant], [true, null], 'it reads as every helper nobody placed does: closed, until a report of it places it')
+  assert.deepEqual([view.pending, view.grant], [false, null], 'it reads as every helper nobody placed does: as none, while nothing live holds a limit that could have started it')
+  // Once a conversation that is live holds one, it may be the one that started it, and it is closed, until a report of it places it.
+  const live = await from.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
+  await from.host.call('session/grant/set', { runtime: FAKE_RUNTIME_ID, sessionId: live.id, grant: { ...NO_LIMITS, level: 'read' } })
+  const closed = await viewOf(from, sessionId('below'))
+  assert.deepEqual([closed.pending, closed.grant], [true, null], 'and closed while one does')
   assert.deepEqual(JSON.parse(storedRow(from.stateDir, LONG_CHAIN[9]!)?.body ?? 'null'), read, 'and the end of the chain, which reads, is as it was')
   assert.deepEqual(storedParent(from.stateDir, LONG_CHAIN[0]!), { runtime: FAKE_RUNTIME_ID, id: LONG_CHAIN[1]! }, 'the places within the chain, each of which reads, are written')
 })
@@ -1237,7 +1242,12 @@ test('a backup places no helper under a conversation whose chain is cut short of
   assert.equal(storedParent(stateDir, 'helper'), null, 'no place was written')
   assert.equal(storedRow(stateDir, 'helper'), null, 'and no row: the narrowest limits are not stored for what a report would have left unwritten')
   const view = await viewOf(h, sessionId('helper'))
-  assert.deepEqual([view.pending, view.grant], [true, null], 'it reads as closed, as every helper nobody placed does')
+  assert.deepEqual([view.pending, view.grant], [false, null], 'it reads as every helper nobody placed does: as none, while nothing live holds a limit that could have started it')
+  const work = await realpath(tempDir('grant-place-cut-live-'))
+  const live = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
+  await h.host.call('session/grant/set', { runtime: FAKE_RUNTIME_ID, sessionId: live.id, grant: { ...NO_LIMITS, level: 'read' } })
+  const closed = await viewOf(h, sessionId('helper'))
+  assert.deepEqual([closed.pending, closed.grant], [true, null], 'and closed while a conversation that is live holds one')
 })
 
 test('a backup places no helper under a Seat that is held only to the ceiling it was opened with: nothing is stored there for the helper to keep', async (t) => {
