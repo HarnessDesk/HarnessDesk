@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import { PHONE_ALERTS_REASONS, phoneAlertsOf, type PhoneLinkState, type PhonePairing, type ScreenState } from '@harnessdesk/protocol'
 import { createPhoneState } from '../state/phone'
-import { ALERTS_WHILE_CLOSED, alertsWhileClosed, expiresIn, type PairingClock, PHONE_ALLOW_WORDS, PhoneAsk, PhoneSettings, REMOVE_LAST_TURNS_OFF, PhoneSettingsSection, SWITCH_DESC, SWITCH_NO_PHONE, SWITCH_OFF_WITH_LAST_PHONE, USE_APPS_CHOOSE, USE_APPS_NEEDS_SWITCH, USE_APPS_ONLY_THIS } from './PhoneSettings'
+import { ALERTS_WHILE_CLOSED, alertsWhileClosed, connection, expiresIn, lastSeen, type PairingClock, PHONE_ALLOW_WORDS, PhoneAsk, PhoneSettings, REMOVE_LAST_TURNS_OFF, PhoneSettingsSection, SWITCH_DESC, SWITCH_NO_PHONE, SWITCH_OFF_WITH_LAST_PHONE, USE_APPS_CHOOSE, USE_APPS_NEEDS_SWITCH, USE_APPS_ONLY_THIS } from './PhoneSettings'
 import { StoreProvider } from '../state/context'
 import { previewStore } from '../preview/harness'
 
@@ -98,6 +98,15 @@ it('says on each phone whether alerts reach it with its app closed, and why not,
   expect(row('Nearby')).toContain('this computer is not signed in to a HarnessDesk account')
   // Every reason the phone can be given has its sentence here.
   for (const reason of PHONE_ALERTS_REASONS) expect(alertsWhileClosed(phoneAlertsOf(reason))).toBe(ALERTS_WHILE_CLOSED[reason])
+})
+// Account-mode check, 2026-12-11: a phone's row said "Last seen 12/11/2026, 3:15:54 PM".
+it('says when a phone was last seen in the app\'s short form, never a raw timestamp', () => {
+  const now = new Date(2026, 11, 11, 16, 0).getTime()
+  const today = new Date(2026, 11, 11, 15, 15, 54).getTime()
+  expect(lastSeen(today, now)).toMatch(/^Last seen 3:15\sPM$/)
+  expect(lastSeen(new Date(2026, 11, 10, 9, 4).getTime(), now)).toMatch(/^Last seen Yesterday 9:04\sAM$/)
+  expect(lastSeen(null, now)).toBe('Not connected yet')
+  expect(connection({ ...linked.devices[0]!, lastSeenAt: today }, now)).not.toMatch(/2026|:54/)
 })
 it('Allow this phone? says what the phone may do in plain words, with no tier codes in the sentence', () => {
   expect(PHONE_ALLOW_WORDS).toContain('see your sessions')

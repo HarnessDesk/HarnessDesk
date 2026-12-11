@@ -625,6 +625,10 @@ test('a paired phone with no account is told that nothing reaches it while its a
     assert.deepEqual([reported.result.whileClosed, reported.result.reason], [false, 'no-account'])
     const bad = await phone.request('phone/alerts/read', { notifications: 'maybe' })
     assert.equal(bad.ok, false, 'a report outside the three words is refused')
+    // Whether the phone is signed in to an account rides the ask too, in its two words and no others.
+    const signedOut = await phone.request('phone/alerts/read', { notifications: 'allowed', registered: false, account: 'signedOut' })
+    assert.equal(signedOut.ok, true, JSON.stringify(signedOut))
+    assert.equal((await phone.request('phone/alerts/read', { account: 'maybe' })).ok, false, 'an account state outside the two words is refused')
     phone.close()
   } finally { await s.done() }
 })

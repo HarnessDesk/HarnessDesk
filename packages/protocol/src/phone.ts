@@ -183,7 +183,10 @@ export type PhoneRange = 'today' | '7d' | '30d'
 /**
  * Why a notification cannot reach this phone while its app is closed. `no-account`: the computer is not signed in to
  * a HarnessDesk account, and a notification travels only through one. `not-reachable`: it is signed in, with
- * Reachable from your phone off. `not-linked`: this phone is not signed in to the same account. `no-push-key`: the
+ * Reachable from your phone off. `not-linked`: this phone is not signed in to the same account (it said it is signed
+ * out, or said nothing either way). `signed-in-not-linked`: the phone said it is signed in to a HarnessDesk account,
+ * but the account this computer uses does not link it to this computer, which only a pairing code made while the
+ * computer is signed in does (a phone paired on the same network, or signed in to another account). `no-push-key`: the
  * phone holds no key from this computer to open notifications with. `not-allowed`: the phone said notifications are
  * not allowed for the app (denied, or never asked). `not-registered`: the phone said they are allowed, but it has not
  * handed the account service where to deliver them for this link. The last two are only ever what the phone itself
@@ -191,8 +194,8 @@ export type PhoneRange = 'today' | '7d' | '30d'
  * phone without the read tier is sent no notification either, but it cannot ask: the method is read-tier, so that is
  * not one of the reasons.
  */
-export type PhoneAlertsReason = 'no-account' | 'not-reachable' | 'not-linked' | 'no-push-key' | 'not-allowed' | 'not-registered'
-export const PHONE_ALERTS_REASONS = ['no-account', 'not-reachable', 'not-linked', 'no-push-key', 'not-allowed', 'not-registered'] as const satisfies readonly PhoneAlertsReason[]
+export type PhoneAlertsReason = 'no-account' | 'not-reachable' | 'not-linked' | 'signed-in-not-linked' | 'no-push-key' | 'not-allowed' | 'not-registered'
+export const PHONE_ALERTS_REASONS = ['no-account', 'not-reachable', 'not-linked', 'signed-in-not-linked', 'no-push-key', 'not-allowed', 'not-registered'] as const satisfies readonly PhoneAlertsReason[]
 
 /** Whether iOS lets the app notify: allowed (including provisional), denied, or the person was never asked. */
 export type PhoneNotificationsAllowed = 'allowed' | 'denied' | 'notAsked'
@@ -207,7 +210,15 @@ export const PHONE_NOTIFICATIONS_ALLOWED = ['allowed', 'denied', 'notAsked'] as 
 export interface PhoneAlertsReport {
   readonly notifications?: PhoneNotificationsAllowed
   readonly registered?: boolean
+  /**
+   * Whether the phone is signed in to a HarnessDesk account at all. Signed out, the account holds no push
+   * registration for it (signing out withdraws it), whatever links remain. Left out by an older phone.
+   */
+  readonly account?: PhoneAccountState
 }
+/** Whether a phone is signed in to a HarnessDesk account, by its own word. */
+export type PhoneAccountState = 'signedIn' | 'signedOut'
+export const PHONE_ACCOUNT_STATES = ['signedIn', 'signedOut'] as const satisfies readonly PhoneAccountState[]
 
 /**
  * `phone/alerts/read`: whether this computer can alert this phone, and by which way. While the app is open and
@@ -238,6 +249,7 @@ export const PHONE_ALERTS_SAID: Readonly<Record<PhoneAlertsReason | 'yes' | 'unc
   'no-account': 'This computer can tell this phone that something waits on you only while the app is open. For notifications while it is closed, sign in to a HarnessDesk account on the computer and on this phone.',
   'not-reachable': 'This computer can tell this phone that something waits on you only while the app is open. For notifications while it is closed, turn on Reachable from your phone in Settings › Mobile on the computer.',
   'not-linked': 'This computer can tell this phone that something waits on you only while the app is open. For notifications while it is closed, sign in on this phone with the account the computer uses.',
+  'signed-in-not-linked': 'This computer can tell this phone that something waits on you only while the app is open. For notifications while it is closed, show a new code in Settings › Mobile on the computer and scan it with this phone, signed in to the account the computer uses.',
   'no-push-key': 'This computer can tell this phone that something waits on you only while the app is open. For notifications while it is closed, remove this phone on the computer and pair it again, which gives it a new notification key.',
   'not-allowed': 'This computer can tell this phone that something waits on you only while the app is open. For notifications while it is closed, allow notifications for the app on this phone.',
   'not-registered': 'This computer can tell this phone that something waits on you only while the app is open, because this phone has not registered for notifications with your account yet. Opening the app while it is online tries again.',

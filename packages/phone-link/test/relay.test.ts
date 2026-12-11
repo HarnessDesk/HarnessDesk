@@ -120,6 +120,59 @@ describe('the relay link', () => {
     again.close()
   })
 
+  // What a new account link lets a phone do through the relay. The account links a phone to this desk when it redeems
+  // the invite inside a pairing code; the link is a route only. Signing in needs a key this desk holds from an earlier
+  // Allow this phone?, and a key it does not hold has to show the code's secret and wait for the person's answer.
+  test('a phone the account links but this desk never paired cannot sign in with its key alone, and adds no phone', async () => {
+    startLink()
+    await until(() => link!.state === 'connected', 'connected')
+    const stranger = await PhoneSim.create()
+    await stranger.connect(`${relay.url}/v1/phone/${DESK}`, service.deskPub, { authorization: `Bearer ${await relay.ticketFor(stranger)}` })
+    await stranger.auth()
+    assert.equal((await stranger.next(m => m.t === 'error')).code, CloseCode.UNAUTHORIZED)
+    assert.equal(service.pending().length, 0)
+    assert.equal(service.devices().length, 0)
+  })
+
+  test('a phone this desk never paired that shows a valid code waits for Allow this phone?, and a no adds no phone', async () => {
+    startLink()
+    await until(() => link!.state === 'connected', 'connected')
+    const code = service.createPairingCode()
+    const phone = await PhoneSim.fromCode(code.url)
+    await phone.connect(`${relay.url}/v1/phone/${DESK}`, phone.offer!.deskPub, { authorization: `Bearer ${await relay.ticketFor(phone)}` })
+    await phone.enroll(phone.offer!.enroll, 'Jane’s phone')
+    await until(() => service.pending().length > 0, 'the phone to wait for the person')
+    assert.equal(service.devices().length, 0, 'nothing is paired while the person has not answered')
+    assert.ok(service.deny(service.pending()[0]!.id))
+    assert.equal((await phone.next(m => m.t === 'error')).code, CloseCode.UNAUTHORIZED)
+    assert.equal(service.devices().length, 0)
+  })
+
+  test('a phone this desk still holds from an earlier Allow signs in again under a new account link without being asked', async () => {
+    startLink()
+    await until(() => link!.state === 'connected', 'connected')
+    const first = await pairThroughRelay()
+    first.close()
+    await until(() => service.routeOf(first.id) === null, 'the phone to leave')
+    // A new code, as after this desk signed in to the account again: the phone redeems its invite for a new link, then
+    // signs in with the key it was allowed with. The code itself is not spent, and nobody is asked.
+    const code = service.createPairingCode()
+    const again = await PhoneSim.create(first.key)
+    await again.connect(`${relay.url}/v1/phone/${DESK}`, service.deskPub, { authorization: `Bearer ${await relay.ticketFor(again)}` })
+    await again.auth()
+    await again.next(m => m.t === 'auth.ok')
+    assert.equal(service.pending().length, 0)
+    assert.equal(service.usedCodes().includes(code.id), false)
+    assert.equal(service.devices().length, 1)
+    // Removed on the desk, the same key is refused: only a new code and a new Allow bring it back.
+    again.close()
+    await service.revoke(first.id)
+    const removed = await PhoneSim.create(first.key)
+    await removed.connect(`${relay.url}/v1/phone/${DESK}`, service.deskPub, { authorization: `Bearer ${await relay.ticketFor(removed)}` })
+    await removed.auth()
+    assert.equal((await removed.next(m => m.t === 'error')).code, CloseCode.REVOKED)
+  })
+
   test('a key other than the one the account linked is refused, and the pairing code is left for the right phone', async () => {
     startLink()
     await until(() => link!.state === 'connected', 'connected')
