@@ -180,7 +180,7 @@ it('asks the host which limits it holds when it announced none, and offers to li
 })
 
 it('offers nothing for a conversation the host will not limit, or cannot say about', async () => {
-  const refused = view({ editable: false, folders: undefined, reason: 'This desk did not open this conversation in a folder, so it has no folder to limit it to.' })
+  const refused = view({ editable: false, folders: undefined, reason: 'This desk did not open this conversation in a folder, so it has no folder to limit it to. Start a new conversation in a project folder to limit it.' })
   expect((await mount(undefined, { asked: refused })).box.querySelector('[data-slot="tool-fold"]')).toBeNull()
   expect((await mount(undefined, { asked: null })).box.querySelector('[data-slot="tool-fold"]')).toBeNull()
 })
@@ -328,7 +328,7 @@ it('does not say what switching a folder off does where no folder can be switche
 })
 
 it('says on hover, not as another line, why nothing can be changed where the host has a reason', async () => {
-  const reason = 'This desk did not open this conversation in a folder, so it has no folder to limit it to.'
+  const reason = 'This desk did not open this conversation in a folder, so it has no folder to limit it to. Start a new conversation in a project folder to limit it.'
   const { open, box, rowOf } = await mount(view({ grant: { ...NO_LIMITS, write: ['/w'] }, source: 'carried', editable: false, folders: undefined, reason }))
   await open()
   for (const name of ['Limit what this conversation may change', 'Can change files in /w', 'Desk tools read only these folders']) {

@@ -1,7 +1,10 @@
 import type { GrantView, RuntimeId, Session, SessionId, SessionSettings } from '@harnessdesk/protocol'
 
-/** What a window is told of a conversation the host has no folder for: every limit a person sets is a list of folders it may change, and there is none to choose from. */
-export const NO_WORK_FOLDER = 'This desk did not open this conversation in a folder, so it has no folder to limit it to.'
+/**
+ * What a window is told of a conversation the host has no folder for, and what a set that names a folder is refused with: every limit a
+ * person sets is a list of folders it may change, and there is none to choose from. It says how to have one.
+ */
+export const NO_WORK_FOLDER = 'This desk did not open this conversation in a folder, so it has no folder to limit it to. Start a new conversation in a project folder to limit it.'
 
 /** Settings with the host's grant laid over them, and nobody else's: an agent or a window cannot set or drop it. */
 export const grantedSettings = (settings: SessionSettings, view: GrantView | null): SessionSettings => {

@@ -125,7 +125,7 @@ describe('the folders are the host\'s', () => {
 })
 
 describe('where nothing can be changed', () => {
-  const reason = 'This desk did not open this conversation in a folder, so it has no folder to limit it to.'
+  const reason = 'This desk did not open this conversation in a folder, so it has no folder to limit it to. Start a new conversation in a project folder to limit it.'
 
   it('says no consequence for switching a folder off, since none can be switched', () => {
     const model = accessModel(view({ grant: { ...NO_LIMITS, write: ['/w'] }, source: 'seat', editable: false, folders: undefined }), control, names)

@@ -213,6 +213,10 @@ test('what a reopening is told of the folders it may change: the list a person s
 })
 
 const narrowed: CapabilityGrant = { ...NO_LIMITS, level: 'edit', write: ['/w'] }
+/** What a person is told when limits that name a folder are asked of a conversation the desk has no folder for: pinned as written. */
+const NO_WORK_FOLDER_SENTENCE = 'This desk did not open this conversation in a folder, so it has no folder to limit it to. Start a new conversation in a project folder to limit it.'
+/** A rejection that says the desk has no folder for the conversation, in those words: a set that names a folder is that, and not "outside the folders it works in". */
+const noFolder = (error: unknown): boolean => error instanceof Error && error.message === NO_WORK_FOLDER_SENTENCE
 /** A Seat no Agent holds, as a flow's runtime Seat is on the ledger; `over` is what a line can carry beyond that. */
 const ledgerSeat = (id: string, over: Record<string, unknown> = {}) => ({
   type: 'seat' as const,
@@ -664,10 +668,14 @@ test('a conversation the desk has no record of opening takes no grant that names
   const id = sessionId('announced-unrecorded')
   await restated(h, id, work)
   const at = { runtime: FAKE_RUNTIME_ID, sessionId: id }
-  await assert.rejects(h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, level: 'edit', write: [work] } }), /Choose folders this conversation works in/)
+  // Told that there is no folder, and how to have one: not that the folder it chose is outside folders it was never given (final review T3d).
+  await assert.rejects(h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, level: 'edit', write: [work] } }), noFolder)
   const view = await h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, level: 'read' } })
   assert.equal(view.source, 'person', 'a limit that names no folder needs none')
   assert.equal(view.grant?.level, 'read')
+  // A list that names no folder is not outside any, and is what a person's last switch off makes: it stands where there is no folder.
+  const nowhere = await h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, write: [] } })
+  assert.deepEqual(nowhere.grant?.write, [], 'a list of no folder is no folder outside the ones it works in')
 })
 
 for (const [coordinates, flavor] of [[true, 'an agent that coordinates its reopenings'], [false, 'an agent that does not']] as const) {
@@ -740,7 +748,7 @@ test('the folder a conversation was opened again in is held for this run of the 
   // Held in memory only: nothing the desk wrote down says where it was opened, and what its agent says is no record of that,
   // not even when it says the folder the conversation really was opened in.
   await restated(second, opened.id, work)
-  await assert.rejects(set(second)(work), /Choose folders this conversation works in/)
+  await assert.rejects(set(second)(work), noFolder)
   await second.host.call('session/close', { runtime: FAKE_RUNTIME_ID, sessionId: opened.id })
   await second.host.call('session/resume', { runtime: FAKE_RUNTIME_ID, sessionId: opened.id, options: { cwd: work } })
   assert.deepEqual((await set(second)(work)).grant?.write, [work], 'handed its folder again, the desk holds it again')
@@ -788,8 +796,8 @@ test('a conversation its agent put in another folder than the one the host asked
   t.after(() => stop(h))
   const chat = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
   const set = (...write: string[]) => h.host.call('session/grant/set', { runtime: FAKE_RUNTIME_ID, sessionId: chat.id, grant: { ...NO_LIMITS, write } })
-  await assert.rejects(set(work), /Choose folders this conversation works in/)
-  await assert.rejects(set(placed), /Choose folders this conversation works in/)
+  await assert.rejects(set(work), noFolder)
+  await assert.rejects(set(placed), noFolder)
 })
 
 test('a folder a caller asked for by a relative path is no folder the conversation works in', async (t) => {

@@ -10756,6 +10756,9 @@ export class Host {
   async #realGrant(grant: CapabilityGrant, record: SessionRecord): Promise<CapabilityGrant> {
     if (grant.write === 'any') return grant
     const works = await this.#workFolders(record)
+    // A list that names a folder, for a conversation that works in none: nothing it names can be one of them, and "outside the
+    // folders it works in" would say there are some. A list that names none needs none.
+    if (works.length === 0 && grant.write.length > 0) throw new Error(NO_WORK_FOLDER)
     const real = await Promise.all(grant.write.map(async (path) => {
       // Before the disk is asked: `realpath` reads a relative path against the host's own working folder, which names a
       // folder nobody chose, and a different one wherever the host was started.

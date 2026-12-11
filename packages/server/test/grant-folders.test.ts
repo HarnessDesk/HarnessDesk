@@ -14,7 +14,7 @@ import { tempDir } from './scratch.js'
  * real paths a stored list is made of, and never what its agent says of itself: the list a person chooses from and the list the host
  * stores must be spelled the same way, or a window cannot tell which of the folders it shows are on.
  */
-const NO_FOLDER = 'This desk did not open this conversation in a folder, so it has no folder to limit it to.'
+const NO_FOLDER = 'This desk did not open this conversation in a folder, so it has no folder to limit it to. Start a new conversation in a project folder to limit it.'
 
 /** A conversation opened in `cwd`, asked to work in `asked` as well, with the views the host gives of it. */
 const open = async (t: TestContext, folders: { readonly cwd: string; readonly asked?: readonly string[] }) => {

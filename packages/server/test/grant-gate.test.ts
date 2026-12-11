@@ -53,9 +53,15 @@ test('a call with no folder of its own is judged at the conversation folder, and
   assert.deepEqual(await port({ grantOf: () => granted(inW) }).gate.admit({ tool: 'git_commit', needs: 'edit', scope: at() }), { admitted: false, refusal: noFolderRefusal })
 })
 
+test('a call outside the folders a conversation was given is told whose folder it is and how to allow it: the tool runs in a folder, which is not always the one the person listed (final review T6)', () => {
+  // Pinned as written: in a project of several repositories a tool that runs at the project root is refused for a list of one member, and a person reading "the folders it was given" cannot tell which folder was meant.
+  assert.equal(writeScopeRefusal, 'Edit refused: this tool runs in a folder this conversation was not given, and it may change files only in the folders it was given. Add the folder in Access to allow it.')
+  assert.equal(readScopeRefusal, 'Read refused: this tool runs in a folder this conversation was not given, and it may read only in the folders it was given. Add the folder in Access to allow it.')
+})
+
 test('a call that runs in no folder the desk can name is told so, in words of its own: not that it chose a folder it was not given', async () => {
   // Pinned as written: a person reads this when a project has gone, and it must say where the trouble is.
-  assert.equal(noFolderRefusal, 'No project folder is open for this conversation, so this tool cannot run under its access limits.')
+  assert.equal(noFolderRefusal, 'No project folder is open for this conversation, so this tool cannot run under its access limits. Start a conversation in a project folder, or clear this one\'s limits in Access.')
   assert.notEqual(noFolderRefusal, writeScopeRefusal)
   assert.notEqual(noFolderRefusal, readScopeRefusal)
   // An edit, a read under a read scope, and a publish: each with no folder is refused for that, and the conversation is told it as well.

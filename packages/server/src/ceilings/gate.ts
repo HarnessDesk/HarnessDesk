@@ -97,9 +97,11 @@ export const unresolvedDelegationRefusal = 'Delegated tool call refused: its roo
 
 /** How long a helper that is not yet placed is waited for: the bound a hold of limits waits on its agent for, one constant for both. */
 export const PLACEMENT_WAIT_MS = HOLD_WAIT_MS
-export const writeScopeRefusal = 'Edit refused: this conversation may change files only in the folders it was given.'
-export const readScopeRefusal = 'Read refused: this conversation may read only in the folders it was given.'
-export const noFolderRefusal = 'No project folder is open for this conversation, so this tool cannot run under its access limits.'
+// A refusal for a folder says whose folder it is, since it is the folder the tool runs in and not always the one a person listed (in a
+// project of several repositories a tool runs at the project root), and how to allow it. A call that runs in no folder says how to have one.
+export const writeScopeRefusal = 'Edit refused: this tool runs in a folder this conversation was not given, and it may change files only in the folders it was given. Add the folder in Access to allow it.'
+export const readScopeRefusal = 'Read refused: this tool runs in a folder this conversation was not given, and it may read only in the folders it was given. Add the folder in Access to allow it.'
+export const noFolderRefusal = 'No project folder is open for this conversation, so this tool cannot run under its access limits. Start a conversation in a project folder, or clear this one\'s limits in Access.'
 export const notPlacedRefusal = 'Refused: this helper is not yet placed under its conversation, so the desk cannot tell what it may do. Try again in a moment.'
 export const CARRIED_SUFFIX = ' Clear the limits in Access to do this from this copy.'
 
