@@ -10630,9 +10630,13 @@ export class Host {
     const mine = resolution.kind === 'none' || resolution.source === 'person' || resolution.source === 'carried'
     // A person limits a conversation to folders it works in, so one the host has no folder for has nothing to offer, and the
     // window is told why. What is offered is read as `#workFolders` reads it: the folders the host gave it, never what its agent says.
+    // Limits it already stores may be lifted whatever folders it has, since a clear names none: a conversation held to limits it has no
+    // folder for, a helper that was left a deleted conversation's, is offered the clear and nothing to choose from.
     const works = typeof found === 'string' || !mine ? null : this.#workFoldersNow(found)
-    const editable = works !== null && works.length > 0
-    const choice = works === null ? {} : editable ? { folders: works } : { reason: NO_WORK_FOLDER }
+    const choosable = works !== null && works.length > 0
+    const clearable = works !== null && resolution.kind === 'grant'
+    const editable = choosable || clearable
+    const choice = works === null ? {} : choosable ? { folders: works } : clearable ? { folders: [] } : { reason: NO_WORK_FOLDER }
     if (resolution.kind === 'none') return { grant: null, source: 'none', editable, ...choice, pending: false, dims: {} }
     // A dimension is claimed only for the limit it was proved for: what a conversation above lowers or narrows, below what was
     // held, was never set on this agent, and is only asked. A hold was run for a conversation's own row, so it is claimed for what

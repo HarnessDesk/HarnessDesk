@@ -7937,12 +7937,15 @@ Open:
   cautious start and a move to another account of the agent do not treat them
   as widening. What a rule or a profile may allow has not been read in a
   sitting, so none is marked yet.
-- **A limit on a conversation with no folder cannot be cleared in Access.** A
-  conversation an agent announced that this desk did not open in a folder is not
-  offered changes, as there is no folder to limit it to, and that includes
-  clearing limits that were carried or stored for it. The switches show why on
-  hover. Letting a clear through is a one-line relaxation of the host's rule if
-  it is wanted.
+- **A conversation with no folder is offered the clear and nothing else.** A
+  conversation an agent announced that this desk did not open in a folder has no
+  folder to limit it to, so a person cannot set limits on it that name one. The
+  limits it already holds, carried from the conversation it was copied from or
+  stored before, may be cleared whatever folders it has, since a clear names none:
+  its view is editable with no folder to choose (the final review of this phase).
+  Where the limits it holds list folders, the window still shows a switch for each,
+  and the host answers a change of one with the no-folder sentence; the window
+  does not yet turn those switches off where it is offered no folder.
 - **A set leaves a mark that stays.** Setting a folder list marks the
   conversation as one a caller named folders for, as opening one with extra
   folders already did, and the mark is never removed: clearing the limits does

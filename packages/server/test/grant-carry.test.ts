@@ -656,8 +656,9 @@ test('a conversation limited before it said anything, which no transcript carrie
   assert.deepEqual([restored.source, restored.grant], ['person', limits])
   await to.host.call('session/resume', { runtime: FAKE_RUNTIME_ID, sessionId: chat.id })
   const opened = await viewOf(to, chat.id)
-  // Opened with no folder, on a desk that was never told where it works: held to what it was, and not offered for change.
-  assert.deepEqual([opened.source, opened.grant, opened.editable], ['person', limits, false], 'opened, it is held to what it was')
+  // Opened with no folder, on a desk that was never told where it works: held to what it was. It has no folder to choose from, but
+  // the limits it stores may be cleared all the same (the final review, M8).
+  assert.deepEqual([opened.source, opened.grant, opened.editable, opened.folders], ['person', limits, true, []], 'opened, it is held to what it was, and may have that cleared')
 })
 
 test('a conversation whose cached body was evicted, which no transcript carries either, comes back limited all the same', async (t) => {

@@ -34,7 +34,8 @@ export interface GrantView {
   readonly source: 'none' | GrantSource
   /**
    * Whether the person may change it here: a chat's own or carried row, never a Seat's, and only a conversation the host has a
-   * folder for, since every limit a person can set here is a list of the folders it may change.
+   * folder for, since every limit a person can set here is a list of the folders it may change. Limits a conversation already stores
+   * may be cleared whatever folders it has, since a clear names none: such a conversation is editable with no folder to choose.
    */
   readonly editable: boolean
   /** Why it cannot be changed, where the host has a sentence for it that a person can act on. Never set while `editable`. */
@@ -43,7 +44,7 @@ export interface GrantView {
    * The folders a person may choose to limit it to, as the real paths the host stores a list in: the folders the host itself gave the
    * conversation, a link followed, each once, the one it was opened in first. Never what its agent says it works in. A list that is
    * stored is read against these as they are spelled, and one of them that lies inside another is still its own entry. Set whenever
-   * `editable`, and only then.
+   * `editable`, and only then; empty where the limits it stores may be cleared and the host has no folder to offer.
    */
   readonly folders?: readonly string[]
   /** A helper not yet placed under the conversation that started it. */

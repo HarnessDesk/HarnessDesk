@@ -90,7 +90,7 @@ test('a folder its agent says it works in, and no one gave it, is not offered', 
   assert.deepEqual((await g.view()).folders, [work])
 })
 
-test('a conversation the desk has no folder for cannot be limited here, and says why; one that is limited says it too, and offers no folder', async (t) => {
+test('a conversation the desk has no folder for cannot be limited here, and says why; one that is limited may have its limits cleared, and offers no folder', async (t) => {
   const h = await start()
   t.after(() => stop(h))
   const work = await realpath(tempDir('grant-folders-none-'))
@@ -100,7 +100,12 @@ test('a conversation the desk has no folder for cannot be limited here, and says
   // A limit that names no folder is still one the host takes for it (`session/grant/set` does not need a folder for that).
   const limited = await h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, level: 'read' } })
   assert.equal(limited.source, 'person')
-  assert.deepEqual([limited.editable, limited.reason, limited.folders], [false, NO_FOLDER, undefined])
+  // What is stored for it may be cleared whatever folder it has (the final review): a clear names none. There is nothing to choose
+  // from, so no folder is offered, and a window is not told why a set cannot be made, which it cannot offer.
+  assert.deepEqual([limited.editable, limited.reason, limited.folders], [true, undefined, []])
+  assert.deepEqual(await h.host.call('session/grant', at), limited, 'as it is read')
+  // And it is cleared: the host takes what the view offered, and the conversation reads as one it will not limit again.
+  assert.deepEqual(await h.host.call('session/grant/set', { ...at, grant: null }), expected)
 })
 
 test('the limits a window is told of a conversation, in its settings and in what it is read, carry the same folders', async (t) => {
