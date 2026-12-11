@@ -45,6 +45,18 @@ it('keeps Account identity and desk lifecycle with one always available Mobile l
   expect(container.querySelector('[role="switch"]')).toBeNull()
   expect(button('Mobile settings').disabled).toBe(false)
 })
+// Account-mode check, 2026-12-11: an account with no name showed its address twice, and as its Display name.
+it('shows an account that has no name by its address once, and says no display name is set', () => {
+  mount({ ...account, account: { name: null, email: 'dev@example.com', pictureUrl: null } })
+  expect(container.textContent!.split('dev@example.com').length - 1).toBe(1)
+  const name = [...container.querySelectorAll('[data-slot="row"]')].find(row => row.textContent?.startsWith('Display name'))!
+  expect(name.textContent).toContain('Not set')
+})
+it('shows a named account by its name with the address under it, and the name as its display name', () => {
+  mount()
+  expect(container.textContent!.split('jane@example.com').length - 1).toBe(1)
+  expect(container.textContent!.split('Jane Doe').length - 1).toBe(2)
+})
 it('updates phone reachability through the host', async () => {
   const { setHarnessDeskReachable } = mount(account, false, true, 'off', true)
   await act(async () => container.querySelector<HTMLButtonElement>('[role="switch"]')!.click())
