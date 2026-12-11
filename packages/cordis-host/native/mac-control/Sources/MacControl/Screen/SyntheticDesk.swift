@@ -62,11 +62,13 @@ import MacControlCore
         guard bundleIds.contains(Self.bundleId), let png = SyntheticPattern.iconPNG() else { return [:] }
         return [Self.bundleId: png.base64EncodedString()]
     }
+    func isFilePanel(_ window: DeskWindow) -> Bool { false }
     func apps() -> [CatalogApp] { [CatalogApp(bundleId: Self.bundleId, name: Self.appName, running: true)] }
     func open(bundleId: String?, url: String?) async throws -> DeskWindow {
         if let bundleId {
             if policy.neverAllowed(bundleId) { throw ControlFailure(ScreenCode.appNotAllowed, "This app cannot be used from a phone.") }
             if bundleId.caseInsensitiveCompare("com.example.missing") == .orderedSame { throw ControlFailure(ScreenCode.appNotFound, "That app is not installed on this computer.") }
+            if bundleId.caseInsensitiveCompare("com.example.filepanel") == .orderedSame { throw ControlFailure(ScreenCode.fileChoice, "The app is waiting for a file to be chosen on this computer.") }
             if bundleId.caseInsensitiveCompare("com.example.nowindow") == .orderedSame { throw ControlFailure(ScreenCode.noWindow, "The app opened no window within ten seconds.") }
         }
         if frames[1] == nil { frames[1] = Window(frame: ScreenRect(x: 240, y: 120, width: 1280, height: 800), title: "Window 1") }

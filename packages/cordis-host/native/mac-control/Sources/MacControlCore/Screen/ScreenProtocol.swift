@@ -12,6 +12,9 @@ public enum ScreenCode {
     public static let appNotAllowed = "appNotAllowed"
     public static let appNotFound = "appNotFound"
     public static let noWindow = "noWindow"
+    /// The window the app has is its Open or Save panel, a browser of the person's folders: it is never streamed.
+    /// The app waits for a file to be chosen at the computer.
+    public static let fileChoice = "fileChoice"
     public static let busy = "busy"
     public static let windowGone = "windowGone"
     public static let noStream = "noStream"
@@ -31,6 +34,8 @@ public enum ScreenLimits {
     public static let pixelScale: ClosedRange<Double> = 1...4
     public static let textScale: ClosedRange<Double> = 0.5...2
     public static let eventsPerCall = 64
+    /// How many apps one `icons` call names: 64 icons stay well under the reply's size.
+    public static let iconsPerCall = 64
     public static let lookThrough = 16
     public static let eventsPerSecond = 240
     public static let textBytes: ClosedRange<Int> = 1...4096
@@ -137,6 +142,8 @@ public struct FitRecord: Equatable {
 public enum ScreenCommand: Equatable {
     case windows(icons: Bool)
     case apps
+    /// The icons of the apps named, for a list that shows apps with no window open. Never-allowed apps get none.
+    case icons([String])
     case start(StartTarget, viewport: ScreenViewport, fps: Int, bitrate: Int)
     case viewport(ScreenViewport)
     /// `lookThrough`: the window numbers of the desk's click-through indicator, as the host names them now.
@@ -357,6 +364,12 @@ public func parseScreenRequest(_ line: String) throws -> ScreenRequest {
         command = .windows(icons: try flag(object["icons"], default: false, "icons"))
     case "apps":
         command = .apps
+    case "icons":
+        guard let ids = object["bundleIds"] as? [Any], (1...ScreenLimits.iconsPerCall).contains(ids.count) else { throw bad("icons takes 1 to \(ScreenLimits.iconsPerCall) bundle ids.") }
+        command = .icons(try ids.map { value in
+            guard let id = value as? String, validBundleId(id) else { throw bad("Each bundle id is 1 to 255 letters, digits, dots and hyphens.") }
+            return id
+        })
     case "start":
         let hasWindow = object["window"] != nil, hasOpen = object["open"] != nil
         guard hasWindow != hasOpen else { throw bad("start takes exactly one of window and open.") }

@@ -46,6 +46,7 @@ const apps = config.apps ?? [
   { bundleId: 'com.apple.keychainaccess', name: 'Keychain Access', running: true },
   { bundleId: 'com.apple.TextEdit', name: 'TextEdit', running: false },
   { bundleId: 'com.example.NoWindow', name: 'No Window', running: false },
+  { bundleId: 'com.example.FilePanel', name: 'File Panel', running: false },
 ]
 const defaultBrowser = config.defaultBrowser ?? 'com.apple.Safari'
 const frameBytes = config.frameBytes ?? 512
@@ -175,6 +176,7 @@ const start = async (id, command) => {
     if (!app) return refuse(id, 'appNotFound', 'That app is not installed on this computer.')
     if (/keychain|harnessdesk|passwords|systempreferences/i.test(target)) return refuse(id, 'appNotAllowed', 'That app can never be used from a phone.')
     if (target === 'com.example.NoWindow') return refuse(id, 'noWindow', 'The app opened no window.')
+    if (target === 'com.example.FilePanel') return refuse(id, 'fileChoice', 'helper text that is never passed on')
     if (config.openDelayMs) await new Promise(resolve => setTimeout(resolve, config.openDelayMs))
     const existing = windows.find(x => x.bundleId === target)
     w = { id: nextWindow++, pid: existing?.pid ?? 600, app: existing?.app ?? app.name, bundleId: target, title: command.open.url ? 'Sign in' : (existing?.title ?? app.name), size: { width: 1000, height: 760 }, frontmost: true, fullScreen: false }
@@ -238,6 +240,8 @@ const handle = async command => {
   switch (op) {
     case 'windows': return reply(id, { windows: windows.map(windowView), ...(command.icons ? { icons: Object.fromEntries(windows.map(w => [w.bundleId, 'iVBORw0KGgo='])) } : {}) })
     case 'apps': return reply(id, { apps })
+    // Every app asked for but one with no icon to give, and one extra the host never asked for.
+    case 'icons': note('icons.ndjson', { bundleIds: command.bundleIds }); return reply(id, { icons: { ...Object.fromEntries((command.bundleIds ?? []).filter(one => one !== 'com.example.NoIcon').map(one => [one, 'iVBORw0KGgo='])), 'com.example.Unasked': 'iVBORw0KGgo=' } })
     case 'start': return start(id, command)
     case 'viewport': {
       if (!stream) return refuse(id, 'noStream', 'Nothing is streaming.')

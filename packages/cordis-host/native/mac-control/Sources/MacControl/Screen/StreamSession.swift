@@ -76,6 +76,8 @@ final class StreamFlag: @unchecked Sendable {
                 output.reply(request.id, reply)
             case .apps:
                 output.reply(request.id, ["apps": desk.apps().map(\.json)])
+            case .icons(let bundleIds):
+                output.reply(request.id, ["icons": desk.icons(bundleIds.filter { !policy.neverAllowed($0) })])
             case .start(let startTarget, let viewport, let fps, let bitrate):
                 try await start(request.id, startTarget, viewport: viewport, fps: fps, bitrate: bitrate)
             case .viewport(let viewport):
@@ -118,6 +120,8 @@ final class StreamFlag: @unchecked Sendable {
         switch startTarget {
         case .window(let windowId):
             guard let found = desk.window(windowId) else { throw ControlFailure(ScreenCode.windowGone, "That window is no longer open.") }
+            // An Open or Save panel is not in the list a phone picks from; a stale id that names one is refused the same way.
+            guard !desk.isFilePanel(found) else { throw ControlFailure(ScreenCode.fileChoice, "The app is waiting for a file to be chosen on this computer.") }
             window = found
         case .open(let bundleId, let url):
             window = try await desk.open(bundleId: bundleId, url: url)

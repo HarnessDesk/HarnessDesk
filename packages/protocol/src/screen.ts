@@ -21,6 +21,8 @@ export const SCREEN_LIMITS = Object.freeze({
   bundleIdChars: 255,
   urlBytes: 2048,
   apps: 500,
+  /** How many apps one `screen/icons` call names. */
+  iconsPerCall: 64,
   /** Stream ids and frame sequence numbers travel as u32. */
   u32: 0xffff_ffff,
 })
@@ -32,11 +34,13 @@ export const SCREEN_LIMITS = Object.freeze({
  * streamed app is in front where the input pointed (or the app could not be brought to the front for keys), so nothing
  * was sent; the session goes on. `inUse` answers it too: the person at the desk moved the real mouse, and the phone's
  * pointer input waits until it has been still for a moment. A phone older than either code reads it as a refusal it
- * does not know and carries on.
+ * does not know and carries on. `fileChoice` answers `screen/start`: the only window the app has is its Open or Save
+ * panel, a browser of the person's folders, which is never streamed; the app waits for a file to be chosen at the
+ * computer. A phone older than the code shows the sentence that comes with it.
  */
 export const SCREEN_ERROR_CODES = [
   'screenOff', 'permissions', 'locked', 'appNotAllowed', 'appNotFound', 'noWindow', 'busy', 'phoneBusy', 'windowGone', 'noStream', 'badInput', 'failed',
-  'covered', 'inUse',
+  'covered', 'inUse', 'fileChoice',
 ] as const
 export type ScreenErrorCode = typeof SCREEN_ERROR_CODES[number]
 
@@ -87,6 +91,11 @@ export interface ScreenWindowList {
   readonly windows: readonly ScreenWindow[]
   /** 64×64 PNGs, base64, keyed by bundle id. */
   readonly icons?: Readonly<Record<string, string>>
+}
+
+/** `screen/icons`: 64×64 PNGs, base64, keyed by the bundle ids asked for. An app with no icon to give has no entry. */
+export interface ScreenIcons {
+  readonly icons: Readonly<Record<string, string>>
 }
 
 export interface ScreenApp {
@@ -163,6 +172,8 @@ export type ScreenStartParams = ScreenCaller & { readonly viewport: ScreenViewpo
 export type ScreenStateParams = ScreenCaller
 export type ScreenWindowsParams = ScreenCaller & { readonly icons?: boolean }
 export type ScreenAppsParams = ScreenCaller
+/** The apps whose icons a list is about to draw: 1 to `SCREEN_LIMITS.iconsPerCall` bundle ids. */
+export type ScreenIconsParams = ScreenCaller & { readonly bundleIds: readonly string[] }
 export type ScreenViewportParams = ScreenCaller & { readonly stream: number; readonly viewport: ScreenViewport }
 export type ScreenInputParams = ScreenCaller & { readonly stream: number; readonly events: readonly ScreenInput[] }
 export type ScreenKeyframeParams = ScreenCaller & { readonly stream: number }

@@ -664,6 +664,20 @@ test('the stream follows the app’s key window, returns to the previous one, an
   assert.deepEqual((await r.lines('restores.ndjson'))[0].fits.map((fit: { window: number }) => fit.window).sort(), [11, 21], 'every fitted window goes back')
 })
 
+// Blind review, round 28: the apps list had no pictures to draw, so every app was a letter tile.
+test('icons: the apps a phone names get their icons, never a never-allowed app, and nothing the phone did not ask for', async t => {
+  const r = await rig(t)
+  const asked = ['com.apple.calculator', 'com.apple.TextEdit', 'com.example.NoIcon', 'com.1password.1password', 'app.harnessdesk.desktop', 'com.apple.calculator']
+  const { icons } = await r.screen.icons({ device: ref(), bundleIds: asked })
+  assert.deepEqual(Object.keys(icons).sort(), ['com.apple.TextEdit', 'com.apple.calculator'])
+  assert.equal(icons['com.apple.calculator'], 'iVBORw0KGgo=')
+  assert.deepEqual((await r.lines('icons.ndjson')).map(o => o.bundleIds), [['com.apple.calculator', 'com.apple.TextEdit', 'com.example.NoIcon']], 'the helper is asked once, for allowed apps, each once')
+  // Only never-allowed apps asked for: the helper is not asked at all.
+  assert.deepEqual(await r.screen.icons({ device: ref(), bundleIds: ['com.1password.1password'] }), { icons: {} })
+  assert.equal((await r.lines('ops.ndjson')).filter(o => o.op === 'icons').length, 1)
+  await assert.rejects(r.screen.icons({ device: ref(OTHER), bundleIds: ['com.apple.calculator'] }), code('screenOff'))
+})
+
 test('open: a link in the default browser, an app, and every refusal', async t => {
   const r = await rig(t, { config: { frameMs: 1000 } })
   const link = await r.start({ open: { url: 'https://accounts.example.com/sign-in?next=%2F' } })
@@ -673,6 +687,9 @@ test('open: a link in the default browser, an app, and every refusal', async t =
   await r.screen.stop({ device: ref(), stream: link.stream })
   await assert.rejects(r.start({ open: { bundleId: 'com.example.Missing' } }), code('appNotFound'))
   await assert.rejects(r.start({ open: { bundleId: 'com.example.NoWindow' } }), code('noWindow'))
+  // An app whose only window is its Open or Save panel: refused in the host's own sentence, which an older phone shows.
+  await assert.rejects(r.start({ open: { bundleId: 'com.example.FilePanel' } }), (error: Error & { wireCode?: string }) =>
+    error.wireCode === 'fileChoice' && error.message === 'That app is waiting for a file to be chosen on this computer. Choose one there, or open another app.')
   const asked = (await r.lines('ops.ndjson')).filter(o => o.op === 'start').length
   await assert.rejects(r.start({ open: { bundleId: 'com.apple.keychainaccess' } }), code('appNotAllowed'))
   await assert.rejects(r.start({ open: { bundleId: 'app.harnessdesk.desktop', url: 'https://example.com' } }), code('appNotAllowed'))

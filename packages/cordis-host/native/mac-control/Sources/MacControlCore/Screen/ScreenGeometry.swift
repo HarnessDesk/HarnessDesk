@@ -166,6 +166,16 @@ public func screenAppCatalog(running: [CatalogApp], installed: [CatalogApp], nev
     }
     return result
 }
+/// AppKit's own names for an app's Open and Save panels, as Accessibility reports a window's identifier.
+public func screenFilePanel(identifier: String?) -> Bool { identifier == "open-panel" || identifier == "save-panel" }
+/// Whether a menu command on ⌘N is the plain New that makes an empty document. A longer name is another command
+/// on the same key ("New from Clipboard" would put the clipboard's picture in a window), and that one is left alone.
+/// A name that ends in an ellipsis asks first (a template chooser), which is still a window of the app's own.
+public func screenPlainNewCommand(_ title: String) -> Bool {
+    let words = title.replacingOccurrences(of: "…", with: "").replacingOccurrences(of: "...", with: "")
+        .split(whereSeparator: { $0 == " " || $0 == "\u{00A0}" })
+    return words.count == 1
+}
 extension AppPolicy {
     /// The policy's blocked entries. The agent tiers (view-only, click-only) do
     /// not apply to the person on the phone.

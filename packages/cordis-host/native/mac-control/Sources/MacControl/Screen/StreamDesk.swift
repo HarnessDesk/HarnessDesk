@@ -58,6 +58,8 @@ struct CaptureTarget: Equatable {
     func appWindows(pid: Int32) -> [UInt32]
     func keyWindow(pid: Int32) -> UInt32?
     func icons(_ bundleIds: [String]) -> [String: String]
+    /// Whether the window is the app's Open or Save panel: a browser of the person's folders, never listed or streamed on its own.
+    func isFilePanel(_ window: DeskWindow) -> Bool
     func apps() -> [CatalogApp]
     func open(bundleId: String?, url: String?) async throws -> DeskWindow
 

@@ -120,7 +120,7 @@ export interface HostContext {
     openPermissionSettings(permission: import('@harnessdesk/protocol').ComputerPermission): Promise<void>
   }
   /** This computer's apps on a paired phone: the switch, the session and its flow; absent where no stream helper is wired in. */
-  readonly screen?: Pick<import('../phone-screen.js').PhoneScreen, 'state' | 'windows' | 'apps' | 'start' | 'viewport' | 'input' | 'keyframe' | 'stats' | 'stop' | 'setEnabled'>
+  readonly screen?: Pick<import('../phone-screen.js').PhoneScreen, 'state' | 'windows' | 'apps' | 'icons' | 'start' | 'viewport' | 'input' | 'keyframe' | 'stats' | 'stop' | 'setEnabled'>
   readonly simulator?: Pick<import('@harnessdesk/protocol').IosCapability, 'diagnose' | 'devices' | 'boot'> & {
     defaultDevice(): string | null
     /** A frame for the person's Simulator pane, from the same engine the agent's screenshots use. */

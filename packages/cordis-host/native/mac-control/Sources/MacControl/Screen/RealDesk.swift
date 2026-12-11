@@ -79,13 +79,57 @@ import MacControlCore
             return ScreenRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: bounds.height)
         }
     }
-    func windows() -> [DeskWindow] { listed().filter { !$0.denied }.map(\.window) }
+    /// What a phone picks from: every allowed window but an app's Open or Save panel, which browses the person's
+    /// folders and is not a window of the app's work. Each app with a window is asked once for its windows' names.
+    func windows() -> [DeskWindow] {
+        let allowed = listed().filter { !$0.denied }.map(\.window)
+        var panels: Set<UInt32> = []
+        for (pid, own) in Dictionary(grouping: allowed, by: \.pid) { panels.formUnion(filePanels(pid: pid, among: own) ?? []) }
+        return allowed.filter { !panels.contains($0.id) }
+    }
     /// Any eligible window, never-allowed ones included, so a start can say why it is refused.
     func window(_ id: UInt32) -> DeskWindow? { listed().first { $0.window.id == id }?.window }
     func appWindows(pid: Int32) -> [UInt32] { listed().filter { $0.window.pid == pid && !$0.denied }.map(\.window.id) }
     func restoreTarget(pid: Int32, window: UInt32) -> DeskWindow? {
         guard let found = self.window(window), found.pid == pid else { return nil }
         return found
+    }
+
+    /// The app's windows that are its Open or Save panel, by the identifier AppKit gives them; nil when the app
+    /// did not answer. A sheet on a document window is part of that window and is not one of these.
+    private func filePanels(pid: Int32, among windows: [DeskWindow]) -> Set<UInt32>? {
+        let root = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(root, watchTimeout)
+        guard let list = copy(root, kAXWindowsAttribute) as? [AXUIElement] else { return nil }
+        var found: Set<UInt32> = []
+        for element in list.prefix(64) {
+            AXUIElementSetMessagingTimeout(element, watchTimeout)
+            guard screenFilePanel(identifier: copy(element, "AXIdentifier") as? String),
+                  let id = match(element, among: windows, timeout: watchTimeout) else { continue }
+            found.insert(id)
+        }
+        return found
+    }
+    func isFilePanel(_ window: DeskWindow) -> Bool {
+        filePanels(pid: window.pid, among: listed().filter { $0.window.pid == window.pid }.map(\.window))?.contains(window.id) ?? false
+    }
+    /// Presses the app's plain New command (⌘N in its menus) so it makes an empty document. False when the app has
+    /// none, or it is disabled, or the command on that key is something else.
+    private func pressNew(pid: Int32) -> Bool {
+        let root = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(root, fitTimeout)
+        guard let bar = copy(root, kAXMenuBarAttribute), CFGetTypeID(bar) == AXUIElementGetTypeID(),
+              let titles = copy(unsafeBitCast(bar, to: AXUIElement.self), kAXChildrenAttribute) as? [AXUIElement] else { return false }
+        for title in titles.prefix(8) {
+            guard let menu = (copy(title, kAXChildrenAttribute) as? [AXUIElement])?.first else { continue }
+            for item in (copy(menu, kAXChildrenAttribute) as? [AXUIElement] ?? []).prefix(48) {
+                guard (copy(item, kAXMenuItemCmdCharAttribute) as? String)?.uppercased() == "N",
+                      (copy(item, kAXMenuItemCmdModifiersAttribute) as? Int) == 0 else { continue }
+                guard screenPlainNewCommand(copy(item, kAXTitleAttribute) as? String ?? ""), copy(item, kAXEnabledAttribute) as? Bool == true else { return false }
+                return AXUIElementPerformAction(item, kAXPressAction as CFString) == .success
+            }
+        }
+        return false
     }
 
     func keyWindow(pid: Int32) -> UInt32? {
@@ -212,7 +256,8 @@ import MacControlCore
             return CatalogApp(bundleId: bundleId, name: app.localizedName ?? bundleId, running: true)
         }
         var installed: [CatalogApp] = [], visited = 0
-        for folder in ["/Applications", NSHomeDirectory() + "/Applications"] {
+        // The system's own apps (Calculator, TextEdit, Preview and the rest, with Utilities) live in /System/Applications.
+        for folder in ["/Applications", "/System/Applications", NSHomeDirectory() + "/Applications"] {
             guard let enumerator = FileManager.default.enumerator(at: URL(fileURLWithPath: folder), includingPropertiesForKeys: nil,
                                                                   options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { continue }
             for case let url as URL in enumerator {
@@ -257,16 +302,30 @@ import MacControlCore
         // The app's first normal window, within ten seconds. A link may open a
         // new window in a running browser, so a window that was already there
         // is taken only once the app has had a moment to bring its own forward.
+        //
+        // An app with no document open may show only its Open panel (TextEdit does): a browser of the person's
+        // folders, which is never the window shown. The app's plain New command is pressed once, so it makes an empty
+        // document, and that window is taken. An app with no such command is waiting for a file to be chosen at the
+        // computer, and the start says so.
         let existing = Set(appWindows(pid: pid))
         let begin = ProcessInfo.processInfo.systemUptime
+        var askedNew = false, sawPanel = false
         while ProcessInfo.processInfo.systemUptime - begin < 10 {
-            let windows = appWindows(pid: pid)
+            let all = listed().filter { $0.window.pid == pid && !$0.denied }.map(\.window)
+            let panels = filePanels(pid: pid, among: all) ?? []
+            if !panels.isEmpty { sawPanel = true }
+            let windows = all.map(\.id).filter { !panels.contains($0) }
             let fresh = windows.filter { !existing.contains($0) }
             let settled = ProcessInfo.processInfo.systemUptime - begin > 0.8
             if let key = keyWindow(pid: pid), windows.contains(key), !existing.contains(key) || settled, let window = window(key) { return window }
             if let id = fresh.first ?? (settled ? windows.first : nil), let window = window(id) { return window }
+            if settled, windows.isEmpty, !panels.isEmpty, !askedNew {
+                askedNew = true
+                if !pressNew(pid: pid) { break }
+            }
             try await Task.sleep(nanoseconds: 100_000_000)
         }
+        if sawPanel { throw ControlFailure(ScreenCode.fileChoice, "The app is waiting for a file to be chosen on this computer.") }
         throw ControlFailure(ScreenCode.noWindow, "The app opened no window within ten seconds.")
     }
 

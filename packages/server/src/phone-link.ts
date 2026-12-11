@@ -110,6 +110,7 @@ export const PHONE_POLICY: PhonePolicy = {
     'screen/state': 'read',
     'screen/windows': 'screen',
     'screen/apps': 'screen',
+    'screen/icons': 'screen',
     'screen/start': 'screen',
     'screen/viewport': 'screen',
     'screen/input': 'screen',
@@ -200,7 +201,7 @@ const PHONE_DEVICE_METHODS = new Set([
   // The screen session belongs to the phone that started it, so every screen call says which phone is asking.
   // Disconnect names the phone that asks, so a phone can never remove another.
   'phone/unpair',
-  'screen/state', 'screen/windows', 'screen/apps', 'screen/start', 'screen/viewport', 'screen/input', 'screen/keyframe', 'screen/stats', 'screen/stop',
+  'screen/state', 'screen/windows', 'screen/apps', 'screen/icons', 'screen/start', 'screen/viewport', 'screen/input', 'screen/keyframe', 'screen/stats', 'screen/stop',
 ])
 const phoneDeviceRef = (device: Device) => ({
   id: `phone:${device.id.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 48)}`,

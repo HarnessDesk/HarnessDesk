@@ -544,7 +544,7 @@ test('a phone never gets screen by default: it reads the state, is refused the r
   try {
     assert.equal(PHONE_POLICY.defaultTiers.includes('screen'), false)
     assert.equal(PHONE_POLICY.methods['screen/state'], 'read')
-    for (const method of ['screen/windows', 'screen/apps', 'screen/start', 'screen/viewport', 'screen/input', 'screen/keyframe', 'screen/stats', 'screen/stop'])
+    for (const method of ['screen/windows', 'screen/apps', 'screen/icons', 'screen/start', 'screen/viewport', 'screen/input', 'screen/keyframe', 'screen/stats', 'screen/stop'])
       assert.equal(PHONE_POLICY.methods[method], 'screen', method)
     for (const method of ['screen/settings/update', 'phone/device/update']) assert.equal(PHONE_POLICY.methods[method], undefined, method)
     assert.equal(PHONE_POLICY.topics.screen, 'screen')

@@ -1060,4 +1060,25 @@ final class ScreenFocusTests: XCTestCase {
         let cut = ScreenFocus.of(role: "AXTextField", subrole: nil, frame: ScreenRect(x: 400, y: 980, width: 200, height: 40), area: area).rect
         XCTAssertEqual(cut, ScreenRect(x: 0.75, y: 0.975, width: 0.25, height: 0.025))
     }
+
+    // Blind review, round 28: the apps list drew letter tiles, and opening TextEdit showed its file panel.
+    func testIconsNamesOneToSixtyFourBundleIds() throws {
+        XCTAssertEqual(try parseScreenRequest(#"{"id":1,"op":"icons","bundleIds":["com.apple.calculator","com.apple.TextEdit"]}"#).command,
+                       .icons(["com.apple.calculator", "com.apple.TextEdit"]))
+        XCTAssertThrowsError(try parseScreenRequest(#"{"id":1,"op":"icons","bundleIds":[]}"#))
+        XCTAssertThrowsError(try parseScreenRequest(#"{"id":1,"op":"icons","bundleIds":["has space"]}"#))
+        XCTAssertThrowsError(try parseScreenRequest(#"{"id":1,"op":"icons"}"#))
+        let many = (0..<65).map { "\"com.example.app\($0)\"" }.joined(separator: ",")
+        XCTAssertThrowsError(try parseScreenRequest("{\"id\":1,\"op\":\"icons\",\"bundleIds\":[\(many)]}"))
+    }
+    func testAnOpenOrSavePanelIsToldByAppKitsOwnName() {
+        XCTAssertTrue(screenFilePanel(identifier: "open-panel"))
+        XCTAssertTrue(screenFilePanel(identifier: "save-panel"))
+        XCTAssertFalse(screenFilePanel(identifier: nil))
+        XCTAssertFalse(screenFilePanel(identifier: "_NS:8"))
+    }
+    func testOnlyThePlainNewCommandIsPressedForAnEmptyDocument() {
+        for plain in ["New", "New…", "New...", "Neu", "Nouveau", "新建"] { XCTAssertTrue(screenPlainNewCommand(plain), plain) }
+        for other in ["New from Clipboard", "New Window", "New Remote Connection…", "", "…"] { XCTAssertFalse(screenPlainNewCommand(other), other) }
+    }
 }

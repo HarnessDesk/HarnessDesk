@@ -3360,6 +3360,7 @@ export interface HostMethods {
   'screen/state': { params: import('./screen.js').ScreenStateParams; result: import('./screen.js').ScreenState }
   'screen/windows': { params: import('./screen.js').ScreenWindowsParams; result: import('./screen.js').ScreenWindowList }
   'screen/apps': { params: import('./screen.js').ScreenAppsParams; result: { readonly apps: readonly import('./screen.js').ScreenApp[] } }
+  'screen/icons': { params: import('./screen.js').ScreenIconsParams; result: import('./screen.js').ScreenIcons }
   'screen/start': { params: import('./screen.js').ScreenStartParams; result: import('./screen.js').ScreenStarted }
   'screen/viewport': { params: import('./screen.js').ScreenViewportParams; result: { readonly size: import('./screen.js').ScreenSize; readonly pixels: import('./screen.js').ScreenSize } }
   'screen/input': { params: import('./screen.js').ScreenInputParams; result: Record<string, never> }

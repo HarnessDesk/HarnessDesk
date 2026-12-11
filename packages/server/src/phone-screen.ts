@@ -4,7 +4,7 @@ import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { ComputerBusyError, computerNeverAllowed, ScreenHelperError, type ComputerControl, type ScreenStream, type ScreenStreams } from '@harnessdesk/cordis-host'
 import {
-  SCREEN_ERROR_CODES, SCREEN_LIMITS, type ComputerPermissions, type LeadDeviceRef, type PhoneTier, type ScreenApp, type ScreenAppsParams,
+  SCREEN_ERROR_CODES, SCREEN_LIMITS, type ComputerPermissions, type LeadDeviceRef, type PhoneTier, type ScreenApp, type ScreenAppsParams, type ScreenIcons, type ScreenIconsParams,
   type ScreenEndedReason, type ScreenErrorCode, type ScreenEvent, type ScreenInputParams, type ScreenKeyframeParams, type ScreenRect, type ScreenSize,
   type ScreenStartParams, type ScreenStarted, type ScreenState, type ScreenStateParams, type ScreenStatsParams, type ScreenStopParams,
   type ScreenViewport, type ScreenViewportParams, type ScreenWindow, type ScreenWindowList, type ScreenWindowsParams,
@@ -90,6 +90,7 @@ const SENTENCES: Record<ScreenErrorCode, string> = {
   failed: 'Something went wrong on this computer.',
   covered: 'Something else is in front of that on this computer.',
   inUse: 'Someone is using the mouse at this computer.',
+  fileChoice: 'That app is waiting for a file to be chosen on this computer. Choose one there, or open another app.',
 }
 const screenError = (code: ScreenErrorCode, message = SENTENCES[code]) => Object.assign(new Error(message), { wireCode: code })
 const isCode = (code: string): code is ScreenErrorCode => (SCREEN_ERROR_CODES as readonly string[]).includes(code)
@@ -404,6 +405,25 @@ export class PhoneScreen {
     })
     // Running apps first, each group in the helper's order.
     return { apps: [...apps.filter(a => a.running), ...apps.filter(a => !a.running)].slice(0, SCREEN_LIMITS.apps) }
+  }
+
+  /**
+   * The icons of the apps a list is about to draw. `screen/apps` names up to 500 apps and carries no pictures: a
+   * phone asks for the ones its rows show, a screenful at a time. A never-allowed app has no icon here, as it has
+   * no row; only an icon asked for, of the size and alphabet a PNG in base64 has, is passed on.
+   */
+  async icons(params: ScreenIconsParams): Promise<ScreenIcons> {
+    this.#phone(params.device)
+    await this.#ready()
+    const asked = [...new Set(params.bundleIds)].filter(id => computerNeverAllowed(id) === null)
+    if (asked.length === 0) return { icons: {} }
+    const given = record((await this.#once('icons', { bundleIds: asked })).icons)
+    const icons: Record<string, string> = {}
+    if (given) for (const id of asked) {
+      const icon = given[id]
+      if (typeof icon === 'string' && icon.length <= 64 * 1024 && /^[A-Za-z0-9+/=]+$/.test(icon)) icons[id] = icon
+    }
+    return { icons }
   }
 
   async start(params: ScreenStartParams): Promise<ScreenStarted> {

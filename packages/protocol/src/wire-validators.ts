@@ -1205,6 +1205,11 @@ export const screenBundleId: Validator<string> = (value, path = '') => {
     throw new ValidationError(path, `expected a bundle id of 1 to ${SCREEN_LIMITS.bundleIdChars} letters, digits, dots and hyphens`)
   return value
 }
+/** The apps one `screen/icons` call names: 1 to 64 bundle ids. */
+const screenBundleIds: Validator<string[]> = (value, path = '') => {
+  if (!Array.isArray(value) || value.length < 1 || value.length > SCREEN_LIMITS.iconsPerCall) throw new ValidationError(path, `expected 1 to ${SCREEN_LIMITS.iconsPerCall} bundle ids`)
+  return value.map((entry, index) => screenBundleId(entry, `${path}[${index}]`))
+}
 /** An http or https link with no spaces or control characters, at most 2,048 UTF-8 bytes. */
 export const screenUrl: Validator<string> = (value, path = '') => {
   const refuse = () => new ValidationError(path, `expected an http or https link of at most ${SCREEN_LIMITS.urlBytes} UTF-8 bytes, with no spaces`)
@@ -2008,6 +2013,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'screen/state': phoneShape(screenCaller),
   'screen/windows': phoneShape({ ...screenCaller, icons: optional(isBoolean) }),
   'screen/apps': phoneShape(screenCaller),
+  'screen/icons': phoneShape({ ...screenCaller, bundleIds: screenBundleIds }),
   'screen/start': screenStart,
   'screen/viewport': phoneShape({ ...screenCaller, stream: screenId, viewport: screenViewport }),
   'screen/input': phoneShape({ ...screenCaller, stream: screenId, events: screenEvents }),

@@ -17,6 +17,7 @@ export const screenMethods = {
   'screen/state': async (ctx, params) => ctx.screen ? ctx.screen.state(params) : UNAVAILABLE,
   'screen/windows': (ctx, params) => screen(ctx).windows(params),
   'screen/apps': (ctx, params) => screen(ctx).apps(params),
+  'screen/icons': (ctx, params) => screen(ctx).icons(params),
   'screen/start': (ctx, params) => screen(ctx).start(params),
   'screen/viewport': (ctx, params) => screen(ctx).viewport(params),
   'screen/input': (ctx, params) => screen(ctx).input(params),
