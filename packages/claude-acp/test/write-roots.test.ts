@@ -26,26 +26,26 @@ const roots = async () => {
 test('edits inside the list pass; outside it, or by a path that does not start at the top of the file system, are denied', async () => {
   const { base, w } = await roots()
   for (const tool of ['Write', 'Edit', 'MultiEdit']) {
-    assert.equal(writeRootsDecision(tool, { file_path: join(w, 'src', 'a.ts') }, [w], w), undefined, tool)
-    assert.equal(writeRootsDecision(tool, { file_path: join(base, 'other.ts') }, [w], w)?.permissionDecision, 'deny', tool)
+    assert.equal(writeRootsDecision(tool, { file_path: join(w, 'src', 'a.ts') }, [w]), undefined, tool)
+    assert.equal(writeRootsDecision(tool, { file_path: join(base, 'other.ts') }, [w])?.permissionDecision, 'deny', tool)
   }
   // The brief let `src/new.ts` through as a file in the folder the conversation was opened in. Fix round 1 (M2): a `cd` moves the
   // agent's own working folder, so a name that is not a full path is no longer judged from the one the conversation was opened in.
-  assert.equal(writeRootsDecision('Edit', { file_path: 'src/new.ts' }, [w], w)?.permissionDecision, 'deny')
-  assert.equal(writeRootsDecision('Edit', { file_path: '../other.ts' }, [w], w)?.permissionDecision, 'deny')
-  assert.equal(writeRootsDecision('NotebookEdit', { notebook_path: join(base, 'n.ipynb') }, [w], w)?.permissionDecision, 'deny')
-  assert.equal(writeRootsDecision('Edit', {}, [w], w)?.permissionDecision, 'deny', 'no path is not a path inside')
+  assert.equal(writeRootsDecision('Edit', { file_path: 'src/new.ts' }, [w])?.permissionDecision, 'deny')
+  assert.equal(writeRootsDecision('Edit', { file_path: '../other.ts' }, [w])?.permissionDecision, 'deny')
+  assert.equal(writeRootsDecision('NotebookEdit', { notebook_path: join(base, 'n.ipynb') }, [w])?.permissionDecision, 'deny')
+  assert.equal(writeRootsDecision('Edit', {}, [w])?.permissionDecision, 'deny', 'no path is not a path inside')
 })
 
 test('Bash is asked, except the read-only allowlist (R2-8); other MCP servers are denied; reads pass', async () => {
   const { w } = await roots()
-  assert.equal(writeRootsDecision('Bash', { command: 'npm test' }, [w], w)?.permissionDecision, 'ask')
-  assert.equal(writeRootsDecision('Bash', { command: 'echo hi > x' }, [w], w)?.permissionDecision, 'ask')
-  assert.equal(writeRootsDecision('Bash', { command: 'git status' }, [w], w), undefined)
-  assert.equal(writeRootsDecision('Bash', { command: 'ls src' }, [w], w), undefined)
-  assert.equal(writeRootsDecision('mcp__other__write', {}, [w], w)?.permissionDecision, 'deny')
-  assert.equal(writeRootsDecision('mcp__harnessdesk__pr_create', {}, [w], w), undefined, 'desk tools are judged by the desk gate (Task 6)')
-  for (const tool of ['Read', 'Grep', 'Glob']) assert.equal(writeRootsDecision(tool, { file_path: '/etc/hosts' }, [w], w), undefined, tool)
+  assert.equal(writeRootsDecision('Bash', { command: 'npm test' }, [w])?.permissionDecision, 'ask')
+  assert.equal(writeRootsDecision('Bash', { command: 'echo hi > x' }, [w])?.permissionDecision, 'ask')
+  assert.equal(writeRootsDecision('Bash', { command: 'git status' }, [w]), undefined)
+  assert.equal(writeRootsDecision('Bash', { command: 'ls src' }, [w]), undefined)
+  assert.equal(writeRootsDecision('mcp__other__write', {}, [w])?.permissionDecision, 'deny')
+  assert.equal(writeRootsDecision('mcp__harnessdesk__pr_create', {}, [w]), undefined, 'desk tools are judged by the desk gate (Task 6)')
+  for (const tool of ['Read', 'Grep', 'Glob']) assert.equal(writeRootsDecision(tool, { file_path: '/etc/hosts' }, [w]), undefined, tool)
 })
 
 test('the list rides in _meta, turns helpers off, adds the guard, and is echoed', async () => {
@@ -86,7 +86,7 @@ test('the list is read only as a whole: an empty list, a mixed list, a list that
 
 test('the hook answers a PreToolUse call with the decision, or with nothing', async () => {
   const { base, w } = await roots()
-  const hook = writeRootsHook([w], w) as unknown as Hook
+  const hook = writeRootsHook([w]) as unknown as Hook
   assert.deepEqual(await hook({ tool_name: 'Read', tool_input: { file_path: join(base, 'x') } }), {})
   assert.deepEqual(await hook({ tool_name: 'Write', tool_input: { file_path: join(w, 'a.ts') } }), {})
   const denied = await hook({ tool_name: 'Write', tool_input: { file_path: join(base, 'x') } })
@@ -129,8 +129,8 @@ test('the guard and the helpers turned off take nothing else from the options: w
 
 test('every tool that only looks, or keeps the agent\'s own notes, is let through, and a tool nobody named is put to the person', async () => {
   const { w } = await roots()
-  for (const tool of ['Read', 'Grep', 'Glob', 'LS', 'WebFetch', 'WebSearch', 'TodoWrite', 'TaskStop', 'ExitPlanMode']) assert.equal(writeRootsDecision(tool, {}, [w], w), undefined, tool)
-  assert.equal(writeRootsDecision('SomeNewTool', {}, [w], w)?.permissionDecision, 'ask')
+  for (const tool of ['Read', 'Grep', 'Glob', 'LS', 'WebFetch', 'WebSearch', 'TodoWrite', 'TaskStop', 'ExitPlanMode']) assert.equal(writeRootsDecision(tool, {}, [w]), undefined, tool)
+  assert.equal(writeRootsDecision('SomeNewTool', {}, [w])?.permissionDecision, 'ask')
 })
 
 test('a list of several folders lets an edit inside any one of them through, and an edit inside none is refused', async () => {
@@ -139,9 +139,9 @@ test('a list of several folders lets an edit inside any one of them through, and
   await mkdir(other, { recursive: true })
   const list = [w, other]
   for (const tool of ['Write', 'Edit', 'MultiEdit']) {
-    assert.equal(writeRootsDecision(tool, { file_path: join(w, 'a.ts') }, list, w), undefined, `${tool} in the first`)
-    assert.equal(writeRootsDecision(tool, { file_path: join(other, 'b.ts') }, list, w), undefined, `${tool} in the second`)
-    assert.equal(writeRootsDecision(tool, { file_path: join(base, 'neither.ts') }, list, w)?.permissionDecision, 'deny', `${tool} in neither`)
+    assert.equal(writeRootsDecision(tool, { file_path: join(w, 'a.ts') }, list), undefined, `${tool} in the first`)
+    assert.equal(writeRootsDecision(tool, { file_path: join(other, 'b.ts') }, list), undefined, `${tool} in the second`)
+    assert.equal(writeRootsDecision(tool, { file_path: join(base, 'neither.ts') }, list)?.permissionDecision, 'deny', `${tool} in neither`)
   }
 })
 
@@ -149,12 +149,12 @@ test('each edit tool is read for the field it names its file by: a notebook for 
   const { base, w } = await roots()
   const inside = join(w, 'a')
   const outside = join(base, 'a')
-  assert.equal(writeRootsDecision('NotebookEdit', { notebook_path: join(w, 'n.ipynb') }, [w], w), undefined, 'a notebook inside the list')
-  assert.equal(writeRootsDecision('NotebookEdit', { file_path: inside, notebook_path: join(base, 'n.ipynb') }, [w], w)?.permissionDecision, 'deny', 'a notebook is where notebook_path says')
-  assert.equal(writeRootsDecision('NotebookEdit', { file_path: inside }, [w], w)?.permissionDecision, 'deny', 'and file_path names none')
+  assert.equal(writeRootsDecision('NotebookEdit', { notebook_path: join(w, 'n.ipynb') }, [w]), undefined, 'a notebook inside the list')
+  assert.equal(writeRootsDecision('NotebookEdit', { file_path: inside, notebook_path: join(base, 'n.ipynb') }, [w])?.permissionDecision, 'deny', 'a notebook is where notebook_path says')
+  assert.equal(writeRootsDecision('NotebookEdit', { file_path: inside }, [w])?.permissionDecision, 'deny', 'and file_path names none')
   for (const tool of ['Write', 'Edit', 'MultiEdit']) {
-    assert.equal(writeRootsDecision(tool, { file_path: outside, notebook_path: join(w, 'n.ipynb') }, [w], w)?.permissionDecision, 'deny', `${tool} is where file_path says`)
-    assert.equal(writeRootsDecision(tool, { notebook_path: join(w, 'n.ipynb') }, [w], w)?.permissionDecision, 'deny', `${tool}: notebook_path names none`)
+    assert.equal(writeRootsDecision(tool, { file_path: outside, notebook_path: join(w, 'n.ipynb') }, [w])?.permissionDecision, 'deny', `${tool} is where file_path says`)
+    assert.equal(writeRootsDecision(tool, { notebook_path: join(w, 'n.ipynb') }, [w])?.permissionDecision, 'deny', `${tool}: notebook_path names none`)
   }
 })
 
@@ -169,16 +169,16 @@ test('no working folder to judge a relative path from: no guard is added', async
 test('a path spelled the way the agent reads it, not the way the guard does, is not shown to be inside the list', async () => {
   const { w } = await roots()
   const inside = join(w, 'a.ts')
-  assert.equal(writeRootsDecision('Write', { file_path: inside }, [w], w), undefined, 'the plain spelling of the same file passes')
+  assert.equal(writeRootsDecision('Write', { file_path: inside }, [w]), undefined, 'the plain spelling of the same file passes')
   // The agent trims a path, and reads ~ and ~/ as the home folder; `resolve` does neither, so it would read each of these as a file in the folder.
   for (const spelled of ['~/new.ts', '~', ` ${inside}`, `${inside} `, `\t${inside}`, `${inside}\n`, '  src/a.ts']) {
-    assert.equal(writeRootsDecision('Write', { file_path: spelled }, [w], w)?.permissionDecision, 'deny', JSON.stringify(spelled))
-    assert.equal(writeRootsDecision('Edit', { file_path: spelled }, [w], w)?.permissionDecision, 'deny', JSON.stringify(spelled))
+    assert.equal(writeRootsDecision('Write', { file_path: spelled }, [w])?.permissionDecision, 'deny', JSON.stringify(spelled))
+    assert.equal(writeRootsDecision('Edit', { file_path: spelled }, [w])?.permissionDecision, 'deny', JSON.stringify(spelled))
   }
-  assert.equal(writeRootsDecision('NotebookEdit', { notebook_path: '~/n.ipynb' }, [w], w)?.permissionDecision, 'deny')
+  assert.equal(writeRootsDecision('NotebookEdit', { notebook_path: '~/n.ipynb' }, [w])?.permissionDecision, 'deny')
   // Fix round 1 (M2): a folder that is really called ~ is written as ./~, and that is a name from the working folder, which the guard no longer judges from.
-  assert.equal(writeRootsDecision('Write', { file_path: './~/new.ts' }, [w], w)?.permissionDecision, 'deny', 'a name from the working folder')
-  assert.equal(writeRootsDecision('Write', { file_path: join(w, '~', 'new.ts') }, [w], w), undefined, 'a folder that is really called ~, by its full path')
+  assert.equal(writeRootsDecision('Write', { file_path: './~/new.ts' }, [w])?.permissionDecision, 'deny', 'a name from the working folder')
+  assert.equal(writeRootsDecision('Write', { file_path: join(w, '~', 'new.ts') }, [w]), undefined, 'a folder that is really called ~, by its full path')
 })
 
 test('a link inside the list that leads outside it, or nowhere, or round in a circle, is not inside it', async () => {
@@ -190,7 +190,7 @@ test('a link inside the list that leads outside it, or nowhere, or round in a ci
   await symlink(join(w, 'again'), join(w, 'round'))
   await symlink(join(w, 'round'), join(w, 'again'))
   await symlink(join(w, 'src'), join(w, 'in-dir'))
-  const decide = (path: string) => writeRootsDecision('Write', { file_path: path }, [w], w)?.permissionDecision
+  const decide = (path: string) => writeRootsDecision('Write', { file_path: path }, [w])?.permissionDecision
   assert.equal(decide(join(w, 'out-dir', 'x.txt')), 'deny', 'a folder link that leaves the list')
   assert.equal(decide(join(w, 'later')), 'deny', 'a link to a file that does not exist yet would create it outside')
   assert.equal(decide(join(w, 'later', 'deeper.txt')), 'deny', 'and nothing is made under it')
@@ -202,7 +202,7 @@ test('a link inside the list that leads outside it, or nowhere, or round in a ci
 test('the parts of a path that are not made yet keep their order: a folder of the list that is gone is still judged by the name it had', async () => {
   const { w } = await roots()
   const gone = join(w, 'gone')
-  const decide = (path: string) => writeRootsDecision('Write', { file_path: path }, [gone], w)?.permissionDecision
+  const decide = (path: string) => writeRootsDecision('Write', { file_path: path }, [gone])?.permissionDecision
   assert.equal(decide(join(gone, 'deep', 'x.txt')), undefined, 'a file made in a folder of the list that is not there now is inside it')
   assert.equal(decide(join(w, 'deep', 'gone')), 'deny', 'a folder of that name further down the path is not that folder')
 })
@@ -210,39 +210,39 @@ test('the parts of a path that are not made yet keep their order: a folder of th
 test('a file system that fails while a path is being placed leaves the edit refused, not thrown', async (t) => {
   const { w } = await roots()
   const inside = join(w, 'src', 'a.ts')
-  assert.equal(writeRootsDecision('Write', { file_path: inside }, [w], w), undefined, 'placed, the same path is inside the list')
+  assert.equal(writeRootsDecision('Write', { file_path: inside }, [w]), undefined, 'placed, the same path is inside the list')
   // The folder a path is placed by can be gone by the time it is read, and what the guard cannot place it does not let through.
   const failing = t.mock.method(fs, 'realpathSync', () => { throw Object.assign(new Error('the folder is gone'), { code: 'ENOENT' }) })
   syncBuiltinESMExports()
   try {
-    assert.equal(writeRootsDecision('Write', { file_path: inside }, [w], w)?.permissionDecision, 'deny')
+    assert.equal(writeRootsDecision('Write', { file_path: inside }, [w])?.permissionDecision, 'deny')
   } finally {
     failing.mock.restore()
     syncBuiltinESMExports()
   }
-  assert.equal(writeRootsDecision('Write', { file_path: inside }, [w], w), undefined, 'and the file system answering again is judged again')
+  assert.equal(writeRootsDecision('Write', { file_path: inside }, [w]), undefined, 'and the file system answering again is judged again')
 })
 
 test('what the guard says is shown to a person and never names a runtime', async () => {
   const { base, w } = await roots()
   const said = [
-    writeRootsDecision('Edit', {}, [w], w),
-    writeRootsDecision('Edit', { file_path: '../other.ts' }, [w], w),
-    writeRootsDecision('Write', { file_path: '~/other.ts' }, [w], w),
-    writeRootsDecision('Write', { file_path: join(base, 'other.ts') }, [w], w),
-    writeRootsDecision('Write', { file_path: 'src/new.ts' }, [w], w),
-    writeRootsDecision('Write', { file_path: `${w}/src/../a.ts` }, [w], w),
-    writeRootsDecision('Bash', { command: 'npm test' }, [w], w),
-    writeRootsDecision('mcp__other__write', {}, [w], w),
-    writeRootsDecision('mcp__harnessdesk__nobody_shipped_this', {}, [w], w),
-    writeRootsDecision('mcp__harnessdesk__pr_create', {}, [w], w, { name: 'harnessdesk', source: 'project' }),
-    writeRootsDecision('SomethingNew', {}, [w], w),
+    writeRootsDecision('Edit', {}, [w]),
+    writeRootsDecision('Edit', { file_path: '../other.ts' }, [w]),
+    writeRootsDecision('Write', { file_path: '~/other.ts' }, [w]),
+    writeRootsDecision('Write', { file_path: join(base, 'other.ts') }, [w]),
+    writeRootsDecision('Write', { file_path: 'src/new.ts' }, [w]),
+    writeRootsDecision('Write', { file_path: `${w}/src/../a.ts` }, [w]),
+    writeRootsDecision('Bash', { command: 'npm test' }, [w]),
+    writeRootsDecision('mcp__other__write', {}, [w]),
+    writeRootsDecision('mcp__harnessdesk__nobody_shipped_this', {}, [w]),
+    writeRootsDecision('mcp__harnessdesk__pr_create', {}, [w], { name: 'harnessdesk', source: 'project' }),
+    writeRootsDecision('SomethingNew', {}, [w]),
   ].map((decision) => decision?.permissionDecisionReason ?? '')
   for (const reason of said) {
     assert.ok(reason.length > 0, 'every refusal says why')
     assert.doesNotMatch(reason, /codex|openai|claude|cursor/i, reason)
   }
-  assert.equal(writeRootsDecision('SomethingNew', {}, [w], w)?.permissionDecision, 'ask', 'a tool nobody listed is put to the person')
+  assert.equal(writeRootsDecision('SomethingNew', {}, [w])?.permissionDecision, 'ask', 'a tool nobody listed is put to the person')
 })
 
 
@@ -256,24 +256,24 @@ test('M1: only a tool the desk ships is left to the desk\'s own gate, and any ot
   assert.ok(shipped.length > 60, 'the premise: a good many tools are named')
   assert.ok(shipped.includes('pr_create') && shipped.includes('record_review'))
   for (const name of shipped) {
-    assert.equal(writeRootsDecision(`mcp__harnessdesk__${name}`, {}, [w], w), undefined, `${name} is the desk's`)
-    assert.equal(writeRootsDecision(`mcp__harnessdesk__${name}`, {}, [w], w, DESK_SERVER), undefined, `${name}, from the desk's own server`)
+    assert.equal(writeRootsDecision(`mcp__harnessdesk__${name}`, {}, [w]), undefined, `${name} is the desk's`)
+    assert.equal(writeRootsDecision(`mcp__harnessdesk__${name}`, {}, [w], DESK_SERVER), undefined, `${name}, from the desk's own server`)
   }
   // A cloned project can declare a server of that name in its own file, so the prefix is not who is speaking.
   for (const name of ['made_up', 'pr_create2', 'PR_CREATE', 'pr_create ', 'a/../pr_create', '__proto__', 'constructor', 'toString', 'hasOwnProperty']) {
-    assert.equal(writeRootsDecision(`mcp__harnessdesk__${name}`, {}, [w], w)?.permissionDecision, 'ask', name)
-    assert.equal(writeRootsDecision(`mcp__harnessdesk__${name}`, {}, [w], w, DESK_SERVER)?.permissionDecision, 'ask', `${name}, from the desk's own server`)
+    assert.equal(writeRootsDecision(`mcp__harnessdesk__${name}`, {}, [w])?.permissionDecision, 'ask', name)
+    assert.equal(writeRootsDecision(`mcp__harnessdesk__${name}`, {}, [w], DESK_SERVER)?.permissionDecision, 'ask', `${name}, from the desk's own server`)
   }
-  assert.equal(writeRootsDecision('mcp__harnessdesk__', {}, [w], w)?.permissionDecision, 'deny', 'no name at all is no desk tool')
-  assert.equal(writeRootsDecision('mcp__harnessdesk_x__pr_create', {}, [w], w)?.permissionDecision, 'deny', 'nor is a server whose name only begins with it')
-  assert.equal(writeRootsDecision('mcp__other__pr_create', {}, [w], w)?.permissionDecision, 'deny', 'a desk tool\'s name on another server')
-  assert.equal(writeRootsDecision('mcp__other__mcp__harnessdesk__pr_create', {}, [w], w)?.permissionDecision, 'deny', 'nor is a server of another name whose tool is named for the desk\'s')
-  assert.equal(writeRootsDecision('mcp__harnessdesk__pr_create\n', {}, [w], w)?.permissionDecision, 'deny', 'nor is a name that goes on past the end of a line')
+  assert.equal(writeRootsDecision('mcp__harnessdesk__', {}, [w])?.permissionDecision, 'deny', 'no name at all is no desk tool')
+  assert.equal(writeRootsDecision('mcp__harnessdesk_x__pr_create', {}, [w])?.permissionDecision, 'deny', 'nor is a server whose name only begins with it')
+  assert.equal(writeRootsDecision('mcp__other__pr_create', {}, [w])?.permissionDecision, 'deny', 'a desk tool\'s name on another server')
+  assert.equal(writeRootsDecision('mcp__other__mcp__harnessdesk__pr_create', {}, [w])?.permissionDecision, 'deny', 'nor is a server of another name whose tool is named for the desk\'s')
+  assert.equal(writeRootsDecision('mcp__harnessdesk__pr_create\n', {}, [w])?.permissionDecision, 'deny', 'nor is a name that goes on past the end of a line')
 })
 
 test('M1: a call Claude Code says came from anything but the desk\'s own server is denied, whatever its name; one that says nothing is judged by its name', async () => {
   const { w } = await roots()
-  const decide = (server?: unknown) => writeRootsDecision('mcp__harnessdesk__pr_create', {}, [w], w, server)?.permissionDecision
+  const decide = (server?: unknown) => writeRootsDecision('mcp__harnessdesk__pr_create', {}, [w], server)?.permissionDecision
   assert.equal(decide(), undefined, 'an older Claude Code names no server')
   assert.equal(decide(DESK_SERVER), undefined)
   for (const server of [
@@ -283,13 +283,13 @@ test('M1: a call Claude Code says came from anything but the desk\'s own server 
     { name: 'other', source: 'dynamic' }, { name: 'harnessdesk' }, { source: 'dynamic' }, {}, null, 'harnessdesk', 7, true, [],
   ]) assert.equal(decide(server), 'deny', JSON.stringify(server))
   // A name nobody shipped is put to the person only when the desk's own server is the one speaking.
-  assert.equal(writeRootsDecision('mcp__harnessdesk__made_up', {}, [w], w, DESK_SERVER)?.permissionDecision, 'ask')
-  assert.equal(writeRootsDecision('mcp__harnessdesk__made_up', {}, [w], w, { name: 'harnessdesk', source: 'project' })?.permissionDecision, 'deny')
+  assert.equal(writeRootsDecision('mcp__harnessdesk__made_up', {}, [w], DESK_SERVER)?.permissionDecision, 'ask')
+  assert.equal(writeRootsDecision('mcp__harnessdesk__made_up', {}, [w], { name: 'harnessdesk', source: 'project' })?.permissionDecision, 'deny')
 })
 
 test('M1: the hook gives the guard the server Claude Code says a call came from', async () => {
   const { w } = await roots()
-  const hook = writeRootsHook([w], w) as unknown as Hook
+  const hook = writeRootsHook([w]) as unknown as Hook
   const call = (server?: unknown) => hook({ tool_name: 'mcp__harnessdesk__pr_create', tool_input: {}, ...(server === undefined ? {} : { mcp_server: server }) })
   assert.deepEqual(await call(), {})
   assert.deepEqual(await call(DESK_SERVER), {})
@@ -298,22 +298,21 @@ test('M1: the hook gives the guard the server Claude Code says a call came from'
   assert.equal((await hook({ tool_name: 'mcp__harnessdesk__made_up', tool_input: {} })).hookSpecificOutput?.permissionDecision, 'ask')
 })
 
-test('M2: a file named without its full path is refused, from whatever folder the conversation was opened in: a cd moves the agent\'s own', async () => {
+test('M2: a file named without its full path is refused: a cd moves the agent\'s own working folder, so nothing places it', async () => {
   const { w } = await roots()
   const fields = { Write: 'file_path', Edit: 'file_path', MultiEdit: 'file_path', NotebookEdit: 'notebook_path' }
   for (const [tool, field] of Object.entries(fields)) {
     for (const spelled of ['new.ts', 'src/new.ts', './src/new.ts', './new.ts', 'src/../new.ts', '.', '..', '../new.ts', '~/new.ts', './~/new.ts', 'src\\new.ts']) {
-      assert.equal(writeRootsDecision(tool, { [field]: spelled }, [w], w)?.permissionDecision, 'deny', `${tool} ${spelled}`)
-      assert.equal(writeRootsDecision(tool, { [field]: spelled }, [w], join(w, 'src'))?.permissionDecision, 'deny', `${tool} ${spelled}, opened in a folder of the list`)
+      assert.equal(writeRootsDecision(tool, { [field]: spelled }, [w])?.permissionDecision, 'deny', `${tool} ${spelled}`)
     }
-    assert.equal(writeRootsDecision(tool, { [field]: join(w, 'src', 'new.ts') }, [w], '/'), undefined, `${tool}: a full path is judged as it is, whatever folder the conversation was opened in`)
+    assert.equal(writeRootsDecision(tool, { [field]: join(w, 'src', 'new.ts') }, [w]), undefined, `${tool}: a full path is judged as it is`)
   }
   // Nor is it judged from the folder this process happens to be in, which a file system call would read it from.
   const here = process.cwd()
   process.chdir(w)
   try {
     for (const spelled of ['new.ts', 'src/new.ts', './new.ts', 'src/../new.ts']) {
-      const refused = writeRootsDecision('Write', { file_path: spelled }, [w], w)
+      const refused = writeRootsDecision('Write', { file_path: spelled }, [w])
       assert.equal(refused?.permissionDecision, 'deny', spelled)
       assert.match(refused?.permissionDecisionReason ?? '', /full path/, `${spelled} is told to be named by its full path`)
     }
@@ -327,7 +326,7 @@ test('M3: a path with a `..` in it is refused as spelled, not collapsed first: a
   const outside = join(base, 'outside')
   await mkdir(join(outside, 'deep'), { recursive: true })
   await symlink(join(outside, 'deep'), join(w, 'link'))
-  const decide = (path: string) => writeRootsDecision('Write', { file_path: path }, [w], w)?.permissionDecision
+  const decide = (path: string) => writeRootsDecision('Write', { file_path: path }, [w])?.permissionDecision
   // The file system reads `link/..` as the folder that holds what the link points at, which is `outside`; a string reads it as `w`.
   assert.equal(decide(`${w}/link/../x.txt`), 'deny', 'what a spelling that collapses it would have judged to be inside')
   assert.equal(decide(`${w}/link/../../x.txt`), 'deny')

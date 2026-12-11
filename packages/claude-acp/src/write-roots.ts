@@ -83,10 +83,9 @@ const GOES_UP = 'This edit names its file by a path with ".." in it, which canno
 /**
  * What the write-root guard says of one tool call; undefined lets it through to the read guard and the engine. `server` is what
  * Claude Code says a call came from, where it says (`mcp_server` of the hook's input): a call of an MCP tool that is not from the
- * desk's own server is refused whatever its name. `_cwd` is the folder the conversation was opened in and places nothing: the agent's
- * own working folder is wherever a `cd` has taken it, so a file is judged by its full path or refused.
+ * desk's own server is refused whatever its name.
  */
-export const writeRootsDecision = (toolName: string, toolInput: unknown, roots: readonly string[], _cwd: string, server?: unknown) => {
+export const writeRootsDecision = (toolName: string, toolInput: unknown, roots: readonly string[], server?: unknown) => {
   const input = typeof toolInput === 'object' && toolInput !== null ? toolInput as Record<string, unknown> : {}
   const field = EDIT_TOOLS[toolName]
   if (field !== undefined) {
@@ -114,12 +113,12 @@ export const writeRootsDecision = (toolName: string, toolInput: unknown, roots: 
   return ask('This conversation\'s limits put this tool to you.')
 }
 
-export const writeRootsHook = (roots: readonly string[], cwd: string) =>
+export const writeRootsHook = (roots: readonly string[]) =>
   async (input: { readonly tool_name: string; readonly tool_input: unknown; readonly mcp_server?: unknown }) => {
     // Claude Code runs a call unless a hook refuses it, so a call this cannot judge is refused, never let through by an error.
     const decision = (() => {
       try {
-        return writeRootsDecision(input.tool_name, input.tool_input, roots, cwd, input.mcp_server)
+        return writeRootsDecision(input.tool_name, input.tool_input, roots, input.mcp_server)
       } catch {
         return deny('This conversation\'s limits could not be checked for this call.')
       }
@@ -152,11 +151,11 @@ export const closeAmbientConfig = (options: Record<string, unknown>, settings: R
  * `closeAmbientConfig`). Every way of starting an agent that carries a list goes through here, because a list that is echoed back is
  * a list the host takes as held.
  */
-export const guardWrites = (options: Record<string, unknown>, roots: readonly string[], cwd: string, settings: Record<string, unknown>): void => {
+export const guardWrites = (options: Record<string, unknown>, roots: readonly string[], settings: Record<string, unknown>): void => {
   closeAmbientConfig(options, settings)
   options['disallowedTools'] = [...new Set([...((options['disallowedTools'] as string[] | undefined) ?? []), ...HELPER_TOOLS])]
   const hooks = (options['hooks'] ?? {}) as Record<string, unknown>
-  options['hooks'] = { ...hooks, PreToolUse: [{ hooks: [writeRootsHook(roots, cwd)] }, ...((hooks['PreToolUse'] as unknown[] | undefined) ?? [])] }
+  options['hooks'] = { ...hooks, PreToolUse: [{ hooks: [writeRootsHook(roots)] }, ...((hooks['PreToolUse'] as unknown[] | undefined) ?? [])] }
 }
 
 /** The applied list, echoed so the host can read it back. Nothing when none was applied. */

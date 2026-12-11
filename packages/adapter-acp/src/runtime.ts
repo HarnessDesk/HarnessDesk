@@ -5877,9 +5877,10 @@ const sameFolders = (a: readonly string[], b: readonly string[]): boolean =>
 const ACP_GRANT_CONTROLS = {
   write: {
     settings: [],
-    // What the Bash-ask probe measured (`script/probe/claude-bash-ask.mjs`, Claude Code 2.1.334, 2026-12-11): wherever the agent ran a
-    // command, the guard's ask reached the person, whatever the mode, rule or hook. Plan mode was not exercised, since the model ran no
-    // command there, and the helper row predates the probe counting only a helper's own calls, so it shows nothing of them.
+    // What the Bash-ask probe measured (`script/probe/claude-bash-ask.mjs`, Claude Code 2.1.334, 2026-12-11): in nine of ten cases the
+    // guard's ask for a command reached the person, whatever the mode, rule or hook that was set. Not measured: plan mode (the model ran
+    // no command there, so the guard was never called), a helper's own commands (that row counted the main thread's calls as well, and
+    // helpers are off under a list in any case), and any other version of the agent. `docs/decisions.md` has the ten cases.
     how: 'A guard before each tool blocks file edits outside these folders; commands ask you',
     includesCwd: true,
     folderOff: 'Turning this off stops edits in this folder for this agent.',

@@ -585,7 +585,7 @@ export const withOptions = (meta: Meta, values: Record<string, string>, abort: A
     }
   }
   const writeRoots = writeRootsApplied(meta, cwd)
-  if (writeRoots && cwd) guardWrites(options, writeRoots, cwd, settings)
+  if (writeRoots && cwd) guardWrites(options, writeRoots, settings)
   if (options.settings) delete extraArgs['settings']
   if (Object.keys(extraArgs).length > 0) options['extraArgs'] = extraArgs
   else delete options['extraArgs']
@@ -1507,7 +1507,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
       }
       // The list is not one of the stored controls, so a resume with none of those still carries it, and is guarded by it like any
       // other path: it is echoed below, and an echo is what the host takes as held.
-      if (wanted && request.cwd) guardWrites(claudeCode.options, wanted, request.cwd, claudeCode.options.settings ?? { env: { ...SESSION_ENV } })
+      if (wanted && request.cwd) guardWrites(claudeCode.options, wanted, claudeCode.options.settings ?? { env: { ...SESSION_ENV } })
       meta = await withThinkingDisplay({ ...request._meta, claudeCode }, request.cwd)
     } else {
       meta = await this.#spawnOptions(request._meta, remembered, request.cwd)
