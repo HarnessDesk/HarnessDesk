@@ -7792,6 +7792,25 @@ agent. How an adapter holds a list is in `docs/extending.md`.
   alone. Not covered, and recorded under Not done: a tool of an installed plugin
   and one of an attached server are still judged by the folder alone, and so are
   the reads of these tools under a read scope, which bounds nothing they see.
+- **An approval's file is judged by where it lands** (the final review of this
+  phase). A path in an approval was compared with the folders as the agent
+  spelled it, so a link inside a folder that leads out of it, or a `..` that
+  follows a link, read as inside. `judgeApproval` now asks the disk where each
+  path ends up (`grants/lands-at.ts`: a link followed through the part that
+  exists, and a name that is not made yet placed under the folder that is
+  there), and reads the folders of the limit as places in the same way, so a
+  folder named through a link is the folder it leads to. A `..` is read both
+  ways, as the OS takes it after a link and as a string takes it, and a path is
+  inside only when both readings are. A path that cannot be placed (a link that
+  leads nowhere, or round in a circle) is outside, and goes the way a path
+  outside goes. A limit that names no folders (`write: 'any'`) has nowhere a
+  file can be outside of, so the disk is not asked at all. The cost is a read of
+  the disk on the host's own thread, as the Access view's list of folders
+  already is: a volume that stops answering holds the host until it does, which
+  is not what "Confinement asks the disk off the host's thread, under a
+  deadline" (above) accepts for a path an agent names. Making it wait needs an
+  approval path that can wait, and `#applyPolicy` and `#push` are not one yet,
+  so it is recorded under Not done.
 
 ### Forks, restores and switching
 

@@ -1,6 +1,6 @@
 // packages/server/test/grant-approvals.test.ts
 import assert from 'node:assert/strict'
-import { mkdir, readFile, realpath } from 'node:fs/promises'
+import { mkdir, readFile, realpath, symlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test as run, type TestContext, type TestOptions } from 'node:test'
 
@@ -662,6 +662,50 @@ test('a path that climbs out of a folder the conversation may change is outside 
   // A climb that stays inside is the person's to allow, as the same file named plainly is.
   assert.deepEqual(judgeApproval(change('/w/sub/../a.ts'), inW, '/w'), { kind: 'person' })
   assert.deepEqual(judgeApproval(change('/w/./a.ts'), inW, '/w'), { kind: 'person' })
+})
+
+test('a path is judged by where its file lands, a link followed, and not by how the agent spelled it (final review M3)', async () => {
+  const base = await realpath(tempDir('grant-approvals-links-'))
+  const [root, elsewhere, deep] = [join(base, 'root'), join(base, 'elsewhere'), join(base, 'deep', 'dir')]
+  for (const dir of [join(root, 'src'), elsewhere, deep, join(base, 'deep', 'x')]) await mkdir(dir, { recursive: true })
+  await symlink(elsewhere, join(root, 'out'))
+  await symlink(deep, join(root, 'climb'))
+  await symlink(join(base, 'nowhere'), join(root, 'dangling'))
+  await symlink(root, join(base, 'alias'))
+  const limited = granted({ ...NO_LIMITS, write: [root] })
+  const outside = (path: string) => ({ kind: 'decline', reason: `${path} is outside the folders this conversation may change.` })
+  const person = { kind: 'person' }
+
+  // A link inside the folder that leads out of it: the file is made where the link points.
+  assert.deepEqual(judgeApproval(change(join(root, 'out', 'a.ts')), limited, root), outside(join(root, 'out', 'a.ts')), 'a link that leads out, as a change')
+  assert.deepEqual(judgeApproval(permission(join(root, 'out', 'new', 'a.ts')), limited, root), outside(join(root, 'out', 'new', 'a.ts')), 'and a file not made yet below it, as a permission')
+  assert.deepEqual(judgeApproval(change('out/a.ts'), limited, root), outside('out/a.ts'), 'and named relative to the folder of the conversation')
+  // A spelling that goes through a link to the folder is inside it.
+  assert.deepEqual(judgeApproval(change(join(base, 'alias', 'src', 'a.ts')), limited, root), person, 'a link to the folder')
+  assert.deepEqual(judgeApproval(change(join(base, 'alias', 'src', 'new', 'a.ts')), limited, root), person, 'and a file not made yet below it')
+  assert.deepEqual(judgeApproval(change(join(root, 'src', 'a.ts')), limited, join(base, 'alias')), person, 'a conversation opened through a link, with a file named plainly')
+  assert.deepEqual(judgeApproval(change('src/a.ts'), limited, join(base, 'alias')), person, 'and one named relative to it')
+  // The file system follows a link before it goes up a `..`, and a string goes up first: a path is inside only if it is inside both ways.
+  const climb = `${root}/climb/../x/a.ts`
+  assert.deepEqual(judgeApproval(change(climb), limited, root), outside(climb), 'where a `..` after a link leads')
+  assert.deepEqual(judgeApproval(change(`${root}/src/../src/a.ts`), limited, root), person, 'and a climb that stays inside either way is the person\'s')
+  // A link that leads nowhere is not a place, and a file made through it lands wherever it comes to point.
+  assert.deepEqual(judgeApproval(change(join(root, 'dangling', 'a.ts')), limited, root), outside(join(root, 'dangling', 'a.ts')), 'a link that leads nowhere')
+  // A folder is a place too: a list that names it through a link holds the file that is there.
+  assert.deepEqual(judgeApproval(change(join(root, 'src', 'a.ts')), granted({ ...NO_LIMITS, write: [join(base, 'alias')] }), root), person, 'a folder named through a link')
+  assert.deepEqual(judgeApproval(change(join(elsewhere, 'a.ts')), granted({ ...NO_LIMITS, write: [join(base, 'alias')] }), root), outside(join(elsewhere, 'a.ts')), 'and still only that folder')
+  // Limits that name no folder have none for a file to be outside of, and what a link leads to is of no account.
+  const noList = granted({ ...NO_LIMITS, level: 'publish' })
+  assert.deepEqual(judgeApproval(change(join(root, 'dangling', 'a.ts')), noList, root), person, 'a link that leads nowhere, with no list of folders')
+  assert.deepEqual(judgeApproval(change(join(root, 'out', 'a.ts')), noList, root), person, 'a link that leads out, with no list of folders')
+  assert.deepEqual(judgeApproval(change('a.ts'), noList, null), outside('a.ts'), 'but a name that cannot be placed at all is still refused')
+  // A folder the conversation is said to be in that is not a full path places nothing: read against the host's own working folder it
+  // would name a folder nobody chose, which may be one the list holds.
+  const hostFolder = granted({ ...NO_LIMITS, write: [await realpath(process.cwd())] })
+  assert.deepEqual(judgeApproval(change('a.ts'), hostFolder, 'relative/folder'), outside('a.ts'), 'a conversation folder that is not a full path')
+  // The plain case, and where nothing exists on the disk, are as they were.
+  assert.deepEqual(judgeApproval(change(join(root, 'src', 'a.ts')), limited, root), person)
+  assert.deepEqual(judgeApproval(change('/w/a.ts'), inW, '/w'), person, 'a folder the disk has not got')
 })
 
 

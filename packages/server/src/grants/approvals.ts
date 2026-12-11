@@ -1,7 +1,8 @@
-import { isAbsolute, join, normalize } from 'node:path'
+import { isAbsolute, normalize } from 'node:path'
 
-import { allowsWrite, isNarrowed, type Approval } from '@harnessdesk/protocol'
+import { allowsWrite, isNarrowed, type Approval, type CapabilityGrant } from '@harnessdesk/protocol'
 
+import { landsAt } from './lands-at.js'
 import type { GrantResolution } from './resolve.js'
 
 /** What stands in a person's way when they change a setting that a conversation's limits hold. */
@@ -42,6 +43,10 @@ const pathsOf = (approval: Approval): readonly string[] =>
       ? (approval.facts ?? []).filter((fact) => FILE_FACT.test(fact.label)).map((fact) => fact.value)
       : []
 
+/** The grant with each folder it lets a conversation change read as the place it is: a path is read that way, and one that is not would never match a folder named through a link. */
+const placed = (grant: CapabilityGrant): CapabilityGrant =>
+  grant.write === 'any' ? grant : { ...grant, write: grant.write.map((folder) => landsAt(folder) ?? folder) }
+
 /**
  * Judge an approval against what its conversation may do. A change to a file the limits do not let it change is refused, whether or not
  * anyone would have said yes; what the limits do let it do is the person's to allow, not a rule's, and a conversation that cannot yet be
@@ -57,10 +62,15 @@ export const judgeApproval = (approval: Approval, resolution: GrantResolution, c
   if (!resolution.stored || !isNarrowed(grant)) return { kind: 'rules' }
   const paths = pathsOf(approval)
   if (paths.length && grant.level === 'read') return { kind: 'decline', reason: 'This conversation may only read.' }
+  // With no list of folders there is nowhere a file can be outside of, and the disk is not asked where it lands.
+  const folders = paths.length && grant.write !== 'any' ? placed(grant) : null
   for (const path of paths) {
-    // Where the file lands, not how the agent spelled it: a folder is a prefix of a path, and `/w/../x` begins with `/w`.
-    const absolute = isAbsolute(path) ? normalize(path) : cwd ? join(cwd, path) : null
-    if (absolute === null || !allowsWrite(grant, absolute)) return { kind: 'decline', reason: `${path} is outside the folders this conversation may change.` }
+    // Where the file lands, not how the agent spelled it: a folder is a prefix of a path, `/w/../x` begins with `/w`, and a link in a
+    // folder leads out of it. A tool may read a `..` as a string does or as the file system does, and a path is inside only if it
+    // lands inside the folders either way.
+    const named = isAbsolute(path) ? path : cwd ? `${cwd}/${path}` : null
+    const lands = named === null ? [null] : folders === null ? [named] : isAbsolute(named) ? [...new Set([named, normalize(named)])].map(landsAt) : [null]
+    if (lands.some((place) => place === null || folders !== null && !allowsWrite(folders, place))) return { kind: 'decline', reason: `${path} is outside the folders this conversation may change.` }
   }
   if (approval.type === 'command' || approval.type === 'permission' || approval.type === 'fileChange') return { kind: 'person' }
   return { kind: 'rules' }
