@@ -593,7 +593,7 @@ export class PhoneWork {
       ...(permissions.length ? { permissions } : {}),
       ...(model ? { model } : {}),
       id: key, session: read, running: live.running, pending: live.pending,
-      project: summary?.repo ? folderName(summary.repo.root) : null, title: summary?.title, decided,
+      project: summary?.repo ? folderName(summary.repo.root) : null, title: summary?.title, opening: summary?.preview, decided,
     }, this.#context(runtime))
   }
 

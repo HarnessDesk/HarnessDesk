@@ -738,8 +738,14 @@ const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: Reado
   if (plan) { into({ id: `${turn.id}:plan` }, plan); close() }
   // A finished turn that is one fold of work is timed as the desk times it: the turn's own duration, not its steps'.
   const folded = turns.flatMap((one, index) => one.type === 'work' ? [index] : [])
-  const took = turn.status === 'inProgress' || folded.length !== 1 ? null : turnElapsedMs(turn, Date.now())
+  // A turn still going is timed by the same rule, so far: its one fold counted only its finished steps, so it read
+  // "Worked for 8s" beside Stop and jumped to the turn's 20s at the end. The fold a running turn is still adding to
+  // (its only one, or the one nothing follows yet) says it is running, so a reader words it as work under way.
+  const working = turn.status === 'inProgress'
+  const took = folded.length !== 1 ? null : turnElapsedMs(turn, Date.now())
   if (took !== null) turns[folded[0]!] = { ...turns[folded[0]!] as Extract<PhoneWorkTurn, { type: 'work' }>, seconds: Math.round(took / 1000) }
+  const open = !working ? undefined : folded.length === 1 ? folded[0] : turns.at(-1)?.type === 'work' ? turns.length - 1 : undefined
+  if (open !== undefined) turns[open] = { ...turns[open] as Extract<PhoneWorkTurn, { type: 'work' }>, running: true }
   // What the turn changed, once, at its end: the files by their project path and the size of each change.
   // A change still in flight in a running turn is not applied yet; the desk's card leaves it out by the same rule (turn-view).
   // A change still marked in flight once the turn was stopped never landed either (Stop declines its approval),
@@ -818,6 +824,8 @@ export interface ThreadInput {
   readonly project: string | null
   /** The title the sessions list shows, which the desk keeps; the agent's own read may not carry one. */
   readonly title?: string | null
+  /** The opening the sessions list keeps: the person's first words, held from the moment they were sent. */
+  readonly opening?: string | null
   readonly pending: readonly Approval[]
   /** Approvals the phone decided lately, already projected, so the thread still shows what was answered. */
   readonly decided: readonly DecidedAsk[]
@@ -887,7 +895,7 @@ export const buildThread = (input: ThreadInput, context: ThreadContext): PhoneWo
     ...(session.historyPending ? { historyPending: true } : {}),
     ...(input.leadControl ? { leadChatHolder: input.leadControl.holder } : {}),
     id: input.id,
-    title: scrub(sessionLabel(input.title ?? session.title, session.preview, '') || firstAsk(session) || '') || 'Untitled',
+    title: scrub(sessionLabel(input.title ?? session.title, session.preview, '') || firstAsk(session) || sessionLabel(null, input.opening, '') || '') || 'Untitled',
     ...(project ? { project } : {}),
     agent: { name: context.seat, ...(input.model ? { model: input.model } : {}) },
     status: input.pending.length > 0 ? 'asksYou' : input.running ? 'running' : 'done',

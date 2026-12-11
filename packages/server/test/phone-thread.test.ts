@@ -531,3 +531,38 @@ test('an answered ask follows the turn it was asked in, in time order, and a wai
   const waiting = result.turns.at(-1)
   assert.equal(waiting?.type === 'approval' ? waiting.requestedAt : undefined, 40)
 })
+
+test('a running turn\'s fold is timed by the turn so far and says it is running, so it never reads "Worked for 8s" beside Stop (blind review, round 28)', () => {
+  const now = Date.now()
+  const ran: AgentItem = { id: itemId('ran'), type: 'command', command: 'ls', cwd, origin: 'agent', status: 'completed', actions: [], output: 'a', exitCode: 0, startedAt: now - 19_000, completedAt: now - 11_000 }
+  const said: AgentItem = { id: itemId('said'), type: 'assistantMessage', text: 'The folder holds 27 files.' }
+  const folds = (status: 'inProgress' | 'completed', items: AgentItem[]) => buildThread({
+    id, session: { id: sessionId('chat'), runtime: runtimeId('agent'), cwd, status: { type: 'active' }, createdAt: 1, updatedAt: 1, itemsLoaded: true,
+      turns: [{ id: turnId('turn'), status, items, startedAt: now - 20_000, ...(status === 'completed' ? { completedAt: now, durationMs: 20_000 } : {}) }] } as Session,
+    running: status === 'inProgress', project: 'project', pending: [], decided: [],
+  }, { home: null, seat: 'Agent' }).turns.filter(t => t.type === 'work') as { seconds: number; running?: true }[]
+  // One fold, the answer already being written: the turn's 20 seconds so far, not the 8 its finished step took.
+  const [going] = folds('inProgress', [ran, said])
+  assert.ok(going!.seconds >= 19 && going!.seconds <= 21, `timed by the turn so far, got ${going!.seconds}`)
+  assert.equal(going!.running, true)
+  // The same turn once it ends: the same figure, and no longer running.
+  const [done] = folds('completed', [ran, said])
+  assert.equal(done!.seconds, 20)
+  assert.equal(done!.running, undefined)
+  // Two folds: the one a reply closed keeps its own time and is done; the one still being added to is running.
+  const later: AgentItem = { ...ran, id: itemId('later'), status: 'inProgress', startedAt: now - 3_000, completedAt: undefined }
+  const [first, second] = folds('inProgress', [ran, said, later])
+  assert.equal(first!.seconds, 8)
+  assert.equal(first!.running, undefined)
+  assert.equal(second!.running, true)
+})
+
+test('a conversation whose first words the agent has not echoed yet is titled by the opening the list keeps', () => {
+  const read = (opening?: string) => buildThread({
+    id, session: { id: sessionId('chat'), runtime: runtimeId('agent'), cwd, status: { type: 'active' }, createdAt: 1, updatedAt: 1, itemsLoaded: true, turns: [] } as Session,
+    running: true, project: null, pending: [], decided: [], title: null, ...(opening === undefined ? {} : { opening }),
+  }, { home: null, seat: 'Agent' })
+  assert.equal(read('sleep 30 && echo done').title, 'sleep 30 && echo done')
+  assert.equal(read().title, 'Untitled')
+  assert.equal(read('list the files').status, 'running')
+})

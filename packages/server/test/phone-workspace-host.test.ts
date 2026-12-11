@@ -818,3 +818,37 @@ test('phone history controls preserve every segment of a switched conversation',
     }
   }
 })
+
+// Blind review, round 28: a phone read "Nothing running" and "Untitled" for a conversation the desk was already
+// working on, until the agent's own `turn/started` and its echo of the first words arrived, which can be seconds later.
+test('a message handed to the agent counts as running and names its conversation before the agent says the turn started', async t => {
+  const { host, runtime } = await desk(t)
+  const session = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: '/w' } })
+  const live = runtime.sessions.get(session.id)!
+  live.sendDelayMs = 400
+  const id = `${runtime.info.id}:${session.id}`
+  const read = async () => {
+    const list = await host.call('phone/sessions/list', {})
+    const thread = await host.call('workspace/thread/read', { id })
+    return { row: list.rows.find(row => row.id === id), running: list.counts.running, thread: { title: thread.title, status: thread.status } }
+  }
+  const before = await read()
+  assert.equal(before.row?.title, 'Untitled')
+  assert.equal(before.row?.state, 'done')
+  const sent = host.call('turn/send', { runtime: runtime.info.id, sessionId: session.id, input: [{ type: 'text', text: 'sleep 30 && echo done\nthen say so' }] })
+  await new Promise(resolve => setTimeout(resolve, 120))
+  // The agent has not answered yet: no turn has started and nothing was echoed.
+  assert.equal(live.busy, false)
+  const during = await read()
+  assert.equal(during.row?.title, 'sleep 30 && echo done')
+  assert.equal(during.row?.state, 'running')
+  assert.equal(during.running, before.running + 1)
+  assert.deepEqual(during.thread, { title: 'sleep 30 && echo done', status: 'running' })
+  await sent
+  assert.equal((await read()).row?.state, 'running')
+  live.finish()
+  await new Promise(resolve => setTimeout(resolve, 50))
+  const after = await read()
+  assert.equal(after.row?.state, 'done')
+  assert.equal(after.row?.title, 'sleep 30 && echo done', 'the name does not change when the agent echoes the words')
+})
