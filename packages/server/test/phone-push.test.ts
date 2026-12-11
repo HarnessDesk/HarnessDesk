@@ -6,7 +6,7 @@ import { test } from 'node:test'
 import { PushPlaintext, SendPushRequest } from '@harnessdesk/contract'
 import { b64u, fromB64u, generatePushKey, openPushJson, randomBytes } from '@harnessdesk/crypto'
 import type { Device } from '@harnessdesk/phone-link'
-import type { AgentEvent, HarnessDeskAccountStatus, LeadInbox, LeadInboxItem, WireNotification } from '@harnessdesk/protocol'
+import { PHONE_ALERTS_SAID, type AgentEvent, type HarnessDeskAccountStatus, type LeadInbox, type LeadInboxItem, type WireNotification } from '@harnessdesk/protocol'
 import type { PhonePushStatus, SealedPhonePush } from '../src/harnessdesk-account.js'
 import { Logger } from '../src/log.js'
 import { startPhoneLink, type PhoneLinkControl, type PhoneRelayAccount } from '../src/phone-link.js'
@@ -328,4 +328,10 @@ test('the sender says whether a push can reach a phone, by the facts it sends by
   account.snapshot = { status: 'signedOut', desk: { name: 'Test desk', reachable: true }, phones: [] }
   assert.equal(await sender.reach(linked.id), 'no-account')
   sender.dispose()
+})
+
+// Account-mode check, 2026-12-11: the help named Settings › Account, which has no such switch.
+test('the help for Reachable from your phone names the page the switch is on', () => {
+  assert.match(PHONE_ALERTS_SAID['not-reachable'], /Reachable from your phone in Settings › Mobile/)
+  for (const said of Object.values(PHONE_ALERTS_SAID)) assert.doesNotMatch(said, /Settings › Account/)
 })

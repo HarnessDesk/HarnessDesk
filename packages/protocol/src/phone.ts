@@ -203,7 +203,7 @@ export interface PhoneAlerts {
 export const PHONE_ALERTS_SAID: Readonly<Record<PhoneAlertsReason | 'yes', string>> = {
   yes: 'This computer can notify this phone when something waits on you, with the app open or closed.',
   'no-account': 'This computer can tell this phone that something waits on you only while the app is open. For notifications while it is closed, sign in to a HarnessDesk account on the computer and on this phone.',
-  'not-reachable': 'This computer can tell this phone that something waits on you only while the app is open. For notifications while it is closed, turn on Reachable from your phone in Settings › Account on the computer.',
+  'not-reachable': 'This computer can tell this phone that something waits on you only while the app is open. For notifications while it is closed, turn on Reachable from your phone in Settings › Mobile on the computer.',
   'not-linked': 'This computer can tell this phone that something waits on you only while the app is open. For notifications while it is closed, sign in on this phone with the account the computer uses.',
   'no-push-key': 'This computer can tell this phone that something waits on you only while the app is open. For notifications while it is closed, allow notifications for the app on this phone, then open it once.',
 }
