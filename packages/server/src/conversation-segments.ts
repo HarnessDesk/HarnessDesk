@@ -15,6 +15,11 @@ export interface HandoffScope {
   readonly permissions: Readonly<Record<string, OptionValue>>
   readonly roots?: readonly string[]
 }
+/**
+ * A limit a conversation stores, as the host reads it. `source` says who wrote the row, so that a copy that was carried can be told
+ * from a limit a person set (a person may clear either); it labels the view and changes no limit, which is the row's body. A value
+ * that is neither is read as `person` (`storedGrant`), which the table's CHECK (`source IN ('person','carried')`) makes unreachable.
+ */
 export interface StoredGrant {
   readonly grant: CapabilityGrant
   readonly source: 'person' | 'carried'

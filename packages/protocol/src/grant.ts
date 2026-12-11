@@ -53,7 +53,7 @@ export interface GrantView {
 }
 
 const MAX_ENTRIES = 64
-const APPROVERS = Object.freeze(['person']) as unknown as readonly ['person']
+const APPROVERS = Object.freeze(['person'] as const)
 const frozen = <T>(items: readonly T[]): readonly T[] => Object.freeze([...items])
 
 export const NO_LIMITS: CapabilityGrant = Object.freeze({ v: 1, level: 'any', write: 'any', read: 'any', delegate: 'any', approvers: APPROVERS })
