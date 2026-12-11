@@ -579,8 +579,12 @@ export const sessionMethods = {
     const { grant: _grant, ...patch } = params.patch
     // The folders are what limits are made for, and what a hold proved was proved on the ones the handle had: a patch that moves them
     // is turned away whole, so that nothing of it is applied and the person is told, and they are the person's again once the limits go.
-    if (Object.hasOwn(patch, 'cwd') || Object.hasOwn(patch, 'workspaceRoots')) ctx.grants.assertFoldersMayChange({ runtime: params.runtime, sessionId: makeSessionId(params.sessionId) })
-    await (await ctx.sessions.live(params)).updateSettings(patch)
+    // It is judged and applied under the turn a set of limits is held under, so that neither lands in the middle of the other.
+    if (Object.hasOwn(patch, 'cwd') || Object.hasOwn(patch, 'workspaceRoots')) {
+      await ctx.grants.changeFolders({ runtime: params.runtime, sessionId: makeSessionId(params.sessionId) }, patch, (live) => live.updateSettings(patch))
+    } else {
+      await (await ctx.sessions.live(params)).updateSettings(patch)
+    }
     return null
   },
 

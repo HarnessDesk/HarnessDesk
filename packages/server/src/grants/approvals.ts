@@ -15,6 +15,13 @@ export const LIMITS_AGENT_WILL_NOT_ASK =
   'This conversation is held to limits, and its agent would not go back to asking before each request, so it was closed. Clear the limits in Access to open it without them.'
 
 /**
+ * What a Seat (and a consult) is told in place of the three sentences above, which send a person to Access: a Seat keeps the limits it
+ * was opened with, and nobody changes them there.
+ */
+export const SEAT_LIMITS_HOLD_SETTING = 'This seat\'s limits hold this setting. A seat keeps the limits it was opened with.'
+export const SEAT_LIMITS_HOLD_FOLDERS = 'This seat\'s limits hold its folders. A seat keeps the limits it was opened with.'
+
+/**
  * Who answers an approval in a conversation with limits.
  *   - `rules`: today's path; the person's policy rules may answer it.
  *   - `person`: no rule may approve it. Deny rules and git steering still apply; everything else reaches the person.

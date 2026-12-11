@@ -230,7 +230,7 @@ import { GatedRegistry, CeilingGate, type Conversation, type HeldQuestion } from
 import { UNSETTLED, askedGrant, askedHold, currentSettings, firstUnheld, holdCeiling, holdGrant, restoreSettings, unsettledSince, type GaveUp, type GrantHold, type LateEnd, type Outstanding, type SeatHold } from './ceilings/hold.js'
 import { unheldPolicy } from './ceilings/policy.js'
 import type { CarriedGrant } from './conversation-segments.js'
-import { LIMITS_AGENT_WILL_NOT_ASK, LIMITS_HOLD_FOLDERS, LIMITS_HOLD_SETTING, judgeApproval, type ApprovalVerdict } from './grants/approvals.js'
+import { LIMITS_AGENT_WILL_NOT_ASK, LIMITS_HOLD_FOLDERS, LIMITS_HOLD_SETTING, SEAT_LIMITS_HOLD_FOLDERS, SEAT_LIMITS_HOLD_SETTING, judgeApproval, type ApprovalVerdict } from './grants/approvals.js'
 import { withheldFor } from './grants/delegate.js'
 import { MAX_GRANT_DEPTH, openedGrant, resolveGrant, type At, type GrantPort, type GrantResolution } from './grants/resolve.js'
 import { grantedSession, grantedSettings, NO_WORK_FOLDER } from './grants/settings.js'
@@ -7376,7 +7376,7 @@ export class Host {
           // What the limits hold, on the handle the conversation has now, is theirs to hold: that is what holding is.
           const runtime = this.#runtime(params).info.id
           const held = this.#heldOn(String(runtime), String(params.sessionId)) ? this.#grantHeldOptions.get(String(sessionKey(runtime, params.sessionId))) : undefined
-          if (held?.has(params.optionId)) throw new Error(LIMITS_HOLD_SETTING)
+          if (held?.has(params.optionId)) throw new Error(this.#keepsItsLimits(runtime, params.sessionId) ? SEAT_LIMITS_HOLD_SETTING : LIMITS_HOLD_SETTING)
           if (params.optionId === HOST_APPROVALS_OPTION_ID && params.value === 'allow' && this.#storedNarrowed(runtime, params.sessionId)) throw new Error(HOST_APPROVALS_LIMITS_REFUSAL)
           const seatRefusal = seatApprovalsRefusal(params.optionId, params.value,
             this.#evidence.seats.latestOf(runtime, String(params.sessionId))?.standing)
@@ -7867,9 +7867,7 @@ export class Host {
         set: (params) => this.#setGrant(params),
         hold: (at) => this.#holdStored(at.runtime, at.sessionId),
         carry: (from, to, act) => this.#carryGrant(from, to, act),
-        assertFoldersMayChange: (at) => {
-          if (this.#storedNarrowed(at.runtime, at.sessionId)) throw new Error(LIMITS_HOLD_FOLDERS)
-        },
+        changeFolders: (at, patch, apply) => this.#changeFolders(at, patch, apply),
       },
       questions: {
         answerStopped: (runtime, sessionId, approvalId, decision, delivering) => this.#answerStoppedQuestion(runtime, sessionId, approvalId, decision, delivering),
@@ -10650,6 +10648,45 @@ export class Host {
   }
 
   /**
+   * Whether a conversation keeps the limits it was opened with, so that nobody sets or changes them for it: a Seat (an Agent's, a
+   * Flow's, or one the ledger keeps, whose grant the resolver reads in its place) and a consult. A person who meets one of its limits
+   * is told that, and not where a conversation's limits are changed, which a Seat has no such place for.
+   */
+  #keepsItsLimits(runtime: RuntimeId, id: SessionId): boolean {
+    return !!this.registry.get(runtime, id)?.seatedAs || this.#grantPort.seat({ runtime: String(runtime), sessionId: String(id) }) !== null ||
+      this.#flows.seatOf(String(runtime), String(id)) !== null || this.#consultOf(String(runtime), String(id)) !== null
+  }
+
+  /**
+   * A change of a conversation's folders, made under the turn a set of limits is held under. A set holds first and stores after, so a
+   * patch judged before the set had its turn would find no limits stored and move the folders of a handle the hold was running on:
+   * the hold would prove folders the handle no longer has. It is judged again when it has its turn, with the limits as stored by then
+   * and the folders as the handle has them, and applied inside it, so that the next hold proves the handle as it is after. A
+   * conversation that stores limits, and has no handle, is turned away without opening it. The handle is the one the conversation
+   * has when the change has its turn: where it has another by then, the change is queued on that one instead (`MOVED`, as a set is).
+   */
+  async #changeFolders(at: { readonly runtime: RuntimeId; readonly sessionId: SessionId }, patch: Readonly<Record<string, unknown>>, apply: (live: AgentSession) => Promise<void>): Promise<void> {
+    const { runtime, sessionId: id } = at
+    const turnedAway = (live: AgentSession | null | undefined): void => {
+      if (this.#storedNarrowed(runtime, id) && movesFolders(patch, live?.settings() ?? this.registry.get(runtime, id)?.session.settings)) {
+        throw new Error(this.#keepsItsLimits(runtime, id) ? SEAT_LIMITS_HOLD_FOLDERS : LIMITS_HOLD_FOLDERS)
+      }
+    }
+    // Before anything is opened for it: a conversation is not reopened only to be refused.
+    turnedAway(this.registry.get(runtime, id)?.live)
+    for (;;) {
+      const live = await this.#liveFor(runtime, id)
+      const done = await this.#holdingOn(live, async () => {
+        if (this.registry.get(runtime, id)?.live !== live) return MOVED
+        turnedAway(live)
+        await apply(live)
+        return undefined
+      })
+      if (done !== MOVED) return
+    }
+  }
+
+  /**
    * The conversation a person may set a grant on, or the sentence that says why not. `#setGrant` refuses with it and
    * `#grantViewOf` reports `editable` from it, so a window is never offered a change the host turns away: a conversation
    * the desk does not hold has nothing to change, a Seat (an Agent's, a Flow's, or one the ledger keeps) and a consult
@@ -10661,9 +10698,7 @@ export class Host {
     if (!record) return 'There is no such conversation on this desk.'
     // A Seat keeps the grant it was opened with, wherever the desk reads that from: the registry's `SeatedAs`, or the
     // ledger line of a Seat no Agent holds, whose grant the resolver reads in its place.
-    if (record.seatedAs || this.#grantPort.seat({ runtime: String(runtime), sessionId: String(id) }) !== null || this.#flows.seatOf(String(runtime), String(id)) !== null || this.#consultOf(String(runtime), String(id)) !== null) {
-      return 'A seat keeps the limits it was opened with.'
-    }
+    if (this.#keepsItsLimits(runtime, id)) return 'A seat keeps the limits it was opened with.'
     try { this.#assertSegmentWritable({ runtime, sessionId: id }) } catch (error) { return error instanceof Error ? error.message : String(error) }
     return record
   }
@@ -16598,6 +16633,22 @@ const MOVED = Symbol('the conversation has another handle now')
 /** Whether two write lists name the same folders: both unlimited, or each holding what the other holds. */
 const sameFolders = (a: CapabilityGrant['write'], b: CapabilityGrant['write']): boolean =>
   a === 'any' || b === 'any' ? a === b : a.every((root) => b.includes(root)) && b.every((root) => a.includes(root))
+
+/**
+ * Whether a patch of a conversation's settings moves its folders, against the folders it has now. Naming the folders as they stand
+ * moves none; naming others does, and so does anything that cannot be compared: a patch is any JSON a caller sends, and what is not
+ * shown to be the same is not the same. A list is compared as the set it is. Settings that cannot be read leave nothing to compare
+ * with, so what names a folder then moves one.
+ */
+const movesFolders = (patch: Readonly<Record<string, unknown>>, now: { readonly cwd: string; readonly workspaceRoots?: readonly string[] | undefined } | undefined): boolean => {
+  const names = (key: 'cwd' | 'workspaceRoots') => Object.hasOwn(patch, key)
+  if (!names('cwd') && !names('workspaceRoots')) return false
+  if (now === undefined) return true
+  if (names('cwd') && patch['cwd'] !== now.cwd) return true
+  if (!names('workspaceRoots')) return false
+  const roots = patch['workspaceRoots']
+  return !(Array.isArray(roots) && roots.every((root): root is string => typeof root === 'string') && now.workspaceRoots !== undefined && sameFolders(roots, now.workspaceRoots))
+}
 
 /**
  * The limits a conversation leaves a helper that is held to it, from what it resolved to, or null when it leaves none. A

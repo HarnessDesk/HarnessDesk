@@ -600,10 +600,14 @@ export interface HostContext {
     /** `act` is what the new conversation is, so that a source that cannot be read says what to ask again: a fork unless said. */
     carry(from: { readonly runtime: string; readonly sessionId: string }, to: { readonly runtime: string; readonly sessionId: string }, act?: 'fork' | 'review'): void
     /**
-     * Throws a sentence when the limits of a conversation narrow it, or may: limits name folders, and a hold proved them on the folders
-     * the handle had, so a conversation moved to others is held to nothing that was proved. Nothing for one whose limits narrow nothing.
+     * Changes the folders a conversation works in, by `apply` on the handle it has: under the turn limits are held under on that
+     * handle, so that a hold proves the folders the handle has when the change is done, and a change that comes while limits are being
+     * held is judged when it has its turn, with them stored. Throws a sentence, and applies nothing, when the limits of the
+     * conversation narrow it, or may, and `patch` moves its folders: limits name folders, and a hold proved them on the folders the
+     * handle had, so a conversation moved to others is held to nothing that was proved. A patch that names the folders as they stand
+     * moves none. Nothing is refused for a conversation whose limits narrow nothing.
      */
-    assertFoldersMayChange(at: { readonly runtime: RuntimeId; readonly sessionId: SessionId }): void
+    changeFolders(at: { readonly runtime: RuntimeId; readonly sessionId: SessionId }, patch: Readonly<Record<string, unknown>>, apply: (live: AgentSession) => Promise<void>): Promise<void>
   }
 
   readonly questions: {

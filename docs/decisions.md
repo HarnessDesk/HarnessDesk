@@ -7591,6 +7591,22 @@ left.
   nobody. Its folder list stays open on purpose: a held read level already bars
   every write, and a list under a read-only sandbox could never read back as
   held, which would fail every consult's hold.
+- **A set of limits and a change of folders take turns on a handle.** A set holds
+  first, on the agent, and stores after, so for a while nothing is stored that a
+  check could read. A `session/settings` patch that names the folders is
+  therefore judged and applied inside the same turn the set is held under
+  (`HostContext.grants.changeFolders`), the handle being the one the conversation
+  has when the turn comes: one that waited on a handle that is gone is queued
+  again on the new one. It is judged with the limits as stored when it has its
+  turn, and the folders as the handle has them, so a hold never proves folders
+  that a patch has moved under it, and a patch that came while the limits were
+  being held is turned away once they are stored. A patch that names the folders
+  the conversation already has moves none and stands; one that names others, or
+  anything that cannot be compared (a patch is any JSON a caller sends), is
+  turned away whole. A conversation that stores limits and has no handle is
+  turned away without being opened. A Seat, which keeps the limits it was opened
+  with and has no place to change them, is told so, and a conversation is told to
+  change them in Access.
 
 ### Held only where read back
 
