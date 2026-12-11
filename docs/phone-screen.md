@@ -345,7 +345,11 @@ screen/stop ──────────────────────�
    document. The helper tells a panel by the identifier AppKit gives its window
    (`open-panel`, `save-panel`), read through Accessibility. `windows` leaves
    such a window out; `start` on one (a stale id) is refused with `fileChoice`;
-   and `open` steps past it as step 0 says. The New command it presses is the
+   and `open` steps past it as step 0 says. `open` takes a window only once it
+   has been read not to be a panel: a window that has just appeared matches no
+   Accessibility window for a moment, and taken then, the panel was shown. A
+   window that is never read (an app that does not answer Accessibility) is
+   taken when the ten seconds are up. The New command it presses is the
    menu item on ⌘N with no other modifier, enabled, whose name is one word
    ("New", "New…"): a longer name is another command on the same key (Preview's
    "New from Clipboard" would put the clipboard's picture in a window) and is

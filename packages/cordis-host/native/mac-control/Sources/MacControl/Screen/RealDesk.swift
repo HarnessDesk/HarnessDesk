@@ -95,21 +95,23 @@ import MacControlCore
         return found
     }
 
-    /// The app's windows that are its Open or Save panel, by the identifier AppKit gives them; nil when the app
-    /// did not answer. A sheet on a document window is part of that window and is not one of these.
-    private func filePanels(pid: Int32, among windows: [DeskWindow]) -> Set<UInt32>? {
+    /// The app's windows as Accessibility names them: those that are its Open or Save panel, by the identifier AppKit
+    /// gives them, and those read to be something else. A window in neither set has not been read yet (the app did
+    /// not answer, or the window is still moving into place and matches no Accessibility window): nothing is known
+    /// of it. A sheet on a document window is part of that window and is not one of these.
+    private func fileWindows(pid: Int32, among windows: [DeskWindow]) -> (panels: Set<UInt32>, plain: Set<UInt32>) {
         let root = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(root, watchTimeout)
-        guard let list = copy(root, kAXWindowsAttribute) as? [AXUIElement] else { return nil }
-        var found: Set<UInt32> = []
+        guard let list = copy(root, kAXWindowsAttribute) as? [AXUIElement] else { return ([], []) }
+        var panels: Set<UInt32> = [], plain: Set<UInt32> = []
         for element in list.prefix(64) {
             AXUIElementSetMessagingTimeout(element, watchTimeout)
-            guard screenFilePanel(identifier: copy(element, "AXIdentifier") as? String),
-                  let id = match(element, among: windows, timeout: watchTimeout) else { continue }
-            found.insert(id)
+            guard let id = match(element, among: windows, timeout: watchTimeout) else { continue }
+            if screenFilePanel(identifier: copy(element, "AXIdentifier") as? String) { panels.insert(id) } else { plain.insert(id) }
         }
-        return found
+        return (panels, plain.subtracting(panels))
     }
+    private func filePanels(pid: Int32, among windows: [DeskWindow]) -> Set<UInt32>? { fileWindows(pid: pid, among: windows).panels }
     func isFilePanel(_ window: DeskWindow) -> Bool {
         filePanels(pid: window.pid, among: listed().filter { $0.window.pid == window.pid }.map(\.window))?.contains(window.id) ?? false
     }
@@ -307,24 +309,29 @@ import MacControlCore
         // folders, which is never the window shown. The app's plain New command is pressed once, so it makes an empty
         // document, and that window is taken. An app with no such command is waiting for a file to be chosen at the
         // computer, and the start says so.
+        // A window is taken only once it has been read not to be a panel: one that has just appeared can match no
+        // Accessibility window yet, and taken then, a panel was shown. A window that is never read (an app that does
+        // not answer Accessibility) is taken at the end of the wait, as before.
         let existing = Set(appWindows(pid: pid))
         let begin = ProcessInfo.processInfo.systemUptime
-        var askedNew = false, sawPanel = false
+        var askedNew = false, sawPanel = false, unread: UInt32?
         while ProcessInfo.processInfo.systemUptime - begin < 10 {
             let all = listed().filter { $0.window.pid == pid && !$0.denied }.map(\.window)
-            let panels = filePanels(pid: pid, among: all) ?? []
-            if !panels.isEmpty { sawPanel = true }
-            let windows = all.map(\.id).filter { !panels.contains($0) }
+            let read = fileWindows(pid: pid, among: all)
+            if !read.panels.isEmpty { sawPanel = true }
+            let windows = all.map(\.id).filter { read.plain.contains($0) }
+            unread = all.map(\.id).first { !read.plain.contains($0) && !read.panels.contains($0) }
             let fresh = windows.filter { !existing.contains($0) }
             let settled = ProcessInfo.processInfo.systemUptime - begin > 0.8
             if let key = keyWindow(pid: pid), windows.contains(key), !existing.contains(key) || settled, let window = window(key) { return window }
             if let id = fresh.first ?? (settled ? windows.first : nil), let window = window(id) { return window }
-            if settled, windows.isEmpty, !panels.isEmpty, !askedNew {
+            if settled, windows.isEmpty, unread == nil, !read.panels.isEmpty, !askedNew {
                 askedNew = true
                 if !pressNew(pid: pid) { break }
             }
             try await Task.sleep(nanoseconds: 100_000_000)
         }
+        if !sawPanel, let unread, let window = window(unread) { return window }
         if sawPanel { throw ControlFailure(ScreenCode.fileChoice, "The app is waiting for a file to be chosen on this computer.") }
         throw ControlFailure(ScreenCode.noWindow, "The app opened no window within ten seconds.")
     }
