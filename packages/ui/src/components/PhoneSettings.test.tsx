@@ -101,15 +101,18 @@ const clipboard = (writeText: (text: string) => Promise<void>) => {
   clean.push(() => { if (before) Object.defineProperty(navigator, 'clipboard', before); else delete (navigator as { clipboard?: unknown }).clipboard })
 }
 
-it('copies exactly the pairing link, for pasting on the phone, without printing it', async () => {
+it('shows the pairing link whole, as text the person can select, and copies exactly that link', async () => {
   const writeText = vi.fn(async (_text: string) => {}); clipboard(writeText)
   const pairing = code(Date.now() + 60_000)
   const { box, onCopyFailed } = mount(linked, pairing)
   expect(box.textContent).toContain('Or paste the link on the phone')
   // A labelled button, not a bare icon: the fallback is an action the person has to find.
   expect(copyButton(box)!.textContent).toBe('Copy link')
-  expect(box.textContent).not.toContain(pairing.url)
-  expect(box.textContent).not.toContain('c=abc')
+  // The link is on the page beside its code, selectable in one click: a copy that never reached the phone left no
+  // other way to carry it there (blind review, round 28).
+  const shown = box.querySelector('[data-slot="pairing-link"]')!
+  expect(shown.textContent).toBe(pairing.url)
+  expect(shown.className).toContain('select-all')
   await act(async () => { copyButton(box)!.click() })
   expect(writeText).toHaveBeenCalledTimes(1)
   expect(writeText).toHaveBeenCalledWith(pairing.url)
@@ -719,4 +722,21 @@ it('turning the switch on with a phone paired makes no code even when the first 
   await act(async () => {})
   expect(pairing).not.toHaveBeenCalled()
   expect(box.textContent).toContain(linked.devices[0]!.name)
+})
+
+// Last in the file: what it closes stays closed for the page's life, which the tests above must not inherit.
+it('a device-tried notice can be closed, stays closed on a later visit, and comes back only for a newer attempt', () => {
+  const at = Date.now() - 60_000
+  const refused = { ...linked, devices: [], pending: [], refusals: [{ reason: 'code-used', at, name: null } as const] }
+  const first = mount(refused)
+  expect(first.box.textContent).toContain('A device tried to connect')
+  const close = [...first.box.querySelectorAll<HTMLButtonElement>('button')].find(button => /dismiss|close/i.test(button.getAttribute('aria-label') ?? button.title))!
+  act(() => { close.click() })
+  expect(first.box.textContent).not.toContain('A device tried to connect')
+  // Leaving the page and coming back does not bring the same notice back.
+  const again = mount(refused)
+  expect(again.box.textContent).not.toContain('A device tried to connect')
+  // A newer attempt is news.
+  again.render({ ...refused, refusals: [...refused.refusals, { reason: 'not-paired', at: Date.now(), name: null }] })
+  expect(again.box.textContent).toContain('A device tried to connect')
 })

@@ -20,6 +20,28 @@ export const copyButtonIconMarkup = copyIconMarkup
  * some text, `caption` gives it words ("Copy link"), drawn as an outline
  * button that reads "Copied" for the same moment.
  */
+/**
+ * Puts text on the clipboard. The clipboard API refuses a page that does not hold the focus, and a page without the
+ * permission; the older copy command works from the click itself, on a selection of the text. A copy is reported as
+ * made only when one of the two took it.
+ */
+export const copyText = async (text: string): Promise<void> => {
+  try {
+    await navigator.clipboard.writeText(text)
+    return
+  } catch { /* The command below is the second way. */ }
+  const field = document.createElement('textarea')
+  field.value = text
+  field.readOnly = true
+  field.className = 'sr-only'
+  field.setAttribute('aria-hidden', 'true')
+  document.body.append(field)
+  try {
+    field.select()
+    if (!document.execCommand?.('copy')) throw new Error('The clipboard did not take the text.')
+  } finally { field.remove() }
+}
+
 export const CopyButton = ({
   text,
   label,
@@ -50,8 +72,7 @@ export const CopyButton = ({
       aria-label={label}
       className={className}
       onClick={() =>
-        void navigator.clipboard
-          .writeText(text)
+        void copyText(text)
           .then(() => {
             show(true)
             window.setTimeout(() => show(false), 1500)

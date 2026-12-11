@@ -3,7 +3,7 @@ import { HarnessDeskMobileSection } from './HarnessDeskAccount'
 import { useSnapshot } from '../state/context'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { PHONE_REFUSALS_COUNTED, PHONE_REFUSAL_TTL_MS, type PhoneDeviceView, type PhoneLinkState, type PhoneRefusalReason, type PhoneRefusalView, type PhonePairing, type PhoneTier, type ScreenState } from '@harnessdesk/protocol'
-import { Banner, Button, Chip, ConfirmDialog, CopyButton, InlineParts, QrCode, Row, Rows, Section, SectionHead, Spinner, Switch, Text } from '../design'
+import { Banner, Button, Chip, CodeText, ConfirmDialog, CopyButton, InlineParts, QrCode, Row, Rows, Section, SectionHead, Spinner, Switch, Text } from '../design'
 
 import { useStore } from '../state/context'
 import { sanitizeText } from '../lib/sanitize'
@@ -106,12 +106,19 @@ const useClock = (due: number | null): number => {
  * One notice for the phones the desk turned away lately. The name is whatever the phone claimed, so it is cleaned
  * before it is shown; no code, key or address is ever part of it. It goes when the entries expire or a phone pairs.
  */
+/**
+ * The notice the person closed, by its newest attempt: it stays closed for the page's life and across visits to it,
+ * and comes back only for an attempt made after that one.
+ */
+let refusalsClosedThrough = 0
 const RefusedDevices = ({ refusals, more }: { readonly refusals: readonly PhoneRefusalView[]; readonly more: number }) => {
   const oldest = refusals.reduce<number | null>((at, entry) => at === null ? entry.at : Math.min(at, entry.at), null)
   const now = useClock(oldest === null ? null : oldest + PHONE_REFUSAL_TTL_MS)
+  const [closedThrough, setClosedThrough] = useState(refusalsClosedThrough)
   const recent = refusals.filter(entry => now - entry.at < PHONE_REFUSAL_TTL_MS)
-  if (recent.length === 0) return null
-  return <Banner role="status" tone="warning" title="A device tried to connect">
+  const newest = recent.reduce((at, entry) => Math.max(at, entry.at), 0)
+  if (recent.length === 0 || newest <= closedThrough) return null
+  return <Banner role="status" tone="warning" title="A device tried to connect" onDismiss={() => { refusalsClosedThrough = newest; setClosedThrough(newest) }}>
     {recent.map(entry => {
       const name = entry.name === null ? '' : plainName(entry.name)
       return <Text key={`${entry.reason}:${entry.name ?? ''}`} role="prose">
@@ -289,7 +296,10 @@ export const PhoneSettings = ({ state, pairing, error, busy, onPair, onRevoke, o
         <Row title="Pairing code" desc={gone ? CODE_GONE[gone] : live ? <PairingCountdown pairing={live} clock={clock} /> : 'Shows a code that works once, for ten minutes.'}
           control={<Button variant="outline" disabled={busy} onClick={onPair}>{shown ? 'New code' : 'Show code'}</Button>} />
         {live && <Row title="Scan with the phone" desc="Open HarnessDesk on the phone and point it here." control={<QrCode text={live.url} label="Pairing code" />} />}
-        {live && <Row title="Or paste the link on the phone" control={<CopyButton text={live.url} label="Copy the pairing link" caption="Copy link" onError={onCopyFailed} />} />}
+        {/* The link itself, whole and selectable: the code beside it already shows the same thing to anyone who can
+            see this page, and a copy that did not reach the phone left no other way to carry it there. */}
+        {live && <Row title="Or paste the link on the phone" desc={<CodeText size="inherit"><span className="select-all break-all" data-slot="pairing-link">{live.url}</span></CodeText>}
+          control={<CopyButton text={live.url} label="Copy the pairing link" caption="Copy link" onError={onCopyFailed} />} />}
       </Rows>
     </Section>
     {/* A phone that showed the code is asked about once, in PhoneAsk's dialog, whatever page is open: a second
