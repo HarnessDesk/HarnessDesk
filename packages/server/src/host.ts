@@ -4604,7 +4604,8 @@ export class Host {
       if (enabled) {
         this.#mobileService ??= await startPhoneLink(this, this.#logger,
           { ...this.options.phoneLink, name: () => this.#harnessDeskAccount.deskName(), home: this.#state.directory, account: this.phoneRelayAccount(), available: () => !this.#disposed && !this.#features.read().problem,
-            threadVisible: (runtime, id) => this.#sessionIndex.isOwn(runtimeId(runtime), makeSessionId(id), true) })
+            threadVisible: (runtime, id) => this.#sessionIndex.isOwn(runtimeId(runtime), makeSessionId(id), true),
+            approvalRisk: (runtime, id, approval) => this.#phoneWorkView().pushRisk(runtime, id, approval) })
         this.#harnessDeskAccount.watchPhones(true)
       // The phone is told why it is dropped, so it can say Mobile was turned off here instead of that the computer sleeps.
       } else { this.#harnessDeskAccount.watchPhones(false); await this.#mobileService?.close('mobile-off'); this.#mobileService = null }

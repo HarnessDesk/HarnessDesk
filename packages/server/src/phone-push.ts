@@ -5,6 +5,7 @@ import type { AgentEvent, Approval, HarnessDeskAccountStatus, LeadInbox, LeadInb
 import type { Device } from '@harnessdesk/phone-link'
 import { accountRefusalStatus, type PhonePushStatus, type SealedPhonePush } from './harnessdesk-account.js'
 import { scrub } from './phone-redact.js'
+import { phoneApprovalId } from './phone-thread.js'
 
 /**
  * The sealed body of a needs-you push: the contract's `PushPlaintext`, which the phone's notification extension opens.
@@ -32,6 +33,11 @@ export interface PhonePushOptions {
   /** How long changes are gathered before the Inbox is read again. */
   readonly delayMs?: number
   readonly now?: () => number
+  /**
+   * How careful an answer to a session's request must be (`PhoneWork.pushRisk`): `low` lets the notification offer
+   * Allow once and Deny. Without it every request is `high`, and the notification only opens its card.
+   */
+  readonly approvalRisk?: (runtime: string, sessionId: string, approval: Approval) => 'low' | 'high'
   /** The HTTP status a send was refused with; the account client's own by default. */
   readonly refusalStatus?: (error: unknown) => number | undefined
 }
@@ -89,9 +95,12 @@ export const approvalLine = (approval: Approval): string => {
 
 /**
  * The body of one push, as the contract's `PushPlaintext` and within what can be sealed: the body line gives way first.
- * `id` names this one push. Null when the ref alone could not fit, which an Inbox id never comes near.
+ * `id` names this one push. Null when the ref alone could not fit, which an Inbox id never comes near. `request` names
+ * the session's request it is about, as the phone's card names it, and how careful an answer must be; both go only
+ * inside the sealed body.
  */
-export const pushBody = (ref: string, title: string, body: string, ts: number, waiting?: number): PhonePushBody | null => {
+export const pushBody = (ref: string, title: string, body: string, ts: number, waiting?: number,
+  request?: { readonly card: string; readonly risk: 'low' | 'high' }): PhonePushBody | null => {
   if (!ref || ref.length > PUSH_REF_CHARS) return null
   let line = pushLine(body, PUSH_BODY_CHARS)
   const heading = pushLine(title, PUSH_TITLE_CHARS) || 'HarnessDesk'
@@ -99,7 +108,8 @@ export const pushBody = (ref: string, title: string, body: string, ts: number, w
   for (;;) {
     // How many things wait now, for the app's icon: a count, capped where the contract caps it.
     const value: PhonePushBody = { v: 1, id, ts, kind: 'needs-you', title: heading, body: line, deep: ref,
-      ...(waiting === undefined || !Number.isFinite(waiting) ? {} : { waiting: Math.min(9999, Math.max(0, Math.floor(waiting))) }) }
+      ...(waiting === undefined || !Number.isFinite(waiting) ? {} : { waiting: Math.min(9999, Math.max(0, Math.floor(waiting))) }),
+      ...(request ? { card: request.card, risk: request.risk } : {}) }
     if (PushPlaintext.safeParse(value).success) return value
     if (!line) return null
     line = pushLine(line, Math.floor(line.length / 2))
@@ -145,7 +155,7 @@ export class PhonePushSender {
   /** What waited at the last read; null until a read with somebody to push to sets the baseline. */
   #waiting: Set<string> | null = null
   readonly #pushedAt = new Map<string, number>()
-  readonly #approvals = new Map<string, { readonly id: string; readonly line: string }[]>()
+  readonly #approvals = new Map<string, { readonly id: string; readonly line: string; readonly risk: 'low' | 'high' }[]>()
   readonly #sent: number[] = []
   readonly #perDevice = new Map<string, number[]>()
   /** Phones left alone until this time: no push token, or refused as not linked (until the account changes). */
@@ -174,7 +184,10 @@ export class PhonePushSender {
     if (event.type === 'approval/requested') {
       const key = `${runtime}:${event.approval.sessionId}`
       const list = (this.#approvals.get(key) ?? []).filter(one => one.id !== event.approval.id)
-      list.push({ id: event.approval.id, line: approvalLine(event.approval) })
+      // Read as it is asked, by the same reading the phone's card is drawn by; not known to be low is high.
+      let risk: 'low' | 'high' = 'high'
+      try { risk = this.#options.approvalRisk?.(runtime, event.approval.sessionId, event.approval) === 'low' ? 'low' : 'high' } catch { risk = 'high' }
+      list.push({ id: event.approval.id, line: approvalLine(event.approval), risk })
       this.#approvals.delete(key)
       this.#approvals.set(key, list.slice(-APPROVALS_PER_SESSION))
       if (this.#approvals.size > APPROVAL_SESSIONS) this.#approvals.delete(this.#approvals.keys().next().value!)
@@ -270,8 +283,10 @@ export class PhonePushSender {
       case 'ask': return pushBody(item.id, lead, item.title, ts, waiting)
       case 'lead': return pushBody(item.id, lead, item.count && item.count > 1 ? `Waiting for you on ${item.count} things` : 'Waiting for you', ts, waiting)
       case 'chat': {
-        const open = item.target ? this.#approvals.get(item.target) : undefined
-        return pushBody(item.id, item.title, open?.at(-1)?.line ?? 'Waiting on you', ts, waiting)
+        const open = item.target ? this.#approvals.get(item.target)?.at(-1) : undefined
+        // The request by the id its card has on the phone, so the notification lands on it and may answer it.
+        const request = open ? { card: phoneApprovalId(String(open.id)), risk: open.risk } : undefined
+        return pushBody(item.id, item.title, open?.line ?? 'Waiting on you', ts, waiting, request)
       }
       default: return pushBody(item.id, item.title, 'Waiting on you', ts, waiting)
     }

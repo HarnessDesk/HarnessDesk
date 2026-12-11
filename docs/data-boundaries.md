@@ -709,14 +709,19 @@ The desk name is one local preference (`accountDeskName`) shared by account disc
 
 The sealed push is AES-GCM under that phone's own push key, bound to its device id and key number, and at most
 2,048 bytes before sealing. Inside it is the contract's `PushPlaintext` (`packages/contract/src/api.ts`):
-`{"v":1,"id","ts","kind":"needs-you","title","body","deep","waiting"}`, where `id` names the push and `ts` is when it was made in
+`{"v":1,"id","ts","kind":"needs-you","title","body","deep","waiting","card","risk"}`, where `id` names the push and `ts` is when it was made in
 seconds. `waiting` is a count and nothing else: how many Inbox items wait on the person as the push is sent, for the
 number on the app's icon (optional, 0 to 9999; a phone older than the field ignores it). The title is the
 conversation's or Team's name, or the Lead's name for the Lead and its questions (at most 80 characters); the body is
 one line (at most 120 characters) saying what it waits on: the Lead's question, how many things the Lead waits on, or
 for a conversation the request of its newest open approval (the command, scrubbed as the phone's transcript is; a
 single file's name or a count of files; a permission's summary; the question asked), otherwise "Waiting on you"; and
-`deep` is the Inbox's own id for the item (`ask:<id>`, `lead`, `chat:<agent>:<session>` or `team:<id>`). The account
+`deep` is the Inbox's own id for the item (`ask:<id>`, `lead`, `chat:<agent>:<session>` or `team:<id>`). For a
+conversation with an open approval, `card` is that request's id as the phone's card for it carries it (a hash of the
+approval's id, not its words) and `risk` is `low` or `high`: `low` only when the phone's own card would offer Allow
+once with no warning mark (the same reading, `assessApproval` in `packages/server/src/phone-thread.ts`), `high`
+otherwise; with `low` the notification may offer Allow once and Deny, which answer over the phone link like a tap on
+the card. Any other push carries neither. Both are inside the sealed body only. The account
 service checks that the phone is linked to this desk, passes the sealed push to the phone's push service with a fixed
 visible alert ("HarnessDesk", "New activity"), and sees which phone, when and how large, never the content. Source:
 `packages/server/src/phone-push.ts`.

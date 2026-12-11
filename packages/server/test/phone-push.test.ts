@@ -6,9 +6,10 @@ import { test } from 'node:test'
 import { PushPlaintext, SendPushRequest } from '@harnessdesk/contract'
 import { b64u, fromB64u, generatePushKey, openPushJson, randomBytes } from '@harnessdesk/crypto'
 import type { Device } from '@harnessdesk/phone-link'
-import { PHONE_ALERTS_SAID, phoneAlertsOf, type AgentEvent, type HarnessDeskAccountStatus, type LeadInbox, type LeadInboxItem, type WireNotification } from '@harnessdesk/protocol'
+import { PHONE_ALERTS_SAID, phoneAlertsOf, type AgentEvent, type Approval, type HarnessDeskAccountStatus, type LeadInbox, type LeadInboxItem, type WireNotification } from '@harnessdesk/protocol'
 import type { PhonePushStatus, SealedPhonePush } from '../src/harnessdesk-account.js'
 import { Logger } from '../src/log.js'
+import { phoneApprovalId } from '../src/phone-thread.js'
 import { startPhoneLink, type PhoneLinkControl, type PhoneRelayAccount } from '../src/phone-link.js'
 import { phoneReach, PhonePushSender, PUSH_BODY_CHARS, PUSH_TITLE_CHARS, pushBody, pushCollapse } from '../src/phone-push.js'
 
@@ -46,12 +47,13 @@ class FakeAccount {
   }
 }
 
-const rig = (devices: Device[], linked: Device[], options: { reachable?: boolean } = {}) => {
+const rig = (devices: Device[], linked: Device[], options: { reachable?: boolean; approvalRisk?: (runtime: string, session: string, approval: Approval) => 'low' | 'high' } = {}) => {
   const account = new FakeAccount(signedIn(linked, options.reachable ?? true))
   let inbox = inboxOf()
   const logs: string[] = []
   const sender = new PhonePushSender({
     account, devices: () => devices, inbox: async () => inbox, leadName: async () => 'Dex', log: message => { logs.push(message) }, delayMs: 1,
+    ...(options.approvalRisk ? { approvalRisk: options.approvalRisk } : {}),
   })
   const round = async (next: LeadInbox) => {
     inbox = next
@@ -421,4 +423,54 @@ test('the phone link answers a phone by its own report, keeps the report for tha
     await running.close()
     await rm(home, { recursive: true, force: true })
   }
+})
+
+// The notification answers a plain request where it is: the push names the request by its card's id on the phone and
+// says how careful an answer must be, inside the sealed body only.
+test('a push about a session\'s request names its card and its risk, sealed; a push with no request carries neither', async () => {
+  const linked = device('Linked phone')
+  const risks = new Map([['low-1', 'low' as const], ['high-1', 'high' as const]])
+  const { account, round, sender } = rig([linked], [linked], { approvalRisk: (_runtime, _session, approval) => risks.get(String(approval.id)) ?? 'high' })
+  await round(inboxOf())
+  const ask = (id: string, sessionId: string, cmd: string) => ({
+    type: 'approval/requested', approval: { type: 'command', id, sessionId, requestedAt: 1, command: cmd, cwd: '/tmp/project', actions: [], options: [] },
+  }) as unknown as AgentEvent
+  sender.noteEvent('codex', ask('low-1', 's1', 'pnpm test'))
+  sender.noteEvent('codex', ask('high-1', 's2', 'rm -rf build'))
+  await round(inboxOf(
+    waiting('chat:codex:s1', 'chat', 'Fix the login page', { target: 'codex:s1' }),
+    waiting('chat:codex:s2', 'chat', 'Clean the build', { target: 'codex:s2' }),
+    waiting('team:g1', 'team', 'Ship the release'),
+  ))
+  const bodies = await Promise.all(account.sent.map(one => open(linked, one.push)))
+  const of = (deep: string) => bodies.find(body => body.deep === deep)!
+  assert.deepEqual([of('chat:codex:s1').card, of('chat:codex:s1').risk], [phoneApprovalId('low-1'), 'low'])
+  assert.deepEqual([of('chat:codex:s2').card, of('chat:codex:s2').risk], [phoneApprovalId('high-1'), 'high'])
+  assert.equal('card' in of('team:g1') || 'risk' in of('team:g1'), false, 'a Team waiting names no request')
+  // Nothing new in the clear: the account is handed the same sealed shape as before.
+  for (const one of account.sent) assert.deepEqual(Object.keys(one.push).sort(), ['ciphertext', 'collapse', 'deviceId', 'kid', 'nonce', 'priority'])
+  sender.dispose()
+})
+
+test('without a risk reading every request is high, and a chat with no open request names none', async () => {
+  const linked = device('Linked phone')
+  const { account, round, sender } = rig([linked], [linked])
+  await round(inboxOf())
+  sender.noteEvent('codex', { type: 'approval/requested', approval: { type: 'command', id: 'a1', sessionId: 's1', requestedAt: 1, command: 'pnpm test', cwd: '/tmp', actions: [], options: [] } } as unknown as AgentEvent)
+  await round(inboxOf(waiting('chat:codex:s1', 'chat', 'Fix it', { target: 'codex:s1' }), waiting('chat:codex:s9', 'chat', 'Other', { target: 'codex:s9' })))
+  const bodies = await Promise.all(account.sent.map(one => open(linked, one.push)))
+  assert.equal(bodies.find(body => body.deep === 'chat:codex:s1')!.risk, 'high')
+  const none = bodies.find(body => body.deep === 'chat:codex:s9')!
+  assert.equal(none.card, undefined)
+  assert.equal(none.risk, undefined)
+  sender.dispose()
+})
+
+test('the push body keeps its older shape: no risk decodes, and only low or high is a risk', () => {
+  const old = { v: 1, id: 'a', ts: 1, kind: 'needs-you', title: 't', body: 'b', card: 'c1', deep: 'chat:codex:s1' }
+  assert.equal(PushPlaintext.safeParse(old).success, true)
+  assert.equal(PushPlaintext.safeParse({ ...old, risk: 'low' }).success, true)
+  assert.equal(PushPlaintext.safeParse({ ...old, risk: 'medium' }).success, false)
+  assert.equal(pushBody('chat:codex:s1', 'T', 'L', 5)!.risk, undefined)
+  assert.deepEqual(pushBody('chat:codex:s1', 'T', 'L', 5, 1, { card: 'c1', risk: 'low' })!.risk, 'low')
 })
