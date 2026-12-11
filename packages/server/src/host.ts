@@ -9463,14 +9463,16 @@ export class Host {
    * for everything but a live Flow seat whose role says `ask:` — a person's
    * own chat (Q5), a consult (depth 1), an unknown caller. The tool gateway's
    * list reads it per caller; the tool's call-time check is the lock that
-   * holds whatever a list said.
+   * holds whatever a list said. Only that seat's limits are read, as only
+   * they can narrow whom it may ask: every other caller's list is the same
+   * whatever they say, so a read of them that fails takes nobody else's down.
    */
   withheldTools(who?: { readonly runtime: string; readonly sessionId: string }): readonly string[] {
     if (!who) return ['ask_agent']
     if (this.#consulting.has(sessionKey(runtimeId(who.runtime), makeSessionId(who.sessionId)))) return ['ask_agent']
     const asking = this.#flows.askingSeat(who.runtime, who.sessionId)
-    const today = asking?.ask ? [] : ['ask_agent']
-    return withheldFor(today, this.#delegateOf(who.runtime, who.sessionId), asking?.ask ? asking.ask.seats.map((one) => one.runtime) : null)
+    if (!asking?.ask) return ['ask_agent']
+    return withheldFor([], this.#delegateOf(who.runtime, who.sessionId), asking.ask.seats.map((one) => one.runtime))
   }
 
   /**
@@ -12910,7 +12912,8 @@ export class Host {
     const { hold } = await this.#holdingOn(live, () => this.#holdGrant(runtime as RuntimeId, makeSessionId(sessionId), grant, live))
     const unheld = firstUnheld(hold)?.why ?? null
     // What stood on the handle as its limits were read back as held (`#holdGrant` proved nothing was outstanding): the seating asks
-    // again just before it keeps the Seat (`#limitsUnsettled`). Limits that are only asked leave nothing to ask about.
+    // again just before it keeps the Seat (`#limitsUnsettled`). Limits that are only asked leave no record here, and a handle with
+    // none reads as unsettled there: nothing is kept on a reading that was not made.
     if (unheld === null) this.#seatRead.set(live, { ...this.#abandonedOn(live) })
     else this.#seatRead.delete(live)
     return unheld
@@ -12921,12 +12924,15 @@ export class Host {
 
   /**
    * Why what `#holdSeatLimits` read back of a Seat's handle can no longer be relied on, or null: a call its agent was slow to answer
-   * is outstanding now, or has ended since, and may have changed what it read. Null for a Seat whose limits were not read back as held.
+   * is outstanding now, or has ended since, and may have changed what it read. It fails closed: a Seat whose handle is gone, or whose
+   * handle has no record of its limits read back as held (another handle stands now, or they were never read back), is unsettled
+   * too, as there is nothing it was read back on to rely on. The seating asks only after a read back as held, so what is not here to
+   * compare has been taken away since.
    */
   #limitsUnsettled(runtime: string, sessionId: string): string | null {
     const live = this.registry.get(runtime as RuntimeId, makeSessionId(sessionId))?.live
     const read = live ? this.#seatRead.get(live) : undefined
-    return live && read ? unsettledSince(read, this.#abandonedOn(live)) : null
+    return live && read ? unsettledSince(read, this.#abandonedOn(live)) : UNSETTLED
   }
 
   async #orderSeat(runtime: string, sessionId: string, text: string, noticeKind?: 'agentBrief', signal?: AbortSignal): Promise<void> {

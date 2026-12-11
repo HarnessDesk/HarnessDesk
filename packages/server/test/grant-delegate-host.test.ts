@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { DatabaseSync } from 'node:sqlite'
 
-import { NO_LIMITS, type CapabilityGrant } from '@harnessdesk/protocol'
+import { NO_LIMITS, type CapabilityGrant, type Session } from '@harnessdesk/protocol'
 
 import type { QuestionTimers } from '../src/host.js'
 import { openSessionDatabase } from '../src/session-database.js'
@@ -14,7 +14,8 @@ import { HoldFake, type HoldSession } from './fixtures/hold-runtime.js'
  * `ask_agent` on a real desk, held to what a conversation's limits say of whom it may ask (`delegate`). The rules in order are
  * `grant-delegate.test.ts` and `consult-plane.test.ts`; this file is the host's half: the grant read the way the desk tools' gate
  * reads it (`#gateGrantOf`), so a conversation whose limits cannot be read to the top delegates to nobody, and the role's own list
- * is something a grant can only narrow.
+ * is something a grant can only narrow. A read of the limits that fails is felt only by a seat whose role asks: no other caller's
+ * tool list depends on it.
  */
 
 const FLOW = `version: 2
@@ -120,4 +121,29 @@ test('a seat whose limits cannot be read to the top delegates to nobody: the too
   await assert.rejects(a.d.host.consultPlane.ask({ agent: 'holdfake', question: 'q', context: null }, a.caller),
     refusal('askNotAllowed', /may not ask another agent/))
   assert.equal(a.holds.createOptions.length, 0)
+})
+
+test('a stored limit that cannot be read does not take a plain chat\'s tool list down: it has no consult role, so nothing it is offered depends on the limit', E2E, async (t) => {
+  const a = await asking(t)
+  const chat = await a.d.host.call('session/create', { runtime: a.d.runtimes[0]!.info.id, options: { cwd: a.d.root } }) as Session
+  const plain = { runtime: String(chat.runtime), sessionId: String(chat.id) }
+  const stranger = { runtime: plain.runtime, sessionId: 'nobody-here' }
+  assert.deepEqual(a.d.host.withheldTools(plain), ['ask_agent'], 'the premise: a person\'s own chat is not offered the tool')
+  const db = openSessionDatabase(join(a.d.stateDir, 'sessions.sqlite'))
+  try {
+    // The table the limits are stored in is put aside, as a read that fails would leave it. Nothing is awaited until it is back, so
+    // nothing else on the desk reads it meanwhile.
+    db.exec('ALTER TABLE conversation_grants RENAME TO conversation_grants_aside')
+    try {
+      assert.throws(() => a.d.host.withheldTools(a.caller), /no such table/,
+        'the premise: the limits cannot be read, and a seat whose role asks needs them to say whom it may ask')
+      assert.deepEqual(a.d.host.withheldTools(plain), ['ask_agent'], 'a person\'s own chat is still listed its tools, without the tool, as it was')
+      assert.deepEqual(a.d.host.withheldTools(stranger), ['ask_agent'], 'so is a caller the desk has no place for')
+    } finally {
+      db.exec('ALTER TABLE conversation_grants_aside RENAME TO conversation_grants')
+    }
+  } finally {
+    db.close()
+  }
+  assert.deepEqual(a.d.host.withheldTools(a.caller), [], 'with the limits readable again the seat whose role asks is offered the tool as before')
 })
