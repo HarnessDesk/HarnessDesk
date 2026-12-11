@@ -55,6 +55,30 @@ const oldWake = (text: string): string | null => {
   if (quoted === undefined) return null
   try { const words = JSON.parse(quoted) as unknown; return typeof words === 'string' ? words : null } catch { return null }
 }
+/**
+ * The thread's lines in the order a surface shows them. A receipt that answers a proposal (a kept note) is written
+ * when the person presses, which can be several messages after the proposal: appended there, the answered card left
+ * its place and came back as a line under whatever was said since. It is placed where the card sat instead: under the
+ * first reply past the proposal, or the latest reply when none is past it, by the rule both surfaces place the card
+ * with. Surfaces order lines by revision and then by position, so the line takes that reply's revision and the place
+ * right after it. `under` is the journal's own and is not sent.
+ */
+export const leadPlacedMessages = (messages: readonly LeadMessage[]): readonly LeadMessage[] => {
+  if (!messages.some(message => message.under !== undefined)) return messages
+  const placed: LeadMessage[] = []
+  for (const message of messages) {
+    if (message.under === undefined) { placed.push(message); continue }
+    const { under, ...line } = message
+    const replies = placed.flatMap((one, at) => one.role === 'assistant' ? [{ one, at }] : [])
+    const anchor = replies.find(reply => reply.one.revision > under) ?? replies.at(-1)
+    if (!anchor) { placed.push(line); continue }
+    let at = anchor.at + 1
+    while (at < placed.length && placed[at]!.revision === anchor.one.revision) at++
+    placed.splice(at, 0, { ...line, revision: anchor.one.revision })
+  }
+  return placed
+}
+
 /** Reserve the entire envelope; messages may be windowed, actionable cards may not. */
 export const leadWindowThread = (state: LeadState, project: LeadProject, settings: LeadSettingsProjection, now = state.budget?.now ?? 0, workers: readonly LeadCard[] = []) => {
   settings = parseLeadSettingsProjection(settings)
@@ -63,7 +87,7 @@ export const leadWindowThread = (state: LeadState, project: LeadProject, setting
     contract: state.contract, pr: state.pr, origin: state.origin, handback: state.handbacks.at(-1) ?? null, budget: state.budget ? { ...leadBudgetProjection(state.budget, now), logicalGoalId: state.budget.logicalGoalId } : null,
     cardPositions: Object.fromEntries(state.cards.filter(card => !state.decidedCards.includes(`${card.id}:${card.revision}`)).map(card => [card.id, state.cardPositions[card.id]!]).concat(workers.map(card => [card.id, state.seq] as [string, number]))),
     decisions: state.decisionMessages.filter(message => !state.cards.some(card => card.id === message.card.id && !state.decidedCards.includes(`${card.id}:${card.revision}`))),
-    olderMessages: state.olderMessages, messages: state.messages.map(leadShownMessage),
+    olderMessages: state.olderMessages, messages: leadPlacedMessages(state.messages).map(leadShownMessage),
     cards: [...state.cards.filter(card => !state.decidedCards.includes(`${card.id}:${card.revision}`)), ...workers] }, LEAD_LIMITS.ipcBytes - overhead)
 }
 

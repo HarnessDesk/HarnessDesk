@@ -365,3 +365,47 @@ test('#2176: Apply on a stale or already decided settings proposal is refused an
   await assert.rejects(r.host.call('lead/settings/decide', { id: second, decision: 'apply' }), (error: Error & { wireCode?: string }) => error.wireCode === 'lead-proposal-decided')
   assert.deepEqual(receipts(r), ['Applied · How to talk to me, version 1'], 'a refused Apply writes nothing')
 })
+
+// Blind review, round 28: an answered card left its place and came back as a line under whatever was said since.
+test('a kept note\'s receipt sits where its card sat, never under what was said since', async t => {
+  const r = await rig(t)
+  await r.personWrites('Show me a card.')
+  await r.tool('memory_propose', { text: 'Replies stay short.', kind: 'preference' })
+  await r.journal.appendReply('Here is a card for you to keep or decline.')
+  await r.personWrites('And one more thing.')
+  await r.journal.appendReply('Noted.')
+  const id = (await r.host.call('lead/memory/view', {})).inbox[0]!.id
+  await r.host.call('lead/memory/change', { action: 'keep', id })
+  const shown = (await r.host.call('lead/thread/read', {})).thread.messages
+  const said = ['Show me a card.', 'Here is a card for you to keep or decline.', 'Kept · Preference: Replies stay short.', 'And one more thing.', 'Noted.']
+  assert.deepEqual(shown.map(message => message.text), said)
+  // Both surfaces order lines by revision, then by position: the receipt holds its place under that order too.
+  const ordered = shown.map((message, at) => ({ message, at })).sort((a, b) => a.message.revision - b.message.revision || a.at - b.at)
+  assert.deepEqual(ordered.map(entry => entry.message.text), said)
+  assert.ok(shown.every(message => !Object.hasOwn(message, 'under')), 'the journal\'s own field is not sent to a surface')
+  assert.deepEqual(receipts(r), ['Kept · Preference: Replies stay short.'], 'the journal keeps it when it was written')
+})
+
+// A stop was drawn from the thread's present state only, so it left the record with the person's next message
+// (blind review, round 28). The same step keeps a failed request's line; its words are checked in lead-kept-record.
+test('a stop stays in the thread once the conversation moves on, written once where it happened', async t => {
+  const r = await rig(t, async () => ({ status: 'completed', text: 'Noted.' }))
+  let configured = true
+  t.mock.method(r.host.credentials, 'leadStatus', async () => ({ configured, protection: 'synthetic cipher' }))
+  t.mock.method(r.host.credentials, 'resolveLead', async () => 'fixture-key')
+  const lines = async () => (await r.host.call('lead/thread/read', {})).thread.messages.map(message => `${message.role}: ${message.text}`)
+  const quiet = async () => { let seq = -1, still = 0; await until(() => { still = r.journal.state.seq === seq ? still + 1 : 0; seq = r.journal.state.seq; return still >= 6 }) }
+  await r.host.call('lead/thread/send', { idempotencyKey: 'first', text: 'Be slow please.' }); await quiet()
+  await r.host.call('lead/stop', { expectedRevision: r.journal.state.seq }); await quiet()
+  const stopped = await lines()
+  assert.equal((await r.host.call('lead/thread/read', {})).thread.state, 'stopped')
+  assert.ok(!stopped.includes('system: Stopped.'), 'while the stop is the latest thing, the live line is the only one')
+  // A message the desk refuses moves nothing on, and writes nothing.
+  configured = false
+  await assert.rejects(r.host.call('lead/thread/send', { idempotencyKey: 'refused', text: 'Not sent.' }), /lead-key-missing/)
+  assert.deepEqual(await lines(), stopped)
+  configured = true
+  await r.host.call('lead/thread/send', { idempotencyKey: 'second', text: 'Ask me something.' }); await quiet()
+  assert.deepEqual((await lines()).slice(stopped.length, stopped.length + 2), ['system: Stopped.', 'user: Ask me something.'])
+  assert.equal((await lines()).filter(line => line === 'system: Stopped.').length, 1)
+})

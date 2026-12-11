@@ -10,7 +10,7 @@ import type { AgentEvent, HarnessDeskAccountStatus, LeadInbox, LeadInboxItem, Wi
 import type { PhonePushStatus, SealedPhonePush } from '../src/harnessdesk-account.js'
 import { Logger } from '../src/log.js'
 import { startPhoneLink, type PhoneLinkControl, type PhoneRelayAccount } from '../src/phone-link.js'
-import { PhonePushSender, PUSH_BODY_CHARS, PUSH_TITLE_CHARS, pushCollapse } from '../src/phone-push.js'
+import { PhonePushSender, PUSH_BODY_CHARS, PUSH_TITLE_CHARS, pushBody, pushCollapse } from '../src/phone-push.js'
 
 const device = (name: string, extra: Partial<Device> = {}): Device => ({
   id: b64u(randomBytes(16)), pub: b64u(randomBytes(32)), name, tiers: ['read', 'run', 'answer'], pushKey: b64u(generatePushKey()), kid: 1,
@@ -66,9 +66,31 @@ const open = async (target: Device, push: SealedPhonePush) => {
   const opened = PushPlaintext.parse(await openPushJson(fromB64u(target.pushKey), push.deviceId, { kid: push.kid, nonce: push.nonce, ciphertext: push.ciphertext }))
   assert.match(opened.id, /^[A-Za-z0-9_-]{22}$/)
   assert.ok(Number.isInteger(opened.ts) && opened.ts > 0)
-  const { id: _id, ts: _ts, ...rest } = opened
+  // The count of what waits rides on every push; the test for it reads it with `waitingOf`.
+  const { id: _id, ts: _ts, waiting: _waiting, ...rest } = opened
   return rest
 }
+const waitingOf = async (target: Device, push: SealedPhonePush) =>
+  PushPlaintext.parse(await openPushJson(fromB64u(target.pushKey), push.deviceId, { kid: push.kid, nonce: push.nonce, ciphertext: push.ciphertext })).waiting
+
+// Blind review, round 28: an approval waiting did not badge the phone's icon. A closed app cannot count for itself,
+// so the push carries how many things wait on the person as it is sent.
+test('each push carries how many things wait on the person now, for the app icon, and an older phone can ignore it', async () => {
+  const linked = device('Linked phone')
+  const { account, round, sender } = rig([linked], [linked])
+  await round(inboxOf(waiting('team:g1', 'team', 'Ship the release')))
+  await round(inboxOf(waiting('team:g1', 'team', 'Ship the release'), waiting('chat:codex:s1', 'chat', 'Fix the login page', { target: 'codex:s1' }),
+    { id: 'notice:n1', kind: 'notice', title: 'A notice', at: 1, needsYou: false }))
+  assert.equal(account.sent.length, 1)
+  assert.equal(await waitingOf(linked, account.sent[0]!.push), 2, 'the one already waiting and the new one; a notice is not counted')
+  await round(inboxOf(waiting('team:g1', 'team', 'Ship the release'), waiting('chat:codex:s1', 'chat', 'Fix the login page', { target: 'codex:s1' }), waiting('ask:q1', 'ask', 'Which colour?')))
+  assert.equal(await waitingOf(linked, account.sent[1]!.push), 3)
+  // The field is optional in the contract, and a body without it (an older desk's) is still a push.
+  assert.equal(pushBody('chat:codex:s1', 'Title', 'Line', 5)!.waiting, undefined)
+  assert.equal(pushBody('chat:codex:s1', 'Title', 'Line', 5, 123456)!.waiting, 9999)
+  assert.equal(PushPlaintext.safeParse({ v: 1, id: 'a', ts: 1, kind: 'needs-you', title: 't', body: 'b', waiting: -1 }).success, false)
+  sender.dispose()
+})
 
 test('a newly waiting item sends one sealed push to each phone the account linked, and only to those', async () => {
   const linked = device('Linked phone')

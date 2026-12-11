@@ -290,6 +290,11 @@ export interface LeadMessage {
    */
   readonly wake?: LeadMessageWake
   /**
+   * Journal only, on a host receipt that answers a proposal (a kept note): the journal position the proposal was made
+   * at. The thread a surface reads has the line placed where the proposal's card sat, and never carries this field.
+   */
+  readonly under?: number
+  /**
    * A line the desk wrote in the Lead's name to say the person's reminder `reminded` while the thread waited on them:
    * no model wrote it, so it is not the Lead's reply to what came before (the chats it started since its last reply
    * still count).
@@ -926,7 +931,7 @@ export const parseLeadMessageTrigger: Validator<LeadMessageTrigger> = (value, pa
   if (trigger.from !== undefined && trigger.event !== 'mentioned') fail(`${path}.from`, 'who asked belongs to a request')
   return trigger
 }
-const leadMessageShape = omitUnset(object<LeadMessage>({ version, id, revision, source: optional(literalUnion('person', 'automatic', 'schedule')), proactive: optional(parseLeadProactive), ask: optional(parseLeadAsk), approval: optional(parseLeadApprovalAudit), role: literalUnion('user', 'assistant', 'system', 'notice'), text: content, checkpoint: optional(parseLeadCheckpointMarker), refs: optional(parseLeadMessageRefs), wake: optional(parseLeadMessageWake), reminded: optional(id), surface: optional(literalUnion(...LEAD_MESSAGE_SURFACES)), trigger: optional(parseLeadMessageTrigger) }), ['proactive', 'ask', 'approval', 'source', 'checkpoint', 'refs', 'wake', 'reminded', 'surface', 'trigger'])
+const leadMessageShape = omitUnset(object<LeadMessage>({ version, id, revision, source: optional(literalUnion('person', 'automatic', 'schedule')), proactive: optional(parseLeadProactive), ask: optional(parseLeadAsk), approval: optional(parseLeadApprovalAudit), role: literalUnion('user', 'assistant', 'system', 'notice'), text: content, checkpoint: optional(parseLeadCheckpointMarker), refs: optional(parseLeadMessageRefs), wake: optional(parseLeadMessageWake), reminded: optional(id), under: optional(revision), surface: optional(literalUnion(...LEAD_MESSAGE_SURFACES)), trigger: optional(parseLeadMessageTrigger) }), ['proactive', 'ask', 'approval', 'source', 'checkpoint', 'refs', 'wake', 'reminded', 'under', 'surface', 'trigger'])
 export const parseLeadMessage: Validator<LeadMessage> = (value, path = '') => {
   const message = leadMessageShape(value, path)
   if (message.approval !== undefined && message.role !== 'notice' || message.role === 'notice' && message.proactive) fail(path, 'invalid host notice')

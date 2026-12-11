@@ -91,13 +91,15 @@ export const approvalLine = (approval: Approval): string => {
  * The body of one push, as the contract's `PushPlaintext` and within what can be sealed: the body line gives way first.
  * `id` names this one push. Null when the ref alone could not fit, which an Inbox id never comes near.
  */
-export const pushBody = (ref: string, title: string, body: string, ts: number): PhonePushBody | null => {
+export const pushBody = (ref: string, title: string, body: string, ts: number, waiting?: number): PhonePushBody | null => {
   if (!ref || ref.length > PUSH_REF_CHARS) return null
   let line = pushLine(body, PUSH_BODY_CHARS)
   const heading = pushLine(title, PUSH_TITLE_CHARS) || 'HarnessDesk'
   const id = createHash('sha256').update(`${ref}\0${ts}`).digest('base64url').slice(0, 22)
   for (;;) {
-    const value: PhonePushBody = { v: 1, id, ts, kind: 'needs-you', title: heading, body: line, deep: ref }
+    // How many things wait now, for the app's icon: a count, capped where the contract caps it.
+    const value: PhonePushBody = { v: 1, id, ts, kind: 'needs-you', title: heading, body: line, deep: ref,
+      ...(waiting === undefined || !Number.isFinite(waiting) ? {} : { waiting: Math.min(9999, Math.max(0, Math.floor(waiting))) }) }
     if (PushPlaintext.safeParse(value).success) return value
     if (!line) return null
     line = pushLine(line, Math.floor(line.length / 2))
@@ -224,23 +226,24 @@ export class PhonePushSender {
       // Counted as pushed before anything is sent, so a failure is never retried into a second push for one item.
       this.#pushedAt.set(item.id, now)
       if (item.kind === 'lead' || item.kind === 'ask') leadName ??= await this.#options.leadName().catch(() => null)
-      const body = this.#body(item, leadName ?? null, Math.floor(now / 1000))
+      const body = this.#body(item, leadName ?? null, Math.floor(now / 1000), items.length)
       if (!body) { this.#options.log('phone push skipped: too large', { kind: item.kind }); continue }
       const collapse = pushCollapse(body.deep)
       for (const device of targets) await this.#send(device, body, collapse)
     }
   }
 
-  #body(item: LeadInboxItem, leadName: string | null, ts: number): PhonePushBody | null {
+  /** `waiting`: how many Inbox items wait on the person as this push goes out, the one it is about included. */
+  #body(item: LeadInboxItem, leadName: string | null, ts: number, waiting: number): PhonePushBody | null {
     const lead = leadName || 'Lead'
     switch (item.kind) {
-      case 'ask': return pushBody(item.id, lead, item.title, ts)
-      case 'lead': return pushBody(item.id, lead, item.count && item.count > 1 ? `Waiting for you on ${item.count} things` : 'Waiting for you', ts)
+      case 'ask': return pushBody(item.id, lead, item.title, ts, waiting)
+      case 'lead': return pushBody(item.id, lead, item.count && item.count > 1 ? `Waiting for you on ${item.count} things` : 'Waiting for you', ts, waiting)
       case 'chat': {
         const open = item.target ? this.#approvals.get(item.target) : undefined
-        return pushBody(item.id, item.title, open?.at(-1)?.line ?? 'Waiting on you', ts)
+        return pushBody(item.id, item.title, open?.at(-1)?.line ?? 'Waiting on you', ts, waiting)
       }
-      default: return pushBody(item.id, item.title, 'Waiting on you', ts)
+      default: return pushBody(item.id, item.title, 'Waiting on you', ts, waiting)
     }
   }
 

@@ -1095,7 +1095,7 @@ test('a refresh that fails after a good reading keeps the figures and their read
     assert.equal(row.standing, 'ready', 'not unknown: the last good reading still stands')
     assert.equal(row.status, 'Ready')
     assert.equal(row.left, 0.62, 'the figures survive')
-    assert.deepEqual(row.lanes, [{ label: 'Weekly', left: 0.62, resetsAt: NOW + 100 * HOUR }])
+    assert.deepEqual(row.lanes, [{ label: 'Weekly', deciding: true, left: 0.62, resetsAt: NOW + 100 * HOUR }])
     assert.equal(row.readAt, NOW - 25 * 60_000, 'and so does the time they were read')
     assert.equal(row.refreshFailed, true, 'the phone is told the refresh failed')
     assert.equal(row.stale, true)
@@ -1356,6 +1356,37 @@ test('a short window that refilled since the reading goes to the phone as that l
     assert.equal(row.left, 0.7)
     assert.equal(row.used, undefined, 'no old share of the refilled Session for an older phone')
     assert.equal(row.weekUsed, 0.3)
-    assert.deepEqual(row.lanes, [{ label: 'Session', resetSinceRead: true }, { label: 'Weekly', left: 0.7, resetsAt: NOW + 72 * HOUR }])
+    assert.deepEqual(row.lanes, [{ label: 'Session', resetSinceRead: true }, { label: 'Weekly', deciding: true, left: 0.7, resetsAt: NOW + 72 * HOUR }])
   } finally { await f.done() }
+})
+
+// Blind review, round 28: the phone drew "Ready" and "48% left" over "Monthly credits 0% left" and had to invent a
+// sentence for why. The desk names the window that decided, marks extra credit as such, and says what an empty one means.
+test('an agent that is ready on its plan names the deciding window, and an empty credit cap says it stops nothing', async () => {
+  const weekly = { id: 'weekly', label: 'Weekly', usedPercent: 52, windowMinutes: 10080, resetsAt: NOW + 50 * HOUR }
+  const credits = { id: 'credits', label: 'Monthly credits', usedPercent: 100, windowMinutes: null, resetsAt: NOW + 500 * HOUR, beyondPlan: true }
+  // The workspace keeps a reading for a minute, so each case reads through a desk of its own.
+  const read = async (lanes: readonly object[]) => {
+    const f = await populated()
+    try {
+      f.ledger = () => ledgerOf([], 0)
+      f.reports = [report('a@example.com', { lanes } as never)]
+      return (await f.workspace.workUsage())!.runtimes[0]!
+    } finally { await f.done() }
+  }
+  const ready = await read([weekly, credits])
+  assert.deepEqual([ready.standing, ready.window, ready.left], ['ready', 'Weekly', 0.48])
+  assert.deepEqual(ready.lanes, [
+    { label: 'Weekly', deciding: true, left: 0.48, resetsAt: weekly.resetsAt },
+    { label: 'Monthly credits', extra: true, note: 'Extra credit on top of the plan. None is left, which stops nothing while the plan still has room.', left: 0, resetsAt: credits.resetsAt },
+  ])
+  // Credit with room, the plan still open: it is not what work runs on yet.
+  assert.equal((await read([weekly, { ...credits, usedPercent: 10 }])).lanes![1]!.note, 'Extra credit on top of the plan. It is used only after the plan runs out.')
+  // The plan spent and the credit empty: the agent is out, and the sentence no longer says nothing stops.
+  const out = await read([{ ...weekly, usedPercent: 100 }, credits])
+  assert.equal(out.standing, 'out')
+  assert.match(out.lanes![1]!.note!, /the plan is used up too, so work waits/)
+  // A window with nothing to explain carries no note, and a cap that is the whole allowance none either.
+  assert.deepEqual(Object.keys((await read([weekly])).lanes![0]!).sort(), ['deciding', 'label', 'left', 'resetsAt'])
+  assert.equal((await read([credits])).lanes![0]!.note, undefined)
 })

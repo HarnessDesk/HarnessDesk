@@ -8,7 +8,7 @@ import { startPhoneLink, type RunningPhoneLink, type PhoneLinkOptions } from './
 import type { DispatchAdmission } from './dispatch-admission.js'
 import { isDeepStrictEqual } from 'node:util'
 import { localSessionCloseOrigin } from '@harnessdesk/protocol'
-import { firstAsk, leadMessageWords, isLeadMessageSource, leadDisplayName, leadMessageKey, splitContextContent, wrapContext, type LeadChatControlList, type LeadChatHolder } from '@harnessdesk/protocol'
+import { firstAsk, openingOfContent, leadMessageWords, isLeadMessageSource, leadDisplayName, leadMessageKey, splitContextContent, wrapContext, type LeadChatControlList, type LeadChatHolder } from '@harnessdesk/protocol'
 import { canonicalTranscriptBody, LEAD_MEMORY_KIND_LABELS, PendingTranscript, type LeadMemoryView, type LeadWorkBoard } from '@harnessdesk/protocol'
 import { DescriptorCache, PendingSessionOverlay, recoveryDescriptor } from './recovery-descriptor.js'
 import { LeadChatControlStore, LeadChatHeldError } from './lead/chat-control.js'
@@ -5486,10 +5486,10 @@ export class Host {
    * One host notice in the Lead's thread for a change the person's own press made: a kept memory, an applied settings
    * proposal (#2176). Both surfaces draw it as a host notice. A thread that cannot take it leaves the change as it is.
    */
-  async #leadReceipt(text: string): Promise<void> {
+  async #leadReceipt(text: string, after?: number): Promise<void> {
     const journal = this.#leadJournal
     if (!journal) return
-    await journal.receipt(text.length > 600 ? `${text.slice(0, 599)}…` : text).catch(error => { this.#logger.warn(`lead receipt not written: ${(error as Error).message}`) })
+    await journal.receipt(text.length > 600 ? `${text.slice(0, 599)}…` : text, after).catch(error => { this.#logger.warn(`lead receipt not written: ${(error as Error).message}`) })
   }
 
   /** The board with the Lead's open question on it, by the desk's ask states; the board as it is when none is open. */
@@ -7566,8 +7566,11 @@ export class Host {
         // Keep says what it kept in the thread, in the words and kind it was kept with (#2176). No leaves no receipt. The
         // store names the entry this Keep made, so two Keeps at once never both name the same one.
         let kept = undefined as { readonly kind: keyof typeof LEAD_MEMORY_KIND_LABELS; readonly text: string } | undefined
-        const view = await (await this.#leadMemory()).change(params, this.#leadJournal?.state.seq ?? 0, entry => { kept = entry })
-        if (kept) await this.#leadReceipt(`Kept · ${LEAD_MEMORY_KIND_LABELS[kept.kind]}: ${kept.text}`)
+        const memory = await this.#leadMemory()
+        // Where the proposal's card sits in the thread: the receipt takes that place, so an answered card never moves.
+        const proposedAt = params.action === 'keep' ? memory.view().inbox.find(candidate => candidate.id === params.id)?.afterSeq : undefined
+        const view = await memory.change(params, this.#leadJournal?.state.seq ?? 0, entry => { kept = entry })
+        if (kept) await this.#leadReceipt(`Kept · ${LEAD_MEMORY_KIND_LABELS[kept.kind]}: ${kept.text}`, proposedAt)
         return this.#leadMemoryShown(view)
       },
       leadMemoryPropose: async params => (await this.#leadMemory()).propose(params, this.#leadJournal?.state.seq ?? 0, this.#leadPersonSeq()),
@@ -11307,6 +11310,7 @@ export class Host {
     // had marked the same conversation, must not clear the later one's mark.
     const mark = Symbol('sending')
     this.#sendingNow.set(key, mark)
+    this.#nameByOpening(record, input)
     let released = false
     const release = () => {
       if (released) return
@@ -11343,6 +11347,18 @@ export class Host {
       if (sendStarted) await admitLive?.dispatchUnconfirmed?.().catch(() => this.#logger.warn('Lead chat recovery could not settle an unconfirmed send'))
       throw error
     }
+  }
+
+  /**
+   * A conversation is called by the person's first words from the moment they are sent. The agent's own echo of
+   * them can be seconds away, and until it arrived every list, a paired phone's included, showed the conversation
+   * with no name. Only a row with neither a title nor an opening is written, and only before the first message.
+   */
+  #nameByOpening(record: SessionRecord, input: readonly UserContent[]): void {
+    if (record.session.title || record.session.preview || record.session.turns.some(turn => turn.items.some(item => item.type === 'userMessage'))) return
+    const said = openingOfContent(input)
+    // Cut as every list cuts a long name, so a row reads the same before the agent's echo and after it.
+    if (said) this.#sessionIndex.fillOpening(record.runtime, record.session.id, said.length > 120 ? `${said.slice(0, 119).trimEnd()}…` : said)
   }
 
   /**
@@ -14698,7 +14714,10 @@ export class Host {
         const id = record.session.id
         if (!this.#sessionIndex.isOwn(record.runtime, id)) return []
         const cost = record.session.usage?.cost
-        return [{ runtime: record.runtime, id, failed: record.session.status.type === 'error', queuePaused: record.queue.status === 'paused' && record.queue.messages.length > 0, queued: record.queue.messages.length > 0, running: record.running.size > 0, waiting: record.approvals.size > 0,
+        return [{ runtime: record.runtime, id, failed: record.session.status.type === 'error', queuePaused: record.queue.status === 'paused' && record.queue.messages.length > 0, queued: record.queue.messages.length > 0,
+          // A message the agent has been handed is work from that moment, not from its `turn/started`: a phone told
+          // "Nothing running" in between is told something untrue.
+          running: record.running.size > 0 || this.#sendingNow.has(recordKey(record)), waiting: record.approvals.size > 0,
           stopped: record.session.turns.at(-1)?.status === 'interrupted', updatedAt: record.session.updatedAt,
           cost: cost && cost.currency === 'USD' ? cost.amount : null,
           preview: record.session.preview || firstAsk(record.session) }]
@@ -15028,7 +15047,7 @@ export class Host {
         const record = this.registry.get(runtime, id)
         const key = `${runtime}:${id}`, project = this.#leadChatProject
         const retrying = project && this.#leadChatControl?.current(project.path).chats.some(chat => chat.id === key && chat.holder === 'lead') && this.#leadChats?.incidents?.waiting(key)
-        return { running: (record?.running.size ?? 0) > 0 || !!retrying, pending: record ? [...record.approvals.values()] : [], cwd: record?.session.cwd ?? null, queued: record?.queue.messages.length ?? 0 }
+        return { running: (record?.running.size ?? 0) > 0 || (record ? this.#sendingNow.has(recordKey(record)) : false) || !!retrying, pending: record ? [...record.approvals.values()] : [], cwd: record?.session.cwd ?? null, queued: record?.queue.messages.length ?? 0 }
       },
       respond: async (params) => { await this.call('approval/respond', params) },
       options: (runtime, id) => {

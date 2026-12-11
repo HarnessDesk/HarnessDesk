@@ -616,11 +616,11 @@ test('each cause of a failed Lead request is one sentence that says what to do, 
   assert.equal(said('lead-request-key-refused').detail, 'The model service refused the saved model key, so nothing was spent. Enter a working key in Settings › Lead.')
   assert.equal(said('lead-request-rejected').detail, "The model service refused Dex's request, so nothing was spent. Try again, or send it in other words.")
   assert.equal(said('lead-request-too-long').detail, "The conversation is too long for the model, so nothing was spent. Summarise it from Dex's menu, or start a new request.")
-  assert.equal(said('lead-request-provider-error').detail, "The model service had an error, so this try's cost is unknown and the amount held for it counts against this goal. Try again.")
+  assert.equal(said('lead-request-provider-error').detail, "The model service had an error. What this try cost is unknown, so its full estimate counts toward the spending limit. Try again.")
   assert.equal(said('lead-request-key-locked').detail, "The computer's keychain did not release the model key, so nothing was sent. Unlock the computer and try again.")
   assert.equal(said('lead-request-unreachable').detail, "This computer couldn't reach the model service, so nothing was sent. Check the connection, then try again.")
-  assert.equal(said('lead-request-timed-out').detail, "The model service took too long to answer, so this try's cost is unknown and the amount held for it counts against this goal. Try again.")
-  assert.equal(said('lead-request-uncertain').detail, "The request was interrupted before an answer came back, so this try's cost is unknown and the amount held for it counts against this goal. Try again.")
+  assert.equal(said('lead-request-timed-out').detail, "The model service took too long to answer. What this try cost is unknown, so its full estimate counts toward the spending limit. Try again.")
+  assert.equal(said('lead-request-uncertain').detail, "The request was interrupted before an answer came back. What it cost is unknown, so its full estimate counts toward the spending limit. Try again.")
   // Rule 8: a sentence about the model service never carries a runtime's or a provider's brand.
   for (const reason of protocol.LEAD_REQUEST_FAILURES) assert.doesNotMatch(said(reason).detail, /anthropic|claude|openai|codex|cursor/i, reason)
   // A key the person must enter first is the fix a surface offers in place of Resume; no other failure names one.

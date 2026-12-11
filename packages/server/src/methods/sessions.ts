@@ -459,7 +459,7 @@ export const sessionMethods = {
       await ctx.transcripts.flushSession(runtime.info.id, id)
       const result = ctx.sessionIndex.setRemoved(runtime.info.id, id, true)
       ctx.push({ method: 'session/removed', params: { runtime: runtime.info.id, sessionId: id, deleted: false } })
-      return { ...result, ...(!remembered ? { warning: 'The worktree stayed because its inventory could not be read.' } : {}) }
+      return { ...result, ...(!remembered ? { warning: 'The session’s separate copy of the project was kept, because the computer could not check what is in it.' } : {}) }
     }
     const result = ctx.sessionIndex.setRemoved(runtime.info.id, id, false)
     await ctx.sessionWorktrees.prepare(runtime.info.id, id)

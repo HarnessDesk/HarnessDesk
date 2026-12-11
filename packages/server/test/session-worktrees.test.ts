@@ -140,7 +140,7 @@ describe('conversation-owned worktrees', { concurrency: 4 }, () => {
     const { host, runtime, pointer, tree, repo, root } = await fixture(t)
     git(tree.path, 'worktree', 'lock', tree.path)
     const outcome = await host.call('session/archive', { ...pointer, archived: true })
-    assert.match(outcome?.warning ?? '', /worktree stayed/)
+    assert.match(outcome?.warning ?? '', /separate copy of the project was kept\. Check it in Archive on the computer/)
     assert.equal(await exists(tree.path), true)
     assert.equal((await host.call('session/index', { archived: 'only' })).data[0]?.archived, true)
     const own = join(root, 'person-checkout')
@@ -335,7 +335,7 @@ test('cleanup and Discard keep a checkout admitted while removal reads are pendi
     if (discard) await assert.rejects(host.call('session/discardWorktree', { ...pointer, stamp }), /still uses/)
     else {
       const result = await host.call('session/archive', { ...pointer, archived: true })
-      assert.match(result?.warning ?? '', /worktree stayed/i)
+      assert.match(result?.warning ?? '', /separate copy of the project was kept, because another session still uses it/)
     }
     assert.ok(admitted)
     const second = await admitted

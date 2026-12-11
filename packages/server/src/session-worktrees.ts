@@ -69,7 +69,7 @@ export class SessionWorktrees {
     return this.#serial(async () => {
       await this.#remember(runtime, id).catch(() => { unreadInventory = true })
       const record = this.index.worktree(runtime, id)
-      if (!record) return unreadInventory ? 'The worktree stayed because its inventory could not be read.' : undefined
+      if (!record) return unreadInventory ? 'The session’s separate copy of the project was kept, because the computer could not check what is in it.' : undefined
       if (record.state === 'removed') {
         // Removed while another conversation shared it: the last one archived settles the branch.
         if (dropMerged && record.branch && !this.index.worktreeInUse(record.path) && !await access(record.path).then(() => true, () => false)) {
@@ -89,7 +89,7 @@ export class SessionWorktrees {
       }
       if (this.index.worktreeInUse(record.path) || this.working(record.path)) {
         this.index.worktreeState(record.path, 'kept')
-        return 'The worktree stayed because another conversation still uses it.'
+        return 'The session’s separate copy of the project was kept, because another session still uses it.'
       }
       try {
         const removed = await this.removeWorktree(record.path, { stateDir: this.stateDir, keepIgnored: true, keepDetached: true,
@@ -99,7 +99,7 @@ export class SessionWorktrees {
       } catch {
         // Git failures, unreadable inventories and dirty trees all keep the verb successful.
         this.index.worktreeState(record.path, 'kept')
-        return 'The worktree stayed. Review it in Archive before discarding it.'
+        return 'The session’s separate copy of the project was kept. Check it in Archive on the computer before deleting it.'
       }
     })
   }

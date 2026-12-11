@@ -343,6 +343,22 @@ export interface PhoneWorkLane {
    * has reset since rather than Unknown. Only `true` is sent; a phone older than the field shows the lane as Unknown.
    */
   readonly resetSinceRead?: true
+  /**
+   * This is the window that decides the agent's standing: the headline's figure and reset are this window's. Only
+   * `true` is sent, on at most one window, and never when a prepaid balance decided instead.
+   */
+  readonly deciding?: true
+  /**
+   * Extra credit on top of the plan (a cap on spend past the plan's own windows), not a window the plan runs on:
+   * empty, it stops nothing while the plan has room. A phone draws it apart from the plan's windows, never as an alarm.
+   */
+  readonly extra?: true
+  /**
+   * The desk's own sentence for under this window, where its figure alone would mislead: extra credit that is empty
+   * while the agent is still ready, or one model used up while the others work (`usageLaneNote`). A phone shows it as
+   * given and writes no explanation of its own. Left out when the figure says it all, and by a desk older than this field.
+   */
+  readonly note?: string
 }
 
 export interface PhoneWorkAllowance {
@@ -367,6 +383,12 @@ export interface PhoneWorkAllowance {
    * and the desk never disagree. Left out by a desk older than this field.
    */
   readonly standing?: UsageStandingStatus
+  /**
+   * The name of the window that decides the standing, as its own row says it ("Weekly"): the headline's figure is
+   * this window's, and a phone says so beside it instead of an unnamed "left". Left out when no window decided (a
+   * prepaid balance, nothing read yet), and by a desk older than this field.
+   */
+  readonly window?: string
   /** 0–1 left of the window that decides the standing, clamped. */
   readonly left?: number
   /** When the window that decides the standing refills, in epoch milliseconds. */
@@ -674,6 +696,12 @@ export type PhoneWorkTurn =
       readonly seconds: number
       readonly summary: string
       readonly steps: readonly PhoneWorkStep[]
+      /**
+       * The turn this fold belongs to is still going, and this is the fold it is adding to: `seconds` is the time so
+       * far, and a reader says "Working for", never "Worked for". Left out once the turn ends, for a fold a reply
+       * already closed, and by a desk older than this field.
+       */
+      readonly running?: true
     }
   | { readonly type: 'changes'; readonly id: string; readonly files: readonly PhoneWorkFileChange[] }
   | {

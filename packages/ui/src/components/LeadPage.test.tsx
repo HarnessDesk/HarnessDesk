@@ -143,12 +143,12 @@ it.each([
 it.each([
   ['lead-request-rejected', "The model service refused Dex's request, so nothing was spent. Try again, or send it in other words."],
   ['lead-request-too-long', "The conversation is too long for the model, so nothing was spent. Summarise it from Dex's menu, or start a new request."],
-  ['lead-request-provider-error', "The model service had an error, so this try's cost is unknown and the amount held for it counts against this goal. Try again."],
+  ['lead-request-provider-error', "The model service had an error. What this try cost is unknown, so its full estimate counts toward the spending limit. Try again."],
   ['lead-request-key-locked', "The computer's keychain did not release the model key, so nothing was sent. Unlock the computer and try again."],
   ['lead-request-unreachable', "This computer couldn't reach the model service, so nothing was sent. Check the connection, then try again."],
-  ['lead-request-timed-out', "The model service took too long to answer, so this try's cost is unknown and the amount held for it counts against this goal. Try again."],
+  ['lead-request-timed-out', "The model service took too long to answer. What this try cost is unknown, so its full estimate counts toward the spending limit. Try again."],
   ['lead-request-rate-limited', 'The model service is limiting requests, and Dex stopped retrying, so nothing was spent. Try again in a few minutes.'],
-  ['lead-request-uncertain', "The request was interrupted before an answer came back, so this try's cost is unknown and the amount held for it counts against this goal. Try again."],
+  ['lead-request-uncertain', "The request was interrupted before an answer came back. What it cost is unknown, so its full estimate counts toward the spending limit. Try again."],
 ] as const)('says %s in its own sentence beside Resume', async (waitReason, words) => {
   const base = leadProjection(), { box } = await mount({ ...base, wayOut: 'resume', waitReason, failure: leadRequestFailure(waitReason, 'Dex')!, thread: { ...base.thread, state: 'waiting-for-user' } })
   expect(box.textContent).toContain(words)

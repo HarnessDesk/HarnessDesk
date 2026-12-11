@@ -528,6 +528,33 @@ export const idleCap = (lane: CapReading, lanes: readonly CapReading[]): boolean
 }
 
 /**
+ * What a window is, where its figure alone would mislead: one plain sentence for under its row, or null when the
+ * figure says it all. An account reads Ready on the window that decides its standing, and a list of every window
+ * under it shows any other at whatever it holds: "0% left" under "Ready" with no word why reads as a fault, or as
+ * work about to stop. The two cases that do this are named here, once, for every surface.
+ *
+ * A cap on spend past the plan (`beyondPlan`) is extra credit, not a window the plan runs on: empty, it stops
+ * nothing while a plan window has room (`idleCap`). A window scoped to one model limits that model alone.
+ */
+export const usageLaneNote = (lane: UsageLane, lanes: readonly UsageLane[]): string | null => {
+  if (lane.placeholder === true) return null
+  const left = remainingOf(lane)
+  if (lane.beyondPlan === true) {
+    // With no plan window beside it the cap is the whole allowance, and its figure says so by itself.
+    if (!lanes.some((each) => each.placeholder !== true && !each.scope && each.beyondPlan !== true)) return null
+    if (!idleCap(lane, lanes)) return left !== null && left <= 0
+      ? 'Extra credit on top of the plan. None is left, and the plan is used up too, so work waits until one of them refills.'
+      : 'Extra credit on top of the plan. The plan is used up, so work draws on this now.'
+    return left !== null && left <= 0
+      ? 'Extra credit on top of the plan. None is left, which stops nothing while the plan still has room.'
+      : 'Extra credit on top of the plan. It is used only after the plan runs out.'
+  }
+  if (lane.scope && left !== null && left <= 0 && lanes.some((other) => other !== lane && other.placeholder !== true && (remainingOf(other) ?? 1) > 0))
+    return `Only ${lane.scope} is used up. Other models still work.`
+  return null
+}
+
+/**
  * The metered overage that carries the work once this allowance lane is spent:
  * a `layer: 'overage'` lane of the same scope with room left, or null.
  *

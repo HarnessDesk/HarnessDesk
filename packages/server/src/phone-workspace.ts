@@ -6,7 +6,7 @@ import {
   type GoalView, type LedgerQuery, type LedgerReport, type PhoneDashboard, type PhoneProjectShare, type PhoneRange, type PhoneSeatUsage,
   type PhoneSessionRow, type PhoneSessionsList, type PhoneSessionState, type PhoneTeamRow, type PhoneTeamsList, type PhoneTeamStage,
   type PhoneTeamStatus, type PhoneWorkAllowance, type PhoneWorkItem, type PhoneWorkPeriod, type PhoneWorkUsage, type PhoneWorkWorker,
-  type RuntimeId, type SessionId, type SessionSummary, type UsageLane, type UsageReport, type UsageStandingStatus, useFirstNote, usageStandingOf, usageIsFresh, keptReading, pacingAdvice, type PhoneWorkPacing,
+  type RuntimeId, type SessionId, type SessionSummary, type UsageLane, type UsageReport, type UsageStandingStatus, useFirstNote, usageLaneNote, usageStandingOf, usageIsFresh, keptReading, pacingAdvice, type PhoneWorkPacing,
 } from '@harnessdesk/protocol'
 import { folderName, micros, money, scrub } from './phone-redact.js'
 
@@ -665,15 +665,20 @@ const allowanceFiguresOf = (seat: SeatRow, now: number): PhoneWorkAllowance => {
   // A balance that decided Out or Overdrawn is the whole story: a window's figures beside it would contradict it.
   const onBalance = standing.lane === null && (standing.status === 'out' || standing.status === 'overdrawn') &&
     typeof report.credits?.remaining === 'number'
-  const laneRows = (from: readonly UsageLane[], known: boolean) => from.filter(lane => !lane.placeholder).map(lane => ({
+  // Which window decided the standing, which is extra credit and not a plan window, and the desk's sentence where a
+  // figure alone would mislead: "Ready" beside a window at 0% left is explained by the desk, in one place.
+  const laneRows = (from: readonly UsageLane[], known: boolean, own = false) => from.filter(lane => !lane.placeholder).map(lane => ({
     label: scrub(lane.label, 40),
+    ...(own && known && lane === standing.lane ? { deciding: true as const } : {}),
+    ...(lane.beyondPlan === true ? { extra: true as const } : {}),
+    ...(own && known && lane.usageKnown !== false && usageLaneNote(lane, from) ? { note: scrub(usageLaneNote(lane, from)!, 200) } : {}),
     ...(lane.scope ? { scope: scrub(lane.scope, 40) } : {}),
     ...(lane.usageKnown === false || !known ? {} : { left: fraction(100 - lane.usedPercent) }),
     ...(lane.resetsAt === null || lane.resetsAt <= now ? {} : { resetsAt: lane.resetsAt }),
     // The host's mark on a window refilled since the reading: no share went out above, and the phone says so.
     ...(lane.resetSinceRead ? { resetSinceRead: true as const } : {}),
   }))
-  const lanes = laneRows(report.lanes, !unread)
+  const lanes = laneRows(report.lanes, !unread, true)
   // Another sign-in's figures travel apart from the agent's own, as the desk's card keeps them: never a lane of its own.
   const borrowed = report.unverified ? laneRows(report.unverified.lanes, true) : []
   const scoped = standing.scopedOut
@@ -689,6 +694,7 @@ const allowanceFiguresOf = (seat: SeatRow, now: number): PhoneWorkAllowance => {
     status: STANDING_WORD[standing.status],
     standing: standing.status,
     ...(standing.left === null || unread ? {} : { left: fraction(standing.left) }),
+    ...(standing.lane === null || standing.left === null || unread ? {} : { window: scrub(standing.lane.scope ? `${standing.lane.label} · ${standing.lane.scope}` : standing.lane.label, 60) }),
     ...(standing.lane?.resetsAt != null && standing.lane.resetsAt > now ? { resetsAt: standing.lane.resetsAt } : {}),
     ...(standing.backAt === null ? {} : { backAt: standing.backAt }),
     ...(standing.runsOutAt === null ? {} : { runsOutAt: Math.round(standing.runsOutAt) }),
