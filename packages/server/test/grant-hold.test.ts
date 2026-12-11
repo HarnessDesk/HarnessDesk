@@ -646,6 +646,21 @@ test('a folder the runtime reports that cannot be followed is only asked, never 
   assert.deepEqual(await ask('.', here), unchecked('.'))
 })
 
+test('a folder the runtime reports that is not text is only asked, never held and never a throw: what a runtime answers is read as a path only when it is one (final review T4c)', async () => {
+  const at = await folders('w')
+  const w = at('w')
+  const unread = { hold: 'asked', how: null, why: 'It may change a folder that was not given as a path, so it could not be checked.' }
+  // Each of these reaches `isAbsolute`, which refuses what is not text: the last two would read as a path if they were turned to one.
+  for (const odd of [null, undefined, 7, {}, ['x'], { toString: () => w }]) {
+    const held = await holdGrant(session(roots({ roots: [odd as unknown as string] })), writes(w), { write: CONTROL }, w)
+    assert.deepEqual(held.write, unread, `${typeof odd}: ${JSON.stringify(odd) ?? 'undefined'}`)
+  }
+  // Among folders that are fine, one that is not text still keeps the list from being held, and what is said does not print it.
+  const among = await holdGrant(session(roots({ roots: [w, 7 as unknown as string] })), writes(w), { write: CONTROL }, w)
+  assert.deepEqual(among.write, unread)
+  assert.equal((await holdGrant(session(roots({ roots: [w] })), writes(w), { write: CONTROL }, w)).write?.hold, 'held', 'the control: the same list with only text is held')
+})
+
 // ------------------------------------------------------------------------------------------- one hold at a time on a handle
 
 /** Lets everything that can run without waiting on the outside run, a few turns of the event loop over: a hold that is not held up has reached the runtime by then. */

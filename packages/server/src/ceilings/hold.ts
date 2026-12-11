@@ -237,6 +237,8 @@ const holdWithin = async (
   // `within` is a test of spelling: a root written inside a folder by a `..`, or through a link, can lead out of it. So each root is
   // followed on the disk first, and what cannot be followed is one nothing can be said of.
   for (const root of readback.roots) {
+    // What a runtime answers is what it says, not what the type says: a root that is not text is not a path, and is not printed.
+    if (typeof root !== 'string') return asked('It may change a folder that was not given as a path, so it could not be checked.')
     const real = await resolved(root)
     if (real === null) return asked(`It may change ${root}, which could not be checked.`)
     if (!allowed.some((entry) => within(real, entry))) return asked(`It may also change ${real}.`)
