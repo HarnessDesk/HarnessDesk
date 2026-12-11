@@ -2152,8 +2152,9 @@ pixels. A 400px reading column is protected in this order:
   on and off there when the conversation is theirs to change. The folders are
   the ones HarnessDesk works the conversation in, each once as its real folder;
   a folder inside one that is on shows on and is turned off with it, with the
-  reason on hover, and a conversation with no folder to limit it to is not
-  offered limits. A nearly full context window brings its reading forward.
+  reason on hover, and a conversation with no folder to limit it to is
+  offered no folder to turn on, only the clearing of limits it already holds. A
+  nearly full context window brings its reading forward.
 - Open work tools have tabs scoped to the current subject. The tab strip keeps
   the selected tool visible and puts tabs that do not fit in its overflow menu.
   The add menu opens a tool, and closing a tab selects another open tool when

@@ -7553,7 +7553,10 @@ left.
   tools read only inside them, the agents it may ask (or any), and who answers,
   which is the person alone. Limits only narrow: `meet` takes the narrower of
   each, and it is the one way two are combined. A person's set and clear are
-  audited (`grant/set`, `grant/cleared`). The session database is at version 16
+  audited (`grant/set`, `grant/cleared`), and so is a row the desk writes by
+  carrying limits onto another conversation (detail `carried`): a copy's, a
+  review's, a helper's, and the row each helper is left when the conversation it
+  was recorded under is deleted. The session database is at version 16
   from this build, and an older build refuses it ("Session index is from a newer
   schema"), so there is no going back past this one.
 - **One reader, one precedence rule.** `grants/resolve.ts` reads every limit. It
@@ -7894,23 +7897,42 @@ shown on and cannot be turned off alone; the reason is on hover ("Included in
 the folder, which is on"), not another line, and turning the outer folder off
 turns every folder it includes off, each then chosen on its own. A conversation
 the host has no folder for (one an agent announced that this desk did not open
-in a folder) is not offered limits: its view says it may not be changed and why
-("This desk did not open this conversation in a folder, so it has no folder to
-limit it to."), and where limits already stand on it the fold shows the sentence
-on hover over the switches that will not turn.
+in a folder) cannot be limited to folders. With no limits standing on it, its
+view says it may not be changed and why ("This desk did not open this
+conversation in a folder, so it has no folder to limit it to. Start a new
+conversation in a project folder to limit it."), and a set that names a folder
+is refused with the same words, since "outside the folders it works in" would
+say there are some. Limits that already stand on it, because a fork carried
+them or they were stored before, may be cleared (the final review of this
+phase): its view is then editable with no folder to choose from, the fold lists
+the folders the limits name, and a clear, or a list that names no folder, stands.
 
 ### Not done
 
-Open:
+What this phase leaves, by what it concerns. Each line says what stands in its
+place: a limit that is only asked, a conversation that is refused, a cost that
+is paid, or something a limit does not reach.
+
+**Telling an agent, and reading it back**
 
 - **A narrowed Seat is asked at seating.** No call in this phase seats an agent
   with limits of its own (the one that carries a Seat record's limits to its
   replacement has none to carry), so this is not reached today. When one does, a
   Codex Seat is asked unless its list equals its thread's folders, because the
   list reaches the thread only with its next turn, and a Claude Seat is opened
-  without the guard; both read back as asked, which the unattended policy
-  refuses. The list is to be carried on the Seat's open, and a Seat's list is
-  not yet confined to its work folder.
+  without the guard, since its open carries no `grantWrite`; both read back as
+  asked, which the unattended policy refuses. The list is to be carried on the
+  Seat's open, and a Seat's list is not yet confined to its work folder.
+- **What a Seat's own limits would do is written and not reached.** The hold of
+  a Seat's own limits (`#holdSeatLimits`), the seating path in
+  `methods/agents.ts` that keeps a Seat whose limits could only be asked, and
+  the close of a Seat's handle that cannot be told it is narrowed
+  (`#reopenSeatOn`) have no caller in this phase, and the last has no host-level
+  test for that reason. A Seat's hold also marks its conversation as a set does
+  ("A set leaves a mark that stays", below); a Seat is never switched, and
+  nothing below a Goal's re-seat reaches it, so no test pins it. Whether a Seat
+  should carry the mark is for the task that carries limits on a Goal's
+  replacement Seat.
 - **A limited Claude conversation does not read the project's own settings or
   memory file.** Starting it with only the person's settings and the servers the
   host hands it closes what a cloned folder can bring (hooks, servers), and the
@@ -7926,38 +7948,192 @@ Open:
 - **A list set on a live Claude conversation waits.** It reads back as asked
   until the conversation is next opened, because the guard is part of how the
   agent is started. The bridge closes a live conversation that an open names a
-  different list for, and does not check for a running turn first: today only
-  the idle host sends a changed list, so none is cut short, and a caller that
-  sent one while a turn ran would close it under the turn.
+  different list for (`#replaceStaleGuard`), and does not check for a running
+  turn first: today only the idle host sends a changed list, so none is cut
+  short, and a caller that sent one while a turn ran would close it under the
+  turn.
+- **Tools the Claude guard has no name for ask.** A tool outside its read-only
+  set (a tool search, and the readers of a task's or a command's output) and a
+  tool of a helper it does not know are asked of the person, not refused, which
+  is noisy and safe.
 - **Codex's granular approval and custom profiles are not marked.** The mark
   (`OptionChoice.risk`) is on the approval choices that widen what an agent may
   do without asking (never, and the automatic and guardian reviewers). The
   granular approval, which is the agent's own per-capability rules read from its
   configuration, and a custom `[permissions]` profile carry none, so a Lead's
-  cautious start and a move to another account of the agent do not treat them
-  as widening. What a rule or a profile may allow has not been read in a
-  sitting, so none is marked yet.
+  cautious start and a move to another account of the agent do not treat them as
+  widening. What a rule or a profile may allow has not been read in a sitting,
+  so none is marked yet. The Auto mark that does exist is matched by its id for
+  every agent reached over ACP, which can only over-mark, and the warning tone
+  is put on the choices a new conversation is offered and not on those of one
+  that is running.
+- **A Codex multi-agent version of "disabled" counts as one that may start
+  helpers**, so a list is never held on that model. It is to be checked against
+  the real model once it is measured.
+- **Telling Codex a list is not bounded by a hold's wait.** The call that tells
+  it the list (`updateSettings`) is not bounded by the wait a hold has
+  (`holdWaitMs`): an agent that never answers it keeps the call waiting, and
+  what it reads back stays asked. A reopened conversation is told its stored
+  list again without the folders being followed on the disk once more.
+- **A list the app server will not take fails every turn.** A list restored into
+  a Codex conversation (`runtimeWorkspaceRoots`) is sent with each turn; where
+  the app server rejects it, every turn fails with that error and the list is
+  not dropped. It fails closed. It should be dropped after the second failure,
+  or the error should name the list.
+- **A hold is only as good as the call that answers it.** A control the agent
+  takes and never answers leaves what the conversation was set to as asked for
+  the life of that handle, which fails closed. The queue of holds on a handle
+  has no timeout of its own, and a reopen's hold can overlap another. A reading
+  whose folders are not a list at all is not guarded, where one whose entries
+  are not paths is read as asked.
+- **Clearing limits does not put back what a hold set, and a put-back that fails
+  only logs.** A hold may set a control on the agent (a sandbox, an approval
+  choice). When the limits are cleared the control keeps the value the hold gave
+  it until the person changes it, and a put-back of a refused set that fails is
+  logged and not retried.
+- **A set leaves a mark that stays.** Setting a folder list marks the
+  conversation as one a caller named folders for, as opening one with extra
+  folders already did, and the mark is never removed: clearing the limits does
+  not make it a conversation that can be switched to another agent again. The
+  mark is written after the row, so a failed write rejects a set whose row is
+  already stored.
+- **A switch keeps no limits.** A conversation with limits is refused a switch
+  to another agent ("Switching keeps no access limits yet. Clear the limits in
+  Access, or start a new conversation."), and one without is moved without any
+  choice that widens what its agent may do. Carrying limits across a switch is
+  phase B.
+- **An asking Seat throws when its limits cannot be read.** A Seat that asks
+  reads its limits to say whom it may ask. When that read fails the call throws,
+  where withholding `ask_agent` alone would be the smaller answer. It fails
+  closed.
+- **A conversation closed because its agent cannot be held to its limits is told
+  in the conversation, except where a request waits.** A restore, a permission a
+  person changed and the walk that tells every open conversation what is stored
+  for it close such a conversation and say so there, once for each handle; an
+  open, a resume, a fork or a review that waits on the close fails with the
+  reason instead. The tell that an open makes as it begins (`#narrowedAtOpen`)
+  has no open authority yet to fail through, so a handle that cannot be told is
+  closed there and told again by the open's own hold, which fails the open with
+  the reason.
+- **What was measured is one version of each agent, in a sitting with no turn.**
+  "What each agent holds, and what was measured" (above) says which cases were
+  measured and which were not: a Codex write outside the folders being refused,
+  the folders of a thread already running, Claude Code's plan mode, a helper's
+  commands, any other version, and how a live binary describes the desk's own
+  tool server to the guard. The probe that measured the Claude guard differs in
+  detail from the block the plan described, and both are to be run again when
+  the bundled release moves.
+
+**What reads the stored rows**
+
+- **A conversation's folder can come from what an agent said.** A row of
+  `session_folders` can be written from the folder an agent reported (a
+  conversation made without a folder, the first terminal or file use), and where
+  a conversation was opened (`#openedIn`) is kept in memory with the first
+  answer kept. The audit and the reader of a conversation's own folder
+  (`#sessionCwd`) still read the agent's. A column that says where a row came
+  from would tell them apart.
+- **A helper nobody has reported can still wait.** A helper of a conversation
+  with no limits is not slowed or refused because another conversation is
+  limited (the final review of this phase), unless a live conversation of its
+  runtime is limited or cannot be read to its top: then an unreported helper
+  still waits. Three cases remain. A helper of a helper nobody has reported
+  stays pending wherever its runtime has stored any limit. A helper whose
+  limited starter was closed before the helper was reported reads as unlimited.
+  And the stale rows and places of a caller that cannot be placed are read when
+  no live conversation is limited, which only narrows.
+- **A helper already delegated has no edge.** A limit set on a conversation
+  after it had delegated to a helper records no place for that helper under it
+  (it is kept in memory until the desk restarts), and the Undo of a removal does
+  not give back the folders that had been asked. Both fail closed, and both
+  belong with phase B's delegation.
+- **A row can outlive its conversation.** A removed conversation keeps its
+  limits until it is deleted for real, and rows and places that nothing refers
+  to any more (a conversation deleted while the host was down, a helper that was
+  never reported) are not swept, so an old row can still make a chain cut short
+  above it read as pending, which only narrows. A sweep, and a place to see the
+  rows, belong with phase B.
+- **Folders are compared as spelled.** Once trailing slashes are dropped, a
+  folder spelled with repeated slashes inside it is a different entry from the
+  same folder spelled once. The host stores real paths, so only a limit that did
+  not come through it is affected, and the mismatch allows less, not more.
+
+**What it costs**
+
+- **Reading a caller nobody has placed walks every conversation and Seat of its
+  runtime.** Whether any Seat of the runtime holds a grant (`#anySeatGrant`) is
+  asked each time such a caller is read, and is linear in them.
+- **A view of the limits follows each folder on the disk.** The sync the host
+  sends lays the grant view over every conversation it lists, and each view
+  follows each folder it offers (`realpathSync.native`), about 7 microseconds a
+  call where it was measured. It is not cached, because a cache would have to
+  know when a folder is replaced by a link.
+- **An approval's file is placed on the host's thread.** `grants/lands-at.ts`
+  asks the disk synchronously, so a volume that stops answering holds the host
+  until it does. Making it wait needs an approval path that can wait, and
+  `#applyPolicy` and `#push` are not one yet.
+
+**What a limit does not reach**
+
+- **A review's first turn starts before its limits are written.** The agent has
+  begun the first turn of a review in a conversation of its own by the time the
+  host writes the row, so a request it asks in that instant reads the
+  conversation as held to nothing. The control that holds the level is inherited
+  from the source on the runtimes that carry one, and the hold sets it again.
+- **A tool of an installed plugin or an attached server is judged by folder
+  alone.** The browser, the computer, a device and the project's tests ask under
+  a list of folders (the final review of this phase), but a tool of a plugin
+  that was installed and one of a server that was attached are judged by the
+  folder they run in, and so are the reads of the desk's own tools under a read
+  scope, which bounds nothing they see. A conversation held to a narrowed write
+  list is not asked more often for it.
+- **In a project of several repositories, a list of one repository refuses the
+  desk's tools that change files.** The desk runs them at the project's own
+  root, which is none of its repositories, so a conversation limited to one of
+  them is refused with the words for a folder it was not given, and a list that
+  names the project's root lets them run. The host test pins this as it is, not
+  as it is meant to stay: running them where the conversation was opened is
+  tracked separately. The advice in the refusal to add the folder in Access
+  cannot help meanwhile, since Access offers the folders the conversation works
+  in.
+- **A message's write question and a publish question are two.** A message to a
+  teammate that carries a write the sender may not make, and a publish that goes
+  with it, are put to the person as separate questions where one would do.
+- **A request that arrives between two choices is re-checked, not prevented.** A
+  person's change of Approvals to Allow can land between the moment a set turns
+  a conversation back to Ask and the moment it stores the limits. The hold reads
+  the choice again before it claims anything, so the window costs a re-check.
+
+**What a window shows**
+
 - **A conversation with no folder is offered the clear and nothing else.** A
   conversation an agent announced that this desk did not open in a folder has no
   folder to limit it to, so a person cannot set limits on it that name one. The
   limits it already holds, carried from the conversation it was copied from or
-  stored before, may be cleared whatever folders it has, since a clear names none:
-  its view is editable with no folder to choose (the final review of this phase).
-  Where the limits it holds list folders, the window still shows a switch for each,
-  and the host answers a change of one with the no-folder sentence; the window
-  does not yet turn those switches off where it is offered no folder.
-- **A set leaves a mark that stays.** Setting a folder list marks the
-  conversation as one a caller named folders for, as opening one with extra
-  folders already did, and the mark is never removed: clearing the limits does
-  not make it a conversation that can be switched to another agent again.
-- **Smaller.** The sentences that tell a person to change limits in Access are
-  said to a Seat as well, which cannot. A `session/settings` patch that names a
-  limited conversation's folders is turned away whole even when it names the
-  folders the conversation already has; it should compare the values. A reopened
-  conversation is told its stored list again without the folders being followed
-  on the disk once more. A Codex multi-agent version of "disabled" is counted as
-  one that may start helpers, so a list is never held on that model. Commands
-  the guard does not know, such as a tool search, ask where they need not.
+  stored before, may be cleared whatever folders they name, since a clear names
+  none: its view is editable with no folder to choose (the final review of this
+  phase). Where those limits list folders, the window shows a switch for each,
+  and the host answers a change that still names a folder with the no-folder
+  sentence; the window does not yet turn those switches off where it is offered
+  no folder.
+- **A settings change closes an open Access fold on a conversation with no
+  limits.** The fold asks the host again whenever the conversation's settings
+  change, and shows nothing until it answers. Seeding it from the reply of a set
+  instead is later.
+- **A policy that refuses limits that cannot be held also blocks choosing a
+  folder inside another alone** (`unheldCeilings` set to `refuse`).
+
+**How it is tested**
+
+- **Some tests wait on the clock.** The settle of the approvals tests (40 ms)
+  and of the gate tests (60 ms), the short settles of the closed-conversation
+  tests, and the timer waits of the ACP, told-folders and write-roots tests are
+  real time, and so are the tests that name a short `holdWaitMs`.
+  `grant-hold.test.ts` already has a loop that spins on `setImmediate`, which
+  they could use, or an injected clock.
+- **The preview coverage check fails on five components.** `BranchReviewPicker`,
+  `ConversationHistory`, `TranscriptMarker`, `LineNotes` and `RepositoriesFound`
+  have no preview frame; the check fails the same way on `origin/development`.
 
 Phase B, planned and not done: a Lead grant for the workers the Lead starts
 (they keep today's start); approvers beyond the person (`parent`, and the Lead's
