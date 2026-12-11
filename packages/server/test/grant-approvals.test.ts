@@ -995,3 +995,16 @@ test('through the host: a goal\'s saved yes still answers a Seat that is held on
   const lead = await leadSeat(t)
   assert.deepEqual(await lead.ask('second-tool'), { type: 'option', optionId: 'allow-once' })
 })
+
+test('through the host: a goal\'s saved yes does not answer a Seat that was opened with limits of its own; the request is left to the person', async (t) => {
+  const lead = await leadSeat(t)
+  const at = { runtime: FAKE_RUNTIME_ID, sessionId: sessionId(lead.sessionKey) }
+  const seated = lead.host.registry.get(at.runtime, at.sessionId)?.seatedAs
+  assert.ok(seated, 'the premise: the Lead\'s worker is a Seat')
+  // No limit is stored for it by anyone: what narrows it is what it was opened with, as a Seat the desk kept with limits is.
+  const carried: CapabilityGrant = { ...NO_LIMITS, level: 'read' }
+  lead.host.registry.seatAs(at.runtime, at.sessionId, { ...seated, grant: carried })
+  const view = await lead.host.call('session/grant', at)
+  assert.deepEqual([view.source, view.grant, view.editable, view.pending], ['seat', carried, false, false], 'the premise: its limits are its own, and nothing else holds it')
+  await leftToThePerson(lead, 'second-tool', lead.ask('second-tool'))
+})

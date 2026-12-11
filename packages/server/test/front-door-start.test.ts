@@ -218,6 +218,8 @@ const seating = async (options: {
     agents: { list: (project?: string) => roster.list(project), read: (id: string, project?: string) => roster.read(id, project) },
     seating: new MachineSeatingFile(join(root, 'seating.json')),
     runtimes: { get: (id: string) => runtimes.get(id), infoOf: (one: { info: unknown }) => one.info, metered: () => [...runtimes.values()] },
+    // A Seat's folders are put as real paths before they are held (`limitsOf`); these have no links to follow.
+    workspaces: { realPath: async (path: string) => path },
     options: { seatReadDeadlineMs: 1_000 },
     logger: { warn: () => {} },
     usage: () => ({ reports: async () => [], cached: () => null }),
@@ -235,6 +237,8 @@ const seating = async (options: {
         if (answer instanceof Error) throw answer
         return answer
       },
+      // Asked once more before the Seat is kept: nothing here answers late.
+      limitsUnsettled: () => null,
       order: async (_runtime: string, id: string) => { steps.push(`brief ${id}`) },
       retire: async (_runtime: string, id: string) => { steps.push(`retire ${id}`) },
       discard: async (_runtime: string, id: string) => { steps.push(`discard ${id}`); return null },

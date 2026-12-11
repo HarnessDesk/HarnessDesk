@@ -8,9 +8,12 @@ import {
   BriefNotHandedOverError,
   isCeilingLevel,
   isBlocked,
+  isNarrowed,
   OptionRefusedError,
+  parseGrant,
   remainingOf,
   SeatRefusedError,
+  UNREADABLE_GRANT,
   type AgentDefinition,
   type AgentEntry,
   type AgentOrigin,
@@ -53,6 +56,7 @@ import {
 } from '../agent-files.js'
 import { isReservedId, reservedIdText } from '../agent-seating-file.js'
 import { HeldRefusal, keepHeldSeat } from '../ceilings/held-seat.js'
+import type { SeatHold } from '../ceilings/hold.js'
 import { unattendedPolicy, unheldPolicy } from '../ceilings/policy.js'
 import {
   agentOrder,
@@ -459,6 +463,10 @@ export interface AgentSeatContext {
   environment?: Readonly<Record<string, string>>
   openingId?: SeatId
   grant?: SeatGrant
+  /**
+   * The limits this Seat is carried beyond its level: what it is held to on its runtime, read back before it is kept, and what it keeps
+   * on its record and on its conversation (`SeatedAs.grant`) for as long as it lives, and again when it is seated anew.
+   */
   limits?: CapabilityGrant
   /**
    * Set by the Goal plane from a Goal's persisted trigger origin, never by a
@@ -540,6 +548,28 @@ export async function defaultSeatRuntime(ctx: HostContext, definition: AgentDefi
   return chooseSeat(list.seats, nativeServerOffers(ctx, definition, desk.offers), need).seat?.runtime ?? null
 }
 
+/**
+ * The limits a Seat is carried, in the one form the desk holds and keeps them in: every folder it names is the real folder on the
+ * disk, as a person's are (`#realGrant`), so that a link is not what a later check compares against. A folder named by a relative
+ * path is not looked up at all (the disk would read it against the host's own working folder, which nobody chose), and limits that
+ * cannot be read as a grant are the narrowest there are, never none.
+ */
+const limitsOf = async (ctx: HostContext, carried: CapabilityGrant): Promise<CapabilityGrant> => {
+  const checked = parseGrant(carried)
+  if (checked === null) return UNREADABLE_GRANT
+  if (checked.write === 'any') return checked
+  const real = await Promise.all(checked.write.map((path) => ctx.workspaces.realPath(path)))
+  return parseGrant({ ...checked, write: real }) ?? UNREADABLE_GRANT
+}
+
+/** What a Seat says of how it is held: how its level is, and what of its limits is only asked of its agent. */
+const noteOf = (held: SeatHold, limits: CapabilityGrant | undefined, unheld: string | null, tried: boolean): string | null => {
+  const base = held.how ?? held.why
+  if (limits === undefined || tried && unheld === null) return base
+  const asked = unheld === null ? 'Its limits are only asked of this agent.' : `Its limits are only asked of this agent: ${unheld}`
+  return base === null ? asked : `${base}. ${asked}`
+}
+
 /** The one seating operation used by a plain Agent and by Goal staffing. */
 export async function seatAgent(
   ctx: HostContext,
@@ -562,6 +592,8 @@ export async function seatAgent(
     definition.ceiling,
     context.grant?.kind === 'ceiling' ? context.grant.level : grantOf(requested),
   )
+  // The limits it is carried, as the desk keeps them (`limitsOf`): the ones it is held to, kept on its record, and seated with again.
+  const limits = context.limits === undefined ? undefined : await limitsOf(ctx, context.limits)
   const preferences = ctx.state.state.preferences
   const strict = context.requireHeld === true
   const need: CeilingNeed = strict
@@ -626,6 +658,8 @@ export async function seatAgent(
       ...(context.environment ? { environment: context.environment } : {}),
       ...(attachmentsInput ? { attachments: attachmentsInput } : {}),
       withheldTools: context.offersAsk ? [] : ['ask_agent'],
+      // Its agent is told limits narrow it as it opens, before there is a record of them to say it: it answers none of its own requests.
+      ...(isNarrowed(limits ?? null) ? { narrowed: true as const } : {}),
     }, words)
     if ('reason' in opened) {
       passed.push(opened)
@@ -641,9 +675,21 @@ export async function seatAgent(
     }
 
     const held = await ctx.seats.hold(opened.runtime, opened.sessionId, level)
-    if (!strict && held.ceiling.hold !== 'held' && need.unheld === 'refuse') {
+    /* The limits it is carried beyond its level are held on it now, and read back, so that what only its agent is asked to keep is
+       known before it is kept, on every path a Seat is seated by. A level that is not held is not asked more of: that Seat is refused
+       for its level, or is one whose controls are only asked, and its limits with them. */
+    const tried = limits !== undefined && held.ceiling.hold === 'held' && held.ceiling.level === level
+    let unheld: string | null = null
+    if (limits !== undefined && tried) {
+      try {
+        unheld = await ctx.seats.holdLimits(opened.runtime, opened.sessionId, limits)
+      } catch (error) {
+        unheld = `Its limits could not be held: ${messageOf(error)}`
+      }
+    }
+    if (!strict && (held.ceiling.hold !== 'held' || unheld !== null) && need.unheld === 'refuse') {
       const left = await ctx.seats.discard(opened.runtime, opened.sessionId)
-      passed.push({ ...passedFor(selected, { kind: 'unheld', level, detail: held.why }), left })
+      passed.push({ ...passedFor(selected, { kind: 'unheld', level, detail: held.ceiling.hold !== 'held' ? held.why : unheld }), left })
       continue
     }
     const seated: SeatedAs = {
@@ -655,7 +701,8 @@ export async function seatAgent(
       seatLabel: opened.label,
       passedOver: said(passed),
       ceiling: held.ceiling,
-      ceilingNote: held.how ?? held.why,
+      ceilingNote: noteOf(held, limits, unheld, tried),
+      ...(limits !== undefined ? { grant: limits } : {}),
     }
     let record!: SeatRecord
     const keep = async (): Promise<void> => {
@@ -675,6 +722,7 @@ export async function seatAgent(
         session: { runtime: opened.runtime, sessionId: opened.sessionId },
         board: context.board,
         role: context.role,
+        ...(limits !== undefined ? { grant: limits } : {}),
       })
     }
     const unrecorded = (error: unknown): Error => new Error(
@@ -687,21 +735,13 @@ export async function seatAgent(
          next candidate is tried — never the same one at a weaker ceiling. */
       let left: SeatLeft | null = null
       let unkept: unknown = null
-      /* The limits it is carried beyond its level are held on it now, and read back, so that what only its agent is asked to keep is
-         known before it is kept. A level that is not held is refused for its level, and its limits are not asked of it. */
-      let unheld: string | null = null
-      if (context.limits !== undefined && held.ceiling.hold === 'held' && held.ceiling.level === level) {
-        try {
-          unheld = await ctx.seats.holdLimits(opened.runtime, opened.sessionId, context.limits)
-        } catch (error) {
-          unheld = `Its limits could not be held: ${messageOf(error)}`
-        }
-      }
       try {
         await keepHeldSeat({
           open: async () => opened,
           ceiling: () => held.ceiling,
-          unheld: () => unheld,
+          /* What was read back of its limits is asked about once more, just before it is kept: an agent that answered a call late, or a
+             second set of limits on the same handle, may have changed what was read, and a Seat is never kept on that. */
+          unheld: () => unheld ?? (tried ? ctx.seats.limitsUnsettled(opened.runtime, opened.sessionId) : null),
           keep: async () => {
             try { await keep() } catch (error) { unkept = error; throw error }
           },
@@ -1094,6 +1134,7 @@ const openAsAsked = async (
     readonly runtimeServers?: readonly string[]
     readonly attachments?: SessionAttachments
     readonly withheldTools?: readonly string[]
+    readonly narrowed?: true
   },
   words: SeatWords,
 ): Promise<OpenedSeat | PassedOver> => {

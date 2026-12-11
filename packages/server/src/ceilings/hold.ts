@@ -60,6 +60,18 @@ export type GaveUp = () => void
 /** What a hold says of limits it read back while a call it, or an earlier one, gave up on may still change what its agent has. */
 export const UNSETTLED = 'This agent was slow to answer an earlier request, so what it reads back cannot be relied on.'
 
+/** What a handle's agent has not answered yet, as the host counts it: `calls` still outstanding, and `epoch` the number that have ended. */
+export interface Outstanding {
+  readonly calls: number
+  readonly epoch: number
+}
+
+/**
+ * Why what a Seat read back of its handle can no longer be relied on, asked again some time after it was read: a call a hold gave up on
+ * is outstanding now, or one has ended since (an agent can apply a write before it replies). Null while nothing moved.
+ */
+export const unsettledSince = (read: Outstanding, now: Outstanding): string | null => read.calls === now.calls && read.epoch === now.epoch ? null : UNSETTLED
+
 /**
  * What a hold proved, kept only as far as it can be relied on: every dimension it called held is only asked, with no way it was held
  * and `why` in place of one. A dimension that was only asked already keeps the reason it was, and one the grant does not narrow stays none.

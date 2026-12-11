@@ -532,6 +532,11 @@ export interface HostContext {
         readonly attachments?: SessionAttachments
         /** Plugin tools this conversation is not offered; absent, `ask_agent` is withheld (only a Flow seat whose role may ask is offered it). */
         readonly withheldTools?: readonly string[]
+        /**
+         * Limits narrow this Seat (the ones it is carried): its agent is told so as it opens, before there is a record of them to say
+         * it, and answers none of its own requests (`SessionOptions.narrowed`). Absent, the open says nothing of it.
+         */
+        readonly narrowed?: true
       },
     ): Promise<OpenedSeat>
     /** Hands a seated conversation its standing order: one message, one turn. */
@@ -543,6 +548,12 @@ export interface HostContext {
      * why one of them is only asked of the agent, or null when every one is held. The seating keeps a Seat only on null.
      */
     holdLimits(runtime: string, sessionId: string, grant: CapabilityGrant): Promise<string | null>
+    /**
+     * Why what `holdLimits` read back of a Seat can no longer be relied on, or null: asked once more just before the Seat is kept, since
+     * a call its agent was slow to answer, or a hold that came after, may have changed what was read back. Null too for a Seat whose
+     * limits were not held at all, which has nothing read back to lose.
+     */
+    limitsUnsettled(runtime: string, sessionId: string): string | null
     /**
      * Closes a conversation a seating opened and will not use, and lets the
      * host's handle on it go. Resolves once it is gone, so the next seat can
@@ -587,6 +598,11 @@ export interface HostContext {
      */
     hold(at: { readonly runtime: RuntimeId; readonly sessionId: SessionId }): Promise<void>
     carry(from: { readonly runtime: string; readonly sessionId: string }, to: { readonly runtime: string; readonly sessionId: string }): void
+    /**
+     * Throws a sentence when the limits of a conversation narrow it, or may: limits name folders, and a hold proved them on the folders
+     * the handle had, so a conversation moved to others is held to nothing that was proved. Nothing for one whose limits narrow nothing.
+     */
+    assertFoldersMayChange(at: { readonly runtime: RuntimeId; readonly sessionId: SessionId }): void
   }
 
   readonly questions: {

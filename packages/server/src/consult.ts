@@ -1,6 +1,7 @@
 import type { AgentsEngine, AgentsScope, AskAnswer, AskInput } from '@harnessdesk/cordis-host'
 import { FLOW_ASK_LIMITS, type FlowAsk, type FlowSeat, type RuntimeInfo, type SeatRecord, type Turn } from '@harnessdesk/protocol'
 
+import { allowedAgents } from './grants/delegate.js'
 import type { UsageSample } from './ledger/insight.js'
 
 /**
@@ -67,6 +68,8 @@ export interface ConsultPort {
   /** Whether a conversation is itself a consult — the depth lock. */
   isConsult(runtime: string, sessionId: string): boolean
   askingSeat(runtime: string, sessionId: string): AskingSeat | null
+  /** The caller's grant's `delegate`; absent or `'any'` leaves the role's list as it is. */
+  delegateOf?(runtime: string, sessionId: string): 'any' | readonly string[]
   seat(id: string): SeatRecord | null
   spendAsk(run: string, seat: string, times: number): Promise<number | null>
   /** The trigger gate by Goal; ok for a Goal no trigger opened. */
@@ -242,7 +245,9 @@ export class ConsultPlane implements AgentsEngine {
     if (!seat?.ask) {
       throw refused('askNotAllowed', 'This conversation may not ask another agent: only a seat whose Flow role lists `ask` can.')
     }
-    const allowed = [...new Set(seat.ask.seats.map((one) => one.runtime))]
+    const listed = [...new Set(seat.ask.seats.map((one) => one.runtime))]
+    const allowed = allowedAgents(listed, this.port.delegateOf?.(runtime, sessionId) ?? 'any')
+    if (!allowed.length) throw refused('askNotAllowed', 'This conversation may not ask another agent: its limits name nobody it may ask.')
     if (!allowed.includes(input.agent)) {
       const named = allowed.map((id) => {
         const info = this.port.runtime(id)

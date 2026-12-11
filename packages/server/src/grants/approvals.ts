@@ -7,6 +7,9 @@ import type { GrantResolution } from './resolve.js'
 /** What stands in a person's way when they change a setting that a conversation's limits hold. */
 export const LIMITS_HOLD_SETTING = 'This conversation\'s limits hold this setting. Change the limits in Access first.'
 
+/** What stands in a person's way when they move the folders of a conversation whose limits narrow it: the limits and what held them were made for these. */
+export const LIMITS_HOLD_FOLDERS = 'This conversation\'s limits hold its folders. Change the limits in Access first.'
+
 /** What a person is told when a conversation that stores limits was opened on Allow and its agent would not go back to asking, so it was closed. */
 export const LIMITS_AGENT_WILL_NOT_ASK =
   'This conversation is held to limits, and its agent would not go back to asking before each request, so it was closed. Clear the limits in Access to open it without them.'

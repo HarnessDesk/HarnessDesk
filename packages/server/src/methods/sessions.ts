@@ -577,6 +577,9 @@ export const sessionMethods = {
   'session/settings': async (ctx, params) => {
     // The grant is the host's alone: a patch that names one neither sets it nor drops it, and the rest of the patch stands.
     const { grant: _grant, ...patch } = params.patch
+    // The folders are what limits are made for, and what a hold proved was proved on the ones the handle had: a patch that moves them
+    // is turned away whole, so that nothing of it is applied and the person is told, and they are the person's again once the limits go.
+    if (Object.hasOwn(patch, 'cwd') || Object.hasOwn(patch, 'workspaceRoots')) ctx.grants.assertFoldersMayChange({ runtime: params.runtime, sessionId: makeSessionId(params.sessionId) })
     await (await ctx.sessions.live(params)).updateSettings(patch)
     return null
   },
