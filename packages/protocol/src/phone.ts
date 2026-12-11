@@ -27,6 +27,11 @@ export interface PhoneDeviceView {
   readonly lastSeenAt: number | null
   /** Null while the phone is not connected. */
   readonly route: PhoneRoute | null
+  /**
+   * Whether a notification can reach this phone while its app is closed: the same answer the phone gets from
+   * `phone/alerts/read`, from the account as last heard and the phone's own latest report.
+   */
+  readonly alerts?: PhoneAlerts
 }
 
 /** A phone that showed a valid pairing code and is waiting for the person at the desk. */
@@ -179,12 +184,30 @@ export type PhoneRange = 'today' | '7d' | '30d'
  * Why a notification cannot reach this phone while its app is closed. `no-account`: the computer is not signed in to
  * a HarnessDesk account, and a notification travels only through one. `not-reachable`: it is signed in, with
  * Reachable from your phone off. `not-linked`: this phone is not signed in to the same account. `no-push-key`: the
- * phone has not given this computer a key to seal notifications with (notifications not allowed on the phone, or the
- * app not opened since they were). A phone without the read tier is sent no notification either, but it cannot ask:
- * the method is read-tier, so that is not one of the reasons.
+ * phone holds no key from this computer to open notifications with. `not-allowed`: the phone said notifications are
+ * not allowed for the app (denied, or never asked). `not-registered`: the phone said they are allowed, but it has not
+ * handed the account service where to deliver them for this link. The last two are only ever what the phone itself
+ * reported (`PhoneAlertsReport`): the account service tells the computer nothing about a phone's registration. A
+ * phone without the read tier is sent no notification either, but it cannot ask: the method is read-tier, so that is
+ * not one of the reasons.
  */
-export type PhoneAlertsReason = 'no-account' | 'not-reachable' | 'not-linked' | 'no-push-key'
-export const PHONE_ALERTS_REASONS = ['no-account', 'not-reachable', 'not-linked', 'no-push-key'] as const satisfies readonly PhoneAlertsReason[]
+export type PhoneAlertsReason = 'no-account' | 'not-reachable' | 'not-linked' | 'no-push-key' | 'not-allowed' | 'not-registered'
+export const PHONE_ALERTS_REASONS = ['no-account', 'not-reachable', 'not-linked', 'no-push-key', 'not-allowed', 'not-registered'] as const satisfies readonly PhoneAlertsReason[]
+
+/** Whether iOS lets the app notify: allowed (including provisional), denied, or the person was never asked. */
+export type PhoneNotificationsAllowed = 'allowed' | 'denied' | 'notAsked'
+export const PHONE_NOTIFICATIONS_ALLOWED = ['allowed', 'denied', 'notAsked'] as const satisfies readonly PhoneNotificationsAllowed[]
+
+/**
+ * What a phone says of itself when it asks `phone/alerts/read`: whether the app may notify, and whether the account
+ * service took this phone's push registration for the device id it uses with this computer. Both optional: an older
+ * phone says nothing, and the computer then claims nothing about the phone's side. The computer keeps the latest
+ * report per paired phone in memory only, for the same answer in Settings › Mobile.
+ */
+export interface PhoneAlertsReport {
+  readonly notifications?: PhoneNotificationsAllowed
+  readonly registered?: boolean
+}
 
 /**
  * `phone/alerts/read`: whether this computer can alert this phone, and by which way. While the app is open and
@@ -193,23 +216,37 @@ export const PHONE_ALERTS_REASONS = ['no-account', 'not-reachable', 'not-linked'
  * phone that account links to this desk. A phone that promises "hear when something waits on you" reads this first.
  */
 export interface PhoneAlerts {
-  /** Whether a notification can reach this phone while its app is closed. */
+  /**
+   * Whether this computer sends this phone notifications while its app is closed. False with a `reason` when either
+   * side is known to be missing something. True means everything on the computer's side is in place and, unless
+   * `unconfirmed`, the phone said it allows notifications and registered for them.
+   */
   readonly whileClosed: boolean
   /** Why not; left out when `whileClosed` is true. */
   readonly reason?: PhoneAlertsReason
+  /**
+   * True with `whileClosed` when the phone reported nothing about itself (an older phone): the computer sends, but
+   * cannot know whether the phone allows notifications or registered for them, and `said` claims neither.
+   */
+  readonly unconfirmed?: true
   /** The same in one sentence, for the phone to show as given. */
   readonly said: string
 }
-export const PHONE_ALERTS_SAID: Readonly<Record<PhoneAlertsReason | 'yes', string>> = {
+export const PHONE_ALERTS_SAID: Readonly<Record<PhoneAlertsReason | 'yes' | 'unconfirmed', string>> = {
   yes: 'This computer can notify this phone when something waits on you, with the app open or closed.',
+  unconfirmed: 'This computer tells this phone that something waits on you while the app is open. While it is closed, it sends a notification through your account, which arrives only if notifications are allowed for the app on this phone.',
   'no-account': 'This computer can tell this phone that something waits on you only while the app is open. For notifications while it is closed, sign in to a HarnessDesk account on the computer and on this phone.',
   'not-reachable': 'This computer can tell this phone that something waits on you only while the app is open. For notifications while it is closed, turn on Reachable from your phone in Settings › Mobile on the computer.',
   'not-linked': 'This computer can tell this phone that something waits on you only while the app is open. For notifications while it is closed, sign in on this phone with the account the computer uses.',
-  'no-push-key': 'This computer can tell this phone that something waits on you only while the app is open. For notifications while it is closed, allow notifications for the app on this phone, then open it once.',
+  'no-push-key': 'This computer can tell this phone that something waits on you only while the app is open. For notifications while it is closed, remove this phone on the computer and pair it again, which gives it a new notification key.',
+  'not-allowed': 'This computer can tell this phone that something waits on you only while the app is open. For notifications while it is closed, allow notifications for the app on this phone.',
+  'not-registered': 'This computer can tell this phone that something waits on you only while the app is open, because this phone has not registered for notifications with your account yet. Opening the app while it is online tries again.',
 }
-/** The answer for one reason, or for none. */
-export const phoneAlertsOf = (reason: PhoneAlertsReason | null): PhoneAlerts =>
-  reason === null ? { whileClosed: true, said: PHONE_ALERTS_SAID.yes } : { whileClosed: false, reason, said: PHONE_ALERTS_SAID[reason] }
+/** The answer for one reason, for none, or for none with a phone that reported nothing about itself. */
+export const phoneAlertsOf = (reason: PhoneAlertsReason | null | 'unconfirmed'): PhoneAlerts =>
+  reason === null ? { whileClosed: true, said: PHONE_ALERTS_SAID.yes }
+    : reason === 'unconfirmed' ? { whileClosed: true, unconfirmed: true, said: PHONE_ALERTS_SAID.unconfirmed }
+    : { whileClosed: false, reason, said: PHONE_ALERTS_SAID[reason] }
 
 export interface PhoneSeatUsage {
   /** The agent's presentation name, with a number when one agent is signed in more than once. Never an account. */

@@ -4,13 +4,13 @@ import { hostname } from 'node:os'
 import { join } from 'node:path'
 import {
   leadDisplayName, parseClientMessage, wireCodeOf, type HarnessDeskAccountStatus, type HostMethodName, type HostParams, type HostResult, type LeadAutonomyView, type PhoneLinkState,
-  type PhonePairing, type PhoneRelayState, type PhoneTier, type WireNotification,
+  type PhoneAlertsReport, type PhonePairing, type PhoneRelayState, type PhoneTier, type WireNotification,
 } from '@harnessdesk/protocol'
 import { PhoneCallError, PhoneLinkService, RelayLink, type AccountOffer, type Device, type PhonePolicy } from '@harnessdesk/phone-link'
 import type { PhoneInvite, PhonePushStatus, RelayAccess, SealedPhonePush } from './harnessdesk-account.js'
 import type { Host } from './host.js'
 import type { Logger } from './log.js'
-import { PhonePushSender } from './phone-push.js'
+import { phoneReach, PhonePushSender } from './phone-push.js'
 import type { PhoneScreenLink } from './phone-screen.js'
 import { phoneAutonomy, WorkspaceFeed } from './phone-work.js'
 import { phoneAlertsOf } from '@harnessdesk/protocol'
@@ -24,8 +24,11 @@ export interface PhoneLinkControl {
   revoke(device: string): Promise<PhoneLinkState>
   /** A paired phone's tiers, from the window: how Use apps grants or takes back `screen`. */
   setTiers(device: string, tiers: readonly PhoneTier[]): Promise<PhoneLinkState>
-  /** Whether a notification can reach this paired phone while its app is closed, and why not (`phone/alerts/read`). */
-  alerts(device: string): Promise<import('@harnessdesk/protocol').PhoneAlerts>
+  /**
+   * Whether a notification can reach this paired phone while its app is closed, and why not (`phone/alerts/read`).
+   * `report` is what the phone says of itself; it is kept, in memory, for the phone's row in Settings › Mobile.
+   */
+  alerts(device: string, report?: PhoneAlertsReport): Promise<import('@harnessdesk/protocol').PhoneAlerts>
   onChange(listener: () => void): () => void
   /** What this computer's apps on a phone reach through the link: the phone, its media lane, the `screen` topic. */
   readonly screen: PhoneScreenLink
@@ -394,9 +397,17 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
   // The relay runs while the desk is signed in and Reachable from your phone is on. It starts on the change to that,
   // not on every status: a desk another copy replaced, or the account refused, stays stopped until the person acts.
   let reachable = false
+  // The account as last heard, for each phone's row in Settings › Mobile; null until it is first read.
+  let accountStatus: HarnessDeskAccountStatus | null = null
+  // What each paired phone last said of itself with `phone/alerts/read`, in memory only: a restart forgets it until
+  // the phone asks again, and its row says no more than the desk's own facts allow until then.
+  const reports = new Map<string, PhoneAlertsReport>()
   const follow = (status: HarnessDeskAccountStatus) => {
     if (closed) return
+    accountStatus = status
     push?.accountChanged()
+    // Whether each phone can be alerted while closed rests on the account, so the window reads the phones again.
+    changed()
     const next = status.status === 'signedIn' && status.desk.reachable
     if (status.status === 'signedIn') void unlinks?.flush()
     if (next === reachable) return
@@ -409,7 +420,8 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
 
   const state = (): PhoneLinkState => ({
     enabled: true, deskName: service.name, deskId: service.deskId, port: service.port, relay: relayState,
-    devices: service.devices().map(({ id, name, tiers, createdAt, lastSeenAt }) => ({ id, name, tiers, createdAt, lastSeenAt, route: service.routeOf(id) })),
+    devices: service.devices().map(({ id, name, tiers, createdAt, lastSeenAt }) => ({ id, name, tiers, createdAt, lastSeenAt, route: service.routeOf(id),
+      alerts: phoneAlertsOf(account ? phoneReach(accountStatus, service.devices(), id, reports.get(id)) : 'no-account') })),
     pending: service.pending().map(({ id, name, deviceId, requestedAt }) => ({ id, name, deviceId, requestedAt })),
     usedCodes: [...service.usedCodes()],
     replacedCodes: [...service.replacedCodes()],
@@ -436,6 +448,7 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
       // leaving an account link nothing will remove. The account link follows, now or once the account can be reached.
       // Only a phone this desk has paired can have an account link to remove.
       const recorded = service.devices().some(known => known.id === device) ? await unlinks?.record(device) : false
+      reports.delete(device)
       try { await service.revoke(device) } catch (error) {
         if (recorded) await unlinks?.discard(device).catch(() => {})
         throw error
@@ -452,7 +465,17 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
       return state()
     }),
     // Without an account no push is ever sent: the sender does not exist.
-    alerts: async device => phoneAlertsOf(push ? await push.reach(device) : 'no-account'),
+    alerts: async (device, report) => {
+      if (service.devices().some(known => known.id === device)) {
+        const kept: PhoneAlertsReport = { ...(report?.notifications ? { notifications: report.notifications } : {}),
+          ...(typeof report?.registered === 'boolean' ? { registered: report.registered } : {}) }
+        const before = JSON.stringify(reports.get(device) ?? {})
+        if (Object.keys(kept).length > 0) reports.set(device, kept)
+        else reports.delete(device)
+        if (JSON.stringify(kept) !== before) changed()
+      }
+      return phoneAlertsOf(push ? await push.reach(device, reports.get(device)) : 'no-account')
+    },
     onChange: listener => {
       listeners.add(listener)
       const off = service.onChange(() => listener())

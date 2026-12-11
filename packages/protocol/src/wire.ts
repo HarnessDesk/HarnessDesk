@@ -984,7 +984,7 @@ export interface HostMethods {
    */
   'phone/unpair': { params: { readonly device?: import('./lead-presence.js').LeadDeviceRef; readonly phone?: string }; result: Record<string, never> }
   // Whether this computer can notify the phone that asks while its app is closed, and why not. The link names the caller.
-  'phone/alerts/read': { params: { readonly device?: import('./lead-presence.js').LeadDeviceRef; readonly phone?: string }; result: import('./phone.js').PhoneAlerts }
+  'phone/alerts/read': { params: { readonly device?: import('./lead-presence.js').LeadDeviceRef; readonly phone?: string } & import('./phone.js').PhoneAlertsReport; result: import('./phone.js').PhoneAlerts }
   /** The window only: a paired phone's tiers, which is how the person grants or takes back Use apps (`screen`). */
   'phone/device/update': { params: { readonly device: string; readonly tiers: readonly PhoneTier[] }; result: PhoneLinkState }
   /** What a paired phone reads of the person's sessions: redacted rows, counts per state, newest first. */

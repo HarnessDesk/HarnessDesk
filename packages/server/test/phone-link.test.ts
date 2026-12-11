@@ -57,7 +57,7 @@ const desk = async () => {
   } as never)
   let attached: PhoneLinkControl | null = null
   const ctx = {
-    phone: { alerts: (device: string) => attached!.alerts(device), state: () => attached?.state() ?? phoneLinkOff, pairing: () => attached!.pairing(), allow: (...a: never[]) => (attached!.allow as any)(...a),
+    phone: { alerts: (device: string, report?: any) => attached!.alerts(device, report), state: () => attached?.state() ?? phoneLinkOff, pairing: () => attached!.pairing(), allow: (...a: never[]) => (attached!.allow as any)(...a),
       deny: (id: string) => attached!.deny(id), revoke: (d: string) => attached!.revoke(d), setTiers: (d: string, tiers: never) => attached!.setTiers(d, tiers) },
     screen: {
       state: async (p: unknown) => { screenCalls.push({ method: 'state', params: p }); return { enabled: true, available: true, permissions: { screenRecording: true, accessibility: true }, allowed: true, session: null } },
@@ -619,6 +619,12 @@ test('a paired phone with no account is told that nothing reaches it while its a
     assert.equal(answer.ok, true, JSON.stringify(answer))
     assert.deepEqual([answer.result.whileClosed, answer.result.reason], [false, 'no-account'])
     assert.match(answer.result.said, /only while the app is open\. For notifications while it is closed, sign in to a HarnessDesk account/)
+    // A phone's own report rides the ask; it cannot turn a desk with no account into a yes.
+    const reported = await phone.request('phone/alerts/read', { notifications: 'allowed', registered: true })
+    assert.equal(reported.ok, true, JSON.stringify(reported))
+    assert.deepEqual([reported.result.whileClosed, reported.result.reason], [false, 'no-account'])
+    const bad = await phone.request('phone/alerts/read', { notifications: 'maybe' })
+    assert.equal(bad.ok, false, 'a report outside the three words is refused')
     phone.close()
   } finally { await s.done() }
 })

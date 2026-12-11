@@ -20,7 +20,9 @@ export const phoneMethods = {
   // A phone asks whether a notification can reach it while its app is closed; the link names the caller.
   'phone/alerts/read': async (ctx, params) => {
     if (!params.device || !params.phone) throw Object.assign(new Error('Only a paired phone can ask this.'), { wireCode: 'badInput' })
-    return ctx.phone.alerts(params.phone)
+    // What the phone says of itself goes with the ask; an older phone sends nothing, and is answered without it.
+    return ctx.phone.alerts(params.phone, { ...(params.notifications ? { notifications: params.notifications } : {}),
+      ...(typeof params.registered === 'boolean' ? { registered: params.registered } : {}) })
   },
   // The window only: Use apps on a phone's row grants or takes back the `screen` tier.
   'phone/device/update': (ctx, params) => ctx.phone.setTiers(params.device, params.tiers),

@@ -6,11 +6,11 @@ import { test } from 'node:test'
 import { PushPlaintext, SendPushRequest } from '@harnessdesk/contract'
 import { b64u, fromB64u, generatePushKey, openPushJson, randomBytes } from '@harnessdesk/crypto'
 import type { Device } from '@harnessdesk/phone-link'
-import { PHONE_ALERTS_SAID, type AgentEvent, type HarnessDeskAccountStatus, type LeadInbox, type LeadInboxItem, type WireNotification } from '@harnessdesk/protocol'
+import { PHONE_ALERTS_SAID, phoneAlertsOf, type AgentEvent, type HarnessDeskAccountStatus, type LeadInbox, type LeadInboxItem, type WireNotification } from '@harnessdesk/protocol'
 import type { PhonePushStatus, SealedPhonePush } from '../src/harnessdesk-account.js'
 import { Logger } from '../src/log.js'
 import { startPhoneLink, type PhoneLinkControl, type PhoneRelayAccount } from '../src/phone-link.js'
-import { PhonePushSender, PUSH_BODY_CHARS, PUSH_TITLE_CHARS, pushBody, pushCollapse } from '../src/phone-push.js'
+import { phoneReach, PhonePushSender, PUSH_BODY_CHARS, PUSH_TITLE_CHARS, pushBody, pushCollapse } from '../src/phone-push.js'
 
 const device = (name: string, extra: Partial<Device> = {}): Device => ({
   id: b64u(randomBytes(16)), pub: b64u(randomBytes(32)), name, tiers: ['read', 'run', 'answer'], pushKey: b64u(generatePushKey()), kid: 1,
@@ -319,7 +319,9 @@ test('the phone link pushes through the account when the Inbox changes', async (
 test('the sender says whether a push can reach a phone, by the facts it sends by, and the first reason it cannot', async () => {
   const linked = device('Linked phone'), nearby = device('Nearby only'), keyless = device('No push key', { pushKey: '' })
   const { account, sender } = rig([linked, nearby, keyless], [linked, keyless])
-  assert.equal(await sender.reach(linked.id), null)
+  // The account says nothing of the phone's push registration, so without the phone's own word this is not a yes.
+  assert.equal(await sender.reach(linked.id), 'unconfirmed')
+  assert.equal(await sender.reach(linked.id, { notifications: 'allowed', registered: true }), null)
   assert.equal(await sender.reach(nearby.id), 'not-linked', 'paired on this network, not signed in to the account')
   assert.equal(await sender.reach(keyless.id), 'no-push-key')
   assert.equal(await sender.reach('nobody'), 'not-linked', 'a phone this desk does not hold')
@@ -334,4 +336,89 @@ test('the sender says whether a push can reach a phone, by the facts it sends by
 test('the help for Reachable from your phone names the page the switch is on', () => {
   assert.match(PHONE_ALERTS_SAID['not-reachable'], /Reachable from your phone in Settings › Mobile/)
   for (const said of Object.values(PHONE_ALERTS_SAID)) assert.doesNotMatch(said, /Settings › Account/)
+})
+
+// Account-mode check, 2026-12-11: the desk said "can notify this phone … open or closed" for a phone that had never
+// allowed notifications, so no push could ever reach it. A yes now needs the phone's own word.
+test('whether a phone can be alerted while closed rests on what the phone said of itself, after the desk\'s own facts', async () => {
+  const linked = device('Linked phone')
+  const status = signedIn([linked])
+  assert.equal(phoneReach(status, [linked], linked.id), 'unconfirmed', 'an older phone that reports nothing')
+  assert.equal(phoneReach(status, [linked], linked.id, {}), 'unconfirmed')
+  assert.equal(phoneReach(status, [linked], linked.id, { notifications: 'denied', registered: false }), 'not-allowed')
+  assert.equal(phoneReach(status, [linked], linked.id, { notifications: 'notAsked' }), 'not-allowed')
+  assert.equal(phoneReach(status, [linked], linked.id, { notifications: 'allowed', registered: false }), 'not-registered')
+  assert.equal(phoneReach(status, [linked], linked.id, { registered: false }), 'not-registered')
+  assert.equal(phoneReach(status, [linked], linked.id, { notifications: 'allowed' }), 'unconfirmed', 'allowed, registration not said')
+  assert.equal(phoneReach(status, [linked], linked.id, { notifications: 'allowed', registered: true }), null)
+  // The desk's own facts come first: a phone that did everything still cannot be reached through an account that is not there.
+  const ready = { notifications: 'allowed', registered: true } as const
+  assert.equal(phoneReach(null, [linked], linked.id, ready), 'no-account')
+  assert.equal(phoneReach({ status: 'signedOut', desk: { name: 'Test desk', reachable: true }, phones: [] }, [linked], linked.id, ready), 'no-account')
+  assert.equal(phoneReach(signedIn([linked], false), [linked], linked.id, ready), 'not-reachable')
+  assert.equal(phoneReach(signedIn([]), [linked], linked.id, ready), 'not-linked')
+})
+
+test('each reason has its own sentence, and none but a confirmed yes promises a notification with the app closed', () => {
+  assert.deepEqual(phoneAlertsOf(null), { whileClosed: true, said: PHONE_ALERTS_SAID.yes })
+  const unconfirmed = phoneAlertsOf('unconfirmed')
+  assert.deepEqual([unconfirmed.whileClosed, unconfirmed.unconfirmed, unconfirmed.reason], [true, true, undefined])
+  assert.doesNotMatch(unconfirmed.said, /can notify/)
+  assert.match(unconfirmed.said, /arrives only if notifications are allowed/)
+  const said = new Set(Object.values(PHONE_ALERTS_SAID))
+  assert.equal(said.size, Object.keys(PHONE_ALERTS_SAID).length, 'one sentence per answer')
+  assert.match(phoneAlertsOf('not-allowed').said, /allow notifications for the app on this phone/)
+  assert.match(phoneAlertsOf('not-registered').said, /has not registered for notifications with your account/)
+})
+
+test('the phone link answers a phone by its own report, keeps the report for that phone\'s row, and forgets it when the phone goes', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'hd-phone-alerts-'))
+  const linked = device('Linked phone')
+  const nearby = device('Nearby only')
+  await mkdir(join(home, 'phone-link'), { recursive: true })
+  await writeFile(join(home, 'phone-link', 'phone-devices.json'), JSON.stringify({ v: 1, devices: [linked, nearby], revoked: {} }))
+  let status = signedIn([linked])
+  let follow: (next: HarnessDeskAccountStatus) => void = () => {}
+  const account: PhoneRelayAccount = {
+    status: async () => status, onChange: listener => { follow = listener; return () => {} },
+    relayAccess: async () => { throw new Error('no relay in this test') },
+    createPhoneInvite: async () => { throw new Error('no invites in this test') },
+    unlinkPhone: async () => status,
+    sendPush: async () => 'sent',
+  }
+  const host = {
+    call: async () => ({}),
+    addBroadcaster: () => () => {},
+    attachPhoneLink: (_control: PhoneLinkControl) => {},
+  }
+  const running = await startPhoneLink(host as never, new Logger('test', { console: false }), { home, host: '127.0.0.1', name: 'Test desk', account })
+  try {
+    await new Promise(resolve => setTimeout(resolve, 20))
+    const row = (id: string) => running.control.state().devices.find(one => one.id === id)!.alerts
+    let changes = 0
+    const off = running.control.onChange(() => { changes++ })
+    assert.deepEqual(row(linked.id), phoneAlertsOf('unconfirmed'), 'nothing heard from the phone yet')
+    assert.deepEqual(row(nearby.id), phoneAlertsOf('not-linked'))
+    assert.deepEqual(await running.control.alerts(linked.id, { notifications: 'notAsked', registered: false }), phoneAlertsOf('not-allowed'))
+    assert.deepEqual(row(linked.id), phoneAlertsOf('not-allowed'), 'the row says what the phone was told')
+    assert.ok(changes >= 1, 'the window hears that the row moved')
+    assert.deepEqual(await running.control.alerts(linked.id, { notifications: 'allowed', registered: false }), phoneAlertsOf('not-registered'))
+    assert.deepEqual(await running.control.alerts(linked.id, { notifications: 'allowed', registered: true }), phoneAlertsOf(null))
+    assert.deepEqual(row(linked.id), phoneAlertsOf(null))
+    // The account moves: the row follows without the phone asking again.
+    status = signedIn([linked], false)
+    follow(status)
+    assert.deepEqual(row(linked.id), phoneAlertsOf('not-reachable'))
+    status = signedIn([linked])
+    follow(status)
+    // An older phone asks with nothing to say: what it said before no longer stands.
+    assert.deepEqual(await running.control.alerts(linked.id), phoneAlertsOf('unconfirmed'))
+    await running.control.alerts(linked.id, { notifications: 'denied' })
+    await running.control.revoke(linked.id)
+    assert.equal(running.control.state().devices.some(one => one.id === linked.id), false)
+    off()
+  } finally {
+    await running.close()
+    await rm(home, { recursive: true, force: true })
+  }
 })
