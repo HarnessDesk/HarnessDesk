@@ -6,6 +6,7 @@ import { findOption, refuseOptionValue } from '@harnessdesk/protocol'
 
 import {
   CODEX_CEILINGS,
+  CODEX_GRANT_CONTROLS,
   noteUnservedModel,
   overlayDraftValues,
   runtimeOptions,
@@ -17,6 +18,7 @@ import {
   startParamsLike,
   stateFromStartResponse,
   stateFromThreadSettings,
+  writeRootsReadback,
   type Catalog,
   type ThreadState,
 } from '../src/mapping/options.js'
@@ -543,4 +545,39 @@ test('new-conversation recommendations come from the catalogue, independent of l
   assert.equal((findOption(options, 'effort') as { recommendedValue?: string }).recommendedValue, 'medium')
   assert.equal((findOption(options, 'permissions') as { recommendedValue?: string }).recommendedValue, ':workspace')
   assert.equal(findOption(options, 'permissions')?.currentValue, ':danger-full-access')
+})
+
+const started = (over: Partial<Parameters<typeof stateFromStartResponse>[0]> = {}) => stateFromStartResponse({
+  cwd: '/w', runtimeWorkspaceRoots: ['/w'], model: 'gpt-5.5', modelProvider: 'openai', serviceTier: null,
+  approvalPolicy: 'on-request', approvalsReviewer: 'user',
+  sandbox: { type: 'workspaceWrite', writableRoots: ['/w/extra'], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: true },
+  activePermissionProfile: null, reasoningEffort: null, ...over,
+})
+const single = { models: [{ id: 'gpt-5.5', multiAgentVersion: null }] } as unknown as Pick<Catalog, 'models'>
+
+test('write roots read back from the kept sandbox when no profile is active: its writable roots and the working folder', () => {
+  assert.deepEqual(writeRootsReadback(started(), single, false), { roots: ['/w/extra', '/w'], temporary: true, helpers: 'none', why: null })
+  const noTmp = started({ sandbox: { type: 'workspaceWrite', writableRoots: [], networkAccess: false, excludeTmpdirEnvVar: true, excludeSlashTmp: true } })
+  assert.equal(writeRootsReadback(noTmp, single, false).temporary, false)
+})
+test('any profile, a reviewer other than the person, never-ask, a wider sandbox or a queued change: write is asked, with a reason', () => {
+  const asked = (state: ThreadState, queued = false) => writeRootsReadback(state, single, queued).why
+  assert.match(asked(started({ activePermissionProfile: { id: ':workspace' } as never })) ?? '', /profile/)
+  assert.match(asked(started({ approvalsReviewer: 'auto_review' as never })) ?? '', /reviewer/)
+  assert.match(asked(started({ approvalPolicy: 'never' })) ?? '', /never asks/)
+  assert.match(asked(started({ sandbox: { type: 'dangerFullAccess' } })) ?? '', /any folder/)
+  assert.match(asked(started({ sandbox: { type: 'externalSandbox', networkAccess: 'restricted' as never } })) ?? '', /any folder/)
+  assert.match(asked(started(), true) ?? '', /next turn/)
+})
+test('a read-only sandbox writes nothing: no roots, held by the list trivially', () => {
+  assert.deepEqual(writeRootsReadback(started({ sandbox: { type: 'readOnly', networkAccess: false } }), single, false), { roots: [], temporary: false, helpers: 'none', why: null })
+})
+test('a model that can start helpers makes write asked: they are not shown to keep the folders', () => {
+  const multi = { models: [{ id: 'gpt-5.5', multiAgentVersion: 'v1' }] } as unknown as Pick<Catalog, 'models'>
+  assert.equal(writeRootsReadback(started(), multi, false).helpers, 'unknown')
+})
+test('the write control sets the person as reviewer, needs the working folder, and says what turning a folder off does', () => {
+  assert.deepEqual(CODEX_GRANT_CONTROLS.write.settings, [{ option: 'approvalsReviewer', value: 'user' }])
+  assert.equal(CODEX_GRANT_CONTROLS.write.includesCwd, true)
+  assert.equal(CODEX_GRANT_CONTROLS.write.folderOff, 'Turning this off removes this folder for this agent.')
 })

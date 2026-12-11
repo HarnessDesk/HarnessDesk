@@ -10730,6 +10730,7 @@ export class Host {
       // What a set that is turned away must leave: the controls as they were, and what the host claimed of them.
       const live = now.live ?? null
       const settings = live ? currentSettings(live, this.#controlsFor(runtime, real)) : []
+      const folders = live?.settings().workspaceRoots
       // Only now is the agent touched: the controls are set on the handle the conversation has, and read back. From here what an
       // earlier hold proved of that handle is not true of it, however this attempt ends; it is claimed again only on its own proof.
       this.#dropHold(runtime, id, live)
@@ -10759,7 +10760,7 @@ export class Host {
         this.#standLiveNarrowed()
       } catch (error) {
         // What is stored is what the host claims, as it is now: another writer may have changed the row while the agent answered.
-        if (live) await this.#putBack(runtime, id, live, this.#sessionIndex.conversations.grant(at)?.grant ?? null, settings)
+        if (live) await this.#putBack(runtime, id, live, this.#sessionIndex.conversations.grant(at)?.grant ?? null, settings, folders && real.write !== 'any' ? { found: folders, told: real.write } : undefined)
         throw error
       }
       this.#audit.append({ at: Date.now(), runtime, sessionId: String(id), ...cwd, kind: 'grant/set' })
@@ -10773,15 +10774,20 @@ export class Host {
    * the options the attempt set are put back to the values they had, and nothing is claimed of them. Where a grant is stored, and the
    * conversation still takes one, it is then held again, on top of what was put back, and claimed as it is proved again: a
    * conversation that became a Seat meanwhile keeps the limits it was opened with, and is not held to what a person stored before
-   * that. Windows are told what is claimed now either way.
+   * that. Windows are told what is claimed now either way. The folders the attempt told its agent are put back the same way, to the
+   * ones it was found with (`folders`), where it still has the ones the attempt told: a person's change of them since is not undone.
    */
-  async #putBack(runtime: RuntimeId, id: SessionId, live: AgentSession, stored: CapabilityGrant | null, settings: readonly CeilingSetting[]): Promise<void> {
+  async #putBack(runtime: RuntimeId, id: SessionId, live: AgentSession, stored: CapabilityGrant | null, settings: readonly CeilingSetting[], folders?: { readonly found: readonly string[]; readonly told: readonly string[] }): Promise<void> {
     // What the attempt kept of the handle is of limits that were never stored: it may not keep the person from a setting, and a
     // grant that is stored is held again below, on its own proof.
     this.#dropHold(runtime, id, live)
     try {
       const { gaveUp, lateEnd } = this.#abandonment(runtime, id, live)
       await restoreSettings(live, settings, this.options.holdWaitMs, lateEnd, gaveUp)
+      const now = live.settings().workspaceRoots
+      if (folders && !sameFolders(folders.found, folders.told) && now !== undefined && sameFolders(now, folders.told)) {
+        await live.updateSettings({ workspaceRoots: [...folders.found] })
+      }
       if (stored && typeof this.#grantableRecord(runtime, id) !== 'string') {
         const { hold } = await this.#holdGrant(runtime, id, stored, live)
         if (typeof this.#grantableRecord(runtime, id) === 'string') this.#dropHold(runtime, id, live)
@@ -10841,8 +10847,26 @@ export class Host {
     const state = this.#abandonedOn(on)
     const since = state.epoch
     const { gaveUp, lateEnd } = this.#abandonment(runtime, id, on)
-    const hold = await holdGrant(on, grant, this.#controlsFor(runtime, grant), this.registry.get(runtime, id)?.session.cwd ?? '', this.options.holdWaitMs, lateEnd, gaveUp)
+    const controls = this.#controlsFor(runtime, grant)
+    // A write list is first of all told to the agent as the folders it works in, which is what its runtime reads back.
+    if (grant.write !== 'any' && controls.write) await this.#tellFolders(runtime, id, on, grant.write)
+    const hold = await holdGrant(on, grant, controls, this.registry.get(runtime, id)?.session.cwd ?? '', this.options.holdWaitMs, lateEnd, gaveUp)
     return { hold: state.calls === 0 && state.epoch === since ? hold : askedHold(hold, UNSETTLED), on }
+  }
+
+  /**
+   * Tells an agent a write list as the folders it works in, which is what a runtime that holds a list reads back, and writes the
+   * conversation down as one a caller named folders for (`#noteAskedFolders`): that is how a grant's folders come to be ones it may
+   * have. A handle that already reports exactly these folders is not told them again. Telling an agent that takes its folders with
+   * its next turn puts them in the queue for that turn, and a hold that follows the turn would put them there again and read
+   * nothing back, for as long as a list was set. What it reports is not what makes a list held, which is only what it reads back.
+   * What is told is not undone here: a refused set puts it back (`#putBack`).
+   */
+  async #tellFolders(runtime: RuntimeId, id: SessionId, on: AgentSession, folders: readonly string[]): Promise<void> {
+    this.#noteAskedFolders(runtime, id, folders)
+    const told = on.settings().workspaceRoots
+    if (told !== undefined && sameFolders(told, folders)) return
+    await on.updateSettings({ workspaceRoots: [...folders] })
   }
 
   /**
@@ -14538,6 +14562,11 @@ export class Host {
     if (event.type === 'turn/completed') {
       this.#loadouts.turnCompleted(runtime, event.sessionId)
       this.#usageService.invalidate(runtime)
+      // A write list that was told to an agent that takes its folders with its next turn is read back once that turn has ended.
+      if (!this.#disposed && this.#heldOn(String(runtime), String(event.sessionId))?.hold.write?.why?.includes('next turn')) {
+        void this.#reholdAfterChange(runtime, event.sessionId).catch((error: unknown) =>
+          this.#logger.warn('the limits of a conversation could not be held again after its turn ended', { runtime: String(runtime), session: String(event.sessionId), error: describeError(error) }))
+      }
     }
     const bodyEvent = event.type === 'session/started' || event.type.startsWith('turn/') || event.type.startsWith('item/') || event.type === 'notice' || event.type === 'error'
     if (record?.transcriptIncomplete && bodyEvent) this.#invalidateTranscriptCache(record)

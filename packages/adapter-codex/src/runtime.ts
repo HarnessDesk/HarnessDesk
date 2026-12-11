@@ -85,6 +85,7 @@ import { keepObservedCap, mapNotification, mapRateLimits } from './mapping/notif
 import { mapAccountActivity } from './mapping/account-usage.js'
 import {
   CODEX_CEILINGS,
+  CODEX_GRANT_CONTROLS,
   effortLabel,
   featureNameOf,
   overlayDraftValues,
@@ -504,7 +505,7 @@ export class CodexRuntime implements AgentRuntime {
         : this.#sharesHistory
           ? { ...CAPABILITIES, nativeServerSelection: this.#nativeServerSelection(), listHistory: false, searchHistory: false }
           : { ...CAPABILITIES, nativeServerSelection: this.#nativeServerSelection() },
-      ...(this.#everStarted ? { ceilings: CODEX_CEILINGS } : {}),
+      ...(this.#everStarted ? { ceilings: CODEX_CEILINGS, grantControls: CODEX_GRANT_CONTROLS } : {}),
       // Observations, not defaults, the same rule `capabilities` above
       // follows: nothing is claimed before the app-server has answered.
       ...(this.#everStarted ? { attachments: codexAttachmentSupport(this.#version ?? '') } : {}),

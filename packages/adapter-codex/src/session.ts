@@ -26,6 +26,7 @@ import {
   recordDeskInput,
   deskContextContent,
   type UserMessageItem,
+  type WriteRootsReadback,
 } from '@harnessdesk/protocol'
 
 import { automaticContext, contextPreamble, type ToolProjection } from './capabilities.js'
@@ -38,6 +39,7 @@ import {
   settingsUpdateFor,
   startParamsLike,
   stateFromThreadSettings,
+  writeRootsReadback,
   type Catalog,
   type LikeParams,
   type ThreadState,
@@ -322,6 +324,11 @@ export class CodexSession implements AgentSession {
 
   options(): readonly ConfigOption[] {
     return sessionOptions(this.#state, this.#catalog)
+  }
+
+  /** The folders this thread may change, read back from what Codex last reported. */
+  async writeRoots(): Promise<WriteRootsReadback> {
+    return writeRootsReadback(this.#state, this.#catalog, 'runtimeWorkspaceRoots' in this.#pendingOverrides)
   }
 
   /**
