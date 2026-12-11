@@ -1,5 +1,5 @@
 import { useEffect, useMemo } from 'react'
-import type { HarnessDeskAccountStatus, PhoneDeviceView } from '@harnessdesk/protocol'
+import { phoneAlertsOf, type HarnessDeskAccountStatus, type PhoneDeviceView } from '@harnessdesk/protocol'
 import { StoreProvider, useStore } from '../state/context'
 import { App } from '../app/App'
 import { previewStore } from './harness'
@@ -12,8 +12,8 @@ import { frameDestinationStore } from './frame-destination-store'
 const phoneScreenScene = (store: ReturnType<typeof previewStore>, scene: string) => {
   const now = Date.now()
   const devices: PhoneDeviceView[] = scene === 'ready-empty' ? [] : [
-    { id: 'AAAAAAAAAAAAAAAAAAAAAA', name: 'Jane’s iPhone', tiers: ['read', 'run', 'answer', 'screen'], createdAt: now - 86_400_000, lastSeenAt: now, route: 'nearby' },
-    { id: 'BBBBBBBBBBBBBBBBBBBBBB', name: 'Jane’s iPad', tiers: ['read', 'run', 'answer'], createdAt: now - 3 * 86_400_000, lastSeenAt: now - 7_200_000, route: null },
+    { id: 'AAAAAAAAAAAAAAAAAAAAAA', name: 'Jane’s iPhone', tiers: ['read', 'run', 'answer', 'screen'], createdAt: now - 86_400_000, lastSeenAt: now, route: 'nearby', alerts: phoneAlertsOf('not-allowed') },
+    { id: 'BBBBBBBBBBBBBBBBBBBBBB', name: 'Jane’s iPad', tiers: ['read', 'run', 'answer'], createdAt: now - 3 * 86_400_000, lastSeenAt: now - 7_200_000, route: null, alerts: phoneAlertsOf(null) },
   ]
   store.phone.changed({ method: 'phone/changed', params: { enabled: true, deskName: 'Studio', deskId: 'preview-desk', port: 4455, relay: 'off', devices, pending: [], usedCodes: [], replacedCodes: [], refusals: [], refusalsMore: 0 } })
   const granted = { screenRecording: true, accessibility: true }

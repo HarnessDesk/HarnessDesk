@@ -3,7 +3,7 @@ import { StoreProvider } from '../state/context'
 import { capabilityListsStore } from './capability-lists-fixture'
 import { useState } from 'react'
 
-import { runtimeId, type AgentEntry, type PhoneLinkState, type PhonePairing, type ScreenState } from '@harnessdesk/protocol'
+import { phoneAlertsOf, runtimeId, type AgentEntry, type PhoneLinkState, type PhonePairing, type ScreenState } from '@harnessdesk/protocol'
 
 import { AgentNew } from '../components/AgentNew'
 import { ArchiveSection } from '../components/Archive'
@@ -62,8 +62,8 @@ const SCHEMA_FIXTURE = {
 const PHONE_LINK_FIXTURE = {
   enabled: true, deskName: 'Studio', deskId: 'desk-preview', port: 4455, relay: 'connected',
   devices: [
-    { id: 'd1', name: 'Jane Doe’s phone', tiers: ['read', 'run', 'answer'], createdAt: 1, lastSeenAt: 3, route: 'account' },
-    { id: 'd3', name: 'Jane Doe’s iPad', tiers: ['read'], createdAt: 1, lastSeenAt: 3, route: 'nearby' },
+    { id: 'd1', name: 'Jane Doe’s phone', tiers: ['read', 'run', 'answer'], createdAt: 1, lastSeenAt: 3, route: 'account', alerts: phoneAlertsOf(null) },
+    { id: 'd3', name: 'Jane Doe’s iPad', tiers: ['read'], createdAt: 1, lastSeenAt: 3, route: 'nearby', alerts: phoneAlertsOf('not-linked') },
   ],
   pending: [{ id: 'p1', name: 'Jane Doe’s tablet', deviceId: 'd2', requestedAt: 2 }],
   usedCodes: [],
