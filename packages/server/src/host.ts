@@ -230,7 +230,7 @@ import { GatedRegistry, CeilingGate, type Conversation, type HeldQuestion } from
 import { UNSETTLED, askedGrant, askedHold, currentSettings, firstUnheld, holdCeiling, holdGrant, restoreSettings, unsettledSince, type GaveUp, type GrantHold, type LateEnd, type Outstanding, type SeatHold } from './ceilings/hold.js'
 import { unheldPolicy } from './ceilings/policy.js'
 import type { CarriedGrant } from './conversation-segments.js'
-import { LIMITS_AGENT_WILL_NOT_ASK, LIMITS_HOLD_FOLDERS, LIMITS_HOLD_SETTING, SEAT_LIMITS_HOLD_FOLDERS, SEAT_LIMITS_HOLD_SETTING, judgeApproval, type ApprovalVerdict } from './grants/approvals.js'
+import { LIMITS_HOLD_FOLDERS, LIMITS_HOLD_SETTING, SEAT_LIMITS_HOLD_FOLDERS, SEAT_LIMITS_HOLD_SETTING, judgeApproval, unaskedSentence, type ApprovalVerdict } from './grants/approvals.js'
 import { withheldFor } from './grants/delegate.js'
 import { MAX_GRANT_DEPTH, openedGrant, resolveGrant, type At, type GrantPort, type GrantResolution } from './grants/resolve.js'
 import { grantedSession, grantedSettings, NO_WORK_FOLDER } from './grants/settings.js'
@@ -6644,7 +6644,7 @@ export class Host {
     // its own requests, so it is told before the line is kept; one that cannot be told is closed, as everywhere (`#standNarrowed`).
     if (seat.grant !== undefined && isNarrowed(parseGrant(seat.grant) ?? UNREADABLE_GRANT)) {
       try { live.standNarrowed?.(true) } catch (error) {
-        await this.#closeUnasked(runtimeId(target.runtime), makeSessionId(seat.session.sessionId), live, error)
+        await this.#closeUnasked(runtimeId(target.runtime), makeSessionId(seat.session.sessionId), live, error, { why: 'tell', seat: true, say: true })
       }
     }
     const { model: _model, ...picks } = seat.seat
@@ -7865,7 +7865,7 @@ export class Host {
       grants: {
         view: (at) => this.#grantViewOf(String(at.runtime), String(at.sessionId)),
         set: (params) => this.#setGrant(params),
-        hold: (at) => this.#holdStored(at.runtime, at.sessionId),
+        hold: (at) => this.#holdStored(at.runtime, at.sessionId, true),
         carry: (from, to, act) => this.#carryGrant(from, to, act),
         changeFolders: (at, patch, apply) => this.#changeFolders(at, patch, apply),
       },
@@ -10468,11 +10468,12 @@ export class Host {
    *
    * A handle that cannot be told that limits narrow it may go on answering for the person, and is not left open: it is closed as one
    * whose agent will not go back to asking is (`#closeUnasked`). The close is started here and not waited on, and handed back as
-   * `closing` for an open to fail with its reason. A handle that cannot be told the limits are gone is left as it is, asking, which
+   * `closing` for an open to fail with its reason: a caller that waits on it says so (`waited`), and is not also told in the
+   * conversation, which a close nobody waits on is. A handle that cannot be told the limits are gone is left as it is, asking, which
    * is the safe way for it to be wrong. Nothing here awaits or throws: it runs inside the call that stored what it says, whose own
    * failure would otherwise unstore it, and one handle's failure leaves every other to be told.
    */
-  #standNarrowed(runtime: RuntimeId, id: SessionId, live: AgentSession, authority?: OpenAuthority): { readonly narrowed: boolean; readonly closing: Promise<never> | null } {
+  #standNarrowed(runtime: RuntimeId, id: SessionId, live: AgentSession, authority?: OpenAuthority, waited = false): { readonly narrowed: boolean; readonly closing: Promise<never> | null } {
     const narrowed = this.#narrowedOrHeld(runtime, id)
     if (!live.standNarrowed) return { narrowed, closing: null }
     const approvals = () => live.options().find((option) => option.id === HOST_APPROVALS_OPTION_ID)?.currentValue
@@ -10483,7 +10484,7 @@ export class Host {
     } catch (error) {
       this.#logger.warn('a conversation could not be told whether its limits narrow it', { runtime: String(runtime), session: String(id), error: describeError(error) })
       if (!narrowed) return { narrowed, closing: null }
-      const closing = this.#closeUnasked(runtime, id, live, error, authority)
+      const closing = this.#closeUnasked(runtime, id, live, error, { ...(authority ? { authority } : {}), why: 'tell', say: !waited })
       // Nothing waits on it here, and a failure of it is what an open waits on to fail with; never an unhandled one.
       void closing.catch(() => undefined)
       return { narrowed, closing }
@@ -11020,7 +11021,9 @@ export class Host {
     }
     if (resolution.kind !== 'grant' || !isNarrowed(resolution.grant)) return
     this.#storeCarried(target, this.#stillThere(resolution.grant))
-    void this.#holdStored(target.runtime, target.sessionId).catch((error) => {
+    // The request that made the branch holds it again behind this (`grants.hold`), and fails with the reason where it is closed: the
+    // person is not told twice.
+    void this.#holdStored(target.runtime, target.sessionId, true).catch((error) => {
       this.#logger.warn('the limits carried onto a fork could not be held on it', { runtime: String(target.runtime), session: String(target.sessionId), error: describeError(error) })
     })
   }
@@ -11197,24 +11200,27 @@ export class Host {
    * held is only asked, whatever the policy for a person setting one: the conversation is already open, and the gate reads the
    * limits themselves. One that is on Allow, and whose agent will not go back to asking, is not left running: it is closed, and
    * this fails (`#closeUnasked`). So is one that could not be told that limits narrow it (`#standNarrowed`).
+   * Whatever asked for this is told by its failing, in the reason, where it `waited` for it (an open, a fork or a review that is
+   * handed back only once it is held). Where nothing does (a restore, a permission a person changed), the person is told in the
+   * conversation that it was closed.
    */
-  async #holdOpened(runtime: RuntimeId, id: SessionId, live: AgentSession, authority?: OpenAuthority): Promise<void> {
+  async #holdOpened(runtime: RuntimeId, id: SessionId, live: AgentSession, authority?: OpenAuthority, waited = false): Promise<void> {
     // The handle is told what is stored for its conversation first of all, before anything is awaited and before it takes its turn
     // behind a hold that is running: a request that comes to a conversation that stores limits while it waits is the person's, and
     // nothing answers it for them. What an open handed its agent (`narrowed`) is only what was known then, and is said again here.
-    const told = this.#standNarrowed(runtime, id, live, authority)
+    const told = this.#standNarrowed(runtime, id, live, authority, waited)
     // A handle that could not be told that limits narrow it is being closed, and what opened it fails with the reason.
     if (told.closing) await told.closing
     // Nothing stored for it and nothing above it narrows it: nothing to hold, and so nothing to wait for.
     if (!this.#sessionIndex.conversations.grant({ runtime, sessionId: id }) && !told.narrowed) return
-    await this.#holdingOn(live, () => this.#holdOpenedNow(runtime, id, live, authority))
+    await this.#holdingOn(live, () => this.#holdOpenedNow(runtime, id, live, authority, waited))
   }
 
   /**
    * What `#holdOpened` does once it has its turn on the handle: what is stored is read now, so a set that was held first is held again,
-   * not undone. `authority` is the coordinated reopen this is part of, where there is one.
+   * not undone. `authority` is the coordinated reopen this is part of, where there is one; `waited` is as for `#holdOpened`.
    */
-  async #holdOpenedNow(runtime: RuntimeId, id: SessionId, live: AgentSession, authority?: OpenAuthority): Promise<void> {
+  async #holdOpenedNow(runtime: RuntimeId, id: SessionId, live: AgentSession, authority?: OpenAuthority, waited = false): Promise<void> {
     if (typeof this.#grantableRecord(runtime, id) === 'string') return
     const stored = this.#sessionIndex.conversations.grant({ runtime, sessionId: id })
     // A conversation with no row of its own is held by the one it is recorded under; it is on no Allow either, but its controls are
@@ -11238,20 +11244,33 @@ export class Host {
     try {
       await this.#turnApprovalsBackToAsk(runtime, id, live)
     } catch (error) {
-      await this.#closeUnasked(runtime, id, live, error, authority)
+      await this.#closeUnasked(runtime, id, live, error, { ...(authority ? { authority } : {}), say: !waited })
     }
   }
 
+  /** The handles whose closing the person has been told of in the conversation: once for a handle, however many things try to close it. */
+  readonly #saidUnasked = new WeakSet<AgentSession>()
+
   /**
-   * What is done with a conversation that stores limits and is on Allow on a handle that would not be turned back: the handle is
-   * closed and let go, as a reopen does with one it cannot finish (`#finishReopen`), and whatever wanted it fails with the reason.
-   * Whatever opens it again meets the same refusal until its agent does as it is asked, or the person clears the limits.
+   * What is done with a conversation that stores limits on a handle that cannot be made to stand by them: one on Allow that would not
+   * be turned back (`ask`), or one that could not be told to ask (`tell`). The handle is closed and let go, as a reopen does with one
+   * it cannot finish (`#finishReopen`), and whatever wanted it fails with the reason, in the words for a conversation or for a Seat
+   * (`seat`, where the caller knows it is one: a Seat is not always recorded yet). Whatever opens it again meets the same refusal until
+   * its agent does as it is asked, or the person clears the limits. Where nothing waits on this to fail with the reason (`say`), the
+   * person is told in the conversation: a handle that is let go with no word is a conversation that stopped for nothing.
    */
-  async #closeUnasked(runtime: RuntimeId, id: SessionId, live: AgentSession, cause: unknown, authority?: OpenAuthority): Promise<never> {
+  async #closeUnasked(
+    runtime: RuntimeId, id: SessionId, live: AgentSession, cause: unknown,
+    how: { readonly authority?: OpenAuthority; readonly why?: 'ask' | 'tell'; readonly seat?: boolean; readonly say?: boolean } = {},
+  ): Promise<never> {
     this.#logger.warn('a conversation with limits stored could not be set back to asking, and was closed', { runtime: String(runtime), session: String(id), error: describeError(cause) })
-    const failure = new Error(LIMITS_AGENT_WILL_NOT_ASK)
+    const failure = new Error(unaskedSentence(how.why ?? 'ask', how.seat ?? this.#keepsItsLimits(runtime, id)))
     // The close revokes the open that is waiting on this handle: it is to fail with the reason, not with the retirement of the open.
-    authority?.closeFailure(failure)
+    how.authority?.closeFailure(failure)
+    if (how.say && !this.#saidUnasked.has(live)) {
+      this.#saidUnasked.add(live)
+      this.#push({ method: 'event', params: { runtime, event: { type: 'notice', class: 'conversation', level: 'warning', sessionId: id, message: failure.message } } })
+    }
     await this.#letGo(runtime, id, live).catch((error: unknown) =>
       this.#logger.warn('a conversation that could not be set back to asking could not be let go', { runtime: String(runtime), session: String(id), error: describeError(error) }))
     throw failure
@@ -11282,10 +11301,13 @@ export class Host {
     // became a Seat after one claims nothing of it, and what a Seat carries was held as it was seated, in `seatAgent`.
   }
 
-  /** Holds the limits stored for a conversation on the handle it has now, for an open the host did not do itself. */
-  async #holdStored(runtime: RuntimeId, id: SessionId): Promise<void> {
+  /**
+   * Holds the limits stored for a conversation on the handle it has now, for an open the host did not do itself. A request that
+   * `waited` for it fails with the reason where the handle is closed; for any other the person is told in the conversation.
+   */
+  async #holdStored(runtime: RuntimeId, id: SessionId, waited = false): Promise<void> {
     const live = this.registry.get(runtime, id)?.live
-    if (live) await this.#holdOpened(runtime, id, live)
+    if (live) await this.#holdOpened(runtime, id, live, undefined, waited)
   }
 
   /** Tells every window the conversation's settings again, with the grant as the host now holds it. */
@@ -12051,7 +12073,7 @@ export class Host {
     if (needsReceipt) this.#unfinalizedReopens.delete(live)
     // The limits the conversation stores are held again on the handle it has now, before anything is said of it or asked of it:
     // what the handle it had before was set to proves nothing of this one.
-    await this.#holdOpened(runtime.info.id, id, live, authority)
+    await this.#holdOpened(runtime.info.id, id, live, authority, true)
     check()
     // Loading can ask before upsert, including while a removed conversation is
     // still hidden. Neither policy nor a human may answer until finalization.

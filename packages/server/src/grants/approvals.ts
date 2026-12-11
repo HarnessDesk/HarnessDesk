@@ -16,11 +16,30 @@ export const LIMITS_AGENT_WILL_NOT_ASK =
   'This conversation is held to limits, and its agent would not go back to asking before each request, so it was closed. Clear the limits in Access to open it without them.'
 
 /**
- * What a Seat (and a consult) is told in place of the three sentences above, which send a person to Access: a Seat keeps the limits it
- * was opened with, and nobody changes them there.
+ * What a person is told when a conversation that stores limits was opened on a handle that could not be told to ask before each
+ * request, so that it may go on answering for them, and was closed. Not the sentence above: that agent was never asked to go back to
+ * asking, it could not be reached.
+ */
+export const LIMITS_AGENT_CANNOT_BE_TOLD =
+  'This conversation is held to limits, and its agent could not be told to ask before each request, so it was closed. Clear the limits in Access to open it without them.'
+
+/**
+ * What a Seat (and a consult) is told in place of the sentences above, which send a person to Access: a Seat keeps the limits it was
+ * opened with, and nobody changes them there.
  */
 export const SEAT_LIMITS_HOLD_SETTING = 'This seat\'s limits hold this setting. A seat keeps the limits it was opened with.'
 export const SEAT_LIMITS_HOLD_FOLDERS = 'This seat\'s limits hold its folders. A seat keeps the limits it was opened with.'
+export const SEAT_LIMITS_AGENT_WILL_NOT_ASK =
+  'This seat is held to limits, and its agent would not go back to asking before each request, so it was closed. A seat keeps the limits it was opened with.'
+export const SEAT_LIMITS_AGENT_CANNOT_BE_TOLD =
+  'This seat is held to limits, and its agent could not be told to ask before each request, so it was closed. A seat keeps the limits it was opened with.'
+
+/**
+ * What a person is told of a conversation that was closed because its agent could not be held to the limits it stores: `ask` where it
+ * would not go back to asking, `tell` where it could not be told to; and a Seat's own words, where the conversation is a Seat.
+ */
+export const unaskedSentence = (why: 'ask' | 'tell', seat: boolean): string =>
+  why === 'tell' ? (seat ? SEAT_LIMITS_AGENT_CANNOT_BE_TOLD : LIMITS_AGENT_CANNOT_BE_TOLD) : (seat ? SEAT_LIMITS_AGENT_WILL_NOT_ASK : LIMITS_AGENT_WILL_NOT_ASK)
 
 /**
  * Who answers an approval in a conversation with limits.

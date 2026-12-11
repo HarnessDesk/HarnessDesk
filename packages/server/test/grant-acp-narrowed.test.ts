@@ -8,10 +8,11 @@ import { fileURLToPath } from 'node:url'
 import { AcpRuntime } from '@harnessdesk/adapter-acp'
 import {
   HOST_APPROVALS_LIMITS_REFUSAL, HOST_APPROVALS_OPTION_ID, NO_LIMITS, findOption, runtimeId, sessionId,
-  type AgentSession, type BackupFile, type CapabilityGrant, type OptionValue, type RuntimeId, type RuntimeResumeAttempt, type Session, type SessionId, type SessionOptions,
+  type AgentEvent, type AgentSession, type BackupFile, type CapabilityGrant, type OptionValue, type RuntimeId, type RuntimeResumeAttempt, type Session, type SessionId, type SessionOptions,
 } from '@harnessdesk/protocol'
 
 import type { AuditEntry } from '../src/audit.js'
+import { LIMITS_AGENT_CANNOT_BE_TOLD, SEAT_LIMITS_AGENT_CANNOT_BE_TOLD } from '../src/grants/approvals.js'
 import { openSessionDatabase } from '../src/session-database.js'
 import { SessionPicks } from '../src/session-picks.js'
 import { FAKE_RUNTIME_ID, FakeRuntime, type FakeSession } from './fixtures/fake-runtime.js'
@@ -839,6 +840,15 @@ const listening = (live: AgentSession, stateDir: string, at: At): { readonly nar
   return calls
 }
 
+/** What every window is told, from here on, and the notices of one conversation among it: what a person is told of it when nothing else would. */
+const listeningIn = (h: Harness): AgentEvent[] => {
+  const told: AgentEvent[] = []
+  h.host.addBroadcaster((message) => { if (message.method === 'event') told.push(message.params.event) })
+  return told
+}
+const noticesIn = (told: readonly AgentEvent[], id: SessionId) =>
+  told.flatMap((event) => event.type === 'notice' && event.sessionId === id ? [{ class: event.class, level: event.level, message: event.message }] : [])
+
 test('through the host: the handle is told once, and only after the limits are stored', async (t) => {
   const h = await start({}, undefined, approving())
   t.after(() => stop(h))
@@ -944,12 +954,15 @@ test('through the host: a handle that cannot be told limits narrow its conversat
   const said: boolean[] = []
   live.standNarrowed = (narrowed: boolean) => { said.push(narrowed); throw new Error('the agent could not be told') }
   const closed = t.mock.method(live, 'close')
+  const told = listeningIn(h)
   const view = await h.host.call('session/grant/set', { ...atParent, grant: { ...NO_LIMITS, write: [work] } })
   assert.deepEqual(view.grant?.write, [work], 'what a person stored is stored, though a handle could not be told of it')
   assert.notEqual(storedFor(h.stateDir, atParent), null, 'and it stays stored')
   assert.deepEqual(said, [true], 'it was asked, and what it did not do is its own')
   await eventually(async () => (h.host.registry.get(FAKE_RUNTIME_ID, failing.id)?.live ?? null) === null, 'the handle that could not be told to be let go')
   assert.equal(closed.mock.callCount(), 1, 'it was closed, once: an agent that may answer for itself is not left running')
+  assert.deepEqual(noticesIn(told, failing.id), [{ class: 'conversation', level: 'warning', message: LIMITS_AGENT_CANNOT_BE_TOLD }], 'the person is told in the conversation that was closed')
+  for (const quiet of [parent, before, after]) assert.deepEqual(noticesIn(told, quiet.id), [], 'and in none that was told')
   assert.deepEqual(onParent, [{ narrowed: true, stored: true }])
   assert.deepEqual(onBefore, [{ narrowed: true, stored: false }])
   assert.deepEqual(onAfter, [{ narrowed: true, stored: false }], 'the one after the handle that failed was told too: one handle\'s failure does not stop the walk')
@@ -965,14 +978,32 @@ test('through the host: the handle of the conversation limits are set for is clo
   const said: boolean[] = []
   live.standNarrowed = (narrowed: boolean) => { said.push(narrowed); throw new Error('the agent could not be told') }
   const closed = t.mock.method(live, 'close')
+  const told = listeningIn(h)
   const view = await h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, write: [work] } })
   assert.deepEqual(view.grant?.write, [work], 'what a person stored is stored, though the handle could not be told of it')
   assert.deepEqual(said, [true], 'it was asked, and its failure is the handle\'s own, not the set\'s')
   assert.notEqual(storedFor(h.stateDir, at), null, 'and it stays stored')
   await eventually(async () => (h.host.registry.get(FAKE_RUNTIME_ID, chat.id)?.live ?? null) === null, 'the handle that could not be told to be let go')
   assert.equal(closed.mock.callCount(), 1, 'closed, since an agent that was not stood down may still answer for the person')
+  assert.deepEqual(noticesIn(told, chat.id), [{ class: 'conversation', level: 'warning', message: LIMITS_AGENT_CANNOT_BE_TOLD }],
+    'and the person is told in the conversation: nothing waits on this close to fail with the reason, and a handle let go with no word is a conversation that stopped for nothing (final review M9)')
   await h.host.call('session/grant/set', { ...at, grant: null })
   assert.equal(storedFor(h.stateDir, at), null, 'and cleared as any are: there is no handle left to tell')
+})
+
+test('through the host: a Seat whose handle cannot be told it is narrowed is closed, and told so in the words for a Seat, which send nobody to Access to clear limits it cannot change', async (t) => {
+  const { h, chat, work } = await seated(t, { ...NO_LIMITS, level: 'read' })
+  const other = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
+  const live: AgentSession = h.runtime.sessions.get(String(chat.id))!
+  live.standNarrowed = () => { throw new Error('the agent could not be told') }
+  const closed = t.mock.method(live, 'close')
+  const told = listeningIn(h)
+  // What is stored for another conversation walks every handle that is open: the Seat's is told it is narrowed, and cannot be.
+  await h.host.call('session/grant/set', { runtime: FAKE_RUNTIME_ID, sessionId: other.id, grant: { ...NO_LIMITS, write: [work] } })
+  await eventually(async () => (h.host.registry.get(FAKE_RUNTIME_ID, chat.id)?.live ?? null) === null, 'the handle of the Seat that could not be told to be let go')
+  assert.equal(closed.mock.callCount(), 1)
+  assert.deepEqual(noticesIn(told, chat.id), [{ class: 'conversation', level: 'warning', message: SEAT_LIMITS_AGENT_CANNOT_BE_TOLD }])
+  assert.deepEqual(noticesIn(told, other.id), [])
 })
 
 test('through the host: a handle that cannot be told limits are gone is left open, and clearing them neither fails nor keeps them: standing down what limited it is not a reason to close it', async (t) => {
@@ -1024,9 +1055,11 @@ for (const coordinated of [true, false]) {
       closed = t.mock.method(live, 'close')
       return live
     })
-    await assert.rejects(h.host.call('session/resume', { ...at, options: { cwd: work } }), /would not go back to asking/)
+    const told = listeningIn(h)
+    await assert.rejects(h.host.call('session/resume', { ...at, options: { cwd: work } }), (error) => error instanceof Error && error.message === LIMITS_AGENT_CANNOT_BE_TOLD)
     assert.ok(closed && closed.mock.callCount() >= 1, 'the handle was closed')
     assert.equal(h.host.registry.get(FAKE_RUNTIME_ID, chat.id)?.live ?? null, null, 'and the conversation is not left running on it')
+    assert.deepEqual(noticesIn(told, chat.id), [], 'what opened it fails with the reason, which is not said again in the conversation')
   })
 }
 
@@ -1127,6 +1160,27 @@ test('through the host: limits a backup restores for a conversation stand narrow
   const listed = [{ runtime: String(FAKE_RUNTIME_ID), id: 'parent-1', grant: { grant: { ...NO_LIMITS, write: [work] }, source: 'person' } }]
   await h.host.call('backup/import', { backup: listing(await h.host.call('backup/export', {}), listed) })
   assert.deepEqual(calls, [{ narrowed: true, stored: false }], 'told once, with nothing stored for it: what it is recorded under was given limits')
+})
+
+test('through the host: a restore that stores limits over a conversation whose handle cannot be told it is narrowed closes it, and tells the person in the conversation once, though two things try to tell it (final review M9)', async (t) => {
+  const h = await start({}, undefined, approving())
+  t.after(() => stop(h))
+  const work = await realpath(tempDir('grant-told-restore-closed-'))
+  const chat = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
+  const at = { runtime: FAKE_RUNTIME_ID, sessionId: chat.id }
+  const live: AgentSession = h.runtime.sessions.get(String(chat.id))!
+  const said: boolean[] = []
+  live.standNarrowed = (narrowed: boolean) => { said.push(narrowed); throw new Error('the agent could not be told') }
+  const told = listeningIn(h)
+  // The restore holds what it wrote on the handle, which tells it, and then tells every conversation that is open what is stored for
+  // it, which tells it again: it is closed by whichever comes first, and the person is not told twice of one handle.
+  const listed = [{ runtime: String(FAKE_RUNTIME_ID), id: String(chat.id), grant: { grant: { ...NO_LIMITS, write: [work] }, source: 'person' } }]
+  await h.host.call('backup/import', { backup: listing(await h.host.call('backup/export', {}), listed) })
+  await eventually(async () => (h.host.registry.get(FAKE_RUNTIME_ID, chat.id)?.live ?? null) === null, 'the handle that could not be told to be let go')
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  assert.ok(said.length >= 2, 'the premise: it was asked more than once')
+  assert.notEqual(storedFor(h.stateDir, at), null, 'and what was restored stays stored')
+  assert.deepEqual(noticesIn(told, chat.id), [{ class: 'conversation', level: 'warning', message: LIMITS_AGENT_CANNOT_BE_TOLD }], 'the person is told once')
 })
 
 test('through the host: a conversation that comes back recorded under a limited conversation, on Allow remembered, is asking again before anything is said of it', async (t) => {

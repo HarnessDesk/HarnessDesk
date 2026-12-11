@@ -11,7 +11,7 @@ import {
 } from '@harnessdesk/protocol'
 
 import type { AuditEntry } from '../src/audit.js'
-import { judgeApproval } from '../src/grants/approvals.js'
+import { judgeApproval, unaskedSentence } from '../src/grants/approvals.js'
 import type { GrantResolution } from '../src/grants/resolve.js'
 import { UNSETTLED } from '../src/ceilings/hold.js'
 import { openSessionDatabase } from '../src/session-database.js'
@@ -157,6 +157,9 @@ const eventually = async (check: () => Promise<boolean>, what: string, timeoutMs
     await new Promise((resolve) => setTimeout(resolve, 10))
   }
 }
+/** The notices a window was told of one conversation: what a person is told in it when nothing else would. */
+const noticesOf = (client: Client, id: SessionId) =>
+  client.events.flatMap((event: AgentEvent) => event.type === 'notice' && event.sessionId === id ? [{ class: event.class, level: event.level, message: event.message }] : [])
 const raise = (h: Harness, runtimeSays: HoldFake | Harness['runtime'], chat: SessionId, id: string, over: Record<string, unknown>): void =>
   runtimeSays.emit({ type: 'approval/requested', approval: { id: approvalId(id), sessionId: chat, requestedAt: 0, ...over } as Approval })
 const editing = (file: string, options: readonly ApprovalOption[] = ASKS): Record<string, unknown> =>
@@ -884,9 +887,12 @@ for (const flavor of ['coordinates', 'does not coordinate'] as const) {
     if (flavor === 'does not coordinate') withoutCoordination(holds)
     const work = await realpath(tempDir('grant-reopen-refused-'))
     const h = await deskStoring(t, holds, { rows: [['c-open', body({ level: 'read' })]] })
+    const client = await Client.connect(h.server)
+    t.after(() => client.close())
     const at = { runtime: holds.info.id, sessionId: sessionId('c-open') }
     holds.refusesAsk = true
     await assert.rejects(h.host.call('session/resume', { ...at, options: { cwd: work } }), /would not go back to asking/)
+    assert.deepEqual(noticesOf(client, at.sessionId), [], 'what opened it fails with the reason, which is not said again in the conversation (final review M9)')
     const stuck = holds.sessions.get('c-open') as HoldSession
     assert.equal(approvalsOn(stuck), 'allow', 'the premise: it is on Allow still')
     assert.equal(h.host.registry.get(holds.info.id, at.sessionId)?.live ?? null, null, 'it is not left running')
@@ -915,6 +921,8 @@ test('through the host: a fork of a limited conversation whose agent opens it on
   const holds = reporting()
   const h = await start({}, undefined, holds)
   t.after(() => stop(h))
+  const client = await Client.connect(h.server)
+  t.after(() => client.close())
   const work = await realpath(tempDir('grant-fork-refused-'))
   const source = await h.host.call('session/create', { runtime: holds.info.id, options: { cwd: work } })
   await h.host.call('session/grant/set', { runtime: holds.info.id, sessionId: source.id, grant: { ...NO_LIMITS, level: 'read' } })
@@ -924,8 +932,54 @@ test('through the host: a fork of a limited conversation whose agent opens it on
     /would not go back to asking/,
   )
   const fork = holds.held.find((one) => String(one.id) !== String(source.id)) as HoldSession
+  await settle()
+  assert.deepEqual(noticesOf(client, fork.id), [], 'the fork request fails with the reason, which is not said again in a conversation that was never handed back (final review M9)')
   assert.equal(approvalsOn(fork), 'allow', 'the premise: the fork is on Allow still')
   assert.equal(h.host.registry.get(holds.info.id, fork.id)?.live ?? null, null, 'and it is not left running')
+})
+
+test('through the host: a restore that stores limits over a conversation on Allow whose agent will not go back to asking closes it, and tells the person in the conversation: nothing waits on a restore to fail with the reason (final review M9)', async (t) => {
+  const holds = reporting()
+  const h = await start({}, undefined, holds)
+  t.after(() => stop(h))
+  const client = await Client.connect(h.server)
+  t.after(() => client.close())
+  const work = await realpath(tempDir('grant-restore-unasked-'))
+  const chat = await h.host.call('session/create', { runtime: holds.info.id, options: { cwd: work } })
+  const at = { runtime: holds.info.id, sessionId: chat.id }
+  await turnAllowOn(h, at)
+  holds.refusesAsk = true
+  const handle = holds.held[0] as HoldSession
+  assert.equal(approvalsOn(handle), 'allow', 'the premise: it is on Allow')
+  const limits = [{ runtime: String(holds.info.id), id: String(chat.id), grant: { grant: { ...NO_LIMITS, write: [work] }, source: 'person' } }]
+  await h.host.call('backup/import', { backup: { ...(await h.host.call('backup/export', {})), limits } as never })
+  await eventually(async () => noticesOf(client, chat.id).length > 0, 'the person to be told in the conversation')
+  await settle()
+  assert.deepEqual(noticesOf(client, chat.id), [{ class: 'conversation', level: 'warning', message: unaskedSentence('ask', false) }], 'told once, in the words for a conversation')
+  assert.equal(h.host.registry.get(holds.info.id, chat.id)?.live ?? null, null, 'and it is not left running, answering for itself')
+})
+
+test('through the host: limits held again after a person changed a permission, on a conversation whose agent came back on Allow and will not go back to asking, close it and tell the person in the conversation: nothing waits on a rehold to fail with the reason (final review M9)', async (t) => {
+  const holds = reporting()
+  const h = await start({}, undefined, holds)
+  t.after(() => stop(h))
+  const client = await Client.connect(h.server)
+  t.after(() => client.close())
+  const work = await realpath(tempDir('grant-rehold-unasked-'))
+  const chat = await h.host.call('session/create', { runtime: holds.info.id, options: { cwd: work } })
+  const at = { runtime: holds.info.id, sessionId: chat.id }
+  await h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, write: [work] } })
+  const handle = holds.held[0] as HoldSession
+  // The agent comes back on Allow by itself, and will not go back to asking.
+  await handle.setOption(HOST_APPROVALS_OPTION_ID, 'allow')
+  holds.refusesAsk = true
+  assert.equal(approvalsOn(handle), 'allow', 'the premise: it is on Allow')
+  // The person changes a permission the limits do not hold: the limits are held again on the handle, as an open holds them.
+  await h.host.call('session/options/set', { ...at, optionId: 'sandbox', value: 'workspace' })
+  await eventually(async () => noticesOf(client, chat.id).length > 0, 'the person to be told in the conversation')
+  await settle()
+  assert.deepEqual(noticesOf(client, chat.id), [{ class: 'conversation', level: 'warning', message: unaskedSentence('ask', false) }], 'told once, in the words for a conversation')
+  assert.equal(h.host.registry.get(holds.info.id, chat.id)?.live ?? null, null, 'and it is not left running, answering for itself')
 })
 
 for (const flavor of ['coordinates', 'does not coordinate'] as const) {
@@ -1089,4 +1143,11 @@ test('through the host: a goal\'s saved yes does not answer a Seat that was open
   const view = await lead.host.call('session/grant', at)
   assert.deepEqual([view.source, view.grant, view.editable, view.pending], ['seat', carried, false, false], 'the premise: its limits are its own, and nothing else holds it')
   await leftToThePerson(lead, 'second-tool', lead.ask('second-tool'))
+})
+
+test('what a person is told of a conversation closed because its agent could not be held to its limits says why, and sends only a conversation to Access: a Seat keeps the limits it was opened with (final review M9)', () => {
+  assert.equal(unaskedSentence('ask', false), 'This conversation is held to limits, and its agent would not go back to asking before each request, so it was closed. Clear the limits in Access to open it without them.')
+  assert.equal(unaskedSentence('tell', false), 'This conversation is held to limits, and its agent could not be told to ask before each request, so it was closed. Clear the limits in Access to open it without them.')
+  assert.equal(unaskedSentence('ask', true), 'This seat is held to limits, and its agent would not go back to asking before each request, so it was closed. A seat keeps the limits it was opened with.')
+  assert.equal(unaskedSentence('tell', true), 'This seat is held to limits, and its agent could not be told to ask before each request, so it was closed. A seat keeps the limits it was opened with.')
 })
