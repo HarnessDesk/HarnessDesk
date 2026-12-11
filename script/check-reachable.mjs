@@ -64,6 +64,8 @@ const UNREACHED = {
     'a paired phone is the caller, over the phone link: its allowlist is `PHONE_POLICY`, and the iOS app is outside the directories searched',
   'phone/unpair':
     'likewise — a paired phone removes itself here when the person chooses Disconnect; the window removes a phone with phone/revoke',
+  'phone/alerts/read':
+    'likewise — a paired phone asks whether a notification can reach it while its app is closed; the answer is about the phone that asks',
   'phone/teams/list':
     'likewise — the paired phone reads Teams through this projection, and the window already holds the full records',
   'phone/dashboard/read':
@@ -104,6 +106,8 @@ const UNREACHED = {
     'likewise — a paired phone with Use apps lists the desk\'s windows here (docs/phone-screen.md); the window reaches only screen/state, the switch and an id-less screen/stop',
   'screen/apps':
     'likewise — a paired phone with Use apps lists the apps it may open here',
+  'screen/icons':
+    'likewise — a paired phone with Use apps asks for the icons of the apps its list is about to draw',
   'screen/start':
     'likewise — a paired phone with Use apps starts its session here; the window never starts one',
   'screen/viewport':

@@ -20,28 +20,6 @@ export const copyButtonIconMarkup = copyIconMarkup
  * some text, `caption` gives it words ("Copy link"), drawn as an outline
  * button that reads "Copied" for the same moment.
  */
-/**
- * Puts text on the clipboard. The clipboard API refuses a page that does not hold the focus, and a page without the
- * permission; the older copy command works from the click itself, on a selection of the text. A copy is reported as
- * made only when one of the two took it.
- */
-export const copyText = async (text: string): Promise<void> => {
-  try {
-    await navigator.clipboard.writeText(text)
-    return
-  } catch { /* The command below is the second way. */ }
-  const field = document.createElement('textarea')
-  field.value = text
-  field.readOnly = true
-  field.className = 'sr-only'
-  field.setAttribute('aria-hidden', 'true')
-  document.body.append(field)
-  try {
-    field.select()
-    if (!document.execCommand?.('copy')) throw new Error('The clipboard did not take the text.')
-  } finally { field.remove() }
-}
-
 export const CopyButton = ({
   text,
   label,
@@ -84,4 +62,36 @@ export const CopyButton = ({
       {caption && (copied ? 'Copied' : caption)}
     </Button>
   )
+}
+
+/**
+ * Puts text on the clipboard. The clipboard API refuses a page that does not hold the focus, and a page without the
+ * permission; the older copy command works from the click itself, on a selection of the text, so the text is set in
+ * a line of its own off screen, selected, copied, and taken away, and whatever the person had selected is put back.
+ * A copy is reported as made only when one of the two took it.
+ */
+const copyText = async (text: string): Promise<void> => {
+  try {
+    await navigator.clipboard.writeText(text)
+    return
+  } catch { /* The command below is the second way. */ }
+  const holder = document.createElement('span')
+  holder.textContent = text
+  holder.className = 'sr-only whitespace-pre'
+  holder.setAttribute('aria-hidden', 'true')
+  holder.dataset.slot = 'copy-holder'
+  document.body.append(holder)
+  const selection = document.getSelection()
+  const kept = selection ? Array.from({ length: selection.rangeCount }, (_, at) => selection.getRangeAt(at)) : []
+  try {
+    const range = document.createRange()
+    range.selectNodeContents(holder)
+    selection?.removeAllRanges()
+    selection?.addRange(range)
+    if (!document.execCommand?.('copy')) throw new Error('The clipboard did not take the text.')
+  } finally {
+    selection?.removeAllRanges()
+    for (const range of kept) selection?.addRange(range)
+    holder.remove()
+  }
 }

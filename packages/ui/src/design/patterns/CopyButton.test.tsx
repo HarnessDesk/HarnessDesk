@@ -56,16 +56,17 @@ test('a clipboard that refuses the page is tried again through the copy command,
   writeText.mockRejectedValue(new Error('Document is not focused.'))
   const before = document.execCommand
   const copied: string[] = []
-  document.execCommand = ((command: string) => { copied.push(`${command}:${document.querySelector<HTMLTextAreaElement>('textarea.sr-only')?.value ?? ''}`); return true }) as typeof document.execCommand
+  document.execCommand = ((command: string) => { copied.push(`${command}:${String(document.getSelection())}|${document.querySelector('[data-slot="copy-holder"]')?.textContent ?? ''}`); return true }) as typeof document.execCommand
   try {
     const onError = vi.fn()
     await act(() => root.render(<CopyButton text="harnessdesk://pair?c=abc" label="Copy the pairing link" caption="Copy link" onError={onError} />))
     await press()
     await act(async () => { await Promise.resolve() })
-    expect(copied).toEqual(['copy:harnessdesk://pair?c=abc'])
+    // The text is on the page, selected, at the moment the command runs.
+    expect(copied).toEqual(['copy:harnessdesk://pair?c=abc|harnessdesk://pair?c=abc'])
     expect(onError).not.toHaveBeenCalled()
     expect(host.querySelector('button')?.textContent).toBe('Copied')
-    expect(document.querySelector('textarea')).toBeNull()
+    expect(document.querySelector('[data-slot="copy-holder"]')).toBeNull()
   } finally { document.execCommand = before }
 })
 
