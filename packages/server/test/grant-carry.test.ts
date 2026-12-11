@@ -151,7 +151,7 @@ test('a fork of a conversation with no limits writes nothing: no row, none that 
   const work = await realpath(tempDir('grant-fork-nothing-'))
   const chat = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
   const fork = await h.host.call('session/fork', { runtime: FAKE_RUNTIME_ID, sessionId: chat.id })
-  assert.deepEqual(await viewOf(h, fork.id), { grant: null, source: 'none', editable: true, pending: false, dims: {} })
+  assert.deepEqual(await viewOf(h, fork.id), { grant: null, source: 'none', editable: true, folders: [work], pending: false, dims: {} })
   assert.equal(storedSource(h.stateDir, String(fork.id)), null, 'no row at all')
   assert.deepEqual((await h.host.call('audit/query', { root: work })).filter((entry) => entry.kind === 'grant/set' || entry.kind === 'grant/cleared'), [])
 })
@@ -169,7 +169,7 @@ test('a fork of a conversation whose stored limits narrow nothing gets no row, n
   const held = await h.host.call('session/grant', source)
   assert.deepEqual([held.source, held.grant], ['person', NO_LIMITS], 'the source does hold a row, and it limits nothing')
   const fork = await h.host.call('session/fork', { ...source, options: { cwd: work } })
-  assert.deepEqual(await viewOf(h, fork.id), { grant: null, source: 'none', editable: true, pending: false, dims: {} })
+  assert.deepEqual(await viewOf(h, fork.id), { grant: null, source: 'none', editable: true, folders: [work], pending: false, dims: {} })
   assert.equal(storedSource(stateDir, String(fork.id)), null)
 })
 
@@ -533,7 +533,8 @@ test('a conversation limited before it said anything, which no transcript carrie
   assert.deepEqual([restored.source, restored.grant], ['person', limits])
   await to.host.call('session/resume', { runtime: FAKE_RUNTIME_ID, sessionId: chat.id })
   const opened = await viewOf(to, chat.id)
-  assert.deepEqual([opened.source, opened.grant, opened.editable], ['person', limits, true], 'opened, it is held to what it was')
+  // Opened with no folder, on a desk that was never told where it works: held to what it was, and not offered for change.
+  assert.deepEqual([opened.source, opened.grant, opened.editable], ['person', limits, false], 'opened, it is held to what it was')
 })
 
 test('a conversation whose cached body was evicted, which no transcript carries either, comes back limited all the same', async (t) => {

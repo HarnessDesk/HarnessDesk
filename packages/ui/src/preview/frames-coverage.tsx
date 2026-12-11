@@ -63,9 +63,10 @@ const waitingStore = previewStore({
   approvals: [{ key: PREVIEW_SESSION_KEY, approval: { id: 'coverage-held-approval', sessionId: active.id, itemId: 'coverage-held', requestedAt: Date.now(), type: 'permission', summary: 'curl -s https://example.com', options: [] } }] as never,
 })
 /**
- * The Access fold as the details panel keeps it, in three of the states a conversation can be in: limits the agent is proved to hold,
- * limits only asked of it, and a seat's, which a person is shown and may not change. What turning a folder off does is the runtime's
- * own sentence (`grantControls`), as it is on the desk, so the fold never names a runtime.
+ * The Access fold as the details panel keeps it, in four of the states a conversation can be in: limits the agent is proved to hold,
+ * limits only asked of it, a seat's, which a person is shown and may not change, and none at all, which a person may turn on. The
+ * folders it lists are the host's own, in the view, as the desk gives them. What turning a folder off does is the runtime's own
+ * sentence (`grantControls`), as it is on the desk, so the fold never names a runtime.
  */
 const accessRuntime = {
   ...previewPrimaryRuntime(),
@@ -78,11 +79,13 @@ const accessRuntime = {
 } as RuntimeInfo
 const accessGrant = { ...NO_LIMITS, write: [active.cwd], delegate: [runtimeId('claude')] }
 const accessViews: readonly (readonly [string, GrantView])[] = [
-  ['Limits held', { grant: accessGrant, source: 'person', editable: true, pending: false,
+  ['Limits held', { grant: accessGrant, source: 'person', editable: true, folders: [active.cwd], pending: false,
     dims: { write: { hold: 'held', how: 'Workspace sandbox limited to these folders; anything past it asks you', why: null, temporary: true } } }],
-  ['Limits only asked', { grant: accessGrant, source: 'person', editable: true, pending: false,
+  ['Limits only asked', { grant: accessGrant, source: 'person', editable: true, folders: [active.cwd], pending: false,
     dims: { write: { hold: 'asked', how: null, why: 'A permission profile is active, and this agent does not report which folders it may change under one.' } } }],
   ['A seat\'s limits', { grant: accessGrant, source: 'seat', editable: false, pending: false, dims: {} }],
+  // Last, so a seat's stays the third fold the spec reads.
+  ['No limits', { grant: null, source: 'none', editable: true, folders: [active.cwd], pending: false, dims: {} }],
 ]
 const accessSession = (view: GrantView): Session => ({
   ...active,
@@ -326,7 +329,7 @@ export const CoverageFrames = () => {
       <Frame id="coverage-composer-controls" title="Composer — permission, mode and more controls">
         <div className="flex items-center gap-2 p-4"><PermissionControl /><ModeControl /><MoreControl /></div>
       </Frame>
-      <Frame id="coverage-access-fold" title="Details — what a conversation may change: held, only asked, and a seat's">
+      <Frame id="coverage-access-fold" title="Details — what a conversation may change: held, only asked, a seat's, and none">
         <div data-testid="access-fold-rail" className="flex flex-col gap-3 p-4" style={{ width: 'var(--hd-info-card-width)' }}>
           {accessViews.map(([label, view]) => <ToolSection key={label} label={label}><AccessFold session={accessSession(view)} runtime={accessRuntime} /></ToolSection>)}
         </div>

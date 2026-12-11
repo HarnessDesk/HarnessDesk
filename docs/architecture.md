@@ -426,7 +426,10 @@ sample.
   change or a permission in a conversation they narrow; `grants/delegate.ts`
   keeps `ask_agent` to the agents they name; and `grants/settings.ts` lays the
   result over the settings a window reads, where a window asks `session/grant`
-  for a conversation nothing limits. An adapter holds a list of folders
+  for a conversation nothing limits. That view also lists the real folders the
+  host works the conversation in (`GrantView.folders`), which are the only ones
+  the panel offers; a conversation the host has no folder for is not offered
+  limits, with the reason. An adapter holds a list of folders
   only by declaring how and reporting what its agent itself may change, and the
   panel calls a limit held only where the host read that back
   ([decisions.md](decisions.md), [extending.md](extending.md)).

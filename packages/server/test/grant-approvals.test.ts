@@ -736,7 +736,7 @@ for (const flavor of ['coordinates', 'does not coordinate'] as const) {
 test('through the host: limits that could not turn a conversation on Allow back to asking are not stored, and nothing is held that was not stored', async (t) => {
   const holds = new HoldFake()
   holds.hostApprovalsOffered = true
-  const { h, at, change, handle } = await sandboxed(t, {}, holds)
+  const { h, work, at, change, handle } = await sandboxed(t, {}, holds)
   await turnAllowOn(h, at)
   const turnBack = handle.setOption.bind(handle)
   t.mock.method(handle, 'setOption', async (id: string, value: OptionValue) => {
@@ -745,7 +745,7 @@ test('through the host: limits that could not turn a conversation on Allow back 
   })
   await assert.rejects(h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, level: 'read' } }), /would not go back to asking/)
   assert.equal(approvalsOn(handle), 'allow', 'it is on Allow still')
-  assert.deepEqual(await h.host.call('session/grant', at), { grant: null, source: 'none', editable: true, pending: false, dims: {} }, 'and it is held to nothing: no row says otherwise')
+  assert.deepEqual(await h.host.call('session/grant', at), { grant: null, source: 'none', editable: true, folders: [work], pending: false, dims: {} }, 'and it is held to nothing: no row says otherwise')
   assert.equal(handle.sandbox, 'full', 'the sandbox is where it was')
   assert.equal(await change(), null, 'nothing is held of a conversation that is held to nothing')
   assert.equal(((await h.host.call('audit/query', {})) as AuditEntry[]).some((entry) => entry.kind === 'grant/set'), false, 'and no grant is said to have been set')

@@ -233,7 +233,7 @@ import type { CarriedGrant } from './conversation-segments.js'
 import { LIMITS_AGENT_WILL_NOT_ASK, LIMITS_HOLD_FOLDERS, LIMITS_HOLD_SETTING, judgeApproval, type ApprovalVerdict } from './grants/approvals.js'
 import { withheldFor } from './grants/delegate.js'
 import { MAX_GRANT_DEPTH, openedGrant, resolveGrant, type At, type GrantPort, type GrantResolution } from './grants/resolve.js'
-import { grantedSession, grantedSettings } from './grants/settings.js'
+import { grantedSession, grantedSettings, NO_WORK_FOLDER } from './grants/settings.js'
 import type { InstallService } from './installs/service.js'
 import { AuditLog, type ClientAuditEntry } from './audit.js'
 import { McpStarts } from './mcp-starts.js'
@@ -10618,8 +10618,14 @@ export class Host {
   #grantViewOf(runtime: string, sessionId: string): GrantView {
     const resolution = resolveGrant(this.#grantPort, { runtime, sessionId })
     if (resolution.kind === 'pending') return { grant: null, source: 'none', editable: false, pending: true, dims: {} }
-    const grantable = typeof this.#grantableRecord(runtimeId(runtime), makeSessionId(sessionId)) !== 'string'
-    if (resolution.kind === 'none') return { grant: null, source: 'none', editable: grantable, pending: false, dims: {} }
+    const found = this.#grantableRecord(runtimeId(runtime), makeSessionId(sessionId))
+    const mine = resolution.kind === 'none' || resolution.source === 'person' || resolution.source === 'carried'
+    // A person limits a conversation to folders it works in, so one the host has no folder for has nothing to offer, and the
+    // window is told why. What is offered is read as `#workFolders` reads it: the folders the host gave it, never what its agent says.
+    const works = typeof found === 'string' || !mine ? null : this.#workFoldersNow(found)
+    const editable = works !== null && works.length > 0
+    const choice = works === null ? {} : editable ? { folders: works } : { reason: NO_WORK_FOLDER }
+    if (resolution.kind === 'none') return { grant: null, source: 'none', editable, ...choice, pending: false, dims: {} }
     // A dimension is claimed only for the limit it was proved for: what a conversation above lowers or narrows, below what was
     // held, was never set on this agent, and is only asked. A hold was run for a conversation's own row, so it is claimed for what
     // that row says and nothing else: not for a Seat's list that happens to be the same one, nor for what a conversation above says.
@@ -10630,13 +10636,7 @@ export class Host {
         : {}),
       ...(held?.hold.write && sameFolders(held.grant.write, resolution.grant.write) ? { write: held.hold.write } : {}),
     }
-    return {
-      grant: resolution.grant,
-      source: resolution.source,
-      editable: grantable && (resolution.source === 'person' || resolution.source === 'carried'),
-      pending: false,
-      dims,
-    }
+    return { grant: resolution.grant, source: resolution.source, editable, ...choice, pending: false, dims }
   }
 
   /**
@@ -10669,14 +10669,31 @@ export class Host {
    * there holds nothing, so it is left out rather than read as the spelling it was given.
    */
   async #workFolders(record: SessionRecord): Promise<string[]> {
-    const key = sessionKey(record.runtime, record.session.id)
-    const opened = this.#sessionIndex.folder(record.runtime, record.session.id)?.binding.path ?? this.#openedIn.get(key)
-    const named = [opened, ...record.rootsGiven, ...(this.#askedFolders.get(key) ?? [])]
-    const real = await Promise.all(named.map(async (folder) => {
+    const real = await Promise.all(this.#workFolderNames(record).map(async (folder) => {
       if (!folder || !isAbsolute(folder)) return null
       try { return await realpath(folder) } catch { return null }
     }))
     return real.filter((folder): folder is string => folder !== null)
+  }
+
+  /** The folders `#workFolders` reads, as they were handed or recorded: the one it was opened in first, then those the host gave it and those asked for. */
+  #workFolderNames(record: SessionRecord): ReadonlyArray<string | undefined> {
+    const key = sessionKey(record.runtime, record.session.id)
+    const opened = this.#sessionIndex.folder(record.runtime, record.session.id)?.binding.path ?? this.#openedIn.get(key)
+    return [opened, ...record.rootsGiven, ...(this.#askedFolders.get(key) ?? [])]
+  }
+
+  /**
+   * What `#workFolders` reads, at once and each folder once, for a view that is built where nothing can wait: the folders a person
+   * may choose from. The same folders, read the same way (a link followed, a folder that is not there left out), so that each folder
+   * this lists is one `#realGrant` finds among the folders the conversation works in.
+   */
+  #workFoldersNow(record: SessionRecord): string[] {
+    const real = this.#workFolderNames(record).map((folder) => {
+      if (!folder || !isAbsolute(folder)) return null
+      try { return realpathSync.native(folder) } catch { return null }
+    })
+    return [...new Set(real.filter((folder): folder is string => folder !== null))]
   }
 
   /**

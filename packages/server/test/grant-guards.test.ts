@@ -9,6 +9,7 @@ import { test, type TestContext } from 'node:test'
 import { NO_LIMITS, grantOfCeiling, itemId, runtimeId, sessionId, type AgentEvent, type CapabilityGrant, type FlowRun, type GrantView, type SeatCeiling, type Session, type SessionId, type UserContent } from '@harnessdesk/protocol'
 
 import { EvidenceStore } from '../src/evidence/store.js'
+import { NO_WORK_FOLDER } from '../src/grants/settings.js'
 import type { SeatedAs } from '../src/registry.js'
 import { openSessionDatabase } from '../src/session-database.js'
 import { FakeRuntime, FAKE_RUNTIME_ID } from './fixtures/fake-runtime.js'
@@ -18,6 +19,10 @@ import { tempDir } from './scratch.js'
 const NONE: GrantView = { grant: null, source: 'none', editable: true, pending: false, dims: {} }
 /** What a conversation the desk does not hold reads as: no limit, and nothing a person can change. */
 const UNHELD: GrantView = { ...NONE, editable: false }
+/** What a conversation opened in `folders`, with nothing stored for it, reads as. */
+const noneIn = (...folders: string[]): GrantView => ({ ...NONE, folders })
+/** What a conversation the desk holds but has no folder for reads as, with nothing stored for it: nothing a person can change, and why. */
+const UNFOLDERED: GrantView = { ...NONE, editable: false, reason: NO_WORK_FOLDER }
 const edit =(work: string): CapabilityGrant => ({ ...NO_LIMITS, level: 'edit', write: [work] })
 
 test('a Seat keeps the limits it was opened with, so a person cannot set a grant on it, and a refusal changes nothing', async (t) => {
@@ -78,8 +83,8 @@ test('a grant that narrows nothing clears the one a chat had, and is audited as 
   const chat = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
   const at = { runtime: FAKE_RUNTIME_ID, sessionId: chat.id }
   assert.equal((await h.host.call('session/grant/set', { ...at, grant: edit(work) })).source, 'person')
-  assert.deepEqual(await h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS } }), NONE)
-  assert.deepEqual(await h.host.call('session/grant', at), NONE)
+  assert.deepEqual(await h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS } }), noneIn(work))
+  assert.deepEqual(await h.host.call('session/grant', at), noneIn(work))
   const audit = await h.host.call('audit/query', { root: work })
   assert.deepEqual(audit.filter((entry) => entry.kind === 'grant/cleared').map((entry) => entry.detail), ['person'])
   // Clearing what is not there writes nothing.
@@ -189,7 +194,7 @@ test("a helper the desk holds as a conversation of its own is not held to its pa
   })
   const parentView = await h.host.call('session/grant', { runtime: FAKE_RUNTIME_ID, sessionId: parent.id })
   assert.deepEqual(parentView, { grant: grantOfCeiling('read'), source: 'seat', editable: false, pending: false, dims: {} })
-  assert.deepEqual(await h.host.call('session/grant', { runtime: FAKE_RUNTIME_ID, sessionId: helper.id }), NONE, 'its own root: nothing was stored, so nothing limits it')
+  assert.deepEqual(await h.host.call('session/grant', { runtime: FAKE_RUNTIME_ID, sessionId: helper.id }), noneIn(work), 'its own root: nothing was stored, so nothing limits it')
 })
 
 // ------------------------------------------------------------- a retired segment of a switched conversation takes no grant
@@ -321,7 +326,7 @@ test('an agent that names a chat the desk holds as its helper does not place tha
   const other = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
   await h.host.call('session/grant/set', { runtime: FAKE_RUNTIME_ID, sessionId: parent.id, grant: edit(work) })
   await spawned(h, parent.id, String(other.id), 'helper-new')
-  assert.deepEqual(await h.host.call('session/grant', { runtime: FAKE_RUNTIME_ID, sessionId: other.id }), NONE, 'a conversation of its own is not a helper of the one that named it')
+  assert.deepEqual(await h.host.call('session/grant', { runtime: FAKE_RUNTIME_ID, sessionId: other.id }), noneIn(work), 'a conversation of its own is not a helper of the one that named it')
   const helper = await h.host.call('session/grant', { runtime: FAKE_RUNTIME_ID, sessionId: sessionId('helper-new') })
   assert.equal(helper.source, 'parent')
   assert.deepEqual(helper.grant, edit(work))
@@ -336,7 +341,7 @@ test("a helper no chat held when its Seat reported it, and the desk holds since,
   await spawned(h, parent.id, 'helper-late')
   // Nothing stored sits above it, so the edge the in-memory delegation holds for it is not written down; the agent then announces it as a conversation of its own.
   await announced(h, 'helper-late', work)
-  assert.deepEqual(await h.host.call('session/grant', { runtime: FAKE_RUNTIME_ID, sessionId: sessionId('helper-late') }), NONE, 'its own root once the desk holds it, as it always was')
+  assert.deepEqual(await h.host.call('session/grant', { runtime: FAKE_RUNTIME_ID, sessionId: sessionId('helper-late') }), UNFOLDERED, 'its own root once the desk holds it, as it always was: though the desk has no folder for it')
 })
 
 // ----------------------------------------------- a conversation that stops being one a person may change takes no grant

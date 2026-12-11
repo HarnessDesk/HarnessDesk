@@ -47,6 +47,7 @@ import {
   type FrontDoorPreviewInput,
   type GitStatus,
   type GoalView,
+  type GrantView,
   type MachineSeating,
   type ProjectChecks,
   type ModelInfo,
@@ -1317,6 +1318,9 @@ class PreviewStore {
 
   /** The rig keeps all of its Team records in memory, including empty history. */
   async loadGoals(): Promise<void> {}
+
+  /** The rig has no host to ask which limits a conversation is held to: a screen that wants to show one announces it in the session's settings. */
+  async grantView(): Promise<GrantView | null> { return null }
 
   async loadTeamRunsBatch(teams: readonly string[]): Promise<{ loaded: ReadonlySet<string>; unavailable: ReadonlySet<string> }> {
     return {

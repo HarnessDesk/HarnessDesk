@@ -630,15 +630,17 @@ test('the usage history preview shows a dated unverified reading through its car
   }
 })
 
-test('the Access fold preview says whether a limit is held or only asked, and leaves a seat\'s alone', async ({ page }) => {
+test('the Access fold preview says whether a limit is held or only asked, leaves a seat\'s alone, and offers to limit a conversation nothing limits', async ({ page }) => {
   await page.goto('/preview.html?frames=coverage-access-fold')
   const frame = page.locator('[data-frame-id="coverage-access-fold"]')
   const held = frame.getByRole('button', { name: 'Access · Can change files in one folder · Held', exact: true })
   const asked = frame.getByRole('button', { name: 'Access · Can change files in one folder · Asked, not held', exact: true })
   const seat = frame.getByRole('button', { name: 'Access · Can change files in one folder', exact: true })
+  const none = frame.getByRole('button', { name: 'Access · No limits', exact: true })
   await expect(held).toBeVisible()
   await expect(asked).toBeVisible()
   await expect(seat).toBeVisible()
+  await expect(none).toBeVisible()
   await held.click()
   await expect(frame.getByRole('switch', { name: 'Limit what this conversation may change', exact: true })).toBeChecked()
   await expect(frame).toContainText('Turning this off removes this folder for this agent.')
@@ -650,6 +652,12 @@ test('the Access fold preview says whether a limit is held or only asked, and le
   // A seat's limits are shown, never offered: every switch in its fold is off the table.
   const seatFold = frame.locator('[data-slot="tool-fold"]').nth(2)
   for (const one of await seatFold.getByRole('switch').all()) await expect(one).toBeDisabled()
+  // A conversation nothing limits offers one switch, off and free to turn, and lists no folder until it is on.
+  await none.click()
+  const noneFold = frame.locator('[data-slot="tool-fold"]').nth(3)
+  await expect(noneFold.getByRole('switch')).toHaveCount(1)
+  await expect(noneFold.getByRole('switch', { name: 'Limit what this conversation may change', exact: true })).not.toBeChecked()
+  await expect(noneFold.getByRole('switch', { name: 'Limit what this conversation may change', exact: true })).toBeEnabled()
   // The rail's width, not the page's: nothing in a fold reaches past the card it sits in.
   expect(await frame.getByTestId('access-fold-rail').evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
   // The registry is a dev-server module; the built preview still checks the visible fold above.

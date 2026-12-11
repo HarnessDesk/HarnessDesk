@@ -375,7 +375,7 @@ test('a conversation that has no limits stored is opened again as it always was,
   assert.deepEqual((await grantOf(h, 'c-plain')).dims, {})
   await open('c-damaged')
   assert.equal(holds.held.at(-1)!.sandbox, 'read-only')
-  assert.deepEqual(await grantOf(h, 'c-damaged'), { grant: UNREADABLE_GRANT, source: 'person', editable: true, pending: false, dims: { level: { hold: 'held', how: 'Read-only sandbox', why: null }, write: { hold: 'held', how: 'Read-only sandbox', why: null } } })
+  assert.deepEqual(await grantOf(h, 'c-damaged'), { grant: UNREADABLE_GRANT, source: 'person', editable: true, folders: [work], pending: false, dims: { level: { hold: 'held', how: 'Read-only sandbox', why: null }, write: { hold: 'held', how: 'Read-only sandbox', why: null } } })
   // A conversation a row was stored for that is a Seat keeps what the Seat was opened with, narrowed by its row, which can only take
   // more away. Nothing of the row is set on the Seat's own agent, so the narrower level is read as asked, and the gate holds it to it.
   await open('c-seat')
@@ -1151,7 +1151,7 @@ test('a set that is refused on a conversation with nothing stored puts the optio
   assert.equal(handle.sandbox, 'full')
   await assert.rejects(h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, level: 'edit', write: [work] } }), /cannot hold these limits here/)
   assert.equal(handle.sandbox, 'full', 'the control is where the agent had it')
-  assert.deepEqual(await h.host.call('session/grant', at), { grant: null, source: 'none', editable: true, pending: false, dims: {} })
+  assert.deepEqual(await h.host.call('session/grant', at), { grant: null, source: 'none', editable: true, folders: [work], pending: false, dims: {} })
 })
 
 test('a set that is refused tells every window what the host now claims of the limits stored, as it proves them again', { timeout: 10_000 }, async (t) => {
@@ -1218,7 +1218,7 @@ const replaced = async (t: TestContext, next: CapabilityGrant | null) => {
     const reopening = h.host.call('session/resume', at)
     reopening.catch(() => {})
     await until(() => onReopened.length === 1 && onReopened[0]!.asked.length === 1, 5_000, 'the host to be holding the stored limits on the new handle')
-    return { h, at, first, onFirst, second, third, reopening, onReopened: onReopened[0]!, replacement: holds.held.at(-1)!, letGo }
+    return { h, work, at, first, onFirst, second, third, reopening, onReopened: onReopened[0]!, replacement: holds.held.at(-1)!, letGo }
   } catch (error) {
     letGo()
     throw error
@@ -1245,7 +1245,7 @@ test('a set that waited its turn on a handle that has since been replaced is que
 })
 
 test('a clear that waited its turn on a handle that has since been replaced is run behind what is being held on the handle the conversation has', { timeout: 15_000 }, async (t) => {
-  const { h, at, onFirst, second, third: clear, reopening, onReopened: held, letGo } = await replaced(t, null)
+  const { h, work, at, onFirst, second, third: clear, reopening, onReopened: held, letGo } = await replaced(t, null)
   try {
     onFirst.release()
     await second
@@ -1253,7 +1253,7 @@ test('a clear that waited its turn on a handle that has since been replaced is r
     assert.equal((await h.host.call('session/grant', at)).grant?.level, 'edit', 'the clear has not run: the open is still holding the handle it waits on')
     held.release()
     await Promise.all([reopening, clear])
-    assert.deepEqual(await h.host.call('session/grant', at), { grant: null, source: 'none', editable: true, pending: false, dims: {} }, 'and then it has')
+    assert.deepEqual(await h.host.call('session/grant', at), { grant: null, source: 'none', editable: true, folders: [work], pending: false, dims: {} }, 'and then it has')
   } finally { letGo() }
 })
 
@@ -1528,15 +1528,15 @@ test('a hold that was running when an earlier control, given up on, was taken at
 })
 
 test('where limits that cannot be held are refused, a set that runs while an earlier control is not over is turned away, for it cannot prove them, and what is stored stays: it is held when it is run again after the reply', { timeout: 10_000 }, async (t) => {
-  const { h, chat, at, handle } = await refusing(t, { holdWaitMs: 50 })
+  const { h, work, chat, at, handle } = await refusing(t, { holdWaitMs: 50 })
   const agent = replyingLateOn(handle)
   try {
     // The first set is turned away because its agent did not answer in time, and its put-back is the second control it is asked for.
     await assert.rejects(h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, level: 'read' } }), /cannot hold these limits here: This agent did not answer in time\./)
-    assert.deepEqual(await h.host.call('session/grant', at), { grant: null, source: 'none', editable: true, pending: false, dims: {} })
+    assert.deepEqual(await h.host.call('session/grant', at), { grant: null, source: 'none', editable: true, folders: [work], pending: false, dims: {} })
     await assert.rejects(h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, level: 'read' } }), (error: unknown) =>
       error instanceof Error && error.message.includes(`cannot hold these limits here: ${UNSETTLED}`))
-    assert.deepEqual(await h.host.call('session/grant', at), { grant: null, source: 'none', editable: true, pending: false, dims: {} }, 'nothing was stored by it')
+    assert.deepEqual(await h.host.call('session/grant', at), { grant: null, source: 'none', editable: true, folders: [work], pending: false, dims: {} }, 'nothing was stored by it')
     assert.equal(told(h, String(chat.id)), null)
     agent.reply()
     await settle()

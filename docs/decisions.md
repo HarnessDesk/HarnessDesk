@@ -7723,15 +7723,17 @@ agent. How an adapter holds a list is in `docs/extending.md`.
   first ordinary choice. A control with none refuses the switch before anything
   is created, saying why and that the original chat remains active
   (`switch-permissions.ts`). Accepting edits is not marked, and it is what
-  Claude recommends, so it carries and is where a reset lands. Switching to a
-  different agent still needs both on ordinary settings.
+  Claude recommends, so it carries and is where a reset lands. The owner
+  confirmed this on 2026-12-11. Switching to a different agent still needs both
+  on ordinary settings.
 - **The mark is what the host reads.** Claude's `auto` is marked elevated, which
   draws the Permissions chip in the warn tone, keeps it out of a switch, and
   keeps it out of a conversation the Lead starts: the Lead's cautious start now
   drops any saved choice its runtime marks, not only a high-risk one, so a saved
-  Auto and Codex's automatic and guardian reviewers are dropped too.
-  `OptionChoice.risk` says so, because a mark that colours and also decides
-  should not be left off a value that widens, or put on one that does not.
+  Auto and Codex's automatic and guardian reviewers are dropped too. The owner
+  confirmed this on 2026-12-11. `OptionChoice.risk` says so, because a mark that
+  colours and also decides should not be left off a value that widens, or put on
+  one that does not.
 
 ### What the panel says
 
@@ -7741,19 +7743,38 @@ Held" or "… · Asked, not held", so a limit that is only asked is never read a
 held. Opened, it shows the agent's own sentence for how it holds a list when it
 does, or the reason it can only be asked, never both. Each folder is a switch,
 and the adapter's `folderOff` sentence is said once, under the folders that are
-on. A Seat's limits, a consult's, and a helper's while it waits to be placed are
-shown and cannot be changed there, and a fork's, a Seat's, a helper's and a
-consult's say where they came from. The limits are the host's own: it lays them
-over a conversation's settings, over every re-announcement the agent makes, and
-a window cannot name them when it creates, reopens or forks a conversation. A
-person changes them through `session/grant/set`. A conversation nothing limits
-is sent no view, since the host lays one over its settings only where a limit
-stands, so the fold asks the host for it (`session/grant`), and when the host
-says that the conversation may be limited it reads "Access · No limits" and
-offers the switch. It asks again whenever the limits it was shown are gone, so
-a conversation whose limits a person cleared can be limited again. Where the
-host cannot say, or says that the conversation may not be limited (a Seat that
-was opened with none), there is no fold.
+on, and not at all where nothing can be switched. A Seat's limits, a consult's,
+and a helper's while it waits to be placed are shown and cannot be changed
+there, and a fork's, a Seat's, a helper's and a consult's say where they came
+from. The limits are the host's own: it lays them over a conversation's
+settings, over every re-announcement the agent makes, and a window cannot name
+them when it creates, reopens or forks a conversation. A person changes them
+through `session/grant/set`. A conversation nothing limits is sent no view,
+since the host lays one over its settings only where a limit stands, so the fold
+asks the host for it (`session/grant`), and when the host says that the
+conversation may be limited it reads "Access · No limits" and offers the switch.
+It asks again whenever the limits it was shown are gone or the conversation's
+settings change, and never shows what it was told before it asked again, so a
+conversation whose limits a person cleared can be limited again, and one that
+can no longer be limited is no longer offered. Where the host cannot say, or
+says that the conversation may not be limited (a Seat that was opened with
+none), there is no fold.
+
+The folders are the host's, not the agent's. A view that may be changed carries
+`folders`: the real folders the host works the conversation in, a link followed,
+each once, the one it was opened in first, spelled as its stored list is. The
+fold lists exactly those, so a conversation opened through a link shows one
+folder, and a folder an agent names of itself, that the host never gave the
+conversation, is not offered, since the host refuses a list that names one. The
+stored list drops a folder inside another, so a folder inside one that is on is
+shown on and cannot be turned off alone; the reason is on hover ("Included in
+the folder, which is on"), not another line, and turning the outer folder off
+turns every folder it includes off, each then chosen on its own. A conversation
+the host has no folder for (one an agent announced that this desk did not open
+in a folder) is not offered limits: its view says it may not be changed and why
+("This desk did not open this conversation in a folder, so it has no folder to
+limit it to."), and where limits already stand on it the fold shows the sentence
+on hover over the switches that will not turn.
 
 ### Not done
 
@@ -7781,7 +7802,24 @@ Open:
   write meanwhile. A guard that stops every write is later.
 - **A list set on a live Claude conversation waits.** It reads back as asked
   until the conversation is next opened, because the guard is part of how the
-  agent is started.
+  agent is started. The bridge closes a live conversation that an open names a
+  different list for, and does not check for a running turn first: today only
+  the idle host sends a changed list, so none is cut short, and a caller that
+  sent one while a turn ran would close it under the turn.
+- **Codex's granular approval and custom profiles are not marked.** The mark
+  (`OptionChoice.risk`) is on the approval choices that widen what an agent may
+  do without asking (never, and the automatic and guardian reviewers). The
+  granular approval, which is the agent's own per-capability rules read from its
+  configuration, and a custom `[permissions]` profile carry none, so a Lead's
+  cautious start and a move to another account of the agent do not treat them
+  as widening. What a rule or a profile may allow has not been read in a
+  sitting, so none is marked yet.
+- **A limit on a conversation with no folder cannot be cleared in Access.** A
+  conversation an agent announced that this desk did not open in a folder is not
+  offered changes, as there is no folder to limit it to, and that includes
+  clearing limits that were carried or stored for it. The switches show why on
+  hover. Letting a clear through is a one-line relaxation of the host's rule if
+  it is wanted.
 - **A set leaves a mark that stays.** Setting a folder list marks the
   conversation as one a caller named folders for, as opening one with extra
   folders already did, and the mark is never removed: clearing the limits does

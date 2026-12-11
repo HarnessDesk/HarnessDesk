@@ -7,6 +7,7 @@ import { test, type TestContext } from 'node:test'
 import { NO_LIMITS, UNREADABLE_GRANT, grantOfCeiling, itemId, sessionId, turnId, type AgentEvent, type CapabilityGrant, type FlowSeatRecord, type GrantView, type SeatCeiling, type SessionId, type UserContent } from '@harnessdesk/protocol'
 
 import { EvidenceStore } from '../src/evidence/store.js'
+import { NO_WORK_FOLDER } from '../src/grants/settings.js'
 import type { ForgePort } from '../src/forge.js'
 import { openSessionDatabase } from '../src/session-database.js'
 import { FakeRuntime, FAKE_RUNTIME_ID } from './fixtures/fake-runtime.js'
@@ -18,6 +19,10 @@ const typed = (text: string): UserContent[] => [{ type: 'text', text }]
 const NONE: GrantView = { grant: null, source: 'none', editable: true, pending: false, dims: {} }
 /** What a conversation the desk does not hold reads as with nothing stored: no limit, and nothing a person can change. */
 const UNHELD: GrantView = { ...NONE, editable: false }
+/** What a conversation opened in `folders`, with nothing stored for it, reads as. */
+const noneIn = (...folders: string[]): GrantView => ({ ...NONE, folders })
+/** What the desk says of a conversation it holds but has no folder for: nothing a person can change here, and why. The stored limits, if any, are what is read of it. */
+const UNFOLDERED = { editable: false, reason: NO_WORK_FOLDER } as const
 /** What a conversation reads as when a grant stored above it cannot be read down to: nothing is said of it, and nothing can be changed. */
 const PENDING: GrantView = { grant: null, source: 'none', editable: false, pending: true, dims: {} }
 
@@ -27,7 +32,7 @@ test('a chat with no grant reads as none, and a grant set on it is stored, audit
   const work = await realpath(tempDir('grant-work-'))
   const chat = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })
   const at = { runtime: FAKE_RUNTIME_ID, sessionId: chat.id }
-  assert.deepEqual(await h.host.call('session/grant', at), NONE)
+  assert.deepEqual(await h.host.call('session/grant', at), noneIn(work))
   const grant: CapabilityGrant = { ...NO_LIMITS, level: 'edit', write: [work] }
   const view = await h.host.call('session/grant/set', { ...at, grant })
   assert.equal(view.source, 'person')
@@ -41,7 +46,7 @@ test('a chat with no grant reads as none, and a grant set on it is stored, audit
   assert.equal(settingsOf(client.events)?.settings.grant?.source, 'person', 'the host lays its grant over what the agent re-announced')
   const audit = await h.host.call('audit/query', { root: work })
   assert.ok(audit.some((entry) => entry.kind === 'grant/set'))
-  assert.deepEqual(await h.host.call('session/grant/set', { ...at, grant: null }), NONE)
+  assert.deepEqual(await h.host.call('session/grant/set', { ...at, grant: null }), noneIn(work))
   assert.ok((await h.host.call('audit/query', { root: work })).some((entry) => entry.kind === 'grant/cleared'))
 })
 
@@ -124,7 +129,7 @@ test('a window cannot set or clear a grant through a settings patch, and the age
   await client.call('session/settings', { ...at, patch: { model: 'fake-2', grant: forged } })
   assert.equal(live().model, 'fake-2', 'the rest of the patch still applies')
   assert.equal(live().grant, undefined, 'a grant in a patch never reaches the agent')
-  assert.deepEqual(await h.host.call('session/grant', at), NONE, 'and sets nothing')
+  assert.deepEqual(await h.host.call('session/grant', at), noneIn(work), 'and sets nothing')
   const view = await h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, level: 'edit', write: [work] } })
   for (const patch of [{ grant: null }, { grant: forged }]) await client.call('session/settings', { ...at, patch })
   assert.equal(live().grant, undefined)
@@ -836,7 +841,7 @@ test('a folder named by a relative path is refused before the disk is asked, for
   const spelled = relative(process.cwd(), work)
   assert.equal(isAbsolute(spelled), false)
   await assert.rejects(g.host.call('session/grant/set', { ...g.at, grant: { ...NO_LIMITS, write: [spelled] } }), /Choose folders by their full path/)
-  assert.deepEqual(await g.host.call('session/grant', g.at), NONE, 'and nothing was stored')
+  assert.deepEqual(await g.host.call('session/grant', g.at), noneIn(work), 'and nothing was stored')
 })
 
 test('session/grant says a grant can be changed only where session/grant/set would take it', async (t) => {
@@ -886,7 +891,7 @@ test('a conversation that is deleted takes its stored grant and the helper edges
   await desk.host.call('session/delete', { runtime: FAKE_RUNTIME_ID, sessionId: parent.id })
   assert.deepEqual(storedRows(stateDir), ['helper-of-parent', otherId].sort(), 'the grant of the conversation that was deleted is gone, the other\'s is not, and the helper it started holds what it held, as a row of its own')
   assert.deepEqual(storedEdges(stateDir), [`helper-of-other>${otherId}`], 'the edge of the helper it started, whose parent is gone, is gone')
-  assert.deepEqual(await desk('helper-of-parent'), { grant, source: 'carried', editable: true, pending: false, dims: {} })
+  assert.deepEqual(await desk('helper-of-parent'), { grant, source: 'carried', ...UNFOLDERED, pending: false, dims: {} })
   await desk.host.call('session/delete', { runtime: FAKE_RUNTIME_ID, sessionId: sessionId('helper-of-other') })
   assert.deepEqual(storedEdges(stateDir), [], 'and the edge a deleted helper was on, which is the helper\'s own')
   assert.deepEqual(storedRows(stateDir), ['helper-of-parent', otherId].sort(), 'a helper that is deleted leaves its parent\'s grant alone, and its own is gone with it (it had none)')
@@ -909,7 +914,7 @@ test('a conversation that is deleted leaves the helpers recorded under it the li
   }
   await deleteChat(view, String(id))
   for (const helper of ['helper-a', 'helper-b']) {
-    assert.deepEqual(await view(helper), { grant: narrowed, source: 'carried', editable: true, pending: false, dims: {} }, `${helper}: held to what its parent held, as a row of its own`)
+    assert.deepEqual(await view(helper), { grant: narrowed, source: 'carried', ...UNFOLDERED, pending: false, dims: {} }, `${helper}: held to what its parent held, as a row of its own`)
     assert.deepEqual(gateTold(view, helper), asked, `${helper}: and so it is at the gate`)
   }
   assert.deepEqual(storedRows(stateDir), ['helper-a', 'helper-b'], 'the parent\'s own row is gone, and the helpers\' rows are all that is stored')
@@ -918,9 +923,9 @@ test('a conversation that is deleted leaves the helpers recorded under it the li
 
 test('a conversation that is deleted when nothing is stored anywhere leaves its helpers as they were: no row is written for them', async (t) => {
   const { view, id, stateDir } = await withHelpers(t, (chat) => ({ edges: [['helper-n', chat]] }), ['helper-n'])
-  assert.deepEqual(await view('helper-n'), NONE)
+  assert.deepEqual(await view('helper-n'), { ...NONE, ...UNFOLDERED })
   await deleteChat(view, String(id))
-  assert.deepEqual(await view('helper-n'), NONE, 'nothing held it, and nothing does')
+  assert.deepEqual(await view('helper-n'), { ...NONE, ...UNFOLDERED }, 'nothing held it, and nothing does')
   assert.deepEqual(gateTold(view, 'helper-n'), null)
   assert.deepEqual(storedRows(stateDir), [], 'nothing is written where there was nothing to carry')
   assert.deepEqual(storedEdges(stateDir), [])
@@ -929,7 +934,7 @@ test('a conversation that is deleted when nothing is stored anywhere leaves its 
 test('a conversation that is deleted while its stored limits narrow nothing leaves its helpers no row either: there is nothing to carry', async (t) => {
   const { view, id, stateDir } = await withHelpers(t, (chat) => ({ rows: [[chat, JSON.stringify(NO_LIMITS)]], edges: [['helper-u', chat]] }), ['helper-u'])
   await deleteChat(view, String(id))
-  assert.deepEqual(await view('helper-u'), NONE)
+  assert.deepEqual(await view('helper-u'), { ...NONE, ...UNFOLDERED })
   assert.deepEqual(storedRows(stateDir), [])
 })
 
@@ -940,7 +945,7 @@ test('a conversation that is deleted while what lies above it cannot be read lea
   await announced(view, 'kid', work)
   assert.deepEqual(await view('kid'), PENDING, 'a grant stored above a chain this deep may narrow it, and cannot be read down to')
   await deleteChat(view, 'p-deep')
-  assert.deepEqual(await view('kid'), { grant: UNREADABLE_GRANT, source: 'carried', editable: true, pending: false, dims: {} }, 'what could not be read is read as the narrowest, and kept so')
+  assert.deepEqual(await view('kid'), { grant: UNREADABLE_GRANT, source: 'carried', ...UNFOLDERED, pending: false, dims: {} }, 'what could not be read is read as the narrowest, and kept so')
   assert.deepEqual(storedRows(view.stateDir), ['above-9', 'kid'])
 })
 
@@ -962,7 +967,7 @@ test('the helpers of a helper are left the limits it was held to, its parent\'s 
   const { view, stateDir } = await withHelpers(t, (chat) => ({ rows: [[chat, JSON.stringify(narrowed)]], edges: [['middle', chat], ['bottom', 'middle']] }), ['middle', 'bottom'])
   assert.deepEqual((await view('bottom')).grant, narrowed, 'held by the conversation two above it')
   await deleteChat(view, 'middle')
-  assert.deepEqual(await view('bottom'), { grant: narrowed, source: 'carried', editable: true, pending: false, dims: {} })
+  assert.deepEqual(await view('bottom'), { grant: narrowed, source: 'carried', ...UNFOLDERED, pending: false, dims: {} })
   assert.equal(storedRows(stateDir).length, 2, 'the conversation above keeps its row, and the helper has one')
 })
 
@@ -1027,7 +1032,7 @@ test('a conversation held to nothing but the ceiling it was seated with leaves i
   assert.deepEqual(storedRows(stateDir), [])
   assert.deepEqual(storedEdges(stateDir), [`helper-c>${String(id)}`])
   await deleteChat(view, String(id))
-  assert.deepEqual(await view('helper-c'), NONE, 'a ceiling nothing stored is not left to a helper: no row is written down for it')
+  assert.deepEqual(await view('helper-c'), { ...NONE, ...UNFOLDERED }, 'a ceiling nothing stored is not left to a helper: no row is written down for it')
   assert.deepEqual(gateTold(view, 'helper-c'), null)
   assert.deepEqual(storedRows(stateDir), [], 'nothing is written where nothing was stored')
   assert.deepEqual(storedEdges(stateDir), [], 'and the edge it was on is gone, as a delete takes it')
@@ -1108,7 +1113,7 @@ test('a conversation that is deleted after it was removed and its window ended, 
     assert.deepEqual(storedRows(stateDir), ['helper-a', 'helper-b'], `${how}: the delete forgets its grant, and the helpers it started hold what it held, as rows of their own`)
     assert.deepEqual(storedEdges(stateDir), [], `${how}: and no edge is left on it`)
     for (const helper of ['helper-a', 'helper-b']) {
-      assert.deepEqual(await view(helper), { grant: narrowed, source: 'carried', editable: true, pending: false, dims: {} }, `${how}: ${helper} is held to what its parent held`)
+      assert.deepEqual(await view(helper), { grant: narrowed, source: 'carried', ...UNFOLDERED, pending: false, dims: {} }, `${how}: ${helper} is held to what its parent held`)
       assert.deepEqual(gateTold(view, helper), { level: 'edit', hold: 'asked' }, `${how}: and so at the gate`)
     }
   }
@@ -1145,7 +1150,7 @@ test('a window that shows a helper is told it is held to nothing once what it wa
   assert.deepEqual(await view('helper-c'), seatView(grantOfCeiling('edit'), 'parent'), 'while it is there, its helper is held to its ceiling')
   const before = settingsTold(client, 'helper-c').length
   await deleteChat(view, String(id))
-  assert.deepEqual(await view('helper-c'), NONE, 'nothing was left to it')
+  assert.deepEqual(await view('helper-c'), noneIn(work), 'nothing was left to it')
   await until(() => settingsTold(client, 'helper-c').length > before, 5_000, 'the window to be told the helper is held to nothing now')
   assert.equal(settingsTold(client, 'helper-c').at(-1)?.settings.grant, undefined)
 })

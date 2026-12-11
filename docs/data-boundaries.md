@@ -489,11 +489,14 @@ or asks the host for them where none are shown (`session/grant`, a read no
 paired phone may make), and sets them only through `session/grant/set`: a
 request that names them when it creates, reopens or forks a conversation is
 refused as set by the host only, and a settings patch that names them leaves
-them as they are. A person's setting and clearing them is written to the local
-audit log.
+them as they are. What a window is told of them also lists the real folders
+the host works the conversation in, which are the ones a person may choose
+among, and never what an agent says of its own folders. A person's setting and
+clearing them is written to the local audit log.
 
 An agent is told what it needs to hold them and nothing more: the folders its
-conversation may change, when it opens, and the settings its runtime's controls
+conversation may change, when it opens (on Codex a list set on a live thread
+is told again with its next turn), and the settings its runtime's controls
 name, such as a level's ceiling or who reviews what goes past a sandbox. The
 agents a conversation may ask, and whether the desk's own tools read only its
 folders, are decided by the host and told to no agent. The one other place they

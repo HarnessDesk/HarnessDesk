@@ -32,8 +32,20 @@ export interface GrantDimHold {
 export interface GrantView {
   readonly grant: CapabilityGrant | null
   readonly source: 'none' | GrantSource
-  /** Whether the person may change it here: a chat's own or carried row, never a Seat's. */
+  /**
+   * Whether the person may change it here: a chat's own or carried row, never a Seat's, and only a conversation the host has a
+   * folder for, since every limit a person can set here is a list of the folders it may change.
+   */
   readonly editable: boolean
+  /** Why it cannot be changed, where the host has a sentence for it that a person can act on. Never set while `editable`. */
+  readonly reason?: string
+  /**
+   * The folders a person may choose to limit it to, as the real paths the host stores a list in: the folders the host itself gave the
+   * conversation, a link followed, each once, the one it was opened in first. Never what its agent says it works in. A list that is
+   * stored is read against these as they are spelled, and one of them that lies inside another is still its own entry. Set whenever
+   * `editable`, and only then.
+   */
+  readonly folders?: readonly string[]
   /** A helper not yet placed under the conversation that started it. */
   readonly pending: boolean
   readonly dims: { readonly level?: GrantDimHold; readonly write?: GrantDimHold }
