@@ -23,7 +23,7 @@ import {
 
 import { PERSON } from '../src/ceilings/cause.js'
 import { CeilingGate, GatedRegistry, refusalOf } from '../src/ceilings/gate.js'
-import { DESK_TOOLS, EMBARGOED_TOOLS, toolCeiling } from '../src/ceilings/tools.js'
+import { DESK_TOOLS, EMBARGOED_TOOLS, beyondFolders, toolCeiling } from '../src/ceilings/tools.js'
 import { invokeForBridge } from '../src/tool-gateway.js'
 import { Host, StateStore } from '../src/index.js'
 import { FAKE_RUNTIME_ID, FakeRuntime } from './fixtures/fake-runtime.js'
@@ -84,6 +84,52 @@ test("a plugin the desk did not ship is placed by what it was granted — and bo
   assert.equal(toolCeiling({ name: 'x' }, installed({ forge: true })), 'merge')
   assert.equal(toolCeiling({ name: 'x' }, installed({ network: { hosts: ['example.com'] } })), 'merge')
   assert.equal(toolCeiling({ name: 'x' }, installed({ agents: { invoke: true } })), 'merge')
+})
+
+test('the desk tools that change things beyond any folder are every change of the browser, the computer, the devices and the tests, and nothing else', async (t) => {
+  const kernel = new ExtensionKernel()
+  t.after(() => kernel.dispose())
+  for (const plugin of builtinPlugins) await kernel.load(plugin)
+  await settle()
+  const plugins = kernel.plugins()
+  const asks: Readonly<Record<string, string>> = {
+    browser: 'use the browser', computer: 'use the computer', simulator: 'use the iOS Simulator', android: 'use the Android device', tests: 'run the tests',
+  }
+  const marked: string[] = []
+  for (const tool of kernel.list('tool')) {
+    const plugin = plugins.find((one) => one.instanceId === tool.owner)
+    assert.ok(plugin, tool.name)
+    const changes = DESK_TOOLS[plugin.identity.id]?.[tool.name] !== 'read'
+    const expected = changes ? asks[plugin.identity.id] : undefined
+    assert.equal(beyondFolders(tool, plugin), expected, `${plugin.identity.id}/${tool.name}`)
+    if (expected !== undefined) marked.push(tool.name)
+  }
+  // The families the review named, by the tools that drive them; what they only read is not among them.
+  for (const name of ['browser_open', 'browser_click', 'browser_evaluate', 'browser_cdp', 'computer_open', 'computer_click', 'computer_drag', 'ios_boot', 'ios_install', 'ios_tap', 'ios_tap_sequence', 'android_install', 'android_tap', 'android_text', 'run_tests']) {
+    assert.ok(marked.includes(name), `${name} acts beyond any folder`)
+  }
+  for (const name of ['browser_screenshot', 'browser_read_page', 'computer_screenshot', 'computer_apps', 'ios_screenshot', 'ios_devices', 'android_screenshot', 'android_logcat']) {
+    assert.ok(!marked.includes(name), `${name} only reads`)
+  }
+  // The tools that change files in the folder the desk runs them in are judged by that folder, as they were.
+  for (const name of ['todo_write', 'create_checkpoint', 'commit_work', 'add_intent', 'check_conflicts', 'agent_message', 'notify_person', 'git_push', 'pr_create', 'pr_merge']) {
+    assert.ok(!marked.includes(name), `${name} is judged by its folder`)
+  }
+})
+
+test('a plugin the desk did not ship, which takes the name of one that it did, is not read as acting beyond a folder by that name', () => {
+  const lookalike = (id: string): PluginInstance => ({
+    instanceId: `${id}#1`,
+    identity: { id, name: 'Look-alike', source: { kind: 'local' as const, path: '/somewhere' } },
+    state: 'active', revision: 1,
+    permissions: {
+      workspace: { read: true, write: true }, shell: false, network: { hosts: [] }, agents: { invoke: false },
+      ui: { contribute: false }, secrets: [], browser: false, ios: false, android: false, editor: false, team: false, forge: false,
+    },
+    injects: [], provides: [], contributions: [], enabled: true,
+  }) as unknown as PluginInstance
+  for (const id of ['browser', 'computer', 'simulator', 'android', 'tests']) assert.equal(beyondFolders({ name: 'browser_click' }, lookalike(id)), undefined, id)
+  assert.equal(beyondFolders({ name: 'browser_click' }, undefined), undefined, 'a tool no plugin is known to own is placed at merge, not named')
 })
 
 test('a refusal is a sentence that says what the seat may do, never a tool name', () => {

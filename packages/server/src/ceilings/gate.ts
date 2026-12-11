@@ -23,7 +23,7 @@ import type { GrantResolution } from '../grants/resolve.js'
 import { canonicalPath } from '../path-identity.js'
 import type { TurnCause } from './cause.js'
 import { HOLD_WAIT_MS } from './hold.js'
-import { publishesToForge, TOOL_WORDS, toolCeiling } from './tools.js'
+import { beyondFolders, publishesToForge, TOOL_WORDS, toolCeiling } from './tools.js'
 
 /** What the tool gate needs from the host. */
 export interface CeilingGatePort {
@@ -76,6 +76,12 @@ export interface GatedCall {
   readonly scope: ScopeQuery
   /** True for a desk tool that posts to a forge: a blind round's embargo holds it back, for the caller and its root. */
   readonly publishes?: boolean
+  /**
+   * What the tool does that no folder bounds, in the words a question uses ("use the browser"): set for a desk tool that changes a
+   * browser, the computer, a device or what the project's own tests do, wherever its conversation works. A conversation limited to some
+   * folders is asked about such a call; the folder it runs in is no answer to what it changes. Absent for a tool a folder does judge.
+   */
+  readonly beyondFolders?: string
   /**
    * Discovery, not a call: the same ceiling and embargo are applied, but
    * nothing is said into the conversation and no person is asked — a
@@ -137,6 +143,21 @@ export const heldWriteWords = (tool: string, needs: CeilingLevel, sender: string
     unanswered: `Nobody answered, so nothing was done: ${sender} may change files only in its own folders. End your turn, and say that this waits for the person.`,
   }
 }
+
+/**
+ * What the person is asked, told and answered when a conversation limited to some folders wants a tool that changes things beyond any
+ * folder. `ask` is what it wants to do (a phrase such as "use the browser") and `name` is who wants it.
+ */
+export const beyondFoldersWords = (ask: string, name: string) => ({
+  question: {
+    summary: `${name} wants to ${ask}.`,
+    reason: `${name} may change files only in the folders it was given, and what this does is not held to a folder. Allow it once, or refuse it.`,
+  },
+  waiting: `Waiting for you: ${name} wants to ${ask}, which is not held to the folders ${name} may change.`,
+  allowed: `You allowed ${name} to ${ask}.`,
+  refused: `You refused: ${name} will not ${ask}. Nothing was done — say so, and go on without it.`,
+  unanswered: `Nobody answered, so nothing was done: ${name} may change files only in the folders it was given, and to ${ask} needs the person. End your turn, and say that this waits for the person.`,
+})
 
 export class CeilingGate {
   readonly #admissions = new AsyncLocalStorage<GatedCall>()
@@ -234,6 +255,23 @@ export class CeilingGate {
         return this.#refused(call, refusal)
       }
     }
+    if (grant && grant.write !== 'any' && edits && call.beyondFolders !== undefined) {
+      // The folder this tool runs in is inside the list, and that says nothing of what a browser, the computer, a device or the project's
+      // test command changes: no folder holds it. A list of folders cannot hold it, so the person is asked, once for each call, and what
+      // they said is not kept. The folder is judged first: a call outside the list is refused for that, and nobody is asked about it.
+      const words = beyondFoldersWords(call.beyondFolders, this.port.nameOf(root.runtime, root.sessionId))
+      if (call.quiet) return { admitted: false, refusal: words.waiting }
+      this.port.say(root.runtime, root.sessionId, words.waiting)
+      const answer = await this.port.askPerson(root.runtime, root.sessionId, words.question)
+      const closedAfterAnswer = this.closedFor(call.scope)
+      if (closedAfterAnswer) return this.#refused(call, closedAfterAnswer)
+      if (answer !== 'allowed') {
+        const refusal = answer === 'refused' ? words.refused : words.unanswered
+        this.port.say(root.runtime, root.sessionId, refusal)
+        return this.#refused(call, refusal)
+      }
+      this.port.say(root.runtime, root.sessionId, words.allowed)
+    }
     const own = root.runtime === String(runtime) && root.sessionId === String(sessionId)
     const turnId = own && call.scope.turnId !== undefined ? String(call.scope.turnId) : undefined
     // The tool this call was admitted for, asking the gate again from inside itself for the same turn. For the folder it was admitted
@@ -301,7 +339,11 @@ export class GatedRegistry implements CapabilityRegistry {
       const tool = this.inner.list('tool', scope).find((one) => one.id === id)
       if (tool) {
         const plugin = this.inner.plugins().find((one) => one.instanceId === tool.owner)
-        const call = { startedAt: Date.now(), tool: tool.name, args, needs: toolCeiling(tool, plugin), scope, publishes: publishesToForge(tool, plugin) }
+        const beyond = beyondFolders(tool, plugin)
+        const call: GatedCall = {
+          startedAt: Date.now(), tool: tool.name, args, needs: toolCeiling(tool, plugin), scope, publishes: publishesToForge(tool, plugin),
+          ...(beyond !== undefined ? { beyondFolders: beyond } : {}),
+        }
         const admitted = await gate.admit(call)
         if (!admitted.admitted) return { ok: false, error: admitted.refusal }
         return gate.during(call, async () => {

@@ -7720,6 +7720,31 @@ agent. How an adapter holds a list is in `docs/extending.md`.
   lists, narrowed by the list in its limits (`grants/delegate.ts`). `ask_agent`
   is withheld when that leaves nobody, and a tool that was withheld already
   stays withheld.
+- **A tool that changes what no folder holds asks the person** (the final review
+  of this phase). The desk tools' gate judges a call by the folder the desk
+  runs it in. For the browser, the computer, a device (the iOS Simulator, an
+  Android device) and the project's own tests that folder says nothing of what
+  is changed: a conversation limited to one folder could still drive a signed-in
+  page, the screen or a device, or run a command that writes anywhere, and every
+  one of those was let through whenever the conversation's folder was inside the
+  list. So under a list of folders each change those tools make (`browser_*`,
+  `computer_*`, `ios_*`, `android_*` and `run_tests`; what they only read is not
+  among them) waits for the person: "<name> wants to use the browser.", with
+  Allow it once or Refuse, and an answer that does not come is a refusal. The
+  folder is judged first, so a call outside the list is refused as it was and
+  nobody is asked about it. It is asked for each call, and what the person said
+  is never kept as a rule, as for a message that carries more than its sender
+  may change. The cost is a question for each click in a browser, and the way to
+  stop being asked is to clear the list in Access. A conversation with no list
+  of folders is asked nothing, whatever else it is limited on, and so is one
+  nothing limits. Which tools are named so is a table by the plugin that ships
+  them (`BEYOND_FOLDERS` in `ceilings/tools.ts`), only for a plugin the desk
+  shipped, by its own identity, and a test names every tool the desk ships
+  against it. Rejected: refusing them outright, since a person may well want a
+  chat limited to a folder to drive a browser, and judging them by the folder
+  alone. Not covered, and recorded under Not done: a tool of an installed plugin
+  and one of an attached server are still judged by the folder alone, and so are
+  the reads of these tools under a read scope, which bounds nothing they see.
 
 ### Forks, restores and switching
 

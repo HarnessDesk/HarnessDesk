@@ -11,9 +11,9 @@ import { promisify } from 'node:util'
 import type { DatabaseSync } from 'node:sqlite'
 
 import { ExtensionKernel, type HarnessPlugin } from '@harnessdesk/cordis-host'
-import { NO_LIMITS, itemId, sessionId, turnId, type CapabilityGrant, type ScopeQuery, type Session, type ToolResult } from '@harnessdesk/protocol'
+import { NO_LIMITS, itemId, sessionId, turnId, type CapabilityGrant, type NoticeItem, type PermissionApproval, type ScopeQuery, type Session, type ToolResult } from '@harnessdesk/protocol'
 
-import { CARRIED_SUFFIX, GatedRegistry, noFolderRefusal, notPlacedRefusal, refusalOf, writeScopeRefusal } from '../src/ceilings/gate.js'
+import { CARRIED_SUFFIX, GatedRegistry, beyondFoldersWords, noFolderRefusal, notPlacedRefusal, refusalOf, writeScopeRefusal } from '../src/ceilings/gate.js'
 import { EvidenceStore } from '../src/evidence/store.js'
 import { Host, StateStore, type HostOptions } from '../src/index.js'
 import { openSessionDatabase } from '../src/session-database.js'
@@ -69,10 +69,12 @@ const ledgerSeat = (id: string, over: Record<string, unknown> = {}) => ({
 })
 
 /**
- * A desk with the desk tools these cases need: two that read or publish (`git`), and one that changes files (`tests`). The kernel is the
- * desk's own, as the app wires it, so a tool runs in the folder the desk resolves for it and a call that names another folder does not
- * move it. `seed` writes the index before the desk opens it; `repository` makes the project a git repository; `seats` are the lines the
- * desk's ledger holds of Seats before it opens.
+ * A desk with the desk tools these cases need: two that read or publish (`git`), and one that changes files in the folder the desk runs it
+ * in (`checkpoint`), which is what a list of folders judges. Beside them, one tool of each family that acts beyond any folder (`tests`,
+ * `browser`, `computer`, `simulator`, `android`), each with the read that sits next to it. The kernel is the desk's own, as the app wires
+ * it, so a tool runs in the folder the desk resolves for it and a call that names another folder does not move it. `seed` writes the
+ * index before the desk opens it; `repository` makes the project a git repository; `seats` are the lines the desk's ledger holds of Seats
+ * before it opens.
  */
 const desk = async (t: TestContext, options: Partial<HostOptions> = {}, seed?: (db: DatabaseSync, work: string) => void, repository = false, seats: ReadonlyArray<ReturnType<typeof ledgerSeat>> = []) => {
   const stateDir = await realpath(tempDir('hd-gate-host-state-'))
@@ -101,7 +103,12 @@ const desk = async (t: TestContext, options: Partial<HostOptions> = {}, seed?: (
   const ran: string[] = []
   const roots: (string | null)[] = []
   await kernel.load(stand('git', ['git_status', 'pr_create'], ran, roots))
+  await kernel.load(stand('checkpoint', ['create_checkpoint'], ran, roots))
   await kernel.load(stand('tests', ['run_tests'], ran, roots))
+  await kernel.load(stand('browser', ['browser_click', 'browser_screenshot'], ran, roots))
+  await kernel.load(stand('computer', ['computer_click', 'computer_screenshot'], ran, roots))
+  await kernel.load(stand('simulator', ['ios_tap', 'ios_screenshot'], ran, roots))
+  await kernel.load(stand('android', ['android_tap', 'android_screenshot'], ran, roots))
   await settle()
   const gated = new GatedRegistry(kernel, () => host.ceilingGate)
   await host.call('workspace/open', { path: work })
@@ -122,7 +129,27 @@ const desk = async (t: TestContext, options: Partial<HostOptions> = {}, seed?: (
     })
   }
   const start = (session: Session) => host.call('turn/send', { runtime: FAKE_RUNTIME_ID, sessionId: session.id, input: [{ type: 'text', text: 'Start a helper' }] })
-  return { host, runtime, ran, roots, call, work, stateDir, chat, limit, report, start, index }
+  /** What the desk has put to the person on a chat's behalf and nobody has answered. */
+  const waiting = (session: Session): PermissionApproval[] =>
+    [...(host.registry.get(FAKE_RUNTIME_ID, session.id)?.approvals.values() ?? [])].filter((one): one is PermissionApproval => one.type === 'permission')
+  /** The person answers the question a call is waiting on: it is allowed once, or refused. */
+  const answer = (session: Session, approval: PermissionApproval, optionId: 'allow' | 'refuse') =>
+    host.call('approval/respond', { runtime: FAKE_RUNTIME_ID, sessionId: session.id, approvalId: approval.id, decision: { type: 'option', optionId } })
+  /** What the desk said into a chat, in order. */
+  const said = (session: Session): string[] => (host.registry.get(FAKE_RUNTIME_ID, session.id)?.session.turns ?? []).flatMap((turn) => turn.items)
+    .filter((item): item is NoticeItem => item.type === 'notice').map((item) => item.text)
+  return { host, runtime, ran, roots, call, work, stateDir, chat, limit, report, start, index, waiting, answer, said }
+}
+
+/** Waits for something the desk does on its own time, as long as a slow disk needs and no longer. */
+const until = async <T>(read: () => T | null | undefined, what: string, ms = 5_000): Promise<T> => {
+  const deadline = Date.now() + ms
+  for (;;) {
+    const value = read()
+    if (value !== null && value !== undefined) return value
+    if (Date.now() > deadline) throw new Error(`waited ${ms}ms for ${what}`)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
 }
 
 const scopeOf = (session: Session): ScopeQuery => ({ runtime: FAKE_RUNTIME_ID, sessionId: session.id })
@@ -144,10 +171,10 @@ test('a helper recorded under a wider conversation than the one that started it 
   await settle()
   await d.limit(chat, { ...NO_LIMITS, write: [narrow] })
   // The desk runs the helper's tools in the project, which is not inside what the chat that started it may change.
-  assert.deepEqual(await d.call('run_tests', helperScope('late-helper')), refusedForFolders, 'what only the stored place allows, it may not')
+  assert.deepEqual(await d.call('create_checkpoint', helperScope('late-helper')), refusedForFolders, 'what only the stored place allows, it may not')
   await d.limit(chat, { ...NO_LIMITS, write: [d.work] })
-  assert.equal((await d.call('run_tests', helperScope('late-helper'))).ok, true, 'what the chat that started it may change, it may change')
-  assert.deepEqual(d.ran, ['run_tests'])
+  assert.equal((await d.call('create_checkpoint', helperScope('late-helper'))).ok, true, 'what the chat that started it may change, it may change')
+  assert.deepEqual(d.ran, ['create_checkpoint'])
 })
 
 test('a helper recorded under a conversation that holds no limit is held to the one that started it', async (t) => {
@@ -161,10 +188,10 @@ test('a helper recorded under a conversation that holds no limit is held to the 
   await d.report(chat, 'free-helper', 'spawn-free')
   await settle()
   await d.limit(chat, { ...NO_LIMITS, write: [narrow] })
-  assert.deepEqual(await d.call('run_tests', helperScope('free-helper')), refusedForFolders)
+  assert.deepEqual(await d.call('create_checkpoint', helperScope('free-helper')), refusedForFolders)
   await d.limit(chat, { ...NO_LIMITS, write: [d.work] })
-  assert.equal((await d.call('run_tests', helperScope('free-helper'))).ok, true)
-  assert.deepEqual(d.ran, ['run_tests'])
+  assert.equal((await d.call('create_checkpoint', helperScope('free-helper'))).ok, true)
+  assert.deepEqual(d.ran, ['create_checkpoint'])
 })
 
 test('a helper that stores a limit of its own is held to it as well as to the chat that started it, whichever is narrower', async (t) => {
@@ -181,9 +208,9 @@ test('a helper that stores a limit of its own is held to it as well as to the ch
   await d.report(chat, 'roomy-helper', 'spawn-roomy')
   await settle()
   await d.limit(chat, { ...NO_LIMITS, write: [d.work] })
-  assert.equal((await d.call('run_tests', helperScope('roomy-helper'))).ok, true, 'what both allow')
-  assert.deepEqual(await d.call('run_tests', helperScope('own-limit-helper')), refusedForFolders, 'what only the chat allows, the helper may not')
-  assert.deepEqual(d.ran, ['run_tests'])
+  assert.equal((await d.call('create_checkpoint', helperScope('roomy-helper'))).ok, true, 'what both allow')
+  assert.deepEqual(await d.call('create_checkpoint', helperScope('own-limit-helper')), refusedForFolders, 'what only the chat allows, the helper may not')
+  assert.deepEqual(d.ran, ['create_checkpoint'])
 })
 
 test('a helper that cannot be placed under what holds it is not judged by the other side alone: it waits, and is refused', async (t) => {
@@ -208,8 +235,8 @@ test('a helper that cannot be placed under what holds it is not judged by the ot
     rowFor(db, String(cutShort.id), { ...NO_LIMITS, write: [d.work] })
     edgeFor(db, String(cutShort.id), 'ghost-above')
   })
-  assert.deepEqual(await d.call('run_tests', helperScope('cut-short-helper')), { ok: false, error: notPlacedRefusal }, 'its own place is cut short')
-  assert.deepEqual(await d.call('run_tests', helperScope('free-helper')), { ok: false, error: notPlacedRefusal }, 'what started it is cut short')
+  assert.deepEqual(await d.call('create_checkpoint', helperScope('cut-short-helper')), { ok: false, error: notPlacedRefusal }, 'its own place is cut short')
+  assert.deepEqual(await d.call('create_checkpoint', helperScope('free-helper')), { ok: false, error: notPlacedRefusal }, 'what started it is cut short')
   assert.deepEqual(d.ran, [])
 })
 
@@ -220,12 +247,12 @@ test('a helper that arrives before its spawn item is, once placed, held to the f
   const chat = await d.chat()
   await d.limit(chat, { ...NO_LIMITS, write: [narrow] })
   await d.start(chat)
-  const early = d.call('run_tests', helperScope('early-helper'))
+  const early = d.call('create_checkpoint', helperScope('early-helper'))
   await d.report(chat, 'early-helper', 'spawn-early-folders')
   assert.deepEqual(await early, refusedForFolders)
   await d.limit(chat, { ...NO_LIMITS, write: [d.work] })
-  assert.equal((await d.call('run_tests', helperScope('early-helper'))).ok, true)
-  assert.deepEqual(d.ran, ['run_tests'])
+  assert.equal((await d.call('create_checkpoint', helperScope('early-helper'))).ok, true)
+  assert.deepEqual(d.ran, ['create_checkpoint'])
 })
 
 test('a helper that is not yet reported is not judged by the place stored for it: it waits for the conversation that started it, as one nobody has recorded does', async (t) => {
@@ -297,12 +324,12 @@ test('a call is judged at the folder the desk runs it in, whatever folder the ca
   await mkdir(sub)
   const chat = await d.chat()
   await d.limit(chat, { ...NO_LIMITS, write: [d.work] })
-  assert.equal((await d.call('run_tests', scopeOf(chat))).ok, true, 'its folder is inside what it may change')
+  assert.equal((await d.call('create_checkpoint', scopeOf(chat))).ok, true, 'its folder is inside what it may change')
   await d.limit(chat, { ...NO_LIMITS, write: [sub] })
-  assert.deepEqual(await d.call('run_tests', scopeOf(chat)), refusedForFolders, 'its folder is outside it')
-  assert.deepEqual(await d.call('run_tests', { ...scopeOf(chat), workspaceRoot: sub }), refusedForFolders, 'a folder the call names is not where the desk runs it, so it is not what is judged')
+  assert.deepEqual(await d.call('create_checkpoint', scopeOf(chat)), refusedForFolders, 'its folder is outside it')
+  assert.deepEqual(await d.call('create_checkpoint', { ...scopeOf(chat), workspaceRoot: sub }), refusedForFolders, 'a folder the call names is not where the desk runs it, so it is not what is judged')
   assert.equal((await d.call('git_status', scopeOf(chat))).ok, true, 'reading is not narrowed')
-  assert.deepEqual(d.ran, ['run_tests', 'git_status'])
+  assert.deepEqual(d.ran, ['create_checkpoint', 'git_status'])
   assert.deepEqual(d.roots, [d.work, d.work], 'and the folder judged is the one the tools ran in')
 })
 
@@ -313,12 +340,12 @@ test('a conversation opened in a folder inside its list, whose tools the desk ru
   const chat = await d.chat(inside)
   await d.limit(chat, { ...NO_LIMITS, write: [inside] })
   // No checkout is recorded for it, and what a runtime says of where it works is a word, not a place: the desk runs its tools at the project.
-  assert.deepEqual(await d.call('run_tests', scopeOf(chat)), refusedForFolders, 'the project is outside the list, wherever the conversation was opened')
+  assert.deepEqual(await d.call('create_checkpoint', scopeOf(chat)), refusedForFolders, 'the project is outside the list, wherever the conversation was opened')
   assert.deepEqual(d.ran, [], 'and the tool did not run')
   // The app does not let a person list a folder that is not inside the ones the chat works in, so the list the control needs is the one a
   // backup could leave.
   d.index((db) => restated(db, String(chat.id), { ...NO_LIMITS, write: [d.work] }))
-  assert.equal((await d.call('run_tests', scopeOf(chat))).ok, true, 'the control: the project is the folder it runs in')
+  assert.equal((await d.call('create_checkpoint', scopeOf(chat))).ok, true, 'the control: the project is the folder it runs in')
   assert.deepEqual(d.roots, [d.work])
 })
 
@@ -330,13 +357,13 @@ test('a conversation in a linked checkout of the project is judged at the root o
   await mkdir(sub)
   const chat = await d.chat(sub)
   await d.limit(chat, { ...NO_LIMITS, write: [sub] })
-  assert.deepEqual(await d.call('run_tests', scopeOf(chat)), refusedForFolders, 'its tools run at the root of the checkout, which is not inside the folder it was opened in')
+  assert.deepEqual(await d.call('create_checkpoint', scopeOf(chat)), refusedForFolders, 'its tools run at the root of the checkout, which is not inside the folder it was opened in')
   assert.deepEqual(d.ran, [])
   // Folders the app does not let a person list for it, as a backup could leave them.
   d.index((db) => restated(db, String(chat.id), { ...NO_LIMITS, write: [d.work] }))
-  assert.deepEqual(await d.call('run_tests', scopeOf(chat)), refusedForFolders, 'nor is it the project it was made from')
+  assert.deepEqual(await d.call('create_checkpoint', scopeOf(chat)), refusedForFolders, 'nor is it the project it was made from')
   d.index((db) => restated(db, String(chat.id), { ...NO_LIMITS, write: [checkout] }))
-  assert.equal((await d.call('run_tests', scopeOf(chat))).ok, true, 'the control: the checkout is the folder it runs in')
+  assert.equal((await d.call('create_checkpoint', scopeOf(chat))).ok, true, 'the control: the checkout is the folder it runs in')
   assert.deepEqual(d.roots, [checkout])
 })
 
@@ -351,12 +378,12 @@ test('in a project of several repositories, a limit that lists one of them refus
   await d.host.call('workspace/repositories/set', { root: d.work, paths: [web, api] })
   const chat = await d.chat(web)
   await d.limit(chat, { ...NO_LIMITS, write: [web] })
-  assert.deepEqual(await d.call('run_tests', scopeOf(chat)), refusedForFolders, 'the root is outside the member it was limited to')
+  assert.deepEqual(await d.call('create_checkpoint', scopeOf(chat)), refusedForFolders, 'the root is outside the member it was limited to')
   assert.deepEqual(d.ran, [], 'and the tool did not run')
   // The control: the folder a tool runs in is the project root. The app does not let a person list a folder beside the one the chat
   // works in, so the list that shows it is the one a backup could leave.
   d.index((db) => restated(db, String(chat.id), { ...NO_LIMITS, write: [d.work] }))
-  assert.equal((await d.call('run_tests', scopeOf(chat))).ok, true)
+  assert.equal((await d.call('create_checkpoint', scopeOf(chat))).ok, true)
   assert.deepEqual(d.roots, [d.work], 'the root of the project, not the repository it was opened in')
 })
 
@@ -364,15 +391,15 @@ test('a call whose folder the desk cannot name, under a limit on folders, is ref
   const d = await desk(t)
   const chat = await d.chat()
   await d.limit(chat, { ...NO_LIMITS, write: [d.work] })
-  assert.equal((await d.call('run_tests', scopeOf(chat))).ok, true, 'the control: the project is there')
+  assert.equal((await d.call('create_checkpoint', scopeOf(chat))).ok, true, 'the control: the project is there')
   // The project is moved away, so there is no folder for the tool to run in; it is put back for the desk to be cleaned up.
   await rename(d.work, `${d.work}-moved`)
   try {
-    assert.deepEqual(await d.call('run_tests', scopeOf(chat)), { ok: false, error: noFolderRefusal }, 'it is told there is no folder, not that it chose one it was not given')
+    assert.deepEqual(await d.call('create_checkpoint', scopeOf(chat)), { ok: false, error: noFolderRefusal }, 'it is told there is no folder, not that it chose one it was not given')
   } finally {
     await rename(`${d.work}-moved`, d.work)
   }
-  assert.deepEqual(d.ran, ['run_tests'], 'only the control ran')
+  assert.deepEqual(d.ran, ['create_checkpoint'], 'only the control ran')
 })
 
 test('a helper held to a narrower level than the conversation that started it is held to its own', async (t) => {
@@ -391,11 +418,11 @@ test('a helper held to a narrower level than the conversation that started it is
   await d.report(free, 'read-helper', 'spawn-read-helper')
   await settle()
   assert.deepEqual(await d.call('pr_create', helperScope('edit-helper')), { ok: false, error: refusalOf('pr_create', 'publish', 'edit') }, 'the chat may publish, the helper may edit')
-  assert.equal((await d.call('run_tests', helperScope('edit-helper'))).ok, true)
-  assert.deepEqual(await d.call('run_tests', helperScope('read-helper')), { ok: false, error: refusalOf('run_tests', 'edit', 'read') + CARRIED_SUFFIX }, 'the chat holds no limit, the helper may read')
+  assert.equal((await d.call('create_checkpoint', helperScope('edit-helper'))).ok, true)
+  assert.deepEqual(await d.call('create_checkpoint', helperScope('read-helper')), { ok: false, error: refusalOf('create_checkpoint', 'edit', 'read') + CARRIED_SUFFIX }, 'the chat holds no limit, the helper may read')
   assert.equal((await d.call('git_status', helperScope('read-helper'))).ok, true)
   assert.equal((await d.call('pr_create', scopeOf(publishing))).ok, true, 'the chat itself is held to what it is')
-  assert.deepEqual(d.ran, ['run_tests', 'git_status', 'pr_create'])
+  assert.deepEqual(d.ran, ['create_checkpoint', 'git_status', 'pr_create'])
 })
 
 test('a fork of a Seat that may edit cannot publish and is told how to lift it; the Seat is told without that (R2-5)', async (t) => {
@@ -424,3 +451,59 @@ test('a helper of a fork that carries limits is told how to lift them, as the fo
   assert.deepEqual(await d.call('pr_create', helperScope('fork-helper')), { ok: false, error: refusal + CARRIED_SUFFIX })
   assert.deepEqual(await d.call('pr_create', helperScope('chat-helper')), { ok: false, error: refusal })
 })
+
+// ---------------------------------------------------------------------------------- a tool no folder bounds (the final review's I2)
+
+/** One tool of each family that acts beyond any folder, the read that sits beside it, and what the person is told it asks to do. */
+const FAMILIES = [
+  { change: 'browser_click', read: 'browser_screenshot', ask: 'use the browser' },
+  { change: 'computer_click', read: 'computer_screenshot', ask: 'use the computer' },
+  { change: 'ios_tap', read: 'ios_screenshot', ask: 'use the iOS Simulator' },
+  { change: 'android_tap', read: 'android_screenshot', ask: 'use the Android device' },
+  { change: 'run_tests', read: null, ask: 'run the tests' },
+] as const
+
+for (const family of FAMILIES) {
+  test(`under a list of folders, ${family.change} waits for the person whatever folder it runs in: allowed it runs, refused it does not, and the chat is told which`, async (t) => {
+    const d = await desk(t)
+    const chat = await d.chat()
+    await d.start(chat) // what the desk says of a call is said into a turn, so the chat has one
+    // The control: a chat that holds no limit is not asked, and the tool runs where it did.
+    assert.equal((await d.call(family.change, scopeOf(chat))).ok, true, 'no limit, no question')
+    assert.deepEqual(d.waiting(chat), [])
+    await d.limit(chat, { ...NO_LIMITS, write: [d.work] })
+    // Its folder is inside the list, which is what admitted it with nobody asked.
+    const allowed = d.call(family.change, scopeOf(chat))
+    const [question] = await until(() => (d.waiting(chat).length > 0 ? d.waiting(chat) : null), 'the question put to the person')
+    assert.ok(question)
+    // The desk names the chat in what it asks, as it does everywhere else; the rest of the words are the gate's own.
+    const name = question.summary.slice(0, question.summary.length - ` wants to ${family.ask}.`.length)
+    assert.equal(question.summary, `${name} wants to ${family.ask}.`)
+    assert.notEqual(name, '')
+    const words = beyondFoldersWords(family.ask, name)
+    assert.equal(question.reason, words.question.reason)
+    assert.deepEqual(question.options.map((option) => option.label), ['Allow it once', 'Refuse'])
+    assert.deepEqual(d.ran, [family.change], 'only the control ran: the question is asked before the tool')
+    await d.answer(chat, question, 'allow')
+    assert.equal((await allowed).ok, true)
+    assert.deepEqual(d.ran, [family.change, family.change])
+    assert.deepEqual(d.said(chat).slice(-2), [words.waiting, words.allowed])
+    // Another call is another question: nothing the person said was kept.
+    const refused = d.call(family.change, scopeOf(chat))
+    const [again] = await until(() => (d.waiting(chat).length > 0 ? d.waiting(chat) : null), 'the second question')
+    assert.ok(again)
+    await d.answer(chat, again, 'refuse')
+    assert.deepEqual(await refused, { ok: false, error: words.refused })
+    assert.deepEqual(d.ran, [family.change, family.change], 'refused, it did not run')
+    assert.deepEqual(d.said(chat).slice(-2), [words.waiting, words.refused])
+    // With the list cleared, or wide, it is not asked again.
+    await d.limit(chat, { ...NO_LIMITS, level: 'merge' })
+    assert.equal((await d.call(family.change, scopeOf(chat))).ok, true, 'a limit that is not on folders asks nothing')
+    assert.deepEqual(d.waiting(chat), [])
+    if (family.read !== null) {
+      await d.limit(chat, { ...NO_LIMITS, write: [d.work] })
+      assert.equal((await d.call(family.read, scopeOf(chat))).ok, true, 'what it only reads is not asked')
+      assert.deepEqual(d.waiting(chat), [])
+    }
+  })
+}

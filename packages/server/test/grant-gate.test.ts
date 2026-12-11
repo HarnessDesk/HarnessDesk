@@ -8,7 +8,7 @@ import { NO_LIMITS, runtimeId, type CapabilityGrant, type ScopeQuery } from '@ha
 
 import { PERSON, type TurnCause } from '../src/ceilings/cause.js'
 import {
-  CARRIED_SUFFIX, CeilingGate, PLACEMENT_WAIT_MS, heldWords, heldWriteWords, noFolderRefusal, notPlacedRefusal, readScopeRefusal, refusalOf, unresolvedDelegationRefusal, writeScopeRefusal,
+  CARRIED_SUFFIX, CeilingGate, PLACEMENT_WAIT_MS, beyondFoldersWords, heldWords, heldWriteWords, noFolderRefusal, notPlacedRefusal, readScopeRefusal, refusalOf, unresolvedDelegationRefusal, writeScopeRefusal,
   type CeilingGatePort, type HeldQuestion,
 } from '../src/ceilings/gate.js'
 import { HOLD_WAIT_MS } from '../src/ceilings/hold.js'
@@ -430,4 +430,151 @@ test('a helper that was waited for until it was placed is not let through if its
   assert.deepEqual(await p.gate.admit({ tool: 'git_status', needs: 'read', args: {}, scope: at('/w') }), { admitted: false, refusal: reason })
   assert.deepEqual(recorded, [reason], 'recorded where a refusal is recorded')
   assert.deepEqual(p.said, [], 'and said nowhere')
+})
+
+// ------------------------------------------------------------------------------------ a tool no folder bounds (the final review's I2)
+
+/** One tool of each family the desk ships that acts beyond any folder a list could name, and what a question to the person calls it. */
+const BEYOND = [
+  ['browser_click', 'use the browser'],
+  ['computer_click', 'use the computer'],
+  ['ios_tap', 'use the iOS Simulator'],
+  ['android_tap', 'use the Android device'],
+  ['run_tests', 'run the tests'],
+] as const
+
+test('what the person is told of a tool beyond the folders says what it does, to whom, and why they are asked: pinned as written', () => {
+  const words = beyondFoldersWords('use the browser', 'Lander')
+  assert.deepEqual(words, {
+    question: {
+      summary: 'Lander wants to use the browser.',
+      reason: 'Lander may change files only in the folders it was given, and what this does is not held to a folder. Allow it once, or refuse it.',
+    },
+    waiting: 'Waiting for you: Lander wants to use the browser, which is not held to the folders Lander may change.',
+    allowed: 'You allowed Lander to use the browser.',
+    refused: 'You refused: Lander will not use the browser. Nothing was done — say so, and go on without it.',
+    unanswered: 'Nobody answered, so nothing was done: Lander may change files only in the folders it was given, and to use the browser needs the person. End your turn, and say that this waits for the person.',
+  })
+})
+
+test('under a list of folders, a tool that acts beyond any folder is put to the person, and each answer ends in its own words', async () => {
+  for (const [tool, ask] of BEYOND) {
+    const words = beyondFoldersWords(ask, 'Lander')
+    for (const answer of ['allowed', 'refused', 'unanswered'] as const) {
+      const asked: HeldQuestion[] = []
+      const p = port({ grantOf: () => granted(inW), askPerson: async (_runtime, _sessionId, question) => { asked.push(question); return answer } })
+      // Its folder is inside the list: that is what the review found admitted it, with nobody asked.
+      const result = await p.gate.admit({ tool, needs: 'edit', scope: at('/w/sub'), beyondFolders: ask })
+      assert.deepEqual(asked, [words.question], `${tool}: ${answer}`)
+      if (answer === 'allowed') {
+        assert.deepEqual(result, { admitted: true }, tool)
+        assert.deepEqual(p.said, [words.waiting, words.allowed], tool)
+      } else {
+        const refusal = answer === 'refused' ? words.refused : words.unanswered
+        assert.deepEqual(result, { admitted: false, refusal }, `${tool}: ${answer}`)
+        assert.deepEqual(p.said, [words.waiting, refusal], `${tool}: ${answer}`)
+      }
+    }
+  }
+})
+
+test('the person is asked once for each call, and a refusal is recorded where a refusal is recorded', async () => {
+  const recorded: string[] = []
+  let asks = 0
+  const p = port({ grantOf: () => granted(inW), askPerson: async () => { asks += 1; return 'refused' }, refused: async (_call, reason) => void recorded.push(reason) })
+  const call = { tool: 'browser_click', needs: 'edit', args: {}, scope: at('/w'), beyondFolders: 'use the browser' } as const
+  await p.gate.admit(call)
+  await p.gate.admit(call)
+  assert.equal(asks, 2, 'nothing the person said is kept as a rule: the next call is another question')
+  assert.deepEqual(recorded, [beyondFoldersWords('use the browser', 'Lander').refused, beyondFoldersWords('use the browser', 'Lander').refused])
+})
+
+test('a quiet discovery of a tool beyond the folders says it waits for the person, and asks nobody and says nothing', async () => {
+  const p = port({ grantOf: () => granted(inW) })
+  const words = beyondFoldersWords('use the browser', 'Lander')
+  assert.deepEqual(await p.gate.admit({ tool: 'browser_click', needs: 'edit', scope: at('/w'), beyondFolders: 'use the browser', quiet: true }), { admitted: false, refusal: words.waiting })
+  assert.deepEqual(p.asked, [])
+  assert.deepEqual(p.said, [])
+})
+
+test('a conversation no list of folders holds, and a call that changes nothing, are not asked: the tool is admitted as it was', async () => {
+  const beyond = { tool: 'browser_click', needs: 'edit', beyondFolders: 'use the browser' } as const
+  const unheld: [string, GrantResolution | undefined][] = [
+    ['no grant', undefined],
+    ['a resolution of none', { kind: 'none' }],
+    ['a grant with no limits', granted(NO_LIMITS)],
+    ['a level and no list', granted({ ...NO_LIMITS, level: 'merge' })],
+    ['a read scope and no list', granted({ ...NO_LIMITS, read: 'write' })],
+  ]
+  for (const [what, resolution] of unheld) {
+    const p = port(resolution ? { grantOf: () => resolution } : {})
+    assert.deepEqual(await p.gate.admit({ ...beyond, scope: at('/anywhere') }), { admitted: true }, what)
+    assert.deepEqual(p.asked, [], what)
+    assert.deepEqual(p.said, [], what)
+  }
+  // A read of the same family changes nothing, so a list of folders has nothing to hold it to.
+  const reading = port({ grantOf: () => granted(inW) })
+  assert.deepEqual(await reading.gate.admit({ tool: 'browser_screenshot', needs: 'read', scope: at('/w'), beyondFolders: 'use the browser' }), { admitted: true })
+  assert.deepEqual(reading.asked, [])
+  // And a tool that names nothing beyond its folder is judged by the folder alone, as it always was.
+  const plain = port({ grantOf: () => granted(inW) })
+  assert.deepEqual(await plain.gate.admit({ tool: 'git_commit', needs: 'edit', scope: at('/w') }), { admitted: true })
+  assert.deepEqual(plain.asked, [])
+})
+
+test('the folder judges first: a tool beyond the folders, called where the list does not reach or from no folder, is refused for that and the person is not asked', async () => {
+  const outside = port({ grantOf: () => granted(inW) })
+  assert.deepEqual(await outside.gate.admit({ tool: 'computer_click', needs: 'edit', scope: at('/x'), beyondFolders: 'use the computer' }), { admitted: false, refusal: writeScopeRefusal })
+  const nowhere = port({ grantOf: () => granted(inW), workspaceOf: () => null })
+  assert.deepEqual(await nowhere.gate.admit({ tool: 'computer_click', needs: 'edit', scope: at(), beyondFolders: 'use the computer' }), { admitted: false, refusal: noFolderRefusal })
+  assert.deepEqual([...outside.asked, ...nowhere.asked], [])
+  assert.deepEqual(outside.said, [writeScopeRefusal])
+})
+
+test('the level judges before the person is asked: a seat that may only read is refused a tool beyond the folders, and nobody is asked', async () => {
+  const p = port({ ceilingOf: () => ({ level: 'read', hold: 'asked' }), grantOf: () => granted(inW) })
+  const refusal = refusalOf('browser_click', 'edit', 'read')
+  assert.deepEqual(await p.gate.admit({ tool: 'browser_click', needs: 'edit', scope: at('/w'), beyondFolders: 'use the browser' }), { admitted: false, refusal })
+  assert.deepEqual(p.asked, [])
+})
+
+test('a conversation that closed while the person was being asked about a tool beyond the folders is not let through by the answer', async () => {
+  let closed: string | null = null
+  const reason = 'This conversation has closed.'
+  const p = port({ grantOf: () => granted(inW), closedOf: () => closed, askPerson: async () => { closed = reason; return 'allowed' } })
+  assert.deepEqual(await p.gate.admit({ tool: 'ios_tap', needs: 'edit', scope: at('/w'), beyondFolders: 'use the iOS Simulator' }), { admitted: false, refusal: reason })
+  assert.equal(p.said.includes(beyondFoldersWords('use the iOS Simulator', 'Lander').allowed), false, 'and nobody is told it was allowed')
+})
+
+test('a helper under a list is asked about on the conversation that started it, in that conversation\'s name', async () => {
+  const told: string[] = []
+  const asked: string[] = []
+  const p = port({
+    rootOf: (runtime) => ({ runtime, sessionId: 'chat' }),
+    grantOf: () => granted(inW, 'parent'),
+    nameOf: (_runtime, sessionId) => (sessionId === 'chat' ? 'Lander' : 'Helper'),
+    say: (_runtime, sessionId, text) => void told.push(`${sessionId}: ${text}`),
+    askPerson: async (_runtime, sessionId, question) => { asked.push(`${sessionId}: ${question.summary}`); return 'allowed' },
+  })
+  assert.deepEqual(await p.gate.admit({ tool: 'android_tap', needs: 'edit', scope: at('/w'), beyondFolders: 'use the Android device' }), { admitted: true })
+  assert.deepEqual(asked, ['chat: Lander wants to use the Android device.'])
+  assert.ok(told.every((line) => line.startsWith('chat: ')), 'what is said is said where the person is asked')
+})
+
+test('a message beyond its sender\'s folders and a tool beyond the folders are two questions, and the receiver\'s own is asked first', async () => {
+  const asked: string[] = []
+  const p = port({
+    grantOf: () => granted(inW), causeOf: () => narrowSender, workspaceOf: () => '/w/a',
+    askPerson: async (_runtime, _sessionId, question) => { asked.push(question.summary); return 'allowed' },
+  })
+  assert.deepEqual(await p.gate.admit({ tool: 'run_tests', needs: 'edit', scope: at(), beyondFolders: 'run the tests' }), { admitted: true })
+  assert.deepEqual(asked, ['Lander wants to run the tests.', 'Reviewer asked Lander to run the tests in /w/a.'])
+  // Refused at the first, the second is not put to the person.
+  const refused: string[] = []
+  const stops = port({
+    grantOf: () => granted(inW), causeOf: () => narrowSender, workspaceOf: () => '/w/a',
+    askPerson: async (_runtime, _sessionId, question) => { refused.push(question.summary); return 'refused' },
+  })
+  assert.equal((await stops.gate.admit({ tool: 'run_tests', needs: 'edit', scope: at(), beyondFolders: 'run the tests' })).admitted, false)
+  assert.deepEqual(refused, ['Lander wants to run the tests.'])
 })

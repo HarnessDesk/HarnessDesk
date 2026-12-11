@@ -1,4 +1,4 @@
-import { DESK_TOOL_CEILINGS, type CeilingLevel, type PluginInstance, type ToolContribution } from '@harnessdesk/protocol'
+import { DESK_TOOL_CEILINGS, reaches, type CeilingLevel, type PluginInstance, type ToolContribution } from '@harnessdesk/protocol'
 
 /** Server-facing name for the shared policy table used by the Claude bridge too. */
 export const DESK_TOOLS = DESK_TOOL_CEILINGS
@@ -45,3 +45,25 @@ export const toolCeiling = (tool: Pick<ToolContribution, 'name'>, plugin: Plugin
   if (granted.workspace.write || granted.editor) return 'edit'
   return 'read'
 }
+
+/**
+ * The desk's own tools that change things no folder bounds, by the plugin that ships them, in the words a question to the person uses
+ * for what they do. A list of folders judges the folder a tool runs in; for a browser, the computer, a device or the project's own test
+ * command that folder says nothing of what is changed, so a conversation limited to some folders is asked about each of them. Every
+ * change one of these plugins makes is among them, and what they only read is not.
+ */
+export const BEYOND_FOLDERS: Readonly<Record<string, string>> = {
+  browser: 'use the browser',
+  computer: 'use the computer',
+  simulator: 'use the iOS Simulator',
+  android: 'use the Android device',
+  tests: 'run the tests',
+}
+
+/**
+ * What a tool does that no folder bounds, in the words a question uses, or `undefined` for a tool the folder it runs in does judge. Only
+ * a shipped plugin's tool is named so, by its own identity: an installed plugin is placed by the powers it was granted, whatever it calls
+ * itself, and a tool nobody is known to own is placed at merge and named nothing.
+ */
+export const beyondFolders = (tool: Pick<ToolContribution, 'name'>, plugin: PluginInstance | undefined): string | undefined =>
+  plugin?.identity.source.kind === 'builtin' && reaches(toolCeiling(tool, plugin), 'edit') ? BEYOND_FOLDERS[plugin.identity.id] : undefined
