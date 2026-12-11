@@ -65,9 +65,15 @@ export interface OptionChoice {
   readonly label: string
   readonly description?: string
   /**
-   * Set when choosing this value widens what the agent may do. A hint for the
-   * interface to colour the control — "full access" is the one setting nobody
-   * should drift into unnoticed. Nothing depends on it for correctness.
+   * Set when choosing this value widens what the agent may do. `high` is the
+   * setting nobody should drift into unnoticed — "full access", a mode that
+   * skips every prompt — and `elevated` a lesser widening, such as leaving the
+   * approving to an automatic approver. The interface colours the control by it
+   * (alert, warn), and the host acts on it: an account switch resets a marked
+   * choice to the agent's ordinary one (`switch-permissions.ts`), and a
+   * conversation the Lead starts drops any marked choice it would inherit from
+   * a saved default (`phone-work.ts`). So a mark is more than a colour: leave
+   * it off a value that does not widen, and put it on one that does.
    */
   readonly risk?: 'elevated' | 'high'
   /** Heading this choice is listed under, when the runtime groups its choices. */

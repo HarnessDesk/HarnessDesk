@@ -1,7 +1,7 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
-import { itemId, sessionKey, turnId, type Session } from '@harnessdesk/protocol'
+import { itemId, NO_LIMITS, sessionKey, turnId, type Session } from '@harnessdesk/protocol'
 import { StoreProvider, PaneProvider } from '../state/context'
 import { previewStore, PREVIEW_SESSION_KEY } from '../preview/harness'
 import { ConversationDetails } from './work-details'
@@ -122,4 +122,20 @@ it('uses the carried folder for a handoff draft and offers the existing picker f
   const picker = [...container.querySelectorAll('button')].find(button => button.textContent === 'Open folder…')!
   await act(async () => picker.click())
   expect(choose).toHaveBeenCalledOnce()
+})
+
+it('puts what the conversation may change beside its ceiling, only where the host holds limits for it', async () => {
+  const seed = previewStore().getSnapshot()
+  const saved = seed.sessions.get(PREVIEW_SESSION_KEY)!
+  const held = (grant: NonNullable<Session['settings']>['grant']): Session => ({ ...saved, turns: [], settings: { ...saved.settings!, ceiling: { level: 'edit', hold: 'asked' }, ...(grant ? { grant } : {}) } })
+  const container = document.createElement('div'); document.body.append(container)
+  const root = createRoot(container); roots.push(root)
+  const draw = async (session: Session) => act(async () => root.render(<StoreProvider store={previewStore({ ...seed, sessions: new Map([[PREVIEW_SESSION_KEY, session]]) })}><ConversationDetails session={session} /></StoreProvider>))
+  const folds = () => [...container.querySelectorAll('section[aria-label="Conversation"] [data-slot="tool-fold"] > div > button')].map(one => one.textContent)
+  await draw(held(undefined))
+  expect(folds().some(one => one?.startsWith('Access'))).toBe(false)
+  await draw(held({ grant: { ...NO_LIMITS, write: [saved.cwd] }, source: 'person', editable: true, pending: false, dims: { write: { hold: 'asked', how: null, why: 'A permission profile is active.' } } }))
+  const shown = folds()
+  expect(shown.findIndex(one => one?.startsWith('Access'))).toBe(shown.findIndex(one => one?.includes('Asked, not held')) + 1)
+  expect(shown.find(one => one?.startsWith('Access'))).toBe('Access · Can change files in one folder · Asked, not held')
 })

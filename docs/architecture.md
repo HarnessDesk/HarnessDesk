@@ -414,6 +414,21 @@ sample.
 - **Approvals and the permission engine** — one policy, applied before any
   backend's own question reaches the user, and one append-only audit log
   (`audit.ndjson`).
+- **A conversation's access limits** — the folders it may change and the agents
+  it may ask, kept by the host in two tables of the session database:
+  `conversation_grants` for the limits stored for a conversation, and
+  `conversation_parents` for the conversation a helper was recorded under.
+  `grants/resolve.ts` reads every limit, from those tables and from what a
+  conversation was opened with, meets what lies above it, and answers none, the
+  limits and where they came from, or pending when a chain cannot be read to
+  its top, which lets nothing through on a guess. `grants/approvals.ts` judges
+  each approval against them, so that no policy rule approves a command, a file
+  change or a permission in a conversation they narrow; `grants/delegate.ts`
+  keeps `ask_agent` to the agents they name; and `grants/settings.ts` lays the
+  result over the settings a window reads. An adapter holds a list of folders
+  only by declaring how and reporting what its agent itself may change, and the
+  panel calls a limit held only where the host read that back
+  ([decisions.md](decisions.md), [extending.md](extending.md)).
 - **The message queue** ([message-queue.md](message-queue.md)) — what the user
   typed while a turn was running, sent one message per turn when it ends. It
   belongs here because no backend has the concept, every one of them refuses

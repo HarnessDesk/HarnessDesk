@@ -630,6 +630,34 @@ test('the usage history preview shows a dated unverified reading through its car
   }
 })
 
+test('the Access fold preview says whether a limit is held or only asked, and leaves a seat\'s alone', async ({ page }) => {
+  await page.goto('/preview.html?frames=coverage-access-fold')
+  const frame = page.locator('[data-frame-id="coverage-access-fold"]')
+  const held = frame.getByRole('button', { name: 'Access · Can change files in one folder · Held', exact: true })
+  const asked = frame.getByRole('button', { name: 'Access · Can change files in one folder · Asked, not held', exact: true })
+  const seat = frame.getByRole('button', { name: 'Access · Can change files in one folder', exact: true })
+  await expect(held).toBeVisible()
+  await expect(asked).toBeVisible()
+  await expect(seat).toBeVisible()
+  await held.click()
+  await expect(frame.getByRole('switch', { name: 'Limit what this conversation may change', exact: true })).toBeChecked()
+  await expect(frame).toContainText('Turning this off removes this folder for this agent.')
+  await expect(frame).toContainText('Temporary folders stay writable.')
+  await asked.click()
+  await expect(frame).toContainText('does not report which folders it may change')
+  await seat.click()
+  await expect(frame).toContainText('Set when this agent was seated. Change them where it was seated.')
+  // A seat's limits are shown, never offered: every switch in its fold is off the table.
+  const seatFold = frame.locator('[data-slot="tool-fold"]').nth(2)
+  for (const one of await seatFold.getByRole('switch').all()) await expect(one).toBeDisabled()
+  // The rail's width, not the page's: nothing in a fold reaches past the card it sits in.
+  expect(await frame.getByTestId('access-fold-rail').evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
+  // The registry is a dev-server module; the built preview still checks the visible fold above.
+  if (process.env.UI_SYSTEM_SERVER !== 'static') {
+    expect((await collectCoverage(page)).covered).toContain('components/AccessFold.tsx#AccessFold')
+  }
+})
+
 test.describe('preview coverage', () => {
   test('Seat browsers preview live pages and Seats with nothing open', async ({ page }) => {
     await page.goto('/preview.html?tile-browsers')

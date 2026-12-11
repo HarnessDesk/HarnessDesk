@@ -6775,9 +6775,9 @@ Not done: the composer's chips and "Jump to latest" (the permission chip's wordi
 - **Risk, not a label, earns the line.** Any permission choice the adapter marks high risk shows its sentence, so Bypass permissions does too; the match on two English labels is gone.
 - **A mode-shaped list describes every level.** When the adapter splits a list into Permissions and Collaboration mode (`collaboration` on the option) and every level carries a distinct sentence, each row shows its own, because Auto and Accept edits are names that do not carry their consequence (AGENTS.md rule 9). A flat list such as Codex's keeps its words-only rows and the two high-risk lines it had.
 - **Act and Plan carry no sentence.** The collaboration control's two rows were copies of permission levels and inherited their descriptions; they are stripped, since Act is not what Accept edits says.
-- **The chip is unchanged.** It already names the selected level in words, Auto included; it folds to the shield only at the narrowest toolbar widths, by design (Composer selected values), where the title and accessible name still say the level.
+- **The chip is unchanged.** It already names the selected level in words, Auto included; it folds to the shield only at the narrowest toolbar widths, by design (Composer selected values), where the title and accessible name still say the level (revised 2026-12-11: its tone is no longer always calm; Claude's Auto is now marked elevated risk, so the chip is drawn in the warn tone, with the warning shield, while Auto is chosen, and the words and the fold to the shield are as written here).
 
-Rejected: showing the line only on the selected row (a line that moves with the selection is a ragged edge), and marking Auto as elevated risk (that would change the chip's tone, which is a permission-presentation change this issue did not ask for).
+Rejected: showing the line only on the selected row (a line that moves with the selection is a ragged edge), and marking Auto as elevated risk (that would change the chip's tone, which is a permission-presentation change this issue did not ask for) (revised 2026-12-11: Auto is marked elevated now, and not only for its colour. An account switch resets a marked choice and a conversation the Lead starts never inherits one, and an unmarked Auto would have been carried into both. See "A conversation's access limits are HarnessDesk's, held only where read back", below, and `OptionChoice.risk`).
 
 ## The Help menu opens the project's own pages and the shortcuts page — 2026-11-22
 
@@ -7097,6 +7097,11 @@ elevated permission choices apply unchanged: switching agents refuses it, the
 slot shows its tone, and a conversation the Lead starts (the only caller of the
 cautious start) drops it as a saved pick. A conversation started from a phone
 drops a saved Allow too, and starts on Ask me (revised 2026-12-07, below).
+(revised 2026-12-11: the Lead's start drops any saved choice its runtime marks as
+widening, elevated or high, not only this one, and a switch to another account of
+the same agent does not refuse an Allow but starts the new account on Ask me; a
+switch to a different agent still refuses it. Both are in "A conversation's
+access limits are HarnessDesk's, held only where read back", below.)
 The option is never sent to the agent, neither when a conversation opens nor on
 a one-off options probe. When the agent declares a permission control of its
 own, the host option disappears and its Allow is dropped; if the agent
@@ -7121,7 +7126,15 @@ all of these hold:
   `collaboration`;
 - the agent offers exactly one `allow_once` choice, which is the one taken.
   A request offering only a grant that outlives the call (`allow_always`), or
-  several ways to say yes, goes to the person.
+  several ways to say yes, goes to the person;
+- the conversation is not narrowed: no limits a person stored hold it, and none
+  stored above it, as the host last told the agent (revised 2026-12-11). Under
+  limits Allow is greyed with its reason ("This conversation's limits put every
+  request to you."), and nothing is answered here: that stops the read ceiling's
+  own answer to a read it permits as well. The request goes to the host, where a
+  person answers it, or the limits refuse it at once when it names a file they
+  do not let it change ("A conversation's access limits are HarnessDesk's, held
+  only where read back", below).
 
 The default is Ask me. It is what an agent with its own control recommends for
 a new conversation (ask when it matters, never never-ask), and an elevated
@@ -7147,7 +7160,8 @@ per-session server name, or a peer that proves which server asked.
 
 Rule: the host answers an agent's permission request only for an agent that
 declares no permission control, only under the person's Allow without asking,
-never on a conversation opened under a seat's ceiling, never while the agent
+never on a conversation opened under a seat's ceiling, never on a conversation
+narrowed by limits a person stored (revised 2026-12-11), never while the agent
 is planning, and only with the agent's single allow-once choice. An existing
 conversation adopted as a seat keeps a live Allow it already had until it is
 reopened (it has no ceiling to protect); the host refuses any new Allow on it.
@@ -7221,8 +7235,11 @@ Who never starts on a remembered Allow:
   ceiling; and a rested or remembered Allow is dropped when a seat's
   conversation reopens (`seatApprovalsRefusal`).
 - **The Lead.** Its cautious start never reads the project's memory, and drops
-  any high-risk pick it would inherit. Switching agents still refuses a
-  conversation on Allow.
+  any pick its runtime marks as widening, elevated or high, that it would
+  inherit (revised 2026-12-11: it dropped only a high-risk pick, so a saved Auto
+  or a Codex reviewer marked elevated was carried into a conversation the Lead
+  starts). Switching to a different agent still refuses a conversation on
+  Allow; another account of the same agent starts it on Ask me.
 - **A phone.** A phone start does not read the project's memory. Starting a
   conversation is the run tier and answering approvals is the answer tier; a
   phone paired for run alone would otherwise start conversations whose
@@ -7497,3 +7514,306 @@ the helper is placed under already, when it stores no limit (what a Seat, a Flow
 seat or a consult was opened with was never written down, and is not written down
 for a helper now), when what it stores narrows nothing, or when the desk holds a
 conversation of that id, which is its own.
+
+## A conversation's access limits are HarnessDesk's, held only where read back — 2026-12-11
+
+A person can limit a conversation to the folders it may change, in Access in the
+details panel. The limit is HarnessDesk's, not the agent's: the host stores it,
+decides with it, and tells an agent only what that agent can be made to keep.
+The panel says which. A limit is **Held** only where the host set it on the
+agent and read it back from the agent's own report of itself; where the agent
+was only told, it is **Asked, not held**, with the reason. This entry records
+the model, what each agent holds and the sittings that measured it, and what is
+left.
+
+### One store, one rule
+
+- **Where limits live.** Two tables of the session database, added by migration
+  16: `conversation_grants` holds the limits stored for a conversation, and
+  whether a person set them or a fork carried them, and `conversation_parents`
+  holds the conversation a helper was recorded under, so a restart keeps a
+  helper under the limits of the conversation that started it. A Seat's own
+  limits are kept in its Seat record. A limit is a level (read, edit, publish,
+  merge, or any), the folders the conversation may change (or any), whether desk
+  tools read only inside them, the agents it may ask (or any), and who answers,
+  which is the person alone. Limits only narrow: `meet` takes the narrower of
+  each, and it is the one way two are combined. A person's set and clear are
+  audited (`grant/set`, `grant/cleared`). The session database is at version 16
+  from this build, and an older build refuses it ("Session index is from a newer
+  schema"), so there is no going back past this one.
+- **One reader, one precedence rule.** `grants/resolve.ts` reads every limit. It
+  starts from what a conversation was opened with (a consult's limits, a Seat's,
+  or a Flow seat's), meets the row stored for it, and then meets what every
+  conversation above it holds, to a depth of eight. A chain it cannot read to
+  its top, such as a helper no one has yet placed under the conversation that
+  started it, answers `pending` in a runtime that stores any limit, and every
+  place that enforces reads `pending` as closed, never as no limit. A consult, a
+  Seat and a Flow seat keep what they were opened with whatever a row says, so a
+  row stored for one can only take more away.
+- **No stored limit, no check.** A conversation with no row and none above it
+  resolves to none, and nothing is done for it: its agent is told no folders, no
+  setting is touched, and its approvals go where they always went. That is not
+  an exception made for older conversations; it is the rule with nothing stored.
+  It reaches Seats too: a Seat or a Flow seat held only to what it was opened
+  with has that level's limit and no stored one, and its approvals still go to
+  the rules that answered them before limits could be stored, a Goal's saved yes
+  included.
+- **A consult keeps `write: 'any'`.** It is held to the read level and may ask
+  nobody. Its folder list stays open on purpose: a held read level already bars
+  every write, and a list under a read-only sandbox could never read back as
+  held, which would fail every consult's hold.
+
+### Held only where read back
+
+A runtime says how it holds a list of folders
+(`RuntimeInfo.grantControls.write`) and, for a live conversation, which folders
+its agent may change (`AgentSession.writeRoots()`). `holdGrant` in
+`ceilings/hold.ts` sets what the control names and asks the agent. The list is
+**held** only if all of these are true, and is **asked** otherwise, with the
+first that fails said in words a person reads:
+
+- the runtime declares a control. Without one the panel says "This agent is told
+  its folders, and nothing reads them back.", and the host still judges every
+  approval and desk tool call against the list;
+- the conversation's own folder is in the list, where the control says it must
+  be;
+- each setting the control names reads back as it was set, and the agent
+  answered within ten seconds;
+- the agent says which folders it may change, does not say they wait for its
+  next turn, and does not say that the helpers it starts may not keep them;
+- every folder it reports, followed on the disk through every link and `..`,
+  lies inside the list.
+
+A read level a runtime holds bars every write, so a list under it is held with
+the level's own words and nothing more is set. A conversation with no agent
+running is asked ("This conversation has no agent running to hold them on."). By
+default a limit that can only be asked is stored and shown as asked; with the
+preference `unheldCeilings` set to `refuse` for `watched`, a person's set that
+cannot be held is refused instead, saying why.
+
+An adapter supplies two pieces of person-facing text for this, `how` (what holds
+the list, shown under Held) and `folderOff` (what turning one folder off does
+for that agent), and `folderOff` is the only one about a single folder.
+Everything else the panel says comes from the host, and no string in it names an
+agent. How an adapter holds a list is in `docs/extending.md`.
+
+### What each agent holds, and what was measured
+
+- **Codex** is told the list as the extra folders of its thread, and reads it
+  back from the sandbox the thread reports. What a person reads is "Workspace
+  sandbox limited to these folders; anything past it asks you". It is held only
+  while the person is the reviewer of what goes past the sandbox, the approval
+  policy is not never, no permission profile is active, and the sandbox is
+  read-only or workspace-write with every folder it names inside the list (a
+  sandbox that lets it change any folder is asked). Under a profile the list is
+  only asked, because the adapter reads the sandbox only while none is active. A
+  model that lists a multi-agent version may start helpers of its own, and
+  nothing shows the sandbox reaches them, so on it the list is only asked too. A
+  list set on a live thread reaches it with its next turn, and reads back as
+  asked until a turn that carries it has ended, when the host reads it again.
+  **Held on Codex means the sandbox it reports names no folder outside the list;
+  it does not mean that a write outside was seen refused.**
+  - A sitting on 2026-12-11 (codex-cli 0.173.0, a throwaway agent home, no
+    account, no turn and no model call) started a thread with
+    `runtimeWorkspaceRoots` naming its own folder and one other, once with no
+    profile and once under the profile `:workspace`. Both answered with a
+    workspace-write sandbox whose writable roots were the other folder alone
+    (the thread's own folder is implied). So the report follows the folders a
+    thread is given, under that profile as well; asking under `:workspace` is
+    stricter than it needs to be, and holding a list under it is for phase B.
+  - Not measured, because each needs a turn and so an account and a model call:
+    the folders of a thread that is already running (`turn/start`,
+    `thread/settings/updated`), whether a write outside the folders is in fact
+    refused, any other profile, and any version but 0.173.0.
+- **Claude Code**, through HarnessDesk's own bridge, is told the list when the
+  conversation is opened and echoes it; the list is held only if the echo is the
+  set it was told. What a person reads is "A guard before each tool blocks file
+  edits outside these folders; commands ask you". A guard runs before each tool
+  (`packages/claude-acp/src/write-roots.ts`):
+  - A file edit passes only if its full path, with every link followed, lies
+    inside the list. An edit that names no file, names one without its full
+    path, has `..` in it, or goes by a link that leads nowhere is refused.
+  - A shell command asks the person, since a command cannot be checked for the
+    folders it writes to, unless it is one of a short list of commands that only
+    read (`packages/claude-acp/src/shell-allowlist.ts`). The panel says commands
+    ask you, never that they are held and never that each one is approved.
+  - Another server's tools are refused. The desk's own tools are left to the
+    desk's gate, and a tool the guard does not know asks.
+  - The agent's own helpers (`Task` and `Agent`) are off under a list, because
+    nothing shows the guard reaches what a helper does.
+  - A path guard is a path guard: a hard link inside the list to a file outside
+    it, and a link swapped between the check and the write, are beyond it, and a
+    skill's own shell lines are not tool calls and are not seen by it.
+- A sitting on 2026-12-11 (Claude Code 2.1.334, through Agent SDK 0.3.334, an
+  empty folder, a signed-in account, the model haiku) put a hook's ask to the
+  agent in ten cases, and in nine of them the ask reached the person: a plain
+  run; a user-level and a project-level allow of every shell command; the modes
+  default, acceptEdits, bypassPermissions (where the SDK itself warned that its
+  permission callback is shadowed) and dontAsk, each with the user-level allow;
+  a project hook that allows; and a helper started with the Task tool. So
+  "commands ask you" is measured true on that version. It ran a variant of
+  `script/probe/claude-bash-ask.mjs` that read only the project's settings and
+  gave the user-level allow as flag settings, so none of the owner's own
+  settings were read or written. `script/probe/README.md` says how each probe is
+  run and what it needs.
+  - Not measured: plan mode, where the model ran no command, so the hook was
+    never called, which is neither a bypass nor a result; a helper's own
+    commands, since the helper row ran before the probe counted only a helper's
+    calls and so counted the main thread's too (helpers are off under a list in
+    any case); any version but 2.1.334 (it is to be run again on 2.1.339 and
+    later); the user-level allow in a settings file of its own; and how a live
+    binary describes the desk's own tool server to the guard, which the guard
+    reads as named `harnessdesk` and dynamic.
+
+### Who answers a request in a limited conversation
+
+- **No rule approves for a narrowed conversation.** `grants/approvals.ts` judges
+  an approval against the limits a person stored, and the answer is `rules`
+  (today's path), `person` or `decline`. A change to a file outside the folders
+  is declined at once, whoever would have said yes: it is said in the
+  conversation ("Refused by this conversation's limits: …") and written to the
+  audit log under the rule name Access limits. On a read-only conversation any
+  change to a file is declined. Every other command, permission and file change
+  goes to the person, and no `approve` rule, saved yes or Allow answers it. Deny
+  rules, and the steering of git work to the git tools, still apply.
+- **Allow is turned back to Ask me.** An agent on Allow answers its own requests
+  before the host sees them. Storing limits on a conversation that is on Allow
+  turns it back to Ask me first, and a set whose agent will not go back to
+  asking is refused and stores nothing, so no one is left with limits nothing
+  enforces. A conversation that stores limits and is opened on Allow, by a
+  reopen, a fork or a restore, and whose agent will not go back is closed, with
+  the sentence "This conversation is held to limits, and its agent would not go
+  back to asking before each request, so it was closed. Clear the limits in
+  Access to open it without them." An agent that answers requests itself, such
+  as a read it permits, is told to stop for as long as limits narrow the
+  conversation (`AgentSession.standNarrowed`), and is not turned back to what it
+  was when they go: Allow is the person's to choose again. The self-answers an
+  adapter makes are listed in the 2026-12-07 entry above.
+- **An unplaced helper waits ten seconds, then is refused.** A helper is held to
+  its own row met with every conversation above it. One the desk cannot yet
+  place reads as `pending`: a desk tool call from it waits for its place to be
+  reported, for as long as a hold waits on its agent (ten seconds, one constant
+  for both), and is refused with "Refused: this helper is not yet placed under
+  its conversation, so the desk cannot tell what it may do. Try again in a
+  moment." if none is, never let through on a guess. An approval from it goes to
+  the person with no rule applied.
+- **Whom a conversation may ask.** The agents it may ask are what its role
+  lists, narrowed by the list in its limits (`grants/delegate.ts`). `ask_agent`
+  is withheld when that leaves nobody, and a tool that was withheld already
+  stays withheld.
+
+### Forks, restores and switching
+
+- **A fork** carries the limits of its source as a `carried` row, a restore only
+  narrows, and a switch to another agent is refused while limits are set: that
+  is the 2026-12-09 entry above. What the panel adds is that the person can
+  clear a carried copy, and that a desk tool refused by the level a fork carries
+  says how to lift it ("Clear the limits in Access to do this from this copy.").
+  A fork on an agent reached over ACP is told no list, so it reads back as asked
+  and is held by what the host decides itself.
+- **Switching to another account of the same agent asks again.** The owner
+  decided on 2026-12-10 that a conversation without limits that is moved to
+  another account of its agent does not carry a choice that lets the agent act
+  without asking (one with limits is not switched at all). The host's Allow goes
+  back to Ask me, and any choice the agent marks as widening (a bypass or yolo
+  mode, an approval policy of never, a full-access sandbox, Claude's Auto,
+  Codex's automatic and guardian reviewers) is not carried. The new account
+  starts the control on the first setting that widens nothing and that it
+  accepts: the one the agent recommends, else the one it opens on, else its
+  first ordinary choice. A control with none refuses the switch before anything
+  is created, saying why and that the original chat remains active
+  (`switch-permissions.ts`). Accepting edits is not marked, and it is what
+  Claude recommends, so it carries and is where a reset lands. Switching to a
+  different agent still needs both on ordinary settings.
+- **The mark is what the host reads.** Claude's `auto` is marked elevated, which
+  draws the Permissions chip in the warn tone, keeps it out of a switch, and
+  keeps it out of a conversation the Lead starts: the Lead's cautious start now
+  drops any saved choice its runtime marks, not only a high-risk one, so a saved
+  Auto and Codex's automatic and guardian reviewers are dropped too.
+  `OptionChoice.risk` says so, because a mark that colours and also decides
+  should not be left off a value that widens, or put on one that does not.
+
+### What the panel says
+
+The Access fold sits in the details panel under the ceiling. Its one line says
+what is limited and how it is held, "Access · Can change files in one folder ·
+Held" or "… · Asked, not held", so a limit that is only asked is never read as
+held. Opened, it shows the agent's own sentence for how it holds a list when it
+does, or the reason it can only be asked, never both. Each folder is a switch,
+and the adapter's `folderOff` sentence is said once, under the folders that are
+on. A Seat's limits, a consult's, and a helper's while it waits to be placed are
+shown and cannot be changed there, and a fork's, a Seat's, a helper's and a
+consult's say where they came from. The limits are the host's own: it lays them
+over a conversation's settings, over every re-announcement the agent makes, and
+a window cannot name them when it creates, reopens or forks a conversation. A
+person changes them through `session/grant/set`.
+
+### Not done
+
+Open:
+
+- **A conversation with no limits has no Access fold yet.** The host lays a
+  conversation's limits over its settings only where a limit stands (a stored
+  row, a Seat's, a consult's, a helper waiting to be placed), so a plain chat is
+  sent no view, the fold has nothing to open on, and a person cannot turn limits
+  on from the panel. The window-only read `session/grant` does answer for such a
+  chat, with whether it can be limited, and nothing in the app calls it yet.
+  Either the fold asks for it when it holds no view, or the host lays the "no
+  limits, can be limited" view over settings for a chat that takes limits. Until
+  one of them lands, limits are set through `session/grant/set`, and the panel
+  shows and changes the ones that exist.
+- **A narrowed Seat is asked at seating.** No call in this phase seats an agent
+  with limits of its own (the one that carries a Seat record's limits to its
+  replacement has none to carry), so this is not reached today. When one does, a
+  Codex Seat is asked unless its list equals its thread's folders, because the
+  list reaches the thread only with its next turn, and a Claude Seat is opened
+  without the guard; both read back as asked, which the unattended policy
+  refuses. The list is to be carried on the Seat's open, and a Seat's list is
+  not yet confined to its work folder.
+- **Strict tool-server configuration under a list.** A server a project names
+  `harnessdesk` is judged by its tool's name where Claude Code does not say
+  where a call came from, so one of its tools named like a tool the desk ships
+  passes the guard. Starting every limited conversation with only the servers
+  the host hands it would close that, and changes how a project's own servers
+  load, so it is the owner's call.
+- **A guard for "may change nowhere".** A list that names no folder (a person
+  switched every folder off, or limits that could not be read, which are held at
+  the narrowest there are) is only asked on both agents: both need the working
+  folder in the list, and the Claude bridge reads an empty list as none. What
+  the host decides itself, the approvals and the desk's tools, refuses every
+  write meanwhile. A guard that stops every write is later.
+- **A list set on a live Claude conversation waits.** It reads back as asked
+  until the conversation is next opened, because the guard is part of how the
+  agent is started.
+- **A set leaves a mark that stays.** Setting a folder list marks the
+  conversation as one a caller named folders for, as opening one with extra
+  folders already did, and the mark is never removed: clearing the limits does
+  not make it a conversation that can be switched to another agent again.
+- **Smaller.** The sentences that tell a person to change limits in Access are
+  said to a Seat as well, which cannot. A `session/settings` patch that names a
+  limited conversation's folders is turned away whole even when it names the
+  folders the conversation already has; it should compare the values. A reopened
+  conversation is told its stored list again without the folders being followed
+  on the disk once more. A Codex multi-agent version of "disabled" is counted as
+  one that may start helpers, so a list is never held on that model. Commands
+  the guard does not know, such as a tool search, ask where they need not.
+
+Phase B, planned and not done: a Lead grant for the workers the Lead starts
+(they keep today's start); approvers beyond the person (`parent`, and the Lead's
+scoped right); the hold on a teammate's message carrying a write scope in its
+words; shell allow-lists that only ever deny or ask; credentials and forge
+powers at the environment and server build, and `mergeAuthority`; scheduling and
+delegation hosts; the Flow YAML `grant:` object form; and carrying a grant
+across an agent switch instead of refusing it. **Flow seating has no source
+grant yet:** a Goal has no source conversation (`GoalOrigin`), so nothing writes
+a grant when a Flow seats an agent, and a Flow seat keeps the ceiling it always
+had.
+
+Rule: a conversation's limits belong to HarnessDesk, are stored by the host,
+read by one resolver, and only narrow. A conversation with none stored is not
+checked. A limit is shown as held only where the host set it on the agent and
+read the agent's own report of it back, and as asked everywhere else with the
+reason; what an agent was only told is never called held, and a command that
+asks is never called approved. A conversation its limits narrow is answered for
+by the person alone, never by a rule or by the agent itself, and a helper, a
+fork and a restore carry the limits of what they came from and add none.

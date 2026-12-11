@@ -75,6 +75,7 @@ import {
   type ApprovalDecision,
   type ApprovalId,
   type CapabilityContribution,
+  type CapabilityGrant,
   type ConfigOption,
   type ContributionKind,
   findOption,
@@ -5795,6 +5796,15 @@ export class AppStore {
       if (sessions) this.#patch({ sessions })
       const rows = this.#snapshot.historyIdentity.filter(row => members.has(sessionKey(row.runtime, row.id)))
       if (rows.length) this.#changeHistory(rows.map(row => ({ ...row, title: name })))
+    } catch (error) {
+      this.resultNotice('error', describe(error))
+    }
+  }
+
+  /** Sets or clears a conversation's limits; the host answers with what it now holds, and the window reads it from settings. */
+  async setGrant(runtime: RuntimeId, id: SessionId, grant: CapabilityGrant | null): Promise<void> {
+    try {
+      await this.transport.request('session/grant/set', { runtime, sessionId: id, grant })
     } catch (error) {
       this.resultNotice('error', describe(error))
     }

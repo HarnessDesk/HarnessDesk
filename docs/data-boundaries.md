@@ -474,6 +474,36 @@ never authorize a fresh Goal. One damaged object in an otherwise-good backup
 is refused and counted, never silently dropped from a total that then reads
 as complete.
 
+### Access limits are live state in the session database, and an agent is told only the folders
+
+The limits a person puts on a conversation (the folders it may change, a level,
+the agents it may ask) are kept by the host in two tables of the local session
+database (`sessions.sqlite`): one holds the limits stored for each conversation,
+and whether the person set them or a fork carried them; the other holds the
+conversation each helper was recorded under. A Seat's own record keeps the
+limits it was opened under, beside the rest of that record on this machine.
+They are folders and levels, never a credential. The HarnessDesk account
+service and the relay are never sent them, and no method a paired phone may
+call returns them. A window is shown a conversation's limits with its settings
+but cannot set them there: a request that names them when it creates, reopens
+or forks a conversation is refused as set by the host only, and a settings
+patch that names them leaves them as they are. A person's setting and clearing
+them is written to the local audit log.
+
+An agent is told what it needs to hold them and nothing more: the folders its
+conversation may change, when it opens, and the settings its runtime's controls
+name, such as a level's ceiling or who reviews what goes past a sandbox. The
+agents a conversation may ask, and whether the desk's own tools read only its
+folders, are decided by the host and told to no agent. The one other place they
+leave is a backup the person exports, which is the next section.
+
+**Retention:** until a person clears them or the conversation is deleted.
+Deleting one removes its limits and the places of its helpers, and leaves each
+helper the limits it held as its own; a conversation that is only removed from
+the list keeps them, as it can be opened again. A build older than the one that
+added them cannot open the session database, and says so, so there is no going
+back past it.
+
 ### A backup carries the access limits of its conversations, and a restore only narrows them
 
 A backup carries the access limits stored for each conversation (what they are,

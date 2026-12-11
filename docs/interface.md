@@ -2145,8 +2145,12 @@ pixels. A 400px reading column is protected in this order:
 - Conversation activity starts with the latest turn's patch, current plan and
   sub-agents when available. The Changes row opens that turn's patch. Plan and
   Sub-agents reveal their lists in place. Workspace and Conversation group the
-  folder, branch, agent, permissions and context usage. A nearly full context
-  window brings its reading forward.
+  folder, branch, agent, permissions and context usage. Access, under
+  Conversation, shows what the conversation is limited to (the folders it may
+  change, whether desk tools read only those, the agents it may ask) and says
+  whether the limits are held or only asked of the agent; a person turns them
+  on and off there when the conversation is theirs to change. A nearly full
+  context window brings its reading forward.
 - Open work tools have tabs scoped to the current subject. The tab strip keeps
   the selected tool visible and puts tabs that do not fit in its overflow menu.
   The add menu opens a tool, and closing a tab selects another open tool when

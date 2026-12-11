@@ -1,6 +1,6 @@
 import { RetainedComponentsCoverage } from './coverage-retained-components'
 import { LibraryChangesFixture } from './library-destination-fixture'
-import { Notice, NoticeHost, Input, Text } from '../design'
+import { Notice, NoticeHost, Input, Text, ToolSection } from '../design'
 import { libraryNoticeResults } from './notice-fixture'
 import { SettingsPreviewScope } from './settings-pages'
 import { MessageActions } from '../components/MessageActions'
@@ -8,8 +8,9 @@ import { TopBarProvider } from '../panels/top-bar'
 import { ShellHostsProvider, ShellOutlets } from '../panels/shell-hosts'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
-import { runtimeId, type FlowPreview, type UsageReport } from '@harnessdesk/protocol'
+import { NO_LIMITS, runtimeId, type FlowPreview, type GrantView, type RuntimeInfo, type Session, type UsageReport } from '@harnessdesk/protocol'
 
+import { AccessFold } from '../components/AccessFold'
 import { AgentPageSections, FieldEditDialog, PreferFieldDialog } from '../components/AgentFields'
 import { HandoffSheet, ModeControl, MoreControl, PermissionControl } from '../components/ComposerControls'
 import { FlowStart } from '../components/FlowStart'
@@ -29,7 +30,7 @@ import { UncommittedFiles, WorktreeProblem } from '../components/WorktreeAlerts'
 import { Boundary } from './boundary'
 import { SessionWorktreesCoverage } from './frames-session-worktrees'
 import { Dial, Frame } from './main'
-import { libraryColumnsFor, LIBRARY, PREVIEW_AGENTS, PREVIEW_ROOM, PREVIEW_SESSION_KEY, previewStore, store } from './harness'
+import { libraryColumnsFor, LIBRARY, PREVIEW_AGENTS, PREVIEW_ROOM, PREVIEW_SESSION_KEY, previewPrimaryRuntime, previewStore, store } from './harness'
 import { PREVIEW_ROOT, previewUsage } from './sidebar-fixture'
 import { GEMINI_UNTRUSTED_PREVIEW, REVIEWER_REASONS_PREVIEW } from './flow-fixture'
 import { ShellProvider } from '../panels/views'
@@ -60,6 +61,32 @@ const waitingStore = previewStore({
     turns: [...active.turns, { status: 'inProgress', items: [{ id: 'coverage-held', type: 'command', status: 'inProgress', command: 'curl -s https://example.com', startedAt: Date.now() - 8_000, actions: [] }] }],
   } as never]]),
   approvals: [{ key: PREVIEW_SESSION_KEY, approval: { id: 'coverage-held-approval', sessionId: active.id, itemId: 'coverage-held', requestedAt: Date.now(), type: 'permission', summary: 'curl -s https://example.com', options: [] } }] as never,
+})
+/**
+ * The Access fold as the details panel keeps it, in three of the states a conversation can be in: limits the agent is proved to hold,
+ * limits only asked of it, and a seat's, which a person is shown and may not change. What turning a folder off does is the runtime's
+ * own sentence (`grantControls`), as it is on the desk, so the fold never names a runtime.
+ */
+const accessRuntime = {
+  ...previewPrimaryRuntime(),
+  grantControls: { write: {
+    settings: [],
+    how: 'Workspace sandbox limited to these folders; anything past it asks you',
+    includesCwd: true,
+    folderOff: 'Turning this off removes this folder for this agent.',
+  } },
+} as RuntimeInfo
+const accessGrant = { ...NO_LIMITS, write: [active.cwd], delegate: [runtimeId('claude')] }
+const accessViews: readonly (readonly [string, GrantView])[] = [
+  ['Limits held', { grant: accessGrant, source: 'person', editable: true, pending: false,
+    dims: { write: { hold: 'held', how: 'Workspace sandbox limited to these folders; anything past it asks you', why: null, temporary: true } } }],
+  ['Limits only asked', { grant: accessGrant, source: 'person', editable: true, pending: false,
+    dims: { write: { hold: 'asked', how: null, why: 'A permission profile is active, and this agent does not report which folders it may change under one.' } } }],
+  ['A seat\'s limits', { grant: accessGrant, source: 'seat', editable: false, pending: false, dims: {} }],
+]
+const accessSession = (view: GrantView): Session => ({
+  ...active,
+  settings: { ...active.settings, cwd: active.cwd, model: active.settings?.model ?? 'model-a', grant: view },
 })
 const noticeBase = store.getSnapshot()
 const noticeWorkbench = (() => {
@@ -298,6 +325,11 @@ export const CoverageFrames = () => {
       </Frame>
       <Frame id="coverage-composer-controls" title="Composer — permission, mode and more controls">
         <div className="flex items-center gap-2 p-4"><PermissionControl /><ModeControl /><MoreControl /></div>
+      </Frame>
+      <Frame id="coverage-access-fold" title="Details — what a conversation may change: held, only asked, and a seat's">
+        <div data-testid="access-fold-rail" className="flex flex-col gap-3 p-4" style={{ width: 'var(--hd-info-card-width)' }}>
+          {accessViews.map(([label, view]) => <ToolSection key={label} label={label}><AccessFold session={accessSession(view)} runtime={accessRuntime} /></ToolSection>)}
+        </div>
       </Frame>
       <Frame id="coverage-goal-flow" title="Goal — choose a flow">
         <div className="p-4"><FlowStart root={PREVIEW_ROOT} disabled={false} onChange={() => {}} /></div>

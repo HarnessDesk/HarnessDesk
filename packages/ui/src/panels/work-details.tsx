@@ -18,6 +18,7 @@ import { rollupOf, rollupWords } from '../lib/subagent-flow'
 import { sessionPlan, todoState } from '../lib/todos'
 import { worktreeBranch } from '../lib/worktree-branch'
 import { sanitizeText } from '../lib/sanitize'
+import { AccessFold } from '../components/AccessFold'
 import { AgentsView, TrajectoryCard } from '../components/Details'
 import { useChildren } from '../components/SubagentFlow'
 import { SeatRecordBlock } from '../components/SeatRecordBlock'
@@ -119,6 +120,7 @@ export const ConversationDetails = ({ session, placeAction, onChooseProject }: {
       {shown && <ToolFold icon={<ShieldIcon />} title={ceilingDetail} label={`${ceilingWords(shown.ceiling.level)} · ${shown.ceiling.hold === 'held' ? 'Held' : 'Asked, not held'}`}>
         <ToolProse>{ceilingDetail}</ToolProse>
       </ToolFold>}
+      {session && <AccessFold session={session} runtime={reportedRuntime} />}
       {context && context.fill?.tone !== 'bad' && <ToolFold icon={<UsageIcon />} label="Context" value={contextValue}>{contextDetails}</ToolFold>}
       <Slot name="session.header" />
     </ToolSection>
