@@ -7880,3 +7880,13 @@ Rejected: opening a temporary file in the app (which file type, and a file left 
 ## A push carries how many things wait — 2026-12-10
 
 *Blind review of the phone, round 28.* An approval waiting did not badge the phone's icon: the app counts for itself only while it runs. `PushPlaintext.waiting` is the number of Inbox items waiting on the person as the push is sent. It is optional, so an older desk sends none and an older phone ignores it. The count goes down only with the next push or when the app opens; the desk sends no push for an item that stopped waiting.
+
+## The warning mark on a phone's approval is narrower than the one-tap rule — 2026-12-10
+
+*Blind review of the phone, round 28.* The card's warning mark followed `highRisk`, which is true for anything the allow-list does not name: `sleep 20`, the project's own build. A mark on every such card marks nothing. `PhoneWorkTurn` approvals now carry `caution` beside `highRisk`. `highRisk` decides the one-tap rule exactly as before. `caution` (`commandNeedsCaution`) is true for a command the desk cannot read word for word, one that deletes, reaches the network, changes permissions or processes, or runs whatever it is handed, and any word naming a place outside the project or a file that usually holds a secret; and for every request that is not a plain command and needs the closer look (typed input, a write outside the project or a deletion, a change of what the agent may do). It is never true where `highRisk` is false, and a phone older than the field marks by `highRisk`.
+
+**Rule:** the mark never loosens what may be allowed. It only says which of the cards that need the closer look are the ones to read twice.
+
+## A phone is told whether a notification can reach it — 2026-12-10
+
+*Blind review of the phone, round 28.* The phone's Notifications page promised to say when something waits on the person. The desk sends a notification only through the HarnessDesk account service: with the desk signed in, **Reachable from your phone** on, the phone linked by that account, and a key from the phone to seal it with (`PhonePushSender#targets`). A phone paired on the local network with no account hears what waits only while its app is open and connected; closed, nothing reaches it. That is how the link is built (the account service is the only thing that can wake a closed app), not a fault to patch here, so the desk states it: `phone/alerts/read` answers the phone that asks with `whileClosed`, the first `reason` it is false, and one sentence saying what to do (`PHONE_ALERTS_SAID`). No new transport was added.

@@ -7493,6 +7493,7 @@ export class Host {
         deny: id => this.#requirePhoneLink().deny(id),
         revoke: device => this.#requirePhoneLink().revoke(device),
         setTiers: (device, tiers) => this.#requirePhoneLink().setTiers(device, tiers),
+        alerts: device => this.#requirePhoneLink().alerts(device),
       },
       phoneWorkspace: this.#phoneWorkspaceView(),
       phoneWork: this.#phoneWorkView(),

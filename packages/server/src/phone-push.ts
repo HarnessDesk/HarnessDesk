@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { PushPlaintext } from '@harnessdesk/contract'
 import { fromB64u, sealPushJson } from '@harnessdesk/crypto'
-import type { AgentEvent, Approval, HarnessDeskAccountStatus, LeadInbox, LeadInboxItem } from '@harnessdesk/protocol'
+import type { AgentEvent, Approval, HarnessDeskAccountStatus, LeadInbox, LeadInboxItem, PhoneAlertsReason } from '@harnessdesk/protocol'
 import type { Device } from '@harnessdesk/phone-link'
 import { accountRefusalStatus, type PhonePushStatus, type SealedPhonePush } from './harnessdesk-account.js'
 import { scrub } from './phone-redact.js'
@@ -193,6 +193,21 @@ export class PhonePushSender {
   #stillPaired(device: Device): boolean {
     return this.#options.devices().some(one => one.id === device.id && one.pushKey === device.pushKey && one.kid === device.kid
       && one.tiers.includes('read'))
+  }
+
+  /**
+   * Whether a push can reach this phone, by the same facts `#targets` sends by, and the first reason it cannot. A
+   * push is the only thing that reaches a phone whose app is closed.
+   */
+  async reach(deviceId: string): Promise<PhoneAlertsReason | null> {
+    let status: HarnessDeskAccountStatus
+    try { status = await this.#options.account.status() } catch { return 'no-account' }
+    if (status.status !== 'signedIn') return 'no-account'
+    if (!status.desk.reachable) return 'not-reachable'
+    const device = this.#options.devices().find(one => one.id === deviceId)
+    if (!device || !device.tiers.includes('read')) return 'no-read'
+    if (!status.phones.some(phone => phone.deviceId === deviceId)) return 'not-linked'
+    return typeof device.pushKey === 'string' && device.pushKey.length > 0 && Number.isInteger(device.kid) && device.kid >= 1 ? null : 'no-push-key'
   }
 
   async #targets(): Promise<Device[]> {

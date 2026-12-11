@@ -57,7 +57,7 @@ const desk = async () => {
   } as never)
   let attached: PhoneLinkControl | null = null
   const ctx = {
-    phone: { state: () => attached?.state() ?? phoneLinkOff, pairing: () => attached!.pairing(), allow: (...a: never[]) => (attached!.allow as any)(...a),
+    phone: { alerts: (device: string) => attached!.alerts(device), state: () => attached?.state() ?? phoneLinkOff, pairing: () => attached!.pairing(), allow: (...a: never[]) => (attached!.allow as any)(...a),
       deny: (id: string) => attached!.deny(id), revoke: (d: string) => attached!.revoke(d), setTiers: (d: string, tiers: never) => attached!.setTiers(d, tiers) },
     screen: {
       state: async (p: unknown) => { screenCalls.push({ method: 'state', params: p }); return { enabled: true, available: true, permissions: { screenRecording: true, accessibility: true }, allowed: true, session: null } },
@@ -604,6 +604,21 @@ test('a screen call past a bound is refused as badInput, and the refusal never r
     const fine = await phone.request('screen/input', { stream: 7, events: [{ k: 'text', text: secret }] })
     assert.equal(fine.ok, true, JSON.stringify(fine))
     assert.equal(s.screenCalls.at(-1)!.method, 'input')
+    phone.close()
+  } finally { await s.done() }
+})
+
+// Blind review, round 28: the phone's Notifications page promised alerts where none could arrive.
+test('a paired phone with no account is told that nothing reaches it while its app is closed, in the desk’s own words', async () => {
+  const s = await rig()
+  try {
+    assert.equal(PHONE_POLICY.methods['phone/alerts/read'], 'read')
+    const phone = await s.pair()
+    // The link names the caller: whatever the phone says about itself, the answer is about the phone that asked.
+    const answer = await phone.request('phone/alerts/read', { phone: 'someone-else', device: { id: 'phone:spoofed', label: 'Spoofed' } })
+    assert.equal(answer.ok, true, JSON.stringify(answer))
+    assert.deepEqual([answer.result.whileClosed, answer.result.reason], [false, 'no-account'])
+    assert.match(answer.result.said, /only while the app is open\. For notifications while it is closed, sign in to a HarnessDesk account/)
     phone.close()
   } finally { await s.done() }
 })

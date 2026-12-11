@@ -13,6 +13,7 @@ import type { Logger } from './log.js'
 import { PhonePushSender } from './phone-push.js'
 import type { PhoneScreenLink } from './phone-screen.js'
 import { phoneAutonomy, WorkspaceFeed } from './phone-work.js'
+import { phoneAlertsOf } from '@harnessdesk/protocol'
 
 /** What the wire methods under `phone/` reach: the window decides, the service obeys. */
 export interface PhoneLinkControl {
@@ -23,6 +24,8 @@ export interface PhoneLinkControl {
   revoke(device: string): Promise<PhoneLinkState>
   /** A paired phone's tiers, from the window: how Use apps grants or takes back `screen`. */
   setTiers(device: string, tiers: readonly PhoneTier[]): Promise<PhoneLinkState>
+  /** Whether a notification can reach this paired phone while its app is closed, and why not (`phone/alerts/read`). */
+  alerts(device: string): Promise<import('@harnessdesk/protocol').PhoneAlerts>
   onChange(listener: () => void): () => void
   /** What this computer's apps on a phone reach through the link: the phone, its media lane, the `screen` topic. */
   readonly screen: PhoneScreenLink
@@ -119,6 +122,8 @@ export const PHONE_POLICY: PhonePolicy = {
     'screen/stop': 'screen',
     // Disconnect on the phone: it removes itself from this desk, and only itself (the link names the caller).
     'phone/unpair': 'read',
+    // Whether a notification can reach this phone while its app is closed: a fact about the phone that asks.
+    'phone/alerts/read': 'read',
   },
   // `screenState` carries no state, only that `screen/state` may read differently now (a desk switch, a grant, a lock,
   // or a phone's own Use apps): read-tier, so a phone not yet allowed hears the change that allows it.
@@ -200,7 +205,7 @@ const PHONE_DEVICE_METHODS = new Set([
   'lead/presence/read', 'lead/presence/dismiss', 'lead/thread/send', 'lead/settings/decide',
   // The screen session belongs to the phone that started it, so every screen call says which phone is asking.
   // Disconnect names the phone that asks, so a phone can never remove another.
-  'phone/unpair',
+  'phone/unpair', 'phone/alerts/read',
   'screen/state', 'screen/windows', 'screen/apps', 'screen/icons', 'screen/start', 'screen/viewport', 'screen/input', 'screen/keyframe', 'screen/stats', 'screen/stop',
 ])
 const phoneDeviceRef = (device: Device) => ({
@@ -269,7 +274,7 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
       if (params !== undefined && params !== null && (typeof params !== 'object' || Array.isArray(params)))
         throw new PhoneCallError(method.startsWith('screen/') ? 'badInput' : 'badRequest', 'The request is not valid.')
       // Removing a phone goes by the id the desk holds, never the shown one, which is cleaned and cut to fit.
-      params = { ...(params ?? {}), device: phoneDeviceRef(device), ...(method === 'phone/unpair' ? { phone: device.id } : {}) }
+      params = { ...(params ?? {}), device: phoneDeviceRef(device), ...(method === 'phone/unpair' || method === 'phone/alerts/read' ? { phone: device.id } : {}) }
     }
     try { parsed = parseClientMessage({ id: 0, method, params: params ?? {} }) } catch (error) {
       // The screen's contract names its own refusal, and never echoes what was sent: input can carry a password.
@@ -446,6 +451,8 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
       if (before !== tiers.includes('screen')) service.publish('screenState', { v: 1 })
       return state()
     }),
+    // Without an account no push is ever sent: the sender does not exist.
+    alerts: async device => phoneAlertsOf(push ? await push.reach(device) : 'no-account'),
     onChange: listener => {
       listeners.add(listener)
       const off = service.onChange(() => listener())

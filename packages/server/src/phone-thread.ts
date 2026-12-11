@@ -326,6 +326,43 @@ export const isLowRiskCommand = (command: string, cwd: string | null | undefined
   return commands !== null && commands.every(words => isLowRiskPlain(words, cwd))
 }
 
+/** Programs that delete, reach the network, change who may do what, or run whatever they are handed. */
+const CAUTION_PROGRAMS = new Set([
+  'rm', 'rmdir', 'unlink', 'shred', 'srm', 'trash', 'dd', 'mkfs', 'diskutil', 'truncate',
+  'curl', 'wget', 'ssh', 'scp', 'sftp', 'rsync', 'nc', 'ncat', 'netcat', 'telnet', 'ftp',
+  'sudo', 'su', 'doas', 'chmod', 'chown', 'chgrp', 'kill', 'killall', 'pkill', 'launchctl', 'defaults', 'security', 'osascript', 'open', 'crontab',
+  'sh', 'bash', 'zsh', 'fish', 'eval', 'exec', 'source', '.', 'xargs', 'env', 'nohup',
+  'docker', 'kubectl', 'gh', 'aws', 'gcloud', 'az', 'terraform', 'brew', 'npx', 'pipx',
+])
+/** What a version-control command does beyond reading: discards work, rewrites it, or talks to a remote. */
+const CAUTION_GIT = new Set(['push', 'pull', 'fetch', 'clone', 'remote', 'submodule', 'clean', 'reset', 'restore', 'checkout', 'rebase', 'filter-branch', 'config', 'stash', 'gc'])
+/** What a package tool does beyond running the project's own scripts: fetches code, or publishes it. */
+const CAUTION_PACKAGES = new Set(['install', 'i', 'ci', 'add', 'remove', 'rm', 'uninstall', 'update', 'up', 'upgrade', 'publish', 'dlx', 'exec', 'create', 'link', 'login', 'get'])
+const PACKAGE_TOOLS = new Set(['npm', 'pnpm', 'yarn', 'bun', 'pip', 'pip3', 'gem', 'cargo', 'go', 'uv', 'poetry'])
+
+/**
+ * Whether a command earns the warning mark, which is narrower than "cannot be allowed with one tap". The one-tap
+ * rule is an allow-list: `sleep 20` is not on it, and neither is the project's own build, yet neither is a reason
+ * to warn anyone. A warning on every such card is a warning nobody reads. The mark is for what a person should look
+ * at twice: a command the rule cannot read word for word (a redirect, a substitution, a variable, a background
+ * job), one that deletes, reaches the network, changes permissions or processes, or runs whatever it is handed, and
+ * any word that names a place outside the project or a file that usually holds a secret. It never loosens the
+ * allow rule: a command without the mark is still allowed only once, behind the phone's own check.
+ */
+export const commandNeedsCaution = (command: string, cwd: string | null | undefined): boolean => {
+  const script = unwrapPhoneCommand(command, true)
+  const commands = script === null ? null : plainCommands(script.trim())
+  if (commands === null) return true
+  return commands.some(([program = '', ...given]) => {
+    const name = program.split('/').at(-1) ?? program
+    if (program.includes('/') && !staysPut(program, cwd)) return true
+    if (CAUTION_PROGRAMS.has(name)) return true
+    if (name === 'git') return CAUTION_GIT.has(given.find(word => !word.startsWith('-')) ?? '')
+    if (PACKAGE_TOOLS.has(name) && CAUTION_PACKAGES.has(given.find(word => !word.startsWith('-')) ?? '')) return true
+    return given.some(word => !staysPut(word, cwd))
+  })
+}
+
 const isLowRiskPlain = (words: readonly string[], cwd: string | null | undefined): boolean => {
   const [program = '', ...given] = words
   if (given.length === 1 && Object.hasOwn(VERSION_QUERIES, program) && VERSION_QUERIES[program]!.includes(given[0]!)) return true
@@ -424,12 +461,16 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
     highRisk = true
     why = 'Extra permissions need review on the desk.'
   }
+  // The warning mark: every request that is not a plain command keeps it whenever it needs the closer look (typed
+  // input, a write outside the project or over a secret, a deletion, a change of what the agent may do). A command
+  // keeps it only for what `commandNeedsCaution` names.
+  const caution = highRisk && (approval.type !== 'command' || approval.kind === 'stdin' || !readable || !!approval.extraGrants?.length || commandNeedsCaution(approval.command, approval.cwd))
 
   return {
     readable,
     options: { ...(once ? { once } : {}), ...(session ? { session } : {}), ...(deny ? { deny } : {}) },
     turn: {
-      type: 'approval', id: String(approval.id), title, who: context.seat, command, why, highRisk, state,
+      type: 'approval', id: String(approval.id), title, who: context.seat, command, why, highRisk, caution, state,
       ...(files?.length ? { files } : {}),
       ...(Number.isFinite(approval.requestedAt) ? { requestedAt: approval.requestedAt } : {}),
       // Offered only where it is safe and the desk has the option: never for a high risk request.

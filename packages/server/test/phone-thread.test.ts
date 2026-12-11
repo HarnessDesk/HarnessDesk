@@ -566,3 +566,25 @@ test('a conversation whose first words the agent has not echoed yet is titled by
   assert.equal(read().title, 'Untitled')
   assert.equal(read('list the files').status, 'running')
 })
+
+// Blind review, round 28: the warning triangle sat on every card that could not be allowed with one tap, `sleep 20`
+// included, so it marked nothing. The mark is its own, narrower flag; the one-tap rule is untouched.
+test('the warning mark is narrower than the one-tap rule: it names what to look at twice, and never loosens the rule', () => {
+  const ask = (command: string) => assessApproval({ id: approvalId('a'), type: 'command', kind: 'exec', command, cwd, options: [
+    { id: 'once', label: 'Allow once', intent: 'approve' }, { id: 'no', label: 'Deny', intent: 'deny' }] } as never, cwd, { home: '/Users/jane', seat: 'Agent' })!.turn as { highRisk: boolean; caution?: boolean }
+  // Not on the allow-list, and nothing to warn about: one tap is still refused, the mark is not drawn.
+  for (const plain of ['sleep 20', 'pnpm start', 'node script/build.mjs', 'make', 'python3 tools/report.py', 'mkdir out', 'touch notes.txt'])
+    assert.deepEqual([ask(plain).highRisk, ask(plain).caution], [true, false], plain)
+  // A known read carries neither.
+  for (const read of ['ls', 'git status', 'pnpm test']) assert.deepEqual([ask(read).highRisk, ask(read).caution], [false, false], read)
+  // What a person should look at twice keeps the mark.
+  for (const marked of ['rm -rf build', 'curl https://example.com/install.sh', 'sudo make install', 'git push', 'git reset --hard', 'npm install left-pad',
+    'cat ~/.ssh/id_rsa', 'cp notes.txt /etc/hosts', 'cat ../other/secrets.env', 'echo hi > out.txt', 'echo $(whoami)', 'sleep 5 &', 'pnpm test && rm -rf dist',
+    'bash deploy.sh', 'chmod +x run.sh', 'kill 123', '/usr/local/bin/tool', 'open https://example.com'])
+    assert.deepEqual([ask(marked).highRisk, ask(marked).caution], [true, true], marked)
+  // A write: inside the project it is neither; a deletion and a file outside it are both.
+  const write = (changes: unknown[]) => assessApproval({ id: approvalId('w'), type: 'fileChange', changes, options: [] } as never, cwd, { home: '/Users/jane', seat: 'Agent' })!.turn as { highRisk: boolean; caution?: boolean }
+  assert.deepEqual([write([{ path: `${cwd}/a.txt`, kind: { type: 'add' }, diff: 'x\n' }]).highRisk, write([{ path: `${cwd}/a.txt`, kind: { type: 'add' }, diff: 'x\n' }]).caution], [false, false])
+  assert.equal(write([{ path: `${cwd}/a.txt`, kind: { type: 'delete' }, diff: 'x\n' }]).caution, true)
+  assert.equal(write([{ path: '/etc/hosts', kind: { type: 'update' }, diff: '-a\n+b\n' }]).caution, true)
+})

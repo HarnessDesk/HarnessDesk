@@ -241,6 +241,8 @@ the same identity and pairings. Account sign-out and deletion do not remove this
 separate registry or change the Mobile choice. Relay access retains its own
 account sign-in and Reachable requirements.
 
+A phone can also ask whether a notification can reach it while its app is closed (`phone/alerts/read`, read tier, named with the calling phone the same way). The answer is a yes or no, one of five reasons (no account on the computer, Reachable off, the phone not linked by that account, no key from the phone to seal with, no read access) and one sentence; it carries no account name, address or token.
+
 ### Optional phone use of this computer's apps
 
 Off until Settings › Mobile › **Use this computer's apps from a phone** is

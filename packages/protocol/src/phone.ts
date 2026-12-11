@@ -175,6 +175,42 @@ export interface PhoneTeamsList {
 
 export type PhoneRange = 'today' | '7d' | '30d'
 
+/**
+ * Why a notification cannot reach this phone while its app is closed. `no-account`: the computer is not signed in to
+ * a HarnessDesk account, and a notification travels only through one. `not-reachable`: it is signed in, with
+ * Reachable from your phone off. `not-linked`: this phone is not signed in to the same account. `no-push-key`: the
+ * phone has not given this computer a key to seal notifications with (notifications not allowed on the phone, or the
+ * app not opened since they were). `no-read`: this phone is not allowed to read this computer's work.
+ */
+export type PhoneAlertsReason = 'no-account' | 'not-reachable' | 'not-linked' | 'no-push-key' | 'no-read'
+export const PHONE_ALERTS_REASONS = ['no-account', 'not-reachable', 'not-linked', 'no-push-key', 'no-read'] as const satisfies readonly PhoneAlertsReason[]
+
+/**
+ * `phone/alerts/read`: whether this computer can alert this phone, and by which way. While the app is open and
+ * connected the phone hears what waits on the person from the desk directly, with or without an account. While the
+ * app is closed only a notification can reach it, and the desk sends one only through the HarnessDesk account, to a
+ * phone that account links to this desk. A phone that promises "hear when something waits on you" reads this first.
+ */
+export interface PhoneAlerts {
+  /** Whether a notification can reach this phone while its app is closed. */
+  readonly whileClosed: boolean
+  /** Why not; left out when `whileClosed` is true. */
+  readonly reason?: PhoneAlertsReason
+  /** The same in one sentence, for the phone to show as given. */
+  readonly said: string
+}
+export const PHONE_ALERTS_SAID: Readonly<Record<PhoneAlertsReason | 'yes', string>> = {
+  yes: 'This computer can notify this phone when something waits on you, with the app open or closed.',
+  'no-account': 'This computer can tell this phone that something waits on you only while the app is open. For notifications while it is closed, sign in to a HarnessDesk account on the computer and on this phone.',
+  'not-reachable': 'This computer can tell this phone that something waits on you only while the app is open. For notifications while it is closed, turn on Reachable from your phone in Settings › Account on the computer.',
+  'not-linked': 'This computer can tell this phone that something waits on you only while the app is open. For notifications while it is closed, sign in on this phone with the account the computer uses.',
+  'no-push-key': 'This computer can tell this phone that something waits on you only while the app is open. For notifications while it is closed, allow notifications for the app on this phone, then open it once.',
+  'no-read': 'This phone is not allowed to see this computer’s work, so the computer sends it no notifications.',
+}
+/** The answer for one reason, or for none. */
+export const phoneAlertsOf = (reason: PhoneAlertsReason | null): PhoneAlerts =>
+  reason === null ? { whileClosed: true, said: PHONE_ALERTS_SAID.yes } : { whileClosed: false, reason, said: PHONE_ALERTS_SAID[reason] }
+
 export interface PhoneSeatUsage {
   /** The agent's presentation name, with a number when one agent is signed in more than once. Never an account. */
   readonly label: string
@@ -723,6 +759,14 @@ export type PhoneWorkTurn =
       readonly command: string
       readonly why: string
       readonly highRisk: boolean
+      /**
+       * Whether the card carries the warning mark. `highRisk` decides what may be allowed with one tap and is true
+       * for anything that is not a known read; the mark is narrower: a command the desk cannot read word for word,
+       * one that deletes, reaches the network, changes permissions or runs what it is handed, a write outside the
+       * project or over a file that holds a secret, typed input, a change of what the agent may do. Never true
+       * where `highRisk` is false. Left out by a desk older than this field: a phone then marks by `highRisk`.
+       */
+      readonly caution?: boolean
       readonly state: PhoneApprovalState
       /** The desk's own words for allowing until the session ends; present only where the approval offers that. */
       readonly sessionGrant?: string

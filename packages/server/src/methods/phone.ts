@@ -17,6 +17,11 @@ export const phoneMethods = {
     if (after.devices.some(device => device.id === id)) throw Object.assign(new Error('This phone could not be removed from this computer.'), { wireCode: 'badInput' })
     return {}
   },
+  // A phone asks whether a notification can reach it while its app is closed; the link names the caller.
+  'phone/alerts/read': async (ctx, params) => {
+    if (!params.device || !params.phone) throw Object.assign(new Error('Only a paired phone can ask this.'), { wireCode: 'badInput' })
+    return ctx.phone.alerts(params.phone)
+  },
   // The window only: Use apps on a phone's row grants or takes back the `screen` tier.
   'phone/device/update': (ctx, params) => ctx.phone.setTiers(params.device, params.tiers),
   'phone/sessions/list': (ctx, params) => ctx.phoneWorkspace.sessionsList(params),
