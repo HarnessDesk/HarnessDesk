@@ -195,6 +195,14 @@ test('a link inside the list that leads outside it, or nowhere, or round in a ci
   assert.equal(decide(join(w, 'src', 'not-yet', 'deep', 'x.txt')), undefined, 'a file that does not exist yet is judged by the folder it will be made in')
 })
 
+test('the parts of a path that are not made yet keep their order: a folder of the list that is gone is still judged by the name it had', async () => {
+  const { w } = await roots()
+  const gone = join(w, 'gone')
+  const decide = (path: string) => writeRootsDecision('Write', { file_path: path }, [gone], w)?.permissionDecision
+  assert.equal(decide(join(gone, 'deep', 'x.txt')), undefined, 'a file made in a folder of the list that is not there now is inside it')
+  assert.equal(decide(join(w, 'deep', 'gone')), 'deny', 'a folder of that name further down the path is not that folder')
+})
+
 test('a file system that fails while a path is being placed leaves the edit refused, not thrown', async (t) => {
   const { w } = await roots()
   const inside = join(w, 'src', 'a.ts')
