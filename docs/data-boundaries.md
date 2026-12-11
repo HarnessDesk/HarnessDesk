@@ -253,7 +253,7 @@ settings operation, and the helper never prompts. No remote endpoint is added.
 
 A phone with Use apps receives the open windows (app name, bundle id, title,
 size, whether frontmost or full screen) and the installed and running apps
-(name and bundle id), with 64×64 icons on request — never those of the apps
+(name and bundle id), with 64×64 icons on request (of the windows' apps with the list, and of up to 64 named apps a call through `screen/icons`) — never those of the apps
 computer use blocks outright, HarnessDesk included. During a session it receives one app window's picture as H.264
 frames, sealed in the paired phone's existing end-to-end session (plaintext
 kind `0x02`), over the local network or the account relay, which sees only
@@ -707,8 +707,9 @@ The desk name is one local preference (`accountDeskName`) shared by account disc
 
 The sealed push is AES-GCM under that phone's own push key, bound to its device id and key number, and at most
 2,048 bytes before sealing. Inside it is the contract's `PushPlaintext` (`packages/contract/src/api.ts`):
-`{"v":1,"id","ts","kind":"needs-you","title","body","deep"}`, where `id` names the push and `ts` is when it was made in
-seconds. The title is the
+`{"v":1,"id","ts","kind":"needs-you","title","body","deep","waiting"}`, where `id` names the push and `ts` is when it was made in
+seconds. `waiting` is a count and nothing else: how many Inbox items wait on the person as the push is sent, for the
+number on the app's icon (optional, 0 to 9999; a phone older than the field ignores it). The title is the
 conversation's or Team's name, or the Lead's name for the Lead and its questions (at most 80 characters); the body is
 one line (at most 120 characters) saying what it waits on: the Lead's question, how many things the Lead waits on, or
 for a conversation the request of its newest open approval (the command, scrubbed as the phone's transcript is; a

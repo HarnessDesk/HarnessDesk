@@ -7091,8 +7091,9 @@ past their expiry, so a used code still reads as used ten minutes later. Expiry
 needs no word from the host: the page holds the code's `expiresAt` and drops it
 on time.
 
-The link the code carries is offered as a copy, not printed: it is long, opaque
-and secret-bearing, and its use is a paste on the phone.
+The link the code carries was first offered as a copy only, not printed. That
+was reversed on 2026-12-10 (see "The pairing link is shown as text"): the link
+is now on the page while its code is live.
 
 Rule: the window shows a pairing code only while the host has not listed it as
 used and its `expiresAt` has not passed.
@@ -7827,3 +7828,53 @@ The rule (`isLowRiskCommand` in `packages/server/src/phone-thread.ts`) is an all
 Two limits are accepted. A link that already sits inside the project and points outside it is followed like any other path in the project, and a git read honours what the project's own git configuration sets up. Putting either in place takes a command that itself needs the closer look, so the person was asked then. Test runners and the project's scripts run the project's code by design: allowing `pnpm test` trusts the project, as opening it did.
 
 Rejected: judging the wrapper's name, or a joined line as one unit, which sent everything to the closer look until nobody read the warning; and a list of forms to refuse, which is only as complete as the forms someone thought of.
+
+## A message handed to the agent is running, and names its conversation — 2026-12-10
+
+*Blind review of the phone, round 28.* A phone read **Nothing running** and **Untitled** for a conversation the desk was already working on. Both came from waiting for the agent: a conversation counted as running only from the agent's `turn/started`, and was named only once the agent had echoed the first message. Measured on a desk with a real agent, the row was Untitled and done for 0.3 s after the start and Untitled for 1.5 s more; with a slow agent start it was seconds.
+
+A message the host has handed to the agent is work from that moment (`#sendingNow`, which already kept the queue from sending a second one). The phone's live sessions and its thread count it as running. A conversation with no title, no opening and no message yet is named by the person's first words when they are sent (`#nameByOpening` writes the index row's opening, by the rule every list names a conversation with), and the phone's thread falls back to that opening.
+
+A running turn's fold is timed by the turn so far, by the rule a finished turn already used, and carries `running: true` (`PhoneWorkTurn`), so a phone says work is under way instead of "Worked for 8s" beside Stop.
+
+**Rule:** what the person started is shown as started. Nothing a surface says about a conversation waits for the agent to say it back.
+
+## A stop, a failed request and an answered card stay where they happened — 2026-12-10
+
+*Blind review of the phone, round 28.* In the Lead's conversation **Stopped** and a failed request's line were drawn from the thread's present state, on the desk and the phone alike, so each vanished with the next message or Resume. A kept note's card was removed and a **Kept** line appended at the end, under whatever had been said since.
+
+The journal is append-only and already has a host line (`receipt`, a `system` message both surfaces draw). Just before an admitted message or Resume moves the thread on, the window writes the line the thread stands on as a receipt (`LeadWindow#keepStanding`: the stop's reason, or the first sentence of the failure, which states the fact without the way out). It is written lazily, not when the stop happens, because while the stop is the latest thing both surfaces already draw it, with its way out; a second line then would say it twice. It is written only once nothing can still refuse the message, so a refused message writes nothing.
+
+A receipt that answers a proposal carries the journal position the proposal was made at (`receipt.after`, kept on the message as `under`). The projection places the line under the reply the card sat under, by the rule both surfaces place the card with, giving it that reply's revision; `under` is not sent. No surface changes: a phone already draws `system` lines in order of revision.
+
+Not covered: a failure the Lead recovers from with no person step (a wake that retries) leaves no line.
+
+Rejected: writing the line when the stop happens and teaching each surface to hide its live line (two surfaces, and an older phone would show both); a new message role (an older phone drops what it does not know).
+
+## An empty credit cap is explained by the desk — 2026-12-10
+
+*Blind review of the phone, round 28.* A phone showed **Ready** and **48% left** over **Monthly credits · 0% left**, and wrote its own sentence for why. The standing was right: a cap on spend past the plan (`beyondPlan`) stops nothing while a plan window has room (`idleCap`, #2564). What was missing was the desk saying so.
+
+`usageLaneNote` (protocol) is the one sentence for a window whose figure alone would mislead: extra credit that is empty, in use or waiting its turn, and a model-scoped window that is used up while others work. The phone's allowance carries `window` (the name of the window that decided the standing), and each lane `deciding`, `extra` and `note`. A phone shows the note as given.
+
+**Rule:** a reassuring word and an exhausted window never sit together without the desk's own sentence between them.
+
+## The pairing link is shown as text — 2026-12-10
+
+*Blind review of the phone, round 28.* The link was offered as a copy only, on the reasoning that it is long, opaque and carries the code's secret. A copy that did not reach the phone then left no way to carry the link there, and the reviewer decoded the code's picture by hand. The picture beside it already shows the same secret to anyone who can see the page, so printing the text adds nothing to what the page gives away; it is on the page only while the code is live. It is drawn as code text that one click selects whole.
+
+Copy uses the clipboard API and, when that refuses (a window that does not hold the keyboard), the copy command on a selection, so **Copied** is said only when one of them took the text. The **A device tried to connect** notice can be closed; it stays closed until a newer attempt.
+
+## A phone's list of apps and windows leaves file panels out — 2026-12-10
+
+*Blind review of the phone, round 28.* Opening TextEdit from the phone showed its Open panel: the app was running with no document, and the panel was its only window. The phone got a list of the person's folders where it asked for an app. The same review could not find Calculator: the apps list read `/Applications` and `~/Applications`, and the apps macOS ships are in `/System/Applications`.
+
+A file panel is never where a session starts (docs/phone-screen.md, **Open and Save panels**). `open` asks the app for an empty document through its plain New command, and refuses with `fileChoice` when there is none. The command is found by its key, never by its name in one language; a name longer than one word is another command on the same key and is left alone.
+
+App icons travel by `screen/icons`, 64 apps a call, not inside `screen/apps`: 500 icons are several megabytes, past one frame, and a list draws a screenful at a time.
+
+Rejected: opening a temporary file in the app (which file type, and a file left behind); sending ⌘N as a key (it would reach whatever has the keyboard in the app, the panel included).
+
+## A push carries how many things wait — 2026-12-10
+
+*Blind review of the phone, round 28.* An approval waiting did not badge the phone's icon: the app counts for itself only while it runs. `PushPlaintext.waiting` is the number of Inbox items waiting on the person as the push is sent. It is optional, so an older desk sends none and an older phone ignores it. The count goes down only with the next push or when the app opens; the desk sends no push for an item that stopped waiting.

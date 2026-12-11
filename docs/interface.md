@@ -3252,7 +3252,7 @@ a conversation too long, a model service error, a rate limit the Lead gave up on
 (with the wait the service asked for, when it named one), no connection, or no
 answer in time. Each sentence says what the try cost: nothing was sent or spent,
 or, for a model service error, a timeout or an interrupted request, the cost is
-unknown and the amount held for it counts against the goal. The
+unknown and its full estimate counts toward the spending limit. The
 three key causes offer **Open Lead settings** and no Resume, because Resume would
 fail the same way; a message or a Resume sent while the desk has no key it can
 read is refused at once, saying so. Every other cause keeps Resume. While a rate-limited
