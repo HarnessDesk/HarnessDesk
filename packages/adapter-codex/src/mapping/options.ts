@@ -338,10 +338,12 @@ const askedRoots = (why: string): WriteRootsReadback => ({ roots: [], temporary:
 /**
  * The folders a thread may change, as Codex reports them. Only the legacy sandbox, which Codex reports while no profile is
  * active, names them; under any profile, HarnessDesk's own `:workspace` included, they are asked (DESIGN R2-2, probe 10b).
+ * Folders told to the thread wait for its next turn, which is said outright (`queued`), and read as no folders at all until then.
+ * Every reason here is shown to a person, so none of them names the agent.
  */
 export const writeRootsReadback = (state: ThreadState, catalog: Pick<Catalog, 'models'>, queued: boolean): WriteRootsReadback => {
-  if (queued) return askedRoots('Its folders change at its next turn, and are not read back until then.')
-  if (state.sandbox === null) return askedRoots('A permission profile is active, and Codex does not report which folders it may change under one.')
+  if (queued) return { ...askedRoots('Its folders change at its next turn, and are not read back until then.'), queued: true }
+  if (state.sandbox === null) return askedRoots('A permission profile is active, and this agent does not report which folders it may change under one.')
   if (state.approvalsReviewer !== 'user') return askedRoots('Another reviewer, not you, may allow what goes past its sandbox.')
   if (state.approvalPolicy === 'never') return askedRoots('It never asks, so nothing past its sandbox reaches you.')
   const multi = catalog.models.find((model) => model.id === state.model)?.multiAgentVersion ?? null

@@ -11,10 +11,12 @@ import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import { CodexRuntime } from '@harnessdesk/adapter-codex'
-import { NO_LIMITS, sessionId, type AgentSession, type CapabilityGrant, type GrantControl, type GrantView, type OptionValue, type RuntimeId, type RuntimeInfo, type SessionId, type SessionOptions, type SessionSettings, type UserContent, type WriteRootsReadback } from '@harnessdesk/protocol'
+import { NO_LIMITS, runtimeId, sessionId, type AgentSession, type CapabilityGrant, type ConfigOption, type GrantControl, type GrantView, type OptionValue, type RuntimeId, type RuntimeInfo, type SessionId, type SessionOptions, type SessionSettings, type UserContent, type WriteRootsReadback } from '@harnessdesk/protocol'
 
+import { UNSETTLED, askedHold, holdGrant } from '../src/ceilings/hold.js'
 import { Host, StateStore } from '../src/index.js'
 import { openSessionDatabase } from '../src/session-database.js'
+import { FakeRuntime } from './fixtures/fake-runtime.js'
 import { silent, start, stop } from './fixtures/harness.js'
 import { HoldFake, HoldSession } from './fixtures/hold-runtime.js'
 import { tempDir } from './scratch.js'
@@ -38,6 +40,8 @@ class ToldSession extends HoldSession {
   readonly told: string[][] = []
   /** Whether a told list waits for the next turn. */
   queued = false
+  /** What it says of folders that wait for a turn: in what words, and whether it says outright that they wait (`queued`). */
+  waiting: { readonly why: string; readonly queued: boolean } = { why: NEXT_TURN, queued: true }
   /** The folders its sandbox reports. */
   kept: string[]
   /** How many times the folders were read back. */
@@ -71,7 +75,7 @@ class ToldSession extends HoldSession {
   writeRoots = async (): Promise<WriteRootsReadback> => {
     this.reads += 1
     return this.queued
-      ? { roots: [], temporary: false, helpers: 'none', why: NEXT_TURN }
+      ? { roots: [], temporary: false, helpers: 'none', why: this.waiting.why, ...(this.waiting.queued ? { queued: true } : {}) }
       : { roots: this.kept, temporary: true, helpers: 'none', why: null }
   }
 }
@@ -101,6 +105,14 @@ class ToldFake extends HoldFake {
 
   handle(at: number): ToldSession {
     return this.held[at] as ToldSession
+  }
+
+  /** What a conversation here opens on, which a switch holds the conversation to: its sandbox at the value it starts on. */
+  override async defaultSessionOptions(...args: Parameters<FakeRuntime['defaultSessionOptions']>): Promise<readonly ConfigOption[]> {
+    return [...await super.defaultSessionOptions(...args), {
+      type: 'select', id: 'sandbox', category: '_permissions', label: 'Sandbox', currentValue: 'full',
+      choices: [{ value: 'read-only', label: 'Read only' }, { value: 'workspace', label: 'Workspace' }, { value: 'full', label: 'Full access' }],
+    }]
   }
 
   override async createSession(options: SessionOptions): Promise<AgentSession> {
@@ -163,6 +175,22 @@ const desk = async (t: TestContext) => {
     told.handle(0).finish('Done.')
   }
   return { h, told, work, extra, at, chat, handle: told.handle(0), view, turn }
+}
+
+/**
+ * A desk on the same runtime, and a plain conversation on it: opened in its folder alone, so that nothing a caller named for it is
+ * written down yet, as for any chat that nothing limits.
+ */
+const plain = async (t: TestContext) => {
+  const told = new ToldFake()
+  const h = await start({}, undefined, told)
+  t.after(() => stop(h))
+  const work = await realpath(tempDir('grant-told-plain-'))
+  const extra = await realpath(tempDir('grant-told-plain-extra-'))
+  const chat = await h.host.call('session/create', { runtime: told.info.id, options: { cwd: work } })
+  const at = { runtime: told.info.id, sessionId: chat.id }
+  const marks = () => marksOf(h.stateDir, String(told.info.id), String(chat.id))
+  return { h, told, work, extra, at, handle: told.handle(0), marks }
 }
 
 test('a write list is told to its agent as the folders it works in, and read back as taken once the turn that carries them has ended', async (t) => {
@@ -236,6 +264,47 @@ test('the folders a list tells are the ones a caller asked for: the conversation
   assert.deepEqual(marksOf(h.stateDir, String(told.info.id), String(plain.id)), { restricted: false, asked: false }, 'before it')
   await h.host.call('session/grant/set', { ...at, grant: writes(work) })
   assert.deepEqual(marksOf(h.stateDir, String(told.info.id), String(plain.id)), { restricted: true, asked: true }, 'and after')
+})
+
+test('a set that is turned away writes nothing down of the conversation: it is not restricted, and its agent can still be switched', async (t) => {
+  const { h, work, at, handle, marks } = await plain(t)
+  const elsewhere = await realpath(tempDir('grant-told-elsewhere-'))
+  await h.host.call('app/state/set', { patch: { unheldCeilings: { watched: 'refuse' } } })
+  // Its sandbox reaches a folder the list does not: the list is not held, and a set that is not held is turned away.
+  handle.kept = [work, elsewhere]
+  await assert.rejects(h.host.call('session/grant/set', { ...at, grant: writes(work) }), new RegExp(`It may also change ${elsewhere}`))
+  assert.equal((await h.host.call('session/grant', at)).grant, null, 'nothing is stored')
+  assert.deepEqual(marks(), { restricted: false, asked: false }, 'and nothing is written down of its folders, which a chat nothing limits has no use for')
+  // It is as ordinary as it was: another agent can still take it over.
+  const target = new FakeRuntime({ id: runtimeId('second') })
+  h.host.register(target)
+  await h.host.call('turn/send', { ...at, input: typed('Describe the layout') })
+  handle.finish('It is small.')
+  const switched = await h.host.call('session/switchAgent', { ...at, targetRuntime: target.info.id, attemptId: 'switch-one' })
+  assert.equal(switched.segments.length, 2, 'it was switched')
+})
+
+test('an agent that will not take the folders it is told leaves nothing written down of the conversation either', async (t) => {
+  const { h, work, extra, at, handle, marks } = await plain(t)
+  // Its agent works in another folder too, so a list of the first alone is told to it, and it will not take it.
+  await handle.updateSettings({ workspaceRoots: [work, extra] })
+  handle.told.length = 0
+  handle.queued = false
+  handle.refuses = new Error('the agent would not take the folders')
+  await assert.rejects(h.host.call('session/grant/set', { ...at, grant: writes(work) }), /would not take the folders/)
+  assert.equal((await h.host.call('session/grant', at)).grant, null, 'nothing is stored')
+  assert.deepEqual(marks(), { restricted: false, asked: false }, 'and nothing is written down of its folders')
+})
+
+test('the folders of a conversation are written down only for a list that was stored and told: not for a level alone, nor where there is no agent running to tell', async (t) => {
+  const { h, work, at, marks } = await plain(t)
+  await h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, level: 'read' } })
+  assert.deepEqual(marks(), { restricted: false, asked: false }, 'a level says nothing of folders')
+  await h.host.call('session/grant/set', { ...at, grant: null })
+  await h.host.call('session/close', at)
+  const set = await h.host.call('session/grant/set', { ...at, grant: writes(work) })
+  assert.deepEqual(set.grant?.write, [work], 'a list is stored for a conversation with no agent running')
+  assert.deepEqual(marks(), { restricted: false, asked: false }, 'and, with no agent to tell it to, nothing is written down of its folders')
 })
 
 test('an agent that will not take the folders it is told turns the set away, and nothing is stored', async (t) => {
@@ -316,6 +385,23 @@ test('the limits a conversation stores are told and held on the handle it is ope
   await eventually(() => h.host.call('session/grant', at), (now) => now.dims.write?.hold === 'held', 'the stored list to be held after the turn')
 })
 
+test('a stored list is written down as folders a caller named when its conversation is opened again, as it was when it was set', async (t) => {
+  const told = new ToldFake()
+  const work = await realpath(tempDir('grant-told-open-'))
+  const stateDir = tempDir('grant-told-open-desk-')
+  const db = openSessionDatabase(join(stateDir, 'sessions.sqlite'))
+  try {
+    db.prepare('INSERT INTO conversation_grants(runtime,id,body,source,set_at) VALUES(?,?,?,?,?)').run(told.info.id, 'c-stored', body({ write: [work] }), 'person', 0)
+  } finally { db.close() }
+  const h = await start({}, stateDir, told)
+  t.after(() => stop(h))
+  const at = { runtime: told.info.id, sessionId: sessionId('c-stored') }
+  assert.deepEqual(marksOf(stateDir, String(at.runtime), String(at.sessionId)), { restricted: false, asked: false }, 'before it is opened')
+  await h.host.call('session/resume', { ...at, options: { cwd: work } })
+  assert.deepEqual(told.handle(0).told, [], 'its agent already works in the list: it is not told')
+  assert.deepEqual(marksOf(h.stateDir, String(at.runtime), String(at.sessionId)), { restricted: true, asked: true }, 'and the list it stores is written down all the same')
+})
+
 test('a conversation whose stored list its agent will not take is still opened, and claims nothing of it', async (t) => {
   const told = new ToldFake()
   const work = await realpath(tempDir('grant-told-refused-'))
@@ -334,6 +420,67 @@ test('a conversation whose stored list its agent will not take is still opened, 
   const view = await h.host.call('session/grant', at)
   assert.deepEqual(view.grant?.write, [work], 'what is stored stands')
   assert.notEqual(view.dims.write?.hold, 'held', 'and is not claimed as held')
+})
+
+test('a list that waits for a turn is said to wait outright, in whatever words: a turn that ends reads it again', async (t) => {
+  const { h, work, at, handle, view, turn } = await desk(t)
+  handle.waiting = { why: 'The agent takes these folders along with the message after this one.', queued: true }
+  const set = await h.host.call('session/grant/set', { ...at, grant: writes(work) })
+  assert.equal(set.dims.write?.hold, 'asked')
+  assert.equal(set.dims.write?.why, handle.waiting.why, 'the words are the agent\'s own')
+  await turn('Describe the layout')
+  await eventually(view, (now) => now.dims.write?.hold === 'held', 'the folders to be read again, and held, after the turn')
+})
+
+test('the words of a reason do not make a list wait: a turn that ends does not read again what was not said to wait', async (t) => {
+  const { h, work, at, handle, view, turn } = await desk(t)
+  handle.waiting = { why: NEXT_TURN, queued: false }
+  await h.host.call('session/grant/set', { ...at, grant: writes(work) })
+  const before = handle.reads
+  await turn('Describe the layout')
+  await quiet()
+  assert.equal(handle.reads, before, 'nothing is read again')
+  assert.equal((await view()).dims.write?.hold, 'asked', 'and it stays only asked')
+})
+
+const FOLDER_WAITS = { roots: [] as string[], temporary: false, helpers: 'none' as const, why: NEXT_TURN, queued: true }
+
+/** An agent that is asked for what its sandbox is, and keeps the settings a write list is held by. */
+const sandboxed = (readback: WriteRootsReadback) => {
+  const options = (): ConfigOption[] => [{
+    type: 'select', id: 'sandbox', label: 'Sandbox', currentValue: 'workspace',
+    choices: [{ value: 'read-only', label: 'Read only' }, { value: 'workspace', label: 'Workspace' }, { value: 'full', label: 'Full access' }],
+  }]
+  return { options, setOption: async () => undefined, writeRoots: async (): Promise<WriteRootsReadback> => readback }
+}
+
+test('a hold says outright that a list waits for a turn, goes on saying it as it is made only asked, and never calls a list held that says it waits', async () => {
+  const base = await realpath(tempDir('grant-told-hold-'))
+  const hold = await holdGrant(sandboxed(FOLDER_WAITS), writes(base), { write: CONTROL }, base)
+  assert.equal(hold.queued, true)
+  assert.deepEqual(hold.write, { hold: 'asked', how: null, why: NEXT_TURN })
+  assert.equal(askedHold(hold, UNSETTLED).queued, true, 'a hold that cannot be relied on still waits for its turn')
+  assert.deepEqual(askedHold(hold, UNSETTLED).write, { hold: 'asked', how: null, why: NEXT_TURN }, 'with the reason it had')
+
+  // A list that is read back says nothing of waiting, and nor does one that is asked for another reason.
+  const taken = await holdGrant(sandboxed({ roots: [base], temporary: true, helpers: 'none', why: null }), writes(base), { write: CONTROL }, base)
+  assert.equal(taken.write?.hold, 'held')
+  assert.equal('queued' in taken, false)
+  assert.equal('queued' in askedHold(taken, UNSETTLED), false)
+  const other = await holdGrant(sandboxed({ roots: [], temporary: false, helpers: 'none', why: NEXT_TURN }), writes(base), { write: CONTROL }, base)
+  assert.equal(other.write?.hold, 'asked')
+  assert.equal('queued' in other, false, 'the words of its reason are not what says it waits')
+
+  // One that says outright that it does not wait is a reading like any other.
+  const said = await holdGrant(sandboxed({ roots: [base], temporary: true, helpers: 'none', why: null, queued: false }), writes(base), { write: CONTROL }, base)
+  assert.equal(said.write?.hold, 'held')
+  assert.equal('queued' in said, false)
+
+  // One that says it waits and gives no reason is not one that was read back.
+  const bare = await holdGrant(sandboxed({ roots: [base], temporary: true, helpers: 'none', why: null, queued: true }), writes(base), { write: CONTROL }, base)
+  assert.equal(bare.write?.hold, 'asked')
+  assert.equal(bare.queued, true)
+  assert.ok(bare.write?.why, 'and says why it is only asked')
 })
 
 test('a turn that ends re-reads only a list that was waiting for it', async (t) => {
@@ -378,15 +525,21 @@ const codexDesk = async (t: TestContext) => {
   return { host, runtime, work, extra }
 }
 
-/** The parameters of every `turn/start` the live handle of a conversation writes to the app-server while the test runs. */
-const turnStartsOf = (host: Host, runtime: RuntimeId, id: SessionId, t: TestContext): Record<string, unknown>[] => {
+/**
+ * The parameters of every `turn/start` the live handle of a conversation writes to the app-server while the test runs. The app-server
+ * does not take the first `lose` of them: it is never asked, and the turn that was to start does not.
+ */
+const turnStartsOf = (host: Host, runtime: RuntimeId, id: SessionId, t: TestContext, lose = 0): Record<string, unknown>[] => {
   const live = host.registry.get(runtime, id)?.live
   assert.ok(live, 'the conversation has a handle')
   const server = (live as unknown as { deps: { server: { request: (method: string, ...rest: unknown[]) => Promise<unknown> } } }).deps.server
   const original = server.request
   const seen: Record<string, unknown>[] = []
   server.request = function (this: unknown, method: string, ...rest: unknown[]) {
-    if (method === 'turn/start') seen.push(rest[0] as Record<string, unknown>)
+    if (method === 'turn/start') {
+      seen.push(rest[0] as Record<string, unknown>)
+      if (seen.length <= lose) return Promise.reject(new Error('the app-server did not start the turn'))
+    }
     return original.call(this, method, ...rest)
   }
   t.after(() => { server.request = original })
@@ -438,4 +591,26 @@ test('over Codex: a conversation that stores no list, or only a level, is told n
   await host.call('turn/send', { ...at, input: typed('Describe the layout') })
   await eventually(async () => starts.length, (count) => count === 1, 'the turn')
   assert.deepEqual(starts.map((start) => start['runtimeWorkspaceRoots']), [undefined])
+})
+
+test('over Codex: folders that a lost turn did not carry are still waiting, so setting the list again does not read them as held', async (t) => {
+  const { host, runtime, work, extra } = await codexDesk(t)
+  const chat = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: work, workspaceRoots: [work, extra] } })
+  const at = { runtime: runtime.info.id, sessionId: chat.id }
+  const starts = turnStartsOf(host, at.runtime, at.sessionId, t, 1)
+  const view = (): Promise<GrantView> => host.call('session/grant', at)
+
+  const set = await host.call('session/grant/set', { ...at, grant: writes(work) })
+  assert.equal(set.dims.write?.hold, 'asked')
+  await assert.rejects(host.call('turn/send', { ...at, input: typed('Describe the layout') }), /did not start the turn/)
+  assert.deepEqual(starts.map((start) => start['runtimeWorkspaceRoots']), [[work]], 'the turn that was lost was to carry them')
+
+  // What the thread reports of its folders is what it was told, and its sandbox is what it started with: neither says the folders reached Codex.
+  const again = await host.call('session/grant/set', { ...at, grant: writes(work) })
+  assert.equal(again.dims.write?.hold, 'asked', 'no turn has carried them')
+  assert.match(again.dims.write?.why ?? '', /next turn/)
+
+  await host.call('turn/send', { ...at, input: typed('And once more') })
+  await eventually(view, (now) => now.dims.write?.hold === 'held', 'the folders to be read back as held after the turn that carries them')
+  assert.deepEqual(starts.map((start) => start['runtimeWorkspaceRoots']), [[work], [work]], 'the next turn carried them')
 })

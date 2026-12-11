@@ -10735,7 +10735,7 @@ export class Host {
       // earlier hold proved of that handle is not true of it, however this attempt ends; it is claimed again only on its own proof.
       this.#dropHold(runtime, id, live)
       try {
-        const { hold } = await this.#holdGrant(runtime, id, real, live)
+        const { hold } = await this.#holdGrant(runtime, id, real, live, false)
         // The runtime answered while the conversation went on, too: what was set on a conversation that has since become a Seat
         // is not claimed, and no grant is stored for it.
         const after = this.#grantableRecord(runtime, id)
@@ -10763,6 +10763,9 @@ export class Host {
         if (live) await this.#putBack(runtime, id, live, this.#sessionIndex.conversations.grant(at)?.grant ?? null, settings, folders && real.write !== 'any' ? { found: folders, told: real.write } : undefined)
         throw error
       }
+      // The row is stored, and only now is the conversation written down as one a caller named folders for, as the folders told to its
+      // agent are: a set that was turned away stored nothing, and a conversation nothing limits is left as it was, restricted by nothing.
+      if (live && real.write !== 'any' && this.#controlsFor(runtime, real).write) this.#noteAskedFolders(runtime, id, real.write)
       this.#audit.append({ at: Date.now(), runtime, sessionId: String(id), ...cwd, kind: 'grant/set' })
     }
     this.#pushGrantedSettings(runtime, id)
@@ -10841,29 +10844,33 @@ export class Host {
    * between read what that write then changed). Otherwise it is only asked, and says why (`UNSETTLED`). Every keep of a hold runs
    * through here and nothing awaits between this answer and the keep, so the one check covers a person's set, its put-back, the
    * limits stored for an open, and the limits a Seat is admitted on.
+   *
+   * `stored` is whether the grant is stored for the conversation already, or carried by a Seat. A person's set is held before it is
+   * stored, and may yet be turned away: nothing is written down of the conversation's folders for it until it is (`#setGrantNow`).
    */
-  async #holdGrant(runtime: RuntimeId, id: SessionId, grant: CapabilityGrant, on: AgentSession | null): Promise<{ readonly hold: GrantHold; readonly on: AgentSession | null }> {
+  async #holdGrant(runtime: RuntimeId, id: SessionId, grant: CapabilityGrant, on: AgentSession | null, stored = true): Promise<{ readonly hold: GrantHold; readonly on: AgentSession | null }> {
     if (!on) return { hold: askedGrant(grant, NO_AGENT_TO_HOLD_ON), on: null }
     const state = this.#abandonedOn(on)
     const since = state.epoch
     const { gaveUp, lateEnd } = this.#abandonment(runtime, id, on)
     const controls = this.#controlsFor(runtime, grant)
     // A write list is first of all told to the agent as the folders it works in, which is what its runtime reads back.
-    if (grant.write !== 'any' && controls.write) await this.#tellFolders(runtime, id, on, grant.write)
+    if (grant.write !== 'any' && controls.write) await this.#tellFolders(runtime, id, on, grant.write, stored)
     const hold = await holdGrant(on, grant, controls, this.registry.get(runtime, id)?.session.cwd ?? '', this.options.holdWaitMs, lateEnd, gaveUp)
     return { hold: state.calls === 0 && state.epoch === since ? hold : askedHold(hold, UNSETTLED), on }
   }
 
   /**
-   * Tells an agent a write list as the folders it works in, which is what a runtime that holds a list reads back, and writes the
-   * conversation down as one a caller named folders for (`#noteAskedFolders`): that is how a grant's folders come to be ones it may
-   * have. A handle that already reports exactly these folders is not told them again. Telling an agent that takes its folders with
+   * Tells an agent a write list as the folders it works in, which is what a runtime that holds a list reads back, and, for a list
+   * that is stored, writes the conversation down as one a caller named folders for (`#noteAskedFolders`): that is how a grant's
+   * folders come to be ones it may have. A list that is not stored yet is a person's set, which writes it down once it is stored.
+   * A handle that already reports exactly these folders is not told them again. Telling an agent that takes its folders with
    * its next turn puts them in the queue for that turn, and a hold that follows the turn would put them there again and read
    * nothing back, for as long as a list was set. What it reports is not what makes a list held, which is only what it reads back.
    * What is told is not undone here: a refused set puts it back (`#putBack`).
    */
-  async #tellFolders(runtime: RuntimeId, id: SessionId, on: AgentSession, folders: readonly string[]): Promise<void> {
-    this.#noteAskedFolders(runtime, id, folders)
+  async #tellFolders(runtime: RuntimeId, id: SessionId, on: AgentSession, folders: readonly string[], stored: boolean): Promise<void> {
+    if (stored) this.#noteAskedFolders(runtime, id, folders)
     const told = on.settings().workspaceRoots
     if (told !== undefined && sameFolders(told, folders)) return
     await on.updateSettings({ workspaceRoots: [...folders] })
@@ -14562,8 +14569,9 @@ export class Host {
     if (event.type === 'turn/completed') {
       this.#loadouts.turnCompleted(runtime, event.sessionId)
       this.#usageService.invalidate(runtime)
-      // A write list that was told to an agent that takes its folders with its next turn is read back once that turn has ended.
-      if (!this.#disposed && this.#heldOn(String(runtime), String(event.sessionId))?.hold.write?.why?.includes('next turn')) {
+      // A write list that was told to an agent that takes its folders with its next turn is read back once that turn has ended, when
+      // the agent said outright that it waits (`GrantHold.queued`): what it says of why is not read for that.
+      if (!this.#disposed && this.#heldOn(String(runtime), String(event.sessionId))?.hold.queued) {
         void this.#reholdAfterChange(runtime, event.sessionId).catch((error: unknown) =>
           this.#logger.warn('the limits of a conversation could not be held again after its turn ended', { runtime: String(runtime), session: String(event.sessionId), error: describeError(error) }))
       }

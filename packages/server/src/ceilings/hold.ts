@@ -60,6 +60,9 @@ export type GaveUp = () => void
 /** What a hold says of limits it read back while a call it, or an earlier one, gave up on may still change what its agent has. */
 export const UNSETTLED = 'This agent was slow to answer an earlier request, so what it reads back cannot be relied on.'
 
+/** What a hold says of a list that its agent says waits for its next turn, and says nothing more of. */
+const FOLDERS_WAIT = 'The folders it was told wait for its next turn, and are not read back until then.'
+
 /** What a handle's agent has not answered yet, as the host counts it: `calls` still outstanding, and `epoch` the number that have ended. */
 export interface Outstanding {
   readonly calls: number
@@ -79,6 +82,8 @@ export const unsettledSince = (read: Outstanding, now: Outstanding): string | nu
 export const askedHold = (hold: GrantHold, why: string): GrantHold => ({
   level: hold.level && hold.level.ceiling.hold === 'held' ? { ceiling: { level: hold.level.ceiling.level, hold: 'asked' }, how: null, why } : hold.level,
   write: hold.write && hold.write.hold === 'held' ? { hold: 'asked', how: null, why } : hold.write,
+  // That a list waits for its turn proves nothing, so it is not taken back: a turn that ends still reads the list again.
+  ...(hold.queued ? { queued: true } : {}),
 })
 
 /** Set every setting, then read each back; the first that does not take says why, or null when all did. */
@@ -125,6 +130,11 @@ export const holdCeiling = async (
 export interface GrantHold {
   readonly level: SeatHold | null
   readonly write: GrantDimHold | null
+  /**
+   * The write list waits for its agent's next turn, which the agent said outright (`WriteRootsReadback.queued`): it is only asked
+   * until a turn that ends has carried it, and the host reads it back again then. Set only while it waits; never on the wire.
+   */
+  readonly queued?: boolean
 }
 
 /** How long a hold waits on its agent: as long as the plan lets a helper that is not yet placed be waited for. */
@@ -219,6 +229,9 @@ const holdWithin = async (
   } catch (error) {
     return asked(`Its folders could not be read back: ${messageOf(error)}`)
   }
+  // Folders that wait for the agent's next turn are not a reading of them, whatever else is said: the list is asked, and the host
+  // reads it again once a turn has ended.
+  if (readback.queued === true) return { ...asked(readback.why ?? FOLDERS_WAIT), queued: true }
   if (readback.why !== null) return asked(readback.why)
   if (readback.helpers === 'unknown') return asked('Helpers this agent starts may not keep these folders.')
   // `within` is a test of spelling: a root written inside a folder by a `..`, or through a link, can lead out of it. So each root is

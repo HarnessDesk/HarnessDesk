@@ -538,6 +538,11 @@ export interface WriteRootsReadback {
   /** Whether helpers it starts keep these folders: `kept` only when proven; `unknown` makes the list asked. */
   readonly helpers: 'none' | 'kept' | 'unknown'
   readonly why: string | null
+  /**
+   * The folders it was told wait for the agent's next turn, and what it reports of them is not what they will be: the list is asked,
+   * whatever `why` says, and the host reads again once a turn has ended. Said only while they wait; absent otherwise.
+   */
+  readonly queued?: boolean
 }
 
 export interface RuntimeInfo {
