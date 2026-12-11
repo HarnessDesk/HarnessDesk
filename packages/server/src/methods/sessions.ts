@@ -195,9 +195,9 @@ export async function createConversation(ctx: HostContext, params: HostParams<'s
   // gateway address reaches the adapter.
   // `attachments` is the host's own, like `route`: a Seat's approved filter
   // is set by `agent/seat` alone, never by whoever calls this.
-  // `grant` and `narrowed` are the host's own, like `route`: what a conversation may do is set by `session/grant/set` and
+  // `grant`, `narrowed` and `grantWrite` are the host's own, like `route`: what a conversation may do is set by `session/grant/set` and
   // by the host alone, never by whoever calls this.
-  const { route: _clientRoute, attachments: _clientAttachments, runtimeServers: _clientRuntimeServers, knownCwd: _clientKnownCwd, withheldTools: _clientWithheld, grant: _clientGrant, narrowed: _clientNarrowed, routeId, ...rest } = params.options as typeof params.options & {
+  const { route: _clientRoute, attachments: _clientAttachments, runtimeServers: _clientRuntimeServers, knownCwd: _clientKnownCwd, withheldTools: _clientWithheld, grant: _clientGrant, narrowed: _clientNarrowed, grantWrite: _clientGrantWrite, routeId, ...rest } = params.options as typeof params.options & {
     routeId?: string
     grant?: unknown
   }
@@ -308,7 +308,7 @@ export const sessionMethods = {
     if (runtime.resumeOwner && runtime.beginResumeAttempt) {
       // Laid over what the reopen returns, here, so that one it shares with another caller is read as the host holds it now.
       return grantedSession(await ctx.sessions.coordinatedResume(runtime, coordinatedId, async check => {
-        const { route: _route, attachments: _attachments, runtimeServers: _servers, knownCwd: _cwd, grant: _grant, narrowed: _narrowed, routeId, ...rest } = (params.options ?? {}) as typeof params.options & { routeId?: string; grant?: unknown }
+        const { route: _route, attachments: _attachments, runtimeServers: _servers, knownCwd: _cwd, grant: _grant, narrowed: _narrowed, grantWrite: _grantWrite, routeId, ...rest } = (params.options ?? {}) as typeof params.options & { routeId?: string; grant?: unknown }
         let options = rest as NonNullable<typeof params.options>
         if (typeof routeId === 'string') { options = { ...options, route: await ctx.routes.resolve(runtime, routeId) }; check() }
         const frozen = ctx.evidence.seats.latestKeptOf(runtime.info.id, params.sessionId)
@@ -331,7 +331,7 @@ export const sessionMethods = {
         return ctx.conversations.project(folderGone === undefined ? resumed : { ...resumed, folderGone })
       }), ctx.grants.view)
     }
-    const { route: _clientRoute, attachments: _clientAttachments, runtimeServers: _clientRuntimeServers, knownCwd: _clientKnownCwd, grant: _clientGrant, narrowed: _clientNarrowed, routeId, ...rest } = (params.options ?? {}) as typeof params.options & {
+    const { route: _clientRoute, attachments: _clientAttachments, runtimeServers: _clientRuntimeServers, knownCwd: _clientKnownCwd, grant: _clientGrant, narrowed: _clientNarrowed, grantWrite: _clientGrantWrite, routeId, ...rest } = (params.options ?? {}) as typeof params.options & {
       routeId?: string
       grant?: unknown
     }
@@ -419,7 +419,7 @@ export const sessionMethods = {
   'session/fork': async (ctx, params) => {
     assertAbsoluteCwd(params.options)
     const runtime = ctx.runtimes.resolve(params)
-    const { route: _clientRoute, attachments: _clientAttachments, runtimeServers: _clientRuntimeServers, knownCwd: _clientKnownCwd, grant: _clientGrant, narrowed: _clientNarrowed, routeId, ...rest } = (params.options ?? {}) as typeof params.options & {
+    const { route: _clientRoute, attachments: _clientAttachments, runtimeServers: _clientRuntimeServers, knownCwd: _clientKnownCwd, grant: _clientGrant, narrowed: _clientNarrowed, grantWrite: _clientGrantWrite, routeId, ...rest } = (params.options ?? {}) as typeof params.options & {
       routeId?: string
       grant?: unknown
     }

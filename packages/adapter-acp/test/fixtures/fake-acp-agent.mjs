@@ -59,6 +59,15 @@ const STORE = process.env.FAKE_ACP_STORE ?? null
  * capability is absent, as it is on an agent that has never heard of them.
  * `null` and `true` are the two other things a peer can put there, and neither
  * is a yes.
+ * FAKE_ACP_WRITE_ROOTS plays the Claude bridge's write guard, which is told the folders a conversation may change in an open's
+ * `_meta.harnessdesk.writeRoots` and says which it holds by echoing them in the open's reply. `1` declares the capability at
+ * `initialize` and echoes the list an open carried (nothing, for an open that carried none); `silent` declares it and never
+ * echoes; `new-only` declares it and echoes in the reply that makes a conversation but not in the replies that open it again, as an agent
+ * that lost its guard across a restart would; `undeclared` declares nothing, so that what an agent that never said it guards is sent can be seen. Every value
+ * records the list each open carried in FAKE_ACP_OPENS (`writeRoots`, null where it carried none). With
+ * FAKE_ACP_WRITE_ROOTS_ECHO=<json> the echo is that value instead of the list sent, whatever it is: an agent that holds other
+ * folders than it was given, or answers with something that is not a list. FAKE_ACP_WRITE_ROOTS_DECLARED=<json> is what it says at
+ * `initialize` in place of `true`: an agent that says it guards in some other way than a plain yes.
  * FAKE_ACP_ACTIVE=<file> reports what each session holds beyond its own folder,
  * as the protocol says an agent does: a session opened by `session/new`,
  * `session/load`, `session/resume` or `session/fork` holds the extra folders
@@ -117,8 +126,18 @@ const recordOpen = (method, sessionId, cwd, meta, mcpServers, additionalDirector
     const ceiling = process.env.FAKE_ACP_READ_CEILING === '1' ? { ceiling: meta?.harnessdesk?.ceiling ?? null } : {}
     const servers = process.env.FAKE_ACP_OPENS_CAPTURE_MCP === '1' ? { mcpServers: mcpServers ?? [] } : {}
     const options = process.env.FAKE_ACP_OPENS_CAPTURE_OPTIONS === '1' ? { options: meta?.harnessdesk?.options ?? null } : {}
-    appendFileSync(process.env.FAKE_ACP_OPENS, `${JSON.stringify({ method, sessionId, cwd, additionalDirectories, ...filtered, ...ceiling, ...servers, ...options, ...(method === 'session/fork' ? { _meta: meta ?? null } : {}) })}\n`)
+    const writeRoots = process.env.FAKE_ACP_WRITE_ROOTS ? { writeRoots: meta?.harnessdesk?.writeRoots ?? null } : {}
+    appendFileSync(process.env.FAKE_ACP_OPENS, `${JSON.stringify({ method, sessionId, cwd, additionalDirectories, ...filtered, ...ceiling, ...servers, ...options, ...writeRoots, ...(method === 'session/fork' ? { _meta: meta ?? null } : {}) })}\n`)
   }
+}
+// What an open's reply says of the folders its conversation may change: the list the open carried, echoed as the bridge's
+// guard does, or whatever FAKE_ACP_WRITE_ROOTS_ECHO says. Nothing for an agent that does not echo, and for an open that
+// carried no list.
+const writeRootsEcho = (meta, method) => {
+  const mode = process.env.FAKE_ACP_WRITE_ROOTS
+  if (mode !== '1' && !(mode === 'new-only' && method === 'session/new')) return {}
+  const echoed = process.env.FAKE_ACP_WRITE_ROOTS_ECHO ? JSON.parse(process.env.FAKE_ACP_WRITE_ROOTS_ECHO) : meta?.harnessdesk?.writeRoots
+  return echoed === undefined ? {} : { _meta: { harnessdesk: { writeRoots: echoed } } }
 }
 const CONFIG_MODEL_ONLY = process.env.FAKE_ACP_CONFIG_MODEL_ONLY === '1'
 // FAKE_ACP_CONFIG_MODEL_EFFORT=1, with FAKE_ACP_CONFIG_MODEL_ONLY=1, plays an
@@ -1404,6 +1423,7 @@ const handlers = {
             { id: 'device', name: 'Sign in on the agent side', description: 'Run the agent login.' },
           ],
       ...(TASKS || DELETES || ATTACHMENTS || process.env.FAKE_ACP_LOADOUT_FILE || process.env.FAKE_ACP_READ_CEILING === '1' || process.env.FAKE_ACP_STEER || process.env.FAKE_ACP_GOALS || process.env.FAKE_ACP_ENVIRONMENT
+        || ['1', 'silent', 'new-only'].includes(process.env.FAKE_ACP_WRITE_ROOTS ?? '')
         ? {
             _meta: {
               ...(process.env.FAKE_ACP_STEER ? { steering: { supported: true } } : {}),
@@ -1413,6 +1433,7 @@ const handlers = {
                 ...(process.env.FAKE_ACP_LOADOUT_FILE ? { sessionLoadout: true } : {}),
                 // Handshake only; the bundled bridge tests native enforcement.
                 ...(process.env.FAKE_ACP_READ_CEILING === '1' ? { readCeiling: true } : {}),
+                ...(['1', 'silent', 'new-only'].includes(process.env.FAKE_ACP_WRITE_ROOTS ?? '') ? { writeRoots: process.env.FAKE_ACP_WRITE_ROOTS_DECLARED ? JSON.parse(process.env.FAKE_ACP_WRITE_ROOTS_DECLARED) : true } : {}),
                 ...(TASKS ? { backgroundTasks: true } : {}),
                 // FAKE_ACP_DELETE=1 plays a bridge that knows where its agent
                 // writes. Most ACP agents do not, and declare nothing.
@@ -1654,6 +1675,7 @@ const handlers = {
         availableModes: availableModes(),
       },
       configOptions: configOptionsOf(state),
+      ...writeRootsEcho(params?._meta, 'session/new'),
     })
     // What this agent can be asked to run, declared the ACP way: after the
     // session exists, as an update rather than in the reply.
@@ -1873,7 +1895,7 @@ const handlers = {
     }
     if (process.env.FAKE_ACP_DELEGATION_REPLAY) staleDelegations(state.id)
     // No replay: resume restores the context and says nothing about it.
-    reply(id, { configOptions: configOptionsOf(state) })
+    reply(id, { configOptions: configOptionsOf(state), ...writeRootsEcho(params?._meta, 'session/resume') })
     if (heldFirst) writeFileSync(`${firstGate}.replied`, 'replied')
     if (process.env.FAKE_ACP_DELEGATION_REPLAY) setTimeout(() => staleDelegations(state.id), 20)
   },
@@ -1950,6 +1972,7 @@ const handlers = {
         availableModes: availableModes(),
       },
       configOptions: configOptionsOf(state),
+      ...writeRootsEcho(params?._meta, 'session/load'),
     })
   },
   'session/cancel': (_id, params) => {

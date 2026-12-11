@@ -419,16 +419,16 @@ const flowSeatOverrides: Validator<Record<string, FlowSeat[]>> = (value, path = 
  * approved filter (phase 12), computed from trust and ceiling by the host
  * and never accepted from a client — present at all, even `null`, it is a
  * claim about what a conversation loads, so it is refused rather than
- * ignored. `grant` and `narrowed` are the same kind of claim, about what a
- * conversation may do: the host alone writes them (a person's grant comes in
- * through `session/grant/set`, which checks it), so a window naming either in
- * the options of a create, a reopen or a fork is refused. The handlers strip
- * them as well, for a caller that is not the wire.
+ * ignored. `grant`, `narrowed` and `grantWrite` are the same kind of claim,
+ * about what a conversation may do: the host alone writes them (a person's
+ * grant comes in through `session/grant/set`, which checks it), so a window
+ * naming any of them in the options of a create, a reopen or a fork is
+ * refused. The handlers strip them as well, for a caller that is not the wire.
  */
 
 const withoutHostOnly = <T>(read: Validator<T>): Validator<T> => (value: unknown, path = '') => {
   const object = isObject(value, path)
-  for (const key of ['attachments', 'knownCwd', 'runtimeServers', 'withheldTools', 'grant', 'narrowed']) {
+  for (const key of ['attachments', 'knownCwd', 'runtimeServers', 'withheldTools', 'grant', 'narrowed', 'grantWrite']) {
     if (Object.hasOwn(object, key)) throw new ValidationError(`${path}.${key}`, 'set by the host only')
   }
   return read(value, path)

@@ -3170,7 +3170,7 @@ export class Host {
                 selected = await this.#withProjectRoots(target, 'resumeSession', session, options) ?? options
                 // Whether limits narrow the conversation is said at every reopen, true or false and whatever the caller or an earlier
                 // reopen said: the agent stands as the desk says, from the first moment there is a handle, and works nothing out itself.
-                selected = { ...selected, narrowed: this.#narrowedAtOpen(id, session) }
+                selected = { ...selected, narrowed: this.#narrowedAtOpen(id, session), ...this.#writeListAtOpen(id, session) }
                 check()
                 const live = await start()
                 if (askedRoots.length) this.#noteAskedFolders(id, live.id, askedRoots)
@@ -3253,7 +3253,7 @@ export class Host {
               // A conversation opened again is told whether limits narrow it, as it is opened: true or false, whatever the caller or an
               // earlier open said, so that the agent stands as the desk says from the first moment there is a handle. A branch is told
               // once it has one (`#carryGrant`), since it has no name to be read by until its agent has made it.
-              if (key === 'resumeSession') args[1] = { ...(args[1] as Partial<SessionOptions> | undefined), narrowed: this.#narrowedAtOpen(id, makeSessionId(String(args[0]))) }
+              if (key === 'resumeSession') args[1] = { ...(args[1] as Partial<SessionOptions> | undefined), narrowed: this.#narrowedAtOpen(id, makeSessionId(String(args[0]))), ...this.#writeListAtOpen(id, makeSessionId(String(args[0]))) }
               // A conversation read is loaded to be read where its agent has no other way to, and a load names the folders its
               // conversation holds. So does the load a branch is made from: the source's own, not the branch's.
               if (key === 'readSession') {
@@ -10390,8 +10390,33 @@ export class Host {
    * be read to the top (`pending`) is held, never stood down: it may be narrowed by what lies above it.
    */
   #storedNarrowed(runtime: RuntimeId, id: SessionId): boolean {
+    return this.#storedLimits(runtime, id) !== null
+  }
+
+  /**
+   * The limits `#storedNarrowed` found, for what is told of them, and null where none narrow the conversation: a chain that cannot be
+   * read to its top (`pending`) is returned as it is, and says nothing of what lies above it.
+   */
+  #storedLimits(runtime: RuntimeId, id: SessionId): GrantResolution | null {
     const limits = this.#gateGrantOf(String(runtime), String(id))
-    return limits.kind === 'pending' || limits.kind === 'grant' && limits.stored && isNarrowed(limits.grant)
+    return limits.kind === 'pending' || limits.kind === 'grant' && limits.stored && isNarrowed(limits.grant) ? limits : null
+  }
+
+  /**
+   * The folders an open of a conversation tells its agent that it may change (`SessionOptions.grantWrite`): the write list of the
+   * limits a person stored for it, as the gate reads them (`#storedLimits`), and nothing where no limits are stored, where they leave
+   * writes alone, or where they cannot be read: such a conversation is held as narrowed (`#narrowedOrHeld`) and is told no list, so
+   * what its agent reads back of it is asked and never held. It says the list at every open that reopens a conversation, whatever the
+   * caller sent, and an agent that is not told it is left on the list it was last given only while the host says limits narrow it.
+   */
+  #writeListAtOpen(runtime: RuntimeId, id: SessionId): { readonly grantWrite?: readonly string[] } {
+    try {
+      const limits = this.#storedLimits(runtime, id)
+      return limits?.kind === 'grant' && limits.grant.write !== 'any' ? { grantWrite: limits.grant.write } : {}
+    } catch (error) {
+      this.#logger.warn('the folders a conversation may change could not be read, so its agent was told none', { runtime: String(runtime), session: String(id), error: describeError(error) })
+      return {}
+    }
   }
 
   /**
@@ -10871,9 +10896,19 @@ export class Host {
    */
   async #tellFolders(runtime: RuntimeId, id: SessionId, on: AgentSession, folders: readonly string[], stored: boolean): Promise<void> {
     if (stored) this.#noteAskedFolders(runtime, id, folders)
+    // An agent that holds the folders the request that opens a conversation names, and no others, is told a list there
+    // (`#writeListAtOpen`) and is set none: a list set on one that is open applies when it is next opened, and what it reads back until
+    // then is only asked. Phase A does not reopen it for the person.
+    if (this.#toldAtOpenOnly(runtime)) return
     const told = on.settings().workspaceRoots
     if (told !== undefined && sameFolders(told, folders)) return
     await on.updateSettings({ workspaceRoots: [...folders] })
+  }
+
+  /** Whether a runtime's agent holds exactly the folders an open names (`capabilities.workspaceRootsOnlyTold`), so that it is told them there and set none. */
+  #toldAtOpenOnly(runtime: RuntimeId): boolean {
+    const found = this.#runtimes.get(runtime)
+    return found !== undefined && this.#infoOf(found).capabilities.workspaceRootsOnlyTold === true
   }
 
   /**

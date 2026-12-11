@@ -89,7 +89,7 @@ test('parseGrant takes only a well-formed version 1 grant, and gives it back in 
 
 test('a client cannot open a conversation with a grant or the narrowed flag: the host sets both', () => {
   for (const method of ['session/create', 'session/resume', 'session/fork'] as const) {
-    for (const key of ['grant', 'narrowed']) {
+    for (const key of ['grant', 'narrowed', 'grantWrite']) {
       assert.throws(() => request(method, { runtime: 'fake', sessionId: 's', options: { cwd: '/w', [key]: true } }), /host only/)
     }
   }

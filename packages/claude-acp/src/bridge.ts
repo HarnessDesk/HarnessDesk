@@ -37,6 +37,8 @@ import { SESSION_DELETE, SESSION_DELETE_CAPABILITY, TASKS_CAPABILITY, TASKS_CLEA
 import { DelegationRegistry } from './delegation.js'
 import { readTaskOutput } from './task-output.js'
 import { childEnvironment, environmentAck, environmentIn } from './lane-environment.js'
+import { readOnlyShellCommand } from './shell-allowlist.js'
+import { guardWrites, writeRootsAck, writeRootsIn } from './write-roots.js'
 import { TaskRegistry } from './tasks.js'
 import {
   ATTACHMENT_CAPABILITY_VALUE,
@@ -588,6 +590,8 @@ export const withOptions = (meta: Meta, values: Record<string, string>, abort: A
       PreToolUse: [...preToolUse, { hooks: [readCeilingHook] }],
     }
   }
+  const writeRoots = writeRootsIn(meta)
+  if (writeRoots && cwd) guardWrites(options, writeRoots, cwd)
   if (options.settings) delete extraArgs['settings']
   if (Object.keys(extraArgs).length > 0) options['extraArgs'] = extraArgs
   else delete options['extraArgs']
@@ -618,30 +622,12 @@ const READ_TOOLS = new Set(['Read', 'Grep', 'Glob', 'LS', 'NotebookRead', 'Task'
 
 export const forkedControls = (parent: Record<string, string>): Record<string, string> =>
   parent['ceiling'] === 'read' ? { ceiling: 'read' } : {}
-const SHELL_WORD = /^[A-Za-z0-9_./:@%+=,-]+$/
-const SHELL_META = /[;&|<>`$(){}*?\\!"'\n\r\t]/
+export { readOnlyShellCommand } from './shell-allowlist.js'
 
 const readOnlyGitCommand = (command: string): string => {
   const [, subcommand, ...args] = command.trim().split(/ +/)
   const safeArgs = subcommand === 'diff' || subcommand === 'show' ? ['--no-ext-diff', '--no-textconv', ...args] : args
   return `git --no-optional-locks --no-pager -c core.fsmonitor=false ${subcommand} ${safeArgs.join(' ')}`
-}
-
-/** One unchained, unquoted command from the explicit, read-only shell allowlist. */
-export const readOnlyShellCommand = (command: unknown): boolean => {
-  if (typeof command !== 'string' || command.length === 0 || command.length > 4096 || SHELL_META.test(command)) return false
-  const words = command.trim().split(/ +/)
-  if (words.some((word) => !word || !SHELL_WORD.test(word))) return false
-  const [program, subcommand, ...args] = words
-  if (!program) return false
-  if (program === 'git') {
-    if (!['status', 'diff', 'log', 'show', 'rev-parse', 'ls-files'].includes(subcommand ?? '')) return false
-    return !args.some((arg) => /^-(?:c|C|p)$/.test(arg) || /^--(?:config|config-env|exec-path|pager|paginate|ext-diff|textconv|output)(?:=|$)/.test(arg))
-  }
-  if (!['ls', 'cat', 'head', 'tail', 'wc', 'rg', 'grep', 'find'].includes(program)) return false
-  if (program === 'find' && words.some((word) => /^-(?:exec|execdir|delete|fprint\w*|fprintf|ok|okdir|fls)$/.test(word))) return false
-  if (program === 'rg' && words.some((word) => /^--pre(?:=|$)/.test(word))) return false
-  return true
 }
 
 /** The only Claude Code tools permitted by a held read ceiling; undefined means admitted. */
@@ -1293,6 +1279,8 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
         ...(response._meta ?? {}),
         harnessdesk: {
           readCeiling: true,
+          // A write list sent with a conversation is guarded and echoed back. Bash is asked and the helper tools are off.
+          writeRoots: true,
           // Whether a skill's shell lines are asked about before they run.
           // False when the Claude Code this bridge runs is older than the
           // hook event, or its version is unknown: those lines then run
@@ -1440,7 +1428,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     this.#tasks.set(response.sessionId, new TaskRegistry())
     this.#delegations.set(response.sessionId, new DelegationRegistry())
     this.#writeControls(response.sessionId, stored.values)
-    return environmentAck(decorateSessionOptions(response, session?.modelInfos ?? [], stored), environmentIn(params._meta))
+    return writeRootsAck(environmentAck(decorateSessionOptions(response, session?.modelInfos ?? [], stored), environmentIn(params._meta)), writeRootsIn(params._meta))
   }
   override async loadSession(request: LoadSessionRequest): Promise<LoadSessionResponse> {
     const remembered = { ...this.#readControls(request.sessionId), ...optionsIn(request._meta) }
@@ -1472,7 +1460,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     this.#tasks.set(request.sessionId, new TaskRegistry())
     this.#delegations.set(request.sessionId, new DelegationRegistry())
     if (!loading.heard) await this.#replayStored(request.sessionId, entries, loading.noticed)
-    return environmentAck(decorateSessionOptions(response, session?.modelInfos ?? [], stored), environmentIn(params._meta))
+    return writeRootsAck(environmentAck(decorateSessionOptions(response, session?.modelInfos ?? [], stored), environmentIn(params._meta)), writeRootsIn(params._meta))
   }
   override async resumeSession(request: ResumeSessionRequest): Promise<ResumeSessionResponse> {
     const recovery = this.#controls.get(request.sessionId)?.resumeBeforePrompt
@@ -1490,6 +1478,10 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
         claudeCode.options['abortController'] = abort
         withSkillShellHook(claudeCode.options, this.#skillShellGuard(abort, remembered))
       }
+      // The list is not one of the stored controls, so a resume with none of those still carries it, and is guarded by it like any
+      // other path: it is echoed below, and an echo is what the host takes as held.
+      const writeRoots = writeRootsIn(request._meta)
+      if (writeRoots && request.cwd) guardWrites(claudeCode.options, writeRoots, request.cwd)
       meta = await withThinkingDisplay({ ...request._meta, claudeCode }, request.cwd)
     } else {
       meta = await this.#spawnOptions(request._meta, remembered, request.cwd)
@@ -1513,7 +1505,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     }
     this.#controls.set(request.sessionId, stored)
     this.#writeControls(request.sessionId, remembered)
-    return decorateSessionOptions(response, this.sessions[request.sessionId]?.modelInfos ?? [], stored)
+    return writeRootsAck(decorateSessionOptions(response, this.sessions[request.sessionId]?.modelInfos ?? [], stored), writeRootsIn(request._meta))
   }
   override async setSessionMode(params: Parameters<ClaudeAcpAgent['setSessionMode']>[0]): ReturnType<ClaudeAcpAgent['setSessionMode']> {
     const stored = this.#controls.get(params.sessionId)

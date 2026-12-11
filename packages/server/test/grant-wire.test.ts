@@ -131,13 +131,13 @@ test('a window cannot set or clear a grant through a settings patch, and the age
   assert.deepEqual(await h.host.call('session/grant', at), view, 'a patch neither clears a grant nor replaces it')
 })
 
-const HOST_ONLY = { narrowed: true, grant: { ...NO_LIMITS, write: [] } }
-const handedOf = (options: object | null) => Object.keys(options ?? {}).filter((name) => name === 'narrowed' || name === 'grant')
+const HOST_ONLY = { narrowed: true, grant: { ...NO_LIMITS, write: [] }, grantWrite: ['/elsewhere'] }
+const handedOf = (options: object | null) => Object.keys(options ?? {}).filter((name) => name === 'narrowed' || name === 'grant' || name === 'grantWrite')
 /**
  * A reopening is told by the desk whether limits are stored for it, whatever the caller says; a grant is never handed over. The
  * caller's own `narrowed` is the opposite of what is stored in every case below, so a value that survived would show.
  */
-const decidedByDesk = (options: object | null) => ({ grant: handedOf(options).includes('grant'), narrowed: (options as { narrowed?: unknown } | null)?.narrowed })
+const decidedByDesk = (options: object | null) => ({ grant: handedOf(options).includes('grant'), narrowed: (options as { narrowed?: unknown } | null)?.narrowed, grantWrite: handedOf(options).includes('grantWrite') })
 
 test('options only the host sets are dropped before a runtime sees them, on create, resume and fork, for a caller below the wire: a reopening is told what the desk stores, never what the caller says', async (t) => {
   const h = await start()
@@ -149,7 +149,7 @@ test('options only the host sets are dropped before a runtime sees them, on crea
   await h.host.call('session/close', { runtime: FAKE_RUNTIME_ID, sessionId: chat.id })
   await h.host.call('session/resume', { runtime: FAKE_RUNTIME_ID, sessionId: chat.id, options: { cwd: work, ...HOST_ONLY } as never })
   assert.ok(h.runtime.lastResumeOptions, 'the runtime was handed the reopening')
-  assert.deepEqual(decidedByDesk(h.runtime.lastResumeOptions), { grant: false, narrowed: false }, 'resume, an agent that coordinates its reopenings: the desk says nothing is stored, though the caller said otherwise')
+  assert.deepEqual(decidedByDesk(h.runtime.lastResumeOptions), { grant: false, narrowed: false, grantWrite: false }, 'resume, an agent that coordinates its reopenings: the desk says nothing is stored, though the caller said otherwise')
   await h.host.call('session/fork', { runtime: FAKE_RUNTIME_ID, sessionId: chat.id, options: { cwd: work, ...HOST_ONLY } as never })
   assert.ok(h.runtime.lastForkOptions, 'the runtime was handed the fork')
   assert.deepEqual(handedOf(h.runtime.lastForkOptions), [], 'fork')
@@ -166,7 +166,7 @@ test('options only the host sets are dropped on a resume too when the agent does
   // which hands the agent the options it keeps, and never these.
   await h.host.call('session/resume', { runtime: FAKE_RUNTIME_ID, sessionId: sessionId('cold-1'), options: { cwd: work, ...HOST_ONLY } as never })
   assert.ok(runtime.lastResumeOptions, 'the runtime was handed the reopening')
-  assert.deepEqual(decidedByDesk(runtime.lastResumeOptions), { grant: false, narrowed: false }, 'the desk says nothing is stored, though the caller said otherwise')
+  assert.deepEqual(decidedByDesk(runtime.lastResumeOptions), { grant: false, narrowed: false, grantWrite: false }, 'the desk says nothing is stored, though the caller said otherwise')
 })
 
 const narrowed: CapabilityGrant = { ...NO_LIMITS, level: 'edit', write: ['/w'] }

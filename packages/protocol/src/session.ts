@@ -138,6 +138,8 @@ export type SessionOptions = Partial<SessionSettings> & {
    * of a conversation to be branched) changes no mark. Refused from a client like `withheldTools`.
    */
   readonly narrowed?: boolean
+  /** Host-only: the write list an adapter that guards folders is told; never accepted from wire input. */
+  readonly grantWrite?: readonly string[]
   /** Host-only native server narrowing, frozen by the Seat. */
   readonly runtimeServers?: readonly string[]
   readonly environment?: Readonly<Record<string, string>>

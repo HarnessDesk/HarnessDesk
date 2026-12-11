@@ -569,3 +569,11 @@ test('a narrowed read seat is not answered for either: what its ceiling admits r
   assert.deepEqual(await send(seat, deskRead), ['allowed.'])
   assert.deepEqual(asked.map((one) => one.sessionId), [opened.id, seat.id], 'limits that are gone, what its ceiling admits is answered for it again, as it was before any')
 })
+
+test('an agent that does not echo the write list reads back asked, with a reason', async (t) => {
+  const { runtime } = await start(t)
+  const session = await runtime.createSession({ cwd: '/tmp/acp-roots', narrowed: true, grantWrite: ['/tmp/acp-roots'] })
+  const readback = await session.writeRoots?.()
+  assert.ok(readback)
+  assert.match(readback.why ?? '', /did not confirm/)
+})

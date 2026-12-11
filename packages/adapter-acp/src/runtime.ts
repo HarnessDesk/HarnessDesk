@@ -28,6 +28,7 @@ import {
   type ApprovalDecision,
   type ApprovalId,
   type ConfigOption,
+  type GrantControl,
   type OptionConfirm,
   type ContextBreakdown,
   type ContextSegment,
@@ -68,6 +69,7 @@ import {
   type Unsubscribe,
   type UserContent,
   type UserMessageItem,
+  type WriteRootsReadback,
   type PeelOptions,
   findOption,
   hostApprovalsOption,
@@ -1204,6 +1206,14 @@ export class AcpRuntime implements AgentRuntime {
   #attachmentCapability: AcpAttachmentCapability | null = null
   /** Read ceiling enforcement is claimed only after an ACP peer advertises the bridge contract. */
   #readCeiling = false
+  /** A write list is guarded, and read back, only by a peer that advertises the bridge contract for it at `initialize`. */
+  #writeRootsGuard = false
+  /**
+   * The folders each conversation was last told it may change, which an open that names none is sent again: what a person stored
+   * outlives a handle, and a reopen that left the list out would leave the agent holding none. An open that says no limits narrow
+   * the conversation takes it away (`#writeRootsAtOpen`). Held for this run only, as the handles are.
+   */
+  readonly #grantWrites = new Map<SessionId, readonly string[]>()
   readonly #sessionCeilings = new Map<SessionId, CeilingLevel>()
   /**
    * Every conversation opened under a seat's ceiling, at any level. Only a
@@ -1474,6 +1484,7 @@ export class AcpRuntime implements AgentRuntime {
       ...(this.#readCeiling
         ? { ceilings: { read: { settings: [], how: 'PreToolUse blocks every write-class tool, unknown MCP server, and shell command outside the read-only allowlist.' } } }
         : {}),
+      ...(this.#writeRootsGuard ? { grantControls: { write: ACP_GRANT_CONTROLS.write } } : {}),
       // Phase 12's stronger session contract — a sibling of `capabilities`,
       // never folded into it, and absent (not `unsupported`) until this
       // runtime has actually shaken hands: "what a runtime may claim before
@@ -1702,6 +1713,7 @@ export class AcpRuntime implements AgentRuntime {
       const declared = (this.#initialized._meta as { harnessdesk?: Record<string, unknown> } | undefined)
         ?.harnessdesk
       this.#readCeiling = declared?.['readCeiling'] === true
+      this.#writeRootsGuard = declared?.['writeRoots'] === true
       if (declared?.[ACP_TASKS_CAPABILITY] === true) this.#adoptTasks()
       this.#readableHistory = typeof declared?.['readableHistory'] === 'boolean' ? declared['readableHistory'] : undefined
       const deletion = declared?.[ACP_SESSION_DELETE_CAPABILITY]
@@ -3185,7 +3197,10 @@ export class AcpRuntime implements AgentRuntime {
       session.closeFinished()
       this.#retireBridge(session)
       const environment = this.#environments.get(id)
-      const ceiling = this.#readCeiling && this.#readGuardedSessions.has(session) ? { harnessdesk: { ceiling: 'read' } } : null
+      const ceiling = this.#readCeiling && this.#readGuardedSessions.has(session) ? 'read' : undefined
+      // And the folders it may change: the same conversation is told the list this handle was, which an agent that was not told
+      // them again would not hold, its guard being the session that was just ended.
+      const meta = openMeta(ceiling, this.#writeRootsGuard ? session.writeRootsTold : null)
       const folder = this.#reopenFolder?.(id)
       const held = session.settings()
       const cwd = folder?.path ?? held.cwd
@@ -3196,8 +3211,8 @@ export class AcpRuntime implements AgentRuntime {
         // reopen names them again, as the complete list a load takes, since an agent holds none an open does not name.
         ...this.#additionalDirectories(cwd, held.workspaceRoots?.filter((root) => root !== held.cwd)),
         ...(environment
-          ? { _meta: environmentMeta(ceiling ?? {}, environment, this.info.capabilities.sessionEnvironment) }
-          : ceiling ? { _meta: ceiling } : {}),
+          ? { _meta: environmentMeta(meta, environment, this.info.capabilities.sessionEnvironment) }
+          : Object.keys(meta).length > 0 ? { _meta: meta } : {}),
       }, this.#attachmentInputs.get(id), false, opening, folder)
     })()
     const deadlineMs = this.#config.stopReopenTimings?.reopenMs ?? REOPEN_DEADLINE_MS
@@ -4346,6 +4361,27 @@ export class AcpRuntime implements AgentRuntime {
     return { additionalDirectories: [...new Set((roots ?? []).filter((root) => root !== cwd))] }
   }
 
+  /**
+   * The folders an open tells its agent the conversation may change, for an agent that guards them, and none for one that does
+   * not: nothing is sent to an agent that never said it would hold them. A list the host names is the one sent. The host says it
+   * at every open that reopens a conversation, naming the list limits a person stored or saying no limits narrow it, which takes
+   * the list away. An open that says neither (the load behind a read, a stop's reopen) is sent the list the conversation was last
+   * opened with, which only ever narrows what the agent may do, so it is never dropped for want of being said. An empty list is no
+   * list: nothing can be confirmed of it.
+   */
+  #writeRootsAtOpen(id: SessionId | null, options: Partial<SessionOptions>): readonly string[] | null {
+    if (!this.#writeRootsGuard) return null
+    if (options.grantWrite?.length) return [...options.grantWrite]
+    if (options.narrowed === false || id === null) return null
+    return this.#grantWrites.get(id) ?? null
+  }
+
+  /** Writes down what an open that has happened told its agent, as what a later open that names none is sent. */
+  #rememberWriteRoots(id: SessionId, told: readonly string[] | null, options: Partial<SessionOptions>): void {
+    if (told) this.#grantWrites.set(id, told)
+    else if (options.narrowed === false) this.#grantWrites.delete(id)
+  }
+
   async createSession(options: SessionOptions): Promise<AgentSession> {
     this.#sessionOpens++
     try { return await this.#createSession(options) } finally {
@@ -4371,10 +4407,11 @@ export class AcpRuntime implements AgentRuntime {
       ...(options.options ?? {}),
     }
     const heldCeiling = options.requestedCeiling && this.#readCeiling && options.requestedCeiling === 'read' ? 'read' : undefined
+    const writeRoots = this.#writeRootsAtOpen(null, options)
     // The host's own approvals control is answered here, never by the agent.
     const forAgent = forTheAgent(initial)
-    const sessionMeta = Object.keys(forAgent).length > 0 || heldCeiling
-      ? { harnessdesk: { ...(Object.keys(forAgent).length > 0 ? { options: forAgent } : {}), ...(heldCeiling ? { ceiling: heldCeiling } : {}) } }
+    const sessionMeta = Object.keys(forAgent).length > 0 || heldCeiling || writeRoots
+      ? { harnessdesk: { ...(Object.keys(forAgent).length > 0 ? { options: forAgent } : {}), ...(heldCeiling ? { ceiling: heldCeiling } : {}), ...(writeRoots ? { writeRoots: [...writeRoots] } : {}) } }
       : {}
     const extra = this.#additionalDirectories(options.cwd, options.workspaceRoots)
     const result = await this.#openWithTools<AcpNewSessionResult>('session/new', {
@@ -4392,12 +4429,15 @@ export class AcpRuntime implements AgentRuntime {
               this.info.capabilities.sessionEnvironment,
             ),
           }
-        : Object.keys(forAgent).length > 0 || heldCeiling
+        : Object.keys(forAgent).length > 0 || heldCeiling || writeRoots
           ? { _meta: sessionMeta }
           : {}),
     }, options.attachments)
     // The session reports the roots the agent was told, and only those.
     const session = new AcpSession(this, result, options.cwd, undefined, heldFolders(options.cwd, extra))
+    // And holds the folders it may change as its agent echoed them, which are read back and nothing else.
+    session.holdWriteRoots(writeRoots, result._meta)
+    this.#rememberWriteRoots(session.id, writeRoots, options)
     // A new real open owns its identity, even if an earlier helper used it
     // for an option probe. Retire the durable mark before exposing the handle.
     this.#retireProbe(session.id)
@@ -4553,7 +4593,11 @@ export class AcpRuntime implements AgentRuntime {
     // told none, and has nothing to differ about.
     const differs = live !== undefined && readLoaded && this.info.capabilities.workspaceRoots === true && !live.busy &&
       !sameFolders(told(live), this.#additionalDirectories(live.settings().cwd, options.workspaceRoots).additionalDirectories ?? [])
-    if (live && !unfiltered && !differs && !unguarded) {
+    // The same is true of the folders it may change: the handle a read loaded was told the list the conversation was last opened
+    // with, if any, and an open that names another cannot take it over, or the person's list would be the one it is not held to.
+    const writeRoots = this.#writeRootsAtOpen(id, options)
+    const guardDiffers = live !== undefined && readLoaded && !live.busy && !sameFolders(live.writeRootsTold ?? [], writeRoots ?? [])
+    if (live && !unfiltered && !differs && !guardDiffers && !unguarded) {
       if (environment && !saved) throw new Error('An already-open session cannot acquire a lane environment.')
       return live
     }
@@ -4618,13 +4662,14 @@ export class AcpRuntime implements AgentRuntime {
       const verb = capabilities.loadSession ? 'session/load' : 'session/resume'
       const opening = track ?? {}
       try {
+        const meta = openMeta(heldCeiling && this.#readCeiling ? heldCeiling : undefined, writeRoots)
         const loaded = await this.#openWithTools<AcpNewSessionResult>(verb, {
           sessionId: id,
           cwd,
           ...extra,
           ...(environment
-            ? { _meta: environmentMeta(heldCeiling && this.#readCeiling ? { harnessdesk: { ceiling: heldCeiling } } : {}, environment, this.info.capabilities.sessionEnvironment) }
-            : heldCeiling && this.#readCeiling ? { _meta: { harnessdesk: { ceiling: heldCeiling } } } : {}),
+            ? { _meta: environmentMeta(meta, environment, this.info.capabilities.sessionEnvironment) }
+            : Object.keys(meta).length > 0 ? { _meta: meta } : {}),
         }, attachments, false, opening, folder)
         check()
         // Reapplied, never re-resolved: the caller (the host) is the one that
@@ -4636,6 +4681,8 @@ export class AcpRuntime implements AgentRuntime {
           acknowledgeEnvironment(loaded._meta, environment)
           this.#environments.set(id, environment)
         }
+        session.holdWriteRoots(writeRoots, loaded._meta)
+        this.#rememberWriteRoots(id, writeRoots, options)
         session.finishReplay(loaded, verb === 'session/load')
         this.#publishBridge(loaded, session)
         return session
@@ -5821,6 +5868,39 @@ const told = (session: AcpSession): string[] => (session.settings().workspaceRoo
 const sameFolders = (a: readonly string[], b: readonly string[]): boolean =>
   a.every((folder) => b.includes(folder)) && b.every((folder) => a.includes(folder))
 
+/**
+ * How an agent that guards the folders a conversation may change holds a write list: told in the open that makes the conversation,
+ * and read back from the reply. Nothing is set on it, so there is no setting to put back. These are shown to a person, so none of
+ * them names the agent.
+ */
+const ACP_GRANT_CONTROLS = {
+  write: {
+    settings: [],
+    how: 'A guard before each tool blocks file edits outside these folders; commands ask you',
+    includesCwd: true,
+    folderOff: 'Turning this off stops edits in this folder for this agent.',
+  },
+} as const satisfies { readonly write: GrantControl }
+
+/** What a person reads of a list nothing confirmed: it is asked, and it takes hold when the conversation is next opened. */
+const WRITE_ROOTS_UNCONFIRMED = 'The agent did not confirm the folders it was given; they apply when the conversation is next opened.'
+
+/** What an open carries in `_meta.harnessdesk` besides its environment: the ceiling its agent holds and the folders it may change. */
+const openMeta = (ceiling: CeilingLevel | undefined, writeRoots: readonly string[] | null): Record<string, unknown> =>
+  ceiling || writeRoots
+    ? { harnessdesk: { ...(ceiling ? { ceiling } : {}), ...(writeRoots ? { writeRoots: [...writeRoots] } : {}) } }
+    : {}
+
+/** What an open's reply says its agent holds of the folders it was told it may change, whatever that is. */
+const echoedWriteRoots = (meta: unknown): unknown => {
+  const harnessdesk = typeof meta === 'object' && meta !== null ? (meta as { harnessdesk?: unknown }).harnessdesk : undefined
+  return typeof harnessdesk === 'object' && harnessdesk !== null ? (harnessdesk as { writeRoots?: unknown }).writeRoots : undefined
+}
+
+/** A list of folder names, or null for anything else. */
+const stringList = (value: unknown): string[] | null =>
+  Array.isArray(value) && value.every((one): one is string => typeof one === 'string') ? value : null
+
 /** The model a `model` control holds, when there is one holding a model id. */
 const modelIn = (options: readonly AcpConfigOption[]): string | null => {
   const control = options.find((option) => option.id === 'model')
@@ -5963,6 +6043,37 @@ class AcpSession implements AgentSession {
     this.#modes = opened.modes ?? this.#modes
     this.#models = opened.models ?? this.#models
     this.#configOptions = opened.configOptions ? flatConfigOptions(opened.configOptions) : this.#configOptions
+    // It was told the folders it held before, and says which it holds now: what it says of them is read back, never what it said.
+    this.#writeRootsEchoed = echoedWriteRoots(opened._meta)
+  }
+
+  /** The folders the open that made this handle told its agent it may change, which are what it is read back against; null where it told none. */
+  #writeRootsTold: readonly string[] | null = null
+  /** What that open's reply said of them: believed only if it is exactly the list the agent was told. */
+  #writeRootsEchoed: unknown = undefined
+
+  get writeRootsTold(): readonly string[] | null {
+    return this.#writeRootsTold
+  }
+
+  /** Records what an open told its agent of the folders it may change, and what its reply said it holds. */
+  holdWriteRoots(told: readonly string[] | null, meta: unknown): void {
+    this.#writeRootsTold = told
+    this.#writeRootsEchoed = echoedWriteRoots(meta)
+  }
+
+  /**
+   * The folders this conversation may change, as its agent holds them: those it was told when it was opened, and only if it says it
+   * holds exactly those. An agent that said nothing, or said other folders, more or fewer, or did not say a list, is asked, and says
+   * so in words a person reads. Its guard keeps no temporary folder, and starts no helper that could change what it may not: the
+   * agent that stands the guard turns the tools that start one off.
+   */
+  async writeRoots(): Promise<WriteRootsReadback> {
+    const told = this.#writeRootsTold
+    const echoed = stringList(this.#writeRootsEchoed)
+    return told !== null && echoed !== null && sameFolders(told, echoed)
+      ? { roots: [...told], temporary: false, helpers: 'none', why: null }
+      : { roots: [], temporary: false, helpers: 'none', why: WRITE_ROOTS_UNCONFIRMED }
   }
 
   /** The draft-options probe: a real session that never says anything. */
