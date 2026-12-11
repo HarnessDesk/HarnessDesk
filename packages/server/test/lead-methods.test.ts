@@ -26,10 +26,10 @@ const controlsModule = async (): Promise<any> => {
   assert.equal(typeof module.LeadControls, 'function', 'host-owned LeadControls must exist')
   return module
 }
-const rig = async (over: { configured?: boolean; manage?: boolean; service?: Record<string, any>; controls?: Record<string, any> } = {}) => {
+const rig = async (over: { configured?: boolean; manage?: boolean; service?: Record<string, any>; controls?: Record<string, any>; clock?: () => number } = {}) => {
   const records: LeadJournalRecord[] = [], notifications: WireNotification[] = [], sends: unknown[] = [], answers: unknown[] = []
   const storage = { async read() { return records }, async append(record: LeadJournalRecord) { records.push(record) } }
-  const journal = await createLeadJournal(storage)
+  const journal = await createLeadJournal(storage, {}, over.clock)
   await journal.setPolicy(over.manage ? { ...policy, mode: 'manage' } : policy)
   await journal.updateBudget({ version: 1, type: 'initialize', now: 100, logicalGoalId: 'logical', caps: contract.caps, freshnessMs: 1000 })
   let configured = over.configured ?? false
@@ -2562,4 +2562,32 @@ for (const source of ['person', 'automatic', 'schedule'] as const) test(`consent
     const reopened = await createLeadJournal(s.storage)
     assert.equal(reopened.state.messages.find(message => message.role === 'user')?.source, source)
   } finally { s.controls.close() }
+})
+
+test('a stop kept once the thread moves on says what stopped and carries the stop\'s time, not the time it was written', async () => {
+  let now = 1_000
+  const s = await rig({ configured: true, clock: () => now, controls: { readRequestInFlight: () => false, now: () => now } })
+  now = 2_000; await s.journal.stop(); await s.journal.runStopEffects(async () => {})
+  assert.equal(s.journal.state.budget!.stop!.at, 2_000)
+  // The desk is away for a while; a message queued meanwhile arrives much later and moves the stopped thread on.
+  now = 900_000; await s.controls.send({ idempotencyKey: 'later', text: 'Say hello once' })
+  const kept = s.journal.state.messages.find(message => message.role === 'system' && message.text === 'This goal was stopped.')
+  assert.ok(kept, 'the kept line says what stopped')
+  assert.equal(kept!.at, 2_000, 'dated at the stop')
+  const shown = (await s.controls.readThread()).thread.messages
+  assert.equal(shown.find((message: any) => message.id === kept!.id)?.at, 2_000)
+  assert.equal(shown.find((message: any) => message.role === 'user')?.at, 900_000)
+})
+
+test('a failed request on the window carries the time its wait began, and none when that record had none', async () => {
+  let now = 1_000
+  const timed = await rig({ configured: true, clock: () => now, controls: { readRequestInFlight: () => false, now: () => now } })
+  now = 3_000; await timed.journal.setManagementPhase('waiting-for-user', 'lead-request-unsent')
+  now = 9_000
+  assert.equal((await timed.controls.readThread()).failure?.at, 3_000)
+  const untimed = await rig({ configured: true, controls: { readRequestInFlight: () => false } })
+  await untimed.journal.setManagementPhase('waiting-for-user', 'lead-request-unsent')
+  const failure = (await untimed.controls.readThread()).failure
+  assert.ok(failure)
+  assert.equal(Object.hasOwn(failure, 'at'), false)
 })

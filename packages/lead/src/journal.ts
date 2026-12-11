@@ -25,7 +25,9 @@ export interface LeadArgumentSummary {
   readonly size: number
   readonly fields: readonly { readonly name: string; readonly type: string; readonly size: number }[]
 }
-interface Base { readonly version: 1; readonly seq: number }
+/** `writtenAt`: when the host wrote the record, epoch ms, from the clock its owner hands the journal. A record written
+ * before the field, or by a journal given no clock, has none, and nothing reads a time from it. */
+interface Base { readonly version: 1; readonly seq: number; readonly writtenAt?: number }
 export type LeadAttemptOutcome = 'succeeded' | 'failed' | 'denied' | 'asked' | 'malformed' | 'uncertain' | 'interrupted'
 /** Identity frozen from host-owned worker evidence, never model output. */
 export interface LeadPublicationSource {
@@ -142,7 +144,8 @@ export type LeadJournalEvent =
   /** Host only. A host notice in the thread that says what the person's own press changed: "Kept · Fact: …" when they
    * keep a memory the Lead proposed, "Applied · <section>, version N" when they apply a settings proposal (#2176). */
   /** `after`: the journal position of the proposal this line answers, so a thread shows the line where the proposal sat. */
-  | { readonly type: 'receipt'; readonly text: string; readonly after?: number; readonly proposal?: string }
+  /** `at`: when what the line records happened (a stop, a failed request), when that was earlier than the line itself. */
+  | { readonly type: 'receipt'; readonly text: string; readonly after?: number; readonly proposal?: string; readonly at?: number }
   /** The Core one epoch's standing instructions were built with, so a restart in that epoch builds them again byte
    * for byte. `goal` is the logical goal id, empty between goals. `rules` are the person's sections those instructions
    * hold, which the settings note compares against; absent in a record written before they were kept (#2165). */
@@ -260,12 +263,13 @@ export const parseLeadJournalRecord = (value: unknown): LeadJournalRecord => {
     'context-pruned': ['id', 'at', 'beforeTokens', 'afterTokens'],
     'context-withheld': [],
     'memory-core': ['memory'],
-    receipt: ['text', ...(Object.hasOwn(source, 'after') ? ['after'] : []), ...(Object.hasOwn(source, 'proposal') ? ['proposal'] : [])],
+    receipt: ['text', ...(Object.hasOwn(source, 'after') ? ['after'] : []), ...(Object.hasOwn(source, 'proposal') ? ['proposal'] : []), ...(Object.hasOwn(source, 'at') ? ['at'] : [])],
     'memory-epoch': ['goal', 'epoch', 'memory', ...(Object.hasOwn(source, 'rules') ? ['rules'] : [])],
     'chat-handles': ['namings'],
   }
   const type = choice(source.type, Object.keys(keys))
-  object(source, ['version', 'seq', 'type', ...keys[type]!])
+  object(source, ['version', 'seq', 'type', ...(Object.hasOwn(source, 'writtenAt') ? ['writtenAt'] : []), ...keys[type]!])
+  const writtenAt = Object.hasOwn(source, 'writtenAt') ? integer(source.writtenAt) : undefined
   let event: LeadJournalEvent
   switch (type) {
     case 'worker-rule-obsolete': event = { type, ...(Object.hasOwn(source, 'rule') ? { rule: parseLeadWorkerApprovalRule(source.rule, true) } : {}) }; break
@@ -360,7 +364,8 @@ export const parseLeadJournalRecord = (value: unknown): LeadJournalRecord => {
     case 'context-pruned': event = { type, id: identifier(source.id), at: integer(source.at), beforeTokens: integer(source.beforeTokens), afterTokens: integer(source.afterTokens) }; break
     case 'context-withheld': event = { type }; break
     case 'memory-core': event = { type, memory: parseLeadMemoryCore(source.memory) }; break
-    case 'receipt': event = { type, text: leadReceiptText(source.text), ...(Object.hasOwn(source, 'after') ? { after: leadReceiptAfter(source.after) } : {}), ...(Object.hasOwn(source, 'proposal') ? { proposal: leadReceiptProposal(source.proposal) } : {}) }; break
+    case 'receipt': event = { type, text: leadReceiptText(source.text), ...(Object.hasOwn(source, 'after') ? { after: leadReceiptAfter(source.after) } : {}), ...(Object.hasOwn(source, 'proposal') ? { proposal: leadReceiptProposal(source.proposal) } : {}),
+      ...(Object.hasOwn(source, 'at') ? { at: integer(source.at) } : {}) }; break
     case 'memory-epoch': event = { type, goal: leadMemoryEpochGoal(source.goal), epoch: integer(source.epoch), memory: parseLeadMemoryCore(source.memory),
       ...(Object.hasOwn(source, 'rules') ? { rules: parseLeadAutonomyRules(source.rules) } : {}) }; break
     case 'chat-handles': {
@@ -374,7 +379,7 @@ export const parseLeadJournalRecord = (value: unknown): LeadJournalRecord => {
     }
     default: throw new Error('lead-journal-type')
   }
-  const record = { version: 1 as const, seq, ...event }
+  const record = { version: 1 as const, seq, ...(writtenAt === undefined ? {} : { writtenAt }), ...event }
   safeBytes(record)
   return record
 }
@@ -426,7 +431,10 @@ export class LeadJournal {
   readonly #withdrawn = new Set<string>()
   #stopEffectFailure: { readonly reason: 'stop-effects-failed'; readonly stopSeq: number } | null = null
   private readonly security: LeadJournalSecurity
-  constructor(private readonly storage: LeadJournalStorage, records: readonly LeadJournalRecord[], security: LeadJournalSecurity = {}, checkpoint: LeadState | null = null) {
+  /** The owner's clock, for `writtenAt`. Without one the journal writes no times, as before. */
+  readonly #clock: (() => number) | undefined
+  constructor(private readonly storage: LeadJournalStorage, records: readonly LeadJournalRecord[], security: LeadJournalSecurity = {}, checkpoint: LeadState | null = null, clock?: () => number) {
+    this.#clock = clock
     this.security = mergeLeadJournalSecurity(storage.journalSecurity?.() ?? {}, security)
     this.#state = fenceLeadWorkerDispatch(records.reduce(reduceLeadRecord, checkpoint ?? replayLeadJournal([])))
   }
@@ -514,7 +522,9 @@ export class LeadJournal {
     })
   }
   async #append(event: LeadJournalEvent, committed?: () => void): Promise<void> {
-    const raw = { version: 1, seq: this.#state.seq + 1, ...event }
+    // A clock that gives anything but a whole, non-negative millisecond count writes no time rather than a wrong one.
+    const now = this.#clock?.()
+    const raw = { version: 1, seq: this.#state.seq + 1, ...(now !== undefined && Number.isSafeInteger(now) && now >= 0 ? { writtenAt: now } : {}), ...event }
     const prepared = prepareLeadJournalRecord(raw, this.security)
     const record = this.storage.prepare ? this.storage.prepare(prepared) : prepared
     // Offer admission is a write-time check. Historical proposals must remain
@@ -579,8 +589,10 @@ export class LeadJournal {
     return this.#append({ type: 'context-pruned', ...pruned })
   }) }
   contextWithheld(): Promise<void> { return this.#queue(async () => this.#append({ type: 'context-withheld' })) }
-  /** Host only. One receipt notice in the thread for something the person's own press changed. */
-  receipt(text: string, after?: number, proposal?: string): Promise<void> { return this.#queue(async () => this.#append({ type: 'receipt', text: leadReceiptText(text), ...(after === undefined ? {} : { after: Math.min(leadReceiptAfter(after), this.#state.seq) }), ...(proposal === undefined ? {} : { proposal: leadReceiptProposal(proposal) }) })) }
+  /** Host only. One receipt notice in the thread for something the person's own press changed. `at` is when what it
+   * records happened, when that is known and earlier than now (a stop kept once the thread moves on). */
+  receipt(text: string, after?: number, proposal?: string, at?: number): Promise<void> { return this.#queue(async () => this.#append({ type: 'receipt', text: leadReceiptText(text), ...(after === undefined ? {} : { after: Math.min(leadReceiptAfter(after), this.#state.seq) }), ...(proposal === undefined ? {} : { proposal: leadReceiptProposal(proposal) }),
+    ...(at !== undefined && Number.isSafeInteger(at) && at >= 0 ? { at } : {}) })) }
   /** Host only. Core changed in the memory store; a revision already journaled is not written twice. */
   memoryCore(memory: LeadMemoryCore): Promise<void> { return this.#queue(async () => {
     if (memory.format !== undefined && memory.format !== 2) throw new Error('lead-memory-core')
@@ -1184,6 +1196,6 @@ export class LeadJournal {
 /** The host owns the sole writer for a Lead. Child tools must share that journal
  * port (over IPC when out of process). Concurrent instances over the same durable
  * storage are unsupported; storage ports do not expose an exclusive-owner lock. */
-export const createLeadJournal = async (storage: LeadJournalStorage, security: LeadJournalSecurity = {}): Promise<LeadJournal> => {
-  return new LeadJournal(storage, await storage.read(), security, storage.checkpoint?.() ?? null)
+export const createLeadJournal = async (storage: LeadJournalStorage, security: LeadJournalSecurity = {}, clock?: () => number): Promise<LeadJournal> => {
+  return new LeadJournal(storage, await storage.read(), security, storage.checkpoint?.() ?? null, clock)
 }

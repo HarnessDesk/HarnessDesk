@@ -402,13 +402,13 @@ test('a stop stays in the thread once the conversation moves on, written once wh
   await r.host.call('lead/stop', { expectedRevision: r.journal.state.seq }); await quiet()
   const stopped = await lines()
   assert.equal((await r.host.call('lead/thread/read', {})).thread.state, 'stopped')
-  assert.ok(!stopped.includes('system: Stopped.'), 'while the stop is the latest thing, the live line is the only one')
+  assert.ok(!stopped.includes('system: This goal was stopped.'), 'while the stop is the latest thing, the live line is the only one')
   // A message the desk refuses moves nothing on, and writes nothing.
   configured = false
   await assert.rejects(r.host.call('lead/thread/send', { idempotencyKey: 'refused', text: 'Not sent.' }), /lead-key-missing/)
   assert.deepEqual(await lines(), stopped)
   configured = true
   await r.host.call('lead/thread/send', { idempotencyKey: 'second', text: 'Ask me something.' }); await quiet()
-  assert.deepEqual((await lines()).slice(stopped.length, stopped.length + 2), ['system: Stopped.', 'user: Ask me something.'])
-  assert.equal((await lines()).filter(line => line === 'system: Stopped.').length, 1)
+  assert.deepEqual((await lines()).slice(stopped.length, stopped.length + 2), ['system: This goal was stopped.', 'user: Ask me something.'])
+  assert.equal((await lines()).filter(line => line === 'system: This goal was stopped.').length, 1)
 })

@@ -789,3 +789,46 @@ test('a model id reads as a name only when its shape is plain, and the settings 
   assert.equal(protocol.leadModelName('claude-haiku-5-5-20261001'), 'Claude Haiku 5.5')
   for (const id of ['scripted', 'gpt-6.2-sol', 'a/b', '', 'claude-sonnet']) assert.equal(protocol.leadModelName(id), null, id)
 })
+
+test('the desk dates what the phone shows: optional epoch-ms times, absent when unknown, refused when not a whole non-negative count', () => {
+  // An explicit null reads as absent, as every optional field on this wire does.
+  const bad = [-1, -0, 1.5, Number.NaN, Number.POSITIVE_INFINITY, '1', Number.MAX_SAFE_INTEGER + 1]
+  // A message.
+  const line = { version: 1, id: 'message-3', revision: 3, role: 'user', text: 'Ship it' }
+  assert.deepEqual(protocol.parseLeadMessage({ ...line, at: 1_700_000_000_000 }), { ...line, at: 1_700_000_000_000 })
+  assert.equal(Object.hasOwn(protocol.parseLeadMessage(line), 'at'), false)
+  assert.equal(Object.hasOwn(protocol.parseLeadMessage({ ...line, at: undefined }), 'at'), false)
+  for (const at of bad) assert.throws(() => protocol.parseLeadMessage({ ...line, at }), protocol.ValidationError)
+  // A card, whatever its type.
+  for (const card of cards) {
+    assert.deepEqual(validator('parseLeadCard')({ ...card, at: 5 }), { ...card, at: 5 })
+    assert.equal(Object.hasOwn(validator('parseLeadCard')(card) as object, 'at'), false)
+    for (const at of bad) assert.throws(() => validator('parseLeadCard')({ ...card, at }), protocol.ValidationError)
+  }
+  // A budget's stop latch.
+  const parseBudget = validator('parseLeadBudgetState')
+  const stopped = { ...budget, stop: { reason: 'cancelled', revision: 1 } }
+  assert.deepEqual(parseBudget({ ...stopped, stop: { ...stopped.stop, at: 9 } }), { ...stopped, stop: { ...stopped.stop, at: 9 } })
+  assert.deepEqual(parseBudget(stopped), stopped)
+  for (const at of bad) assert.throws(() => parseBudget({ ...stopped, stop: { ...stopped.stop, at } }), protocol.ValidationError)
+  // A worker approval the person answers, and a request failure, on the window.
+  const window = { version: 1, revision: 2, thread, settings, requestInFlight: false, wayOut: null, waitReason: 'lead-request-unsent', planConsentExpiresAt: null }
+  const action = { kind: 'worker-approval', id: 'worker-1', runId: 'run-1', role: 'reviewer', request: 'read the log', choices: ['yes-once', 'no'] }
+  assert.deepEqual(protocol.parseLeadWindowProjection({ ...window, personActions: [{ ...action, requestedAt: 7 }] }).personActions, [{ ...action, requestedAt: 7 }])
+  assert.deepEqual(protocol.parseLeadWindowProjection({ ...window, personActions: [action] }).personActions, [action])
+  for (const requestedAt of bad) assert.throws(() => protocol.parseLeadWindowProjection({ ...window, personActions: [{ ...action, requestedAt }] }), protocol.ValidationError)
+  const failure = protocol.leadRequestFailure('lead-request-unsent', 'Dex')!
+  assert.deepEqual(protocol.parseLeadWindowProjection({ ...window, failure: { ...failure, at: 11 } }).failure, { ...failure, at: 11 })
+  assert.equal(Object.hasOwn(protocol.parseLeadWindowProjection({ ...window, failure }).failure!, 'at'), false)
+  for (const at of bad) assert.throws(() => protocol.parseLeadWindowProjection({ ...window, failure: { ...failure, at } }), protocol.ValidationError)
+  // A question's state on the presence view.
+  const view = { version: 1, digest: null, brief: { enabled: false, at: '08:00' }, asks: [{ id: 'message-4', status: 'open' }] }
+  const timed = { ...view, asks: [{ id: 'message-4', status: 'open', askedAt: 12, seenAt: 13 }] }
+  assert.deepEqual(protocol.parseLeadPresenceView(timed), timed)
+  assert.deepEqual(protocol.parseLeadPresenceView(view).asks, view.asks)
+  // Presence times read -0 as 0, as its other times do; JSON never carries one.
+  for (const at of bad.filter(value => !Object.is(value, -0))) for (const key of ['askedAt', 'seenAt'])
+    assert.throws(() => protocol.parseLeadPresenceView({ ...view, asks: [{ id: 'message-4', status: 'open', [key]: at }] }), protocol.ValidationError)
+  // A kept stop says what stopped, not a bare word.
+  assert.equal(protocol.LEAD_STOP_RECORD.cancelled, 'This goal was stopped.')
+})
