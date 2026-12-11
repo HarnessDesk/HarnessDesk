@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { NO_LIMITS, runtimeId, sessionId, type HostMethodName } from '@harnessdesk/protocol'
+import { NO_LIMITS, runtimeId, sessionId, type GrantView, type HostMethodName } from '@harnessdesk/protocol'
 
 import { AppStore } from './store'
 
@@ -55,5 +55,21 @@ describe('setting a conversation\'s limits', () => {
     await store.setGrant(CODEX, ID, { ...NO_LIMITS, write: ['/w'] })
     expect(store.getSnapshot().notices.at(-1)?.message).toBe('HarnessDesk hit an internal error; details are in the log.')
     logged.mockRestore()
+  })
+})
+
+describe('asking which limits a conversation holds', () => {
+  const view: GrantView = { grant: null, source: 'none', editable: true, pending: false, dims: {} }
+
+  it('asks the host about this conversation and returns what it answers', async () => {
+    answer = () => view
+    expect(await store.grantView(CODEX, ID)).toEqual(view)
+    expect(calls).toEqual([{ method: 'session/grant', params: { runtime: CODEX, sessionId: ID } }])
+  })
+
+  it('says nothing, and tells the person nothing, when the host cannot answer', async () => {
+    answer = () => { throw new Error('No such conversation') }
+    expect(await store.grantView(CODEX, ID)).toBeNull()
+    expect(store.getSnapshot().notices).toEqual([])
   })
 })

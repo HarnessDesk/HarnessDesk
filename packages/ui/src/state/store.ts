@@ -79,6 +79,7 @@ import {
   type ConfigOption,
   type ContributionKind,
   findOption,
+  type GrantView,
   type EditorDocument,
   type EditorEvent,
   type MachineSeating,
@@ -5801,7 +5802,23 @@ export class AppStore {
     }
   }
 
-  /** Sets or clears a conversation's limits; the host answers with what it now holds, and the window reads it from settings. */
+  /**
+   * The limits the host holds a conversation to, asked of it. The host lays a view over a conversation's settings only where there is
+   * something to say, so a conversation nothing limits is announced with none, and this is how a window learns that it may be limited.
+   * Null when the host cannot say: the person is told nothing, and nothing is offered.
+   */
+  async grantView(runtime: RuntimeId, id: SessionId): Promise<GrantView | null> {
+    try {
+      return await this.transport.request('session/grant', { runtime, sessionId: id })
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * Sets or clears a conversation's limits; the host answers with what it now holds. The window reads them from settings, and asks for
+   * them (`grantView`) where none are announced.
+   */
   async setGrant(runtime: RuntimeId, id: SessionId, grant: CapabilityGrant | null): Promise<void> {
     try {
       await this.transport.request('session/grant/set', { runtime, sessionId: id, grant })

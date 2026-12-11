@@ -425,7 +425,8 @@ sample.
   each approval against them, so that no policy rule approves a command, a file
   change or a permission in a conversation they narrow; `grants/delegate.ts`
   keeps `ask_agent` to the agents they name; and `grants/settings.ts` lays the
-  result over the settings a window reads. An adapter holds a list of folders
+  result over the settings a window reads, where a window asks `session/grant`
+  for a conversation nothing limits. An adapter holds a list of folders
   only by declaring how and reporting what its agent itself may change, and the
   panel calls a limit held only where the host read that back
   ([decisions.md](decisions.md), [extending.md](extending.md)).

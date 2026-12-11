@@ -7746,22 +7746,19 @@ shown and cannot be changed there, and a fork's, a Seat's, a helper's and a
 consult's say where they came from. The limits are the host's own: it lays them
 over a conversation's settings, over every re-announcement the agent makes, and
 a window cannot name them when it creates, reopens or forks a conversation. A
-person changes them through `session/grant/set`.
+person changes them through `session/grant/set`. A conversation nothing limits
+is sent no view, since the host lays one over its settings only where a limit
+stands, so the fold asks the host for it (`session/grant`), and when the host
+says that the conversation may be limited it reads "Access · No limits" and
+offers the switch. It asks again whenever the limits it was shown are gone, so
+a conversation whose limits a person cleared can be limited again. Where the
+host cannot say, or says that the conversation may not be limited (a Seat that
+was opened with none), there is no fold.
 
 ### Not done
 
 Open:
 
-- **A conversation with no limits has no Access fold yet.** The host lays a
-  conversation's limits over its settings only where a limit stands (a stored
-  row, a Seat's, a consult's, a helper waiting to be placed), so a plain chat is
-  sent no view, the fold has nothing to open on, and a person cannot turn limits
-  on from the panel. The window-only read `session/grant` does answer for such a
-  chat, with whether it can be limited, and nothing in the app calls it yet.
-  Either the fold asks for it when it holds no view, or the host lays the "no
-  limits, can be limited" view over settings for a chat that takes limits. Until
-  one of them lands, limits are set through `session/grant/set`, and the panel
-  shows and changes the ones that exist.
 - **A narrowed Seat is asked at seating.** No call in this phase seats an agent
   with limits of its own (the one that carries a Seat record's limits to its
   replacement has none to carry), so this is not reached today. When one does, a

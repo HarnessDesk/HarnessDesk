@@ -1,4 +1,5 @@
-import type { CapabilityGrant, RuntimeInfo, Session } from '@harnessdesk/protocol'
+import { useEffect, useState } from 'react'
+import type { CapabilityGrant, GrantView, RuntimeInfo, Session } from '@harnessdesk/protocol'
 
 import { Row, Switch, ToolFold, ToolGroup, ToolProse } from '../design'
 import { ShieldIcon } from './Icons'
@@ -6,6 +7,26 @@ import { accessModel, limited, withFolder } from '../lib/grants'
 import { folderName } from '../lib/projects'
 import { sanitizeText } from '../lib/sanitize'
 import { useSnapshot, useStore } from '../state/context'
+
+/**
+ * The limits the host holds this conversation to. The host lays a view over a conversation's settings only where there is something
+ * to say, so for a conversation nothing limits it is asked for, and asked again when limits that were announced are gone. What it
+ * answered for one conversation is never shown for another.
+ */
+const useGrantView = (session: Session): GrantView | undefined => {
+  const store = useStore()
+  const announced = session.settings?.grant
+  const key = `${session.runtime}/${session.id}`
+  const [asked, setAsked] = useState<{ readonly key: string; readonly view: GrantView | null } | null>(null)
+  const needed = announced === undefined
+  useEffect(() => {
+    if (!needed) return
+    let current = true
+    void store.grantView(session.runtime, session.id).then((view) => { if (current) setAsked({ key, view: view ?? null }) })
+    return () => { current = false }
+  }, [store, session.runtime, session.id, key, needed])
+  return announced ?? (asked?.key === key ? asked.view ?? undefined : undefined)
+}
 
 /**
  * What a conversation may change and whom it may ask, as HarnessDesk holds it to, and whether its agent holds it too or is only
@@ -16,11 +37,12 @@ import { useSnapshot, useStore } from '../state/context'
  */
 export const AccessFold = ({ session, runtime }: { session: Session; runtime: RuntimeInfo | undefined }) => {
   const store = useStore(), snapshot = useSnapshot()
-  const view = session.settings?.grant
+  const view = useGrantView(session)
   const folders = [session.cwd, ...(session.settings?.workspaceRoots ?? [])].filter((one, i, all) => all.indexOf(one) === i)
   const name = (id: string) => sanitizeText(snapshot.runtimes.find((one) => one.id === id)?.presentation.name ?? id)
   const model = accessModel(view, folders, runtime?.grantControls?.write, name)
-  if (!model) return null
+  // A conversation nothing limits, that the host will not take limits on, has nothing to offer: no switch that cannot be turned.
+  if (!model || !model.limited && !model.editable) return null
   const grant = view?.grant ?? null
   const set = (next: CapabilityGrant | null) => void store.setGrant(session.runtime, session.id, next)
   const detail = model.hold?.detail ? sanitizeText(model.hold.detail) : undefined

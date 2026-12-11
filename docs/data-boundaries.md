@@ -484,11 +484,13 @@ conversation each helper was recorded under. A Seat's own record keeps the
 limits it was opened under, beside the rest of that record on this machine.
 They are folders and levels, never a credential. The HarnessDesk account
 service and the relay are never sent them, and no method a paired phone may
-call returns them. A window is shown a conversation's limits with its settings
-but cannot set them there: a request that names them when it creates, reopens
-or forks a conversation is refused as set by the host only, and a settings
-patch that names them leaves them as they are. A person's setting and clearing
-them is written to the local audit log.
+call returns them. A window is shown a conversation's limits with its settings,
+or asks the host for them where none are shown (`session/grant`, a read no
+paired phone may make), and sets them only through `session/grant/set`: a
+request that names them when it creates, reopens or forks a conversation is
+refused as set by the host only, and a settings patch that names them leaves
+them as they are. A person's setting and clearing them is written to the local
+audit log.
 
 An agent is told what it needs to hold them and nothing more: the folders its
 conversation may change, when it opens, and the settings its runtime's controls
