@@ -41,3 +41,49 @@ test('ACP recommends workspace editing and native default effort without widenin
   assert.equal(options[0]?.currentValue, 'bypassPermissions', 'live values stay intact')
   assert.deepEqual(options[0]?.type === 'select' && options[0].choices.map(choice => choice.risk), ['high', undefined], 'skipping every prompt is marked high risk')
 })
+
+const modeList = (offered: readonly string[], more: Partial<ConfigOption> = {}): ConfigOption => ({
+  id: 'mode', category: 'mode', label: 'Mode', type: 'select', currentValue: offered[0]!,
+  choices: offered.map(value => ({ value, label: value })), ...more,
+} as ConfigOption)
+
+const risksOf = (option: ConfigOption | undefined): Record<string, string | null> =>
+  option?.type === 'select' ? Object.fromEntries(option.choices.map(choice => [choice.value, choice.risk ?? null])) : {}
+
+// The owner's rule: moving a chat to another account of the same agent clears every mode that lets the agent act without
+// asking, and work the Lead starts never takes one. Both read the mark, so the adapter is where each such mode is named.
+for (const id of ['bypassPermissions', 'yolo', 'full-access', 'full_access', 'autoApprove', 'auto_approve']) {
+  test(`ACP marks the ${id} mode, which approves everything, as high risk`, () => {
+    const [mode] = recommendAcpOptions([modeList(['default', id])], null)
+    assert.deepEqual(risksOf(mode), { default: null, [id]: 'high' })
+  })
+}
+
+// Accepting edits is not skipping every prompt, and a mode that refuses what was not allowed beforehand asks for nothing at all.
+for (const id of ['acceptEdits', 'autoEdit', 'auto_edit', 'auto-edit', 'dontAsk', 'plan']) {
+  test(`ACP leaves the ${id} mode unmarked`, () => {
+    const [mode] = recommendAcpOptions([modeList(['default', id])], null)
+    assert.deepEqual(risksOf(mode), { default: null, [id]: null })
+  })
+}
+
+test('a risk the agent declares for a mode is kept, and the modes it does not mark are marked', () => {
+  const declared = modeList(['default', 'yolo', 'bypassPermissions', 'full-access'])
+  if (declared.type !== 'select') throw new Error('a select')
+  const [mode] = recommendAcpOptions([{ ...declared, choices: declared.choices.map(choice => choice.value === 'yolo' ? { ...choice, risk: 'elevated' as const } : choice) }], null)
+  assert.deepEqual(risksOf(mode), { default: null, yolo: 'elevated', bypassPermissions: 'high', 'full-access': 'high' })
+})
+
+test('marking a mode as high risk leaves the current mode and the recommended one as they were', () => {
+  const [mode] = recommendAcpOptions([modeList(['yolo', 'default', 'acceptEdits'])], null)
+  assert.equal(mode?.currentValue, 'yolo', 'live values stay intact')
+  assert.equal(mode?.recommendedValue, 'acceptEdits')
+  assert.deepEqual(risksOf(mode), { yolo: 'high', default: null, acceptEdits: null })
+})
+
+test('only a mode list is read for them: another list with a choice of the same name is left alone', () => {
+  const category = (value: ConfigOption['category']): ConfigOption => modeList(['default', 'yolo', 'full-access', 'bypassPermissions'], { category: value })
+  for (const one of ['model', 'thought_level', 'other'] as const) {
+    assert.deepEqual(risksOf(recommendAcpOptions([category(one)], 'default')[0]), { default: null, yolo: null, 'full-access': null, bypassPermissions: null }, one)
+  }
+})

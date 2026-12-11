@@ -1,4 +1,11 @@
-import { refuseOptionValue, type ConfigOption, type OptionValue } from '@harnessdesk/protocol'
+import { refuseOptionValue, type ConfigOption, type OptionChoice, type OptionValue } from '@harnessdesk/protocol'
+
+/**
+ * The mode ids agents are known to send for a mode in which they act with no permission prompt at all: the widest grant a
+ * chat can have. Accepting edits (`acceptEdits`, `autoEdit`) is not one of them, and neither is `dontAsk`, which refuses
+ * what was not allowed beforehand.
+ */
+const NO_PROMPT_MODE_IDS: ReadonlySet<string> = new Set(['bypassPermissions', 'yolo', 'full-access', 'full_access', 'autoApprove', 'auto_approve'])
 
 /** ACP vocabulary stays here. Peers can override these fallbacks with metadata. */
 export const recommendAcpOptions = (options: readonly ConfigOption[], defaultModel: string | null): readonly ConfigOption[] =>
@@ -12,10 +19,11 @@ export const recommendAcpOptions = (options: readonly ConfigOption[], defaultMod
       else if (option.id === 'sandbox' && offers('enabled')) value = 'enabled'
       else if (option.category === 'mode' && offers('acceptEdits')) value = 'acceptEdits'
     }
-    // ACP's mode that skips every permission prompt is the widest grant a chat can have: it is marked high risk, so
-    // the composer colours it and work the Lead starts never inherits it.
-    const marked = option.type === 'select' && option.category === 'mode' && option.choices.some(choice => choice.value === 'bypassPermissions' && choice.risk === undefined)
-      ? { ...option, choices: option.choices.map(choice => choice.value === 'bypassPermissions' && choice.risk === undefined ? { ...choice, risk: 'high' as const } : choice) }
+    // A mode that skips every permission prompt is marked high risk, so a chat moved to another account of the agent asks
+    // again and work the Lead starts never inherits it. A risk the agent declared itself is kept.
+    const needsMark = (choice: OptionChoice): boolean => NO_PROMPT_MODE_IDS.has(choice.value) && choice.risk === undefined
+    const marked = option.type === 'select' && option.category === 'mode' && option.choices.some(needsMark)
+      ? { ...option, choices: option.choices.map(choice => needsMark(choice) ? { ...choice, risk: 'high' as const } : choice) }
       : option
     return value !== undefined && refuseOptionValue(marked, value) === null ? { ...marked, recommendedValue: value } : marked
   })

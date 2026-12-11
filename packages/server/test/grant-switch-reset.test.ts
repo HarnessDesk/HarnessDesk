@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
+import { join } from 'node:path'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { AcpRuntime } from '@harnessdesk/adapter-acp'
 import {
-  HOST_APPROVALS_OPTION_ID, hostApprovalsOption, refuseOptionValue, runtimeId, splitContextContent,
+  HOST_APPROVALS_OPTION_ID, findOption, hostApprovalsOption, refuseOptionValue, runtimeId, splitContextContent,
   type BooleanOption, type ConfigOption, type OptionCategory, type OptionChoice, type OptionValue, type SelectOption, type UserContent,
 } from '@harnessdesk/protocol'
 import type { AccountFactory } from '../src/host.js'
@@ -396,4 +399,32 @@ test('a new account that opens on Allow without asking though it was asked for A
     return true
   })
   await h.host.call('turn/send', { ...source, input: typed('Carry on here') })
+})
+
+// ------------------------------------------------------------------ through an ACP agent
+
+const PEER = fileURLToPath(new URL('../../../adapter-acp/test/fixtures/fake-acp-agent.mjs', import.meta.url))
+
+/**
+ * Two accounts of one ACP agent, the way the adapter reports it: a running conversation lists its modes with no marks, and what
+ * a new one is opened on marks the modes that skip every prompt and recommends the one that accepts edits only.
+ */
+test('an ACP agent’s yolo, bypass and accept-edits modes are not carried to the other account, and its own modes are', async t => {
+  const h = await start({ accounts })
+  t.after(() => stop(h))
+  // The peer keeps a store so that it can reopen a conversation, which a switch needs of the agent it moves to.
+  const account = (id: string) => new AcpRuntime({ id, name: id, command: process.execPath, args: [PEER],
+    env: { FAKE_ACP_EXTRA_MODES: 'yolo,bypassPermissions,acceptEdits', FAKE_ACP_STORE: join(h.stateDir, `${id}.json`) } })
+  const mine = account('fake-acp'), other = account('fake-acp-2')
+  h.host.register(mine)
+  h.host.register(other)
+  const runtime = mine.info.id
+  const modeOf = (id: string): OptionValue | undefined => findOption(h.host.registry.get(other.info.id, id as never)!.live!.options(), 'mode')?.currentValue
+  const held = [['yolo', 'acceptEdits'], ['bypassPermissions', 'acceptEdits'], ['acceptEdits', 'acceptEdits'], ['terse', 'terse'], ['chatty', 'chatty']] as const
+  for (const [mode, expected] of held) {
+    const original = await h.host.call('session/create', { runtime, options: { cwd: h.stateDir } })
+    await h.host.call('session/options/set', { runtime, sessionId: original.id, optionId: 'mode', value: mode })
+    const line = await h.host.call('session/switchAgent', { runtime, sessionId: original.id, targetRuntime: other.info.id, attemptId: `acp-${mode}` })
+    assert.equal(modeOf(String(line.segments[1]!.sessionId)), expected, `a chat on ${mode} opens the other account on ${expected}`)
+  }
 })
