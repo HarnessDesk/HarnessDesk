@@ -102,6 +102,25 @@ it('names the current mode on the chip and says what each mode allows on hover',
     'Runs everything without asking.',
   ])
 })
+// The adapter marks Bypass high risk in Claude's list, as it does Full access in Codex's, and the chip says so with the tone and
+// the shield that is off. Accepting edits and Auto are not marked, so they stay calm.
+it.each([['bypassPermissions', 'alert', true], ['acceptEdits', 'calm', false], ['auto', 'calm', false], ['default', 'calm', false]] as const)(
+  'draws Claude’s Permissions chip on %s in the %s tone', (value, tone, shieldOff) => {
+    draw({ ...claudeModes, currentValue: value } as ConfigOption)
+    const chip = container.querySelector('[data-composer-track="permissions"] button')!
+    expect(chip.getAttribute('data-tone')).toBe(tone)
+    expect(chip.querySelector('.lucide-shield-off') !== null).toBe(shieldOff)
+  })
+it('turns Claude’s Permissions chip alert when Bypass permissions is chosen, and calm again when it is left', async () => {
+  const setOption = draw(claudeModes)
+  const toneOf = () => container.querySelector('[data-composer-track="permissions"] button')?.getAttribute('data-tone')
+  expect(toneOf()).toBe('calm')
+  await choose('permissions', 'Bypass permissions')
+  expect(setOption).toHaveBeenLastCalledWith('mode', 'bypassPermissions')
+  expect(toneOf()).toBe('alert')
+  await choose('permissions', 'Manual')
+  expect(toneOf()).toBe('calm')
+})
 it('keeps the second line off a permission list that is not mode-shaped', () => {
   draw({ ...claudeModes, collaboration: undefined } as ConfigOption)
   act(() => container.querySelector<HTMLButtonElement>('[data-composer-track="permissions"] button')!.click())

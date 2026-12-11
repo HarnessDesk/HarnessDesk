@@ -81,9 +81,49 @@ test('marking a mode as high risk leaves the current mode and the recommended on
   assert.deepEqual(risksOf(mode), { yolo: 'high', default: null, acceptEdits: null })
 })
 
-test('only a mode list is read for them: another list with a choice of the same name is left alone', () => {
+test('only a mode list and a permission list are read for them: another list with a choice of the same name is left alone', () => {
   const category = (value: ConfigOption['category']): ConfigOption => modeList(['default', 'yolo', 'full-access', 'bypassPermissions'], { category: value })
-  for (const one of ['model', 'thought_level', 'other'] as const) {
+  for (const one of ['model', 'thought_level', 'other', '_speed'] as const) {
     assert.deepEqual(risksOf(recommendAcpOptions([category(one)], 'default')[0]), { default: null, yolo: null, 'full-access': null, bypassPermissions: null }, one)
   }
+})
+
+// Claude declares its modes as a permission list (`_permissions`, with a collaboration split), not as a mode list, and the
+// owner's rule is the same for it: Bypass is one of the modes that approve everything, so it carries the mark too.
+const permissionList = (offered: readonly string[], more: Partial<ConfigOption> = {}): ConfigOption => ({
+  id: 'mode', category: '_permissions', label: 'Mode', type: 'select', currentValue: offered[0]!,
+  choices: offered.map(value => ({ value, label: value })), ...more,
+} as ConfigOption)
+
+test('a permission list shaped like Claude’s has Bypass marked high risk and nothing else, and is given no recommendation', () => {
+  const claude = permissionList(['default', 'acceptEdits', 'plan', 'auto', 'dontAsk', 'bypassPermissions'], { collaboration: { planValue: 'plan', actValue: 'default' } })
+  const [list] = recommendAcpOptions([claude], null)
+  assert.deepEqual(risksOf(list), { default: null, acceptEdits: null, plan: null, auto: null, dontAsk: null, bypassPermissions: 'high' })
+  assert.equal(list?.currentValue, 'default', 'live values stay intact')
+  assert.equal(list?.recommendedValue, undefined, 'only the marking reads a permission list: the recommended mode stays the mode list’s')
+  assert.deepEqual(list?.collaboration, { planValue: 'plan', actValue: 'default' }, 'the split between Act and Plan is kept')
+})
+
+test('a permission list marks every mode that approves everything, and none that does not', () => {
+  for (const id of ['bypassPermissions', 'yolo', 'full-access', 'full_access', 'autoApprove', 'auto_approve']) {
+    assert.deepEqual(risksOf(recommendAcpOptions([permissionList(['default', id])], null)[0]), { default: null, [id]: 'high' }, id)
+  }
+  for (const id of ['acceptEdits', 'autoEdit', 'auto_edit', 'auto-edit', 'dontAsk', 'plan', 'auto']) {
+    assert.deepEqual(risksOf(recommendAcpOptions([permissionList(['default', id])], null)[0]), { default: null, [id]: null }, id)
+  }
+})
+
+test('a permission list that is on Bypass is marked without being moved off it', () => {
+  const [list] = recommendAcpOptions([permissionList(['bypassPermissions', 'default', 'acceptEdits'])], null)
+  assert.equal(list?.currentValue, 'bypassPermissions', 'live values stay intact')
+  assert.equal(list?.recommendedValue, undefined)
+  assert.deepEqual(risksOf(list), { bypassPermissions: 'high', default: null, acceptEdits: null })
+})
+
+test('a permission list that offers none of those modes is left as it was, and a permission switch has nothing to mark', () => {
+  const sandbox = permissionList(['enabled', 'disabled'], { id: 'sandbox' })
+  const approve: ConfigOption = { id: 'auto_approve', category: '_permissions', label: 'Approve', type: 'boolean', currentValue: true }
+  const [list, toggle] = recommendAcpOptions([sandbox, approve], null)
+  assert.deepEqual(list, { ...sandbox, recommendedValue: 'enabled' })
+  assert.deepEqual(toggle, { ...approve, recommendedValue: false })
 })

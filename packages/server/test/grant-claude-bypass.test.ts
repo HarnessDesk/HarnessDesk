@@ -1,0 +1,69 @@
+import assert from 'node:assert/strict'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { AcpRuntime } from '@harnessdesk/adapter-acp'
+import { findOption, runtimeId, type OptionValue } from '@harnessdesk/protocol'
+import type { AccountFactory } from '../src/host.js'
+import { phoneSessionValues } from '../src/phone-work.js'
+import { start, stop } from './fixtures/harness.js'
+import { tempDir } from './scratch.js'
+
+/*
+ * Claude declares its modes as a permission list, not as a mode list, and Bypass permissions is one of them. The rules that
+ * clear a mode that approves everything (a chat moved to another account of the same agent asks again, and work the Lead
+ * starts never inherits it) read the mark the adapter puts on that mode. These run Claude's own bridge against its scripted
+ * SDK peer, so the mark is looked for on the list Claude really sends.
+ */
+
+const BRIDGE = fileURLToPath(new URL('../../../claude-acp/dist/src/main.js', import.meta.url))
+const FAKE_CLAUDE = fileURLToPath(new URL('../../../claude-acp/dist/test/fixtures/fake-claude.mjs', import.meta.url))
+
+/** One Claude account: its bridge, on a home of its own. */
+const account = (id: string, home: string): AcpRuntime => new AcpRuntime({
+  id, name: id, command: process.execPath, args: [BRIDGE],
+  env: { HOME: home, CLAUDE_CODE_EXECUTABLE: FAKE_CLAUDE, CLAUDE_CONFIG_DIR: join(home, 'config'), CLAUDE_ACP_STATE_DIR: join(home, 'state'), CLAUDECODE: '' },
+})
+
+const AGENT = runtimeId('claude-code')
+
+/** Every runtime on the desk is an account of Claude. */
+const accounts: AccountFactory = {
+  canAdd: () => false,
+  slotOf: info => ({ agent: AGENT, home: null, removable: info.id !== AGENT }),
+  add: async () => { throw new Error('unused') },
+  remove: async () => { throw new Error('unused') },
+}
+
+test('Claude’s bypass mode is not carried to the other account, and its other modes are', async t => {
+  const h = await start({ accounts })
+  t.after(() => stop(h))
+  const mine = account('claude-code', join(h.stateDir, 'first')), other = account('claude-code-2', join(h.stateDir, 'second'))
+  h.host.register(mine)
+  h.host.register(other)
+  const runtime = mine.info.id
+  const modeOf = (on: AcpRuntime, id: string): OptionValue | undefined => findOption(h.host.registry.get(on.info.id, id as never)!.live!.options(), 'mode')?.currentValue
+  // A new conversation opens on Claude's own mode, which asks, and that is where the other account leaves a chat that was on Bypass.
+  for (const [mode, expected] of [['bypassPermissions', 'default'], ['acceptEdits', 'acceptEdits'], ['plan', 'plan']] as const) {
+    const original = await h.host.call('session/create', { runtime, options: { cwd: h.stateDir } })
+    await h.host.call('session/options/set', { runtime, sessionId: original.id, optionId: 'mode', value: mode })
+    assert.equal(modeOf(mine, String(original.id)), mode, `the chat starts out on ${mode}`)
+    const line = await h.host.call('session/switchAgent', { runtime, sessionId: original.id, targetRuntime: other.info.id, attemptId: `claude-${mode}` })
+    assert.equal(modeOf(other, String(line.segments[1]!.sessionId)), expected, `a chat on ${mode} opens the other account on ${expected}`)
+  }
+})
+
+test('a chat the Lead starts does not take Claude’s bypass mode, and a person’s own start keeps it', async t => {
+  const home = tempDir('grant-claude-lead-')
+  const runtime = account('claude-code', home)
+  await runtime.start()
+  t.after(() => runtime.dispose())
+  const resolve: Parameters<typeof phoneSessionValues>[3] = async params => runtime.defaultSessionOptions(params.cwd ?? home, params.values, { fresh: true })
+  const id = runtime.info.id
+  const bypass = { draftValues: { [id]: { mode: 'bypassPermissions' } } }
+  assert.equal((await phoneSessionValues(id, home, bypass, resolve))['mode'], 'bypassPermissions', 'a person’s own start keeps what they saved')
+  assert.notEqual((await phoneSessionValues(id, home, bypass, resolve, {}, true))['mode'], 'bypassPermissions', 'the Lead’s start does not take it')
+  // Accepting edits is not Bypass, so it is the Lead's to inherit like any other saved choice.
+  const edits = { draftValues: { [id]: { mode: 'acceptEdits' } } }
+  assert.equal((await phoneSessionValues(id, home, edits, resolve, {}, true))['mode'], 'acceptEdits')
+})
