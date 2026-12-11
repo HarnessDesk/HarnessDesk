@@ -12,6 +12,11 @@ const NO_PROMPT_MODE_IDS: ReadonlySet<string> = new Set(['bypassPermissions', 'y
  * Auto): a step below the modes above, which approve everything, and above the ones that ask. It is marked elevated, so a chat
  * moved to another account of the agent asks again, the Lead's own start never takes it, and the Permissions chip shows it in
  * the warn tone. This set is the whole of that mark: with an id taken out of it, the mode is left unmarked again.
+ *
+ * The id is matched by itself, for every agent this adapter drives: nothing here says which agent a list came from, so an agent that
+ * sends `auto` for a mode of another kind has it marked too. That errs the safe way (the chat asks again after a move, a switch to
+ * another agent that opens on it is refused, the Lead never starts on it) and is not scoped to one agent for want of a second
+ * agent known to mean something else by it. A risk an agent declares for the choice itself is kept as it sent it.
  */
 const ELEVATED_MODE_IDS: ReadonlySet<string> = new Set(['auto'])
 

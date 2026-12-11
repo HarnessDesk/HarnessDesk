@@ -532,3 +532,37 @@ test('an ACP agent’s yolo, bypass and auto modes are not carried to the other 
     assert.equal(modeOf(String(line.segments[1]!.sessionId)), expected, `a chat on ${mode} opens the other account on ${expected}`)
   }
 })
+
+/**
+ * A switch to another agent starts the new conversation on what that agent opens on, and refuses one that opens on a setting that
+ * widens what it may do. Auto, where the agent leaves the approving to itself, is such a mode though nothing in what the agent lists
+ * says so: the adapter marks it, and the mark is all that makes this switch refuse it (final review M1).
+ */
+test('a switch to another agent that opens on Auto is refused and the chat stays where it was, and one that opens on an ordinary mode goes through (final review M1)', async t => {
+  const h = await start()
+  t.after(() => stop(h))
+  // An agent that lists Auto and nothing that accepts edits only, so that it recommends no mode over the one it opens on: only the
+  // mark on Auto can turn it away.
+  const target = new AcpRuntime({ id: 'fake-acp', name: 'fake-acp', command: process.execPath, args: [PEER],
+    env: { FAKE_ACP_EXTRA_MODES: 'auto', FAKE_ACP_STORE: join(h.stateDir, 'fake-acp.json') } })
+  let opensOn = 'auto'
+  const listed = target.defaultSessionOptions.bind(target)
+  target.defaultSessionOptions = (cwd, values, request) => listed(cwd, { ...values, mode: opensOn }, request)
+  h.host.register(target)
+  const runtime = h.runtime.info.id
+  const original = await h.host.call('session/create', { runtime, options: { cwd: h.stateDir } })
+  const source = { runtime, sessionId: original.id }
+  await assert.rejects(h.host.call('session/switchAgent', { ...source, targetRuntime: target.info.id, attemptId: 'opens-on-auto' }), /custom or elevated permissions/)
+  assert.equal(await h.host.call('session/conversation', source), null, 'the chat was not switched')
+  // What it was turned away for (the switch has started the agent by now, which is what lets its options be read).
+  const mode = findOption(await target.defaultSessionOptions(h.stateDir, {}, { fresh: true }), 'mode')
+  assert.equal(mode?.currentValue, 'auto', 'it opens on Auto')
+  assert.equal(mode?.recommendedValue, undefined, 'and recommends nothing over it')
+  assert.equal(mode?.type === 'select' && mode.choices.find(one => one.value === 'auto')?.risk, 'elevated', 'Auto is marked')
+  await h.host.call('turn/send', { ...source, input: typed('Carry on here') })
+  // The same agent opening on a mode that is not marked is not turned away.
+  opensOn = 'chatty'
+  const other = await h.host.call('session/create', { runtime, options: { cwd: h.stateDir } })
+  const line = await h.host.call('session/switchAgent', { runtime, sessionId: other.id, targetRuntime: target.info.id, attemptId: 'opens-on-chatty' })
+  assert.equal(findOption(h.host.registry.get(target.info.id, line.segments[1]!.sessionId as never)!.live!.options(), 'mode')?.currentValue, 'chatty')
+})
