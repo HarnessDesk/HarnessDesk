@@ -136,7 +136,7 @@ export const LeadPage = ({ initialGoal = '', focus = null, nonce }: { readonly i
   const terminalWait = state.waitReason === 'lead-predecessor-unavailable' || state.waitReason === 'lead-predecessor-unverifiable'
   const auditWait = state.waitReason === 'lead-worker-audit-failed' && !state.savedApprovals?.some(rule => rule.uncertain)
     // A failed request is said in the host's own sentence, which may carry a fact this table cannot (how long the model service asked to wait).
-    ? 'A worker approval may have run. Resume after reviewing the changes. Restart first if saving failed.' : state.failure?.reason === state.waitReason ? state.failure!.detail : WAITS[state.waitReason!]?.replace(/\{label\}/g, label)
+    ? 'A worker approval may have run. Resume after reviewing the changes. Restart first if saving failed.' : state.failure && state.failure.reason === state.waitReason ? state.failure.detail : WAITS[state.waitReason!]?.replace(/\{label\}/g, label)
   const setupWait = leadWaitNeedsChange(state.waitReason) || state.waitReason === 'lead-worker-audit-failed' && state.wayOut !== 'resume'
   const canStop = !!state.thread && !['stopped', 'accepted', 'declined'].includes(state.thread.state) &&
     (!!state.thread.contract || !!state.thread.pr || state.requestInFlight || terminalWait)
