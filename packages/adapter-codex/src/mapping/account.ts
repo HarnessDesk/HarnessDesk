@@ -38,6 +38,7 @@ export const mapAccount = (account: CodexProtocol.v2.Account | null): Account[] 
           label: account.email ?? 'ChatGPT account',
           email: account.email,
           planType: String(account.planType),
+          planLabel: mapPlanLabel(String(account.planType)),
         },
       ]
     case 'apiKey':

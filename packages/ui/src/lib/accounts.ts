@@ -1,6 +1,7 @@
 import { accountDisplayName, type AccountIdentity } from '@harnessdesk/protocol'
 import { tintForRuntimeBrand } from '../design/identity'
 import { brandForRuntime } from './brands'
+import { planLabel } from './usage'
 
 import type { Account, AccountStatus, RuntimeId, RuntimeInfo } from '@harnessdesk/protocol'
 
@@ -140,9 +141,20 @@ export const shownAccountLabel = (
   return accountName(account, prefsForUsage(runtime, label, view.accountsByRuntime, view.accountPrefs), undefined, true)
 }
 
+/**
+ * The plan an account is on, by name: the adapter's label when it gave one,
+ * otherwise the raw id made readable (`max` → "Max"). A key account's
+ * `planType` is where the key is read from, a sentence, so it is left as is.
+ */
+export const accountPlan = (account: Account): string | null => {
+  if (account.planLabel) return account.planLabel
+  if (account.kind === 'apiKey' || account.kind === 'externalKey') return account.planType ?? null
+  return planLabel(account.planType ?? null)
+}
+
 /** The line under the name: who it really is, and on what plan. */
 export const accountIdentity = (account: Account): string =>
-  [account.email ?? account.label, account.planType].filter(Boolean).join(' · ')
+  [account.email ?? account.label, accountPlan(account)].filter(Boolean).join(' · ')
 
 /**
  * Where this account's credential home is, shortened for display.
