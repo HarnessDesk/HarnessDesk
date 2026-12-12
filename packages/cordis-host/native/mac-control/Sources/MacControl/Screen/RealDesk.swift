@@ -92,9 +92,11 @@ import MacControlCore
             let now = ProcessInfo.processInfo.systemUptime
             if let read = panelsRead[pid], now - read.at < 1, now >= read.at { panels.formUnion(read.panels); continue }
             guard now - begin < 0.4 else { continue }
-            let found = fileWindows(pid: pid, among: own, timeout: 0.1).panels
-            panelsRead[pid] = (found, now)
-            panels.formUnion(found)
+            // The list's own budget holds inside an app too: windows left unread when it runs out are unknown.
+            let found = fileWindows(pid: pid, among: own, timeout: 0.1, deadline: begin + 0.4)
+            // An answer cut short is not kept, so the next read finishes it.
+            if !found.cut { panelsRead[pid] = (found.panels, now) }
+            panels.formUnion(found.panels)
         }
         panelsRead = panelsRead.filter { begin - $0.value.at < 5 }
         return allowed.filter { !panels.contains($0.id) }
@@ -110,20 +112,23 @@ import MacControlCore
     /// The app's windows as Accessibility names them: those that are its Open or Save panel, by the identifier AppKit
     /// gives them, and those read to be something else. A window in neither set has not been read yet (the app did
     /// not answer, or the window is still moving into place and matches no Accessibility window): nothing is known
-    /// of it. A sheet on a document window is part of that window and is not one of these.
-    private func fileWindows(pid: Int32, among windows: [DeskWindow], timeout: Float? = nil) -> (panels: Set<UInt32>, plain: Set<UInt32>) {
+    /// of it. A sheet on a document window is part of that window and is not one of these. Past `deadline` (system
+    /// uptime) no more windows are read, and `cut` says so.
+    private func fileWindows(pid: Int32, among windows: [DeskWindow], timeout: Float? = nil,
+                             deadline: Double? = nil) -> (panels: Set<UInt32>, plain: Set<UInt32>, cut: Bool) {
         let watchTimeout = timeout ?? self.watchTimeout
         let root = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(root, watchTimeout)
-        guard let list = copy(root, kAXWindowsAttribute) as? [AXUIElement] else { return ([], []) }
-        var panels: Set<UInt32> = [], plain: Set<UInt32> = []
+        guard let list = copy(root, kAXWindowsAttribute) as? [AXUIElement] else { return ([], [], false) }
+        var panels: Set<UInt32> = [], plain: Set<UInt32> = [], cut = false
         // Only as many as the app has on screen, plus a few it may have just opened.
         for element in list.prefix(min(64, windows.count + 4)) {
+            if let deadline, ProcessInfo.processInfo.systemUptime >= deadline { cut = true; break }
             AXUIElementSetMessagingTimeout(element, watchTimeout)
             guard let id = match(element, among: windows, timeout: watchTimeout) else { continue }
             if screenFilePanel(identifier: copy(element, "AXIdentifier") as? String) { panels.insert(id) } else { plain.insert(id) }
         }
-        return (panels, plain.subtracting(panels))
+        return (panels, plain.subtracting(panels), cut)
     }
     private func filePanels(pid: Int32, among windows: [DeskWindow]) -> Set<UInt32>? { fileWindows(pid: pid, among: windows).panels }
     func isFilePanel(_ window: DeskWindow) -> Bool {
