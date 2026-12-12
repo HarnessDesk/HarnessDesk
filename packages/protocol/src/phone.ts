@@ -591,7 +591,12 @@ export interface PhoneWorkPeriod {
   readonly change?: number
   readonly slices: readonly { readonly label: string; readonly cost: PhoneMoney }[]
   readonly byProject: readonly { readonly name: string; readonly cost: PhoneMoney }[]
-  readonly mostExpensive: readonly { readonly title: string; readonly project?: string; readonly cost: PhoneMoney }[]
+  /**
+   * The costliest of the person's own desk conversations touched in the range, by their lifetime cost: never a Team's
+   * Seat, and never work the agents' own logs record outside the desk, which the total above does count. `id` is the
+   * conversation's `runtime:sessionId`, so a row opens it.
+   */
+  readonly mostExpensive: readonly { readonly id?: string; readonly title: string; readonly project?: string; readonly cost: PhoneMoney }[]
 }
 
 export interface PhoneWorkUsage {

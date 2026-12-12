@@ -641,7 +641,7 @@ export class PhoneWorkspace {
         mostExpensive: this.#ports.sessions.costliestSince(daysAgo(midnight, span - 1), 3).flatMap(({ summary, cost }) => {
           const seat = this.#ports.seatName(summary.runtime)
           const project = projectOf(summary)
-          return seat === null ? [] : [{ title: scrub(sessionLabel(summary.title, summary.preview, '')) || 'Untitled', ...(project ? { project } : {}), cost: micros(money(cost) ?? 0) }]
+          return seat === null ? [] : [{ id: `${summary.runtime}:${summary.id}`, title: scrub(sessionLabel(summary.title, summary.preview, '')) || 'Untitled', ...(project ? { project } : {}), cost: micros(money(cost) ?? 0) }]
         }),
       }
     }

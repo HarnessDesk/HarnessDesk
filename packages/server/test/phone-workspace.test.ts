@@ -420,6 +420,9 @@ test('the dashboard shows today’s spend, seats, counts, the week and the range
     assert.deepEqual(week.period.byProject, [{ project: 'acme-api', spent: 12, share: 0.6 }, { project: 'site', spent: 8, share: 0.4 }], 'two folders of one name are one project, and an unpriced one is left out')
     assert.deepEqual(week.period.mostExpensive.map(one => [one.id, one.cost]), [['fake-agent:done-old', 7.5], ['fake-agent:running', 1.24], ['fake-agent:done-new', 0.4]])
     assert.deepEqual(week.period.mostExpensive.map(one => one.project), ['acme-api', 'acme-api', 'acme-api'])
+    // The Work tab's Spend names the same conversations, each with the id that opens it (blind test, 2026-12-12).
+    const work = await f.workspace.workUsage()
+    if (work) assert.deepEqual(work.week.mostExpensive.map(one => one.id), ['fake-agent:done-old', 'fake-agent:running', 'fake-agent:done-new'])
     assert.equal(week.period.waitedOnYou, null)
     assert.equal(week.period.ruleBreaks, null)
     assert.deepEqual(leaks(week), [])
