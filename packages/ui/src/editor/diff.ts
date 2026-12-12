@@ -183,6 +183,15 @@ export const asAdditions = (content: string): DiffLine[] => {
 export const asRemovals = (content: string): DiffLine[] =>
   asAdditions(content).map((line) => ({ ...line, kind: 'remove' as const, oldNumber: line.newNumber, newNumber: null }))
 
+const BINARY_DIFF = /^(?:Binary files .* differ|GIT binary patch)$/m
+
+/**
+ * Whether a file's patch is git's note that a binary file changed. Such a file
+ * has no lines, so its `+0 −0` would read as "nothing changed" (#2453): the
+ * turn's files card and both Changes surfaces say "binary" instead.
+ */
+export const isBinaryDiff = (diff: string): boolean => BINARY_DIFF.test(diff)
+
 /**
  * Additions and removals, by the same rule `parseDiff` draws them with. A
  * counter of its own is what let the two disagree; this allocates nothing per

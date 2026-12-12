@@ -53,6 +53,12 @@ describe('splitTurn', () => {
     expect(done.changes).toHaveLength(1)
   })
 
+  test('a write that reported failure still left its files, so the turn still counts it (#2525)', () => {
+    const change = { changes: [{ path: '/p/a.txt', kind: { type: 'update' }, diff: '+x\n' }] }
+    const failed = splitTurn(turn([item('fileChange', 'f', { ...change, status: 'failed' })]))
+    expect(failed.changes.map((one) => one.path)).toEqual(['/p/a.txt'])
+  })
+
   test('a write a stop cut off is not a change, and one that landed before the stop still is (blind test round 24)', () => {
     const landed = item('fileChange', 'first', { changes: [{ path: '/p/first.txt', kind: { type: 'update' }, diff: '+x\n' }], status: 'completed' })
     const cut = item('fileChange', 'second', { changes: [{ path: '/p/second.txt', kind: { type: 'add' }, diff: '+y\n' }], status: 'inProgress' })

@@ -161,3 +161,24 @@ it('the review page re-reads on focus while it is the page in view, and not whil
     expect(reads(request, 'git/status')).toBe(hidden)
   } finally { await act(async () => root.unmount()); host.remove() }
 })
+
+it('an open staged-only row reads its staged patch again when the window comes back, though the unstaged diff did not move', async () => {
+  let patch = 'diff --git a/s.ts b/s.ts\n--- a/s.ts\n+++ b/s.ts\n@@ -1 +1 @@\n-old\n+first'
+  const request = vi.fn(async (method: string, params?: { path?: string; staged?: boolean }) => {
+    if (method === 'git/status') return { root: '/fixture', branch: 'main', ahead: 0, behind: 0, files: [{ path: 's.ts', status: 'modified', staged: true }] }
+    return { diff: params?.path === 's.ts' && params.staged ? patch : '' }
+  })
+  const snapshot = { ...emptySnapshot(), workspace: { path: '/fixture', name: 'Fixture', lastOpenedAt: 1 } }
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, focusPane: vi.fn(), notice: vi.fn(), openFile: vi.fn(), transport: { request } } as unknown as AppStore
+  const host = document.createElement('div'); document.body.append(host); const root = createRoot(host)
+  try {
+    await act(async () => root.render(<StoreProvider store={store}><ChangesView /></StoreProvider>))
+    const row = [...host.querySelectorAll<HTMLButtonElement>('button')].find(item => item.textContent?.includes('s.ts'))!
+    await act(async () => row.click())
+    expect(host.textContent).toContain('first')
+    patch = patch.replace('+first', '+second')
+    await act(async () => { window.dispatchEvent(new Event('focus')) })
+    expect(host.textContent).toContain('second')
+    expect(host.textContent).not.toContain('first')
+  } finally { await act(async () => root.unmount()); host.remove() }
+})

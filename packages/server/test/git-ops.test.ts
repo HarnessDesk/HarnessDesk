@@ -10,7 +10,7 @@ import { promisify } from 'node:util'
 
 import { runtimeId, sessionId, turnId, type AgentItem, type FileChange, type Turn } from '@harnessdesk/protocol'
 
-import { status } from '../src/git.js'
+import { diff, status } from '../src/git.js'
 import { TranscriptStore } from '../src/transcripts.js'
 import { sessionMethods } from '../src/methods/sessions.js'
 import type { HostContext } from '../src/methods/context.js'
@@ -674,6 +674,31 @@ test('status distinguishes a repository before and after its first commit', asyn
     await git(dir, 'add', '.')
     await git(dir, 'commit', '-qm', 'first')
     assert.equal((await status(dir))?.headSha, (await git(dir, 'rev-parse', 'HEAD')).trim())
+  } finally { await rm(dir, { recursive: true, force: true }) }
+})
+
+test('status names where a renamed file came from, on its staged entry and on the edit made after the move (#2455)', async () => {
+  const dir = await repo()
+  try {
+    await git(dir, 'mv', 'a.txt', 'moved.txt')
+    await writeFile(join(dir, 'moved.txt'), 'one\ntwo\nthree\nfour\n')
+    const files = (await status(dir))?.files ?? []
+    assert.deepEqual(files.filter((file) => file.path === 'moved.txt'), [
+      { path: 'moved.txt', status: 'renamed', staged: true, origin: 'a.txt' },
+      { path: 'moved.txt', status: 'modified', staged: false, origin: 'a.txt' },
+    ])
+    // Everything else carries no origin.
+    await writeFile(join(dir, 'gone.txt'), 'changed\n')
+    assert.equal((await status(dir))?.files.find((file) => file.path === 'gone.txt')?.origin, undefined)
+  } finally { await rm(dir, { recursive: true, force: true }) }
+})
+
+test('an untracked binary file reads as binary in the working tree diff, not as an empty file (#2453)', async () => {
+  const dir = await repo()
+  try {
+    await writeFile(join(dir, 'logo.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01, 0x02]))
+    const patch = await diff(dir)
+    assert.match(patch, /^Binary files \/dev\/null and b\/logo\.png differ$/m)
   } finally { await rm(dir, { recursive: true, force: true }) }
 })
 

@@ -192,11 +192,16 @@ export const status = async (root: string, signal?: AbortSignal): Promise<GitSta
       files.push({ path: entry.path, status: 'conflicted', staged: false })
       continue
     }
+    /* A rename is only ever in the index column (see `porcelain.ts`), and the
+       working tree's change on top of it is the moved file's content. Both
+       entries carry the origin, so neither view reads a move as an edit of a
+       file that was always there (#2455). */
+    const origin = entry.index === 'R' && entry.origin ? { origin: entry.origin } : {}
     if (entry.index !== ' ' && entry.index !== '?') {
-      files.push({ path: entry.path, status: STATUS_CODES[entry.index] ?? 'modified', staged: true })
+      files.push({ path: entry.path, status: STATUS_CODES[entry.index] ?? 'modified', staged: true, ...origin })
     }
     if (entry.worktree !== ' ') {
-      files.push({ path: entry.path, status: STATUS_CODES[entry.worktree] ?? 'modified', staged: false })
+      files.push({ path: entry.path, status: STATUS_CODES[entry.worktree] ?? 'modified', staged: false, ...origin })
     }
   }
 
@@ -273,7 +278,8 @@ const untrackedPatch = async (root: string, path: string, reserve: (size: number
     if (!info.isFile()) return null
     if (info.size === 0 || info.size > UNTRACKED_DIFF_BYTES || !reserve(info.size)) return newFileHeader(path)
     const bytes = await readFile(full)
-    if (bytes.includes(0)) return newFileHeader(path)
+    // What git itself writes for a new binary file once it is added, so the file reads as binary, not as empty (#2453).
+    if (bytes.includes(0)) return `${newFileHeader(path)}Binary files /dev/null and ${quoteGitPath(`b/${path}`)} differ\n`
     const text = bytes.toString('utf8')
     const lines = text.split('\n')
     const endsWithNewline = text.endsWith('\n')
