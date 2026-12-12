@@ -24,7 +24,7 @@ import type { CheckRetry, FlowLeadBinding } from './flow-execution.js'
 import { sentenceOf } from './agent-seating.js'
 import { rolesAtPredecessor } from './flow-handed.js'
 import { INDEPENDENT_PROVIDER, independentProviderReason } from './flow-provider.js'
-import { checkGuardNames, compileFlowPolicy, parseFlowPolicy, reviewsIn } from './flow-policy.js'
+import { checkGuardNames, compileFlowPolicy, mayCommit, parseFlowPolicy, reviewsIn } from './flow-policy.js'
 
 /**
  * The dry run: a non-executing statement of what a flow would do, and the
@@ -58,7 +58,8 @@ export interface FlowPreviewPort {
   /** The checkout whose runtime configuration an opened role would read. */
   checkoutPath?(root: string, lane: boolean): Promise<string>
   /** Checks the selected project's admission and the first round's checkout without creating authority or a lane. */
-  seatProjectProblem?(root: string, cwd: string, isolate: boolean): Promise<string | null>
+  /** `commits`: some Seat of this Flow may commit, which needs a Git project with a first commit even on a shared checkout. */
+  seatProjectProblem?(root: string, cwd: string, isolate: boolean, commits?: boolean): Promise<string | null>
   /** Predicts whether this candidate will get HarnessDesk's tool server in its actual flow checkout. */
   pluginToolsProblem?(runtime: string, root: string, lane: boolean): Promise<string | null>
   /** The selected model's actual effort and thinking controls, using the runtime's session-opening refusal. */
@@ -491,7 +492,10 @@ export class FlowPreviews {
         // either an isolated role or a role opened on handed work reads its lane.
         const lane = role.isolate || compiled.document.flow.base !== undefined || atPredecessor.has(role.id)
         if (role.id === compiled.document.flow.seed.role && this.#port.seatProjectProblem) {
-          const problem = await this.#port.seatProjectProblem(root, cwd, lane)
+          // A writer's finish is held until its work is committed, and that needs Git: a Run on a plain folder
+          // worked for minutes and then stopped at its first commit (blind test, 2026-12-11).
+          const commits = compiled.bindings.some((one) => mayCommit(one.agent, one.grant))
+          const problem = await this.#port.seatProjectProblem(root, cwd, lane, commits)
           if (problem) problems.push({ level: 'error', at: `roles.${role.id}.seat[${binding.index}]`, text: problem })
         }
         const checkout = await this.#port.checkoutPath?.(cwd, lane) ?? cwd

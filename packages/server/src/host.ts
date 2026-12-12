@@ -2381,7 +2381,7 @@ export class Host {
       },
       providerOf: (runtime, cwd) => this.#providerOf(runtime, cwd),
       checkoutPath: previewCheckout,
-      seatProjectProblem: (root, cwd, isolate) => this.#teamSeatProjectProblem(root, cwd, isolate),
+      seatProjectProblem: (root, cwd, isolate, commits) => this.#teamSeatProjectProblem(root, cwd, isolate, commits === true),
       pluginToolsProblem: async (runtimeName, root, lane) => {
         const runtime = this.#runtimes.get(runtimeId(runtimeName))
         if (!runtime || !runtime.info.capabilities.pluginTools) return null
@@ -6269,7 +6269,7 @@ export class Host {
     void this.#watchProjects()
   }
 
-  async #teamSeatProjectProblem(root: string, cwd: string, isolate: boolean): Promise<string | null> {
+  async #teamSeatProjectProblem(root: string, cwd: string, isolate: boolean, commits = false): Promise<string | null> {
     try {
       const identity = await this.#teamProjectIdentity(root)
       const real = await realpath(cwd)
@@ -6281,6 +6281,9 @@ export class Host {
       if (!samePath(checkoutRoot, identity.checkoutRoot) &&
         !samePath(await this.#worktrees.shellRoot(identity.project, checkoutRoot, identity.gitCommonDir, identity.checkoutRoot), checkoutRoot)) {
         return 'The Team checkout is no longer available. Open the project folder again, then preview again.'
+      }
+      if (!isolate && commits && (!identity.gitCommonDir || !(await revisionOf(real))?.head)) {
+        return 'This Team commits its work, and this folder is not a Git project with a first commit yet. Run git init and commit once, then preview again.'
       }
       if (isolate) {
         if (!identity.gitCommonDir || !(await revisionOf(real))?.head) return 'Choose a Git project with an initial commit, then preview again.'
