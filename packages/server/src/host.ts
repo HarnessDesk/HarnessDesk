@@ -2590,6 +2590,8 @@ export class Host {
           ...(policy.unattended ? { unattended: true } : {}),
           ...(policy.requireHeld ? { requireHeld: true as const } : {}),
           ...(this.#flows?.offersAsk(goal.id, policy.role) ? { offersAsk: true as const } : {}),
+          // A Flow's own seat is told about its card by the run, in the run's words; one a person seated is told here.
+          ...(input.card !== undefined && policy.role === null ? { card: this.#seatCardOrder(goal.id, input.card) } : {}),
         })).record
       },
       openLegacySeat: async (input, goal) => {
@@ -6540,6 +6542,26 @@ export class Host {
       } : {}),
     }, document.goal.revision)
     this.#team.restoreCheckoutRetirements(goal, this.#goalStore.checkoutRetirements(goal))
+  }
+
+  /**
+   * What a Seat seated holding a card is told about it, in its first turn: the
+   * card, the Team's sentence when it says something more, and how to hand it
+   * back. A Flow's own seats are told by the run (`FlowExecutions`), in the
+   * run's words; this is for a Seat a person seated with a card.
+   */
+  #seatCardOrder(goal: string, card: number): string {
+    const found = this.#team.stateFor(goal).intents.find(one => one.id === card)
+    let sentence: string | null = null
+    try { sentence = this.#goalStore.read(goal).goal.sentence.trim() || null } catch { /* a Goal still being written */ }
+    const title = found?.title.trim() ?? ''
+    return [
+      `Card #${card} on this Team is yours: ${title}`,
+      sentence && sentence !== title ? `The Team is done when: ${sentence}` : null,
+      found?.detail ?? null,
+      'It is already claimed for you. Work only on this card.',
+      `When it is done, call complete_claim for #${card}.`,
+    ].filter((one): one is string => Boolean(one)).join('\n\n')
   }
 
   async #claimGoalCard(goal: string, card: number, opening: SeatOpening): Promise<void> {

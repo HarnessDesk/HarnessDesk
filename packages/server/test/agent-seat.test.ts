@@ -1794,6 +1794,21 @@ test('through the host: members seated as the same Agent are disambiguated by th
   ])
 })
 
+test('through the host: an Agent seated holding a card is handed the card with its brief, in one turn', async (t) => {
+  const { harness, seats, client, work } = await desk(t)
+  await writeReviewer(harness.stateDir, 'seatfake=big/high')
+  const room = (await client.call('goal/create', { root: work, sentence: 'The tide list sorts pinned notes first' })) as GoalView
+  const card = await client.call('team/add', { room: room.goal.id, title: 'Pin notes to the top' }) as { id: number }
+  await client.call('goal/seat', { goal: room.goal.id, card: card.id, agent: 'reviewer' })
+  const opened = seats.opened.find((one) => !one.closed)
+  assert.ok(opened)
+  assert.equal(opened.sent.length, 1, 'the brief and the card arrive as one turn, not a blank one and then another')
+  assert.match(opened.sent[0] ?? '', /Read the diff\./)
+  assert.match(opened.sent[0] ?? '', new RegExp(`Card #${card.id} on this Team is yours: Pin notes to the top`))
+  assert.match(opened.sent[0] ?? '', /The Team is done when: The tide list sorts pinned notes first/)
+  assert.match(opened.sent[0] ?? '', new RegExp(`call complete_claim for #${card.id}`))
+})
+
 test('through the host: a seat the runtime opens on something else is closed, passed over, and never handed the brief', async (t) => {
   const { harness, seats, client, work } = await desk(t)
   await writeReviewer(harness.stateDir, 'seatfake=small/high+thinking')

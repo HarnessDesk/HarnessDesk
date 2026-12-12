@@ -474,6 +474,13 @@ export interface AgentSeatContext {
    * offered `ask_agent`. The tool's own call-time check is the second lock.
    */
   offersAsk?: true
+  /**
+   * Set by the Goal plane when this Seat is seated holding a card, never by a
+   * wire caller: the card's own words, handed over in the same first turn as
+   * the brief. A Seat seated with a card and only its brief woke to a message
+   * it called blank and had nothing to do (blind test, 2026-12-11).
+   */
+  card?: string
 }
 
 /**
@@ -734,7 +741,8 @@ export async function seatAgent(
     }
     try {
       await verifyWorkspaceSelection(params.expectedFolder, CONFINE_DEADLINE_MS)
-      await ctx.seats.order(opened.runtime, opened.sessionId, agentOrder(definition.brief, level, params.cwd))
+      const brief = agentOrder(definition.brief, level, params.cwd)
+      await ctx.seats.order(opened.runtime, opened.sessionId, context.card ? `${brief}\n\n${context.card}` : brief)
     } catch (error) {
       await ctx.evidence.seats.closeId?.(record.id, 'deleted').catch(() => {})
       await ctx.seats.retire(opened.runtime, opened.sessionId)
