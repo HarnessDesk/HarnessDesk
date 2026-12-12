@@ -2,6 +2,8 @@ import { isAbsolute, join, resolve, sep } from 'node:path'
 
 import type { LibraryKind, RuntimeInventoryProfile } from '@harnessdesk/protocol'
 
+import { OPENCODE_MCP_KEY } from './mcp.js'
+
 /**
  * Where each agent keeps things — the one table the scanner and the write
  * path share, so a directory can never be scanned under one spelling and
@@ -47,11 +49,17 @@ export interface LocationSpec {
 export interface McpFileSpec {
   readonly path: string
   readonly scope: 'user' | 'project'
-  /** Where in the parsed file the servers live. */
+  /** Where in the parsed file the servers live (`OPENCODE_MCP_KEY` names OpenCode's two-version layout). */
   readonly key: string
   readonly readOnly?: boolean
   readonly format: 'json' | 'toml'
   readonly scanned: boolean
+  /**
+   * A file the agent reads in place of this one when both are there. A write
+   * to this file is refused while that one exists: the server would be added
+   * where the agent does not look.
+   */
+  readonly shadowedBy?: string
 }
 
 const BRANDED: Readonly<Record<string, BrandLocations>> = {
@@ -126,6 +134,26 @@ const BRANDED: Readonly<Record<string, BrandLocations>> = {
         format: 'json',
         scanned: true,
       },
+    ],
+  },
+  /**
+   * From OpenCode's own documentation (https://opencode.ai/docs/config/ and
+   * https://opencode.ai/docs/mcp-servers/), not from reading a shipped binary
+   * the way the rows above were: `opencode.json` or `opencode.jsonc`, globally
+   * under `~/.config/opencode/` and per project at its root or in
+   * `.opencode/`. Every one is listed; the JSONC spellings are read but never
+   * written, because a rewrite would drop their comments. The skills column is
+   * left to what the agent reports.
+   */
+  opencode: {
+    skills: [],
+    mcp: [
+      { path: '~/.config/opencode/opencode.json', scope: 'user', key: OPENCODE_MCP_KEY, format: 'json', scanned: true, shadowedBy: '~/.config/opencode/opencode.jsonc' },
+      { path: '~/.config/opencode/opencode.jsonc', scope: 'user', key: OPENCODE_MCP_KEY, format: 'json', scanned: true, readOnly: true },
+      { path: 'opencode.json', scope: 'project', key: OPENCODE_MCP_KEY, format: 'json', scanned: true },
+      { path: 'opencode.jsonc', scope: 'project', key: OPENCODE_MCP_KEY, format: 'json', scanned: true, readOnly: true },
+      { path: '.opencode/opencode.json', scope: 'project', key: OPENCODE_MCP_KEY, format: 'json', scanned: true },
+      { path: '.opencode/opencode.jsonc', scope: 'project', key: OPENCODE_MCP_KEY, format: 'json', scanned: true, readOnly: true },
     ],
   },
   deepseek: {

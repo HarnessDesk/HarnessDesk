@@ -7,6 +7,8 @@ import {
   canHostMcp,
   decodeMcpEntry,
   decodeRawMcpEntry,
+  OPENCODE_MCP_KEY,
+  parseJsonConfig,
   readRawMcpEntry,
   type McpServerSpec,
 } from '../src/mcp.js'
@@ -196,4 +198,50 @@ test('Codex env_vars refuses malformed separators, strings and trailing junk', (
   for (const raw of ['["A" "B"]', '[,"A"]', '["A",,"B"]', '["A]', '["A"] junk', '["A"\ncommand = "other"']) {
     assert.equal(decodeRawMcpEntry(`command = "node"\nenv_vars = ${raw}`, 'toml', 'probe', 'codex'), null, raw)
   }
+})
+
+test('OpenCode: local and remote servers decode from its own spelling, and a 2.x name wins over a 1.x one (#2415)', () => {
+  const text = JSON.stringify({ mcp: {
+    timeout: { catalog: 1 },
+    shop: { type: 'local', command: ['old'] },
+    servers: {
+      shop: { type: 'local', command: ['node', 'shop.js'], environment: { PORT: '3000' }, disabled: false },
+      docs: { type: 'remote', url: 'https://docs.example.com/mcp', headers: { Authorization: '{env:TOKEN}' } },
+      bad: { type: 'local', command: [] },
+    },
+  } })
+  assert.deepEqual(decodeMcpEntry(text, 'json', OPENCODE_MCP_KEY, 'shop', 'opencode'), {
+    name: 'shop', transport: 'stdio', command: 'node', args: ['shop.js'], env: { PORT: '3000' },
+  })
+  assert.deepEqual(decodeMcpEntry(text, 'json', OPENCODE_MCP_KEY, 'docs', 'opencode'), {
+    name: 'docs', transport: 'http', url: 'https://docs.example.com/mcp', headers: { Authorization: '{env:TOKEN}' },
+  })
+  assert.equal(decodeMcpEntry(text, 'json', OPENCODE_MCP_KEY, 'bad', 'opencode'), null, 'an empty command refuses')
+  assert.equal(decodeMcpEntry(text, 'json', OPENCODE_MCP_KEY, 'timeout', 'opencode'), null, 'a setting is not a server')
+})
+
+test('OpenCode: removing the last server leaves no empty servers table behind (#2415)', () => {
+  const before = JSON.stringify({ mcp: { shop: { type: 'local', command: ['node'] } } }, null, 2)
+  const after = JSON.parse(applyMcpEdit(before, 'json', OPENCODE_MCP_KEY, 'shop', null, 'opencode'))
+  assert.deepEqual(after, { mcp: {} })
+  assert.equal(readRawMcpEntry(JSON.stringify(after), 'json', OPENCODE_MCP_KEY, 'shop'), null)
+})
+
+test('OpenCode: an SSE server is refused, a stdio or HTTP one is hosted (#2415)', () => {
+  assert.equal(canHostMcp('opencode', { name: 'x', transport: 'sse', url: 'https://x.test/sse' }).ok, false)
+  assert.equal(canHostMcp('opencode', { name: 'x', transport: 'http', url: 'https://x.test/mcp' }).ok, true)
+  assert.equal(canHostMcp('opencode', { name: 'x', transport: 'stdio', command: 'x' }).ok, true)
+})
+
+test('a JSONC read drops comments and trailing commas, never inside strings', () => {
+  assert.deepEqual(parseJsonConfig('{\n  // a comment\n  "url": "https://x.test/a//b", /* block */\n  "list": [1, 2,],\n  "s": "a, ]",\n}'), {
+    url: 'https://x.test/a//b', list: [1, 2], s: 'a, ]',
+  })
+  assert.throws(() => parseJsonConfig('{ "a": '))
+})
+
+test('OpenCode: writing a server takes its 1.x spelling out, so the file never declares it twice (#2415)', () => {
+  const before = JSON.stringify({ mcp: { shop: { type: 'local', command: ['old'], enabled: true }, other: { type: 'remote', url: 'https://x.test' } } })
+  const after = JSON.parse(applyMcpEdit(before, 'json', OPENCODE_MCP_KEY, 'shop', { name: 'shop', transport: 'stdio', command: 'node', args: ['shop.js'] }, 'opencode'))
+  assert.deepEqual(after, { mcp: { other: { type: 'remote', url: 'https://x.test' }, servers: { shop: { type: 'local', command: ['node', 'shop.js'] } } } })
 })
