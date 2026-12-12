@@ -75,16 +75,21 @@ try {
   await host.call('turn/interrupt', { runtime, sessionId: active.session.id })
   await until(() => active.record.running.size === 0, 'working turn ended')
   await until(() => active.record.live === null, 'last finished seat released', true)
-  // Match the Dashboard's cadence while released threads still retain helpers.
+  // Match the Dashboard's cadence while released threads still retain helpers. The Dashboard reads on its own with
+  // `usage/reports`; `usage/refresh` is the person's Refresh, which may start a resting agent to ask it again.
   for (let n = 0; n < 6; n++) {
-    const usage = await host.call('usage/refresh', { runtime })
-    assert.equal(usage[0]?.accountActivity?.lifetimeTokens, 4200, 'usage stays readable during rest')
+    const usage = await host.call('usage/reports', {})
+    assert.equal(usage.find((report) => report.runtime === runtime)?.accountActivity?.lifetimeTokens, 4200, 'usage stays readable during rest')
     await tick(120_000)
   }
   await until(async () => await health() === 'idle' && firstChildren.every((child) => !running(child.pid)), 'all finished-seat children exit', true)
-  const idleUsage = await host.call('usage/refresh', { runtime })
-  assert.equal(idleUsage[0]?.accountActivity?.lifetimeTokens, 4200)
+  const idleUsage = await host.call('usage/reports', {})
+  assert.equal(idleUsage.find((report) => report.runtime === runtime)?.accountActivity?.lifetimeTokens, 4200)
   assert.equal(await health(), 'idle', 'Dashboard polling does not restart released helpers')
+  // The person's own Refresh asks the agent again, starting it if it rests; the quiet interval then rests it again.
+  const asked = await host.call('usage/refresh', { runtime })
+  assert.equal(asked[0]?.accountActivity?.lifetimeTokens, 4200, 'a person\'s Refresh still reads')
+  await until(async () => await health() === 'idle', 'the runtime rests again after a person\'s Refresh', true)
   const history = await host.call('session/list', { runtime, archived: 'exclude' })
   assert.ok(seats.every((seat) => history.data.some((row) => row.id === seat.session.id)))
   const models = await host.call('runtime/models', { runtime })
