@@ -1,4 +1,4 @@
-import { useMemo, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { currentTurn, sessionKey, type Session } from '@harnessdesk/protocol'
 import {
   BoardMenuButton, Button, ChangeStats, Checklist, ChecklistItem, Chip, DropdownMenu, DropdownMenuContent,
@@ -30,6 +30,25 @@ import { Slot } from '../slots/registry'
 import { useRailLeave } from './top-bar'
 
 /** The worktree chip's hover: the composer's own words for what a worktree is. */
+/**
+ * A folder's checked-out branch, read from git (`null` when detached), for a folder the desk does not follow live.
+ * `undefined` until git answers, or when it cannot (a folder that is gone): the caller keeps what it had.
+ */
+const useFolderBranch = (folder: string | null, freshness: number): string | null | undefined => {
+  const store = useStore()
+  const [read, setRead] = useState<{ folder: string; branch: string | null } | null>(null)
+  useEffect(() => {
+    if (!folder) return
+    let current = true
+    void store.transport.request('git/refs', { root: folder }).then(
+      refs => { if (current) setRead(refs ? { folder, branch: refs.branch ?? null } : null) },
+      () => { if (current) setRead(null) },
+    )
+    return () => { current = false }
+  }, [store, folder, freshness])
+  return folder && read?.folder === folder ? read.branch : undefined
+}
+
 export const WORKTREE_TITLE = 'Runs in a worktree: a checkout of its own, on a branch of its own. The project folder is left as it is.'
 
 export const ConversationDetails = ({ session, placeAction }: {
@@ -45,16 +64,22 @@ export const ConversationDetails = ({ session, placeAction }: {
   const pointedAway = pointed != null && pointed !== snapshot.workspace?.path
   const cwd = session?.cwd ?? pointed ?? armed?.root ?? snapshot.workspace?.path ?? null
   const checkout = snapshot.worktrees.find(one => one.path === cwd)
+  const indexed = session ? snapshot.history.find(one => one.id === session.id && one.runtime === session.runtime) : undefined
+  /* The desk follows git live only for the project in front and its worktrees. A conversation in another project
+     had only the branch its agent reported when it started, which goes stale the moment that checkout moves: a
+     merged Team left tide-notes on main while this card still said card-1-word-count. Ask git for that folder
+     instead, again whenever the conversation changes. */
+  const followed = cwd === snapshot.workspace?.path || checkout !== undefined
+  const live = useFolderBranch(session && cwd && !followed ? cwd : null, indexed?.updatedAt ?? session?.updatedAt ?? 0)
   const branch = (armed ? worktreeBranch(armed.name) : null)
     ?? (pointedAway && snapshot.draftPlace?.kind === 'existing' ? snapshot.draftPlace.branch : null)
     ?? (cwd === snapshot.workspace?.path ? snapshot.workspace?.git?.branch ?? null : null)
-    ?? checkout?.branch ?? session?.git?.branch ?? null
+    ?? checkout?.branch ?? (live !== undefined ? live : session?.git?.branch ?? null)
   /* A conversation running in a worktree says so beside its folder's name:
      the name alone (readme-beta) read the same as the project folder it was
      cut from, and nothing else in the window said the work was in a separate
      checkout (blind test round 20, G3). Git's answer first — the history's
      repository facts, then the worktree list — and the path only without it. */
-  const indexed = session ? snapshot.history.find(one => one.id === session.id && one.runtime === session.runtime) : undefined
   const inWorktree = Boolean(session && cwd && (indexed?.repo ? indexed.repo.worktree : checkout ? !checkout.isMain : isWorktreePath(cwd)))
   const reportedRuntime = snapshot.runtimes.find(one => one.id === session?.runtime)
   const agentName = seated?.name ?? (session ? reportedRuntime?.presentation.name ?? 'Not reported' : runtime.presentation.name)

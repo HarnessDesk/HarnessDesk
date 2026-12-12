@@ -149,3 +149,27 @@ it('says a conversation in a worktree runs in one, and leaves the project folder
   expect(local.querySelector('dt')?.textContent).toBe('Folder')
   expect(local.querySelectorAll('[data-slot="chip"]')).toHaveLength(0)
 })
+
+it('reads the branch from git for a conversation outside the project in front, not the one its agent started on', async () => {
+  const seed = previewStore().getSnapshot()
+  const saved = seed.sessions.get(PREVIEW_SESSION_KEY)!
+  const cwd = '/work/other-project'
+  expect(seed.workspace?.path).not.toBe(cwd)
+  const session: Session = { ...saved, cwd, git: { ...(saved.git ?? {}), branch: 'card-1-word-count' } as Session['git'] }
+  const summary = { ...seed.history.find(one => one.id === saved.id) ?? { id: saved.id, runtime: saved.runtime }, cwd, repo: { root: cwd, worktree: false } }
+  const store = previewStore({ ...seed, sessions: new Map([[PREVIEW_SESSION_KEY, session]]), history: [summary as never], worktrees: [] })
+  const asked: string[] = []
+  const request = store.transport.request.bind(store.transport)
+  vi.spyOn(store.transport, 'request').mockImplementation(((method: string, params: { root: string }) => {
+    if (method === 'git/refs') { asked.push(params.root); return Promise.resolve({ branch: 'main' }) }
+    return request(method as never, params as never)
+  }) as never)
+  const container = document.createElement('div'); document.body.append(container)
+  const root = createRoot(container); roots.push(root)
+  await act(async () => root.render(<StoreProvider store={store}><ConversationDetails session={session} /></StoreProvider>))
+  await act(async () => { await Promise.resolve() })
+  const facts = container.querySelector('[aria-label="Workspace facts"]')!
+  expect(asked).toEqual([cwd])
+  expect(facts.textContent).toContain('main')
+  expect(facts.textContent).not.toContain('card-1-word-count')
+})
