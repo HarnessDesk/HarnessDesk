@@ -176,6 +176,19 @@ describe('totalsByFile', () => {
     ])
   })
 
+  test('an existing file an edit reported as an add is not labelled new (#2379)', () => {
+    const edit = { path: '/p/test/cart.test.js', kind: { type: 'add' as const }, diff: '@@ -1,2 +1,2 @@\n-old one\n-old two\n+new one\n+new two\n' }
+    // git's aggregate shows it without `new file mode`: it was there before the turn.
+    const turnDiff = ['diff --git a/test/cart.test.js b/test/cart.test.js', '--- a/test/cart.test.js', '+++ b/test/cart.test.js', '@@ -1,2 +1,2 @@', '-old one', '-old two', '+new one', '+new two'].join('\n')
+    expect(totalsByFile([edit], turnDiff, '/p')).toEqual([{ path: '/p/test/cart.test.js', kind: 'update', added: 2, removed: 2 }])
+    // With no aggregate, an add that took lines out contradicts itself, and is drawn as an update.
+    expect(totalsByFile([edit])).toEqual([{ path: '/p/test/cart.test.js', kind: 'update', added: 2, removed: 2 }])
+    // A file git does show as new stays new.
+    const created = ['diff --git a/test/new.test.js b/test/new.test.js', 'new file mode 100644', '--- /dev/null', '+++ b/test/new.test.js', '@@ -0,0 +1 @@', '+one'].join('\n')
+    expect(totalsByFile([{ path: '/p/test/new.test.js', kind: { type: 'add' }, diff: 'one\n' }], created, '/p'))
+      .toEqual([{ path: '/p/test/new.test.js', kind: 'add', added: 1, removed: 0 }])
+  })
+
   test('a file created and deleted in the same turn is not listed', () => {
     const totals = totalsByFile([
       { path: '/p/scratch.cjs', kind: { type: 'add' }, diff: 'x\n' },
