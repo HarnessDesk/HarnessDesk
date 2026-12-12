@@ -1600,6 +1600,29 @@ test('a runtime with two remote sources is vouched for only where both answered 
   } finally { ledger.close() }
 })
 
+test('a source that counts only desk turns never vouches for a day, and does not hold the others back (#1580)', async () => {
+  const dir = scratch()
+  const claude = join(dir, 'claude-projects')
+  mkdirSync(claude)
+  writeFileSync(join(claude, 'session.jsonl'), claudeLineAt('msg_1', NOON - DAY_MS))
+  const dayOf = (back: number) => { const at = new Date(NOON - back * DAY_MS); return new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime() }
+  const turns = { runtime: 'copilot', syncEveryScan: true, accounting: false as const, resolveFile: async () => 'desk-transcript:copilot', sync: async () => ({ rows: [] }) }
+  const pricing = () => new Pricing({ cachePath: join(dir, 'cache.json'), overlayPath: join(dir, 'missing.json'), fetchCatalogue: async () => ({}) })
+  const alone = new Ledger({ stateDir: dir, databasePath: join(dir, 'alone.sqlite'), now: () => NOON, corpora: [], remoteSources: [turns], pricing: pricing() })
+  try {
+    await alone.scan()
+    assert.deepEqual(alone.query({ days: 7, groupBy: 'runtime' }).coverage.scannedDays, [], 'turn counts are not a reading of tokens or cost')
+  } finally { alone.close() }
+  const beside = new Ledger({
+    stateDir: dir, databasePath: join(dir, 'beside.sqlite'), now: () => NOON,
+    corpora: [{ runtime: 'claude-code', kind: 'claude', root: claude }], remoteSources: [turns], pricing: pricing(),
+  })
+  try {
+    await beside.scan()
+    assert.ok(new Set(beside.query({ days: 7, groupBy: 'runtime' }).coverage.scannedDays).has(dayOf(3)), 'a turns-only runtime has no say in the overall days')
+  } finally { beside.close() }
+})
+
 test('a corpus walk cut short at its file limit says so (#1580)', async () => {
   const dir = scratch()
   for (const name of ['a.jsonl', 'b.jsonl', 'c.jsonl']) writeFileSync(join(dir, name), '')

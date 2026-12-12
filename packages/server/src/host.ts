@@ -8722,13 +8722,15 @@ export class Host {
     // indexed under its own name, in a project the list already shows.
     const projects = await this.#state.restoreWorkspaces(file.projects)
     if (projects.restored > 0) this.#boardRoots.clear()
-    const restoredNames = await this.#names.restore(file.names)
+    // A runtime that keeps its own names is the authority: its entries are
+    // refused before they are stored, or the local name would shadow the native one.
+    const restoredNames = await this.#names.restore(
+      file.names,
+      runtime => this.#runtimes.get(runtimeId(runtime))?.info.capabilities.nameHistory !== true,
+    )
     const names = { restored: restoredNames.restored.length, skipped: restoredNames.skipped }
     for (const { runtime, sessionId, name } of restoredNames.restored) {
-      const id = runtimeId(runtime)
-      // A runtime that keeps its own names is the authority; ours never shadows it.
-      if (this.#runtimes.get(id)?.info.capabilities.nameHistory === true) continue
-      this.#sessionIndex.setTitle(id, makeSessionId(sessionId), name)
+      this.#sessionIndex.setTitle(runtimeId(runtime), makeSessionId(sessionId), name)
     }
 
     const transcripts = { restored: 0, skipped: 0 }

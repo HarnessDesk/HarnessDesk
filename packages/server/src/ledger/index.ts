@@ -629,6 +629,7 @@ export class Ledger {
   async #syncRemote(): Promise<void> {
     for (const source of this.#options.remoteSources ?? []) {
       const answered = (days: Set<number>): void => {
+        if (source.accounting === false) return // turns only: no tokens or cost were read
         const runtime = String(source.runtime)
         const sets = this.#remoteCovered.get(runtime) ?? []
         sets.push(days)
@@ -708,6 +709,7 @@ export class Ledger {
     // a source that did not (signed out, failed, throttled) leaves the runtime's days as they were.
     const sourcesOf = new Map<string, number>()
     for (const source of this.#options.remoteSources ?? []) {
+      if (source.accounting === false) continue
       sourcesOf.set(String(source.runtime), (sourcesOf.get(String(source.runtime)) ?? 0) + 1)
     }
     for (const [runtime, sets] of this.#remoteCovered) {
@@ -737,11 +739,18 @@ export class Ledger {
     } catch {
       return []
     }
-    // Remote sources (a signed-in account's usage API) never record scanned dates, so a configured one keeps
-    // every rowless day unknown unless its own rows speak for that day.
+    // Every configured runtime must vouch for a day: a remote one records its dates only where all its
+    // accounting sources answered, so until then its rowless days stay unknown.
     const scope = new Set<string>([...calendar.keys(), ...this.#options.corpora.map(corpus => corpus.runtime),
       ...(this.#options.remoteSources ?? []).map(source => String(source.runtime))])
     for (const runtimes of rows.values()) for (const one of runtimes) scope.add(one)
+    // A runtime read only through turn counts (no corpus, no accounting source) adds no tokens or cost
+    // to any day, so it has no say in whether the day's accounting is known.
+    const accounted = new Set<string>([...this.#options.corpora.map(corpus => corpus.runtime),
+      ...(this.#options.remoteSources ?? []).filter(source => source.accounting !== false).map(source => String(source.runtime))])
+    for (const source of this.#options.remoteSources ?? []) {
+      if (source.accounting === false && !accounted.has(String(source.runtime))) scope.delete(String(source.runtime))
+    }
     if (runtime !== undefined) { scope.clear(); scope.add(runtime) }
     const candidates = new Set<number>()
     for (const days of calendar.values()) for (const day of days) candidates.add(day)

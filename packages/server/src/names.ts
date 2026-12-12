@@ -129,7 +129,8 @@ export class SessionNames {
    * entries it wrote, so the caller can show them; anything malformed or
    * already named is counted as skipped.
    */
-  async restore(raw: unknown): Promise<{ restored: Entry[]; skipped: number }> {
+  /** `accepts` refuses a runtime before anything is stored: one that keeps its own names is never shadowed by ours. */
+  async restore(raw: unknown, accepts: (runtime: string) => boolean = () => true): Promise<{ restored: Entry[]; skipped: number }> {
     await this.load()
     const restored: Entry[] = []
     let skipped = 0
@@ -138,7 +139,7 @@ export class SessionNames {
       const trimmed = typeof name === 'string' ? name.trim() : ''
       if (typeof runtime !== 'string' || runtime === '' || runtime.includes(' ') ||
         typeof sessionId !== 'string' || sessionId === '' ||
-        trimmed === '' || trimmed.length > NAME_LENGTH_LIMIT) {
+        trimmed === '' || trimmed.length > NAME_LENGTH_LIMIT || !accepts(runtime)) {
         skipped += 1
         continue
       }
