@@ -70,7 +70,7 @@ const rig = async (t: TestContext, options: {
     describe: id => runtimes[id] ?? null,
     runtimes: () => available,
     rank: () => ({ tier: 1, resetsAt: null }),
-    meter: async () => ({ reached: options.reached ?? true, blocked: options.reached ?? true, resetsAt: options.resetsAt === undefined ? null : options.resetsAt }),
+    meter: async () => ({ reached: options.reached ?? true, blocked: options.reached ?? true, resetsAt: options.resetsAt === undefined ? null : options.resetsAt, known: true }),
     models: async (): Promise<readonly ModelInfo[]> => [],
     modelOf: () => undefined,
     titleOf: () => 'Fix the build',
@@ -168,6 +168,12 @@ test('a changed account the meter cannot read leaves the card (#2377)', async t 
   await quiet.loaded()
   await quiet.accountChanged('codex')
   assert.equal(quiet.list()[0]?.state, 'asked')
+  await quiet.idle()
+  // A report with no figures (no lanes, no balance) is neither reached nor blocked, and still not room.
+  const empty = r.reopen({ meter: async () => ({ reached: false, blocked: false, resetsAt: null, known: false }) })
+  await empty.loaded()
+  await empty.accountChanged('codex')
+  assert.equal(empty.list()[0]?.state, 'asked')
 })
 
 test('waiting for the reset fires just after it, never before', async t => {

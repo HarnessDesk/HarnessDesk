@@ -286,7 +286,9 @@ import {
   carryOnPolicyOf,
   CARRY_ON_PREFERENCE,
   HOST_APPROVALS_OPTION_ID,
+  hasReading as hasUsageReading,
   isBlocked as usageBlocked,
+  usageIsFresh,
   overageCovering as usageOverageCovering,
   paceRankOf,
   reachedLaneOf,
@@ -7059,7 +7061,8 @@ export class Host {
           const report = reports?.[0]
           if (!report || report.error) return null
           const lane = reachedLaneOf(report) ?? usageBindingLane(report.lanes)
-          return { reached: report.reached !== null, blocked: usageBlocked(report), resetsAt: lane?.resetsAt ?? null }
+          return { reached: report.reached !== null, blocked: usageBlocked(report), resetsAt: lane?.resetsAt ?? null,
+            known: hasUsageReading(report) && usageIsFresh(report, Date.now()) }
         } finally { clearTimeout(timer) }
       },
       models: id => this.call('runtime/models', { runtime: runtimeId(id) }),

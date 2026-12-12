@@ -102,6 +102,11 @@ export interface CarryOnMeter {
   readonly reached: boolean
   readonly blocked: boolean
   readonly resetsAt: number | null
+  /**
+   * The reading carries figures of its own and is current (`hasReading`, `usageIsFresh`). A report with no lanes and
+   * no balance is neither reached nor blocked, and is still no proof of room.
+   */
+  readonly known?: boolean
 }
 
 export interface CarryOnPorts {
@@ -793,15 +798,15 @@ export class CarryOnService {
 
   /**
    * The runtime's account changed — a switch of credentials, a sign-in: a card asking what to do about the old
-   * account's limit no longer applies unless a fresh meter says the account now signed in is spent too. Without a
-   * reading the card stays, because a changed account is not proof of room (#2377).
+   * account's limit no longer applies once a known, current reading says the account now signed in has room. Without
+   * one — no meter, or a report with no figures — the card stays, because a changed account is not proof of room (#2377).
    */
   async accountChanged(runtime: string): Promise<void> {
     if (this.#closed) return
     const asked = () => this.#incidents.all().filter(record => record.runtime === runtime && record.state === 'asked' && record.owner !== 'lead')
     if (asked().length === 0) return
     const meter = await this.ports.meter(runtime).catch(() => null)
-    if (!meter || meter.blocked || meter.reached || this.#closed) return
+    if (!meter || meter.known !== true || meter.blocked || meter.reached || this.#closed) return
     await this.#incidents.serial(async () => {
       for (const record of asked()) {
         this.historyChanged(record.runtime, record.sessionId)
