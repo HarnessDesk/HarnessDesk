@@ -47,7 +47,7 @@ export const defaultRole = (kind: FlowPolicyRole['kind'], id: string): FlowPolic
 )
 
 export const defaultThen = (role: string, title = 'Continue'): FlowThen => ({ role, title })
-export const defaultRule = (id: string, on: string, targetRole: string): FlowPolicyRule => ({ id, on, then: defaultThen(targetRole) })
+export const defaultRule = (id: string, on: string, targetRole: string, title?: string): FlowPolicyRule => ({ id, on, then: defaultThen(targetRole, title) })
 
 /**
  * An empty valid draft: one person step and nothing else. No Agent is

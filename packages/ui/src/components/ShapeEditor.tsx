@@ -406,7 +406,10 @@ export const ShapeEditor = ({ root, context, goal, document: initialDocument, in
     const id = uniqueId(`${on}-rule`, new Set(policy.rules.map((rule) => rule.id)), 'rule')
     setSelectedRule(id)
     if (page) setRail(true)
-    void editPolicy({ ...policy, rules: [...policy.rules, defaultRule(id, on, target)] })
+    // The card a rule opens is the next step's whole hand-out: titled "Continue", a reviewer opened it with no idea
+    // what to review. It starts with the task the first card carries ({{task}} by default), which the person can edit.
+    const title = policy.seed?.title?.trim() || undefined
+    void editPolicy({ ...policy, rules: [...policy.rules, defaultRule(id, on, target, title)] })
   }
   const updateRule = (index: number, next: FlowPolicyRule): void => {
     if (!policy) return
