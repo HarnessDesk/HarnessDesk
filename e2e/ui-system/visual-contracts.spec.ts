@@ -73,10 +73,13 @@ for (const height of [900, 520]) {
     await expect(trigger).toBeAttached()
     // Put this existing preview frame at the viewport's bottom edge, just
     // like the production sidebar; do not alter the menu or its positioning.
+    // The sidebar is chrome, above the board scrolling under it: without a
+    // layer of its own, whichever positioned frame the page scrolls beneath
+    // it (choosing a theme scrolls the board) takes the click instead.
     await trigger.evaluate((node, width) => {
       const frame = node.closest('[data-left-column]')?.parentElement
       if (!frame) throw new Error('sidebar frame missing')
-      Object.assign(frame.style, { position: 'fixed', top: '8px', left: '8px', width: `${width}px`, height: 'calc(100vh - 8px)' })
+      Object.assign(frame.style, { position: 'fixed', top: '8px', left: '8px', width: `${width}px`, height: 'calc(100vh - 8px)', zIndex: 'var(--hd-z-header)' })
     }, FRAME.sidebar.width)
     const theme = page.getByRole('combobox', { name: 'theme', exact: true })
     await theme.selectOption('light')
