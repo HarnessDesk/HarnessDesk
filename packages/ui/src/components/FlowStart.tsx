@@ -276,8 +276,8 @@ const FlowStartContents = ({ root, disabled, onChange, initial, continues, onSta
   const warnings = (preview?.problems ?? []).filter((one) => one.level === 'warning')
   /** Each unreadable role gets its own confirmation. */
   const asks = [...new Set(errors.flatMap(one => one.confirm?.kind === 'independent' ? [one.confirm.role] : []))]
-  /** Every refusal is a question the person can answer here, so it reads as one, not as a failure. */
-  const onlyAsks = errors.length > 0 && errors.every(one => one.confirm?.kind === 'independent')
+  /** A question the person can answer here reads as one, not as a failure, even beside a refusal. */
+  const questions = errors.filter(one => one.confirm), refusals = errors.filter(one => !one.confirm)
   const confirmIndependent = (role: string): void => {
     independent.current = [...new Set([...independent.current, role])]
     void runPreview(source, vars)
@@ -319,15 +319,23 @@ const FlowStartContents = ({ root, disabled, onChange, initial, continues, onSta
         </Banner>
       )}
 
-      {errors.length > 0 && !legacy && (
-        <Banner tone={onlyAsks ? 'warning' : 'danger'} title={onlyAsks ? 'One question before it starts' : 'This flow will not run yet'} actions={asks.length > 0 ? <IndependentAnswers roles={asks} disabled={disabled} onAnswer={confirmIndependent} /> : undefined}>
+      {/* A refusal and a question are two things: the red box says what must
+          change first, and the question gets a box of its own with its two
+          answers, so neither is read as part of the other. */}
+      {refusals.length > 0 && !legacy && (
+        <Banner tone="danger" title="This flow will not run yet">
           <NoteList>
-            {errors.map((one) => (
-              <li key={`${one.at}-${one.text}`} className="whitespace-pre-line">
-                {/* A question already names its role in its own words. */}
-                {one.confirm ? one.text : <ProblemLine problem={one} />}
-              </li>
+            {refusals.map((one) => (
+              <li key={`${one.at}-${one.text}`} className="whitespace-pre-line"><ProblemLine problem={one} /></li>
             ))}
+          </NoteList>
+        </Banner>
+      )}
+      {questions.length > 0 && !legacy && (
+        <Banner tone="warning" title="One question before it starts" actions={asks.length > 0 ? <IndependentAnswers roles={asks} disabled={disabled} onAnswer={confirmIndependent} /> : undefined}>
+          <NoteList>
+            {/* A question already names its role in its own words. */}
+            {questions.map((one) => <li key={`${one.at}-${one.text}`} className="whitespace-pre-line">{one.text}</li>)}
           </NoteList>
         </Banner>
       )}

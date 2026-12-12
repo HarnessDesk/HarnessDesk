@@ -1348,3 +1348,23 @@ it('with two steps to answer, each has its own Yes and No', async () => {
   expect([...container.querySelectorAll('button')].map(one => one.textContent)).toEqual([
     'Reviewer uses another company’s model', 'Reviewer uses the same company’s model', 'Judge uses another company’s model', 'Judge uses the same company’s model'])
 })
+
+// Tester, 2026-12-11: a folder refusal and the reviewer question shared one red box, the answers beside both.
+it('draws a refusal and the independence question as two boxes, the answers only on the question', async () => {
+  const refusal = 'This folder became a Git project after you opened it. Open the folder again, then preview again.'
+  const theStore = store({ entries: [ENTRY('review')], source: () => 'source', preview: () => ({ ...emptyPreview(), token: null, problems: [
+    { level: 'error', at: 'project', text: refusal },
+    { level: 'error', at: 'roles.reviewer', text: 'Treat reviewer as independent?', confirm: { kind: 'independent', role: 'reviewer' } },
+  ] }) })
+  await act(async () => root.render(<StoreProvider store={theStore}><FlowStart root="/repo" onChange={vi.fn()} /></StoreProvider>))
+  const select = container.querySelector<HTMLSelectElement>('select[aria-label="Flow"]')!
+  await act(async () => { select.value = 'review'; select.dispatchEvent(new Event('change', { bubbles: true })) })
+  const banners = [...container.querySelectorAll('[data-slot="alert"]')]
+  const red = banners.find(one => one.textContent?.includes('This flow will not run yet'))!
+  const question = banners.find(one => one.textContent?.includes('One question before it starts'))!
+  expect(red).toBeTruthy(); expect(question).toBeTruthy(); expect(red).not.toBe(question)
+  expect(red.textContent).toContain(refusal)
+  expect(red.textContent).not.toContain('Treat reviewer as independent?')
+  expect(red.querySelector('button')).toBeNull()
+  expect(question.textContent).toContain('Yes, a different kind')
+})
