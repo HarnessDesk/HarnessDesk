@@ -4,7 +4,6 @@
  flex-direction: column;
  gap: var(--hd-page-stack);
 }
-.purpose { margin: 0; }
 .filters {
  display: flex;
  flex-wrap: wrap;
@@ -24,14 +23,6 @@
  gap: var(--hd-space-4);
  margin-top: var(--hd-space-1);
 }
-.column { min-width: 0; }
-.heading {
- display: flex;
- align-items: center;
- gap: var(--hd-space-2);
- margin: 0 0 var(--hd-space-3);
-}
-.heading > :last-child { margin-inline-start: auto; }
 .cards { display: flex; flex-direction: column; gap: var(--hd-space-2); }
 .cards[hidden] { display: none; }
 .title {

@@ -230,7 +230,7 @@ export const PlanDialog = ({
         ...(cwd ? { cwd } : {}),
       })
       setResults(answer)
-      libraryWriteToasts(plan.ops, answer, () => { onClose(); store.openDestination({ kind: 'library', section: 'changes' }) })
+      libraryWriteToasts(plan.ops, answer, () => { onClose(); store.openDestination({ kind: 'library', section: 'changes' }) }, entry => { if (!store.getSnapshot().noticePolicy?.muted.includes(entry.kind ?? '')) store.keep(entry) })
       // Failed attempts are audit entries too; an open changes page must read them.
       if (answer.some((one) => one.outcome === 'done' || one.outcome === 'failed')) onApplied()
     } catch (error) {

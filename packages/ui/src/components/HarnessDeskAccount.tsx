@@ -95,14 +95,18 @@ export const HarnessDeskAccountSection = () => {
   if (editing !== null && editing !== owner) setEditing(null)
   const signedIn = status?.status === 'signedIn'
   const account = status?.account
+  // An account with no name is shown by its address, once: the address is the title, not the title and its line too,
+  // and Display name says no name is set rather than repeating the address as one.
+  const shown = shownDeskName(account, hide)
+  const unnamed = !shown || (!!account?.email && shown === account.email)
   return <>
-    <Rows><Row kind="record" face={<PersonFace pictureDataUrl={signedIn ? account?.pictureDataUrl : null} />} title={signedIn ? shownDeskName(account, hide) || 'HarnessDesk account' : 'Sign in to HarnessDesk'}
-      desc={signedIn ? (hide ? undefined : account?.email) : 'Open this desk from your phone.'} control={signedIn
+    <Rows><Row kind="record" face={<PersonFace pictureDataUrl={signedIn ? account?.pictureDataUrl : null} />} title={signedIn ? shown || 'HarnessDesk account' : 'Sign in to HarnessDesk'}
+      desc={signedIn ? (hide || shown === account?.email ? undefined : account?.email) : 'Open this desk from your phone.'} control={signedIn
         ? <Button variant="outline" onClick={() => setSignOut(true)}>Sign out…</Button>
         : <Button disabled={busy || status?.status === 'pending'} onClick={() => void run(() => store.signInToHarnessDesk())}>Sign in…</Button>} /></Rows>
     {sidebarCollapsed && <HarnessDeskSignInPending />}
     {(error || (status?.status !== 'pending' && status?.error)) && <ActionError>{error || status?.error}</ActionError>}
-    {signedIn && <Rows><Row title="Display name" control={<><RowValue>{shownDeskName(account, hide)}</RowValue><Button variant="outline" onClick={() => setEditing(owner)}>Edit</Button></>} /></Rows>}
+    {signedIn && <Rows><Row title="Display name" control={<><RowValue>{unnamed ? 'Not set' : shown}</RowValue><Button variant="outline" onClick={() => setEditing(owner)}>Edit</Button></>} /></Rows>}
     <Section title="Mobile"><Rows><Row mark={<MobileIcon size={16} />} title="Connect your phone" control={<Button variant="outline"
       onClick={() => store.openDestination({ kind: 'settings', route: { kind: 'section', section: 'phone', focus: null } })}>Mobile settings</Button>} /></Rows></Section>
     {signedIn && <><SectionHead level="label" name="HarnessDesk account" />

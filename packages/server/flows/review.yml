@@ -3,6 +3,9 @@ name: "Review"
 summary: "Three specialists read a change; none can edit it."
 description: "Three specialists — security, performance and API — read one change at the commit it was when you started, each in a checkout of its own, and none of them can change it."
 inputs:
+  focus:
+    label: "Review brief"
+    default: "Report findings against the reviewed change."
   head:
     label: "Commit to review"
     default: "the uncommitted work in this checkout"
@@ -21,7 +24,7 @@ roles:
   decide:
     kind: person
     outcomes: [done]
-seed: { role: specialists, title: "Review {{head}}", detail: "Compare it with {{base}}. Pull request: {{pr}}. Read only: report what you find, and change nothing." }
+seed: { role: specialists, title: "Review {{head}}", detail: "Compare it with {{base}}. Pull request: {{pr}}. Read only: report what you find, and change nothing.\n\n{{focus}}" }
 rules:
   - id: to-decide
     on: specialists

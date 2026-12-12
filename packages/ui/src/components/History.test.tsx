@@ -229,7 +229,7 @@ it.each(['trash', 'erase', false] as const)('uses the declared delete dispositio
     .find(el => el.querySelector('[data-menu-label]')?.textContent === 'Delete everywhere…')!
   expect(deletion.getAttribute('aria-disabled') === 'true').toBe(disposition !== 'trash')
   if (disposition !== 'trash') {
-    const reason = disposition === 'erase' ? 'Alpha erases it for good, so delete it there' : 'Alpha keeps no way to delete one.'
+    const reason = disposition === 'erase' ? 'Alpha erases it for good, so delete it there' : 'Alpha doesn’t support deletion.'
     expect(deletion.title).toBe(reason)
     expect(deletion.querySelector('[data-menu-hint]')?.textContent).toBe(reason)
   } else {

@@ -1139,3 +1139,24 @@ describe('Back and Forward across conversations in different folders (#2351)', (
     expect(store.getSnapshot().workbench.navigation.current.kind).toBe('settings')
   })
 })
+
+it('reads a closed segment afresh without resuming it or moving the current chat', async () => {
+  const initial = session()
+  answers['session/read'] = initial
+  answers['session/resume'] = initial
+  await store.openSession(ID, { runtime: RUNTIME })
+  const next = session({ id: sessionId('destination') })
+  answers['session/read'] = next
+  answers['session/resume'] = next
+  await store.openSession(next.id, { runtime: RUNTIME })
+
+  const latest = session({ turns: [{ id: turnId('final'), status: 'completed',
+    items: [{ id: itemId('answer'), type: 'assistantMessage', text: 'Last reply before the switch' }] }] })
+  answers['session/read'] = latest
+  const request = vi.mocked(store.transport.request)
+  request.mockClear()
+  const signal = new AbortController().signal
+  expect(await store.readConversationSegment(RUNTIME, ID, signal)).toEqual(latest)
+  expect(store.getSnapshot().activeSessionKey).toBe(sessionKey(RUNTIME, next.id))
+  expect(request.mock.calls).toEqual([['session/read', { runtime: RUNTIME, sessionId: ID }, { signal }]])
+})

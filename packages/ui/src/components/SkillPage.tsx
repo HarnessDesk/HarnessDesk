@@ -246,7 +246,7 @@ export const SkillPage = ({ entry, columns, hosts, cwd, usage, home, onBack, onC
           </div>)}
           {entry.copies.map(copy => <div key={copy.path}>
             <Row density="compact" title={<CodeText wrap>{shortPath(copy.path, home)}</CodeText>} />
-            <ToolProse variant="note">{copy.hollow ? 'No definition inside — the name lists and nothing loads.' : copy.readBy.length === 0 ? 'No runtime reads this directory.' : `Read by ${copy.readBy.map(labelOf).join(', ')}.`}{copy.readOnly && ' Shipped by the runtime.'}</ToolProse>
+            <ToolProse variant="note">{copy.hollow ? 'No definition inside — the name lists and nothing loads.' : copy.readBy.length === 0 ? 'No runtime reads this directory.' : `Read by ${copy.readBy.map(labelOf).join(', ')}.`}{copy.readOnly && ' Read-only in the library.'}</ToolProse>
           </div>)}
         </ToolSection>
         <ToolSection label="Files" fold defaultOpen={false} value={definition ? `${definition.files.length + definition.moreFiles || 1}` : reading ? 'Reading…' : 'Not read'}>

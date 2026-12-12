@@ -4,7 +4,7 @@ import { WorktreeGone, WorktreeGoneCard } from '../components/WorktreeGone'
 import { DeleteMerged, SessionBranchList } from '../components/SessionBranches'
 import { ArchiveWorktreeSection } from '../components/SettingsArchiveWorktree'
 import { BranchIcon } from '../components/Icons'
-import { CodeText, ComposerNoticeStack, ComposerShell, PaneColumn, Text } from '../design'
+import { CodeText, ConversationComposerFrame, PaneColumn, Text } from '../design'
 import { useTheme } from '../state/theme'
 import { sessionBranchesFixture } from './session-branches-fixture'
 
@@ -48,12 +48,7 @@ const Conversation = ({ notice }: { notice: ReactNode }) => (
   <div className="flex h-[520px] w-[920px] flex-col bg-(--hd-background)">
     <ConversationHead />
     <Transcript />
-    <div className="flex shrink-0 flex-col gap-2 px-8 pb-6">
-      <ComposerNoticeStack>{notice}</ComposerNoticeStack>
-      <ComposerShell className="relative min-h-20 px-4 py-3">
-        <Text role="muted">Recreate the worktree to carry on</Text>
-      </ComposerShell>
-    </div>
+    <ConversationComposerFrame replacement={notice} />
   </div>
 )
 

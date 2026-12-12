@@ -142,7 +142,7 @@ const card = async (report: UsageReport, extra: Partial<AppSnapshot> = {}): Prom
 /** The header's account scope menu: its row for the agent, opened. */
 const scopeMenuRow = async (report: UsageReport): Promise<string> => {
   await render(report)
-  const trigger = document.querySelector<HTMLButtonElement>('[title="Scope the dashboard to one account"]')!
+  const trigger = document.querySelector<HTMLButtonElement>('[title="Scope the dashboard to one runtime"]')!
   await act(async () => trigger.click())
   const row = [...document.querySelectorAll('[role="menuitemradio"]')].find((node) =>
     node.textContent?.includes('Antigravity'),

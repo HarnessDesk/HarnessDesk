@@ -49,6 +49,7 @@ import {
   type RuntimeId,
   type RuntimeInfo,
   type RuntimeObservations,
+  type RuntimeResumeRelease,
   type InstallationCheck,
   type Session,
   type SessionId,
@@ -56,6 +57,7 @@ import {
   type SessionOptions,
   type SessionSummary,
   type SkillInfo,
+  type ToolResult,
   type Unsubscribe,
   type UserMessageItem,
 } from '@harnessdesk/protocol'
@@ -198,6 +200,7 @@ const CAPABILITIES = {
   sessionEnvironment: true,
   resume: true,
   fork: true,
+  workspaceRoots: true,
   steer: true,
   interrupt: true,
   listHistory: true,
@@ -291,7 +294,7 @@ export class CodexRuntime implements AgentRuntime {
   readonly tasks: CodexTasks
   readonly #sessions = new Map<string, CodexSession>()
   readonly #resumeOwners = new Map<SessionId, ResumeOwner>()
-  readonly #resumeOwnerListeners = new Set<(owner: object) => void>()
+  readonly #resumeOwnerListeners = new Set<(owner: object, release?: RuntimeResumeRelease) => void>()
   resumeOwner(id: SessionId): object {
     if (this.#disposed) throw new Error('The agent has stopped.')
     let owner = this.#resumeOwners.get(id)
@@ -302,7 +305,7 @@ export class CodexRuntime implements AgentRuntime {
     }
     return owner.token
   }
-  onResumeOwnerDied(listener: (owner: object) => void): Unsubscribe {
+  onResumeOwnerDied(listener: (owner: object, release?: RuntimeResumeRelease) => void): Unsubscribe {
     this.#resumeOwnerListeners.add(listener)
     return () => { this.#resumeOwnerListeners.delete(listener) }
   }
@@ -324,12 +327,12 @@ export class CodexRuntime implements AgentRuntime {
       },
     }
   }
-  #forgetResumeOwners(owners = [...this.#resumeOwners.entries()]): void {
+  #forgetResumeOwners(owners = [...this.#resumeOwners.entries()], idle = false): void {
     for (const [id, owner] of owners) {
       if (this.#resumeOwners.get(id) !== owner) continue
       this.#resumeOwners.delete(id)
       owner.died()
-      for (const listener of this.#resumeOwnerListeners) listener(owner.token)
+      for (const listener of this.#resumeOwnerListeners) listener(owner.token, idle ? { sessionId: id } : undefined)
     }
   }
 
@@ -678,7 +681,7 @@ export class CodexRuntime implements AgentRuntime {
     this.#identityActionEpoch++
     const owners = [...this.#resumeOwners.entries()]
     await this.#server.stop()
-    this.#forgetResumeOwners(owners)
+    this.#forgetResumeOwners(owners, true)
     return true
   }
 
@@ -1491,6 +1494,8 @@ export class CodexRuntime implements AgentRuntime {
       response = await this.#resumeThread({
         threadId: id,
         ...(options.cwd ? { cwd: options.cwd } : {}),
+        // The extra folders a reopen is given are sent as a first open sends them, not left to whatever the thread had.
+        ...(options.workspaceRoots ? { runtimeWorkspaceRoots: [...options.workspaceRoots] } : {}),
         ...this.#developerInstructions(),
         ...start,
         // The caller reads the transcript itself (`readSession`), and asked
@@ -1574,6 +1579,8 @@ export class CodexRuntime implements AgentRuntime {
     const response = await this.#server.request('thread/fork', {
       threadId: id,
       ...(options.cwd ? { cwd: options.cwd } : {}),
+      // A branch is a new thread: it is sent the extra folders it is asked for, as a first open is.
+      ...(options.workspaceRoots ? { runtimeWorkspaceRoots: [...options.workspaceRoots] } : {}),
       ...this.#developerInstructions(),
       ...start,
       excludeTurns: true,
@@ -1956,9 +1963,16 @@ export class CodexRuntime implements AgentRuntime {
         return
       case 'turn/started':
         this.#sessions.get(notification.params.threadId)?.noteTurnStarted(notification.params.turn.id)
+        this.tasks.noteTurnStarted(notification.params.threadId, notification.params.turn.id)
         return
       case 'turn/completed':
         this.#sessions.get(notification.params.threadId)?.noteTurnEnded(notification.params.turn.id)
+        this.tasks.noteTurnEnded(notification.params.threadId)
+        // A stopped turn's open permission requests close with it, before the turn's own end is told; its questions stay.
+        this.#approvals.endTurn(notification.params.threadId, notification.params.turn.id)
+        return
+      case 'serverRequest/resolved':
+        this.#approvals.settledByServer(notification.params.requestId)
         return
       case 'item/started':
       case 'item/completed': {
@@ -1994,6 +2008,7 @@ export class CodexRuntime implements AgentRuntime {
           notification.params.threadId,
           item,
           notification.method === 'item/completed',
+          notification.params.turnId,
         )
         return
       }
@@ -2486,19 +2501,18 @@ export class CodexRuntime implements AgentRuntime {
     responder: ServerRequestResponder,
   ): Promise<void> {
     const registry = this.#capabilities
+    const respond = (result: ToolResult) => responder.respond(toCodexToolResponse(result, params.supportedResultFormat))
     const root = this.#rootOf(params.threadId)
     const label = `${params.namespace ?? ''}/${params.tool}`
 
     if (root === null) {
-      responder.respond(toCodexToolResponse({ ok: false, error: 'Delegated tool call refused: its root conversation could not be confirmed.' }))
+      respond({ ok: false, error: 'Delegated tool call refused: its root conversation could not be confirmed.' })
       return
     }
     const session = this.#sessions.get(root)
 
     if (!registry) {
-      responder.respond(
-        toCodexToolResponse({ ok: false, error: `HarnessDesk has no tool named ${label}.` }),
-      )
+      respond({ ok: false, error: `HarnessDesk has no tool named ${label}.` })
       return
     }
 
@@ -2516,12 +2530,10 @@ export class CodexRuntime implements AgentRuntime {
     // registry's opaque "no such id".
     const contribution = ToolProjection.resolveLive(registry, scope, params)
     if (!contribution) {
-      responder.respond(
-        toCodexToolResponse({
-          ok: false,
-          error: `${label} is not available any more — its plugin was reloaded or removed after this session started. Start a new session to pick up the current tool set.`,
-        }),
-      )
+      respond({
+        ok: false,
+        error: `${label} is not available any more — its plugin was reloaded or removed after this session started. Start a new session to pick up the current tool set.`,
+      })
       return
     }
 
@@ -2533,7 +2545,7 @@ export class CodexRuntime implements AgentRuntime {
         scope,
       })
       if (verdict.decision === 'deny') {
-        responder.respond(toCodexToolResponse({ ok: false, error: verdict.reason }))
+        respond({ ok: false, error: verdict.reason })
         return
       }
 
@@ -2545,14 +2557,9 @@ export class CodexRuntime implements AgentRuntime {
         result,
         scope,
       })
-      responder.respond(toCodexToolResponse(result))
+      respond(result)
     } catch (error) {
-      responder.respond(
-        toCodexToolResponse({
-          ok: false,
-          error: error instanceof Error ? error.message : String(error),
-        }),
-      )
+      respond({ ok: false, error: error instanceof Error ? error.message : String(error) })
     }
   }
 
@@ -2661,6 +2668,13 @@ const healthFromError = (error: CodexError): RuntimeHealth => {
         reason: 'unreadable',
         message: error.message,
         remediation: 'Run `codex --version` in a terminal to see why, then choose Codex again.',
+      }
+    case 'initializeTimeout':
+      return {
+        state: 'unavailable',
+        reason: 'crashed',
+        message: error.message,
+        remediation: 'Select Codex again to retry startup.',
       }
     case 'crashed':
       return {

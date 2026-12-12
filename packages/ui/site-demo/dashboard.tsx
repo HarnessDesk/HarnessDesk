@@ -83,7 +83,7 @@ export const DashboardScene = memo(({ data, view = 'dashboard' }: { data: Return
       <PlansView reports={reports} byId={byId} snapshot={snapshot} now={data.now} summary={summary}
         scoped={null} silent={[]} untracked={[]} onSignIn={() => {}} onRefreshAccount={() => {}} onStopTracking={() => {}} onTrack={() => {}} onOpenPlanSettings={() => {}} />
     </div>}
-    {(full || view === 'dashboard-activity') && <ActivityView byId={byId} scope={null} now={data.now} scanFinishedAt={null} yearLedger={yearLedger}
+    {(full || view === 'dashboard-activity') && <ActivityView showHighlights={full} byId={byId} scope={null} now={data.now} scanFinishedAt={null} yearLedger={yearLedger}
       heatView={heatView} onHeatViewChange={setHeatView} heatDayMetric={dayMetric} onHeatDayMetricChange={setDayMetric}
       heatHourMetric={hourMetric} onHeatHourMetricChange={setHourMetric} />}
   </PaneColumn>

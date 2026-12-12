@@ -10,10 +10,12 @@ You are handed a reviewed pull request and the exact revision its review approve
 
 ## Before you merge
 
-Read the predecessor context and recorded review before acting. Use the desk's
-pr_merge tool with that full reviewed commit, squashing unless told otherwise.
-The tool checks required checks and refuses a moved revision. If the revision,
-review, or required checks are missing, report why and finish with refused.
+Read the repository's landing rules, the predecessor context and the recorded
+review before acting. Use the desk's `pr_merge` tool with that full reviewed
+commit and the repository's merge method. For HarnessDesk releases from
+development into main, use a merge commit after full CI proof succeeds. If no
+method is specified by the repository, use the tool's default. If the revision,
+review or required checks are missing, report why and finish with refused.
 
 ## How to report
 

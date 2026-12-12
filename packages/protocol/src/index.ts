@@ -57,12 +57,14 @@ export * from './intake.js'
 export * from './question-wait.js'
 export * from './archive-worktree.js'
 export * from './carry-on.js'
+export * from './turn-stop.js'
 export * from './limit-reset.js'
 export * from './authoring.js'
 export * from './client-surface.js'
 export * from './lead.js'
 export * from './lead-recovery.js'
 export * from './phone.js'
+export * from './screen.js'
 export {
   bareToolName, toolWords, wireNameOf, toolSentences, isPlanTool, toolSentence,
   shortestUniquePathLabels, toolsOfPlugin, BOARD_TOOL_PHRASES, boardToolPhrase,
@@ -85,6 +87,7 @@ export * from './digest.js'
 export * from './lead-stage.js'
 
 export type * from './ios.js'
+export { IOS_TAP_SEQUENCE, SIMULATOR_UDID } from './ios.js'
 
 export * from './canonical-transcript.js'
 
@@ -109,3 +112,7 @@ export type { DeskFeature, DeskFeatureProblem, DeskFeatureState } from './featur
 
 export * from './account-identity.js'
 export type * from './computer.js'
+
+export { assessCheckRuns as assessLandingChecks, hasLandingCITier, isHarnessDeskRepository, isReleaseLanding, requiresFullLandingCI, type LandingCheckRun } from './landing-ci.js'
+export * from './tool-result.js'
+export * from './turn-receipt.js'

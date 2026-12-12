@@ -212,6 +212,38 @@ test('initialize, tools, reads, the start gate with its daily number and refund,
   })
 })
 
+test('cancelling a Flow start during preview does not send a start to the desk', { timeout: REAL_HOST_TEST_MS }, async t => {
+  const r = await personDesk(t)
+  const { h } = await r.up()
+  const before = await starts(h.host)
+  await h.host.call('app/mcpStarts/set', { revision: before.revision, mayStart: true })
+  const server = mcpServer(t, { HARNESSDESK_CLIENT_DIR: r.directory, HARNESSDESK_HOME: r.home })
+  await initialize(server)
+  let seen!: () => void
+  const previewing = new Promise<void>(resolve => { seen = resolve })
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  const call = h.host.call.bind(h.host)
+  t.mock.method(h.host, 'call', async (method: Parameters<typeof call>[0], params: never) => {
+    if (method === 'flow/preview') { seen(); await gate }
+    return call(method, params)
+  })
+  const started = t.mock.method(h.host, 'clientStart')
+  const id = server.nextId()
+  server.send({ id, method: 'tools/call', params: { name: 'flow_start', arguments: { flow: 'mcp-proof', project: r.repo.dir } } })
+  try {
+    await previewing
+    server.send({ method: 'notifications/cancelled', params: { requestId: id } })
+    await server.request('ping')
+    release()
+    await clientAudit(r.home, entry => entry['method'] === 'flow/preview')
+    // Close stdin after preview to wait for the command to settle in the MCP server.
+    await server.close()
+    assert.equal(started.mock.callCount(), 0)
+    assert.equal(server.messages.some(message => message.id === id), false)
+  } finally { release() }
+})
+
 test('a desk that goes away is said plainly, and the next call finds the new one without a restart', { timeout: REAL_HOST_TEST_MS }, async t => {
   const r = await personDesk(t)
   const first = await r.up()

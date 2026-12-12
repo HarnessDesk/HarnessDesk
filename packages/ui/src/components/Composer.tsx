@@ -4,6 +4,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -48,8 +49,10 @@ import { SubagentStrip } from './SubagentFlow'
 import { HoldingMessagesChip, RoomMessagesHeld } from './RoomMessaging'
 import { ComposerNoticeStack } from '../design'
 import { mainNoticeHost } from '../state/workbench'
+import { draftIdOf } from '../state/snapshot'
 import { availableCommands, matchCommands, type CommandDefinition } from '../state/commands'
 import { contributionsHere, scopeHere } from '../lib/contributions'
+import { stepPromptHistory, type SentPrompt } from '../lib/composer-prompt-history'
 import { deskContextContent, opensEnvelope, splitContext, wrapContext } from '../lib/context-envelope'
 import { CARRY_LABEL } from '../lib/handoff'
 import { brandOf } from '../lib/identity'
@@ -97,7 +100,7 @@ import {
 } from './Icons'
 import { AgentControl, ModeControl, ModelControl, MoreControl, PermissionControl, PlaceControl, chooseProjectForDraft, type ProjectFolderChoice } from './ComposerControls'
 import { ContextUsage } from './ContextUsage'
-import { TriggerMenu, type TriggerItem } from './TriggerMenu'
+import { TriggerMenu, triggerOptionId, type TriggerItem } from './TriggerMenu'
 import { draftsOf, NEW_SESSION_DRAFT_KEY, UNSCOPED_RECOVERY_KEY } from '../state/drafts'
 import styles from './Composer.module.css'
 
@@ -196,7 +199,7 @@ const notePreview = (note: { readonly name: string; readonly text?: string }): s
 interface ComposeDetail {
   readonly text: string
   readonly paneId?: string
-  readonly sessionKey?: string
+  readonly sessionKey?: string | null
   readonly replace?: boolean
   /** Only a new chat's draft takes it, and it replaces the whole draft — see `lib/compose`. */
   readonly newDraft?: boolean
@@ -303,9 +306,11 @@ const usePendingPlan = (key: ReturnType<typeof useSessionKey>, session: ReturnTy
     return { currentPlan, pendingPlanNote: planEditNote(currentPlan ?? [], planEdits[key] ?? []) }
   }, [key, session, planEdits])
 
+/** A send in flight; a draft's names the draft it was typed in. */
+type SendHold = { readonly draft: number | null }
 // Folder selection can replace the composer before its send has settled.
 // Every incarnation of the new-session draft shares one submission hold.
-const draftSubmissions = new WeakMap<ReturnType<typeof useStore>, object>()
+const draftSubmissions = new WeakMap<ReturnType<typeof useStore>, SendHold>()
 
 /** How long ⌘ is held alone before the corner shows what ⌘↵ would do. */
 const CHORD_PREVIEW_MS = 150
@@ -324,6 +329,9 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
   const sessionPresent = Boolean(session)
   const key = useSessionKey()
   const pane = usePane()
+  // The draft this composer's pane holds; a fresh one gets a new id.
+  const draftId = draftIdOf(snapshot, pane?.paneId.split(':')[0])
+  const draftStarting = key === null && snapshot.draftsStarting.has(draftId)
   const record = isRecordConversation(goals.values(), key)
   const focused = useIsFocusedPane()
   const mount = useMount()
@@ -332,8 +340,11 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
   const filePicker = useRef<HTMLInputElement>(null)
 
   const drafts = draftsOf(store)
-  const draftKey = key ?? NEW_SESSION_DRAFT_KEY
+  const first = key ? snapshot.conversationLineages.get(key)?.segments[0] : null
+  const draftKey = first ? sessionKey(first.runtime, first.sessionId) : key ?? NEW_SESSION_DRAFT_KEY
   const [text, setText] = useState(() => drafts.live(draftKey)?.text ?? '')
+  const recalled = useRef<SentPrompt | null>(null)
+  const [trigger, setTrigger] = useState<Trigger>({ kind: 'none' })
   const [attachments, setAttachments] = useState<Attachment[]>(() => [...(drafts.live(draftKey)?.attachments ?? [])])
   const [imageReloadWarning, setImageReloadWarning] = useState(
     () => drafts.live(draftKey)?.imagesWillBeLostOnReload === true,
@@ -347,6 +358,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
      declared before loading, so on a switch nothing is saved until the new
      conversation's own draft has been read in. */
   const draftOf = useRef(key)
+  const storedUnder = useRef(draftKey)
   const mounted = useRef(true)
   useLayoutEffect(() => {
     mounted.current = true
@@ -357,33 +369,55 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
   useLayoutEffect(() => {
     const imagesWillBeLostOnReload =
       imageReloadWarning || attachments.some((attachment) => attachment.kind === 'image')
-    if (draftOf.current === key) {
+    if (draftOf.current !== key || attachments.length || recalled.current?.text !== text) recalled.current = null
+    if (draftOf.current === key && storedUnder.current === draftKey) {
       drafts.setLive(draftKey, { text, attachments, imagesWillBeLostOnReload })
     }
-  }, [drafts, key, text, attachments, imageReloadWarning])
+  }, [drafts, key, draftKey, text, attachments, imageReloadWarning])
   useLayoutEffect(() => {
-    if (draftOf.current === key) return
+    if (draftOf.current === key && storedUnder.current === draftKey) return
+    let held = key ? drafts.live(draftKey) : null
+    // A deep link can reveal its lineage after the person starts typing.
+    // Keep those new words in the box and make an existing saved draft recoverable.
+    if (key && draftOf.current === key && storedUnder.current !== draftKey) {
+      const provisional = drafts.live(storedUnder.current)
+      if (provisional) {
+        if (held) drafts.addRecoverable(key, { ...held, reason: 'saved', detail: 'Saved before this conversation reopened.' })
+        drafts.setLive(storedUnder.current, { text: '', attachments: [] })
+        drafts.setLive(draftKey, provisional)
+        held = provisional
+      }
+    }
     draftOf.current = key
-    const held = key ? drafts.live(key) : null
+    storedUnder.current = draftKey
+    setTrigger({ kind: 'none' })
     setText(held?.text ?? '')
     setAttachments(held ? [...held.attachments] : [])
     setImageReloadWarning(held?.imagesWillBeLostOnReload === true)
-  }, [drafts, key])
+  }, [drafts, key, draftKey])
   // Drag-and-drop: the counter survives the enter/leave pairs every child
   // fires as the pointer crosses it, so the highlight does not flicker.
   const dragDepth = useRef(0)
   const [dragging, setDragging] = useState(false)
   const [preview, setPreview] = useState<number | null>(null)
   const pastedImages = useRef(0)
-  const [trigger, setTrigger] = useState<Trigger>({ kind: 'none' })
   const [files, setFiles] = useState<FileMatch[]>([])
   const [active, setActive] = useState(0)
+  const triggerMenuId = useId()
 
   const busy = session ? isBusy(session) : false
   /* Stop outlives the turn when sub-agents it started are still working: the
      host says so on the session's own status, and only Stop follows it —
      sending, queueing and the placeholder still read the turn as over. */
-  const stoppable = session ? isStoppable(session) : false
+  const turnStoppable = session ? isStoppable(session) : false
+  /* Background work the agent left running after its turn — a `sleep 60`, a
+     watcher — keeps the conversation's sidebar row spinning, so the composer
+     offers Stop for it too: a spinner with nothing to stop it read as a turn
+     that could not be ended. Only work the runtime says it can stop counts. */
+  const backgroundStoppable = useMemo(() => key && !turnStoppable
+    ? (snapshot.tasks.get(key) ?? []).filter((task) => task.state === 'running' && task.stoppable).map((task) => task.id)
+    : [], [key, turnStoppable, snapshot.tasks])
+  const stoppable = turnStoppable || backgroundStoppable.length > 0
   /* One stop at a time: from the press until the turn has actually stopped,
      Stop says it is stopping and takes no second press. And Stop appears in the
      exact place Send just was, so the second click of a double-click on Send
@@ -421,14 +455,18 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
     // turn ends, so the answer is not the end: Stopping lasts until the turn
     // is no longer stoppable (the effect above). A refusal ends it at once,
     // and a turn that ignores the cancel gets its Stop back for another try.
-    void store.interrupt(key).then(
+    // With no turn or sub-agent left, Stop ends the background work instead.
+    const ending = turnStoppable
+      ? store.interrupt(key)
+      : store.stopTasks(backgroundStoppable, key).then(() => true)
+    void ending.then(
       (accepted) => {
         if (accepted === false) settled(key, ticket)
         else window.setTimeout(() => settled(key, ticket), STOP_RETRY_MS)
       },
       () => settled(key, ticket),
     )
-  }, [key, settled, stopping, store])
+  }, [key, settled, stopping, store, turnStoppable, backgroundStoppable])
   /* ⌘ held on its own, past a beat, shows what ⌘↵ or ⌘-click would do: Send
      turns into "Add to this turn". The beat keeps ⌘C and ⌘V from flashing
      the corner; any other key, letting go, or leaving the box ends it. */
@@ -452,7 +490,8 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
   const canType = !record
   // A revealed key is not a conversation until its read succeeds. Keep the
   // draft editable, but never clear and submit it to a handle not yet open.
-  const awaitingConversation = key !== null && !session
+  const switchingAgent = key !== null && snapshot.switchingConversations.has(key)
+  const awaitingConversation = key !== null && (!session || switchingAgent)
   // A hand-off chip rides on the draft only; it leaves with the first message.
   const handoff = session ? null : draftHandoff
   /* What may be offered *here* — this conversation, its agent, this project.
@@ -562,6 +601,9 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
     canType &&
     (Boolean(session) || ready) &&
     !awaitingConversation &&
+    // A draft whose first message is still making its conversation holds the
+    // next one: sent now, it would make a second conversation beside it.
+    !draftStarting &&
     (text.trim().length > 0 || attachments.length > 0 || handoff !== null || pendingPlanNote !== null)
   const root = workspace?.path ?? session?.cwd
 
@@ -605,7 +647,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
         .then((found) => {
           if (!cancelled) setFiles([...found])
         })
-        .catch(() => setFiles([]))
+        .catch(() => { if (!cancelled) setFiles([]) })
     }, 90)
     return () => {
       cancelled = true
@@ -622,6 +664,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
   }, [trigger.kind, items.length])
 
   const onChange = useCallback((value: string) => {
+    recalled.current = null
     setText(value)
     setTrigger(detectTrigger(value))
   }, [])
@@ -746,6 +789,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
       draft: { text, attachments, imagesWillBeLostOnReload: imageReloadWarning },
     })
     if (!restored) return
+    recalled.current = null
     setText(restored.text)
     setAttachments(restored.attachments.map((attachment) => ({ ...attachment, id: nextAttachmentId() })))
     setImageReloadWarning(
@@ -942,12 +986,16 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
      message twice, and on a draft with a new worktree armed, cut two. The
      hold ends when the box is cleared: what is typed after that is a new
      message, and a steer on ⌘Enter behind a queued one must still go — in a
-     conversation that exists. A draft holds until its first send has made one. */
-  const sending = useRef<object | null>(null)
+     conversation that exists. A draft holds until its first send has made one
+     — that draft, not the next: "New session" while it is still starting
+     opens another draft, whose first message must go, not vanish. */
+  const sending = useRef<SendHold | null>(null)
   const submit = useCallback(
     async (mode: 'auto' | 'now' = 'auto') => {
-      if (sending.current || (key === null && draftSubmissions.has(store))) return
-      const mine = {}
+      const epoch = draftIdOf(store.getSnapshot(), pane?.paneId.split(':')[0])
+      const holds = (hold: SendHold | null | undefined): boolean => Boolean(hold) && (hold!.draft === null || hold!.draft === epoch)
+      if (holds(sending.current) || (key === null && holds(draftSubmissions.get(store)))) return
+      const mine: SendHold = { draft: key === null ? epoch : null }
       sending.current = mine
       if (key === null) draftSubmissions.set(store, mine)
       const release = (): void => {
@@ -963,7 +1011,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
         release()
       }
     },
-    [deliver, key, stopping, store],
+    [deliver, key, pane?.paneId, stopping, store],
   )
 
   /**
@@ -1094,6 +1142,18 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
         setTrigger({ kind: 'none' })
         return
       }
+      if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+        if (!menuOpen && canType && session && attachments.length === 0 && !event.nativeEvent.isComposing
+          && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+          const step = stepPromptHistory(session.turns, event.currentTarget, recalled.current, event.key)
+          if (step) {
+            event.preventDefault()
+            recalled.current = step.prompt
+            setText(step.prompt?.text ?? '')
+          }
+        }
+        return
+      }
       // Escape stops what is running, the key the agents' own terminals
       // stop on, so a hand never has to leave the keyboard for the corner.
       // The draft stays where it is: stopping is not discarding.
@@ -1113,7 +1173,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
         void submit(event.metaKey || event.ctrlKey ? 'now' : 'auto')
       }
     },
-    [active, commands, endChord, items, key, menuOpen, pick, stop, stoppable, store, submit, text, trigger.kind],
+    [active, attachments.length, canType, endChord, items, key, menuOpen, pick, session, stop, stoppable, submit, trigger.kind],
   )
 
   // A review action elsewhere — "revise this file" in the changes panel, or
@@ -1162,6 +1222,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
       // handing over the keyboard — and must not disturb a typed draft.
       // "Edit" on a sent message replaces the draft: that message is the draft.
       if (detail.text.length > 0) {
+        recalled.current = null
         setText((current) =>
           detail.replace || current.length === 0 ? detail.text : `${current}\n${detail.text}`,
         )
@@ -1189,7 +1250,9 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
 
   const placeholder = useMemo(() => {
     if (record) return RECORD_REASON
+    if (switchingAgent) return 'Switching agent. You can keep typing.'
     if (awaitingConversation) return 'Opening the conversation — you can keep typing'
+    if (!sessionPresent && draftStarting) return 'Starting the session — you can keep typing'
     if (!sessionPresent) return 'Describe a task to start a session — / for commands, @ for files'
     if (busy && stopping) return 'Type the next message — it is sent once this turn has stopped'
     if (busy) {
@@ -1201,7 +1264,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
       return `Adds to the ${waiting} message${waiting === 1 ? '' : 's'} already waiting`
     }
     return 'Type a reply — / for commands, @ for files'
-  }, [record, busy, canSteer, awaitingConversation, session, stopping, waiting])
+  }, [record, busy, canSteer, awaitingConversation, switchingAgent, session, stopping, waiting, draftStarting])
 
   // ⌘ held over a message the running turn can take: the corner previews it.
   const steering = chord && busy && canSteer && canSend && !stopping
@@ -1219,7 +1282,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
     ? [health.message, health.remediation].filter(Boolean).join(' ')
     : draftReadiness === 'starting' ? 'Waiting for the runtime to start' : undefined
   const sendTitle = readinessTitle ?? (awaitingConversation
-    ? 'Waiting for the conversation to open'
+    ? switchingAgent ? 'Waiting for the agent switch to finish' : 'Waiting for the conversation to open'
     : !canSend
       ? undefined
       : busy
@@ -1307,6 +1370,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
         )}
         {menuOpen && (
           <TriggerMenu
+            listId={triggerMenuId}
             {...(menuTitle ? { title: menuTitle } : {})}
             items={items}
             activeIndex={active}
@@ -1413,6 +1477,11 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
           value={text}
           rows={1}
           placeholder={placeholder}
+          aria-label={placeholder}
+          aria-autocomplete={menuOpen ? 'list' : undefined}
+          aria-controls={menuOpen ? triggerMenuId : undefined}
+          aria-activedescendant={menuOpen && items[active] ? triggerOptionId(triggerMenuId, active) : undefined}
+          title={canType && session?.turns.length && !text && !attachments.length ? 'Press ↑ to recall a message you sent in this conversation.' : undefined}
           disabled={!canType}
           onChange={(event) => onChange(event.target.value)}
           onKeyDown={onKeyDown}
@@ -1524,7 +1593,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
                 stop()
               }}
               aria-label={stopping ? 'Stopping' : 'Stop'}
-              title={stopping ? 'Stopping…' : busy ? 'Stop this turn (Esc)' : 'Stop the sub-agents still working (Esc)'}
+              title={stopping ? 'Stopping…' : busy ? 'Stop this turn (Esc)' : turnStoppable ? 'Stop the sub-agents still working (Esc)' : 'Stop the work still running in the background (Esc)'}
             >
               <StopIcon size={12} />
             </ComposerSend>

@@ -75,7 +75,7 @@ export const FlowStepRow = ({ step, run, subtitle, selected, faces, now = Date.n
       run?.state !== 'future' ? <span data-slot="run-time">{duration ?? 'Time not recorded'}{duration && (run?.state === 'working' || run?.state === 'waiting') ? ' so far' : ''}{repeated && duration ? ' each' : ''}</span> : null,
       run?.state !== 'future' ? run?.runs == null ? 'Run count unavailable' : `${run.runs} ${run.runs === 1 ? 'run' : 'runs'}` : null].filter(Boolean)
     return <TimelineItem flat state={state} data-row={rowId} data-kind={rowKind} data-round-group={roundGroup} data-step-row={step.id} data-flow-state={run?.state} data-selected={selected || undefined}
-      title={<span className="flex min-w-0 items-center gap-2"><span className="min-w-0 truncate">{sanitizeText(step.name)}</span><Chip size="sm" tint={tint} variant={selected ? 'outline' : 'default'} emphasis={selected}>{ROLE_KIND_WORDS[step.kind]}</Chip></span>}
+      title={<span className="flex min-w-0 items-center gap-2"><span className="min-w-0 truncate" title={step.about}>{sanitizeText(step.name)}</span><Chip size="sm" tint={tint} variant={selected ? 'outline' : 'default'} emphasis={selected}>{ROLE_KIND_WORDS[step.kind]}</Chip></span>}
       detail={<Text role="meta">{meta.map((part, index) => <span key={index}>{index > 0 && ' · '}{part}</span>)}</Text>}
       actions={run && <RunStateChip state={stateOf(run)} />} selected={selected} onSelect={onSelect ? () => onSelect(step.id) : undefined} />
   }
@@ -87,7 +87,7 @@ export const FlowStepRow = ({ step, run, subtitle, selected, faces, now = Date.n
       role={seats?.length ? 'img' : undefined} aria-label={seats?.length ? `${seats.length} ${seats.length === 1 ? 'seat' : 'seats'}` : undefined} aria-hidden={seats?.length ? undefined : true}>
       {seats?.length ? seats.map(id => <span key={id} className="inline-flex size-5 shrink-0 items-center justify-center">{faces?.get(id) ?? <AgentIcon size={20} />}</span>) : <Mark size={20} />}
     </span>}
-    title={<span className="flex min-w-0 flex-wrap items-center gap-2"><span className="min-w-0 truncate" title={sanitizeText(step.name)}>{sanitizeText(step.name)}</span><Chip size="sm" tint={tint} variant={selected ? 'outline' : 'default'} emphasis={selected}>{ROLE_KIND_WORDS[step.kind]}</Chip></span>}
+    title={<span className="flex min-w-0 flex-wrap items-center gap-2"><span className="min-w-0 truncate" title={step.about ?? sanitizeText(step.name)}>{sanitizeText(step.name)}</span><Chip size="sm" tint={tint} variant={selected ? 'outline' : 'default'} emphasis={selected}>{ROLE_KIND_WORDS[step.kind]}</Chip></span>}
     subtitle={subtitle} wrapSubtitle
     trail={run ? <span className="flex flex-col items-end gap-1">
       <RunStateChip state={stateOf(run)} />

@@ -147,6 +147,19 @@ export const parseDiff = (diff: string): DiffLine[] => {
 }
 
 /**
+ * Where a diff's first change sits in the file as it is now: the first added
+ * line, or for a removal the line that now stands where it was. Null when the
+ * diff carries no hunk to place it by.
+ */
+export const firstChangedLine = (diff: string): number | null => {
+  const lines = parseDiff(diff)
+  const at = lines.findIndex((line) => line.kind === 'add' || line.kind === 'remove')
+  if (at < 0) return null
+  const placed = lines.slice(at).find((line) => line.newNumber !== null) ?? lines.slice(0, at).reverse().find((line) => line.newNumber !== null)
+  return placed?.newNumber ?? null
+}
+
+/**
  * Whole-file content, as runtimes send for added files, shown as all additions.
  *
  * A CRLF file's lines each keep a `\r` after `split('\n')`, exactly as a CRLF

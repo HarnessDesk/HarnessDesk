@@ -8,6 +8,12 @@ import { LEAD_PRESENCE_LIMITS, capLeadPushText, formatLeadDollars, isLeadDigestR
 import { leadInbox } from '../src/lead/inbox.js'
 import { LEAD_DIGEST_OBSERVER_DAILY_MICROS, LeadPresenceStore, leadRepeatsRequest, leadTurnContext, type LeadPresencePorts } from '../src/lead/presence.js'
 
+/** An ask as these tests compare it: without the times the desk now dates it with (tested on their own below). */
+const undated = <T extends object>(ask: T): Omit<T, 'askedAt' | 'seenAt'> => {
+  const { askedAt: _asked, seenAt: _seen, ...rest } = ask as T & { askedAt?: number; seenAt?: number }
+  return rest
+}
+
 const MIN = 60_000
 const desktop: LeadDeviceRef = { id: 'window:main', label: 'Desktop' }
 const phone: LeadDeviceRef = { id: 'phone:p1', label: 'Jane’s iPhone' }
@@ -21,7 +27,7 @@ const rig = async (t: TestContext, over: Partial<LeadPresencePorts> = {}) => {
   t.after(() => rm(home, { recursive: true, force: true }))
   let now = new Date(2026, 10, 10, 6, 0).getTime(), spent = 0, revision = 10, quiet = false
   let items: LeadWorkCard[] = []
-  let messages: { id: string; role: string; text: string; ask?: LeadAsk; source?: 'person' | 'automatic' | 'schedule' }[] = []
+  let messages: { id: string; role: string; text: string; ask?: LeadAsk; source?: 'person' | 'automatic' | 'schedule'; at?: number }[] = []
   const pushes: unknown[] = []
   const observed: unknown[] = []
   const ports: LeadPresencePorts = {
@@ -325,7 +331,7 @@ test('an expired ask can no longer be answered, and says so; an unexpired one be
   r.tick(5 * MIN)
   await record(true)
   view = await r.store.read(desktop, { active: true })
-  assert.deepEqual(view.asks[0], { id: 'message-3', status: 'answered', expiresAt: view.asks[0]!.expiresAt, answer: { option: 'Start it', by: 'Jane’s iPhone', at: answeredAt } })
+  assert.deepEqual(view.asks[0], { id: 'message-3', status: 'answered', expiresAt: view.asks[0]!.expiresAt, answer: { option: 'Start it', by: 'Jane’s iPhone', at: answeredAt }, seenAt: view.asks[0]!.seenAt })
   r.tick(60 * MIN)
   assert.equal((await r.store.read(desktop, { active: true })).asks[0]!.status, 'answered', 'an answer never turns into an expiry')
 
@@ -504,7 +510,7 @@ test('an ask with no expiry stays open; the host, not the model, sets the clock'
   await r.store.read(desktop, { active: true })
   r.tick(30 * 24 * 60 * MIN)
   const view = await r.store.read(desktop, { active: true })
-  assert.deepEqual(view.asks, [{ id: 'message-3', status: 'open' }])
+  assert.deepEqual(view.asks.map(undated), [{ id: 'message-3', status: 'open' }])
   assert.ok(await r.store.beforeSend(desktop, 'Start it'))
 })
 
@@ -875,7 +881,7 @@ test('a question an automatic report asks is a question: tracked, answerable by 
   r.setMessages([{ id: 'message-1', role: 'user', text: 'Fix the stalled game task' }, { id: 'message-7', role: 'assistant', text: `${report.finding}\n${report.caveat}\n${report.ask}`, proactive: report } as never])
   await r.store.observe()
   assert.equal(changed, 1, 'every device is told a new question is open')
-  assert.deepEqual((await r.store.read(desktop, { active: true })).asks, [{ id: 'message-7', status: 'open' }])
+  assert.deepEqual((await r.store.read(desktop, { active: true })).asks.map(undated), [{ id: 'message-7', status: 'open' }])
   assert.deepEqual(r.store.askHoldingChatStart(), { id: 'message-7', question: report.ask, options: ['Read the reason', 'Not now'] })
   r.tick(14_000)
   const answeredAt = r.now()
@@ -883,7 +889,7 @@ test('a question an automatic report asks is a question: tracked, answerable by 
   assert.ok(settle, 'fourteen seconds after it was asked, the tap is an answer, not an expiry')
   await settle!(true)
   const view = await r.store.read(desktop, { active: true })
-  assert.deepEqual(view.asks, [{ id: 'message-7', status: 'answered', answer: { option: 'Not now', by: 'Jane’s iPhone', at: answeredAt } }])
+  assert.deepEqual(view.asks.map(undated), [{ id: 'message-7', status: 'answered', answer: { option: 'Not now', by: 'Jane’s iPhone', at: answeredAt } }])
   await assert.rejects(r.store.beforeSend(desktop, 'Read the reason', 'message-7'), code('lead-ask-answered'), 'the second surface is refused, naming the first')
 })
 
@@ -901,7 +907,7 @@ test('a reminder wake after a report\'s question leaves that question open, and 
     const settle = await s.store.beforeSend(desktop, 'not now')
     assert.ok(settle, 'the typed option answers the report\'s question across the wake')
     await settle!(true)
-    assert.deepEqual((await s.store.read(desktop, { active: true })).asks, [{ id: 'message-7', status: 'answered', answer: { option: 'Not now', by: 'Desktop', at: s.now() } }])
+    assert.deepEqual((await s.store.read(desktop, { active: true })).asks.map(undated), [{ id: 'message-7', status: 'answered', answer: { option: 'Not now', by: 'Desktop', at: s.now() } }])
   }
   // A person's own words in the same place are them moving on.
   r.setMessages([asked, question])
@@ -918,7 +924,7 @@ test('a newer question replaces an older open one: the older reads replaced, ref
   r.setMessages([first, { id: 'message-5', role: 'assistant', text: 'Which one?', proactive: report } as never])
   await r.store.observe()
   const view = await r.store.read(desktop, { active: true })
-  assert.deepEqual(view.asks, [{ id: 'message-3', status: 'expired', replacedBy: 'message-5' }, { id: 'message-5', status: 'open' }])
+  assert.deepEqual(view.asks.map(undated), [{ id: 'message-3', status: 'expired', replacedBy: 'message-5' }, { id: 'message-5', status: 'open' }])
   parseLeadPresenceView(view)
   await assert.rejects(r.store.beforeSend(phone, 'Start it', 'message-3'), code('lead-ask-replaced'))
   assert.equal(r.store.askHoldingChatStart()?.id, 'message-5')
@@ -950,7 +956,7 @@ test('an upgrade settles the reports already in the thread: an old unanswered re
   r.tick(2 * 24 * 60 * MIN)
   const upgraded = r.reopen()
   const view = await upgraded.read(desktop, { active: true })
-  assert.deepEqual(view.asks, [{ id: 'message-4', status: 'expired', expiresAt: r.now() }], 'settled as expired: nothing was done')
+  assert.deepEqual(view.asks.map(undated), [{ id: 'message-4', status: 'expired', expiresAt: r.now() }], 'settled as expired: nothing was done')
   assert.equal(upgraded.askHoldingChatStart(), null, 'no open question, so no inbox row and nothing held')
   assert.equal(leadInbox({ window: null, desk: null, kept: [], now: r.now(), ask: upgraded.askHoldingChatStart() }).items.length, 0)
   await assert.rejects(upgraded.beforeSend(phone, 'Read the reason', 'message-4'), code('lead-ask-expired'))
@@ -975,7 +981,7 @@ test('an open report question survives a restart: still open, and answerable by 
   await r.store.observe()
   r.tick(6 * 60 * MIN)
   const restarted = r.reopen()
-  assert.deepEqual((await restarted.read(desktop, { active: true })).asks, [{ id: 'message-7', status: 'open' }])
+  assert.deepEqual((await restarted.read(desktop, { active: true })).asks.map(undated), [{ id: 'message-7', status: 'open' }])
   assert.equal(restarted.askHoldingChatStart()?.id, 'message-7')
   const at = r.now()
   await (await restarted.beforeSend(phone, 'Read the reason', 'message-7'))!(true)
@@ -993,7 +999,7 @@ test('a question with its own clock: replaced before it ran out stays replaced; 
   r.setMessages([timed, { id: 'message-5', role: 'assistant', text: report.ask, proactive: report } as never])
   await r.store.observe()
   r.tick(30 * MIN)
-  assert.deepEqual((await r.store.read(desktop, { active: true })).asks[0], { id: 'message-3', status: 'expired', expiresAt: asked + 10 * MIN, replacedBy: 'message-5' },
+  assert.deepEqual((await r.store.read(desktop, { active: true })).asks.map(undated)[0], { id: 'message-3', status: 'expired', expiresAt: asked + 10 * MIN, replacedBy: 'message-5' },
     'still replaced after its own clock would have run out')
   await assert.rejects(r.store.beforeSend(phone, 'Start it', 'message-3'), code('lead-ask-replaced'))
 
@@ -1005,7 +1011,7 @@ test('a question with its own clock: replaced before it ran out stays replaced; 
   s.tick(20 * MIN)
   s.setMessages([timed, { id: 'message-5', role: 'assistant', text: report.ask, proactive: report } as never])
   await s.store.observe()
-  assert.deepEqual((await s.store.read(desktop, { active: true })).asks[0], { id: 'message-3', status: 'expired', expiresAt: first + 10 * MIN }, 'ran out first: expired, not replaced')
+  assert.deepEqual((await s.store.read(desktop, { active: true })).asks.map(undated)[0], { id: 'message-3', status: 'expired', expiresAt: first + 10 * MIN }, 'ran out first: expired, not replaced')
   await assert.rejects(s.store.beforeSend(phone, 'Start it', 'message-3'), code('lead-ask-expired'))
 })
 
@@ -1491,7 +1497,7 @@ test('a receipt between a question and the person\'s reply leaves the question o
   const settle = await r.store.beforeSend(desktop, 'start it')
   assert.ok(settle, 'typed option words still answer it across the receipt')
   await settle!(true)
-  assert.deepEqual((await r.store.read(desktop, { active: true })).asks, [{ id: 'message-3', status: 'answered', answer: { option: 'Start it', by: 'Desktop', at: r.now() } }])
+  assert.deepEqual((await r.store.read(desktop, { active: true })).asks.map(undated), [{ id: 'message-3', status: 'answered', answer: { option: 'Start it', by: 'Desktop', at: r.now() } }])
 })
 
 test('a brief whose observer returns after its lifetime ends is neither saved nor pushed', async t => {
@@ -1602,4 +1608,18 @@ test('#2080: only the configured Lead name is accepted as an address', async t =
   assert.equal(r.store.askHoldingChatStart()?.id, 'question')
   r.setMessages([request, question, { id: 'later', role: 'user', text: 'Dex, fix the game' }])
   assert.equal(r.store.askHoldingChatStart(), null)
+})
+
+test('a question\'s state carries when it was asked and when this desk first saw it, and leaves out what it does not know', async t => {
+  const r = await rig(t)
+  const asked = r.now() - 2 * MIN
+  r.setMessages([{ id: 'message-3', role: 'assistant', text: 'Start it?', ask: ask(30), at: asked }])
+  const [timed] = (await r.store.read(desktop, { active: true })).asks
+  assert.equal(timed!.askedAt, asked)
+  assert.equal(timed!.seenAt, r.now())
+  assert.deepEqual(parseLeadPresenceView(await r.store.read(desktop, { active: true })).asks[0], timed)
+  r.setMessages([{ id: 'message-5', role: 'assistant', text: 'And this?', ask: ask(30) }])
+  const [untimed] = (await r.store.read(desktop, { active: true })).asks
+  assert.equal(untimed!.id, 'message-5')
+  assert.equal(Object.hasOwn(untimed!, 'askedAt'), false)
 })

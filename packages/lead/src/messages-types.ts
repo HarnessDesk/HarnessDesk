@@ -16,6 +16,8 @@ export interface MessagesTurn {
   readonly content: readonly (MessagesText | MessagesThinking | MessagesRedactedThinking | MessagesToolUse | MessagesToolResult)[]
 }
 export interface LeadMessagesRequest {
+  /** Persisted with the reservation for the first request carrying these worker notices. */
+  readonly workerCompletions?: readonly import('@harnessdesk/protocol').LeadWorkerCompletion[]
   readonly proactive?: boolean
   /** A normal conversation turn must not pause unrelated reviewed work merely
    * because its reply does not start that plan. Set by the authenticated host. */
@@ -64,16 +66,40 @@ export interface MessagesHttpResponse {
   readonly status: number
   readonly body: string
   readonly retryAfter?: string
-  /** Trusted transport evidence, never parsed from model text. Assert 'not-started' only
-   * for a 4xx or 529 the provider refused before any processing: a rate limit is then
-   * retried, any other 4xx zero-settles as failed. Missing evidence means billing is unknown. */
+  /** Trusted host evidence, never parsed from model text. Assert 'not-started' only for a
+   * 4xx or 529 the provider refused before any processing: a rate limit is then retried,
+   * any other 4xx zero-settles as failed. A 5xx other than 529 is never zero. Missing
+   * evidence means billing is unknown. */
   readonly processing?: 'not-started' | 'unknown'
 }
 export interface MessagesTransport {
   /** Enforce maxResponseBytes while reading, disable redirects, and reject on timeout
-   * or abort. Rejections after invocation conservatively mean possibly billed. */
+   * or abort. Rejections after invocation conservatively mean possibly billed, unless the
+   * rejection carries one of the host's named answers below (its `wireCode`). */
   send(request: MessagesHttpRequest): Promise<MessagesHttpResponse>
 }
+/**
+ * The host's named answers to a provider send it did not complete, and the result reason each one becomes.
+ *
+ * Every name here proves the request never left the machine (a refused body, a key that is missing, cannot be read
+ * here or was not released by the keystore, a lifecycle that changed first, a connection that was never made), so the child settles the reservation at
+ * zero. Anything else, a bare denial included, proves nothing: the request may have been sent, and stays uncertain.
+ */
+export const LEAD_PROVIDER_NOT_SENT = Object.freeze({
+  'lead-provider-refused': 'lead-messages-unsent',
+  'lead-provider-not-sent': 'lead-messages-unsent',
+  'lead-provider-withheld': 'lead-messages-held',
+  'lead-provider-key-missing': 'lead-messages-key-missing',
+  'lead-provider-key-unreadable': 'lead-messages-key-unreadable',
+  'lead-provider-key-locked': 'lead-messages-key-locked',
+  'lead-provider-unreachable': 'lead-messages-unreachable',
+  'lead-completion-stale': 'lead-completion-stale',
+} as const)
+export type LeadProviderNotSent = keyof typeof LEAD_PROVIDER_NOT_SENT
+/** The request was handed to the transport and no answer came back in time: its cause is known, its billing is not. */
+export const LEAD_PROVIDER_TIMEOUT = 'lead-provider-timeout'
+/** Every code the host may put in a failed provider-send reply; the child passes these on and denies anything else. */
+export const LEAD_PROVIDER_REPLIES: readonly string[] = Object.freeze([...Object.keys(LEAD_PROVIDER_NOT_SENT), LEAD_PROVIDER_TIMEOUT])
 export interface MessagesPrice {
   readonly inputUsdMicrosPerMillion: number
   readonly outputUsdMicrosPerMillion: number
@@ -120,6 +146,9 @@ export interface LeadMessagesResult {
   /** Static code only. Raw transport errors, provider bodies and abort reasons never escape. */
   readonly reason?: string
   readonly usage?: MessagesUsage
+  /** The reservation was settled at zero: the request never left the machine, or the provider refused it before any
+   * processing. Its cost is known to be nothing, and no model turn happened. */
+  readonly unbilled?: true
   readonly text?: string
   readonly proposals?: { readonly plan: LeadAcceptanceContract | null; readonly cards: readonly LeadCard[] }
   /** Correlations refused by the permission gate, independent of static tool errors. */

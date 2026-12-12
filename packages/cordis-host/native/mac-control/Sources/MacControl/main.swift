@@ -8,6 +8,11 @@ if CommandLine.arguments.contains("--version") {
     print("{\"protocolVersion\":1,\"name\":\"hd-mac-control\"}")
     exit(0)
 }
+if CommandLine.arguments.contains("--stream") {
+    // One phone session: framed records on stdout (docs/phone-screen.md).
+    await runScreenStream()
+    exit(0)
+}
 HDMacInstallCancellation()
 let input = NativeInput()
 // A blocked AX or capture call must not delay a person's stop. The signal handler
@@ -132,7 +137,8 @@ func cgPoint(_ point: Point) -> CGPoint { CGPoint(x: point.x, y: point.y) }
     return try await captures.capture(record)
 }
 
-let reader = BoundedLines(read: { try FileHandle.standardInput.read(upToCount: 4096) })
+// Each request is answered when its line arrives, not when 4096 bytes or the end of input do.
+let reader = BoundedLines(read: { readAvailable(STDIN_FILENO) })
 while true {
     var id = ""
     do {

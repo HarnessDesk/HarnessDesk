@@ -475,7 +475,7 @@ const providerUntil = async (predicate: () => boolean) => {
   assert.ok(predicate(), 'provider boundary did not answer')
 }
 /** Real service, supervisor and journal; only the child pipes, broker and provider are synthetic. */
-const providerRig = async (t: any, send: (request: any) => Promise<any>, hooks: { onRequestRefused?: (refusal: any) => void; onRequestWithheld?: (report: any) => void; resolveLead?: () => Promise<string>; holdExit?: boolean; journal?: Awaited<ReturnType<typeof createLeadJournal>>; recover?: () => Promise<void>; shutdownMs?: number; probeRuntime?: () => Promise<{ supported: true }>; prices?: Record<string, typeof providerPrice> } = {}) => {
+const providerRig = async (t: any, send: (request: any) => Promise<any>, hooks: { onRequestRefused?: (refusal: any) => void; onRequestFailed?: (failure: any) => void; leadStatus?: () => Promise<any>; now?: () => number; onRequestWithheld?: (report: any) => void; resolveLead?: () => Promise<string>; holdExit?: boolean; journal?: Awaited<ReturnType<typeof createLeadJournal>>; recover?: () => Promise<void>; shutdownMs?: number; probeRuntime?: () => Promise<{ supported: true }>; prices?: Record<string, typeof providerPrice> } = {}) => {
   const home = await mkdtemp('/tmp/hd-provider-')
   t.after(() => rm(home, { recursive: true, force: true }))
   const journal = hooks.journal ?? await createLeadJournal({ read: async () => [], append: async () => {} })
@@ -514,8 +514,10 @@ const providerRig = async (t: any, send: (request: any) => Promise<any>, hooks: 
   const service = new LeadService({ journal, project: { id: 'synthetic', path: home }, model: 'synthetic-model', prices: hooks.prices ?? { 'synthetic-model': providerPrice },
     ...(hooks.probeRuntime ? { probeRuntime: hooks.probeRuntime } : {}),
     ...(hooks.onRequestRefused ? { onRequestRefused: hooks.onRequestRefused } : {}),
+    ...(hooks.onRequestFailed ? { onRequestFailed: hooks.onRequestFailed } : {}),
+    ...(hooks.now ? { now: hooks.now } : {}),
     ...(hooks.onRequestWithheld ? { onRequestWithheld: hooks.onRequestWithheld } : {}),
-    messagesTransport: { send }, broker: { leadStatus: async () => ({ configured: true, protection: 'synthetic' }),
+    messagesTransport: { send }, broker: { leadStatus: hooks.leadStatus ?? (async () => ({ configured: true, protection: 'synthetic' })),
       resolveLead: hooks.resolveLead ?? (async () => key), storeLead: async () => {}, deleteLead: async () => {} },
     resolveTool: async () => { throw new Error('unused') }, freezePlan: async proposal => proposal, readEvidence: async () => { throw new Error('unused') },
     register: () => ({ admission: {} as any, close() {} }), childStarted: () => () => {}, recover: hooks.recover ?? (async () => {}),
@@ -1457,7 +1459,7 @@ test('a request the host refuses before sending is settled at zero, logged by it
   const spent = s.journal.state.budget!.leadUsdMicros
   // A child that counts short: the host refuses the body as larger than its reservation.
   const short = await childMessages(s, () => {}, async body => new TextEncoder().encode(body).length).request({ messages: stuckHistory as any, maxTokens: 32 }, new AbortController().signal)
-  assert.deepEqual(short, { status: 'failed', reason: 'lead-messages-unsent' })
+  assert.deepEqual(short, { status: 'failed', reason: 'lead-messages-unsent', unbilled: true })
   assert.equal(calls, 0)
   assert.equal(refusals.length, 1)
   assert.deepEqual(Object.keys(refusals[0]).sort(), ['bodyBytes', 'guard', 'requestId', 'reservedTokens'])
@@ -1513,7 +1515,7 @@ test('the host refusing the conversation by its credential check is held, not bl
   // Only the host knows the real key, so only the host can find it in the conversation.
   const history = [{ role: 'user', content: [{ type: 'text', text: 'The key is synthetic-real-key-in-history' }] }] // hd-secrets-ok: a stand-in
   const result = await childMessages(s, () => {}).request({ messages: history as any, maxTokens: 32 }, new AbortController().signal)
-  assert.deepEqual(result, { status: 'failed', reason: 'lead-messages-held' })
+  assert.deepEqual(result, { status: 'failed', reason: 'lead-messages-held', unbilled: true })
   assert.equal(s.journal.state.budget?.requests.length, 0)
 })
 
@@ -1582,4 +1584,260 @@ test('an unlisted Lead tool replaces stale activity words with a neutral step', 
   supervisor.onReplying()
   assert.equal((await controls.readThread()).activity?.step, 'Writing the reply')
   supervisor.onActivity(false)
+})
+
+// ---- A request that could not be made, or failed: its cause, its cost and its one log line ----
+const budgetEvents = (s: Awaited<ReturnType<typeof providerRig>>, records: any[]) => records.flatMap(record => record.type === 'budget' ? [record.event.type] : [])
+const recordedRig = async (t: any, send: (request: any) => Promise<any>, hooks: Parameters<typeof providerRig>[2] = {}) => {
+  const records: any[] = [], failures: any[] = []
+  const journal = await createLeadJournal({ read: async () => [], append: async record => { records.push(record) } })
+  const s = await providerRig(t, send, { ...hooks, journal, onRequestFailed: failure => failures.push(failure) })
+  return { ...s, records, failures, events: () => budgetEvents(s, records) }
+}
+const ask = (s: Awaited<ReturnType<typeof providerRig>>, wait: (ms: number) => Promise<void> = async () => {}) =>
+  createLeadMessages({ apiKey: 'host-owned-provider-key', model: 'synthetic-model', prices: { 'synthetic-model': providerPrice }, // hd-secrets-ok: public child marker, never a credential
+    journal: { ...s.journal, updateBudget: (event: any) => s.journalRpc('updateBudget', [event]) } as any, now: () => Date.now(), nextId: () => `ask-${Math.random().toString(36).slice(2)}`,
+    countInput: async body => new TextEncoder().encode(body).length + 1024, wait, transport: { send: request => s.journalRpc('provider-send', [request.requestId, request.body]) },
+    resolveTool: async () => { throw new Error('unused') }, dispatch: async () => { throw new Error('unused') } })
+    .request({ messages: [{ role: 'user', content: [{ type: 'text', text: 'Inspect the plan' }] }], maxTokens: 32 }, new AbortController().signal)
+const providerError = (type = 'api_error') => JSON.stringify({ type: 'error', error: { type, message: 'synthetic' } })
+
+// What happened on the owner's desk: the build could not decrypt the stored key. The request was never made, yet the
+// whole reservation was written off against the goal, nothing was logged, and the person read "interrupted".
+const keystoreRig = async (t: any, protection = 'synthetic keystore') => {
+  const { CredentialBroker } = await import('../src/credentials.js')
+  const home = await mkdtemp('/tmp/hd-lead-key-')
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const state = { refuses: false, calls: 0, now: 1_000_000 }
+  const cipher = (name: string) => ({ protection: name, encrypt: (value: string) => Buffer.from(`sealed:${value}`),
+    decrypt: (blob: Buffer) => { if (state.refuses) throw new Error(`cannot decrypt ${key}`); return blob.toString().slice(7) } })
+  const path = `${home}/credentials.json`
+  await new CredentialBroker(path, cipher('synthetic keystore')).storeLead('anthropic', key)
+  const broker = new CredentialBroker(path, cipher(protection))
+  return { state, broker }
+}
+
+test('a keystore that does not release the stored key ends as not sent: settled at zero, named, logged once, and the key never leaves', async t => {
+  const k = await keystoreRig(t)
+  const s = await recordedRig(t, async () => { k.state.calls++; return reply }, { resolveLead: () => k.broker.resolveLead('anthropic'), leadStatus: () => k.broker.leadStatus('anthropic'), now: () => k.state.now })
+  const spent = s.journal.state.budget!.leadUsdMicros
+  k.state.refuses = true
+  const result = await ask(s)
+  assert.deepEqual(result, { status: 'failed', reason: 'lead-messages-key-locked', unbilled: true })
+  assert.equal(k.state.calls, 0, 'nothing was handed to the transport')
+  assert.deepEqual(s.events().slice(-2), ['reserve', 'settle'], 'never uncertain, never written off')
+  const budget = s.journal.state.budget!
+  assert.equal(budget.requests.length, 0); assert.equal(budget.reservedUsdMicros, 0); assert.equal(budget.leadUsdMicros, spent); assert.equal(budget.spend, 'known')
+  assert.equal(s.failures.length, 1)
+  assert.deepEqual({ ...s.failures[0], requestId: 'x' }, { requestId: 'x', stage: 'before-send', reason: 'lead-key-locked', spent: 'nothing' })
+  assert.ok(!JSON.stringify([s.failures, s.replies, result]).includes(key), 'neither the log nor the child sees the key or the cipher error')
+  assert.equal(s.supervisor.live, true); assert.equal(s.stopped(), 0)
+  // The key may be in use, so nothing is shown unchecked: the refusal says to unlock, never that storage is gone.
+  await assert.rejects(s.service.assertPublic({ text: 'A thread' }), (error: any) => error.wireCode === 'lead-key-locked')
+  // A key this process has read is never called unreadable, however often the keystore refuses and however long.
+  for (let again = 0; again < 5; again++) { k.state.now += 120_000; assert.deepEqual(await ask(s), { status: 'failed', reason: 'lead-messages-key-locked', unbilled: true }) }
+  assert.equal((await s.service.status('anthropic', true)).readable, true)
+  assert.equal(s.journal.state.budget!.leadUsdMicros, spent)
+  // The keystore opens: the very next request goes, with no restart and nothing entered again.
+  k.state.refuses = false
+  assert.equal((await ask(s)).status, 'completed'); assert.equal(k.state.calls, 1)
+  await s.service.assertPublic({ text: 'A thread' })
+  // A missing key is its own cause.
+  await k.broker.deleteLead('anthropic')
+  assert.deepEqual(await ask(s), { status: 'failed', reason: 'lead-messages-key-missing', unbilled: true })
+  assert.equal(s.failures.at(-1).reason, 'lead-key-missing'); assert.equal(k.state.calls, 1)
+})
+
+test('a key stored under another protection is unreadable at once, and one the keystore never releases only after repeated tries', async t => {
+  // Another protection wrote the blob: final, decided without a single decrypt, and the thread stays readable.
+  const other = await keystoreRig(t, 'another keystore')
+  const mismatch = await recordedRig(t, async () => reply, { resolveLead: async () => key, leadStatus: () => other.broker.leadStatus('anthropic') })
+  assert.equal((await mismatch.service.status('anthropic')).readable, false)
+  await mismatch.service.assertPublic({ text: 'A thread the person can still read' })
+
+  // The same protection, and a keystore that never gives this key up (another build's item): this process has never
+  // read it. One refusal is "unlock and try again"; passive reads never count; three tries over a minute are final.
+  const k = await keystoreRig(t)
+  k.state.refuses = true
+  const s = await recordedRig(t, async () => reply, { resolveLead: async () => key, leadStatus: () => k.broker.leadStatus('anthropic'), now: () => k.state.now })
+  const standing = async (attempt = false) => { const { configured, readable, locked } = await s.service.status('anthropic', attempt) as any; return { configured, readable, locked } }
+  assert.deepEqual(await standing(), { configured: true, readable: true, locked: true })
+  for (let read = 0; read < 10; read++) { k.state.now += 60_000; await standing() }
+  assert.deepEqual(await standing(), { configured: true, readable: true, locked: true }, 'reading the window is not a try')
+  assert.deepEqual(await standing(true), { configured: true, readable: true, locked: true })
+  assert.deepEqual(await standing(true), { configured: true, readable: true, locked: true })
+  assert.deepEqual(await standing(true), { configured: true, readable: true, locked: true }, 'three tries in one moment are not yet repeated failures')
+  await assert.rejects(s.service.assertPublic({ text: 'A thread' }), (error: any) => error.wireCode === 'lead-key-locked')
+  k.state.now += 60_000
+  assert.deepEqual(await standing(), { configured: true, readable: false, locked: undefined }, 'now the key is one to enter again')
+  await s.service.assertPublic({ text: 'A thread the person can read, to reach Settings' })
+  // Had the keystore opened instead, nothing would have been called unreadable.
+  k.state.refuses = false
+  assert.deepEqual(await standing(), { configured: true, readable: true, locked: undefined })
+  k.state.refuses = true
+  assert.deepEqual(await standing(), { configured: true, readable: true, locked: undefined }, 'a key read once stays known')
+})
+
+test('a Lead that cannot start for want of a key says which, and nothing is reserved', async t => {
+  let problem: 'missing' | 'unreadable' | 'locked' | null = null
+  const s = await recordedRig(t, async () => reply, { resolveLead: async () => { if (problem) throw Object.assign(new Error(`synthetic ${key}`), { leadKey: problem }); return key } })
+  for (const cause of ['unreadable', 'missing', 'locked'] as const) {
+    await s.service.setEnabled(false); await s.service.setEnabled(true)
+    problem = cause
+    await assert.rejects(s.service.send(input as any), (error: any) => error.wireCode === `lead-key-${cause}` && !String(error.message).includes(key))
+    assert.equal(s.supervisor.live, false)
+  }
+  assert.ok(!s.events().includes('reserve'))
+})
+
+test('an error the provider gives before it runs a request is settled at zero under its cause, whichever transport carried it', async t => {
+  for (const [status, body, reason] of [
+    [401, providerError('authentication_error'), 'lead-messages-auth'],
+    [403, providerError('permission_error'), 'lead-messages-auth'],
+    [400, providerError('invalid_request_error'), 'lead-messages-request'],
+    [404, providerError('not_found_error'), 'lead-messages-request'],
+    [413, providerError('request_too_large'), 'lead-messages-request'],
+    [400, JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message: 'prompt is too long: 250000 tokens' } }), 'lead-messages-too-long'],
+  ] as const) {
+    let calls = 0
+    // A scripted transport that says nothing about processing: the host reads the answer itself.
+    const s = await recordedRig(t, async () => { calls++; return { status, body } })
+    const spent = s.journal.state.budget!.leadUsdMicros
+    assert.deepEqual(await ask(s), { status: 'failed', reason, unbilled: true }, `${status}`)
+    assert.deepEqual(s.events().slice(-2), ['reserve', 'settle'])
+    assert.equal(s.journal.state.budget!.leadUsdMicros, spent, `${status} spent nothing`); assert.equal(s.journal.state.budget!.requests.length, 0)
+    assert.equal(calls, 1)
+    assert.deepEqual(s.failures.map(({ requestId: _id, ...rest }: any) => rest), [{ stage: 'provider', reason: 'lead-provider-http-error', spent: 'nothing', status }])
+    // Trying again spends nothing again: four more tries leave the goal's allowance where it was.
+    for (let again = 0; again < 4; again++) await ask(s)
+    assert.equal(s.journal.state.budget!.leadUsdMicros, spent); assert.equal(calls, 5); assert.equal(s.failures.length, 5)
+    assert.ok(!s.events().some(event => event === 'uncertain' || event === 'write-off'))
+  }
+})
+
+// A long request can be run and billed upstream and still be answered 500 or 504 in the provider's own shape with no
+// usage. Settling that at zero would let the goal run past the limit the person set, once per Resume.
+test('a server error or a timeout in the provider\'s own shape stays uncertain: named for the person, counted against the goal', async t => {
+  for (const [response, reason] of [
+    [{ status: 500, body: providerError('api_error') }, 'lead-messages-provider-error'], [{ status: 504, body: providerError('timeout_error') }, 'lead-messages-provider-error'],
+    [{ status: 503, body: providerError('api_error') }, 'lead-messages-provider-error'], [{ status: 502, body: providerError('overloaded_error') }, 'lead-messages-provider-error'],
+    [{ status: 502, body: '<html>bad gateway</html>' }, 'lead-messages-provider-error'],
+    [{ status: 408, body: providerError('invalid_request_error') }, 'lead-messages-billing-unknown'], [{ status: 409, body: providerError('invalid_request_error') }, 'lead-messages-billing-unknown'],
+    // A kind from the list under a status that is not its own proves nothing, nor does one that reports usage.
+    [{ status: 400, body: providerError('api_error') }, 'lead-messages-billing-unknown'], [{ status: 401, body: providerError('invalid_request_error') }, 'lead-messages-billing-unknown'],
+    [{ status: 400, body: JSON.stringify({ type: 'error', error: { type: 'invalid_request_error' }, usage: { input_tokens: 1 } }) }, 'lead-messages-billing-unknown'],
+    // A rate limit or an overload that reports usage, or that is only a status, may have been run: never read as not started.
+    [{ status: 429, body: JSON.stringify({ type: 'error', error: { type: 'rate_limit_error' }, usage: { input_tokens: 1 } }) }, 'lead-messages-billing-unknown'],
+    [{ status: 529, body: JSON.stringify({ type: 'error', error: { type: 'overloaded_error' }, usage: { input_tokens: 1 } }) }, 'lead-messages-provider-error'],
+    [{ status: 429, body: '<html>too many requests</html>' }, 'lead-messages-billing-unknown'],
+    // A transport that says the billing is unknown is believed over the answer's shape.
+    [{ status: 401, body: providerError('authentication_error'), processing: 'unknown' }, 'lead-messages-billing-unknown'],
+  ] as const) {
+    const s = await recordedRig(t, async () => response)
+    assert.deepEqual(await ask(s), { status: 'uncertain', reason }, JSON.stringify(response))
+    assert.equal(s.journal.state.budget!.requests[0]?.uncertain, true, `${response.status} is held, never settled at zero`)
+    assert.ok(!s.events().includes('settle'))
+    assert.deepEqual(s.failures.map(({ requestId: _id, ...rest }: any) => rest), [{ stage: 'provider', reason: 'lead-provider-http-error', spent: 'unknown', status: response.status }])
+  }
+})
+
+test('a connection never made is not sent and costs nothing; a timeout after hand-over is named and its cost stays unknown', async t => {
+  const unreachable = await recordedRig(t, async () => { throw Object.assign(new Error('synthetic ENOTFOUND'), { leadTransport: 'unreachable' }) })
+  const spent = unreachable.journal.state.budget!.leadUsdMicros
+  assert.deepEqual(await ask(unreachable), { status: 'failed', reason: 'lead-messages-unreachable', unbilled: true })
+  assert.deepEqual(unreachable.events().slice(-2), ['reserve', 'settle']); assert.equal(unreachable.journal.state.budget!.leadUsdMicros, spent)
+  assert.deepEqual(unreachable.failures.map(({ requestId: _id, ...rest }: any) => rest), [{ stage: 'transport', reason: 'lead-provider-unreachable', spent: 'nothing' }])
+
+  const timeout = await recordedRig(t, async () => { throw Object.assign(new Error('synthetic timeout'), { leadTransport: 'timeout' }) })
+  assert.deepEqual(await ask(timeout), { status: 'uncertain', reason: 'lead-messages-timeout' })
+  assert.equal(timeout.journal.state.budget!.requests[0]?.uncertain, true)
+  assert.deepEqual(timeout.failures.map(({ requestId: _id, ...rest }: any) => rest), [{ stage: 'transport', reason: 'lead-provider-timeout', spent: 'unknown' }])
+
+  const lost = await recordedRig(t, async () => { throw new Error(`synthetic reset ${key}`) })
+  assert.deepEqual(await ask(lost), { status: 'uncertain', reason: 'lead-messages-billing-unknown' })
+  assert.deepEqual(lost.failures.map(({ requestId: _id, ...rest }: any) => rest), [{ stage: 'transport', reason: 'lead-transport-failed', spent: 'unknown' }])
+  assert.ok(!JSON.stringify(lost.failures).includes(key), 'a transport error\'s words never reach the log')
+})
+
+test('the transport tells a connection never made from a timeout, and an error object from a gateway page', async () => {
+  const { leadTransportFailure, leadProviderProcessing } = await import('../src/lead/provider-transport.js')
+  for (const code of ['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'ENETUNREACH', 'EHOSTUNREACH', 'ETIMEDOUT']) assert.equal(leadTransportFailure(code, false, false), 'unreachable', code)
+  // This host's own clock running out proves nothing, even before the request had gone: named, and uncertain.
+  assert.equal(leadTransportFailure(undefined, false, true), 'timeout'); assert.equal(leadTransportFailure('ENOTFOUND', false, true), 'timeout')
+  assert.equal(leadTransportFailure(undefined, true, true), 'timeout', 'the request went out and no answer came')
+  assert.equal(leadTransportFailure('ETIMEDOUT', true, false), 'timeout')
+  // A reset or an abort, before or after the request went out, proves nothing either way.
+  assert.equal(leadTransportFailure('ECONNRESET', false, false), null); assert.equal(leadTransportFailure('ECONNRESET', true, false), null)
+  assert.equal(leadTransportFailure('ABORT_ERR', false, false), null); assert.equal(leadTransportFailure(undefined, false, false), null)
+  assert.equal(leadTransportFailure('ENOTFOUND', true, false), null)
+  // Only a status and the kind in the provider's own error that go together are read as refused before processing.
+  for (const [status, type] of [[400, 'invalid_request_error'], [401, 'authentication_error'], [403, 'permission_error'], [404, 'not_found_error'], [413, 'request_too_large'], [429, 'rate_limit_error'], [529, 'overloaded_error']] as const)
+    assert.equal(leadProviderProcessing(status, JSON.parse(providerError(type))), 'not-started', `${status} ${type}`)
+  const invalid = JSON.parse(providerError('invalid_request_error'))
+  for (const [status, body] of [
+    [500, JSON.parse(providerError('api_error'))], [504, JSON.parse(providerError('timeout_error'))], [503, JSON.parse(providerError('overloaded_error'))],
+    [408, invalid], [409, invalid], [402, JSON.parse(providerError('billing_error'))], [401, invalid], [400, JSON.parse(providerError('api_error'))],
+    [200, invalid], [400, null], [400, 'bad request'], [400, {}], [400, { type: 'error' }], [400, { type: 'error', error: 'x' }], [400, { type: 'message', error: { type: 'invalid_request_error' } }],
+    [400, [{ type: 'error' }]], [400, { ...invalid, usage: {} }],
+  ] as const) assert.equal(leadProviderProcessing(status, body), undefined, JSON.stringify([status, body]))
+})
+
+test('a rate-limit wait given up on is dated by the desk\'s own clock', async t => {
+  // A clock a day ahead of the system's: the wait kept for the person is counted from it, not from Date.now.
+  const ahead = 86_400_000, clock = () => Date.now() + ahead
+  const s = await recordedRig(t, async () => ({ status: 429, body: '', processing: 'not-started', retryAfter: '600' }), { now: clock })
+  const before = clock()
+  assert.deepEqual(await ask(s), { status: 'rate-limited', reason: 'lead-messages-rate-limit', unbilled: true })
+  assert.equal(s.service.rateLimit?.waitMs, 600_000)
+  assert.ok(s.service.rateLimit!.retryAt >= before + 600_000 && s.service.rateLimit!.retryAt <= clock() + 600_000)
+})
+
+test('a rate-limit wait is named as the step while it lasts, and one given up on is settled at zero, logged once and keeps the wait asked for', async t => {
+  let limited = { status: 429, body: '', processing: 'not-started', retryAfter: '2' } as any, calls = 0
+  const s = await recordedRig(t, async () => { calls++; return limited })
+  // The child reports itself busy, as it does around a request.
+  s.child.stdout.write(providerFrame({ version: 1, type: 'activity', busy: true }))
+  await providerUntil(() => s.service.requestInFlight)
+  const steps: (string | null)[] = []
+  const result = await ask(s, async () => { steps.push(s.service.step) })
+  assert.deepEqual(result, { status: 'rate-limited', reason: 'lead-messages-rate-limit', unbilled: true })
+  assert.equal(calls, 3)
+  assert.deepEqual(steps, ['Waiting 2 seconds for the model service, then trying again', 'Waiting 2 seconds for the model service, then trying again'], 'each wait is said while it lasts')
+  assert.deepEqual(s.events().slice(-2), ['reserve', 'settle']); assert.equal(s.journal.state.budget!.leadUsdMicros, 0)
+  assert.deepEqual(s.failures.map(({ requestId: _id, ...rest }: any) => rest), [{ stage: 'provider', reason: 'lead-provider-rate-limit', spent: 'nothing', status: 429 }], 'the retries are not failures; the give-up is one')
+  assert.equal(s.service.rateLimit?.waitMs, 2000)
+  // A wait longer than a request may sit out is given up on at once, and the person is told how long it was.
+  limited = { ...limited, retryAfter: '600' }; calls = 0
+  const before = Date.now()
+  assert.deepEqual(await ask(s, async () => { assert.fail('a ten minute wait is not sat out') }), { status: 'rate-limited', reason: 'lead-messages-rate-limit', unbilled: true })
+  assert.equal(calls, 1); assert.equal(s.service.rateLimit?.waitMs, 600_000)
+  assert.ok(s.service.rateLimit!.retryAt >= before + 600_000 && s.service.rateLimit!.retryAt <= Date.now() + 600_000)
+  // The step returns to the model's once a request is sent again, and an answer ends the remembered wait.
+  limited = reply
+  assert.equal((await ask(s)).status, 'completed')
+  assert.equal(s.service.step, 'Thinking'); assert.equal(s.service.rateLimit, null)
+})
+
+test('a reservation this host made and never handed to the transport is settled at zero when its child goes away', async t => {
+  let unreadable = false
+  const s = await recordedRig(t, async () => reply, { resolveLead: async () => { if (unreadable) throw Object.assign(new Error('synthetic'), { leadKey: 'unreadable' }); return key } })
+  unreadable = true
+  await reserveThroughChild(s, 'never-sent')
+  await assert.rejects(s.rpc('never-sent', providerBody()))
+  assert.equal(s.replies.at(-1)?.value, 'lead-provider-key-unreadable')
+  // The child is stopped before it settles: the host, which knows it sent nothing, settles for it.
+  await s.service.setEnabled(false)
+  assert.deepEqual(s.events().slice(-2), ['reserve', 'settle'])
+  assert.deepEqual(s.journal.state.budget?.settled.find(item => item.id === 'never-sent')?.usdMicros, 0)
+  assert.equal(s.journal.state.budget?.leadUsdMicros, 0); assert.equal(s.journal.state.budget?.requests.length, 0)
+})
+
+test('a reservation handed to the transport with no answer is still written off when its child goes away', async t => {
+  const s = await recordedRig(t, async () => { throw new Error('synthetic interrupted provider') })
+  await reserveThroughChild(s, 'handed-over')
+  await assert.rejects(s.rpc('handed-over', providerBody()))
+  assert.equal(s.replies.at(-1)?.value, null, 'no name: the request may have been sent')
+  const reserved = s.journal.state.budget!.reservedUsdMicros
+  await s.service.setEnabled(false)
+  assert.deepEqual(s.journal.state.budget?.settled.find(item => item.id === 'handed-over'), { id: 'handed-over', digest: 'write-off', usdMicros: reserved })
 })

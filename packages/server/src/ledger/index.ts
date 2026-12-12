@@ -103,6 +103,11 @@ const stepDay = (day: number, days: number): number => {
  */
 const REMOTE_INITIAL_DAYS = 90
 
+/** The longest a running scan goes without saying how far it has got. */
+const PROGRESS_EVERY_MS = 1_000
+/** How many of a scan's first files are each reported, so the count leaves 0 at once. */
+const REPORT_EACH_FIRST = 20
+
 const IDLE: ScanProgress = {
   running: false,
   filesDone: 0,
@@ -174,6 +179,16 @@ export class Ledger {
   readonly #turnRuntimes: ReadonlySet<string>
   readonly #deskTurnRuntimes: ReadonlySet<string>
   #progress: ScanProgress = IDLE
+  /**
+   * How far back a running scan has read every transcript, newest first:
+   * every file this pass found that was touched after this moment is
+   * counted, and the remote sources have answered. A file is only ever
+   * appended to, so nothing in a file last touched before a window began
+   * can fall inside it, and that window's figures are final before the
+   * scan ends (`LedgerReport.windowRead`). Null until the remote sources
+   * have settled, and outside a scan.
+   */
+  #readThrough: number | null = null
   #scanning: Promise<void> | null = null
   #warmed: Promise<void> | null = null
   readonly #insightCache: InsightCache
@@ -638,13 +653,33 @@ export class Ledger {
   }
 
   async #doScan(full: boolean): Promise<void> {
+    const startedAt = this.#now()
+    try {
+      await this.#scanAll(full, startedAt)
+    } finally {
+      this.#readThrough = null
+      // Whatever ends this scan ends its running state: a throw after the
+      // first report would otherwise leave every window reading transcripts.
+      if (this.#progress.running) {
+        this.#report({ ...this.#progress, running: false, finishedAt: this.#now(), error: 'Recorded usage could not be read.' })
+      }
+    }
+  }
+
+  async #scanAll(full: boolean, startedAt: number): Promise<void> {
     // Kicked off alongside the local scan, never awaited before it starts: a
     // cold 90-day Cursor sync (up to 200 pages x 15s) would otherwise delay
     // every local corpus's own progress for a source that isn't even the one
     // most scans are waiting on. The hourly throttle inside `#syncRemote`
     // still applies; only its own timing decides whether it does anything.
-    const remoteSync = this.#syncRemote()
-    const startedAt = this.#now()
+    // Running from the moment it is asked for, not from when discovery ends:
+    // the first `usage/ledger` starts this scan and answers at once, and a
+    // window told nothing would draw the empty store as "0 tokens" instead of
+    // a read in progress.
+    this.#report({ ...IDLE, running: true, startedAt })
+    this.#readThrough = null
+    let remoteSettled = false
+    const remoteSync = this.#syncRemote().finally(() => { remoteSettled = true })
     let targets: ScanTarget[] = []
     let discoveryFailures = 0
     try {
@@ -671,12 +706,17 @@ export class Ledger {
       return
     }
 
+    // Newest first. A first scan of a long history reads tens of gigabytes,
+    // and in the order the folders list it the oldest sessions came first:
+    // the Dashboard's last thirty days waited behind last year. Read by
+    // recency, the window people look at is counted within seconds and the
+    // rest of the history fills in behind it.
     const pending = targets.filter((target) => {
       if (full) return true
       const cursor = this.#store.cursor(target.path)
       if (!cursor) return true
       return target.size !== cursor.size || target.mtime !== cursor.mtime
-    })
+    }).sort((a, b) => b.mtime - a.mtime)
     const bytesTotal = pending.reduce((sum, target) => sum + target.size, 0)
     this.#report({
       running: true,
@@ -692,6 +732,10 @@ export class Ledger {
     let filesDone = 0
     let bytesDone = 0
     let readFailures = 0
+    // The newest transcript this pass could not read: a window it could hold
+    // rows for is never said to be whole (`#readThrough`).
+    let unreadFrom = Number.NEGATIVE_INFINITY
+    let reportedAt = Date.now()
     for (const target of pending) {
       const cursor = full ? null : this.#store.cursor(target.path)
       // A file that shrank was rewritten, not appended to: its rows go and it
@@ -711,6 +755,7 @@ export class Ledger {
         )
       } catch (error) {
         readFailures += 1
+        unreadFrom = Math.max(unreadFrom, target.mtime)
         this.#log('a transcript could not be read', {
           kind: target.kind,
           failures: readFailures,
@@ -719,9 +764,17 @@ export class Ledger {
       }
       filesDone += 1
       bytesDone += target.size
+      if (remoteSettled) this.#readThrough = Math.max(pending[filesDone]?.mtime ?? Number.NEGATIVE_INFINITY, unreadFrom)
       // Reporting every file is noisy on a first run of three hundred; every
       // twentieth, and always the last, keeps a progress bar honest and cheap.
-      if (filesDone % 20 === 0 || filesDone === pending.length) {
+      // A second without a report is also one: a single transcript can be
+      // gigabytes, and twenty of those said nothing for minutes. The first
+      // files are each reported: newest first means the largest, liveliest
+      // transcripts lead, and a count held at 0 while they were read looked
+      // like a read that had stalled.
+      const at = Date.now()
+      if (filesDone <= REPORT_EACH_FIRST || filesDone % 20 === 0 || filesDone === pending.length || at - reportedAt >= PROGRESS_EVERY_MS) {
+        reportedAt = at
         this.#report({
           running: true,
           filesDone,
@@ -736,6 +789,7 @@ export class Ledger {
     }
 
     await remoteSync
+    this.#readThrough = null
     this.#store.setMeta('scannedAt', String(this.#now()))
     // A scan just reached its own end, having read every pending target this
     // pass found (a fresh cursor for every file the migration's reset left
@@ -1103,6 +1157,7 @@ export class Ledger {
 
     const totalTurnsKnown = this.#turnsIfKnown(allRuntimes, totals.turns)
     const scannedAt = Number(this.#store.meta('scannedAt') ?? '')
+    const windowRead = this.#progress.running && this.#readThrough !== null && this.#readThrough < from
     return {
       days,
       currency: 'USD',
@@ -1117,6 +1172,7 @@ export class Ledger {
       daily: [...daily.values()].sort((a, b) => a.day - b.day),
       ...(hoursKnown.length > 0 ? { hourly } : {}),
       scannedAt: Number.isFinite(scannedAt) && scannedAt > 0 ? scannedAt : null,
+      ...(windowRead ? { windowRead: true } : {}),
       totals: {
         input: totals.input,
         output: totals.output,

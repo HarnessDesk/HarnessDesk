@@ -93,7 +93,7 @@ export const rig = (options: { home?: string; cipher?: CredentialCipher } = {}) 
   const previews = new FlowPreviews({
     confine: async () => {},
     agents: async () => world.agents,
-    previewAgent: async (_root, id, _seats, grant: CeilingLevel, options): Promise<SeatPlan> => {
+    previewAgent: async ({ id }, _seats, grant: CeilingLevel, options): Promise<SeatPlan> => {
       world.unattended.push(options?.unattended === true)
       if (world.previewFails) throw new Error('The runtime could not be asked which seats it has.')
       if (!world.available) {

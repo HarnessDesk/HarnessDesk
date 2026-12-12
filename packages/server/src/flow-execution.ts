@@ -43,6 +43,7 @@ import type {
   SeatRecord,
   TriggerDefinition,
   TriggerFact,
+  WorkspaceFolderBinding,
 } from '@harnessdesk/protocol'
 
 import { blockedByCaller } from './card-claims.js'
@@ -230,6 +231,7 @@ export interface FlowLeadGuard {
 }
 /** A compiled, authorized start. Lead provenance is supplied by token redemption. */
 export interface FlowStartRequest {
+  readonly expectedFolder?: WorkspaceFolderBinding
   readonly lead?: FlowLeadBinding
   readonly root: string
   readonly cwd?: string
@@ -347,7 +349,7 @@ export interface FlowExecutionPort {
   release(goal: string, seat: string): Promise<void>
   canDispatch(goal: string): { ok: true } | { ok: false; reason: string }
   /** `at`, host-only: the commit every Seat of the new Goal works at, each in a checkout of its own cut from it. */
-  createGoal(input: GoalCreateInput & { readonly at?: string }): Promise<{ readonly id: string }>
+  createGoal(input: GoalCreateInput & { readonly at?: string; readonly expectedFolder?: WorkspaceFolderBinding }): Promise<{ readonly id: string }>
   /**
    * Reserves an existing empty Goal for this run, in the Goal queue, against
    * the revision its preview saw: open, same project, no card, no Seat, ready
@@ -1926,7 +1928,7 @@ export class FlowExecutions {
     // cannot turn it into a review of that PR's head, even after it is clean.
     if (intent && run.target?.kind === 'working-diff') {
       const why = 'This Run reviews the working tree, not a committed revision. A pull request cannot supply its review candidate.'
-      this.#team.reviewAvailability(run.goal, card, why)
+      await this.#team.reviewAvailability(run.goal, card, why)
       await this.#team.flush()
       return { subjects: [], unsettled: [], refusal: why }
     }
@@ -1939,7 +1941,7 @@ export class FlowExecutions {
       : await this.#port.reviewTarget(run.goal, pinned ? { id: intent.id, title: '', detail: null } : intent, this.#targetPr(run), seat?.checkout)
     if ('why' in target) {
       const why = frozenTarget ? `${target.why} ${reviewTargetDiagnostic(frozenTarget, undefined, 'verified open pull request')}` : target.why
-      this.#team.reviewAvailability(run.goal, card, why)
+      await this.#team.reviewAvailability(run.goal, card, why)
       await this.#team.flush()
       return { subjects: [], unsettled: [], refusal: why }
     }
@@ -1963,7 +1965,7 @@ export class FlowExecutions {
         ? `${label}'s destination commit is not available in its review checkout. Fetch it and start a fresh review.`
       : binding && (!await this.#port.hasReviewCommit?.(comparisonRoot, binding.baseTip) || !await this.#port.hasReviewCommit?.(comparisonRoot, binding.head))
         ? `${label}'s comparison commits are not available in the Team's project. Fetch them and start a fresh review.` : null
-    this.#team.reviewAvailability(run.goal, card, why)
+    await this.#team.reviewAvailability(run.goal, card, why)
     await this.#team.flush()
     if (why) return { subjects: [], unsettled: [{ card, why }], refusal: why }
     const round = run.rounds.find((one) => one.cards.includes(card))!
@@ -2402,7 +2404,7 @@ export class FlowExecutions {
       closure = { ...(await this.#externalReview(run, round.cards[0]!)), cards: [round.cards[0]!] }
     }
     if (this.requiresReview(goal, card)) {
-      this.#team.reviewAvailability(goal, card, closure.refusal ?? null)
+      await this.#team.reviewAvailability(goal, card, closure.refusal ?? null)
       await this.#team.flush()
     }
     if (!held()) return null
@@ -3134,6 +3136,7 @@ export class FlowExecutions {
         goal = await this.#port.createGoal({
           root: request.root, ...(request.cwd ? { cwd: request.cwd } : {}), sentence: request.sentence.trim() || policy.name,
           origin: { kind: 'flow', run: id },
+          ...(request.expectedFolder ? { expectedFolder: request.expectedFolder } : {}),
           // Every Seat of a review of a branch, a pull request or a diff works at the commit its preview resolved.
           ...(base || request.lead?.base || request.target?.head ? { at: base?.at ?? request.lead?.base ?? request.target!.head! } : {}),
         })
@@ -3911,7 +3914,7 @@ export class FlowExecutions {
       const card = this.#team.stateFor(run.goal).intents.find((one) => one.id === round.cards[0])
       if (!run.target?.head && run.target?.kind !== 'working-diff' && card && this.requiresReview(run.goal, card.id) && this.#port.reviewTarget) {
         const target = await this.#port.reviewTarget(run.goal, { title: card.title, detail: card.detail }, this.#targetPr(run))
-        this.#team.reviewAvailability(run.goal, card.id, 'why' in target ? target.why : null)
+        await this.#team.reviewAvailability(run.goal, card.id, 'why' in target ? target.why : null)
         await this.#team.flush()
         if ('at' in target) return { base: target.at, handed: [] }
       }

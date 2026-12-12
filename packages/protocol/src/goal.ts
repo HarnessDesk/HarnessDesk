@@ -1,9 +1,10 @@
+import type { AgentEntrySelection } from './agent.js'
 import type { LeadStage } from './lead-stage.js'
 import type { CeilingLevel, EvidenceRecord, SeatId, SeatRecord, Sha } from './evidence.js'
 import type { FindingReceipt } from './findings.js'
 import type { FlowPermission, FlowSeat } from './flow.js'
 import type { TriggerBudgetState, TriggerSource } from './intake.js'
-import type { Intent, TeamEntry, TeamState } from './team.js'
+import type { Intent, TeamEntry, TeamSnapshotOrder, TeamState } from './team.js'
 
 export type GoalId = string
 export type GoalState = 'open' | 'wrapping' | 'wrapped'
@@ -95,6 +96,8 @@ export interface GoalReceipt {
     /** Host board context frozen at wrap; absent on older receipts. */
     title?: string
     seat?: SeatId
+    /** A dropped attempt the Run's recorded comparison did not keep. Older receipts omit this fact. */
+    notKept?: true
     resolution: 'finished' | 'dropped'
     reason: string | null
   }[]
@@ -162,6 +165,8 @@ export interface GoalBoard {
 }
 
 export interface GoalView {
+  /** Capture of this Goal's document and seat registry. Its live board carries its own capture. */
+  readonly captured?: TeamSnapshotOrder
   /** Host attention stage; absent on older desks. */
   readonly stage?: LeadStage
   readonly stageReason?: string
@@ -177,6 +182,8 @@ export interface GoalView {
   readonly members: readonly SeatRecord[]
   /** Closed Seats kept for reading; never live membership or dispatch targets. */
   readonly pastMembers?: readonly SeatRecord[]
+  /** The Host verified that this closed Seat has a release to finish through goal/release. */
+  readonly retryRelease?: { readonly seat: SeatId; readonly label: string }
   readonly board: TeamState
   readonly receipt: GoalReceipt | null
   readonly problem: string | null
@@ -204,6 +211,8 @@ export type SeatGrant =
 export interface GoalSeatRequest {
   goal: GoalId
   agent: string
+  /** Present when a person chose a specific definition in the project roster. */
+  expected?: AgentEntrySelection
   seats?: readonly FlowSeat[]
   grant?: SeatGrant
   card?: number

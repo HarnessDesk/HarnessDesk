@@ -776,6 +776,7 @@ const describeCommand = (
   root: string | undefined,
   labels: ReadonlyMap<string, string> | null,
 ): { readonly sentence: string; readonly path?: string } => {
+  if (item.startedInBackground) return { sentence: `Started ${shellCommandOf(item.command)} in the background` }
   const first = item.actions[0]
   if (!first || item.actions.length !== 1) {
     return {
@@ -1481,7 +1482,7 @@ const Plan = ({ item }: { item: PlanItem }) => (
  * summarised, where a review began or ended. The rules are the system's
  * separator, the one the work fold's own head runs out to.
  */
-const Marker = ({ children, icon, strong = false }: { children: ReactNode; icon?: ReactNode; strong?: boolean }) => (
+export const TranscriptMarker = ({ children, icon, strong = false }: { children: ReactNode; icon?: ReactNode; strong?: boolean }) => (
   <div className={styles.marker}>
     <Separator className={styles.markerLine} />
     {icon}
@@ -1512,7 +1513,7 @@ const CarryOn = ({ item }: { item: CarryOnItem }) => {
       : <HandoffIcon size={14} />
   return (
     <div data-carry-on={item.phase}>
-      <Marker icon={icon} strong>{sanitizeText(text.headline)}</Marker>
+      <TranscriptMarker icon={icon} strong>{sanitizeText(text.headline)}</TranscriptMarker>
       {(text.detail || link) && (
         <Text as="div" role="meta" align="center">
           {text.detail && sanitizeText(text.detail)}
@@ -1536,7 +1537,7 @@ const CarryOn = ({ item }: { item: CarryOnItem }) => {
 }
 
 const Compaction = (_: { item: CompactionItem }) => (
-  <Marker>Earlier messages were summarised to free up context</Marker>
+  <TranscriptMarker>Earlier messages were summarised to free up context</TranscriptMarker>
 )
 
 /**
@@ -1582,7 +1583,7 @@ const Notice = ({ item }: { item: NoticeItem }) => {
 }
 
 const Review = ({ item }: { item: ReviewItem }) => (
-  <Marker>{item.phase === 'entered' ? `Started review: ${item.review}` : 'Finished review'}</Marker>
+  <TranscriptMarker>{item.phase === 'entered' ? `Started review: ${item.review}` : 'Finished review'}</TranscriptMarker>
 )
 
 const ErrorRow = ({ item }: { item: ErrorItem }) => (

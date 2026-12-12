@@ -7,6 +7,7 @@ import {
   bindingLane,
   accountActivitySummary,
   byUrgency,
+  describeLane,
   describeReport,
   describeHostReport,
   drawnReport,
@@ -29,6 +30,7 @@ import {
   standingSentence,
   usageStandingOf,
   workingAccount,
+  todaySpendTitle,
 } from './usage'
 
 const NOON = new Date('2026-08-22T12:00:00').getTime()
@@ -1097,5 +1099,34 @@ describe('Host time usage presentation', () => {
     expect(view.stale).toBe(true)
     expect(view.hero?.countdown).toBeNull()
     expect(view.hero?.resetClock).toBeNull()
+  })
+})
+
+it("says what an agent's spend today counts, and whether it is a price or a bill", () => {
+  expect(todaySpendTitle('listPrice')).toBe('Everything this agent ran on this Mac today, in HarnessDesk or not, priced at public API rates. An estimate, not a bill.')
+  expect(todaySpendTitle('vendorMetered')).toBe('Everything this agent ran on this Mac today, in HarnessDesk or not, at the cost the agent recorded.')
+  expect(todaySpendTitle('mixed')).toMatch(/Not all of it is a bill\.$/)
+})
+
+// Blind review, round 28: "Ready" stood over "Monthly credits 0%" with no word why.
+describe('a window whose figure alone would mislead', () => {
+  const NOW = Date.UTC(2026, 11, 10, 12)
+  const weekly = lane({ id: 'weekly', usedPercent: 52 })
+  const credits = lane({ id: 'credits', usedPercent: 100, label: 'Monthly credits', beyondPlan: true })
+  it('says an empty credit cap stops nothing while the plan has room, and marks it as extra credit', () => {
+    const view = describeLane(credits, NOW, [weekly, credits])
+    expect(view.extra).toBe(true)
+    expect(view.note).toBe('Extra credit on top of the plan. None is left, which stops nothing while the plan still has room.')
+    expect(describeLane(weekly, NOW, [weekly, credits]).note).toBeNull()
+  })
+  it('says so differently once the plan is used up too, and nothing for a cap that is the whole allowance', () => {
+    const spent = { ...weekly, usedPercent: 100 }
+    expect(describeLane(credits, NOW, [spent, credits]).note).toMatch(/the plan is used up too, so work waits/)
+    expect(describeLane({ ...credits, usedPercent: 10 }, NOW, [spent, credits]).note).toMatch(/The plan is used up, so work draws on this now/)
+    expect(describeLane(credits, NOW, [credits]).note).toBeNull()
+  })
+  it('says one used-up model leaves the others working', () => {
+    const fable = lane({ id: 'weekly:fable', usedPercent: 100, scope: 'Fable' })
+    expect(describeLane(fable, NOW, [weekly, fable]).note).toBe('Only Fable is used up. Other models still work.')
   })
 })

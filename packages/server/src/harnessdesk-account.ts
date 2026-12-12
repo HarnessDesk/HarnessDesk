@@ -576,6 +576,16 @@ export class HarnessDeskAccount {
     }
   }, false) }
 
+  /**
+   * Reads the account again, for the phones it links to this desk: a phone that has just been linked (or unlinked)
+   * is known here at once rather than at the next scheduled read. Nothing while signed out.
+   */
+  refreshPhones(): Promise<HarnessDeskAccountStatus> { return this.#serialize(async () => {
+    if (this.#snapshot.status !== 'signedIn' || !this.#secrets?.session) return this.#snapshot
+    await this.#refresh(this.#generation)
+    return this.#snapshot
+  }, false) }
+
   /** A one-time invite for the next pairing code. The phone redeems it with its own account, and the code still has to be allowed. */
   createPhoneInvite(): Promise<PhoneInvite> { return this.#serialize(async () => {
     if (!this.#desk().reachable) throw new Error('Reachable from your phone is off.')

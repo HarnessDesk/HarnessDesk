@@ -54,6 +54,16 @@ test('git merge validates an optional destination branch', () => {
   assert.throws(() => parseClientMessage({...request, params:{...request.params, expectedBranch:42}}), ValidationError)
 })
 
+test('a phone approval allows once or for the session only: any other scope is refused at the wire', () => {
+  const request = { id: 1, method: 'workspace/approval/decide', params: { id: 'ap-1', session: 's1', allow: true } }
+  assert.equal(parseClientMessage(request).method, 'workspace/approval/decide')
+  for (const scope of ['once', 'session']) assert.equal(parseClientMessage({ ...request, params: { ...request.params, scope } }).method, 'workspace/approval/decide')
+  // null reads as absent, which is Allow once, as before.
+  for (const scope of ['always', 'forever', '', 'Session', 1, ['session'], { scope: 'session' }]) {
+    assert.throws(() => parseClientMessage({ ...request, params: { ...request.params, scope } }), ValidationError, JSON.stringify(scope))
+  }
+})
+
 test('parseClientMessage accepts a well-formed request', () => {
   const message = parseClientMessage({
     id: 7,

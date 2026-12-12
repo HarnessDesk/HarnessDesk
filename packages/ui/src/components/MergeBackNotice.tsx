@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { isBusy, type SessionKey, type WorktreeMergeBack, type WorktreeMergeState } from '@harnessdesk/protocol'
 
-import { ActionError, DecisionNotice } from '../design'
+import { ActionError, ComposerNotice, DecisionNotice } from '../design'
 import { commitPrompt, mergeBackMark, mergeBackView, resolvePrompt, type MergeBackChoiceId, type MergeBackView } from '../lib/merge-back'
 import { useSnapshot, useStore } from '../state/context'
 import { MergeIcon } from './Icons'
@@ -165,7 +165,15 @@ export const MergeBackNotice = ({ sessionKey: key }: { sessionKey: SessionKey })
   )
 }
 
-/** The card alone, for the preview rig and the tests: one view, its answers. */
+/**
+ * The card alone, for the preview rig and the tests: one view, its answers.
+ *
+ * Committed work waiting to merge is the one state nobody asked about: the
+ * agent committed, the turn ended. So it is not a question card but a status
+ * line with the step on it — "1 commit is not in main yet." and a Merge
+ * button — and a × for not now. Every other state answers something the
+ * person or the merge started, and keeps the decision card.
+ */
 export const MergeBackCard = ({
   view,
   busy = false,
@@ -176,7 +184,12 @@ export const MergeBackCard = ({
   busy?: boolean
   error?: string | null
   onChoose: (id: MergeBackChoiceId) => void
-}) => (
+}) => view.kind === 'ready' ? (
+  <>
+    <ReadyLine view={view} busy={busy} onChoose={onChoose} />
+    {error ? <ActionError>{error}</ActionError> : null}
+  </>
+) : (
   <DecisionNotice
     message={view.message}
     {...(view.detail ? { detail: view.detail } : {})}
@@ -189,3 +202,24 @@ export const MergeBackCard = ({
     {error ? <ActionError>{error}</ActionError> : null}
   </DecisionNotice>
 )
+
+const ReadyLine = ({ view, busy, onChoose }: { view: MergeBackView; busy: boolean; onChoose: (id: MergeBackChoiceId) => void }) => {
+  // While a merge is on its way the line keeps its words and drops its
+  // buttons, so a second click cannot start a second merge.
+  const merge = busy ? undefined : view.choices.find((choice) => choice.primary)
+  const bring = busy ? undefined : view.choices.find((choice) => choice.id === 'bring')
+  return (
+    <ComposerNotice
+      message={{
+        id: 'merge-back',
+        tone: 'neutral',
+        mark: <MergeIcon size={14} />,
+        title: view.message,
+        ...(view.detail ? { body: view.detail } : {}),
+        ...(merge ? { action: { label: merge.label, onSelect: () => onChoose(merge.id) } } : {}),
+      }}
+      {...(bring ? { secondaryAction: { label: bring.label, onSelect: () => onChoose(bring.id) } } : {})}
+      {...(busy ? {} : { onDismiss: () => onChoose('later') })}
+    />
+  )
+}

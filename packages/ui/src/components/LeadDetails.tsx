@@ -1,11 +1,11 @@
 import { useState, useSyncExternalStore } from 'react'
 import { LEAD_LIMITS, leadNoSpendLimit, type LeadThreadState, type LeadWindowProjection } from '@harnessdesk/protocol'
-import { Button, Checklist, ChecklistItem, Chip, FormStack, InlineParts, Input, LeadSlot, ListRow, ListRows, Popover, Progress, SummaryItem, SummaryList, Text, ToolBody, ToolProse, ToolSection, leadRoleWord, type ChecklistState } from '../design'
+import { Button, Checklist, ChecklistItem, Chip, FormStack, InlineParts, Input, LeadSlot, ListRow, ListRows, Popover, Progress, SectionBody, Text, ToolBody, ToolProse, ToolSection, leadRoleWord, type ChecklistState } from '../design'
 import { useStore } from '../state/context'
 import { sanitizeText } from '../lib/sanitize'
 import { leadRefusalText } from './lead-refusals'
 import { leadDollars, leadSpendCap } from './LeadCards'
-import { PencilIcon } from './Icons'
+import { AgentIcon, CostIcon, FlagIcon, PencilIcon, RefreshIcon, TeamIcon } from './Icons'
 import { LeadWork } from './LeadWork'
 
 /** A Flow role is an id (`implement`); the rail says it in the plan card's word, capitalised for a row title. */
@@ -66,29 +66,31 @@ export const LeadDetails = () => {
     : phase === 'draft' || phase === 'planning' || phase === 'awaiting-plan' ? contract?.steps.flatMap(step => step.assignments) ?? [] : []
   const workers = [...new Set(seated.map(worker => roleTitle(worker.role)))]
   const known = budget?.spend === 'known', spent = budget ? budget.leadUsdMicros + (known ? budget.workerUsdMicros : 0) : 0
+  const emptyGoal = !contract && !thread?.messages.length && !thread?.olderMessages
   return <ToolBody>
-    {/* One short line while there is no goal: what this rail will hold, and what comes first. */}
-    {!(contract && phase) && <ToolSection label="Goal">
-      <ToolProse variant="note">{state.projectMissing ? 'Open a folder, then send a goal. Its plan, workers and spend show here.' : 'Send a goal. Its plan, workers and spend show here.'}</ToolProse>
-    </ToolSection>}
-    <LeadWork />
     {contract && phase && <>
-      <ToolSection label="Goal" fold><ToolProse>{sanitizeText(contract.goal)}</ToolProse></ToolSection>
-      <ToolSection label="Plan" fold value={planWord(phase, state.progress)}>
+      <ToolSection label="Goal"><ListRows surface="panel"><ListRow size="sm" lead={<FlagIcon />} title={sanitizeText(contract.goal)} wrapTitle /></ListRows></ToolSection>
+      <ToolSection label="Plan" fold defaultOpen={phase !== 'accepted'} value={planWord(phase, state.progress)}>
+        {phase === 'awaiting-plan' && <ToolProse variant="note">Approve the plan in the conversation.</ToolProse>}
         <Checklist surface="panel">{contract.steps.map((step, at) => <ChecklistItem key={step.id} state={stepState(at)}>{sanitizeText(step.title)}</ChecklistItem>)}</Checklist>
       </ToolSection>
       {workers.length > 0 && <ToolSection label="Workers" fold value={workers.length}>
-        <ListRows surface="panel">{workers.map(role => <ListRow key={role} size="sm" title={role} />)}</ListRows>
+        <ListRows surface="panel">{workers.map(role => <ListRow key={role} size="sm" lead={<AgentIcon />} title={role} />)}</ListRows>
       </ToolSection>}
     </>}
+    <LeadWork empty={emptyGoal && <ToolSection label="Goal">
+      <ToolProse variant="note">{state.projectMissing ? 'Open a folder, then send a goal.' : 'Send a goal.'}</ToolProse>
+    </ToolSection>} />
     {caps && <ToolSection label="Spend" value={budget ? known ? leadNoSpendLimit(caps.usdMicros) ? `${leadDollars(spent)} · no limit` : `${leadDollars(spent)} of ${leadDollars(caps.usdMicros)}` : 'Not confirmed' : leadSpendCap(caps.usdMicros)}
       action={<LeadLimits disabled={!!state.error || state.revision < 0} />}>
-      <SummaryList surface="panel" aria-label="Spend facts">
-        {budget && known && <SummaryItem label="Spent">{leadNoSpendLimit(caps.usdMicros) ? leadDollars(spent) : <Progress size="sm" value={spent} max={caps.usdMicros} label={`${leadDollars(spent)} of ${leadDollars(caps.usdMicros)}`} aria-label="Spent" />}</SummaryItem>}
-        {budget && <SummaryItem label="Lead">{leadDollars(budget.leadUsdMicros)}</SummaryItem>}
-        {budget && <SummaryItem label="Workers">{known ? leadDollars(budget.workerUsdMicros) : 'Not confirmed'}</SummaryItem>}
-        <SummaryItem label="Rounds">{budget ? `${budget.roundsAdmitted} of ${caps.rounds}` : roundsWords(caps.rounds)}</SummaryItem>
-      </SummaryList>
+      {budget && known && caps.usdMicros > 0 && !leadNoSpendLimit(caps.usdMicros) && <SectionBody spacing="inline">
+        <Progress size="sm" value={spent} max={caps.usdMicros} label={false} aria-label="Spent" aria-valuetext={`${leadDollars(spent)} of ${leadDollars(caps.usdMicros)}`} />
+      </SectionBody>}
+      <ListRows surface="panel" aria-label="Spend facts">
+        {budget && <ListRow size="sm" lead={<CostIcon />} title="Lead" trail={<Text role="meta">{leadDollars(budget.leadUsdMicros)}</Text>} />}
+        {budget && <ListRow size="sm" lead={<TeamIcon />} title="Workers" trail={<Text role="meta">{known ? leadDollars(budget.workerUsdMicros) : 'Not confirmed'}</Text>} />}
+        <ListRow size="sm" lead={<RefreshIcon />} title="Rounds" trail={<Text role="meta">{budget ? `${budget.roundsAdmitted} of ${caps.rounds}` : roundsWords(caps.rounds)}</Text>} />
+      </ListRows>
     </ToolSection>}
   </ToolBody>
 }

@@ -114,10 +114,148 @@ describe('opening a conversation whose folder is gone', () => {
     await store.openSession(ID, { runtime: RUNTIME })
     expect(store.getSnapshot().foldersGone.has(GONE)).toBe(false)
   })
+
+  it('keeps a bound refusal and a successful main or adjacent reopen on the captured folder', async () => {
+    const alias = '/saved/project'
+    const body = { ...session('s-1', alias), folderBinding: { path: GONE, identity: 'first' } }
+    const legacy = { ...session('old', alias), folderBinding: null, folderGone: true }
+    answers['session/index'] = { data: [legacy, { ...body, folderGone: false }] }
+    await store.selectRuntime(RUNTIME)
+    await store.loadHistory({ reset: true })
+    answers['session/read'] = body
+    await store.openSession(ID, { runtime: RUNTIME })
+    expect(store.getSnapshot().foldersGone.get(GONE)).toBe(SAID)
+    expect(store.getSnapshot().foldersGone.get(alias)).not.toBe(SAID)
+
+    // A runtime can omit the host's folder binding on its successful resume.
+    delete refusals['session/resume']
+    answers['session/resume'] = { ...session('s-1', alias), folderGone: false }
+    for (const adjacent of [false, true]) {
+      refusals['session/resume'] = folderGone()
+      await store.openSession(ID, { runtime: RUNTIME })
+      delete refusals['session/resume']
+      if (adjacent) await store.openAdjacentSession(ID, RUNTIME)
+      else await store.openSession(ID, { runtime: RUNTIME })
+      expect(store.getSnapshot().foldersGone.has(GONE)).toBe(false)
+      expect(store.getSnapshot().foldersGone.has(alias)).toBe(true)
+    }
+  })
 })
 
 describe('listing conversations before anything opens them', () => {
   const LIVE = '/w/live-checkout'
+
+  it('keeps an unavailable raw folder separate from the verified folder of a conversation opened through it', async () => {
+    const alias = '/saved/project'
+    const row = { runtime: RUNTIME, cwd: alias, createdAt: 1, updatedAt: 1, status: { type: 'idle' } }
+    answers['session/index'] = { data: [
+      { ...row, id: sessionId('unbound'), folderBinding: null, folderGone: true },
+      { ...row, id: sessionId('selected'), folderBinding: { path: LIVE, identity: 'original' }, availableProjectFolder: LIVE, folderGone: false },
+    ] }
+    await store.selectRuntime(RUNTIME)
+    await store.loadHistory({ reset: true })
+    expect(store.getSnapshot().foldersGone.has(alias)).toBe(true)
+    expect(store.getSnapshot().foldersGone.has(LIVE)).toBe(false)
+  })
+
+  it('can start in the explicitly reopened replacement while the old conversation stays missing', async () => {
+    const row = { ...session('old', LIVE), folderBinding: { path: LIVE, identity: 'original' }, folderGone: true }
+    answers['session/index'] = { data: [row] }
+    await store.selectRuntime(RUNTIME)
+    await store.loadHistory({ reset: true })
+    answers['workspace/open'] = { path: LIVE, realPath: LIVE, folderIdentity: 'replacement', name: 'Project' }
+    await store.openWorkspace(LIVE)
+    await store.loadHistory({ reset: true })
+    answers['session/create'] = session('new', LIVE)
+    await store.newSession({ runtime: RUNTIME, cwd: LIVE })
+    expect(store.transport.request).toHaveBeenCalledWith('session/create', expect.objectContaining({
+      expectedFolder: { path: LIVE, identity: 'replacement' },
+    }))
+    expect(store.getSnapshot().boundFolderStates.get(LIVE)?.get('original')).toBeTruthy()
+  })
+
+  it('keeps Recents when navigation overtakes cold-start folder verification', async () => {
+    const recent = { path: LIVE, realPath: LIVE, folderIdentity: 'current', name: 'Project', lastOpenedAt: 1 }
+    let verify!: (value: boolean) => void
+    answers['workspace/recent'] = [recent]
+    answers['workspace/verifyFolder'] = new Promise<boolean>(resolve => { verify = resolve })
+    const loading = store.loadWorkspaces()
+    await vi.waitFor(() => expect(store.transport.request).toHaveBeenCalledWith('workspace/verifyFolder', { folder: { path: LIVE, identity: 'current' } }))
+    store.openDestination({ kind: 'settings', route: { kind: 'section', section: 'general', focus: null } })
+    verify(true)
+    await loading
+    expect(store.getSnapshot().workspaces).toEqual([recent])
+    expect(store.getSnapshot().workspace).toBeNull()
+  })
+
+  it('uses the current measurement when restoring and refreshing a remembered replacement', async () => {
+    const row = { ...session('old', LIVE), folderBinding: { path: LIVE, identity: 'original' }, folderGone: true }
+    answers['session/index'] = { data: [row] }
+    answers['workspace/recent'] = [{ path: LIVE, realPath: LIVE, folderIdentity: 'replacement', name: 'Project', lastOpenedAt: 1 }]
+    answers['workspace/verifyFolder'] = true
+    await store.selectRuntime(RUNTIME)
+    await store.loadWorkspaces()
+    await store.loadHistory({ reset: true })
+    expect(store.getSnapshot().foldersGone.has(LIVE)).toBe(false)
+    expect(store.getSnapshot().boundFolderStates.get(LIVE)?.get('original')).toBeTruthy()
+    answers['session/create'] = session('new', LIVE)
+    await store.newSession({ runtime: RUNTIME, cwd: LIVE })
+    expect(store.transport.request).toHaveBeenCalledWith('session/create', expect.objectContaining({ expectedFolder: { path: LIVE, identity: 'replacement' } }))
+
+    answers['workspace/verifyFolder'] = false
+    await store.loadWorkspaces()
+    await store.loadHistory({ reset: true })
+    expect(store.getSnapshot().unavailableWorkspaceFolder).toBe(LIVE)
+    expect(store.getSnapshot().boundFolderStates.get(LIVE)?.get('replacement')).toBeTruthy()
+    expect(store.getSnapshot().foldersGone.has(LIVE)).toBe(true)
+  })
+
+  it.each(['main', 'adjacent'])('keeps the replacement folder available after a %s resume returns a live handle in the old directory', async pane => {
+    const old = { ...session('s-1', LIVE), folderBinding: { path: LIVE, identity: 'old' } }
+    answers['session/index'] = { data: [{ ...old, folderGone: true }] }
+    answers['workspace/open'] = { path: LIVE, realPath: LIVE, folderIdentity: 'replacement', name: 'Project' }
+    answers['session/read'] = old
+    answers['session/resume'] = { ...old, folderGone: true }
+    await store.selectRuntime(RUNTIME)
+    await store.openWorkspace(LIVE)
+    // The first index page can predate the workspace open. Its next measurement sees the move.
+    answers['session/index'] = { data: [{ ...old, folderGone: false }] }
+    await store.loadHistory({ reset: true })
+    answers['session/index'] = { data: [{ ...old, folderGone: true }] }
+    await store.loadHistory({ reset: true })
+    expect(store.getSnapshot().boundFolderStates.get(LIVE)?.get('replacement')).toBeNull()
+    await store.openSession(ID, { runtime: RUNTIME })
+    if (pane === 'adjacent') {
+      await store.openWorkspace(LIVE)
+      await store.openAdjacentSession(ID, RUNTIME)
+    }
+    expect(store.getSnapshot().boundFolderStates.get(LIVE)?.get('replacement')).toBeNull()
+    expect(store.getSnapshot().retainedFolderSessions.has(KEY)).toBe(true)
+    await store.loadHistory({ reset: true })
+    expect(store.getSnapshot().foldersGone.has(LIVE)).toBe(false)
+    expect(store.getSnapshot().boundFolderStates.get(LIVE)?.get('old')).toBeTruthy()
+    answers['session/create'] = session('new', LIVE)
+    await store.newSession({ runtime: RUNTIME, cwd: LIVE })
+    expect(store.transport.request).toHaveBeenCalledWith('session/create', expect.objectContaining({ expectedFolder: { path: LIVE, identity: 'replacement' } }))
+    const handlers = (store.transport as unknown as { handlers: import('../lib/transport').TransportEvents }).handlers
+    handlers.onEvent(RUNTIME, { type: 'session/detached', sessionId: ID })
+    expect(store.getSnapshot().retainedFolderSessions.has(KEY)).toBe(false)
+  })
+
+  it('keeps a bound folder’s last measurement when its next listing has no observation', async () => {
+    const bound = { id: sessionId('selected'), runtime: RUNTIME, cwd: '/saved/project', createdAt: 1, updatedAt: 1,
+      status: { type: 'idle' }, folderBinding: { path: LIVE, identity: 'original' } }
+    answers['session/index'] = { data: [{ ...bound, folderGone: true }] }
+    await store.selectRuntime(RUNTIME)
+    await store.loadHistory({ reset: true })
+    expect(store.getSnapshot().foldersGone.has(LIVE)).toBe(true)
+    answers['session/index'] = { data: [bound] }
+    await store.loadHistory({ reset: true })
+    expect(store.getSnapshot().foldersGone.has(LIVE)).toBe(true)
+    answers['session/index'] = { data: [{ ...bound, folderGone: false }] }
+    await store.loadHistory({ reset: true })
+    expect(store.getSnapshot().foldersGone.has(LIVE)).toBe(false)
+  })
 
   it('marks a folder in foldersGone immediately on listing, before any click', async () => {
     answers['session/index'] = {

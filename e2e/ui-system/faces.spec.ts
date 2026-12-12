@@ -69,7 +69,7 @@ const PAGES: readonly { readonly name: string; readonly url: string; readonly re
   {
     name: 'signed-in account',
     url: '/preview.html?desk-account=settings',
-    ready: '[data-page-destination="settings"]',
+    ready: '[data-page-destination="settings"] span[data-shape="face"]',
     how: 'attribute',
     surfaces: [
       { what: 'the signed-in seat', selector: '[data-left-seat] span[data-shape="face"]' },
@@ -229,8 +229,8 @@ for (const theme of ['light', 'dark'] as const) {
         await choice.click()
         await expect(choice).toHaveAttribute('aria-checked', 'true')
         const plates = dialog.locator('[data-slot="face-picture-plate"]')
-        // Five plated choices remain in the application-artwork picker.
-        await expect(plates).toHaveCount(5)
+        // Three whales and five brand colourways have native plates.
+        await expect(plates).toHaveCount(8)
         await expect(choice.locator('[data-shape="square"]')).toHaveCount(1)
         const corner = await choice.locator('[data-shape="square"]').evaluate(node => getComputedStyle(node).borderRadius)
         if (appCorner !== undefined) expect(corner).toBe(appCorner)

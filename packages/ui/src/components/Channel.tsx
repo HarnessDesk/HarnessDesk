@@ -1,5 +1,5 @@
 import { roomUserIdentity } from '@harnessdesk/protocol'
-import { useMemo, type ReactNode } from 'react'
+import { memo, useMemo, type ReactNode } from 'react'
 
 import { sessionKey } from '@harnessdesk/protocol'
 import type {
@@ -11,13 +11,11 @@ import type {
   TeamSignal,
 } from '@harnessdesk/protocol'
 
-import { useSnapshot, useStore } from '../state/context'
+import { useSnapshotSelector, useStore } from '../state/context'
 import type { AppSnapshot } from '../state/store'
-import { Button, Chip, Separator } from '../design'
-import { ChannelMessage, ChannelNotice, ChannelSignal } from '../design'
-import { type Brand, brandForRuntime } from '../lib/brands'
+import { Button, ChannelMessage, ChannelNotice, ChannelSignal, PersonFace, ChannelDayDivider } from '../design'
+import { brandForRuntime } from '../lib/brands'
 import { Markdown } from './Markdown'
-import { PersonFace } from '../design'
 import { sanitizeText } from '../lib/sanitize'
 
 /**
@@ -37,8 +35,8 @@ import { sanitizeText } from '../lib/sanitize'
  * host's verbs only — where it is mounted, and how wide, is the caller's.
  */
 
-const timeOf = (at: number): string =>
-  new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+const channelClock = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' })
+const timeOf = (at: number): string => channelClock.format(at)
 
 /** One calendar day, as an identity — the unit the channel divides on. */
 const dayOf = (at: number): string => new Date(at).toDateString()
@@ -195,7 +193,10 @@ export const readChannel = (
     const outcomeOf = (copy: TeamMessage): string => `${copy.state}\u0000${copy.reason ?? ''}`
     const byOutcome = new Map<string, TeamMessage[]>()
     for (const copy of copies) {
-      byOutcome.set(outcomeOf(copy), [...(byOutcome.get(outcomeOf(copy)) ?? []), copy])
+      const key = outcomeOf(copy)
+      const group = byOutcome.get(key)
+      if (group) group.push(copy)
+      else byOutcome.set(key, [copy])
     }
     // The row wears the outcome most of them share; the rest are named under it.
     const rest = [...byOutcome.values()]
@@ -216,22 +217,25 @@ export const readChannel = (
   // itself refused — two refusals are two failures and both are news.
   const absorbed = new Map<string, string>()
   const skip = new Set<string>()
-  channel.forEach((entry, index) => {
-    if (entry.kind !== 'message' || entry.state !== 'refused') return
-    const later = channel.slice(index + 1).find(
-      (next) =>
-        next.kind === 'message' &&
-        next.state !== 'refused' &&
-        next.text === entry.text &&
-        senderKey(next.from) === senderKey(entry.from),
-    )
-    if (!later) return
+  const laterDeliveries = new Map<string, Map<string, string>>()
+  for (let i = channel.length - 1; i >= 0; i -= 1) {
+    const entry = channel[i]
+    if (entry?.kind !== 'message') continue
+    const key = senderKey(entry.from)
+    const sender = laterDeliveries.get(key)
+    if (entry.state !== 'refused') {
+      if (sender) sender.set(entry.text, entry.id)
+      else laterDeliveries.set(key, new Map([[entry.text, entry.id]]))
+      continue
+    }
+    const later = sender?.get(entry.text)
+    if (later === undefined) continue
     skip.add(entry.id)
-    absorbed.set(later.id, entry.reason ?? 'the host would not send it as addressed')
-  })
+    if (!absorbed.has(later)) absorbed.set(later, entry.reason ?? 'the host would not send it as addressed')
+  }
 
   const rows: (
-    | { kind: 'signal'; entry: TeamSignal; entries?: readonly TeamSignal[] }
+    | { kind: 'signal'; entry: TeamSignal; entries?: TeamSignal[] }
     | { kind: 'notice'; entry: TeamNotice }
     | {
         kind: 'message'
@@ -248,6 +252,7 @@ export const readChannel = (
       }
   )[] = []
   let last: { key: string; at: number } | null = null
+  const signalIntents = new Set<number>()
 
   for (const entry of channel) {
     if (entry.kind === 'signal') {
@@ -258,9 +263,14 @@ export const readChannel = (
         previous?.kind === 'signal' && previous.entry.signal === 'added' && previous.entry.by.kind === 'flow' && !previous.entry.detail &&
         batch && previousBatch?.key === batch.key && batch.flow === entry.by.name && previousBatch.flow === previous.entry.by.name &&
         senderKey(entry.by) === senderKey(previous.entry.by) && dayOf(entry.at) === dayOf(previous.entry.at) && entry.at >= (previous.entries?.at(-1)?.at ?? previous.entry.at) &&
-        !(previous.entries ?? [previous.entry]).some(one => one.intent === entry.intent)) {
-        rows[rows.length - 1] = { ...previous, entries: [...(previous.entries ?? [previous.entry]), entry] }
-      } else rows.push({ kind: 'signal', entry })
+        !signalIntents.has(entry.intent)) {
+        previous.entries ??= [previous.entry]
+        previous.entries.push(entry)
+      } else {
+        rows.push({ kind: 'signal', entry })
+        signalIntents.clear()
+      }
+      signalIntents.add(entry.intent)
       // A signal between two messages ends the run: something happened in
       // between, so the next message introduces itself again.
       last = null
@@ -277,7 +287,9 @@ export const readChannel = (
     // behind another to the same member: a room of a hundred handed a page
     // each read as one wall of text, with no way to tell which member any of
     // it was for.
-    const key = `${senderKey(entry.from)}\u0000${entry.to ? `${entry.to.runtime}\u0000${entry.to.sessionId}` : 'everyone'}`
+    const targets = recipients.get(entry.id) ?? (entry.to ? [entry.to] : [])
+    const audienceKeys = [...new Set(targets.map(target => sessionKey(target.runtime, target.sessionId)))].sort()
+    const key = JSON.stringify([senderKey(entry.from), audienceKeys])
     // Only a delivered message joins a run. A grouped row has no header, and
     // the header is where a state is said — so anything that is not the
     // expected outcome introduces itself, every time, and carries its chip.
@@ -285,6 +297,8 @@ export const readChannel = (
       entry.state === 'delivered' &&
       last !== null &&
       last.key === key &&
+      dayOf(last.at) === dayOf(entry.at) &&
+      entry.at >= last.at &&
       entry.at - last.at < GROUP_WINDOW_MS
     const reason = absorbed.get(entry.id)
     const reached = fanout.get(entry.id)
@@ -301,17 +315,6 @@ export const readChannel = (
   return rows
 }
 
-/** The day said once, between the last of one day and the first of the next. */
-const DayDivider = ({ label }: { label: string }) => (
-  <div className="my-1 flex items-center" role="separator" aria-label={label}>
-    <Separator className="w-auto flex-1" />
-    <Chip tone="neutral" variant="outline" className="mx-2">
-      {label}
-    </Chip>
-    <Separator className="w-auto flex-1" />
-  </div>
-)
-
 /**
  * The channel, rendered.
  *
@@ -320,14 +323,16 @@ const DayDivider = ({ label }: { label: string }) => (
  * dividers live here, with the tests that pin them; what a row *looks* like
  * is `ChannelMessage`'s.
  */
-export const ChannelStream = ({
+export const ChannelStream = memo(function ChannelStream({
   entries,
   room,
   onTrouble: setTrouble,
   identify,
   onOpenCard,
   displayName,
+  rows: preparedRows,
 }: {
+  readonly rows?: ReturnType<typeof readChannel>
   readonly entries: readonly TeamEntry[]
   readonly room: string
   readonly onOpenCard?: (card: number) => void
@@ -344,18 +349,21 @@ export const ChannelStream = ({
    * is the failure the roster was centralised to prevent.
    */
   readonly identify?: (actor: TeamActor, node: ReactNode) => ReactNode
-}) => {
+}) {
   const store = useStore()
-  const snapshot = useSnapshot()
-  const batches = useMemo(() => channelSignalBatches(room, snapshot.flowExecutions.values()), [room, snapshot.flowExecutions])
-  const rows = useMemo(() => readChannel(entries, batches), [entries, batches])
-  const compactName = (actor: TeamActor): string => sanitizeText(displayName?.(actor) ?? actorName(actor, snapshot))
+  const runtimes = useSnapshotSelector(snapshot => snapshot.runtimes)
+  const brands = useMemo(() => new Map(runtimes.map(info => [info.id, brandForRuntime(info)])), [runtimes])
+  const account = useSnapshotSelector(snapshot => snapshot.harnessDeskAccount)
+  const teams = useSnapshotSelector(snapshot => snapshot.teams)
+  const executions = useSnapshotSelector(snapshot => snapshot.flowExecutions)
+  const rows = useMemo(() => preparedRows ?? readChannel(entries, channelSignalBatches(room, executions.values())), [preparedRows, entries, room, executions])
+  const compactName = (actor: TeamActor): string => sanitizeText(displayName?.(actor) ?? actorName(actor, runtimes))
   const recipientName = (target: NonNullable<TeamMessage['to']>): string => sanitizeText(displayName?.({ kind: 'agent', ...target }) ?? target.nickname ?? target.title)
   const audience = (entry: TeamMessage, targets?: readonly NonNullable<TeamMessage['to']>[]): { to: string; toTitle: string } => {
     if (!entry.to) return { to: 'Everyone', toTitle: 'Everyone in this Team' }
     if (!targets) return { to: recipientName(entry.to), toTitle: sanitizeText(entry.to.nickname ?? entry.to.title) }
     const sender = entry.from.kind === 'agent' ? sessionKey(entry.from.runtime, entry.from.sessionId) : null
-    const members = (snapshot.teams.get(room)?.members ?? []).filter(key => key !== sender)
+    const members = (teams.get(room)?.members ?? []).filter(key => key !== sender)
     const reached = new Set(targets.map(target => sessionKey(target.runtime, target.sessionId)))
     const everyone = members.length > 0 && reached.size === members.length && members.every(key => reached.has(key))
     if (!everyone && reached.size === 1) {
@@ -375,17 +383,18 @@ export const ChannelStream = ({
     const nodes: ReactNode[] = []
     let day: string | null = null
     for (const row of rows) {
-      if (dayOf(row.entry.at) !== day) {
+      const startsDay = dayOf(row.entry.at) !== day
+      if (startsDay) {
         day = dayOf(row.entry.at)
         nodes.push(
-          <DayDivider key={`day-${row.entry.at}`} label={dayLabel(row.entry.at)} />,
+          <ChannelDayDivider key={`day-${row.entry.at}`} label={dayLabel(row.entry.at)} />,
         )
       }
       nodes.push(
         row.kind === 'notice' ? (
           <ChannelNotice
             key={row.entry.id}
-            about={sanitizeText(actorName(row.entry.about, snapshot))}
+            about={sanitizeText(actorName(row.entry.about, runtimes))}
             cause={row.entry.cause}
             text={sanitizeText(row.entry.text)}
             at={timeOf(row.entry.at)}
@@ -394,7 +403,7 @@ export const ChannelStream = ({
           <ChannelSignal
             key={row.entry.id}
             by={compactName(row.entry.by)}
-            byTitle={sanitizeText(actorName(row.entry.by, snapshot))}
+            byTitle={sanitizeText(actorName(row.entry.by, runtimes))}
             said={row.entries ? <>added {row.entries.length} tasks · {row.entries.map((entry, index) => <span key={entry.id}>{index > 0 && ', '}{cardLink(entry)}</span>)}</> : <>{SIGNAL_WORD[row.entry.signal] ?? row.entry.signal} {cardLink(row.entry)}</>}
             detail={row.entry.detail ? sanitizeText(row.entry.detail) : undefined}
             at={row.entries && timeOf(row.entries.at(-1)!.at) !== timeOf(row.entry.at) ? `${timeOf(row.entry.at)}–${timeOf(row.entries.at(-1)!.at)}` : timeOf(row.entry.at)}
@@ -403,8 +412,9 @@ export const ChannelStream = ({
           <ChannelMessage
             key={row.entry.id}
             own={row.entry.from.kind === 'user'}
+            showOwnName={row.entry.from.kind === 'user' && Boolean(roomUserIdentity(row.entry.from)?.name)}
             from={compactName(row.entry.from)}
-            fromTitle={sanitizeText(actorName(row.entry.from, snapshot))}
+            fromTitle={sanitizeText(actorName(row.entry.from, runtimes))}
             at={timeOf(row.entry.at)}
             {...(identify
               ? { identify: (node: ReactNode) => identify(row.entry.from, node) }
@@ -416,9 +426,12 @@ export const ChannelStream = ({
                member got, slots and all — rather than the first member's copy. */
             body={<Markdown text={row.entry.batch ? row.entry.batch.template : row.entry.text} chat />}
             state={row.entry.state}
-            grouped={row.grouped}
-            {...(brandOf(row.entry.from, snapshot) ? { brand: brandOf(row.entry.from, snapshot) as Brand } : {})}
-            {...(row.entry.from.kind === 'user' ? { face: <PersonFace pictureDataUrl={snapshot.harnessDeskAccount?.status === 'signedIn' && snapshot.harnessDeskAccount.account?.id && roomUserIdentity(row.entry.from)?.accountId === snapshot.harnessDeskAccount.account?.id ? snapshot.harnessDeskAccount.account?.pictureDataUrl : null} /> } : {})}
+            grouped={row.grouped && !startsDay}
+            brand={row.entry.from.kind === 'agent' ? brands.get(row.entry.from.runtime) ?? undefined : undefined}
+            face={row.entry.from.kind === 'user' && (!row.grouped || startsDay) ? (
+              <PersonFace pictureDataUrl={account?.status === 'signedIn' && account.account?.id && roomUserIdentity(row.entry.from)?.accountId === account.account.id ? account.account.pictureDataUrl : null} />
+            ) : undefined}
+            roomPost={!row.entry.to}
             {...audience(row.entry, row.recipients)}
             {...(row.entry.reason ? { reason: row.entry.reason } : {})}
             {...(row.refusedFirst !== undefined ? { refusedFirst: row.refusedFirst } : {})}
@@ -449,14 +462,14 @@ export const ChannelStream = ({
   })()
 
   return <>{nodes}</>
-}
+})
 
 /**
  * Who wrote an entry, said for a person: "You", or the conversation's name
  * with its agent — and just the agent once when the conversation is
  * untitled, because "Alpha (Alpha)" says one thing twice.
  */
-const actorName = (actor: TeamActor, snapshot: AppSnapshot): string => {
+const actorName = (actor: TeamActor, runtimes: AppSnapshot['runtimes']): string => {
   if (actor.kind === 'user') return roomUserIdentity(actor)?.name ?? 'You'
   if (actor.kind === 'flow') return `The Flow ${actor.name}`
   /* Admission opened this while nobody was at the keyboard: the card is the
@@ -464,7 +477,7 @@ const actorName = (actor: TeamActor, snapshot: AppSnapshot): string => {
      to show in its own chat (#898). */
   if (actor.kind === 'trigger') return `The trigger ${actor.trigger}`
   const agent =
-    snapshot.runtimes.find((entry) => entry.id === actor.runtime)?.presentation.name ??
+    runtimes.find((entry) => entry.id === actor.runtime)?.presentation.name ??
     actor.runtime
   /* The room name first: it is the one that is always there and always
      distinct. Three untitled Cursor conversations fell through to the agent and
@@ -477,15 +490,4 @@ const actorName = (actor: TeamActor, snapshot: AppSnapshot): string => {
       : actor.nickname
   }
   return actor.title && actor.title !== agent ? `${actor.title} (${agent})` : agent
-}
-
-/**
- * The sender's mark, when the runtime has one. Presentation is the runtime's
- * to declare — this only asks which brand it declared, and renders nothing
- * of its own when the answer is none.
- */
-const brandOf = (actor: TeamActor, snapshot: AppSnapshot): Brand | null => {
-  if (actor.kind !== 'agent') return null
-  const runtime = snapshot.runtimes.find((entry) => entry.id === actor.runtime)
-  return runtime ? brandForRuntime(runtime) : null
 }

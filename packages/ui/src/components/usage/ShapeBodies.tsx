@@ -194,7 +194,7 @@ export const BalanceBody = ({
         </>
       )}
       {history && history.points.length >= 2 ? (
-        <ChartFrame aria-label="Balance history">
+        <ChartFrame surface="plain" aria-label="Balance history">
           <ChartCard>
             <DayColumns
               buckets={historyBuckets}

@@ -807,6 +807,11 @@ export const TEAM_START_POLICIES = {
     "summary": "Three specialists read a change; none can edit it.",
     "inputs": [
       {
+        "id": "focus",
+        "label": "Review brief",
+        "default": "Report findings against the reviewed change."
+      },
+      {
         "id": "head",
         "label": "Commit to review",
         "default": "the uncommitted work in this checkout"
@@ -857,7 +862,7 @@ export const TEAM_START_POLICIES = {
     "seed": {
       "role": "specialists",
       "title": "Review {{head}}",
-      "detail": "Compare it with {{base}}. Pull request: {{pr}}. Read only: report what you find, and change nothing."
+      "detail": "Compare it with {{base}}. Pull request: {{pr}}. Read only: report what you find, and change nothing.\n\n{{focus}}"
     },
     "messaging": "board-only",
     "wait": 240,

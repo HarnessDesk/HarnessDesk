@@ -44,7 +44,7 @@ export const applyEditorModeFrameActions = async (page: Page, id: string) => {
   } else {
     await expect(main.locator('.cm-content')).toContainText('retryPayment')
     if (id === 'editor-changes') await expect(main.locator('.cm-deletedChunk')).toBeVisible()
-    if (id === 'editor-ask') await expect(page.getByRole('button', { name: 'Ask in chat ⌘L', exact: true })).toBeVisible()
+    if (id === 'editor-ask') await expect(page.getByRole('button', { name: 'Quote in message ⌘L', exact: true })).toBeVisible()
     if (id === 'editor-conflict') {
       await expect(main.getByText('auth.ts changed on disk while you had unsaved edits.', { exact: true })).toBeVisible()
       for (const name of ['Compare', 'Reload', 'Keep mine']) await expect(main.getByRole('button', { name, exact: true })).toBeVisible()

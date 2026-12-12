@@ -35,7 +35,7 @@ afterEach(() => {
 })
 
 const rig = (
-  over: { workspace?: unknown } = {},
+  over: { workspace?: unknown; agentsStale?: boolean; agentsProject?: string | null } = {},
   agents: readonly AgentEntry[] = [],
   plans: ReadonlyMap<string, SeatPlan> = new Map(),
 ) => {
@@ -44,6 +44,8 @@ const rig = (
     ...emptySnapshot(),
     status: 'open',
     workspace: open,
+    agentsProject: over.agentsProject === undefined ? (open as { path: string } | null)?.path ?? null : over.agentsProject,
+    agentsStale: over.agentsStale ?? false,
     workspaces: open ? [open] : [],
     agents,
     agentPlans: plans,
@@ -194,8 +196,11 @@ it('opens on the Session row focused, selected, and starts a plain draft on Ente
   expect(onClose).toHaveBeenCalled()
 })
 
-it('the primary label follows the chosen kind, and Goal opens Goal creation under the open project', async () => {
-  const { store } = rig()
+it.each([
+  { path: '/repo', name: 'repo', lastOpenedAt: 1 },
+  { path: '/selected', name: 'selected', lastOpenedAt: 1, realPath: '/repo/package', folderIdentity: 'original' },
+])('Goal opens Team creation under the selected project ($path)', async workspace => {
+  const { store } = rig({ workspace })
   const onClose = render(store)
 
   act(() => kindRow('Goal').click())
@@ -210,7 +215,10 @@ it('the primary label follows the chosen kind, and Goal opens Goal creation unde
   act(() => button('Start Team').click())
   await act(async () => {})
 
-  expect(store.startTeam).toHaveBeenCalledExactlyOnceWith({ root: '/repo', sentence: 'Ship the release', checkout: 'shared' })
+  expect(store.startTeam).toHaveBeenCalledExactlyOnceWith({
+    root: workspace.realPath ?? workspace.path, sentence: 'Ship the release', checkout: 'shared',
+    ...(workspace.realPath ? { expectedFolder: { path: workspace.realPath, identity: workspace.folderIdentity } } : {}),
+  })
   expect(store.createGoal).not.toHaveBeenCalled()
   expect(store.openGoal).toHaveBeenCalledWith('g1')
   expect(store.newDraft).not.toHaveBeenCalled()
@@ -261,9 +269,21 @@ it('lists every in-force Agent under "Run as", and starting one runs the session
   expect(document.body.textContent).toContain('It would sit on Claude.')
 
   act(() => button('Start').click())
-  expect(store.startAsAgent).toHaveBeenCalledWith('code-reviewer')
+  expect(store.startAsAgent).toHaveBeenCalledWith(expect.objectContaining({ id: 'code-reviewer' }))
   expect(store.newDraft).not.toHaveBeenCalled()
   expect(onClose).toHaveBeenCalled()
+})
+
+it('keeps a selected retained Agent from starting by click or Enter while a plain draft is available', () => {
+  const { store } = rig({ agentsStale: true }, [reviewer('judge', 'Judge')], PLANS)
+  const onClose = render(store)
+  choose(runAsSelect(), 'judge')
+  expect(button('Start').disabled).toBe(true)
+  act(() => { kindRow('Session').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })) })
+  expect(store.startAsAgent).not.toHaveBeenCalled()
+  expect(onClose).not.toHaveBeenCalled()
+  choose(runAsSelect(), '')
+  expect(button('Start').disabled).toBe(false)
 })
 
 it('opens with the requested starting kind selected and describes the work in plain words', () => {
@@ -291,7 +311,7 @@ it('a refused Agent stays choosable, is marked in the list, says why once under 
   expect(document.body.textContent?.split('Cursor is signed out').length).toBe(2)
 
   act(() => button('Start').click())
-  expect(store.startAsAgent).toHaveBeenCalledWith('judge')
+  expect(store.startAsAgent).toHaveBeenCalledWith(expect.objectContaining({ id: 'judge' }))
 })
 
 it('"Run as" stays off the page when no Agent is in force', () => {
@@ -339,18 +359,79 @@ it('Enter with Agents listed still starts a plain session while Default runtime 
   expect(store.startAsAgent).not.toHaveBeenCalled()
 })
 
-it('an Agent that leaves the roster is not started behind the dialog\'s back', () => {
+it('can explicitly choose an Agent whose ID is plain', () => {
+  const agent = reviewer('plain', 'Plain reviewer')
+  const { store } = rig({}, [agent])
+  render(store)
+  choose(runAsSelect(), agent.id)
+  act(() => button('Start').click())
+  expect(store.startAsAgent).toHaveBeenCalledWith(agent)
+  expect(store.newDraft).not.toHaveBeenCalled()
+})
+
+it.each(['replacement', 'removed', 'removed with an empty roster'] as const)('waits for an explicit Run as choice after a selected definition is %s', (change) => {
   const agent = reviewer('code-reviewer', 'Code reviewer')
   const first = rig({}, [agent, reviewer('judge', 'Judge')], PLANS)
   render(first.store)
   choose(runAsSelect(), 'code-reviewer')
 
-  const later = rig({}, [reviewer('judge', 'Judge')], PLANS)
-  render(later.store)
-  expect(runAsSelect().value).toBe('plain')
+  const replacement = { ...reviewer(agent.id, 'New reviewer'), digest: 'changed' }
+  const later = rig({}, change === 'replacement' ? [replacement] : change === 'removed' ? [reviewer('judge', 'Judge')] : [], PLANS)
+  const closed = render(later.store)
+  expect(button('Start').disabled).toBe(true)
+  expect(runAsSelect().selectedOptions[0]?.disabled).toBe(true)
+  expect(document.body.textContent).toMatch(/choose.*again/i)
+  act(() => kindRow('Session').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
   act(() => button('Start').click())
   expect(later.store.startAsAgent).not.toHaveBeenCalled()
-  expect(later.store.newDraft).toHaveBeenCalledTimes(1)
+  expect(later.store.newDraft).not.toHaveBeenCalled()
+  expect(closed).not.toHaveBeenCalled()
+  const select = runAsSelect()
+  choose(select, change === 'replacement' ? agent.id : [...select.options].find(option => option.textContent === 'Default runtime')!.value)
+  expect(button('Start').disabled).toBe(false)
+  act(() => button('Start').click())
+  if (change === 'replacement') expect(later.store.startAsAgent).toHaveBeenCalledExactlyOnceWith(replacement)
+  else expect(later.store.newDraft).toHaveBeenCalledOnce()
+})
+
+it('keeps an explicit selection across an identical reread and rechecks it when the folder changes', () => {
+  const agent = reviewer('judge', 'Judge')
+  const first = rig({}, [agent], PLANS)
+  render(first.store)
+  choose(runAsSelect(), agent.id)
+  render(rig({}, [{ ...agent }], PLANS).store)
+  expect(runAsSelect().value).toBe(agent.id)
+  expect(button('Start').disabled).toBe(false)
+  render(rig({ workspace: { name: 'other', path: '/other' } }, [{ ...agent }], PLANS).store)
+  expect(button('Start').disabled).toBe(true)
+  choose(runAsSelect(), agent.id)
+  expect(button('Start').disabled).toBe(false)
+})
+
+it('blocks a retained Run as before the new folder sets the stale flag', () => {
+  const agent = reviewer('judge', 'Judge')
+  const first = rig({}, [agent], PLANS)
+  render(first.store)
+  choose(runAsSelect(), agent.id)
+  const pending = rig({ workspace: { path: '/other', name: 'other' }, agentsProject: '/repo', agentsStale: false }, [agent], PLANS)
+  const closed = render(pending.store)
+  expect(button('Start').disabled).toBe(true)
+  expect(document.body.textContent).toContain('Waiting for the current folder')
+  act(() => kindRow('Session').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
+  expect(closed).not.toHaveBeenCalled()
+  expect(pending.store.newDraft).not.toHaveBeenCalled()
+  expect(pending.store.startAsAgent).not.toHaveBeenCalled()
+})
+
+it('keeps waiting for a choice if a removed Agent reappears with the original digest', () => {
+  const agent = reviewer('judge', 'Judge')
+  render(rig({}, [agent]).store)
+  choose(runAsSelect(), agent.id)
+  render(rig({}, []).store)
+  render(rig({}, [agent]).store)
+  expect(button('Start').disabled).toBe(true)
+  choose(runAsSelect(), agent.id)
+  expect(button('Start').disabled).toBe(false)
 })
 
 it('an Agent whose seat check has not come back says what it does, never "undefined"', () => {

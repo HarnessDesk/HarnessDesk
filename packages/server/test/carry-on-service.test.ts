@@ -486,10 +486,10 @@ test('after a restart left a switch unconfirmed, its target is off the card and 
   const dir = await mkdtemp(join(tmpdir(), 'harnessdesk-carry-on-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   const r = await rig(t, { dir })
-  const hung = r.reopen({ send: () => new Promise(() => {}) })
+  const entered = deferred()
+  const hung = r.reopen({ send: () => { entered.resolve(); return new Promise(() => {}) } })
   void hung.ended('codex', 's1', LIMIT)
-  await until(() => r.calls.includes('resume codex-2 s1'), 'the switch to reach its send')
-  await new Promise(resolve => setTimeout(resolve, 20))
+  await entered.promise
   hung.close()
 
   const after = await rig(t, { dir, available: ['codex', 'codex-2'] })

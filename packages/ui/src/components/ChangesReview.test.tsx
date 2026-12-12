@@ -2,6 +2,8 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { runtimeId, sessionId, sessionKey, type Session } from '@harnessdesk/protocol'
+
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
 import { ChangesReview } from './ChangesReview'
@@ -67,10 +69,12 @@ const answer = async (method: string): Promise<unknown> => {
 }
 const request = vi.fn(answer)
 
-const mount = (selectWork: () => boolean, active = true, reviewRoot = "/w"): void => {
+const mount = (selectWork: () => boolean, active = true, reviewRoot = "/w", sessionCwd?: string): void => {
+  const key = sessionKey(runtimeId('agent'), sessionId('chat'))
   const snapshot: AppSnapshot = {
     ...emptySnapshot(),
     workspace: { path: '/w', name: 'w' } as AppSnapshot['workspace'],
+    ...(sessionCwd ? { activeSessionKey: key, sessions: new Map([[key, { id: sessionId('chat'), runtime: runtimeId('agent'), cwd: sessionCwd, turns: [] } as unknown as Session]]) } : {}),
   }
   const store = {
     subscribe: () => () => {},
@@ -104,6 +108,20 @@ const flush = async (): Promise<void> => {
 }
 
 describe('the review workspace', () => {
+  it('offers line notes only for a diff of the conversation\u2019s own checkout', async () => {
+    const offered = async (cwd: string, reviewRoot: string): Promise<boolean> => {
+      mount(() => true, true, reviewRoot, cwd)
+      await flush()
+      act(() => { container.querySelector<HTMLButtonElement>('button[aria-label^="Quote"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+      const found = [...container.querySelectorAll('button')].some(button => button.textContent === 'Add note…')
+      act(() => root.render(null))
+      return found
+    }
+    expect(await offered('/w', '/w')).toBe(true)
+    expect(await offered('/w/sub', '/w')).toBe(true)
+    expect(await offered('/elsewhere', '/w')).toBe(false)
+  })
+
   it('replaces the filter, view tabs and file index when the tree has no changes', async () => {
     request.mockImplementation(async (method: string) => method === 'git/status'
       ? { ...STATUS, files: [] }
@@ -117,6 +135,45 @@ describe('the review workspace', () => {
       expect(container.querySelector('[role="tab"]')).toBeNull()
       expect(container.querySelector('[data-slot="summary-list"]')).toBeNull()
       expect(container.querySelector('[data-slot="review-index"]')).toBeNull()
+    } finally { request.mockImplementation(answer) }
+  })
+
+  it('shows what the conversation committed on its branch when the tree is clean', async () => {
+    // Blind test round 3, G4: the agent committed its edit and the review page said "No changes yet".
+    const base = 'a'.repeat(40)
+    const head = 'b'.repeat(40)
+    request.mockImplementation(async (method: string) => {
+      if (method === 'git/status') return { ...STATUS, headSha: head, files: [] }
+      if (method === 'session/reviewBase') return { sha: base, source: 'recorded' }
+      if (method === 'git/isAncestor') return { ancestor: true }
+      if (method === 'git/diffRange') return { diff: 'diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -1 +1 @@\n-# Old\n+# New' }
+      return { diff: '' }
+    })
+    try {
+      mount(() => true, true, '/w', '/w')
+      await flush()
+      await flush()
+      expect(container.textContent).not.toContain('No changes yet')
+      expect(container.textContent).toContain('Committed since this conversation started')
+      expect(container.textContent).toContain('README.md')
+      expect(request).toHaveBeenCalledWith('git/diffRange', { root: '/w', from: base, to: head })
+    } finally { request.mockImplementation(answer) }
+  })
+
+  it('says it could not read the committed changes instead of "No changes yet" when the diff fails', async () => {
+    request.mockImplementation(async (method: string) => {
+      if (method === 'git/status') return { ...STATUS, headSha: 'b'.repeat(40), files: [] }
+      if (method === 'session/reviewBase') return { sha: 'a'.repeat(40), source: 'recorded' }
+      if (method === 'git/isAncestor') return { ancestor: true }
+      if (method === 'git/diffRange') throw new Error('Could not diff: object not found')
+      return { diff: '' }
+    })
+    try {
+      mount(() => true, true, '/w', '/w')
+      await flush()
+      await flush()
+      expect(container.textContent).toContain('Could not read the committed changes.')
+      expect(container.textContent).not.toContain('No changes yet')
     } finally { request.mockImplementation(answer) }
   })
 
@@ -472,4 +529,55 @@ describe('which view a file is in (#180)', () => {
       expect(scrolled).toEqual([])
     })
   })
+})
+
+// Blind test round 9, G4: the agent amended its commit, and the review went on
+// showing the first commit's line. An amend moves HEAD and nothing else, and a
+// window that is not in front never polls, so the end of the conversation's
+// turn is what has to read the tree again.
+it('follows an amended commit when the conversation’s turn ends', async () => {
+  const key = sessionKey(runtimeId('agent'), sessionId('chat'))
+  const base = 'a'.repeat(40), first = 'b'.repeat(40), amended = 'c'.repeat(40)
+  const diffTo = (title: string) => `diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -1 +1 @@\n-# Old\n+# ${title}`
+  let head = first
+  const turn = (id: string, status: string) => ({ id, status, items: [] })
+  let session = { id: sessionId('chat'), runtime: runtimeId('agent'), cwd: '/w', status: { type: 'idle' }, turns: [turn('t1', 'completed')] } as unknown as Session
+  let snapshot: AppSnapshot = { ...emptySnapshot(), workspace: { path: '/w', name: 'w' } as AppSnapshot['workspace'], activeSessionKey: key, sessions: new Map([[key, session]]) }
+  const listeners = new Set<() => void>()
+  const publish = (next: Partial<Session>): void => {
+    session = { ...session, ...next } as Session
+    snapshot = { ...snapshot, sessions: new Map([[key, session]]) }
+    listeners.forEach(one => one())
+  }
+  const ask = vi.fn(async (method: string, params: Record<string, unknown>) => {
+    if (method === 'git/status') return { ...STATUS, headSha: head, files: [] }
+    if (method === 'session/reviewBase') return { sha: base, source: 'recorded' }
+    if (method === 'git/isAncestor') return { ancestor: true }
+    if (method === 'git/diffRange') return { diff: diffTo(params.to === amended ? 'New - beta' : 'New — beta') }
+    return { diff: '' }
+  })
+  const store = {
+    subscribe: (fn: () => void) => { listeners.add(fn); return () => listeners.delete(fn) },
+    getSnapshot: () => snapshot, transport: { request: ask }, openFile: vi.fn(), notice: vi.fn(), selectWork: () => true, focusView: vi.fn(),
+  } as unknown as AppStore
+  await act(async () => {
+    root.render(
+      <StoreProvider store={store}>
+        <TopBarProvider>
+          <DestinationPageScope owner="destination:changes-review" active>
+            <ChangesReview root="/w" returnTo={{ kind: 'conversation', session: key }} />
+          </DestinationPageScope>
+        </TopBarProvider>
+      </StoreProvider>,
+    )
+  })
+  await flush(); await flush()
+  expect(container.textContent).toContain('New — beta')
+  await act(async () => publish({ status: { type: 'active' }, turns: [turn('t1', 'completed'), turn('t2', 'inProgress')] } as unknown as Partial<Session>))
+  await flush()
+  head = amended
+  await act(async () => publish({ status: { type: 'idle' }, turns: [turn('t1', 'completed'), turn('t2', 'completed')] } as unknown as Partial<Session>))
+  await flush(); await flush()
+  expect(container.textContent).toContain('New - beta')
+  expect(container.textContent).not.toContain('New — beta')
 })

@@ -24,6 +24,7 @@ export type HeatLevel = 0 | 1 | 2 | 3 | 4
 
 /** One agent's share of one day. */
 export interface HeatPart {
+  readonly priceGap?: 'unpriced' | 'unknown'
   readonly runtime: RuntimeId
   readonly tokens: number
   readonly cost: number
@@ -34,12 +35,7 @@ export interface HeatCell {
   readonly day: number
   readonly tokens: number
   readonly cost: number
-  /**
-   * False for a day before the ledger holds any data at all — see
-   * `earliestScannedDay`. A scanned day with nothing spent is a *zero*, drawn
-   * as an empty cell; an unscanned one is drawn hatched, because a blank cell
-   * cannot tell a reader which of those two it is looking at.
-   */
+  /** The ledger has positive evidence for this local date. */
   readonly scanned: boolean
   /** Every agent that spent something this day, most first. */
   readonly parts: readonly HeatPart[]
@@ -85,23 +81,15 @@ export const mondayOnOrBefore = (day: number): number => {
   return addDays(day, -sinceMonday)
 }
 
-/** The earliest day the ledger has any row for, or null when it has none. */
-export const earliestScannedDay = (ledger: LedgerReport | null): number | null => {
-  if (!ledger || ledger.daily.length === 0) return null
-  return ledger.daily.reduce((min, entry) => Math.min(min, entry.day), Number.POSITIVE_INFINITY)
-}
-
 const metricValue = (cell: Pick<HeatCell, 'tokens' | 'cost'>, metric: HeatMetric): number =>
   metric === 'tokens' ? cell.tokens : cell.cost
 
-/**
- * A day whose tokens were spent but whose cost reads as nothing — not because
- * nothing was spent, but because nothing in the window has a public price.
- * `LedgerDay` carries no per-day price flag, so this is the same honest
- * approximation the band's note documents: real usage with no cost attached
- * is a model the ledger cannot price, not a free day.
- */
-export const isUnpricedCost = (cell: HeatCell): boolean => cell.scanned && cell.tokens > 0 && cell.cost <= 0
+/** Daily rows have no price flag. A wholly unpriced report establishes the
+ * reason; a zero-cost row in a mixed report has an unknown price basis. */
+export const hasPriceGap = (cell: HeatCell): boolean => cell.parts.some(part => part.priceGap !== undefined)
+
+const priceGapLabel = (cell: HeatCell): string =>
+  cell.parts.some(part => part.priceGap === 'unknown') ? 'price unknown' : 'unpriced'
 
 /** Every calendar day from `startDay` to `endDay` inclusive, aggregated from the ledger. */
 export const buildDayRange = (
@@ -111,7 +99,8 @@ export const buildDayRange = (
   now: number,
 ): readonly HeatCell[] => {
   const today = localMidnight(now)
-  const earliest = earliestScannedDay(ledger)
+  const recorded = new Set(ledger?.coverage.coveredDays)
+  const priceGap = ledger?.totalCost === null ? 'unpriced' : (ledger?.coverage.unpriced ?? 0) > 0 ? 'unknown' : undefined
   const byDay = new Map<number, Map<string, HeatPart>>()
   for (const entry of ledger?.daily ?? []) {
     const bucket = byDay.get(entry.day) ?? new Map<string, HeatPart>()
@@ -119,6 +108,7 @@ export const buildDayRange = (
     const existing = bucket.get(key)
     bucket.set(key, {
       runtime: entry.runtime,
+      priceGap: existing?.priceGap ?? (entry.cost <= 0 && (entry.tokens > 0 || (entry.requests ?? 0) > 0) ? priceGap : undefined),
       tokens: (existing?.tokens ?? 0) + entry.tokens,
       cost: (existing?.cost ?? 0) + entry.cost,
     })
@@ -133,7 +123,7 @@ export const buildDayRange = (
       day,
       tokens: parts.reduce((sum, part) => sum + part.tokens, 0),
       cost: parts.reduce((sum, part) => sum + part.cost, 0),
-      scanned: earliest !== null && day >= earliest,
+      scanned: bucket !== undefined || recorded.has(day),
       parts,
       future: day > today,
     })
@@ -148,31 +138,23 @@ export const buildRecentDays = (ledger: LedgerReport | null, now: number, spanDa
 }
 
 export interface YearGrid {
-  /** 53 columns, Monday first, 7 rows each. A cell outside the range is null. */
+  /** One column per week, Monday first. A cell outside the range is null. */
   readonly weeks: readonly (readonly (HeatCell | null)[])[]
   /** Where a month's label sits, keyed by the week (column) index. */
   readonly monthLabels: readonly { readonly week: number; readonly label: string }[]
 }
 
-const WEEKS_IN_YEAR_GRID = 53
-
-/**
- * The year view's grid: 53 weeks by 7 days, Monday first, ending on the
- * Sunday of the week that holds `now`. Days after `now` in that last week are
- * padding slots — the grid stays a rectangle — but come back `null`, as do
- * leading slots outside the 365-day query. The primitive draws neither.
- */
-export const buildYearGrid = (ledger: LedgerReport | null, now: number): YearGrid => {
+/** Whole Monday-first weeks framing exactly spanDays local dates through today. */
+export const buildCalendarGrid = (ledger: LedgerReport | null, now: number, spanDays: number): YearGrid => {
   const today = localMidnight(now)
-  const endMonday = mondayOnOrBefore(today)
-  const endSunday = addDays(endMonday, 6)
-  const startMonday = addDays(endMonday, -(7 * (WEEKS_IN_YEAR_GRID - 1)))
-  const firstDay = addDays(today, -364)
+  const firstDay = addDays(today, 1 - spanDays)
+  const startMonday = mondayOnOrBefore(firstDay)
+  const endSunday = addDays(mondayOnOrBefore(today), 6)
   const cells = buildDayRange(ledger, startMonday, endSunday, now)
 
   const weeks: (HeatCell | null)[][] = []
-  for (let week = 0; week < WEEKS_IN_YEAR_GRID; week += 1) {
-    const slice = cells.slice(week * 7, week * 7 + 7)
+  for (let offset = 0; offset < cells.length; offset += 7) {
+    const slice = cells.slice(offset, offset + 7)
     weeks.push(slice.map((cell) => (cell.future || cell.day < firstDay ? null : cell)))
   }
 
@@ -197,6 +179,8 @@ export const buildYearGrid = (ledger: LedgerReport | null, now: number): YearGri
 
   return { weeks, monthLabels }
 }
+
+export const buildYearGrid = (ledger: LedgerReport | null, now: number): YearGrid => buildCalendarGrid(ledger, now, 365)
 
 export interface AgentRow {
   readonly runtime: RuntimeId
@@ -255,12 +239,13 @@ export const hourSlotLabel = (weekday: number, hour: number): string => {
 export const toHourGridCell = (cell: HourCell, levelOf: (value: number) => HeatLevel): HeatGridCell => {
   const title = hourSlotLabel(cell.weekday, cell.hour)
   const calls = `${cell.requests.toLocaleString()} ${cell.requests === 1 ? 'call' : 'calls'}`
-  const figures = `${formatTokens(cell.tokens)} tokens · ${calls}`
+  const figures = `${cell.tokens.toLocaleString(undefined, { maximumFractionDigits: 0 })} tokens · ${calls}`
   return {
     key: `${cell.weekday}:${cell.hour}`,
     level: cell.value > 0 ? levelOf(cell.value) : 0,
     state: cell.value > 0 ? 'filled' : 'empty',
     ariaLabel: `${title}: ${figures}`,
+    reading: { label: title, value: figures, order: cell.weekday * 24 + cell.hour },
     tooltip: { title, footer: { label: 'Total', value: figures } },
   }
 }
@@ -285,6 +270,7 @@ export const buildAgentRows = (cells: readonly HeatCell[], metric: HeatMetric): 
         const part = cell.parts.find((entry) => entry.runtime === runtime)
         return {
           ...cell,
+          scanned: part !== undefined,
           tokens: part?.tokens ?? 0,
           cost: part?.cost ?? 0,
           parts: part ? [part] : [],
@@ -451,14 +437,12 @@ export const dayLabelLong = (day: number): string =>
  * needs its own check ahead of it or it reads as a free day (review #990,
  * item 6).
  */
-export const cellLabel = (cell: HeatCell, metric: HeatMetric, currency = 'USD'): string => {
-  if (!cell.scanned) return `${dayLabelLong(cell.day)}: no record yet`
-  const unpriced = isUnpricedCost(cell)
-  if (metric === 'cost' && unpriced) return `${dayLabelLong(cell.day)}: usage recorded, unpriced`
-  const value = metricValue(cell, metric)
-  if (value <= 0) return `${dayLabelLong(cell.day)}: nothing`
-  const costPart = unpriced ? 'unpriced' : (formatMoney(cell.cost, currency) ?? 'unpriced')
-  return `${dayLabelLong(cell.day)}: ${formatTokens(cell.tokens)} tokens, ${costPart}`
+const dailyReading = (cell: HeatCell, currency: string): string => {
+  if (!cell.scanned) return 'No record yet'
+  const gap = hasPriceGap(cell)
+  const amount = `${cell.cost.toLocaleString(undefined, { maximumFractionDigits: 12 })} ${currency}`
+  const cost = gap && cell.cost <= 0 ? priceGapLabel(cell) : gap ? `${amount} · some prices unknown` : amount
+  return `${cell.tokens.toLocaleString(undefined, { maximumFractionDigits: 0 })} tokens · ${cost}`
 }
 
 export interface ToGridCellOptions {
@@ -470,6 +454,7 @@ export interface ToGridCellOptions {
    * same day would otherwise collide in the grid's sr-only list.
    */
   readonly rowKey?: string
+  readonly rowName?: string
   /** Today's own local-midnight key, so the grid can ring today's cell. */
   readonly today?: number
   /**
@@ -496,9 +481,11 @@ export const toGridCell = (
 ): HeatGridCell => {
   const { currency = 'USD', rowKey = '', today, nameOf } = options
   const value = metricValue(cell, metric)
-  const unpriced = isUnpricedCost(cell)
+  const unpriced = hasPriceGap(cell) && cell.cost <= 0
   const notScanned = !cell.scanned || (metric === 'cost' && unpriced)
-  const label = cellLabel(cell, metric, currency)
+  const title = [options.rowName, dayLabelLong(cell.day)].filter(Boolean).join(' · ')
+  const reading = dailyReading(cell, currency)
+  const label = `${title}: ${reading}`
 
   let tooltip: HeatGridTooltip | undefined
   if (nameOf && cell.scanned && !notScanned && value > 0) {
@@ -510,24 +497,25 @@ export const toGridCell = (
       rows: top.map((part) => ({
         key: String(part.runtime),
         label: nameOf(part.runtime),
-        value: metric === 'tokens' ? formatTokens(part.tokens) : (formatMoney(part.cost, currency) ?? 'unpriced'),
+        value: metric === 'tokens' ? formatTokens(part.tokens) : part.priceGap && part.cost <= 0 ? (part.priceGap === 'unknown' ? 'price unknown' : 'unpriced') : (formatMoney(part.cost, currency) ?? '—'),
       })),
       more: rest > 0 ? rest : undefined,
       footer: {
         label: 'Total',
-        value: `${formatTokens(cell.tokens)} tokens · ${unpriced ? 'unpriced' : (formatMoney(cell.cost, currency) ?? '—')}`,
+        value: reading,
       },
     }
   } else if (notScanned) {
-    tooltip = { title: dayLabelLong(cell.day), note: label.split(': ')[1] ?? label }
+    tooltip = { title, note: reading }
   }
 
   return {
     key: rowKey ? `${rowKey}:${cell.day}` : String(cell.day),
     level: notScanned ? 0 : levelOf(value),
-    state: notScanned ? 'not-scanned' : value > 0 ? 'filled' : 'empty',
+    state: !cell.scanned ? 'not-scanned' : metric === 'cost' && unpriced ? 'unpriced' : value > 0 ? 'filled' : 'empty',
     today: today !== undefined && cell.day === today,
     ariaLabel: label,
+    reading: { label: title, value: reading, order: -cell.day },
     tooltip,
   }
 }

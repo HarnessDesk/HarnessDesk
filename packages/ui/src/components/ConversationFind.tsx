@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 
 import { FindBar } from '../design'
-import { FIND_EVENT, findRanges, takeFindFor } from '../lib/transcript-find'
+import { FIND_EVENT, findRanges, takeFindRequestFor, type FindRequest } from '../lib/transcript-find'
 
 interface FindState {
   readonly query: string
@@ -53,19 +53,23 @@ const selectedWords = (within: Element | null): string => {
  * through `query` so one holding a match is open to be read. Moving to a match
  * is the only thing that scrolls.
  */
-export const useTranscriptFind = ({ content, scroll, sessionKey, active, release }: {
+export const useTranscriptFind = ({ content, scroll, sessionKey, segmentKeys, active, release }: {
   /** The element whose text is searched. */
   readonly content: RefObject<HTMLElement | null>
   /** The scroller that carries it. */
   readonly scroll: RefObject<HTMLElement | null>
   /** This conversation, which a search hit may ask to look for its words. */
   readonly sessionKey: string | null
+  readonly segmentKeys?: readonly string[]
   /** Whether this conversation is the one the keyboard is in. */
   readonly active: () => boolean
   /** Stops the transcript following its end, so the match stays put. */
   readonly release: () => void
 }) => {
   const [find, setFind] = useState<FindState | null>(null)
+  const [destination, setDestination] = useState<string | null>(null)
+  // A stable dependency even when a fresh lineage object arrives on each read.
+  const keys = JSON.stringify(segmentKeys ?? (sessionKey ? [sessionKey] : []))
   const box = useRef<HTMLInputElement>(null)
   const owner = useRef({}).current
   const ranges = useRef<readonly Range[]>([])
@@ -75,6 +79,7 @@ export const useTranscriptFind = ({ content, scroll, sessionKey, active, release
   // A match to scroll to once there is one: a search hit opens the
   // conversation before its transcript has finished loading.
   const owed = useRef(false)
+  const owedSegment = useRef<string | null>(null)
   const open = find !== null
   const query = find?.query ?? ''
 
@@ -92,10 +97,13 @@ export const useTranscriptFind = ({ content, scroll, sessionKey, active, release
     const root = content.current
     const found = current && root ? findRanges(root, current.query) : []
     ranges.current = found
-    const index = found.length === 0 ? 0 : Math.min(moveTo ?? current?.index ?? 0, found.length - 1)
+    const destinationIndex = owedSegment.current === null ? -1 : found.findIndex(range =>
+      range.startContainer.parentElement?.closest('[data-conversation-segment]')?.getAttribute('data-conversation-segment') === owedSegment.current)
+    const index = destinationIndex >= 0 ? destinationIndex : found.length === 0 ? 0 : Math.min(moveTo ?? current?.index ?? 0, found.length - 1)
     paint(owner, found, index)
-    if (found.length > 0 && (moveTo !== undefined || owed.current)) {
+    if (found.length > 0 && (moveTo !== undefined || owed.current) && (owedSegment.current === null || destinationIndex >= 0)) {
       owed.current = false
+      owedSegment.current = null
       reveal(found[index])
     }
     setFind(was => was && (was.total !== found.length || was.index !== index) ? { ...was, total: found.length, index } : was)
@@ -105,7 +113,7 @@ export const useTranscriptFind = ({ content, scroll, sessionKey, active, release
   useLayoutEffect(() => {
     if (!open) { ranges.current = []; paint(owner, [], 0); return }
     refresh(0)
-  }, [open, query, refresh, owner])
+  }, [open, query, destination, refresh, owner])
 
   useEffect(() => {
     const root = content.current
@@ -122,30 +130,44 @@ export const useTranscriptFind = ({ content, scroll, sessionKey, active, release
   useEffect(() => () => paint(owner, [], 0), [owner])
 
   useEffect(() => {
+    const accepts: string[] = JSON.parse(keys)
     const onFind = (event: Event): void => {
-      const asked = (event as CustomEvent<{ key?: string; query?: string } | null>).detail
+      const asked = (event as CustomEvent<FindRequest | null>).detail
       if (asked?.key) {
-        if (asked.key !== sessionKey) return
-        takeFindFor(asked.key)
+        if ((asked.pane && asked.pane !== sessionKey) || !accepts.includes(asked.key)) return
+        takeFindRequestFor(accepts, sessionKey)
         owed.current = true
+        owedSegment.current = asked.key === sessionKey ? null : asked.key
+        setDestination(owedSegment.current)
         setFind({ query: asked.query ?? '', index: 0, total: 0 })
         return
       }
       if (!active()) return
+      owedSegment.current = null
       const starting = selectedWords(scroll.current)
       setFind(was => was ? (starting ? { query: starting, index: 0, total: 0 } : was) : { query: starting, index: 0, total: 0 })
       setFocusTick(tick => tick + 1)
     }
     window.addEventListener(FIND_EVENT, onFind)
     return () => window.removeEventListener(FIND_EVENT, onFind)
-  }, [active, scroll, sessionKey])
+  }, [active, scroll, sessionKey, keys])
 
   // The request that came before this conversation was on screen.
   useEffect(() => {
-    const query = takeFindFor(sessionKey)
-    owed.current = query !== null
-    setFind(query === null ? null : { query, index: 0, total: 0 })
+    owed.current = false
+    owedSegment.current = null
+    setDestination(null)
+    setFind(null)
   }, [sessionKey])
+
+  useEffect(() => {
+    const request = takeFindRequestFor(JSON.parse(keys), sessionKey)
+    if (!request) return
+    owed.current = true
+    owedSegment.current = request.key === sessionKey ? null : request.key
+    setDestination(owedSegment.current)
+    setFind({ query: request.query, index: 0, total: 0 })
+  }, [sessionKey, keys])
 
   useEffect(() => {
     if (focusTick === 0) return
@@ -153,7 +175,7 @@ export const useTranscriptFind = ({ content, scroll, sessionKey, active, release
     box.current?.select()
   }, [focusTick])
 
-  const close = useCallback(() => setFind(null), [])
+  const close = useCallback(() => { owed.current = false; owedSegment.current = null; setDestination(null); setFind(null) }, [])
   const step = useCallback((delta: 1 | -1) => {
     const total = ranges.current.length
     if (total === 0) return
@@ -165,7 +187,7 @@ export const useTranscriptFind = ({ content, scroll, sessionKey, active, release
       label="Find in conversation"
       inputRef={box}
       query={find.query}
-      onQueryChange={query => setFind({ query, index: 0, total: 0 })}
+      onQueryChange={query => { owedSegment.current = null; setFind({ query, index: 0, total: 0 }) }}
       position={find.index + 1}
       total={find.total}
       onStep={forward => step(forward ? 1 : -1)}
@@ -173,5 +195,5 @@ export const useTranscriptFind = ({ content, scroll, sessionKey, active, release
     />
   )
 
-  return { query, bar }
+  return { query, bar, destination }
 }

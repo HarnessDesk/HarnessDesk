@@ -86,6 +86,10 @@ body {
      because Windows CJK falls back to SimSun from there. */
   --hd-font-family: 'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', var(--hd-font-cjk-fallback),
     'Helvetica Neue', Helvetica, Arial, sans-serif;
+  /* Activity summaries and their tool tabs use the host platform's UI face. */
+  --hd-font-activity: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, var(--hd-font-cjk-fallback), sans-serif;
+  --hd-activity-label-weight: 500;
+  --hd-activity-label-ink: color-mix(in srgb, var(--hd-foreground) 68%, var(--hd-background));
   --hd-font-code: ui-monospace, 'SFMono-Regular', 'SF Mono', Menlo, Consolas,
     'Liberation Mono', 'PingFang SC', 'Microsoft YaHei';
   --hdp-font-family: var(--hd-font-family);
@@ -116,11 +120,8 @@ body {
 
   /* --- the heatmap -----------------------------------------------------
      "When it ran"'s calendar grid — `design/ui/heat-grid.tsx` — reads a
-     quantity, not a state, so it takes the brand rather than a judgement:
-     the palette's identity hues are spoken for (which agent) and the state
-     colours would make a busy day look like a warning. Five steps, level 0
-     through 4, each a deeper wash of the same accent so the ramp still
-     reads as "more of this" against either theme's own card.
+     quantity on a green contribution scale adapted to each theme.
+     Runtime identity and status colours retain their own meanings.
 
      The empty step is a muted fill, not the card itself: `--hd-card` is what
      `ChartCard` is drawn on, so a scanned zero in that colour was invisible —
@@ -129,10 +130,10 @@ body {
      1). The ramp mixes up from that same step, so 1 through 3 are still read
      against the fill a zero actually uses, not the card underneath it. */
   --hd-chart-heat-0: var(--hd-muted);
-  --hd-chart-heat-1: color-mix(in srgb, var(--hd-accent) 22%, var(--hd-chart-heat-0));
-  --hd-chart-heat-2: color-mix(in srgb, var(--hd-accent) 46%, var(--hd-chart-heat-0));
-  --hd-chart-heat-3: color-mix(in srgb, var(--hd-accent) 70%, var(--hd-chart-heat-0));
-  --hd-chart-heat-4: var(--hd-accent);
+  --hd-chart-heat-1: color-mix(in srgb, var(--hd-success-ink) 26%, var(--hd-chart-heat-0));
+  --hd-chart-heat-2: color-mix(in srgb, var(--hd-success-ink) 50%, var(--hd-chart-heat-0));
+  --hd-chart-heat-3: color-mix(in srgb, var(--hd-success-ink) 76%, var(--hd-chart-heat-0));
+  --hd-chart-heat-4: var(--hd-success-ink);
   /* Not-scanned: hatched rather than blank, so a reader cannot mistake "the
      ledger has nothing to say" for "nothing happened". Drawn over the card,
      the surface every cell sits on — not over `--hd-chart-heat-0`, which is
@@ -346,6 +347,17 @@ body {
   --hd-line-heading: 28px;
   --hd-line-title: 30px;
   --hd-line-display: 40px;
+  /* Named type roles choose a size and line from the same scale across surfaces. */
+  --hd-page-title-size: var(--hd-heading);
+  --hd-page-title-line: var(--hd-line-heading);
+  --hd-section-title-size: var(--hd-text-lg);
+  --hd-section-title-line: var(--hd-line-lg);
+  --hd-figure-size: var(--hd-display);
+  --hd-figure-line: var(--hd-line-display);
+  --hd-metric-line: 1;
+  --hd-stat-size: var(--hd-heading);
+  --hd-settings-nav-size: var(--hd-text);
+  --hd-settings-nav-line: var(--hd-line);
   /* Prose uses a ratio so its leading follows the reading size. */
   --hd-leading-reading: 1.625;
 
@@ -519,9 +531,6 @@ body {
   /* The sidebar's own row indent — `PaneColumn`'s `rail` inset. It is no
      longer the bar's edge: rows keep their tighter gutter under a roomier bar. */
   --hd-rail-inset: var(--hd-space-2);
-  /* A revealed rail is real glass over the work, not an opaque canvas plate. */
-  --hd-rail-sheet-fill: color-mix(in srgb, var(--hd-background) 88%, transparent);
-  --hd-rail-sheet-filter: blur(12px);
   /* And where a label lands once a control has been composed: that inset, the
      control's own padding, and the hairline it reserves whether or not it
      paints one. A thing with no box of its own — a wordmark, a page title, a
@@ -618,7 +627,7 @@ body {
   --hd-composer-track-more-folded: 48px;
   --hd-composer-track-more-tight: var(--hd-target-min);
   --hd-composer-track-context: 32px;
-  --hd-composer-track-model: 160px;
+  --hd-composer-track-model: 176px; /* desk: 160 → 176, the model keeps one place for its usual names */
   --hd-composer-track-model-folded: 48px;
   --hd-composer-track-model-tight: var(--hd-target-min);
   --hd-composer-track-send: 32px;
@@ -1434,6 +1443,11 @@ body[data-hd-dark-theme] {
   --hd-primary-foreground: rgb(17, 17, 17); /* Near-black ink on the lifted accent. */
 }
 
+:root body[data-hd-typography='system'] {
+  --hd-font-family: var(--hd-font-activity);
+  --hd-font-display: var(--hd-font-family);
+}
+
 /*
  * =============================================================================
  * STUDIO — the second interface, and what a foundation looks like in earnest
@@ -1694,6 +1708,7 @@ body {
 :root {
   --hd-menu-row-h: 30px;
   --hd-menu-label-line: 18px;
+  --hd-menu-value-max: 60%;
   --hd-menu-search-h: 28px;
   --hd-info-card-key: 96px;
 }

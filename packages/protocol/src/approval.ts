@@ -77,6 +77,13 @@ export interface PermissionApproval extends ApprovalBase {
   readonly browser?: BrowserAsk
   readonly filesystem?: readonly string[]
   readonly network?: readonly string[]
+  /**
+   * What the request is for when it is one thing rather than a wider
+   * sandbox: `command` when the agent asks to run a shell line (its summary
+   * says which). The dialog then asks "Run this command?" — "Grant
+   * additional access?" is for a request that widens what the agent may do.
+   */
+  readonly asks?: 'command'
   readonly options: readonly ApprovalOption[]
 }
 

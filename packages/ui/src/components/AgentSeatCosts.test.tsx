@@ -28,6 +28,47 @@ const report = (): InsightReport => ({
   breakdowns: [], sources: [{ id: 'source', kind: 'corpus', label: 'Transcript', observedAt: 0, checkedAt: 10, stale: false, problem: null }], recordedSpend: [], provenance: { state: 'available', note: '' }, gaps: [],
 })
 
+it('reads and reviews historical seats for the physical non-Git project opened through an alias', async () => {
+  const workspace = { path: '/work/selected', realPath: '/repo', folderIdentity: 'original', name: 'selected', lastOpenedAt: 1 }
+  const readAgentInsight = vi.fn(async (project?: string) => project === workspace.realPath ? report() : { ...report(), seats: [] })
+  const previewInsightOrder = vi.fn(async () => ({ stamp: null, current: [], proposed: [], labels: [], report: { leftPerGoalUsd: metric(null), sources: [] } }))
+  const snapshot = { ...emptySnapshot(), workspace }
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, readAgentInsight, previewInsightOrder } as unknown as AppStore
+  await act(async () => root.render(<StoreProvider store={store}><AgentSeatCosts entry={entry} /></StoreProvider>))
+  expect(container.textContent).toContain('Expensive')
+  const order = [...container.querySelectorAll('button')].find(button => button.textContent === 'Order by cost')!
+  expect(order.disabled).toBe(false)
+  await act(async () => order.click())
+  expect(previewInsightOrder).toHaveBeenCalledWith(expect.objectContaining({ root: '/repo', goals: ['goal-1'] }))
+})
+
+it('asks to reopen an unavailable selection without reading unrelated historical costs', async () => {
+  const workspace = { path: '/work/previous', name: 'previous', requiresOpen: true as const, lastOpenedAt: 1 }
+  const readAgentInsight = vi.fn(async () => report())
+  const snapshot = { ...emptySnapshot(), workspace }
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, readAgentInsight } as unknown as AppStore
+  await act(async () => root.render(<StoreProvider store={store}><AgentSeatCosts entry={entry} /></StoreProvider>))
+  expect(readAgentInsight).not.toHaveBeenCalled()
+  expect(container.textContent).toMatch(/reopen the project/i)
+  expect(container.textContent).not.toContain('Expensive')
+})
+
+it('closes a reviewed local order when a new folder identity is selected at the same path', async () => {
+  const workspace = { path: '/repo', realPath: '/repo', folderIdentity: 'first', name: 'repo', lastOpenedAt: 1 }
+  let snapshot = { ...emptySnapshot(), workspace }
+  const store = {
+    subscribe: () => () => {}, getSnapshot: () => snapshot, readAgentInsight: async () => report(),
+    previewInsightOrder: async () => ({ stamp: 'first', proposed: [], labels: [], report: { leftPerGoalUsd: metric(1), sources: [] } }),
+  } as unknown as AppStore
+  const render = () => act(async () => root.render(<StoreProvider store={store}><AgentSeatCosts entry={entry} /></StoreProvider>))
+  await render()
+  await act(async () => [...container.querySelectorAll('button')].find(button => button.textContent === 'Order by cost')!.click())
+  expect(document.querySelector('[role="dialog"]')).toBeTruthy()
+  snapshot = { ...snapshot, workspace: { ...workspace, folderIdentity: 'second' } }
+  await render()
+  expect(document.querySelector('[role="dialog"]')).toBeNull()
+})
+
 it('offers an explicit reviewed order only for two historical candidates with a shared completed Goal', async () => {
   const readAgentInsight = vi.fn(async () => report())
   const snapshot = { ...emptySnapshot(), workspace: { path: '/repo', name: 'repo', lastOpenedAt: 0, repo: { root: '/repo' } }, seating: { revision: 0, path: '/tmp/seating.json', entries: [{ id: 'reviewer', seats: entry.definition!.prefer }], problems: [] } }
@@ -41,16 +82,24 @@ it('offers an explicit reviewed order only for two historical candidates with a 
   expect(readAgentInsight).toHaveBeenCalledWith('/repo', 'reviewer', 'project')
 })
 
-it('sends the effective default order when this machine has no seating override', async () => {
+it.each([
+  { label: 'no override', override: null },
+  { label: 'an override that can be removed during review', override: [entry.definition!.prefer[1]!, { runtime: 'unmeasured' }, entry.definition!.prefer[0]!] },
+])('sends the Agent’s defaults and compares the selected seats with $label', async ({ override }) => {
   const readAgentInsight = vi.fn(async () => report())
   const previewInsightOrder = vi.fn(async () => ({ stamp: 'swap', expiresAt: 20, current: entry.definition!.prefer, proposed: [...entry.definition!.prefer].reverse(), labels: ['Expensive', 'Cheap'], report: { leftPerGoalUsd: metric(12), sources: [] }, reason: null }))
-  const snapshot = { ...emptySnapshot(), workspace: { path: '/repo', name: 'repo', lastOpenedAt: 0, repo: { root: '/repo' } }, seating: { revision: 0, path: '/tmp/seating.json', entries: [], problems: [] } }
+  const snapshot = { ...emptySnapshot(), workspace: { path: '/repo', name: 'repo', lastOpenedAt: 0, repo: { root: '/repo' } }, seating: { revision: 0, path: '/tmp/seating.json', entries: override ? [{ id: entry.id, seats: override }] : [], problems: [] } }
   const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, readAgentInsight, previewInsightOrder, applyInsightOrder: vi.fn() } as unknown as AppStore
   await act(async () => root.render(<StoreProvider store={store}><AgentSeatCosts entry={entry} /></StoreProvider>))
   await act(async () => {})
   const order = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Order by cost')
   await act(async () => order?.dispatchEvent(new MouseEvent('click', { bubbles: true })))
-  expect(previewInsightOrder).toHaveBeenCalledWith(expect.objectContaining({ current: entry.definition!.prefer }))
+  const selected = override ?? entry.definition!.prefer
+  expect(previewInsightOrder).toHaveBeenCalledWith(expect.objectContaining({
+    current: entry.definition!.prefer,
+    left: expect.objectContaining({ seat: selected[0] }),
+    right: expect.objectContaining({ seat: selected.at(-1) }),
+  }))
 })
 
 it('shows the actual current order beside a reviewed swap', async () => {

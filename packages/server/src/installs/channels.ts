@@ -37,6 +37,8 @@ export interface ChannelReading {
    * name their packages on disk.
    */
   readonly packageName: string | null
+  /** The release directory of a HarnessDesk download, including one reached through a link. */
+  readonly managedVersion?: string
   /**
    * True for a Homebrew *cask* — a Caskroom path rather than a Cellar one.
    * Formulae and casks are two namespaces, and the same token can name
@@ -131,8 +133,8 @@ export const readChannel = (path: string, options: ChannelOptions = {}): Channel
        configured with a trailing separator made the arithmetic take the first
        character of the package name with it. */
     const chosen = under(realPath, options.managedDir) ? realPath : path
-    const inside = relative(options.managedDir, chosen)
-    return { channel: 'harnessdesk', realPath, packageName: inside.split(sep)[0] || null }
+    const [name, version] = relative(options.managedDir, chosen).split(sep)
+    return { channel: 'harnessdesk', realPath, packageName: name || null, ...(version && /\d+\.\d+/.test(version) ? { managedVersion: version } : {}) }
   }
 
   // Homebrew keeps the real file in a Cellar, or in a Caskroom when what was

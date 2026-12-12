@@ -3,7 +3,6 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { AgentCatalogue, AgentCatalogueCard, AgentCatalogueSources } from './AgentCatalogue'
 import { Chip } from './Settings'
-import sheet from './AgentCatalogue.module.css?raw'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 let host: HTMLDivElement
@@ -11,24 +10,11 @@ let root: Root
 beforeEach(() => { host = document.createElement('div'); document.body.append(host); root = createRoot(host) })
 afterEach(() => { act(() => root.unmount()); host.remove() })
 
-it('gives purpose prose widow-resistant wrapping without changing the card grid or its text', () => {
-  const description = 'Reads a change it did not write for the ways it could be abused, and says how to close each one.'
-  act(() => root.render(<AgentCatalogueCard name="Security reviewer" description={description} face={<span>SR</span>} onOpen={() => {}} />))
-  const prose = host.querySelector('[data-slot="agent-card-description"]')!
-  expect(prose.textContent).toBe(description)
-  const rule = sheet.match(/\.description\s*\{([^}]+)\}/)?.[1]
-  expect(rule).toMatch(/text-wrap:\s*pretty\s*;/)
-  expect(rule).toMatch(/overflow-wrap:\s*anywhere\s*;/)
-})
-
-it('states the card gap once, in the utility the Card merges, so no stylesheet order can undo it', () => {
-  act(() => root.render(<AgentCatalogueCard name="Code reviewer" description="Reads a change." face={<span>CR</span>} onOpen={() => {}} />))
-  const classes = host.querySelector('[data-slot="agent-card"]')!.className.split(/\s+/)
-  // The compact Card brings `gap-2`. Left to a module rule, the gap was 16px under the dev server and 8px in a
-  // built page: both rules are one class deep, so whichever sheet is written later wins. Merged, it is 16px in both.
-  expect(classes).toContain('gap-4')
-  expect(classes).not.toContain('gap-2')
-  expect(sheet.match(/\.card\s*\{([^}]+)\}/)?.[1]).not.toMatch(/(?:^|[;\s])gap\s*:/)
+it('uses the shared record row and wraps long purpose text', () => {
+  act(() => root.render(<AgentCatalogueCard name="Security reviewer" description="Review the proposed change." face={<span>SR</span>} onOpen={() => {}} />))
+  expect(host.querySelector('[data-slot="agent-card"]')?.getAttribute('data-kind')).toBe('record')
+  expect(host.querySelector('[data-slot="row-face"] [data-slot="agent-card-face"]')).not.toBeNull()
+  expect(host.querySelector('[data-slot="agent-card-description"]')?.className).toContain('text-pretty')
 })
 
 it('keeps a role purpose readable in full instead of cutting the sentence to two lines', () => {

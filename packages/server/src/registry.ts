@@ -130,6 +130,19 @@ export interface SessionRecord {
    */
   seatedAs: SeatedAs | null
   /**
+   * Which of the conversation's extra folders the host judged to be its own, for the folders it judged
+   * (`judgedSettings`). Beside the session for the same reason `seatedAs` is: a runtime re-announcing its settings has
+   * never heard of it, and is laid back over them on every fold. `null` until the host has judged.
+   */
+  rootsJudged: JudgedRoots | null
+  /**
+   * Every folder the host has judged its own gift to the conversation (`JudgedRoots.projectRoots`), kept after a later
+   * judgement no longer names it: a repository unlinked since is saved under no project, and this is what still tells it
+   * from a folder the person added. Held while the conversation is held here, and not past it, as the host's own record
+   * of what it knows of the conversation.
+   */
+  rootsGiven: readonly string[]
+  /**
    * The Seat this conversation's attachments were frozen under, when it has
    * one — kept beside the session for the same reason `seatedAs` is: a
    * runtime re-announcing its settings has never heard of it, and folding a
@@ -232,10 +245,44 @@ export const seatedSettings = (settings: SessionSettings, seated: SeatedAs | nul
   return theirs
 }
 
-/** `seatedSettings`, on a whole session. One without settings has nothing to lay it over yet. */
-export const seatedSession = (session: Session, seated: SeatedAs | null): Session => {
+/**
+ * The host's judgement of a conversation's extra folders: which of `workspaceRoots` it gave the conversation itself, and
+ * which it did not, as asked of it for these folders, in this working folder.
+ */
+export interface JudgedRoots {
+  readonly cwd: string
+  readonly workspaceRoots: readonly string[]
+  /** Of `workspaceRoots`, the folders other than `cwd` that the host did not take from a caller. */
+  readonly projectRoots: readonly string[]
+}
+
+const sameList = (a: readonly string[] | undefined, b: readonly string[] | undefined): boolean =>
+  a === b || a !== undefined && b !== undefined && a.length === b.length && a.every((entry, at) => entry === b[at])
+
+/** Whether a judgement was made of the folders these settings name, in the working folder they name. */
+export const judgementHolds = <J extends Pick<JudgedRoots, 'cwd' | 'workspaceRoots'>>(judged: J | null | undefined, settings: SessionSettings): judged is J =>
+  judged != null && settings.cwd === judged.cwd && sameList(settings.workspaceRoots, judged.workspaceRoots)
+
+/**
+ * Settings with the host's judgement of their extra folders laid over them — and nobody else's.
+ *
+ * `projectRoots` is the host's to write. A runtime that re-announces its settings drops it, and a caller can name it in
+ * a patch that a runtime echoes back, or in the options it opens a conversation with. So it is put back from the
+ * judgement after every fold, and taken off a conversation the host has not judged: when it is there, it is the host's.
+ * The judgement was of these folders in this working folder, so it is laid over only settings that still name exactly
+ * those; any others are folders it has not seen, and are left without it until it has.
+ */
+export const judgedSettings = (settings: SessionSettings, judged: JudgedRoots | null): SessionSettings => {
+  if (judgementHolds(judged, settings)) return sameList(settings.projectRoots, judged.projectRoots) ? settings : { ...settings, projectRoots: judged.projectRoots }
+  if (settings.projectRoots === undefined) return settings
+  const { projectRoots: _theirs, ...rest } = settings
+  return rest
+}
+
+/** `seatedSettings` and `judgedSettings`, on a whole session. One without settings has nothing to lay them over yet. */
+export const seatedSession = (session: Session, seated: SeatedAs | null, judged: JudgedRoots | null = null): Session => {
   if (!session.settings) return session
-  const settings = seatedSettings(session.settings, seated)
+  const settings = judgedSettings(seatedSettings(session.settings, seated), judged)
   return settings === session.settings ? session : { ...session, settings }
 }
 
@@ -278,11 +325,15 @@ export class SessionRegistry {
   #deleted: ((record: SessionRecord) => void) | undefined
   #reconciled: ((record: SessionRecord, previous: Session) => void) | undefined
   #detached: ((record: SessionRecord, previous: Session) => void) | undefined
+  #liveChanged: ((previous: AgentSession | null, next: AgentSession | null) => void) | undefined
 
   onBodyChanged(listener: (record: SessionRecord) => void): void { this.#bodyChanged = listener }
   onDeleted(listener: (record: SessionRecord) => void): void { this.#deleted = listener }
   onReconciled(listener: (record: SessionRecord, previous: Session) => void): void { this.#reconciled = listener }
   onDetached(listener: (record: SessionRecord, previous: Session) => void): void { this.#detached = listener }
+  onLiveChanged(listener: (previous: AgentSession | null, next: AgentSession | null) => void): void {
+    this.#liveChanged = listener
+  }
   readonly #records = new Map<SessionKey, SessionRecord>()
   readonly #removed = new Map<SessionKey, { record: SessionRecord; undoUntil: number }>()
   /**
@@ -322,10 +373,19 @@ export class SessionRegistry {
     }, held.owner), complete, this)
   }
   /** The owner must have confirmed the exact generation is dead before calling this. */
-  coordinatedOwnerDied(runtime: RuntimeId, owner: object): void {
+  coordinatedOwnerDied(runtime: RuntimeId, owner: object, released?: SessionId): void {
     const held = [...this.#coordinatedOwners].filter(([, binding]) => binding.runtime === runtime && (binding.exactOwner === owner || binding.owner === owner || binding.unboundAdmission && binding.observer === owner))
     if (!held.length) return
-    for (const [key, binding] of held) { this.#coordinated.runtimeDied(binding.owner); this.#coordinatedOwners.delete(key) }
+    for (const [key, binding] of held) {
+      // A caller still waiting on this handle's planned release needs the next
+      // owner. An unexpected death, or an attempt already bound to it, expires.
+      if (released && key === sessionKey(runtime, released) && binding.unboundAdmission && binding.observer === owner) {
+        binding.observer = undefined
+        continue
+      }
+      this.#coordinated.runtimeDied(binding.owner)
+      this.#coordinatedOwners.delete(key)
+    }
   }
 
 
@@ -383,9 +443,9 @@ export class SessionRegistry {
     const existing = this.#records.get(sessionKey(session.runtime, session.id))
     if (existing) {
       const previous = existing.session
-      existing.session = seatedSession(
+      existing.session = this.#laid(
+        existing,
         mergeRead(existing.session, this.#settle(existing, session), (turn) => existing.watched.has(turn.id)),
-        existing.seatedAs,
       )
       if (live) {
         existing.live = live
@@ -421,7 +481,17 @@ export class SessionRegistry {
       set cacheClosed(next: boolean) { if (heldCacheClosed !== next) { heldCacheClosed = next; bodyRevision++; registry.#bodyChanged?.(record) } },
       runtime: session.runtime,
       get live() { return heldLive },
-      set live(next: AgentSession | null) { if (heldLive !== next || (next && heldCacheClosed)) { if (next && heldLive !== next) liveAttaches++; heldLive = next; if (next) heldCacheClosed = false; bodyRevision++; registry.#bodyChanged?.(record) } },
+      set live(next: AgentSession | null) {
+        const previous = heldLive
+        const changed = previous !== next
+        if (!changed && !(next && heldCacheClosed)) return
+        if (next && changed) liveAttaches++
+        heldLive = next
+        if (next) heldCacheClosed = false
+        bodyRevision++
+        if (changed && registry.get(record.runtime, record.session.id) === record) registry.#liveChanged?.(previous, next)
+        registry.#bodyChanged?.(record)
+      },
       get liveAttaches() { return liveAttaches },
       get detached() { return heldDetached },
       set detached(next: boolean) { if (heldDetached !== next) { heldDetached = next; bodyRevision++; registry.#bodyChanged?.(record) } },
@@ -434,12 +504,24 @@ export class SessionRegistry {
       get tasks() { return heldTasks },
       set tasks(next: readonly BackgroundTask[]) { if (heldTasks !== next) { heldTasks = next; bodyRevision++; registry.#bodyChanged?.(record) } },
       seatedAs: this.#restore?.(session.runtime, session.id) ?? null,
+      rootsJudged: null,
+      rootsGiven: [],
       attachmentSeat: null,
       shellCheckout: null,
     }
-    record.session = seatedSession(this.#settle(record, inherited), record.seatedAs)
+    record.session = this.#laid(record, this.#settle(record, inherited))
     this.#records.set(sessionKey(session.runtime, session.id), record)
+    if (live) this.#liveChanged?.(null, live)
     return record
+  }
+
+  /**
+   * A session as this record holds it: what a runtime says of it with what only the host knows laid over — the Agent it was
+   * seated as, and which of its extra folders the host gave it (`seatedSession`). Every fold of a conversation's settings
+   * goes through here, since a runtime that announces them, or a read that carries them, knows none of it.
+   */
+  #laid(record: SessionRecord, session: Session): Session {
+    return seatedSession(session, record.seatedAs, record.rootsJudged)
   }
 
   /** Rewrites what a read claims is running to what is actually running here. */
@@ -501,6 +583,7 @@ export class SessionRegistry {
     if (record) this.#deleted?.(record)
     this.#records.delete(sessionKey(runtime, id))
     this.#removed.delete(sessionKey(runtime, id))
+    if (record?.live) this.#liveChanged?.(record.live, null)
   }
 
   /** Keep Undo's queue and picks outside every active lookup and sync projection. */
@@ -511,6 +594,7 @@ export class SessionRegistry {
     record.invalidateBodyAuthority()
     this.#removed.set(key, { record, undoUntil })
     this.#records.delete(key)
+    if (record.live) this.#liveChanged?.(record.live, null)
   }
 
   restoreRemoved(runtime: RuntimeId, id: SessionId): SessionRecord | undefined {
@@ -738,7 +822,7 @@ export class SessionRegistry {
       else this.#pendingNotices.keep(runtime, event)
       return undefined
     }
-    record.session = seatedSession(reduceSession(record.session, event), record.seatedAs)
+    record.session = this.#laid(record, reduceSession(record.session, event))
     return record
   }
 
@@ -756,8 +840,39 @@ export class SessionRegistry {
     if (!record) throw new Error(`No conversation ${id} is open to be seated.`)
     record.seatedAs = seated
     const settings = record.session.settings ?? record.live?.settings()
-    record.session = seatedSession(settings ? { ...record.session, settings } : record.session, seated)
+    record.session = this.#laid(record, settings ? { ...record.session, settings } : record.session)
     return record
+  }
+
+  /**
+   * Records the host's judgement of a conversation's extra folders, and lays it over its settings from here on. It is
+   * recorded only while the conversation still has the folders it was made of: one made of others (the conversation
+   * moved on while the disk was asked) is of a conversation that is gone, and would displace the judgement of the one
+   * that is here. Answers whether what the conversation says of itself changed, which the caller tells the windows
+   * holding it.
+   */
+  judgeRoots(record: SessionRecord, judged: JudgedRoots): boolean {
+    const settings = record.session.settings
+    if (!settings || !judgementHolds(judged, settings)) return false
+    record.rootsJudged = judged
+    record.rootsGiven = [...new Set([...record.rootsGiven, ...judged.projectRoots])]
+    const next = this.#laid(record, record.session)
+    if (next === record.session) return false
+    record.session = next
+    return true
+  }
+
+  /**
+   * Drops what the host judged of a conversation's extra folders, for when it can no longer stand for them: the
+   * conversation says nothing of them again, and nothing is laid over what a runtime announces until they are judged
+   * afresh. Answers whether what the conversation says of itself changed, which the caller tells the windows holding it.
+   */
+  forgetRootsJudged(record: SessionRecord): boolean {
+    record.rootsJudged = null
+    const next = this.#laid(record, record.session)
+    if (next === record.session) return false
+    record.session = next
+    return true
   }
 
   /**

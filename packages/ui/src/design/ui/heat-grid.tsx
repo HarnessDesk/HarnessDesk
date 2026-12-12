@@ -1,8 +1,9 @@
-import { Fragment, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { Fragment, useMemo, useState, type KeyboardEvent, type ReactNode } from 'react'
 
 import { cn } from '@/lib/utils'
 import { ChartHint, ChartTip, ChartTipRow, ChartTitle } from './chart'
 import type { Tint } from './tone'
+import { NativeSelect } from './native-select'
 import { Text } from '../patterns/Settings'
 import styles from './heat-grid.module.css'
 
@@ -55,7 +56,8 @@ export interface HeatGridTooltip {
 export interface HeatGridCell {
   readonly key: string
   readonly level: 0 | 1 | 2 | 3 | 4
-  readonly state: 'empty' | 'filled' | 'not-scanned'
+  readonly state: 'empty' | 'filled' | 'not-scanned' | 'unpriced'
+  readonly reading?: { readonly label: string; readonly value: string; readonly order: number }
   readonly today?: boolean
   readonly ariaLabel: string
   readonly tooltip?: HeatGridTooltip
@@ -90,6 +92,8 @@ export const HeatGrid = ({
   columns,
   columnLabels,
   minCellPx = 9,
+  inspectLabel,
+  calendar,
 }: {
   className?: string
   /** The grid's own accessible name — what it is a calendar of. */
@@ -100,9 +104,20 @@ export const HeatGrid = ({
   columnLabels?: readonly HeatGridColumnLabel[]
   /** The narrowest a cell is allowed to get before the row scrolls. */
   minCellPx?: number
+  /** Enable a persistent exact reading and native picker below the grid. */
+  inspectLabel?: string
+  /** A quarter uses fixed squares; a year fits the available card width. */
+  calendar?: 'recent' | 'year'
 }) => {
   const [active, setActive] = useState<Cursor | null>(null)
+  const [selection, setSelection] = useState<string | null>(null)
+  const readings = useMemo(() => inspectLabel ? rows.flatMap(row => row.cells
+    .filter((cell): cell is HeatGridCell & { reading: NonNullable<HeatGridCell['reading']> } => !!cell?.reading))
+    .sort((a, b) => a.reading.order - b.reading.order) : [], [rows, inspectLabel])
   const shown = cellAt(rows, active)
+  const selected = readings.find(cell => cell.key === selection) ?? readings.find(cell => cell.state !== 'not-scanned') ?? readings[0]
+  const inspected = shown?.reading ? shown : selected
+  const track = calendar === 'recent' ? 'var(--hd-space-4)' : `minmax(${minCellPx}px, 1fr)`
   const hasHeaders = rows.some((row) => row.header !== undefined)
   const headerCol = hasHeaders ? 1 : 0
   const labelRow = columnLabels ? 1 : 0
@@ -121,7 +136,8 @@ export const HeatGrid = ({
   const clamp = (at: Cursor): Cursor => {
     const row = Math.min(rows.length - 1, Math.max(0, at.row))
     const maxCol = Math.min(columns - 1, lastRealCol(rows[row]))
-    return { row, col: Math.min(maxCol, Math.max(0, at.col)) }
+    const minCol = Math.max(0, rows[row]?.cells.findIndex(Boolean) ?? 0)
+    return { row, col: Math.min(maxCol, Math.max(minCol, at.col)) }
   }
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
@@ -132,7 +148,11 @@ export const HeatGrid = ({
       // outpace React's renders, and a stale closure turns "walk the grid"
       // into "jump back to the first cell, over and over" — the same bug
       // `DayColumns` guards against.
-      setActive((from) => clamp(step(from)))
+      setActive(from => {
+        if (from || !selected) return clamp(step(from))
+        const row = rows.findIndex(row => row.cells.includes(selected))
+        return clamp(step({ row, col: rows[row]!.cells.indexOf(selected) }))
+      })
     }
     if (event.key === 'ArrowRight') move((from) => (from === null ? { row: 0, col: 0 } : { row: from.row, col: from.col + 1 }))
     else if (event.key === 'ArrowLeft') move((from) => (from === null ? { row: 0, col: 0 } : { row: from.row, col: from.col - 1 }))
@@ -182,11 +202,15 @@ export const HeatGrid = ({
           aria-label={label}
           tabIndex={0}
           onKeyDown={onKeyDown}
-          onBlur={() => setActive(null)}
+          onBlur={() => {
+            if (inspectLabel && shown) setSelection(shown.key)
+            setActive(null)
+          }}
           onPointerLeave={() => setActive(null)}
+          data-calendar={calendar}
           className={styles.grid}
           style={{
-            gridTemplateColumns: `${hasHeaders ? 'auto ' : ''}repeat(${columns}, minmax(${minCellPx}px, 1fr))`,
+            gridTemplateColumns: `${hasHeaders ? 'auto ' : ''}repeat(${columns}, ${track})`,
             gridTemplateRows: `${columnLabels ? 'auto ' : ''}repeat(${rows.length}, 1fr)`,
           }}
         >
@@ -210,10 +234,11 @@ export const HeatGrid = ({
                   <div
                     key={`${row.key}:${colIndex}`}
                     aria-hidden
-                    data-level={cell.state === 'not-scanned' ? undefined : cell.level}
-                    data-state={cell.state === 'not-scanned' ? 'not-scanned' : undefined}
+                    data-level={cell.state === 'filled' || cell.state === 'empty' ? cell.level : undefined}
+                    data-state={cell.state === 'not-scanned' || cell.state === 'unpriced' ? cell.state : undefined}
                     {...(cell.today ? { 'data-today': '' } : {})}
-                    {...(isActive ? { 'data-active': '' } : {})}
+                    {...(isActive || (inspectLabel && inspected?.key === cell.key) ? { 'data-active': '' } : {})}
+                    onClick={inspectLabel ? () => setSelection(cell.key) : undefined}
                     onPointerEnter={() => setActive({ row: rowIndex, col: colIndex })}
                     className={styles.cell}
                     style={place}
@@ -240,10 +265,22 @@ export const HeatGrid = ({
         </div>
       </div>
 
+      {inspectLabel && inspected?.reading && (
+        <div className={styles.reading}>
+          <NativeSelect aria-label={inspectLabel} value={inspected.key} onChange={event => {
+            setActive(null)
+            setSelection(event.target.value)
+          }}>
+            {readings.map(cell => <option key={cell.key} value={cell.key}>{cell.reading.label}</option>)}
+          </NativeSelect>
+          <Text role="row"><output aria-live="off">{inspected.reading.value}</output></Text>
+        </div>
+      )}
+
       {rows.length > 0 && (
         <>
           <span aria-live="polite" className="sr-only">
-            {shown?.ariaLabel ?? ''}
+            {(inspectLabel ? inspected : shown)?.ariaLabel ?? ''}
           </span>
           <ul className="sr-only">
             {rows.flatMap((row) =>
@@ -260,13 +297,14 @@ export const HeatGrid = ({
 
 /**
  * "Less ▢▢▢▢▢ More" under a `HeatGrid` — the ramp's own five steps plus an
- * optional not-scanned hatch, so a screen using the grid never has to draw a
+ * optional outlined missing-day swatch, so a screen using the grid never has to draw a
  * coloured swatch (background, a border-radius) of its own to explain one.
  */
 export const HeatLegend = ({
   className,
   levelTitle,
   showNotScanned = true,
+  showUnpriced = false,
   notScannedLabel = 'No record yet',
   leastLabel = 'Less',
   mostLabel = 'More',
@@ -276,6 +314,7 @@ export const HeatLegend = ({
   levelTitle: (level: 0 | 1 | 2 | 3 | 4) => string
   /** Hide the hatch when every slot is a real zero or a real value. */
   showNotScanned?: boolean
+  showUnpriced?: boolean
   notScannedLabel?: string
   leastLabel?: string
   mostLabel?: string
@@ -286,6 +325,12 @@ export const HeatLegend = ({
       <span key={level} data-level={level} title={levelTitle(level)} className={styles.swatch} />
     ))}
     {mostLabel}
+    {showUnpriced && (
+      <>
+        <span data-state="unpriced" title="Price unavailable" className={cn(styles.swatch, styles.legendGap)} />
+        Price unavailable
+      </>
+    )}
     {showNotScanned && (
       <>
         <span data-state="not-scanned" title={notScannedLabel} className={cn(styles.swatch, styles.legendGap)} />

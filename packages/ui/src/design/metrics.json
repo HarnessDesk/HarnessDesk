@@ -168,7 +168,7 @@
     "radius": 8
   },
   "agent-catalogue/agent-catalogue-specimen/size/default": {
-    "h": 116,
+    "h": 96,
     "text": 14,
     "weight": "400",
     "line": 20,
@@ -176,7 +176,7 @@
     "radius": 0
   },
   "agent-catalogue/agent-catalogue-specimen/variant/default": {
-    "h": 116,
+    "h": 96,
     "text": 14,
     "weight": "400",
     "line": 20,
@@ -576,7 +576,7 @@
     "radius": 8
   },
   "comparison-decision/div/size/default": {
-    "h": 98,
+    "h": 120,
     "text": 14,
     "weight": "400",
     "line": 20,
@@ -584,7 +584,7 @@
     "radius": 0
   },
   "comparison-decision/div/variant/default": {
-    "h": 98,
+    "h": 120,
     "text": 14,
     "weight": "400",
     "line": 20,
@@ -790,6 +790,22 @@
     "line": 20,
     "pad": "0 0 0 0",
     "radius": 8
+  },
+  "decision-card/div/size/default": {
+    "h": 121,
+    "text": 14,
+    "weight": "400",
+    "line": 20,
+    "pad": "0 0 0 0",
+    "radius": 0
+  },
+  "decision-card/div/variant/default": {
+    "h": 121,
+    "text": 14,
+    "weight": "400",
+    "line": 20,
+    "pad": "0 0 0 0",
+    "radius": 0
   },
   "empty/conversation-empty-state/variant/column": {
     "h": 190,

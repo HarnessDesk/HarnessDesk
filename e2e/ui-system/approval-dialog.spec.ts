@@ -97,4 +97,24 @@ test.describe('the approval dialog', () => {
       await expect(dialog, `a click on "${label}" left the dialog open`).toHaveCount(0)
     }
   })
+
+  test('exposes the full answer buttons when only a short tile remains above the shared composer', async ({ page }) => {
+    const dialog = await openApproval(page)
+    const scope = page.locator('[data-slot="approval-dialog-scope"]')
+    // Bottom tile and dock measured in a four-seat Team at the minimum desktop height.
+    await scope.evaluate(node => {
+      node.style.height = '252px'
+      node.style.setProperty('--shared-composer-h', '195px')
+    })
+    const answers = dialog.getByRole('button')
+    expect(await answers.count()).toBeGreaterThanOrEqual(2)
+    for (const answer of await answers.all()) {
+      await answer.scrollIntoViewIfNeeded()
+      await expect.poll(() => answer.evaluate(node => {
+        const rect = node.getBoundingClientRect()
+        const x = rect.left + rect.width / 2
+        return [rect.top + 1, rect.top + rect.height / 2, rect.bottom - 1].every(y => node.contains(document.elementFromPoint(x, y)))
+      })).toBe(true)
+    }
+  })
 })

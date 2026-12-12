@@ -12,12 +12,13 @@ const replay = async (sessionId, batch = updates) => {
       send({ method: '_harnessdesk/delegation/changed', params: { sessionId, delegations: update.delegations } })
       continue
     }
-    send({ method: 'session/update', params: { sessionId, update } })
-    if (update.toolCallId === process.env.TOOL_PERMISSION && update.sessionUpdate === 'tool_call') {
-      const id = `permission-${update.toolCallId}`
+    if (!update.permissionRequest) send({ method: 'session/update', params: { sessionId, update } })
+    if (update.permissionRequest || (update.toolCallId === process.env.TOOL_PERMISSION && update.sessionUpdate === 'tool_call')) {
+      const toolCall = update.permissionRequest ?? update
+      const id = `permission-${toolCall.toolCallId}`
       const answered = new Promise(resolve => permissions.set(id, resolve))
       send({ id, method: 'session/request_permission', params: {
-        sessionId, toolCall: update,
+        sessionId, toolCall,
         options: [{ optionId: 'yes', name: 'Allow', kind: 'allow_once' }],
       } })
       await answered

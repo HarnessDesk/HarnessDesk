@@ -1,9 +1,10 @@
-import { randomBytes, timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 
-export type PhoneTier = 'read' | 'run' | 'answer'
-export const PHONE_TIERS: readonly PhoneTier[] = ['read', 'run', 'answer']
+/** `screen` (this computer's apps on the phone) is never a default tier: the person grants it per phone. */
+export type PhoneTier = 'read' | 'run' | 'answer' | 'screen'
+export const PHONE_TIERS: readonly PhoneTier[] = ['read', 'run', 'answer', 'screen']
 
 export interface Device {
   readonly id: string
@@ -22,11 +23,28 @@ interface Stored { readonly v: 1; readonly devices: readonly Device[]; readonly 
 
 /** The relay admits eight phones to a desk; the desk holds itself to the same number. */
 export const MAX_DEVICES = 8
+/**
+ * How many used pairing codes, and how many replaced ones, the desk remembers (each list apart), so a window still
+ * showing one can say why it no longer works. A code that falls off its list while its page is open reads as live
+ * until its ten minutes end; that takes eight other codes used, or replaced, within those ten minutes.
+ */
+export const USED_OFFERS_KEPT = 8
+/** How many spent, expired or retired secrets are remembered (as digests, in memory) to say why a code was refused. */
+const SPENT_KEPT = 32
+export type SpentKind = 'used' | 'expired' | 'replaced'
+const digest = (secret: string): string => createHash('sha256').update(secret).digest('base64url')
 
 export class DeviceRegistry {
   #devices = new Map<string, Device>()
   #revoked = new Map<string, number>()
-  #offers = new Map<string, number>()
+  /** Each live secret, with the id the window knows its code by and when it expires. */
+  #offers = new Map<string, { readonly id: string; readonly expiresAt: number }>()
+  /** Ids of the codes a phone has used, oldest first. */
+  #used: string[] = []
+  /** Ids of the codes a newer code retired before they were used or expired, oldest first. */
+  #replaced: string[] = []
+  /** Digests of secrets that no longer work, newest last: only to tell "used" from "expired" from "never issued". */
+  #spent = new Map<string, SpentKind>()
   #write: Promise<void> = Promise.resolve()
 
   private constructor(private readonly path: string) {}
@@ -93,16 +111,28 @@ export class DeviceRegistry {
     })
   }
 
-  /** A single-use secret for one pairing code. It lives in memory only: a restart voids every code. */
-  issueOffer(ttlMs: number, now: number): { secret: Uint8Array<ArrayBuffer>; expiresAt: number } {
+  /**
+   * A single-use secret for one pairing code. It lives in memory only: a restart voids every code. The id names the
+   * code to the window; it is not the secret and opens nothing. A new code retires every other live one, so a code
+   * no window shows any more pairs nothing; `replaced` says how many that was.
+   */
+  issueOffer(ttlMs: number, now: number): { id: string; secret: Uint8Array<ArrayBuffer>; expiresAt: number; replaced: number } {
     this.#sweepOffers(now)
+    const retired = [...this.#offers.values()].map(offer => offer.id)
+    for (const secret of this.#offers.keys()) this.#spend(secret, 'replaced')
+    this.#offers.clear()
+    if (retired.length > 0) this.#replaced = [...this.#replaced, ...retired].slice(-USED_OFFERS_KEPT)
     const secret = randomBytes(16)
+    const id = randomUUID()
     const expiresAt = now + ttlMs
-    this.#offers.set(secret.toString('base64url'), expiresAt)
-    return { secret: new Uint8Array(secret), expiresAt }
+    this.#offers.set(secret.toString('base64url'), { id, expiresAt })
+    return { id, secret: new Uint8Array(secret), expiresAt, replaced: retired.length }
   }
 
-  /** True once per secret, and only before it expires. */
+  /**
+   * True once per secret, and only before it expires. Taking it is what uses the code: from then on it is spent,
+   * whatever the person answers or the desk refuses next.
+   */
   takeOffer(secret: string, now: number): boolean {
     this.#sweepOffers(now)
     let found: string | null = null
@@ -111,14 +141,34 @@ export class DeviceRegistry {
       if (a.length === b.length && timingSafeEqual(a, b)) found = known
     }
     if (found === null) return false
+    const { id } = this.#offers.get(found)!
     this.#offers.delete(found)
+    this.#spend(found, 'used')
+    this.#used = [...this.#used, id].slice(-USED_OFFERS_KEPT)
     return true
   }
 
+  /**
+   * Why `takeOffer` just said no: the secret was spent, was past its time or was replaced by a newer code (`expired`
+   * and `replaced` are one answer to a phone), or is not one this desk issued. Call it right after a refused take.
+   */
+  whyNotOffered(secret: string): SpentKind | 'unknown' { return this.#spent.get(digest(secret)) ?? 'unknown' }
+
+  #spend(secret: string, kind: SpentKind): void {
+    const key = digest(secret)
+    this.#spent.delete(key)
+    this.#spent.set(key, kind)
+    while (this.#spent.size > SPENT_KEPT) this.#spent.delete(this.#spent.keys().next().value!)
+  }
+
   get liveOffers(): number { return this.#offers.size }
+  /** The codes a phone has used, by id, oldest first: the latest few, used or since expired. */
+  get usedOffers(): readonly string[] { return this.#used }
+  /** The codes a newer code retired, by id, oldest first: the latest few. */
+  get replacedOffers(): readonly string[] { return this.#replaced }
 
   #sweepOffers(now: number): void {
-    for (const [secret, expiresAt] of this.#offers) if (expiresAt <= now) this.#offers.delete(secret)
+    for (const [secret, { expiresAt }] of this.#offers) if (expiresAt <= now) { this.#offers.delete(secret); this.#spend(secret, 'expired') }
   }
 
   #mutate<T>(change: (devices: Map<string, Device>, revoked: Map<string, number>) => T): Promise<T> {

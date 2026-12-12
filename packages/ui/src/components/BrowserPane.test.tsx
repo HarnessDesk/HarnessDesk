@@ -7,7 +7,7 @@ import { sessionBrowserProfile, type Session, type SessionKey } from '@harnessde
 import type { DesktopBridge } from '../lib/desktop'
 import { StoreProvider } from '../state/context'
 import { MountProvider } from '../panels/mount'
-import { BLANK, addBrowserTab, browserView, patchBrowserTab, type BrowserView, type PaneId } from '../state/layout'
+import { BLANK, addBrowserTab, browserView, conversationPane, patchBrowserTab, show, type BrowserView, type PaneId } from '../state/layout'
 import { emptySnapshot, type AppSnapshot, AppStore } from '../state/store'
 import { dockViews } from '../state/workbench'
 import { BrowserPane, normaliseUrl, stepZoom, tabName, zoomPercent } from './BrowserPane'
@@ -198,6 +198,99 @@ describe('BrowserPane blank page', () => {
     expect(harness.calls.reopenClosedBrowserTab).toHaveBeenCalledWith('p1')
   })
 
+  test('offers the project’s run command as one button, and runs it only when pressed', async () => {
+    const harness = storeOf()
+    const request = vi.fn(async (method: string) => method === 'workspace/commands/read'
+      ? { run: null, setup: null, suggestedRun: 'pnpm dev' } : undefined)
+    const runProjectInBrowser = vi.fn(async () => undefined)
+    const snapshot = { ...harness.store.getSnapshot(), workspace: { path: '/work/lantern', name: 'lantern' } }
+    const store = { ...harness.store, getSnapshot: () => snapshot, transport: { request }, runProjectInBrowser } as unknown as AppStore
+    const view = browserView(BLANK)
+    mount(view, { ...harness, store })
+    await act(async () => { await Promise.resolve() })
+    expect(request).toHaveBeenCalledWith('workspace/commands/read', { root: '/work/lantern' })
+    const button = [...container.querySelectorAll('button')].find((one) => one.textContent?.trim() === 'Run pnpm dev')
+    expect(button).toBeDefined()
+    // The press runs code from the project itself, and the hover says so.
+    expect(button!.title).toContain('this project’s own scripts')
+    // Reading what the project would run starts nothing.
+    expect(runProjectInBrowser).not.toHaveBeenCalled()
+    click(button)
+    await vi.waitFor(() => expect(runProjectInBrowser).toHaveBeenCalledWith({ cwd: '/work/lantern', command: 'pnpm dev', paneId: 'p1', tabId: view.active }))
+  })
+
+  test('installs and then runs, as one press, a checkout whose packages were never installed', async () => {
+    const harness = storeOf()
+    const request = vi.fn(async (method: string) => method === 'workspace/commands/read'
+      ? { run: null, setup: null, suggestedRun: 'npm run dev', installFirst: 'npm ci' } : undefined)
+    const runProjectInBrowser = vi.fn(async () => undefined)
+    const snapshot = { ...harness.store.getSnapshot(), workspace: { path: '/work/lantern', name: 'lantern' } }
+    const store = { ...harness.store, getSnapshot: () => snapshot, transport: { request }, runProjectInBrowser } as unknown as AppStore
+    const view = browserView(BLANK)
+    mount(view, { ...harness, store })
+    await act(async () => { await Promise.resolve() })
+    const button = [...container.querySelectorAll('button')].find((one) => one.textContent?.trim() === 'Install and run')
+    expect(button).toBeDefined()
+    // Both lines are on screen under the button, before the press: the label
+    // alone does not name them, and the hover does not repeat them.
+    expect(button!.title).not.toContain('npm ci')
+    expect(container.textContent).toContain('Runs npm ci, then npm run dev')
+    expect(runProjectInBrowser).not.toHaveBeenCalled()
+    click(button)
+    await vi.waitFor(() => expect(runProjectInBrowser).toHaveBeenCalledWith({ cwd: '/work/lantern', command: 'npm ci && npm run dev', paneId: 'p1', tabId: view.active }))
+  })
+
+  test('reads the commands again at the press, so packages installed since are not installed twice', async () => {
+    const harness = storeOf()
+    let installed = false
+    const request = vi.fn(async (method: string) => method === 'workspace/commands/read'
+      ? { run: null, setup: null, suggestedRun: 'npm run dev', ...(installed ? {} : { installFirst: 'npm ci' }) } : undefined)
+    const runProjectInBrowser = vi.fn(async () => undefined)
+    const snapshot = { ...harness.store.getSnapshot(), workspace: { path: '/work/lantern', name: 'lantern' } }
+    const store = { ...harness.store, getSnapshot: () => snapshot, transport: { request }, runProjectInBrowser } as unknown as AppStore
+    const view = browserView(BLANK)
+    mount(view, { ...harness, store })
+    await act(async () => { await Promise.resolve() })
+    const button = [...container.querySelectorAll('button')].find((one) => one.textContent?.trim() === 'Install and run')
+    expect(button).toBeDefined()
+    // The person ran the install in a terminal of their own meanwhile.
+    installed = true
+    click(button)
+    await vi.waitFor(() => expect(runProjectInBrowser).toHaveBeenCalledWith({ cwd: '/work/lantern', command: 'npm run dev', paneId: 'p1', tabId: view.active }))
+    // The pane names what ran, not the install it offered before the press.
+    await vi.waitFor(() => expect(container.textContent).toContain('Ran npm run dev'))
+    expect(container.textContent).not.toContain('npm ci')
+  })
+
+  test('says when the project stopped before opening a page, with its last line and a way to the terminal', async () => {
+    const harness = storeOf()
+    const request = vi.fn(async (method: string) => method === 'workspace/commands/read'
+      ? { run: null, setup: null, suggestedRun: 'npm run dev' } : undefined)
+    const showTerminal = vi.fn()
+    const view = browserView(BLANK)
+    const snapshot = { ...harness.store.getSnapshot(), workspace: { path: '/work/lantern', name: 'lantern' },
+      browserRunFailures: new Map([[view.active, { terminalId: 'pty-1', exitCode: 127, line: 'sh: vite: command not found' }]]) }
+    const store = { ...harness.store, getSnapshot: () => snapshot, transport: { request }, runProjectInBrowser: vi.fn(async () => undefined), showTerminal } as unknown as AppStore
+    mount(view, { ...harness, store })
+    await act(async () => { await Promise.resolve() })
+    const alert = container.querySelector('[role="alert"]')
+    expect(alert?.textContent).toContain('It stopped before opening a page (exit code 127): sh: vite: command not found')
+    click([...container.querySelectorAll('button')].find((one) => one.textContent?.trim() === 'Open terminal'))
+    expect(showTerminal).toHaveBeenCalledWith('pty-1')
+    // The run button stays beside it, to try again.
+    expect([...container.querySelectorAll('button')].some((one) => one.textContent?.trim() === 'Run npm run dev')).toBe(true)
+  })
+
+  test('offers no run button when the project names nothing to run', async () => {
+    const harness = storeOf()
+    const request = vi.fn(async () => ({ run: null, setup: null, suggestedRun: null }))
+    const snapshot = { ...harness.store.getSnapshot(), workspace: { path: '/work/notes', name: 'notes' } }
+    mount(browserView(BLANK), { ...harness, store: { ...harness.store, getSnapshot: () => snapshot, transport: { request } } as unknown as AppStore })
+    await act(async () => { await Promise.resolve() })
+    expect([...container.querySelectorAll('button')].some((one) => one.textContent?.startsWith('Run'))).toBe(false)
+    expect([...container.querySelectorAll('button')].some((one) => one.textContent?.trim() === 'Enter an address')).toBe(true)
+  })
+
   test('offers an address when nothing was closed', () => {
     mount(browserView(BLANK))
     expect([...container.querySelectorAll('button')].some((one) => one.textContent?.trim() === 'Enter an address')).toBe(true)
@@ -288,7 +381,9 @@ describe('BrowserPane', () => {
     }
     const harness = { ...base, store: { ...base.store, getSnapshot: () => snapshot } as unknown as AppStore }
     mount(view, harness)
-    const marked = container.querySelectorAll('[title="OpenAI Codex drives this tab"]')
+    const marked = container.querySelectorAll('[title^="OpenAI Codex drives this tab."]')
+    // The chip says what driving means, not only who: a person new to the pane could not tell (blind test G7).
+    expect(marked[0]?.getAttribute('title')).toContain('the agent reads this page and clicks, types and navigates here')
     expect(marked).toHaveLength(1)
     expect(marked[0]?.textContent).toContain('OpenAI Codex')
     expect(tabs()[0]?.contains(marked[0]!)).toBe(true)
@@ -336,7 +431,7 @@ describe('BrowserPane', () => {
 
   it('keeps the driven mark, and does not refuse, with no active conversation', () => {
     mount(browserView('https://a.test/'), drivingStore('browser_click', true, false))
-    expect(container.querySelectorAll('[title="OpenAI Codex drives this tab"]')).toHaveLength(1)
+    expect(container.querySelectorAll('[title^="OpenAI Codex drives this tab."]')).toHaveLength(1)
     expect(container.textContent).not.toContain('cannot receive browser tools')
   })
 
@@ -360,7 +455,7 @@ describe('BrowserPane', () => {
     const harness = { ...base, store: { ...base.store, getSnapshot: () => snapshot } as unknown as AppStore }
     mount(browserView('https://a.test/'), harness)
     // Still marked — something here can drive a page, and the tab says so.
-    expect(container.querySelectorAll('[title="The browser tools drive this tab"]')).toHaveLength(1)
+    expect(container.querySelectorAll('[title^="The browser tools drive this tab."]')).toHaveLength(1)
     expect(container.textContent).not.toContain('OpenAI Codex')
     expect(container.textContent).not.toContain('Runtimes')
   })
@@ -383,7 +478,7 @@ describe('BrowserPane', () => {
     }
     const harness = { ...base, store: { ...base.store, getSnapshot: () => snapshot } as unknown as AppStore }
     mount(browserView('https://a.test/', sessionBrowserProfile('opencode', 's9')), harness)
-    expect(container.querySelectorAll('[title="OpenCode drives this tab"]')).toHaveLength(1)
+    expect(container.querySelectorAll('[title^="OpenCode drives this tab."]')).toHaveLength(1)
     expect(container.textContent).not.toContain('OpenAI Codex')
   })
 
@@ -404,7 +499,7 @@ describe('BrowserPane', () => {
     }
     const harness = { ...base, store: { ...base.store, getSnapshot: () => snapshot } as unknown as AppStore }
     mount(browserView('https://a.test/', sessionBrowserProfile('opencode', 's9')), harness)
-    expect(container.querySelectorAll('[title="OpenCode drives this tab"]')).toHaveLength(1)
+    expect(container.querySelectorAll('[title^="OpenCode drives this tab."]')).toHaveLength(1)
     expect(container.textContent).not.toContain('cannot receive browser tools')
   })
 
@@ -547,10 +642,10 @@ describe('BrowserPane', () => {
     it('hands the page over, and says so once a composer has it', async () => {
       // No conversation is open in this harness, so no agent has said it
       // takes images: the page goes as the text a person would read.
-      const taken: string[] = []
+      const taken: { text: string; paneId: string; sessionKey: string | null }[] = []
       const listener = (event: Event): void => {
-        const detail = (event as CustomEvent<{ text: string; onReceived?: () => void }>).detail
-        taken.push(detail.text)
+        const detail = (event as CustomEvent<typeof taken[number] & { onReceived?: () => void }>).detail
+        taken.push(detail)
         detail.onReceived?.()
       }
       window.addEventListener('harnessdesk:compose', listener)
@@ -560,8 +655,9 @@ describe('BrowserPane', () => {
         await settle(() => taken.length > 0)
         // The composer has the focus back before anything is dispatched.
         expect(harness.calls.focusPane).toHaveBeenCalled()
-        expect(taken[0]).toContain('[Page: A page]')
-        expect(taken[0]).toContain('the page as text')
+        expect(taken[0]).toMatchObject({ paneId: conversationPane(harness.store.getSnapshot().layout)?.id, sessionKey: null })
+        expect(taken[0]?.text).toContain('[Page: A page]')
+        expect(taken[0]?.text).toContain('the page as text')
         expect(harness.calls.notice).toHaveBeenCalledWith('info', 'Page sent to chat.')
       } finally {
         window.removeEventListener('harnessdesk:compose', listener)
@@ -579,6 +675,40 @@ describe('BrowserPane', () => {
       )
       expect(harness.calls.notice).not.toHaveBeenCalledWith('info', 'Page sent to chat.')
     })
+
+    it('does not hand a delayed page to the conversation that replaced its target', async () => {
+      const harness = storeOf()
+      let snapshot = harness.store.getSnapshot()
+      harness.store.getSnapshot = () => snapshot
+      const pane = conversationPane(snapshot.layout)!
+      snapshot = { ...snapshot, layout: show(snapshot.layout, pane.id, { kind: 'conversation', session: 'fixture:first' as SessionKey }) }
+      withGuest(harness)
+      let finish!: (text: string) => void
+      Object.assign(webviews()[0]!, { executeJavaScript: () => new Promise(resolve => { finish = resolve }) })
+      const received = vi.fn()
+      window.addEventListener('harnessdesk:compose', received)
+      try {
+        await chooseMenu('Send page to chat')
+        snapshot = { ...snapshot, layout: show(snapshot.layout, pane.id, { kind: 'conversation', session: 'fixture:second' as SessionKey }) }
+        await act(async () => finish('the first page'))
+        expect(received).not.toHaveBeenCalled()
+        expect(harness.calls.notice).toHaveBeenCalledWith('warning', expect.stringContaining('conversation changed'))
+      } finally {
+        window.removeEventListener('harnessdesk:compose', received)
+      }
+    })
+  })
+
+  it('records same-document navigation only for the main frame', () => {
+    const view = browserView('https://a.test/')
+    const { calls } = mount(view)
+    const navigate = (url: string, isMainFrame: boolean) => act(() => {
+      webviews()[0]!.dispatchEvent(Object.assign(new Event('did-navigate-in-page'), { url, isMainFrame }))
+    })
+    navigate('https://frame.test/#next', false)
+    expect(calls.noteBrowserUrl).not.toHaveBeenCalled()
+    navigate('https://a.test/#next', true)
+    expect(calls.noteBrowserUrl).toHaveBeenCalledWith('p1', view.active, 'https://a.test/#next')
   })
 
   it('selects, opens and closes tabs through the store', () => {
@@ -591,6 +721,15 @@ describe('BrowserPane', () => {
     expect(harness.calls.closeBrowserTab).toHaveBeenCalledWith('p1', view.tabs[1]!.id)
     click(container.querySelector('[aria-label="New tab"]'))
     expect(harness.calls.newBrowserTab).toHaveBeenCalledWith('p1')
+  })
+
+  it.each(['Enter', ' '])('leaves %s on the tab close button to the button', (key) => {
+    const { calls } = mount(browserView('https://a.test/'))
+    const button = tabs()[0]!.querySelector('button')!
+    const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+    act(() => { button.dispatchEvent(event) })
+    expect(event.defaultPrevented).toBe(false)
+    expect(calls.selectBrowserTab).not.toHaveBeenCalled()
   })
 
   it('sizes the guest to the device, so a screenshot is those pixels', () => {

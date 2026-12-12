@@ -37,8 +37,8 @@ for (const theme of WALL_THEMES) {
   test(`D5 preference groups and search in ${theme}`, async ({ page }) => {
     await openFrame(page, 'frame-wall=settings-middle', theme)
     const nav = page.locator('[data-left-settings]')
-    const labels = await nav.locator('[data-left-group-text]').allTextContents()
-    expect(labels).toEqual(['Preferences', 'Agents', 'Conversations', 'Access'])
+    await expect(nav.getByRole('button', { name: 'General', exact: true })).toBeVisible()
+    await expect(nav.locator('[data-left-group-text]')).toHaveText(['Preferences', 'Agents', 'Conversations', 'Access'])
     for (const row of await nav.locator('[data-left-row]').all()) {
       expect((await row.boundingBox())!.height).toBe(FRAME.rail.settingsRowHeight)
     }
@@ -153,6 +153,8 @@ for (const theme of WALL_THEMES) {
       expect(Math.abs(seatBox.y + seatBox.height - windowBox.y - windowBox.height)).toBeLessThanOrEqual(1)
       await expect(column.locator('[data-left-seat]').getByRole('button', { name: 'Settings', exact: true }))
         .toHaveAttribute('aria-pressed', 'true')
+      await expect(column.getByRole('navigation', { name: 'Settings navigation' })
+        .getByRole('button', { name: 'General', exact: true })).toBeVisible()
       const values = await column.locator('[data-left-row]:visible').evaluateAll(nodes => nodes.map(node => {
         const button = node.querySelector<HTMLElement>('[data-slot="sidebar-menu-button"]')!
         return { height: button.getBoundingClientRect().height,
@@ -265,4 +267,19 @@ test('Settings navigation board keeps its fixed header and single rail inset whe
   expect(await page.evaluate(() => window.scrollY)).toBe(0)
   expect((await nav.locator('[data-slot="search"]').boundingBox())!.x).toBe(8)
   expect(await nav.locator('[data-left-settings-list]').evaluate(node => node.scrollHeight > node.clientHeight)).toBe(true)
+})
+test('Escape closes an open Appearance menu before it leaves Settings', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.goto('/preview.html?frame-wall=settings&frame-section=appearance&theme=light')
+  const settings = page.locator('[data-page-destination="settings"]:visible')
+  await expect(settings.getByRole('heading', { name: 'Appearance', exact: true, level: 1 })).toBeVisible()
+  await settings.locator('button[title="Text size"]').click()
+  const larger = page.getByRole('menuitemradio', { name: '125%', exact: true })
+  await expect(larger).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(larger).toBeHidden()
+  await expect(settings).toHaveCount(1)
+  await expect(settings.locator('button[title="Text size"]')).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(settings).toHaveCount(0)
 })

@@ -141,7 +141,7 @@ it('refetches the ledger once a scan finishes (#990 item 7)', async () => {
   expect(ledger).toHaveBeenCalledTimes(2)
 })
 
-it('switches from the Year grid to one row per agent, and back', async () => {
+it('switches from recent weeks to one row per agent and then the year', async () => {
   await renderBand()
   expect(container.textContent).toContain('When it ran')
   // The Year view's facts name the leading agent, but Codex never leads this
@@ -253,6 +253,8 @@ it("notes a partly-priced year without hiding it inside the total (#990 item 6)"
   await renderBand(vi.fn(async () => partlyUnpriced()))
 
   await act(async () => choose('Cost'))
+  expect(container.textContent).toContain('year includes unpriced usage')
+  await act(async () => choose('Last 12 months'))
   expect(container.textContent).toContain('some unpriced')
 })
 
@@ -337,12 +339,16 @@ it('defers its own year read until the retained page is active',async()=>{
  await draw(true);expect(ledger).toHaveBeenCalledTimes(1)
 })
 
-it('labels the rolling twelve-month window and puts scan coverage in the Active days caption', async () => {
-  await renderBand()
-  expect(container.textContent).toContain('Last 12 months')
-  expect(container.textContent).toContain('Active days')
-  expect(container.textContent).toMatch(/\d+ days scanned/)
-  expect(container.textContent).not.toContain('this year')
+it('opens on 91 dates, counts only days with records, and reuses the query for the year', async () => {
+  const { ledger } = await renderBand()
+  const days = new Set(ledgerReport().daily.map(row => row.day)).size
+  expect(container.querySelector<HTMLSelectElement>('select[aria-label="Show by"]')?.value).toBe('recent')
+  expect(container.querySelector('select[aria-label="Inspect day"]')?.children).toHaveLength(91)
+  expect(container.textContent).toContain(`${days} / 91`)
+  await act(async () => choose('Last 12 months'))
+  expect(container.querySelector('select[aria-label="Inspect day"]')?.children).toHaveLength(365)
+  expect(container.textContent).toContain(`${days} / 365`)
+  expect(ledger).toHaveBeenCalledTimes(1)
 })
 
 it('ignores an injected hourly measure outside the offered calls and tokens', async () => {
@@ -378,10 +384,40 @@ it('uses sentence case for every calendar and hourly figure label', async () => 
   const report = { ...ledgerReport(), daily: [], totalTokens: 0, totalCost: 0 }
   await renderSuppliedReport(report)
   const labels = () => [...container.querySelectorAll('[data-slot="stat-label"]')].map(label => label.textContent)
-  expect(labels()).toEqual(['Last 12 months', 'Active days', 'Streak · best 0', 'Busiest day', 'Did the most'])
+  expect(labels()).toEqual(['Tokens', 'Days with records'])
+  expect(container.querySelector('[data-role="metric"]')?.textContent).toBe('—')
   const view = container.querySelector<HTMLSelectElement>('select[aria-label="Show by"]')!
   await act(async () => { view.value = 'agent'; view.dispatchEvent(new Event('change', { bubbles: true })) })
-  expect(labels()[0]).toBe('Last 13 weeks')
+  expect(container.textContent).toContain('No runtime activity recorded in this period')
   await act(async () => { view.value = 'hour'; view.dispatchEvent(new Event('change', { bubbles: true })) })
-  expect(labels()).toEqual(['Tokens, last 12 months', 'Busiest hour', 'Busiest day of the week'])
+  expect(labels()).toEqual(['Tokens, last 12 months', 'Days with records'])
+})
+
+it('lets a person inspect missing, unpriced and measured days with a native picker', async () => {
+  const today = new Date(NOW).setHours(0, 0, 0, 0)
+  const report = ledgerReport()
+  await renderSuppliedReport({ ...report, totalCost: null, daily: [
+    { day: today, runtime: CODEX, tokens: 1_234_567, cost: 0 },
+    { day: today - 2 * DAY, runtime: CODEX, tokens: 0, cost: 0 },
+  ], coverage: { ...report.coverage, unpriced: 1 } })
+  await act(async () => choose('Cost'))
+  const grid = container.querySelector('[role="group"]')!
+  expect(grid.querySelectorAll('[data-state="unpriced"]')).toHaveLength(1)
+  expect(grid.querySelectorAll('[data-level="0"]')).toHaveLength(1)
+  const picker = container.querySelector<HTMLSelectElement>('select[aria-label="Inspect day"]')!
+  expect(container.querySelector('output')?.textContent).toBe('1,234,567 tokens · unpriced')
+  await act(async () => { picker.selectedIndex = 1; picker.dispatchEvent(new Event('change', { bubbles: true })) })
+  expect(container.querySelector('output')?.textContent).toBe('No record yet')
+  await act(async () => { picker.selectedIndex = 2; picker.dispatchEvent(new Event('change', { bubbles: true })) })
+  expect(container.querySelector('output')?.textContent).toMatch(/^0 tokens/)
+})
+
+it('shows a priced zero and keeps the same zero ambiguous when the report has mixed pricing', async () => {
+  const day = new Date(NOW).setHours(0, 0, 0, 0)
+  const report = { ...ledgerReport(), daily: [{ day, runtime: CODEX, tokens: 15, cost: 0 }] }
+  await renderSuppliedReport(report)
+  await act(async () => choose('Cost'))
+  expect(container.querySelector('output')?.textContent).toBe('15 tokens · 0 USD')
+  await renderSuppliedReport({ ...report, coverage: { ...report.coverage, unpriced: 1 } })
+  expect(container.querySelector('output')?.textContent).toBe('15 tokens · price unknown')
 })

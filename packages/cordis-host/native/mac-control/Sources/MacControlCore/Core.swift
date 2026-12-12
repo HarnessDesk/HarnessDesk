@@ -75,30 +75,44 @@ public struct Request {
     }
 }
 
+/// What a pipe holds now, up to `count` bytes; nil at end of input. read(2) returns as soon as
+/// anything arrives. FileHandle's read(upToCount:) waits for the whole count or end of input, so a
+/// one-line request sat unanswered until the host gave up on it.
+public func readAvailable(_ fd: Int32, upTo count: Int = 4096) -> Data? {
+    var buffer = [UInt8](repeating: 0, count: count)
+    while true {
+        let n = read(fd, &buffer, count)
+        if n > 0 { return Data(buffer[0..<n]) }
+        if n < 0 && errno == EINTR { continue }
+        return nil
+    }
+}
+
 /// Incremental NDJSON framing retains at most one bounded request and one read
 /// chunk, discarding an oversized line before allowing the next request through.
 public final class BoundedLines {
     private let read: () throws -> Data?
     private var chunk: [UInt8] = []
     private var cursor = 0
-    public init(read: @escaping () throws -> Data?) { self.read = read }
+    private let limit: Int
+    public init(limit: Int = 100000, read: @escaping () throws -> Data?) { self.limit = limit; self.read = read }
     public func next() throws -> String? {
         var bytes: [UInt8] = [], overflow = false
         while true {
             if cursor >= chunk.count {
                 guard let data = try read(), !data.isEmpty else {
-                    if overflow { throw ControlFailure("request", "The computer helper request exceeds 100000 bytes.") }
+                    if overflow { throw ControlFailure("request", "The computer helper request exceeds \(limit) bytes.") }
                     return bytes.isEmpty ? nil : String(decoding: bytes, as: UTF8.self)
                 }
                 chunk = Array(data); cursor = 0
             }
             let byte = chunk[cursor]; cursor += 1
             if byte == 10 {
-                if overflow { throw ControlFailure("request", "The computer helper request exceeds 100000 bytes.") }
+                if overflow { throw ControlFailure("request", "The computer helper request exceeds \(limit) bytes.") }
                 return String(decoding: bytes, as: UTF8.self)
             }
             if !overflow {
-                if bytes.count >= 100000 { overflow = true; bytes.removeAll(keepingCapacity: false) }
+                if bytes.count >= limit { overflow = true; bytes.removeAll(keepingCapacity: false) }
                 else { bytes.append(byte) }
             }
         }

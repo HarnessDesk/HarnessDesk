@@ -1,17 +1,22 @@
-import { createContext, useContext, useCallback, useEffect, useState, type ComponentProps, type ReactNode } from 'react'
+import { createContext, useContext, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react'
+import { HOST_APPROVALS_OPTION_ID, runtimeId, sessionKey } from '@harnessdesk/protocol'
+import { canSwitchConversation } from '../state/conversation'
 import type { ConfigOption, OptionChoice, RuntimeId, RuntimeInfo, SeatAttachmentsRecord, SelectOption } from '@harnessdesk/protocol'
 
 import { Button, Chip, ComposerTrack, Dialog, IssueMark, Row, RowChoice, Text } from '../design'
 import { Badge } from '../design'
 import { runtimeLabel } from '../lib/accounts'
 import { isChatFolder } from '../lib/chats'
+import { useInstalledAgents } from '../lib/first-run'
 import { CARRY_OPTIONS, type Carry } from '../lib/handoff'
 import { worktreeBranch } from '../lib/worktree-branch'
 import { sessionBranches } from '../lib/session-branches'
 import { canIsolateDraft, keepsWorkspacePlace } from '../lib/draft-isolation'
+import { withCarriedLevels } from '../lib/carried-levels'
+import { withDraftApprovals } from '../lib/folder-approvals'
 import { type Brand, brandForRuntime } from '../lib/brands'
 import { brandOf } from '../lib/identity'
-import { levelWorthNaming, riskTone, selectedChoice, withoutSharedProvider } from '../lib/options'
+import { defaultValues, levelWorthNaming, riskTone, selectedChoice, withoutRepeatedNames, withoutSharedProvider } from '../lib/options'
 import { matchPreset, presetsFor } from '../state/presets'
 import { describeChecked, describeUpdate, describeVersion } from '../lib/versions'
 import { openExternal } from '../lib/desktop'
@@ -35,6 +40,7 @@ import {
   ModelIcon,
   NewWorktreeIcon,
   PlanIcon,
+  PlusIcon,
   PresetIcon,
   RetryIcon,
   RouteIcon,
@@ -44,16 +50,22 @@ import {
   SlidersIcon,
   SpeedIcon,
   SummaryIcon,
+  SwapIcon,
   TranscriptIcon,
   ZapIcon,
 } from './Icons'
 import { ModelMark, RuntimeMark } from './BrandIcons'
 import { Menu, MenuItem, MenuLabel, MenuNote, MenuSearch, MenuSeparator, MenuToggle, RefusedAction, Submenu, useMenuClose } from '../design'
 import { useOptionConfirm } from './OptionConfirm'
+import { useShell } from '../panels/views'
 import { Popover } from '../design'
 import sheet from './ComposerControls.module.css'
 
 type OptionMenuIdentity = { readonly label: string; readonly title: string; readonly icon: ReactNode; readonly value: string; readonly valueTitle?: string }
+/** What Local means, said on the hover of the chip and of its row in Work in. */
+const LOCAL_MEANS = 'works in the project folder itself (no copy)'
+const LOCAL_ROW = 'Works in the project folder itself (no copy)'
+
 const OptionMenuContext = createContext<OptionMenuIdentity | null>(null)
 /** A member's existing control menus, with one canonical identity/value submenu row. */
 export const ComposerOptionMenu = ({ children, ...identity }: OptionMenuIdentity & { readonly children: ReactNode }) =>
@@ -87,10 +99,75 @@ const OptionPopover = (props: ComponentProps<typeof Popover>) => {
 
 const Chevron = ({ size = 11 }: { size?: number }) => <ChevronIcon size={size} style={{ transform: 'rotate(90deg)' }} />
 
-const FOLD_ORDER = ['agent', 'more', 'context', 'mode', 'permissions', 'model'] as const
-type FoldableTrack = (typeof FOLD_ORDER)[number]
+/**
+ * The order the toolbar gives up words, one stage at a time. The chips whose
+ * words matter least — More and context — fold first and then lose their
+ * chevrons too. Then the agent gives up the spare room it keeps for a longer
+ * name, the mode its word, and only then the facts a person checks before sending: what the agent may
+ * do, who it is, and which model reads the message. Model is always last.
+ *
+ * The agent's name used to go third, leaving a coloured mark alone in every
+ * running conversation at 1280px with the side panel open; the chip was how
+ * to change agent, and nobody could tell it was one (blind test round 25, G2
+ * scored 3). Its name now outlasts the mode's word, as in a new conversation.
+ *
+ * The permission chip's kind word sits just above More's: at rest the chip
+ * reads "Permissions Auto", since "Auto" alone did not say which setting it
+ * was (blind tests rounds 18 and 22). More gives up its word first — its
+ * mark keeps its hover and name, and every menu it holds is one click away —
+ * then the kind word goes, before any other chip loses its name.
+ */
+const FOLD_STAGES = [
+  ['more', 'folded'], ['permissions', 'fitted'],
+  ['context', 'folded'], ['more', 'tight'], ['context', 'tight'],
+  ['agent', 'fitted'], ['mode', 'folded'], ['mode', 'tight'],
+  ['permissions', 'folded'], ['agent', 'folded'],
+  ['model', 'folded'], ['permissions', 'tight'], ['agent', 'tight'], ['model', 'tight'],
+] as const
+/**
+ * A new conversation's order. There the agent is the main choice — the one
+ * the conversation is about to be started with — and a coloured mark alone
+ * did not say which it was, so its name stays until only the model's is
+ * left. In a conversation it is the way to another agent, so there too its
+ * name outlasts the mode's word.
+ *
+ * A new conversation's row also carries the folder, so the permission kind
+ * word went third and was never drawn there, even at the full column: a
+ * 1280px window with its side panel open showed the shield alone (blind
+ * test round 23). Here the kind word waits until the mode's word and the
+ * spare room the agent and the model keep for longer names have gone.
+ */
+const DRAFT_FOLD_STAGES = [
+  ['more', 'folded'], ['context', 'folded'],
+  ['more', 'tight'], ['context', 'tight'],
+  ['mode', 'folded'], ['mode', 'tight'],
+  // Spare room for longer names goes before the words that say something.
+  // The mode keeps its mark and its value on hover; the permission level
+  // has nothing else saying what kind of choice it is (blind test round 23).
+  ['model', 'fitted'], ['agent', 'fitted'], ['permissions', 'fitted'],
+  ['permissions', 'folded'], ['agent', 'folded'],
+  // The model's words outlast the other chevrons: it is the choice a new
+  // conversation is most often started to change.
+  ['permissions', 'tight'], ['agent', 'tight'], ['model', 'folded'], ['model', 'tight'],
+] as const satisfies readonly (readonly [(typeof FOLD_STAGES)[number][0], 'folded' | 'tight' | 'fitted'])[]
+type FoldStage = readonly [(typeof FOLD_STAGES)[number][0], 'folded' | 'tight' | 'fitted']
+/**
+ * The same order with the mode's word kept until the kind word has gone. It
+ * is the order a new conversation folds in when giving up the mode's word
+ * would not have been enough to draw the kind word: the mode then keeps its
+ * word rather than losing it for nothing.
+ */
+const DRAFT_FOLD_STAGES_KEEPING_MODE: readonly FoldStage[] = (() => {
+  const mode = DRAFT_FOLD_STAGES.filter(([track]) => track === 'mode')
+  const rest = DRAFT_FOLD_STAGES.filter(([track]) => track !== 'mode')
+  const kindWord = rest.findIndex(([track, size]) => track === 'permissions' && size === 'fitted')
+  return [...rest.slice(0, kindWord + 1), ...mode, ...rest.slice(kindWord + 1)]
+})()
+const foldStages = (layout: string | undefined): readonly FoldStage[] => layout === 'live' ? FOLD_STAGES : DRAFT_FOLD_STAGES
+type FoldableTrack = (typeof FOLD_STAGES)[number][0]
 type ToolbarTrack = FoldableTrack | 'work-in'
-type ToolbarStep = { folded: number; tight: boolean }
+/** Which fold order the toolbar follows, and how many of its stages apply. */
+type ToolbarStep = { readonly stages: readonly FoldStage[]; readonly step: number }
 
 const WIDE_TRACKS_WITH_OWN_MEASURE = new Set(['permissions', 'mode', 'context'])
 const trackToken = (track: string, size: 'wide' | 'folded' | 'tight'): string =>
@@ -127,8 +204,69 @@ const toolbarStepper = (toolbar: HTMLElement): ((width: number) => ToolbarStep) 
     if (!track || track.hasAttribute('data-folded') || track.hasAttribute('data-tight')) continue
     const previousShrink = track.style.flexShrink
     if (trackName === 'work-in') track.style.flexShrink = '0'
-    const width = track.getBoundingClientRect().width
+    let width = track.getBoundingClientRect().width
+    if (trackName === 'work-in') {
+      // The folder's name is the one word in the row that may shorten: it is
+      // a name, its whole path is on hover, and the track already lets it
+      // shrink. Counted at its full length, a long folder made the agent and
+      // the model give up their words in a new conversation, and they came
+      // back once it started, so the model moved under the pointer between
+      // the two. Counted at the floor it will truncate to, the folder yields
+      // first and the controls after it keep the places they have live.
+      const floor = px(style.getPropertyValue('--hd-composer-track-work-in-folded'), style)
+      const whole = width
+      for (const word of track.querySelectorAll<HTMLElement>('[data-composer-yields]'))
+        width -= Math.max(0, word.getBoundingClientRect().width - floor)
+      measuredWidths.set('work-in-yields', whole - width)
+    }
     track.style.flexShrink = previousShrink
+    if (trackName === 'permissions') {
+      // What the chip takes with its value alone, without the kind word and
+      // the gap before the value. A fitted track measures only that; its
+      // whole width stays as last read, as the model's does.
+      if (track.hasAttribute('data-fitted')) {
+        measuredWidths.set('permissions-fitted', width)
+        continue
+      }
+      const kind = track.querySelector<HTMLElement>('[data-composer-kind]')
+      if (kind) {
+        const value = kind.nextElementSibling?.getBoundingClientRect()
+        const start = kind.getBoundingClientRect().left
+        measuredWidths.set('permissions-fitted', Math.max(0, width - ((value ? value.left : kind.getBoundingClientRect().right) - start)))
+      } else {
+        measuredWidths.set('permissions-fitted', width)
+      }
+    }
+    if (trackName === 'agent') {
+      // What the agent's mark, name and chevron take, without the fixed place
+      // kept so a longer name does not move the row. A fitted track measures
+      // only that; its whole place stays as last read.
+      if (track.hasAttribute('data-fitted')) {
+        measuredWidths.set('agent-fitted', width)
+        continue
+      }
+      const trigger = track.querySelector<HTMLElement>('button')
+      if (trigger && trigger.firstElementChild) {
+        const inset = getComputedStyle(trigger)
+        const words = document.createRange()
+        words.setStartBefore(trigger.firstElementChild)
+        words.setEndAfter(trigger.lastElementChild!)
+        measuredWidths.set('agent-fitted', Math.min(width, words.getBoundingClientRect().width + px(inset.paddingLeft) + px(inset.paddingRight)))
+      }
+    }
+    if (trackName === 'model') {
+      // What the model's words take, without the place kept for longer names.
+      // A fitted track measures only that; its full place stays as last read.
+      // Its controls' own boxes: a range over the track's contents measured
+      // nothing past the wrapper with no box of its own, so the fitted model
+      // was counted some 50px short and the folder's name paid for it.
+      const controls = [...track.querySelectorAll<HTMLElement>('button')].map((control) => control.getBoundingClientRect())
+      const words = controls.length > 0
+        ? Math.max(...controls.map((box) => box.right)) - Math.min(...controls.map((box) => box.left))
+        : width
+      measuredWidths.set('model-fitted', Math.min(width, words))
+      if (track.hasAttribute('data-fitted')) continue
+    }
     measuredWidths.set(trackName, width)
   }
   wideTrackMeasurements.set(toolbar, measuredWidths)
@@ -151,17 +289,38 @@ const toolbarStepper = (toolbar: HTMLElement): ((width: number) => ToolbarStep) 
   const gaps = tracks.length * gap
   const total = (widths: ReadonlyMap<string, number>): number =>
     [...widths.values()].reduce((sum, trackWidth) => sum + trackWidth, gaps)
-  const order = FOLD_ORDER
-  const foldedWidths = new Map(order.map((track) => [track, px(style.getPropertyValue(trackToken(track, 'folded')), style)]))
-  return (width) => {
+  const sized = (track: string, size: 'folded' | 'tight'): number | undefined => {
+    const value = style.getPropertyValue(trackToken(track, size))
+    return value.trim() ? px(value, style) : undefined
+  }
+  // The permission kind word is a label, and a label never costs the folder
+  // its name: while the word is drawn the folder counts whole ("No folder"
+  // read "N…" beside "Permissions Workspace write", blind test round 23).
+  const kindWordAt = (stages: readonly FoldStage[]): number =>
+    stages.findIndex(([track, size]) => track === 'permissions' && size === 'fitted')
+  const yields = measuredWidths.get('work-in-yields') ?? 0
+  const stepIn = (stages: readonly FoldStage[], width: number): number => {
+    const kindWord = kindWordAt(stages)
     const widths = new Map(wideWidths)
-    let folded = 0
-    for (const track of order) {
-      if (width >= total(widths)) break
-      if (widths.has(track)) widths.set(track, foldedWidths.get(track) ?? 0)
-      folded += 1
+    let step = 0
+    for (const [index, [track, size]] of stages.entries()) {
+      if (width >= total(widths) + (index <= kindWord ? yields : 0)) break
+      if (widths.has(track)) widths.set(track, size === 'fitted'
+        ? Math.min(widths.get(track)!, measuredWidths.get(`${track}-fitted`) || widths.get(track)!)
+        : sized(track, size) ?? sized(track, 'folded') ?? widths.get(track)!)
+      step += 1
     }
-    return { folded, tight: folded === order.length && width < total(widths) }
+    return step
+  }
+  return (width) => {
+    const stages = foldStages(layout)
+    const step = stepIn(stages, width)
+    // The mode gave up its word for the kind word, and the kind word went
+    // anyway: fold in the order that keeps the mode's word instead.
+    if (stages === DRAFT_FOLD_STAGES && step > kindWordAt(stages)) {
+      return { stages: DRAFT_FOLD_STAGES_KEEPING_MODE, step: stepIn(DRAFT_FOLD_STAGES_KEEPING_MODE, width) }
+    }
+    return { stages, step }
   }
 }
 
@@ -176,6 +335,7 @@ export const useNarrowToolbar = (name: ToolbarTrack): {
   ref: (node: HTMLSpanElement | null) => void
   folded: boolean
   tight: boolean
+  fitted: boolean
 } => {
   const menu = useContext(OptionMenuContext)
   const layout = useActiveSession() ? 'live' : 'draft'
@@ -185,12 +345,12 @@ export const useNarrowToolbar = (name: ToolbarTrack): {
   }, [menu])
   // A step, not a width: set on every frame of a resize, a width would draw
   // the control again on every frame; a step only when one is crossed.
-  const [step, setStep] = useState<ToolbarStep>({ folded: 0, tight: false })
+  const [step, setStep] = useState<ToolbarStep>({ stages: foldStages(layout), step: 0 })
   useEffect(() => {
     if (!toolbar) return
     const update = () => {
       const next = toolbarStepper(toolbar)(contentBoxWidth(toolbar))
-      setStep((current) => current.folded === next.folded && current.tight === next.tight ? current : next)
+      setStep((current) => current.stages === next.stages && current.step === next.step ? current : next)
     }
     update()
     const resizeObserver = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(([entry]) => {
@@ -214,9 +374,11 @@ export const useNarrowToolbar = (name: ToolbarTrack): {
       window.removeEventListener('resize', onViewportResize)
     }
   }, [toolbar, layout])
-  const foldIndex = FOLD_ORDER.indexOf(name as FoldableTrack)
-  const foldable = foldIndex >= 0
-  return { ref, folded: !menu && foldable && step.folded >= foldIndex + 1, tight: !menu && foldable && step.tight }
+  // A step read before the conversation started (or ended) counts in this
+  // layout's own order until the next read.
+  const stages = (layout === 'live') === (step.stages === FOLD_STAGES) ? step.stages : foldStages(layout)
+  const applied = menu ? [] : stages.slice(0, step.step).filter(([track]) => track === name)
+  return { ref, folded: applied.some(([, size]) => size !== 'fitted'), tight: applied.some(([, size]) => size === 'tight'), fitted: applied.some(([, size]) => size === 'fitted') }
 }
 
 /** A control's wrapper: no box of its own, just a way to reach the toolbar. */
@@ -234,9 +396,12 @@ const InToolbar = ({ refer, children }: { refer: (node: HTMLSpanElement | null) 
  */
 const useComposerOptions = (): readonly ConfigOption[] | undefined => {
   const session = useActiveSession()
-  const snapshot = useSnapshot()
-  if (session) return session.options
-  return snapshot.draftOptions ?? undefined
+  const { draftOptions, draftApprovals, draftCarried } = useSnapshot()
+  // Approvals before a session exists is the project's remembered choice, and
+  // a permission level may be carried from the project's last conversation.
+  const draft = useMemo(() => draftOptions ? withCarriedLevels(withDraftApprovals(draftOptions, draftApprovals), draftCarried) : undefined,
+    [draftOptions, draftApprovals, draftCarried])
+  return session ? session.options : draft
 }
 
 /** One saved-default warning, shared by every option slot. */
@@ -245,6 +410,9 @@ const useStaleDefaults = (slot: ComposerOptionSlot): readonly StaleDefault[] => 
   const runtime = useRuntime()?.id
   return (runtime ? snapshot.staleDraftDefaults[runtime] ?? [] : []).filter((one) => slotForCategory(one.category) === slot)
 }
+
+/** Why a control is greyed before the runtime has said which controls it has. */
+const NOT_REPORTED = 'The runtime has not reported its settings yet'
 
 const DefaultWarning = () => <IssueMark message="Stale saved default" />
 
@@ -351,9 +519,12 @@ const choiceLabel = (option: ConfigOption, choice: OptionChoice) => (
 const ChoiceRows = ({
   option,
   choices = option.choices,
+  marked,
 }: {
   option: SelectOption
   choices?: readonly OptionChoice[]
+  /** The values the agent marks as its default row, chipped "Default". */
+  marked?: ReadonlySet<string>
 }) => {
   const store = useStore()
   const key = useSessionKey()
@@ -375,8 +546,14 @@ const ChoiceRows = ({
               icon={choiceIcon(option, choice, agent)}
               selected={choice.value === option.currentValue}
               label={choiceLabel(option, choice)}
-              /* What a choice means is the hover's to say: a menu is a list of names. */
-              {...(choice.description ? { title: choice.description } : {})}
+              {...(marked?.has(choice.value) ? { badge: 'Default' } : {})}
+              /* What a choice means is the hover's to say: a menu is a list of names. A
+                 permission level is the exception (blind test round 18): "Auto" or "Accept
+                 edits" cannot say what the agent then does without asking, a consequence the
+                 label cannot carry (rule 9), so the runtime's line shows under it. A named
+                 profile is the person's own and keeps its words on hover. */
+              {...(choice.description ? (option.category === '_permissions' && !choice.group
+                ? { hint: choice.description, title: choice.description } : { title: choice.description }) : {})}
               disabled={option.disabled || choice.disabled}
               onSelect={() => void (key ? store.setOption(option.id, choice.value, key) : store.setOption(option.id, choice.value))}
             />
@@ -420,65 +597,45 @@ const OptionRows = ({ option }: { option: ConfigOption }) => {
   )
 }
 
-/**
- * A select with a type-ahead when the list is long. Sixty model rows are a
- * scroll hunt; three typed letters are not. The input also gives stray
- * keystrokes somewhere harmless to land while the menu is open, and Enter
- * picks the top match.
- */
-/** The keys a filter field keeps from the menu around it, beside any printable one. */
-const FIELD_KEYS = new Set(['Backspace', 'Delete', 'ArrowLeft', 'ArrowRight', 'Home', 'End'])
-
-const FilterableChoices = ({ option, close }: { option: SelectOption; close: () => void }) => {
+const ModelMenu = ({ option, close, children }: {
+  option: SelectOption | null
+  close: () => void
+  children: ReactNode
+}) => {
   const store = useStore()
   const key = useSessionKey()
   const [query, setQuery] = useState('')
-  if (option.choices.length < 6) return <ChoiceRows option={option} />
-  const needle = query.trim().toLowerCase()
-  const filtered = needle
-    ? option.choices.filter(
-        (choice) =>
-          choice.label.toLowerCase().includes(needle) || choice.value.toLowerCase().includes(needle),
-      )
-    : option.choices
-  return (
-    <>
-      <MenuSearch
-        autoFocus
-        label={`Type to filter ${option.choices.length} choices…`}
-        value={query}
-        onChange={setQuery}
-        onKeyDown={(event) => {
-          /* Editing keys are the field's, not the menu's. The menu jumps to
-             the row a typed letter starts, and takes the key to do it — so the
-             field, inside the menu, never received one: typing into it did
-             nothing. ← → Home End move the caret, where the menu would close
-             the flyout or jump to a row. ↑ ↓ Tab Escape and Enter stay the
-             menu's: they move between rows, leave, or pick. */
-          if (event.key.length === 1 || FIELD_KEYS.has(event.key)) {
-            event.stopPropagation()
-            return
-          }
-          if (event.key !== 'Enter') return
-          event.preventDefault()
-          const first = filtered.find((choice) => !choice.disabled)
-          if (first) {
-            void (key ? store.setOption(option.id, first.value, key) : store.setOption(option.id, first.value))
-            close()
-          }
-        }}
-      />
-      {filtered.length === 0 ? (
-        <MenuNote>Nothing matches “{query}”.</MenuNote>
-      ) : (
-        <ChoiceRows option={option} choices={filtered} />
-      )}
-    </>
-  )
+  if (!option || option.choices.length < FOLD_FROM) return <Menu close={close}>{children}</Menu>
+  const needle = query.trim().toLocaleLowerCase()
+  const matches = needle ? option.choices.filter(choice =>
+    choice.label.toLocaleLowerCase().includes(needle) || choice.value.toLocaleLowerCase().includes(needle),
+  ) : option.choices
+  const results = matches.length > 0
+    ? <ChoiceRows option={option} choices={matches} />
+    : <MenuNote>Nothing matches “{query}”.</MenuNote>
+  return <Menu close={close}>
+    <MenuSearch label="Search models" autoFocus value={query} onChange={setQuery} onKeyDown={event => {
+      if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.keyCode === 229) return
+      event.preventDefault()
+      event.stopPropagation()
+      if (!needle) {
+        close()
+        return
+      }
+      const first = matches.find(choice => !choice.disabled)
+      if (!first || option.disabled) return
+      void (key ? store.setOption(option.id, first.value, key) : store.setOption(option.id, first.value))
+      close()
+    }} />
+    {needle ? results : children}
+  </Menu>
 }
 
 const currentLabel = (option: SelectOption): string =>
   selectedChoice(option)?.label ?? `${option.currentValue} — Unavailable`
+
+/** Said where a new chat starts on a level kept from the project's last conversation. */
+const CARRIED_NOTE = 'From your last chat in this project.'
 
 /** Permissions and approvals, plus saved presets that set several at once. */
 export const PermissionControl = () => {
@@ -486,17 +643,19 @@ export const PermissionControl = () => {
   const key = useSessionKey()
   const runtime = useRuntime()?.id
   const snapshot = useSnapshot()
-  const { ref, folded, tight } = useNarrowToolbar('permissions')
+  const { ref, folded, tight, fitted } = useNarrowToolbar('permissions')
   const all = useComposerOptions()
   const slots = optionsBySlot(all)
   const options = slots.permissions
   const stale = useStaleDefaults('permissions')
 
   if (options.length === 0) {
+    // Absent is a fact only once the runtime has reported its controls; before
+    // that (a draft still probing, a conversation not opened) nothing is known.
     return (
       <OptionTrack name="permissions" folded={folded} tight={tight}>
         <InToolbar refer={ref}>
-          <MissingOptionControl stale={stale} label="Permissions" reason="This runtime has no permission setting" narrow={folded} tight={tight}>
+          <MissingOptionControl stale={stale} label="Permissions" reason={all ? 'This runtime has no permission setting' : NOT_REPORTED} narrow={folded} tight={tight}>
             <ShieldIcon size={13} />
           </MissingOptionControl>
         </InToolbar>
@@ -507,17 +666,55 @@ export const PermissionControl = () => {
   const presets = presetsFor(runtime, snapshot.customPresets)
   const preset = matchPreset(runtime ?? '', all, presets)
   const tone = riskTone(options)
-  const first = options[0]
-  const current = first?.type === 'select' ? (selectedChoice(first)?.label ?? (first.currentValue === first.collaboration?.planValue ? 'Permissions' : currentLabel(first))) : first?.label
+  // The chip names the setting the person moved: a runtime with several
+  // permission options (sandbox, approvals, reviewer) shows the first one
+  // that is off its recommendation, so "Ask for everything" is what reads
+  // after choosing it rather than the sandbox that did not change.
+  const moved = options.find((option) => option.type === 'select' && option.recommendedValue !== undefined && option.currentValue !== option.recommendedValue)
+  const first = moved ?? options[0]
+  const current = preset?.name ?? (first?.type === 'select' ? (selectedChoice(first)?.label ?? (first.currentValue === first.collaboration?.planValue ? 'Permissions' : currentLabel(first))) : first?.label)
+  // What the chosen mode does, on hover: a chip reading "Auto" said nothing
+  // about what Auto lets through until the menu was opened (blind test round
+  // 6, G5). The runtime's own words, in `title` rather than a second line.
+  const meaning = preset?.description ?? (first?.type === 'select' ? selectedChoice(first)?.description : first?.description)
+  // Where the next conversation's value comes from. A pick before the first
+  // message becomes the agent's default (`#setDraftOption`). A level picked
+  // in a running conversation is kept for the project's next one only when
+  // its adapter vouches it is no wider than the agent's own start (blind
+  // test round 23, `lib/carried-levels`), and a draft that starts on one says
+  // so. Approvals is kept per project.
+  const live = key !== null && snapshot.sessions.has(key)
+  const carried = !live && options.some((option) => snapshot.draftCarried?.[option.id] !== undefined)
+  const origin = first?.id === HOST_APPROVALS_OPTION_ID
+    ? 'Kept for this project: its next conversation starts on the same choice.'
+    : live
+      ? 'A level no wider than the agent’s default is where this project’s next conversation starts too. Settings › New conversations sets a default for every project.'
+      : carried
+        ? CARRIED_NOTE + ' Settings › New conversations sets a default for every project.'
+        : 'New conversations with this agent start on this choice. Settings › New conversations sets it too.'
+  // Whom the setting is for, said once at the top of its menu: the chip never
+  // said whether it moved this chat or every chat (blind test round 24). One
+  // line for the group, not a hint on every row (AGENTS.md rule 9).
+  const scope = first?.id === HOST_APPROVALS_OPTION_ID
+    ? 'This project. Its next chat starts on the same choice.'
+    : live
+      ? 'This chat. New chats in this project start at the same level when it is a careful one.'
+      : carried
+        ? `This chat. ${CARRIED_NOTE}`
+        : 'This chat, and new chats with this agent.'
+  // Name and hover both open on "Permissions:", so a chip reading only "Auto"
+  // says which setting it is before what it is set to (blind test round 18).
+  const what = current && current !== 'Permissions' && meaning ? `Permissions: ${current} — ${meaning}`
+    : current && current !== 'Permissions' ? `Permissions: ${current} — what the runtime may do` : 'Permissions: what the runtime may do'
 
   return (
-    <OptionTrack name="permissions" folded={folded} tight={tight} contentSized={!folded && !tight}>
+    <OptionTrack name="permissions" folded={folded} tight={tight} contentSized={!folded && !tight} fitted={fitted}>
       <InToolbar refer={ref}>
         <OptionPopover
           fullWidth
           tightTrigger={tight}
-          aria-label={`Permissions${current && current !== 'Permissions' ? ` — ${current}` : ''}`}
-          title={folded && current ? `Permissions — ${current} — what the runtime may do` : 'Permissions — what the runtime may do'}
+          aria-label={`Permissions: ${current && current !== 'Permissions' ? current : 'what the runtime may do'}`}
+          title={`${what}\n${origin}`}
           drop="up"
           align="left"
           tone={tone}
@@ -525,6 +722,9 @@ export const PermissionControl = () => {
             <>
               {(!tight || stale.length === 0) && shieldFor(tone)}
               {stale.length > 0 && <DefaultWarning />}
+              {/* The setting's kind, quieter than its value, while the row has room
+                  for it; the accessible name already opens on it. */}
+              {!folded && !fitted && current && current !== 'Permissions' && <Text role="muted" aria-hidden data-composer-kind="">Permissions</Text>}
               {!folded && <Text role="row" className="truncate">{current}</Text>}
               {!tight && <Chevron />}
             </>
@@ -532,6 +732,7 @@ export const PermissionControl = () => {
          panelWidth="wide" icons="none">
           {(close) => (
             <Menu close={close}>
+              <MenuNote>{scope}</MenuNote>
               <StaleDefaultRows stale={stale} />
               {presets.length > 0 && (
                 <>
@@ -585,14 +786,25 @@ export const ModelControl = () => {
   const store = useStore()
   const key = useSessionKey()
   const snapshot = useSnapshot()
-  const { ref, folded, tight } = useNarrowToolbar('model')
+  const { ref, folded, tight, fitted } = useNarrowToolbar('model')
   const session = useActiveSession()
   const agent = brandForRuntime(useRuntime())
   const all = useComposerOptions()
   const { ask, dialog } = useOptionConfirm()
   const runtime = useRuntime()?.id
+  const agentName = useRuntime()?.presentation.name
   const slots = optionsBySlot(all)
   const stale = useStaleDefaults('model')
+  // A model picked from the catalogue while this folder's list is still being read (below). It belongs to the
+  // folder and agent it was picked for: another folder starts with nothing picked.
+  const [picked, setEarlyPick] = useState<{ readonly where: string; readonly id: string } | null>(null)
+  // Whether the waiting menu is open. While it is, it stays the waiting menu
+  // even after the folder's list arrives: swapping the rows under an open menu
+  // moved them under the pointer, and a click meant for Haiku landed on Opus
+  // (blind test round 26). The loaded menu is there the next time it opens.
+  const [waitingOpen, setWaitingOpen] = useState(false)
+  const where = `${runtime ?? ''}\n${snapshot.workspace?.path ?? ''}`
+  const earlyPick = picked?.where === where ? picked.id : null
   const models = slots.model.filter((option) => option.category === 'model')
   const levels = slots.model.filter((option) => option.category === 'thought_level')
   // A faster lane for the model — chosen here, beside what it speeds up, and
@@ -616,12 +828,99 @@ export const ModelControl = () => {
   // Judged over everything the runtime offers, not what Settings left in the
   // picker, so hiding a model never changes how the others are named.
   const provider = first?.type === 'select' ? withoutSharedProvider(first).provider : null
-  const model = offered?.type === 'select' && provider !== null ? withoutSharedProvider(offered).option : offered
+  const routed = offered?.type === 'select' && provider !== null ? withoutSharedProvider(offered).option : offered
+  // One model, one row and one name: a runtime that offers it under two
+  // values names both the same, and the trigger and the menu then agree.
+  const model = routed?.type === 'select' ? withoutRepeatedNames(routed) : routed
+  // The agent's default, marked where the person picks: by the agent's own
+  // alias marker, on whichever row of the pair is listed.
+  const defaults = routed?.type === 'select' ? defaultValues(routed) : undefined
+  // A new conversation's agent can take seconds to say what it offers — one
+  // that has only just been picked is still starting. A greyed control read
+  // as broken; this one opens, and says what it is waiting for. It names a
+  // model only when it is the person's own remembered pick: the catalogue's
+  // default was read in another folder, and the agent's default for this one
+  // can differ, so the chip read "Sonnet 5.5" and then, on its own, "Opus
+  // 5.5" (blind test round 17). The same tree as the loaded control below,
+  // so a menu opened while waiting stays open when the list arrives.
+  if (waitingOpen || (!model && !all && !session && stale.length === 0 && snapshot.health?.state !== 'unavailable')) {
+    const saved = Object.values(snapshot.draftValues ?? {})
+    const known = (snapshot.models ?? []).find((one) => one.id === earlyPick) ?? (snapshot.models ?? []).find((one) => saved.includes(one.id))
+    // Reading this folder's list opens a conversation on the agent, which can
+    // take seconds (blind test round 18). The catalogue the desk already holds
+    // is offered meanwhile, so a pick need not wait for it: it goes through the
+    // same draft pick as the loaded menu and applies when the list arrives.
+    // Nothing is marked as the default — that is this folder's answer to give.
+    // One row per name, as the loaded menu lists them: a catalogue can carry
+    // the agent's default alias beside the model it stands for, and both read
+    // the same ("Opus 5.5" twice, round 26). Folded the way the loaded menu
+    // folds, so the short list is the shape it will have.
+    const named = new Set<string>()
+    const early = earlyPick === null ? (snapshot.models ?? []).filter((one) => {
+      if (hidden.includes(one.id) || named.has(one.displayName)) return false
+      named.add(one.displayName)
+      return true
+    }) : []
+    const earlyFold = early.length >= FOLD_FROM
+    const earlyRow = (one: (typeof early)[number]) => (
+      <MenuItem
+        key={one.id}
+        icon={<ModelMark model={`${one.id} ${one.displayName}`} agent={agent} size={14} />}
+        label={one.displayName}
+        title="Applies to the next conversation once the list for this folder arrives."
+        onSelect={() => { setEarlyPick({ where, id: one.id }); void store.setOption('model', one.id) }}
+      />
+    )
+    const waitingFor = !snapshot.health || snapshot.health.state === 'starting'
+      ? `${agentName ?? 'The runtime'} is starting. Its models appear here when it is ready.`
+      : `Reading the models ${agentName ?? 'the runtime'} offers…`
+    return (
+      <OptionTrack name="model" folded={folded} tight={tight} contentSized={!folded && !tight} fitted={fitted}>
+        <InToolbar refer={ref}>
+          {dialog}
+          <OptionPopover
+            fullWidth={folded || tight}
+            tightTrigger={tight}
+            title={`${known ? `${known.displayName} · ` : ''}Model and reasoning — ${waitingFor}`}
+            drop="up"
+            label={
+              <>
+                {known ? <ModelMark model={`${known.id} ${known.displayName}`} agent={agent} size={13} /> : <ModelIcon size={13} />}
+                {!folded && <Text role="row" truncate>{known?.displayName ?? 'Model'}</Text>}
+                {!tight && <Chevron />}
+              </>
+            }
+            panelWidth="wide" icons="none"
+            onOpenChange={setWaitingOpen}>
+            {(close) => (
+              <Menu close={close}>
+                {(earlyFold ? early.slice(0, FEATURED_MODELS) : early).map(earlyRow)}
+                {earlyFold && (
+                  <Submenu icon={<ModelIcon size={14} />} label="More models" value={`${early.length - FEATURED_MODELS}`} wide icons="none">
+                    {early.slice(FEATURED_MODELS).map(earlyRow)}
+                  </Submenu>
+                )}
+                <MenuNote>{waitingFor}</MenuNote>
+                {runtime && (
+                  <MenuItem
+                    icon={<SlidersIcon size={14} />}
+                    label="Manage models…"
+                    title="Choose which of this runtime's models the picker offers."
+                    onSelect={() => store.askSettings('models')}
+                  />
+                )}
+              </Menu>
+            )}
+          </OptionPopover>
+        </InToolbar>
+      </OptionTrack>
+    )
+  }
   if (!model) {
     return (
       <OptionTrack name="model" folded={folded} tight={tight}>
         <InToolbar refer={ref}>
-          <MissingOptionControl stale={stale} label="Model" reason="This runtime has no model setting" narrow={folded} tight={tight}>
+          <MissingOptionControl stale={stale} label="Model" reason={all ? 'This runtime has no model setting' : NOT_REPORTED} narrow={folded} tight={tight}>
             <ModelIcon size={13} />
           </MissingOptionControl>
         </InToolbar>
@@ -658,11 +957,15 @@ export const ModelControl = () => {
   }
 
   return (
-    <OptionTrack name="model" folded={folded} tight={tight} contentSized={!folded && !tight}>
+    <OptionTrack name="model" folded={folded} tight={tight} contentSized={!folded && !tight} fitted={fitted}>
       <InToolbar refer={ref}>
         {dialog}
+        {/* With its words showing, the picker is only as wide as they are and
+            sits at the end of the model's place, beside Send, so the words
+            stay where they were when that place widens or narrows: when a
+            new conversation starts, or the agent names its model. */}
         <OptionPopover
-          fullWidth
+          fullWidth={folded || tight}
           tightTrigger={tight}
           /* Narrow, the words go to the hover text — and so, with nothing else
              to name the trigger, to its accessible name. */
@@ -696,7 +999,7 @@ export const ModelControl = () => {
           }
          panelWidth="wide" icons="none">
           {(close) => (
-            <Menu close={close}>
+            <ModelMenu close={close} option={model.type === 'select' ? model : null}>
               <StaleDefaultRows stale={stale} />
               {statuses.length > 0 && <MenuLabel>{name} {statuses.map((status) =>
                 <Chip key={status} tone="neutral">{status}</Chip>)}</MenuLabel>}
@@ -705,7 +1008,7 @@ export const ModelControl = () => {
                   <UnavailableChoice option={model} />
                   {model.disabled && <MenuNote>{model.disabled}</MenuNote>}
                   {provider && <MenuLabel>{provider}</MenuLabel>}
-                  <ChoiceRows option={model} choices={featured} />
+                  <ChoiceRows option={model} choices={featured} marked={defaults} />
                 </>
               ) : (
                 <OptionRows option={model} />
@@ -789,7 +1092,7 @@ export const ModelControl = () => {
 
               {rest.length > 0 && model.type === 'select' && (
                 <Submenu icon={<ModelIcon size={14} />} label="More models" value={`${rest.length}`}  wide icons="none">
-                  <FilterableChoices option={{ ...model, choices: rest }} close={close} />
+                  <ChoiceRows option={model} choices={rest} marked={defaults} />
                 </Submenu>
               )}
 
@@ -833,7 +1136,7 @@ export const ModelControl = () => {
                 />
               )}
               <RuntimeBuildNote />
-            </Menu>
+            </ModelMenu>
           )}
         </OptionPopover>
       </InToolbar>
@@ -900,24 +1203,33 @@ export const ModeControl = () => {
   }
   const current = mode.type === 'select' ? selectedChoice(mode) : undefined
   const label = mode.type === 'select' ? currentLabel(mode) : mode.label
+  // Name and hover open on the setting's own name, the way Permissions does,
+  // so two adjacent chips reading "Auto" and "Act" say which is which
+  // (blind test round 20, G5); what the choice means follows on hover.
+  const named = `Collaboration mode: ${label}`
+  const what = current?.description ? `${named} — ${current.description}` : named
   const singleValue = !menu && mode.type === 'select' && mode.choices.length === 1 && current !== undefined && stale.length === 0
-  const showFoldedMark = singleValue && folded && !live
+  // A single value has no menu, so it has no chevron to give up: in a new
+  // conversation it folds to its mark and leaves at the tightest width, but in
+  // a conversation — where it is a fact about the turns already sent — it keeps
+  // its whole word while folded and its mark once tight, never nothing at all.
+  const showFoldedMark = singleValue && (live ? tight : folded && !tight)
 
   return (
     <OptionTrack name="mode" folded={folded} tight={tight} contentSized={singleValue && !tight && (!folded || live)}>
       <InToolbar refer={ref}>
         {singleValue ? (
-          tight ? null : showFoldedMark ? (
-            <Chip tone="neutral" title={`Collaboration mode — ${label}`}>
+          showFoldedMark ? (
+            <Chip tone="neutral" title={what}>
               <ZapIcon size={13} />
               <span className="sr-only">{label}</span>
             </Chip>
-          ) : <Chip tone="neutral" title="Collaboration mode">{label}</Chip>
+          ) : tight ? null : <Chip tone="neutral" title={what}>{label}</Chip>
         ) : <OptionPopover
           fullWidth
           tightTrigger={tight}
-          aria-label={`Collaboration mode — ${label}`}
-          title={`Collaboration mode — ${label}`}
+          aria-label={named}
+          title={what}
           drop="up"
           align="left"
           label={
@@ -1024,6 +1336,169 @@ const useSeatAttachmentsHint = (session: ReturnType<typeof useActiveSession>, se
 }
 
 /**
+ * The agents installed on this Mac that the desk has not added yet, each one
+ * Add away (the welcome's and Settings › Runtimes' own detection and add),
+ * offered under a draft's Start with. The one added also starts the draft,
+ * since that is why it was pressed. The menu stays open while it is added, so
+ * the row the person pressed turns into the runtime they wanted in place.
+ * A conversation offers the same agents inside its own new-chat choices
+ * instead (`ConversationAgentRows`).
+ */
+const InstalledOfferRows = () => {
+  const store = useStore()
+  const snapshot = useSnapshot()
+  const installed = useInstalledAgents(store, snapshot.runtimes)
+  if (installed.offers.length === 0) return null
+  return (
+    <>
+      <MenuSeparator />
+      <MenuLabel>Installed on this Mac, not added yet</MenuLabel>
+      {/* What Add changes is the same for every row, so it is said once over
+          them: a person could not tell whether Add installs something or what it changes. */}
+      <MenuNote>Add puts it among your agents here, using its own sign-in, and starts this chat with it. Nothing is installed.</MenuNote>
+      {installed.offers.map((offer) => (
+        <MenuItem
+          key={offer.key}
+          icon={<RuntimeMark runtime={{ id: runtimeId(offer.key), presentation: offer }} />}
+          label={offer.name}
+          value={<Text role="meta">{installed.busy === offer.key ? 'Adding…' : 'Add'}</Text>}
+          title={`Adds ${offer.name} to your agents here, using its own sign-in, and starts this conversation with it. Nothing is installed.`}
+          disabled={installed.busy !== null && installed.busy !== offer.key}
+          keepOpen
+          onSelect={() => {
+            if (installed.busy !== null) return
+            void installed.add(offer.key).then((added) => {
+              if (!added || store.getSnapshot().activeRuntime === added) return
+              void store.selectRuntime(added).then(() => {
+                // As choosing it under Switch agent: an idle agent loads its draft controls.
+                if (store.getSnapshot().activeRuntime === added && store.getSnapshot().health?.state === 'idle') void store.loadDraftOptions()
+              })
+            }).catch(() => {
+              // The add says why it failed where adding an agent always does;
+              // the row goes back to Add and the draft keeps its agent.
+            })
+          }}
+        />
+      ))}
+    </>
+  )
+}
+
+/**
+ * A conversation's ways onto another agent. A conversation keeps its agent —
+ * every vendor owns its own threads — so moving on is a new chat, empty or
+ * carrying this one's history. An agent installed on this Mac but not added
+ * yet is a choice in those same lists rather than an Add elsewhere that the
+ * person must then turn into a new chat themselves: choosing it adds it (a
+ * local registration — nothing is installed or changed) and goes straight on
+ * with what was chosen, so a hand-off still asks what to carry.
+ */
+const ConversationAgentRows = ({
+  others,
+  label,
+  warm,
+  onEmpty,
+  onHandoff,
+  onAdded,
+  switchTo,
+}: {
+  readonly others: readonly RuntimeInfo[]
+  readonly label: (entry: RuntimeInfo) => string
+  readonly warm: (runtime: RuntimeId) => void
+  readonly onEmpty: (runtime: RuntimeId) => void
+  readonly onHandoff: (runtime: RuntimeId) => void
+  readonly onAdded: (runtime: RuntimeId, then: 'empty' | 'handoff') => void
+  readonly switchTo: ReactNode
+}) => {
+  const store = useStore()
+  const snapshot = useSnapshot()
+  const installed = useInstalledAgents(store, snapshot.runtimes)
+  const offers = installed.offers
+  const addThen = (key: string, then: 'empty' | 'handoff'): void => {
+    void installed.add(key).then((added) => { if (added) onAdded(added, then) }).catch(() => {
+      // The add says why it failed where adding an agent always does; this chat is untouched.
+    })
+  }
+  const offerRows = (then: 'empty' | 'handoff', verb: string) => offers.length > 0 && (
+    <>
+      <MenuLabel>Installed on this Mac, not added yet</MenuLabel>
+      {offers.map((offer) => (
+        <MenuItem
+          key={offer.key}
+          icon={<RuntimeMark runtime={{ id: runtimeId(offer.key), presentation: offer }} />}
+          label={offer.name}
+          title={`Adds ${offer.name} to your agents here, using its own sign-in, then ${verb}. Nothing is installed.`}
+          disabled={installed.busy !== null}
+          onSelect={() => addThen(offer.key, then)}
+        />
+      ))}
+    </>
+  )
+  const any = others.length > 0 || offers.length > 0
+  return (
+    <>
+      {/* One titled group, in the words a person looks for (blind test
+          round 25 hunted for "switch agent"), and three choices whose
+          labels are opposites rather than near-synonyms: fresh, the same
+          chat, or this chat's work carried over. The plain new conversation
+          comes first; handing this one off is the narrower thing, and sits
+          below it. */}
+      {any && <MenuLabel>Switch agent</MenuLabel>}
+      {any && <Submenu
+        label="Start fresh with"
+        icon={<PlusIcon size={16} />}
+        title="Starts an empty conversation in this project. Nothing from this chat goes with it, and this chat stays as it is."
+        wide
+        icons="all"
+      >
+        {others.map((entry) => (
+          <MenuItem
+            key={entry.id}
+            icon={<RuntimeMark runtime={entry} />}
+            label={label(entry)}
+            onHighlight={() => warm(entry.id)}
+            onSelect={() => onEmpty(entry.id)}
+          />
+        ))}
+        {offerRows('empty', 'starts an empty chat with it')}
+      </Submenu>}
+      {switchTo}
+      {/* What a hand-off does is said once, over the group, rather
+          than repeated under every agent in it: the sentence is the
+          same for all of them, so N copies of it are N times the
+          height and none of the information. */}
+      {any && <Submenu
+        label="Bring this chat’s work to"
+        icon={<HandoffIcon size={16} />}
+        title="Starts a new conversation with the agent you choose and brings this chat's history into it: a summary, the transcript or the changes, as you choose next. This chat stays as it is."
+        wide
+        icons="all"
+      >
+        {others.map((entry) => (
+          <MenuItem
+            key={entry.id}
+            icon={<RuntimeMark runtime={entry} />}
+            label={label(entry)}
+            onHighlight={() => warm(entry.id)}
+            onSelect={() => onHandoff(entry.id)}
+          />
+        ))}
+        {offerRows('handoff', 'asks what to bring from this chat')}
+      </Submenu>}
+    </>
+  )
+}
+
+/** How long an agent added from a conversation's menu may take to arrive before the pick is dropped. */
+export const PENDING_ADD_MS = 10_000
+
+interface PendingAdd {
+  readonly runtime: RuntimeId
+  readonly then: 'empty' | 'handoff'
+  readonly key: ReturnType<typeof useSessionKey>
+}
+
+/**
  * Who reads this message. For a conversation, that is the agent it belongs
  * to — every vendor owns its own threads — and the menu offers to hand the
  * conversation to another agent instead. For a draft, it is the agent the
@@ -1031,23 +1506,53 @@ const useSeatAttachmentsHint = (session: ReturnType<typeof useActiveSession>, se
  */
 export const AgentControl = () => {
   const store = useStore()
+  const shell = useShell()
   const snapshot = useSnapshot()
-  const { ref, folded, tight } = useNarrowToolbar('agent')
+  const { ref, folded, tight, fitted } = useNarrowToolbar('agent')
   const session = useActiveSession()
   const seated = useSeatAgent(session)
   const attachmentsHintText = useSeatAttachmentsHint(session, seated !== null)
+  const key = useSessionKey()
   const [handoff, setHandoff] = useState<RuntimeId | null>(null)
+  // An agent added on the way to a new chat: the chat starts, or the hand-off
+  // sheet opens, once its row has arrived (`runtime/added`), not before —
+  // there is nothing to start yet. The intent belongs to the conversation it
+  // was picked in: leaving that conversation, or a row that never arrives,
+  // drops it rather than acting on whichever chat is in front by then.
+  const [pending, setPending] = useState<PendingAdd | null>(null)
+  const liveKey = useRef(key)
+  liveKey.current = key
+  useEffect(() => {
+    setPending((current) => current && current.key !== key ? null : current)
+    setHandoff(null)
+  }, [key])
+  useEffect(() => {
+    if (!pending) return
+    const timer = setTimeout(() => setPending(null), PENDING_ADD_MS)
+    return () => clearTimeout(timer)
+  }, [pending])
+  const arrived = pending !== null && snapshot.runtimes.some((entry) => entry.id === pending.runtime)
+  useEffect(() => {
+    if (!pending || !arrived || pending.key !== key) return
+    setPending(null)
+    void store.transport.request('runtime/warm', { runtime: pending.runtime }).catch(() => {})
+    if (pending.then === 'handoff') setHandoff(pending.runtime)
+    else void store.newChatWith(pending.runtime)
+  }, [store, pending, arrived, key])
+  const armAdded = (runtime: RuntimeId, then: 'empty' | 'handoff', pickedIn: typeof key): void => {
+    if (liveKey.current !== pickedIn) return
+    setPending({ runtime, then, key: pickedIn })
+  }
   const ownerId = session ? session.runtime : snapshot.activeRuntime
   const owner = snapshot.runtimes.find((entry) => entry.id === ownerId)
   /* A conversation seated as an Agent says who it is and the seat it took even
      on a desk with one runtime, where there is otherwise nothing to choose. */
-  if (!owner || (snapshot.runtimes.length < 2 && !seated)) {
-    const reason = owner ? 'Only one runtime is available' : 'No runtime is available'
+  if (!owner) {
     return (
       <ComposerTrack name="agent" folded={folded} tight={tight}>
         <InToolbar refer={ref}>
-          <RefusedComposerControl label={owner?.presentation.name ?? 'Runtime'} reason={reason} narrow={folded} tight={tight}>
-            {owner ? <RuntimeMark runtime={owner} size={13} /> : <AgentIcon size={13} />}
+          <RefusedComposerControl label="Runtime" reason="No runtime is available" narrow={folded} tight={tight}>
+            <AgentIcon size={13} />
           </RefusedComposerControl>
         </InToolbar>
       </ComposerTrack>
@@ -1065,7 +1570,7 @@ export const AgentControl = () => {
     runtimeLabel(entry, snapshot.runtimes, snapshot.accountsByRuntime, snapshot.accountPrefs, snapshot.hideAccountAddresses)
 
   return (
-    <ComposerTrack name="agent" folded={folded} tight={tight}>
+    <ComposerTrack name="agent" folded={folded} tight={tight} contentSized={fitted && !folded} fitted={fitted && !folded}>
       <InToolbar refer={ref}>
         <Popover
           fullWidth
@@ -1076,7 +1581,8 @@ export const AgentControl = () => {
               ? `Seated as ${seated.name ?? 'an Agent'} on ${seat}`
               : session
                 ? `This conversation is with ${owner.presentation.name}`
-                : 'Which runtime starts this conversation'}
+                // The chip's word is a name and may be cut; the hover gives it whole.
+                : `${brandOf(owner.presentation.name)} — Which runtime starts this conversation`}
           drop="up"
           align="left"
           label={
@@ -1094,41 +1600,45 @@ export const AgentControl = () => {
                   <MenuItem
                     icon={<RuntimeMark runtime={owner} />}
                     selected
-                    label={seated ? `As ${seated.name ?? 'an Agent'}, on ${seat}` : `Reply here with ${owner.presentation.name}`}
+                    label={seated ? `As ${seated.name ?? 'an Agent'}, on ${seat}` : `This chat: ${owner.presentation.name}`}
                     title={[
                       seated
                         ? 'The seat it took, as read back when it opened. Replies continue it.'
-                        : 'This conversation belongs to it; replies continue it.',
+                        : 'This conversation is with this agent, and it receives your next message.',
                       attachmentsHintText,
                     ].filter(Boolean).join('\n')}
                     onSelect={() => undefined}
                   />
-                  {/* What a hand-off does is said once, over the group, rather
-                      than repeated under every agent in it: the sentence is the
-                      same for all of them, so N copies of it are N times the
-                      height and none of the information. One runtime has
-                      nowhere to hand off to. */}
-                  {others.length > 0 && <Submenu
-                    label="Hand off to"
-                    icon={<HandoffIcon size={16} />}
-                    title="Starts a new conversation there with what happened here."
-                    wide
-                    icons="all"
-                  >
-                    {others.map((entry) => (
-                      <MenuItem
-                        key={entry.id}
-                        icon={<RuntimeMark runtime={entry} />}
-                        label={label(entry)}
-                        onHighlight={() => warm(entry.id)}
-                        onSelect={() => { warm(entry.id); setHandoff(entry.id) }}
-                      />
-                    ))}
-                  </Submenu>}
+                  <ConversationAgentRows
+                    others={others}
+                    label={label}
+                    warm={warm}
+                    onEmpty={(id) => { warm(id); void store.newChatWith(id) }}
+                    onAdded={(id, then) => armAdded(id, then, key)}
+                    onHandoff={(id) => { warm(id); setHandoff(id) }}
+                    switchTo={others.length > 0 && canSwitchConversation(snapshot, session) ? <Submenu
+                      label="Switch this chat to"
+                      icon={<SwapIcon size={16} />}
+                      hint="Your next message shares recent conversation context with the agent you choose."
+                      title="This conversation goes on with the agent you choose, in the same sidebar entry."
+                      wide
+                      icons="all"
+                    >
+                      {others.map(entry => (
+                        <MenuItem key={entry.id} icon={<RuntimeMark runtime={entry} />} label={label(entry)}
+                          disabled={snapshot.healthByRuntime[entry.id]?.state === 'unavailable'}
+                          onSelect={() => void store.switchConversationAgent(sessionKey(session.runtime, session.id), entry.id)} />
+                      ))}
+                    </Submenu> : null}
+                  />
               </>
             ) : (
               <>
-                <MenuLabel>Start with</MenuLabel>
+                {/* The same group title a conversation's menu uses, so the
+                    words a person hunts for are the same in both places
+                    (blind test round 26). A draft has nothing to carry, so
+                    each row starts this chat with its agent. */}
+                <MenuLabel>Switch agent</MenuLabel>
                 {snapshot.runtimes.map((entry) => {
                   // A dead agent stays selectable — selecting it is how you
                   // reach the screen that says what to fix — but it must not
@@ -1141,7 +1651,7 @@ export const AgentControl = () => {
                       selected={entry.id === owner.id}
                       label={label(entry)}
                       value={down ? <IssueMark message="This runtime cannot start right now. Select it to see what to fix." /> : undefined}
-                      title={down ? undefined : entry.presentation.tagline}
+                      title={down ? undefined : [`Start this chat with ${entry.presentation.name}.`, entry.presentation.tagline].filter(Boolean).join(' ')}
                       // Hover is only intent to inspect this row. Starting a
                       // failed runtime here toggles its health through
                       // starting/unavailable and makes the menu change height.
@@ -1158,6 +1668,12 @@ export const AgentControl = () => {
                 })}
               </>
             )}
+            {/* Switching is one menu: an agent installed on this Mac but not
+                yet added is one Add away here, on the same path Settings ›
+                Runtimes takes, and Settings stays a row below for the rest. */}
+            {!session && <InstalledOfferRows />}
+            <MenuSeparator />
+            <MenuItem icon={<PlusIcon size={16} />} label="Add a runtime…" title="Opens Settings › Runtimes" onSelect={shell.openRuntimes} />
           </Menu>
         )}
         </Popover>
@@ -1250,7 +1766,7 @@ export const chooseProjectForDraft = (store: ReturnType<typeof useStore>, choose
   const choice = carried ? chooseProject({ preserveDraft: true }) : chooseProject()
   void Promise.resolve(choice).then((chosen) => {
     const now = store.getSnapshot()
-    if (chosen === true && carried?.cwd && now.draftHandoff === carried && now.draftPlace === null) store.startDraftIn(null)
+    if (chosen === true && carried?.cwd && now.draftHandoff === carried && now.draftPlace === null) store.startDraftIn(null, { remember: false })
   })
 }
 
@@ -1290,6 +1806,22 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
   const snapshot = useSnapshot()
   const session = useActiveSession()
   const { ref } = useNarrowToolbar('work-in')
+  /* A place picked here is a step on the way to sending, not a destination:
+     the menu hands the keyboard back to the text, as Choose folder… and New
+     worktree… do through their own dialogs, so Enter sends rather than
+     reopening this menu from its trigger. Escape and a click outside still
+     leave focus on the trigger. */
+  const placeTrigger = useRef<HTMLButtonElement | null>(null)
+  const placePicked = useRef(false)
+  const pickPlace = (next: Parameters<typeof store.startDraftIn>[0]): void => {
+    placePicked.current = true
+    store.startDraftIn(next)
+  }
+  const composerText = (): HTMLElement | null => {
+    if (!placePicked.current) return null
+    placePicked.current = false
+    return placeTrigger.current?.closest('[data-slot="composer"]')?.querySelector<HTMLElement>('[data-slot="composer-text"]') ?? null
+  }
   const workspace = snapshot.workspace
   const carried = snapshot.draftPlace === null ? snapshot.draftHandoff?.cwd : undefined
   const onChooseProject = chooseProject && (() => chooseProjectForDraft(store, chooseProject))
@@ -1297,7 +1829,7 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
   if (session) return null
   const folderPicker = <Popover title={carried ?? workspace?.path ?? `Starts in ${snapshot.chatsFolder}`} drop="up" align="left"
     triggerVariant={{ variant: 'ghost', size: 'content-min' }}
-    label={<><FolderOpenIcon size={13} /><Text role="row" truncate className={sheet.word}>{carried ? carried.split('/').filter(Boolean).at(-1) ?? carried : workspace?.name ?? 'No folder'}</Text></>}>
+    label={<><FolderOpenIcon size={13} /><Text role="row" truncate data-composer-yields className={sheet.word}>{carried ? carried.split('/').filter(Boolean).at(-1) ?? carried : workspace?.name ?? 'No folder'}</Text></>}>
     {close => <Menu close={close}>
       <MenuItem label="No folder" selected={!workspace && !carried} title={`Starts in ${snapshot.chatsFolder}`} onSelect={() => store.clearDraftFolder()} />
       {onChooseProject && <MenuItem label="Choose folder…" icon={<FolderOpenIcon size={14} />} onSelect={onChooseProject} />}
@@ -1366,7 +1898,7 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
     : checking
     ? 'Starts in a new worktree if Git confirms a committed repository; checking Git'
     : automatic
-    ? 'Starts in a new worktree on its own branch, made when you send'
+    ? 'Starts in a fresh worktree on its own branch, made when you send; each session gets its own. To work in the folder itself, choose Local.'
     : armed
     ? `Starts in a new worktree on ${armedBranch}, made when you send`
     : chosenHere && !linked
@@ -1400,12 +1932,20 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
     : armed || automatic
     ? 'New worktree'
     : chosenHere && !linked
-      ? folder
+      // Beside the folder chip the folder's name was said twice, once under
+      // a laptop, and the laptop's meaning was never put in words (blind
+      // test round 20, G1/G3). With the folder named beside it, this chip
+      // says the place the menu calls it.
+      ? onChooseProject ? 'Local' : folder
     : chosen
       ? leaf(chosen.branch, chosenMain ? 'Local' : 'Worktree')
       : linked
         ? leaf(branch, 'Worktree')
         : folder
+  // "Local" alone did not say it means the folder itself rather than a copy
+  // of it (blind test round 21, G2). Said on hover, chip and row alike, so
+  // the composer gains no line (AGENTS.md rule 9).
+  const hover = word === 'Local' ? `${title} — ${LOCAL_MEANS}` : title
   const tagged = !automatic && !armed && !chosenMain && (!carried || carried === workspace.path) && (chosenHere ? linked : chosen !== null || linked)
 
   return (
@@ -1416,10 +1956,12 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
         {!isChatFolder(workspace.path, snapshot.chatsFolderRoots) && (workspace.repo !== null || workspace.git) && <Popover
           fullWidth={!onChooseProject}
           triggerVariant={onChooseProject && !carried && !checking && !automatic && !armed && !chosen ? { variant: 'ghost', size: 'xs' } : undefined}
-          title={title}
+          title={hover}
           drop="up"
           align="left"
-          onOpenChange={(open) => { if (open) { void store.loadWorktrees(); void store.refreshWorkspaceGit(workspace.path) } }}
+          onOpenChange={(open) => { if (open) { placePicked.current = false; void store.loadWorktrees(); void store.refreshWorkspaceGit(workspace.path) } }}
+          triggerRef={placeTrigger}
+          returnFocusTo={composerText}
           label={
             <>
             {armed || automatic ? (
@@ -1431,7 +1973,7 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
             )}
             {onChooseProject && !carried && !checking && !automatic && !armed && !chosen ? null : armed || automatic
               ? <Text role="row" tone="brand" className={sheet.word}>{word}</Text>
-              : <Text role="row" truncate title={workspace.path} className={sheet.word}>{word}</Text>}
+              : <Text role="row" truncate data-composer-yields title={word === 'Local' ? hover : workspace.path} className={sheet.word}>{word}</Text>}
             {tagged && <Badge variant="secondary">worktree</Badge>}
             {(!onChooseProject || carried || checking || automatic || armed || chosen) && <Chevron size={12} />}
           </>
@@ -1445,24 +1987,24 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
                 icon={linked ? <BranchIcon size={14} /> : <LocalIcon size={14} />}
                 label={linked ? 'This worktree' : 'Local'}
                 value={branch ?? undefined}
-                title={branch ? `${branch} — ${workspace.path}` : workspace.path}
+                title={`${linked ? '' : `${LOCAL_ROW} — `}${branch ? `${branch} — ${workspace.path}` : workspace.path}`}
                 selected={!checking && !automatic && place === null && (!carried || carried === workspace.path) || chosen?.path === workspace.path}
-                onSelect={() => store.startDraftIn(null)}
+                onSelect={() => pickPlace(null)}
               />
               {main && (
                 <MenuItem
                   icon={<LocalIcon size={14} />}
                   label="Main checkout"
                   value={main.branch ?? undefined}
-                  title={`${main.branch ?? '(detached)'} — ${main.path}`}
+                  title={`Works in the project's main folder itself (no copy) — ${main.branch ?? '(detached)'} — ${main.path}`}
                   selected={chosenMain}
                   disabled={gone(main.path)}
-                  onSelect={() => store.startDraftIn({ kind: 'existing', path: main.path, branch: main.branch })}
+                  onSelect={() => pickPlace({ kind: 'existing', path: main.path, branch: main.branch })}
                 />
               )}
             {branch && workspace.git?.sha === null ? (
               <Row title="Make a first commit to work in a worktree" control={
-                <Button variant="quiet" size="sm" onClick={() => { close(); store.askCommit(workspace.path) }}>Commit</Button>
+                <Button variant="quiet" size="sm" onClick={() => { close(); store.askCommit(workspace.realPath ?? workspace.path) }}>Commit</Button>
               } />
             ) : <MenuItem
               icon={<NewWorktreeIcon size={14} />}
@@ -1475,7 +2017,7 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
                 : 'Worktrees need a git repository. This folder is not one.'}
               onSelect={() => {
                 close()
-                store.askNewWorktree(workspace.path)
+                store.askNewWorktree(workspace.realPath ?? workspace.path)
               }}
             />}
             {others.length > 0 && (
@@ -1490,7 +2032,7 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
                     selected={chosen?.path === entry.path}
                     disabled={gone(entry.path)}
                     onSelect={() =>
-                      store.startDraftIn({ kind: 'existing', path: entry.path, branch: entry.branch ?? null })
+                      pickPlace({ kind: 'existing', path: entry.path, branch: entry.branch ?? null })
                     }
                   />
                 ))}

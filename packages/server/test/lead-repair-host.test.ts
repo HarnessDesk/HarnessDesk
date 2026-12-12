@@ -8,7 +8,7 @@ import { LeadHandbacks } from '../src/lead/handback.js'
 import { GitGateway } from '../src/git-gateway/index.js'
 import { LeadPrFollow } from '../src/lead/pr-follow.js'
 import { IntakePlane } from '../src/intake/plane.js'
-import { createLeadRig } from './fixtures/lead-rig.js'
+import { createLeadRig, observedResult } from './fixtures/lead-rig.js'
 import { tempDir } from './scratch.js'
 
 const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
@@ -54,7 +54,10 @@ for (const accepted of [false, true]) test(`host repairs validate and recover pu
   const h1 = git(cwd, 'rev-parse', 'HEAD'), checkout = await gateway.inspectCheckout(cwd)
   const source = { repository: 'acme/widgets', branch, head: h1, cwd, remote: 'origin', remoteUrl: 'https://github.com/acme/widgets.git',
     defaultBranch: 'main', runId: run.id, teamId: run.goal, runtime: 'rig-writer', sessionId: session.id }
-  await rig.waitFor(() => !!rig.pending('result'), 'stable initial result')
+  // The person round can open before the child's final worker and person-gate
+  // notifications reach it, and each takes the offered result back: wait until
+  // the child has read the desk after them before answering on its card.
+  await observedResult(rig, 'initial result after the final worker and person-gate observations')
   const card = rig.pending('result')!
   const decision = { version: 1 as const, cardId: card.id, cardType: 'result' as const, expectedRevision: card.revision, contractDigest: card.contractDigest, choice: 'accept-open-pr' as const }
   const operation = { id: 'initial-publication', source, decision, at: Date.now(), stage: 'push-prepared' as const, effectStarted: false }
@@ -87,16 +90,28 @@ for (const accepted of [false, true]) test(`host repairs validate and recover pu
   })
   const watch = () => following.watches()[0]!
   await rig.service.close() // Passive following needs no management child for a host repair.
+  const failedCheck = { head: h1, state: 'failed', total: 1, failedCheckNames: ['compile fixture'] }
+  await following.deliver(watch(), { facts: [], observations: [{ repository: 'acme/widgets', number: 7, head: h1, state: 'open', check: failedCheck, at: Date.now() }] } as any)
+  const passive = (await rig.host.call('lead/thread/read', {})).thread
+  assert.deepEqual(passive.pr?.check, failedCheck)
+  assert.equal(passive.handback, undefined)
   await following.deliver(watch(), { observations: [], facts: [{ source: 'pull-request', project: rig.project.path, repository: 'acme/widgets', subject: '7', event: 'failure-1', action: 'checks-failed',
-    at: Date.now(), head: h1, fork: false, title: 'Fixture check failed', body: '', url: 'https://github.com/acme/widgets/pull/7', trigger: null, check: { head: h1, state: 'failed', total: 1 } }] } as any)
+    at: Date.now(), head: h1, fork: false, title: 'Fixture check failed', body: '', url: 'https://github.com/acme/widgets/pull/7', trigger: null,
+    check: { head: h1, state: 'failed', total: 1 }, failedCheckNames: ['compile fixture'] }] } as any)
   try { await rig.waitFor(() => crashed, 'gateway push followed by journal crash') }
   catch (error) { throw new Error(`${error}; recovery=${JSON.stringify(recoveryErrors)}; acceptance=${JSON.stringify(rig.latestEvidence && evaluateLeadAcceptance(rig.journal.state.contract!, rig.latestEvidence, { now: Date.now(), freshnessMs: 60000, revision: rig.journal.state.seq }))}; budget=${JSON.stringify(leadBudgetProjection(rig.journal.state.budget!, Date.now()))}`) }
   assert.equal(validated, true)
   assert.equal(rig.journal.state.ownedPush?.stage, 'push-started')
   assert.equal(rig.journal.state.handbacks[0]!.stage, 'running')
+  const repairCard = rig.host.teamPlane.stateFor(run.goal).intents.find(card => card.title === 'Repair the followed pull request')
+  assert.equal(repairCard?.detail?.match(/\["compile fixture"\]/g)?.length, 1)
   const h2 = git(remote, 'rev-parse', `refs/heads/${branch}`); assert.notEqual(h2, h1)
   crash = false
   await rig.waitFor(() => rig.journal.state.handbacks[0]?.stage === 'awaiting-ci', 'crash adoption through host refreshRepairs')
+  const repaired = (await rig.host.call('lead/thread/read', {})).thread
+  assert.equal(repaired.pr?.check, null, 'a repair push clears the previous head’s checks')
+  assert.equal(repaired.handback?.teamId, run.goal)
+  assert.equal(repaired.handback?.publishedHead, h2)
   assert.ok(adopted > 0, 'gateway hasSucceededPush proves recovery')
   const pushes = async () => (await gateway.record({ repository: 'acme/widgets', limit: 1000 })).filter(row => row.op === 'push' && row.outcome === 'ok')
   assert.equal((await pushes()).length, 2, 'one initial push and exactly one repair push')

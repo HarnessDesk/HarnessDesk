@@ -36,7 +36,8 @@ it('offers each answer, the recommended one first and solid, and a box that make
   // Not an overlay: the conversation under it stays usable.
   expect(notice.getAttribute('role')).toBe('group')
   expect(container.querySelector('[role="dialog"],[aria-modal]')).toBeNull()
-  expect(notice.textContent).toContain('Alpha · work reached its usage limit. Resets at 4:30 PM')
+  expect(notice.querySelector('h2')?.textContent).toBe('Alpha · work reached its usage limit.')
+  expect(notice.querySelector('[data-part="decision-evidence"]')?.textContent).toBe('Resets at 4:30 PM')
   expect(buttons().map(button => button.textContent)).toEqual(['Switch to Alpha · personal', 'Wait until reset', 'Stop'])
 
   await act(async () => buttons()[2]!.click())
@@ -49,7 +50,7 @@ it('offers each answer, the recommended one first and solid, and a box that make
   expect(onChoose).toHaveBeenLastCalledWith('switch', true)
 })
 
-it('says why an answer cannot be taken on hover and to a screen reader, without a line of its own', async () => {
+it('keeps the reason for a disabled choice visible and associated with the button', async () => {
   const onChoose = vi.fn()
   await act(async () => root.render(
     <DecisionNotice message="Alpha reached its usage limit." detail="No reset time known"
@@ -59,8 +60,8 @@ it('says why an answer cannot be taken on hover and to a screen reader, without 
   expect(wait.disabled).toBe(true)
   expect(wait.title).toBe('No reset time')
   const described = document.getElementById(wait.getAttribute('aria-describedby')!)
-  expect(described?.textContent).toBe('No reset time')
-  expect(described?.className).toContain('sr-only')
+  expect(described?.textContent).toBe('Wait until reset · No reset time')
+  expect(described?.closest('[data-part="decision-evidence"]')).toBeTruthy()
   expect(container.querySelector('[data-slot="checkbox"]')).toBeNull()
 })
 

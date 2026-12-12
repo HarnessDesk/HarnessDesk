@@ -41,8 +41,7 @@ export const createComputerControl = ({ BrowserWindow, globalShortcut, screen, s
   const lost = window => {
     gone.add(window)
     if (!shown.has(window)) return
-    clear()
-    stop()
+    stopCurrent()
   }
   const clear = () => {
     generation++
@@ -51,6 +50,12 @@ export const createComputerControl = ({ BrowserWindow, globalShortcut, screen, s
     if (registered) globalShortcut.unregister('Escape')
     registered = false
     for (const previous of [...windows]) close(previous)
+  }
+  const stopCurrent = () => {
+    if (!active) return
+    const { conversationId } = active
+    clear()
+    stop(conversationId)
   }
   /**
    * One indicator per display. The controlled app may move displays without
@@ -105,25 +110,38 @@ export const createComputerControl = ({ BrowserWindow, globalShortcut, screen, s
     const own = generation
     // The indicator already up stays until its replacement shows. If the
     // replacement cannot show, the agent loses control rather than act unseen.
-    paint(control).catch(() => { if (generation === own) { clear(); stop() } })
+    paint(control).catch(() => { if (generation === own) stopCurrent() })
   }
   const controller = {
     show(control) {
       clear()
       if (!control) return Promise.resolve()
+      const own = generation
       registered = globalShortcut.register('Escape', () => {
         // Withdraw the shell immediately, including if stopping a child fails.
-        clear()
-        stop()
+        if (generation === own) stopCurrent()
       })
       if (!registered) throw new Error('Computer use could not register Esc to stop. Release the shortcut in the other app and try again.')
       active = control
       for (const event of displayEvents) screen.on?.(event, refreshDisplays)
-      const own = generation
       return paint(control).catch(error => {
         if (generation === own) clear()
         throw error
       })
+    },
+    /**
+     * The system's window numbers of the indicators on screen now. The phone screen's cover check looks through
+     * exactly these (they take no clicks) and through nothing else of this app's.
+     */
+    windowNumbers() {
+      const numbers = []
+      for (const window of shown) {
+        if (window.isDestroyed()) continue
+        // Electron names a window "window:<number>:0" for capture; the number is the system's.
+        const number = Number(/^window:(\d+):/.exec(window.getMediaSourceId?.() ?? '')?.[1])
+        if (Number.isInteger(number) && number > 0) numbers.push(number)
+      }
+      return numbers
     },
     dispose: clear,
   }

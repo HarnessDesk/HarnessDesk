@@ -27,8 +27,8 @@ test('an exited phase reaps its surviving owned helper before removing the profi
     if (group && present(group)) { try { process.kill(-group, 'SIGKILL') } catch (e) { if (e.code !== 'ESRCH') throw e } }
     await rm(dir, { recursive: true, force: true })
   })
-  await writeFile(helper, `import {existsSync,writeFileSync} from 'node:fs';process.on('SIGTERM',()=>{writeFileSync(${JSON.stringify(shutdown)},JSON.stringify({profileExists:existsSync(process.env.HD_COOKIE_PROFILE)}));process.exit(0)});setInterval(()=>{},1000)\n`)
-  await writeFile(child, `import {spawn} from 'node:child_process';import {writeFileSync} from 'node:fs';const h=spawn(process.execPath,[${JSON.stringify(helper)}],{stdio:'ignore',env:process.env});writeFileSync(${JSON.stringify(marker)},JSON.stringify({group:process.pid,helper:h.pid,profile:process.env.HD_COOKIE_PROFILE}));setTimeout(()=>process.exit(0),200)\n`)
+  await writeFile(helper, `import {existsSync,writeFileSync} from 'node:fs';process.on('SIGTERM',()=>{writeFileSync(${JSON.stringify(shutdown)},JSON.stringify({profileExists:existsSync(process.env.HD_COOKIE_PROFILE)}));process.exit(0)});setInterval(()=>{},1000);process.send('ready')\n`)
+  await writeFile(child, `import {spawn} from 'node:child_process';import {writeFileSync} from 'node:fs';const h=spawn(process.execPath,[${JSON.stringify(helper)}],{stdio:['ignore','ignore','ignore','ipc'],env:process.env});writeFileSync(${JSON.stringify(marker)},JSON.stringify({group:process.pid,helper:h.pid,profile:process.env.HD_COOKIE_PROFILE}));h.once('message',()=>process.exit(0))\n`)
   const original = await readFile(source, 'utf8')
   const altered = nodeFixture(original, child)
   assert.notEqual(altered, original)
@@ -78,8 +78,8 @@ test('an owned helper ignoring TERM is killed, while the original leak still fai
     if (group && present(group)) { try { process.kill(-group, 'SIGKILL') } catch (e) { if (e.code !== 'ESRCH') throw e } }
     await rm(dir, { recursive: true, force: true })
   })
-  await writeFile(helper, "process.on('SIGTERM',()=>{});setInterval(()=>{},1000)\n")
-  await writeFile(child, `import {spawn} from 'node:child_process';import {writeFileSync} from 'node:fs';const h=spawn(process.execPath,[${JSON.stringify(helper)}],{stdio:'ignore',env:process.env});writeFileSync(${JSON.stringify(marker)},JSON.stringify({group:process.pid,helper:h.pid,profile:process.env.HD_COOKIE_PROFILE}));setTimeout(()=>process.exit(0),200)\n`)
+  await writeFile(helper, "process.on('SIGTERM',()=>{});setInterval(()=>{},1000);process.send('ready')\n")
+  await writeFile(child, `import {spawn} from 'node:child_process';import {writeFileSync} from 'node:fs';const h=spawn(process.execPath,[${JSON.stringify(helper)}],{stdio:['ignore','ignore','ignore','ipc'],env:process.env});writeFileSync(${JSON.stringify(marker)},JSON.stringify({group:process.pid,helper:h.pid,profile:process.env.HD_COOKIE_PROFILE}));h.once('message',()=>process.exit(0))\n`)
   const original = await readFile(source, 'utf8')
   await writeFile(wrapper, nodeFixture(original, child))
   const running = spawn(process.execPath, [wrapper], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, TMPDIR: dir } })

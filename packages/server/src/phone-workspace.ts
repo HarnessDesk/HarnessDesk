@@ -1,4 +1,4 @@
-import { answeredWithNothing, brandKeyField, burn, elapsedMinutes, formatElapsed, formatResetIn, remainingOf, leadStage, isWaitingOnYou, isSilentUsage } from '@harnessdesk/protocol'
+import { answeredWithNothing, brandKeyField, isLaneKnown, burn, elapsedMinutes, formatElapsed, formatResetIn, remainingOf, leadStage, isWaitingOnYou, isSilentUsage, todaySpendSaid } from '@harnessdesk/protocol'
 import { teamLeadStage } from './work-stage.js'
 import {
   sessionIndexCursorOf, sessionLabel,
@@ -6,7 +6,7 @@ import {
   type GoalView, type LedgerQuery, type LedgerReport, type PhoneDashboard, type PhoneProjectShare, type PhoneRange, type PhoneSeatUsage,
   type PhoneSessionRow, type PhoneSessionsList, type PhoneSessionState, type PhoneTeamRow, type PhoneTeamsList, type PhoneTeamStage,
   type PhoneTeamStatus, type PhoneWorkAllowance, type PhoneWorkItem, type PhoneWorkPeriod, type PhoneWorkUsage, type PhoneWorkWorker,
-  type RuntimeId, type SessionId, type SessionSummary, type UsageLane, type UsageReport, type UsageStandingStatus, useFirstNote, usageStandingOf, usageIsFresh, keptReading, pacingAdvice, type PhoneWorkPacing,
+  type RuntimeId, type SessionId, type SessionSummary, type UsageLane, type UsageReport, type UsageStandingStatus, useFirstNote, usageLaneBlocks, usageLaneNote, usageStandingSaid, usageStandingOf, usageIsFresh, keptReading, pacingAdvice, type PhoneWorkPacing,
 } from '@harnessdesk/protocol'
 import { folderName, micros, money, scrub } from './phone-redact.js'
 
@@ -71,6 +71,8 @@ export interface PhoneWorkspacePorts {
     touchedSince(since: number): number
     coldStoppedSince(since: number, live: readonly PhoneLiveSession[]): number
     costliestSince(since: number, limit: number): { summary: SessionSummary; cost: number }[]
+    /** When a turn last ended on the desk: a runtime's record keeps the time a conversation was opened. */
+    lastRanAt?(runtime: RuntimeId, id: SessionId): number | undefined
   }
   /** The person's own open conversations that are live in this host right now. */
   readonly live: () => readonly PhoneLiveSession[]
@@ -81,6 +83,7 @@ export interface PhoneWorkspacePorts {
   /** The agent's mark, a lobe-icons key from `brandForRuntime`; null or absent when it has none. Checked here before it is sent. */
   readonly seatBrand?: (runtime: RuntimeId) => string | null
   /** Whether this agent moves deleted conversations to the Trash. */
+  readonly isLinked?: (runtime: RuntimeId, id: SessionId) => boolean
   readonly canDelete?: (runtime: RuntimeId) => boolean
   /** Whether this runtime's `createdAt` is a measured start (`capabilities.startTimes`); absent means it is not. */
   readonly knowsStart?: (runtime: RuntimeId) => boolean
@@ -148,9 +151,12 @@ export class PhoneWorkspace {
     if (seat === null) return null
     const one = live.get(keyOf(summary.runtime, summary.id))
     const id = `${summary.runtime}:${summary.id}`
+    const linked = this.#ports.isLinked?.(summary.runtime, summary.id)
+    const activity = Math.max(summary.updatedAt, this.#ports.sessions.lastRanAt?.(summary.runtime, summary.id) ?? 0)
     return {
       id,
-      canDelete: this.#ports.canDelete?.(summary.runtime) === true,
+      canDelete: !linked && this.#ports.canDelete?.(summary.runtime) === true,
+      ...(linked && { canArchive: false as const }),
       title: scrub(sessionLabel(summary.title, one?.preview ?? summary.preview, '')) || 'Untitled',
       project: projectOf(summary),
       state: this.#stateOf(summary, live),
@@ -160,10 +166,10 @@ export class PhoneWorkspace {
       seat,
       ...this.#brand(summary.runtime),
       cost: money(one?.cost ?? entry.cost),
-      lastActivityAt: summary.updatedAt,
+      lastActivityAt: activity,
       // A start the agent never recorded, or one later than the last activity, is left out rather than guessed.
       ...(this.#ports.knowsStart?.(summary.runtime) === true && Number.isFinite(summary.createdAt) && summary.createdAt > 0 &&
-        summary.createdAt <= summary.updatedAt ? { startedAt: summary.createdAt } : {}),
+        summary.createdAt <= activity ? { startedAt: summary.createdAt } : {}),
       unread: (summary.lastCompletedAt ?? 0) > (summary.lastOpenedAt ?? 0),
       pinned: summary.pinned === true,
       archived: summary.archived === true,
@@ -497,7 +503,7 @@ export class PhoneWorkspace {
     const { stage, reason: stageReason } = this.#sessionStage(live, row.state === 'archived')
     return {
       stage, stageReason, id: row.id, kind: 'session', title: row.title, ...(row.project ? { project: row.project } : {}),
-      canDelete: row.canDelete, pinned: row.pinned, archived: row.archived === true, unread: row.unread,
+      canDelete: row.canDelete, ...(row.canArchive === false && { canArchive: false as const }), pinned: row.pinned, archived: row.archived === true, unread: row.unread,
       phase: row.state === 'needs-you' ? 'needsYou' : row.state === 'running' ? 'running' : 'done',
       line: row.state === 'archived' ? 'Archived' : row.state === 'needs-you' ? 'Waiting on you' : row.state === 'running' ? 'Working' : stageReason === 'stopped' ? 'Stopped' : 'Done',
       agent: { name: row.seat, ...(row.brand ? { brand: row.brand } : {}) }, ...(lead ? { by: lead } : {}),
@@ -579,9 +585,11 @@ export class PhoneWorkspace {
   async #readUsage(now: number): Promise<PhoneWorkUsage | undefined> {
     const midnight = localMidnight(now)
     const ask = (days: number, groupBy: LedgerQuery['groupBy']): Promise<LedgerReport> => this.#ports.ledger({ days, groupBy })
-    const [reports, byRuntime7, byProject7, total14, byRuntime30, byProject30, total60, teams] = await Promise.all([
+    const [reports, byRuntime7, byProject7, total14, byRuntime30, byProject30, total60, teams, today] = await Promise.all([
       this.#ports.reports(), ask(7, 'runtime'), ask(7, 'project'), ask(14, 'runtime'), ask(30, 'runtime'), ask(30, 'project'), ask(60, 'runtime'),
       this.#ports.teams(),
+      // Today's own window, so the words say how today's figure was priced, not the week's.
+      ask(1, 'runtime'),
     ])
     if (byRuntime7.scannedAt === null) return undefined
     const live = this.#ports.live()
@@ -617,6 +625,7 @@ export class PhoneWorkspace {
     const pacing = pacingOf(seats, runtimes, now)
     return {
       spentToday: days[6]!.cost,
+      spentTodaySaid: todaySpendSaid(today.provenance, 'all'),
       days,
       runtimes,
       week: period(7, byRuntime7, byProject7, total14),
@@ -643,8 +652,12 @@ const allowanceFiguresOf = (seat: SeatRow, now: number): PhoneWorkAllowance => {
   // An account that answered with nothing to show reads the same: the Plans table's "plan usage unavailable · Not reporting".
   if (isSilentUsage(report) || answeredWithNothing(report, now)) return { id: seat.id, name: seat.label, models: [], running: [], last7: [], status: 'Not reporting', standing: 'unknown', notReporting: true }
   const standing = usageStandingOf(report, now)
+  // No window still inside the cycle it was read in (the host's mark, `UsageReport.stale`): its figures are last
+  // cycle's, so none of them goes out as what is left; the phone says when it was last read instead. A reading where
+  // only some windows refilled goes out as usual, those lanes alone carrying `resetSinceRead` and no share.
+  const resetSince = report.stale === 'reset'
   // A failed refresh that kept its last good figures: they stand, as a stale reading, never as Unknown (#2094).
-  const refreshFailed = keptReading(report)
+  const refreshFailed = keptReading(report) && !resetSince
   const reset = seat.resetsAt === null ? null : resetsIn(seat.resetsAt - now)
   const fraction = (left: number): number => Math.round(Math.min(100, Math.max(0, left)) * 10) / 1000
   // Unknown means nothing has been read at all; a kept reading is not unknown, so its figures go out with it.
@@ -652,13 +665,21 @@ const allowanceFiguresOf = (seat: SeatRow, now: number): PhoneWorkAllowance => {
   // A balance that decided Out or Overdrawn is the whole story: a window's figures beside it would contradict it.
   const onBalance = standing.lane === null && (standing.status === 'out' || standing.status === 'overdrawn') &&
     typeof report.credits?.remaining === 'number'
-  const laneRows = (from: readonly UsageLane[], known: boolean) => from.filter(lane => !lane.placeholder).map(lane => ({
+  // Which window decided the standing, which is extra credit and not a plan window, and the desk's sentence where a
+  // figure alone would mislead: "Ready" beside a window at 0% left is explained by the desk, in one place.
+  const laneRows = (from: readonly UsageLane[], known: boolean, own = false) => from.filter(lane => !lane.placeholder).map(lane => ({
     label: scrub(lane.label, 40),
+    ...(own && known && lane === standing.lane ? { deciding: true as const } : {}),
+    ...(lane.beyondPlan === true ? { extra: true as const } : {}),
+    ...(own && known && standing.status === 'out' && usageLaneBlocks(lane, from, standing.lane) ? { blocks: true as const } : {}),
+    ...(own && known && lane.usageKnown !== false && usageLaneNote(lane, from) ? { note: scrub(usageLaneNote(lane, from)!, 200) } : {}),
     ...(lane.scope ? { scope: scrub(lane.scope, 40) } : {}),
     ...(lane.usageKnown === false || !known ? {} : { left: fraction(100 - lane.usedPercent) }),
     ...(lane.resetsAt === null || lane.resetsAt <= now ? {} : { resetsAt: lane.resetsAt }),
+    // The host's mark on a window refilled since the reading: no share went out above, and the phone says so.
+    ...(lane.resetSinceRead ? { resetSinceRead: true as const } : {}),
   }))
-  const lanes = laneRows(report.lanes, !unread)
+  const lanes = laneRows(report.lanes, !unread, true)
   // Another sign-in's figures travel apart from the agent's own, as the desk's card keeps them: never a lane of its own.
   const borrowed = report.unverified ? laneRows(report.unverified.lanes, true) : []
   const scoped = standing.scopedOut
@@ -674,6 +695,8 @@ const allowanceFiguresOf = (seat: SeatRow, now: number): PhoneWorkAllowance => {
     status: STANDING_WORD[standing.status],
     standing: standing.status,
     ...(standing.left === null || unread ? {} : { left: fraction(standing.left) }),
+    ...(unread || !usageStandingSaid(standing.status, standing.lane, standing.left) ? {} : { standingSaid: scrub(usageStandingSaid(standing.status, standing.lane, standing.left)!, 200) }),
+    ...(standing.lane === null || standing.left === null || unread ? {} : { window: scrub(standing.lane.scope ? `${standing.lane.label} · ${standing.lane.scope}` : standing.lane.label, 60) }),
     ...(standing.lane?.resetsAt != null && standing.lane.resetsAt > now ? { resetsAt: standing.lane.resetsAt } : {}),
     ...(standing.backAt === null ? {} : { backAt: standing.backAt }),
     ...(standing.runsOutAt === null ? {} : { runsOutAt: Math.round(standing.runsOutAt) }),
@@ -685,9 +708,10 @@ const allowanceFiguresOf = (seat: SeatRow, now: number): PhoneWorkAllowance => {
     ...(report.unverified && borrowed.length ? { unverified: { whose: scrub(report.unverified.whose, 60), lanes: borrowed, readAt: report.unverified.fetchedAt,
       ...(report.unverified.error || !usageIsFresh(report.unverified, now) ? { stale: true as const } : {}) } } : {}),
     readAt: report.fetchedAt,
-    ...(!usageIsFresh(report, now) || refreshFailed ? { stale: true } : {}),
+    ...(!usageIsFresh(report, now) || refreshFailed || resetSince ? { stale: true } : {}),
     ...(report.error ? { problem: scrub(report.error.message, 120) } : {}),
     ...(refreshFailed ? { refreshFailed: true as const } : {}),
+    ...(resetSince ? { resetSinceRead: true as const } : {}),
   }
 }
 
@@ -799,9 +823,10 @@ const seatRows = (reports: readonly UsageReport[], seatName: PhoneWorkspacePorts
       report,
       label: several ? `${name} ${nth}` : name,
       ...brandKeyField(seatBrand?.(report.runtime)),
-      windowPercent: short ? Math.round(short.usedPercent) : null,
+      // A window with no figure (one refilled since the reading, say) sends none: an older phone reads these.
+      windowPercent: short && isLaneKnown(short) ? Math.round(short.usedPercent) : null,
       resetsAt: short?.resetsAt ?? null,
-      weekPercent: week ? Math.round(week.usedPercent) : null,
+      weekPercent: week && isLaneKnown(week) ? Math.round(week.usedPercent) : null,
     }
   })
 }

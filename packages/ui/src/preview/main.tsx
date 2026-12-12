@@ -84,12 +84,14 @@ import { SignIn } from '../components/SignIn'
 
 import { SIGN_IN_SCENES, SIGN_IN_SELECTED, accountPoolSeed, runtimesSeed, signInSeed, type SignInScene } from './signin-fixture'
 import { RemoveWorktree } from './../components/RemoveWorktree'
-import { Sidebar } from '../components/Sidebar'
+import { CollaborationSidebar, Sidebar } from '../components/Sidebar'
+import { GoalBudgetDetail } from '../components/SessionBars'
+import '../design/foundation/tokens.reading.css'
 import { BoardListFrames } from './frames-board-list'
 import { FinishedBoardFrames } from './frames-finished-board'
 import { TeamBoardPane } from '../components/TeamBoardPane'
 import { TeamFramePreview } from './TeamFramePreview'
-import { ApprovalDialog, ApprovalReason, EmptyState, NativeSelect, PaneColumn, ToolSection } from '../design'
+import { ApprovalDialog, ApprovalReason, EmptyState, LeftColumnLayout, NativeSelect, PaneColumn, ToolSection } from '../design'
 import { PaneProvider, StoreProvider } from '../state/context'
 import { useTheme } from '../state/theme'
 import { SignInMode } from '../components/SignInMode'
@@ -225,6 +227,12 @@ const emptyConversationStore = SHOW_EMPTY ? previewStore({
     turns: [],
     itemsLoaded: true,
   }]]),
+}) : store
+/* The same empty conversation a moment after its first message went: the
+   agent has not taken it yet, so the pane shows the message as sent. */
+const startingConversationStore = SHOW_EMPTY ? previewStore({
+  ...emptyConversationStore.getSnapshot(),
+  firstSends: new Map([[PREVIEW_EMPTY_SESSION_KEY, { text: 'Add a dark mode toggle to the settings page.' }]]),
 }) : store
 const sidebarProjectsStore = previewStore(sidebarProjectsFixture(store.getSnapshot()))
 const sidebarFolderlessStore = previewStore(sidebarFolderlessFixture(store.getSnapshot()))
@@ -1010,6 +1018,28 @@ const PreviewContent = () => {
           </div>
         </Frame>
       )}
+      {SHOW_EMPTY && (
+        <Frame id="conversation-starting" title="Conversation — the first message on its way">
+          <div className="h-[560px]">
+            <StoreProvider store={startingConversationStore}>
+              <PaneProvider
+                scope={{
+                  paneId: 'preview-starting' as never,
+                  view: { kind: 'conversation', session: PREVIEW_EMPTY_SESSION_KEY } as never,
+                  sessionKey: PREVIEW_EMPTY_SESSION_KEY,
+                }}
+              >
+                <ConversationFrame><Conversation
+                  onChooseProject={() => {}}
+                  onSignIn={() => {}}
+                  onOpenUsage={() => {}}
+                  onOpenRuntimes={() => {}}
+                /></ConversationFrame>
+              </PaneProvider>
+            </StoreProvider>
+          </div>
+        </Frame>
+      )}
 
       {/* The card a publication chip opens on hover: the forge's own crest,
           state, size and excerpt. Rendered directly — no transcript in this
@@ -1415,12 +1445,20 @@ const SceneSteps = () => {
   return null
 }
 
+const previewQuery = new URLSearchParams(window.location.search)
+const readingStudy = previewQuery.get('reading-study') === 'on'
+const collaboration = readingStudy || previewQuery.get('collaboration') === 'on'
+if (readingStudy) document.body.dataset.hdReading = 'compact'
+
 installOverlayScrollbarTracking()
 createRoot(container).render(
   <StrictMode>
     <PreviewGuides />
     <SceneSteps />
     <StoreProvider store={store}>
+      <LeftColumnLayout.Provider value={readingStudy ? 'stacked' : 'standard'}>
+      <CollaborationSidebar.Provider value={collaboration}>
+      <GoalBudgetDetail.Provider value={readingStudy}>
       <SignInMode.Provider value="embedded">
         {SHOW_NARROW_OVERVIEW ? <TeamOverviewPreview /> : new URLSearchParams(window.location.search).has('desk-account') ? <HarnessDeskAccountPreview /> : new URLSearchParams(window.location.search).has('lead-synthetic') ? <LeadFrames />
           : new URLSearchParams(window.location.search).has('lead-chat') ? <LeadChatFrames />
@@ -1542,6 +1580,9 @@ createRoot(container).render(
           : new URLSearchParams(window.location.search).has('flow-overlay') ? <FlowOverlayFrames />
           : ['run-shapes', 'run-view', 'run-again', 'run-ending-rig', 'run-dock'].some(one => new URLSearchParams(window.location.search).has(one)) ? <RunPreview /> : new URLSearchParams(window.location.search).has('isolate') ? <IsolatedPreview /> : <Preview />}
       </SignInMode.Provider>
+      </GoalBudgetDetail.Provider>
+      </CollaborationSidebar.Provider>
+      </LeftColumnLayout.Provider>
     </StoreProvider>
   </StrictMode>,
 )

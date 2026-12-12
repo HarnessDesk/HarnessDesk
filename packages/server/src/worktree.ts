@@ -1,8 +1,8 @@
 import { execFile } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { mkdir, readdir, realpath, rm, stat } from 'node:fs/promises'
+import { lstat, mkdir, readdir, realpath, rm, rmdir, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { basename, isAbsolute, join, parse, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, parse, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 
 import { repoKey, type RepoInfo, type Worktree, type WorktreeChanges, type WorktreeMergeBack, type WorktreeMergeState } from '@harnessdesk/protocol'
@@ -16,6 +16,7 @@ import { automaticCheckout, readGit } from './git-read.js'
 import { commonDir } from './git-ops.js'
 import { withGitMutation } from './git-mutation.js'
 import { mergeBack, mergeState } from './merge-back.js'
+import { pathWithin, worktreePathKey } from './path-identity.js'
 
 /**
  * Git worktrees, one per conversation that asks for one.
@@ -141,6 +142,9 @@ const canonical = async (path: string): Promise<string> => {
   }
 }
 
+/** Resolve aliases in a checkout's parent while keeping the worktree entry itself distinct. */
+export const worktreeEntryPath = async (path: string): Promise<string> => join(await canonical(dirname(path)), basename(path))
+
 /** Where a repository's worktrees go: outside it, under HarnessDesk's own directory. */
 export const worktreeHome = async (repoRoot: string, stateDir: string): Promise<string> => {
   // The container exists before its path is canonicalised, or a first run
@@ -169,6 +173,24 @@ export const managedWorktreePath = async (repoPath: string, stateDir: string, na
  */
 export const repositoryRoot = async (path: string): Promise<string | null> =>
   (await located(path, false))?.root ?? null
+
+/**
+ * Ask an admitted checkout whether it knows this path, without running Git in the candidate directory.
+ *
+ * With `container`, an entry counts only when it is the path itself or lives
+ * inside that container: the worktree list is read from the repository's own
+ * metadata, so an entry outside the desk's managed folder can name any
+ * directory, and must not stand for everything beneath it.
+ */
+export async function hasRegisteredCheckout(root: string, path: string, signal: AbortSignal, container?: string): Promise<boolean> {
+  const read = await readGit(root, ['worktree', 'list', '--porcelain', '-z'], { signal, killSignal: 'SIGKILL' }).catch(() => null)
+  return read?.stdout.split('\0').some(field => {
+    if (!field.startsWith('worktree ')) return false
+    const entry = field.slice('worktree '.length)
+    if (container === undefined) return pathWithin(entry, path)
+    return samePath(entry, path) || (pathWithin(container, entry) && pathWithin(entry, path))
+  }) ?? false
+}
 
 /**
  * Which repository a folder belongs to, and whether it is a linked worktree
@@ -322,7 +344,7 @@ export class Worktrees {
     return changes(path)
   }
 
-  remove(path: string, options: { readonly force?: boolean } = {}): Promise<{ readonly branch: string | null }> {
+  remove(path: string, options: { readonly force?: boolean; readonly assertUnused?: (target: string) => void } = {}): Promise<{ readonly branch: string | null }> {
     return remove(path, { ...options, stateDir: this.stateDir })
   }
 
@@ -358,11 +380,7 @@ export const isManagedWorktree = (worktreePath: string, home: string): boolean =
 }
 
 /** Canonical POSIX paths are exact; only Windows folds separators and casing. */
-export const samePath = (a: string, b: string): boolean => {
-  if (process.platform !== 'win32') return a === b
-  const normalize = (path: string): string => path.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
-  return normalize(a) === normalize(b)
-}
+export const samePath = (a: string, b: string): boolean => worktreePathKey(a) === worktreePathKey(b)
 
 export const parseWorktreeList = (porcelain: string, home: string, nul = false): Worktree[] => {
   const worktrees: Worktree[] = []
@@ -459,9 +477,13 @@ export const create = async (
     ...tied.map((entry) => entry.branch),
     ...heads.split(/[\r\n]+/).filter((line) => line.length > 0),
   ])
+  // A folder left in the worktree home (a removed worktree git no longer
+  // lists, or a half-finished one) also takes the name: `worktree add`
+  // refuses a path that is already there.
+  const occupied = (slug: string): Promise<boolean> => lstat(join(home, slug)).then(() => true, () => false)
   let slug = slugify(options.name)
   let attempt = 1
-  while (existing.has(`${SESSION_BRANCH_PREFIX}${slug}`)) {
+  while (existing.has(`${SESSION_BRANCH_PREFIX}${slug}`) || await occupied(slug)) {
     attempt += 1
     slug = `${slugify(options.name)}-${attempt}`
   }
@@ -807,7 +829,7 @@ export const confineToOpenRepository = async (path: string, roots: readonly stri
 export const remove = async (
   path: string,
   options: { readonly force?: boolean; readonly keepIgnored?: boolean; readonly keepDetached?: boolean;
-    readonly expectedInventory?: string; readonly assertUnused?: () => void; readonly stateDir: string },
+    readonly expectedInventory?: string; readonly assertUnused?: (target: string) => void; readonly stateDir: string },
 ): Promise<{ readonly branch: string | null }> => {
   const main = await repositoryRoot(path)
   if (!main) throw new Error(`${path} is not a git worktree.`)
@@ -829,13 +851,13 @@ export const remove = async (
   }
   // Admission can change during the asynchronous Git reads above. Check the
   // live owner at the mutation boundary, with no await before spawning Git.
-  options.assertUnused?.()
+  options.assertUnused?.(target)
   await git(main, ['worktree', 'remove', ...(options.force ? ['--force'] : []), target]).catch((error: unknown) => {
     throw new Error(`Git would not remove the worktree at ${target}. ${gitSaid(error)}`)
   })
-  // `git worktree remove --force` leaves an empty directory behind on some
-  // versions; nothing of value is in it by now.
-  await rm(target, { recursive: true, force: true })
+  // Some Git versions leave an empty directory. If the path has already
+  // been reused, leave it alone: Git only removed the worktree it checked.
+  await rmdir(target).catch(() => {})
   return { branch: entry.branch }
 }
 
@@ -1029,9 +1051,11 @@ export const deleteSessionBranch = async (
 /** Recreate the same managed path from its retained branch; no new branch. */
 export const restore = async (root: string, path: string, branch: string, stateDir: string): Promise<void> => {
   const home = await worktreeHomePath(root, stateDir)
-  if (!isManagedWorktree(path, home)) throw new Error('That path is not a managed worktree.')
+  // The checkout is absent, but a saved alias can still resolve through its parent.
+  const target = await worktreeEntryPath(path)
+  if (!isManagedWorktree(target, home)) throw new Error('That path is not a managed worktree.')
   await mkdir(home, { recursive: true })
-  await personGit(root, ['worktree', 'add', path, branch])
+  await personGit(root, ['worktree', 'add', target, branch])
 }
 
 /** Full inventory, including entries beyond the display cap. */

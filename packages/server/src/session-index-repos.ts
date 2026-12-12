@@ -3,15 +3,18 @@ import { readFile, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
-import { repoKey, type RepoInfo } from '@harnessdesk/protocol'
+import { repoKey, type RepoInfo, type WorkspaceFolderBinding } from '@harnessdesk/protocol'
+import { readWorkspaceFolder } from './workspace.js'
 import { HARDENED_GIT_CONFIG } from './git-hardening.js'
+import type { CachedSessionRepo } from './session-index.js'
 
 interface RepoCache {
-  repo(cwd: string): { repo: RepoInfo | null; exists: boolean; checkedAt: number; identity?: string } | null
-  putRepo(cwd: string, value: { repo: RepoInfo | null; exists: boolean; checkedAt: number; identity?: string }): void
+  repo(cwd: string): CachedSessionRepo | null
+  putRepo(cwd: string, value: CachedSessionRepo): void
 }
 
 interface Options {
+  savedFolder?: (cwd: string) => WorkspaceFolderBinding | undefined
   resolve?: (cwd: string) => Promise<RepoInfo | null>
   execute?: (args: readonly string[], env: NodeJS.ProcessEnv) => Promise<string>
   now?: () => number
@@ -65,11 +68,12 @@ export class SessionIndexRepos {
   }
 
   /** Re-measure a cached missing folder after an accepted reopen, not from the agent's answer. */
-  async refreshMissing(cwd: string): Promise<void> {
+  async refreshMissing(cwd: string, expected?: WorkspaceFolderBinding): Promise<void> {
     if (this.#closed) return
     const current = this.#recoveries.get(cwd)
     if (current) return current
-    if (this.#index.repo(cwd)?.exists !== false) return
+    const cached = this.#index.repo(cwd)
+    if (cached?.exists !== false && (!expected || (cached?.folder?.path === expected.path && cached?.folder?.identity === expected.identity))) return
     const recovery = (async () => {
       // A pending check may have observed the old folder before the reopen.
       while (!this.#closed && this.#pending.has(cwd)) await this.#waitForFolder(cwd)
@@ -117,15 +121,27 @@ export class SessionIndexRepos {
   async #check(cwd: string): Promise<void> {
     const cached = this.#index.repo(cwd)
     try {
+      let physical: WorkspaceFolderBinding | undefined
       let exists = true
       let repo: RepoInfo | null = null
       let identity: string | undefined
+      let availableProjectFolder: string | undefined
       if (this.#options.resolve) repo = await this.#options.resolve(cwd)
       else {
-        if (cached?.identity) {
-          const prior = JSON.parse(cached.identity) as Fingerprint
-          if (await fingerprint(cwd, prior.paths.map(one => one.path)) === cached.identity) return
+        physical = await readWorkspaceFolder(cwd).catch(() => undefined)
+        const prior = cached?.identity ? JSON.parse(cached.identity) as Fingerprint : undefined
+        // Keep the location captured by an explicit open after it rolls out of recents.
+        // Re-resolving the alias here could silently adopt a different project.
+        const capture = this.#options.savedFolder?.(cwd)
+        const savedFolder = capture ? capture.path : prior?.savedFolder
+        const savedFolderIdentity = capture ? capture.identity : prior?.savedFolderIdentity
+        if (savedFolder && !same(savedFolder, cwd) && savedFolderIdentity &&
+            await readWorkspaceFolder(savedFolder, { path: savedFolder, identity: savedFolderIdentity }).catch(() => null)) {
+          availableProjectFolder = savedFolder
         }
+        if (prior && cached?.folder?.path === physical?.path && cached?.folder?.identity === physical?.identity &&
+          cached?.availableProjectFolder === availableProjectFolder &&
+          await fingerprint(cwd, prior.paths.map(one => one.path), savedFolder, savedFolderIdentity) === cached?.identity) return
         const ancestors: string[] = []
         // A negative answer must notice a repository added to any ancestor.
         for (let folder = resolve(cwd); ; folder = dirname(folder)) {
@@ -137,13 +153,14 @@ export class SessionIndexRepos {
         const folder = await optionalStat(cwd)
         exists = folder?.isDirectory() ?? false
         if (exists) repo = await repository(cwd, this.#options, watched)
-        identity = await fingerprint(cwd, [...watched])
+        identity = await fingerprint(cwd, [...watched], savedFolder, savedFolderIdentity)
         // The folder changed while it was measured (a worktree removed mid-check):
         // keep the answer but not the identity, so the next read measures again
         // instead of matching an identity taken after the answer.
         if (await fingerprint(cwd, ancestors) !== before) identity = undefined
       }
-      this.#index.putRepo(cwd, { repo, exists, checkedAt: (this.#options.now ?? Date.now)(), ...(identity ? { identity } : {}) })
+      this.#index.putRepo(cwd, { repo, exists, ...(physical ? { folder: physical } : {}), checkedAt: (this.#options.now ?? Date.now)(), ...(identity ? { identity } : {}),
+        ...(availableProjectFolder ? { availableProjectFolder } : {}) })
       this.#options.onResolved?.(cwd, repo)
     } catch {
       // A failed read says nothing about existence or the cached mapping.
@@ -160,8 +177,8 @@ export class SessionIndexRepos {
 
 const absent = (error: unknown): boolean => ['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')
 const optionalStat = async (path: string) => stat(path).catch((error: unknown) => { if (absent(error)) return null; throw error })
-interface Fingerprint { cwd: string | null; paths: { path: string; real: string | null; stamp: readonly (number | string)[] | null }[] }
-const fingerprint = async (cwd: string, paths: readonly string[]): Promise<string> => {
+interface Fingerprint { cwd: string | null; paths: { path: string; real: string | null; stamp: readonly (number | string)[] | null }[]; savedFolder?: string; savedFolderIdentity?: string }
+const fingerprint = async (cwd: string, paths: readonly string[], savedFolder?: string, savedFolderIdentity?: string): Promise<string> => {
   const folder = await optionalStat(cwd)
   const entries: Fingerprint['paths'] = []
   for (const path of new Set([cwd, ...paths])) {
@@ -169,7 +186,7 @@ const fingerprint = async (cwd: string, paths: readonly string[]): Promise<strin
     entries.push({ path, real: info ? await canonical(path) : null,
       stamp: info ? [info.dev, info.ino, info.mode, info.size, path === cwd ? 0 : info.mtimeMs] : null })
   }
-  return JSON.stringify({ cwd: folder ? await canonical(cwd) : null, paths: entries } satisfies Fingerprint)
+  return JSON.stringify({ cwd: folder ? await canonical(cwd) : null, paths: entries, ...(savedFolder ? { savedFolder, ...(savedFolderIdentity ? { savedFolderIdentity } : {}) } : {}) } satisfies Fingerprint)
 }
 
 const finalNewline = (text: string): string => text.replace(/\n$/, '')

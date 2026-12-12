@@ -55,8 +55,8 @@ export const RoomComposerOptions = ({ members }: { members: readonly RoomMember[
                   {targets.length === 0 && <MenuNote>Choose a member to read its settings.</MenuNote>}
                   {targets.map(({ member, session, slots }) => {
                     const refusal = member.unavailable
-                      ?? (!member.peer.here ? 'This member is stopped. Restart it to change its settings.'
-                        : !session ? 'This member\'s settings are not loaded yet.' : null)
+                      ?? (!member.peer.here ? 'Restart this member to change settings.'
+                        : !session ? 'Member settings haven\'t loaded yet.' : null)
                     return (
                       <div key={member.key} data-option-target={member.key}>
                         {refusal || slots[slot].length === 0 ? <MenuItem

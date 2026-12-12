@@ -24,6 +24,7 @@ function rig({ registered = true, displays = null, load = async () => {}, readyM
     setVisibleOnAllWorkspaces(...args) { calls.push(['spaces', ...args]) }
     loadURL(url) { this.url = url; return load(this) }
     showInactive() { this.shown = true; calls.push(['showInactive']) }
+    getMediaSourceId() { return this.sourceId ?? `window:${1000 + windows.indexOf(this)}:0` }
     close() { this.destroyed = true; calls.push(['close']); this.handlers.closed?.() }
     /** Closed by something other than the indicator itself. */
     vanish() { this.destroyed = true; this.handlers.closed?.() }
@@ -40,9 +41,9 @@ function rig({ registered = true, displays = null, load = async () => {}, readyM
     on: (event, handler) => listeners.set(event, handler),
     removeListener: event => listeners.delete(event),
   }
-  let stopped = 0
-  const control = createComputerControl({ BrowserWindow: Window, globalShortcut, screen, stop: () => stopped++, ...(readyMs ? { readyMs } : {}) })
-  return { control, windows, shortcuts, calls, listeners, stopped: () => stopped }
+  const stoppedConversations = []
+  const control = createComputerControl({ BrowserWindow: Window, globalShortcut, screen, stop: id => stoppedConversations.push(id), ...(readyMs ? { readyMs } : {}) })
+  return { control, windows, shortcuts, calls, listeners, stoppedConversations, stopped: () => stoppedConversations.length }
 }
 
 const settled = () => new Promise(resolve => setImmediate(resolve))
@@ -63,8 +64,22 @@ test('control is visible, mouse transparent, on the active display and Esc exist
   assert.match(decodeURIComponent(r.windows[0].url), /Example Agent is using your computer/)
   r.shortcuts.get('Escape')()
   assert.equal(r.stopped(), 1)
+  assert.deepEqual(r.stoppedConversations, [agent.conversationId])
   assert.equal(r.shortcuts.size, 0)
   assert.equal(r.windows[0].destroyed, true)
+})
+
+test('an older Escape callback leaves the new indicator and its lease alone', async () => {
+  const r = rig()
+  await r.control.show(agent)
+  const oldEscape = r.shortcuts.get('Escape')
+  const next = { conversationId: 'next', agentName: 'Example Agent' }
+  await r.control.show(next)
+  oldEscape()
+  assert.equal(r.stopped(), 0)
+  assert.equal(r.windows.at(-1).isDestroyed(), false)
+  r.shortcuts.get('Escape')()
+  assert.deepEqual(r.stoppedConversations, [next.conversationId])
 })
 
 test('agent names are text, a release before the page loads refuses control, and repeated release is safe', async () => {
@@ -187,4 +202,28 @@ test('a page that dies before it shows refuses control', async () => {
   assert.equal(r.windows[0].shown, undefined)
   assert.equal(r.stopped(), 0)
   assert.equal(r.shortcuts.size, 0)
+})
+
+test('a phone using this computer shows its own name, and Esc stops it by the phone’s lease', async () => {
+  const r = rig()
+  const phone = { conversationId: 'phone:AAAAAAAAAAAAAAAAAAAAAA', agentName: 'Jane’s iPhone <b>' }
+  await r.control.show(phone)
+  const html = decodeURIComponent(r.windows[0].url.slice(r.windows[0].url.indexOf(',') + 1))
+  assert.match(html, /aria-label="Jane’s iPhone &lt;b&gt; is using your computer · Esc to stop"/)
+  assert.equal(html.includes('<b>'), false)
+  r.shortcuts.get('Escape')()
+  assert.deepEqual(r.stoppedConversations, ['phone:AAAAAAAAAAAAAAAAAAAAAA'])
+})
+
+test('the indicator names its windows by their system numbers, and only the ones on screen', async () => {
+  const displays = [{ workArea: { x: 0, y: 0, width: 1000, height: 800 } }, { workArea: { x: 1000, y: 0, width: 1000, height: 800 } }]
+  const r = rig({ displays })
+  assert.deepEqual(r.control.windowNumbers(), [])
+  await r.control.show({ conversationId: 'phone:1', agentName: 'Jane’s iPhone' })
+  assert.deepEqual(r.control.windowNumbers(), [1000, 1001])
+  // A window whose number cannot be read is not named, and so is not looked through.
+  r.windows[1].sourceId = 'screen:0:0'
+  assert.deepEqual(r.control.windowNumbers(), [1000])
+  await r.control.show(null)
+  assert.deepEqual(r.control.windowNumbers(), [])
 })

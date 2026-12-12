@@ -4,8 +4,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-import { runtimeId, sessionId, type Session } from '@harnessdesk/protocol'
+import { HOST_APPROVALS_OPTION_ID, OptionRefusedError, runtimeId, sessionId, type Session } from '@harnessdesk/protocol'
 
+import { SeatBook } from '../src/evidence/seats.js'
+import { EvidenceStore } from '../src/evidence/store.js'
 import { Host, Logger, StateStore, serve } from '../src/index.js'
 import { SessionPicks } from '../src/session-picks.js'
 import { TranscriptDatabase } from '../src/transcript-database.js'
@@ -414,5 +416,198 @@ test('startup still prunes picks for a confirmed agent deletion', async () => {
     await launched.quit()
     const saved = JSON.parse(await readFile(join(stateDir, 'session-picks.json'), 'utf8')) as { entries: unknown[] }
     assert.deepEqual(saved.entries, [])
+  } finally { await rm(stateDir, { recursive: true, force: true }) }
+})
+
+const approvalsOf = (session: Session): string | undefined =>
+  session.options?.find(option => option.id === HOST_APPROVALS_OPTION_ID)?.currentValue as string | undefined
+
+/**
+ * One launch on a runtime that offers the host's Approvals control: picks
+ * Allow without asking before a turn, runs the turn, and quits.
+ */
+const allowedThenRan = async (stateDir: string): Promise<string> => {
+  const first = await launch(stateDir)
+  first.runtime.hostApprovalsOffered = true
+  try {
+    const opened = await first.client.call('session/create', { runtime: 'fake', options: { cwd: '/tmp' } }) as Session
+    assert.equal(approvalsOf(opened), 'ask')
+    const params = { runtime: 'fake', sessionId: opened.id }
+    await first.client.call('session/options/set', { ...params, optionId: HOST_APPROVALS_OPTION_ID, value: 'allow' })
+    await first.client.call('turn/send', { ...params, input: [{ type: 'text', text: 'Hello' }] })
+    const record = first.host.registry.get(runtimeId('fake'), sessionId(opened.id))!
+    await until(() => record.session.turns.length > 0)
+    ;(record.live as FakeSession).finish('Done')
+    await until(() => record.running.size === 0)
+    return opened.id
+  } finally { await first.quit() }
+}
+
+test('a conversation keeps its Approvals choice through a restart, and turning it back to Ask me is kept too', async () => {
+  const stateDir = await mkdtemp(join(tmpdir(), 'hd-picks-'))
+  try {
+    // The turn's own record of what it ran on keeps the choice beside the model.
+    const id = await allowedThenRan(stateDir)
+    const second = await launch(stateDir)
+    second.runtime.hostApprovalsOffered = true
+    try {
+      const resumed = await second.client.call('session/resume', { runtime: 'fake', sessionId: id }) as Session
+      assert.equal(approvalsOf(resumed), 'allow')
+      assert.equal(modelOf(resumed), 'fake-1')
+      // Changed after the last turn, with no turn to record it: still kept.
+      await second.client.call('session/options/set', { runtime: 'fake', sessionId: id, optionId: HOST_APPROVALS_OPTION_ID, value: 'ask' })
+    } finally { await second.quit() }
+    const third = await launch(stateDir)
+    third.runtime.hostApprovalsOffered = true
+    try {
+      const resumed = await third.client.call('session/resume', { runtime: 'fake', sessionId: id }) as Session
+      assert.equal(approvalsOf(resumed), 'ask')
+      const saved = JSON.parse(await readFile(join(stateDir, 'session-picks.json'), 'utf8')) as unknown
+      assert.match(JSON.stringify(saved), /"harnessdesk\.approvals":"ask"/)
+      const notices = resumed.turns.flatMap(turn => turn.items).filter(item => item.type === 'notice')
+      assert.equal(notices.length, 0, 'the choice is not mistaken for a model that is gone')
+    } finally { await third.quit() }
+  } finally { await rm(stateDir, { recursive: true, force: true }) }
+})
+
+test('a seat\'s conversation never comes back on a remembered Allow without asking', async () => {
+  const stateDir = await mkdtemp(join(tmpdir(), 'hd-picks-'))
+  try {
+    const id = await allowedThenRan(stateDir)
+    // The conversation is a seat now, under the narrowest ceiling there is.
+    await new SeatBook(new EvidenceStore(join(stateDir, 'evidence'))).opened({
+      agent: null, briefDigest: null, seat: { runtime: 'fake' }, seatLabel: 'Reader', passedOver: [],
+      standing: { kind: 'ceiling', level: 'read' }, ceiling: { level: 'read', hold: 'asked' },
+      cwd: '/tmp', session: { runtime: 'fake', sessionId: id }, board: null, role: null, runtimeServers: [],
+    })
+    const second = await launch(stateDir)
+    second.runtime.hostApprovalsOffered = true
+    try {
+      const resumed = await second.client.call('session/resume', { runtime: 'fake', sessionId: id }) as Session
+      assert.equal(approvalsOf(resumed), 'ask', 'the remembered Allow is dropped, not put back')
+      assert.equal(modelOf(resumed), 'fake-1')
+    } finally { await second.quit() }
+  } finally { await rm(stateDir, { recursive: true, force: true }) }
+})
+
+test('a remembered Allow an agent now refuses under a control of its own is dropped, and the conversation still reopens', async () => {
+  const stateDir = await mkdtemp(join(tmpdir(), 'hd-picks-'))
+  try {
+    const id = await allowedThenRan(stateDir)
+    const second = await launch(stateDir)
+    try {
+      // The agent declares a control of its own under the host's id; the
+      // adapter refuses to write the host's choice to it.
+      const resume = second.runtime.resumeSession.bind(second.runtime)
+      second.runtime.resumeSession = async (...args) => {
+        const live = await resume(...args) as FakeSession
+        const options = live.options.bind(live)
+        live.options = () => [...options(), { id: HOST_APPROVALS_OPTION_ID, type: 'select', category: 'other', label: 'Approvals',
+          currentValue: 'ask', choices: [{ value: 'ask', label: 'Ask' }, { value: 'allow', label: 'Allow' }] }]
+        const set = live.setOption.bind(live)
+        live.setOption = async (optionId, value) => {
+          if (optionId === HOST_APPROVALS_OPTION_ID) throw new OptionRefusedError('The agent holds its own permission control.', optionId, value, false)
+          return set(optionId, value)
+        }
+        return live
+      }
+      const resumed = await second.client.call('session/resume', { runtime: 'fake', sessionId: id }) as Session
+      assert.equal(approvalsOf(resumed), 'ask')
+    } finally { await second.quit() }
+  } finally { await rm(stateDir, { recursive: true, force: true }) }
+})
+
+test('an Approvals change on an entry older than categories leaves it legacy: its removed model is still reported, and Approvals is never read as one', async () => {
+  const stateDir = await mkdtemp(join(tmpdir(), 'hd-picks-legacy-approvals-'))
+  try {
+    const first = await launch(stateDir)
+    first.runtime.hostApprovalsOffered = true
+    let id = ''
+    try {
+      calledEngine(first.runtime)
+      const opened = await first.client.call('session/create', { runtime: 'fake', options: { cwd: '/tmp' } }) as Session
+      id = opened.id
+      const params = { runtime: 'fake', sessionId: id }
+      await first.client.call('session/options/set', { ...params, optionId: 'engine', value: 'fake-2' })
+      await first.client.call('turn/send', { ...params, input: [{ type: 'text', text: 'Hello' }] })
+      const record = first.host.registry.get(runtimeId('fake'), sessionId(id))!
+      await until(() => record.session.turns.length > 0)
+      ;(record.live as FakeSession).finish('Done')
+      await until(() => record.running.size === 0)
+    } finally { await first.quit() }
+    await asLegacy(stateDir)
+
+    // A later release: the person turns Approvals to Allow, with no turn after.
+    const second = await launch(stateDir)
+    second.runtime.hostApprovalsOffered = true
+    try {
+      calledEngine(second.runtime)
+      await second.client.call('session/resume', { runtime: 'fake', sessionId: id })
+      await second.client.call('session/options/set', { runtime: 'fake', sessionId: id, optionId: HOST_APPROVALS_OPTION_ID, value: 'allow' })
+    } finally { await second.quit() }
+    const kept = JSON.parse(await readFile(join(stateDir, 'session-picks.json'), 'utf8')) as { entries: Record<string, unknown>[] }
+    assert.equal('categories' in (kept.entries[0] ?? {}), false, 'the entry is still read as a legacy one')
+    assert.equal((kept.entries[0]?.['picks'] as Record<string, string>)[HOST_APPROVALS_OPTION_ID], 'allow')
+
+    // The agent then drops its custom model control and no longer offers Approvals.
+    const third = await launch(stateDir)
+    try {
+      const resume = third.runtime.resumeSession.bind(third.runtime)
+      third.runtime.resumeSession = async (...args) => {
+        const live = await resume(...args) as FakeSession
+        const options = live.options.bind(live)
+        live.options = () => options().filter(option => option.id !== 'model')
+        return live
+      }
+      await third.client.call('session/resume', { runtime: 'fake', sessionId: id })
+      await until(() => noticesAbout(third.host, id) >= 1)
+      await new Promise(resolve => setTimeout(resolve, 100))
+      assert.equal(noticesAbout(third.host, id), 1)
+    } finally { await third.quit() }
+    const saved = JSON.parse(await readFile(join(stateDir, 'session-picks.json'), 'utf8')) as { entries: { picks: Record<string, string>, categories?: Record<string, string> }[] }
+    assert.equal(saved.entries[0]?.picks['engine'], undefined, 'the removed model control is forgotten')
+    assert.equal(saved.entries[0]?.picks[HOST_APPROVALS_OPTION_ID], 'allow', 'Approvals is not forgotten as a model')
+    assert.equal(saved.entries[0]?.categories?.[HOST_APPROVALS_OPTION_ID], undefined, 'Approvals is given no category')
+  } finally { await rm(stateDir, { recursive: true, force: true }) }
+})
+
+test('an Ask me that could not be saved is not lost: the next write or the shutdown writes it, and Allow does not come back', async () => {
+  const stateDir = await mkdtemp(join(tmpdir(), 'hd-picks-retry-'))
+  const path = join(stateDir, 'session-picks.json')
+  /** A directory where the file goes, so a write cannot land until it is gone. */
+  const blocked = async (): Promise<void> => { await rm(path, { force: true }); await mkdir(path); await writeFile(join(path, 'keep'), '') }
+  const unblocked = async (): Promise<void> => { await rm(path, { recursive: true, force: true }) }
+  const saved = async (): Promise<string | undefined> =>
+    (JSON.parse(await readFile(path, 'utf8')) as { entries: { picks: Record<string, string> }[] }).entries[0]?.picks[HOST_APPROVALS_OPTION_ID]
+  try {
+    // The store on its own: the failed write leaves memory ahead, and flush catches the file up.
+    const picks = new SessionPicks(path)
+    await picks.set(runtimeId('fake'), sessionId('one'), { picks: { [HOST_APPROVALS_OPTION_ID]: 'allow' }, labels: {}, categories: {} })
+    await blocked()
+    await assert.rejects(picks.set(runtimeId('fake'), sessionId('one'), { picks: { [HOST_APPROVALS_OPTION_ID]: 'ask' }, labels: {}, categories: {} }))
+    await unblocked()
+    await picks.flush()
+    assert.equal(await saved(), 'ask')
+    await rm(path, { force: true })
+
+    // Through the host: the change fails to save, and quitting writes it.
+    const id = await allowedThenRan(stateDir)
+    assert.equal(await saved(), 'allow')
+    const second = await launch(stateDir)
+    second.runtime.hostApprovalsOffered = true
+    try {
+      await second.client.call('session/resume', { runtime: 'fake', sessionId: id })
+      await blocked()
+      await second.client.call('session/options/set', { runtime: 'fake', sessionId: id, optionId: HOST_APPROVALS_OPTION_ID, value: 'ask' })
+      await new Promise(resolve => setTimeout(resolve, 250))
+      await unblocked()
+    } finally { await second.quit() }
+    assert.equal(await saved(), 'ask')
+    const third = await launch(stateDir)
+    third.runtime.hostApprovalsOffered = true
+    try {
+      const resumed = await third.client.call('session/resume', { runtime: 'fake', sessionId: id }) as Session
+      assert.equal(approvalsOf(resumed), 'ask')
+    } finally { await third.quit() }
   } finally { await rm(stateDir, { recursive: true, force: true }) }
 })

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
-  E2eeError, FRAME_DATA, TokenError, acceptHandshake, b64u, checkChallenge, fromB64u, generatePushKey, generateSigningIdentity, handshakeDeviceMessage, handshakeEnrollMessage,
+  E2eeError, FRAME_DATA, KIND_JSON, KIND_MEDIA, TokenError, acceptHandshake, b64u, checkChallenge, fromB64u, generatePushKey, generateSigningIdentity, handshakeDeviceMessage, handshakeEnrollMessage,
   idFromPub, makeChallenge, openPushJson, randomBytes, readU64be, relayDeskProofMessage, sealPushJson, signToken, signingIdentityFromPkcs8,
   startPhoneHandshake, utf8, verifyEd25519, verifyToken, webDeskProofMessage, webDeskRegisterProofMessage, webDeskLinkProofMessage,
 } from '../src/index.js'
@@ -44,6 +44,22 @@ describe('e2ee', () => {
     assert.deepEqual(await deskSession.openJson(await phoneSession.sealJson({ a: 1 })), { a: 1 })
     assert.deepEqual(await phoneSession.openJson(await deskSession.sealJson({ b: 2 })), { b: 2 })
     assert.deepEqual(phoneSession.th, deskSession.th)
+  })
+
+  it('carries a media frame as kind 0x02 on the same counter, and openJson refuses it', async () => {
+    const { deskSession, phoneSession } = await pair()
+    assert.equal(KIND_MEDIA, 0x02)
+    assert.notEqual(KIND_MEDIA, KIND_JSON)
+    const body = Uint8Array.of(0, 0, 0, 1, 1, 1, 1, 0, 0xde, 0xad)
+    const media = await deskSession.seal(body, KIND_MEDIA)
+    const json = await deskSession.sealJson({ after: true })
+    assert.deepEqual([Number(readU64be(media, 1)), Number(readU64be(json, 1))], [0, 1])
+    const opened = await phoneSession.open(media)
+    assert.equal(opened.kind, KIND_MEDIA)
+    assert.deepEqual([...opened.body], [...body])
+    assert.deepEqual(await phoneSession.openJson(json), { after: true })
+    // The desk never reads a media frame as a message.
+    await rejectsWith(deskSession.openJson(await phoneSession.seal(body, KIND_MEDIA)), { code: 'format' })
   })
 
   it('rejects a desk that is not the pinned key', async () => {

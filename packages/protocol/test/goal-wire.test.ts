@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { parseClientMessage, ValidationError } from '../src/index.js'
+import { parseClientMessage, ValidationError, type HostParams } from '../src/index.js'
 
 const request = (method: string, params: unknown) => parseClientMessage({ id: 1, method, params })
 
@@ -11,6 +11,15 @@ test('Goal public writes reject host-owned data and unknown keys', () => {
     assert.throws(() => request('goal/seat', { goal: 'g1', agent: 'reviewer', [field]: {} }), ValidationError)
     assert.throws(() => request('goal/update', { goal: 'g1', revision: 0, [field]: {} }), ValidationError)
   }
+})
+
+test('manual Team seating can name the exact catalogue entry shown to the person', () => {
+  const params = { goal: 'g1', agent: 'reviewer' }
+  const expected = { path: '/repo/.harnessdesk/agents/reviewer/AGENT.md', origin: 'project', digest: 'observed' }
+  const parse = (input: unknown) => request('goal/seat', input).params as HostParams<'goal/seat'>
+  assert.deepEqual(parse({ ...params, expected }).expected, expected)
+  assert.equal(parse(params).expected, undefined)
+  assert.throws(() => request('goal/seat', { ...params, expected: { ...expected, digest: null } }), ValidationError)
 })
 
 test('assignment and update accept only safe bounded ids and numbers', () => {
@@ -47,6 +56,9 @@ test('wrap accepts bounded choices and never accepts a forged receipt', () => {
   }
   assert.doesNotThrow(() => request('goal/preview', valid))
   assert.doesNotThrow(() => request('goal/wrap', { ...valid, stamp: 'a'.repeat(64) }))
+  assert.throws(() => request('goal/preview', { ...valid, choices: { ...valid.choices, cards: [
+    { id: 1, resolution: 'dropped', reason: 'Prefer another attempt.', notKept: true },
+  ] } }), ValidationError)
   for (const forged of ['receipt', 'id', 'wrappedAt', 'seats', 'evidence', 'answers', 'lanes', 'gaps', 'revisions']) {
     assert.throws(() => request('goal/wrap', { ...valid, stamp: 'a'.repeat(64), [forged]: [] }), ValidationError)
   }

@@ -1,4 +1,5 @@
 import type { FlowExecution, GoalView } from '@harnessdesk/protocol'
+import { currentGoalRun } from '@harnessdesk/client/views'
 
 /**
  * Which of a Goal's flow runs a surface shows by default — one rule
@@ -44,11 +45,5 @@ export const goalRunOf = (
   accept: (run: FlowExecution) => boolean = () => true,
 ): FlowExecution | null => {
   const mine = [...executions.values()].filter((one) => one.goal === goal && accept(one))
-  const byId = (id: string | null | undefined): FlowExecution | undefined => (id ? mine.find((one) => one.id === id) : undefined)
-  const origin = view?.goal.origin.kind === 'flow' ? view.goal.origin.run : null
-  return byId(view?.reservation?.run)
-    ?? mine.find((one) => one.state === 'running' || one.state === 'stalled')
-    ?? byId(origin)
-    ?? (namedGoalRun(view) === null ? mine.at(-1) : undefined)
-    ?? null
+  return currentGoalRun(mine, view?.goal.origin, view?.reservation?.run) ?? null
 }

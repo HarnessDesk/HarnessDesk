@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { promisify } from 'node:util'
@@ -13,6 +13,7 @@ import {
 
 import { Host, StateStore } from '../src/index.js'
 import { builtinFlowRoot } from '../src/host.js'
+import { readWorkspaceFolder } from '../src/workspace.js'
 import { parseFlowPolicy } from '../src/flow-policy.js'
 import { writeShape } from '../src/authoring/model.js'
 import { silent } from './fixtures/harness.js'
@@ -306,7 +307,8 @@ test('one held-read runtime runs a fresh branch review: three held Seats, every 
   const source = await host.call('flow/source', { root: work, id: 'review' }) as string
 
   const context = { kind: 'branch' as const, root: work, branch: 'feature' }
-  const preview = await host.call('authoring/start/preview', { context, source, vars: {} }) as FrontDoorPreview
+  const focus = 'Double check fulfillment retries. Recorded test: pnpm test, exit 0.'
+  const preview = await host.call('authoring/start/preview', { context, source, vars: { focus } }) as FrontDoorPreview
   assert.ok(preview.flow.token, JSON.stringify(preview.flow.problems))
   assert.equal(preview.target.head, feature)
   assert.equal(preview.target.independence, 'unknown', 'the branch’s author is not a Seat of this run')
@@ -319,7 +321,10 @@ test('one held-read runtime runs a fresh branch review: three held Seats, every 
   assert.equal(run.requireHeld, true)
   assert.deepEqual(run.target, { kind: 'branch', label: 'branch feature', base: null, head: feature, pr: null, dirty: false })
   const cards = await claimedOf(host, run.goal, 'specialists', 3, SPECIALIST_CLAIM_TIMEOUT_MS)
-  for (const card of cards) assert.match(card.title, new RegExp(feature), 'the card names the commit it reviews')
+  for (const card of cards) {
+    assert.match(card.title, new RegExp(feature), 'the card names the commit it reviews')
+    assert.ok(card.detail?.includes(focus), 'each reviewer receives the shared brief')
+  }
 
   const view = await host.call('goal/read', { goal: run.goal }) as GoalView
   assert.equal(view.goal.at, feature, 'the Goal is pinned to the reviewed commit')
@@ -372,4 +377,27 @@ test('an asked fresh runtime refuses the same branch review truthfully: no token
   }
   assert.equal(runtime.sessions.size, 0, 'no conversation was opened')
   assert.deepEqual((await host.call('goal/list', {}) as readonly unknown[]).length, 0, 'no Goal was made')
+})
+
+
+test('a chat review refuses a replacement checkout containing the identical commits', async t => {
+  const runtime = new HoldFake('codex')
+  const { host, work, main, feature } = await freshDesk(t, runtime)
+  const folder = await readWorkspaceFolder(work)
+  if (!folder.identity) { t.skip('filesystem does not report folder identity'); return }
+  const { source } = await host.call('authoring/read', { target: { kind: 'flow', root: work, origin: 'builtin', id: 'review' } }) as { source: string }
+  const preview = await host.call('authoring/start/preview', { context: { kind: 'diff', root: work, from: main, to: feature }, source, vars: { focus: 'Check retry behavior' } }) as FrontDoorPreview
+  assert.ok(preview.flow.token, JSON.stringify(preview.flow.problems))
+  const original = join(tempDir('hd-chat-original-'), 'checkout')
+  await rename(work, original)
+  try {
+    await git(original, 'clone', '-q', '--no-local', original, work)
+    assert.equal(await git(work, 'rev-parse', feature), feature)
+    await assert.rejects(host.call('git/status', { root: work, expectedFolder: folder }), /folder changed|original folder/i)
+    await assert.rejects(host.call('flow/start-goal', { root: work, expectedFolder: folder, source, vars: preview.vars, sentence: preview.sentence, token: preview.flow.token }), /folder changed|original folder/i)
+    assert.equal(runtime.createOptions.length, 0, 'a replacement never opens a reviewer')
+  } finally {
+    await rm(work, { recursive: true, force: true })
+    await rename(original, work)
+  }
 })

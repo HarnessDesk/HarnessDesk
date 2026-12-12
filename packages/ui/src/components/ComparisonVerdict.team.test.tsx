@@ -194,7 +194,10 @@ for (const initial of ['detached', 'failed'] as const) it(`refreshes a ${initial
       return method === 'git/refs' && !fixed ? {...result as object, branch:null} : result
     }) as typeof store.transport.request)
   })
-  expect(box.querySelector<HTMLButtonElement>('[data-slot="comparison-decision"] button:last-child')?.disabled).toBe(true)
+  const decision = box.querySelector('[data-slot="comparison-decision"]')!
+  const mergeButton = [...decision.querySelectorAll('button')].find(button => button.textContent?.startsWith('Merge A into'))
+  expect(mergeButton?.disabled).toBe(true)
+  expect(decision.querySelector('[data-part="decision-evidence"]')?.textContent).toContain(initial === 'failed' ? 'could not be read' : 'Choose a branch')
   fixed = true
   await click('Refresh merge destination')
   await click('Merge A into main')

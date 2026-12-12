@@ -141,6 +141,20 @@ test('fails closed on a short read: fewer rows arrive than the account says exis
   assert.equal(events, null)
 })
 
+test('a changed runtime account stops a paginated dashboard read before its next request', async () => {
+  let calls = 0
+  const events = await fetchCursorEvents({
+    cookie: 'c', since: 0, until: DAY, pageSize: 1,
+    appliesToAccount: () => calls === 0,
+    fetch: async () => {
+      calls++
+      return Response.json({ totalUsageEventsCount: 2, usageEventsDisplay: [event()] })
+    },
+  })
+  assert.equal(events, null)
+  assert.equal(calls, 1)
+})
+
 test('fails closed at the page cap, never publishing a partial window as complete', async () => {
   const fullPage = { totalUsageEventsCount: 999_999, usageEventsDisplay: [event(), event()] }
   const events = await fetchCursorEvents({

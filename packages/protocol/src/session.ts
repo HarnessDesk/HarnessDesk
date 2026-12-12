@@ -5,11 +5,34 @@ import type { FlowPermission } from './flow.js'
 import type { RuntimeId, SessionId, TurnId } from './ids.js'
 import type { AgentItem, UserContent } from './items.js'
 import type { ConfigOption, OptionValue } from './options.js'
+import type { WorkspaceFolderBinding } from './wire.js'
 import type { UsageBilling, UsageCredits, UsageLane, UsageSource } from './usage.js'
 
 /**
  * Session, turn, and settings — the container model around items.
  */
+
+export interface ConversationHandoff {
+  readonly state: 'ready' | 'unconfirmed' | 'sent' | 'skipped' | 'dismissed'
+  /** Unicode code points in the context body, excluding its transport envelope. */
+  readonly characters: number
+  /** Recent dialogue excerpts surviving the packet budget. Older packets have no recorded count. */
+  readonly recentTurns?: number
+}
+
+/** A native session participating in one desktop conversation, oldest first. */
+export interface ConversationSegment {
+  readonly runtime: RuntimeId
+  readonly sessionId: SessionId
+  /** The switch that created this segment. The original segment predates the first switch. */
+  readonly attemptId?: string
+  readonly handoff?: ConversationHandoff
+}
+
+export interface ConversationLineage {
+  readonly conversationId: string
+  readonly segments: readonly ConversationSegment[]
+}
 
 /**
  * The few facts about a session that every runtime has and the interface
@@ -24,6 +47,16 @@ export interface SessionSettings {
   readonly cwd: string
   /** Extra roots the agent may read or write beyond `cwd`. */
   readonly workspaceRoots?: readonly string[]
+  /**
+   * Of `workspaceRoots`, the folders other than `cwd` that the host itself gave this conversation — the repositories
+   * linked into its project — as against those a caller asked for. A conversation holding only the first can be carried
+   * to another agent, which is given them again; one holding any of the second cannot.
+   *
+   * Judged by the host alone, for exactly the folders it judged: it is laid back over whatever a runtime announces and
+   * taken off a conversation it has not judged, so a reader can trust it when it is there. Absent means the host has not
+   * said, which a reader takes as none of them being its own. A patch or an option that names it changes nothing.
+   */
+  readonly projectRoots?: readonly string[]
   /** What the session is currently on, for display. Changed through the `model` option. */
   readonly model: string
   readonly modelProvider?: string
@@ -479,12 +512,16 @@ export interface Turn {
  * loaded — check `itemsLoaded` before treating an empty transcript as genuinely empty.
  */
 export interface Session {
+  /** On a host read, the current segments of a switched conversation. */
+  readonly conversation?: ConversationLineage
   readonly id: SessionId
   readonly runtime: RuntimeId
   readonly title?: string | null
   /** First line of the opening user message, for list rendering. */
   readonly preview?: string | null
   readonly cwd: string
+  /** Physical working directory the host captured when this conversation was created. */
+  readonly folderBinding?: WorkspaceFolderBinding | null
   readonly status: SessionStatus
   readonly createdAt: number
   readonly updatedAt: number
@@ -501,6 +538,8 @@ export interface Session {
   readonly worktreeWarning?: string
   /** Served from the desk because the agent’s own record is unavailable. */
   readonly deskCopy?: boolean
+  /** The original cannot reopen; a fresh chat can carry this retained body. */
+  readonly continueFromCopy?: boolean
   /** A faithful retained view while recent activity has not been safely saved. */
   readonly historyPending?: boolean
   readonly itemsLoaded: boolean
@@ -525,6 +564,8 @@ export interface SessionWorktree {
 
 /** The lightweight row shown in the sidebar; never carries a transcript. */
 export interface SessionSummary {
+  /** Host-owned routing for a chat that has switched agents. */
+  readonly conversation?: ConversationLineage
   readonly lastOpenedAt?: number
   readonly lastCompletedAt?: number
   /** Host-owned pin shared with paired devices. */
@@ -535,6 +576,8 @@ export interface SessionSummary {
   readonly title?: string | null
   readonly preview?: string | null
   readonly cwd: string
+  /** Physical working directory captured at creation. Null marks an older alias whose destination is unproven. */
+  readonly folderBinding?: WorkspaceFolderBinding | null
   readonly status: SessionStatus
   readonly createdAt: number
   readonly updatedAt: number
@@ -544,4 +587,6 @@ export interface SessionSummary {
   readonly archived?: boolean
   /** Whether the folder this session ran in no longer exists on disk. */
   readonly folderGone?: boolean
+  /** The physical directory an explicitly opened alias referred to, verified on disk by the host. */
+  readonly availableProjectFolder?: string
 }

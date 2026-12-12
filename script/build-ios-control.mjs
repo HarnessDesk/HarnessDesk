@@ -1,16 +1,19 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { existsSync, mkdirSync, copyFileSync, chmodSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, copyFileSync, chmodSync, renameSync, rmSync } from 'node:fs'
 import { resolve, dirname } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const execute = promisify(execFile)
-export async function buildIosControl({ platform = process.platform, arch = process.arch, required = false, run = execute, exists = existsSync, remove = (path) => rmSync(path, { force: true }) } = {}) {
+export async function buildIosControl({
+  platform = process.platform, arch = process.arch, required = false, run = execute,
+  exists = existsSync, remove = (path) => rmSync(path, { force: true }),
+  output = resolve(root, `packages/cordis-host/dist/native/darwin-${arch}/hd-ios-control`),
+} = {}) {
   if (platform !== 'darwin') return
   if (!['arm64', 'x64'].includes(arch)) throw Error('Unsupported iOS helper architecture.')
   const nativeArch = arch === 'x64' ? 'x86_64' : arch
   const source = resolve(root, 'packages/cordis-host/native/ios-control')
-  const output = resolve(root, `packages/cordis-host/dist/native/darwin-${arch}/hd-ios-control`)
   try {
     await run('xcrun', ['--find', 'simctl'])
     await run('swift', ['build', '--package-path', source, '-c', 'release', '--arch', nativeArch], { timeout: 120000 })
@@ -19,9 +22,18 @@ export async function buildIosControl({ platform = process.platform, arch = proc
     if (!exists(binary)) throw Error('Native compiler did not produce helper output.')
     const geometry = await run('lipo', ['-archs', binary])
     if (geometry.stdout.trim() !== nativeArch) throw Error('Native helper has the wrong architecture.')
-    mkdirSync(dirname(output), { recursive: true })
-    copyFileSync(binary, output)
-    chmodSync(output, 0o755)
+    const destination = dirname(output)
+    mkdirSync(destination, { recursive: true })
+    // Replacing the inode avoids macOS's cached signature for a previously run helper.
+    const stage = mkdtempSync(resolve(destination, '.hd-ios-control-'))
+    try {
+      const staged = resolve(stage, 'hd-ios-control')
+      copyFileSync(binary, staged)
+      chmodSync(staged, 0o755)
+      renameSync(staged, output)
+    } finally {
+      rmSync(stage, { recursive: true, force: true })
+    }
     return output
   } catch (error) {
     remove(output)

@@ -79,7 +79,9 @@ export class LeadPersonActions {
         const yes = safe ? options.find(option => option.intent === 'approve' && option.once !== false && !option.grant) : undefined
         const no = options.find(option => option.intent === 'deny') ?? options.find(option => option.intent === 'cancel')
         const action: Extract<LeadAction, { kind: 'worker-approval' }> = { kind: 'worker-approval', id: `worker-${identity([record.runtime, record.session.id, approval])}`,
-          runId: owned.runId, role: roleOf(seat!.role), request, ...(safe && details ? { details } : {}), choices: [...(yes ? ['yes-once' as const] : []), ...(yes && key && state.workerApprovals.length < 128 ? ['yes-goal' as const] : []), ...(no ? ['no' as const] : [])] }
+          runId: owned.runId, role: roleOf(seat!.role), request, ...(safe && details ? { details } : {}), choices: [...(yes ? ['yes-once' as const] : []), ...(yes && key && state.workerApprovals.length < 128 ? ['yes-goal' as const] : []), ...(no ? ['no' as const] : [])],
+          // When the agent asked: the approval's own time, so a surface counts the wait from it rather than from first sight.
+          ...(Number.isSafeInteger(approval.requestedAt) && approval.requestedAt >= 0 ? { requestedAt: approval.requestedAt } : {}) }
         const snapshot = JSON.stringify(approval)
         const pending = () => {
           const current = this.journal.state

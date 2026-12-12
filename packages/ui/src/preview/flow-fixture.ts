@@ -154,7 +154,7 @@ export const REVIEWER_REASONS_PREVIEW: FlowPreview = {
   problems: [
     {
       level: 'warning', at: 'roles.reviewer',
-      text: 'You chose to treat reviewer as independent of fixer, although a provider here can’t be read.',
+      text: 'You said the agent on the reviewer step runs a model from a different company than the agent on the fixer step. They count as independent on your word, because which company runs each model can’t be told here.',
     },
     {
       level: 'warning', at: 'roles.reviewer.seat',

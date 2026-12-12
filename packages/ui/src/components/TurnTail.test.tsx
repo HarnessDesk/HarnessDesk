@@ -2,7 +2,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { runtimeId, sessionId, sessionKey, turnId, type GoalView, type RuntimeInfo, type Session, type Turn } from '@harnessdesk/protocol'
+import { continueStoppedTurnContent, runtimeId, sessionId, sessionKey, turnId, type GoalView, type RuntimeInfo, type Session, type Turn } from '@harnessdesk/protocol'
 
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
@@ -200,7 +200,56 @@ describe('the remedy beside a failed turn', () => {
     expect(store.queue).toHaveBeenCalledWith([{ type: 'text', text: 'Fix the build' }], sessionKey(agent, sessionId('s1')))
   })
 
-  it.each(['interrupted', 'sandboxDenied', undefined])('%s offers nothing', async (code) => {
+  it('a turn stopped by a quit says so and offers Continue, which sends the conversation on', async () => {
+    const turn = failedTurn('interrupted', { error: { message: 'Stopped when HarnessDesk quit. Send a message to continue.', code: 'interrupted' } })
+    const { store, alert, button } = await renderFailed(turn)
+    expect(alert?.getAttribute('data-tone')).toBe('neutral')
+    expect(alert?.textContent).toContain('Stopped when HarnessDesk quit.')
+    expect(button?.textContent).toBe('Continue')
+    act(() => button!.click())
+    expect(store.queue).toHaveBeenCalledWith(continueStoppedTurnContent(''), sessionKey(agent, sessionId('s1')))
+  })
+
+  it('a turn the person stopped is marked Stopped from its recorded status and offers Continue', async () => {
+    // The answer ends mid-word; the host recorded the turn as interrupted, with no error of its own.
+    const turn = { ...failedTurn(undefined), status: 'interrupted', error: null } as Turn
+    const { store, alert, button } = await renderFailed(turn)
+    expect(alert?.getAttribute('data-tone')).toBe('neutral')
+    expect(alert?.textContent).toContain('Stopped. Send a message to continue.')
+    expect(button?.textContent).toBe('Continue')
+    act(() => button!.click())
+    expect(store.queue).toHaveBeenCalledWith(continueStoppedTurnContent(''), sessionKey(agent, sessionId('s1')))
+  })
+
+  it('Continue asks for the rest of a cut-off answer and quotes where it ended, rather than sending a bare word', async () => {
+    const turn = { ...failedTurn(undefined), status: 'interrupted', error: null } as Turn
+    const snapshot = { ...emptySnapshot(), runtimes: [info()] } as unknown as AppSnapshot
+    const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, queue: vi.fn(), askSeatFix: vi.fn() }
+    const session = { id: sessionId('s1'), runtime: agent, cwd: '/work', turns: [turn], usage: null } as unknown as Session
+    await act(async () => root.render(
+      <StoreProvider store={store as unknown as AppStore}><TurnTail turn={turn} session={session} answer={'1. Lanterns glow\n2. Over the ba'} /></StoreProvider>,
+    ))
+    act(() => container.querySelector<HTMLButtonElement>('[data-slot="alert"] button')!.click())
+    const sent = (store.queue.mock.calls[0]![0] as { text: string }[])[0]!.text
+    expect(sent).not.toBe('Continue')
+    expect(sent).toContain('do not start over')
+    expect(sent).toContain('> 2. Over the ba')
+  })
+
+  it('offers Continue only on the last turn', async () => {
+    const stopped = failedTurn('interrupted')
+    const later = { id: turnId('t-later'), items: [], status: 'completed' } as unknown as Turn
+    expect((await renderFailed(stopped, info(), [stopped, later])).button).toBeNull()
+  })
+
+  it('an earlier stopped turn says only Stopped, with no instruction to send a message', async () => {
+    const stopped = { ...failedTurn(undefined), status: 'interrupted', error: null } as Turn
+    const later = { id: turnId('t-later'), items: [], status: 'completed' } as unknown as Turn
+    const { alert } = await renderFailed(stopped, info(), [stopped, later])
+    expect(alert?.textContent).toBe('Stopped.')
+  })
+
+  it.each(['sandboxDenied', undefined])('%s offers nothing', async (code) => {
     const { alert, button } = await renderFailed(failedTurn(code))
     expect(alert?.textContent).toContain('The turn failed.')
     expect(button).toBeNull()
@@ -238,6 +287,7 @@ describe('the remedy beside a failed turn', () => {
 })
 
 it('draws a stopped turn as a neutral notice, not a failure, with no retry', async () => {
+  // Continue needs a conversation to send on; this one stands alone, so only the notice shows.
   const stopped = await render({
     id: turnId('t-stopped'),
     items: [],

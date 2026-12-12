@@ -21,6 +21,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { sessionKey, type FileMatch, type SessionSummary, type TranscriptHit } from '@harnessdesk/protocol'
 
 import { runtimeLabel } from '../lib/accounts'
+import { workspaceForActions } from '../lib/chats'
 import { projectGroupRootOf } from '../lib/projects'
 import { brandOf } from '../lib/identity'
 import { firstReason, inForce, markFor, seatTaken } from '../lib/agents'
@@ -46,6 +47,7 @@ import {
   FilterIcon,
   FolderOpenIcon,
   LibraryIcon,
+  ModelIcon,
   PluginIcon,
   PlusIcon,
   SessionIcon,
@@ -61,6 +63,7 @@ import { RuntimeMark } from './BrandIcons'
 import { summonable } from '../panels/views'
 import type { Section } from './Settings'
 import { useProjectList } from './SessionTree'
+import { hasEveryWord, meaningfulWords } from '../lib/search-words'
 
 /**
  * Every settings page ⌘K can open, by the name on its nav row, except the
@@ -75,7 +78,7 @@ import { useProjectList } from './SessionTree'
  */
 const SETTINGS_PAGE: Record<Exclude<Section, 'archive'>, { label: string; icon: React.ReactNode; keywords: string }> = {
   lead: { label: 'Lead', icon: <LeadIcon size={14} />, keywords: 'lead dex lex provider key allowances' },
-  phone: { label: 'Mobile', icon: <MobileIcon size={14} />, keywords: 'phone pair qr code mobile devices remove' },
+  phone: { label: 'Mobile', icon: <MobileIcon size={14} />, keywords: 'phone iphone pair qr code mobile devices remove use apps' },
   runtimes: { label: 'Runtimes', icon: <ServerIcon size={14} />, keywords: 'runtimes installed agents accounts sign in' },
   profile: { label: 'Account', icon: <UserIcon size={14} />, keywords: 'profile account nickname display name account name picture photo identity' },
   general: { label: 'General', icon: <SlidersIcon size={14} />, keywords: 'general desk name rename this desk backup restore diagnostics data' },
@@ -83,7 +86,7 @@ const SETTINGS_PAGE: Record<Exclude<Section, 'archive'>, { label: string; icon: 
   notifications: { label: 'Notifications', icon: <SlidersIcon size={14} />, keywords: 'notifications banners alerts mute' },
   shortcuts: { label: 'Keyboard shortcuts', icon: <SlidersIcon size={14} />, keywords: 'keyboard shortcuts keys bindings' },
   storage: { label: 'Storage', icon: <FolderIcon size={14} />, keywords: 'storage disk space clean up worktrees cache' },
-  history: { label: 'History', icon: <ArchiveIcon size={14} />, keywords: 'history import other agents past conversations' },
+  history: { label: 'Imported', icon: <ArchiveIcon size={14} />, keywords: 'history imported import other agents past conversations' },
   workspaces: { label: 'Workspaces', icon: <SlidersIcon size={14} />, keywords: 'workspaces folders projects worktrees' },
   models: { label: 'Models', icon: <SlidersIcon size={14} />, keywords: 'models endpoints presets routes' },
   skills: { label: 'Skills', icon: <SlidersIcon size={14} />, keywords: 'skills commands hooks' },
@@ -93,6 +96,7 @@ const SETTINGS_PAGE: Record<Exclude<Section, 'archive'>, { label: string; icon: 
   plugins: { label: 'Customize · Plugins', icon: <PluginIcon size={14} />, keywords: 'plugins tools capabilities' },
   permissions: { label: 'Permissions', icon: <SlidersIcon size={14} />, keywords: 'permissions approvals sandbox rules deny allow' },
   computer: { label: 'Computer use', icon: <SlidersIcon size={14} />, keywords: 'computer native mac apps accessibility screen recording allow deny' },
+  simulator: { label: 'Simulator', icon: <ModelIcon size={14} />, keywords: 'simulator ios iphone ipad xcode runtime devices default boot' },
   browser: { label: 'Browser', icon: <SlidersIcon size={14} />, keywords: 'browser pane window profile cookies' },
 }
 const SETTINGS_PAGES = (Object.keys(SETTINGS_PAGE) as Exclude<Section, 'archive'>[]).filter(section => section !== 'skills').map((section) => ({ section, ...SETTINGS_PAGE[section] }))
@@ -166,8 +170,11 @@ const filterOf = (entry: Entry): EntryFilter | null => entry.filter ?? GROUP_FIL
 
 /**
  * How well an entry answers the query. A substring anywhere in the label,
- * keywords or hint counts, earliest best; a scattered subsequence counts
- * only in the label, and only when at least two letters sit together —
+ * keywords or hint counts, earliest best. A query of several words — a
+ * sentence describing what the person wants, such as "have another agent
+ * review the work" — also counts when each word that means something appears
+ * somewhere in them, below any whole-phrase match. A scattered subsequence
+ * counts only in the label, and only when at least two letters sit together —
  * "pong" must not surface "Start with OPeNAI" by letters alone.
  */
 const score = (query: string, label: string, extra: string): number => {
@@ -178,6 +185,8 @@ const score = (query: string, label: string, extra: string): number => {
   if (inLabel > 0) return 80 - Math.min(inLabel, 40)
   const inExtra = extra.toLowerCase().indexOf(needle)
   if (inExtra >= 0) return 30
+  const words = meaningfulWords(needle)
+  if (words.length > 1 && hasEveryWord(`${label} ${extra}`, words)) return 25
   const haystack = label.toLowerCase()
   let at = 0
   let last = -2
@@ -340,6 +349,7 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
        under the fixed word alone, typing what the nav says found nothing (#219). */
     const skillsLabel = snapshot.runtimes.find((one) => one.id === snapshot.activeRuntime)?.presentation.skillsLabel ?? null
     const close = host.close
+    const workspace = workspaceForActions(snapshot)
     const actions: Entry[] = [
       {
         id: 'new',
@@ -349,7 +359,7 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
         icon: <PlusIcon size={14} />,
         run: () => {
           close()
-          store.newDraft()
+          store.newProjectDraft()
         },
       },
       {
@@ -360,8 +370,8 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
         icon: <BranchIcon size={14} />,
         run: () => {
           close()
-          if (snapshot.workspace?.git?.sha === null) store.askCommit(snapshot.workspace.path)
-          else store.askNewWorktree(snapshot.workspace?.path ?? null)
+          if (workspace?.git?.sha === null) store.askCommit(workspace.path)
+          else store.askNewWorktree(workspace?.path ?? null)
         },
       },
       /*
@@ -370,17 +380,19 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
        * shown to refuse, since typing "team" with no project open should
        * find nothing rather than a row this dispatch cannot honour.
        */
-      ...(snapshot.workspace?.path
+      ...(workspace
         ? [
             {
               id: 'start-team',
               group: 'Actions' as const,
               label: 'Start with a team',
               title: 'Choose a shape this project ships',
+              // What a Team is for, in the words of someone who does not know the noun yet.
+              keywords: 'flow flows another agent second agent reviewer review the work review my changes second opinion write and review several agents',
               icon: <TeamIcon size={14} />,
               run: () => {
                 close()
-                host.openFrontDoor(snapshot.workspace!.path)
+                host.openFrontDoor(workspace.path)
               },
             },
           ]
@@ -481,11 +493,24 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
         id: 'archive',
         group: 'Actions',
         label: 'Archive',
+        title: 'Archived conversations; restore one from here',
         icon: <ArchiveIcon size={14} />,
         keywords: 'archived sessions old deleted restore settings',
         run: () => {
           close()
           host.openSettings('archive')
+        },
+      },
+      {
+        // Under the words someone holding a phone types; Settings › Mobile is where it is filed.
+        id: 'connect-phone',
+        group: 'Actions',
+        label: 'Connect a phone',
+        icon: <MobileIcon size={14} />,
+        keywords: 'connect add pair phone iphone mobile qr code link settings',
+        run: () => {
+          close()
+          host.openSettings('phone')
         },
       },
       ...SETTINGS_PAGES.map(
@@ -529,23 +554,26 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
     }))
 
     /* Open is the default door to each Agent; starting one is an explicit query. */
+    const offerAgentStarts = /\bstart\b/i.test(query) && !snapshot.agentsStale &&
+      snapshot.agentsProject === (snapshot.workspace?.path ?? null)
     const roster: Entry[] = inForce(snapshot.agents ?? []).flatMap((entry) => {
       const definition = entry.definition
       if (!definition) return []
       const plan = snapshot.agentPlans.get(entry.id)
       const seat = seatTaken(plan)
       return [
-        ...(/\bstart\b/i.test(query) ? [{
+        ...(offerAgentStarts ? [{
           id: `start-as-${entry.id}`,
           group: 'Agents' as const,
           label: `Start as ${definition.name}`,
           hint: seat?.label,
-          disabled: !plan ? 'Reading where this Agent can start' : !seat ? firstReason(plan) ?? 'No available seat here' : undefined,
+          disabled: !plan ? (snapshot.agentPlansFailed ? 'Seats could not be checked' : 'Reading where this Agent can start')
+            : !seat ? firstReason(plan) ?? 'No available seat here' : undefined,
           icon: seat ? <RuntimeMark runtime={markFor(seat, snapshot.runtimes)} /> : <AgentIcon size={14} />,
           keywords: `agent new conversation ${definition.description ?? ''}`,
           run: () => {
             close()
-            void store.startAsAgent(entry.id)
+            void store.startAsAgent(entry)
           },
         }] : []),
         {
@@ -653,8 +681,12 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
         run: () => {
           close()
           // A hit found by the words typed opens on those words.
-          if (content || hit) askFindIn(sessionKey(summary.runtime, summary.id), needle)
-          void store.openSession(summary.id, { runtime: summary.runtime })
+          void store.openSession(summary.id, {
+            runtime: summary.runtime,
+            onTranscriptReady: content || hit
+              ? pane => askFindIn(sessionKey(summary.runtime, summary.id), needle, pane)
+              : undefined,
+          })
         },
       }
     }
@@ -829,7 +861,7 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
             size="sm"
             aria-label="Include tool output"
             aria-pressed={includeTools}
-            title="Include tool output"
+            title="Also search what commands and tools printed inside conversations, not only the messages"
             {...(includeTools ? { 'data-active': '' } : {})}
             onClick={() => {
               const checked = !includeTools

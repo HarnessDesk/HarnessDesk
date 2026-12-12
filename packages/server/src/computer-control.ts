@@ -12,13 +12,14 @@ export class ComputerControl {
   constructor(readonly engine: ComputerEngine, readonly settings: ComputerSettingsStore, private readonly openExternal?: (url: string) => Promise<void>) {}
   state(): Promise<ComputerState> { return this.engine.state() }
   async configure(settings: ComputerSettings): Promise<ComputerState> {
-    // Editing any rule withdraws outstanding control before the write can yield.
-    this.engine.stop()
+    // Editing any rule withdraws agents' outstanding control before the write can yield. A phone's hold is not
+    // governed by these rules; it answers to Settings › Mobile and to Esc.
+    this.engine.stopAgents()
     try { await this.settings.write(settings) }
     finally {
       // A different conversation may have acquired the lease while disk IO
       // still exposed the old choices. Revoke it before acknowledging any save.
-      this.engine.stop()
+      this.engine.stopAgents()
     }
     return this.state()
   }

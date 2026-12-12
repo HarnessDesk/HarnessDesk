@@ -5,7 +5,7 @@ import { TYPED_ANSWER_MAX, type Approval, type ApprovalOption } from '@harnessde
 
 import { useIsFocusedPane, useRuntime, useSessionKey, useSnapshot, useStore } from '../state/context'
 import { wholeFileOf, DiffView } from '../editor'
-import { boardToolPhrase } from '../lib/tool-names'
+import { boardToolPhrase, toolSentences } from '../lib/tool-names'
 import { approvalChoiceOrder } from '../lib/approval-order'
 import { boardToolLabel, boardToolNamedBy, boardToolNote, boardToolPlacement, offersPermanentGrant, permissionSummary } from '../lib/board-tool-note'
 import { folderShown } from '../lib/projects'
@@ -115,17 +115,24 @@ const FileChangeBody = ({ approval }: { approval: Extract<Approval, { type: 'fil
   </>
 )
 
-const PermissionBody = ({ approval, hideSummary = false }: {
+const PermissionBody = ({ approval, hideSummary = false, sentences }: {
   approval: Extract<Approval, { type: 'permission' }>
   hideSummary?: boolean
+  /** The desk tools' own titles, so a desk tool is named the way its transcript row names it. */
+  sentences: ReadonlyMap<string, string>
 }) => (
   <>
     {/* A browser site question's summary is its title already (`docs/browser-control.md`). */}
-    {!hideSummary && !approval.facts?.length && !approval.browser && <ApprovalReason className={styles.reason}>{permissionSummary(approval.summary)}</ApprovalReason>}
+    {!hideSummary && !approval.facts?.length && !approval.browser && <ApprovalReason className={styles.reason}>{permissionSummary(approval.summary, sentences)}</ApprovalReason>}
     {/* Why the agent is asking, when it said. The summary is the tool it wants
         to run; a decision needs the sentence under it — "the file is outside
         the workspace" is the part that answers allow or reject. */}
-    {approval.facts?.map(fact => fact.label === 'Command' ? <ApprovalCode key={fact.label}>{sanitizeText(fact.value)}</ApprovalCode> : <ApprovalMeta key={fact.label} label={fact.label}>{sanitizeText(fact.value)}</ApprovalMeta>)}
+    {approval.facts?.map(fact => {
+      const value = sanitizeText(fact.value)
+      return fact.label === 'Command'
+        ? <ApprovalCode key={fact.label}>{value}</ApprovalCode>
+        : <ApprovalMeta key={fact.label} label={fact.label} title={value} wrap>{value}</ApprovalMeta>
+    })}
     {approval.reason && <ApprovalReason className={styles.reason}>{approval.reason}</ApprovalReason>}
     {(approval.filesystem?.length ?? 0) > 0 && (
       <>
@@ -261,7 +268,8 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
   takeFocus?: boolean
 } = {}) => {
   const store = useStore()
-  const { approvals, home, sessions, workspace } = useSnapshot()
+  const { approvals, contributions, home, sessions, workspace } = useSnapshot()
+  const sentences = useMemo(() => toolSentences(contributions), [contributions])
   const runtime = useRuntime()
   const key = useSessionKey()
   const focused = useIsFocusedPane()
@@ -279,7 +287,9 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
   )
   const approval = mine[0]?.approval
   const TITLES = titles(runtime.presentation.name)
-  const title = approval?.type === 'permission' && (approval.facts?.length || approval.browser) ? approval.summary : approval?.type === 'command' ? commandTitle(approval) : approval ? TITLES[approval.type] : ''
+  const title = approval?.type === 'permission' && approval.asks === 'command' ? TITLES.command
+    : approval?.type === 'permission' && (approval.facts?.length || approval.browser) ? approval.summary
+    : approval?.type === 'command' ? commandTitle(approval) : approval ? TITLES[approval.type] : ''
   const [answers, setAnswers] = useState<Record<string, string[]>>({})
   const [typed, setTyped] = useState<Record<string, string>>({})
   const scope = useRef<HTMLDivElement>(null)
@@ -408,7 +418,7 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
           )}
           {approval.type === 'fileChange' && <FileChangeBody approval={approval} />}
           {approval.type === 'permission' && <>
-            <PermissionBody approval={approval} hideSummary={explainBoardTool} />
+            <PermissionBody approval={approval} hideSummary={explainBoardTool} sentences={sentences} />
             {approvalNote && <ApprovalReason className={styles.reason} title={approvalNote.title}>{approvalNote.text}</ApprovalReason>}
           </>}
           {approval.type === 'userInput' && (

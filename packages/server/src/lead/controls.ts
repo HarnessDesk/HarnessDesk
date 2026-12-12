@@ -1,5 +1,5 @@
 import { leadThreadStage } from './projection.js'
-import { LEAD_STEP_THINKING, boundLeadApprovalHistory, leadSurfaceOf, leadDisplayName, leadRequestFailure, leadWorkerApprovalEntries } from '@harnessdesk/protocol'
+import { LEAD_STEP_THINKING, LEAD_STOP_RECORD, boundLeadApprovalHistory, leadFailureRecord, leadModelName, leadSurfaceOf, leadDisplayName, leadRequestFailure, leadWorkerApprovalEntries } from '@harnessdesk/protocol'
 import {
   parseLeadApprovalRevoke, parseLeadMessage, parseLeadAsk, parseLeadProactiveOutput, leadProactiveReport, leadWaitNeedsChange, LEAD_CONTROL_REFUSALS, LEAD_MANAGEMENT_REASONS, parseLeadCardDecisionFor, parseLeadWindowProjection, parseLeadSettingsProjection, parseLeadSettingsUpdate, parseLeadNameReceipt,
   parseLeadOrigin, type LeadOrigin, type LeadMessageTrigger, parseLeadThreadSend, parseLeadResume, parseLeadActionInput, parseLeadSteerInput, type LeadSteer, type LeadAction, type LeadActionInput,
@@ -94,6 +94,8 @@ interface LeadControlsOptions {
   readonly scheduleContextCheck?: (run: () => void) => void
   /** The Lead's current step in plain words, from the desk call in flight; null while it has named none. */
   readonly readActiveStep?: () => string | null
+  /** The wait the model service asked for when the Lead last gave up on a rate limit, or null. */
+  readonly readRateLimit?: () => import('@harnessdesk/protocol').LeadRateLimitFacts | null
 }
 const written = (message: { readonly id: string }) => Number(message.id.slice('message-'.length))
 /** Whether the Lead model answered the request that left when the journal stood at `seq`: a reply of its own words (not
@@ -199,9 +201,9 @@ export class LeadControls {
     const { policy, budget } = this.options.journal.state
     if (!policy || !budget) throw leadRefusal('lead-unavailable')
     const key = await this.options.service.status('anthropic')
-    return parseLeadSettingsProjection({ version: 1, name: this.options.journal.state.name, nameChosen: this.options.journal.state.nameChosen, model: this.options.model,
+    return parseLeadSettingsProjection({ version: 1, name: this.options.journal.state.name, nameChosen: this.options.journal.state.nameChosen, model: this.options.model, ...(leadModelName(this.options.model) ? { modelName: leadModelName(this.options.model)! } : {}),
       ...(key.unavailable ? { unavailable: key.unavailable, ...(key.unavailableReason ? { unavailableReason: key.unavailableReason } : {}) } : {}),
-      follow: this.options.journal.state.follow, key: { configured: key.configured, protection: key.protection === 'file permissions only' ? 'unavailable' : 'encrypted' }, policy, caps: budget.caps,
+      follow: this.options.journal.state.follow, key: { configured: key.configured, protection: key.protection === 'file permissions only' ? 'unavailable' : 'encrypted', ...(key.configured && key.readable === false ? { unreadable: true } : {}) }, policy, caps: budget.caps,
       ...(this.options.journal.state.spendLimit ? { spendLimitUsdMicros: this.options.journal.state.spendLimit.usdMicros } : {}) })
   }
   async #projection(liveActions = true): Promise<LeadWindowProjection> {
@@ -257,7 +259,9 @@ export class LeadControls {
     const step = this.options.readActiveStep?.() ?? null
     const activity = requestInFlight ? { since: this.#replySince!, method: this.options.readActiveTool?.() ?? null, step: step ?? LEAD_STEP_THINKING } : null
     const { stage, reason: stageReason } = leadThreadStage(state, thread, personActions, waitReason as LeadWindowProjection['waitReason'], requestInFlight, this.options.readChatEffectQueued?.() ?? false)
-    const failure = leadRequestFailure(waitReason, leadDisplayName(settings.name))
+    const failed = leadRequestFailure(waitReason, leadDisplayName(settings.name), this.options.readRateLimit?.() ?? null)
+    // The wait's own time, when the record that began it carried one: a failure the journal dated, never the read time.
+    const failure = failed && waitReason === state.managementReason && state.managementAt !== null ? { ...failed, at: state.managementAt } : failed
     const result = parseLeadWindowProjection({ stage, stageReason, version: 1, revision: state.seq, thread, settings, wayOut, waitReason,
       ...(state.phase === 'stopped' && (state.mentionStopOneShot || state.personStopAfterMention || state.personStopProcessSeq !== null) ? { canStop: true } : {}), ...(failure && { failure }),
       planConsentExpiresAt: state.consent?.expiresAt ?? null, requestInFlight, ...(recordedStepInFlight && { recordedStepInFlight }), ...(activity && { activity }), personActions, savedApprovals: approvalHistory.filter(rule => !rule.revoked).map(({ id, target, count, entries, dispatch }) => ({ id, target, count, ...(dispatch && auditFailed ? { uncertain: true } : {}), ...(entries?.length ? { entries } : {}) })), revokedApprovals: approvalHistory.filter(rule => rule.revoked).map(({ id, target, count, entries }) => ({ id, target, count, ...(entries?.length ? { entries } : {}) })), ...(progress && { progress }), ...(team && { team }), ...(presence && { presence }), ...(steers.length && { steers }) })
@@ -283,7 +287,8 @@ export class LeadControls {
     return this.#resumable(state, true) ? 'resume' : null
   }
   #publicFailure(error: unknown): never {
-    throw leadRefusal((error as { wireCode?: unknown })?.wireCode === 'lead-protection-unavailable' ? 'lead-protection-unavailable' : 'lead-secret-refused')
+    const code = (error as { wireCode?: unknown })?.wireCode
+    throw leadRefusal(code === 'lead-protection-unavailable' || code === 'lead-key-locked' ? code : 'lead-secret-refused')
   }
   #unanswered(): boolean {
     const state = this.options.journal.state
@@ -352,10 +357,14 @@ export class LeadControls {
     if (['accepted', 'declined', 'stopped'].includes(journal.state.phase) && !newGoal) throw leadRefusal('lead-thread-closed')
     if (this.#inFlight()) throw leadRefusal('lead-request-in-flight')
     let configured: boolean
-    const status = await service.status('anthropic').catch(() => { throw leadRefusal('lead-protection-unavailable') })
+    const status = await service.status('anthropic', !origin).catch(() => { throw leadRefusal('lead-protection-unavailable') })
     if (status.unavailable) throw leadRefusal('lead-runtime-unsupported')
     configured = status.configured
     if (!configured) throw leadRefusal('lead-key-missing')
+    // A key this build cannot read sends nothing either: say so now, where the person can act, never after a request.
+    if (status.readable === false) throw leadRefusal('lead-key-unreadable')
+    // A keystore that did not release the key this time may release it the next: unlock and try again, never enter it again.
+    if (status.locked) throw leadRefusal('lead-key-locked')
     try { await service.assertPublic(input) } catch (error) { this.#publicFailure(error) }
     if (origin && !idle()) throw leadRefusal('lead-request-in-flight')
     // Record terminal host observations before the new message, so an earlier
@@ -368,6 +377,9 @@ export class LeadControls {
       // Retry its stop even after a previous cancellation marker was acknowledged.
       await this.options.stopRequest?.()
       if (this.#continuation) await this.#continuation
+      // The person's own message moves the thread on: what it stood on is kept first, where it happened. Only once
+      // nothing above can still refuse the message, so a refused one writes nothing.
+      if (!origin) await this.#keepStanding()
       await journal.beginGoal(this.options.nextId(), this.options.now())
     }
     if (origin && automaticProject && automaticProject !== this.options.project.path) {
@@ -381,6 +393,7 @@ export class LeadControls {
     const resume = !newGoal && this.#resumable(journal.state)
     if (journal.state.phase === 'waiting-for-user' && (journal.state.recoveryBlocked ||
       journal.state.consent && journal.state.consent.expiresAt <= this.options.now())) throw leadRefusal('lead-no-person-wait')
+    if (!origin && !newGoal) await this.#keepStanding()
     return this.#commitRequest(async committed => {
       // The surface stays with the person's message (#2166): a tool continuation and every later turn read it there.
       const receipt = await journal.appendMessage(input.idempotencyKey, input.text, origin ? origin.source === 'schedule' ? 'schedule' : 'automatic' : 'person', committed,
@@ -547,10 +560,37 @@ export class LeadControls {
       const revision = journal.state.seq
       // The service may already have latched the repeat-stop wait for this same failure (its exit can land before
       // this catch runs); a generic failure never overwrites it, whichever order the two arrive in.
-      if (!['accepted', 'declined', 'stopped'].includes(journal.state.phase) && journal.state.managementReason !== 'lead-child-exited-again') await journal.setManagementPhase('waiting-for-user', 'lead-request-failed')
+      // A child that could not start for want of a key is that cause, by name, never a generic failed request.
+      const code = (failure as { wireCode?: unknown } | null)?.wireCode
+      const reason = code === 'lead-key-missing' ? 'lead-request-key-missing' : code === 'lead-key-unreadable' ? 'lead-request-key-unreadable' : code === 'lead-key-locked' ? 'lead-request-key-locked' : 'lead-request-failed'
+      if (!['accepted', 'declined', 'stopped'].includes(journal.state.phase) && !['lead-child-exited-again', 'lead-worker-completion-unconfirmed'].includes(journal.state.managementReason ?? '')) await journal.setManagementPhase('waiting-for-user', reason)
       if (journal.state.seq === revision) await journal.settingsChanged()
     }
   }
+  /**
+   * A stop and a request that did not complete are part of the record. Both surfaces draw them from the thread's
+   * present state, so the line went the moment the conversation moved on: a stop, then a new message, read as if
+   * nothing had been stopped, and a failure was gone after Resume. Just before an admitted message or Resume moves
+   * the thread on, the line it stands on is written into the thread, where it happened. While it is still the latest
+   * thing nothing is written, and the live line (with its way out) is the only one shown. A thread that cannot take
+   * the line moves on without it. True when a line was written.
+   */
+  async #keepStanding(): Promise<boolean> {
+    const state = this.options.journal.state
+    const stopped = state.phase === 'stopped' && !state.cards.some(card => card.type === 'stopped' && !state.decidedCards.includes(`${card.id}:${card.revision}`))
+    // A failure is one by the projection's own rule: a wait on the person whose reason is a request that did not complete.
+    const failure = stopped || state.phase !== 'waiting-for-user' ? null : leadRequestFailure(state.managementReason, leadDisplayName(state.name), this.options.readRateLimit?.() ?? null)
+    const line = stopped ? LEAD_STOP_RECORD[state.budget?.stop?.reason ?? 'cancelled'] : failure ? leadFailureRecord(failure.detail) : null
+    if (!line) return false
+    // The line is written when the thread moves on, which may be long after (a message queued while the desk was away);
+    // it carries the time of what it records, so a surface dates it there and not at the moment it was written.
+    const at = stopped ? state.budget?.stop?.at ?? state.stoppedAt : state.managementAt
+    // Already the latest line (an earlier send or Resume wrote it, then did not go through): not written twice.
+    const last = state.messages.at(-1)
+    if (last?.role === 'system' && last.text === line && (at == null || last.at === at)) return true
+    try { await this.options.journal.receipt(line, undefined, undefined, at ?? undefined); return true } catch { return false }
+  }
+
   /** One compaction at a time, the person's request behind it; a failure leaves the conversation as it was. */
   #compactContext(trigger: 'soft' | 'hard' | 'manual' | 'overflow'): Promise<unknown> {
     const context = this.options.context
@@ -751,6 +791,8 @@ export class LeadControls {
     if (leadContainsSecret([task.title, task.goal])) throw leadRefusal('lead-secret-refused')
     const status = await service.status('anthropic')
     if (!status.configured || status.unavailable) throw leadRefusal('lead-key-missing')
+    if (status.readable === false) throw leadRefusal('lead-key-unreadable')
+    if (status.locked) throw leadRefusal('lead-key-locked')
     if (canBeginLeadGoal(journal.state)) {
       try { await this.options.stopRequest?.() } catch { throw leadRefusal('lead-repeat-cleanup-pending') }
       if (this.#continuation) await this.#continuation
@@ -873,7 +915,8 @@ export class LeadControls {
     return this.#projection()
   }) }
   resume(input: { readonly expectedRevision: number }): Promise<LeadWindowProjection> { return this.#queue(async () => {
-    if ((await this.options.service.status('anthropic')).unavailable) throw leadRefusal('lead-runtime-unsupported')
+    const status = await this.options.service.status('anthropic')
+    if (status.unavailable) throw leadRefusal('lead-runtime-unsupported')
     const parsed = parseLeadResume(input)
     this.#expectRevision(parsed.expectedRevision)
     const reason = this.options.journal.state.managementReason
@@ -882,7 +925,16 @@ export class LeadControls {
     if (wayOut === 'decide-plan') throw leadRefusal('lead-plan-pending')
     if (this.#inFlight()) throw leadRefusal('lead-request-in-flight')
     if (wayOut !== 'resume') throw leadRefusal('lead-no-person-wait')
-    await this.#commitRequest(committed => this.options.journal.resume(parsed.expectedRevision, this.#unanswered(), committed), false, reason, false)
+    // Resuming without a key the desk can use would only fail the same way: the reason comes back at once, nothing
+    // is recorded, and the wait stands as it was.
+    if (!status.configured) throw leadRefusal('lead-key-missing')
+    // This press is one of the person's tries: asked again, and counted, here.
+    const now = await this.options.service.status('anthropic', true)
+    if (now.readable === false) throw leadRefusal('lead-key-unreadable')
+    if (now.locked) throw leadRefusal('lead-key-locked')
+    // The line the thread stood on is written first, so the journal's position is read again for the resume itself.
+    const kept = await this.#keepStanding()
+    await this.#commitRequest(committed => this.options.journal.resume(kept ? this.options.journal.state.seq : parsed.expectedRevision, this.#unanswered(), committed), false, reason, false)
     return this.#projection()
   }) }
 }

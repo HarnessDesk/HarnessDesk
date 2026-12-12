@@ -1,5 +1,6 @@
 import type { WorkspaceEntry } from '@harnessdesk/protocol'
 
+import { workspaceFolderAt } from './chats'
 import { sanitizeText } from './sanitize'
 
 /**
@@ -32,6 +33,7 @@ export const matchPromptLinkProject = (
   workspaces: readonly WorkspaceEntry[],
 ): WorkspaceEntry | null => {
   const matches = workspaces.filter((entry) => {
+    if (!workspaceFolderAt(entry)) return false
     if (isPath(repo)) return pathsOf(entry).includes(trimSlashes(repo))
     const origin = entry.repo?.origin?.toLowerCase()
     if (!origin) return false

@@ -1,4 +1,5 @@
 import type { IosAction, IosFrame, HarnessContext, HarnessPlugin } from '@harnessdesk/cordis-host'
+import { IOS_TAP_SEQUENCE } from '@harnessdesk/protocol'
 
 /**
  * The iOS Simulator, as tools every agent can call.
@@ -22,7 +23,7 @@ export const simulatorPlugin: HarnessPlugin = {
     name: 'simulator',
     inject: ['tools', 'ios'],
     apply(ctx: HarnessContext) {
-      const udidSchema = { type: 'string', minLength: 1, pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$', description: 'The device udid. Required when more than one simulator is booted.' }
+      const udidSchema = { type: 'string', minLength: 1, pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$', description: 'The device udid. If omitted, use the selected default or the only booted simulator.' }
       const bundleId = (value: string): string => {
         if (value.startsWith('-')) throw new Error('An app bundle id cannot begin with -.')
         return value
@@ -130,7 +131,11 @@ export const simulatorPlugin: HarnessPlugin = {
       ctx.tools.register({
         name: 'ios_screenshot',
         title: 'Screenshot the iOS simulator',
-        description: 'Screenshot the booted simulator. Tap coordinates use these exact pixels.',
+        description: [
+          'Screenshot the booted simulator. Tap coordinates use these exact pixels.',
+          'In a scripting wrapper, a string result is caption + newline + PNG data URL. Split at the first newline, emit the caption with text() and the PNG with image(). Avoid printing the raw string.',
+          'The frame ID is the last field of the caption (caption.split(" · ").at(-1)). Pass it verbatim and reuse the frame returned by input tools.',
+        ].join(' '),
         inputSchema: { type: 'object', properties: { udid: udidSchema }, additionalProperties: false },
         execute: (args: { udid?: string }) => look('', args.udid),
       })
@@ -139,13 +144,33 @@ export const simulatorPlugin: HarnessPlugin = {
       const coordinate = { type: 'number', minimum: 0 }
       const duration = (value: number) => ({ type: 'integer', minimum: 1, maximum: 10000, default: value })
       const defs = {
-        udid: udidSchema, frameId: { type: 'string', minLength: 1 }, coordinate,
+        udid: udidSchema,
+        frameId: { type: 'string', minLength: 1, description: 'Copy the complete last field of the screenshot caption verbatim.' },
+        coordinate,
         duration: { type: 'integer', minimum: 1, maximum: 10000 },
         point: { type: 'object', properties: { x: ref('coordinate'), y: ref('coordinate') }, required: ['x','y'], additionalProperties: false },
         sample: { type: 'object', properties: { x: ref('coordinate'), y: ref('coordinate'), tMs: { type: 'integer', minimum: 0, maximum: 10000 } }, required: ['x','y','tMs'], additionalProperties: false },
       }
       const pixelTarget = { udid: ref('udid'), frameId: ref('frameId') }
       const deviceTarget = { udid: ref('udid') }
+      const { minPoints, maxPoints, minIntervalMs, maxIntervalMs, defaultIntervalMs } = IOS_TAP_SEQUENCE
+      ctx.tools.register({
+        name: 'ios_tap_sequence',
+        title: 'Tap several points on the iOS simulator',
+        description: 'Tap 2–12 known points in order and return one final screenshot. Prefer this for a stable keypad or board. Use original screenshot pixels and its frame ID. Split the sequence whenever you need to observe a screen change or verify an intermediate result. On failure, inspect the screen before retrying because some taps may have landed.',
+        inputSchema: {
+          type: 'object', $defs: defs,
+          properties: { ...pixelTarget,
+            points: { type: 'array', minItems: minPoints, maxItems: maxPoints, items: ref('point') },
+            intervalMs: { type: 'integer', minimum: minIntervalMs, maximum: maxIntervalMs, default: defaultIntervalMs } },
+          required: ['points', 'frameId'], additionalProperties: false,
+        },
+        execute: async (args: { udid?: string; points: { x: number; y: number }[]; frameId: string; intervalMs?: number }) => {
+          const { udid, points, frameId, intervalMs = defaultIntervalMs } = args
+          const frame = await ctx.ios.interact({ kind: 'tapSequence', points, frameId, intervalMs }, udid)
+          return renderFrame(frame, `Tapped ${points.length} points`)
+        },
+      })
       const inputs = [
         { name: 'ios_tap', kind: 'tap', title: 'Tap the iOS simulator', properties: { ...pixelTarget, x: coordinate, y: coordinate }, required: ['x','y'] },
         { name: 'ios_long_press', kind: 'longPress', title: 'Long press the iOS simulator', properties: { ...pixelTarget, x: ref('coordinate'), y: ref('coordinate'), durationMs: duration(750) }, required: ['x','y'], defaults: { durationMs: 750 } },

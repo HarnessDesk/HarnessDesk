@@ -124,6 +124,7 @@ test('a runtime that crashed is asked to refresh, because for it the refresh is 
   // impossible to follow.
   const crashed = stub('crashed', {
     health: { state: 'unavailable', reason: 'crashed', message: 'gone', remediation: 'Select the runtime again to restart it.' },
+    check: async () => ({ changed: false }),
     refresh: async () => ({ refreshed: true }),
   })
   const refresher = new CatalogRefresher({ now: () => 7 })

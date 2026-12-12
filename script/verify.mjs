@@ -19,7 +19,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 /* The steps themselves, their failures, and what a step that reads another
    step's output does when that one failed: `script/lib/steps.mjs`, where a
    test can reach them (#208). */
-const { step, report, failures } = createSteps()
+const { step, report, failures, skipped } = createSteps()
 
 const run = (command, args) =>
   execFileSync(command, args, {
@@ -67,19 +67,8 @@ const run = (command, args) =>
 step('lockfile installs', () => run('pnpm', ['install', '--frozen-lockfile']), { stop: true })
 
 step('build', () => run('pnpm', ['run', 'build']))
-/*
- * The Node-package tests, one step per group of `script/node-tests.mjs`: the
- * manifest says which file runs in which invocation, under which deadline and
- * on which runtime, and CI deals the same groups into jobs that run side by
- * side. Each reads what the build writes: over the dist a failed build left,
- * it ran and printed ok (#208).
- */
-step('node tests', () => run('node', ['script/node-tests.mjs', '--group', 'unit']), { needs: 'build' })
-step('node end-to-end tests', () => run('node', ['script/node-tests.mjs', '--group', 'end-to-end']), { needs: 'build' })
-step('host-retention tests', () => run('node', ['script/node-tests.mjs', '--group', 'retention']), { needs: 'build' })
-// The Lead's groups require a runtime that passes the Lead probe (Node 26).
-step('lead tests', () => run('node', ['script/node-tests.mjs', '--group', 'lead']), { needs: 'build' })
-step('lead e2e tests', () => run('node', ['script/node-tests.mjs', '--group', 'lead-e2e']), { needs: 'build' })
+// The test manifest runs every group locally and deals the same files to CI.
+step('node tests', () => run('node', ['script/node-tests.mjs']), { needs: 'build' })
 /* The gates' own parsers, and whatever else in `script/` has a test beside
    it. `script/` had no test runner, so the two functions that decide what the
    layering check and the doc generator *see* were the only code in the repo
@@ -89,7 +78,8 @@ step('lead e2e tests', () => run('node', ['script/node-tests.mjs', '--group', 'l
 step('gate tests', () => run('node', ['--test', 'script/*.test.mjs']))
 step('ui typecheck', () => run('pnpm', ['--filter', '@harnessdesk/ui', 'run', 'typecheck']))
 step('ui tests', () => run('pnpm', ['--filter', '@harnessdesk/ui', 'run', 'test']))
-step('ios native tests', () => run('node', ['script/test-ios-control.mjs']))
+step('ios native tests', () => run('node', ['script/test-ios-control.mjs']), { skipReported: true })
+step('mac native tests', () => run('node', ['script/test-mac-control.mjs']), { skipReported: true })
 step('desktop tests', () => run('pnpm', ['--filter', '@harnessdesk/desktop', 'run', 'test']))
 
 step('layering rule', () => run('node', ['script/check-layering.mjs']))
@@ -128,7 +118,7 @@ step('doc paths', () => run('node', ['script/check-doc-paths.mjs']))
 // This file and `ci.yml` drifting apart is named in the header as what let a
 // broken build reach main once already; this is the check that says so.
 step('gate matches CI', () => run('node', ['script/check-verify-drift.mjs']))
-step('codex protocol drift', () => run('node', ['script/generate-codex-protocol.mjs', '--check']))
+step('codex protocol drift', () => run('node', ['script/generate-codex-protocol.mjs', '--check']), { skipReported: true })
 // The two documents that tell a person what this gate does list its steps by
 // hand, and nothing compared either list with this file until now (#246).
 step('steps are documented', () => run('node', ['script/check-verify-steps.mjs']))
@@ -138,4 +128,4 @@ if (failures.length > 0) {
   process.exit(1)
 }
 
-process.stdout.write('\nAll checks passed.\n')
+process.stdout.write(skipped.length === 0 ? '\nAll checks passed.\n' : `\nAll available checks passed (${skipped.length} skipped).\n`)

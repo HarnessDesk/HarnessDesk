@@ -41,7 +41,7 @@ export const leadRig = async (t: { after(fn: () => Promise<void>): void }, revis
     definition: { ...agent('code-reviewer', ['approve', 'request-changes'], 'beta').definition!, ceiling: 'read' as const, produces: ['review' as const] } }]
   const previews = new FlowPreviews({ confine: async () => {}, agents: async () => agents,
     providerOf: async runtime => rig.providers.get(runtime) ?? null,
-    previewAgent: async (_root, id, choices, grant, options) => ({ id, from: 'prefer', winner: 0, blocked: null,
+    previewAgent: async ({ id }, choices, grant, options) => ({ id, from: 'prefer', winner: 0, blocked: null,
       ceiling: { level: grant, hold: held && options?.requireHeld ? 'held' : 'asked' }, candidates: [
         { seat: choices[0] ?? { runtime: id === 'implementer' ? 'alpha' : 'beta' }, label: 'Synthetic', runtimeName: 'Synthetic', state: 'taken', reason: null, fix: null }] }), now: () => now })
   const timers = new Map<number, () => void>()

@@ -3,25 +3,40 @@
 `packages/claude-acp` layers HarnessDesk's session controls over the official
 Claude Agent ACP bridge, pinned at an exact version in
 `packages/claude-acp/package.json` — `@agentclientprotocol/claude-agent-acp`
-0.102.0 as of 2026-11-25, beside exact pins of the Claude Agent SDK
-0.3.332, the ACP SDK 2.5.0 and the MCP SDK. There is no version range in that
+0.114.0 as of 2026-12-01, beside exact pins of the Claude Agent SDK
+0.3.334, the ACP SDK 2.12.0 and the MCP SDK 1.32.2. There is no version range in that
 list, so nothing
 moves until someone bumps it. The migration to the official bridge is verified
 against the scripted ACP peer. The following items are deliberately left as
 follow-ups rather than hidden behind the compatibility layer:
 
 - Prefer the standard native-subagent and async-task update types in the host protocol once their SDK types are stable; the current bridge also emits the existing HarnessDesk task/delegation extensions for older consumers.
-- Add a versioned upstream migration contract for public replay hooks, raw-message provenance, and extension registration. The bridge currently opts into the official raw SDK-message callback (`emitRawSDKMessages`, read back as `_claude/sdkMessage` in `packages/claude-acp/src/bridge.ts`) only to preserve the existing task/delegation projections.
+- Replace the pinned package patch once upstream offers a public v1 agent factory or equivalent extension hooks. The bridge uses the raw SDK-message callback (`emitRawSDKMessages`, read back as `_claude/sdkMessage` in `packages/claude-acp/src/bridge.ts`) for the existing task and delegation projections.
 - Add live-provider acceptance coverage for compaction, auth transitions, and interruption ordering. The repository tests cover the wire and state transitions with the credential-free fake peer; they do not claim vendor-account parity.
+
+## Version check — 2026-12-01
+
+The [0.114.0 release](https://github.com/agentclientprotocol/claude-agent-acp/releases/tag/v0.114.0)
+ships the v1 agent and its complete request router. Its public `serveAcp` entry point
+constructs the agent internally. `patches/claude-agent-acp-0.114.0.patch` exposes
+the shipped v1 class, router and stdio adapters, and gives the router an optional
+factory for the connection's agent. The factory supplies HarnessDesk's subclass
+and passes it the connection's MCP transport. Upstream registers its standard
+methods, including auth status, session status, options and title. HarnessDesk
+registers its own extension methods on that router. Option discovery applies
+the same settings and tool guards as session creation.
+
+The wrapper runs Agent SDK 0.3.334 (Claude Code 2.1.334). The upstream
+bridge declares 0.3.333, so a package-specific override keeps both consumers
+on the same SDK. Both versions include the skill-shell guard added in Claude Code 2.1.332. The test suite also exercises the new
+standard status and option requests over the real router with a fake CLI.
 
 ## Version check — 2026-11-25
 
 The bridge moved to 0.102.0 and the Agent SDK to 0.3.332 (Claude Code
-2.1.332). 0.102.0 is the newest bridge this layer can build on: 0.103.0
-removed the v1 bridge and narrowed the package's exports to `serveAcp` and the
-auth-status names, so `ClaudeAcpAgent`, which `HarnessDeskClaudeAgent`
-extends, is no longer importable. Moving past it means serving through
-`serveAcp` instead of subclassing, which is its own piece of work.
+2.1.332). At the time, 0.102.0 was the last release that exported
+`ClaudeAcpAgent`. Release 0.103.0 narrowed the package's public exports to
+`serveAcp` and the auth-status names.
 
 0.102.0 pins Agent SDK 0.3.321. Claude Code 2.1.332 is the first to ship the
 `PreSkillShellCommand` hook and to treat a mid-turn message as the person's

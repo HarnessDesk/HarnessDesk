@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { promisify } from 'node:util'
+import { isDeepStrictEqual, promisify } from 'node:util'
 import { packagedPath } from '@harnessdesk/client/node'
 
 export { packagedPath } from '@harnessdesk/client/node'
@@ -20,9 +20,9 @@ import type {
   RuntimeId,
 } from '@harnessdesk/protocol'
 
-import type { AcpRegistry } from './acp-registry.js'
+import { ACP_REGISTRY_URL, compatibleRegistryArgs, managedRegistryLaunch, type AcpRegistry } from './acp-registry.js'
 import { channelLabel } from './installs/channels.js'
-import { CLAUDE_PASTE_PROMPT, CLAUDE_PASTE_REJECTED, currentNameOf, DSH_STORE_FIRST_FROM, knownAgent } from './installs/known-agents.js'
+import { CLAUDE_PASTE_PROMPT, CLAUDE_PASTE_REJECTED, currentNameOf, DSH_STORE_FIRST_FROM, isUnifiedGrokVersion, knownAgent } from './installs/known-agents.js'
 import type { JudgedInstall } from './installs/locate.js'
 import type { InstallService } from './installs/service.js'
 
@@ -221,8 +221,28 @@ const TEMPLATES: readonly AgentTemplate[] = [
   },
 ]
 
+// Offered locally when the Cursor and Grok commands are links to one unified install.
+// Stored rows can still expand this template when either command later moves.
+const grokTemplate = {
+  key: 'grok-build',
+  name: 'Grok Build',
+  brand: 'grok',
+  tagline: 'Runs the coding agent on this machine.',
+  command: 'grok',
+  args: ['agent', 'stdio'],
+  requires: { command: 'grok', cliRequired: true },
+} satisfies AgentTemplate
+
+/** Why the row says Cursor: the one program answers to both names, and the person's own command is cursor-agent. */
+const UNIFIED_TAGLINE = 'Runs cursor-agent: Cursor and Grok Build are one program on this machine.'
+
+const unifiedCatalogAliases = ['cursor', grokTemplate.key] as const
+
+const sameUnifiedInstall = (cursor: JudgedInstall | null | undefined, grok: JudgedInstall | null | undefined): boolean =>
+  !!cursor && !!grok && isUnifiedGrokVersion(cursor.version) && isUnifiedGrokVersion(grok.version) && cursor.realPath === grok.realPath
+
 const templateByKey = (key: string): AgentTemplate | undefined =>
-  TEMPLATES.find((template) => template.key === key)
+  key === grokTemplate.key ? grokTemplate : TEMPLATES.find((template) => template.key === key)
 
 /**
  * The brand a registry entry *would* have carried had it been written by
@@ -250,9 +270,8 @@ export const TEMPLATE_BRIDGES: readonly string[] = TEMPLATES.flatMap((template) 
 )
 
 /** Where a bridge template's entry point is, or null when this build lacks it. */
-const bridgeEntryOf = (template: AgentTemplate): string | null => {
-  if (!template.bridge) return null
-  const entry = siblingEntry(`${template.bridge}/dist/src/main.js`)
+export const bundledBridgePath = (bridge: string): string | null => {
+  const entry = siblingEntry(`${bridge}/dist/src/main.js`)
   return existsSync(entry) ? entry : null
 }
 
@@ -283,8 +302,15 @@ const expandTemplate = (
       : {}),
   }
   if (template.bridge) {
-    const bridgeEntry = bridgeEntryOf(template)
-    if (!bridgeEntry) return null
+    const bridgeEntry = bundledBridgePath(template.bridge)
+    if (!bridgeEntry) {
+      // Keep a saved dual-generation seat resolvable in a build without the legacy bridge.
+      // The install service decides whether the selected CLI actually needs that bridge.
+      if (knownAgent(template.key)?.cli.unifiedAlias && template.executable) {
+        return { ...base, command: template.executable.command, ...(entry.env ? { env: entry.env } : {}) }
+      }
+      return null
+    }
     return {
       ...base,
       command: process.execPath,
@@ -334,6 +360,7 @@ export class AgentRegistryStore {
   constructor(
     private readonly path: string,
     private readonly warn: Log = () => {},
+    private readonly registryUrl = ACP_REGISTRY_URL,
   ) {}
 
   /** The raw entries as stored, unknown fields and all. */
@@ -399,6 +426,25 @@ export class AgentRegistryStore {
     return this.ids().includes(id)
   }
 
+  /** A running agent re-reads its managed fallback after an explicit registry update. */
+  managedLaunch(id: string): ReturnType<typeof managedRegistryLaunch> {
+    const entry = this.entry(id)
+    if (!entry) return null
+    let registry = entry['registry']
+    let cwd = entry['cwd']
+    if (!registry && typeof entry['accountOf'] === 'string') {
+      // An additional account shares the installation but never owns its
+      // download. Older account rows omitted the archive's working directory.
+      const owner = this.entry(entry['accountOf'])
+      if (owner && entry['command'] === owner['command'] && (cwd === undefined || cwd === owner['cwd']) &&
+        isDeepStrictEqual(entry['args'] ?? [], owner['args'] ?? [])) {
+        registry = owner['registry']
+        cwd ??= owner['cwd']
+      }
+    }
+    return managedRegistryLaunch({ ...entry, registry, cwd }, join(dirname(this.path), 'acp-agents'), this.registryUrl)
+  }
+
   /**
    * Every usable entry as a runnable config. Template entries are expanded
    * against this build's bridges; entries this build cannot serve — an
@@ -454,10 +500,11 @@ export class AgentRegistryStore {
         continue
       }
       seen.add(entry['id'] as string)
-      // Only a shipped template's expansion may vouch for its bridge's
-      // provenance claims; a hand-written row never can.
-      const { trustsBridgeProvenance: _vouched, ...own } = entry
-      out.push(own as unknown as AcpAgentConfig)
+      // Bridge provenance and the base environment of a live registration
+      // are supplied by the host when it builds that runtime.
+      const { trustsBridgeProvenance: _vouched, launchBaseEnv: _launchBaseEnv, ...own } = entry
+      const args = compatibleRegistryArgs(own, join(dirname(this.path), 'acp-agents'), this.registryUrl)
+      out.push((args ? { ...own, args } : own) as unknown as AcpAgentConfig)
     }
     return out
   }
@@ -577,7 +624,7 @@ export class AgentDirectory {
     const installs = this.options.installs
     const known = knownAgent(knownId)
     if (!installs || !known) return null
-    return installs.installedCopyOf(known)
+    return installs.installedCopyOf(known, known.cli.unifiedAlias ? this.configOf(knownId) ?? undefined : undefined)
   }
 
   /** The public ACP registry, judged against this machine and this store. */
@@ -594,21 +641,31 @@ export class AgentDirectory {
       agents: listed.agents.map((agent) => ({ ...agent, name: currentNameOf(knownAgent(agent.id), agent.name) })),
     }
     if (!this.options.installs) return catalog
+    const copies = new Map<string, JudgedInstall>()
     const agents = await Promise.all(
       catalog.agents.map(async (agent) => {
         const copy = await this.#installedCopy(agent.id)
-        return copy
-          ? {
-              ...agent,
-              // An entry the machine already has is addable even where the
-              // registry's own channel is blocked: the copy is the channel.
-              available: true,
-              installed: { path: copy.path, version: copy.version, channelLabel: channelLabel(copy.channel) },
-            }
-          : agent
+        if (copy) copies.set(agent.id, copy)
+        const unified = unifiedCatalogAliases.some(id => id === agent.id) && isUnifiedGrokVersion(copy?.version)
+        const sibling = copy ? undefined : knownAgent(agent.id)?.cli.sibling
+        const siblingPath = sibling ? await (this.options.which ?? whichOnPath)(sibling.command) : null
+        if (!copy) {
+          return sibling && siblingPath
+            ? { ...agent, runNote: `${sibling.command} is installed here. ${sibling.why} Adding downloads the registry's version ${agent.version}.` }
+            : agent
+        }
+        return {
+          ...agent,
+          ...(unified ? { name: grokTemplate.name, brand: 'cursor', alias: 'Cursor', catalogAliases: unifiedCatalogAliases } : {}),
+          // An entry the machine already has is addable even where the
+          // registry's own channel is blocked: the copy is the channel.
+          available: true,
+          installed: { path: copy.path, version: copy.version, channelLabel: channelLabel(copy.channel) },
+        }
       }),
     )
-    return { ...catalog, agents }
+    const shared = sameUnifiedInstall(copies.get('cursor'), copies.get(grokTemplate.key))
+    return { ...catalog, agents: shared ? agents.filter(agent => agent.id !== 'cursor') : agents }
   }
 
   /**
@@ -631,12 +688,17 @@ export class AgentDirectory {
   async templates(live: ReadonlySet<string>): Promise<readonly AgentTemplateInfo[]> {
     const which = this.options.which ?? whichOnPath
     return Promise.all(
-      TEMPLATES.map(async (template): Promise<AgentTemplateInfo> => {
-        const registered = live.has(template.key) || this.options.store.has(template.key)
-        const bridgeMissing = template.bridge !== undefined && bridgeEntryOf(template) === null
+      TEMPLATES.map(async (base): Promise<AgentTemplateInfo> => {
         // The newest copy on the machine, through the install service when
         // it knows this agent; a plain PATH lookup otherwise.
-        const copy = template.requires ? await this.#installedCopy(template.key) : null
+        const candidate = base.requires ? await this.#installedCopy(base.key) : null
+        const unified = base.key === 'cursor' && isUnifiedGrokVersion(candidate?.version ?? null)
+        const grok = unified ? await this.#installedCopy(grokTemplate.key) : null
+        const shared = sameUnifiedInstall(candidate, grok)
+        const template: AgentTemplate = shared ? grokTemplate : base
+        const copy = shared ? grok : candidate
+        const registered = live.has(template.key) || this.options.store.has(template.key)
+        const bridgeMissing = !unified && template.bridge !== undefined && bundledBridgePath(template.bridge) === null
         const cliPath = copy?.path ?? (template.requires ? await which(template.requires.command) : null)
         const cliMissing =
           template.requires !== undefined && template.requires.cliRequired && cliPath === null
@@ -647,9 +709,11 @@ export class AgentDirectory {
             : undefined
         return {
           key: template.key,
-          name: template.name,
-          ...(template.brand ? { brand: template.brand } : {}),
-          ...(template.tagline ? { tagline: template.tagline } : {}),
+          name: unified ? grokTemplate.name : template.name,
+          ...(template.brand ? { brand: unified ? 'cursor' : template.brand } : {}),
+          ...(template.tagline ? { tagline: unified ? UNIFIED_TAGLINE : template.tagline } : {}),
+          ...(shared ? { catalogAliases: unifiedCatalogAliases } : {}),
+          ...(shared ? { alias: 'Cursor' } : {}),
           available: !bridgeMissing && !cliMissing,
           ...(reason ? { reason } : {}),
           registered,

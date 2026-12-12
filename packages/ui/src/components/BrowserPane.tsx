@@ -1,4 +1,6 @@
 import { ConversationServers } from './ConversationServers'
+import { BrowserRunCommand } from './ProjectCommands'
+import { conversationFolder, terminalCwdForSnapshot } from '../lib/terminal-scope'
 import { browserProfileKey } from '../lib/browser-tiles'
 import {
   useCallback,
@@ -319,8 +321,11 @@ const BrowserTabPage = ({
   agentPages = false,
   emptyAction,
   serverSession,
+  runProject,
 }: {
   serverSession?: SessionKey | null
+  /** Where the project this browser serves lives, for the blank page's run button. */
+  runProject?: { readonly cwd: string; readonly session?: SessionKey; readonly paneId: string }
   agentPages?: boolean
   /** What a blank page offers instead of empty space: the one next thing to do. */
   emptyAction?: { readonly label: string; readonly run: () => void }
@@ -525,7 +530,10 @@ const BrowserTabPage = ({
     element.addEventListener('did-fail-load', failed)
     element.addEventListener('did-navigate', leftTheSite)
     // A hash change is the same page; its mark stays.
-    element.addEventListener('did-navigate-in-page', navigated)
+    const mainFrameNavigated = (event: Event) => {
+      if ((event as Event & { isMainFrame: boolean }).isMainFrame) navigated(event)
+    }
+    element.addEventListener('did-navigate-in-page', mainFrameNavigated)
     element.addEventListener('page-title-updated', titled)
     return () => {
       element.removeEventListener('dom-ready', onDomReady)
@@ -533,7 +541,7 @@ const BrowserTabPage = ({
       element.removeEventListener('did-stop-loading', onStop)
       element.removeEventListener('did-fail-load', failed)
       element.removeEventListener('did-navigate', leftTheSite)
-      element.removeEventListener('did-navigate-in-page', navigated)
+      element.removeEventListener('did-navigate-in-page', mainFrameNavigated)
       element.removeEventListener('page-title-updated', titled)
       element.removeEventListener('page-favicon-updated', iconed)
       element.removeEventListener('found-in-page', found)
@@ -616,10 +624,11 @@ const BrowserTabPage = ({
           icon={<GlobeIcon size={40} />}
           title="Nothing open yet"
           description={agentPages ? 'Pages the runtime opens appear here.' : inline
-            ? 'Type a URL above, or let a turn open one. Whatever a runtime does in the marked tab happens here, in front of you.'
+            ? 'Type a URL above, or let a turn open one. Whatever a runtime does in the tab marked with its name happens here, in front of you.'
             : 'Type a URL above. In the desktop app this pane is a full browser; here it shows what allows itself to be framed.'}
         >
           <ConversationServers sessionKey={serverSession ?? null} compact />
+          {inline && !agentPages && runProject && <BrowserRunCommand cwd={runProject.cwd} session={runProject.session} paneId={runProject.paneId} tabId={tab.id} />}
           {emptyAction && <Button type="button" variant="secondary" onClick={emptyAction.run}>{emptyAction.label}</Button>}
         </ToolPaneEmptyState>
       )}
@@ -1228,28 +1237,39 @@ const BrowserPaneContent = () => {
    * the notice said it had been sent. With a room in the middle there is no
    * conversation to hand it to, and saying so beats a notice that lies.
    */
-  const compose = useCallback(
-    async (request: ComposeRequest): Promise<boolean> => {
-      const conversation = conversationPane(store.getSnapshot().layout)
-      if (!conversation) {
-        store.notice('warning', 'Open a conversation first — this goes into its message box.')
-        return false
+  const captureComposer = useCallback(() => {
+    const before = store.getSnapshot()
+    const conversation = conversationPane(before.layout)
+    if (!conversation || conversation.view.kind !== 'conversation' || before.workbench.navigation.current.kind !== 'work') {
+      store.notice('warning', 'Open a conversation first — this goes into its message box.')
+      return null
+    }
+    const paneId = conversation.id
+    const sessionKey = conversation.view.session ?? null
+    const live = () => {
+      const current = store.getSnapshot()
+      const pane = conversationPane(current.layout)
+      return current.workbench.navigation.current.kind === 'work' && pane?.id === paneId &&
+        pane.view.kind === 'conversation' && (pane.view.session ?? null) === sessionKey
+    }
+    return async (request: ComposeRequest): Promise<boolean> => {
+      if (live()) {
+        store.focusPane(paneId)
+        if (await handOverToComposer({ ...request, paneId, sessionKey }, { live })) return true
       }
-      store.focusPane(conversation.id)
-      // Asked for a receipt rather than dispatched on a guessed frame: the
-      // composer registers its listener in an effect, and one frame was not
-      // always enough (`lib/compose`).
-      const taken = await handOverToComposer(request)
-      if (!taken) store.notice('warning', 'The message box did not take it — click into the conversation and try again.')
-      return taken
-    },
-    [store],
-  )
+      store.notice('warning', live()
+        ? 'The message box did not take it — click into the conversation and try again.'
+        : 'The conversation changed before the page could be added. Try again from its browser.')
+      return false
+    }
+  }, [store])
 
   const sendPageToChat = useCallback(async () => {
     if (!view) return
     const entry = elements.current.get(view.active)
     if (!entry?.ready()) return
+    const compose = captureComposer()
+    if (!compose) return
     const element = entry.element
     const title = element.getTitle() || element.getURL()
     const acceptsImages = activeRuntime?.capabilities.imageInput ?? false
@@ -1269,7 +1289,7 @@ const BrowserPaneContent = () => {
     } catch (error) {
       store.notice('error', error instanceof Error ? error.message : String(error))
     }
-  }, [activeRuntime, compose, store, view])
+  }, [activeRuntime, captureComposer, store, view])
 
   /*
     Annotating the page: a comment on an element, on a dragged region, or a
@@ -1363,6 +1383,8 @@ const BrowserPaneContent = () => {
   const addAnnotations = useCallback(async () => {
     const element = guest()
     if (!element) return
+    const compose = captureComposer()
+    if (!compose) return
     // Whichever agent this would go to: the conversation's own, or the one
     // the composer is set to when no conversation is open yet. Only an agent
     // that has actually said it takes no images gets the sentence saying so —
@@ -1408,7 +1430,7 @@ const BrowserPaneContent = () => {
     } catch (error) {
       store.notice('error', error instanceof Error ? error.message : String(error))
     }
-  }, [activeRuntime, compose, guest, snapshot.activeRuntime, snapshot.runtimes, store])
+  }, [activeRuntime, captureComposer, guest, snapshot.activeRuntime, snapshot.runtimes, store])
 
   /*
     A browser's keys, while this pane is the one you are working in: ⌘T, ⌘W,
@@ -1518,6 +1540,14 @@ const BrowserPaneContent = () => {
     : store.hasClosedBrowserTabsFor(profile)
       ? { label: 'Reopen closed page', run: () => store.reopenClosedBrowserTab(paneId) }
       : { label: 'Enter an address', run: () => addressBox.current?.focus() }
+  // The project a blank page can start: the owning conversation's folder, or
+  // the one the person is looking at, else the workspace.
+  const runKey = profileOwner ? makeSessionKey(profileOwner.runtime, profileOwner.sessionId)
+    : mount?.embedded || mount?.fixed ? sessionKey : snapshot.activeSessionKey
+  const runSession = runKey ? snapshot.sessions.get(runKey) : undefined
+  const runCwd = runSession ? (conversationFolder(snapshot, runSession)?.path ?? runSession.cwd) : terminalCwdForSnapshot(snapshot)
+  const runProject = mount?.embedded || !paneId || !runCwd ? undefined
+    : { cwd: runCwd, ...(runSession && runKey ? { session: runKey } : {}), paneId }
   /* The strip is a sortable order: a tab is its own grip, ⌥← / ⌥→ moves the
      focused one, and every move is said out loud once the layout has it. */
   const sortable = useSortable({
@@ -1572,7 +1602,7 @@ const BrowserPaneContent = () => {
                       // A tab is a span, so that the close button can sit
                       // inside it; the keyboard has to be given what a
                       // button would have brought.
-                      if (event.key !== 'Enter' && event.key !== ' ') return
+                      if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return
                       event.preventDefault()
                       store.selectBrowserTab(paneId, entry.id)
                     }}
@@ -1600,7 +1630,7 @@ const BrowserPaneContent = () => {
                         name on a tab it has never touched, and a room of Cursor
                         and Claude Code read "Codex". */}
                     {entry.id === view.driven && canDrive && (
-                      <Chip tone="brand" emphasis size="sm" title={namedDriver ? `${namedDriver.presentation.name} drives this tab` : 'The browser tools drive this tab'}>
+                      <Chip tone="brand" emphasis size="sm" title={`${namedDriver ? `${namedDriver.presentation.name} drives this tab` : 'The browser tools drive this tab'}. When a turn uses the browser, the agent reads this page and clicks, types and navigates here; you can still use it yourself.`}>
                         <Dot state="signin" />
                         {namedDriver?.presentation.name ?? 'Driven'}
                       </Chip>
@@ -1703,20 +1733,20 @@ const BrowserPaneContent = () => {
               <MenuSeparator />
               <MenuToggle
                 label="Open links in Browser pane"
-                hint="Otherwise a page's new windows leave for the system browser."
+                hint="When off, new windows open in your default browser."
                 checked={prefs.linksInPane}
                 onChange={(next) => store.setBrowserPrefs({ linksInPane: next })}
               />
               <MenuToggle
                 label="Persist sessions"
-                hint={prefs.persistSession ? 'Cookies and logins survive a restart.' : 'Nothing is kept; pages reload signed out.'}
+                hint={prefs.persistSession ? 'Keeps cookies and logins after restart.' : 'Clears session data on restart.'}
                 checked={prefs.persistSession}
                 onChange={(next) => store.setBrowserPrefs({ persistSession: next })}
               />
               <MenuItem
                 icon={<TrashIcon size={14} />}
                 label="Clear browsing data"
-                hint="Cookies, storage and caches for the pane's pages."
+                hint="Clears cookies, storage and cache for this pane."
                 danger
                 disabled={inline ? false : 'Only in the desktop app.'}
                 onSelect={() => {
@@ -2054,6 +2084,7 @@ const BrowserPaneContent = () => {
             tab={entry}
             agentPages={mount.embedded}
             emptyAction={blankAction}
+            runProject={runProject}
             serverSession={profileOwner ? makeSessionKey(profileOwner.runtime, profileOwner.sessionId) : sessionKey}
             active={entry.id === view.active}
             partition={partition}

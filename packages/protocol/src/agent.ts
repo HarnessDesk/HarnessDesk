@@ -100,6 +100,12 @@ export interface AgentEntry {
   readonly problems: readonly AgentProblem[]
 }
 
+/** The roster file used for a plan, including entries whose contents could not be read. */
+export type AgentEntryIdentity = Pick<AgentEntry, 'path' | 'origin' | 'digest'>
+
+/** A catalogue selection with readable contents, which a seating can require before opening. */
+export type AgentEntrySelection = AgentEntryIdentity & { readonly digest: string }
+
 /**
  * The most seats an Agent's `prefer` may name, and a seating's own `seats` in
  * its place. Every seat that opens and is then passed over costs a
@@ -313,6 +319,8 @@ export interface SeatCandidate {
  */
 export interface SeatPlan {
   readonly id: AgentId
+  /** The entry weighed, or null for a missing id. Older hosts and saved plans may omit this. */
+  readonly identity?: AgentEntryIdentity | null
   /**
    * Where the candidates came from: the Agent's own `prefer`, or this
    * machine's entry in `seating.json`, which replaces `prefer` here rather

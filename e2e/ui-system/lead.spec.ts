@@ -1,11 +1,12 @@
 import { expect, test } from '@playwright/test'
 import { LEAD_LIMITS } from '../../packages/protocol/dist/src/index.js'
-import { buildLeadRenderer, openLead, openLeadHost, sendLeadGoal } from './lead-host'
+import { buildHostRenderer } from './host-renderer'
+import { openLead, openLeadHost, sendLeadGoal } from './lead-host'
 
 test.use({ screenshot: 'off', trace: 'off', video: 'off' })
 
 let renderer: string
-test.beforeAll(async ({}, info) => { test.setTimeout(120_000); renderer = info.outputPath('renderer'); await buildLeadRenderer(renderer) })
+test.beforeAll(async ({}, info) => { test.setTimeout(120_000); renderer = info.outputPath('renderer'); await buildHostRenderer(renderer) })
 
 for (const theme of ['light', 'dark'] as const) {
   test(`Lead plan approval reaches a two-run reviewed result and human acceptance in ${theme}`, async ({ browser }) => {
@@ -24,6 +25,7 @@ for (const theme of ['light', 'dark'] as const) {
       await rig.releaseWorkers()
       const result = page.locator('[data-lead-decision-type="result"]')
       await expect(result.getByRole('button', { name: 'Accept', exact: true })).toBeVisible({ timeout: 240_000 })
+      await result.getByRole('button', { name: 'Publication options' }).click()
       await expect(result.getByRole('button', { name: 'Accept and open PR', exact: true })).toBeVisible()
       expect(rig.journal.state.runs.length).toBe(2)
       await rig.waitFor(() => rig.journal.state.runs.every(owned => {

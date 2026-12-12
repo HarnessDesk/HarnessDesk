@@ -32,6 +32,7 @@ it('keeps the origin description and its Open action on Started by', () => {
   const container = document.createElement('div'), root = createRoot(container)
   try {
     act(() => root.render(<TeamRunFacts input={fixture} number={1} at="head-a" originNote="From the pull request" originAction={<button type="button">Open origin</button>} />))
+    act(() => [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.includes('Record details'))!.click())
     const row = [...container.querySelectorAll('[data-slot="summary-item"]')].find(one => one.textContent?.includes('Started by'))
     expect(row?.textContent).toContain('From the pull request')
     expect(row?.querySelector('button')?.textContent).toBe('Open origin')
@@ -77,7 +78,8 @@ it('puts the flow file link on the Flow row and sets the brief as a paragraph, n
   try {
     act(() => root.render(<TeamRunFacts input={{ ...fixture, execution: { ...fixture.execution, brief: 'Retry the checkout call.' } }} number={1} at={null} flowFile={<button>Flow file</button>} />))
     const flow = [...container.querySelectorAll('[aria-label="Team Run facts"] [data-slot="summary-item"]')].find(one => one.querySelector('dt')?.getAttribute('title') === 'Flow')
-    expect(flow?.querySelector('[data-slot="summary-action"]')?.textContent).toBe('Flow file')
+    expect(flow?.querySelector('[data-slot="summary-action"] button')?.textContent).toBe('Flow file')
+    expect(flow?.textContent).toContain('Run 1')
     act(() => [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.includes('Record details'))!.click())
     const details = container.querySelector('[aria-label="Run record details"]')!
     expect([...details.querySelectorAll('dt')].map(one => one.textContent)).not.toContain('Brief')
@@ -107,8 +109,8 @@ it('keeps execution identity and the chooser available when there are multiple R
   const container = document.createElement('div'), root = createRoot(container)
   try {
     act(() => root.render(<TeamRunFacts input={runFixture()} number={2} chooser={<button>Choose Run</button>} at={null} />))
-    const row = [...container.querySelectorAll('[aria-label="Team Run facts"] [data-slot="summary-item"]')].find(one => one.querySelector('dt')?.textContent === 'Run')
-    expect(row?.textContent).toContain('Run 2')
+    const row = [...container.querySelectorAll('[aria-label="Team Run facts"] [data-slot="summary-item"]')].find(one => one.querySelector('dt')?.textContent === 'Flow')
+    expect(row?.textContent).toContain(runFixture().execution.document.flow.name)
     expect(row?.querySelector('button')?.textContent).toBe('Choose Run')
   } finally { act(() => root.unmount()) }
 })

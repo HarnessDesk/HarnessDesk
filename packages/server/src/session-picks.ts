@@ -2,10 +2,11 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 
-import type { RuntimeId, SessionId } from '@harnessdesk/protocol'
+import { HOST_APPROVALS_OPTION_ID, type RuntimeId, type SessionId } from '@harnessdesk/protocol'
 
 /**
- * The model and effort a conversation last ran a turn on.
+ * The model and effort a conversation last ran a turn on, and the host's own
+ * Approvals choice it was last set to.
  *
  * An agent that reopens a conversation after the app restarts answers with its
  * own current default, not with what the conversation was on: a chat that ran
@@ -25,6 +26,23 @@ import type { RuntimeId, SessionId } from '@harnessdesk/protocol'
  *   "picks": { "model": "sonnet" }, "labels": { "model": "Sonnet 5.5" } }] }
  * ```
  */
+
+/**
+ * `entry` with the conversation's Approvals choice (`hostApprovalsOption`) set
+ * to `value`, or taken out when the conversation no longer has the control.
+ *
+ * Approvals is written when the person changes it, not only when a turn
+ * starts: a choice made after the last turn is still the conversation's after
+ * a restart. It carries no category, and a reopen never reads it as a model.
+ * An entry written before categories were kept stays without them, so its
+ * other picks are still classified the way such an entry's are.
+ */
+export const withApprovalsPick = (entry: SessionPicksEntry | null, value: string | null): SessionPicksEntry => {
+  const { [HOST_APPROVALS_OPTION_ID]: _was, ...picks } = entry?.picks ?? {}
+  const { [HOST_APPROVALS_OPTION_ID]: _label, ...labels } = entry?.labels ?? {}
+  const categories = entry ? entry.categories : {}
+  return { picks: value === null ? picks : { ...picks, [HOST_APPROVALS_OPTION_ID]: value }, labels, ...(categories ? { categories } : {}) }
+}
 
 export interface SessionPicksEntry {
   /** Option id to the value the last turn ran on. */
@@ -117,6 +135,18 @@ export class SessionPicks {
   /** Resolves once every write started so far has finished, failed or not. */
   async settled(): Promise<void> {
     while (this.#pending.size > 0) await Promise.allSettled([...this.#pending])
+  }
+
+  /**
+   * Writes memory out once more when the last write failed, so the file is
+   * not left behind it: a failed Ask me must not let an older Allow come back
+   * after a restart. The next write rewrites the whole file anyway; a
+   * shutdown calls this so an exit with nothing after the failure still
+   * tries. Rejects when that write fails too.
+   */
+  async flush(): Promise<void> {
+    await this.settled()
+    if (this.#dirty) await this.#write()
   }
 
   async forget(runtime: RuntimeId, id: SessionId): Promise<void> {

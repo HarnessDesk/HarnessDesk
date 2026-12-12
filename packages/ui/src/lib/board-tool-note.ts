@@ -3,13 +3,29 @@ import { DESK_TOOL_CEILINGS, FLOW_BOARD_TOOL_NAMES, toolWords, type Approval } f
 const DESK_TOOLS = new Set(Object.values(DESK_TOOL_CEILINGS).flatMap(Object.keys))
 
 /**
- * A permission summary that names one of the desk's own tools, in words. Agents title the request with the wire
- * name — `mcp__harnessdesk__git_log`, or `git_log (harnessdesk MCP Server)` — which is how they call it, not what
- * it does. Only the server's name vouches for it, so the sentence says "the harnessdesk server", not HarnessDesk.
+ * The spellings agents title a desk tool's request with: `mcp__server__tool`, `server__tool` and `tool (server MCP
+ * Server)`. A single-underscore `server_tool` is not one: it cannot tell the server's name from the tool's, so a
+ * server named `harnessdesk_git` would read as the desk's own `git_*` tools.
  */
-export const permissionSummary = (summary: string): string => {
-  const tool = (/^mcp__harnessdesk__([a-z0-9_]+)$/.exec(summary) ?? /^([a-z0-9_]+) \(harnessdesk MCP Server\)$/.exec(summary))?.[1]
-  return tool && DESK_TOOLS.has(tool) ? `Use the harnessdesk server's ${toolWords(tool)} tool` : summary
+const DESK_TOOL_TITLES = [
+  /^(?:mcp__)?harnessdesk__([a-z0-9_]+)$/,
+  /^([a-z0-9_]+) \(harnessdesk MCP Server\)$/,
+]
+
+/**
+ * A permission summary that names one of the desk's own tools, in words. Agents title the request with the wire
+ * name — `mcp__harnessdesk__git_log`, `git_log (harnessdesk MCP Server)`, `harnessdesk__browser_open` — which is how
+ * they call it, not what it does. Where the tool's own title is known (`toolSentences`, the words its transcript row
+ * uses) the summary says what it does; otherwise its name as words. Only the server's name vouches for it, so the
+ * sentence says "the harnessdesk server", not HarnessDesk.
+ */
+export const permissionSummary = (summary: string, sentences?: ReadonlyMap<string, string>): string => {
+  const tool = DESK_TOOL_TITLES.map((title) => title.exec(summary)?.[1]).find((name) => name !== undefined && DESK_TOOLS.has(name))
+  if (!tool) return summary
+  const sentence = sentences?.get(tool)?.trim().replace(/[.!?]+$/, '')
+  return sentence
+    ? `Use the harnessdesk server to ${sentence.charAt(0).toLowerCase()}${sentence.slice(1)}`
+    : `Use the harnessdesk server's ${toolWords(tool)} tool`
 }
 
 /**

@@ -54,7 +54,7 @@ test('Write and review previews against shipped Agents, including its reviewed m
   const previews = new FlowPreviews({
     confine: async () => {}, agents: async () => agents, now: () => 1,
     providerOf: async runtime => runtime,
-    previewAgent: async (_root, id, seats, grant) => {
+    previewAgent: async ({ id }, seats, grant) => {
       const seat = seats[0] ?? { runtime: id === 'code-reviewer' ? 'beta' : 'alpha' }
       return { id, from: 'prefer', winner: 0, blocked: null, ceiling: { level: grant, hold: 'held' }, candidates: [{ seat, label: seat.runtime, runtimeName: seat.runtime, state: 'taken', reason: null, fix: null }] }
     },

@@ -78,3 +78,20 @@ test('a disabled popup row gives its icon and trailing content the disabled ink 
   box.remove()
   style.remove()
 })
+
+test('a long trailing value is capped and ends in an ellipsis instead of running over its label', () => {
+  const style = document.createElement('style')
+  style.textContent = popupCss
+  document.head.append(style)
+  const box = document.createElement('div')
+  box.innerHTML = renderToStaticMarkup(<MenuPresentation icons="none"><MenuRowContent label="This worktree" trailing={<span data-menu-value="">harnessdesk/session-5a087ee8-af72-4fa5</span>} /></MenuPresentation>)
+  document.body.append(box)
+  const trailing = getComputedStyle(box.querySelector('[data-menu-trailing]')!)
+  expect(trailing.maxWidth).toBe('var(--hd-menu-value-max)')
+  const value = getComputedStyle(box.querySelector('[data-menu-value]')!)
+  expect(value.minWidth).toBe('0px')
+  expect(value.overflow).toBe('hidden')
+  expect(value.textOverflow).toBe('ellipsis')
+  box.remove()
+  style.remove()
+})

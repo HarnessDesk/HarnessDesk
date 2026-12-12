@@ -67,7 +67,7 @@ while let line = readLine() {
         if operation != "probe" {
             guard let action = request["action"] as? [String: Any], let kind = action["kind"] as? String else { throw InputFailure("action", "A typed input action is required.") }
             let duration = action["durationMs"] as? Int ?? 100
-            let pixelInput = ["tap", "longPress", "swipe", "drag", "pinch", "rotateGesture"].contains(kind)
+            let pixelInput = ["tap", "tapSequence", "longPress", "swipe", "drag", "pinch", "rotateGesture"].contains(kind)
             let geometryData = request["geometry"] as? [String: Any]
             let rotation = geometryData?["rotation"] as? Int ?? -1
             let rotated = rotation == 1 || rotation == 3
@@ -82,6 +82,11 @@ while let line = readLine() {
             case "tap", "longPress":
                 let p = try point(action)
                 samples = try Gesture.samples(from: [p], to: [p], durationMs: kind == "tap" ? 80 : duration)
+            case "tapSequence":
+                guard let points = action["points"] as? [[String: Any]], let interval = action["intervalMs"] as? Int else {
+                    throw InputFailure("tapSequence", "A tap sequence needs points and an interval.")
+                }
+                samples = try Gesture.tapSequence(points.map { try point($0) }, intervalMs: interval)
             case "swipe": samples = try Gesture.samples(from: [point(action["from"])], to: [point(action["to"])], durationMs: duration)
             case "pinch":
                 let center = try point(action["center"])
@@ -118,8 +123,10 @@ while let line = readLine() {
             }
             // Validate every contact before any event can be delivered.
             let normalized = try samples.map { sample in Sample(phase: sample.phase, points: try sample.points.map(geometry.normalize), tMs: sample.tMs) }
-            if pixelInput { try connection.verifyRotation(rotation) }
-            try Gesture.deliver(normalized, sink: { try transport(connection).contact($0) }, sleep: waitInput)
+            if pixelInput && kind != "tapSequence" { try connection.verifyRotation(rotation) }
+            let output = transport(connection)
+            let observeRotation: (() throws -> Void)? = kind == "tapSequence" ? { try connection.verifyRotation(rotation) } : nil
+            try Gesture.deliver(normalized, beforeStart: observeRotation, sink: output.contact, sleep: waitInput)
             Thread.sleep(forTimeInterval: 0.08)
         }
         let response: [String: Any] = ["id": id, "protocolVersion": 1, "result": result]

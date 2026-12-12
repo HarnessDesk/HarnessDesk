@@ -305,7 +305,9 @@ test('a probe whose deletion failed is retried before another probe is opened (#
   t.mock.timers.tick(5_000)
   t.mock.timers.reset()
   await until(async () => Object.keys(JSON.parse(await read(store))).length === 0, 'retried deletion succeeded')
-  assert.equal((await read(join(dir, 'probes.jsonl'))).trim(), '')
+  // The peer deletes the probe before answering. The host clears its
+  // ledger after receiving that answer.
+  await until(async () => (await read(join(dir, 'probes.jsonl'))).trim() === '', 'host cleared the deleted probe')
 })
 
 for (const attempt of ['initial lookup', 'retry'] as const) {

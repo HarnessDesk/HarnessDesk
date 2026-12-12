@@ -6,6 +6,7 @@ import { Banner, Button, CodeText, ConfirmDialog, Dialog, FormStack, Note, Check
 import { useSnapshot, useStore } from '../state/context'
 import { useDestinationActive } from '../panels/destination-page'
 import { DiffView } from '../editor'
+import { workspaceForActions } from '../lib/chats'
 
 /**
  * Skills and Servers, editable, from the Agent page — Task 5's replacement
@@ -36,6 +37,7 @@ export const AgentAttachments = ({
   const active = useDestinationActive()
   const store = useStore()
   const snapshot = useSnapshot()
+  const workspace = workspaceForActions(snapshot)
   const [view, setView] = useState<AgentAttachmentsView | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [editing, setEditing] = useState(false)
@@ -88,11 +90,11 @@ export const AgentAttachments = ({
       <SummaryItem
         label="Servers"
         {...(editable ? { action: <Button size="sm" variant="outline" onClick={() => setEditing(true)}>Edit…</Button> } : {})}
-        {...(loadable && anyCapable && snapshot.workspace
+        {...(loadable && anyCapable && workspace
           ? {
               note: (
                 <>
-                  {`Review what this Agent would load in ${snapshot.workspace.name}`}
+                  {`Review what this Agent would load in ${workspace.name}`}
                   <Button size="sm" variant="outline" onClick={() => setReviewing(true)}>Review & Approve…</Button>
                 </>
               ),
@@ -112,8 +114,8 @@ export const AgentAttachments = ({
           onSaved={(next) => { setView(next); setEditing(false) }}
         />
       )}
-      {active && reviewing && snapshot.workspace && (
-        <AttachmentReviewDialog entry={entry} root={snapshot.workspace.path} onClose={() => setReviewing(false)} />
+      {active && reviewing && workspace && (
+        <AttachmentReviewDialog entry={entry} root={workspace.path} onClose={() => setReviewing(false)} />
       )}
     </>
   )

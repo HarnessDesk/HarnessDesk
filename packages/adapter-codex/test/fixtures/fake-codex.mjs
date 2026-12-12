@@ -347,15 +347,16 @@ const PROFILES = [
   { id: ':danger-full-access', description: null, allowed: true },
   { id: 'ci', description: 'Defined in this project', allowed: true },
 ]
+const fixtureWorkspace = process.env.FAKE_CODEX_WORKSPACE ?? '/w'
 const settingsState = {
-  cwd: '/w',
+  cwd: fixtureWorkspace,
   approvalPolicy: 'on-request',
   approvalsReviewer: 'user',
   permissions: null,
   // With no profile active, the sandbox is a mode over the thread's
   // `[sandbox_workspace_write]` configuration, or a policy set whole.
   sandboxMode: 'workspace-write',
-  sandboxConfig: { writable_roots: ['/w'], network_access: false, exclude_tmpdir_env_var: false, exclude_slash_tmp: false },
+  sandboxConfig: { writable_roots: [fixtureWorkspace], network_access: false, exclude_tmpdir_env_var: false, exclude_slash_tmp: false },
   sandboxPolicy: null,
   // FAKE_CODEX_CONFIGURED_MODEL is `model` in config.toml: what a thread runs
   // when `thread/start` names no model.
@@ -366,7 +367,7 @@ const settingsState = {
   mode: 'default',
   modelProvider: 'openai',
   contextWindow: 272000,
-  workspaceRoots: ['/w'],
+  workspaceRoots: [fixtureWorkspace],
 }
 /**
  * What the configuration gives a thread nobody said anything about. A new
@@ -975,15 +976,23 @@ const playTurn = (openingAlreadySent = false) => {
  * let it die, and see the adapter work out which happened:
  *
  * - `bg <command>` opens a shell session (a `unifiedExecStartup` item that
- *   completes, leaving the process alive);
- * - `endbg <processId>` kills it behind the adapter's back, the way a real
- *   process exiting does — Codex says nothing, it simply stops being listed;
- * - `failbg <command>` is a startup that never left a process behind.
+ *   stays in progress while the process lives — Codex completes the item
+ *   when the process ends, with its whole lifetime as the duration);
+ * - `endbg <processId>` kills it behind the adapter's back — Codex says
+ *   nothing, it simply stops being listed;
+ * - `failbg <command>` is a command that ran and failed inside its own turn,
+ *   as every short command does (`rg` finding nothing exits 1);
+ * - `crashbg <processId>` ends a running session badly in a later turn: its
+ *   startup item completes as failed, with an exit code;
+ * - `bgstart <command>` is the other lifecycle Codex's schema leaves open: the
+ *   startup item completes at once, exit 0, while its process runs on;
+ * - `orphanbg <command>` is a session whose start this client never saw (a
+ *   reconnect or resume): the list names it, no item has.
  */
 const backgroundTerminals = new Map()
 let backgroundCounter = 0
 
-const startBackground = (command, { fails = false } = {}) => {
+const startBackground = (command, { fails = false, completesAtStart = false, unseen = false } = {}) => {
   backgroundCounter += 1
   const processId = String(1000 + backgroundCounter)
   const itemId = `call-bg${backgroundCounter}`
@@ -999,14 +1008,23 @@ const startBackground = (command, { fails = false } = {}) => {
     exitCode: null,
     durationMs: null,
   }
-  notify('item/started', {
+  if (!unseen) notify('item/started', {
     threadId: THREAD,
     turnId: TURN,
     item: { ...base, status: 'inProgress' },
     startedAtMs: nowMs(),
   })
+  if (completesAtStart) {
+    notify('item/completed', {
+      threadId: THREAD,
+      turnId: TURN,
+      item: { ...base, status: 'completed', exitCode: 0, durationMs: 5 },
+      completedAtMs: nowMs(),
+    })
+  }
   if (!fails) {
     backgroundTerminals.set(processId, {
+      base,
       itemId,
       processId,
       command,
@@ -1016,13 +1034,27 @@ const startBackground = (command, { fails = false } = {}) => {
       rssKb: 20480,
     })
   }
+  if (fails) {
+    notify('item/completed', {
+      threadId: THREAD,
+      turnId: TURN,
+      item: { ...base, status: 'failed', exitCode: 1, durationMs: 0 },
+      completedAtMs: nowMs(),
+    })
+  }
+  return processId
+}
+
+const crashBackground = (processId) => {
+  const terminal = backgroundTerminals.get(processId)
+  if (!terminal) return
+  backgroundTerminals.delete(processId)
   notify('item/completed', {
     threadId: THREAD,
     turnId: TURN,
-    item: { ...base, status: fails ? 'failed' : 'completed', exitCode: fails ? 1 : 0, durationMs: 5 },
+    item: { ...terminal.base, status: 'failed', exitCode: 2, aggregatedOutput: 'boom\n', durationMs: 5000 },
     completedAtMs: nowMs(),
   })
-  return processId
 }
 
 /**
@@ -1283,6 +1315,7 @@ const callDeclaredTool = () => {
     params: {
       threadId: THREAD,
       turnId: TURN,
+      ...(mode === 'dynamic-tools-structured' ? { supportedResultFormat: 'structuredContent' } : {}),
       callId: 'call-dyn-1',
       namespace: tool.namespace ?? null,
       tool: tool.name,
@@ -1373,6 +1406,7 @@ const callDeclaredToolAsDeepChild = (count) => {
     notify('thread/started', { thread: thread({ id: child, parentThreadId: parent, preview: 'A sub-agent.' }) })
     parent = child
   }
+  notify('warning', { threadId: THREAD, message: 'CHILD_REGISTRATIONS_SENT' })
   send({
     id: ++approvalRequestId,
     method: 'item/tool/call',
@@ -1496,7 +1530,13 @@ rl.on('line', (line) => {
   // Client answering one of our server-initiated requests.
   if (message.id !== undefined && message.method === undefined) {
     if (flowWorker?.answer(message)) return
-    // Tool-call answers carry contentItems rather than a decision.
+    if (typeof message.result?.errorMessage === 'string') {
+      notify('warning', {
+        threadId: THREAD,
+        message: `TOOL_ANSWER success=${message.result.success} errorMessage=${message.result.errorMessage}`,
+      })
+      return
+    }
     if (message.result && Array.isArray(message.result.contentItems)) {
       toolAnswers.push(message.result)
       const text = message.result.contentItems
@@ -1583,6 +1623,7 @@ rl.on('line', (line) => {
 
   switch (method) {
     case 'initialize':
+      if (process.env.FAKE_CODEX_BLOCK_INITIALIZE && existsSync(process.env.FAKE_CODEX_BLOCK_INITIALIZE)) return
       send({
         id,
         result: {
@@ -1817,7 +1858,9 @@ rl.on('line', (line) => {
         const marker = join(control, `held-${target.round}.json`)
         if (params.threadId === target.threadId && params.permissions === target.value && !existsSync(marker)) {
           const captured = threadSettings()
-          writeFileSync(marker, JSON.stringify({ pid: process.pid, threadId: params.threadId, value: target.value }))
+          const pendingMarker = `${marker}.${process.pid}.tmp`
+          writeFileSync(pendingMarker, JSON.stringify({ pid: process.pid, threadId: params.threadId, value: target.value }))
+          renameSync(pendingMarker, marker)
           const timer = setInterval(() => {
             if (!existsSync(join(control, `release-${target.round}`))) return
             clearInterval(timer)
@@ -2012,7 +2055,10 @@ rl.on('line', (line) => {
         send({ id, error: { code: -32600, message: 'No such file or directory (os error 2)' } })
         return
       }
-      send({ id, result: { isDirectory, isFile, isSymlink: false, createdAtMs: 1_700_000_000_000, modifiedAtMs: 1_700_000_001_000 } })
+      const generatedSizes = { '/w/large.bin': largeFileBytes, '/w/medium.png': mediumImageBytes }
+      const sizeBytes = params.path in FILES ? Buffer.byteLength(FILES[params.path]) : generatedSizes[params.path] ?? null
+      send({ id, result: { isDirectory, isFile, isSymlink: false, createdAtMs: 1_700_000_000_000, modifiedAtMs: 1_700_000_001_000,
+        ...(since(173) ? { sizeBytes } : {}) } })
       return
     }
 
@@ -2795,7 +2841,7 @@ rl.on('line', (line) => {
         })
         return
       }
-      const background = /^(bg|failbg|endbg)\s+(.+)$/.exec(said)
+      const background = /^(bg|failbg|endbg|crashbg|bgstart|orphanbg)\s+(.+)$/.exec(said)
       if (background) {
         send(response)
         setImmediate(() => {
@@ -2804,7 +2850,8 @@ rl.on('line', (line) => {
             turn: { id: TURN, items: [], itemsView: 'full', status: 'inProgress', error: null, startedAt: nowMs() },
           })
           if (background[1] === 'endbg') backgroundTerminals.delete(background[2])
-          else startBackground(background[2], { fails: background[1] === 'failbg' })
+          else if (background[1] === 'crashbg') crashBackground(background[2])
+          else startBackground(background[2], { fails: background[1] === 'failbg', completesAtStart: background[1] === 'bgstart', unseen: background[1] === 'orphanbg' })
           notify('turn/completed', {
             threadId: THREAD,
             turn: { id: TURN, items: [], itemsView: 'summary', status: 'completed', error: null },
@@ -2848,7 +2895,7 @@ rl.on('line', (line) => {
         notify('thread/started', { thread: thread({ id: THREAD, parentThreadId: parent, preview: 'A sub-agent.' }) })
         playTurn()
       })
-      if (mode === 'dynamic-tools') setImmediate(callDeclaredTool)
+      if (mode === 'dynamic-tools' || mode === 'dynamic-tools-structured') setImmediate(callDeclaredTool)
       if (mode === 'delegated-tools') setImmediate(callDeclaredToolAsChild)
       if (mode === 'delegated-tools-deep') setImmediate(() => callDeclaredToolAsDeepChild(9))
       if (mode === 'delegated-tools-evicted') setImmediate(() => callDeclaredToolAsDeepChild(2001))
@@ -2857,7 +2904,7 @@ rl.on('line', (line) => {
     }
 
     case 'thread/backgroundTerminals/list':
-      send({ id, result: { data: [...backgroundTerminals.values()], nextCursor: null } })
+      send({ id, result: { data: [...backgroundTerminals.values()].map(({ base: _base, ...terminal }) => terminal), nextCursor: null } })
       return
 
     case 'thread/backgroundTerminals/terminate': {

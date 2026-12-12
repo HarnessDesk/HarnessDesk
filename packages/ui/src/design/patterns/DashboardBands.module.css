@@ -2,6 +2,10 @@
 .columns { display: grid; grid-template-columns: 2fr 1fr; gap: var(--hd-space-6); align-items: start; }
 .columns > div { min-width: 0; }
 .accounts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: var(--hd-card-gap); }
+.accounts[data-summary] { grid-template-columns: repeat(auto-fill, minmax(min(100%, calc(4 * var(--hd-space-16))), 1fr)); }
+.accounts[data-summary] .accountHead { flex-wrap: wrap; }
+.accounts[data-summary] .states { flex-wrap: wrap; flex: 1 1 auto; justify-content: flex-end; }
+.accounts[data-summary] article > :last-child { margin-top: auto; }
 .accountHead { display: flex; align-items: center; gap: var(--hd-space-1-5); min-width: 0; }
 .accountHead > [data-slot='text'] { min-width: 0; }
 .mark { display: inline-grid; flex: none; place-items: center; }
@@ -19,18 +23,22 @@
 .figureLabel { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--hd-space-1-5); }
 .inlineFigure { display: inline-flex; align-items: baseline; gap: var(--hd-space-2); }
 .inlineFigure > [data-slot='text'] { white-space: nowrap; }
-.table { min-width: 0; }
+.table { min-width: 0; container-type: inline-size; }
 .table [data-slot='table'] { table-layout: fixed; }
-.table[data-dashboard-table='plans'] { container-type: inline-size; }
 .table[data-dashboard-table='plans'] :is(th,td):nth-child(2) { width: calc(var(--hd-space-18) + var(--hd-space-16) + var(--hd-space-4)); }
 .table[data-dashboard-table='plans'] :is(th,td):nth-child(3) { width: 180px; }
 .table[data-dashboard-table='plans'] :is(th,td):nth-child(4) { width: 136px; }
 .table[data-dashboard-table='plans'] :is(th,td):nth-child(5) { width: 60px; }
-.table[data-dashboard-table='ranked'] th:first-child { width: 50%; }
+.table:is([data-dashboard-table='ranked'], [data-dashboard-table='projects']) th:first-child { width: 50%; }
+/* Full rankings size numeric columns to their headings and readings. The name
+   still truncates inside the space left to it, even for long project paths. */
+.table[data-dashboard-table='ranked']:not([data-compact]) [data-slot='table'] { table-layout: auto; }
+.table[data-dashboard-table='ranked']:not([data-compact]) td:first-child { max-width: 0; }
 .table[data-dashboard-table='ranked'][data-compact] th:first-child { width: 66.666667%; }
 .table[data-dashboard-table='insight'] { width: 100%; max-width: var(--hd-column); }
 .table[data-dashboard-table='insight'] th:first-child { width: 50%; }
-.table[data-dashboard-table='insight'] th:last-child:has(.sr-only) { width: var(--hd-space-12); }
+.table[data-dashboard-table='insight'] th:last-child:has(:global(.sr-only)) { width: var(--hd-space-12); }
+.table [data-plan-description] { display: none; }
 .planName { display: flex; flex-direction: column; min-width: 0; }
 .planReading { display: flex; align-items: center; gap: var(--hd-space-2); min-width: 0; }
 .planReading > :first-child { flex: 1; min-width: 0; }
@@ -42,7 +50,55 @@
 .burn > div:first-child { display: flex; flex: 1 1 calc(3 * var(--hd-space-16)); flex-direction: column; gap: var(--hd-card-gap); }
 .burn > div:last-child { flex: 2 1 calc(6 * var(--hd-space-16)); }
 @media (max-width: 900px) { .columns { grid-template-columns: 1fr; } }
+/* As the pane narrows, give room back to the account before shortening a
+   plan name. The table's own disclosure still owns the reset below 640px. */
+@container (max-width: 800px) {
+  .table[data-dashboard-table='plans'] :is(th,td):nth-child(2) { width: calc(var(--hd-space-16) + var(--hd-space-12)); }
+  .table[data-dashboard-table='plans'] :is(th,td):nth-child(3) { width: 20%; }
+  .table[data-dashboard-table='plans'] :is(th,td):nth-child(4) { width: calc(var(--hd-space-16) + var(--hd-space-8)); }
+  .table[data-dashboard-table='plans'] :is(th,td):nth-child(5) { width: var(--hd-space-12); padding-inline-start: 0; }
+  .planName > :last-child { white-space: normal; overflow-wrap: anywhere; }
+}
+@container (max-width: 480px) {
+  .table[data-dashboard-table='ranked']:not([data-compact]) th { white-space: normal; }
+  .table[data-dashboard-table='plans'] :is(th,td):nth-child(2) { width: calc(var(--hd-space-18) + var(--hd-space-6)); }
+  .table[data-dashboard-table='plans'] :is(th,td):first-child:not([colspan]) { padding-inline-end: var(--hd-space-1-5); }
+  .table[data-dashboard-table='plans'] :is(th,td):nth-child(3) { width: var(--hd-space-18); white-space: normal; }
+  .table[data-dashboard-table='plans'] :is(th,td):nth-child(5) { width: calc(var(--hd-btn-h-sm) + var(--hd-inset-row)); padding-inline-start: 0; }
+  .planName > :first-child { overflow-wrap: anywhere; white-space: normal; }
+  .table[data-dashboard-table='plans'] [data-slot='table-cell-lead'] { width: var(--hd-space-6); height: var(--hd-space-6); }
+  .table[data-dashboard-table='plans'] td:first-child > div { gap: var(--hd-space-1-5); }
+  .planReading { gap: var(--hd-space-1); }
+  .planReading > :last-child { width: auto; }
+}
+
+@container (max-width: 335px) {
+  .table[data-dashboard-table='plans'] :is(th,td):nth-child(3) { width: calc(var(--hd-space-12) + var(--hd-space-2)); }
+}
+
+/* On a narrow pane the figures set their own widths. Only the project or
+   Team name yields. A large real value stays readable in the table viewport. */
+@container (max-width: 560px) {
+  .table[data-dashboard-table='insight'] [data-slot='table'] { table-layout: auto; }
+  .table tr > :is(th, td):not(:first-child, :last-child, [colspan]) { padding-inline: var(--hd-space-1-5); }
+  .table[data-dashboard-table='insight'] tbody td:first-child { max-width: 0; }
+  .table[data-dashboard-table='insight'] th:last-child:has(:global(.sr-only)) { width: var(--hd-space-8); }
+  .table[data-dashboard-table='insight'] tfoot td:first-child { white-space: normal; }
+}
+
+.projectIdentity { display: grid; min-width: 0; }
+.projectIdentity > * { min-width: 0; }
+.projectTokens { display: grid; justify-items: end; gap: var(--hd-space-1); }
+.projectTokens [data-slot='progress'] { width: var(--hd-space-12); max-width: 100%; }
+.table[data-dashboard-table='projects'] td[colspan] { white-space: normal; overflow-wrap: anywhere; }
 @container (max-width: 640px) {
-  .table[data-dashboard-table='plans'] :is(th,td):nth-child(3) { width: 120px; }
-  .table[data-dashboard-table='plans'] :is(th,td):nth-child(5) { width: 52px; }
+  .table .planName > :last-child { display: none; }
+  .table [data-plan-description] { display: block; padding-bottom: var(--hd-space-2); white-space: normal; overflow-wrap: anywhere; }
+  .table .accountHead, .table .states { flex-wrap: wrap; }
+  .table .states { max-width: 100%; }
+  /* A collapsed trailing column leaves the outside gutter to the last visible value. */
+  .table tr > :nth-last-child(1 of :not([data-collapse-below='sm'])) { padding-inline-end: var(--hd-inset-row); }
+  .table[data-dashboard-table='projects'] th:first-child { width: auto; }
+  .table[data-dashboard-table='projects'] :is(th,td):nth-child(2) { width: var(--hd-space-18); }
+  .table[data-dashboard-table='projects'] [data-collapse-below='sm'] > * { display: none; }
 }

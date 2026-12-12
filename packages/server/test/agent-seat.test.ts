@@ -2,7 +2,7 @@ import { readStored } from './fixtures/stored-transcripts.js'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, rmSync } from 'node:fs'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, symlink, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -20,6 +20,7 @@ import {
   runtimeId,
   sessionId,
   turnId,
+  type AgentEntry,
   type AgentEvent,
   type AgentSession,
   type ApprovalDecision,
@@ -27,6 +28,7 @@ import {
   type CommandApproval,
   type ConfigOption,
   type FlowPermission,
+  type FlowPreview,
   type FlowRun,
   type GoalView,
   type FlowSeat,
@@ -847,6 +849,7 @@ const rig = async (
   return {
     ctx,
     source,
+    identity: { path: join(user, 'reviewer', 'AGENT.md'), origin: 'user', digest: digestOf(source) },
     created,
     titles,
     ordered,
@@ -944,6 +947,16 @@ test('nothing seatable refuses, names every candidate, and opens nothing', async
     () => agentMethods['agent/seat'](seen.ctx, { id: 'reviewer', cwd: '/tmp/x' }),
     (error: Error) => /cursor/.test(error.message) && /codex/.test(error.message) && /not installed/.test(error.message),
   )
+  untouched(seen)
+})
+
+test('a selected Agent replaced at the same path cannot open a seat', async () => {
+  const seen = await rig('claude=opus-5/high')
+  const entry = await agentMethods['agent/read'](seen.ctx, { id: 'reviewer' })
+  assert.ok(entry?.digest)
+  const expected = { path: entry.path, origin: entry.origin, digest: entry.digest }
+  await writeFile(entry.path, agentFile('codex=gpt-5.3/xhigh'), 'utf8')
+  await assert.rejects(() => agentMethods['agent/seat'](seen.ctx, { id: entry.id, cwd: seen.root, expected }), /selected Agent definition changed/)
   untouched(seen)
 })
 
@@ -3267,6 +3280,7 @@ test('the dry run says which seat would win here and why not the ones above it, 
   assert.deepEqual(plans, [
     {
       id: 'reviewer',
+      identity: seen.identity,
       from: 'prefer',
       winner: 1,
       blocked: null,
@@ -3318,9 +3332,87 @@ test('no ids is every Agent in force; one that cannot be weighed says why; one n
     ],
   )
   assert.deepEqual(await agentMethods['agent/seat/dry'](seen.ctx, { ids: ['ghost'] }), [
-    { id: 'ghost', from: 'prefer', candidates: [], winner: null, blocked: 'No Agent called “ghost”.', ceiling: null },
+    { id: 'ghost', identity: null, from: 'prefer', candidates: [], winner: null, blocked: 'No Agent called “ghost”.', ceiling: null },
   ])
   untouched(seen)
+})
+
+test('through the host: a dry run identifies the project Agent file used after the listed definition changes', async (t) => {
+  const { client, harness, work, seats } = await desk(t)
+  await writeProjectReviewer(work, 'seatfake=big')
+  const roster = await client.call('agent/list', { project: work }) as AgentEntry[]
+  const listed = roster.find(entry => entry.id === 'reviewer')
+  assert.ok(listed?.digest)
+
+  await writeProjectReviewer(work, 'seatfake=small')
+  const [plan] = await client.call('agent/seat/dry', { project: work, ids: ['reviewer'] }) as SeatPlan[]
+  const changed = digestOf(agentFile('seatfake=small'))
+  assert.notEqual(changed, listed.digest)
+  assert.equal(plan?.winner, 0)
+  assert.equal(plan.candidates[plan.winner]?.seat.model, 'small')
+  assert.deepEqual(plan.identity, { path: listed.path, origin: 'project', digest: changed })
+
+  // Identical bytes may begin winning from a different tier after the project file is removed.
+  await writeReviewer(harness.stateDir, 'seatfake=small')
+  await unlink(listed.path)
+  const [user] = await client.call('agent/seat/dry', { project: work, ids: ['reviewer'] }) as SeatPlan[]
+  assert.deepEqual(user?.identity, { path: join(harness.stateDir, 'agents', 'reviewer', 'AGENT.md'), origin: 'user', digest: changed })
+
+  const invalid = '---\npermission: unknown\n---\nReview.\n'
+  await writeFile(listed.path, invalid)
+  const [broken] = await client.call('agent/seat/dry', { project: work, ids: ['reviewer'] }) as SeatPlan[]
+  assert.ok(broken?.blocked)
+  assert.deepEqual(broken.identity, { path: listed.path, origin: 'project', digest: digestOf(invalid) })
+  await unlink(listed.path)
+  await mkdir(listed.path)
+  const [unread] = await client.call('agent/seat/dry', { project: work, ids: ['reviewer'] }) as SeatPlan[]
+  assert.ok(unread?.blocked)
+  assert.deepEqual(unread.identity, { path: listed.path, origin: 'project', digest: null })
+  assert.equal(seats.opened.length, 0)
+})
+
+test('through the host: a flow preview weighs the same project definition its role was compiled with', async (t) => {
+  const { client, seats, work } = await desk(t)
+  await writeProjectReviewer(work, 'seatfake=big')
+  const firstDigest = digestOf(agentFile('seatfake=big'))
+  const list = Agents.prototype.list
+  let replaced = false
+  t.mock.method(Agents.prototype, 'list', async function (this: Agents, project?: string) {
+    const roster = await list.call(this, project)
+    if (!replaced && roster.some(entry => entry.id === 'reviewer' && entry.digest === firstDigest)) {
+      replaced = true
+      await writeProjectReviewer(work, 'seatfake=small')
+    }
+    return roster
+  })
+  const source = `version: 2
+name: Review
+roles:
+  review: { kind: agent, uses: reviewer }
+seed: { role: review, title: Review }
+`
+  const preview = await client.call('flow/preview', { root: work, source }) as FlowPreview
+  assert.ok(replaced)
+  assert.equal(preview.compiled.bindings[0]?.digest, firstDigest)
+  const plan = preview.seats[0]?.plan
+  assert.equal(plan?.winner, 0)
+  assert.equal(plan.candidates[plan.winner]?.seat.model, 'big')
+  assert.equal(plan.identity?.digest, firstDigest)
+  assert.equal(seats.opened.length, 0)
+})
+
+test('through the host: a dry run distinguishes an unread project Agent directory from a missing id', async (t) => {
+  const { client, work } = await desk(t)
+  const path = join(work, PROJECT_AGENT_DIR)
+  await mkdir(join(work, '.harnessdesk'), { recursive: true })
+  await symlink(tempDir('hd-agent-unread-'), path, 'dir')
+  const plans = await client.call('agent/seat/dry', { project: work, ids: [PROJECT_AGENT_DIR, 'ghost'] }) as SeatPlan[]
+  const listed = (await client.call('agent/list', { project: work }) as AgentEntry[]).find(entry => entry.id === PROJECT_AGENT_DIR)
+  assert.ok(listed)
+  assert.ok(plans[0]?.blocked)
+  assert.deepEqual(plans[0].identity, { path: listed.path, origin: 'project', digest: null })
+  assert.ok(plans[1]?.blocked)
+  assert.equal(plans[1].identity, null)
 })
 
 test('through the host: a dry run opens nothing, and says each seat in the words the desk uses', async (t) => {
@@ -3597,7 +3689,7 @@ test('an entry this machine cannot read refuses the seating — never the prefer
   untouched(seen)
   const [plan] = await agentMethods['agent/seat/dry'](seen.ctx, { ids: ['reviewer'] })
   const { own, ...rest } = plan!
-  assert.deepEqual(rest, { id: 'reviewer', from: 'machine', candidates: [], winner: null, blocked: why, ceiling: null })
+  assert.deepEqual(rest, { id: 'reviewer', identity: seen.identity, from: 'machine', candidates: [], winner: null, blocked: why, ceiling: null })
   // The list it replaced here is still weighed, for the Agent's page.
   assert.deepEqual(own?.map((one) => one.label), ['claude · opus-5'])
 })
@@ -3884,7 +3976,7 @@ test('a seating.json that cannot be read at all refuses the seating in one sente
   untouched(seen)
   const [plan] = await agentMethods['agent/seat/dry'](seen.ctx, { ids: ['reviewer'] })
   const { own, ...rest } = plan!
-  assert.deepEqual(rest, { id: 'reviewer', from: 'machine', candidates: [], winner: null, blocked: why, ceiling: null })
+  assert.deepEqual(rest, { id: 'reviewer', identity: seen.identity, from: 'machine', candidates: [], winner: null, blocked: why, ceiling: null })
   // A whole-file problem still leaves this Agent's own prefer weighed, exactly
   // as one entry that alone cannot be read does — nobody can tell whether the
   // file would have replaced it, so it is treated as if it would.

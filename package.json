@@ -82,6 +82,7 @@
   },
   "pnpm": {
     "overrides": {
+      "@agentclientprotocol/claude-agent-acp@0.114.0>@anthropic-ai/claude-agent-sdk": "0.3.334",
       "minimatch@>=10.0.0 <10.2.3": "^10.2.6",
       "fast-uri@>=3.0.0 <3.1.9": "^3.1.9",
       "qs@>=6.14.2 <6.16.0": "^6.16.0",
@@ -98,10 +99,10 @@
       "brace-expansion@>=1.0.0 <1.1.21": "^1.1.21",
       "brace-expansion@>=2.0.0 <2.1.7": "^2.1.7",
       "brace-expansion@>=5.0.0 <5.0.12": "^5.0.12",
-      "zod@>=4.0.0 <4.6.6": "4.6.6",
-      "@agentclientprotocol/claude-agent-acp>@anthropic-ai/claude-agent-sdk": "0.3.332"
+      "zod@>=4.0.0 <4.6.6": "4.6.6"
     },
     "patchedDependencies": {
+      "@agentclientprotocol/claude-agent-acp@0.114.0": "patches/claude-agent-acp-0.114.0.patch",
       "@replit/codemirror-minimap@0.5.2": "patches/codemirror-minimap-0.5.2.patch"
     }
   }

@@ -192,6 +192,96 @@ describe('the Dashboard first body row lists views', () => {
     expect(host.textContent).toContain('Low Agent is running low.')
     const card = [...host.querySelectorAll('article')].find(node => node.textContent?.includes('Low Agent'))
     expect(card?.textContent).toContain('Short')
+    expect([...card!.querySelectorAll('[title]')].find(node => node.textContent === 'Short')?.getAttribute('title')).toBe('At the rate it is going, a limit runs out before it resets. Slow down, or move work to another account, to keep going until then.')
+  })
+
+  it('says it is reading transcripts on a first scan, then shows the figures by itself when the scan ends', async () => {
+    const store = makeStore()
+    const empty = { days: 30, currency: 'USD', totalCost: 0, totalTokens: 0, provenance: 'listPrice',
+      coverage: { priced: 0, unpriced: 0, unmetered: 0, estimated: 0, daysCovered: 0, daysRequested: 30 },
+      rows: [], daily: [], scannedAt: null }
+    const read = { ...empty, totalCost: 1314, totalTokens: 2_500_000, coverage: { ...empty.coverage, priced: 1, daysCovered: 30 },
+      scannedAt: Date.now() }
+    let snapshot = { ...store.getSnapshot(), scan: { running: true, filesDone: 0, filesTotal: 0, bytesDone: 0, bytesTotal: 0,
+      startedAt: Date.now(), finishedAt: null, error: null } } as AppSnapshot
+    const listeners = new Set<() => void>()
+    store.getSnapshot = () => snapshot
+    store.subscribe = listener => { listeners.add(listener); return () => listeners.delete(listener) }
+    store.ledger = vi.fn(async () => (snapshot.scan?.finishedAt ? read : empty) as never)
+    await render('overview', store)
+    expect(host.textContent).toContain('Reading transcripts for the first time…')
+    expect(host.textContent).not.toContain('$0')
+    await act(async () => {
+      snapshot = { ...snapshot, scan: { ...snapshot.scan!, running: false, finishedAt: Date.now() } }
+      listeners.forEach(listener => listener())
+    })
+    await act(async () => { await Promise.resolve() })
+    expect(host.textContent).not.toMatch(/Reading transcripts( for the first time)?…/)
+    expect(host.textContent).toContain('$1,314')
+  })
+
+  it('asks again on each of the store’s scan ticks, not on each file, and holds the totals while still counting', async () => {
+    const store = makeStore()
+    const empty = { days: 30, currency: 'USD', totalCost: 0, totalTokens: 0, provenance: 'listPrice',
+      coverage: { priced: 0, unpriced: 0, unmetered: 0, estimated: 0, daysCovered: 0, daysRequested: 30 },
+      rows: [], daily: [], scannedAt: null }
+    // What the store holds after the newest transcripts: real rows, no finished scan behind them yet.
+    const partial = { ...empty, totalCost: 210, totalTokens: 400_000, coverage: { ...empty.coverage, priced: 1, daysCovered: 30 },
+      daily: [{ day: Date.now(), runtime: 'good', cost: 210, tokens: 400_000 }] }
+    let snapshot = { ...store.getSnapshot(), scanRefresh: 0, scan: { running: true, filesDone: 0, filesTotal: 7115, bytesDone: 0, bytesTotal: 0,
+      startedAt: Date.now(), finishedAt: null, error: null } } as AppSnapshot
+    const listeners = new Set<() => void>()
+    const progress = async (filesDone: number, tick = false) => {
+      await act(async () => {
+        snapshot = { ...snapshot, scanRefresh: snapshot.scanRefresh + (tick ? 1 : 0), scan: { ...snapshot.scan!, filesDone } }
+        listeners.forEach(listener => listener())
+      })
+      await act(async () => { await Promise.resolve() })
+    }
+    store.getSnapshot = () => snapshot
+    store.subscribe = listener => { listeners.add(listener); return () => listeners.delete(listener) }
+    store.ledger = vi.fn(async () => ((snapshot.scan?.filesDone ?? 0) > 0 ? partial : empty) as never)
+    await render('overview', store)
+    expect(host.textContent).toContain('Reading transcripts for the first time…')
+    // Twenty files of seven thousand: the store ticks at the first count, and the figures follow.
+    const asked = vi.mocked(store.ledger).mock.calls.length
+    await progress(20, true)
+    expect(vi.mocked(store.ledger).mock.calls.length).toBeGreaterThan(asked)
+    // A sum of twenty files is not the total: the headline counts.
+    expect(host.textContent).not.toContain('$210')
+    expect(host.textContent).toContain('Counting…')
+    expect(host.textContent).toContain('20 of 7,115 files read')
+    // Said once: the headline counts, the line under it is only the progress (blind test round 24).
+    expect(host.textContent).not.toContain('Still counting ·')
+    expect(host.textContent).toMatch(/all agent use on this Mac/i)
+    expect(host.textContent).not.toMatch(/Reading transcripts( for the first time)?…/)
+
+    // Progress between ticks asks nothing new; the next tick does. Until that
+    // answer lands the last one stays on screen: the figures never blank back
+    // to a dash between two totals.
+    const waiting: ((value: unknown) => void)[] = []
+    const later = { ...partial, totalCost: 480, daily: [{ ...partial.daily[0]!, cost: 480 }] }
+    const before = vi.mocked(store.ledger).mock.calls.length
+    vi.mocked(store.ledger).mockImplementation(() => new Promise(resolve => { waiting.push(resolve) }) as never)
+    await progress(40)
+    expect(vi.mocked(store.ledger).mock.calls.length).toBe(before)
+    expect(host.textContent).toContain('40 of 7,115 files read')
+    await progress(60, true)
+    expect(vi.mocked(store.ledger).mock.calls.length).toBeGreaterThan(before)
+    expect(host.textContent).toContain('Counting…')
+    await act(async () => { waiting.forEach(land => land(later)); await Promise.resolve() })
+    expect(host.textContent).not.toContain('$480')
+    expect(host.textContent).toContain('60 of 7,115 files read')
+
+    // The read finishes: now the sum is the total, and it shows.
+    vi.mocked(store.ledger).mockImplementation(async () => ({ ...later, scannedAt: Date.now() }) as never)
+    await act(async () => {
+      snapshot = { ...snapshot, scanRefresh: snapshot.scanRefresh + 1, scan: { ...snapshot.scan!, running: false, filesDone: 7115, finishedAt: Date.now() } }
+      listeners.forEach(listener => listener())
+    })
+    await act(async () => { await Promise.resolve() })
+    await vi.waitFor(() => expect(host.textContent).toContain('$480'))
+    expect(host.textContent).not.toContain('Counting…')
   })
 
   it('shows an unverified read when the Host has no clock capability', async () => {
@@ -201,6 +291,12 @@ describe('the Dashboard first body row lists views', () => {
     await render('overview', store)
     expect(document.body.textContent).toContain('Read time unverified')
     expect(document.body.textContent).toContain('Not current')
+    // Each word explains itself on hover, and the page says once whose history it counts.
+    const notCurrent = [...host.querySelectorAll('[title]')].find(node => node.textContent === 'Not current')
+    expect(notCurrent?.getAttribute('title')).toContain('last figures the agent reported')
+    expect([...host.querySelectorAll('[title]')].some(node => node.textContent === 'Last known figures — it may have used more since'
+      && node.getAttribute('title')?.includes('Refresh asks again'))).toBe(true)
+    expect(host.textContent?.split('whole history on this Mac, not only work done in HarnessDesk').length).toBe(2)
     expect(host.textContent).not.toContain('Low Agent is running low.')
     expect(railButton('Plans').textContent).not.toContain('1 low')
   })
@@ -244,7 +340,7 @@ describe('the Dashboard first body row lists views', () => {
 
 describe('the header’s account scope', () => {
   const openScopeMenu = async (): Promise<void> => {
-    const trigger = document.querySelector<HTMLButtonElement>('[title="Scope the dashboard to one account"]')!
+    const trigger = document.querySelector<HTMLButtonElement>('[title="Scope the dashboard to one runtime"]')!
     await act(async () => trigger.click())
   }
 
@@ -258,7 +354,7 @@ describe('the header’s account scope', () => {
   }
 
   const scopeTrigger = (): HTMLButtonElement =>
-    document.querySelector<HTMLButtonElement>('[title="Scope the dashboard to one account"]')!
+    document.querySelector<HTMLButtonElement>('[title="Scope the dashboard to one runtime"]')!
 
   it('takes the read note from the selected account rather than an older account outside its scope', async () => {
     const startedAt = performance.timeOrigin
@@ -268,7 +364,8 @@ describe('the header’s account scope', () => {
       fetchedAt: report.runtime === low.id ? startedAt - 3_600_000 : startedAt + 60_000,
     })) })
     await render('overview', store)
-    expect(document.body.textContent).toContain('Read 1h ago')
+    // All runtimes: the newest reading, and the older one named with its own age, as its card has it.
+    expect(document.body.textContent).toContain('Read 2m ago · Low Agent 1h ago')
     await chooseAccount('Good Agent')
     expect(document.body.textContent).toContain('Read 2m ago')
     expect(document.body.textContent).not.toContain('Read 1h ago')
@@ -295,66 +392,38 @@ describe('the header’s account scope', () => {
   })
 })
 
-/**
- * "When it ran" is one query and one pair of toggles, owned by `Usage.tsx`
- * and shared by Overview and Activity (review of #1057, item 4) — and,
- * on Overview, it reads the same scope as every other band (item 3).
- */
-describe('the heatmap band', () => {
-  const renderWithStore = async (initial: DashboardView = 'overview'): Promise<AppStore> => {
-    const store = makeStore()
-    await act(async () =>
-      root.render(
-        <StoreProvider store={store}>
-          <Harness initial={initial} />
-        </StoreProvider>,
-      ),
-    )
-    return store
-  }
-
-  const isPressed = (label: string): boolean => {
-    const select = document.querySelector<HTMLSelectElement>('select[aria-label="Show by"]')
-    return select?.selectedOptions[0]?.textContent === label
-  }
-
-  it('follows the scope on Overview, the way every other band does', async () => {
-    const store = await renderWithStore('overview')
-    const ledgerMock = store.ledger as unknown as ReturnType<typeof vi.fn>
-    ledgerMock.mockClear()
-    const trigger = document.querySelector<HTMLButtonElement>('[title="Scope the dashboard to one account"]')!
-    await act(async () => trigger.click())
-    const row = [...document.querySelectorAll('[role="menuitemradio"]')].find((node) => node.textContent?.includes('Low Agent'))
-    expect(row, 'no scope row for "Low Agent"').toBeDefined()
-    await act(async () => (row as HTMLElement).click())
-    // The year query — `days: 365` — is the one "When it ran" makes; it has
-    // to carry the newly-chosen runtime the way the money band's own query
-    // already does.
-    expect(
-      ledgerMock.mock.calls.some((call: unknown[]) => {
-        const query = call[0] as { days?: number; runtime?: RuntimeId }
-        return query.days === 365 && query.runtime === low.id
-      }),
-    ).toBe(true)
+describe('Dashboard drill-downs and deferred reads', () => {
+  it('opens the selected account directly in Plans', async () => {
+    await render()
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="View plan details for Good Agent"]')!.click())
+    expect(host.querySelector('button[aria-label="Details for Good Agent"]')?.getAttribute('aria-expanded')).toBe('true')
+    expect(host.querySelector('button[aria-label="Details for Low Agent"]')?.getAttribute('aria-expanded')).toBe('false')
   })
 
-  it('makes no new ledger request when switching Overview → Activity → Overview, and keeps its toggles', async () => {
-    const store = await renderWithStore('overview')
-    const ledgerMock = store.ledger as unknown as ReturnType<typeof vi.fn>
-    expect(isPressed('Last 12 months')).toBe(true)
-
-    const byAgent = document.querySelector<HTMLSelectElement>('select[aria-label="Show by"]')!
-    await act(async () => { byAgent.value = 'agent'; byAgent.dispatchEvent(new Event('change', {bubbles:true})) })
-    expect(isPressed('By runtime')).toBe(true)
-
-    const callsAfterToggle = ledgerMock.mock.calls.length
-    await act(async () => railButton('Activity').click())
-    expect(document.body.textContent).toContain('When it ran')
-    // Still on "By agent" — the toggle is shared state, not reset by the switch.
-    expect(isPressed('By runtime')).toBe(true)
-
+  it('only reads the scoped calendar when Activity opens and retains its selection', async () => {
+    const store = makeStore()
+    const ledger = vi.mocked(store.ledger)
+    ledger.mockImplementation(async ({ days }) => ({
+      days, currency: 'USD', totalCost: null, totalTokens: 0, provenance: 'unknown',
+      coverage: { priced: 0, unpriced: 0, unmetered: 0, estimated: 0, daysCovered: 0, daysRequested: days },
+      rows: [], daily: [], scannedAt: null,
+    }))
+    await render('plans', store)
+    expect(ledger).not.toHaveBeenCalled()
+    const scope = document.querySelector<HTMLButtonElement>('[title="Scope the dashboard to one runtime"]')!
+    await act(async () => scope.click())
+    const agent = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(node => node.textContent?.includes('Low Agent'))!
+    await act(async () => agent.click())
     await act(async () => railButton('Overview').click())
-    expect(isPressed('By runtime')).toBe(true)
-    expect(ledgerMock.mock.calls.length).toBe(callsAfterToggle)
+    expect(ledger.mock.calls.map(([query]) => query.days)).toEqual([30, 60])
+    await act(async () => railButton('Activity').click())
+    expect(ledger).toHaveBeenLastCalledWith({ days: 365, groupBy: 'runtime', runtime: low.id })
+    const select = () => document.querySelector<HTMLSelectElement>('select[aria-label="Show by"]')!
+    expect(select().value).toBe('recent')
+    await act(async () => { select().value = 'agent'; select().dispatchEvent(new Event('change', { bubbles: true })) })
+    await act(async () => railButton('Overview').click())
+    await act(async () => railButton('Activity').click())
+    expect(select().value).toBe('agent')
+    expect(ledger).toHaveBeenCalledTimes(3)
   })
 })

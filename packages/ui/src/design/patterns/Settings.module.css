@@ -1538,6 +1538,28 @@ pre.mono:not([data-block])[data-wrap] {
     flex-basis: 100%;
   }
 
+  /* Keep one identity column beside both the copy and its wrapped controls. */
+  .rowRecord:has(.rowFace) {
+    display: grid;
+    grid-template-columns: var(--hd-table-face) minmax(0, 1fr);
+    column-gap: var(--hd-table-lead-gap);
+  }
+
+  .rowRecord > .rowFace {
+    grid-column: 1;
+    grid-row: 1;
+    margin-inline-end: 0;
+  }
+
+  .rowRecord:has(> :is(.rowEnd, .rowCtl)) > .rowFace {
+    grid-row: 1 / span 2;
+  }
+
+  .rowRecord:has(.rowFace) > :is(.rowText, .rowEnd, .rowCtl) {
+    grid-column: 2;
+    min-width: 0;
+  }
+
   .rowRecord .rowEnd {
     flex: 1 1 100%;
     justify-content: space-between;

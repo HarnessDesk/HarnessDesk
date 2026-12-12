@@ -86,6 +86,24 @@ const until = async (predicate: () => boolean, timeoutMs = 10_000): Promise<void
   }
 }
 
+test('a plugin runtime that disappears before spawn leaves the host usable', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'hd-disappeared-plugin-runtime-'))
+  const plugin = new PluginHostProcess({
+    plugin: {
+      id: 'fixture', directory,
+      identity: { id: 'fixture', name: 'Fixture', source: { kind: 'local', path: directory } },
+      permissions: mergePermissions({}),
+    },
+    confinement: async () => ({
+      runtime: { binary: join(directory, 'missing-node'), version: process.versions.node, electron: false, label: 'fixture' },
+    }),
+  })
+  t.after(async () => { await plugin.dispose(); await rm(directory, { recursive: true, force: true }) })
+  await assert.rejects(plugin.ensure(), /ENOENT/)
+  assert.equal(plugin.alive, false)
+  assert.match(plugin.problem ?? '', /ENOENT/)
+})
+
 const textOf = (result: unknown): string => {
   assert.equal((result as { ok: boolean }).ok, true, JSON.stringify(result))
   const match = /\{[^{}]*"pid"[^{}]*\}/.exec(JSON.stringify(result).replace(/\\"/g, '"'))

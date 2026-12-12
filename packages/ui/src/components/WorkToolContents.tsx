@@ -10,6 +10,7 @@ import { changesRoot } from '../state/layout'
 import { DiffView } from '../editor'
 import { teamSeats, hasConversation } from '../lib/team-seats'
 import { goalRunOf } from '../lib/goal-run'
+import { useChangesReveal } from '../lib/changes-reveal'
 import { sanitizeText } from '../lib/sanitize'
 
 const TeamChanges = ({ room }: { room: string }) => {
@@ -43,6 +44,22 @@ const TeamChanges = ({ room }: { room: string }) => {
 export const WorkChangesView = () => {
   const pane = usePane(), mount = useMount(), snapshot = useSnapshot()
   const [view, setView] = useState('changes')
+  const [turnReveal, setTurnReveal] = useState(0)
+  const key = pane?.sessionKey
+  // A turn's Review lands on Changes even when this tool was left on History.
+  const review = useChangesReveal(key)
+  useEffect(() => { if (review) setView('changes') }, [review])
+  useEffect(() => {
+    // An existing tool may still be showing History or a filtered file list.
+    // A newly opened tool already starts on the unfiltered Changes view.
+    const reveal = (event: Event) => {
+      if (!key || (event as CustomEvent<SessionKey>).detail !== key) return
+      setView('changes')
+      setTurnReveal(sequence => sequence + 1)
+    }
+    window.addEventListener('harnessdesk:latest-turn-changes', reveal)
+    return () => window.removeEventListener('harnessdesk:latest-turn-changes', reveal)
+  }, [key])
   // Pointed at a folder — History's repository (#2442) — it shows that
   // folder's changes, never the Team's.
   const pinned = changesRoot(mount?.view)
@@ -54,7 +71,7 @@ export const WorkChangesView = () => {
       <TabsTrigger value="changes">Changes</TabsTrigger><TabsTrigger value="history" disabled={!root}>History</TabsTrigger>
     </TabsList></Tabs></ToolBodyControls>
     {view === 'history' && root ? <MountProvider scope={{ area: mount?.area ?? 'right', id: mount?.id ?? pane?.paneId ?? 'changes-history', view: { kind: 'git', root }, fixed: true }}><GitPane /></MountProvider>
-      : room ? <TeamChanges room={room} /> : <ToolBody><ToolBodySections><ToolSection label="Changes"><ChangesView /></ToolSection></ToolBodySections></ToolBody>}
+      : room ? <TeamChanges room={room} /> : <ToolBody><ToolBodySections><ToolSection label="Changes"><ChangesView turnReveal={turnReveal} /></ToolSection></ToolBodySections></ToolBody>}
   </FixedPanelBody>
 }
 export const WorkActivityView = () => {

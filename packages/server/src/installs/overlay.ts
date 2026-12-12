@@ -30,7 +30,7 @@ export const knowledgeOverlay = (
     /** Where a changed vendor format is reported; see `AntigravityStoreOptions.warn`. */
     readonly warn?: (message: string, details?: unknown) => void
   } = {},
-): Pick<AcpAgentConfig, 'name' | 'coAuthor' | 'resolveIdentity' | 'resolveIdentityStatus' | 'identityIsStatus' | 'resolveProvider' | 'usageRecord' | 'account' | 'sharedSessionProcess' | 'secrets' | 'authMethodNotes' | 'authMethodDescriptions'> => {
+): Pick<AcpAgentConfig, 'name' | 'coAuthor' | 'resolveIdentity' | 'resolveIdentityStatus' | 'identityIsStatus' | 'resolveProvider' | 'usageRecord' | 'account' | 'accountDependsOnLaunch' | 'sharedSessionProcess' | 'secrets' | 'authMethodNotes' | 'authMethodDescriptions'> => {
   const env = options.env ?? { ...process.env, ...agent.env }
   const measuredKeys = agent.secrets ? [] : (known?.auth?.secrets ?? []).filter((secret) => secret.acpMethod !== undefined)
   const resolveIdentity = identityReaderFor(known, {
@@ -65,6 +65,7 @@ export const knowledgeOverlay = (
     ...(resolveProvider ? { resolveProvider } : {}),
     ...(usageRecord ? { usageRecord } : {}),
     ...(account ? { account } : {}),
+    ...(known?.id === 'cursor' || known?.id === 'grok-build' ? { accountDependsOnLaunch: true } : {}),
     ...(measuredKeys.length > 0 ? { secrets: measuredKeys } : {}),
     ...(known?.auth?.acpMethodNotes ? { authMethodNotes: known.auth.acpMethodNotes } : {}),
     ...(known?.auth?.acpMethodDescriptions ? { authMethodDescriptions: known.auth.acpMethodDescriptions } : {}),

@@ -112,6 +112,26 @@ const mount = async (over: Partial<AppSnapshot>, on = 'codex', onClose: () => vo
   return store
 }
 
+it('finds a registry offer by its installed alias and shows its mark in the rail and detail', async () => {
+  await mount({}, 'grok-build', undefined, {
+    acpRegistry: async () => ({ fetchedAt: 1, agents: [
+      { id: 'grok-build', name: 'Grok Build', brand: 'cursor', catalogAliases: ['cursor'], run: 'binary', version: '1', available: true, registered: false },
+      { id: 'else', name: 'Another runtime', run: 'binary', version: '1', available: true, registered: false },
+    ] }),
+  })
+  const rail = document.querySelector('[aria-label="From the ACP registry"]')!
+  const search = rail.querySelector<HTMLInputElement>('input')!
+  expect(search).not.toBeNull()
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'Cursor')
+    search.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  expect(rail.textContent).toContain('Grok Build')
+  expect(rail.textContent).not.toContain('Another runtime')
+  expect(rail.querySelector('.brand-cursor')).not.toBeNull()
+  expect(document.querySelectorAll('.brand-cursor')).toHaveLength(2)
+})
+
 it('clears the rail’s stated-limit mark at reset without a snapshot update', async () => {
   vi.useFakeTimers()
   const now = Date.now()

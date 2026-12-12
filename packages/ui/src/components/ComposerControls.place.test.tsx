@@ -89,7 +89,7 @@ it('defaults a project draft to its own worktree and makes Local an explicit cho
   rig()
 
   expect(trigger()?.textContent).toContain('New worktree')
-  expect(trigger()?.title).toBe('Starts in a new worktree on its own branch, made when you send')
+  expect(trigger()?.title).toBe('Starts in a fresh worktree on its own branch, made when you send; each session gets its own. To work in the folder itself, choose Local.')
 
   open()
   const popup = document.querySelector('[data-popup-kind="wide-menu"]')!
@@ -109,6 +109,19 @@ it('shows the selected project folder beside the folder icon', () => {
   const glyphs = [...trigger()!.querySelectorAll('svg')]
   expect(glyphs.length).toBeGreaterThan(0)
   expect(glyphs.every(glyph => Number(glyph.getAttribute('width')) >= 12)).toBe(true)
+})
+
+it('calls the open folder Local beside the folder chip, rather than saying its name twice', () => {
+  rig({
+    workspace: { ...MAIN, path: '/work/storefront', name: 'storefront' },
+    draftPlace: { kind: 'existing', path: '/work/storefront', branch: 'main' },
+  }, true)
+
+  expect(trigger()?.textContent).toContain('Local')
+  expect(trigger()?.textContent).not.toContain('storefront')
+  expect(trigger()?.title).toBe('Starts in storefront, on main — works in the project folder itself (no copy)')
+  open()
+  expect(row('Local')?.getAttribute('title')).toMatch(/^Works in the project folder itself \(no copy\) — /)
 })
 
 it('names the carried source folder when a handoff intentionally continues there', () => {
@@ -187,6 +200,46 @@ it('points an armed draft back at the open folder', () => {
   click(row('Local')!)
 
   expect(store.startDraftIn).toHaveBeenCalledWith(null)
+})
+
+it('hands the keyboard back to the message once a place is picked, so Enter sends', async () => {
+  const snapshot = { ...emptySnapshot(), status: 'open', workspace: MAIN, workspaces: [MAIN] } as AppSnapshot
+  const store = {
+    subscribe: () => () => {},
+    refreshWorkspaceGit: vi.fn(async () => {}),
+    getSnapshot: () => snapshot,
+    startDraftIn: vi.fn(),
+    loadWorktrees: vi.fn(async () => {}),
+  } as unknown as AppStore
+  act(() => {
+    root.render(
+      <StoreProvider store={store}>
+        <div data-slot="composer">
+          <textarea data-slot="composer-text" aria-label="Message" />
+          <PlaceControl />
+        </div>
+      </StoreProvider>,
+    )
+  })
+  const text = document.querySelector<HTMLTextAreaElement>('[data-slot="composer-text"]')!
+
+  act(() => trigger()!.focus())
+  open()
+  // A pointer on a menu row highlights it, and the highlighted row holds focus.
+  act(() => row('Local')!.focus())
+  click(row('Local')!)
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)) })
+
+  expect(store.startDraftIn).toHaveBeenCalledWith(null)
+  expect(document.activeElement).toBe(text)
+
+  // Escape is leaving the menu, not choosing: focus stays with the trigger.
+  act(() => trigger()!.focus())
+  open()
+  act(() => { document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)) })
+  expect(document.activeElement).not.toBe(text)
+  expect(document.activeElement).toBe(trigger())
 })
 
 it("offers HarnessDesk's own worktrees of this project to start in", () => {
@@ -327,7 +380,7 @@ it('calls the main checkout by its own name when it is on a detached HEAD', () =
   expect(trigger()?.textContent).not.toContain('Worktree')
   // The control on the half that was already right: the hover sentence drops
   // its branch clause rather than inventing one, before and after the fix.
-  expect(trigger()?.title).toBe('Starts in the main checkout')
+  expect(trigger()?.title).toBe('Starts in the main checkout — works in the project folder itself (no copy)')
 })
 
 it('still calls a worktree on a detached HEAD a worktree', () => {
@@ -558,7 +611,7 @@ it.each(['the folder picker', 'the Work in menu'])('lets Choose folder… in %s 
   // says where the message goes, and nothing still points at the hand-off's.
   expect(folderTrigger()?.title).toBe(PICKED.path)
   expect(folderTrigger()?.textContent).toContain('picked-project')
-  expect(trigger()?.title).toBe('Starts in picked-project, on main')
+  expect(trigger()?.title).toBe('Starts in picked-project, on main — works in the project folder itself (no copy)')
   expect(store.getSnapshot().draftPlace).toMatchObject({ kind: 'existing', path: PICKED.path })
 
   // And the conversation is made where the label says, not where the packet
@@ -577,5 +630,5 @@ it('leaves the new folder’s own default alone when no hand-off is carried', as
   // Nothing outranked the workspace, so nothing is pinned: the draft still
   // starts in a worktree of its own, as it does for any folder.
   expect(store.getSnapshot().draftPlace).toBeNull()
-  expect(trigger()?.title).toBe('Starts in a new worktree on its own branch, made when you send')
+  expect(trigger()?.title).toBe('Starts in a fresh worktree on its own branch, made when you send; each session gets its own. To work in the folder itself, choose Local.')
 })

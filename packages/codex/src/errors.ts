@@ -15,6 +15,8 @@ export type CodexErrorCode =
   | 'spawnFailed'
   | 'notRunning'
   | 'crashed'
+  /** The child was retired because it did not complete its startup handshake. */
+  | 'initializeTimeout'
   | 'timeout'
   | 'cancelled'
   | 'protocol'

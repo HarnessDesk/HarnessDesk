@@ -1,3 +1,4 @@
+import { leadSceneProjection } from './lead-fixture'
 import { createLeadFixtureStore } from './frames-lead'
 import { installSkillPageFixture } from './skill-page-fixture'
 import { README_RUNTIME_NAMES } from './readme-names'
@@ -22,7 +23,7 @@ import { sidebarGeometryFixture } from './sidebar-geometry-fixture'
 import { runTeamStore, equivalentRunFixture, type RunScene } from './run-view-fixture'
 import { sidebarStructureFixture } from './sidebar-structure-fixture'
 import { useEffect, useMemo, useState } from 'react'
-import { approvalId, contributionId, pluginInstanceId, GLOBAL_SCOPE, itemId, runtimeId, sessionKey, turnId, type AcpRegistryAgentInfo, type CapabilityContribution, type UiContribution, type UiBlock, type AgentItem, type BackgroundTask, type ConfigOption, type HostMethodName, type RuntimeId } from '@harnessdesk/protocol'
+import { approvalId, contributionId, pluginInstanceId, GLOBAL_SCOPE, itemId, runtimeId, sessionKey, turnId, type AcpRegistryAgentInfo, type CapabilityContribution, type UiContribution, type UiBlock, type AgentItem, type BackgroundTask, type ConfigOption, type HostMethodName, type LedgerReport, type Turn, type RuntimeId } from '@harnessdesk/protocol'
 import { installPanelComponent } from '../slots/PanelBlocks'
 
 installPanelComponent()
@@ -45,6 +46,8 @@ import { useTheme } from '../state/theme'
 import { emptyWorkbench } from '../state/workbench'
 import { PREVIEW_SESSION_KEY, previewStore } from './harness'
 import { teamRecordStore } from './frames-team-record'
+import { teamStartStore } from './frames-team-start'
+import { TEAM_START_SOURCES } from './team-start-fixture'
 import { overviewTeamStore } from './team-overview-fixture'
 import { teamsPageStore } from './teams-page-fixture'
 import { usagePreviewStore } from './usage-fixture'
@@ -258,7 +261,7 @@ export const FrameWall = () => {
     if (destination === 'agent') { routeQuery.set('frame-wall','agents'); routeQuery.set('frame-detail','agent') }
     if (destination.startsWith('settings') && destination !== 'settings') { routeQuery.set('frame-wall','settings'); routeQuery.set('frame-section',sectionFor(destination)) }
     const initial = framePageRoute(routeQuery, {...ids,agent:'code-reviewer'})
-    const next = destination==='dashboard' && initial?.kind==='dashboard' ? dashboardDestinationStore({...initial,borrowed:query.get('frame-borrowed')==='1',emptyUsage:query.get('frame-empty-usage')==='1',unpricedPaid:query.get('frame-unpriced-paid')==='1',paced:query.get('frame-paced')==='1'})
+    const next = destination==='dashboard' && initial?.kind==='dashboard' ? dashboardDestinationStore({...initial,borrowed:query.get('frame-borrowed')==='1',emptyUsage:query.get('frame-empty-usage')==='1',unpricedPaid:query.get('frame-unpriced-paid')==='1',paced:query.get('frame-paced')==='1',resetSince:query.get('frame-reset-since')==='1'})
       : destination==='agents'||destination==='agent' ? agentsDestinationStore(routeQuery)
       : destination==='plugins' ? pluginsDestinationStore(routeQuery)
       : destination==='changes-review'||destination==='navigation' && query.get('frame-review')==='1'
@@ -269,6 +272,10 @@ export const FrameWall = () => {
         ? frameDestinationStore(showing(libraryAuditFixtureStore(query.get('frame-library-state') as 'autopilot' | 'import'), { kind: 'conversation', session: PREVIEW_SESSION_KEY }, PREVIEW_SESSION_KEY))
       : destination === 'settings' && query.has('frame-features') ? createLeadFixtureStore('settings-configured')
       : frameDestinationStore(storeFor(destination), { workspaceOutsideGit: true })
+    if (destination === 'left-work' && query.has('collaboration')) {
+      Object.assign(next.getSnapshot(), { leadAvailable: true })
+      next.lead.changed({ method: 'lead/changed', params: leadSceneProjection('empty') })
+    }
     const featureScene = query.get('frame-features')
     if (featureScene) {
       const features = featureScene === 'problem'
@@ -291,7 +298,7 @@ export const FrameWall = () => {
         return request(method, params)
       }
       if (features.mobile && !features.problem) {
-        next.phone.changed({ method: 'phone/changed', params: { enabled: true, deskName: 'Studio', deskId: 'preview-desk', port: 4455, relay: 'off', devices: [], pending: [] } })
+        next.phone.changed({ method: 'phone/changed', params: { enabled: true, deskName: 'Studio', deskId: 'preview-desk', port: 4455, relay: 'off', devices: [], pending: [], usedCodes: [], replacedCodes: [], refusals: [], refusalsMore: 0 } })
       }
     }
     if (destination === 'library') installSkillPageFixture(next, query.get('frame-skill-state'))
@@ -324,6 +331,15 @@ export const FrameWall = () => {
     // Additional Details states for the same real frame; all data is synthetic.
     const detailsCase = query.get('frame-details-case')
     const snapshot = next.getSnapshot()
+    const recovery = query.get('frame-recovery')
+    if (destination === 'conversation' && (recovery === 'worktree' || recovery === 'folder')) {
+      const session = snapshot.sessions.get(PREVIEW_SESSION_KEY)!
+      const worktree = recovery === 'worktree' ? { path: session.cwd, branch: 'harnessdesk/checkout-retry', state: 'removed' as const } : undefined
+      Object.assign(snapshot, {
+        foldersGone: new Map([[session.cwd, 'The folder no longer exists.']]),
+        history: [{ ...session, worktree, folderGone: true }, ...snapshot.history.filter(row => sessionKey(row.runtime, row.id) !== PREVIEW_SESSION_KEY)],
+      })
+    }
     // Settings › Runtimes with the Dashboard's kept reading and pacing note (#2094, Q15).
     if (destination === 'settings-runtimes' && query.get('frame-paced') === '1') Object.assign(snapshot, { usage: pacedUsage(snapshot.usage, Date.now()) })
     // A tracked agent nothing answered for, by its name (frame-silent=Alpha): its readings are dropped wherever the
@@ -445,6 +461,22 @@ export const FrameWall = () => {
       }) as typeof next.transport.request
     }
 
+    // A desk's first read of the transcripts, partway (blind test round 11,
+    // G12): `window` has read back past the last 30 days, so their figures
+    // show while the older history is read; `start` has counted nothing yet.
+    const firstRead = destination === 'dashboard' ? query.get('frame-first-read') : null
+    if (firstRead === 'window' || firstRead === 'start') {
+      const request = next.transport.request.bind(next.transport)
+      next.transport.request = (async (method, params) => {
+        const report = await request(method, params as never)
+        if (method !== 'usage/ledger') return report
+        const days = (params as { days: number }).days
+        if (firstRead === 'start') return { ...report as LedgerReport, scannedAt: null, daily: [], rows: [], totalCost: null, totalTokens: 0, totals: undefined }
+        return { ...report as LedgerReport, scannedAt: null, ...(days <= 30 ? { windowRead: true } : {}) }
+      }) as typeof next.transport.request
+      Object.assign(next.getSnapshot(), { scan: { running: true, filesDone: firstRead === 'start' ? 0 : 940, filesTotal: 7115,
+        bytesDone: 0, bytesTotal: 0, startedAt: Date.now() - 60_000, finishedAt: null, error: null } })
+    }
     if (destination === 'dashboard' && query.get('frame-fix9-silent') === '1') {
       Object.assign(snapshot, { accountsByRuntime: Object.fromEntries(snapshot.runtimes.map(info => [info.id, { accounts: [], signInMethods: [] }])) })
     }
@@ -659,7 +691,8 @@ export const FrameWall = () => {
       const entry = snapshot.agents!.find(one => one.definition)!
       const agent = { ...entry, id: 'unavailable-reviewer', path: '/app/agents/unavailable-reviewer/AGENT.md',
         definition: { ...entry.definition!, id: 'unavailable-reviewer', name: 'Unavailable reviewer' } }
-      const plan = { id: agent.id, from: 'prefer' as const, winner: null, blocked: null, candidates: [], ceiling: { level: 'read' as const, hold: 'asked' as const } }
+      const plan = { id: agent.id, identity: { path: agent.path, origin: agent.origin, digest: agent.digest },
+        from: 'prefer' as const, winner: null, blocked: null, candidates: [], ceiling: { level: 'read' as const, hold: 'asked' as const } }
       Object.assign(snapshot, { agents: [agent], agentPlans: new Map([[agent.id, plan]]) })
       const request = next.transport.request.bind(next.transport)
       next.transport.request = (async (method, params) => {
@@ -778,6 +811,36 @@ export const FrameWall = () => {
       void next.selectRuntime(snapshot.activeRuntime!)
     }
     const session = snapshot.sessions.get(PREVIEW_SESSION_KEY)
+    if (destination === 'conversation' && session && query.has('frame-chat-review')) {
+      const team = teamStartStore()
+      const base = 'a83d210f'.repeat(5)
+      const head = 'ef644e03'.repeat(5)
+      const cwd = '/work/storefront'
+      const title = 'Avoid retrying fulfilled orders'
+      const brief = 'A fulfilled order should never be charged twice.'
+      Object.assign(snapshot, { runtimes: team.getSnapshot().runtimes, sessions: new Map(snapshot.sessions).set(PREVIEW_SESSION_KEY, {
+        ...session, cwd, title, goal: null, git: { branch: 'fix/order-retry', sha: base }, status: { type: 'idle' },
+        turns: [{ id: turnId('order-retry'), status: 'completed', items: [
+          { id: itemId('task'), type: 'userMessage', content: [{ type: 'text', text: brief }] },
+          { id: itemId('tests'), type: 'command', command: 'pnpm test', status: 'completed', actions: [], cwd, origin: 'agent', exitCode: 0 },
+          { id: itemId('answer'), type: 'assistantMessage', text: 'The retry now checks the order status before charging.' },
+        ] }],
+      }) })
+      const request = next.transport.request.bind(next.transport)
+      next.transport.request = (async (method, params) => {
+        if (method === 'session/reviewBase') return { sha: base, source: 'recorded' }
+        if (method === 'git/status') return { root: cwd, headSha: head, branch: 'fix/order-retry', files: [], ahead: 1, behind: 0 }
+        if (method === 'authoring/read') return { source: TEAM_START_SOURCES.review }
+        if (method === 'flow/catalog') return team.flowCatalog(cwd)
+        if (method === 'authoring/start/preview') {
+          const input = params as import('@harnessdesk/protocol').FrontDoorPreviewInput
+          const checked = await team.previewFrontDoor(input, { publish: false })
+          return { ...checked, vars: { head, base, pr: 'none', ...input.vars },
+            target: { label: 'Committed changes', head, base, dirty: false, independence: 'unknown' } }
+        }
+        return request(method, params as never)
+      }) as typeof next.transport.request
+    }
     if (destination === 'conversation' && session && query.get('frame-fix5-command-approval') === '1') {
       Object.assign(snapshot, {
         approvals: [{
@@ -918,14 +981,28 @@ export const FrameWall = () => {
         { step: 'Check the long account-recovery path and retry behavior', status: detailsCase === 'complete' ? 'completed' as const : 'inProgress' as const },
         { step: 'Report the evidence and the remaining limitations', status: detailsCase === 'complete' ? 'completed' as const : 'pending' as const },
       ]
-      const turns = [...session.turns, { id: turnId('frame-plan'), status: 'completed' as const, plan, items: [{
-        id: itemId('frame-subagents'), type: 'subagent' as const, action: 'spawn', status: 'completed' as const,
-        prompt: 'Check the recovery path against the recorded changes.',
-        members: [{ sessionId: 'frame-review', nickname: 'Recovery reviewer', role: 'Review', state: 'completed', openable: false }],
-      }] }]
+      const active = detailsCase === 'active'
+      const turns: Turn[] = [...session.turns, {
+        id: turnId('frame-plan'), status: active ? 'inProgress' : 'completed', plan,
+        diff: active ? [
+          'diff --git a/src/checkout.ts b/src/checkout.ts', '@@ -1 +1,2 @@', '-startOrder()', '+const order = currentOrder()', '+retry(order)',
+          'diff --git a/test/checkout.ts b/test/checkout.ts', '@@ -0,0 +1 @@', '+checkRetry()',
+        ].join('\n') : null,
+        items: [{
+          id: itemId('frame-subagents'), type: 'subagent', action: 'spawn', status: 'completed',
+          prompt: 'Check the recovery path against the recorded changes.',
+          members: [
+            { sessionId: 'frame-review', nickname: 'Recovery reviewer', role: 'Review', state: active ? 'running' : 'completed', openable: false },
+            { sessionId: 'frame-checkout', nickname: 'Checkout reviewer', state: 'completed', openable: false },
+            { sessionId: 'frame-tests', nickname: 'Test reviewer', state: 'completed', openable: false },
+          ],
+        }],
+      }]
       if (detailsCase === 'cleared') turns.push({ id: turnId('frame-plan-cleared'), status: 'completed', plan: [], items: [] })
+      const tokens = { totalTokens: 96000, inputTokens: 94000, outputTokens: 2000, cachedInputTokens: 0, reasoningOutputTokens: 0 }
       Object.assign(snapshot, { sessions: new Map(snapshot.sessions).set(PREVIEW_SESSION_KEY, {
         ...session, turns,
+        ...(active ? { status: { type: 'active' }, usage: { total: tokens, last: tokens, contextUsed: 96000, contextWindow: 128000 } } : {}),
         ...(detailsCase === 'asked' ? { settings: { ...session.settings, cwd: session.cwd, model: session.settings?.model ?? 'model-a', ceiling: { level: 'read', hold: 'asked' } } } : {}),
       }) })
     }

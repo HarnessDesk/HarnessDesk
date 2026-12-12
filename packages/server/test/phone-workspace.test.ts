@@ -67,6 +67,7 @@ const fixture = async (): Promise<Fixture> => {
       touchedSince: since => index.touchedSince(since),
       coldStoppedSince: (since, live) => index.coldStoppedSince(since, live),
       costliestSince: (since, limit) => index.costliestSince(since, limit),
+      lastRanAt: (runtime, id) => index.lastRanAt(runtime, id),
     },
     live: () => state.live,
     seatName: (runtime: import('@harnessdesk/protocol').RuntimeId) => runtime === agent ? 'Fake Agent' : null,
@@ -162,6 +163,8 @@ test('a session row carries only the redacted fields, and the live figure beats 
       { project: 'acme-api', state: 'running', startedBy: 'you', seat: 'Fake Agent', cost: 2.5, pinned: false })
     assert.equal(running!.lastActivityAt, NOW - HOUR)
     assert.equal(running!.startedAt, NOW - 30 * HOUR, 'the phone reads how long a session has been open from when it began')
+    f.index.ranUntil(agent, sessionId('running'), NOW - 5 * 60_000)
+    assert.equal(f.workspace.sessionsList({}).rows[0]!.lastActivityAt, NOW - 5 * 60_000, 'a turn that ended on the desk is its last activity')
     assert.equal(waiting!.state, 'needs-you')
     assert.equal(waiting!.cost, null, 'no figure is zero, not invented')
     assert.equal(doneNew!.cost, 0.4, 'a finished session shows what the desk stored for it')
@@ -431,6 +434,23 @@ test('every row the phone draws an agent beside carries its mark\'s key, and a k
   } finally { await f.done() }
 })
 
+test('the phone says what today’s spend counts: every agent on this Mac, and whether it is a price or a bill', async () => {
+  const f = await fixture()
+  try {
+    f.ledger = () => ({ ...ledgerOf([], 3, [{ day: NOW, cost: 3 }]), provenance: 'listPrice' }) as LedgerReport
+    const listed = (await f.workspace.workUsage())!
+    assert.match(listed.spentTodaySaid ?? '', /every agent ran on this Mac today, in HarnessDesk or not/)
+    assert.match(listed.spentTodaySaid ?? '', /public API rates\. An estimate, not a bill\./)
+    const g = await fixture()
+    try {
+      // The week mixes list prices in; today alone is what the agents recorded.
+      g.ledger = query => ({ ...ledgerOf([], 3), provenance: query.days === 1 ? 'vendorMetered' : 'mixed' }) as LedgerReport
+      const metered = (await g.workspace.workUsage())!
+      assert.match(metered.spentTodaySaid ?? '', /at the cost each agent recorded\.$/)
+    } finally { await g.done() }
+  } finally { await f.done() }
+})
+
 test('a phone allowance says the desk’s own standing, counts down to times and names no account', async () => {
   const f = await fixture()
   try {
@@ -495,6 +515,10 @@ const door = async (workspace: PhoneWorkspace, extra: Partial<HostContext> = {})
   const home = await mkdtemp(join(tmpdir(), 'hd-phone-door-'))
   let attached: PhoneLinkControl | null = null
   const ctx = {
+    sessions: {
+      archive: (params: Parameters<HostContext['sessions']['archive']>[0]) => dispatch(ctx, 'session/archive', params),
+      delete: (params: Parameters<HostContext['sessions']['delete']>[0]) => dispatch(ctx, 'session/delete', params),
+    },
     phone: { state: () => attached?.state() ?? phoneLinkOff, pairing: () => attached!.pairing(), allow: (...a: never[]) => (attached!.allow as any)(...a),
       deny: (id: string) => attached!.deny(id), revoke: (d: string) => attached!.revoke(d) },
     phoneWorkspace: workspace,
@@ -966,7 +990,7 @@ for (const [verb, params] of [
     setPinned: (runtime, id, pinned) => f.index.setPinned(runtime, id, pinned),
     setTitle: (runtime, id, title) => f.index.setTitle(runtime, id, title),
     setArchived: (runtime, id, archived) => f.index.setArchived(runtime, id, archived),
-  } as HostContext['sessionIndex'], runtimes: {
+  } as HostContext['sessionIndex'], conversations: { read: at => f.index.conversations.read(at) } as HostContext['conversations'], runtimes: {
     resolve: () => ({ info: { id: agent, capabilities: { deleteHistory: 'erase' }, presentation: { name: 'Agent' } } }),
     ensureStarted: async () => {},
   } as unknown as HostContext['runtimes'], names: { set: async () => {} } as unknown as HostContext['names'],
@@ -1071,7 +1095,7 @@ test('a refresh that fails after a good reading keeps the figures and their read
     assert.equal(row.standing, 'ready', 'not unknown: the last good reading still stands')
     assert.equal(row.status, 'Ready')
     assert.equal(row.left, 0.62, 'the figures survive')
-    assert.deepEqual(row.lanes, [{ label: 'Weekly', left: 0.62, resetsAt: NOW + 100 * HOUR }])
+    assert.deepEqual(row.lanes, [{ label: 'Weekly', deciding: true, left: 0.62, resetsAt: NOW + 100 * HOUR }])
     assert.equal(row.readAt, NOW - 25 * 60_000, 'and so does the time they were read')
     assert.equal(row.refreshFailed, true, 'the phone is told the refresh failed')
     assert.equal(row.stale, true)
@@ -1275,4 +1299,99 @@ test('#2174: Lead allowance says each reset and read age in the Dashboard\'s wor
     assert.equal(session!.resetsIn, null)
     assert.equal(session!.resetPassed, undefined)
   } finally { await f.done() }
+})
+
+test('a reading whose window refilled since it was read goes to the phone as when it was read, never as a share left (owner, 2026-12-09)', async () => {
+  const read = NOW - 7 * 24 * HOUR
+  const runtime = {
+    info: { id: agent, name: 'fake', capabilities: { metered: true }, presentation: { name: 'Fake Agent' } },
+    health: () => ({ state: 'ready' }),
+    getRateLimits: async () => ({ planType: 'Max', fetchedAt: read, staleAfterMs: 120_000,
+      lanes: [{ id: 'weekly', label: 'Weekly', usedPercent: 3, windowMinutes: 10080, resetsAt: NOW - 24 * HOUR }] }),
+    getAccount: async () => ({ accounts: [], signInMethods: [] }),
+  } as unknown as import('@harnessdesk/protocol').AgentRuntime
+  const service = new UsageService({ runtimes: () => [runtime], meters: new Map(), onReport: () => undefined, now: () => NOW })
+  const reports = await service.refresh()
+  service.dispose()
+  const f = await fixture()
+  try {
+    f.ledger = () => ledgerOf([], 0)
+    f.reports = [...reports]
+    const row = (await f.workspace.workUsage())!.runtimes[0]!
+    assert.equal(row.resetSinceRead, true)
+    assert.equal(row.standing, 'unknown', 'never Ready on last cycle\'s figures')
+    assert.equal(row.left, undefined, 'no 97% left')
+    assert.equal(row.used, undefined)
+    assert.deepEqual(row.lanes, [{ label: 'Weekly', resetSinceRead: true }])
+    assert.equal(row.readAt, read, 'it says when it was read')
+    assert.equal(row.stale, true)
+    assert.equal(row.refreshFailed, undefined)
+    const lead = (await f.workspace.usageSummary(reports)).accounts[0]!
+    assert.equal(lead.windows[0]!.remainingPercent, null)
+    assert.equal(lead.windows[0]!.resetPassed, true)
+  } finally { await f.done() }
+})
+
+test('a short window that refilled since the reading goes to the phone as that lane alone, the Weekly keeping its share (review, 2026-12-09)', async () => {
+  const read = NOW - 3 * HOUR
+  const runtime = {
+    info: { id: agent, name: 'fake', capabilities: { metered: true }, presentation: { name: 'Fake Agent' } },
+    health: () => ({ state: 'ready' }),
+    getRateLimits: async () => ({ planType: 'Max', fetchedAt: read, staleAfterMs: 120_000, lanes: [
+      { id: 'session', label: 'Session', usedPercent: 100, windowMinutes: 300, resetsAt: NOW - HOUR },
+      { id: 'weekly', label: 'Weekly', usedPercent: 30, windowMinutes: 10080, resetsAt: NOW + 72 * HOUR },
+    ] }),
+    getAccount: async () => ({ accounts: [], signInMethods: [] }),
+  } as unknown as import('@harnessdesk/protocol').AgentRuntime
+  const service = new UsageService({ runtimes: () => [runtime], meters: new Map(), onReport: () => undefined, now: () => NOW })
+  const reports = await service.refresh()
+  service.dispose()
+  const f = await fixture()
+  try {
+    f.ledger = () => ledgerOf([], 0)
+    f.reports = [...reports]
+    const row = (await f.workspace.workUsage())!.runtimes[0]!
+    assert.equal(row.resetSinceRead, undefined, 'the Weekly is still inside its window')
+    assert.equal(row.standing, 'ready')
+    assert.equal(row.left, 0.7)
+    assert.equal(row.used, undefined, 'no old share of the refilled Session for an older phone')
+    assert.equal(row.weekUsed, 0.3)
+    assert.deepEqual(row.lanes, [{ label: 'Session', resetSinceRead: true }, { label: 'Weekly', deciding: true, left: 0.7, resetsAt: NOW + 72 * HOUR }])
+  } finally { await f.done() }
+})
+
+// Blind review, round 28: the phone drew "Ready" and "48% left" over "Monthly credits 0% left" and had to invent a
+// sentence for why. The desk names the window that decided, marks extra credit as such, and says what an empty one means.
+test('an agent that is ready on its plan names the deciding window, and an empty credit cap says it stops nothing', async () => {
+  const weekly = { id: 'weekly', label: 'Weekly', usedPercent: 52, windowMinutes: 10080, resetsAt: NOW + 50 * HOUR }
+  const credits = { id: 'credits', label: 'Monthly credits', usedPercent: 100, windowMinutes: null, resetsAt: NOW + 500 * HOUR, beyondPlan: true }
+  // The workspace keeps a reading for a minute, so each case reads through a desk of its own.
+  const read = async (lanes: readonly object[]) => {
+    const f = await populated()
+    try {
+      f.ledger = () => ledgerOf([], 0)
+      f.reports = [report('a@example.com', { lanes } as never)]
+      return (await f.workspace.workUsage())!.runtimes[0]!
+    } finally { await f.done() }
+  }
+  const ready = await read([weekly, credits])
+  assert.deepEqual([ready.standing, ready.window, ready.left], ['ready', 'Weekly', 0.48])
+  assert.equal(ready.standingSaid, 'Weekly is the window that limits work now, with 48% left.')
+  assert.deepEqual(ready.lanes, [
+    { label: 'Weekly', deciding: true, left: 0.48, resetsAt: weekly.resetsAt },
+    { label: 'Monthly credits', extra: true, note: 'Extra credit on top of the plan. None is left, which stops nothing while the plan still has room.', left: 0, resetsAt: credits.resetsAt },
+  ])
+  // Credit with room, the plan still open: it is not what work runs on yet.
+  assert.equal((await read([weekly, { ...credits, usedPercent: 10 }])).lanes![1]!.note, 'Extra credit on top of the plan. It is used only after the plan runs out.')
+  // The plan spent and the credit empty: the agent is out, and the sentence no longer says nothing stops.
+  const out = await read([{ ...weekly, usedPercent: 100 }, credits])
+  assert.equal(out.standing, 'out')
+  // Both are used up: the hold lasts until the later of them refills, so that one is named.
+  assert.equal(out.standingSaid, 'Monthly credits is used up, and work waits until it refills.')
+  assert.deepEqual(out.lanes!.map(lane => lane.blocks), [true, true], 'the plan window and the empty credit both hold it')
+  assert.deepEqual(ready.lanes!.map(lane => lane.blocks), [undefined, undefined], 'an empty credit cap under a plan with room blocks nothing')
+  assert.match(out.lanes![1]!.note!, /the plan is used up too, so work waits/)
+  // A window with nothing to explain carries no note, and a cap that is the whole allowance none either.
+  assert.deepEqual(Object.keys((await read([weekly])).lanes![0]!).sort(), ['deciding', 'label', 'left', 'resetsAt'])
+  assert.equal((await read([credits])).lanes![0]!.note, undefined)
 })

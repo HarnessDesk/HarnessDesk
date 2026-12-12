@@ -50,7 +50,7 @@ it.each([false, true].flatMap(previous => ['removed', 'document', 'collapsed'].m
     document.getSelection()!.removeAllRanges(); document.getSelection()!.addRange(range)
     document.dispatchEvent(new Event('selectionchange'))
   })
-  const button = () => [...document.querySelectorAll('button')].find(one => one.textContent === 'Ask in chat ⌘L')
+  const button = () => [...document.querySelectorAll('button')].find(one => one.textContent === 'Quote in message ⌘L')
   expect(button()).toBeTruthy()
   expect(view.state.selection.main.empty).toBe(!previous)
   await act(async () => {
@@ -97,7 +97,32 @@ it('keeps the Ask rect when the selected removed widget is detached', async () =
   })
   expect(deleted.isConnected).toBe(false)
   expect(vi.mocked(SelectionAction).mock.lastCall![0].rect).toBe(before)
-  const button = [...document.querySelectorAll('button')].find(one => one.textContent === 'Ask in chat ⌘L')!
+  const button = [...document.querySelectorAll('button')].find(one => one.textContent === 'Quote in message ⌘L')!
   await act(async () => button.click())
   expect(handOverToComposer).toHaveBeenCalledWith({ paneId: 'main', sessionKey: session, text: 'auth.ts:1\n```typescript\nbefore\n```\n' })
+})
+
+it('a note on removed lines quotes them as the Changes panel does: marked removed, from before the change', async () => {
+  const { lineNotes } = await import('../lib/line-notes')
+  lineNotes.clear(session)
+  try {
+    await act(async () => root.render(<StoreProvider store={store}><PaneProvider scope={{ paneId: 'main', view: { kind: 'conversation', session }, sessionKey: session }}>
+      <FileView path="/work/auth.ts" runtime={runtimeId('fake')} root="/work" subject={`session:${session}`} view="changes" />
+    </PaneProvider></StoreProvider>))
+    await vi.waitFor(() => expect(container.querySelector('.cm-deletedText')).not.toBeNull())
+    const range = document.createRange(); range.selectNodeContents(container.querySelector('.cm-deletedText')!)
+    await act(async () => {
+      document.getSelection()!.removeAllRanges(); document.getSelection()!.addRange(range)
+      document.dispatchEvent(new Event('selectionchange'))
+    })
+    const find = (label: string) => [...document.querySelectorAll('button')].find(one => one.textContent === label)
+    await act(async () => find('Add note…')!.click())
+    const field = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Note for the agent"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, 'Keep this')
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => find('Add note')!.click())
+    expect(lineNotes.of(session)).toEqual([expect.objectContaining({ quoted: 'auth.ts:1 (before the change)\n```diff\n-before\n```\n', note: 'Keep this' })])
+  } finally { lineNotes.clear(session) }
 })

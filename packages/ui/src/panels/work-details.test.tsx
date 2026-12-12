@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { itemId, sessionKey, turnId, type Session } from '@harnessdesk/protocol'
 import { StoreProvider, PaneProvider } from '../state/context'
 import { previewStore, PREVIEW_SESSION_KEY } from '../preview/harness'
-import { ConversationDetails } from './work-details'
+import { ConversationDetails, WORKTREE_TITLE } from './work-details'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 const roots: ReturnType<typeof createRoot>[] = []
@@ -28,8 +28,8 @@ it('keeps conversation facts, plan and its background work beside a folded time 
   await act(async () => root.render(<StoreProvider store={store}><PaneProvider scope={{ paneId: 'owner', view: { kind: 'conversation', session: PREVIEW_SESSION_KEY }, sessionKey: PREVIEW_SESSION_KEY }}>
     <ConversationDetails session={session} placeAction={<button>Folder action</button>} />
   </PaneProvider></StoreProvider>))
-  expect([...container.querySelectorAll('[data-slot="tool-section"]')].map(one => one.getAttribute('aria-label'))).toEqual(['Conversation', 'Plan', 'Seat record', 'Background tasks', 'Trajectory'])
-  expect(container.querySelector('[aria-label="Conversation facts"]')?.textContent).toContain('Folder action')
+  expect([...container.querySelectorAll('[data-slot="tool-section"]')].map(one => one.getAttribute('aria-label'))).toEqual(['Plan', 'Workspace', 'Conversation', 'Seat record', 'Background tasks', 'Trajectory'])
+  expect(container.querySelector('[aria-label="Workspace facts"]')?.textContent).toContain('Folder action')
   expect(container.textContent).toContain('Watch this project')
   expect(container.textContent).not.toContain('Foreign background work')
   const trajectory = container.querySelector('[aria-label="Trajectory"]')!
@@ -39,10 +39,13 @@ it('keeps conversation facts, plan and its background work beside a folded time 
   // The fold is described by the phrase in full, not by its short form.
   const described = trajectory.querySelector('[data-slot="tool-section-fold"]')?.getAttribute('aria-describedby')
   expect(described && trajectory.ownerDocument.getElementById(described)?.textContent).toBe('6m · 1m in commands')
-  for (const section of container.querySelectorAll('[data-slot="tool-section"]')) {
-    expect(section.querySelector('[data-slot="tool-section-fold"]'), section.getAttribute('aria-label')!).not.toBeNull()
-  }
-  expect(container.querySelector('[aria-label="Plan"] [data-slot="tool-section-value"]')?.textContent).toBe('1 step')
+  const plan = container.querySelector('[aria-label="Plan"]')!
+  expect(plan.querySelector('[data-slot="tool-section-value"]')?.textContent).toBe('0 of 1 done')
+  const summary = plan.querySelector('button')!
+  expect(summary.textContent).toBe('Verify the result')
+  expect(summary.getAttribute('aria-expanded')).toBe('false')
+  await act(async () => summary.click())
+  expect(plan.querySelector('[data-slot="checklist-item"]')?.getAttribute('data-state')).toBe('pending')
   expect(container.querySelector('[aria-label="Events"]')).toBeNull()
   expect(container.querySelectorAll('[data-slot="tool-scroll"]')).toHaveLength(1)
   expect(container.querySelector('[data-slot="inspector-body"]')).toBeNull()
@@ -59,11 +62,90 @@ it('omits an empty plan and empty agent filters while keeping permission details
   await act(async () => root.render(<StoreProvider store={store}><ConversationDetails session={session} /></StoreProvider>))
   expect(container.querySelector('[aria-label="Plan"]')).toBeNull()
   expect(container.querySelector('[aria-label="Filter sub-agents"]')).toBeNull()
-  const facts = container.querySelector('[aria-label="Conversation facts"]')!
+  const facts = container.querySelector('section[aria-label="Conversation"]')!
   expect(facts.textContent).toContain('Asked, not held')
   expect(facts.textContent).not.toContain('A detailed runtime explanation')
-  const details = [...container.querySelectorAll('button')].find(one => one.textContent?.includes('Details'))!
+  const details = [...container.querySelectorAll('button')].find(one => one.textContent?.includes('Asked, not held'))!
   act(() => details.click())
   expect(container.textContent).toContain('A detailed runtime explanation')
   expect(container.querySelector('[aria-label="Conversation actions"]')).not.toBeNull()
+})
+
+it('summarizes the latest turn and each distinct child, and opens the existing Changes view', async () => {
+  const store = previewStore(), saved = store.getSnapshot().sessions.get(PREVIEW_SESSION_KEY)!
+  const openChanges = vi.spyOn(store, 'openDetailsTab').mockImplementation(() => {})
+  const session: Session = { ...saved, status: { type: 'active' }, turns: [{
+    id: turnId('latest'), status: 'inProgress',
+    diff: ['diff --git a/a.ts b/a.ts', '@@ -1 +1,2 @@', '-old', '+new', '+next',
+      'diff --git a/b.ts b/b.ts', '@@ -1 +1 @@', '-before', '+after'].join('\n'),
+    plan: [{ step: 'Read checkout', status: 'completed' }, { step: 'Report back', status: 'pending' }, { step: 'Check retry', status: 'inProgress' }],
+    items: [
+      { id: itemId('spawn'), type: 'subagent', status: 'completed', action: 'spawn',
+        members: [{ sessionId: 'review', state: 'running', nickname: 'Reviewer' }, { sessionId: 'test', state: 'running', nickname: 'Tester' }] },
+      { id: itemId('wait'), type: 'subagent', status: 'completed', action: 'wait', members: [{ sessionId: 'review', state: 'completed' }] },
+    ],
+  }] }
+  Object.assign(store.getSnapshot(), { sessions: new Map([[PREVIEW_SESSION_KEY, session]]) })
+  const container = document.createElement('div'); document.body.append(container)
+  const root = createRoot(container); roots.push(root)
+  const draw = async (subject: Session) => act(async () => root.render(<StoreProvider store={store}><ConversationDetails session={subject} /></StoreProvider>))
+  await draw(session)
+  const sections = [...container.querySelectorAll('section[data-slot="tool-section"]')]
+  expect(sections.slice(0, 3).map(one => one.getAttribute('aria-label'))).toEqual(['Changes', 'Plan', 'Sub-agents'])
+  const changes = sections[0]!
+  expect(changes.textContent).toContain('Latest turn · 2 files')
+  expect(changes.querySelector('[data-slot="change-stats"]')?.textContent).toBe('+3−2')
+  await act(async () => changes.querySelector('button')!.click())
+  expect(openChanges).toHaveBeenCalledWith('changes')
+  expect(sections[1]?.textContent).toContain('1 of 3 done')
+  expect(sections[1]?.querySelector('button')?.textContent).toBe('Check retry')
+  const agents = sections[2]!.querySelector('button')!
+  expect(agents.textContent).toBe('1 working · 1 done')
+  await act(async () => agents.click())
+  expect(sections[2]?.textContent).toContain('Tester')
+  expect(sections[2]?.textContent).toContain('Reviewer')
+  await draw({ ...session, turns: [...session.turns, { id: turnId('next'), status: 'inProgress', items: [] }] })
+  expect(container.querySelector('section[aria-label="Changes"]')).toBeNull()
+})
+
+it('uses the carried folder for a handoff draft and leaves choosing an unplaced draft’s folder to the composer', async () => {
+  const store = previewStore()
+  const container = document.createElement('div'); document.body.append(container)
+  const root = createRoot(container); roots.push(root)
+  const draw = async () => act(async () => root.render(<StoreProvider store={store}><ConversationDetails session={null} /></StoreProvider>))
+  Object.assign(store.getSnapshot(), { draftPlace: null, draftHandoff: { cwd: '/work/carried' } })
+  await draw()
+  expect(container.querySelector('[aria-label="Workspace facts"]')?.textContent).toContain('carried')
+  expect(container.querySelector('section[aria-label="Worktree setup"]')).toBeNull()
+  Object.assign(store.getSnapshot(), { draftHandoff: null, workspace: null })
+  await draw()
+  expect(container.querySelector('[aria-label="Workspace facts"]')?.textContent).toContain('Not chosen')
+  expect([...container.querySelectorAll('button')].some(button => button.textContent === 'Open folder…')).toBe(false)
+})
+
+it('says a conversation in a worktree runs in one, and leaves the project folder plain', async () => {
+  const seed = previewStore().getSnapshot()
+  const saved = seed.sessions.get(PREVIEW_SESSION_KEY)!
+  const draw = async (cwd: string, worktree: boolean) => {
+    const session: Session = { ...saved, cwd }
+    const summary = { ...seed.history.find(one => one.id === saved.id) ?? { id: saved.id, runtime: saved.runtime }, cwd, repo: { root: '/work/storefront', worktree } }
+    const store = previewStore({ ...seed, sessions: new Map([[PREVIEW_SESSION_KEY, session]]), history: [summary as never], worktrees: [] })
+    const container = document.createElement('div'); document.body.append(container)
+    const root = createRoot(container); roots.push(root)
+    await act(async () => root.render(<StoreProvider store={store}><ConversationDetails session={session} /></StoreProvider>))
+    return container.querySelector('[aria-label="Workspace facts"]')!
+  }
+  const worktree = await draw('/work/storefront-worktrees/readme-beta', true)
+  expect(worktree.textContent).toContain('readme-beta')
+  const chip = worktree.querySelector<HTMLElement>('[data-slot="chip"]')
+  expect(chip?.textContent).toBe('worktree')
+  expect(chip?.title).toBe(WORKTREE_TITLE)
+  // The term stays Folder; the chip, in the value, says it is a worktree.
+  expect(worktree.querySelector('dt')?.textContent).toBe('Folder')
+
+  const local = await draw('/work/storefront', false)
+  expect(local.textContent).toContain('storefront')
+  // A positive check first, so the absence below is read on a drawn list.
+  expect(local.querySelector('dt')?.textContent).toBe('Folder')
+  expect(local.querySelectorAll('[data-slot="chip"]')).toHaveLength(0)
 })

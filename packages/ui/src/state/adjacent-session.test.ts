@@ -496,3 +496,62 @@ it('marks an explicitly opened conversation and adjacent reader read', async () 
   await store.openAdjacentSession(sessionId('reader'), runtime)
   expect(request).toHaveBeenCalledWith('session/opened', { runtime, sessionId: 'reader' })
 })
+
+it('moves the adjacent visibility lease when an index update closes its segment during a pending read', async () => {
+  const store = new AppStore('ws://localhost:0/'), pending = deferred<Session>()
+  const id = sessionId('same'), next = runtimeId('next'), oldKey = sessionKey(runtime, id), nextKey = sessionKey(next, id)
+  const conversation = { conversationId: 'chat', segments: [{ runtime, sessionId: id }, { runtime: next, sessionId: id }] }
+  const handlers = (store.transport as unknown as { handlers: { onNotification(value: unknown): void } }).handlers
+  const request = vi.spyOn(store.transport, 'request').mockImplementation((async (method: string, params: { runtime: typeof runtime }) => {
+    if (method === 'session/read' && params.runtime === runtime) return pending.promise
+    return body('same', params.runtime)
+  }) as never)
+  const retain = store.retainTranscript.bind(store)
+  const leases = new Map<string, number>()
+  vi.spyOn(store, 'retainTranscript').mockImplementation((owner, target) => {
+    const key = sessionKey(owner, target), release = retain(owner, target)
+    leases.set(key, (leases.get(key) ?? 0) + 1)
+    return () => { leases.set(key, leases.get(key)! - 1); release() }
+  })
+  const opening = store.openAdjacentSession(id, runtime)
+  const subject = store.getSnapshot().adjacentSession!.subject
+  handlers.onNotification({ method: 'session/indexChanged', params: { upserted: [{ ...body('same'), conversation }], removed: [] } })
+  await vi.waitFor(() => expect(store.getSnapshot().adjacentSession).toEqual({ key: nextKey, subject, loading: false, error: null }))
+  pending.resolve({ ...body('same'), title: 'Late old body' }); await opening
+  expect(store.getSnapshot().sessions.has(oldKey)).toBe(false)
+  expect(store.getSnapshot().adjacentSession?.key).toBe(nextKey)
+  expect(leases.get(oldKey)).toBe(0)
+  expect(leases.get(nextKey)).toBe(1)
+  expect(request).not.toHaveBeenCalledWith('session/resume', { runtime, sessionId: id })
+  store.closeAdjacentSession()
+  expect(leases.get(nextKey)).toBe(0)
+  request.mockClear()
+  await store.openAdjacentSession(id, runtime)
+  expect(request).toHaveBeenCalledWith('session/read', { runtime: next, sessionId: id })
+  expect(request).not.toHaveBeenCalledWith('session/read', { runtime, sessionId: id })
+})
+
+it('follows a lineage first discovered in the adjacent read before resuming a native session', async () => {
+  const store = new AppStore('ws://localhost:0/'), next = runtimeId('next'), id = sessionId('same')
+  const conversation = { conversationId: 'chat', segments: [{ runtime, sessionId: id }, { runtime: next, sessionId: id }] }
+  const request = vi.spyOn(store.transport, 'request').mockImplementation((async (method: string, params: { runtime: typeof runtime }) =>
+    method === 'session/read' ? { ...body('same', params.runtime), conversation } : body('same', params.runtime)) as never)
+  await store.openAdjacentSession(id, runtime)
+  expect(store.getSnapshot().adjacentSession).toMatchObject({ key: sessionKey(next, id), loading: false, error: null })
+  expect(request).not.toHaveBeenCalledWith('session/resume', { runtime, sessionId: id })
+  expect(request).toHaveBeenCalledWith('session/resume', { runtime: next, sessionId: id })
+})
+
+it('keeps the adjacent reader when the same conversation is open in both panes and switches elsewhere', async () => {
+  const store = new AppStore('ws://localhost:0/'), id = sessionId('same'), other = runtimeId('next')
+  const current = sessionKey(other, id)
+  const conversation = { conversationId: 'chat', segments: [{ runtime, sessionId: id }, { runtime: other, sessionId: id }] }
+  vi.spyOn(store.transport, 'request').mockImplementation((async (method: string, params: { runtime: typeof runtime }) =>
+    method === 'session/read' || method === 'session/resume' ? body('same', params.runtime) : null) as never)
+  await store.openSession(id, { runtime })
+  await store.openAdjacentSession(id, runtime)
+  const handlers = (store.transport as unknown as { handlers: { onNotification(value: unknown): void } }).handlers
+  handlers.onNotification({ method: 'session/indexChanged', params: { upserted: [{ ...body('same'), conversation }], removed: [] } })
+  await vi.waitFor(() => expect(store.getSnapshot().adjacentSession).toEqual({ key: current, subject: `session:${current}`, loading: false, error: null }))
+  expect(store.getSnapshot().activeSessionKey).toBe(current)
+})

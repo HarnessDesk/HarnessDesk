@@ -34,6 +34,7 @@ for (const theme of ['light', 'dark'] as const) for (const width of [1280, 720])
 
   test(`Owner 5 Settings shows only the column toggle at ${width} in ${theme}`, async ({ page }) => {
     await openFrame(page, 'frame-wall=settings&frame-section=general', theme, width)
+    await expect(page.getByRole('heading', { name: 'General', level: 1, exact: true })).toBeVisible()
     const visibleControls = await page.locator('[data-left-top]:visible button:visible, [data-topbar="lead"] button:visible')
       .evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label')))
     expect(visibleControls.filter(label => label === 'Hide sidebar' || label === 'Show sidebar')).toHaveLength(1)

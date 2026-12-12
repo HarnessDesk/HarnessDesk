@@ -1,3 +1,5 @@
+import { Lexer, type Token } from 'marked'
+
 /**
  * Detecting `/` and `@` in the composer.
  *
@@ -16,11 +18,23 @@ export const COMMAND_PATTERN = /(?:^|\n)\/([^\s/]*)$/
 /** A mention starts a word, so `user@example.com` does not open the file picker. */
 export const MENTION_PATTERN = /(?:^|\s)@([^\s@]*)$/
 
+/** Only lex a draft that has both a possible completion and a Markdown fence. */
+const endsInFencedCode = (text: string): boolean => {
+  if (!text.includes('```') && !text.includes('~~~')) return false
+  // blockTokens expects the normalized line endings that Lexer.lex ordinarily supplies.
+  let last: Token | undefined = new Lexer().blockTokens(text.replace(/\r\n?/g, '\n')).at(-1)
+  // Quotes and list items can contain a fenced block of their own.
+  while (last?.type === 'blockquote' || last?.type === 'list' || last?.type === 'list_item') {
+    last = 'items' in last ? last.items.at(-1) : last.tokens?.at(-1)
+  }
+  return last?.type === 'code' && last.codeBlockStyle !== 'indented'
+}
+
 export const detectTrigger = (text: string): TriggerMatch => {
   const command = COMMAND_PATTERN.exec(text)
-  if (command) return { kind: 'command', query: command[1] ?? '' }
-  const mention = MENTION_PATTERN.exec(text)
-  if (mention) return { kind: 'file', query: mention[1] ?? '' }
+  if (command) return endsInFencedCode(text) ? { kind: 'none' } : { kind: 'command', query: command[1] ?? '' }
+  const mention = detectMention(text)
+  if (mention) return { kind: 'file', query: mention.query }
   return { kind: 'none' }
 }
 
@@ -45,7 +59,7 @@ export const cycle = (index: number, delta: number, length: number): number =>
  */
 export const detectMention = (text: string): { readonly query: string } | null => {
   const mention = MENTION_PATTERN.exec(text)
-  return mention ? { query: mention[1] ?? '' } : null
+  return mention && !endsInFencedCode(text) ? { query: mention[1] ?? '' } : null
 }
 
 /**

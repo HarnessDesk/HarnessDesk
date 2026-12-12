@@ -92,6 +92,17 @@ test('the one menu item follows the phase from check to restart', () => {
   flow.dispose()
 })
 
+test('an install is reported as under way from the click until it fails, so a quit over it is never asked about', async () => {
+  const { updater, flow } = rig()
+  updater.emit('update-downloaded', { version: '0.2.0' })
+  assert.equal(flow.installing(), false)
+  flow.menu().click()
+  assert.equal(flow.installing(), true)
+  updater.emit('error', new Error('no space left'))
+  assert.equal(flow.installing(), false)
+  flow.dispose()
+})
+
 test('a background check stays out of the way, ready or not', () => {
   const { updater, dialogs, flow } = rig()
   flow.check(false)

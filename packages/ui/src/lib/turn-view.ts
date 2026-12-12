@@ -1,12 +1,9 @@
-import { unwrapGitCommand } from '@harnessdesk/protocol'
-import type { AgentItem, FileChange, ItemStatus, Turn } from '@harnessdesk/protocol'
+import { cutOffByStop, effectiveItemStatus, formatWorkDuration, turnElapsedMs, turnWorkCounts, unwrapGitCommand } from '@harnessdesk/protocol'
+import type { AgentItem, FileChange, Turn } from '@harnessdesk/protocol'
 
-import { elapsedSince, instant } from './clock'
 import { changeLines, countChanges, splitByFile } from '../editor'
-import { readToolResult } from './tool-result'
 import { browserDoing, isBrowserCall } from './browser-stretch'
-import { planOf } from './todos'
-import { GROUP_THRESHOLD, describedTitle, editedPathOf, isDeclined, isDescribed, isPlanCall, isSilentReasoning, toolCallVerb } from './group-items'
+import { GROUP_THRESHOLD, describedTitle, isDescribed, isPlanCall, isSilentReasoning } from './group-items'
 
 /**
  * A turn, as the transcript lays it out: the prompt, the work, the answer.
@@ -46,23 +43,8 @@ export interface TurnView {
 const isAnswer = (item: AgentItem): boolean =>
   item.type === 'assistantMessage' && item.phase !== 'commentary'
 
-const failedResult = (value: unknown): boolean => {
-  const reading = readToolResult(value)
-  return (reading.kind === 'command' && typeof reading.exitCode === 'number' && reading.exitCode !== 0) || ((reading.kind === 'output' || reading.kind === 'blocks') && reading.error)
-}
-
-/** The status a reader sees after a step has supplied its final result. */
-export const effectiveItemStatus = (item: AgentItem): ItemStatus | undefined => {
-  if (!('status' in item)) return undefined
-  if (item.status !== 'completed') return item.status
-  if (item.type === 'toolCall' && item.error) return 'failed'
-  // A result that says so itself: a command record that exited non-zero, or
-  // an output flagged as an error. Read the way the transcript draws it, so
-  // an "Exit code 1" line never sits under a success mark.
-  if (item.type === 'toolCall' && item.result?.some((part) => part.type === 'json' && failedResult(part.value))) return 'failed'
-  if (item.type === 'command' && typeof item.exitCode === 'number' && item.exitCode !== 0) return 'failed'
-  return item.status
-}
+/** The status a reader sees after a step has supplied its final result: shared with the host. */
+export { effectiveItemStatus }
 
 /**
  * What opens a turn: the person's message, or a notice standing in for one —
@@ -132,8 +114,11 @@ export const splitTurn = (turn: Turn): TurnView => {
       return
     }
     // Only a write that happened: one still waiting for an answer, or one the
-    // person declined, is not a change the turn left behind (#2355).
-    if (item.type === 'fileChange' && item.status !== 'declined' && item.status !== 'failed' && !(item.status === 'inProgress' && turn.status === 'inProgress')) changes.push(...item.changes)
+    // person declined, is not a change the turn left behind (#2355). Nor is
+    // one a stop cut off: Stop declines its approval, and the card said
+    // "1 file changed" under "nothing was written" (blind test round 24).
+    // One with a completion time landed, whatever its status says.
+    if (item.type === 'fileChange' && item.status !== 'declined' && item.status !== 'failed' && !(item.status === 'inProgress' && turn.status === 'inProgress') && !cutOffByStop(item, turn)) changes.push(...item.changes)
     if (index >= boundary && isAnswer(item)) {
       answer.push(item)
       return
@@ -547,31 +532,10 @@ export const activityLabel = (item: AgentItem): string => {
 }
 
 /** "39s", "1m 14s", "13m 42s", "1h 3m". */
-export const formatElapsed = (ms: number): string => {
-  const seconds = Math.max(0, Math.round(ms / 1000))
-  if (seconds < 60) return `${seconds}s`
-  const minutes = Math.floor(seconds / 60)
-  if (minutes < 60) return `${minutes}m ${seconds % 60}s`
-  const hours = Math.floor(minutes / 60)
-  return `${hours}h ${minutes % 60}m`
-}
+export const formatElapsed = formatWorkDuration
 
-/**
- * How long a turn has taken, or took: measured by the runtime when it says.
- *
- * A runtime that stamps a turn with something that is not a wall-clock instant
- * — a fixture's `1`, a timestamp still in seconds — gets no duration at all.
- * "Working…" is true; "Working for 496541h 26m" is the epoch showing through.
- */
-export const elapsedOf = (turn: Turn, now: number): number | null => {
-  if (turn.status === 'inProgress') return elapsedSince(turn.startedAt, now)
-  // A completed turn under a second is a replay stamped with load time, or
-  // a duration the runtime never kept; "Worked for 0s" over two minutes of
-  // work is the stamp showing, so the line drops the time instead.
-  const kept = typeof turn.durationMs === 'number' ? turn.durationMs : null
-  const measured = kept ?? elapsedSince(turn.startedAt, instant(turn.completedAt) ?? now)
-  return measured !== null && measured >= 1000 ? measured : null
-}
+/** How long a turn has taken, or took (`turnElapsedMs`, which the host uses for the phone's line too). */
+export const elapsedOf = (turn: Turn, now: number): number | null => turnElapsedMs(turn, now)
 
 /** The one line that stands in for a folded turn. */
 export interface TurnWorkLine {
@@ -616,121 +580,6 @@ export interface TurnWorkLine {
  * already has rather than a second constant to tune.
  */
 export const STANDING_SENTENCES = GROUP_THRESHOLD
-
-const plural = (count: number, one: string, many = `${one}s`): string =>
-  `${count} ${count === 1 ? one : many}`
-
-/**
- * What the turn amounted to, counted off the items.
- *
- * Codex folds a two-minute turn into "Worked for 2m 04s" and throws away what
- * it did — which is the half a person scrolling back is looking for. The count
- * costs nothing to keep and rides on the same line.
- *
- * A shell command is only "a command" when it was not really a read or a
- * search: `sed -n 1,80p file` classified as a read is six reads, not six
- * commands, and saying "ran 6 commands" would misdescribe a read-only pass.
- *
- * An ACP agent sends every step as a `toolCall`, so counting by item type
- * alone said "called 47 tools" for a Claude Code turn whose own body — which
- * asks `toolCallVerb` — said "ran 44 commands, read 3 files". The header and
- * the thing it heads now read the same items the same way.
- *
- * A plan-shaped tool call in `work` is folded into "updated the plan" by the
- * loop below, once, however many times the agent rewrote its list.
- * `planWithNoToolCall` covers the other shape: a turn's own ACP `plan`
- * update with no such call anywhere — it is not a tool call, so there is
- * nothing here for the loop to find — and without it the fold's receipt
- * said nothing happened in a turn that only ever set its plan.
- */
-const tally = (work: readonly AgentItem[], planWithNoToolCall: boolean): string[] => {
-  const paths = new Set<string>()
-  let ran = 0
-  let read = 0
-  let searched = 0
-  let tools = 0
-  let planned = false
-
-  for (const item of work) {
-    /* A step still running is not yet a thing the turn did. `runsOf` in
-       `turn-summary.ts` has always skipped one; counting it here made an
-       interrupted turn read "ran 1 command" over a summary row that had
-       vanished entirely, because that side had nothing left to report. */
-    if ('status' in item && item.status === 'inProgress') continue
-    /* Nor is a step the person declined: it never started, so "ran 7
-       commands" over six that ran and one refused overstates the turn. The
-       refusal has its own count beside the receipt. A failed step did start
-       — the command ran and exited non-zero, the edit was attempted — so it
-       stays in "ran" and is said again as "1 failed". */
-    if (isDeclined(item)) continue
-    switch (item.type) {
-      case 'fileChange':
-        for (const change of item.changes) paths.add(change.path)
-        break
-      case 'command': {
-        const action = item.actions[0]?.type
-        if (action === 'read') read += 1
-        else if (action === 'search') searched += 1
-        else ran += 1
-        break
-      }
-      case 'webSearch':
-        searched += 1
-        break
-      case 'toolCall':
-        // A call that writes the turn's task list is the plan changing, not
-        // a tool the reader needs counted: however often an agent rewrites
-        // its list, the receipt says so once. Read by `planOf` — the same
-        // reading the Tasks panel uses, so a list under some other key is a
-        // tool, and a cleared list is still the plan changing — and only
-        // when the write went through.
-        if (planOf(item.args) !== null) {
-          if (effectiveItemStatus(item) !== 'failed') planned = true
-          break
-        }
-        // ACP flattens every step to a tool call; the arguments still say
-        // what it was, and "ran 3 commands, read 2 files" is the receipt
-        // where "called 5 tools" is a shrug.
-        switch (toolCallVerb(item)) {
-          case 'command':
-            ran += 1
-            break
-          case 'read':
-            read += 1
-            break
-          case 'search':
-            searched += 1
-            break
-          case 'fileChange':
-            {
-              // Counted as a path, like a native file change, so two edits of
-              // one file are one file.
-              const path = editedPathOf(item)
-              if (path !== null) paths.add(path)
-            }
-            break
-          default:
-            tools += 1
-        }
-        break
-      default:
-        break
-    }
-  }
-
-  const parts: string[] = []
-  if (paths.size > 0) parts.push(`edited ${plural(paths.size, 'file')}`)
-  if (ran > 0) parts.push(`ran ${plural(ran, 'command')}`)
-  if (read > 0) parts.push(`read ${plural(read, 'file')}`)
-  if (searched > 0) parts.push(`searched ${plural(searched, 'time')}`)
-  if (tools > 0) parts.push(`called ${plural(tools, 'tool')}`)
-  // Either the loop above found a plan-shaped call to fold in, or
-  // `describeTurnWork` found none but the turn has a plan of its own —
-  // never both at once, since finding one here is exactly what makes the
-  // other false, but said once regardless of which one it was.
-  if (planned || planWithNoToolCall) parts.push('updated the plan')
-  return parts
-}
 
 /** Steps that ended badly, in the words the header uses for them. */
 const troubles = (work: readonly AgentItem[]): { readonly failed: number; readonly declined: number } => {
@@ -812,7 +661,7 @@ export const describeTurnWork = (
   // Folded: every step counted by what it did, the sentences one click away
   // in the rows. Twelve sentences joined on one line would be the busy list
   // again, cut off at the window's edge.
-  const counted = tally(stands ? work.filter((item) => !isDescribed(item)) : work, planWithNoToolCall)
+  const counted = turnWorkCounts(stands ? work.filter((item) => !isDescribed(item)) : work, planWithNoToolCall)
   const parts = [...(stands ? [said.join(' · ')] : []), ...(counted.length > 0 ? [counted.join(', ')] : [])]
   // An interrupted turn is asked one question above all others, and the items
   // answer it: nothing was written, or these files were.

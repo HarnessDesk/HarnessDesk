@@ -1,8 +1,9 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 import {
-  NO_CAPABILITIES, runtimeId, sessionId, sessionKey, sessionIndexCursorOf, turnId,
+  NO_CAPABILITIES, canonicalTranscriptBody, runtimeId, sessionId, sessionKey, sessionIndexCursorOf, turnId,
   type AgentEvent, type HostMethodName, type Session, type SessionSummary, type WireNotification,
 } from '@harnessdesk/protocol'
+import { transcriptFingerprint } from './transcript-fingerprint'
 import { AppStore } from './store'
 import type { TransportEvents } from '../lib/transport'
 
@@ -157,6 +158,20 @@ it('archives, unarchives, renames and deletes with only their action request', a
   expect(request.mock.calls.map(([method]: readonly unknown[]) => method)).toEqual(['session/setTitle', 'session/archive', 'session/archive', 'session/delete'])
 })
 
+it('says where an archived conversation went, with Undo and a link there (round 19, G14)', async () => {
+  change([row('one')])
+  await store.archiveSession(sessionId('one'), runtime, 'Greeting test')
+  const notice = store.getSnapshot().notices.at(-1)!
+  expect(notice.message).toBe('Archived "Greeting test".')
+  expect(notice.action?.label).toBe('Undo')
+  expect(`${notice.place?.text} ${notice.place?.label}`).toBe('It is in Settings › Archive')
+  // Keyed to the conversation: archive, Undo, archive again replaces its toast; another conversation gets its own.
+  expect(notice.subject).toBe(`archived:${sessionKey(runtime, sessionId('one'))}`)
+  const open = vi.spyOn(store, 'openDestination').mockImplementation(() => {})
+  notice.place!.run()
+  expect(open).toHaveBeenCalledWith({ kind: 'settings', route: { kind: 'section', section: 'archive', focus: null } })
+})
+
 it('does not schedule list reloads from title or turn events', async () => {
   vi.useFakeTimers()
   try {
@@ -179,6 +194,38 @@ it('keeps a pending index page when a search starts and is cleared', async () =>
   await loading
   expect(ids()).toEqual(['first'])
   expect(store.getSnapshot().historyCursor).toBe('next')
+})
+
+it('releases replayed transcripts after workspace restoration while models are still pending', async () => {
+  const models = deferred<readonly never[]>()
+  const workspace = deferred<void>()
+  const restore = vi.spyOn(store, 'loadWorkspaces').mockReturnValue(workspace.promise)
+  vi.spyOn(store.transport, 'connect').mockImplementation(() => {})
+  vi.spyOn(store.transport, 'status', 'get').mockReturnValue('open')
+  const watermark = { epoch: 'epoch', generation: 'generation', revision: 1, sequence: 1 }
+  const identity = transcriptFingerprint(canonicalTranscriptBody([]).canonical)
+  request.mockImplementation((async (method: HostMethodName, params: { sessionId: string }) => {
+    if (method === 'host/hello') return { runtimes: [{ id: runtime, capabilities: NO_CAPABILITIES }], home: '/fixture', stateDir: '/fixture' }
+    if (method === 'session/index') return { data: [], nextCursor: null }
+    if (method === 'runtime/models') return models.promise
+    if (method === 'session/cache-snapshot') return { session: session(params.sessionId), watermark, identity }
+    if (method === 'session/prepare-eviction') return { ...watermark, identity }
+    return null
+  }) as never)
+  const connecting = store.connect()
+  try {
+    for (let i = 0; i < 129; i++) handlers().onEvent(runtime, { type: 'session/started', session: session(`replayed-${i}`) })
+    await vi.waitFor(() => expect(restore).toHaveBeenCalled())
+    await vi.waitFor(() => expect(request.mock.calls.some(([method]: readonly unknown[]) => method === 'runtime/models')).toBe(true))
+    expect(request.mock.calls.some(([method]: readonly unknown[]) => method === 'session/cache-snapshot')).toBe(false)
+    expect(store.transcriptCacheStats()).toMatchObject({ loadedFullBodies: 129, releasedBodies: 0 })
+    workspace.resolve()
+    await vi.waitFor(() => expect(store.transcriptCacheStats()).toMatchObject({ loadedFullBodies: 32, releasedBodies: 97 }), { timeout: 3000 })
+  } finally {
+    workspace.resolve()
+    models.resolve([])
+    await connecting
+  }
 })
 
 it('shows the first indexed rows while runtime startup is still pending', async () => {

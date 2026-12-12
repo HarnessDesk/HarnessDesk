@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { lstat, mkdir, readdir, readFile, rename, symlink, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readdir, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { createRequire, syncBuiltinESMExports } from 'node:module'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -9,6 +9,7 @@ import { Agents } from '../src/agents.js'
 import { AuthoringPlane, CHANGED, type AuthoringHooks } from '../src/authoring/plane.js'
 import { TreeQueue } from '../src/flow-update.js'
 import { ConfinedTree } from '../src/confined-tree.js'
+import { readWorkspaceFolder } from '../src/workspace.js'
 import { tempDir } from './scratch.js'
 
 const agentSource = (name: string): string => `---\nname: ${name}\nceiling: read\nanswers: [done]\nprefer: [fixture]\n---\n\nDo the ${name} work.\n`
@@ -424,4 +425,34 @@ test('an Update… of an Agent file queues behind a save of that file in flight,
   assert.match(String((two as PromiseRejectedResult).reason), /The file changed since the update was shown\./)
   assert.equal(await readFile(join(project, WRITER), 'utf8'), saved)
   assert.deepEqual(await plane.pending(), [])
+})
+
+test('a partial Agent save keeps its selected package guard for the remaining writes and after restart', async () => {
+  const { project, make } = await setup()
+  const root = await realpath(project), child = join(root, 'package'), kept = join(root, 'original-package')
+  assert.equal(spawnSync('git', ['init', '-q', root]).status, 0)
+  await mkdir(child)
+  const expectedFolder = await readWorkspaceFolder(child)
+  const plane = make({ afterWrite: async path => {
+    if (path === WRITER) { await rename(child, kept); await mkdir(child) }
+  } })
+  const preview = await plane.preview({
+    target: { kind: 'flow', origin: 'project', id: 'pair', root }, expected: null, source: flowSource('writer', 'checker'),
+    agents: [{ id: 'writer', source: agentSource('Writer') }, { id: 'checker', source: agentSource('Checker') }],
+  }, expectedFolder)
+  assert.ok(preview.token)
+  const partial = await plane.apply(preview.token)
+  assert.equal(partial.state, 'partial')
+  assert.deepEqual(partial.written, [WRITER])
+  await assert.rejects(readFile(join(root, CHECKER)), { code: 'ENOENT' })
+  plane.close()
+  const fresh = make(), [record] = await fresh.pending()
+  assert.ok(record)
+  assert.equal((await fresh.resume(record.id)).token, null)
+  await rm(child, { recursive: true })
+  await rename(kept, child)
+  const resumed = await fresh.resume(record.id)
+  assert.ok(resumed.token)
+  assert.equal((await fresh.apply(resumed.token)).state, 'applied')
+  assert.equal(await readFile(join(root, CHECKER), 'utf8'), agentSource('Checker'))
 })

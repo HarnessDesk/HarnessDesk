@@ -342,6 +342,28 @@ test('the write transaction protects a newer body even when an earlier read was 
   } finally { writer.close(); database.close() }
 })
 
+test('loading and reconciling transcript items do not spool payloads into a temporary sort', t => {
+  const database = new TranscriptDatabase(':memory:')
+  t.after(() => database.close())
+  const body = { ...session([turn('first', [tool('retained output'), message('answer', 'done')])]), version: 1 as const, savedAt: 1 }
+  database.write(body)
+  const prepare = database.db.prepare.bind(database.db)
+  const reads = new Set<string>()
+  t.mock.method(database.db, 'prepare', (sql: string) => {
+    if (/^SELECT .*payload FROM items WHERE/i.test(sql)) reads.add(sql)
+    return prepare(sql)
+  })
+  database.read(body.runtime, body.id)
+  database.read(body.runtime, body.id, true)
+  database.write(body)
+  assert.ok(reads.size > 0)
+  for (const sql of reads) {
+    const params = Array.from(sql.matchAll(/\?/g), () => '')
+    const plan = prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...params)
+    assert.doesNotMatch(plan.map(row => row.detail).join('\n'), /TEMP B-TREE FOR ORDER BY/)
+  }
+})
+
 test('matching turn fingerprints still verify retained item payload identities and kinds', async t => {
   const items: readonly AgentItem[] = [message('answer', 'first answer'), tool('retained output'),
     { id: itemId('reasoning'), type: 'reasoning', summary: ['retained summary'], content: ['retained reasoning'] }]

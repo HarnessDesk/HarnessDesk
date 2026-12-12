@@ -1,22 +1,33 @@
+import type { ScanProgress } from '@harnessdesk/protocol'
 import type { DeskFeature, DeskFeatureState } from '@harnessdesk/protocol'
+import { activeSegmentKey, canSwitchConversation, conversationHistory, segmentKey } from './conversation'
+import type { ConversationLineage } from '@harnessdesk/protocol'
 import { sessionVisible } from './session-visible'
 import { AdjacentReadChanges, preserveAdjacentLocal, reconcileAdjacentRead } from './adjacent-read'
-import { isChatFolder, readChatsPreferences, recentWorkspace } from '../lib/chats'
+import { isChatFolder, projectActionFolder, readChatsPreferences, recentWorkspace, requiresWorkspaceOpen, workspaceFolderAt, workspaceForActions } from '../lib/chats'
+import { newSessionRootOf } from '../lib/projects'
+import { decodeTerminalChunk, firstLocalUrl, lastPrintedLine } from '../lib/conversation-servers'
+import { cacheTextSize, cachedTextSize, isTextSize, stepTextSize, type TextSize } from '../lib/text-size'
+import { applicableLevels, draftCarriedOf, readCarriedLevels, withCarriedLevel } from '../lib/carried-levels'
+import { approvalsProjectOf, draftApprovalsOf, draftApprovalsProject, draftStartFolder, hostApprovalsIn, withStartingApprovals, type HostApprovals } from '../lib/folder-approvals'
 import { canIsolateDraft, keepsWorkspacePlace } from '../lib/draft-isolation'
-import { browserProfileSession, isBrowserProfile, sessionBrowserProfile, recommendedOptionValues, refuseOptionValue, supersededUsageNotices, USAGE_CROSSING_KIND } from '@harnessdesk/protocol'
+import { automaticWorktreeName, messageText } from '../lib/worktree-branch'
+import { browserProfileSession, isBrowserProfile, sessionBrowserProfile, recommendedOptionValues, refuseOptionValue, sessionModel, supersededUsageNotices, USAGE_CROSSING_KIND } from '@harnessdesk/protocol'
 import { createLeadState } from './lead'
 import { createPhoneState } from './phone'
 import { createSeatCarryOnState } from './seat-carry-on'
 import { readDiffPrefs } from '../editor'
 import { effectiveWindowMode, sameFileDocument, isDirtyDocument, type FileTransfer, type EditorLineTarget } from '../editor'
 import { filePathInRoot } from '../lib/file-link'
+import { lineNotes } from '../lib/line-notes'
 import { availableDestinationHistory, destinationAvailable, destinationOf, leaveSettingsDestination, sameDestination, visitDestination, stepDestination, type PageDestination, type WorkView, type DestinationHistory } from './destinations'
 import { emptyLibraryView, type LibraryViewSection, type LibraryViewState } from './library-views'
 import { FRAME } from '../design/frame'
-import { terminalCwdForSnapshot } from '../lib/terminal-scope'
+import { measureSessionFolders, missingSessionFolder, sessionFolderRecord } from '../lib/session-folders'
+import { conversationFolder, terminalCwdForSnapshot } from '../lib/terminal-scope'
 import { type TeamChatLayout, type TeamFramePage } from './layout'
 import { replaceTeamPayload } from './workbench'
-import { settleConversationTool, conversationToolContext, fixedToolRefusal, forgetFrameSubject, supportsFixedTool, admitFixedTool, chooseTool, toolOf, revealFixedTool, type WorkTool } from './frame-tools'
+import { settleConversationTool, conversationToolContext, fixedToolRefusal, forgetFrameSubject, supportsFixedTool, admitFixedTool, chooseSubjectTool, addSubjectToolTab, closeWorkToolTab as closeToolTab, selectWorkToolTab as selectToolTab, toolOf, revealFixedTool, type WorkTool } from './frame-tools'
 import { activeView, fixedSubject, isolateSessionBrowserProfiles, normalizeFixedWorkbench } from './workbench'
 import { readTeamsPrefs, teamListRow } from '../lib/teams-list'
 import { transcriptFingerprint, transcriptSessionFingerprint } from './transcript-fingerprint'
@@ -24,6 +35,9 @@ import { teamsInput } from '../lib/teams-snapshot'
 import { roomFoldersGone } from '../lib/room-folders'
 import {
   CARRY_ON_PREFERENCE,
+  HOST_APPROVALS_FOLDERS_PREFERENCE,
+  HOST_APPROVALS_FOLDERS_SNAPSHOT_PREFERENCE,
+  HOST_APPROVALS_OPTION_ID,
   carryOnPolicyOf,
   whenOutForChoice,
   type CarryOnDecision,
@@ -99,6 +113,7 @@ import {
   type InstallationCheck,
   type RuntimeId,
   type Session,
+  type TurnStatus,
   type SessionQueue,
   type PersonNotice,
   type SessionId,
@@ -107,8 +122,11 @@ import {
   type SessionDeletion,
   type SessionSummary,
   type WorkspaceEntry,
+  type WorkspaceFolderBinding,
+  type WorkspaceSelection,
   type TeamInbound,
   type TeamPeerInfo,
+  type TeamSnapshotOrder,
   type TeamState,
   type TriggerArmPreview,
   type TriggerDecision,
@@ -132,7 +150,6 @@ import {
   type FlowFile,
   type FlowOrigin,
   type FlowPreview,
-  type FlowStartRequest,
   type FlowRunOptions,
   type FlowUpdatePreview,
   type FlowUpdateResult,
@@ -185,6 +202,7 @@ import {
   type TriggerDefinition,
   type TriggerSource,
   type WritableAuthoringTarget,
+  isNoticeTurn,
 } from '@harnessdesk/protocol'
 
 import { staleDefaults, type StaleDefault } from '../lib/composer-slots'
@@ -221,7 +239,7 @@ import { crossings, toastName, usageAccount } from '../lib/usage-alerts'
 import { explainedBySignIn } from '../lib/sign-in-refusal'
 import { BrowserTileRegistry, browserProfileKey, type BrowserTileMount } from '../lib/browser-tiles'
 import { focusTile, fromStored, toStored, type SideBySideState } from '../lib/side-by-side'
-import { anyOpened, blockedWords, refusalOf, seatAgentKey } from '../lib/agents'
+import { anyOpened, blockedWords, matchesAgentDefinition, refusalOf, sameAgentsWorkspace, seatAgentKey } from '../lib/agents'
 import { TeamInbox } from '../lib/team-inbox'
 import { kept as keptInInbox, repeated as repeatedInInbox, markedRead, readInbox, type InboxEntry } from '../lib/inbox'
 import {
@@ -327,6 +345,7 @@ import { defaultArea, permits } from '../panels/views'
 import { applyLoginAwaitsCode, applyLoginCompleted, startedLogin, type LoginState } from './login'
 import { readCustomPresets, type AgentPreset } from './presets'
 import { Transport, transportUrl } from '../lib/transport'
+import { requestChangesReveal } from '../lib/changes-reveal'
 import { HostClockController } from './host-clock'
 import type { HostTimeInterval } from '../lib/host-clock'
 
@@ -335,6 +354,7 @@ const AGENT_NOTICE_LIMIT = 6
 
 /** What one account read came back with: a refusal is `failed`, never an empty answer. */
 type AccountAnswer = { readonly failed: boolean; readonly status: AccountStatus | null }
+type AccountReadOptions = { readonly background?: boolean }
 
 /** A failed account read is asked again this soon, then twice as long each time, up to the last. */
 const ACCOUNT_RETRY_FIRST_MS = 2_000
@@ -347,6 +367,7 @@ const summaryOfSession = (session: Session): SessionSummary => ({
   title: session.title ?? null,
   preview: session.preview ?? null,
   cwd: session.cwd,
+  ...(session.folderBinding !== undefined ? { folderBinding: session.folderBinding } : {}),
   status: session.status,
   createdAt: session.createdAt,
   updatedAt: session.updatedAt,
@@ -366,9 +387,11 @@ const summaryOfSession = (session: Session): SessionSummary => ({
 
 import {
   emptySnapshot,
+  draftIdOf,
   withClosedTurnFiles,
   type AppSnapshot,
   type AuditRow,
+  type BrowserRunFailure,
   type DraftHandoff,
   type DraftPlace,
   type Notice,
@@ -397,15 +420,24 @@ import { Drafts, NEW_SESSION_DRAFT_KEY, UNSCOPED_RECOVERY_KEY, type NewRecoverab
 export type { RecoverableDraft } from './drafts'
 export { emptySnapshot } from './snapshot'
 
+/** Above this, a shell's exit code is 128 plus the signal that ended it. */
+const SIGNAL_EXIT = 128
+
+/** How often a running scan's figures are asked for again, at most. */
+export const SCAN_REFRESH_MS = 5_000
+
 /** How many folders the list remembers having been asked to forget. */
 const FORGOTTEN_FOLDERS_KEPT = 2000
 
 export type UnheldCeilings = 'seat' | 'refuse'
 
 interface TerminalOpenOptions {
+  readonly session?: SessionKey
   readonly cwd?: string
   readonly command?: string | readonly string[]
   readonly size?: TerminalSize
+  /** Adds the terminal's tab without selecting it: what the person was looking at stays in front. */
+  readonly background?: boolean
 }
 
 interface WorkspaceDraft {
@@ -963,7 +995,7 @@ export class AppStore {
   }
 
   // A window that has not had a usage answer yet says so, so no agent is called Not reporting before it was asked.
-  #snapshot: AppSnapshot = { ...emptySnapshot(), usageAsked: [] }
+  #snapshot: AppSnapshot = { ...emptySnapshot(), usageAsked: [], textSize: cachedTextSize() }
   #accountOwners = new Map<RuntimeId, number>()
   #teamFrameSerial = 0
   /**
@@ -1044,6 +1076,7 @@ export class AppStore {
   #transcriptDrain: Promise<void> | null = null
   #transcriptPressureRunning = false
   #transcriptPressureDirty = false
+  #pendingStartupLayouts = 0
   #transcriptChange = 0
   #transcriptOwnerChanges = 0
 
@@ -1107,12 +1140,14 @@ export class AppStore {
       eligibleBodies: null, eligibleBytes: null }
   }
 
-  /** Restore the default cache policy after an explicit measurement disable. */
-  enableTranscriptCache(): void {
-    if (this.#transcriptCacheEnabled) return
-    this.#transcriptCacheEnabled = true
-    this.#transcriptPolicyGeneration++
-    this.#scheduleTranscriptPressure()
+  /** Restore the default cache policy and return the current pressure drain. */
+  enableTranscriptCache(): Promise<void> {
+    if (!this.#transcriptCacheEnabled) {
+      this.#transcriptCacheEnabled = true
+      this.#transcriptPolicyGeneration++
+      this.#scheduleTranscriptPressure()
+    }
+    return this.#transcriptDrain ?? Promise.resolve()
   }
 
   /** Stop new policy unloads and wait for the owned drain to finish. */
@@ -1127,7 +1162,7 @@ export class AppStore {
   #scheduleTranscriptPressure(): void {
     if (!this.#transcriptCacheEnabled) return
     this.#transcriptPressureDirty = true
-    if (this.#transcriptPressureRunning) return
+    if (this.#transcriptPressureRunning || this.#pendingStartupLayouts > 0) return
     this.#transcriptPressureRunning = true
     const generation = this.#transcriptPolicyGeneration
     const drain = Promise.resolve().then(() => this.#drainTranscriptPressure(generation))
@@ -1139,7 +1174,7 @@ export class AppStore {
     // Once a burst actually releases a body, finish this drain at a lower
     // count so later passes can refill to the normal high water.
     let burst = false
-    const active = () => this.#transcriptCacheEnabled && this.#transcriptPolicyGeneration === generation
+    const active = () => this.#transcriptCacheEnabled && this.#transcriptPolicyGeneration === generation && this.#pendingStartupLayouts === 0
     try {
       while (active() && this.#transcriptPressureDirty) {
         this.#transcriptPressureDirty = false
@@ -1253,11 +1288,28 @@ export class AppStore {
   }
 
   async #readOwnedTranscript(runtime: RuntimeId, id: SessionId): Promise<Session> {
-    const release = this.retainTranscript(runtime, id)
+    return this.#withTranscriptOwner(sessionKey(runtime, id), () => this.transport.request('session/read', { runtime, sessionId: id }))
+  }
+
+  /** A historical segment is read without selecting or resuming its session. */
+  readHandoffText(runtime: RuntimeId, sessionId: SessionId): Promise<string | null> {
+    return this.transport.request('session/handoffText', { runtime, sessionId })
+  }
+
+  async recoverAgentSwitch(params: HostParams<'session/switchRecovery'>): Promise<void> {
     try {
-      if (this.#releasedTranscripts.has(sessionKey(runtime, id)) && !await this.restoreTranscript(runtime, id)) throw new Error('The saved conversation could not be restored')
-      return await this.transport.request('session/read', { runtime, sessionId: id })
-    } finally { release() }
+      const conversation = await this.transport.request('session/switchRecovery', params)
+      if (conversation) this.#rememberConversations([{ conversation }], false)
+      if (params.action === 'releaseAllocation') {
+        this.#switchAttempts.delete(sessionKey(params.runtime, params.sessionId))
+        this.resultNotice('info', 'The switch was cleared. Choose an agent when you are ready.')
+      }
+    } catch (error) { this.resultNotice('error', describe(error)) }
+  }
+
+  async readConversationSegment(runtime: RuntimeId, id: SessionId, signal: AbortSignal): Promise<Session> {
+    const key = sessionKey(runtime, id)
+    return this.#withTranscriptOwner(key, () => this.transport.request('session/read', { runtime, sessionId: id }, { signal }))
   }
 
   async #withTranscriptOwner<T>(key: SessionKey, operation: () => Promise<T>): Promise<T> {
@@ -1865,6 +1917,7 @@ export class AppStore {
           this.#transcriptReceipts.delete(key)
         }
         if (notification.method === 'chats/rootsChanged') this.#applyChatRoots(notification.params)
+        if (notification.method === 'app/approvals/changed') this.#applyApprovals(notification.params)
         if (notification.method === 'account/changed') {
           this.#harnessDeskAccountRequested = true
           this.#harnessDeskAccountRevision += 1
@@ -1948,7 +2001,7 @@ export class AppStore {
           })
           for (const runtime of runtimes) this.#historyRemovedRuntimes.delete(runtime.id)
           if (this.#historyLoaded || this.#historyPageChanges) void this.loadHistory({ reset: true, reconcile: true })
-          void this.refreshRuntime()
+          void this.refreshRuntime({ background: true })
           void this.#resumeVisible()
           this.#scheduleTranscriptPressure()
         }
@@ -1957,6 +2010,11 @@ export class AppStore {
         }
         if (notification.method === 'runtime/healthChanged') {
           const id = notification.params.runtime
+          if (notification.params.health.state === 'unavailable') {
+            for (const key of this.#snapshot.retainedFolderSessions) {
+              if (splitSessionKey(key).runtime === id) this.#retainMovedFolderSession(key, false)
+            }
+          }
           const previous = this.#snapshot.accountsByRuntime[id]
           const unverified = notification.params.health.state !== 'ready'
             && this.#snapshot.runtimes.find(entry => entry.id === id)?.slot?.forgetUnknown
@@ -1976,11 +2034,15 @@ export class AppStore {
           // let a second account still starting up report the one you are
           // using as unavailable.
           if (notification.params.runtime === this.#snapshot.activeRuntime) {
-            this.#patch({ health: notification.params.health })
-            if (notification.params.health.state === 'ready') void this.refreshRuntime()
+            this.#activeHealthChange++
+            this.#patch({
+              health: notification.params.health,
+              ...(unverified ? { account: this.#snapshot.accountsByRuntime[id] ?? null } : {}),
+            })
+            if (notification.params.health.state === 'ready') void this.refreshRuntime({ background: true })
           } else if (notification.params.health.state === 'ready') {
             // An account that has just come up can finally say how to sign in.
-            void this.loadAccounts()
+            void this.loadAccounts({ background: true })
           }
         }
         if (notification.method === 'runtime/infoChanged') {
@@ -2004,7 +2066,7 @@ export class AppStore {
             // until that read is back it is not in `usageAsked`, and nothing calls it silent (#2111 review round 4).
             if (!(this.#snapshot.usageAsked ?? []).includes(info.id)) void this.loadUsage()
           }
-          void this.loadAccounts()
+          void this.loadAccounts({ background: true })
           // A runtime just added may be exactly what an Agent's `prefer` names.
           if (this.#agentsRequested) void this.loadAgentPlans()
         }
@@ -2030,7 +2092,8 @@ export class AppStore {
           this.#historyRemovedRuntimes.add(runtime)
           this.#historyRows = this.#historyRows.filter(row => row.runtime !== runtime)
           const runtimes = this.#snapshot.runtimes.filter((entry) => entry.id !== runtime)
-          const activeRuntime = this.#snapshot.activeRuntime === runtime
+          const removedDefault = this.#snapshot.activeRuntime === runtime
+          const activeRuntime = removedDefault
             ? (runtimes[0]?.id ?? null)
             : this.#snapshot.activeRuntime
           const searchQuery = this.#historyQuery
@@ -2048,6 +2111,7 @@ export class AppStore {
             historyIdentity: this.#snapshot.historyIdentity.filter((entry) => entry.runtime !== runtime),
             history: this.#snapshot.history.filter((entry) => entry.runtime !== runtime),
           })
+          if (removedDefault && activeRuntime) void this.loadRoutes()
           if (restartSearch) void this.searchHistory(searchQuery)
           // Whatever a plan had it seated on may no longer be offered at all.
           if (this.#agentsRequested) void this.loadAgentPlans()
@@ -2092,9 +2156,9 @@ export class AppStore {
              The dry run asks every runtime a question, so a notice for a
              project nobody here is looking at is not worth that. */
           const { project } = notification.params
-          const open = this.#snapshot.workspace?.path ?? null
-          const top = this.#snapshot.workspace?.checkoutRoot ?? null
-          if (this.#agentsRequested && (project === null || project === open || project === top)) {
+          const workspace = this.#snapshot.workspace
+          if (this.#agentsRequested && (project === null || project === workspace?.path ||
+            project === workspace?.realPath || project === workspace?.checkoutRoot)) {
             void this.loadAgents()
           }
           // Every Agent a conversation was seated as, read again: a brief that moved on says so on its card.
@@ -2148,6 +2212,7 @@ export class AppStore {
         }
         if (notification.method === 'usage/scanProgress') {
           this.#patch({ scan: notification.params.progress })
+          this.#scanRefresh(notification.params.progress)
         }
         if (notification.method === 'carryOn/changed') this.#carryOnChanged(notification.params.incident, notification.params.key)
         if (notification.method === 'session/worktreeKept') this.resultNotice('info', notification.params.message)
@@ -2162,12 +2227,17 @@ export class AppStore {
         }
         if (notification.method === 'team/changed') {
           const { state } = notification.params
-          const teams = new Map(this.#snapshot.teams)
-          teams.set(state.id, state)
-          this.#patch({ teams })
+          const priorBoard = this.#snapshot.teams.get(state.id)
+          if (!this.#currentTeamCapture(state.captured) || (compareTeamCapture(state.captured, priorBoard?.captured) ?? 0) < 0) return
+          const order = ++this.#goalReadOrder
+          const previous = this.#goalOrders.get(state.id)
+          this.#goalOrders.set(state.id, { view: previous?.view ?? 0, board: order, present: order })
+          const teams = new Map(this.#snapshot.teams).set(state.id, state)
+          const current = this.#snapshot.goals.get(state.id)
+          const goals = current ? new Map(this.#snapshot.goals).set(state.id, { ...current, board: state }) : this.#snapshot.goals
+          this.#patch({ teams, goals })
         }
         if (notification.method === 'goal/changed') {
-          this.#goalEvents += 1
           this.#keepGoal(notification.params.view)
         }
         if (notification.method === 'finding/changed') {
@@ -2214,6 +2284,11 @@ export class AppStore {
         }
         if (notification.method === 'team/removed') {
           const { room } = notification.params
+          this.#goalReads.delete(room)
+          this.#goalOrders.delete(room)
+          for (const list of this.#goalLists.values()) list.removed.add(room)
+          const goals = new Map(this.#snapshot.goals)
+          goals.delete(room)
           const teams = new Map(this.#snapshot.teams)
           teams.delete(room)
           const boardEvidence = new Map(this.#snapshot.boardEvidence)
@@ -2221,7 +2296,7 @@ export class AppStore {
           const boardEvidenceFailed = new Set(this.#snapshot.boardEvidenceFailed)
           boardEvidenceFailed.delete(room)
           const seatActivities = new Map([...this.#snapshot.seatActivities].filter(([, activity]) => activity.goal !== room))
-          this.#patch({ teams, boardEvidence, boardEvidenceFailed, seatActivities })
+          this.#patch({ goals, teams, boardEvidence, boardEvidenceFailed, seatActivities })
           /* A pane pointed at a room that no longer exists is a surface backed
              by nothing — it would draw the empty board rather than say why. It
              goes with the room, and whatever the pane was replacing comes
@@ -2242,11 +2317,24 @@ export class AppStore {
           for (const listener of this.#terminalListeners.get(notification.params.terminalId) ?? []) {
             listener(notification)
           }
+          // A press of the browser's Run is waiting for its terminal's id;
+          // whatever is printed meanwhile is kept for it, bounded.
+          if (this.#earlyOutputHolds > 0 && notification.method === 'terminal/output') {
+            const id = notification.params.terminalId
+            const held = this.#earlyOutput.get(id)
+            if (held !== undefined || this.#earlyOutput.size < 8) {
+              const decoder = held?.decoder ?? new TextDecoder()
+              this.#earlyOutput.set(id, { decoder, text: ((held?.text ?? '') + decodeTerminalChunk(decoder, notification.params.data)).slice(-16_384) })
+            }
+          }
         }
       },
       onStatus: (status) => {
         const previous = this.#snapshot.status
         if (status !== 'open') {
+          if (previous === 'open' || this.#teamSnapshotEpoch !== undefined) this.#teamConnection++
+          this.#teamSnapshotEpoch = undefined
+          if (this.#snapshot.retainedFolderSessions.size) this.#patch({ retainedFolderSessions: new Set() })
           this.#hostClock.disconnect()
           if (status === 'closed' && this.#clockListening) { document.removeEventListener('visibilitychange', this.#clockVisibility); window.removeEventListener('focus', this.#clockVisibility); this.#clockListening = false }
           this.#transcriptChange++
@@ -2257,6 +2345,9 @@ export class AppStore {
           this.#chatConnectionGeneration += 1
           if (this.#snapshot.adjacentSession) this.#patch({ adjacentSession: { ...this.#snapshot.adjacentSession, loading: false, error: 'Connection lost. Reconnecting…' } })
           this.#chatRootsVersion = null
+          // A restarted host numbers the Approvals list afresh; the next read takes it whole.
+          this.#approvalsSeen = null
+          this.#approvalsRead = null
           this.#featureRevision += 1
           this.#captureEpoch += 1
           this.#flowGeneration += 1
@@ -2388,6 +2479,26 @@ export class AppStore {
     return this.transport.request('computer/openPermissionSettings', { permission })
   }
 
+  readSimulator(): Promise<import('@harnessdesk/protocol').SimulatorState> {
+    return this.transport.request('simulator/state', {})
+  }
+
+  setDefaultSimulator(udid: string | null): Promise<string | null> {
+    return this.transport.request('simulator/setDefault', { udid })
+  }
+
+  bootSimulator(udid: string): Promise<void> {
+    return this.transport.request('simulator/boot', { udid })
+  }
+
+  readSimulatorFrame(udid: string): Promise<import('@harnessdesk/protocol').IosFrame> {
+    return this.transport.request('simulator/frame', { udid })
+  }
+
+  tapSimulator(udid: string, x: number, y: number, frameId: string) {
+    return this.transport.request('simulator/tap', { udid, x, y, frameId })
+  }
+
   async loadFeatures(): Promise<void> {
     const revision = ++this.#featureRevision
     const state = await this.transport.request('app/features/read', {})
@@ -2419,6 +2530,38 @@ export class AppStore {
   }
 
   async connect(): Promise<void> {
+    // The host can replay full sessions before the saved workspace is known.
+    // Wait until its panes own their transcripts before requesting eviction
+    // proofs, which otherwise transfer the very body about to be displayed.
+    this.#pendingStartupLayouts++
+    const preferences = this.#connectAndLoadPreferences()
+    const workspace = preferences.then(() => this.loadWorkspaces()).finally(() => {
+      this.#pendingStartupLayouts--
+      this.#scheduleTranscriptPressure()
+    })
+    await Promise.all([
+      workspace,
+      preferences.then(({ history }) => Promise.all([
+        history, this.refreshRuntime({ background: true }), this.loadPlugins(), this.loadAccounts({ background: true }),
+      ])),
+    ])
+    // Goal history is additive to the ordinary conversation path. A damaged
+    // migration stays visible as Goal-specific recovery state without making
+    // the rest of the desk unusable.
+    await this.loadGoals().catch(() => undefined)
+    await this.#teamInbox.hydrate(this, () => this.#patch({}))
+    // The header strip is up from the first frame, so what every plan has left
+    // is loaded once here rather than on the first ⌘U. Cached readings answer
+    // most of these without anyone being asked again.
+    void this.loadUsage()
+    // The editor plane is pushed the moment the socket opens, which is before
+    // any of the above has run — so a plugin's file, marked while this window
+    // was closed, arrived with no runtime to open it into. Projected again
+    // now that there is one; a plane that was already shown is a no-op.
+    this.#showEditorPlane(this.#snapshot.editorPlane)
+  }
+
+  async #connectAndLoadPreferences(): Promise<{ history: Promise<void> }> {
     if (!this.#clockListening) { document.addEventListener('visibilitychange', this.#clockVisibility); window.addEventListener('focus', this.#clockVisibility); this.#clockListening = true }
     this.transport.connect()
     await this.#waitForOpen()
@@ -2441,21 +2584,7 @@ export class AppStore {
     await this.loadPreferences()
     // Cloud account reads must never hold the local desk's startup open.
     void this.loadHarnessDeskAccount()
-    await Promise.all([history, this.refreshRuntime(), this.loadWorkspaces(), this.loadPlugins(), this.loadAccounts()])
-    // Goal history is additive to the ordinary conversation path. A damaged
-    // migration stays visible as Goal-specific recovery state without making
-    // the rest of the desk unusable.
-    await this.loadGoals().catch(() => undefined)
-    await this.#teamInbox.hydrate(this, () => this.#patch({}))
-    // The header strip is up from the first frame, so what every plan has left
-    // is loaded once here rather than on the first ⌘U. Cached readings answer
-    // most of these without anyone being asked again.
-    void this.loadUsage()
-    // The editor plane is pushed the moment the socket opens, which is before
-    // any of the above has run — so a plugin's file, marked while this window
-    // was closed, arrived with no runtime to open it into. Projected again
-    // now that there is one; a plane that was already shown is a no-op.
-    this.#showEditorPlane(this.#snapshot.editorPlane)
+    return { history }
   }
 
   async #waitForOpen(): Promise<void> {
@@ -2514,8 +2643,6 @@ export class AppStore {
       models: [],
       runtimeOptions: [],
       draftOptions: null,
-      routes: [],
-      draftRouteId: null,
       limits: null,
       skills: [],
     })
@@ -2525,33 +2652,39 @@ export class AppStore {
     // Choosing a crashed agent is also "selecting it again": it comes back
     // up, and its health change re-reads the surface once it is ready.
     if (crashed) void this.refreshCatalog()
-    await this.refreshRuntime()
+    await this.refreshRuntime({ background: !remember })
   }
 
+  #activeRuntimeRefresh = 0
+  #activeHealthChange = 0
+
   /** Reloads the selected agent's catalogue; the sidebar belongs to the host index. */
-  async refreshRuntime(): Promise<void> {
+  async refreshRuntime({ background = false }: AccountReadOptions = {}): Promise<void> {
     const runtime = this.#snapshot.activeRuntime
     if (!runtime) return
-    const [health, [accountRead, accountAnswer], limits, models, runtimeOptions] = await Promise.all([
+    const refresh = ++this.#activeRuntimeRefresh
+    const healthChange = this.#activeHealthChange
+    const [polledHealth, [accountRead, accountAnswer], limits, models, runtimeOptions] = await Promise.all([
       this.transport.request('runtime/health', { runtime }).catch(() => null),
-      this.#readAccount(runtime),
+      this.#readAccount(runtime, background),
       this.transport.request('runtime/limits', { runtime }).catch(() => null),
       this.transport.request('runtime/models', { runtime }).catch(() => [] as ModelInfo[]),
       this.transport.request('runtime/options', { runtime }).catch(() => [] as ConfigOption[]),
     ])
-    const account = accountAnswer.status
     // The per-agent map is keyed by agent, so this read counts wherever the
     // user has moved to — as one more numbered read, never over a newer one.
     this.#applyAccounts([[runtime, accountRead, accountAnswer]])
-    // The user may have switched runtime while these were in flight; stale
-    // results for the previous one must not stomp the current surface.
-    if (this.#snapshot.activeRuntime !== runtime) return
+    // Only the latest refresh for the selected runtime owns its catalogue.
+    if (this.#snapshot.activeRuntime !== runtime || refresh !== this.#activeRuntimeRefresh) return
+    // Discovery can report idle again while cached models are being read.
+    // A health notification supersedes only the health sampled by this poll.
+    const health = healthChange === this.#activeHealthChange ? polledHealth : this.#snapshot.health
     // The per-runtime maps are what every seat, card and pane reads; a
     // poll that answered only the singular slots left them one step behind,
     // and a crash seen here alone was one the seat could not restart.
     this.#patch({
       health,
-      account,
+      account: this.#snapshot.accountsByRuntime[runtime] ?? null,
       limits: this.#usageLimits(limits),
       models,
       runtimeOptions,
@@ -2566,23 +2699,20 @@ export class AppStore {
 
   // ------------------------------------------------------------ model routes
 
+  #routeRead = 0
+
   async loadRoutes(): Promise<void> {
     const runtime = this.#snapshot.activeRuntime
     if (!runtime) return
+    const read = ++this.#routeRead
     try {
       const routes = await this.transport.request('routes/list', { runtime })
-      if (this.#snapshot.activeRuntime !== runtime) return
-      this.#patch({ routes })
+      if (read !== this.#routeRead) return
       // A deleted route must not silently ride into the next session.
-      if (
-        this.#snapshot.draftRouteId &&
-        !routes.some((route) => route.id === this.#snapshot.draftRouteId)
-      ) {
-        this.#patch({ draftRouteId: null })
-      }
+      const selected = this.#snapshot.draftRouteId
+      this.#patch({ routes, draftRouteId: routes.some(route => route.id === selected) ? selected : null })
     } catch {
-      if (this.#snapshot.activeRuntime !== runtime) return
-      this.#patch({ routes: [] })
+      if (read === this.#routeRead) this.#patch({ routes: [] })
     }
   }
 
@@ -3030,7 +3160,8 @@ export class AppStore {
     const workspaces = await this.transport.request('workspace/recent', {}).catch(() => this.#snapshot.workspaces)
     if (!current()) return 'superseded'
     const project = matchPromptLinkProject(link.repo, workspaces)
-    if (!project) {
+    const folder = workspaceFolderAt(project)
+    if (!folder) {
       this.notice('warning', `Open this repository first: ${promptLinkRepoText(link.repo)}`)
       return 'unmatched'
     }
@@ -3038,17 +3169,29 @@ export class AppStore {
     // leaving for it starts the draft empty) and again after (a new chat's
     // composer already on screen keeps what it holds).
     const before = this.drafts.live(NEW_SESSION_DRAFT_KEY)
-    if (this.#snapshot.workspace?.path !== project.path) {
+    const matches = () => {
+      const opened = workspaceFolderAt(this.#snapshot.workspace)
+      return opened?.path === folder.path && (!folder.identity || opened.identity === folder.identity)
+    }
+    if (matches()) {
+      const available = await this.transport.request('workspace/verifyFolder', { folder }).catch(() => null)
+      if (!current()) return 'superseded'
+      if (available !== true) {
+        this.notice('warning', `Open this repository first: ${promptLinkRepoText(link.repo)}`)
+        return 'not-opened'
+      }
+    } else {
       // A link overtaken while its folder opens must not land that folder
       // after a newer link (which may not have needed to open one at all).
       const previous = this.#conversationWorkspaceSource?.navigation === this.#navigationEpoch
         ? this.#conversationWorkspaceSource : undefined
       const navigation = ++this.#navigationEpoch
-      await this.#openWorkspace(project.path, () => current() && navigation === this.#navigationEpoch, undefined, previous)
+      await this.#openWorkspace(folder.path, () => current() && navigation === this.#navigationEpoch,
+        undefined, previous, undefined, { expectedFolder: folder })
     }
     if (!current()) return 'superseded'
+    if (!matches()) return 'not-opened'
     this.newDraft()
-    if (this.#snapshot.workspace?.path !== project.path) return 'not-opened'
     // Whatever the new chat's draft holds is set aside, not overwritten:
     // its words unless they are the link's own, and its chips always.
     const after = this.drafts.live(NEW_SESSION_DRAFT_KEY)
@@ -3109,9 +3252,44 @@ export class AppStore {
     return opened
   }
 
+  /**
+   * "New session" from the shell (the left column, ⌘N, the palette): a fresh
+   * draft in the project. When the window is in a linked worktree, which is
+   * where opening the last conversation left it, the draft starts from the
+   * checkout the worktree was cut from — the project itself — rather than
+   * silently in the last conversation's worktree. A worktree is still one
+   * choice away under "Work in".
+   */
+  newProjectDraft(): void {
+    const workspace = this.#snapshot.workspace
+    const here = workspace?.realPath ?? workspace?.path ?? null
+    const root = here ? newSessionRootOf(workspace, here) : null
+    if (root && root !== here && !requiresWorkspaceOpen(this.#snapshot, root)) {
+      void this.startSessionIn(root)
+      return
+    }
+    this.newDraft()
+  }
+
   /** One click on a workspace group's +: that folder, a fresh draft. */
   async startSessionIn(path: string): Promise<void> {
-    if (this.#snapshot.workspace?.path !== path) await this.openWorkspace(path)
+    if (!this.#canUseProjectFolder(path)) return
+    const bound = workspaceFolderAt(this.#snapshot.workspace, path)
+    if (bound) {
+      const selected = ++this.#navigationEpoch
+      const available = await this.transport.request('workspace/verifyFolder', { folder: bound }).catch(() => null)
+      if (selected !== this.#navigationEpoch) return
+      if (available !== true) {
+        this.resultNotice('warning', 'The project folder could not be verified. Open the intended folder again.')
+        return
+      }
+    } else if (this.#snapshot.workspace?.path === path) {
+      // Choosing the open folder also retires an older switch that is still waiting.
+      this.#navigationEpoch += 1
+    } else {
+      const selected = await this.#selectWorkspace(path, false, projectActionFolder(this.#snapshot, path) ?? { path })
+      if (selected !== this.#navigationEpoch || this.#snapshot.workspace?.path !== path) return
+    }
     this.newDraft()
   }
 
@@ -3190,8 +3368,9 @@ export class AppStore {
   /** The host owns read time so every window and relaunch reads the same news. */
   markTeamSeen(id: string, newsAt = 0): void {
     if (!this.#snapshot.goals.has(id)) return
+    const connection = this.#teamConnection
     void this.transport.request('goal/seen', { goal: id, newsAt }).then(view => {
-      if (view?.goal) this.#keepGoal(view)
+      if (connection === this.#teamConnection && view?.goal.id === id) this.#keepGoalMarks(view)
     }).catch(error => this.notice('warning', `Team read mark was not saved: ${error instanceof Error ? error.message : String(error)}`))
   }
 
@@ -3231,6 +3410,7 @@ export class AppStore {
         if (outcome?.warning) kept++
         this.#changeHistory([{ ...summary, archived: true }])
         const key = sessionKey(summary.runtime, summary.id)
+        lineNotes.clear(key)
         const pane = panes(this.#snapshot.layout.root).find((entry) => sessionOf(entry) === key)
         if (pane) this.closePane(pane.id)
       } catch {
@@ -3245,6 +3425,10 @@ export class AppStore {
   async forgetWorkspace(path: string): Promise<void> {
     try {
       await this.transport.request('workspace/forget', { path })
+      // Removing the project forgets its Approvals choice; the host did the same.
+      if (this.#snapshot.approvalsAllowFolders.has(path)) {
+        this.#patch({ approvalsAllowFolders: new Set([...this.#snapshot.approvalsAllowFolders].filter((one) => one !== path)) })
+      }
       await this.loadWorkspaces()
     } catch (error) {
       this.resultNotice('error', describe(error))
@@ -3317,8 +3501,16 @@ export class AppStore {
   #accountRetry: ReturnType<typeof setTimeout> | null = null
   #accountRetryDelay = ACCOUNT_RETRY_FIRST_MS
 
-  async loadAccounts(): Promise<void> {
-    await this.#askAccounts(this.#snapshot.runtimes.map((runtime) => runtime.id))
+  async loadAccounts({ background = false }: AccountReadOptions = {}): Promise<void> {
+    await this.#askAccounts(this.#snapshot.runtimes.map((runtime) => runtime.id), background)
+  }
+
+  #accountChanged(runtime: RuntimeId, background = false): void {
+    // Siblings may share credentials. Only the runtime reporting an actual
+    // sign-in change needs to bypass its normal polling interval.
+    void this.#askAccounts(this.#snapshot.runtimes.filter(entry => entry.id !== runtime).map(entry => entry.id))
+    void this.#askAccounts([runtime], background)
+    void this.refreshRuntime({ background: background || runtime !== this.#snapshot.activeRuntime })
   }
 
   /** Explicitly start and read one retained account, without changing selection. */
@@ -3341,16 +3533,16 @@ export class AppStore {
     }
   }
 
-  async #askAccounts(ids: readonly RuntimeId[]): Promise<void> {
-    const entries = await Promise.all(ids.map(async (id) => [id, ...(await this.#readAccount(id))] as const))
+  async #askAccounts(ids: readonly RuntimeId[], background = true): Promise<void> {
+    const entries = await Promise.all(ids.map(async (id) => [id, ...(await this.#readAccount(id, background))] as const))
     this.#applyAccounts(entries)
   }
 
   /** One agent's read, numbered as it is asked. A failure is the request refusing, never an answer. */
-  async #readAccount(id: RuntimeId): Promise<readonly [number, AccountAnswer]> {
+  async #readAccount(id: RuntimeId, background: boolean): Promise<readonly [number, AccountAnswer]> {
     const read = (this.#accountReads.get(id) ?? 0) + 1
     this.#accountReads.set(id, read)
-    const answer = await this.#requestAccount(id).then(
+    const answer = await this.#requestAccount(id, background).then(
       (status): AccountAnswer => ({ failed: false, status }),
       (): AccountAnswer => ({ failed: true, status: null }),
     )
@@ -3358,7 +3550,7 @@ export class AppStore {
   }
 
   /** A stuck host must not hold account loading or sign-in discovery forever. */
-  async #requestAccount(id: RuntimeId) {
+  async #requestAccount(id: RuntimeId, background = false) {
     let timer: ReturnType<typeof setTimeout> | undefined
     const controller = new AbortController()
     const deadline = new Promise<never>((_resolve, reject) => {
@@ -3369,7 +3561,7 @@ export class AppStore {
     })
     try {
       return await Promise.race([
-        this.transport.request('runtime/account', { runtime: id }, { signal: controller.signal }),
+        this.transport.request('runtime/account', { runtime: id, ...(background ? { background } : {}) }, { signal: controller.signal }),
         deadline,
       ])
     } finally {
@@ -3976,11 +4168,24 @@ export class AppStore {
   /** Several Teams at once, at most `INSIGHT_GOALS_LIMIT`: the host reads each project's ledger once for all of them. */
   readGoalInsights(goals: readonly string[]): Promise<InsightGoalsReport> { return this.transport.request('insight/goals', { goals }) }
   readUsageInsight(query: InsightQuery): Promise<InsightReport> { return this.transport.request('insight/usage', query) }
-  readAgentInsight(root: string | undefined, agent: string, origin: AgentOrigin): Promise<InsightReport> {
-    return this.transport.request('insight/agent', { ...(root ? { root } : {}), agent, origin })
+  #insightSelection(root: string | undefined): WorkspaceSelection {
+    const workspace = this.#snapshot.workspace
+    if (workspace?.requiresOpen && (!root || root === workspace.path || root === workspace.realPath || root === workspace.repo?.root)) {
+      throw new Error('Reopen the project folder to view historical seat costs.')
+    }
+    if (root && workspace?.repo?.root === root) {
+      const expectedFolder = workspaceFolderAt(workspace)
+      if (expectedFolder) return { expectedFolder }
+    }
+    return this.#agentSelection(root)
+  }
+  async readAgentInsight(root: string | undefined, agent: string, origin: AgentOrigin): Promise<InsightReport> {
+    return this.transport.request('insight/agent', { ...(root ? { root } : {}), agent, origin, ...this.#insightSelection(root) })
   }
   compareInsight(query: InsightCompareQuery): Promise<InsightComparison> { return this.transport.request('insight/compare', query) }
-  previewInsightOrder(query: InsightOrderQuery): Promise<InsightOrderPreview> { return this.transport.request('insight/order/preview', query) }
+  async previewInsightOrder(query: InsightOrderQuery): Promise<InsightOrderPreview> {
+    return this.transport.request('insight/order/preview', { ...query, ...this.#insightSelection(query.root) })
+  }
   async applyInsightOrder(stamp: string): Promise<MachineSeating> {
     const seating = await this.transport.request('insight/order/apply', { stamp })
     this.#patch({ seating })
@@ -4060,6 +4265,7 @@ export class AppStore {
         page = { data: [...page.data, ...next.data], nextCursor: next.nextCursor }
       }
       if (requestId !== this.#historyPageRequestId) return
+      this.#rememberConversations(page.data)
       const rows = new Map<SessionKey, SessionSummary>()
       if (!options.reset) {
         for (const row of this.#historyRows) rows.set(sessionKey(row.runtime, row.id), row)
@@ -4084,7 +4290,7 @@ export class AppStore {
       for (const [key, row] of changes) { if (row && identity.has(key)) identity.set(key, row); else if (!row) identity.delete(key) }
       this.#historyRows = history
       this.#historyAgent = this.#snapshot.listPrefs.agent
-      const nextFoldersGone = this.#foldersGoneFor(history)
+      const nextFoldersGone = measureSessionFolders(this.#snapshot, history)
       this.#historyCapacity = capacity
       this.#historyLoaded = true
       const removedFromPage = page.data.some(row => changes.get(sessionKey(row.runtime, row.id)) === null)
@@ -4097,7 +4303,7 @@ export class AppStore {
           : page.nextCursor ?? null
       this.#patch({
         previewSessions: new Set([...this.#snapshot.previewSessions].filter(key => !page.data.some(row => sessionKey(row.runtime, row.id) === key))),
-        ...(nextFoldersGone ? { foldersGone: nextFoldersGone } : {}),
+        ...nextFoldersGone,
         historyIdentity: [...identity.values()].filter(row => !this.#historyRemovedRuntimes.has(row.runtime)),
         ...(!this.#historyQuery ? { history, historyCursor: this.#historyCursor } : {}),
         historyLoaded: true,
@@ -4126,6 +4332,7 @@ export class AppStore {
     firstPageCursor?: string | null,
   ): void {
     const changes = new Map<SessionKey, SessionSummary | null>()
+    this.#rememberConversations(upserted)
     for (const row of upserted.filter(row => !this.#historyRemovedRuntimes.has(row.runtime))) changes.set(sessionKey(row.runtime, row.id), row.archived ? null : row)
     for (const row of removed) changes.set(sessionKey(row.runtime, row.id), null)
     for (const [key, row] of changes) {
@@ -4184,10 +4391,10 @@ export class AppStore {
       }
       sessions = next
     }
-    const nextFoldersGone = this.#foldersGoneFor(upserted)
+    const nextFoldersGone = measureSessionFolders(this.#snapshot, upserted)
     this.#patch({
       previewSessions: new Set([...this.#snapshot.previewSessions].filter(key => !upserted.some(row => sessionKey(row.runtime, row.id) === key))),
-      ...(nextFoldersGone ? { foldersGone: nextFoldersGone } : {}),
+      ...nextFoldersGone,
       historyIdentity: [...identity.values()],
       ...(sessions !== this.#snapshot.sessions ? { sessions } : {}),
       ...(!this.#historyQuery ? { history, historyCursor: this.#historyCursor } : {}),
@@ -4281,9 +4488,10 @@ export class AppStore {
         .filter((row) => this.#snapshot.runtimes.some((entry) => entry.id === row.runtime))
         .sort((a, b) => b.updatedAt - a.updatedAt)
       if (requestId !== this.#historyRequestId) return
-      const nextFoldersGone = this.#foldersGoneFor(results)
+      this.#rememberConversations(results)
+      const nextFoldersGone = measureSessionFolders(this.#snapshot, results)
       this.#patch({
-        ...(nextFoldersGone ? { foldersGone: nextFoldersGone } : {}),
+        ...nextFoldersGone,
         history: results,
         historyCursor: null,
       })
@@ -4294,43 +4502,20 @@ export class AppStore {
     }
   }
 
-  /**
-   * Syncs `foldersGone` from the folders measured in a session listing.
-   *
-   * The listing's measurement and the refusal's measurement are the same
-   * predicate asked at two moments; the later measurement is the fresher one.
-   * Folders present in `rows` overwrite their entry in `foldersGone`: marked
-   * gone if any row in that folder has `folderGone: true`, and cleared if the
-   * folder exists again. Existing refusal sentences are preserved so the
-   * agent's own words survive.
-   */
-  #foldersGoneFor(rows: readonly SessionSummary[]): ReadonlyMap<string, string> | null {
-    if (rows.length === 0) return null
-    const measured = new Map<string, boolean>()
-    for (const row of rows) {
-      if (!row.cwd) continue
-      if (row.folderGone) {
-        measured.set(row.cwd, true)
-      } else if (!measured.has(row.cwd)) {
-        measured.set(row.cwd, false)
-      }
-    }
+  #retainMovedFolderSession(key: SessionKey, retained: boolean): void {
+    if (this.#snapshot.retainedFolderSessions.has(key) === retained) return
+    const sessions = new Set(this.#snapshot.retainedFolderSessions)
+    if (retained) sessions.add(key)
+    else sessions.delete(key)
+    this.#patch({ retainedFolderSessions: sessions })
+  }
 
-    let changed = false
-    const next = new Map(this.#snapshot.foldersGone)
-    for (const [folder, gone] of measured) {
-      if (gone) {
-        if (!next.has(folder)) {
-          next.set(folder, `This conversation's folder no longer exists (${folder}).`)
-          changed = true
-        }
-      } else {
-        if (next.delete(folder)) {
-          changed = true
-        }
-      }
-    }
-    return changed ? next : null
+  #recordSessionFolder(session: SessionSummary, gone: boolean | undefined, refusal?: string): void {
+    const row = sessionFolderRecord(this.#snapshot, session)
+    if (gone === undefined && row.folderBinding) return
+    const measured = { ...row, folderGone: gone ?? false }
+    const changes = measureSessionFolders(this.#snapshot, [measured], { refusal, verified: gone === false })
+    if (changes.foldersGone || changes.boundFolderStates) this.#patch(changes)
   }
 
   /** A saved pane carries a key, not an origin. The desk index confirms adoption. */
@@ -4349,6 +4534,7 @@ export class AppStore {
 
   #archiveHistory(runtime: RuntimeId, id: SessionId): void {
     const key = sessionKey(runtime, id)
+    lineNotes.clear(key)
     const live = this.#snapshot.sessions.get(key)
     const row = this.#snapshot.historyIdentity.find(one => sessionKey(one.runtime, one.id) === key)
       ?? (live ? summaryOfSession(live) : null)
@@ -4367,11 +4553,13 @@ export class AppStore {
     if (this.#snapshot.adjacentSession) this.#patch({ adjacentSession: null })
   }
 
-  async openAdjacentSession(id: SessionId, runtime: RuntimeId): Promise<void> {
+  async openAdjacentSession(requestedId: SessionId, requestedRuntime: RuntimeId): Promise<void> {
     const subject = this.workSubject()
     if (!subject) return
     if (this.#snapshot.workbench.navigation.current.kind !== 'work') this.returnToWork()
-    const key = sessionKey(runtime, id), generation = ++this.#adjacentGeneration
+    const key = activeSegmentKey(this.#snapshot.conversationLineages, sessionKey(requestedRuntime, requestedId))
+    const { runtime, id } = splitSessionKey(key)
+    const generation = ++this.#adjacentGeneration
     const removal = this.#sessionRemovalRevisions.get(key) ?? 0
     const connection = this.#chatConnectionGeneration
     const visibility = this.retainTranscript(runtime, id)
@@ -4396,6 +4584,8 @@ export class AppStore {
       const session = await this.transport.request('session/read', { runtime, sessionId: id })
       if (!current()) return
       if (session.runtime !== runtime || session.id !== id) throw new Error('The conversation returned a different identity.')
+      const redirected = this.#rememberConversations([session])
+      if (!current()) { await redirected; return }
       if (readOwner.collectingFences && changes.unseen) {
         const snapshot = await this.transport.request('session/cache-snapshot', { runtime, sessionId: id })
         if (!current() || this.#adjacentReadChanges !== readOwner) return
@@ -4421,20 +4611,24 @@ export class AppStore {
       }
       read = true
       void this.transport.request('session/opened', { runtime, sessionId: id }).catch(error => this.resultNotice('error', describe(error)))
-      const live = await this.transport.request('session/resume', { runtime, sessionId: id })
+      const { folderGone, ...live } = await this.transport.request('session/resume', { runtime, sessionId: id })
       if (!current()) return
       if (live.runtime !== runtime || live.id !== id) throw new Error('The conversation returned a different identity.')
       this.#setAdjacentRead(live, changes)
-      // A successful reopen is evidence that this folder is no longer missing.
+      // A retained handle can resume after its directory has been replaced.
       this.#lastResumeRefusal.delete(key)
-      if (this.#snapshot.foldersGone.has(live.cwd)) {
-        const foldersGone = new Map(this.#snapshot.foldersGone)
-        foldersGone.delete(live.cwd)
-        this.#patch({ foldersGone })
-      }
+      this.#retainMovedFolderSession(key, folderGone === true)
+      this.#recordSessionFolder(this.#snapshot.sessions.get(key) ?? live, folderGone)
       this.#patch({ adjacentSession: { key, subject, loading: false, error: null } })
     } catch (error) {
-      if (current()) this.#patch({ adjacentSession: { key, subject, loading: false, error: `${read ? 'Could not resume: ' : 'Could not read: '}${describe(error)}` } })
+      if (!current()) return
+      if (isFolderGone(error)) {
+        const match = (entry: SessionSummary) => entry.runtime === runtime && entry.id === id
+        const missing = this.#snapshot.sessions.get(key) ?? this.#snapshot.history.find(match) ?? this.#snapshot.historyIdentity.find(match)
+        this.#retainMovedFolderSession(key, false)
+        if (missing) this.#recordSessionFolder(missing, true, describe(error))
+      }
+      this.#patch({ adjacentSession: { key, subject, loading: false, error: `${read ? 'Could not resume: ' : 'Could not read: '}${describe(error)}` } })
     } finally { if (this.#adjacentReadChanges === readOwner) this.#adjacentReadChanges = null; operation() }
   }
 
@@ -4445,6 +4639,94 @@ export class AppStore {
     const indexed = changes.applyIndex(read)
     if (!held || !changes.observed) { this.#setSession(indexed); return }
     this.#setSession(reconcileAdjacentRead(held, indexed, changes), true)
+  }
+
+  #switchAttempts = new Map<SessionKey, { target: RuntimeId; id: string }>()
+
+  /** Append-only host lineages can arrive out of order from different reads. */
+  #rememberConversations(rows: readonly { readonly conversation?: ConversationLineage }[], openVisible = true): Promise<void> | undefined {
+    let next: Map<SessionKey, ConversationLineage> | undefined
+    const previous = this.#snapshot.conversationLineages
+    const validId = (value: unknown): value is string => typeof value === 'string' && value.length > 0
+    for (const row of rows) {
+      const conversation = row?.conversation
+      // An older host can answer an optional lookup without a usable lineage.
+      // Leave native navigation and its original read failure intact.
+      if (!conversation || !validId(conversation.conversationId) ||
+          !Array.isArray(conversation.segments) || !conversation.segments.every(segment =>
+            segment && validId(segment.runtime) && validId(segment.sessionId))) continue
+      const root = conversation.segments[0]
+      if (!root) continue
+      const known = (next ?? previous).get(segmentKey(root))
+      if (known && known.segments.length > conversation.segments.length) continue
+      if (known && known.segments.length === conversation.segments.length) {
+        // Only the active handoff can advance without appending a segment. Late index
+        // or read replies must never turn an acknowledged delivery back into a pending one.
+        const order = { ready: 1, unconfirmed: 2, sent: 3, skipped: 3, dismissed: 3 }
+        const before = known.segments.at(-1)?.handoff?.state
+        const after: typeof before = conversation.segments.at(-1)?.handoff?.state
+        if (!after || before && order[before] >= order[after]) continue
+      }
+      next ??= new Map(previous)
+      for (const segment of conversation.segments) next.set(segmentKey(segment), conversation)
+    }
+    if (!next) return
+    const key = this.#snapshot.activeSessionKey
+    const active = key && activeSegmentKey(next, key)
+    const adjacent = this.#snapshot.adjacentSession
+    this.#patch({ conversationLineages: next })
+    this.#setWorkbench(this.#snapshot.workbench)
+    if (active && active !== key && openVisible && !this.#snapshot.loadingSessions.has(active)) {
+      const { runtime, id } = splitSessionKey(active)
+      void this.openSession(id, { runtime, reveal: false, preserveLayoutOnReadFailure: true })
+    }
+    if (adjacent) {
+      // A changed main native key releases its old subject’s reader. Reacquire
+      // it only when that subject is still the same logical conversation.
+      const followedSubject = active && active !== key && adjacent.subject === `session:${key}` &&
+        this.workSubject() === `session:${active}` && !this.#snapshot.adjacentSession
+      const target = activeSegmentKey(next, adjacent.key)
+      if (followedSubject || this.#snapshot.adjacentSession === adjacent && target !== adjacent.key) {
+        const { runtime, id } = splitSessionKey(target)
+        return this.openAdjacentSession(id, runtime)
+      }
+    }
+  }
+
+  async switchConversationAgent(key: SessionKey, targetRuntime: RuntimeId): Promise<void> {
+    const session = this.#snapshot.sessions.get(key)
+    if (!session || session.runtime === targetRuntime || !canSwitchConversation(this.#snapshot, session)) return
+    const previous = this.#switchAttempts.get(key)
+    const attempt = previous?.target === targetRuntime ? previous : { target: targetRuntime, id: crypto.randomUUID() }
+    this.#switchAttempts.set(key, attempt)
+    this.#patch({ switchingConversations: new Set(this.#snapshot.switchingConversations).add(key) })
+    try {
+      const conversation = await this.transport.request('session/switchAgent', { ...address(key), targetRuntime, attemptId: attempt.id })
+      this.#rememberConversations([{ conversation }], false)
+      this.#switchAttempts.delete(key)
+      const active = activeSegmentKey(this.#snapshot.conversationLineages, key)
+      if (active !== key && this.#snapshot.activeSessionKey === active && !this.#snapshot.loadingSessions.has(active)) {
+        const { runtime, id } = splitSessionKey(active)
+        await this.openSession(id, { runtime, reveal: false, preserveLayoutOnReadFailure: true })
+      }
+    } catch (error) {
+      const refusal = error as { code?: unknown; data?: { attemptId?: unknown; targetRuntime?: unknown; sessionId?: unknown } } | null
+      if (typeof refusal?.code === 'string') this.#switchAttempts.delete(key)
+      const data = refusal?.data
+      if (refusal?.code === 'switchUnconfirmed' && typeof data?.attemptId === 'string') {
+        const attemptId = data.attemptId
+        this.resultNotice('warning', 'The switch is unconfirmed. Check the target agent’s chats before clearing this attempt.', {
+          label: 'Clear attempt', run: () => void this.recoverAgentSwitch({ ...address(key), action: 'releaseAllocation', attemptId }),
+        })
+      } else if (refusal?.code === 'switchFailed' && data?.targetRuntime === targetRuntime && typeof data.sessionId === 'string') {
+        const id = data.sessionId as SessionId
+        this.resultNotice('error', describe(error), { label: 'Inspect chat', run: () => void this.openSession(id, { runtime: targetRuntime }) })
+      } else this.resultNotice('error', describe(error))
+    } finally {
+      const pending = new Set(this.#snapshot.switchingConversations)
+      pending.delete(key)
+      this.#patch({ switchingConversations: pending })
+    }
   }
 
   /**
@@ -4477,6 +4759,8 @@ export class AppStore {
       readonly preview?: boolean
       /** A layout restore rather than a person's click. */
       readonly restoring?: boolean
+      /** Cwd returned by the host when this conversation's worktree was recreated. */
+      readonly restoredCwd?: string
       /**
        * Whether opening it should also *go* to it. True unless said
        * otherwise, because opening a conversation is nearly always going to
@@ -4490,12 +4774,19 @@ export class AppStore {
        * nobody had opened this run — which it now does, deliberately — and
        * clicking it mounted a transcript with no session behind it.
        */
-      readonly preserveLayoutOnReadFailure?: boolean
       readonly reveal?: boolean
+      readonly preserveLayoutOnReadFailure?: boolean
+      /** Runs on the selected pane after the host has resolved its active segment. */
+      readonly onTranscriptReady?: (key: SessionKey) => void
     },
   ): Promise<boolean> {
     const { runtime } = options
     const key = sessionKey(runtime, id)
+    const active = activeSegmentKey(this.#snapshot.conversationLineages, key)
+    if (active !== key) {
+      const next = splitSessionKey(active)
+      return this.openSession(next.id, { ...options, runtime: next.runtime })
+    }
     const previous = this.#conversationWorkspaceSource?.navigation === this.#navigationEpoch
       ? this.#conversationWorkspaceSource
       : { path: this.#snapshot.workspace?.path ?? null, workbench: this.#snapshot.workbench }
@@ -4506,12 +4797,25 @@ export class AppStore {
     let navigation = options.reveal !== false && !options.restoring && (!options.area || options.area === 'main')
       ? ++this.#navigationEpoch : null
     const stillSelected = () => navigation !== null && navigation === this.#navigationEpoch && stillHeld()
+    const openLatest = (): Promise<boolean> | null => {
+      const current = activeSegmentKey(this.#snapshot.conversationLineages, key)
+      if (current === key) return null
+      const next = splitSessionKey(current)
+      return this.openSession(next.id, { ...options, runtime: next.runtime,
+        reveal: options.reveal !== false && (stillSelected() || options.area === 'right'),
+        preserveLayoutOnReadFailure: true })
+    }
     let folderProblem: unknown = null
-    const followFolder = async (session: Pick<Session, 'cwd'>): Promise<void> => {
+    const followFolder = async (session: SessionSummary): Promise<void> => {
       if (!stillSelected()) return
       folderProblem = null
-      if (this.#snapshot.workspace?.path !== session.cwd) {
-        const selected = await this.#openWorkspace(session.cwd, stillSelected, key, previous, error => { folderProblem = error })
+      const folder = sessionFolderRecord(this.#snapshot, session).folderBinding
+      const currentFolder = workspaceFolderAt(this.#snapshot.workspace)
+      const matches = folder ? currentFolder?.path === folder.path && (!folder.identity || currentFolder.identity === folder.identity)
+        : this.#snapshot.workspace?.path === session.cwd
+      if (!matches) {
+        const selected = await this.#openWorkspace(folder?.path ?? session.cwd, stillSelected, key, previous,
+          error => { folderProblem = error }, { expectedFolder: folder ?? undefined })
         if (selected !== null) {
           navigation = selected
           if (stillSelected()) this.#conversationWorkspaceSource = null
@@ -4521,7 +4825,7 @@ export class AppStore {
       }
       this.#showInPane(key, options.split, options.area)
       navigation = this.#navigationEpoch
-      this.#conversationWorkspaceSource = this.#snapshot.workspace?.path === session.cwd
+      this.#conversationWorkspaceSource = matches
         ? null : { ...previous, navigation }
     }
     if (options.preview || options.restoring) this.#markPreview(key)
@@ -4546,30 +4850,47 @@ export class AppStore {
       if (this.#releasedTranscripts.has(key) && !await this.restoreTranscript(runtime, id)) throw new Error('The saved conversation could not be restored')
       const session = await this.transport.request('session/read', { runtime, sessionId: id })
       if (!stillHeld()) return false
+      this.#rememberConversations([session], false)
+      const redirected = openLatest()
+      if (redirected) return await redirected
       this.#setSession(session)
       readSucceeded = true
       if (options.reveal !== false || sessionVisible(this.#snapshot, key)) void this.transport.request('session/opened', { runtime, sessionId: id }).catch(error => this.resultNotice('error', describe(error)))
       if (!options.preview && !options.restoring) this.#ensureHistorySummary(session)
       await followFolder(session)
+      if (stillSelected()) options.onTranscriptReady?.(key)
       if (!stillHeld()) return false
-      const live = await this.transport.request('session/resume', { runtime, sessionId: id })
+      const { folderGone, ...live } = await this.transport.request('session/resume', { runtime, sessionId: id,
+        ...(options.restoredCwd ? { options: { cwd: options.restoredCwd } } : {}) })
       if (!stillHeld()) return false
-      this.#setSession(live)
+      // A native resume may still carry the segment's original name.
+      // Keep the projected root name from the read or a newer index update.
+      const projected = this.#snapshot.conversationLineages.has(key) ? this.#snapshot.sessions.get(key) : null
+      this.#setSession(projected ? { ...live, title: projected.title, preview: projected.preview } : live)
       // Recreating a removed worktree may instead reopen its main checkout.
-      if (this.#snapshot.workspace?.path !== live.cwd) await followFolder(live)
+      if (folderProblem || session.cwd !== live.cwd || (live.folderBinding !== undefined &&
+          (live.folderBinding?.path !== session.folderBinding?.path || live.folderBinding?.identity !== session.folderBinding?.identity))) {
+        await followFolder(this.#snapshot.sessions.get(key) ?? live)
+      }
       // Resume owns a missing-folder refusal and may recreate the checkout.
       // Only a successful resume with a still-unreadable workspace needs a toast.
       if (folderProblem && stillSelected()) this.resultNotice('error', describe(folderProblem))
       // A conversation that reopened is the only evidence its refusal — gone
       // folder or not — no longer holds.
       this.#lastResumeRefusal.delete(key)
-      if (this.#snapshot.foldersGone.has(live.cwd)) {
-        const left = new Map(this.#snapshot.foldersGone)
-        left.delete(live.cwd)
-        this.#patch({ foldersGone: left })
-      }
+      this.#retainMovedFolderSession(key, folderGone === true)
+      this.#recordSessionFolder(this.#snapshot.sessions.get(key) ?? live, folderGone)
     } catch (error) {
       if (!stillHeld()) return false
+      if (!readSucceeded) {
+        // A removed runtime can no longer serve its session. The lineage is
+        // host-owned and remains addressable even through that former segment.
+        const conversation = await this.transport.request('session/conversation', { runtime, sessionId: id }).catch(() => null)
+        if (!stillHeld()) return false
+        if (conversation) this.#rememberConversations([{ conversation }], false)
+        const redirected = openLatest()
+        if (redirected) return await redirected
+      }
       // A conversation another writer holds is a special kind of failure: the
       // read above already succeeded, so the transcript is on screen and whole
       // — what is missing is only the ability to add to it. The pane keeps
@@ -4604,20 +4925,11 @@ export class AppStore {
       /* The folder it ran in, whether or not its transcript arrived: the
          sidebar row carries the folder too, and where nothing was painted the
          row is the only place it is written down. */
-      const goneFolder = isFolderGone(error)
-        ? (painted?.cwd ??
-          this.#snapshot.history.find((one) => one.runtime === runtime && one.id === id)?.cwd ??
-          null)
-        : null
-      /* True when nothing else is going to say it: either this folder has not
-         been heard of before, or it could not be identified at all — and a
-         refusal nobody can key on must not be silently swallowed. */
-      const firstForFolder = goneFolder === null || !this.#snapshot.foldersGone.has(goneFolder)
-      /* Recorded before anything is decided, so every conversation that folder
-         took is marked from the first refusal — not only the one clicked. */
-      if (goneFolder !== null) {
-        this.#patch({ foldersGone: new Map(this.#snapshot.foldersGone).set(goneFolder, describe(error)) })
-      }
+      const missing = isFolderGone(error) ? painted ?? savedIdentity : null
+      const goneFolder = missing ? sessionFolderRecord(this.#snapshot, missing) : null
+      const firstForFolder = !goneFolder || !missingSessionFolder(goneFolder, this.#snapshot)
+      this.#retainMovedFolderSession(key, false)
+      if (goneFolder) this.#recordSessionFolder(goneFolder, true, describe(error))
       if (!keptIdentity && !options.preserveLayoutOnReadFailure && (!painted || (options.restoring && !readSucceeded && !isHeldElsewhere(error) && !isFolderGone(error)))) {
         // The composer stays editable while reading. Save its live draft
         // before clearing the key, where the fresh composer can restore it.
@@ -4649,7 +4961,10 @@ export class AppStore {
           if (docked) this.#setWorkbench(undockIn(this.#snapshot.workbench, docked.mounted.id))
         }
       }
-      if (readSucceeded && this.#snapshot.healthByRuntime[runtime]?.state === 'unavailable') {
+      if (readSucceeded && painted?.itemsLoaded && !painted.partialHistory &&
+          error instanceof Error && (error as { code?: unknown }).code === 'sessionContinuationAvailable') {
+        this.#setSession({ ...painted, deskCopy: true, continueFromCopy: true })
+      } else if (readSucceeded && this.#snapshot.healthByRuntime[runtime]?.state === 'unavailable') {
         // The transcript's continuation line owns this persistent refusal.
       } else if (keptIdentity) {
         // The selected pane carries the saved identity and an inline reason.
@@ -4728,15 +5043,36 @@ export class AppStore {
        * empty draft, with no sign the member had joined.
        */
       readonly reveal?: boolean
+      /**
+       * The Approvals value the composer showed when the person sent, for
+       * the agent it showed it for. Only a start from the composer carries
+       * one; every other start begins where the agent's own defaults do.
+       */
+      readonly approvals?: { readonly runtime: RuntimeId; readonly value: HostApprovals }
+      /**
+       * The permission levels the composer showed as carried from the
+       * project's last conversation (`lib/carried-levels`), for the agent it
+       * showed them for. Only a start from the composer carries them.
+       */
+      readonly carried?: { readonly runtime: RuntimeId; readonly values: Readonly<Record<string, string>> }
+      /**
+       * The draft this start was sent from: its pane, its id there, and its
+       * first message. The conversation opens in that pane while the pane
+       * still holds that draft. When a fresh draft has been shown there since,
+       * it lands in the sidebar instead, with a notice that offers to open it,
+       * and the pane keeps the new draft and whatever is typed in it.
+       */
+      readonly draft?: { readonly pane: string; readonly id: number; readonly text: string }
     } = {},
   ): Promise<SessionKey | null> {
     const navigation = this.#navigationEpoch
-    const candidate = focusedPane(this.#snapshot.layout)
+    const candidate = (options.draft && findPane(this.#snapshot.layout, options.draft.pane)) || focusedPane(this.#snapshot.layout)
     const draftPane = options.reveal !== false && options.split === undefined && (!options.area || options.area === 'main')
       && candidate.view.kind === 'conversation' && candidate.view.session === null ? candidate : null
     const draftSubject = draftPane ? `draft:${draftPane.id}` : null
     const runtime = options.runtime ?? this.#snapshot.activeRuntime
-    const workspace = options.cwd === null ? undefined : options.cwd ?? this.#snapshot.workspace?.path
+    const expectedFolder = workspaceFolderAt(this.#snapshot.workspace, options.cwd)
+    const workspace = options.cwd === null ? undefined : expectedFolder?.path ?? options.cwd ?? this.#snapshot.workspace?.path
     /* A folder this app has proof is gone is never where a session starts.
        Without this, the open folder being the deleted one turned every way
        out of it — the copy a folder-gone conversation offers included — back
@@ -4759,6 +5095,7 @@ export class AppStore {
         const attemptedPlace = this.#snapshot.draftPlace
         const created = await this.transport.request('worktree/create', {
           root: workspace,
+          ...(expectedFolder ? { expectedFolder } : {}),
           name: worktree,
           ...(options.base ? { base: options.base } : {}),
           ...(fromDefault ? { fromDefault: true } : {}),
@@ -4767,7 +5104,7 @@ export class AppStore {
           // automatic choice; a newer or explicitly armed place belongs to
           // the person. Successful allocations still survive runtime refusal.
           if (attemptedPlace?.kind === 'worktree' && attemptedPlace.fromDefault &&
-            attemptedPlace.root === workspace && attemptedPlace.name === worktree &&
+            (attemptedPlace.root === workspace || attemptedPlace.root === options.cwd) && attemptedPlace.name === worktree &&
             this.#snapshot.draftPlace === attemptedPlace) this.#patch({ draftPlace: null })
           throw error
         })
@@ -4779,7 +5116,7 @@ export class AppStore {
         // it was, and a retry must start in this worktree, not cut a second
         // one beside it. A race cuts its own worktrees and touches no draft.
         const place = this.#snapshot.draftPlace
-        if (place?.kind === 'worktree' && place.root === workspace && place.name === worktree) {
+        if (place?.kind === 'worktree' && (place.root === workspace || place.root === options.cwd) && place.name === worktree) {
           this.#patch({ draftPlace: { kind: 'existing', path: created.path, branch: created.branch } })
         }
       }
@@ -4790,9 +5127,11 @@ export class AppStore {
       // never opens.
       // Validate saved picks at the creation boundary: declarations may have
       // changed since the draft last read them.
-      const values = await this.#newSessionValues(runtime, cwd ?? null)
+      const values = await this.#newSessionValues(runtime, cwd ?? null, options.approvals?.runtime === runtime ? options.approvals.value : null,
+        options.carried?.runtime === runtime ? options.carried.values : null)
       const session = await this.transport.request('session/create', {
         runtime,
+        ...(expectedFolder && cwd === expectedFolder.path ? { expectedFolder } : {}),
         options: {
           ...(cwd ? { cwd } : {}),
           ...(Object.keys(values).length > 0 ? { options: values } : {}),
@@ -4802,23 +5141,54 @@ export class AppStore {
       if (!cwd && !this.#chatRootsVersion) this.#patch({ chatsFolderRoots: [...new Set([...this.#snapshot.chatsFolderRoots, session.cwd])] })
       this.#setSession(session)
       const key = sessionKey(runtime, session.id)
-      let reveal = options.reveal !== false
+      // A fresh draft shown in the pane since the send means the person
+      // moved on — read again after every wait below, because the window's
+      // move to the conversation's folder takes time too.
+      const left = (): boolean => options.draft !== undefined && draftIdOf(this.#snapshot, options.draft.pane) !== options.draft.id
+      // The person moved on before it was ready. Say where it went, quietly,
+      // rather than letting the first message seem to vanish.
+      const sayStarted = (): void => {
+        const named = session.title?.trim() || options.draft!.text.trim().split('\n')[0]!
+        const label = named.length > 48 ? `${named.slice(0, 47)}…` : named
+        this.resultNotice('info', label ? `“${label}” started` : 'Your conversation started',
+          { label: 'Open', run: () => void this.openSession(session.id, { runtime }) })
+      }
+      const wanted = options.reveal !== false
+      let said = false
+      const sayOnce = (): void => {
+        if (said || !options.draft) return
+        said = true
+        sayStarted()
+      }
+      let reveal = wanted && !left()
+      if (left()) sayOnce()
       // A conversation's view state is saved under its own folder, the one a
       // later open of it restores. One started in a worktree, or in a folder
       // the host chose, moves the window there now with the draft's tools, so
       // a page opened beside it is still there after a switch away (#2328).
-      if (reveal && session.cwd !== (this.#snapshot.workspace?.path ?? null)) {
+      if (reveal && session.cwd !== this.#snapshot.workspace?.path && !workspaceFolderAt(this.#snapshot.workspace, session.cwd)) {
         // Adopt the host's folder without replacing the draft and its tools.
         // A newer navigation owns the screen and the host's workspace scope.
         // A folder that will not open leaves a chosen folder's conversation
         // shown where it started, as it always was; only a host-chosen one
         // waits for its folder.
+        // New session pressed during the move keeps its draft and its folder.
         const selected = navigation === this.#navigationEpoch
-          ? await this.#openWorkspace(session.cwd, () => navigation === this.#navigationEpoch,
+          ? await this.#openWorkspace(session.cwd, () => navigation === this.#navigationEpoch && !left(),
             undefined, undefined, cwd ? () => {} : undefined, { preserveLayout: draftPane !== null })
           : null
         reveal = selected !== null ? selected === this.#navigationEpoch : Boolean(cwd)
+        if (left()) {
+          reveal = false
+          sayOnce()
+        }
       }
+      // A first send that was meant to take the screen and did not — a newer
+      // navigation took it while the window moved to the conversation's
+      // folder — still says where it went. Without this the person stayed on
+      // the draft with nothing on screen to say the message had started. Only
+      // that case: a folder that would not open is said by its own refusal.
+      if (wanted && !reveal && navigation !== this.#navigationEpoch) sayOnce()
       if (reveal) {
         this.#showInPane(key, options.split, options.area, draftPane?.id)
         const promoted = focusedPane(this.#snapshot.layout)
@@ -5007,6 +5377,20 @@ export class AppStore {
     )
   }
 
+  /**
+   * A fresh conversation with `runtime`, in the open project, carrying
+   * nothing from the one in front — the plain "talk to another agent" that a
+   * hand-off is not. It is a draft, as ⌘N is: the agent's thread begins with
+   * the first message.
+   */
+  async newChatWith(runtime: RuntimeId): Promise<void> {
+    this.newProjectDraft()
+    if (this.#snapshot.activeRuntime === runtime) return
+    await this.selectRuntime(runtime)
+    // A cheap idle agent stays idle; no ready event will load its draft controls.
+    if (this.#snapshot.activeRuntime === runtime && this.#snapshot.health?.state === 'idle') await this.loadDraftOptions()
+  }
+
   /** The conversation menu's entry; same hand-off, summary carried. */
   async continueElsewhere(target: RuntimeId, key = this.#snapshot.activeSessionKey): Promise<void> {
     await this.handOff(target, 'summary', key)
@@ -5052,15 +5436,30 @@ export class AppStore {
     this.#parkedHandoff = null
     // And it starts in the open folder: a worktree chosen for the last draft
     // is a decision about that one, and "New session" is asked to be empty.
-    this.#patch({ draftHandoff: parked, draftPlace: startsInChats ? { kind: 'chats' } : null, promptLinkDraft: null, sidebarFloating: false })
+    // A draft still making its conversation is left to finish on its own: it
+    // lands in the sidebar, and this new draft is free to send its own first
+    // message rather than holding it behind the last one.
+    this.#patch({ draftHandoff: parked, draftPlace: startsInChats ? { kind: 'chats' } : this.#rememberedPlace(this.#snapshot.workspace), promptLinkDraft: null, sidebarFloating: false,
+      // A split's new pane is a fresh draft already; one shown over a draft
+      // that was there is fresh too, though its pane did not change.
+      ...(options.split ? {} : { draftIds: new Map(this.#snapshot.draftIds).set(this.#snapshot.layout.focused, ++this.#draftCounter) }) })
     // Hand the keyboard to the composer, the only thing to do in an empty pane.
     window.dispatchEvent(new CustomEvent('harnessdesk:compose', { detail: '' }))
   }
 
-  #armAutomaticWorktree(root: string): Extract<DraftPlace, { kind: 'worktree' }> {
-    const place = { kind: 'worktree' as const, root, name: `session-${crypto.randomUUID()}`, fromDefault: true }
+  #armAutomaticWorktree(root: string, text?: string): Extract<DraftPlace, { kind: 'worktree' }> {
+    const place = { kind: 'worktree' as const, root, name: automaticWorktreeName(text), fromDefault: true }
     this.#patch({ draftPlace: place })
     return place
+  }
+
+  /** The Approvals value the draft composer shows now, for the agent it shows it for. */
+  #composerApprovals(): {
+    readonly approvals?: { readonly runtime: RuntimeId; readonly value: HostApprovals }
+    readonly carried?: { readonly runtime: RuntimeId; readonly values: Readonly<Record<string, string>> }
+  } {
+    const runtime = this.#snapshot.activeRuntime, value = this.#snapshot.draftApprovals, carried = this.#snapshot.draftCarried
+    return { ...(runtime && value ? { approvals: { runtime, value } } : {}), ...(runtime && carried ? { carried: { runtime, values: carried } } : {}) }
   }
 
   /**
@@ -5072,17 +5471,20 @@ export class AppStore {
    * either wastes a trip finding it or, worse, answers about the folder it
    * is actually in.
    */
-  async #draftStart(): Promise<{ readonly cwd?: string; readonly worktree?: string; readonly base?: string; readonly fromDefault?: boolean } | null> {
+  async #draftStart(text?: string): Promise<{ readonly cwd?: string; readonly worktree?: string; readonly base?: string; readonly fromDefault?: boolean } | null> {
     // A place the person chose outranks the one the packet names: the
     // packet says where the work *was*, the choice says where it goes next.
+    // The folder is read where the composer's Approvals value reads it
+    // (`draftStartFolder`), so the conversation starts in the project it shows.
     const place = this.#snapshot.draftPlace
-    if (place?.kind === 'chats') return {}
-    if (place?.kind === 'existing') return { cwd: place.path }
+    const folder = draftStartFolder(this.#snapshot)
     if (place?.kind === 'worktree') {
+      // An armed place keeps its name: the default one was named for the
+      // first message when that send armed it, and renaming it on a retry
+      // could cut a second checkout beside one still being made.
       return { cwd: place.root, worktree: place.name, ...(place.base ? { base: place.base } : {}), ...(place.fromDefault ? { fromDefault: true } : {}) }
     }
-    const carried = this.#snapshot.draftHandoff?.cwd
-    if (carried) return { cwd: carried }
+    if (place || this.#snapshot.draftHandoff?.cwd) return folder ? { cwd: folder } : {}
     let workspace = this.#snapshot.workspace
     if (workspace && keepsWorkspacePlace(workspace)) return {}
     if (workspace && workspace.git == null) {
@@ -5092,7 +5494,7 @@ export class AppStore {
       if (navigation !== this.#navigationEpoch || this.#snapshot.workspace?.path !== root) return null
       if (runtime !== this.#snapshot.activeRuntime || handoff !== this.#snapshot.draftHandoff) return null
       // An explicit choice made while the read was pending wins.
-      if (this.#snapshot.draftPlace !== null) return this.#draftStart()
+      if (this.#snapshot.draftPlace !== null) return this.#draftStart(text)
       workspace = this.#snapshot.workspace
       if (!checked || workspace.git === undefined) {
         this.resultNotice('error', 'Could not check this folder’s Git state. Try again, or explicitly choose Local.')
@@ -5102,10 +5504,49 @@ export class AppStore {
     if (workspace && canIsolateDraft(workspace)) {
       // Keep the choice before allocation so a failed runtime start retries
       // in the checkout already made for this draft.
-      const place = this.#armAutomaticWorktree(workspace.path)
+      const place = this.#armAutomaticWorktree(workspace.path, text)
       return { cwd: place.root, worktree: place.name, fromDefault: true }
     }
     return {}
+  }
+
+  /**
+   * Makes the draft's conversation for its first message. Until it exists the
+   * draft shows that message as starting, so the send reads as taken — a
+   * worktree, an agent and a folder switch can take seconds — and a second
+   * one is held rather than cutting a second conversation.
+   */
+  async #startDraft(input: readonly UserContent[]): Promise<SessionKey | null> {
+    const pane = this.#snapshot.layout.focused
+    const id = draftIdOf(this.#snapshot, pane)
+    if (this.#snapshot.draftsStarting.has(id)) return null
+    const mine = { text: messageText(input) }
+    this.#patch({ draftsStarting: new Map(this.#snapshot.draftsStarting).set(id, mine) })
+    let key: SessionKey | null = null
+    try {
+      const approvals = this.#composerApprovals()
+      const place = await this.#draftStart(mine.text)
+      if (!place) return null
+      key = await this.newSession({ ...place, ...approvals, draft: { pane, id, text: mine.text } })
+      return key
+    } finally {
+      // One patch: the draft's "starting" hands over to the conversation's
+      // first send, so the pane never shows the welcome in between.
+      const ours = this.#snapshot.draftsStarting.get(id) === mine
+      const draftsStarting = ours ? new Map(this.#snapshot.draftsStarting) : this.#snapshot.draftsStarting
+      if (ours) (draftsStarting as Map<number, { readonly text: string }>).delete(id)
+      if (ours || key) {
+        this.#patch({ draftsStarting, ...(key ? { firstSends: new Map(this.#snapshot.firstSends).set(key, { text: mine.text }) } : {}) })
+      }
+    }
+  }
+
+  /** The first message did not get to the agent: the conversation is empty again. */
+  #dropFirstSend(key: SessionKey): void {
+    if (!this.#snapshot.firstSends.has(key)) return
+    const firstSends = new Map(this.#snapshot.firstSends)
+    firstSends.delete(key)
+    this.#patch({ firstSends })
   }
 
   /**
@@ -5122,14 +5563,17 @@ export class AppStore {
     // Typing into an empty workspace is how a session starts: create it, then
     // send, so the first message is one gesture rather than two.
     if (!key) {
-      const place = await this.#draftStart()
-      if (!place) return
-      key = await this.newSession(place)
+      key = await this.#startDraft(input)
+      if (!key) return
     }
-    if (!key) return
+    if (!key || this.#snapshot.switchingConversations.has(key) || activeSegmentKey(this.#snapshot.conversationLineages, key) !== key) {
+      if (key) this.#dropFirstSend(key)
+      return
+    }
     try {
       await this.#withTranscriptOwner(key, () => this.transport.request('turn/send', { ...address(key!), input }))
     } catch (error) {
+      this.#dropFirstSend(key)
       this.resultNotice('error', describe(error))
     }
   }
@@ -5137,6 +5581,18 @@ export class AppStore {
   async forkSession(key = this.#snapshot.activeSessionKey): Promise<void> {
     if (!key) return
     const { runtime, id } = splitSessionKey(key)
+    /* An agent that cannot branch a conversation itself gets a copy instead of
+       a refusal: a new conversation in the same agent carrying the whole
+       transcript. Not `session/switchAgent` — that closes the source, and a
+       fork leaves it open. An unknown runtime keeps the native path, which
+       refuses in the host's own words. */
+    const info = this.#snapshot.runtimes.find((entry) => entry.id === runtime)
+    if (info && !info.capabilities.fork) {
+      // A copy of a conversation whose folder is gone must not start there.
+      const cwd = this.#snapshot.sessions.get(key)?.cwd
+      await this.handOff(runtime, 'transcript', key, cwd && this.#snapshot.foldersGone.has(cwd) ? { cwd: null } : {})
+      return
+    }
     try {
       const session = await this.transport.request('session/fork', { runtime, sessionId: id })
       this.#setSession(session)
@@ -5199,13 +5655,15 @@ export class AppStore {
     } catch (error) {
       return describe(error)
     }
-    const before = this.#snapshot.sessions.get(key)?.cwd
-    const left = new Map(this.#snapshot.foldersGone)
-    let changed = left.delete(cwd)
-    if (before && left.delete(before)) changed = true
-    if (changed) this.#patch({ foldersGone: left })
+    const restored = this.#snapshot.sessions.get(key)
+    if (restored && !restored.folderBinding) this.#recordSessionFolder(restored, false)
+    if (this.#snapshot.foldersGone.has(cwd)) {
+      const foldersGone = new Map(this.#snapshot.foldersGone)
+      foldersGone.delete(cwd)
+      this.#patch({ foldersGone })
+    }
     this.#lastResumeRefusal.delete(key)
-    await this.openSession(id, { runtime })
+    await this.openSession(id, { runtime, restoredCwd: cwd })
     return null
   }
 
@@ -5323,11 +5781,28 @@ export class AppStore {
       this.#archiveHistory(owner, id)
       const key = sessionKey(owner, id)
       const pane = panes(this.#snapshot.layout.root).find((entry) => sessionOf(entry) === key)
-      if (pane) this.closePane(pane.id)
+      if (pane) {
+        const wasFocused = focusedPane(this.#snapshot.layout).id === pane.id
+        this.closePane(pane.id)
+        // Closing the conversation you were in leaves a new-session page in
+        // the folder it ran in. When that was a worktree, the page lands in
+        // the project instead, the same place "New session" starts. A draft
+        // some other split already held is not this page, so it is left be.
+        const left = findPane(this.#snapshot.layout, pane.id)
+        const drafted = left !== undefined && left.view.kind === 'conversation' && !sessionOf(left)
+        if (wasFocused && drafted && this.#snapshot.workspace?.repo?.worktree) this.newProjectDraft()
+      }
+      // And says where it went, with the way there: the row just leaves the
+      // list, and a person who did not see the toast's Undo could not tell
+      // where the conversation had gone (blind test round 19, G14).
       this.resultNotice('info', [label ? `Archived "${label}".` : 'Archived.', result?.warning].filter(Boolean).join(' '), {
         label: 'Undo',
         run: () => void this.unarchiveSession(id, owner),
-      })
+      }, {
+        text: 'It is in',
+        label: 'Settings › Archive',
+        run: () => this.openDestination({ kind: 'settings', route: { kind: 'section', section: 'archive', focus: null } }),
+      }, `archived:${key}`)
     } catch (error) {
       this.resultNotice('error', describe(error))
     }
@@ -5420,6 +5895,8 @@ export class AppStore {
    * again for a conversation it never showed.
    */
   #dropRemoved(key: SessionKey, deleted: boolean): void {
+    // Notes written on its diff were for its agent, which is gone.
+    lineNotes.clear(key)
     if (this.#snapshot.adjacentSession?.key === key) this.closeAdjacentSession()
     const released = this.#releasedTranscripts.get(key)
     const removal = this.#sessionRemovalRevisions.get(key) ?? 0
@@ -5447,6 +5924,7 @@ export class AppStore {
     this.#transcriptTouches.delete(key)
     // Reads already in flight cannot recreate what the host has confirmed gone.
     this.#transcriptReproof.delete(key)
+    this.#retainMovedFolderSession(key, false)
     this.#sessionRemovalRevisions.set(key, (this.#sessionRemovalRevisions.get(key) ?? 0) + 1)
     this.#cancelTerminalOpenings(`session:${key}`)
     const { runtime, id } = splitSessionKey(key)
@@ -5499,17 +5977,23 @@ export class AppStore {
 
   async renameSession(title: string, key = this.#snapshot.activeSessionKey): Promise<void> {
     if (!key) return
+    const lineage = this.#snapshot.conversationLineages.get(key)
+    const members = new Set(lineage?.segments.map(segmentKey) ?? [key])
+    const first = lineage?.segments[0]
+    const owner = first ? segmentKey(first) : key
     try {
-      await this.#withTranscriptOwner(key, () => this.transport.request('session/setTitle', { ...address(key), title }))
-      // The confirmed name patches both the open conversation and its indexed row.
-      const open = this.#snapshot.sessions.get(key)
-      if (open) {
-        const sessions = new Map(this.#snapshot.sessions)
-        sessions.set(key, { ...open, title: title.trim() === '' ? null : title.trim() })
-        this.#patch({ sessions })
+      await this.#withTranscriptOwner(owner, () => this.transport.request('session/setTitle', { ...address(owner), title }))
+      const name = title.trim() || null
+      let sessions: Map<SessionKey, Session> | undefined
+      for (const member of members) {
+        const open = this.#snapshot.sessions.get(member)
+        if (!open) continue
+        sessions ??= new Map(this.#snapshot.sessions)
+        sessions.set(member, { ...open, title: name })
       }
-      const known = this.#snapshot.historyIdentity.find(row => sessionKey(row.runtime, row.id) === key)
-      if (known) this.#changeHistory([{ ...known, title: title.trim() || null }])
+      if (sessions) this.#patch({ sessions })
+      const rows = this.#snapshot.historyIdentity.filter(row => members.has(sessionKey(row.runtime, row.id)))
+      if (rows.length) this.#changeHistory(rows.map(row => ({ ...row, title: name })))
     } catch (error) {
       this.resultNotice('error', describe(error))
     }
@@ -6149,6 +6633,7 @@ export class AppStore {
    */
   #dockEpoch = 0
   #terminalDoorsOpening = new Map<string, symbol>()
+  #terminalRestarts = new Set<string>()
   #terminalOpeningOrigins = new Set<{ subject: string | null; pane: ReturnType<typeof findPane>; door: symbol | undefined; cancelled: boolean }>()
 
   #cancelTerminalOpenings(subject?: string): void {
@@ -6165,11 +6650,121 @@ export class AppStore {
    * one, else in the workspace. Work subjects show the selected terminal in
    * their pane. The process is the runtime's; closing its pane only hides it.
    */
-  openTerminal(options: TerminalOpenOptions = {}): Promise<void> {
+  openTerminal(options: TerminalOpenOptions = {}): Promise<string | undefined> {
     return this.#openTerminal(options)
   }
 
-  async #openTerminal(options: TerminalOpenOptions, door?: symbol): Promise<void> {
+  /**
+   * The empty browser's one button: runs the project's command in a docked
+   * terminal and, when the server prints its first loopback address, loads
+   * it into the tab the button was in. Only ever from that press; nothing
+   * runs on its own. A server that never prints an address keeps running in
+   * the dock, and the tab stays where it was.
+   *
+   * The watch starts before the terminal does: a server can print its
+   * address before `terminal/open` answers with the terminal's id, so output
+   * is held from the moment of the press and handed to the watcher. And the
+   * address only ever fills a tab that is still blank: a person who went
+   * somewhere in the meantime keeps the page they chose.
+   */
+  async runProjectInBrowser(options: { readonly cwd: string; readonly command: string; readonly session?: SessionKey; readonly paneId: PaneId; readonly tabId: string }): Promise<void> {
+    this.#setBrowserRunFailure(options.tabId, null)
+    this.#earlyOutputHolds += 1
+    let terminalId: string | undefined
+    try {
+      // In the background: the page appears where the person pressed, and the
+      // terminal waits in its own tab beside it.
+      terminalId = await this.#openTerminal({ cwd: options.cwd, command: options.command, background: true, ...(options.session ? { session: options.session } : {}) })
+    } finally {
+      this.#earlyOutputHolds -= 1
+    }
+    const early = terminalId ? this.#earlyOutput.get(terminalId)?.text ?? '' : ''
+    if (this.#earlyOutputHolds === 0) this.#earlyOutput.clear()
+    else if (terminalId) this.#earlyOutput.delete(terminalId)
+    if (!terminalId) return
+    const id = terminalId
+    let addressed = false
+    // A server that ends before it names an address failed to start (a fresh
+    // checkout without its packages, a port taken): the blank tab says so,
+    // with its last line, rather than waiting on an address never coming.
+    let printed = early
+    const decoder = new TextDecoder()
+    const offExit = this.onTerminal(id, (notification) => {
+      if (notification.method === 'terminal/output') {
+        printed = (printed + decodeTerminalChunk(decoder, notification.params.data)).slice(-16_384)
+        return
+      }
+      offExit()
+      const { exitCode } = notification.params
+      // Not a failure to start: a clean end, a signal (Ctrl-C is 130, a stop
+      // 143), or a terminal the person closed themselves.
+      if (addressed || exitCode === 0 || exitCode > SIGNAL_EXIT || !mountOfTerminal(this.#snapshot.workbench, id)) return
+      const blank = this.#browserTab(options.paneId, options.tabId)?.url === BLANK
+      if (blank) this.#setBrowserRunFailure(options.tabId, { terminalId: id, exitCode, line: lastPrintedLine(printed) })
+    })
+    this.#watchLocalUrl(id, (url) => {
+      addressed = true
+      offExit()
+      this.#patchBrowser(options.paneId, (view) =>
+        view.tabs.find((tab) => tab.id === options.tabId)?.url === BLANK
+          ? claimBrowser(patchBrowserTab(view, options.tabId, { url }))
+          : view)
+    }, early)
+  }
+
+  #setBrowserRunFailure(tabId: string, failure: BrowserRunFailure | null): void {
+    const current = this.#snapshot.browserRunFailures
+    if (!failure && !current.has(tabId)) return
+    const next = new Map(current)
+    if (failure) next.set(tabId, failure)
+    else next.delete(tabId)
+    this.#patch({ browserRunFailures: next })
+  }
+
+  #browserTab(paneId: PaneId, tabId: string): { readonly url: string } | undefined {
+    const view = viewAt(this.#snapshot.workbench, paneId)
+    return view?.kind === 'browser' ? view.tabs.find(tab => tab.id === tabId) : undefined
+  }
+
+  /** The terminal a press of the browser's Run started, brought to the front from the blank page that says it stopped. */
+  showTerminal(terminalId: string): void {
+    if (!mountOfTerminal(this.#snapshot.workbench, terminalId)) return
+    this.selectTerminal(terminalId)
+    if (this.workSubject()) this.selectWorkToolTab('terminal')
+  }
+
+  #scanRefreshedAt: number | null = null
+  #scanRefreshTimer: ReturnType<typeof setTimeout> | undefined
+
+  /**
+   * A first scan commits each transcript as it reads it, so its figures can be
+   * asked for again as it goes: the moment anything is counted, then at most
+   * every `SCAN_REFRESH_MS` while it keeps counting — never per file, and never
+   * only at a tenth of the way, which on a long history was minutes of dashes.
+   */
+  #scanRefresh(progress: ScanProgress): void {
+    if (!progress.running) {
+      clearTimeout(this.#scanRefreshTimer)
+      this.#scanRefreshTimer = undefined
+      this.#scanRefreshedAt = null
+      return
+    }
+    if (progress.filesDone === 0 || this.#scanRefreshTimer !== undefined) return
+    const bump = (): void => {
+      this.#scanRefreshTimer = undefined
+      this.#scanRefreshedAt = Date.now()
+      this.#patch({ scanRefresh: this.#snapshot.scanRefresh + 1 })
+    }
+    const wait = this.#scanRefreshedAt === null ? 0 : this.#scanRefreshedAt + SCAN_REFRESH_MS - Date.now()
+    if (wait <= 0) bump()
+    else this.#scanRefreshTimer = setTimeout(bump, wait)
+  }
+
+  /** How many presses are waiting on a terminal's id; while any is, output is held by terminal. */
+  #earlyOutputHolds = 0
+  readonly #earlyOutput = new Map<string, { readonly text: string; readonly decoder: TextDecoder }>()
+
+  async #openTerminal(options: TerminalOpenOptions, door?: symbol): Promise<string | undefined> {
     if (this.#snapshot.windowHeight < FRAME.bottomPanel.min * 2) {
       this.resultNotice('warning', 'The terminal needs a window at least 240px tall.')
       return
@@ -6179,10 +6774,16 @@ export class AppStore {
     const terminalSubject = this.workSubject()
     const terminalPane = findPane(this.#snapshot.layout, this.#snapshot.layout.focused)
     const openingDoor = door !== undefined && terminalSubject !== null && this.#terminalDoorsOpening.get(terminalSubject) === door
-    const cwd = options.cwd ?? terminalCwdForSnapshot(this.#snapshot)
-    const candidate = sessionKeyNow ? this.#snapshot.sessions.get(sessionKeyNow) : undefined
-    const session = this.#snapshot.workbench.navigation.current.kind === 'work' && candidate?.cwd === cwd
+    const target = options.cwd ?? terminalCwdForSnapshot(this.#snapshot)
+    const owner = options.session ?? (options.cwd === undefined ? sessionKeyNow : null)
+    const candidate = owner ? this.#snapshot.sessions.get(owner) : undefined
+    const captured = candidate && conversationFolder(this.#snapshot, candidate)
+    const session = this.#snapshot.workbench.navigation.current.kind === 'work' && candidate && (candidate.cwd === target || captured?.path === target)
       ? candidate : undefined
+    if (!session && target && !this.#canUseProjectFolder(target)) return
+    const projectFolder = target ? projectActionFolder(this.#snapshot, target) : undefined
+    const expectedFolder = session ? captured : projectFolder ?? (options.cwd ? { path: options.cwd } : undefined)
+    const cwd = expectedFolder?.path ?? target
     if (!runtime || !cwd) {
       this.resultNotice('warning', 'Choose a project folder before opening a terminal.')
       return
@@ -6198,15 +6799,16 @@ export class AppStore {
         this.#workspaceOpensPending += 1
         this.#workspaceReconcileNeeded = true
         try {
-          await this.transport.request('workspace/open', { path: cwd })
+          await this.transport.request('workspace/open', { path: cwd, ...(expectedFolder ? { expectedFolder } : {}) })
         } finally {
           await this.#settleWorkspaceOpen()
         }
         if (origin.cancelled || epoch !== this.#dockEpoch) return
       }
       const { terminalId, runtime: provider } = await this.transport.request('terminal/open', {
-        runtime,
+        runtime: session?.runtime ?? runtime,
         cwd,
+        ...(expectedFolder ? { expectedFolder } : {}),
         size: options.size ?? { rows: 24, cols: 80 },
         ...(session ? { sessionId: session.id } : {}),
         ...(options.command ? { command: options.command } : {}),
@@ -6222,7 +6824,7 @@ export class AppStore {
           // "runs inside …'s sandbox" hint cannot lie.
           runtime: provider ?? runtime,
           cwd,
-          ...(sessionKeyNow && session ? { session: sessionKeyNow } : {}),
+          ...(owner && session ? { session: owner } : {}),
           ...(options.command ? { command: options.command } : {}),
         })
       const subject = origin.subject
@@ -6232,44 +6834,51 @@ export class AppStore {
         opened = { ...opened, toolOwners: { ...opened.toolOwners, [mount.id]: subject },
           frameSubjects: { ...opened.frameSubjects, [subject]: { paneId: origin.pane.id, view: origin.pane.view } },
           frameTools: { ...opened.frameTools, [subject]: { ...(openingDoor && (currentIntent?.tool !== 'terminal' || !currentIntent.open)
-            ? currentIntent ?? { tool: 'terminal', mode: 'terminal', open: false } : chooseTool(currentIntent, 'terminal')), selectedTerminal: mount.id } } }
+            ? currentIntent ?? { tool: 'terminal', mode: 'terminal', open: false }
+            : options.background ? addSubjectToolTab(this.#snapshot.workbench, subject, 'terminal') : chooseSubjectTool(this.#snapshot.workbench, subject, 'terminal')), selectedTerminal: mount.id } } }
       }
       this.#setWorkbench(opened)
+      return terminalId
     } catch (error) {
       this.resultNotice('error', describe(error))
     } finally {
       this.#terminalOpeningOrigins.delete(origin)
     }
+    return undefined
   }
 
   /** Replaces a tab's exited process with a fresh one of the same shape. */
   async restartTerminal(terminalId = activeTerminal(this.#snapshot.workbench)?.terminalId): Promise<void> {
+    if (!terminalId || this.#terminalRestarts.has(terminalId)) return
     const view = terminalsIn(this.#snapshot.workbench).find((entry) => entry.terminalId === terminalId)
     if (!view) return
+    this.#terminalRestarts.add(terminalId)
     try {
       const { terminalId, runtime: provider } = await this.transport.request('terminal/open', {
-        runtime: view.runtime,
+        runtime: view.session ? splitSessionKey(view.session).runtime : view.runtime,
         cwd: view.cwd,
         size: { rows: 24, cols: 80 },
         ...(view.session ? { sessionId: splitSessionKey(view.session).id } : {}),
         ...(view.command ? { command: view.command } : {}),
       })
-      void this.transport.request('terminal/close', { terminalId: view.terminalId }).catch(() => {})
       const mount = mountOfTerminal(this.#snapshot.workbench, view.terminalId)
+      if (!mount) {
+        void this.transport.request('terminal/close', { terminalId }).catch(() => {})
+        return
+      }
+      void this.transport.request('terminal/close', { terminalId: view.terminalId }).catch(() => {})
       // The tab keeps its place in the strip: the process is new, the tab is
       // not, and re-docking would send it to the end and take the screen from
       // whatever the person had moved to.
-      if (mount) {
-        this.#setWorkbench(
-          replaceViewIn(this.#snapshot.workbench, mount, {
-            ...view,
-            terminalId,
-            runtime: provider ?? view.runtime,
-          }),
-        )
-      }
+      this.#setWorkbench(replaceViewIn(this.#snapshot.workbench, mount, {
+        ...view,
+        terminalId,
+        runtime: provider ?? view.runtime,
+      }))
     } catch (error) {
       this.resultNotice('error', describe(error))
+    } finally {
+      this.#terminalRestarts.delete(terminalId)
     }
   }
 
@@ -6320,16 +6929,29 @@ export class AppStore {
   watchDevServerPort(): void {
     const view = activeTerminal(this.#snapshot.workbench)
     if (!view) return
-    let buffer = ''
-    const off = this.onTerminal(view.terminalId, (notification) => {
-      if (notification.method !== 'terminal/output') return
-      buffer += atob(notification.params.data)
-      const match = /(?:localhost|127\.0\.0\.1):(\d{2,5})/.exec(buffer)
-      if (!match) return
-      cleanup()
-      const url = `http://localhost:${match[1]}`
+    this.#watchLocalUrl(view.terminalId, (url) => {
       this.resultNotice('info', `Dev server is up — opening ${url}`)
       openExternal(url)
+    })
+  }
+
+  /** One shot, with a deadline: the first loopback address a terminal prints, colour codes and all. */
+  #watchLocalUrl(terminalId: string, found: (url: string) => void, early = ''): void {
+    const already = firstLocalUrl(early)
+    if (already) {
+      found(already)
+      return
+    }
+    let buffer = early
+    const decoder = new TextDecoder()
+    const off = this.onTerminal(terminalId, (notification) => {
+      if (notification.method !== 'terminal/output') return
+      // Bounded: a chatty server that never names an address is not kept whole.
+      buffer = (buffer + decodeTerminalChunk(decoder, notification.params.data)).slice(-16_384)
+      const url = firstLocalUrl(buffer)
+      if (!url) return
+      cleanup()
+      found(url)
     })
     const timer = setTimeout(() => cleanup(), 60_000)
     const cleanup = (): void => {
@@ -6409,6 +7031,25 @@ export class AppStore {
    * project brings back the same panes — whose conversations the host still
    * holds if it stayed up, and which resume from history if it did not.
    */
+  /** Increments for every fresh draft shown; see `draftIds`. */
+  #draftCounter = 0
+
+  /**
+   * The draft ids for the panes of `main`: a pane showing a draft keeps its
+   * id when `keeps` says it is the same draft, and gets a new one otherwise.
+   */
+  #draftIdsFor(main: Layout, keeps: (pane: string) => boolean): ReadonlyMap<string, number> {
+    const before = this.#snapshot.draftIds
+    const next = new Map<string, number>()
+    for (const pane of panes(main.root)) {
+      if (pane.view.kind !== 'conversation' || pane.view.session !== null) continue
+      const id = before.get(pane.id)
+      if (!keeps(pane.id)) next.set(pane.id, ++this.#draftCounter)
+      else if (id !== undefined) next.set(pane.id, id)
+    }
+    return next.size === before.size && [...next].every(([pane, id]) => before.get(pane) === id) ? before : next
+  }
+
   #setLayout(next: Layout): void {
     // The one place every layout passes through: whatever asked for it, the
     // screen never shows two conversations, and an expansion never outlives
@@ -6427,13 +7068,30 @@ export class AppStore {
    */
   #setWorkbench(next: Workbench): void {
     const mounted = new Set([...this.#releasedTranscripts.keys()].filter(key => this.#transcriptMounted(key)))
+    const lineages = this.#snapshot.conversationLineages
+    if (lineages.size) {
+      let main = next.main
+      for (const pane of panes(main.root)) {
+        const key = sessionOf(pane)
+        if (!key) continue
+        const active = activeSegmentKey(lineages, key)
+        if (key !== active) main = showIn(main, pane.id, { kind: 'conversation', session: active })
+      }
+      const navigation = conversationHistory(next.navigation, lineages)
+      if (main !== next.main || navigation !== next.navigation) next = { ...next, main, navigation }
+    }
     let workbench = settleWorkbench(next)
     if (workbench.navigation === this.#snapshot.workbench.navigation && workbench.navigation.current.kind === 'work') {
       const view = focusedPane(workbench.main).view
       if (view.kind === 'conversation' || view.kind === 'room') workbench = { ...workbench,
         navigation: visitDestination(workbench.navigation, destinationOf(view), true) }
     }
-    this.#patch({ workbench, layout: workbench.main, detailsTab: visibleInspector(workbench) })
+    const before = this.#snapshot.layout
+    const draftIds = this.#draftIdsFor(workbench.main, (pane) => {
+      const was = findPane(before, pane)
+      return Boolean(was && was.view.kind === 'conversation' && was.view.session === null)
+    })
+    this.#patch({ workbench, layout: workbench.main, detailsTab: visibleInspector(workbench), draftIds })
     for (const key of this.#releasedTranscripts.keys()) {
       if (mounted.has(key) || !this.#transcriptMounted(key)) continue
       queueMicrotask(() => {
@@ -6518,6 +7176,8 @@ export class AppStore {
       workbench,
       layout: workbench.main,
       detailsTab: visibleInspector(workbench),
+      // Another folder's drafts are fresh ones; only the draft carried here keeps its id.
+      draftIds: this.#draftIdsFor(workbench.main, (pane) => pane === draft?.id),
     })
     if (selected || draft) this.#keepWorkbench(this.#snapshot.workbench)
     for (const view of migration?.legacyRoutes ?? []) {
@@ -6559,7 +7219,7 @@ export class AppStore {
       if (next) this.#setWorkbench(next)
       return
     }
-    const intent = chooseTool(before.frameTools[subject], tool, mode, toggle)
+    const intent = chooseSubjectTool(before, subject, tool, mode, toggle)
     if (tool === 'terminal' && intent.open && !dockViews(before.bottom).some(one => one.view.kind === 'terminal' && (!before.toolOwners[one.id] || before.toolOwners[one.id] === subject))) {
       const pane = findPane(before.main, before.main.focused)!
       this.#setWorkbench({ ...before, frameTools: { ...before.frameTools, [subject]: intent },
@@ -6577,7 +7237,7 @@ export class AppStore {
       }
       return
     }
-    if (intent.open && mode === tool && (tool === 'changes' || tool === 'activity')
+    if (intent.open && mode === tool && (tool === 'changes' || tool === 'activity' || tool === 'simulator')
       && !dockViews(before.right).some(one => before.toolOwners[one.id] === subject && one.view.kind === tool)) {
       this.showViewIn('right', { kind: tool })
       return
@@ -6594,12 +7254,27 @@ export class AppStore {
       frameTools: { ...before.frameTools, [subject]: intent },
       frameSubjects: { ...before.frameSubjects, [subject]: { paneId: pane.id, view: pane.view } } })
   }
+  selectWorkToolTab(tool: WorkTool): void {
+    if (this.#snapshot.adjacentSession) this.closeAdjacentSession()
+    const subject = this.workSubject()
+    if (subject) this.#setWorkbench(selectToolTab(this.#snapshot.workbench, subject, tool, this.#snapshot.contributions))
+  }
+  closeWorkToolTab(): void {
+    const subject = this.workSubject()
+    if (subject) this.#setWorkbench(closeToolTab(this.#snapshot.workbench, subject, this.#snapshot.contributions))
+  }
   toggleWorkPanel(): void {
     if (this.#snapshot.adjacentSession) { this.closeAdjacentSession(); return }
     const subject = this.workSubject()
     if (!subject) return
     const before = this.#snapshot.workbench
     const current = before.frameTools[subject] ?? { tool: 'details', mode: 'details', open: false } as const
+    if (current.tabs?.length === 0) {
+      const before = this.#snapshot.workbench
+      this.#setWorkbench({ ...before, right: { ...before.right, collapsed: current.open },
+        frameTools: { ...before.frameTools, [subject]: { ...current, open: !current.open } } })
+      return
+    }
     this.chooseWorkTool(current.tool, current.mode, true)
   }
   toggleWorkRail(): void {
@@ -6629,7 +7304,10 @@ export class AppStore {
         return
       }
       const next = admitFixedTool(this.#snapshot.workbench, view, false, conversationToolContext(this.#snapshot.workbench, effectiveWindowMode(this.#snapshot.windowMode, this.#snapshot.workbench) === 'editor'))
-      if (!next) { this.resultNotice('warning', 'Open a conversation or Team before opening this tool.'); return }
+      if (!next) {
+        this.resultNotice('warning', view.kind === 'simulator' ? 'Open a conversation to view its Simulator.' : 'Open a conversation or Team before opening this tool.')
+        return
+      }
       this.#setWorkbench(next)
       return
     }
@@ -6744,8 +7422,9 @@ export class AppStore {
    */
   showView(kind: PaneView['kind']): void {
     switch (kind) {
+      case 'simulator':
       case 'run-steps':
-        this.showViewIn('right', { kind: 'run-steps' })
+        this.showViewIn('right', { kind })
         return
       case 'git':
         this.openGitHistory()
@@ -6901,7 +7580,14 @@ export class AppStore {
     this.#patch({ commitFor: root })
   }
 
+  #canUseProjectFolder(root: string): boolean {
+    if (!requiresWorkspaceOpen(this.#snapshot, root)) return true
+    this.resultNotice('warning', 'Open the workspace first.')
+    return false
+  }
+
   askNewWorktree(root: string | null): void {
+    if (root && !this.#canUseProjectFolder(root)) return
     this.#patch({ newWorktreeFor: root })
   }
 
@@ -6914,7 +7600,7 @@ export class AppStore {
    * replacing the pane would put the choice on an empty one. `null` points
    * it back at the open folder.
    */
-  startDraftIn(place: DraftPlace | null): void {
+  startDraftIn(place: DraftPlace | null, options: { readonly remember?: boolean } = {}): void {
     // The choice is about the draft — the main area's conversation pane —
     // however the focus sits: a tool pane holding it must not turn the choice
     // into a fresh draft, which would drop the hand-off the draft carries.
@@ -6923,7 +7609,46 @@ export class AppStore {
     )
     if (!onDraft) this.newDraft()
     const workspace = this.#snapshot.workspace
+    if (options.remember !== false) this.#rememberPlaceChoice(workspace, place)
     this.#patch({ draftPlace: place ?? (workspace ? { kind: 'existing', path: workspace.path, branch: workspace.git?.branch ?? null } : null) })
+  }
+
+  /**
+   * The projects whose next sessions the person chose to start in the folder
+   * itself rather than in a worktree of its own. A new draft opens the way
+   * the last one was chosen for that project; a worktree armed by name is the
+   * one draft's business and clears it, as does choosing New worktree.
+   */
+  #localDraftFolders = new Set<string>()
+  #folderWrite: Promise<unknown> = Promise.resolve()
+  #rememberPlaceChoice(workspace: WorkspaceEntry | null, place: DraftPlace | null): void {
+    if (!workspace) return
+    const local = place === null || (place.kind === 'existing' && place.path === workspace.path)
+    if (!local && place?.kind !== 'worktree') return
+    if (this.#localDraftFolders.has(workspace.path) === local) return
+    if (local) this.#localDraftFolders.add(workspace.path)
+    else this.#localDraftFolders.delete(workspace.path)
+    // One project's entry, applied to what the host holds now, so a second
+    // window's choice for another project is not written over, and a project
+    // that is no longer saved is let go.
+    const path = workspace.path
+    this.#folderWrite = this.#folderWrite.then(async () => {
+      try {
+        const held = (await this.transport.request('app/state/get', {}))?.['localDraftFolders']
+        // Until the project list has loaded nothing can be said to be gone.
+        const listed = this.#snapshot.workspaces.map((one) => one.path)
+        const saved = { has: (one: string) => listed.length === 0 || one === path || listed.includes(one) }
+        const next = new Set((Array.isArray(held) ? held : []).filter((one): one is string => typeof one === 'string' && saved.has(one) && one !== path))
+        if (local) next.add(path)
+        this.#localDraftFolders = new Set([...next, ...[...this.#localDraftFolders].filter((one) => saved.has(one))])
+        await this.#writePreference({ localDraftFolders: [...next] }, 'Where new sessions start')
+      } catch { /* the choice still holds for this window */ }
+    })
+  }
+  #rememberedPlace(workspace: WorkspaceEntry | null): DraftPlace | null {
+    return workspace && this.#localDraftFolders.has(workspace.path)
+      ? { kind: 'existing', path: workspace.path, branch: workspace.git?.branch ?? null }
+      : null
   }
 
   /**
@@ -6934,9 +7659,21 @@ export class AppStore {
    * row is opened first, as "New session" on that row does. False when it
    * could not be, and the draft is left as it was.
    */
-  async armWorktree(root: string, name: string, base?: string): Promise<boolean> {
-    if (this.#snapshot.workspace?.path !== root) await this.openWorkspace(root)
-    if (this.#snapshot.workspace?.path !== root) return false
+  async armWorktree(root: string, name: string, base?: string, expected = projectActionFolder(this.#snapshot, root)): Promise<boolean> {
+    if (!this.#canUseProjectFolder(root)) return false
+    const here = workspaceFolderAt(this.#snapshot.workspace, root)
+    if (!here && this.#snapshot.workspace?.path !== root) {
+      if (await this.#selectWorkspace(root, false, expected ?? { path: root }) === null) return false
+    } else if (expected) {
+      const navigation = this.#navigationEpoch
+      const verified = await this.transport.request('workspace/verifyFolder', { folder: expected }).catch(() => null)
+      if (navigation !== this.#navigationEpoch) return false
+      if (verified !== true) {
+        this.resultNotice('warning', 'The project folder could not be verified. Open the intended folder again.')
+        return false
+      }
+    }
+    if (this.#snapshot.workspace?.path !== root && !workspaceFolderAt(this.#snapshot.workspace, root)) return false
     this.startDraftIn({ kind: 'worktree', root, name, ...(base ? { base } : {}) })
     return true
   }
@@ -6953,7 +7690,9 @@ export class AppStore {
     if (place?.kind !== 'worktree') return Promise.resolve(false)
     const run = async (): Promise<boolean> => {
       try {
-        const created = await this.transport.request('worktree/create', { root: place.root, name: place.name,
+        const expectedFolder = workspaceFolderAt(this.#snapshot.workspace, place.root)
+        const created = await this.transport.request('worktree/create', { root: expectedFolder?.path ?? place.root, name: place.name,
+          ...(expectedFolder ? { expectedFolder } : {}),
           ...(place.base ? { base: place.base } : {}), ...(place.fromDefault ? { fromDefault: true } : {}) })
         void this.loadWorktrees()
         // Allocation belongs to the click, but a newer draft or runtime must
@@ -7165,66 +7904,155 @@ export class AppStore {
 
   // ------------------------------------------------------------------- Goals
 
-  /** Live events invalidate list snapshots that began before them. */
-  #goalEvents = 0
-  #goalLoads = 0
+  /** A project list owns its scope once received. A removed room invalidates all older replies about it. */
+  #goalLists = new Map<string | undefined, { removed: Set<GoalId>; refreshedRoots: Set<string> }>()
+  #goalReadOrder = 0
+  #teamConnection = 0
+  #teamSnapshotEpoch: string | undefined
+  // A document revision orders complete views. Within it, boards can also arrive independently.
+  // Presence survives a revision advance from an older read, so an intervening omission cannot erase it.
+  #goalOrders = new Map<GoalId, { view: number; board: number; present: number }>()
+  #goalReads = new Map<GoalId, {
+    pending: number; latest: number; omissions: { order: number; applies: (root?: string) => boolean }[]
+  }>()
 
-  #keepGoal(view: GoalView): void {
-    const current = this.#snapshot.goals.get(view.goal.id)
-    if (current && current.goal.revision > view.goal.revision) return
-    const goals = new Map(this.#snapshot.goals)
-    const teams = new Map(this.#snapshot.teams)
-    goals.set(view.goal.id, { ...view,
-      lastSeenAt: Math.max(current?.lastSeenAt ?? 0, view.lastSeenAt ?? 0),
-      readyAt: Math.max(current?.readyAt ?? 0, view.readyAt ?? 0),
-    })
-    teams.set(view.goal.id, view.board)
-    this.#patch({ goals, teams, goalProblem: null })
+  #currentTeamCapture(captured?: TeamSnapshotOrder): boolean {
+    if (!captured) return true
+    this.#teamSnapshotEpoch ??= captured.epoch
+    return captured.epoch === this.#teamSnapshotEpoch
   }
 
-  async loadGoals(root?: string): Promise<void> {
-    const generation = ++this.#goalLoads
-    const events = this.#goalEvents
-    try {
-      const views = await this.transport.request('goal/list', root ? { root } : {})
-      if (generation !== this.#goalLoads || events !== this.#goalEvents) return
-      const goals = new Map(this.#snapshot.goals)
-      const teams = new Map(this.#snapshot.teams)
-      for (const [id, existing] of goals) {
-        if (root === undefined || existing.goal.root === root) {
-          goals.delete(id)
-          teams.delete(id)
-        }
-      }
-      for (const view of views) {
-        const existing = this.#snapshot.goals.get(view.goal.id)
-        const kept = existing && existing.goal.revision > view.goal.revision ? existing : view
-        goals.set(kept.goal.id, kept)
-        teams.set(kept.goal.id, kept.board)
-      }
-      this.#patch({ goals, teams, goalProblem: null })
-    } catch (error) {
-      if (generation === this.#goalLoads) this.#patch({ goalProblem: describe(error) })
-      throw error
+  #keepGoalMarks(view: GoalView): void {
+    const current = this.#snapshot.goals.get(view.goal.id)
+    if (!current || !this.#currentTeamCapture(view.captured)) return
+    const lastSeenAt = Math.max(current.lastSeenAt ?? 0, view.lastSeenAt ?? 0)
+    const readyAt = Math.max(current.readyAt ?? 0, view.readyAt ?? 0)
+    if (lastSeenAt !== (current.lastSeenAt ?? 0) || readyAt !== (current.readyAt ?? 0)) {
+      this.#patch({ goals: new Map(this.#snapshot.goals).set(view.goal.id, { ...current, lastSeenAt, readyAt }) })
     }
   }
 
-  async #refreshGoal(goal: GoalId): Promise<GoalView> {
-    const view = await this.transport.request('goal/read', { goal })
-    this.#keepGoal(view)
+  #mergeGoal(view: GoalView, order: number, live: boolean): GoalView {
+    const id = view.goal.id
+    const current = this.#snapshot.goals.get(id)
+    const prior = this.#goalOrders.get(id) ?? { view: 0, board: 0, present: 0 }
+    const revision = current ? view.goal.revision - current.goal.revision : 0
+    const viewOrder = compareTeamCapture(view.captured, current?.captured)
+    const currentBoard = this.#snapshot.teams.get(id) ?? current?.board
+    const boardOrder = compareTeamCapture(view.board.captured, currentBoard?.captured)
+    const newHost = current?.captured && (view.captured ? view.captured.epoch !== current.captured.epoch : this.#teamSnapshotEpoch === undefined)
+    // goal/seen also broadcasts a complete goal/changed. A mark alone has no authority over pending details.
+    const markOnly = viewOrder === undefined && live && current && revision === 0 && (this.#goalReads.has(id) || this.#goalLists.size > 0)
+      && sameGoalExceptMarks(current, view)
+    const useView = !current || newHost || revision > 0 || (revision === 0 && !markOnly && (viewOrder ?? order - prior.view) >= 0)
+    // A Goal read can wait on evidence or other list entries. The board in it and a pushed board
+    // can each have been captured first, independently of the Goal's document revision.
+    const useBoard = boardOrder === undefined ? newHost || revision > 0 || (revision === 0 && !markOnly && order >= prior.board) : boardOrder >= 0
+    const board = useBoard ? view.board : currentBoard ?? view.board
+    this.#goalOrders.set(id, {
+      view: useView ? order : prior.view, board: useBoard ? order : prior.board, present: Math.max(order, prior.present),
+    })
+    const data = useView ? view : current
+    const lastSeenAt = Math.max(newHost ? 0 : current?.lastSeenAt ?? 0, view.lastSeenAt ?? 0)
+    const readyAt = Math.max(newHost ? 0 : current?.readyAt ?? 0, view.readyAt ?? 0)
+    if (data.board === board && data.lastSeenAt === lastSeenAt && data.readyAt === readyAt) return data
+    return { ...data, board, lastSeenAt, readyAt }
+  }
+
+  #keepGoal(view: GoalView, readOrder?: number): void {
+    if (!this.#currentTeamCapture(view.captured)) return
+    const merged = this.#mergeGoal(view, readOrder ?? ++this.#goalReadOrder, readOrder === undefined)
+    if (merged === this.#snapshot.goals.get(view.goal.id) && merged.board === this.#snapshot.teams.get(view.goal.id) && !this.#snapshot.goalProblem) return
+    const goals = new Map(this.#snapshot.goals).set(view.goal.id, merged)
+    const teams = new Map(this.#snapshot.teams).set(view.goal.id, merged.board)
+    this.#patch({ goals, teams, goalProblem: null })
+  }
+
+  async loadGoals(project?: string): Promise<void> {
+    const root = project || undefined
+    const connection = this.#teamConnection
+    const order = ++this.#goalReadOrder
+    const read = { removed: new Set<GoalId>(), refreshedRoots: new Set<string>() }
+    if (root === undefined) this.#goalLists.clear()
+    this.#goalLists.set(root, read)
+    if (root === undefined) this.#patch({ goalList: { status: 'loading' }, goalProblem: null })
+    try {
+      const views = await this.transport.request('goal/list', root ? { root } : {})
+      if (connection !== this.#teamConnection || this.#goalLists.get(root) !== read) return
+      if (root !== undefined) this.#goalLists.get(undefined)?.refreshedRoots.add(root)
+      const { refreshedRoots } = read
+      const covers = (project?: string) => root !== undefined ? project === root
+        : (project === undefined ? refreshedRoots.size === 0 : !refreshedRoots.has(project))
+      const goals = new Map(this.#snapshot.goals)
+      const teams = new Map(this.#snapshot.teams)
+      const included = new Set(views.map(view => view.goal.id))
+      for (const [id, existing] of goals) {
+        if (!included.has(id) && covers(existing.goal.root) && (this.#goalOrders.get(id)?.present ?? 0) <= order) {
+          goals.delete(id)
+          teams.delete(id)
+          this.#goalOrders.delete(id)
+        }
+      }
+      for (const view of views) {
+        if (!covers(view.goal.root) || read.removed.has(view.goal.id) || !this.#currentTeamCapture(view.captured)) continue
+        const kept = this.#mergeGoal(view, order, false)
+        goals.set(kept.goal.id, kept)
+        teams.set(kept.goal.id, kept.board)
+      }
+      for (const [id, active] of this.#goalReads) {
+        if (goals.has(id)) continue
+        active.omissions.push({ order, applies: covers })
+      }
+      this.#patch({ goals, teams, goalProblem: null, ...(root === undefined ? { goalList: { status: 'ready' } as const } : {}) })
+    } catch (error) {
+      if (this.#goalLists.get(root) === read) {
+        const problem = describe(error)
+        this.#patch({ goalProblem: problem, ...(root === undefined ? { goalList: { status: 'failed', error: problem } as const } : {}) })
+      }
+      throw error
+    } finally {
+      if (this.#goalLists.get(root) === read) this.#goalLists.delete(root)
+    }
+  }
+
+  async #refreshGoal(goal: GoalId, acknowledged: string): Promise<void> {
+    const connection = this.#teamConnection
+    const order = ++this.#goalReadOrder
+    const reads = this.#goalReads.get(goal) ?? { pending: 0, latest: 0, omissions: [] }
+    const root = this.#snapshot.goals.get(goal)?.goal.root ?? this.#snapshot.teams.get(goal)?.root
+    const omitted = (project?: string) => reads.omissions.some(list => order < list.order && list.applies(project))
+    reads.pending++
+    reads.latest = order
+    this.#goalReads.set(goal, reads)
+    try {
+      const view = await this.transport.request('goal/read', { goal })
+      if (connection === this.#teamConnection && this.#goalReads.get(goal) === reads && !omitted(view.goal.root)) {
+        this.#keepGoal(view, order)
+      }
+    } catch (error) {
+      if (this.#goalReads.get(goal) === reads && reads.latest === order && !omitted(root)) {
+        this.resultNotice('warning', `${acknowledged} Team details could not be refreshed. ${describe(error)}`, {
+          label: 'Refresh Team', run: () => { void this.#refreshGoal(goal, acknowledged) },
+        })
+      }
+    } finally {
+      if (--reads.pending === 0 && this.#goalReads.get(goal) === reads) this.#goalReads.delete(goal)
+    }
+  }
+
+  async #confirmedGoal(request: Promise<GoalView>): Promise<GoalView> {
+    const connection = this.#teamConnection
+    const view = await request
+    if (connection === this.#teamConnection) this.#keepGoal(view)
     return view
   }
 
   async createGoal(input: Omit<GoalCreateInput, 'origin'>): Promise<GoalView> {
-    const view = await this.transport.request('goal/create', input)
-    this.#keepGoal(view)
-    return view
+    return this.#confirmedGoal(this.transport.request('goal/create', input))
   }
 
   async startTeam(input: HostParams<'goal/start'>): Promise<GoalView> {
-    const view = await this.transport.request('goal/start', input)
-    this.#keepGoal(view)
-    return view
+    return this.#confirmedGoal(this.transport.request('goal/start', input))
   }
 
   async updateGoal(
@@ -7232,26 +8060,30 @@ export class AppStore {
     revision: number,
     patch: { readonly sentence?: string; readonly dependsOn?: readonly GoalId[] },
   ): Promise<GoalView> {
-    const view = await this.transport.request('goal/update', { goal, revision, ...patch })
-    this.#keepGoal(view)
-    return view
+    return this.#confirmedGoal(this.transport.request('goal/update', { goal, revision, ...patch }))
   }
 
   async seatGoal(input: GoalSeatRequest): Promise<SeatRecord> {
     const seat = await this.transport.request('goal/seat', input)
-    await this.#refreshGoal(input.goal)
+    void this.#refreshGoal(input.goal, 'The Agent was seated.')
     return seat
   }
 
   async assignGoal(goal: GoalId, card: number, session: SessionPointer): Promise<SeatRecord> {
     const seat = await this.transport.request('goal/assign', { goal, card, session })
-    await this.#refreshGoal(goal)
+    await this.#refreshGoal(goal, 'The conversation was assigned to the card.')
     return seat
   }
 
   async releaseGoal(goal: GoalId, seat: string): Promise<void> {
-    await this.transport.request('goal/release', { goal, seat })
-    await this.#refreshGoal(goal)
+    try {
+      await this.transport.request('goal/release', { goal, seat })
+    } catch (error) {
+      // The Seat can already be closed when its card, mail or lane fails to release.
+      await this.#refreshGoal(goal, 'The release could not finish.')
+      throw error
+    }
+    await this.#refreshGoal(goal, 'The member was released.')
   }
 
   async previewGoalWrap(goal: GoalId, choices: WrapChoices): Promise<WrapPreview> {
@@ -7260,7 +8092,7 @@ export class AppStore {
 
   async wrapGoal(goal: GoalId, stamp: string, choices: WrapChoices): Promise<GoalReceipt> {
     const receipt = await this.transport.request('goal/wrap', { goal, stamp, choices })
-    await this.#refreshGoal(goal)
+    await this.#refreshGoal(goal, 'The Team was wrapped.')
     if (receipt.conversations?.stayed) this.resultNotice('info', `${receipt.conversations.stayed} member conversation${receipt.conversations.stayed === 1 ? '' : 's'} stayed in the list.`)
     return receipt
   }
@@ -7409,9 +8241,7 @@ export class AppStore {
    * leaves the last confirmed one in place for the Switch to fall back to.
    */
   async setFindingPublication(goal: GoalId, revision: number, enabled: boolean): Promise<GoalView> {
-    const view = await this.transport.request('finding/publication', { goal, revision, enabled })
-    this.#keepGoal(view)
-    return view
+    return this.#confirmedGoal(this.transport.request('finding/publication', { goal, revision, enabled }))
   }
 
   /** A run's findings, as a person reads and decides them. */
@@ -7577,7 +8407,7 @@ export class AppStore {
   }
 
   /** Starts a fresh Run; `continues` keeps it on the earlier Run's Team. */
-  async startFlowGoal(input: FlowStartRequest): Promise<FlowExecution> {
+  async startFlowGoal(input: HostParams<'flow/start-goal'>): Promise<FlowExecution> {
     return this.transport.request('flow/start-goal', input)
   }
 
@@ -7952,41 +8782,46 @@ export class AppStore {
   }
 
   // ------------------------------------------------------------------ agents
-  /** The exact host target for an editable Agent ceiling. */
-  #ceilingTarget(entry: AgentEntry, level: CeilingLevel): {
-    readonly id: string
-    readonly origin: 'user' | 'project'
-    readonly project?: string
-    readonly level: CeilingLevel
-  } {
-    if (entry.origin === 'builtin') {
-      throw new Error('An Agent that ships with the app is updated by the app. Customize it first.')
+  /** Project files live at the checkout top. Their requesting tab may have opened only a package within it. */
+  #agentSelection(project: string | undefined, activeCheckout = true): WorkspaceSelection {
+    if (!project) return {}
+    const workspace = this.#snapshot.workspace
+    if (activeCheckout && workspace?.requiresOpen && (project === workspace.path || project === workspace.checkoutRoot)) {
+      throw new Error('Open the intended project folder again before using its Agents.')
     }
-    if (entry.origin === 'project') {
-      const project = this.#snapshot.agentsProject
-      if (!project) throw new Error('Open the project that owns this Agent before updating it.')
-      return { id: entry.id, origin: entry.origin, project, level }
+    const expectedFolder = activeCheckout && workspace?.checkoutRoot === project
+      ? workspaceFolderAt(workspace) : projectActionFolder(this.#snapshot, project)
+    return expectedFolder ? { expectedFolder } : {}
+  }
+
+  /** File actions belong to the binding behind the displayed roster. */
+  #rosterProject(): string | undefined {
+    const workspace = this.#agentsWorkspace
+    if (!this.#snapshot.agentsProject) return undefined
+    if (this.#snapshot.agentsStale || workspace?.requiresOpen || !sameAgentsWorkspace(workspace, this.#snapshot.workspace)) {
+      throw new Error('The project changed. Reopen the Agent from the current list.')
     }
-    return { id: entry.id, origin: entry.origin, level }
+    return workspace?.realPath ?? workspace?.path
+  }
+
+  #showAgentWrite(workspace: WorkspaceEntry | null, previous: AgentEntry, written: AgentEntry): void {
+    const { agents, agentsStale } = this.#snapshot
+    if (!agents || agentsStale || !sameAgentsWorkspace(workspace, this.#snapshot.workspace) ||
+      !sameAgentsWorkspace(workspace, this.#agentsWorkspace)) return
+    this.#patch({ agents: agents.map(one =>
+      one.id === written.id && one.path === written.path && one.origin === written.origin && one.digest === previous.digest ? written : one) })
   }
 
   /** Shows the one line the host would replace, without writing it. */
   async previewCeiling(entry: AgentEntry, level: CeilingLevel): Promise<import('@harnessdesk/protocol').CeilingUpdate> {
-    return this.transport.request('agent/ceiling/preview', this.#ceilingTarget(entry, level))
+    return this.transport.request('agent/ceiling/preview', { ...this.#editTarget(entry), level })
   }
 
   /** Writes the exact previewed line, bound to that preview's digest. */
   async writeCeiling(entry: AgentEntry, level: CeilingLevel, digest: string): Promise<AgentEntry> {
-    const project = this.#snapshot.agentsProject
-    const written = await this.transport.request('agent/ceiling/write', { ...this.#ceilingTarget(entry, level), digest })
-    const agents = this.#snapshot.agents
-    if (agents && project === this.#snapshot.agentsProject) {
-      this.#patch({
-        agents: agents.map((one) => (
-          one.id === written.id && one.origin === written.origin && one.path === written.path ? written : one
-        )),
-      })
-    }
+    const workspace = this.#snapshot.workspace
+    const written = await this.transport.request('agent/ceiling/write', { ...this.#editTarget(entry), level, digest })
+    this.#showAgentWrite(workspace, entry, written)
     return written
   }
 
@@ -7994,7 +8829,7 @@ export class AppStore {
 
   /** An Agent, a flow or a project's triggers file, exactly as it is on disk, with what is in the way of using it. Throws. */
   async readAuthoring(target: AuthoringTarget): Promise<AuthoringDocument> {
-    return this.transport.request('authoring/read', { target })
+    return this.transport.request('authoring/read', { target, ...this.#agentSelection(target.root, target.kind !== 'flow') })
   }
 
   async removeFlow(root: string, id: string, origin: 'project' | 'user', expected: string): Promise<void> {
@@ -8007,12 +8842,12 @@ export class AppStore {
     expected: string,
     edit: AgentFieldEdit,
   ): Promise<AuthoringSavePreview> {
-    return this.transport.request('authoring/agent/patch', { target, expected, edit })
+    return this.transport.request('authoring/agent/patch', { target, expected, edit, ...this.#agentSelection(target.root) })
   }
 
   /** What saving this source (and any new Agents it names) would write, before anything is. Throws. */
   async previewAuthoringSave(input: AuthoringSaveInput): Promise<AuthoringSavePreview> {
-    return this.transport.request('authoring/save/preview', input)
+    return this.transport.request('authoring/save/preview', { ...input, ...this.#agentSelection(input.target.root, input.target.kind !== 'flow') })
   }
 
   /** Writes exactly what one preview showed. A token already applied answers its saved result again. Throws. */
@@ -8037,28 +8872,28 @@ export class AppStore {
 
   /** One Agent by its directory name, chosen exactly as `agent/list` chooses; null when nobody defined it. Throws. */
   async readAgent(id: string, project?: string): Promise<AgentEntry | null> {
-    return this.transport.request('agent/read', { id, ...(project ? { project } : {}) })
+    return this.transport.request('agent/read', { id, ...(project ? { project } : {}), ...this.#agentSelection(project) })
   }
 
   /** Any origin, including `builtin` — the read-only front door onto an Agent's declarations, or its notes. */
   #attachmentTarget(named: { readonly id: string; readonly origin: AgentEntry['origin'] }): { readonly id: string; readonly origin: AgentEntry['origin']; readonly project?: string } {
     if (named.origin === 'project') {
-      const project = this.#snapshot.agentsProject
+      const project = this.#rosterProject()
       if (!project) throw new Error('Open the project that owns this Agent before reading it.')
-      return { id: named.id, origin: named.origin, project }
+      return { id: named.id, origin: named.origin, project, ...this.#agentSelection(project) }
     }
     return { id: named.id, origin: named.origin }
   }
 
-  /** `user` or `project` only — writing an Agent's own file, exactly like `#ceilingTarget`. */
+  /** `user` or `project` only — writing an Agent's own file, for a ceiling, allowlist or notes edit. */
   #editTarget(named: { readonly id: string; readonly origin: AgentEntry['origin'] }): { readonly id: string; readonly origin: 'user' | 'project'; readonly project?: string } {
     if (named.origin === 'builtin') {
       throw new Error('An Agent that ships with the app is updated by the app. Customize it first.')
     }
     if (named.origin === 'project') {
-      const project = this.#snapshot.agentsProject
+      const project = this.#rosterProject()
       if (!project) throw new Error('Open the project that owns this Agent before updating it.')
-      return { id: named.id, origin: named.origin, project }
+      return { id: named.id, origin: named.origin, project, ...this.#agentSelection(project) }
     }
     return { id: named.id, origin: named.origin }
   }
@@ -8075,16 +8910,9 @@ export class AppStore {
 
   /** Writes exactly the previewed edit, bound to the digest that preview showed. */
   async writeAttachmentEdit(entry: AgentEntry, skills: readonly string[], mcp: readonly string[], digest: string): Promise<AgentEntry> {
-    const project = this.#snapshot.agentsProject
+    const workspace = this.#snapshot.workspace
     const written = await this.transport.request('attachment/edit/write', { ...this.#editTarget(entry), skills, mcp, digest })
-    const agents = this.#snapshot.agents
-    if (agents && project === this.#snapshot.agentsProject) {
-      this.#patch({
-        agents: agents.map((one) => (
-          one.id === written.id && one.origin === written.origin && one.path === written.path ? written : one
-        )),
-      })
-    }
+    this.#showAgentWrite(workspace, entry, written)
     return written
   }
 
@@ -8109,7 +8937,7 @@ export class AppStore {
    * which one that is.
    */
   async reviewAttachments(id: string, origin: AgentEntry['origin'], root: string): Promise<import('@harnessdesk/protocol').AttachmentReview> {
-    return this.transport.request('attachment/review', { id, origin, root })
+    return this.transport.request('attachment/review', { id, origin, root, ...this.#agentSelection(root) })
   }
 
   /** Records a person's approval of exactly the reviewed token — acknowledging, when it showed any, the values it showed only as set. */
@@ -8135,7 +8963,7 @@ export class AppStore {
   /** Retains this citation and links it into the Goal being cited into — the one write `goal/cite` itself makes. */
   async citeMemory(goal: GoalId, citation: import('@harnessdesk/protocol').GoalCitation): Promise<void> {
     await this.transport.request('goal/cite', { goal, citation })
-    await this.#refreshGoal(goal)
+    await this.#refreshGoal(goal, 'The citation was saved.')
   }
 
   /**
@@ -8148,8 +8976,13 @@ export class AppStore {
    * `#accountReads`.
    */
   #agentsGeneration = 0
+  /** The folder binding behind the displayed roster's selected spelling. */
+  #agentsWorkspace: WorkspaceEntry | null = null
   /** Same guard, for the dry run: `agentPlans` carries no project of its own. */
   #agentPlansGeneration = 0
+  /** The most recent individual check published for each Agent since the current batch started. */
+  #individualPlanChecks = new Map<string, number>()
+  #individualPlanOrder = 0
   /**
    * Set the instant a window's first `loadAgents()` call is made, never
    * cleared. `#snapshot.agents` says whether a load has *answered* — it stays
@@ -8171,23 +9004,36 @@ export class AppStore {
    * each would take here. Two reads, because the listing is a few files and
    * the dry run asks every runtime a question: the list draws first. The host
    * reads the folder as the checkout it is in, so an open subfolder still
-   * lists its repository's Agents.
+   * lists its repository's Agents. A caller rechecking a refused selection
+   * can require the fresh roster and leave the shared plans loading.
    */
-  async loadAgents(): Promise<void> {
+  async loadAgents(waitFor: 'roster' | 'plans' = 'plans'): Promise<void> {
     this.#agentsRequested = true
-    const project = this.#snapshot.workspace?.path ?? null
+    const workspace = this.#snapshot.workspace
+    const project = workspaceFolderAt(workspace)?.path ?? workspace?.path
     const generation = ++this.#agentsGeneration
+    const sameRoster = sameAgentsWorkspace(this.#agentsWorkspace, workspace)
+    if (waitFor === 'roster' || this.#snapshot.agentsProblem !== null || (this.#snapshot.agents !== null && !sameRoster)) {
+      this.#patch({ agentsProblem: null, agentsStale: true })
+    }
     let agents: readonly AgentEntry[]
     try {
-      agents = await this.transport.request('agent/list', project ? { project } : {})
+      agents = await this.transport.request('agent/list', project ? { project, ...this.#agentSelection(project) } : {})
     } catch (error) {
-      if (generation === this.#agentsGeneration) this.infoNotice('warning', describe(error))
+      if (generation === this.#agentsGeneration && sameAgentsWorkspace(workspace, this.#snapshot.workspace)) {
+        const problem = describe(error)
+        this.#patch({ agentsProblem: problem, agentsStale: true })
+        this.infoNotice('warning', problem)
+      }
       return
     }
     // A newer load started while this one was in flight: its answer, not this one, belongs on screen.
-    if (generation !== this.#agentsGeneration) return
-    this.#patch({ agents, agentsProject: project })
-    await this.loadAgentPlans()
+    if (generation !== this.#agentsGeneration || !sameAgentsWorkspace(workspace, this.#snapshot.workspace)) return
+    this.#agentsWorkspace = workspace
+    this.#patch({ agents, agentsProject: workspace?.path ?? null, agentsStale: false, agentPlansFailed: false, ...(!sameRoster ? { agentPlans: new Map() } : {}) })
+    const plans = this.loadAgentPlans()
+    if (waitFor === 'roster') void plans.catch(error => this.backgroundFailure(describe(error)))
+    else await plans
   }
 
   /**
@@ -8197,26 +9043,35 @@ export class AppStore {
    * must never be shown seated by a dry run that answered for project B.
    */
   async loadAgentPlans(): Promise<void> {
-    const project = this.#snapshot.workspace?.path ?? null
+    const workspace = this.#snapshot.workspace
+    const project = workspaceFolderAt(workspace)?.path ?? workspace?.path
     const generation = ++this.#agentPlansGeneration
-    // Optimistic: a retry (a fresh sign-in, a reopened window) reads as
-    // "Checking seats…" again rather than the previous failure sitting there
-    // stale while a new request is already in flight.
-    this.#patch({ agentPlansFailed: false })
-    let plans: readonly SeatPlan[]
+    const current = () => generation === this.#agentPlansGeneration && !this.#snapshot.agentsStale &&
+      sameAgentsWorkspace(workspace, this.#agentsWorkspace) && sameAgentsWorkspace(workspace, this.#snapshot.workspace)
+    if (!current()) return
+    this.#individualPlanChecks.clear()
+    if (this.#snapshot.agentPlansFailed) this.#patch({ agentPlansFailed: false })
+    let plans: readonly SeatPlan[] = []
+    let failed = false
     try {
-      plans = await this.transport.request('agent/seat/dry', project ? { project } : {})
+      plans = await this.transport.request('agent/seat/dry', project ? { project, ...this.#agentSelection(project) } : {})
     } catch (error) {
-      if (generation !== this.#agentPlansGeneration) return
+      if (!current()) return
       this.infoNotice('warning', describe(error))
-      // A row with no plan for its Agent otherwise reads "Checking seats…"
-      // forever for an answer that already isn't coming.
-      this.#patch({ agentPlansFailed: true })
-      return
+      failed = true
     }
-    if (generation !== this.#agentPlansGeneration) return
-    if (project !== this.#snapshot.agentsProject) return
-    this.#patch({ agentPlans: new Map(plans.map((plan) => [plan.id, plan])), agentPlansFailed: false })
+    if (!current()) return
+    const answers = new Map(plans.map(plan => [plan.id, plan]))
+    // An individual Start may already have checked this Agent after this batch began.
+    for (const id of this.#individualPlanChecks.keys()) {
+      const plan = this.#snapshot.agentPlans.get(id)
+      if (plan) answers.set(id, plan)
+      else answers.delete(id)
+    }
+    const roster = this.#snapshot.agents ?? []
+    const checked = checkedAgentPlans(roster, answers)
+    const incomplete = roster.some(entry => entry.definition && !checked.has(entry.id))
+    this.#patch({ agentPlans: checked, agentPlansFailed: incomplete || (failed && !roster.length) })
   }
 
   /**
@@ -8226,12 +9081,12 @@ export class AppStore {
    * refusal, for the page to say.
    */
   async agentsIn(project: string): Promise<readonly AgentEntry[]> {
-    return this.transport.request('agent/list', { project })
+    return this.transport.request('agent/list', { project, ...this.#agentSelection(project, false) })
   }
 
   /** Which seat each of one project's Agents would take here — a dry run for that project, opening nothing. Throws. */
   async plansIn(project: string): Promise<readonly SeatPlan[]> {
-    return this.transport.request('agent/seat/dry', { project })
+    return this.transport.request('agent/seat/dry', { project, ...this.#agentSelection(project, false) })
   }
 
   /**
@@ -8253,26 +9108,58 @@ export class AppStore {
    * the seating's grant; the host still narrows it to the Agent's ceiling.
    */
   async startAsAgent(
-    id: string,
+    agent: string | AgentEntry,
     options: { readonly cwd?: string; readonly reveal?: boolean; readonly ceiling?: 'publish' | 'merge' } = {},
   ): Promise<SessionKey | null> {
-    const cwd = options.cwd ?? this.#snapshot.workspace?.path
+    const id = typeof agent === 'string' ? agent : agent.id
+    const workspace = this.#snapshot.workspace
+    const selected = options.cwd ?? workspace?.path
+    const selection = this.#agentSelection(selected, false)
+    const cwd = selection.expectedFolder?.path ?? selected
     // As `newSession`: a folder this app has proof is gone is never where a conversation starts.
     if (!cwd || this.#snapshot.foldersGone.has(cwd)) {
       this.resultNotice('warning', 'Choose a project folder before starting a conversation.')
       return null
     }
     const entry = this.#snapshot.agents?.find((one) => one.id === id)
+    // A catalogue action seats the definition the person saw. A folder change
+    // or refresh may replace it by another file with the same ID during the dry run.
+    const stillSelected = (): boolean => {
+      if (typeof agent === 'string') return true
+      const current = this.#snapshot.agents?.find(one => one.id === id)
+      if (current && matchesAgentDefinition(current, agent) && !this.#snapshot.agentsStale && workspace?.path === selected &&
+          sameAgentsWorkspace(workspace, this.#snapshot.workspace) && sameAgentsWorkspace(workspace, this.#agentsWorkspace)) return true
+      this.resultNotice('warning', 'The Agent selection changed. Choose it again from the current folder.')
+      return false
+    }
+    if (!stillSelected()) return null
     const name = entry?.definition?.name ?? id
+    const generation = this.#agentPlansGeneration
+    const order = ++this.#individualPlanOrder
     let plan: SeatPlan | undefined
     try {
-      ;[plan] = await this.transport.request('agent/seat/dry', { ids: [id], project: cwd })
+      ;[plan] = await this.transport.request('agent/seat/dry', { ids: [id], project: cwd, ...selection, intent: 'start' })
     } catch (error) {
-      this.resultNotice('error', describe(error))
+      if (stillSelected()) this.resultNotice('error', describe(error))
       return null
     }
-    // The fresher answer replaces the one the menus drew — for the roster this window holds, not another folder's.
-    if (plan && cwd === this.#snapshot.agentsProject) {
+    if (!stillSelected()) return null
+    const latest = !this.#snapshot.agentsStale && selected === workspace?.path && sameAgentsWorkspace(workspace, this.#agentsWorkspace) &&
+      sameAgentsWorkspace(workspace, this.#snapshot.workspace) &&
+      generation === this.#agentPlansGeneration && order > (this.#individualPlanChecks.get(id) ?? 0)
+    if ((plan && plan.id !== id) || (typeof agent !== 'string' && !matchesAgentDefinition(agent, plan?.identity))) {
+      if (latest) {
+        this.#individualPlanChecks.set(id, order)
+        const plans = new Map(this.#snapshot.agentPlans)
+        plans.delete(id)
+        this.#patch({ agentPlans: plans, agentPlansFailed: true })
+      }
+      this.resultNotice('warning', 'This seat check did not verify the selected Agent. Refresh Agents and choose it again.')
+      return null
+    }
+    const listed = this.#snapshot.agents?.find(one => one.id === id)
+    if (plan?.id === id && listed && matchesAgentDefinition(listed, plan.identity) && latest) {
+      this.#individualPlanChecks.set(id, order)
       this.#patch({ agentPlans: new Map(this.#snapshot.agentPlans).set(id, plan) })
     }
     if (!plan || plan.winner === null) {
@@ -8289,7 +9176,8 @@ export class AppStore {
     }
     try {
       const session = await this.transport.request('agent/seat', {
-        id, cwd, project: cwd,
+        id, cwd, project: cwd, ...selection,
+        ...(typeof agent !== 'string' && agent.digest ? { expected: { path: agent.path, origin: agent.origin, digest: agent.digest } } : {}),
         // A person's own choice above the default; without one the host seats at `edit`.
         ...(options.ceiling ? { permission: options.ceiling } : {}),
       })
@@ -8326,9 +9214,9 @@ export class AppStore {
 
   /** Shows the file an Agent comes from in the file browser — the copy at `origin`, or the one in force. */
   async revealAgent(id: string, origin?: AgentOrigin): Promise<void> {
-    const project = this.#snapshot.agentsProject
     try {
-      await this.transport.request('agent/reveal', { id, ...(origin ? { origin } : {}), ...(project ? { project } : {}) })
+      const project = this.#rosterProject()
+      await this.transport.request('agent/reveal', { id, ...(origin ? { origin } : {}), ...(project ? { project } : {}), ...this.#agentSelection(project) })
     } catch (error) {
       this.resultNotice('warning', describe(error))
     }
@@ -8339,17 +9227,16 @@ export class AppStore {
    * comes first, and answers the copy. Throws the host's refusal, for the
    * dialog that asked to say.
    */
-  async customizeAgent(id: string, from: AgentOrigin, to: 'user' | 'project'): Promise<AgentEntry> {
-    const project = this.#snapshot.agentsProject
-    const copy = await this.transport.request('agent/copy', { id, from, to, ...(project ? { project } : {}) })
+  async customizeAgent(id: string, from: AgentOrigin, to: 'user' | 'project', project: string | null | undefined = this.#rosterProject()): Promise<AgentEntry> {
+    const copy = await this.transport.request('agent/copy', { id, from, to, ...(project ? { project } : {}), ...this.#agentSelection(project ?? undefined) })
     void this.loadAgents()
     return copy
   }
 
   /** *Remove…*: moves a user or project Agent's folder to the Trash. Throws the host's refusal. */
   async trashAgent(id: string, origin: 'user' | 'project'): Promise<void> {
-    const project = this.#snapshot.agentsProject
-    await this.transport.request('agent/remove', { id, origin, ...(project ? { project } : {}) })
+    const project = this.#rosterProject()
+    await this.transport.request('agent/remove', { id, origin, ...(project ? { project } : {}), ...this.#agentSelection(project) })
     void this.loadAgents()
   }
 
@@ -8366,7 +9253,7 @@ export class AppStore {
     readonly seat: FlowSeat
     readonly to: 'user' | 'project'
   }): Promise<AgentEntry> {
-    const project = this.#snapshot.workspace?.path ?? null
+    const project = workspaceForActions(this.#snapshot)?.path
     const entry = await this.transport.request('agent/create', {
       name: agent.name,
       ...(agent.description ? { description: agent.description } : {}),
@@ -8374,6 +9261,7 @@ export class AppStore {
       seat: agent.seat,
       to: agent.to,
       ...(project ? { project } : {}),
+      ...this.#agentSelection(project),
     })
     void this.loadAgents()
     return entry
@@ -8452,7 +9340,7 @@ export class AppStore {
     if (this.#seatAgentReads.has(key)) return
     this.#seatAgentReads.add(key)
     this.transport
-      .request('agent/read', { id, project: cwd })
+      .request('agent/read', { id, project: cwd, ...this.#agentSelection(cwd, false) })
       .then(
         (entry) => this.#patch({ seatAgents: new Map(this.#snapshot.seatAgents).set(key, entry) }),
         () => undefined,
@@ -8461,15 +9349,17 @@ export class AppStore {
   }
 
   async loadWorktrees(): Promise<void> {
-    const root = this.#snapshot.workspace?.path
+    const workspace = this.#snapshot.workspace
+    const expectedFolder = workspaceFolderAt(workspace)
+    const root = expectedFolder?.path ?? workspace?.path
     if (!root) {
       this.#patch({ worktrees: [] })
       return
     }
-    try {
-      this.#patch({ worktrees: await this.transport.request('worktree/list', { root }) })
-    } catch {
-      this.#patch({ worktrees: [] })
+    const worktrees = await this.transport.request('worktree/list', { root, ...(expectedFolder ? { expectedFolder } : {}) }).catch(() => [])
+    const current = this.#snapshot.workspace
+    if (current?.path === workspace?.path && current?.realPath === workspace?.realPath && current?.folderIdentity === workspace?.folderIdentity) {
+      this.#patch({ worktrees })
     }
   }
 
@@ -8571,7 +9461,106 @@ export class AppStore {
       await this.transport.request('session/options/set', { ...address(key), optionId: id, value })
     } catch (error) {
       this.resultNotice('warning', `Couldn't change ${this.#agentPossessive(this.#snapshot.sessions.get(key)?.runtime ?? null)} option: ${describe(error)}`)
+      return
     }
+    // The host took it: an Approvals choice is the project's from now on.
+    const session = this.#snapshot.sessions.get(key)
+    if (id === 'model' && typeof value === 'string' && session) this.#rememberConversationPick(key, session, id, value)
+    if (id === HOST_APPROVALS_OPTION_ID && (value === 'ask' || value === 'allow') && session && hostApprovalsIn(session.options)) {
+      const project = this.#sessionProject(session)
+      if (project) this.#rememberApprovals(project, value)
+    } else if (session) this.#rememberLevel(key, session, id, value)
+  }
+
+  /** The saved project a conversation's choices are kept for (`approvalsProjectOf`), or null. */
+  #sessionProject(session: Session): string | null {
+    const summary = this.#snapshot.history.find((one) => one.runtime === session.runtime && one.id === session.id)
+    const repo = summary?.repo ?? (this.#snapshot.workspace?.path === session.cwd ? this.#snapshot.workspace.repo : undefined)
+    return approvalsProjectOf(session.cwd, repo, this.#snapshot.workspaces, this.#snapshot.chatsFolderRoots)
+  }
+
+  /**
+   * A permission level picked in a running conversation is where the
+   * project's next conversation with the agent starts, when its adapter
+   * vouches that it is no wider than the agent's own start
+   * (`lib/carried-levels`). Any other level clears what was kept, so the next
+   * one starts on the agent's default rather than an older pick. A Team's or
+   * an Agent's seat keeps its choices to itself.
+   */
+  #rememberLevel(key: SessionKey, session: Session, id: string, value: OptionValue): void {
+    const option = session.options?.find((one) => one.id === id)
+    if (!option || option.category !== '_permissions' || option.type !== 'select') return
+    if (session.settings?.agent) return
+    if ([...this.#snapshot.teams.values()].some((team) => team.members.includes(key))) return
+    const project = this.#sessionProject(session)
+    if (!project) return
+    const carriedLevels = withCarriedLevel(this.#snapshot.carriedLevels, session.runtime, project, option, id, value)
+    if (carriedLevels === this.#snapshot.carriedLevels) return
+    this.#patch({ carriedLevels })
+    void this.#writePreference({ carriedLevels }, 'The permission level for this project')
+  }
+
+  /**
+   * Keeps one project's Approvals choice. The host adds or removes that one
+   * project in a single step and tells every window, so two windows choosing
+   * at once never write over each other. Only saved projects are kept; the
+   * host lets go of one when it is removed.
+   */
+  #rememberApprovals(project: string, value: HostApprovals): void {
+    const allow = value === 'allow'
+    if (this.#snapshot.approvalsAllowFolders.has(project) === allow && !this.#approvalsPending.has(project)) return
+    const turn = ++this.#approvalsTurn, generation = this.#chatConnectionGeneration
+    this.#approvalsPending.set(project, { allow, turn })
+    this.#showApprovals()
+    void (async () => {
+      try {
+        const answer = await this.transport.request('app/approvals/remember', { path: project, allow })
+        // An answer from before a reconnect is the old host's; the new one's read stands.
+        if (generation === this.#chatConnectionGeneration) this.#applyApprovals(answer)
+      } catch (error) {
+        this.resultNotice('warning', `Couldn't remember Approvals for this project: ${describe(error)}`)
+      } finally {
+        if (this.#approvalsPending.get(project)?.turn === turn) this.#approvalsPending.delete(project)
+        this.#showApprovals()
+      }
+    })()
+  }
+  /** Choices this window made that the host has not answered yet, shown over what it holds. */
+  readonly #approvalsPending = new Map<string, { readonly allow: boolean; readonly turn: number }>()
+  #approvalsTurn = 0
+  /** The newest host list this window has applied (`app/approvals/changed`). */
+  #approvalsSeen: { readonly epoch: string; readonly revision: number; readonly folders: ReadonlySet<string> } | null = null
+  /** The list as the preferences read found it, until the host says more. */
+  #approvalsRead: ReadonlySet<string> | null = null
+
+  /**
+   * Takes a host list when it is newer than the one already applied, the way
+   * chat roots are: within one connection only the host's own epoch counts,
+   * and a disconnect forgets it, so the first answer from a restarted host
+   * wins and nothing from the old one can follow it. False when malformed.
+   */
+  #applyApprovals(value: unknown): boolean {
+    if (typeof value !== 'object' || value === null) return false
+    const { epoch, revision, folders } = value as { epoch?: unknown; revision?: unknown; folders?: unknown }
+    if (typeof epoch !== 'string' || !epoch || !Number.isSafeInteger(revision) || (revision as number) < 0 ||
+      !Array.isArray(folders) || !folders.every((one) => typeof one === 'string')) return false
+    const seen = this.#approvalsSeen
+    if (seen && (seen.epoch !== epoch || seen.revision >= (revision as number))) return true
+    this.#approvalsSeen = { epoch, revision: revision as number, folders: new Set(folders as string[]) }
+    this.#showApprovals()
+    return true
+  }
+
+  /** What the host holds, with this window's unanswered choices on top. */
+  #showApprovals(): void {
+    const shown = new Set(this.#approvalsSeen?.folders ?? this.#approvalsRead ?? this.#snapshot.approvalsAllowFolders)
+    for (const [path, { allow }] of this.#approvalsPending) {
+      if (allow) shown.add(path)
+      else shown.delete(path)
+    }
+    const current = this.#snapshot.approvalsAllowFolders
+    if (shown.size === current.size && [...shown].every((one) => current.has(one))) return
+    this.#patch({ approvalsAllowFolders: shown })
   }
 
   /**
@@ -8583,13 +9572,25 @@ export class AppStore {
   async #setDraftOption(id: string, value: OptionValue): Promise<void> {
     const runtime = this.#snapshot.activeRuntime
     if (!runtime) return
+    // Approvals, where nothing saved for the agent names it, is the
+    // project's choice rather than the agent's (`lib/folder-approvals`).
+    if (id === HOST_APPROVALS_OPTION_ID && this.#snapshot.draftApprovals !== null && (value === 'ask' || value === 'allow')) {
+      const control = hostApprovalsIn(this.#snapshot.draftOptions)
+      const refusal = control ? refuseOptionValue({ ...control, currentValue: this.#snapshot.draftApprovals } as ConfigOption, value) : null
+      if (refusal) { this.resultNotice('warning', refusal); return }
+      const project = draftApprovalsProject(this.#snapshot)
+      if (project) this.#rememberApprovals(project, value)
+      else this.#patch({ draftApprovalsPick: value })
+      return
+    }
     await this.setNewSessionDefault(runtime, id, value)
   }
 
   #creationDefaults: Partial<Record<RuntimeId, Promise<Readonly<Record<string, OptionValue>>>>> = {}
 
   /** Capture validated start values without competing starts invalidating each other. */
-  async #newSessionValues(runtime: RuntimeId, cwd: string | null): Promise<Readonly<Record<string, OptionValue>>> {
+  async #newSessionValues(runtime: RuntimeId, cwd: string | null, approvals: HostApprovals | null = null,
+    carried: Readonly<Record<string, string>> | null = null): Promise<Readonly<Record<string, OptionValue>>> {
     const previous = this.#creationDefaults[runtime] ?? Promise.resolve({})
     const validation = previous.catch(() => ({})).then(async () => {
       while (this.#pendingDraftSetters[runtime]) await this.#pendingDraftSetters[runtime]
@@ -8603,8 +9604,13 @@ export class AppStore {
       } while (this.#draftRevisions[runtime] !== revision)
       const options = this.#draftOptionsByRuntime[runtime] ?? []
       const recommendations = draftRecommendations(options, this.#draftsByRuntime[runtime] ?? {})
-      return { ...Object.fromEntries(options.filter(option => option.id in recommendations)
-        .map(option => [option.id, option.currentValue])), ...this.#draftsByRuntime[runtime] }
+      // What the composer showed for Approvals, where the agent offers the
+      // host's control and nothing saved for the agent names it.
+      // The levels the composer showed as carried, where the fresh options
+      // still vouch for them and nothing saved for the agent names them.
+      const saved = this.#draftsByRuntime[runtime] ?? {}
+      return withStartingApprovals({ ...Object.fromEntries(options.filter(option => option.id in recommendations)
+        .map(option => [option.id, option.currentValue])), ...applicableLevels(carried ?? undefined, options, saved), ...saved }, options, saved, approvals)
     })
     this.#creationDefaults[runtime] = validation
     try { return await validation }
@@ -8709,6 +9715,38 @@ export class AppStore {
   #pendingDraftSetters: Partial<Record<RuntimeId, Promise<readonly ConfigOption[]>>> = {}
 
   /**
+   * A model the person picked in their own conversation is that agent's
+   * last-used one, so the next new chat with the agent starts on it — the
+   * same as a pick made in a draft (blind test round 15: a new chat went back
+   * to the agent's own default). It is only recorded: the runtime already
+   * took it for this conversation, and the next new chat checks its saved
+   * picks against its own folder when it starts, so nothing is asked of the
+   * active folder here and no notice is said over the conversation.
+   *
+   * A Team's or an Agent's seat runs what its seating chose, not the person's
+   * habit, and an open new chat or a pick still being answered keeps the
+   * choice the person made there.
+   */
+  #rememberConversationPick(key: SessionKey, session: Session, id: string, value: OptionValue): void {
+    const runtime = session.runtime
+    if (session.settings?.agent) return
+    if ([...this.#snapshot.teams.values()].some((team) => team.members.includes(key))) return
+    if (this.#pendingDraftSetters[runtime]) return
+    const draftOpen = panes(this.#snapshot.layout.root).some((pane) => pane.view.kind === 'conversation' && pane.view.session === null)
+    if (draftOpen && this.#snapshot.activeRuntime === runtime) return
+    const current = this.#draftsByRuntime[runtime] ?? {}
+    if (current[id] === value) return
+    // An answer already on its way about the old picks no longer applies.
+    this.#nextDraftRevision(runtime)
+    const values = { ...current, [id]: value }
+    this.#draftsByRuntime[runtime] = values
+    const staleDraftDefaults = { ...this.#snapshot.staleDraftDefaults,
+      [runtime]: (this.#snapshot.staleDraftDefaults[runtime] ?? []).filter((one) => one.id !== id) }
+    this.#patch({ staleDraftDefaults, ...(this.#snapshot.activeRuntime === runtime ? { draftValues: values } : {}) })
+    void this.#saveDraftDefaults()
+  }
+
+  /**
    * One default for one agent's next sessions, persisted host-side under the
    * same key the composer's picks use — there is exactly one set of picks per
    * agent, whichever surface wrote it. When the agent is the active one the
@@ -8733,6 +9771,12 @@ export class AppStore {
   ): Promise<readonly ConfigOption[]> {
     const revision = this.#nextDraftRevision(runtime)
     const asked = modelFirstValues({ ...(this.#draftsByRuntime[runtime] ?? {}), [id]: value }, this.#draftOptionsByRuntime[runtime] ?? [])
+    // The pick shows on its control at once. The runtime's answer can take
+    // seconds — an agent that has only just started re-declares its whole
+    // list — and a control that still named the old choice read as a click
+    // that had not landed, so people clicked again. What the runtime answers
+    // replaces this; a refusal puts the old value back.
+    this.#showDraftPick(runtime, id, value)
     try {
       const params = { runtime, ...(this.#snapshot.workspace?.path ? { cwd: this.#snapshot.workspace.path } : {}) }
       let options = await this.transport.request('runtime/sessionDefaults', { ...params, values: asked })
@@ -8772,8 +9816,26 @@ export class AppStore {
         if (this.#draftRevisions[runtime] !== revision) return this.#draftOptionsByRuntime[runtime] ?? []
         await this.#rememberDraftDefaults(runtime, asked, options, id)
         return options
-      } catch { return this.#draftOptionsByRuntime[runtime] ?? [] }
+      } catch {
+        // Nothing answered at all: the control goes back to what was last known.
+        if (this.#draftRevisions[runtime] === revision && this.#snapshot.activeRuntime === runtime) {
+          const known = this.#draftOptionsByRuntime[runtime]
+          this.#patch({ draftOptions: known && known.length > 0 ? known : null })
+        }
+        return this.#draftOptionsByRuntime[runtime] ?? []
+      }
     }
+  }
+
+  /** A draft pick drawn on its control before the runtime has answered (`#setNewSessionDefault`). */
+  #showDraftPick(runtime: RuntimeId, id: string, value: OptionValue): void {
+    const shown = this.#snapshot.draftOptions
+    if (this.#snapshot.activeRuntime !== runtime || !shown) return
+    const option = shown.find((one) => one.id === id)
+    if (!option || option.disabled || option.currentValue === value) return
+    if (option.type === 'boolean' ? typeof value !== 'boolean'
+      : option.type !== 'select' || typeof value !== 'string' || !option.choices.some((choice) => choice.value === value && !choice.disabled)) return
+    this.#patch({ draftOptions: shown.map((one) => one === option ? { ...one, currentValue: value } as ConfigOption : one) })
   }
 
   /**
@@ -9159,15 +10221,18 @@ export class AppStore {
    */
   async queue(input: readonly UserContent[], key = this.#snapshot.activeSessionKey): Promise<boolean> {
     if (!key) {
-      const place = await this.#draftStart()
-      if (!place) return false
-      key = await this.newSession(place)
+      key = await this.#startDraft(input)
+      if (!key) return false
     }
-    if (!key) return false
+    if (!key || this.#snapshot.switchingConversations.has(key) || activeSegmentKey(this.#snapshot.conversationLineages, key) !== key) {
+      if (key) this.#dropFirstSend(key)
+      return false
+    }
     try {
       await this.#withTranscriptOwner(key, () => this.transport.request('turn/queue', { ...address(key!), input }))
       return true
     } catch (error) {
+      this.#dropFirstSend(key)
       this.resultNotice('error', describe(error))
       return false
     }
@@ -9260,18 +10325,32 @@ export class AppStore {
 
   /** Ends one background task. The row redraws from the event that answers. */
   async stopTask(taskId: string, key = this.#snapshot.activeSessionKey): Promise<void> {
-    if (!key) return
-    try {
-      const { stopped } = await this.transport.request('tasks/stop', { ...address(key), taskId })
-      // A task the agent no longer knows about is one that ended on its own
-      // between the list being drawn and the button being pressed. Say so,
-      // and re-read rather than leaving a row that cannot be stopped again.
-      if (!stopped) {
-        this.resultNotice('info', 'That task had already finished.')
-        void this.refreshTasks(key)
+    await this.stopTasks([taskId], key)
+  }
+
+  /**
+   * Stops several tasks at once — the composer's Stop when only background
+   * work is left. Tasks that had already ended say so once between them,
+   * not once each, and the list is re-read once.
+   */
+  async stopTasks(taskIds: readonly string[], key = this.#snapshot.activeSessionKey): Promise<void> {
+    if (!key || taskIds.length === 0) return
+    const results = await Promise.all(taskIds.map(async (taskId) => {
+      try {
+        const { stopped } = await this.transport.request('tasks/stop', { ...address(key), taskId })
+        return stopped
+      } catch (error) {
+        this.resultNotice('warning', describe(error))
+        return true
       }
-    } catch (error) {
-      this.resultNotice('warning', describe(error))
+    }))
+    // A task the agent no longer knows about is one that ended on its own
+    // between the list being drawn and the button being pressed. Say so,
+    // and re-read rather than leaving a row that cannot be stopped again.
+    const ended = results.filter((stopped) => !stopped).length
+    if (ended > 0) {
+      this.resultNotice('info', ended === 1 && taskIds.length === 1 ? 'That task had already finished.' : ended === taskIds.length ? 'Those tasks had already finished.' : 'Some of those tasks had already finished.')
+      void this.refreshTasks(key)
     }
   }
 
@@ -9437,6 +10516,28 @@ export class AppStore {
           void this.loadDraftOptions()
         }
       }
+      // The host's numbered list, read on every connect; a bare list only
+      // from a host that sends none, and only until the host says more. A read
+      // begun before a reconnect answers for the old host and is not taken.
+      const allowFolders = preferences[HOST_APPROVALS_FOLDERS_PREFERENCE]
+      const current = generation === this.#chatConnectionGeneration
+      if (current && !this.#applyApprovals(preferences[HOST_APPROVALS_FOLDERS_SNAPSHOT_PREFERENCE]) &&
+        !Object.hasOwn(preferences, HOST_APPROVALS_FOLDERS_SNAPSHOT_PREFERENCE) && Array.isArray(allowFolders) && this.#approvalsSeen === null) {
+        this.#approvalsRead = new Set(allowFolders.filter((path): path is string => typeof path === 'string'))
+        this.#showApprovals()
+      }
+      if ('carriedLevels' in preferences) this.#patch({ carriedLevels: readCarriedLevels(preferences['carriedLevels']) })
+      const localFolders = preferences['localDraftFolders']
+      if (Array.isArray(localFolders)) {
+        this.#localDraftFolders = new Set(localFolders.filter((path): path is string => typeof path === 'string'))
+        const open = this.#snapshot.workspace
+        if (open && this.#snapshot.draftPlace === null && !this.#snapshot.draftHandoff?.cwd) this.#patch({ draftPlace: this.#rememberedPlace(open) })
+      }
+      const workedModels = preferences['completedModels']
+      if (typeof workedModels === 'object' && workedModels !== null && !Array.isArray(workedModels)) {
+        this.#completedModels = Object.fromEntries(Object.entries(workedModels).flatMap(([runtime, ids]) =>
+          Array.isArray(ids) ? [[runtime, ids.filter((id): id is string => typeof id === 'string')]] : []))
+      }
       const rawHidden = preferences['hiddenModels']
       if (typeof rawHidden === 'object' && rawHidden !== null && !Array.isArray(rawHidden)) {
         const hiddenModels: Record<string, readonly string[]> = {}
@@ -9570,7 +10671,13 @@ export class AppStore {
         ...(preferences['surface'] === 'cards' || preferences['surface'] === 'sheet'
           ? { surface: preferences['surface'] }
           : {}),
+        ...(preferences['typography'] === 'system' || preferences['typography'] === 'default'
+          ? { typography: preferences['typography'] }
+          : {}),
+        // A size chosen with ⌘= / ⌘- before preferences arrived is the newer answer.
+        ...(!this.#textSizeChosen && isTextSize(preferences['textSize']) ? { textSize: preferences['textSize'] } : {}),
       })
+      cacheTextSize(this.#snapshot.textSize)
       // Usage may have arrived first; the saved rule applies to it now.
       this.#followPool(this.#snapshot.usage)
       setDockIcon(isAvatarId(appIcon) ? appIcon : null)
@@ -9618,27 +10725,35 @@ export class AppStore {
 
   /** Refresh a menu's checkout without opening it or reordering recent folders. */
   refreshWorkspaceGit(root: string): Promise<boolean> {
-    const previous = this.#workspaceGitReads.get(root)
+    if (requiresWorkspaceOpen(this.#snapshot, root)) return Promise.resolve(false)
+    const folder = projectActionFolder(this.#snapshot, root)
+    const target = folder?.path ?? root
+    const previous = this.#workspaceGitReads.get(target)
     const read: { next?: Promise<boolean> } = {}
-    this.#workspaceGitReads.set(root, read)
+    this.#workspaceGitReads.set(target, read)
     const pending = (async (): Promise<boolean> => {
       try {
-        const status = await this.transport.request('git/status', { root })
+        const status = await this.transport.request('git/status', { root: target, ...(folder ? { expectedFolder: folder } : {}) })
         // Older callers follow the newer result, even if it already finished
         // and left the map. A superseded read is not a failed first send.
         if (read.next) return read.next
-        const update = (entry: WorkspaceEntry): WorkspaceEntry => entry.path === root
-          ? { ...entry, git: status ? { branch: status.branch, sha: status.headSha } : null }
-          : entry
+        if (requiresWorkspaceOpen(this.#snapshot, root)) return false
+        const current = this.#snapshot.workspace
+        if (folder && current?.realPath === target && current.folderIdentity !== folder.identity) return false
+        const git = status ? { branch: status.branch, sha: status.headSha } : null
+        const update = (entry: WorkspaceEntry): WorkspaceEntry =>
+          (folder ? entry.realPath === target && entry.folderIdentity === folder.identity : entry.path === root) ? { ...entry, git } : entry
+        const facts = new Map(this.#snapshot.workspaceGitFacts).set(target, git)
+        if (folder && workspaceFolderAt(this.#snapshot.workspace, root)?.path === target) facts.set(root, git)
         this.#patch({
           workspace: this.#snapshot.workspace ? update(this.#snapshot.workspace) : null,
           workspaces: this.#snapshot.workspaces.map(update),
-          workspaceGitFacts: new Map(this.#snapshot.workspaceGitFacts).set(root, status ? { branch: status.branch, sha: status.headSha } : null),
+          workspaceGitFacts: facts,
         })
         return true
       } catch { return read.next ?? false /* Keep established facts when the latest read fails. */ }
       finally {
-        if (this.#workspaceGitReads.get(root) === read) this.#workspaceGitReads.delete(root)
+        if (this.#workspaceGitReads.get(target) === read) this.#workspaceGitReads.delete(target)
       }
     })()
     if (previous) previous.next = pending
@@ -9646,6 +10761,7 @@ export class AppStore {
   }
 
   #folderCleared = false
+  #recentRead = 0
   #startupWorkspace: { path: string; navigation: number } | null = null
 
   #discardUnsavedStartupChat(): void {
@@ -9659,33 +10775,62 @@ export class AppStore {
   }
 
   async loadWorkspaces(): Promise<void> {
+    const read = ++this.#recentRead
     try {
-      const workspaces = await this.transport.request('workspace/recent', {})
+      let folder = workspaceFolderAt(this.#snapshot.workspace)
+      const [workspaces, initialAvailability] = await Promise.all([
+        this.transport.request('workspace/recent', {}),
+        folder ? this.transport.request('workspace/verifyFolder', { folder }).catch(() => null) : null,
+      ])
+      if (read !== this.#recentRead) return
       const current = this.#snapshot.workspace
       // The list carries fresh git facts for the folder at its head; the
       // open workspace takes them, or a branch switch would never show.
       const recent = workspaces[0]
-      const fallback = !this.#folderCleared && recent && (!isChatFolder(recent.path, this.#snapshot.chatsFolderRoots)
+      const fallback = !this.#folderCleared && recent && !recent.requiresOpen && (!isChatFolder(recent.path, this.#snapshot.chatsFolderRoots)
         || readWorkbench(this.#layouts?.[recent.path])) ? recent : null
       const workspace = recentWorkspace(current, workspaces) ?? fallback
+      let available = initialAvailability
+      if (!current && workspace && !folder) {
+        // Only a fresh measurement can say whether the remembered identity is still here.
+        folder = workspaceFolderAt(workspace)
+        if (folder?.identity) {
+          // Recents is ready even if navigation overtakes the slower folder check.
+          this.#patch({ workspaces })
+          const navigation = this.#navigationEpoch
+          available = await this.transport.request('workspace/verifyFolder', { folder }).catch(() => null)
+          if (read !== this.#recentRead || navigation !== this.#navigationEpoch || this.#snapshot.workspace !== current) return
+        }
+      }
       if (!current && workspace) this.#startupWorkspace = { path: workspace.path, navigation: this.#navigationEpoch }
       const changed = workspace?.path !== this.#snapshot.workspace?.path
-      this.#patch({ workspaces, workspace })
+      const checked = folder && workspace?.realPath === folder.path && workspace.folderIdentity === folder.identity ? folder : undefined
+      const unavailableWorkspaceFolder = checked && available === false ? checked.path
+        : checked && available === null ? this.#snapshot.unavailableWorkspaceFolder : null
+      const measured = checked?.identity && typeof available === 'boolean'
+        ? measureSessionFolders(this.#snapshot, [{ cwd: checked.path, folderBinding: checked, folderGone: !available }], { verified: true })
+        : {}
+      this.#patch({ workspaces, workspace, unavailableWorkspaceFolder, ...measured })
       // Preferences and workspaces load in parallel at startup; whichever
       // lands second restores the layout, so neither can miss the other.
-      if (changed && this.#layouts) this.#restoreLayout(workspace?.path ?? null)
+      if (changed && this.#layouts) {
+        if (current?.realPath && workspace?.path === current.realPath) this.#keepWorkbench(this.#snapshot.workbench)
+        else this.#restoreLayout(workspace?.path ?? null)
+      }
       void this.loadWorktrees()
     } catch (error) {
-      this.infoNotice('warning', describe(error))
+      if (read === this.#recentRead) this.infoNotice('warning', describe(error))
     }
   }
 
   // -------------------------------------------------------------- branches
 
-  async listBranches(root: string): Promise<readonly { name: string; current: boolean; committedAt: number }[]> {
+  async listBranches(root: string, expectedFolder?: WorkspaceFolderBinding, options: { readonly withBase?: boolean; /** Let a failed read reject instead of answering an empty list. */ readonly strict?: boolean } = {}): Promise<readonly { name: string; current: boolean; committedAt: number; aheadOfBase?: number | null }[]> {
+    if (requiresWorkspaceOpen(this.#snapshot, root)) return []
     try {
-      return await this.transport.request('git/branches', { root })
+      return await this.transport.request('git/branches', { root: expectedFolder?.path ?? root, ...(expectedFolder ? { expectedFolder } : {}), ...(options.withBase ? { withBase: true } : {}) })
     } catch (error) {
+      if (options.strict) throw error
       this.infoNotice('error', describe(error))
       return []
     }
@@ -9712,11 +10857,16 @@ export class AppStore {
    * layout is put away and this one's comes back.
    */
   async openWorkspace(path: string, { preserveDraft = false }: { readonly preserveDraft?: boolean } = {}): Promise<boolean> {
+    return await this.#selectWorkspace(path, preserveDraft) !== null
+  }
+
+  /** The navigation that installed the workspace, for actions continuing in its panes. */
+  #selectWorkspace(path: string, preserveDraft = false, expectedFolder?: WorkspaceFolderBinding): Promise<number | null> {
     const draft = preserveDraft ? this.#draftForWorkspaceChoice() : undefined
     const previous = this.#conversationWorkspaceSource?.navigation === this.#navigationEpoch
       ? this.#conversationWorkspaceSource : undefined
     const navigation = ++this.#navigationEpoch
-    return await this.#openWorkspace(path, () => navigation === this.#navigationEpoch, undefined, previous, undefined, { draft }) !== null
+    return this.#openWorkspace(path, () => navigation === this.#navigationEpoch, undefined, previous, undefined, { draft, expectedFolder })
   }
 
   #draftForWorkspaceChoice(): WorkspaceDraft | undefined {
@@ -9740,34 +10890,41 @@ export class AppStore {
     this.#workspaceOpensPending -= 1
     while (this.#workspaceOpensPending === 0 && this.#workspaceReconcileNeeded) {
       this.#workspaceReconcileNeeded = false
-      const path = this.#snapshot.workspace?.path
+      const path = workspaceForActions(this.#snapshot)?.path
       if (!path) return
       this.#workspaceOpensPending += 1
       try {
         // This repairs host state only: the chosen pane and layout stay put.
-        await this.transport.request('workspace/open', { path })
+        const expectedFolder = workspaceFolderAt(this.#snapshot.workspace, path)
+        await this.transport.request('workspace/open', { path, ...(expectedFolder ? { expectedFolder } : {}) })
       } catch (error) {
-        if (this.#snapshot.workspace?.path === path) this.resultNotice('error', describe(error))
+        if (workspaceForActions(this.#snapshot)?.path === path) this.resultNotice('error', describe(error))
       } finally {
         this.#workspaceOpensPending -= 1
-        if (this.#snapshot.workspace?.path !== path) this.#workspaceReconcileNeeded = true
+        if (workspaceForActions(this.#snapshot)?.path !== path) this.#workspaceReconcileNeeded = true
       }
     }
   }
 
   /** Apply the folder and requested conversation together, before restoring anything else. */
-  async #openWorkspace(path: string, current: () => boolean, conversation?: SessionKey, previous?: { path: string | null; workbench: Workbench }, onError?: (error: unknown) => void, { preserveLayout = false, draft }: { readonly preserveLayout?: boolean; readonly draft?: WorkspaceDraft } = {}): Promise<number | null> {
+  async #openWorkspace(path: string, current: () => boolean, conversation?: SessionKey, previous?: { path: string | null; workbench: Workbench }, onError?: (error: unknown) => void, { preserveLayout = false, draft, expectedFolder }: { readonly preserveLayout?: boolean; readonly draft?: WorkspaceDraft; readonly expectedFolder?: WorkspaceFolderBinding } = {}): Promise<number | null> {
     // Overlapping host mutations can finish in either order, even when their
     // renderer replies are discarded. Reassert the final choice once quiet.
     if (this.#workspaceOpensPending > 0) this.#workspaceReconcileNeeded = true
     this.#workspaceOpensPending += 1
     try {
-      const workspace = await this.transport.request('workspace/open', { path })
+      const workspace = await this.transport.request('workspace/open', { path, ...(expectedFolder ? { expectedFolder } : {}) })
       if (!current()) {
         this.#workspaceReconcileNeeded = true
         return null
       }
       if (!workspace) return null
+      const verified = workspaceFolderAt(workspace)
+      if (verified?.identity) {
+        const changes = measureSessionFolders(this.#snapshot, [{ cwd: workspace.path, folderBinding: verified, folderGone: false }], { verified: true })
+        if (changes.foldersGone || changes.boundFolderStates) this.#patch(changes)
+      }
+      const sameRoster = sameAgentsWorkspace(workspace, this.#snapshot.workspace)
       this.#flowGeneration += 1
       this.#folderCleared = false
       // An explicit folder open can abandon the loading conversation too.
@@ -9815,8 +10972,7 @@ export class AppStore {
       await this.loadWorkspaces()
       if (selected === this.#navigationEpoch) {
         void this.loadDraftOptions()
-        // Another folder is another project's Agents.
-        if (this.#agentsRequested) void this.loadAgents()
+        if (sameRoster && this.#agentsRequested) void this.loadAgents()
       }
       return selected
     } catch (error) {
@@ -10126,8 +11282,23 @@ export class AppStore {
     this.#patch({ editorLineTargets })
   }
 
-  reviewEditorFiles(key: SessionKey, path: string): void {
-    if (this.enterEditorFile(key, path, { view: 'changes' })) this.setEditorExplorerFilter(`session:${key}`, 'changed')
+  /**
+   * A turn card's Review: the Changes tool beside the conversation, opened on
+   * the files that turn edited wherever they are now — the turn's own patch,
+   * the commits on the branch, or the uncommitted tree. It never changes the
+   * window's mode, so the conversation stays where the person put it (blind
+   * test round 3, G4: Review entered Editor mode, which moved the chat to the
+   * other side and showed a committed edit as "Changed 0"). `paths` are
+   * relative to the repository's top, as git names them.
+   */
+  reviewTurnChanges(key: SessionKey, paths: readonly string[]): void {
+    this.openDetailsTab('changes')
+    requestChangesReveal(key, paths)
+  }
+
+  /** `line` is where the change starts: the view scrolls to it and marks it, so Review shows something even when the file is already in front. */
+  reviewEditorFiles(key: SessionKey, path: string, line?: number): void {
+    if (this.enterEditorFile(key, path, { view: 'changes', ...(line ? { line } : {}) })) this.setEditorExplorerFilter(`session:${key}`, 'changed')
   }
 
   popOutEditorFile(file: FileTransfer): boolean {
@@ -10229,6 +11400,27 @@ export class AppStore {
   setSurface(surface: AppSnapshot['surface']): void {
     this.#patch({ surface })
     void this.#writePreference({ surface }, 'The surface')
+  }
+
+  setTypography(typography: AppSnapshot['typography']): void {
+    this.#patch({ typography })
+    void this.#writePreference({ typography }, 'The typography theme')
+  }
+
+  /** Set once the person picks a size, so a later preference load cannot undo it. */
+  #textSizeChosen = false
+
+  /** Settings › Appearance › Text size, and ⌘= / ⌘- / ⌘0. */
+  setTextSize(textSize: TextSize): void {
+    this.#textSizeChosen = true
+    if (textSize === this.#snapshot.textSize) return
+    this.#patch({ textSize })
+    cacheTextSize(textSize)
+    void this.#writePreference({ textSize }, 'The text size')
+  }
+
+  stepTextSize(direction: -1 | 0 | 1): void {
+    this.setTextSize(stepTextSize(this.#snapshot.textSize, direction))
   }
 
   /** Choose application artwork independently; null is an explicit reset, never legacy fallback. */
@@ -10694,7 +11886,7 @@ export class AppStore {
     this.resultNotice(level, message, action)
   }
 
-  resultNotice(level: NoticeLevel, message: string, action?: NoticeAction): void {
+  resultNotice(level: NoticeLevel, message: string, action?: NoticeAction, place?: Notice['place'], subject?: string): void {
     // The same failure often reaches us twice — once as the turn's error and
     // once as the runtime's error notification. One toast is information;
     // two identical toasts is a bug report about the toasts. A toast that
@@ -10719,6 +11911,8 @@ export class AppStore {
       message,
       at: now,
       ...(action ? { action } : {}),
+      ...(place ? { place } : {}),
+      ...(subject ? { subject } : {}),
     }
     this.#patch({ notices: [...this.#snapshot.notices.slice(-4), notice] })
   }
@@ -10884,6 +12078,7 @@ export class AppStore {
     if (published.some(item => item.type === 'publication' && (item.reference.kind === 'branch' || item.reference.kind === 'pullRequest'))) for (const listener of this.#gitRecordListeners) listener()
   }
   #onEvent(runtime: RuntimeId, event: AgentEvent): void {
+    if (event.type === 'session/closed' || event.type === 'session/detached') this.#retainMovedFolderSession(sessionKey(runtime, event.sessionId), false)
     this.#notifyPublication(event)
     if (event.type === 'turn/completed' && sessionVisible(this.#snapshot, sessionKey(runtime, event.sessionId))) {
       void this.transport.request('session/opened', { runtime, sessionId: event.sessionId }).catch(error => this.resultNotice('error', describe(error)))
@@ -10936,10 +12131,7 @@ export class AppStore {
       if (login !== current) this.#setLogin(event.runtime, login)
       // Signing in changes what the runtime can do — models, limits, history —
       // not just who it says you are, so the whole runtime view is re-read.
-      if (event.success) {
-        void this.loadAccounts()
-        void this.refreshRuntime()
-      }
+      if (event.success) this.#accountChanged(event.runtime)
       return
     }
     if (event.type === 'account/loginAwaitsCode') {
@@ -10949,8 +12141,7 @@ export class AppStore {
       return
     }
     if (event.type === 'account/changed') {
-      void this.loadAccounts()
-      void this.refreshRuntime()
+      this.#accountChanged(event.runtime, event.background)
       // A sign-in is exactly what moves a candidate from passed over to taken.
       if (this.#agentsRequested) void this.loadAgentPlans()
       return
@@ -10985,9 +12176,18 @@ export class AppStore {
       }
       if (!event.sessionId) return
     }
-    if (event.type === 'session/started') {
-      this.#setSession(event.session)
-      return
+    // Native agents can announce their own title after their first answer.
+    // In a linked conversation the index publishes the original entry's name.
+    if (event.type === 'session/started' || event.type === 'session/title') {
+      const key = sessionKey(runtime, event.type === 'session/started' ? event.session.id : event.sessionId)
+      const first = this.#snapshot.conversationLineages.get(key)?.segments[0]
+      const continuation = first && segmentKey(first) !== key
+      if (event.type === 'session/started') {
+        const prior = continuation ? this.#snapshot.sessions.get(key) : null
+        this.#setSession(prior ? { ...event.session, title: prior.title, preview: prior.preview } : event.session)
+        return
+      }
+      if (continuation) return
     }
     if (event.type === 'session/tasks') {
       const key = sessionKey(runtime, event.sessionId)
@@ -11010,6 +12210,8 @@ export class AppStore {
 
     const target = 'sessionId' in event ? event.sessionId : undefined
     if (!target) return
+    // A conversation that closed or failed before its first turn shows that, not "Starting the session…".
+    if (event.type === 'session/closed' || event.type === 'error') this.#dropFirstSend(sessionKey(runtime, target))
     const existing = this.#snapshot.sessions.get(sessionKey(runtime, target))
     if (!existing) {
       if (event.type === 'session/closed') this.#pendingConversationNotices.delete(runtime, target)
@@ -11018,9 +12220,42 @@ export class AppStore {
     }
     const next = reduceSession(existing, event)
     if (next !== existing) this.#setSession(next)
+    if (event.type === 'turn/completed') this.#noteModelOutcome(runtime, next, event.turn)
     if (event.type === 'session/options' && Object.keys(this.#draftsByRuntime[runtime] ?? {}).length > 0) {
       void this.newSessionDefaultsFor(runtime).catch(error => this.resultNotice('warning', `Couldn't load ${this.#agentPossessive(runtime)} options: ${describe(error)}`))
     }
+  }
+
+  /**
+   * The models each agent has finished a turn on, newest last, kept so a new
+   * session never opens on a model that cannot be used. A model is saved as
+   * the next session's default the moment it is picked, before anyone knows
+   * it works. Only a failure that names the model itself (`modelUnavailable`,
+   * never a bad key, a dropped connection or a spent quota) demotes it, and
+   * only when it has never finished a turn: a pick that has worked is the
+   * person's, and stays. The default then moves to the newest model that did
+   * finish one and is still in the agent's catalogue, or goes back to the
+   * agent's own.
+   */
+  #completedModels: Record<string, readonly string[]> = {}
+  #noteModelOutcome(runtime: RuntimeId, session: Session, turn: { readonly status: TurnStatus; readonly error?: { readonly code?: string } | null }): void {
+    const model = sessionModel(session)
+    if (!model) return
+    const done = this.#completedModels[runtime] ?? []
+    if (turn.status === 'completed') {
+      if (done.at(-1) === model) return
+      this.#completedModels = { ...this.#completedModels, [runtime]: [...done.filter((one) => one !== model), model].slice(-12) }
+      const patch = { completedModels: this.#completedModels }
+      this.#draftWrite = this.#draftWrite.then(() => this.#writePreference(patch, 'The models that worked', false))
+      return
+    }
+    if (turn.status !== 'failed' || turn.error?.code !== 'modelUnavailable') return
+    if (this.#draftsByRuntime[runtime]?.['model'] !== model || done.includes(model)) return
+    const catalogue = this.#draftOptionsByRuntime[runtime]?.find((one) => one.id === 'model')
+    const known = catalogue?.type === 'select' ? new Set(catalogue.choices.map((choice) => String(choice.value))) : null
+    const worked = [...done].reverse().find((one) => one !== model && known?.has(one))
+    if (worked) void this.setNewSessionDefault(runtime, 'model', worked)
+    else void this.clearNewSessionDefault(runtime, 'model')
   }
 
   /** Newer history reads supersede older replies, including a clear after search. */
@@ -11053,6 +12288,10 @@ export class AppStore {
     const sessions = new Map(this.#snapshot.sessions)
     const key = sessionKey(session.runtime, session.id)
     const existing = sessions.get(key)
+    if (session.folderBinding === undefined && existing?.folderBinding !== undefined &&
+        (existing.cwd === session.cwd || existing.folderBinding?.path === session.cwd)) {
+      session = { ...session, folderBinding: existing.folderBinding }
+    }
     // A read is folded into what is on screen, never swapped for it: a resume
     // carries metadata but no transcript, and a read taken while a turn is
     // running knows less about that turn than this window does — it watched it
@@ -11072,6 +12311,16 @@ export class AppStore {
    */
   #patch(patch: Partial<AppSnapshot>, options?: { preserveSessionMembership?: boolean }): void {
     const next = { ...this.#snapshot, ...patch }
+    if (next.activeRuntime !== this.#snapshot.activeRuntime) {
+      // Invalidate on departure, even if the next catalogue hasn't issued its route read yet.
+      this.#routeRead++
+      next.routes = []
+      next.draftRouteId = null
+    }
+    if (patch.agents) {
+      // Folder-specific seats survive a fresh roster only for the very same definition.
+      next.agentPlans = next.agentsProject === this.#snapshot.agentsProject ? checkedAgentPlans(patch.agents, next.agentPlans) : new Map()
+    }
     if (next.adjacentSession && (fixedSubject(next.workbench.main) !== next.adjacentSession.subject ||
       !sameDestination(this.#snapshot.workbench.navigation.current, next.workbench.navigation.current))) {
       this.#adjacentGeneration++
@@ -11084,6 +12333,24 @@ export class AppStore {
       return destinationOf(view.kind === 'conversation' || view.kind === 'room' ? view : { kind: 'conversation', session: null })
     }, next.leadAvailable)
     if (navigation !== next.workbench.navigation) next.workbench = { ...next.workbench, navigation }
+    // A first message is pending only until its conversation shows a turn —
+    // or can no longer show one: the conversation was closed or removed, it
+    // failed, or it ran and went quiet again with nothing to show. Each of
+    // those has its own word in the pane; "Starting the session…" never
+    // outlasts them.
+    if (patch.sessions && next.firstSends.size > 0) {
+      const arrived = [...next.firstSends.keys()].filter(key => {
+        const session = next.sessions.get(key)
+        if (!session || session.status.type === 'error') return true
+        if (session.turns.some(turn => !isNoticeTurn(turn))) return true
+        return session.status.type === 'idle' && this.#snapshot.sessions.get(key)?.status.type === 'active'
+      })
+      if (arrived.length > 0) {
+        const firstSends = new Map(next.firstSends)
+        for (const key of arrived) firstSends.delete(key)
+        next.firstSends = firstSends
+      }
+    }
     next.inbox = this.#teamInbox.reconcile(next, this.#snapshot)
     next.foldersGone = roomFoldersGone(next.foldersGone, this.#snapshot.teams, patch.teams)
     if (patch.windowMode !== undefined || patch.workbench !== undefined) {
@@ -11149,9 +12416,24 @@ export class AppStore {
     // and the header says it. A switch of workspace ends it too: a worktree
     // armed for one repository would be cut from a folder the window left.
     if (inFront && next.draftPlace && !patch.draftPlace) next.draftPlace = null
-    if ('workspace' in patch && !('draftPlace' in patch) && next.workspace?.path !== this.#snapshot.workspace?.path) {
-      next.draftPlace = null
+    const folderChanged = 'workspace' in patch && next.workspace?.path !== this.#snapshot.workspace?.path
+    const agentsFolderChanged = 'workspace' in patch && !sameAgentsWorkspace(this.#snapshot.workspace, next.workspace)
+    if (agentsFolderChanged && next.agents) next.agentsStale = true
+    if (folderChanged && !('draftPlace' in patch)) {
+      next.draftPlace = this.#rememberedPlace(next.workspace)
     }
+    // Only a saved project keeps a choice: one removed (here or in another
+    // window) and added again starts asking.
+    if (patch.workspaces && !('approvalsAllowFolders' in patch)) {
+      const listed = new Set(next.workspaces.map((one) => one.path))
+      if ([...next.approvalsAllowFolders].some((one) => !listed.has(one))) {
+        next.approvalsAllowFolders = new Set([...next.approvalsAllowFolders].filter((one) => listed.has(one)))
+      }
+    }
+    // A pick made for a draft with no project stays with the folder it was made in.
+    if (folderChanged && !('draftApprovalsPick' in patch)) next.draftApprovalsPick = null
+    next.draftApprovals = draftApprovalsOf(next)
+    next.draftCarried = draftCarriedOf(next)
     next.activeSessionId =
       activeSessionKey && splitSessionKey(activeSessionKey).runtime === next.activeRuntime
         ? splitSessionKey(activeSessionKey).id
@@ -11168,6 +12450,8 @@ export class AppStore {
         next.listPrefs !== this.#snapshot.listPrefs || next.loadingSessions !== this.#snapshot.loadingSessions ||
         next.draftHandoff !== this.#snapshot.draftHandoff || next.planEdits !== this.#snapshot.planEdits) this.#transcriptChange++
     this.#snapshot = next
+    // A requested roster follows every folder transition, including the native picker and No folder.
+    if (agentsFolderChanged && this.#agentsRequested) void this.loadAgents()
     // Remembered like any change of layout, unless it came through
     // `#setWorkbench`, which remembers what this settles on itself.
     if (outlived && patch.workbench === undefined) this.#keepWorkbench(next.workbench)
@@ -11177,6 +12461,39 @@ export class AppStore {
   #wake = coalesce(() => {
     for (const listener of this.#listeners) listener()
   })
+}
+
+/** A new host's first capture supersedes cached state carried through the reconnect. */
+const compareTeamCapture = (next?: TeamSnapshotOrder, current?: TeamSnapshotOrder): number | undefined =>
+  !next ? undefined : next.epoch === current?.epoch ? next.sequence - current.sequence : 1
+
+/** A full wire view from an older host can also be the echo of a read mark. */
+const sameGoalExceptMarks = (current: GoalView, next: GoalView): boolean => {
+  const { lastSeenAt: _seen, readyAt: _ready, ...currentView } = current
+  const { lastSeenAt: _nextSeen, readyAt: _nextReady, ...nextView } = next
+  return sameWireValue(currentView, nextView)
+}
+
+/** Wire objects are unordered, while arrays (including members and board rows) retain their order. */
+const sameWireValue = (left: unknown, right: unknown): boolean => {
+  if (left === right) return true
+  if (Array.isArray(left)) {
+    return Array.isArray(right) && left.length === right.length && left.every((item, index) => sameWireValue(item, right[index]))
+  }
+  if (!left || !right || typeof left !== 'object' || typeof right !== 'object' || Array.isArray(right)) return false
+  const entries = Object.entries(left)
+  const other = right as Record<string, unknown>
+  return entries.length === Object.keys(other).length && entries.every(([key, value]) => Object.hasOwn(other, key) && sameWireValue(value, other[key]))
+}
+
+/** A seat belongs to the source file the host actually weighed. */
+const checkedAgentPlans = (roster: readonly AgentEntry[], plans: ReadonlyMap<string, SeatPlan>): ReadonlyMap<string, SeatPlan> => {
+  const checked = new Map<string, SeatPlan>()
+  for (const entry of roster) {
+    const plan = plans.get(entry.id)
+    if (plan?.id === entry.id && matchesAgentDefinition(entry, plan.identity)) checked.set(entry.id, plan)
+  }
+  return checked.size === plans.size ? plans : checked
 }
 
 /** What a terminal pane is told about its process. */

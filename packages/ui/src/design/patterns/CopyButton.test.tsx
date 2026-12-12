@@ -51,3 +51,35 @@ test('hands a failed write back rather than swallowing it', async () => {
   expect(onError).toHaveBeenCalledTimes(1)
   expect(onCopiedChange).not.toHaveBeenCalled()
 })
+
+test('a clipboard that refuses the page is tried again through the copy command, and still says Copied', async () => {
+  writeText.mockRejectedValue(new Error('Document is not focused.'))
+  const before = document.execCommand
+  const copied: string[] = []
+  document.execCommand = ((command: string) => { copied.push(`${command}:${String(document.getSelection())}|${document.querySelector('[data-slot="copy-holder"]')?.textContent ?? ''}`); return true }) as typeof document.execCommand
+  try {
+    const onError = vi.fn()
+    await act(() => root.render(<CopyButton text="harnessdesk://pair?c=abc" label="Copy the pairing link" caption="Copy link" onError={onError} />))
+    await press()
+    await act(async () => { await Promise.resolve() })
+    // The text is on the page, selected, at the moment the command runs.
+    expect(copied).toEqual(['copy:harnessdesk://pair?c=abc|harnessdesk://pair?c=abc'])
+    expect(onError).not.toHaveBeenCalled()
+    expect(host.querySelector('button')?.textContent).toBe('Copied')
+    expect(document.querySelector('[data-slot="copy-holder"]')).toBeNull()
+  } finally { document.execCommand = before }
+})
+
+test('a copy neither way takes is handed back as a failure', async () => {
+  writeText.mockRejectedValue(new Error('denied'))
+  const before = document.execCommand
+  document.execCommand = (() => false) as typeof document.execCommand
+  try {
+    const onError = vi.fn()
+    await act(() => root.render(<CopyButton text="x" label="Copy" caption="Copy link" onError={onError} />))
+    await press()
+    await act(async () => { await Promise.resolve() })
+    expect(onError).toHaveBeenCalledTimes(1)
+    expect(host.querySelector('button')?.textContent).toBe('Copy link')
+  } finally { document.execCommand = before }
+})

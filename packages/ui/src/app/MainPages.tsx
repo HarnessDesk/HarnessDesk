@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { Suspense, useEffect, useRef, useState } from 'react'
 import type { RuntimeId } from '@harnessdesk/protocol'
-import { DestinationBody } from '../design'
+import { DestinationBody, Page, Text } from '../design'
 import { DestinationPageScope } from '../panels/destination-page'
 import { useSnapshot, useStore } from '../state/context'
 import type { PageDestination } from '../state/destinations'
@@ -26,7 +26,9 @@ export const MainPages = ({onSignIn,onNewTeam,libraryImportIntent,suspended=fals
     const replace=(target:PageDestination):void=>{if(owns())store.replaceDestination(target)}
     return <DestinationBody key={page.kind} id={page.kind} active={active} stableGutter={page.kind === 'settings'}>
       <DestinationPageScope owner={`destination:${page.kind}`} active={active}>
-        {MAIN_PAGE_ENTRIES[page.kind]?.({page,visit,replace,onSignIn,onNewTeam,libraryImportIntent})}
+        <Suspense fallback={active ? <Page width="reading"><Text as="p" role="meta"><span role="status">Loading page…</span></Text></Page> : null}>
+          {MAIN_PAGE_ENTRIES[page.kind]?.({page,visit,replace,onSignIn,onNewTeam,libraryImportIntent})}
+        </Suspense>
       </DestinationPageScope>
     </DestinationBody>
   })}</>

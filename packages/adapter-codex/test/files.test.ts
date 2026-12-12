@@ -71,6 +71,13 @@ test('directory listings and metadata carry kinds, not booleans', async (t) => {
   assert.equal((await runtime.files.stat('/w/README.md')).modifiedAt, 1_700_000_001_000)
 })
 
+test('Codex 0.173 reports regular file sizes, including zero, and omits the size of a directory', async (t) => {
+  const runtime = await started(t, { FAKE_CODEX_VERSION: '0.173.0' })
+  assert.equal((await runtime.files.stat('/w/README.md')).size, Buffer.byteLength('hello from w\n'))
+  assert.equal((await runtime.files.stat('/w/src/index.ts')).size, 0)
+  assert.equal((await runtime.files.stat('/w/src')).size, undefined)
+})
+
 test('a watch delivers changes until it is stopped, and no further', async (t) => {
   const runtime = await started(t)
   const seen: string[][] = []

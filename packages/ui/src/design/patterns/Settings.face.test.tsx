@@ -2,7 +2,7 @@ import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 
-import { Face } from './Settings'
+import { AppIcon, Face } from './Settings'
 
 /**
  * A person's face. Pinned: a face this build ships draws its picture;
@@ -37,11 +37,17 @@ const render = (node: ReactNode): HTMLElement => {
 
 it('draws the picture for a face this build ships, and the mark for anything else', () => {
   expect(render(<Face avatar="wizard" size={24} />).querySelector('img')?.getAttribute('src')).toMatch(/\/wizard\.png$/)
-  for (const stored of [undefined, null, 'pirate', 'black', { kind: 'image', src: 'a.png' }]) {
+  for (const stored of [undefined, null, 'pirate', { kind: 'image', src: 'a.png' }]) {
     const tile = render(<Face avatar={stored} size={24} />)
     expect(tile.querySelector('img')).toBeNull()
     expect(tile.querySelector('.brand-harnessdesk')).not.toBeNull()
   }
+})
+
+it('shows the shipped default application icon on reset and the selected artwork otherwise', () => {
+  expect(render(<AppIcon avatar={null} />).querySelector('svg.brand-harnessdesk')).not.toBeNull()
+  expect(render(<Face avatar="black" />).querySelector('img')?.getAttribute('src')).toMatch(/\/avatars\/128\/black\.png$/)
+  expect(render(<AppIcon avatar="black" />).querySelector('img')?.getAttribute('src')).toMatch(/\/whales\/black\.png$/)
 })
 
 it('wears the face shape and is sized by its prop, or fills the box it is put in', () => {

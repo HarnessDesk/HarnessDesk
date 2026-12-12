@@ -99,11 +99,11 @@ test('Gemini opens eight sessions on one ACP process and reaps it after the last
   assert.equal(runtime.health().state, 'idle')
 })
 
-test("a row under Antigravity's retired name gets today's name, its reader and its record", (t) => {
+test("a row under Antigravity's retired name gets today's name, its reader and its record", async (t) => {
   const gemini = folder(t, { 'antigravity-acp/settings.json': { auth: { type: 'oauth-personal' } } })
   const overlay = knowledgeOverlay(antigravityRow, knownAgent('antigravity-acp'), { env: { GEMINI_HOME: gemini } })
   assert.equal(overlay.name, 'Antigravity')
-  assert.deepEqual(overlay.resolveIdentity?.(), { kind: 'agent', label: 'Google account', anonymous: true })
+  assert.deepEqual(await overlay.resolveIdentity?.(), { kind: 'agent', label: 'Google account', anonymous: true })
   assert.equal(typeof overlay.usageRecord?.since, 'function', 'the store it counts its usage in')
   /* And no account commands — #749. The two this row used to carry were the
      `agy` CLI, which is a different download from the ACP server the row
@@ -154,7 +154,7 @@ test('Gemini CLI gets a reader and no record; an agent the desk does not know ke
   assert.deepEqual(custom, { name: 'Google Antigravity', coAuthor: null }, 'a retired name is retired only for the agent it belonged to')
 })
 
-test('OpenCode asks its CLI nothing and reads its own record instead — #749', (t) => {
+test('OpenCode asks its CLI nothing and reads its own record instead — #749', async (t) => {
   const data = folder(t, { 'opencode/auth.json': { opencode: { type: 'api', key: 'secret' } } })
   const overlay = knowledgeOverlay({ id: 'opencode', name: 'OpenCode', command: 'opencode', args: ['acp'] }, knownAgent('opencode'), {
     env: { XDG_DATA_HOME: data },
@@ -165,10 +165,10 @@ test('OpenCode asks its CLI nothing and reads its own record instead — #749', 
      its composer should be. No command now, and the record answers. */
   assert.equal(overlay.account, undefined)
   assert.equal(knownAgent('opencode')?.auth.status, undefined)
-  assert.deepEqual(overlay.resolveIdentity?.(), { kind: 'agent', label: 'opencode', anonymous: true })
+  assert.deepEqual(await overlay.resolveIdentity?.(), { kind: 'agent', label: 'opencode', anonymous: true })
 })
 
-test("a Cline row's relative --data-dir is read where that row runs", (t) => {
+test("a Cline row's relative --data-dir is read where that row runs", async (t) => {
   const root = folder(t, {
     'state/settings/providers.json': {
       lastUsedProvider: 'cline',
@@ -180,7 +180,7 @@ test("a Cline row's relative --data-dir is read where that row runs", (t) => {
     knownAgent('cline'),
     { env: {} },
   )
-  assert.equal(overlay.resolveIdentity?.()?.email, 'dev@example.com')
+  assert.equal((await overlay.resolveIdentity?.())?.email, 'dev@example.com')
 })
 
 test("a managed update leaves the row's name as it was, and the overlay still shows today's", async (t) => {
@@ -430,11 +430,11 @@ test('OpenCode cannot distinguish a same-provider replacement between reads from
   t.after(() => runtime.dispose())
   await runtime.start()
   await runtime.createSession({ cwd: data })
-  const before = overlay.resolveIdentity?.()
+  const before = await overlay.resolveIdentity?.()
   await runtime.logout()
   writeFileSync(path, JSON.stringify({}))
   writeFileSync(path, JSON.stringify({ provider: { type: 'api', key: 'fake-new' } }))
-  assert.deepEqual(overlay.resolveIdentity?.(), before, 'the actual reader returns the same provider-only identity')
+  assert.deepEqual(await overlay.resolveIdentity?.(), before, 'the actual reader returns the same provider-only identity')
   assert.equal((await runtime.getAccount()).refusal, 'Signed out.', 'without an observed empty record there is no proof of a new sign-in')
 })
 
@@ -454,24 +454,24 @@ test('OpenCode database sign-ins also expose provider identity without a sign-in
   t.after(() => runtime.dispose())
   await runtime.start()
   await runtime.createSession({ cwd: data })
-  const before = overlay.resolveIdentity?.()
+  const before = await overlay.resolveIdentity?.()
   await runtime.logout()
   assert.equal((await runtime.getAccount()).refusal, 'Signed out.')
   const writer = new DatabaseSync(path)
   writer.exec("DELETE FROM credential; INSERT INTO credential VALUES ('new', 'provider', 1, 'fake-new', 2, 2)")
   writer.close()
   utimesSync(path, 2_000_000_000, 2_000_000_000)
-  assert.deepEqual(overlay.resolveIdentity?.(), before, 'a replacement row still names only the same provider')
+  assert.deepEqual(await overlay.resolveIdentity?.(), before, 'a replacement row still names only the same provider')
   assert.equal((await runtime.getAccount()).refusal, 'Signed out.')
 })
 
 
-test('identity readers use the HOME of the row that starts the agent (#1766)', (t) => {
+test('identity readers use the HOME of the row that starts the agent (#1766)', async (t) => {
   const moved = folder(t, {
     '.gemini/settings.json': { security: { auth: { selectedType: 'oauth-personal' } } },
     '.gemini/google_accounts.json': { active: 'dev@example.com' },
   })
   const row = { id: 'gemini', name: 'Gemini CLI', command: 'gemini', env: { HOME: moved } }
   const overlay = knowledgeOverlay(row, knownAgent('gemini'), { env: { HOME: moved } })
-  assert.equal(overlay.resolveIdentity?.()?.email, 'dev@example.com')
+  assert.equal((await overlay.resolveIdentity?.())?.email, 'dev@example.com')
 })

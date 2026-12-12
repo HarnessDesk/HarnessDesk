@@ -62,14 +62,16 @@ for (const parentFilename of ['native', 'named', 'null'] as const) test(`the Lin
     const end = Date.now() + 5000
     while (!await check()) { assert.ok(Date.now() < end, 'folder watch did not settle'); await new Promise(done => setTimeout(done, 10)) }
   }
-  // Wait for the actual watcher before writing once; the same deadline still
-  // covers attachment and the real child-file notification.
+  // Wait for the actual watcher, then write until a change is reported: a
+  // folder watch on macOS goes live a moment after it returns, and a write in
+  // that moment is never reported. The same deadline still covers attachment
+  // and the real child-file notification.
   const writeUntilWatched = (file: string) => {
-    let written = false
+    let wroteAt = -Infinity
     return until(async () => {
       if (changes.includes(file)) return true
-      if (!written && attached.has(join(root, file.split('/')[0]!))) {
-        written = true
+      if (attached.has(join(root, file.split('/')[0]!)) && Date.now() - wroteAt >= 100) {
+        wroteAt = Date.now()
         await writeFile(join(root, file), 'Synthetic agent')
       }
       return false

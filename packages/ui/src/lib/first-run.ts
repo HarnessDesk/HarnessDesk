@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { type AcpRegistryAgentInfo, type AgentTemplateInfo, type RuntimeInfo } from '@harnessdesk/protocol'
+import { type AcpRegistryAgentInfo, type AgentTemplateInfo, type RuntimeId, type RuntimeInfo } from '@harnessdesk/protocol'
 import type { AppSnapshot } from '../state/snapshot'
 import type { AppStore } from '../state/store'
 import { isBlocking, readinessOfRuntime } from './readiness'
@@ -8,6 +8,8 @@ import { isBlocking, readinessOfRuntime } from './readiness'
 export interface InstalledOffer {
   readonly key: string
   readonly name: string
+  readonly brand?: string
+  readonly alias?: string
   readonly source: 'template' | 'registry'
 }
 
@@ -60,6 +62,16 @@ const scan = (store: AppStore) => {
 }
 
 /**
+ * What Add beside an agent found on this Mac does, for its hover. A bare
+ * "Add" next to an installed agent read as installing it, not as choosing it
+ * (blind test round 26). The button keeps its one word; the hover says that
+ * the agent joins HarnessDesk, that it is already installed, and whose
+ * sign-in it uses.
+ */
+export const addInstalledTitle = (name: string): string =>
+  `Add ${name} to HarnessDesk. It is already installed on this Mac, so nothing is installed; it uses its own sign-in.`
+
+/**
  * Uses exactly the Add a runtime page's detection and registration: a
  * template agent the host finds on this Mac, and a public-registry agent the
  * host reports as already installed. The two answers arrive independently, so
@@ -86,17 +98,19 @@ export const useInstalledAgents = (store: AppStore, runtimes: readonly RuntimeIn
 
   const fromTemplates = templates.filter(template => template.available && template.requires?.found && !template.registered
     && !runtimes.some(runtime => runtime.id === template.key))
+  const aliases = new Set(templates.flatMap(template => template.catalogAliases ?? []))
   const offers: readonly InstalledOffer[] = [
-    ...fromTemplates.map(template => ({ key: template.key, name: template.name, source: 'template' as const })),
+    ...fromTemplates.map(template => ({ key: template.key, name: template.name, ...(template.alias ? { alias: template.alias } : {}), ...(template.brand ? { brand: template.brand } : {}), source: 'template' as const })),
     ...registry
-      .filter(agent => agent.installed && !agent.registered
+      .filter(agent => agent.installed && !agent.registered && !aliases.has(agent.id)
         && !runtimes.some(runtime => runtime.id === agent.id)
         && !fromTemplates.some(template => template.key === agent.id))
-      .map(agent => ({ key: agent.id, name: agent.name, source: 'registry' as const })),
+      .map(agent => ({ key: agent.id, name: agent.name, ...(agent.alias ? { alias: agent.alias } : {}), ...(agent.brand ? { brand: agent.brand } : {}), source: 'registry' as const })),
   ]
 
-  const add = async (key: string) => {
-    if (pending.current) return
+  /** Adds the offer and answers the runtime it became, or null when nothing was added. */
+  const add = async (key: string): Promise<RuntimeId | null> => {
+    if (pending.current) return null
     pending.current = true
     setBusy(key)
     try {
@@ -110,12 +124,15 @@ export const useInstalledAgents = (store: AppStore, runtimes: readonly RuntimeIn
         const current = snapshot.runtimes.find(runtime => runtime.id === snapshot.activeRuntime)
         const hadNone = !snapshot.runtimes.some(runtime => runtime.id !== added)
         if (hadNone || (current && isBlocking(readinessOfRuntime(current, snapshot)))) void store.selectRuntime(added, { remember: false })
-        scans.get(store)?.added.add(key)
+        const ids = new Set([key, ...(templates.find(template => template.key === key)?.catalogAliases ?? [])])
+        const scan = scans.get(store)
+        for (const id of ids) scan?.added.add(id)
         if (mounted.current) {
-          setTemplates(current => current.filter(template => template.key !== key))
-          setRegistry(current => current.filter(agent => agent.id !== key))
+          setTemplates(current => current.filter(template => !ids.has(template.key)))
+          setRegistry(current => current.filter(agent => !ids.has(agent.id)))
         }
       }
+      return added
     } finally {
       pending.current = false
       if (mounted.current) setBusy(null)

@@ -9,13 +9,13 @@ import { scratch } from './scratch.js'
 import { ClaudeAcpAgent } from '@agentclientprotocol/claude-agent-acp'
 import type { CanUseTool } from '@anthropic-ai/claude-agent-sdk'
 import type { SessionNotification } from '@agentclientprotocol/sdk'
-import { HarnessDeskClaudeAgent, captureToolCall, captureStillHolds, recordToolCalls, recordedToolCallFor, withReadGuardAdmission, readCeilingHook, type RecordedToolCall, type ToolCallStore } from '../src/bridge.js'
+import { HarnessDeskClaudeAgent, MANUAL_MODE_NOTE, fastModeDescription, PERMISSION_MODE_LINES, PERMISSION_MODE_ORDER, captureToolCall, captureStillHolds, recordToolCalls, recordedToolCallFor, withReadGuardAdmission, readCeilingHook, type RecordedToolCall, type ToolCallStore } from '../src/bridge.js'
 
 import { AcpRuntime, type AcpAgentConfig } from '@harnessdesk/adapter-acp'
 import { describeAdapterConformance } from '@harnessdesk/adapter-testkit'
-import { wrapContext, type AgentEvent, type AgentItem, type AgentSession, type ConfigOption } from '@harnessdesk/protocol'
+import { phonePermissionValues, wrapContext, type AgentEvent, type AgentItem, type AgentSession, type ConfigOption, type SelectOption } from '@harnessdesk/protocol'
 
-import { acpSafeToolContent, classifyReplayed, commandsFor, firstPromptOf, optionsIn, storedTitle, unwrap, withFlowBoardToolProvenance, withOptions, withRealTitles, withThinkingDisplay } from '../src/index.js'
+import { acpSafeToolContent, withRawReadResult, classifyReplayed, commandsFor, firstPromptOf, optionsIn, storedTitle, unwrap, withFlowBoardToolProvenance, withOptions, withRealTitles, withThinkingDisplay } from '../src/index.js'
 
 /**
  * claude-acp through HarnessDesk's ACP adapter, against a fake Claude Code
@@ -64,6 +64,21 @@ test('read ceiling capability is advertised only by the enforcing Claude bridge 
   } finally {
     await runtime.dispose()
   }
+})
+
+test('the bundled v1 router serves the status and options it advertises', async t => {
+  const runtime = make()
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  const session = await runtime.createSession({ cwd: WORKDIR })
+  const connection = runtime.connectionFor(session.id)
+  const { state } = await connection.request<{ state: string }>('auth/status', {})
+  assert.ok(['authenticated', 'unauthenticated', 'unknown'].includes(state), state)
+  const { status } = await connection.request<{ status: string }>('session/status', { sessionId: session.id })
+  assert.equal(status, 'open')
+  const { configOptions } = await connection.request<{ configOptions: { id: string }[] }>('session/options', { cwd: WORKDIR, sessionId: session.id })
+  assert.ok(configOptions.some(option => option.id === 'model'))
+  assert.ok(configOptions.some(option => option.id === 'autocompact'))
 })
 
 test('held read permissions pass through the real bridge after its native guard', { timeout: 30_000 }, async () => {
@@ -197,6 +212,71 @@ test('the shared ACP adapter keeps Claude effort controls in the reasoning categ
   }
 })
 
+test('the permission modes say that Manual still runs read-only commands without asking', async () => {
+  const runtime = make()
+  await runtime.start()
+  try {
+    assert.equal(runtime.info.capabilities.optionNotes, true)
+    const session = await runtime.createSession({ cwd: WORKDIR })
+    const mode = session.options().find((option) => option.id === 'mode')
+    assert.ok(mode?.type === 'select' && mode.choices.some((choice) => choice.value === 'default'))
+    assert.deepEqual(mode.notes, [MANUAL_MODE_NOTE])
+  } finally {
+    await runtime.dispose()
+  }
+})
+
+// Blind test round 18: each mode says what it lets through, in one line the composer shows under it.
+test('every permission mode carries one line saying what it does without asking', async () => {
+  const runtime = make()
+  await runtime.start()
+  try {
+    const session = await runtime.createSession({ cwd: WORKDIR })
+    const mode = session.options().find((option) => option.id === 'mode')
+    assert.ok(mode?.type === 'select')
+    const known = mode.choices.filter((choice) => choice.value in PERMISSION_MODE_LINES)
+    assert.ok(known.length >= 3)
+    for (const choice of known) assert.equal(choice.description, PERMISSION_MODE_LINES[choice.value])
+    for (const line of Object.values(PERMISSION_MODE_LINES)) assert.ok(!line.includes('\n') && line.length <= 120, line)
+  } finally {
+    await runtime.dispose()
+  }
+})
+
+// A phone may only make a session more careful. Run through the bridge's own options and the ACP adapter's mapping.
+test('the permission modes are ranked most careful first, and a phone can only move toward Manual', async () => {
+  const runtime = make()
+  await runtime.start()
+  try {
+    const session = await runtime.createSession({ cwd: WORKDIR })
+    const modeOf = () => session.options().find((option) => option.id === 'mode') as SelectOption
+    const mode = modeOf()
+    assert.deepEqual(mode.choices.map(choice => choice.value), ['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions'])
+    assert.deepEqual(mode.carefulOrder, ['default', 'acceptEdits', 'auto', 'bypassPermissions'])
+    assert.deepEqual(PERMISSION_MODE_ORDER, mode.carefulOrder)
+    assert.equal(mode.choices.find(choice => choice.value === 'bypassPermissions')?.risk, 'high')
+    assert.equal(mode.choices.find(choice => choice.value === 'auto')?.risk, 'elevated')
+    assert.equal(mode.choices.find(choice => choice.value === 'acceptEdits')?.risk, undefined)
+    // From Manual nothing wider is pickable: not Accept edits, Auto, Bypass or anything unranked such as Don't ask.
+    assert.equal(mode.currentValue, 'default')
+    assert.deepEqual(phonePermissionValues(session.options(), mode), ['default'])
+    // From Accept edits, back to Manual only.
+    await session.setOption('mode', 'acceptEdits')
+    assert.deepEqual(phonePermissionValues(session.options(), modeOf()), ['default', 'acceptEdits'])
+    // From Bypass, back to Manual or Accept edits; never Auto, whose check answers in the person's place.
+    await session.setOption('mode', 'bypassPermissions')
+    assert.deepEqual(phonePermissionValues(session.options(), modeOf()), ['default', 'acceptEdits', 'bypassPermissions'])
+    // Don't ask is unranked: from it a phone changes nothing, and it is never a target.
+    const dontAsk = { ...modeOf(), currentValue: 'dontAsk', choices: [...modeOf().choices, { value: 'dontAsk', label: "Don't ask" }] } as SelectOption
+    assert.equal(phonePermissionValues([dontAsk], dontAsk), null)
+    // While planning, nothing: leaving Plan lets the agent act.
+    await session.setOption('mode', 'plan')
+    assert.equal(phonePermissionValues(session.options(), modeOf()), null)
+  } finally {
+    await runtime.dispose()
+  }
+})
+
 test('permission mode metadata splits planning without changing the values sent to the agent', async () => {
   const runtime = make()
   const tape = record(runtime)
@@ -224,21 +304,19 @@ test('the bridge uses the official Claude ACP package contract', () => {
   }
   assert.deepEqual(manifest.dependencies, {
     '@harnessdesk/protocol': 'workspace:*',
-    '@agentclientprotocol/claude-agent-acp': '0.102.0',
-    '@agentclientprotocol/sdk': '2.5.0',
-    '@anthropic-ai/claude-agent-sdk': '0.3.332',
-    '@modelcontextprotocol/sdk': '1.32.0',
+    '@agentclientprotocol/claude-agent-acp': '0.114.0',
+    '@agentclientprotocol/sdk': '2.12.0',
+    '@anthropic-ai/claude-agent-sdk': '0.3.334',
+    '@modelcontextprotocol/sdk': '1.32.2',
     zod: '4.6.7',
   })
   const official = JSON.parse(readFileSync(new URL('../../node_modules/@agentclientprotocol/claude-agent-acp/package.json', import.meta.url), 'utf8')) as { dependencies: Record<string, string> }
+  assert.equal(official.dependencies['@anthropic-ai/claude-agent-sdk'], '0.3.333', 'revisit the scoped SDK override when the bridge updates')
   for (const name of ['@agentclientprotocol/sdk', 'zod'] as const) {
     assert.equal(manifest.dependencies?.[name], official.dependencies[name], `${name} matches the official bridge pin`)
   }
-  // The Agent SDK runs one step ahead of the bridge's own pin (Claude Code
-  // 2.1.332: isSynthetic steering, PreSkillShellCommand). The root override
-  // moves the bridge onto the same version, so there is still one instance.
-  const root = JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf8')) as { pnpm?: { overrides?: Record<string, string> } }
-  assert.equal(root.pnpm?.overrides?.['@agentclientprotocol/claude-agent-acp>@anthropic-ai/claude-agent-sdk'], manifest.dependencies?.['@anthropic-ai/claude-agent-sdk'])
+  // The bridge and our guards share one SDK, including the CLI that runs
+  // PreSkillShellCommand when no separate installation was selected.
   const bridgeSdk = JSON.parse(readFileSync(join(realpathSync(new URL('../../node_modules/@agentclientprotocol/claude-agent-acp', import.meta.url)), '..', '..', '@anthropic-ai', 'claude-agent-sdk', 'package.json'), 'utf8')) as { version: string }
   assert.equal(bridgeSdk.version, manifest.dependencies?.['@anthropic-ai/claude-agent-sdk'], 'the bridge resolves the same Agent SDK')
   assert.equal(Object.hasOwn(manifest.dependencies ?? {}, '@zed-industries/claude-code-acp'), false)
@@ -750,6 +828,31 @@ test("the catalogue carries each model's own levels — including the model that
   }
 })
 
+test('the default row takes the name of the model it runs, so one model has one name', async () => {
+  const runtime = make({ FAKE_CLAUDE_DEFAULT_RESOLVES: 'claude-sonnet-5-5' })
+  await runtime.start()
+  try {
+    // The catalogue is read from a probe Claude Code reports on the concrete
+    // row, so the composer names "Sonnet 5.5" before a conversation opens.
+    const catalog = await runtime.listModels()
+    assert.equal(catalog.find((model) => model.isDefault)?.displayName, 'Sonnet 5.5')
+    // A conversation on the alias used to read "Default (recommended)" in the
+    // menu for the same model. The alias now carries the model's name; both
+    // values stay offered, so a draft that asks for either is still honoured.
+    const session = await runtime.createSession({ cwd: WORKDIR })
+    const model = session.options().find((option) => option.id === 'model')
+    assert.equal(model?.type, 'select')
+    if (model?.type !== 'select') return
+    assert.equal(model.currentValue, 'default')
+    assert.deepEqual(model.choices.map((choice) => [choice.value, choice.label]), [['default', 'Sonnet 5.5'], ['sonnet', 'Sonnet 5.5'], ['haiku', 'Haiku 4.5']])
+    // The alias is marked as one, so the interface folds this pair, and only this pair, into one row.
+    assert.deepEqual(model.choices.map((choice) => choice.aliasOf), ['sonnet', undefined, undefined])
+    await session.setOption('model', 'sonnet')
+  } finally {
+    await runtime.dispose()
+  }
+})
+
 test('a session created with an effort is spawned at it', async () => {
   const runtime = make()
   const tape = record(runtime)
@@ -1026,6 +1129,35 @@ test('changing the effort mid-conversation resumes the same conversation in a ne
   } finally {
     await runtime.dispose()
   }
+})
+
+test('restoring Default after a turn releases the effort pin even when the CLI inherits a concrete level', async t => {
+  const config = scratch('claude-effort-inherited-')
+  const settings = JSON.stringify({ effortLevel: 'xhigh' })
+  writeFileSync(join(config, 'settings.json'), settings)
+  const runtime = make({ CLAUDE_CONFIG_DIR: config })
+  t.after(() => runtime.dispose())
+  const tape = record(runtime)
+  await runtime.start()
+  const session = await runtime.createSession({ cwd: WORKDIR })
+  assert.equal(effortOf(session.options())?.currentValue, 'xhigh')
+  await ask(runtime, session, 'first', tape)
+  await session.setOption('effort', 'low')
+  assert.equal(effortOf(session.options())?.currentValue, 'low')
+  await session.setOption('effort', 'default')
+  assert.equal(effortOf(session.options())?.currentValue, 'default')
+  type Options = { configOptions: { id: string; currentValue: string }[] }
+  const connection = runtime.connectionFor(session.id)
+  const sessionId = String(session.id)
+  const confirmed = await connection.request<Options>('session/set_config_option', { sessionId, configId: 'effort', value: 'default' })
+  const live = await connection.request<Options>('session/options', { sessionId, cwd: WORKDIR })
+  for (const { configOptions } of [confirmed, live]) {
+    assert.equal(configOptions.find(option => option.id === 'effort')?.currentValue, 'default')
+    assert.ok(configOptions.some(option => option.id === 'model'))
+    assert.deepEqual(configOptions.map(option => option.id), [...new Set(configOptions.map(option => option.id))])
+  }
+  assert.match(await ask(runtime, session, 'after releasing effort', tape), /effort=default/)
+  assert.equal(readFileSync(join(config, 'settings.json'), 'utf8'), settings)
 })
 
 test('an effort chosen before the first turn is applied through the agent\'s own command', async () => {
@@ -1981,6 +2113,62 @@ test('a stored Read of an image survives reopening', async () => {
   }
 })
 
+test('a finished text Read adds no placeholder block; a picture still comes through', () => {
+  type Update = Parameters<typeof withRawReadResult>[0]
+  const done = { sessionUpdate: 'tool_call_update', toolCallId: 'toolu_r', status: 'completed' } as Update
+  const text = withRawReadResult(done, '1\tconst muted = false\n') as { content?: unknown; rawOutput?: unknown }
+  assert.equal(text.content, undefined, 'a string result is no block, so it adds no content entry')
+  assert.equal(text.rawOutput, '1\tconst muted = false\n', 'the file text stays on the record')
+  assert.doesNotMatch(JSON.stringify(text), /unreadable/)
+
+  const picture = withRawReadResult(done, [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'UE5H' } }]) as { content?: unknown }
+  assert.deepEqual(picture.content, [{ type: 'content', content: { type: 'image', data: 'UE5H', mimeType: 'image/png' } }])
+
+  const shown = { ...done, content: [{ type: 'content', content: { type: 'text', text: 'shaped' } }] } as Update
+  assert.deepEqual((withRawReadResult(shown, [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'UE5H' } }]) as { content?: unknown }).content, shown.content, 'content the adapter shaped is kept')
+  assert.equal(withRawReadResult(done, undefined), done, 'no raw result, nothing to add')
+})
+
+test('a stored Read of a text file shows the file, never a placeholder', async () => {
+  const config = scratch('claude-config-')
+  const id = '5b2c3d4e-6f70-4a81-9c02-1d3e4f5a6b72'
+  storedSession(config, id, WORKDIR, [
+    said('read the sound file'),
+    {
+      type: 'assistant',
+      message: {
+        role: 'assistant',
+        content: [{ type: 'tool_use', id: 'toolu_replay_txt', name: 'Read', input: { file_path: 'src/audio.js' } }],
+      },
+    },
+    {
+      type: 'user',
+      message: {
+        role: 'user',
+        // Claude Code stores a text Read's result as a plain string, not blocks.
+        content: [{ type: 'tool_result', tool_use_id: 'toolu_replay_txt', content: '1\tconst muted = false\n' }],
+      },
+    },
+    answered('it keeps the mute flag'),
+  ])
+
+  const runtime = make({ CLAUDE_CONFIG_DIR: config })
+  await runtime.start()
+  try {
+    const session = await runtime.resumeSession(id as AgentSession['id'])
+    const turns = (await runtime.readSession(session.id)).turns
+    const call = turns
+      .flatMap((turn) => turn.items)
+      .find((item): item is Extract<AgentItem, { type: 'toolCall' }> => item.type === 'toolCall')
+    assert.ok(call, 'the stored Read is on the reopened transcript')
+    const shown = JSON.stringify(call.result ?? [])
+    assert.doesNotMatch(shown, /unreadable content/, 'a text result is never shown as unreadable')
+    assert.match(shown, /const muted = false/, 'the file text is on the row')
+  } finally {
+    await runtime.dispose()
+  }
+})
+
 test('a reopened conversation replays what was said, not the plumbing around it', async () => {
   const config = scratch('claude-config-')
   const id = '3f2b0c1a-4d5e-4f60-8a71-9b2c3d4e5f60'
@@ -2467,4 +2655,14 @@ test('a revived read-ceiling query that fails enforcement is closed, so the next
   await agent.prompt({ sessionId: id, prompt: [] })
   assert.equal(calls.resumed, 2, 'the next send revived again rather than reuse the unenforced query')
   assert.equal(calls.prompts, 2)
+})
+
+// Blind test round 26: "Fast mode Off" read as either cheaper or dearer,
+// because the agent's own line said only that it was faster.
+test('Fast mode says what it trades, and keeps the reason the agent gives for not offering it', () => {
+  assert.equal(fastModeDescription('Faster responses on supported models'),
+    'The same model answers faster, at a higher price per token. Off is the usual speed and price.')
+  assert.equal(fastModeDescription('Faster responses on supported models — Not available on this plan.'),
+    'The same model answers faster, at a higher price per token. Off is the usual speed and price. Not available on this plan.')
+  assert.equal(fastModeDescription(undefined), 'The same model answers faster, at a higher price per token. Off is the usual speed and price.')
 })

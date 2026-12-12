@@ -42,7 +42,7 @@ const mount = (approval: Approval, runtimeInfo: RuntimeInfo = info, placement: '
   const snapshot: AppSnapshot = {
     ...emptySnapshot(),
     status: 'open',
-    contributions: [boardToolContribution],
+    contributions: [boardToolContribution, browserToolContribution],
     activeRuntime: RUNTIME,
     runtimes: [runtimeInfo],
     approvals: [{ key: KEY, approval }],
@@ -80,7 +80,13 @@ const boardToolContribution = {
   id: 'team/list_intents', owner: 'team', revision: 1, scope: 'session', inputSchema: {},
 } as unknown as AppSnapshot['contributions'][number]
 
-const boardApproval = (summary: string, options: readonly ApprovalOption[]): Approval => ({
+const browserToolContribution = {
+  kind: 'tool', namespace: 'browser', name: 'browser_open', title: 'Open a page',
+  description: 'Open a URL in the Browser pane and return a screenshot.',
+  id: 'browser/browser_open', owner: 'browser', revision: 1, scope: 'session', inputSchema: {},
+} as unknown as AppSnapshot['contributions'][number]
+
+const boardApproval = (summary: string, options: readonly ApprovalOption[]): Extract<Approval, { type: 'permission' }> => ({
   id: 'approval-board-tool' as never,
   sessionId: SESSION as never,
   requestedAt: Date.now(),
@@ -140,6 +146,18 @@ it('gives only the plain Allow action primary weight and separates its shortcuts
   expect(buttonsOf().every((button) => button.querySelector('[data-slot="keycap"]')?.getAttribute('aria-hidden') === 'true')).toBe(true)
 })
 
+it('shows complete permission details for every file and keeps the command verbatim', () => {
+  const files = ['rename-plan-old.md', 'rename-plan-approved.md'].map(file => `/sample/work/long-checkout-name/reviews/${file}`)
+  mount({ ...boardApproval('Move files', SESSION_SET), facts: [
+    ...files.map((value, index) => ({ label: `File ${index + 1}`, value })),
+    { label: 'Command', value: 'git status' },
+  ] })
+  const rows = [...container.querySelectorAll('[data-slot="approval-meta"][data-wrap]')]
+  expect(rows.map(row => row.getAttribute('title'))).toEqual(files)
+  expect(rows.map(row => row.lastElementChild?.textContent)).toEqual(files)
+  expect(container.querySelector('[data-slot="approval-code"]')?.textContent).toBe('git status')
+})
+
 it('keeps a server-wide grant under its own explicit label, so it never reads like the one-tool grant', () => {
   mount(boardApproval(BOARD_TITLE, SESSION_SET), geminiInfo)
   const labels = labelsOf()
@@ -194,6 +212,13 @@ it.each([
 
 it.each([
   ['mcp__harnessdesk__git_log', "Use the harnessdesk server's Git log tool"],
+  // A tool whose own title is known reads the way its transcript row does, in every spelling agents send.
+  ['harnessdesk__browser_open', 'Use the harnessdesk server to open a page'],
+  ['mcp__harnessdesk__browser_open', 'Use the harnessdesk server to open a page'],
+  // A single underscore cannot tell a server's name from its tool's: a server named `harnessdesk_git` is not the desk.
+  ['harnessdesk_browser_open', 'harnessdesk_browser_open'],
+  ['harnessdesk_git_log', 'harnessdesk_git_log'],
+  ['harnessdesk__not_a_desk_tool', 'harnessdesk__not_a_desk_tool'],
   ['find_files (harnessdesk MCP Server)', "Use the harnessdesk server's Find files tool"],
   ['mcp__other__git_log', 'mcp__other__git_log'],
   ['mcp__harnessdesk__edit_file', 'mcp__harnessdesk__edit_file'],

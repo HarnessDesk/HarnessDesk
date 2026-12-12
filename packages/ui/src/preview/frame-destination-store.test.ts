@@ -38,7 +38,7 @@ it('page reads retain seeded Agent definitions and dry-run plans when no ids are
   const fixture=previewStore({agents:[entry]}),store=frameDestinationStore(fixture)
   await store.loadAgents()
   expect(store.getSnapshot().agents).toEqual([entry])
-  expect(store.getSnapshot().agentPlans).toEqual(fixture.getSnapshot().agentPlans)
+  expect(store.getSnapshot().agentPlans).toEqual(new Map([[entry.id, fixture.getSnapshot().agentPlans.get(entry.id)]]))
   expect(store.getSnapshot().agentPlansFailed).toBe(false)
 })
 it('a page plugin switch applies the fixture answer before the real store reloads plugins',async()=>{

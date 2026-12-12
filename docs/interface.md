@@ -78,8 +78,9 @@ Before a draft has its first message, Changes stays disabled with
 
 The turn card and Changes label a reported file path **Outside** when it is
 outside the known open workspace and conversation roots, and **Location
-unknown** when its spelling cannot be placed. These are lexical labels, not
-access decisions. Turn counts describe observed edits; Git counts describe the
+unknown** when its spelling cannot be placed. The folders a conversation was
+given beyond its own, a repository its project links among them, are
+conversation roots. These are lexical labels, not access decisions. Turn counts describe observed edits; Git counts describe the
 current working tree. Both the turn card and Changes summarize outside files;
 filtering Changes narrows its displayed turn total and outside count.
 
@@ -96,6 +97,29 @@ the agent gets the file and the line numbers with the text; a removed line is
 numbered by where it was and marked *(before the change)*. A long selection is
 cut with an ellipsis rather than flooding the box. A diff that is only read —
 a turn's card, a history view — has no line buttons.
+
+For a conversation's own changes the bar also offers **Add note…**: a field
+opens under it for what should change on the picked lines, and **Add note**
+keeps it. So the note can be found without knowing the line number is a
+button, each code line shows a small filled **+** at its start while the
+pointer is over the row or the button has the keyboard (Tab reaches it after
+the line's number): it picks that line, or keeps a pick that already covers
+it, and opens the same note field. Neither was found unaided in a usability
+sitting, so until the first note is added, or **Got it** puts it away for good
+(a `once` notice the host remembers, which Settings › Notifications can turn
+back on), the first such diff on screen opens with
+one quiet line: *Click a line number to add a note for the agent. Shift-click
+picks a range.* While lines are picked their actions take the tip's row, which
+stays as tall as the taller of the two, so the lines do not move between a
+click and the shift-click that extends it. **Quote in message**
+and **Add note…** each say on hover what they do — a quote goes into the
+message now, a note waits with the others until they are sent — and a file's
+**Revise…** says it asks about the whole file and points at the line numbers
+for particular lines. The notes of a conversation collect above its diff, in the panel and
+on the review page alike, with a button per note to remove it. **Send notes to
+agent** sends all of them as one message — each with its file, line numbers,
+quoted lines and note — through the message box's own queue, and empties the
+list only when the agent took the message.
 
 The review page keeps its file list — the filter, the totals and the files by
 folder — in a column beside the diffs, and the column stays in view while the
@@ -203,12 +227,36 @@ The right panel adds **Conversation** first in its tool row and selects it
 on entry, with the same transcript and composer. Details, Changes, Activity
 and Browser continue to follow that conversation. The conversation title in
 the main breadcrumb returns to Conversation mode. Selecting text in Source,
-Changes or Markdown Preview offers **Ask in chat ⌘L**, which inserts a plain
+Changes or Markdown Preview offers **Quote in message ⌘L**, which inserts a plain
 text quote with its file and known line range into that composer's draft,
-opens Conversation and focuses the draft without sending it.
+opens Conversation and focuses the draft without sending it. In the editor a
+line number picks its line, and Shift-click extends the pick, as in the
+Changes panel's diff. On a conversation's own Changes view the same floating
+action also offers **Add note…**: the note joins the list the Changes panel
+keeps, which shows above the editor with its **Send note to agent** button.
+There a narrow gutter beside the line numbers shows a **+** on the line under
+the pointer and on the cursor's line; pressing it, or **⌥⌘N**, picks that line
+(or keeps the pick that covers it) and opens the floating action on its note
+field.
 
-**Review** on a turn's changed-files card enters Editor mode with Changed
-selected and the first file in Changes. A transcript file link opens Source:
+**Review** on a turn's changed-files card opens the Changes tool beside the
+conversation, leaving the window's mode and the two sides where the person put
+them, and lands on the turn's first file wherever it now is: this turn's
+patch, the not-committed tree, or what has been committed in the
+conversation's checkout since it started. Changes names those three apart —
+**This turn**, **Committed since this conversation started** (`git diff` from
+the conversation's review base to HEAD, read through `session/reviewBase` and
+`git/diffRange`) and **Not committed** — so an agent that commits its work
+never leaves the panel reading "No changes yet". The committed section is
+shown only while HEAD is after that start (`git/isAncestor`): in a project
+folder the conversation shares, a checkout of another branch or a reset would
+otherwise pass that branch's difference off as the conversation's work. Its
+name says "since this conversation started" rather than "on this branch"
+because in a shared folder the person's own commits land there too. A read
+that fails says **Could not read the committed changes** instead of
+"No changes yet". The review page and the Explorer's Changed filter show the
+committed files too, and each of those diffs takes line notes. Its hover title, like those of **Review first** on the merge card and
+**Revise…** on a Changes row, says where it leads. A transcript file link opens Source:
 `path:12`, `path:12:4` and `path#L12` at line 12, a range (`path:12-20`,
 `path#L12-L20`) at its first line, and a bare `path` at the top of the file.
 **Pop out** from the Changes tool's file view transfers the
@@ -380,7 +428,11 @@ nothing, having no window buttons to clear.
 **⌘K** is the way through the app without more chrome: actions, projects
 (opened as the working folder, with their conversation count), Agents to
 start as, runtimes, sessions, files (through the runtime's own search), and
-slash commands, grouped in a fixed order and scored within each group.
+slash commands, grouped in a fixed order and scored within each group. A
+query of several words also finds an entry when each word that means something
+is somewhere in its label, keywords or hint, so a sentence of what the person
+wants reaches the command: *have another agent review the work* finds **Start
+with a team**.
 
 **⌘F finds in the conversation**: a bar under its header counts the matches in
 the transcript, collapsed work and tool output included (a fold that holds a
@@ -419,7 +471,9 @@ docked panels, notices and the seat.
 **New session** starts a draft in the current project with the default runtime,
 in one click, just like ⌘N. In a repository with a commit, the draft defaults to
 **New worktree**: the first message makes a checkout and branch of its own from
-the known default branch. **Local** and an existing worktree are explicit choices;
+the known default branch, named for the message's first words
+(`harnessdesk/add-a-readme`; a message the slug cannot spell keeps an id name,
+and a repeat gets `-2`). **Local** and an existing worktree are explicit choices;
 non-Git folders and repositories before their first commit keep their folder.
 An explicitly opened linked worktree or repository subfolder also keeps its
 selected location. Unread Git facts show **Checking Git…** until the place is known.
@@ -443,7 +497,9 @@ New Team opens the shared dialog with its task, searchable Flow picker, roles
 and optional Done when. Runtime, model and effort use the shared choice menus.
 The automatic runtime supplies its models immediately; changing a model or
 effort makes that seat explicit. Escape closes an open picker before the
-dialog. Just a Team opens a shared board without fixed steps.
+dialog. Just a Team opens a shared board without fixed steps. Its card stays
+in the first position while the project’s Flows load, so the same click still
+chooses it when the catalogue arrives.
 **Most used** appears only for Flows that have actually been started on this
 desk; the rest stay under **More Flows**. Changing the Flow stays in the dialog
 and keeps each draft.
@@ -539,8 +595,17 @@ recover it too. A conversation in `/` still belongs to the `/` project.
 
 A folder that no longer exists, or was replaced by a file, is not listed as a
 project. Its conversations are kept and stay findable through search and the
-archive; a pinned conversation still appears in Pinned with its gone-folder mark. One line counts the gone
-folders, including roots known only from Teams. Its menu can forget them without
+archive; a pinned conversation still appears in Pinned with its gone-folder mark.
+If a project's symlink is removed or points somewhere new, its open window
+continues to use the original directory for **New session** and **Open terminal**.
+This also works before the first conversation. Explicitly opening the link again
+selects its new destination in that window. Existing conversations with a recorded
+directory stay grouped with their original project and open a terminal there.
+If a different directory takes the original one's place, those actions become
+unavailable. For an older conversation whose linked directory cannot be verified,
+open the intended project to use its terminal.
+
+One line counts the gone folders, including roots known only from Teams. Its menu can forget them without
 deleting conversations or Teams. Missing-folder Teams stay reachable through
 search and the Teams page; their boards, Goals and receipts are kept.
 
@@ -575,11 +640,11 @@ filed under the checkout its folder belongs to, or under its Team. The active ro
 scrolled into view when it changes: a list long enough to hold a month of
 rooms kept it thousands of pixels below the fold.
 
-The **Projects** row also carries display controls: **Sort projects** opens
-Recency and Name, **Density** opens Comfortable and Compact, and **Show runtimes**
-opens All runtimes and one row per runtime. Collapse all and Expand all follow after
-a separator, with the unavailable action's reason on its title. The folder
-browse button stays beside them. The funnel
+The **Projects** row also carries display controls. **Sort by** offers Recency
+and Name. **Runtime** shows the current filter and opens All runtimes and one
+row per runtime. Collapse all and Expand all follow a separator, with the
+unavailable action's reason on its second line. The folder browse button stays
+beside them. The funnel
 is the row's own field — one click opens it to full width and the label steps
 aside, because a 200px sidebar has room for the word or for a field you can
 read what you typed in, not both. It stays open while it holds a query even
@@ -590,10 +655,11 @@ missing data.
 
 Project actions are grouped as starts, folder tools, arrangement and project
 removal. Pin or Unpin sits beside a **Move** flyout for Move up, Move down or
-Back to automatic order. Copy path shows a home-shortened path and copies the
+Restore automatic order. Copy path shows a home-shortened path and copies the
 absolute path. Conversation actions are Rename and Pin, then Open on the right,
-Branch from here and Copy, then Archive and Remove from HarnessDesk. Delete everywhere follows below a
-separator; its disabled reason stays on the tooltip.
+Branch from here and Copy title, then Archive and Remove from HarnessDesk. When
+the desk holds the only copy, the removal row says so. Delete everywhere follows
+a separator and shows the reason when unavailable.
 
 **The footer holds the docks, notices and seat: you, and the runtime you will pick up next.** The seat row
 is your identity — the signed-in HarnessDesk account name and picture, or the
@@ -658,6 +724,24 @@ Issue…** (the project's new-issue form, with nothing attached) and, after a
 separator, **Open Diagnostics Folder**. The three links only open the
 project's own pages in your browser.
 
+A first scan reads the newest transcripts first, so the recent days fill in
+within seconds and older history follows. The Dashboard asks again as soon as
+anything is counted, then at most every five seconds while the scan goes on
+(one shared tick, however many Dashboard panes are open),
+and shows what has been counted so far, each figure captioned **Still counting
+· N of M files**; trends wait for the finished scan. Before anything is counted
+the figures read **Reading transcripts for the first time…** with the count of
+files read, which moves from the first file. Dashboard tabs change selection with
+no fade.
+
+The Dashboard says once, under its tabs, that its figures count each agent's
+whole history on this Mac, not only work done in HarnessDesk. A card's standing
+chip (**Ready**, **Low**, **Short**, **Out**, **Not current**, **Not
+reporting**, **Unavailable**) explains itself on hover, and says what to do
+where there is something to do; **Short** means a limit runs out before it
+resets at the current rate. A reading too old to judge says **Last known figures — it may have used
+more since**, with how to read it again on hover.
+
 Dashboard's Overview names the ledger total **Usage cost**; its title explains
 whether that cost was metered or priced at public rates. The pressed chart
 measure keeps the shared quiet button's visible fill after the pointer leaves,
@@ -707,19 +791,59 @@ the host's signed-out state after success. A failure stays in the confirmation;
 offline deletion says **Can't reach HarnessDesk. Try again when you're online.**
 and offers no local-only deletion.
 
-**Settings › Mobile** is always in Access. **Enable Mobile** turns phone
+**Settings › Mobile** is always in Preferences, after Notifications. Search
+finds it by phone words (iPhone, connect a phone, use apps), and ⌘K offers
+**Connect a phone**, which opens it. **Enable Mobile** turns phone
 connections on or off immediately and keeps the explicit choice across launches.
 Off disconnects phones while retaining their pairings, and leaves the account
 signed in. Account relay access still needs **Reachable from your phone**.
+**Enable Mobile** is the one way on. Turned on from this page with no phone
+paired yet, it shows the pairing code at once, which is the step a phone's
+instructions name; with a phone already paired, it only brings that phone back.
 With Mobile on, Show code displays a QR code that works once for
 ten minutes; New code creates another. Scan it from a phone on the same network,
-or, while Reachable from your phone is on, from anywhere: the row says which.
-Then choose Allow or Not now on the desk. The global **Allow this phone?**
-confirmation also appears when another page is open. Phones lists the name,
-Read/Run/Answer grants, and **Connected on this network**, **Connected through
-your account** or the last-seen time. Remove asks for confirmation,
-disconnects the device and requires a new pairing to return. This local pairing
-requires no account link.
+or, while Reachable from your phone is on, from anywhere: the row says which,
+and counts the time left down every second, **Expires in 4:32**, as the phone
+does. **Or paste the link on the phone** copies the code's link, which the page never
+prints, for pasting on the phone's Connect screen (Universal Clipboard carries
+it). Once a phone has used the code, which happens the moment it shows it, or
+the ten minutes are up, the QR code and the copy go, and the row says **A phone
+used this code.** or, as a fact on the row rather than a warning, **Expired.
+Choose New code.**; New code stays.
+When a device tried to connect and the desk turned it away (not paired, removed,
+a code that had expired, been replaced or been used, a code this desk cannot
+match, a device that could not prove it is the phone it claims to be, or a desk
+already at its phone limit), an **A device tried to connect** notice tops the page
+for ten minutes. Each line says how long ago and why in plain words. Only the
+reasons the person can act on say what to do next (show a new code, remove a
+phone); the unrecognised-code and could-not-prove ones say nothing about what to
+do and accuse no one. The device is named only by what it called itself, with
+markup, control, format, quote characters removed, runs of more than two combining marks cut, and cut to forty
+characters (so a joined emoji in a name comes apart); a code the desk never issued
+records no name. Past five lines the notice ends with "and N more" (the count stops at "999+"). It goes when
+its ten minutes are up or a phone pairs.
+Then choose Allow or Not now on the desk, in the one **Allow this phone?**
+dialog, which appears whatever page is open; Settings › Mobile does not ask a
+second time. Phones lists the name,
+Read/Run/Answer grants (and Use apps, below), and **Connected on this network**,
+**Connected through your account** or the last-seen time. Remove asks for
+confirmation, disconnects the device and requires a new pairing to return;
+removing the last phone also turns **Use this computer's apps from a phone**
+off, and the confirmation says so while that switch is on. This
+local pairing requires no account link.
+
+**This computer's apps** holds one switch, **Use this computer's apps from a
+phone**, off until turned on and kept across launches ([phone
+screen](phone-screen.md)). Turning it off ends a running session. While it is
+on, a missing Screen Recording or Accessibility grant is listed under
+**macOS permissions** with **Allow …**, which asks macOS, or opens the pane in
+System Settings once macOS has asked before; below macOS 14 a warning says so,
+with no button. The page reads the state again when the window regains focus.
+**Use apps** then lists each paired phone with its own switch, named for the
+act (**Let Jane’s iPhone use apps**) so it never reads as the computer's own
+switch, off until turned on; it is absent while no phone is paired, since Phones already says so. A
+running session shows as, say, **Jane’s iPhone is using Safari** with the window title and
+**Stop**, which ends it as if Esc were pressed at the desk.
 
 Mobile also contains the account-owned **Reachable from your phone** control,
 off until turned on, and **Linked phones**. With Reachable on and Mobile
@@ -748,6 +872,11 @@ choice. Application artwork uses a thing's tile, independently of the Faces
 setting and account pictures. It changes the app and Dock icon only. An older
 custom profile avatar remains the app icon until an explicit choice or reset;
 legacy profile data stays stored, without Local profile controls.
+
+**Appearance › Text size** is a select under Typography: 80%, 90%, Default,
+110%, 125% and 150%. It zooms the whole window and is remembered; ⌘=, ⌘− and
+⌘0 step the same setting from anywhere, except that a focused browser pane page
+zooms itself.
 
 New local room entries carry a recorded account id and safe display name when
 known. Their recorded name stays with the message. Only an id matching the
@@ -783,6 +912,8 @@ alone. Both are one click, followed by a toast with Undo. Remove's toast lasts
 about eight seconds; its body is kept during that window, then dropped. A running
 conversation is stopped before removal. The Remove tooltip says whether the
 runtime keeps its own copy or HarnessDesk holds the only readable record.
+Archive's toast also says where the conversation went, **It is in Settings ›
+Archive**, as a link that opens that page; a place to go, not a second button.
 
 Delete everywhere is a secondary, separated item. It is enabled only when the
 runtime can move its files to the Trash. The confirmation names the conversation,
@@ -864,8 +995,10 @@ worktree's own folder is on the hover of that name.
 
 ### Imported History
 
-Settings › Conversations › History lists metadata imported from a runtime's
-settings page. The command palette also reaches History by name. Runtime and
+Settings › Conversations › Imported lists metadata imported from a runtime's
+settings page; its explanation points to the sidebar and Archive for the
+person's own conversations, since a page called History read as the place they
+live. The command palette also reaches Imported by name, and by "history". Runtime and
 project filters, title search and Show hidden narrow a windowed list; an
 Archived chip records the runtime's archive state. Opening a row previews it in
 the main pane. Sending a message adds it to the sidebar. Its row menu offers
@@ -928,6 +1061,16 @@ stays beside the model in the composer, with its own usage card.
   laptop for the main checkout, a branch for a worktree, which also wears a
   **worktree** badge, HarnessDesk's own or not — and in a narrow header the
   words fold away and the glyph stays.
+- **Request independent review** opens the built-in review Flow for the conversation's
+  committed change, from the commit the conversation started on to the checkout's
+  current HEAD. The host records that commit when the conversation's first message
+  is sent, so it holds after the agent commits; an older conversation with none
+  starts from where its worktree branched. It explains when no start can be found
+  or HEAD has not advanced.
+  The preview identifies the checkout and revisions, shows how
+  many uncommitted files are excluded, and lets the person edit the shared brief
+  and inspect the proposed seats and limits before starting a Team.
+
 - **Plan meters** sit ambiently in the header, showing remaining quota and
   window reset times across connected providers.
 - Under **⋮** sit conversation actions (remember conversation, compact context,
@@ -1131,7 +1274,7 @@ undoing a commit belongs to the Repository pane. Edits without commit evidence
 keep the existing Undo and Redo actions. A workspace refresh rechecks each
 card's own checkout, including a conversation in another worktree.
 
-**Under every finished turn, a summary**: files changed (Review → Editor mode),
+**Under every finished turn, a summary**: files changed (Review → the Changes tool),
 commands run, tests passed or failed, what broke, and "waiting for your
 answer" when the agent ended on a question. All read off the items by
 `lib/turn-summary.ts`. The transcript says how the agent got there; the
@@ -1374,8 +1517,11 @@ in [extending.md](extending.md).
   the list of worktrees entirely. A place whose folder the app has proof is
   gone is greyed there with the agent's own words, rather than dropped.
   Each place has its own glyph — a laptop, a branch, a branch with a plus —
-  so a narrow composer that keeps only glyphs still says which. Once the
-  conversation exists the control is gone; the header says where it runs.
+  so a narrow composer that keeps only glyphs still says which. Beside the
+  folder chip, the open folder chosen as the place reads **Local**, not the
+  folder's name a second time. Once the conversation exists the control is
+  gone; the header says where it runs, and the side panel's Workspace marks a
+  conversation in a worktree with a **worktree** chip beside its folder.
 - **+** attaches images, adds files (@), opens slash commands (/), attaches
   plugin context providers, or changes the project folder.
 - **Chips** ride above the textarea and resolve at send: files, images, skills,
@@ -1390,7 +1536,13 @@ in [extending.md](extending.md).
   is the runtime it belongs to, and the menu offers to hand the conversation to
   another runtime — summary, full transcript, or files changed. For a draft it
   switches which runtime starts it. A conversation seated as an Agent names the
-  Agent here, and the seat it took, even on a desk with one runtime.
+  Agent here, and the seat it took, even on a desk with one runtime. Below the
+  runtimes, the same menu lists every agent installed on this Mac that the desk
+  has not added, each with one **Add** (the welcome's and Settings › Runtimes'
+  own detection and add path); on a draft the one added also starts it, so
+  trying another agent is one menu, not a trip to Settings. **Add a runtime…**
+  closes the menu for everything else. The *Switch agent* list on a new draft is
+  this same control, not a second one.
 - **Model, effort, permissions and mode** are controls, not chips: they shape
   *how* the message is read, not what it says. Beside the model sits the
   context ring — how full the window is for whichever runtime this pane talks to
@@ -1399,6 +1551,12 @@ in [extending.md](extending.md).
   a chip beside the model name in its menu. This status comes only from the
   runtime’s report; an effort level or model name never supplies it. Reports
   are observations and are left out of saved preset preferences.
+  An agent that offers its default as a row of its own beside the model that
+  row runs marks it as an alias (`aliasOf` on the choice), and the menu lists
+  the pair as one row with a **Default** chip. That row is whichever of the two
+  the conversation is on; on neither, it is the alias, so picking it follows the
+  agent's default when the agent changes it, not today's model. Rows that only
+  share a name are different models and are both listed.
   A model's faster lane — a service tier, a fast mode, a wider window billed
   higher — is chosen in the model menu, below effort, because it belongs to the
   model it speeds up; adapters declare it with the `_speed` category. The model
@@ -1407,16 +1565,49 @@ in [extending.md](extending.md).
   conversation: profiles, output style, compaction, sub-agent choice and
   experimental switches.
   **Permissions** has one slot for every runtime, filled with its own permission
-  levels. **Collaboration mode** is separate: plan first or act directly. When
+  levels. Where a level asks about less than its name suggests, the adapter says
+  so in a note under the list (`optionNotes`): Claude Code's *Manual* asks before
+  edits and commands that change things, and runs read-only commands such as
+  `ls` without asking. **Collaboration mode** is separate: plan first or act directly. When
   a runtime mixes planning into its permission list, adapter metadata splits the
   list into those two controls; both still send the runtime's existing option id
-  and values. Choosing Act returns to the adapter-declared acting value;
+  and values. The note stays with Permissions, and each chip's name and hover
+  open on its setting (**Permissions: Auto**, **Collaboration mode: Act**). Choosing Act returns to the adapter-declared acting value;
   Permissions displays that acting level while Plan is selected. A
   runtime without collaboration modes has no collaboration control. Draft picks
   retain their selected label while the toolbar has room. Model and effort
   take their natural content width; actual toolbar overflow folds the label.
+  At rest the Permissions chip leads its value with the quieter word
+  **Permissions** ("Permissions Auto"); in a conversation that word is the
+  first thing the row gives back after More's word, before any other chip
+  loses its name, and in a new conversation it goes after the mode's word.
+  Overflow folds in stages: in a conversation the agent, More and context
+  chips each give up their name, then their chevron; then the mode, which
+  says how the agent works (a single mode keeps its mark, never nothing),
+  before Permissions or the model give up theirs. In a new conversation the
+  agent is the choice being made, so More and context go first, then mode,
+  then the spare room the model and the agent keep for longer names, then
+  the word Permissions, then the permission value and the agent's name, then
+  their chevrons, and the model's words go last. The mode gives up its word
+  only when that makes room for the word Permissions — an ordinary draft
+  names its agent, its model and its permission mode.
+  Until a new conversation's agent says which models it offers — one just
+  picked may still be starting — the model control names the model it is
+  expected to start on (a saved pick, else the agent's default) and opens to
+  a line saying what it is waiting for, with **Manage models…**; it is refused
+  only when the agent is unavailable. A model picked in a draft shows on the
+  control at once and is put back if the agent refuses it.
+  The Permissions chip names the choice the person moved off the adapter's
+  `recommendedValue` (Codex's approvals rather than its sandbox, once changed),
+  else the first permission option.
   A missing-permissions
   placeholder appears only when no permission option is declared.
+- An approval card is titled for what it asks. A command reads **Run this
+  command?**, including an agent's permission request to run a shell line
+  (`asks: 'command'`, set by the adapter for an ACP `execute` call that
+  carries its command and says nothing of the sandbox, escalation, permissions
+  or full access); **Grant additional access?** is kept for a request that
+  widens, or might widen, what the agent may do.
 - The composer floats over the transcript with a gradient scrim; the first and
   last lines stay readable at either end of the scroll.
 - **A conversation that cannot be read returns its pane to a fresh draft.**
@@ -1571,6 +1762,39 @@ folder is unknown use the open project. An explicit No folder start uses folderl
 even while another project is open. Non-repository conversations
 use the existing repository-state checks to omit Git and worktree controls.
 
+In a conversation with turns, the composer’s agent menu names the agent first
+(**This chat:** and its name), then, under the group title **Switch agent**,
+offers **Start fresh with**: an empty conversation with another agent in the
+same project, which carries nothing from this one. **Switch this chat to** and
+**Bring this chat’s work to** follow it. Each label says in plain words what
+happens to this chat's history — none of it goes (fresh), this chat goes on
+(switch), or it comes along into a new chat (bring) — and its hover gives the
+full sentence. The chip itself names the agent as well as its mark: in a
+running conversation the name outlasts the mode's word as the composer
+narrows.
+Agents installed on this Mac but not added yet are listed under **Installed on
+this Mac, not added yet**, with one note over them saying what **Add** does: it
+lets HarnessDesk start chats with the agent, installs and changes nothing on the
+Mac, and leaves this chat with its agent. After Add, the row becomes **Start an
+empty chat with** that agent.
+
+In an idle ordinary chat, the composer’s agent menu offers **Switch this chat to**.
+Choose an available agent to continue in the same folder and sidebar entry.
+The new agent receives a summary with your next message. Each switch marker shows the number of recent turns and characters in the handoff.
+**View context** opens the actual text prepared for that agent. The marker records when
+the agent accepts the message, when delivery is unconfirmed, or when another switch
+skipped delivery. If a receipt is missing, inspect the context and choose **Continue
+without resending** to write a fresh message. If the target chat could not be
+confirmed, check its history and choose **Clear attempt** before trying again.
+Opening a transcript search result reveals the matching segment. Older switches
+show only the details the host still has. Earlier messages remain readable when you
+reopen the chat, and rewind operates within the current agent’s segment. Rewinding
+its first message also removes the handoff from the agent’s context. The switch
+marker keeps the original delivery receipt and preview.
+The title and pin belong to the original sidebar entry. Archive, Remove and
+Delete are unavailable for linked chats. **Hand off to** creates a separate
+draft with its own lifecycle.
+
 **Conversations › Storage** shows the database, snapshots, cached previews and
 managed worktrees as single-line rows with counts and sizes. Worktree sizes say
 **Measuring…** until the background read finishes. Kept worktrees of removed or
@@ -1606,14 +1830,14 @@ Account slots stay with their runtime; the count is runtimes, not accounts.
 
 | Group | Pages |
 | --- | --- |
-| **Preferences** | Account · General · Appearance · Notifications · Keyboard shortcuts |
+| **Preferences** | Account · General · Appearance · Notifications · Mobile · Keyboard shortcuts |
 | **Agents** | Runtimes · Models · Lead · Hooks · Extensions |
 | **Conversations** | Workspaces · History · Archive · Storage |
-| **Access** | Mobile · Permissions · Browser |
+| **Access** | Permissions · Browser |
 
 The order is the order a new window is read in: this app, how it looks, what
-it says; the agents and what each one brings; the work you have opened and put
-away; how other devices and agents reach it and what they may do. What is shared
+it says, the phone it is set up with once; the agents and what each one brings; the work you have opened and put
+away; how agents reach it and what they may do. What is shared
 across them — skills, MCP
 servers and plugins — is not a Settings page but the sidebar's **Customize**. Hooks and
 Extensions are the active runtime's own; their hover text names that runtime.
@@ -2032,7 +2256,8 @@ why. The section appears only once the project has a checks file.
 ## Out-of-band messages
 
 Only the result of a person's action opens a toast: success leaves on its
-own; failure stays until closed. Conditions needing attention keep their
+own; a failure carries a × and leaves after about a minute (one with an action stays until closed), and is kept in the
+Inbox, so leaving loses nothing. Conditions needing attention keep their
 existing composer, strip or sidebar card, with their action and Inbox option.
 Toasts appear at the bottom right of the window, just above the composer when
 one is showing, so neither a page’s own controls nor Send and the model picker
@@ -2116,6 +2341,15 @@ pixels. A 400px reading column is protected in this order:
   conversation, so the transcript keeps the window's width. At 1100px and above it docks beside
   the thread as before, and it still floats whenever its column would leave the thread under
   its reading minimum.
+- Conversation activity starts with the latest turn's patch, current plan and
+  sub-agents when available. The Changes row opens that turn's patch. Plan and
+  Sub-agents reveal their lists in place. Workspace and Conversation group the
+  folder, branch, agent, permissions and context usage. A nearly full context
+  window brings its reading forward.
+- Open work tools have tabs scoped to the current subject. The tab strip keeps
+  the selected tool visible and puts tabs that do not fit in its overflow menu.
+  The add menu opens a tool, and closing a tab selects another open tool when
+  available.
 - **A header folds by its own width, not the window's**, so a narrow pane in
   a wide window folds the same way. At 520px the branch's name, the status's
   word and the tasks chip's words fold to their marks — still read out, and
@@ -2289,6 +2523,42 @@ closes a pane the agent opened, panel included, and leaves a pane the person
 opened or used (the globe, adding, selecting, moving or closing a tab, an address; a page's own links cannot be told from the agent's, so they do not count) as they left it. Closing the last
 tab closes the panel too. A blank page offers **Reopen closed page** when one
 was closed, else **Enter an address**, which puts the caret in the address bar.
+In the desktop app a blank page also offers the project's run command as one
+button, **Run `pnpm dev`**: the saved run command, else the one its package.json
+names (`dev`, else `start`, through the manager its lockfile pins). Pressing it
+runs the line in a terminal and loads the first loopback address the server
+prints into that tab, if the tab is still blank by then. The Browser stays in
+front: the terminal opens as a tab beside it, not over it. When the checkout's
+packages were never installed (its package.json declares dependencies and it
+has no finished install in `node_modules` — no `.bin`, and none of the
+package managers' own records), the button is **Install and run** and runs the
+install the project's lockfile implies, then the run command (`npm ci && npm run
+dev`); its hover names both lines, and the press reads them again, so an install
+done meanwhile is not repeated. If the process ends with a non-zero exit before
+it prints an address, the blank page says **It stopped before opening a page
+(exit code N)** with the last line it printed, and **Open terminal** brings that
+terminal to the front. A run stopped by a signal (Ctrl-C) or a terminal the
+person closed is not called a failure. Nothing runs until the button is pressed, and its hover
+says the press runs the project's own scripts.
+
+**Simulator** opens beside the conversation from its View menu or `/simulator`.
+A toolbar shortcut appears when the conversation uses the Simulator tools.
+It follows the latest built-in iOS Simulator capture from that conversation,
+with a full-size inspection view and a PNG download. The last capture stays
+visible while the agent is sending the next action. When the host can read the
+device, the pane shows its screen and a click on the picture taps that point
+(the pane maps its pixels to the screenshot's own, and a click on the margin
+around the picture does nothing). The screen is read again after every tap, and
+a refresh button beside the zoom reads it on demand. If the screen has moved on
+since the picture was read (it rotated, or the device restarted), nothing is
+tapped; the pane shows the screen as it is and says so in the footer. Where the
+host cannot read the device, the pane keeps showing the agent's last capture and
+cannot be tapped. While the agent's turn is working the pane does not read the device, and reads once when it settles. On a two-screen device, taps reach only the main screen; while the other one is lit the pane says so instead of tapping. A person's tap is the person's own action from the desk, so it
+does not ask the plugin permission an agent's `ios_tap` needs.
+The panel's gear opens **Settings › Simulator**. The page checks Xcode and iOS
+runtimes, shows installed devices and their boot state, and can boot a shut
+down device. The default applies when an agent omits the device. With no
+default, an unnamed operation requires exactly one booted simulator.
 
 While an agent has handed the browser to the person, the pane shows the
 hand-off bar described under [The browser's questions](#the-browsers-questions)
@@ -2349,6 +2619,13 @@ parser refusal. **Just a Team** has no steps: it opens the same New Team
 dialog with a shared board and chat.
 Unavailable project folders share one warning with folded details and Retry;
 only folders whose catalogue was read can be chosen for editing or starting.
+A Flow that reviews changes (one whose Front Door contexts name a branch and
+not a whole project, such as **Review a change**) shows **Start Team** all the
+same: it opens a picker of the project's local branches, each row saying how many
+commits it has beyond its base, or that it has none (and then cannot be picked). With no remote default branch recorded the base is unknown: the row carries a **Base unknown** chip and can still be picked. A failed read shows its error with Retry, never an empty list.
+Picking one opens the same Front Door the Git pane's branch review opens, on
+that branch. A Flow that can start from no branch keeps **Start Team** disabled
+with a note naming where it can start: a pull request or a conversation's review.
 
 Opening a Flow puts the editable graph in main. Its title menu holds Rename,
 Duplicate and Delete; deletion moves a writable file to the Trash only if it
@@ -2416,7 +2693,11 @@ Agent, seat and evidence actually are.
 
 **New Team…** (⌘⇧N) opens one dialog from every door. It starts with the task
 and a few Flow cards with mini graphs; search and **All Flows** reveal the
-complete catalogue. Choosing one replaces the picker with a compact selected
+complete catalogue. Search reads a sentence the same way ⌘K does, against
+each Flow's name, description and roles, and what they add up to — a Flow with
+two Agent roles brings another agent; one with an independent or reviewing role
+reviews the work — so *have another agent review the work* finds **Write and
+review** without knowing its name. Choosing one replaces the picker with a compact selected
 Flow summary and **Change**. The required inputs and role graph stay visible,
 with each role's runtime, model, effort and instruction choices in **Configure**.
 A role that names no model shows the model the agent's own configuration starts
@@ -2435,7 +2716,11 @@ fields for its later Start a Team action. **Completion and dry run** reveals
 as the completion sentence. **Start Team** stays in the footer. **New session**
 (⌘N) continues to start a solo session directly.
 
-Cost and warning notices stay visible before the role graph. **Details** holds
+Cost and warning notices stay visible before the role graph. **Who does what**
+lists each step as a row with its agent's picker (**Writes**, **Reviews**),
+above the drawing of how the steps follow one another, whose cards name each
+step's agent but do not change it: in a card below the fold the choice was not
+found (blind test round 19). **Details** holds
 optional review and handoff choices, the optional judge and attempt check,
 recorded target facts and the full dry-run report; required inputs stay outside
 that fold. Write and review has one fresh independent reviewer and a maximum of one,
@@ -2444,9 +2729,19 @@ two or three reviews. Its writer may edit and commit locally. An approve that st
 branch context to you; you decide whether to push the branch, open a pull
 request and merge it after checks, or drop it.
 
-When the reviewer's provider, or the writer's, cannot be read, **This will not
-run yet** asks once whether to treat the reviewer as independent of the
-writer, with a separate **Treat {role} as independent** control for each role. Answering checks the
+When the reviewer's provider, or the writer's, cannot be read, **One question
+before it starts** asks once, in the person's terms, naming both agents when
+it knows them: is Claude's model made by a different company than Codex's?
+Then why it matters
+(a model from the same company tends to miss the same things), and why it is
+asked at all when the two agents plainly come from different makers: an agent
+can run another company's model, and which one cannot be read. The answer,
+**Yes, a different company** (**{Role} uses another company's model** when
+several roles ask), answers the question as asked; its hover gives the rule.
+A note that follows names the role, never its key. The question names the
+other ways out: sign the agent in, or choose a different agent for the role in
+**Who does what**. It is a warning, not a failure, and Start Team waits for
+the answer. Answering checks the
 seats again and lets the Team start; the Run keeps the answer, so it is not
 asked again on a restart. A failed start refreshes its token and keeps these
 confirmations for a retry; changing the source or Seat choices asks again.
@@ -2714,9 +3009,10 @@ to 128 KiB and never read the working file. A Run that makes a committed answer
 instead of a pull request says so in its header and carries no earlier Run's
 pull-request link.
 
-The Team's Details rail keeps folded **Run** and **Seats** sections; **Toggle rail**
-puts them away and brings them back. Run shows state, Flow, progress and elapsed
-time, with less frequent facts in **Record details**. Progress counts a Flow
+The Team's Details rail opens **Run** and an occupied **Seats** section.
+**Toggle rail** puts them away and brings them back. Run shows state, Flow and
+progress, with elapsed time and less frequent facts in **Record details**.
+Choosing an earlier Run shows its recorded result and seats. Progress counts a Flow
 with a review loop the way its summary and the start dialog's **Review rounds,
 at most** do: one write and its review are one round, and the person's card
 after a review belongs to that round, so a Write and review Run reads **Round 1
@@ -2770,6 +3066,12 @@ continues keeps its questions and any saved answer as history; answering
 there cannot restart the earlier work. Preview and Start refuse another
 successor from that earlier Run, even when its successor has ended. Continue
 from the newer Run instead.
+
+**Compare runs** opens from a continuation in Team Details or the Run inspector.
+The two columns show the earlier Run and its successor. Changed inputs or seat
+overrides are marked, and recorded check results retain the command and checkout
+revision when available. Missing evidence is shown explicitly. Comparing two
+existing Runs starts no work.
 
 Standalone Run surfaces retain **Timeline** and **Flow** views. Their Flow
 view draws the frozen policy on the same canvas as the shape editor's graph.
@@ -2855,6 +3157,10 @@ button does. While the person holds the chat, the host refuses Lead sends,
 stops and queued delivery there, and removes the Lead's waiting messages.
 Hand back sends no message and releases every project copy of that chat’s hold; a newer take-over still wins.
 
+When the Lead automatically opens a chat on a named account, it checks that
+account's remaining allowance before creating the chat. A cached window that
+has already reset cannot by itself hold up the work.
+
 Lead is one ongoing conversation. Questions, explanations and clarifications receive ordinary replies; they do not require a plan. A simple task can run in one ordinary chat, using the desk's selected agent and saved session permissions. Lead can find, read, message and stop ordinary chats in its selected project. Their approvals remain with the person. Ordinary chats have their own session spend; the Lead allowance covers its replies and reviewed Flow runs. The limits popover explains that distinction.
 
 While an ordinary reply is in flight the composer offers Stop reply. A completed reply leaves no planning banner or invented goal. Formal reviewed work retains its plan and approval cards. A setup failure keeps the composer available and explains the needed change without Resume; a new message carries that failure back to Lead so it can adjust. Transient interruptions retain Resume. A delegated chat waiting for a provider reset remains working while the host tries at most two continues. Exhausted retries or a credit failure bring the existing structured ask: retry, move to an available agent, or stop. A chosen move retains the old chat and carries the original request and a bounded progress digest into the new one. Person-held chats stay untouched. Tracked ordinary chat state changes coalesce into a background check; results and decisions can return to the same Lead conversation, while unchanged work stays quiet.
@@ -2890,13 +3196,13 @@ host-owned thread, never a Session.
 
 The Lead page has the session's right rail, open until closed from its top-bar
 toggle and floating over the conversation where the window is too narrow. Its
-cards read the current goal back: **Goal**, **Plan** (each step as a checklist
+sections read the current goal back: **Goal**, **Plan** (each step as a checklist
 item, the running step active, with a Waiting for you or Needs you word while
 the plan or a question waits on the person), **Workers** (the roles the running
 step seats, in the plan card's words — Write, Review — never a runtime; before
 the run starts, every role the plan seats; while the goal waits or after it
 stops, no card, since the projection does not say which step it is on) and
-**Spend**. Before a goal, one Goal line says what the rail will hold and what
+**Spend**. **Work** brings items that need attention forward. Before a goal, one Goal line says what the rail will hold and what
 comes first: "Send a goal." or, with no folder open, "Open a folder, then send a
 goal." Spend says Up to the dollar cap before a
 goal, then the known total against it with Lead, Workers and Rounds facts;
@@ -3006,9 +3312,34 @@ continues with those instructions. A revised plan proposed in the refused-start
 turn is retained for approval before the Lead parks.
 Reads back off to 30 seconds, read once more, then wait for changes.
 
+A request that could not be made, or failed, waits under its own cause, and the
+notice is the host's sentence for it (`failure.detail`): no model key, a saved key
+this computer can't read, a keychain that did not release the key (unlock the
+computer and try again; Resume stays), a key the model service refused, a request it refused,
+a conversation too long, a model service error, a rate limit the Lead gave up on
+(with the wait the service asked for, when it named one), no connection, or no
+answer in time. Each sentence says what the try cost: nothing was sent or spent,
+or, for a model service error, a timeout or an interrupted request, the cost is
+unknown and its full estimate counts toward the spending limit. The
+three key causes offer **Open Lead settings** and no Resume, because Resume would
+fail the same way; a message or a Resume sent while the desk has no key it can
+read is refused at once, saying so. Every other cause keeps Resume. While a rate-limited
+request waits to be sent again, the live line reads **Waiting 20 seconds for the
+model service, then trying again**. The wake ledger shows Cost unknown only for a
+request whose cost is unknown; one that was never sent, or that the model service
+refused before running it, had no model turn and shows no cost. Nothing retries a
+failed request on its own: each further try is the person's Resume or message.
+
+The plan notice for a reviewer the desk can't confirm as independent says so in
+those words, and says to restart HarnessDesk after adding an agent: the Lead reads
+the desk's agents when it starts, and its instructions do not change while it runs.
+
 Settings › Lead always opens its enable control. Once enabled, its groups are Name,
 Provider key, Allowances, Permissions, Triggers and Memory. The chosen name saves immediately and changes
-no authority. The uncontrolled key input is emptied before its exclusive request,
+no authority. A stored key written under another protection, or one the keychain
+has refused on repeated tries, reads **Can't be read on this computer** on the Key
+row, with **Enter again…**, never Configured; a keychain that refused once is not
+called that. The uncontrolled key input is emptied before its exclusive request,
 including refusal; removing a key asks for confirmation. Changed authority groups
 have a trailing Save. Tightening applies immediately; widening creates a decision
 message and shows Waiting for your approval in the conversation with an Open
@@ -3021,6 +3352,13 @@ Reclaim branch. An explicit push card uses the reviewed result machinery. A
 hand-back limit is a Needs-you wait with a reason in the conversation. Only an
 active repair round says it is repairing; passive following says Following.
 An automatic goal retains its linked From origin line.
+
+The tracked PR shows its repository, branch and observed commit. Its check and
+review rows show evidence for that commit. Up to eight failed checks are named
+as soon as the host observes them, even if automatic repair is paused. View
+checks opens the PR’s checks. A matching repair shows its round and opens the
+responsible Team. A later outside push retires the old head’s evidence from
+this view. The repair brief also carries the failed names for the worker.
 
 An ended repair is judged against the current owned branch head. Green CI and
 matching reviewed evidence can offer its result again; otherwise one Needs-you
@@ -3052,6 +3390,12 @@ Settings › Lead › Memory says the Lead reads Core at the start of each conve
 
 A phone start uses the selected runtime’s saved new-session choices after validating them against the current adapter. Replies use the ordinary turn queue while an agent is busy. If creation succeeds but the first message cannot be confirmed, the response retains the session id and a warning; the phone opens that conversation with the draft instead of starting another session on retry.
 
+A write that waits on its approval is a proposal on both screens: the desk's
+row reads **Wants to edit hi.txt** (or *create*) with no line counts, and the
+phone's step says the same, its fold summary says *wants to change 1 file*,
+and neither shows the turn's changed-files card until the change has landed.
+After Allow it reads **Edited hi.txt** with its counts.
+
 Queued phone replies are acknowledged as waiting. If Stop or a failed turn pauses the queue, further phone replies refuse before enqueueing and keep their drafts, with an instruction to continue on the desk. Stop reports any replies still waiting. Model and profile selectors resolve before dependent saved choices and recommendations.
 
 
@@ -3061,9 +3405,71 @@ Details › Servers and an empty Browser pane offer the conversation agent’s r
 
 ### Saved project run command
 
-Project settings › Commands saves one run command on this computer, shared by the project’s worktrees. Details › Run command starts that saved command in the conversation’s checkout without an agent turn. Output appears in the existing terminal; Stop command retains the output, and Run again repeats it. Save never runs a command. The host runs saved text through its platform’s terminal shell, including the Windows command processor.
+Project settings › Commands saves one run command on this computer, shared by the project’s worktrees. While none is saved, `workspace/commands/read` also returns `suggestedRun`, read from the project's package.json and lockfile and never run; the empty Browser pane offers it. For a checkout with declared dependencies and no finished install (nothing in `node_modules` that a finished install leaves: its `.bin` folder, or `.package-lock.json`, `.modules.yaml` or `.yarn-state.yml`; nor a `.pnp.cjs`) it also returns `installFirst`, the same install `suggestedSetup` would offer, which the empty Browser pane runs before the run command on the one press. Details › Run command starts that saved command in the conversation’s checkout without an agent turn. Output appears in the existing terminal; Stop command retains the output, and Run again repeats it. Save never runs a command. The host runs saved text through its platform’s terminal shell, including the Windows command processor.
 
 
 ### Worktree setup
 
-Details › Worktree setup offers the project’s saved setup command for a new or existing worktree. Run setup is an explicit action: on an armed draft it makes the checkout now and runs in the sandboxed terminal before the first agent turn. Nothing runs on save or creation. With no command saved, Save setup command opens project settings › Commands. Setup uses the same host-selected command shell as Run, including on Windows. Setup output, Stop command and Run again use the existing terminal.
+Details › Worktree setup offers the project’s saved setup command for a new or existing worktree. Run setup is an explicit action: on an armed draft it makes the checkout now and runs in the sandboxed terminal before the first agent turn. Nothing runs on save or creation. With no command saved, the row says in one line what setup is for. Where the
+project's manifest and lockfiles imply one (`pnpm install`, `npm ci`, `yarn
+install`, `bun install`, `uv sync` and the like), **Use `npm ci`** saves it as
+the project's setup command, as project settings › Commands would, without
+running it, and leaves the saved run command alone; **Other…** opens that
+page. The host reads the project root only, follows a symlinked lockfile only
+while it stays inside the root, and offers a command only when the manifests
+agree: a `packageManager` field against another manager's lockfile, or two
+managers' lockfiles, earn none, and a `package.json` with no lockfile earns
+`npm install` only when it declares dependencies. With nothing implied, Save setup
+command opens it. Once saved, Run setup works on a worktree that already
+exists too, so one created without its packages can be set up on demand. Setup uses the same host-selected command shell as Run, including on Windows. Setup output, Stop command and Run again use the existing terminal.
+
+### Projects with several repositories
+
+A folder that holds several git repositories side by side, a `web` and an `api`
+say, can be one project. Nothing is guessed: the repositories are the ones the
+person says make up the project.
+
+- **The first time it opens.** A dialog says **N repositories found**, with a
+  row for each repository, its branch and a switch, all on. **Open project**
+  links the ones left on and **Not now** links none; both are answers, and
+  neither asks again. Escape or a click outside puts the question away without
+  answering, so the folder is asked about the next time it is opened, though
+  not again while it stays open. A folder that is itself a repository, or has
+  fewer than two inside it, is not asked about.
+- **In the sidebar.** A project that links more than one repository shows how
+  many in a chip after its name. The count is read from what was saved, so
+  listing the projects searches no folder.
+- **On the project page.** **Repositories** lists the linked ones in order,
+  each with its path, arrows to move it and **Remove**; a repository the folder
+  holds that is not linked is listed after them, marked **Not linked**, with
+  **Add**, and **Add repository…** chooses another folder, which is linked
+  without being opened as a workspace.
+  A folder that is not a git repository is refused with the reason. So is a
+  repository that holds the project's own folder, a home folder kept under
+  version control say, which would give every conversation all of it. A
+  project links at most 64.
+- **In Changes.** A conversation working in the project's own folder sees one
+  group for each linked repository, in that order: its name, branch, how many
+  files changed and how far it is from its upstream on the heading's own line,
+  and **Commit…** for that repository alone. A repository with nothing
+  changed starts folded, and so does every one past the eighth with changes.
+  What the conversation committed since it started is listed in the group of
+  the repository it works in, and in no other, because its start is a commit
+  of that repository alone. A conversation working in a worktree, or a Changes
+  view History pointed at one checkout, stays one list.
+- **Commit all…** sits above the groups. It asks for one message and commits
+  every repository that had changes when its dialog opened, one after another,
+  each as its own commit. A repository with files in conflict is not
+  committed, and neither is one with a merge, cherry-pick or revert waiting
+  for its commit, whatever files it lists: that commit has a message of its
+  own, which one shared message would replace, so it is left for the
+  repository's own **Commit…** and the reason says so. One that git refuses is
+  reported and the rest go on. The dialog then lists each as **Committed** or
+  **Not committed**. There is no undoing it from here: each commit is undone in
+  its own repository.
+- **In a conversation.** On agents that accept extra folders, a conversation
+  started or opened again in the project is given the linked repositories to
+  read and change, as well as its own folder. Removing a link takes it back the
+  next time the conversation is opened, and a folder the person added themselves
+  is left. An agent that takes no extra folders works in the project's own
+  folder, as it always did ([why](decisions.md#a-conversation-in-a-project-carries-its-linked-repositories-and-the-host-takes-back-only-what-it-gave--2026-12-08)).

@@ -48,6 +48,18 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(page.getByRole('menuitemradio', { name: /Gamma/ })).toBeVisible()
   })
 
+  test(`a ready desk leads with the folder and folds all but two offers in ${theme}`, async ({ page }) => {
+    await open(page, theme)
+    const choose = welcome(page).getByRole('button', { name: 'Choose folder…', exact: true })
+    await expect(choose).toHaveAttribute('data-variant', 'default')
+    const list = welcome(page).locator('[aria-label="Runtimes"]')
+    expect((await choose.boundingBox())!.y).toBeLessThan((await list.boundingBox())!.y)
+    await expect(welcome(page).getByRole('button', { name: /^Add (Beta|Gamma|Delta|Epsilon)$/ })).toHaveCount(2)
+    await expect(list).toContainText('2 more installed on this Mac')
+    await list.getByRole('button', { name: 'Show', exact: true }).click()
+    await expect(welcome(page).getByRole('button', { name: /^Add (Beta|Gamma|Delta|Epsilon)$/ })).toHaveCount(4)
+  })
+
   test(`an example fills the composer without sending, and the folder is one click in ${theme}`, async ({ page }) => {
     await open(page, theme)
     const text = page.locator('[data-slot="composer-text"]')
@@ -60,6 +72,21 @@ for (const theme of ['light', 'dark'] as const) {
     await picker.getByRole('button', { name: 'Open “storefront”', exact: true }).click()
     await expect(welcome(page)).toContainText('Working in storefront')
     await expect(text).toHaveValue('Find and fix a failing test')
+  })
+
+  test(`the new-worktree default keeps its words when the toolbar is crowded in ${theme}`, async ({ page }) => {
+    await open(page, theme, '&repo')
+    await welcome(page).getByRole('button', { name: 'Choose folder…', exact: true }).click()
+    await page.getByRole('dialog', { name: 'Choose a project folder' }).getByRole('button', { name: 'Open “storefront”', exact: true }).click()
+    // At this width the toolbar is short of room and the work-in track has to give some back.
+    await page.setViewportSize({ width: 1100, height: 900 })
+    const place = page.locator('[data-composer-track="work-in"] button').filter({ hasText: 'New worktree' })
+    await expect(place).toHaveAttribute('title', /^Starts in a fresh worktree.*each session gets its own\. To work in the folder itself, choose Local\.$/)
+    const clipped = (locator: typeof place) => locator.evaluate(button => [...button.querySelectorAll<HTMLElement>('[data-slot="text"]')].some(word => word.scrollWidth > word.clientWidth) || button.scrollWidth > button.clientWidth)
+    expect(await clipped(place)).toBe(false)
+    // The folder's name is the one that yields, as the toolbar's fold steps count it.
+    const folder = page.locator('[data-composer-track="work-in"] button').filter({ hasText: 'storefront' })
+    expect((await folder.boundingBox())!.width).toBeLessThan(80)
   })
 
   test(`a desk that has worked opens drafts on the plain pane in ${theme}`, async ({ page }) => {
@@ -128,7 +155,7 @@ for (const theme of ['light', 'dark'] as const) for (const width of [1280, 1600]
     await expect(page.locator('[data-left-projects-head] [data-left-group-text]')).toBeVisible()
     // A folder is named by its last part, said whole, with the whole path as
     // the row's title: never a path cut in its middle.
-    const folderRow = page.locator('[aria-label="Conversation facts"] [data-slot="summary-item"]')
+    const folderRow = page.locator('[aria-label="Workspace facts"] [data-slot="summary-item"]')
       .filter({ has: page.locator('dt', { hasText: /^Folder$/ }) })
     const folderFact = folderRow.locator('[data-slot="summary-value"]')
     await expect(folderFact).toBeVisible()

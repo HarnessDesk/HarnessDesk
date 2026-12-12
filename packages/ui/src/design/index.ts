@@ -95,7 +95,7 @@ export {
   type TextRole,
 } from './patterns/Settings'
 export { SettingsRowMenu } from './patterns/SettingsRowMenu'
-export { SidebarMenuState, type SidebarMenuStateProps } from './patterns/SidebarMenuState'
+export { ROW_STATE_TITLE, SidebarMenuState, type SidebarMenuStateProps } from './patterns/SidebarMenuState'
 export { MiddleTruncate } from './ui/key-value'
 export { Button, buttonVariants, buttonEdge } from './ui/button'
 export { Bar } from './ui/bar'
@@ -104,6 +104,7 @@ export {
   SidebarMenuAction, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem,
 } from './ui/sidebar'
 export { DisclosureChevron } from './ui/disclosure-chevron'
+export { DisclosureDivider } from './patterns/DisclosureDivider'
 export { Input } from './ui/input'
 export { Textarea } from './ui/textarea'
 export { Switch } from './ui/switch'
@@ -229,6 +230,7 @@ export {
 } from './patterns/CommandPalette'
 export * from './ui'
 export {
+  ChannelDayDivider,
   ChannelMessage,
   ChannelNotice,
   ChannelSignal,
@@ -237,6 +239,7 @@ export {
 } from './patterns/ChannelMessage'
 export { AgentCard, MemberName, CardBand, CardCrest, CardCrestBody, CardShell, type AgentCardAction, type AgentCardCaution, type AgentCardSubject } from './patterns/AgentCard'
 export * from './patterns/DockPanel'
+export { WorkToolTabBar } from './patterns/WorkToolTabBar'
 export { TerminalShellTabs, type TerminalShellTab } from './patterns/TerminalShellTabs'
 export { Checklist, ChecklistItem, type ChecklistState } from './patterns/Checklist'
 export { QrCode } from './patterns/QrCode'
@@ -249,6 +252,7 @@ export { FlowCanvas, FLOW_CANVAS_CARD_WIDTH, FLOW_CANVAS_RUN_CARD_HEIGHT, type F
 
 export { HeaderStatusGroup, HeaderStatusReading, useHeaderStatusGroup } from './patterns/HeaderStatusGroup'
 export { ComparisonNotice } from './patterns/ComparisonNotice'
+export { DecisionCard, DecisionCardContent } from './patterns/DecisionCard'
 export { ComparisonDecision } from './patterns/ComparisonDecision'
 export { ComparisonSummary } from './patterns/ComparisonSummary'
 
@@ -265,7 +269,7 @@ export { LeftColumnSettings, LeftColumnBulkBar, LeftColumn, LeftColumnBody, Left
 
 export type { LeftColumnMenu } from './patterns/LeftColumn'
 
-export { LeftColumnSeats, LeftColumnList, LeftColumnRename, LeftColumnNavigation, LeftColumnProjectsHead, LeftColumnListOptions, LeftColumnEmpty } from './patterns/LeftColumn'
+export { LeftColumnSeats, LeftColumnList, LeftColumnRename, LeftColumnNavigation, LeftColumnSectionHead, LeftColumnProjectsHead, LeftColumnListOptions, LeftColumnEmpty } from './patterns/LeftColumn'
 import './ui/popup.css'
 export { MenuPresentation, MenuRowContent, MenuListboxOption, menuRowAttributes, useMenuPresentation, type MenuRowData, type MenuIcons } from './ui/menu-row'
 
@@ -291,7 +295,7 @@ export { PageOptions, type PageOption } from './patterns/PageOptions'
 export { PictureChoices, AccentChoices, RingChoices } from './patterns/SettingsChoices'
 export { RadioGroup, RadioGroupItem } from './ui/radio-group'
 
-export { DashboardOverviewStats, DashboardBands, DashboardColumns, DashboardAccounts, DashboardAccountHead, DashboardAccountBody, DashboardAccountFoot, DashboardFigure, DashboardLanes, DashboardReadingNote, DashboardFact, DashboardMoney, DashboardTable, DashboardPlanName, DashboardPlanReading, DashboardAgentReading, DashboardStats, DashboardBurn, DashboardAccountActivity, type DashboardBand } from './patterns/DashboardBands'
+export { DashboardOverviewStats, DashboardBands, DashboardColumns, DashboardAccounts, DashboardAccountHead, DashboardAccountBody, DashboardAccountFoot, DashboardFigure, DashboardLanes, DashboardReadingNote, DashboardFact, DashboardMoney, DashboardTable, DashboardProjectName, DashboardProjectTokens, DashboardPlanName, DashboardPlanReading, DashboardAgentReading, DashboardStats, DashboardBurn, DashboardAccountActivity, type DashboardBand } from './patterns/DashboardBands'
 export { PageRecords, PageRecordViews, type RecordColumn, type PageRecord, type RecordGroup } from './patterns/PageRecords'
 export { TeamsBoard, TeamsBoardColumn, TeamsBoardCard, TeamsBoardToolbar, TeamsBoardWrapped } from './patterns/TeamsBoard'
 export { AgentCatalogue, AgentCatalogueCard, AgentCatalogueSources, type AgentCatalogueCardProps } from './patterns/AgentCatalogue'
@@ -299,7 +303,7 @@ export { BoardCard as CompactBoardCard, BoardCardGrid as CompactBoardCardGrid } 
 export { LibraryMatrix, type LibraryMatrixColumn, type LibraryMatrixCell, type LibraryMatrixRow, type LibraryMatrixFooter } from './patterns/LibraryMatrix'
 export { SignInRail } from './patterns/SignInRail'
 
-export { LeftColumnExplorerHead, LeftColumnExplorerFoot } from './patterns/LeftColumn'
+export { LeftColumnLayout, LeftColumnExplorerHead, LeftColumnExplorerFoot } from './patterns/LeftColumn'
 
 export { SelectionAction } from './patterns/SelectionAction'
 

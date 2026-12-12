@@ -13,6 +13,21 @@ final class CoreTests: XCTestCase {
         XCTAssertThrowsError(try Request.parse(String(repeating: " ", count: 100_001)))
     }
 
+    func testAOneLineRequestIsReadWithoutWaitingForMoreInput() throws {
+        var fds: [Int32] = [0, 0]
+        XCTAssertEqual(pipe(&fds), 0)
+        defer { close(fds[0]) }
+        let line = Data(#"{"protocolVersion":1,"id":"1","operation":"permissions"}"#.utf8 + [10])
+        line.withUnsafeBytes { _ = write(fds[1], $0.baseAddress, line.count) }
+        // The writer stays open: the request must come through on its own, as it does from the host.
+        let reader = BoundedLines(read: { readAvailable(fds[0]) })
+        let started = Date()
+        XCTAssertEqual(try reader.next(), #"{"protocolVersion":1,"id":"1","operation":"permissions"}"#)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 1)
+        close(fds[1])
+        XCTAssertNil(try reader.next())
+    }
+
     func testOversizedStdinLineIsDiscardedBeforeParsingAndNextRequestSurvives() throws {
         var chunks = [Data(repeating: 65, count: 100_001), Data("\n{\"ok\":true}\n".utf8)]
         let reader = BoundedLines(read: { chunks.isEmpty ? nil : chunks.removeFirst() })

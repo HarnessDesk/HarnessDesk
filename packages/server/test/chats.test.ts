@@ -2,9 +2,10 @@ import assert from 'node:assert/strict'
 import { mkdir, readdir, realpath, stat, symlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
-import { parseClientMessage, runtimeId, sessionId, type AgentRuntime } from '@harnessdesk/protocol'
+import { HOST_APPROVALS_FOLDERS_SNAPSHOT_PREFERENCE, parseClientMessage, runtimeId, sessionId, type AgentRuntime } from '@harnessdesk/protocol'
 import { dispatch, type HostContext } from '../src/methods/index.js'
 import { StateStore } from '../src/state.js'
+import { readWorkspaceFolder } from '../src/workspace.js'
 import { tempDir } from './scratch.js'
 
 const setup = async () => {
@@ -27,7 +28,7 @@ const setup = async () => {
   } as unknown as HostContext
   Object.assign(ctx, { workspaces: {
     open: async (path: string) => { await state.touchWorkspace({ path, name: path, lastOpenedAt: Date.now() }); return { path } },
-    gitStatus: async () => null, repoOf: async () => null, topLevel: async () => null, realPath: async (path: string) => path,
+    readFolder: readWorkspaceFolder, forgetBoardRoots: () => {}, gitStatus: async () => null, repoOf: async () => null, topLevel: async () => null, realPath: async (path: string) => path,
   } as unknown as HostContext['workspaces'] })
   return { root, state, ctx, created, runtime }
 }
@@ -94,6 +95,26 @@ test('only folders allocated by the host become chat roots, including after a re
   assert.deepEqual((await dispatch({ ...ctx, state: restarted }, 'app/state/get', {}))['chatsFolderRoots'], [...new Set([created[0]!, await realpath(created[0]!)])])
   await assert.rejects(dispatch(ctx, 'app/state/set', { patch: { managedChatFolders: [folder] } }), /maintained by the host/)
   await assert.rejects(dispatch(ctx, 'app/state/set', { patch: { chatsFolderRootsSnapshot: {} } }), /maintained by the host/)
+})
+
+test('the preferences a window reads on connect carry the Approvals list with its version, which only the host writes', async () => {
+  const { root, ctx } = await setup()
+  const project = join(root, 'project')
+  await mkdir(project, { recursive: true })
+  await dispatch(ctx, 'workspace/open', { path: project })
+  const saved = (await dispatch(ctx, 'workspace/recent', {}))[0]!.path
+  const remembered = await dispatch(ctx, 'app/approvals/remember', { path: saved, allow: true })
+  const read = (await dispatch(ctx, 'app/state/get', {}))[HOST_APPROVALS_FOLDERS_SNAPSHOT_PREFERENCE]
+  assert.deepEqual(read, remembered)
+  assert.deepEqual(remembered.folders, [saved])
+  assert.equal(typeof remembered.epoch, 'string')
+  // A restarted host numbers the list afresh under an epoch of its own.
+  const restarted = new StateStore(join(root, 'state.json'))
+  await restarted.load()
+  const after = (await dispatch({ ...ctx, state: restarted }, 'app/state/get', {}))[HOST_APPROVALS_FOLDERS_SNAPSHOT_PREFERENCE] as typeof remembered
+  assert.notEqual(after.epoch, remembered.epoch)
+  assert.deepEqual(after.folders, [saved])
+  await assert.rejects(dispatch(ctx, 'app/state/set', { patch: { [HOST_APPROVALS_FOLDERS_SNAPSHOT_PREFERENCE]: {} } }), /maintained by the host/)
 })
 
 test('refuses chats locations containing known projects, including aliases, without changing the setting', async () => {

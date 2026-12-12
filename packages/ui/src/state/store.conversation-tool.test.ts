@@ -131,7 +131,8 @@ it('reload restores an expanded prior file pane while keeping the rail changed d
   original.swapWorkPane()
   const prior = intent(original), subject = original.workSubject()!
   const selected = dockViews(original.getSnapshot().workbench.right).find(one => one.view.kind === 'file' && one.view.path === '/repo/second.ts')!
-  expect(prior).toEqual({ tool: 'files', mode: 'file', open: true, railOpen: false, expanded: true })
+  expect(prior).toEqual({ tool: 'files', mode: 'file', open: true, railOpen: false, expanded: true,
+    tabs: [{ mode: 'file', mount: selected.id }] })
   original.setWindowMode('editor')
   original.toggleWorkRail()
   original.openFile('/repo/first.ts')

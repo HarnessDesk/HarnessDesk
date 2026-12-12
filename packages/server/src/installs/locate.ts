@@ -1,11 +1,13 @@
 import { existsSync, realpathSync } from 'node:fs'
+import { readdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { delimiter, isAbsolute, join, sep, win32 } from 'node:path'
+import { basename, delimiter, isAbsolute, join, sep, win32 } from 'node:path'
 
 import { versionIn } from '@harnessdesk/adapter-acp'
 
 import { parseSemver } from '../updates.js'
 import { readChannel, updateCommandFor, type InstallChannel, type UpdateKnowledge } from './channels.js'
+import { isUnifiedGrokVersion } from './known-agents.js'
 import { runForOutput } from './run.js'
 
 /**
@@ -28,8 +30,11 @@ import { runForOutput } from './run.js'
 export interface InstallSpec {
   /** Names the CLI answers to on PATH; the first is canonical. */
   readonly commands: readonly string[]
+  readonly unifiedAlias?: string
   /** Places to look beyond PATH; `~` is the home. */
   readonly paths?: readonly string[]
+  /** Each release directory contains a copy of the canonical command. */
+  readonly versionDirectory?: string
   readonly versionArgs?: readonly string[]
   /** The oldest version that can do the job; older copies are listed but not chosen. */
   readonly minVersion?: string
@@ -74,14 +79,14 @@ export interface LocateOptions {
   readonly timeoutMs?: number
 }
 
-const printedVersion = (timeoutMs: number) => async (path: string, args: readonly string[]) => {
+const printedVersion = (timeoutMs: number, requireSuccess: boolean) => async (path: string, args: readonly string[]) => {
   const result = await runForOutput(path, args, { timeoutMs, maxBytes: 64 * 1024 })
-  if (result.timedOut) return null
+  if (result.timedOut || (requireSuccess && !result.ok)) return null
   const line = `${result.stdout}\n${result.stderr}`.split('\n').find((one) => /\d+\.\d+/.test(one))
   return line?.trim() ?? null
 }
 
-const realpathOrSelf = (path: string): string => {
+export const realpathOrSelf = (path: string): string => {
   try {
     return realpathSync(path)
   } catch {
@@ -118,7 +123,7 @@ export const candidatePaths = (spec: InstallSpec, options: LocateOptions = {}): 
     out.push(path)
   }
   for (const dir of dirs) {
-    for (const command of spec.commands) {
+    for (const command of [...spec.commands, ...(spec.unifiedAlias ? [spec.unifiedAlias] : [])]) {
       for (const name of executableNames(command, platform)) add(join(dir, name))
     }
   }
@@ -134,15 +139,10 @@ export const candidatePaths = (spec: InstallSpec, options: LocateOptions = {}): 
  * named. A printed line with no triple is otherwise kept whole, capped so a
  * paragraph cannot pose as a version.
  */
-const versionOf = (printed: string | null, managedPath: string | null, managedDir: string | undefined): string | null => {
+const versionOf = (printed: string | null, managedVersion: string | undefined): string | null => {
   const read = versionIn(printed)
   if (read && /\d+\.\d+\.\d+/.test(read)) return read
-  if (managedPath && managedDir) {
-    const inside = managedPath.slice(managedDir.length + 1).split(sep)
-    const folder = inside[1]
-    if (folder && /\d+\.\d+/.test(folder)) return folder
-  }
-  return read ? read.slice(0, 40) : null
+  return managedVersion ?? (read ? read.slice(0, 40) : null)
 }
 
 /** Version triples compare; anything unparseable sorts last. Newest first. */
@@ -173,7 +173,7 @@ export const findInstalls = async (
 ): Promise<readonly FoundInstall[]> => {
   const exists = options.exists ?? existsSync
   const realpath = options.realpath ?? realpathOrSelf
-  const probe = options.probe ?? printedVersion(options.timeoutMs ?? 10_000)
+  const probe = options.probe ?? printedVersion(options.timeoutMs ?? 10_000, Boolean(spec.unifiedAlias))
   const home = options.home ?? homedir()
   const env = options.env ?? process.env
   // Normalised on both sides: a PATH entry written with a trailing slash is
@@ -185,37 +185,67 @@ export const findInstalls = async (
       .filter((dir) => dir.length > 0)
       .map(normalizeDir),
   )
-  const candidates = candidatePaths(spec, options).filter(exists)
-  const byReal = new Map<string, string>()
-  for (const path of candidates) {
-    const real = realpath(path)
-    if (!byReal.has(real)) byReal.set(real, path)
-  }
-  const found = await Promise.all(
-    [...byReal.entries()].map(async ([realPath, path]): Promise<FoundInstall> => {
-      const printed = await probe(path, spec.versionArgs ?? ['--version'])
-      const reading = readChannel(path, {
-        home,
-        ...(options.managedDir ? { managedDir: options.managedDir } : {}),
-        ...(options.platform ? { platform: options.platform } : {}),
-        realpath: () => realPath,
-      })
-      return {
-        path,
-        realPath,
-        version: versionOf(printed, reading.channel === 'harnessdesk' ? path : null, options.managedDir),
-        channel: reading.channel,
-        packageName: reading.packageName,
-        managed: reading.channel === 'harnessdesk',
-        onPath: pathDirs.has(normalizeDir(path.slice(0, path.lastIndexOf(sep)))),
-        updateCommand: updateCommandFor(reading, spec.publish ?? {}),
+  const candidates = [...candidatePaths(spec, options)]
+  const command = spec.commands[0]
+  if (spec.versionDirectory && command) {
+    const root = expandHome(spec.versionDirectory, home)
+    const releases = await readdir(root, { withFileTypes: true }).catch(() => [])
+    for (const release of releases) {
+      if (release.isDirectory() && /^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/.test(release.name)) {
+        candidates.push(join(root, release.name, command))
       }
-    }),
-  )
+    }
+  }
+  const isAlias = (path: string) => basename(path).replace(/\.(?:exe|cmd)$/i, '') === spec.unifiedAlias
+  const byReal = new Map<string, string>()
+  for (const path of candidates.filter(exists)) {
+    const real = realpath(path)
+    const previous = byReal.get(real)
+    if (!previous || (isAlias(previous) && !isAlias(path))) byReal.set(real, path)
+  }
+  const probeCopy = async ([realPath, path]: [string, string]): Promise<FoundInstall> => {
+    const alias = isAlias(path)
+    // Grok's older CLI uses `version`. The unified binary advertises its build with --version.
+    const printed = spec.unifiedAlias
+      ? await probe(path, ['--version']) ?? (spec.versionArgs && !alias ? await probe(path, spec.versionArgs) : null)
+      : await probe(path, spec.versionArgs ?? ['--version'])
+    const version = versionOf(printed, undefined)
+    const unified = spec.unifiedAlias && isUnifiedGrokVersion(printed)
+    const reading = readChannel(path, {
+      home,
+      ...(options.managedDir ? { managedDir: options.managedDir } : {}),
+      ...(options.platform ? { platform: options.platform } : {}),
+      realpath: () => realPath,
+    })
+    return {
+      path,
+      realPath,
+      version: unified && version ? `${version} [unified]` : alias ? null : versionOf(printed, reading.managedVersion),
+      channel: reading.channel,
+      packageName: reading.packageName,
+      managed: reading.channel === 'harnessdesk',
+      onPath: pathDirs.has(normalizeDir(path.slice(0, path.lastIndexOf(sep)))),
+      updateCommand: updateCommandFor(reading, spec.publish ?? {}),
+    }
+  }
+  // A vendor can leave many releases installed. Limit how many CLI processes start together.
+  const copies = [...byReal.entries()]
+  const found: FoundInstall[] = []
+  const batchSize = 8
+  for (let start = 0; start < copies.length; start += batchSize) {
+    found.push(...await Promise.all(copies.slice(start, start + batchSize).map(probeCopy)))
+  }
+  // Unified builds supersede legacy builds under either name. Within a
+  // generation the agent's own command takes precedence over its alias.
+  const generationOrder = (a: FoundInstall, b: FoundInstall): number => {
+    if (!spec.unifiedAlias) return 0
+    return Number(isUnifiedGrokVersion(b.version)) - Number(isUnifiedGrokVersion(a.version)) ||
+      Number(isAlias(a.path)) - Number(isAlias(b.path))
+  }
   // Stable: equal versions keep candidate order, so PATH wins between equals.
   return found
     .map((copy, index) => ({ copy, index }))
-    .sort((a, b) => compareVersionsDesc(a.copy.version, b.copy.version) || a.index - b.index)
+    .sort((a, b) => generationOrder(a.copy, b.copy) || compareVersionsDesc(a.copy.version, b.copy.version) || a.index - b.index)
     .map(({ copy }) => copy)
 }
 

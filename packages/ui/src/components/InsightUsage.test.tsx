@@ -544,3 +544,35 @@ it('names the current project and range when no Team usage was recorded in eithe
   await act(async () => root.render(<StoreProvider store={store}><InsightUsage root={null} runtime={null} view="goal" onGoal={() => {}} report={empty} /></StoreProvider>))
   expect(container.textContent).toBe('Open a project to see its Team usage.')
 })
+
+it('shows a project total without a cost column when the named rows have no cost', async () => {
+  const base = report()
+  const group = base.breakdowns[0]!
+  const shown = { ...base, breakdowns: [{ ...group,
+    rows: group.rows.map(row => ({ ...row, amounts: { ...row.amounts, usd: metric(null) } })),
+  }] }
+  const snapshot = emptySnapshot()
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
+  await act(async () => root.render(<StoreProvider store={store}><InsightUsage root="/repo" runtime={null}
+    view="goal" onGoal={() => {}} report={shown} showSummary /></StoreProvider>))
+  expect(container.querySelector('[data-slot="stat-row"]')?.textContent).toContain('Recorded cost$2.00')
+  expect([...container.querySelectorAll('th')].map(cell => cell.textContent)).not.toContain('Cost')
+  expect(container.querySelectorAll('[data-slot="stat"]')).toHaveLength(1)
+})
+
+it('totals the named rows and preserves partial, estimated and recorded zero amounts', async () => {
+  const base = report()
+  const group = base.breakdowns[0]!
+  const known = { ...group.rows[0]!, amounts: { ...base.totals, usd: { ...metric(1), basis: 'listPrice' as const, quality: 'estimate' as const } } }
+  const unknown = { ...known, key: 'other', amounts: { ...base.totals, usd: metric(null) } }
+  const shown = { ...base, breakdowns: [{ ...group, rows: [known, unknown],
+    unattributed: { ...group.unattributed, usd: metric(0) },
+  }] }
+  const snapshot = emptySnapshot()
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
+  await act(async () => root.render(<StoreProvider store={store}><InsightUsage root="/repo" runtime={null}
+    view="goal" onGoal={() => {}} report={shown} showSummary /></StoreProvider>))
+  expect([...container.querySelectorAll('[data-slot="stat"]')].map(stat => stat.textContent)).toEqual([
+    'Recorded cost$2.00Vendor-metered cost', 'Attributed$1.00List-price estimate · Known subtotal', 'Unattributed$0.00No matching historical Seat · Vendor-metered cost',
+  ])
+})

@@ -23,7 +23,7 @@ export interface LeadPresencePorts {
   readonly waiting: () => readonly { readonly id: string; readonly title: string; readonly position: number }[]
   readonly revision: () => number
   /** The thread's messages, for the asks among them: a reply's `ask`, or the options of a report from an automatic wake. */
-  readonly messages: () => readonly { readonly id: string; readonly role: string; readonly text: string; readonly ask?: LeadAsk; readonly proactive?: LeadProactive; readonly source?: 'person' | 'automatic' | 'schedule'; readonly wake?: unknown }[]
+  readonly messages: () => readonly { readonly id: string; readonly role: string; readonly text: string; readonly ask?: LeadAsk; readonly proactive?: LeadProactive; readonly source?: 'person' | 'automatic' | 'schedule'; readonly wake?: unknown; readonly at?: number }[]
   /** The desk's own Teams and chats, as the desk summary reads them: the ones that need the person, and the newest. */
   readonly desk?: () => Promise<LeadDeskSummary | null>
   /** A chat whose latest retained or live turn was stopped; unknown is false. */
@@ -439,7 +439,9 @@ export class LeadPresenceStore {
       const answered = record.answer !== undefined, expired = !answered && record.expiresAt !== undefined && record.expiresAt <= now
       const replacedBy = this.#replacedBy(message.id, record, now)
       out.push({ id: message.id, status: answered ? 'answered' : expired || replacedBy ? 'expired' : 'open', ...(record.expiresAt === undefined ? {} : { expiresAt: record.expiresAt }),
-        ...(record.answer ? { answer: record.answer } : {}), ...(replacedBy ? { replacedBy } : {}) })
+        ...(record.answer ? { answer: record.answer } : {}), ...(replacedBy ? { replacedBy } : {}),
+        // When it was asked (the message's own time) and when this desk first recorded it; each only when known.
+        ...(message.at === undefined ? {} : { askedAt: message.at }), ...(Number.isSafeInteger(record.seenAt) && record.seenAt >= 0 ? { seenAt: record.seenAt } : {}) })
     }
     return out.slice(-LEAD_PRESENCE_LIMITS.asks)
   }

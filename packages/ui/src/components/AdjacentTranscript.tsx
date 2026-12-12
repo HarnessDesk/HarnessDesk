@@ -3,7 +3,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEv
 import { ConversationShell, ConversationThread, ReadingMeasure, Separator, Text } from '../design'
 import { loopbackUrl } from '../lib/loopback-url'
 import { fileLink } from '../lib/file-link'
-import { useStore } from '../state/context'
+import { useSnapshot, useStore } from '../state/context'
+import { activeLineage, ConversationHistory } from './ConversationHistory'
 import { ItemView, ReadOnlyTranscript } from './Items'
 
 /** The shared transcript items, without the conversation's composer or controls. */
@@ -12,6 +13,7 @@ export const AdjacentTranscript = ({ session }: { session: Session }) => {
   const scroll = useRef<HTMLDivElement>(null), content = useRef<HTMLDivElement>(null)
   const [pinned, setPinned] = useState(true)
   const identity = sessionKey(session.runtime, session.id)
+  const lineage = activeLineage(useSnapshot().conversationLineages?.get(identity), session)
   const previousIdentity = useRef(identity)
   const onScroll = useCallback(() => {
     const element = scroll.current
@@ -64,7 +66,8 @@ export const AdjacentTranscript = ({ session }: { session: Session }) => {
   }
   return <ReadOnlyTranscript>
     <ConversationShell><ConversationThread ref={scroll} data-transcript="" aria-label="Read-only transcript" onScroll={onScroll} onClick={fileClick} onAuxClick={fileClick}>
-      <div ref={content}>
+      <div key={identity} ref={content}>
+      {lineage && <ConversationHistory lineage={lineage} onRevealEarlier={() => setPinned(false)} />}
       {session.historyPending && <ReadingMeasure><Text as="div" role="prose" ink="secondary">Recent activity is still being saved.</Text></ReadingMeasure>}
       {session.turns.map((turn, index) => <div key={turn.id}>
         {index > 0 && <Separator />}

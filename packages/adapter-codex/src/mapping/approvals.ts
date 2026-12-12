@@ -42,9 +42,16 @@ const DEFAULT_COMMAND_DECISIONS: readonly CommandDecision[] = [
   'decline',
 ]
 
+/**
+ * A decision as a card reads it. `grant` types only Codex's session choices (`session-tool`), which a phone may offer;
+ * the lasting ones (an exec-policy prefix Codex chooses, a host allow) stay untyped, as the desk's card has always read
+ * them, and a phone never offers them.
+ */
+type Described = { label: string; description?: string; intent: ApprovalOption['intent']; grant?: ApprovalOption['grant'] }
+
 const describeCommandDecision = (
   decision: CommandDecision,
-): { label: string; description?: string; intent: ApprovalOption['intent'] } => {
+): Described => {
   if (typeof decision === 'object') {
     if ('acceptWithExecpolicyAmendment' in decision) {
       return {
@@ -67,6 +74,7 @@ const describeCommandDecision = (
         label: 'Allow for this session',
         description: 'Runs without asking again until this session ends.',
         intent: 'approveAlways',
+        grant: 'session-tool',
       }
     case 'decline':
       return { label: 'Deny', intent: 'deny' }
@@ -77,7 +85,7 @@ const describeCommandDecision = (
 
 const describeFileDecision = (
   decision: FileDecision,
-): { label: string; description?: string; intent: ApprovalOption['intent'] } => {
+): Described => {
   switch (decision) {
     case 'accept':
       return { label: 'Apply', intent: 'approve' }
@@ -85,6 +93,7 @@ const describeFileDecision = (
       return {
         label: 'Apply and allow for this session',
         intent: 'approveAlways',
+        grant: 'session-tool',
       }
     case 'decline':
       return { label: 'Reject', intent: 'deny' }
@@ -95,7 +104,7 @@ const describeFileDecision = (
 
 const buildOptions = <T>(
   decisions: readonly T[],
-  describe: (decision: T) => { label: string; description?: string; intent: ApprovalOption['intent'] },
+  describe: (decision: T) => Described,
 ): { options: ApprovalOption[]; raw: Map<string, unknown> } => {
   const options: ApprovalOption[] = []
   const raw = new Map<string, unknown>()
@@ -107,6 +116,7 @@ const buildOptions = <T>(
       label: described.label,
       ...(described.description ? { description: described.description } : {}),
       intent: described.intent,
+      ...(described.grant ? { grant: described.grant } : {}),
     })
     raw.set(id, decision)
   })

@@ -1,9 +1,9 @@
-import { useEffect, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 
 import { runtimeId, type RuntimeId, type RuntimeInfo } from '@harnessdesk/protocol'
 
 import { handOverToComposer } from '../lib/compose'
-import { useInstalledAgents } from '../lib/first-run'
+import { addInstalledTitle, useInstalledAgents, type InstalledOffer } from '../lib/first-run'
 import { isBlocking, readinessOfRuntime, type Readiness } from '../lib/readiness'
 import { useShell } from '../panels/views'
 import { useRuntime, useSnapshot, useStore } from '../state/context'
@@ -22,12 +22,22 @@ export const WELCOME_PITCH = 'Give a coding agent a task in a folder of yours, a
 /** Three first tasks that work in any folder, so the first send needs no idea of its own. */
 export const WELCOME_EXAMPLES = ['Explain this project', 'Find and fix a failing test', 'Add a README'] as const
 
+/**
+ * How many not-yet-added programs a ready desk shows before the rest fold
+ * behind one row. With a runtime that can already take the task, the list is
+ * a side door, and a Mac with eight agent programs installed pushed the
+ * folder — the one choice left before a first send — under the fold (blind
+ * test round 9, tester B's goal P2).
+ */
+export const WELCOME_OFFERS_SHOWN = 2
+
 /** An offer is not a runtime yet: its face is drawn from its key and name, as the Add a runtime page draws one. */
-const OfferFace = ({ id, name }: { id: string; name: string }) => (
-  <IconTile shape="face" tint={runtimeTint({ id: runtimeId(id), presentation: { name } })}>
-    <RuntimeMark runtime={{ id, presentation: { name } }} size={16} />
+const OfferFace = ({ offer }: { offer: InstalledOffer }) => {
+  const runtime = { id: runtimeId(offer.key), presentation: offer }
+  return <IconTile shape="face" tint={runtimeTint(runtime)}>
+    <RuntimeMark runtime={runtime} size={16} />
   </IconTile>
-)
+}
 
 const sentence = (parts: readonly string[]): string => {
   const joined = parts.join(', or ')
@@ -65,7 +75,7 @@ export const FirstRunWelcome = ({
   // Sign-in state per runtime comes from the same read the settings page
   // uses; without it every account-bearing runtime would look unchecked.
   useEffect(() => {
-    void store.loadAccounts()
+    void store.loadAccounts({ background: true })
   }, [store])
 
   const states = new Map<RuntimeId, Readiness>(
@@ -106,6 +116,22 @@ export const FirstRunWelcome = ({
   const folderPath = snapshot.workspace?.path ?? null
   const folder = folderPath ? folderPath.split('/').filter(Boolean).pop() ?? folderPath : null
 
+  // Rows keep the place they first had while the card is open: an Add turns
+  // an offer into a runtime and reshuffles both lists, and the next click must
+  // land on the row the person was looking at. Sorted once, as rows appear.
+  const slots = useRef<string[]>([])
+  const rows: Map<string, { readonly key: string; readonly kind: 'runtime'; readonly info: RuntimeInfo } | { readonly key: string; readonly kind: 'offer'; readonly offer: InstalledOffer }> = new Map()
+  for (const info of snapshot.runtimes) rows.set(info.id, { key: info.id, kind: 'runtime', info })
+  for (const offer of installed.offers) if (!rows.has(offer.key)) rows.set(offer.key, { key: offer.key, kind: 'offer', offer })
+  for (const key of rows.keys()) if (!slots.current.includes(key)) slots.current.push(key)
+  const orderedRows = slots.current.flatMap(key => rows.get(key) ?? [])
+  // A desk that cannot take the task yet needs every offer in view, since one
+  // of them is how it gets ready. A ready one shows a few and folds the rest.
+  const [allOffers, setAllOffers] = useState(false)
+  const offerKeys = orderedRows.flatMap(row => row.kind === 'offer' ? [row.key] : [])
+  const foldedOffers = ready && !allOffers ? offerKeys.slice(WELCOME_OFFERS_SHOWN) : []
+  const shownRows = orderedRows.filter(row => !foldedOffers.includes(row.key))
+
   // With nothing ready yet, the one line under the list names the moves that would make it so.
   const moves = [
     ...snapshot.runtimes.filter(info => states.get(info.id) === 'signin').map(info => `sign in to ${info.presentation.name}`),
@@ -119,36 +145,49 @@ export const FirstRunWelcome = ({
           <Text as="h2" role="page">Welcome to HarnessDesk</Text>
           <Text as="p" role="prose" align="center">{WELCOME_PITCH}</Text>
         </ConversationEmptySection>
+        {/* The folder comes first and is the page's one primary action: with a
+            runtime ready it is the only choice left before a first send. */}
+        {ready && (folder ? (
+          <Text as="p" role="meta" align="center">
+            Working in <Text as="span" role="row">{folder}</Text>{' · '}
+            <Button type="button" variant="link" size="inline-link" onClick={chooseFolder}>Change</Button>
+          </Text>
+        ) : (
+          <Button type="button" variant="default" onClick={chooseFolder}><FolderIcon />Choose folder…</Button>
+        ))}
         <ConversationEmptySection align="start">
           <Rows aria-label="Runtimes">
-            {snapshot.runtimes.map(info => {
+            {shownRows.map(row => row.kind === 'runtime' ? (() => {
+              const info = row.info
               const state = states.get(info.id) ?? 'unknown'
               return (
-                <Row key={info.id} face={<RuntimeFace runtime={info} />} title={info.presentation.name}
-                  titleChip={<Chip state={state} size="sm" />} desc={descOf(info, state)} control={controlOf(info, state)} />
+                <Row key={`runtime:${row.key}`} face={<RuntimeFace runtime={info} />} title={info.presentation.name}
+                  titleChip={<>
+                    {info.presentation.alias && <Chip tone="neutral" size="sm" title={`Also known as ${info.presentation.alias}`}>{info.presentation.alias}</Chip>}
+                    <Chip state={state} size="sm" />
+                  </>} desc={descOf(info, state)} control={controlOf(info, state)} />
               )
-            })}
-            {installed.offers.map(offer => (
-              <Row key={`offer:${offer.key}`} face={<OfferFace id={offer.key} name={offer.name} />} title={offer.name} desc="Installed on this Mac."
-                control={(
-                  <Button type="button" size="sm" variant={ready ? 'secondary' : 'default'} aria-label={`Add ${offer.name}`}
-                    disabled={installed.busy !== null} onClick={() => void installed.add(offer.key)}>
-                    {installed.busy === offer.key ? 'Adding…' : ready ? 'Add' : 'Add and use'}
-                  </Button>
-                )} />
-            ))}
+            })() : (() => {
+              const offer = row.offer
+              return (
+                <Row key={`offer:${row.key}`} face={<OfferFace offer={offer} />} title={offer.name} desc="Installed on this Mac."
+                  titleChip={offer.alias ? <Chip tone="neutral" size="sm" title={`Also known as ${offer.alias}`}>{offer.alias}</Chip> : undefined}
+                  control={(
+                    <Button type="button" size="sm" variant={ready ? 'secondary' : 'default'} aria-label={`Add ${offer.name}`} title={addInstalledTitle(offer.name)}
+                      disabled={installed.busy !== null} onClick={() => void installed.add(offer.key)}>
+                      {installed.busy === offer.key ? 'Adding…' : ready ? 'Add' : 'Add and use'}
+                    </Button>
+                  )} />
+              )
+            })())}
+            {foldedOffers.length > 0 && (
+              <Row title={`${foldedOffers.length} more installed on this Mac`}
+                control={<Button type="button" size="sm" variant="ghost" onClick={() => setAllOffers(true)}>Show</Button>} />
+            )}
           </Rows>
         </ConversationEmptySection>
         {ready ? (
           <>
-            {folder ? (
-              <Text as="p" role="meta" align="center">
-                Working in <Text as="span" role="row">{folder}</Text>{' · '}
-                <Button type="button" variant="link" size="inline-link" onClick={chooseFolder}>Change</Button>
-              </Text>
-            ) : (
-              <Button type="button" variant="outline" onClick={chooseFolder}><FolderIcon />Choose folder…</Button>
-            )}
             <ConversationEmptySection>
               <Text as="span" role="meta">Or start from an example</Text>
               <InlineParts role="group" aria-label="Examples">

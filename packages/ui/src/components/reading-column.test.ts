@@ -123,12 +123,15 @@ it.each([
 
 it('the transcript’s bars are inset by the gutter its stream reserves (inline)', () => {
   // Composed, not spelled: the transcript's scroll box asks `PaneColumn` for
-  // `reading`, and its bars strip for `bars` — only `bars` needs the gutter
-  // compensation asserted below, since it is not itself a scroll box.
+  // `reading`. The bars strip and docked approvals both need the gutter
+  // compensation because neither is a scrolling box.
   expect(conversationTsx).toContain('<ConversationThread')
   expect(shellTsx).toMatch(/<PaneColumn\s[^>]*inset="reading"/)
   expect(conversationTsx).toMatch(/<PaneColumn\s[^>]*inset="bars"/)
-  expect(paneColumnTsx).toMatch(/bars: 'calc\(var\(--hd-space-6\) \+ var\(--hd-scrollbar-width, 8px\)\)'/)
+  expect(conversationTsx).toMatch(/<PaneColumn\s[^>]*inset="docked"/)
+  expect(paneColumnTsx).toContain("const dockGutter = 'calc(var(--hd-space-6) + var(--hd-scrollbar-width, 8px))'")
+  expect(paneColumnTsx).toMatch(/bars: dockGutter,/)
+  expect(paneColumnTsx).toMatch(/docked: dockGutter,/)
 })
 
 /**

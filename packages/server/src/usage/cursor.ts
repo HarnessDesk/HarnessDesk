@@ -295,6 +295,7 @@ export const readCursorToken = (path: string): string | null => {
 }
 
 export interface CursorMeterOptions {
+  readonly usesCursorAccount?: () => boolean
   readonly databasePath?: string
   readonly endpoint?: string
   /** `GET /api/usage?user=<id>` — a legacy request-based plan's real figure. */
@@ -306,6 +307,7 @@ export interface CursorMeterOptions {
 export class CursorMeter implements UsageMeter {
   readonly id = 'cursor-account'
   readonly source: UsageSource = { kind: 'api', label: "from Cursor's dashboard" }
+  readonly appliesToAccount: () => boolean
   readonly #path: string
   readonly #endpoint: string
   readonly #legacyEndpoint: string
@@ -313,6 +315,7 @@ export class CursorMeter implements UsageMeter {
   readonly #now: () => number
 
   constructor(options: CursorMeterOptions = {}) {
+    this.appliesToAccount = options.usesCursorAccount ?? (() => true)
     this.#path = options.databasePath ?? join(homedir(), DB)
     this.#endpoint = options.endpoint ?? ENDPOINT
     this.#legacyEndpoint = options.legacyEndpoint ?? LEGACY_ENDPOINT
@@ -330,6 +333,7 @@ export class CursorMeter implements UsageMeter {
   }
 
   async read(): Promise<MeterReading | null> {
+    if (!this.appliesToAccount()) return null
     const session = this.#session()
     if (session === null) return null
     const { cookie, subject } = session
@@ -349,6 +353,7 @@ export class CursorMeter implements UsageMeter {
       throw new Error(`Cursor usage could not be read: ${cause instanceof Error ? cause.message : String(cause)}`)
     }
 
+    if (!this.appliesToAccount()) return null
     const usedPercent = cursorPercentUsed(summary)
     const resetsAt = parseDate(summary.billingCycleEnd)
     const unlimited = summary.isUnlimited === true
@@ -447,7 +452,7 @@ export class CursorMeter implements UsageMeter {
             : null
     }
 
-    if (lanes.length === 0 && credits === null) return null
+    if (!this.appliesToAccount() || (lanes.length === 0 && credits === null)) return null
 
     // The overage the plan actually metered, on top of its included
     // allowance — the same figure `credits.used` reads on a non-legacy

@@ -6,6 +6,7 @@ import { tempDir } from './scratch.js'
 
 import { isSilentUsage, runtimeId, trackedUsage, type AgentRuntime, type RuntimeId, type SpendSummary, type UsageReport } from '@harnessdesk/protocol'
 
+import { localUsageFor } from '../src/bootstrap.js'
 import { UsageService } from '../src/usage/service.js'
 import { MeterAuthError, type MeterReading, type UsageMeter } from '../src/usage/meter.js'
 import { FakeRuntime } from './fixtures/fake-runtime.js'
@@ -21,6 +22,29 @@ import { LedgerStore } from '../src/ledger/store.js'
 
 const METERED = runtimeId('metered')
 const SILENT = runtimeId('silent')
+
+test('an explicit usage refresh gets a fresh account after a pending background report', async t => {
+  const methods: string[] = []
+  let release!: () => void
+  const held = new Promise<void>(resolve => { release = resolve })
+  const status = (label: string) => ({ accounts: [{ kind: 'oauth', label }], signInMethods: [] })
+  const agent = { ...runtime(SILENT),
+    getAccountForPolling: async () => { methods.push('poll'); await held; return status('first') },
+    getAccount: async () => { methods.push('refresh'); return status('second') },
+  }
+  const usage = new UsageService({ runtimes: () => [agent], meters: new Map(), onReport: () => {},
+    spend: { spendFor: () => money(1) } })
+  t.after(() => usage.dispose())
+  const poll = usage.reports()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(methods, ['poll'])
+  const first = usage.refresh(SILENT), second = usage.refresh(SILENT)
+  release()
+  assert.equal((await poll)[0]?.account, 'first')
+  assert.equal((await first)[0]?.account, 'second')
+  assert.equal((await second)[0]?.account, 'second')
+  assert.deepEqual(methods, ['poll', 'refresh'])
+})
 
 test('file-only reads push changed observations, not identical rewrites', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
@@ -39,6 +63,41 @@ test('file-only reads push changed observations, not identical rewrites', async 
     await new Promise(resolve => setImmediate(resolve))
   }
   assert.deepEqual(pushed.map(report => report.lanes[0]?.usedPercent), [99, 100])
+})
+
+test('a missing version retains the Cursor quota and ledger until the peer reports a unified build', async t => {
+  let version: string | null = null
+  const config = { id: METERED, name: 'Fixture', command: 'cursor-agent' }
+  const bound = localUsageFor(config, undefined, undefined, () => version)
+  const appliesToAccount = bound?.meter?.appliesToAccount
+  assert.ok(appliesToAccount)
+  const removed: RuntimeId[] = []
+  const agent = runtime(METERED)
+  const usage = new UsageService({
+    runtimes: () => [agent],
+    meters: new Map([[METERED, { ...meter, appliesToAccount }]]),
+    spend: { spendFor: () => money(42) },
+    now: () => 1_000,
+    onReport: () => {},
+    onRemoved: id => removed.push(id),
+  })
+  t.after(() => usage.dispose())
+  assert.equal((await usage.reports())[0]?.spend?.windowCost, 42)
+  assert.equal(usage.cached(METERED)?.lanes.length, 1)
+  version = '2026.12.01-abc123'
+  assert.equal((await usage.refresh())[0]?.lanes.length, 1)
+  version = null
+  assert.equal(usage.cached(METERED)?.lanes.length, 1)
+  await usage.settleLedger()
+  assert.equal((await usage.reports())[0]?.spend?.windowCost, 42)
+  assert.deepEqual(removed, [])
+  version = '2.0.6 [unified]'
+  assert.deepEqual(await usage.reports(), [])
+  assert.equal(usage.cached(METERED), null)
+  assert.equal(await usage.limitsFor(agent), null)
+  await usage.settleLedger()
+  assert.deepEqual(await usage.refresh(), [])
+  assert.deepEqual(removed, [METERED])
 })
 
 test('legacy limits prefer a newer fresh observation for the same account', async t => {
@@ -1257,4 +1316,181 @@ test('a different process forgetting during a captured file reading cannot be un
   t.after(() => fresh.dispose())
   await fresh.refresh(); await fresh.flushHistory()
   assert.equal((await new UsageHistory(path, () => 110_000).read(METERED))?.lanes[0]?.usedPercent, 55, 'a new read can save after the forget')
+})
+
+test('a reading whose window refilled since it was read leaves the host marked, with no current figure (owner, 2026-12-09)', async t => {
+  const DAY = 86_400_000
+  const read = 1_000 * DAY, resets = read + 6 * DAY
+  let now = read + 60_000
+  const pushed: UsageReport[] = []
+  const usage = new UsageService({ runtimes: () => [runtime(METERED)],
+    meters: new Map([[METERED, { ...meter, read: async () => ({ ...(await meter.read())!, fetchedAt: read,
+      lanes: [{ id: 'weekly', label: 'Weekly', usedPercent: 3, windowMinutes: 10_080, resetsAt: resets }] }) }]]),
+    now: () => now, onReport: report => pushed.push(report) })
+  t.after(() => usage.dispose())
+  const [inside] = await usage.reports()
+  assert.equal(inside?.stale, undefined, 'an old reading still inside its window is kept as it is')
+  assert.equal(inside?.lanes[0]?.usageKnown, undefined)
+  now = resets + DAY
+  const [after] = await usage.reports()
+  assert.equal(after?.stale, 'reset')
+  assert.equal(after?.lanes[0]?.usageKnown, false, 'last cycle\'s 3% is never drawn as 97% left')
+  assert.equal(after?.fetchedAt, read, 'the read time stays the source\'s own')
+  assert.equal(usage.cached(METERED)?.stale, 'reset', 'every decider reads the same mark')
+})
+
+// A metered agent at rest (`idle`) that answers only once woken, beside a file meter whose copy is two hours old.
+const restingAgent = (clock: { now: number }, options: { live?: () => number | null; state?: 'idle' | 'ready' | 'starting' } = {}) => {
+  const HOUR = 3_600_000
+  const seen = { state: options.state ?? 'idle' as 'idle' | 'ready' | 'starting', asked: [] as (boolean | undefined)[], woken: [] as RuntimeId[] }
+  const agent = { ...runtime(METERED),
+    info: { id: METERED, name: 'metered', capabilities: { metered: true }, presentation: { name: 'metered' } },
+    health: () => ({ state: seen.state }),
+    getRateLimits: async (options_?: { refresh?: boolean }) => {
+      seen.asked.push(options_?.refresh)
+      const live = options?.live?.() ?? null
+      if (seen.state !== 'ready' || live === null) return null
+      return { lanes: [{ id: 'weekly', label: 'Weekly', usedPercent: live, windowMinutes: 10_080, resetsAt: clock.now + 48 * HOUR }], fetchedAt: clock.now, staleAfterMs: 120_000 }
+    },
+  } as unknown as AgentRuntime
+  const file = (): UsageMeter => ({ ...meter, read: async () => ({ ...(await meter.read())!, fetchedAt: clock.now - 2 * HOUR, staleAfterMs: 120_000,
+    lanes: [{ id: 'weekly', label: 'Weekly', usedPercent: 3, windowMinutes: 10_080, resetsAt: clock.now + 24 * HOUR }] }) })
+  const wakeRuntime = async (target: AgentRuntime, read: () => Promise<UsageReport | null>) => {
+    seen.woken.push(target.info.id)
+    if (seen.state === 'idle') seen.state = 'ready'
+    return read()
+  }
+  return { agent, file, wakeRuntime, seen }
+}
+
+test('an out-of-date reading wakes a resting agent once to ask again, at most once in 15 minutes (owner, 2026-12-09)', async t => {
+  const HOUR = 3_600_000
+  const clock = { now: 1_000 * HOUR }
+  let live: number | null = null
+  const { agent, file, wakeRuntime, seen } = restingAgent(clock, { live: () => live })
+  const usage = new UsageService({ runtimes: () => [agent], now: () => clock.now, onReport: () => {},
+    meters: new Map([[METERED, file()]]), wakeRuntime })
+  t.after(() => usage.dispose())
+
+  // First read: nothing cached, so nothing to call out of date; the old file stands and is not woken for.
+  const [first] = await usage.reports()
+  assert.equal(first?.lanes[0]?.usedPercent, 3)
+  assert.deepEqual(seen.woken, [])
+
+  // A minute later the reading is two hours old: the agent is woken and asked to refresh. It answered and had nothing
+  // newer for the file to be replaced with: no failure, the figures stand with when they were read.
+  clock.now += 61_000
+  const [second] = await usage.reports()
+  assert.deepEqual(seen.woken, [METERED])
+  assert.equal(seen.asked.at(-1), true)
+  assert.equal(second?.lanes[0]?.usedPercent, 3)
+  assert.equal(second?.error, null, 'a refresh that reached its source is no failure')
+
+  // Within the floor nothing wakes it again, however often a surface or the host's own refresh asks.
+  seen.state = 'idle'
+  clock.now += 5 * 60_000
+  await usage.reports()
+  await usage.refresh(METERED)
+  await usage.refresh()
+  assert.equal(seen.woken.length, 1, 'the host\'s own refresh is held to the floor too')
+
+  // Past the floor the agent answers live.
+  clock.now += 15 * 60_000
+  live = 40
+  const [third] = await usage.reports()
+  assert.equal(seen.woken.length, 2)
+  assert.equal(third?.lanes[0]?.usedPercent, 40)
+  assert.equal(third?.error, null)
+})
+
+test('only the person\'s own refresh wakes an agent inside the floor; with no agent named, it asks every agent shown (review, 2026-12-09)', async t => {
+  const HOUR = 3_600_000
+  const clock = { now: 1_000 * HOUR }
+  const { agent, file, wakeRuntime, seen } = restingAgent(clock)
+  const usage = new UsageService({ runtimes: () => [agent], now: () => clock.now, onReport: () => {},
+    meters: new Map([[METERED, file()]]), wakeRuntime })
+  t.after(() => usage.dispose())
+  await usage.reports()
+  clock.now += 61_000
+  await usage.reports()
+  assert.equal(seen.woken.length, 1)
+  seen.state = 'idle'
+  clock.now += 61_000
+  // A goal's allowance check and the Lead's meter call refresh(id) with no person behind it.
+  await usage.refresh(METERED)
+  assert.equal(seen.woken.length, 1)
+  await usage.refresh(METERED, { byPerson: true })
+  assert.equal(seen.woken.length, 2, 'the person\'s Refresh is not held back')
+  seen.state = 'idle'
+  clock.now += 61_000
+  await usage.refresh(undefined, { byPerson: true })
+  assert.equal(seen.woken.length, 3, 'the Dashboard\'s one Refresh is the person\'s act for every agent it shows')
+})
+
+test('an agent whose last answer was that it needs signing in is never woken automatically; the person\'s refresh may (review, 2026-12-09)', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const HOUR = 3_600_000
+  const clock = { now: 1_000 * HOUR }
+  const { agent, wakeRuntime, seen } = restingAgent(clock)
+  const signedOut: UsageMeter = { ...meter, read: async () => { throw new MeterAuthError('Sign in again') } }
+  const usage = new UsageService({ runtimes: () => [agent], now: () => clock.now, onReport: () => {},
+    meters: new Map([[METERED, signedOut]]), wakeRuntime })
+  t.after(() => usage.dispose())
+  const [first] = await usage.reports()
+  assert.equal(first?.error?.needsSignIn, true)
+  for (const step of [61_000, 2 * HOUR, 3 * HOUR]) {
+    clock.now += step
+    t.mock.timers.tick(step)
+    for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve))
+    await usage.reports()
+    await usage.refresh(METERED)
+  }
+  assert.deepEqual(seen.woken, [], 'neither a poll, the recheck timer nor the host\'s refresh starts it')
+  await usage.refresh(METERED, { byPerson: true })
+  assert.deepEqual(seen.woken, [METERED])
+})
+
+test('a refresh that cannot reach the agent says so beside the old figures (review, 2026-12-09)', async t => {
+  const HOUR = 3_600_000
+  const clock = { now: 1_000 * HOUR }
+  const { agent, file, wakeRuntime } = restingAgent(clock, { state: 'starting' })
+  const usage = new UsageService({ runtimes: () => [agent], now: () => clock.now, onReport: () => {},
+    meters: new Map([[METERED, file()]]), wakeRuntime })
+  t.after(() => usage.dispose())
+  await usage.reports()
+  const [report] = await usage.refresh(METERED, { byPerson: true })
+  assert.equal(report?.lanes[0]?.usedPercent, 3)
+  assert.equal(report?.error?.message, 'the agent could not be asked for a newer reading')
+})
+
+test('a live read that fails is not cleared by an old file read beside it (owner, 2026-12-09)', async t => {
+  const agent = { ...runtime(METERED),
+    info: { id: METERED, name: 'metered', capabilities: { metered: true }, presentation: { name: 'metered' } },
+    getRateLimits: async () => { throw new Error('Could not refresh usage from the running agent.') },
+  } as unknown as AgentRuntime
+  const usage = new UsageService({ runtimes: () => [agent], now: () => 10_000_000, onReport: () => {},
+    meters: new Map([[METERED, meter]]) })
+  t.after(() => usage.dispose())
+  const [report] = await usage.reports()
+  assert.equal(report?.lanes[0]?.usedPercent, 40)
+  assert.equal(report?.error?.message, 'Could not refresh usage from the running agent.')
+})
+
+test('a host that can wake agents rechecks a metered reading on its own after its window refills (owner, 2026-12-09)', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let now = 1_000_000
+  let calls = 0
+  const agent = { ...runtime(METERED),
+    info: { id: METERED, name: 'metered', capabilities: { metered: true }, presentation: { name: 'metered' } },
+    getRateLimits: async () => { calls++; return { lanes: [{ id: 'session', label: 'Session', usedPercent: 10, windowMinutes: 300, resetsAt: now + 10 * 60_000 }], fetchedAt: now, staleAfterMs: 120_000 } },
+  } as unknown as AgentRuntime
+  const usage = new UsageService({ runtimes: () => [agent], now: () => now, onReport: () => {}, meters: new Map(),
+    wakeRuntime: async (_runtime, read) => read() })
+  t.after(() => usage.dispose())
+  await usage.reports()
+  assert.equal(calls, 1)
+  now += 11 * 60_000
+  t.mock.timers.tick(11 * 60_000)
+  for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve))
+  assert.equal(calls, 2, 'asked again a minute after the window refilled, with no surface open')
 })

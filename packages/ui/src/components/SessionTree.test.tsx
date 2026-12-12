@@ -1,3 +1,4 @@
+import { ROW_STATE_TITLE } from '../design'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -419,6 +420,7 @@ it('a background conversation spins and keeps running facts on hover', () => {
   const glyph = (title: string): HTMLElement | null => row(title).parentElement?.querySelector('[data-slot="spinner"]') ?? null
   expect(glyph('Busy one')).not.toBeNull()
   expect(row('Busy one').parentElement?.querySelector('[data-left-mark]')?.getAttribute('aria-label')).toBe('Working')
+  expect(row('Busy one').parentElement?.querySelector('[data-left-mark]')?.getAttribute('title')).toBe(ROW_STATE_TITLE.working)
   expect(row('Busy one').title).toContain('running in the background')
   // Finished work carries no background activity fact.
   expect(glyph('Quiet one')).toBeNull()
@@ -1306,16 +1308,16 @@ it('files a linked room under its resolved project when the folder is no longer 
   expect(tree.textContent).toContain('Fix the retry')
 })
 
-/**
- * The public report (#907), for a folder no git repository names: opened
- * through the same kind of alias, a non-git project also showed up as two
- * rows, and folding it needed the host's own `realPath` (`WorkspaceEntry`
- * now carries one for exactly this). But `realPath` is a comparison key,
- * never something to act on — reopening at it instead of the spelling the
- * person actually opened would have undone the fold this same row proves,
- * the moment its own "+" ran (review of #931, round 3).
- */
-it('starts a new session at the spelling the person opened, from a non-git alias row that folded to one (#907)', () => {
+it('keeps a Team visible without offering a new session at its unresolved recent folder', () => {
+  const shortcut = '/work/shortcut'
+  const view = treeWith([room({ id: 'saved', name: 'Review release notes', root: shortcut })])
+  view.update({ workspace: null, workspaces: [{ path: shortcut, name: 'shortcut', lastOpenedAt: 1, requiresOpen: true }] })
+  const folder = view.container.querySelector('[data-project-root="/work/shortcut"]')
+  expect(folder).toBeTruthy()
+  expect(folder?.querySelector('[aria-label^="New session in "]')).toBeNull()
+})
+
+it('shows one non-git project at its opened spelling and starts its session in the captured directory (#907)', () => {
   const real = '/private/var/folders/x/work/scratch'
   const link = '/var/folders/x/work/scratch'
   const startSessionIn = vi.fn()
@@ -1334,7 +1336,144 @@ it('starts a new session at the spelling the person opened, from a non-git alias
   const plus = tree.querySelector('[aria-label^="New session in "]')
   if (!plus) throw new Error('no "New session in" button on the folded row')
   act(() => (plus as HTMLElement).click())
-  expect(startSessionIn).toHaveBeenCalledWith(link)
+  expect(scratchRows[0]!.getAttribute('title')).toContain(link)
+  expect(startSessionIn).toHaveBeenCalledWith(real)
+})
+
+it('keeps the first live conversation at its opened alias in the existing non-git project row', () => {
+  const link = '/tmp/demo-notes'
+  const real = '/private/tmp/demo-notes'
+  const startSessionIn = vi.fn()
+  const opened = { path: link, realPath: real, name: 'demo-notes', lastOpenedAt: 1 }
+  const view = treeWith([], [], [], { othersOpen: true }, opened, null, new Map(), { startSessionIn })
+  const roots = () => [...view.container.querySelectorAll<HTMLElement>('[data-project-root]')].map(row => row.dataset.projectRoot)
+  expect(roots()).toEqual([real])
+
+  const conversation = summary({ id: 'notes', title: 'New conversation', cwd: link, repo: null })
+  const key = sessionKey(conversation.runtime, conversation.id)
+  view.update({ sessions: new Map([[key, conversation as Session]]), activeSessionKey: key })
+  expect(roots()).toEqual([real])
+  expect(view.container.textContent).not.toContain('No conversations yet')
+  const row = view.container.querySelector<HTMLButtonElement>('[data-region="session-row"] button')!
+  expect(row.getAttribute('aria-current')).toBe('page')
+  act(() => row.click())
+  expect(view.store.openSession).toHaveBeenCalledWith(conversation.id, { runtime: conversation.runtime })
+
+  const saved = { ...conversation, title: 'Review the notes', cwd: real }
+  view.update({ history: [saved], historyIdentity: [saved] })
+  expect(roots()).toEqual([real])
+  expect(view.container.querySelector('[data-region="session-row"]')?.textContent).toContain(saved.title)
+  const plus = view.container.querySelector<HTMLButtonElement>('[aria-label="New session in demo-notes"]')!
+  act(() => plus.click())
+  expect(startSessionIn).toHaveBeenCalledExactlyOnceWith(real)
+
+  const other = { path: '/projects/other', name: 'other', lastOpenedAt: 2 }
+  view.update({ workspace: other, workspaces: [other, opened] })
+  act(() => view.container.querySelector<HTMLButtonElement>('[aria-label="New session in demo-notes"]')!.click())
+  expect(startSessionIn).toHaveBeenLastCalledWith(real)
+})
+
+it('keeps an open project menu when only the conversation’s original alias disappears', async () => {
+  const link = '/shortcuts/desk', real = '/projects/alpha'
+  const chosen = { path: link, realPath: real, name: 'desk', lastOpenedAt: 1 }
+  const other = { path: '/other', name: 'other', lastOpenedAt: 2 }
+  const chat = summary({ id: 'notes', cwd: link })
+  const openTerminal = vi.fn(), archiveSessions = vi.fn(), forgetWorkspace = vi.fn()
+  const view = treeWith([], [chat], [], { othersOpen: true }, other, null, new Map(), { openTerminal, archiveSessions, forgetWorkspace })
+  view.update({ workspaces: [other, chosen], historyIdentity: [chat], health: { state: 'ready' } as AppSnapshot['health'] })
+  const selector = `[data-project-root="${real}"]`
+  const project = view.container.querySelector<HTMLElement>(selector)!
+  act(() => project.querySelector('button')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
+  const terminal = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === 'Open terminal')!
+  expect(terminal).toBeTruthy()
+  const missing = { ...chat, folderGone: true, availableProjectFolder: real }
+  view.update({ history: [missing], historyIdentity: [missing], foldersGone: new Map([[link, 'Folder no longer exists.']]) })
+  expect(view.container.querySelector(selector)).toBe(project)
+  expect(project.querySelector('[data-region="session-row"]')).toBeNull()
+  expect(terminal.isConnected).toBe(true)
+  await act(async () => terminal.click())
+  expect(openTerminal).toHaveBeenCalledExactlyOnceWith({ cwd: real })
+  act(() => project.querySelector('button')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
+  const remove = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === 'Remove project…')!
+  act(() => remove.click())
+  const confirm = document.querySelector<HTMLElement>('[aria-label="Remove project"]')!
+  expect(confirm.textContent).toContain('1 session')
+  await act(async () => [...confirm.querySelectorAll('button')].find(button => button.textContent === 'Remove')!.click())
+  expect(archiveSessions).toHaveBeenCalledExactlyOnceWith([missing])
+  expect(forgetWorkspace).toHaveBeenCalledExactlyOnceWith(link)
+  // The history still identifies this project after the recent workspace rolls off.
+  view.update({ workspaces: [other] })
+  expect(view.container.querySelector(selector)).toBe(project)
+  const gone = { ...chat, folderGone: true }
+  view.update({ history: [gone], historyIdentity: [gone], workspaces: [other, chosen] })
+  expect(view.container.querySelector(selector)).toBeNull()
+})
+
+it('uses the verified package for current project actions before and after its opened link disappears', async () => {
+  const link = '/shortcuts/desk', real = '/projects/alpha/packages/desk'
+  const project = '/projects/alpha'
+  const chosen = { path: link, realPath: real, name: 'desk', lastOpenedAt: 1, repo: { root: project, worktree: false } }
+  const chat = summary({ id: 'notes', cwd: link, repo: chosen.repo })
+  const startSessionIn = vi.fn(), openTerminal = vi.fn()
+  const view = treeWith([], [chat], [], {}, chosen, null, new Map(), { startSessionIn, openTerminal })
+  view.update({ health: { state: 'ready' } as AppSnapshot['health'] })
+  const row = view.container.querySelector<HTMLElement>(`[data-project-root="${project}"]`)!
+  const plus = row.querySelector<HTMLButtonElement>('[aria-label^="New session in "]')!
+  act(() => plus.click())
+  expect(startSessionIn).toHaveBeenLastCalledWith(real)
+  const missing = { ...chat, folderGone: true, availableProjectFolder: real }
+  view.update({ history: [missing], historyIdentity: [missing], foldersGone: new Map([[link, 'Folder no longer exists.']]) })
+  act(() => plus.click())
+  expect(startSessionIn).toHaveBeenLastCalledWith(real)
+  act(() => row.querySelector('button')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
+  const terminal = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === 'Open terminal')!
+  await act(async () => terminal.click())
+  expect(openTerminal).toHaveBeenCalledExactlyOnceWith({ cwd: real })
+})
+
+it('keeps an empty project actionable after only its alias disappears and removes it when its physical directory disappears', async () => {
+  const link = '/shortcuts/desk', real = '/projects/alpha/packages/desk', repo = '/projects/alpha'
+  const chosen = { path: link, realPath: real, name: 'desk', lastOpenedAt: 1, repo: { root: repo, worktree: false } }
+  const startSessionIn = vi.fn(), openTerminal = vi.fn()
+  const view = treeWith([], [], [], {}, chosen, null, new Map(), { startSessionIn, openTerminal })
+  view.update({ foldersGone: new Map([[link, 'Folder no longer exists.']]), health: { state: 'ready' } as AppSnapshot['health'] })
+  const selector = `[data-project-root="${repo}"]`
+  const row = view.container.querySelector<HTMLElement>(selector)!
+  act(() => row.querySelector<HTMLButtonElement>('[aria-label^="New session in "]')!.click())
+  expect(startSessionIn).toHaveBeenCalledExactlyOnceWith(real)
+  act(() => row.querySelector('button')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
+  const terminal = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === 'Open terminal')!
+  await act(async () => terminal.click())
+  expect(openTerminal).toHaveBeenCalledExactlyOnceWith({ cwd: real })
+  view.update({ unavailableWorkspaceFolder: real })
+  expect(view.container.querySelector(selector)).toBeNull()
+})
+
+it.each([
+  { link: '/shortcuts/desk', cwd: '/shortcuts/desk' },
+  { link: '/shortcuts/desk', cwd: '/projects/alpha' },
+  { link: '/projects/alpha/shortcut', cwd: '/projects/alpha/shortcut' },
+  { link: '/shortcuts/worktrees/desk', cwd: '/shortcuts/worktrees/desk' },
+])('targets the saved project when revisiting a link that may now lead elsewhere ($cwd)', async ({ link, cwd }) => {
+  const real = '/projects/alpha'
+  const opened = { path: link, realPath: real, name: 'desk', lastOpenedAt: 1 }
+  const other = { path: '/projects/other', name: 'other', lastOpenedAt: 2 }
+  const startSessionIn = vi.fn(), openWorkspace = vi.fn(), openTerminal = vi.fn()
+  const view = treeWith([], [summary({ id: 'notes', cwd, repo: null })], [], { othersOpen: true }, opened, null,
+    new Map(), { startSessionIn, openWorkspace, openTerminal })
+  view.update({ workspace: other, workspaces: [other, opened], health: { state: 'ready' } as AppSnapshot['health'] })
+  const project = view.container.querySelector<HTMLElement>(`[data-project-root="${real}"]`)!
+  expect(project?.textContent).toContain('notes')
+  act(() => project.querySelector<HTMLButtonElement>('[aria-label="New session in alpha"]')!.click())
+  const heading = project.querySelector<HTMLButtonElement>('button[data-draggable]')!
+  for (const label of ['Open terminal', 'Open workspace']) {
+    act(() => heading.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
+    const action = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.querySelector('[data-menu-label]')?.textContent === label)!
+    await act(async () => action.click())
+  }
+  expect(startSessionIn).toHaveBeenCalledExactlyOnceWith(real)
+  expect(openTerminal).toHaveBeenCalledExactlyOnceWith({ cwd: real })
+  expect(openWorkspace).toHaveBeenCalledExactlyOnceWith(real)
 })
 
 it('two rooms of one name in a project outside the tree are two rows', () => {
@@ -2003,15 +2142,23 @@ it('renames an inactive session without opening it or changing active session (#
   expect([...menu.querySelectorAll<HTMLElement>('[data-menu-row]')].every(item => item.querySelector('[data-menu-icon]'))).toBe(true)
   expect([...menu.querySelectorAll<HTMLElement>(':scope > [role="menuitem"]')]
     .map((item) => item.querySelector('[data-menu-label]')?.textContent?.trim()))
-    .toEqual(['Rename', 'Pin', 'Open on the right', 'Branch from here', 'Copy', 'Archive', 'Remove from HarnessDesk', 'Delete everywhere…'])
+    .toEqual(['Rename', 'Pin', 'Open on the right', 'Branch from here', 'Copy title', 'Archive', 'Remove from HarnessDesk', 'Delete everywhere…'])
   expect(menu.querySelectorAll('[role="separator"]')).toHaveLength(3)
+  // The bin belongs to the deletion alone; Remove leaves the agent's copy and must not look like it.
+  expect([...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+    .filter(item => item.querySelector('[data-menu-icon] .lucide-trash-2'))
+    .map(item => item.querySelector('[data-menu-label]')?.textContent?.trim())).toEqual(['Delete everywhere…'])
+  const branchOption = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+    .find((item) => item.textContent?.includes('Branch from here'))!
+  expect(branchOption.getAttribute('title')).toBe('This agent cannot branch a conversation, so Branch from here starts a new one that carries the full transcript.')
+  expect(branchOption.querySelector('[data-menu-hint]')).toBeNull()
   const deleteOption = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')]
     .find((item) => item.textContent?.includes('Delete everywhere…'))!
   expect(deleteOption.getAttribute('aria-disabled')).toBe('true')
   expect(deleteOption.hasAttribute('data-danger')).toBe(true)
   expect(deleteOption.querySelector('[data-menu-icon]')).not.toBeNull()
-  expect(deleteOption.getAttribute('title')).toBe('Agent keeps no way to delete one.')
-  expect(deleteOption.querySelector('[data-menu-hint]')?.textContent).toBe('Agent keeps no way to delete one.')
+  expect(deleteOption.getAttribute('title')).toBe('Agent doesn’t support deletion.')
+  expect(deleteOption.querySelector('[data-menu-hint]')?.textContent).toBe('Agent doesn’t support deletion.')
 
   // Click Rename in context menu
   const renameOption = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) =>
@@ -2051,6 +2198,57 @@ it('renames an inactive session without opening it or changing active session (#
   expect(openSession).not.toHaveBeenCalled()
   // Must call renameSession with the title and keyB
   expect(renameSession).toHaveBeenCalledWith('Renamed Conversation', keyB)
+})
+
+it('starts Rename with the name the row shows, selected, even when that name is the first message', () => {
+  const runtime = { id: 'agent', name: 'Agent', capabilities: {}, presentation: { name: 'Agent' } } as unknown as RuntimeInfo
+  const untitled = {
+    id: 'session-u', runtime: runtime.id, title: null, preview: 'In one sentence, what is this project?',
+    cwd: '/repo', status: { type: 'idle' }, createdAt: 1, updatedAt: 2, archived: false,
+  } as unknown as SessionSummary
+  const snapshot = { ...emptySnapshot(), status: 'open', activeRuntime: runtime.id, runtimes: [runtime], history: [untitled] } as AppSnapshot
+  const renameSession = vi.fn()
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, openSession: vi.fn(), renameSession } as unknown as AppStore
+  act(() => { root.render(<StoreProvider store={store}><SessionTree now={3} /></StoreProvider>) })
+
+  const shown = 'In one sentence, what is this project?'
+  const actions = [...container.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="menu"]')]
+    .find(button => button.getAttribute('aria-label') === `Actions for ${shown}`)
+  expect(actions).toBeDefined()
+  act(() => actions!.click())
+  const rename = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.includes('Rename'))!
+  act(() => rename.click())
+
+  const input = container.querySelector<HTMLInputElement>('[data-left-rename] input')!
+  expect(input.value).toBe(shown)
+  expect([input.selectionStart, input.selectionEnd]).toEqual([0, shown.length])
+
+  // Confirmed as offered, nothing is renamed: the row keeps following its first message.
+  act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
+  expect(renameSession).not.toHaveBeenCalled()
+})
+
+it('starts Rename on a numbered row with the name alone, never its (2)', () => {
+  const runtime = { id: 'agent', name: 'Agent', capabilities: {}, presentation: { name: 'Agent' } } as unknown as RuntimeInfo
+  const asked = (id: string, createdAt: number) => ({
+    id, runtime: runtime.id, title: null, preview: 'Sleep 20 seconds test',
+    cwd: '/repo', status: { type: 'idle' }, createdAt, updatedAt: createdAt, archived: false,
+  } as unknown as SessionSummary)
+  const snapshot = { ...emptySnapshot(), status: 'open', activeRuntime: runtime.id, runtimes: [runtime], history: [asked('session-a', 1), asked('session-b', 2)] } as AppSnapshot
+  const renameSession = vi.fn()
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, openSession: vi.fn(), renameSession } as unknown as AppStore
+  act(() => { root.render(<StoreProvider store={store}><SessionTree now={3} /></StoreProvider>) })
+
+  const actions = [...container.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="menu"]')]
+    .find(button => button.getAttribute('aria-label') === 'Actions for Sleep 20 seconds test (2)')
+  expect(actions).toBeDefined()
+  act(() => actions!.click())
+  act(() => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.includes('Rename'))!.click())
+  const input = container.querySelector<HTMLInputElement>('[data-left-rename] input')!
+  expect(input.value).toBe('Sleep 20 seconds test')
+  // Left as offered, nothing is renamed, and the number never becomes part of a name.
+  act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
+  expect(renameSession).not.toHaveBeenCalled()
 })
 
 it('keeps a pinned gone-folder row’s worktree and Needs you marks without duplicate activity', () => {
@@ -2487,18 +2685,44 @@ it.each(['trash', 'erase', false, 'unavailable'] as const)('offers Archive, Remo
   act(() => container.querySelector<HTMLButtonElement>('button[aria-label="Actions for Synthetic task"]')!.click())
   const menu = document.querySelector('[role="menu"]')!
   const item = (label: string) => [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(entry => entry.querySelector('[data-menu-label]')?.textContent?.trim() === label)!
-  expect(item('Archive').title).toBe('Hide it from the sidebar; find it in Archive')
-  expect(item('Remove from HarnessDesk').title).toBe(disposition === 'unavailable' ? 'This conversation’s runtime keeps its own copy' : 'Agent keeps its own copy')
+  expect(item('Archive').title).toBe('Hide it from the sidebar; restore it from Archive')
+  // Archive's title already says it can be undone, so the row spends no second line on it.
+  expect(item('Archive').querySelector('[data-menu-hint]')).toBeNull()
+  // Only a deletion that will happen says where it goes; a refused one keeps its reason alone.
+  expect(item('Delete everywhere…').querySelector('[data-menu-hint]')?.textContent).toBe(disposition === 'trash' ? 'Moves it to the Trash' : item('Delete everywhere…').title)
+  // Remove says its consequence under its label, which is what tells it from Archive and Delete (blind test round 23).
+  expect(item('Remove from HarnessDesk').querySelector('[data-menu-hint]')?.textContent).toBe(disposition === 'unavailable' ? undefined : 'Leaves the sidebar; Agent keeps its own copy')
+  expect(item('Remove from HarnessDesk').title).toBe('')
+  // The red deletion is last, behind a divider of its own.
+  expect(item('Delete everywhere…').previousElementSibling?.getAttribute('role')).toBe('separator')
+  expect(item('Delete everywhere…').nextElementSibling).toBeNull()
   const deletion = item('Delete everywhere…')
   expect(deletion).toBeDefined()
   expect(deletion.getAttribute('aria-disabled') === 'true').toBe(disposition !== 'trash')
   expect(deletion.title).toBe(disposition === 'erase' ? 'Agent erases it for good, so delete it there'
-    : disposition === false ? 'Agent keeps no way to delete one.' : disposition === 'unavailable' ? 'This conversation’s runtime is unavailable.' : '')
+    : disposition === false ? 'Agent doesn’t support deletion.' : disposition === 'unavailable' ? 'This conversation’s runtime is unavailable.' : '')
   if (disposition !== 'trash' && disposition !== 'erase') {
     expect(deletion.querySelector('[data-menu-hint]')?.textContent).toBe(deletion.title)
   }
   act(() => item('Remove from HarnessDesk').click())
   expect(removeSession).toHaveBeenCalledWith(summary.id, summary.runtime)
+})
+
+it('gives a linked conversation\'s refused rows their reason, never the consequence of acting', () => {
+  const owner = runtimeId('agent')
+  const runtime = { id: owner, presentation: { name: 'Agent' }, capabilities: { deleteHistory: 'trash', listHistory: true } } as unknown as RuntimeInfo
+  const summary = { runtime: owner, id: sessionId('linked-row'), title: 'Linked task', cwd: '/repo', createdAt: 1, updatedAt: 2,
+    status: { type: 'notLoaded' }, conversation: { conversationId: 'c1', segments: [] } } as unknown as SessionSummary
+  const snapshot = { ...emptySnapshot(), history: [summary], runtimes: [runtime] }
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
+  act(() => root.render(<StoreProvider store={store}><SessionTree now={3} /></StoreProvider>))
+  act(() => container.querySelector<HTMLButtonElement>('button[aria-label="Actions for Linked task"]')!.click())
+  const menu = document.querySelector('[role="menu"]')!
+  const item = (label: string) => [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(entry => entry.querySelector('[data-menu-label]')?.textContent?.trim() === label)!
+  for (const label of ['Archive', 'Remove from HarnessDesk', 'Delete everywhere…']) {
+    expect(item(label).getAttribute('aria-disabled')).toBe('true')
+    expect(item(label).querySelector('[data-menu-hint]')?.textContent).toBe('Linked sessions are kept together.')
+  }
 })
 
 it.each([{ readableHistory: false }, { deskCopy: true }, { listHistory: false, readableHistory: false }, { listHistory: false, deskCopy: true }])('warns when the desk holds the only readable body: %s', patch => {
@@ -2510,11 +2734,11 @@ it.each([{ readableHistory: false }, { deskCopy: true }, { listHistory: false, r
   const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
   act(() => root.render(<StoreProvider store={store}><SessionTree now={3} /></StoreProvider>))
   act(() => container.querySelector<HTMLButtonElement>('button[aria-label="Actions for Only copy"]')!.click())
-  const remove = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(entry => entry.textContent === 'Remove from HarnessDesk')!
-  expect(remove.title).toBe("HarnessDesk's copy is the only record")
+  const remove = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(entry => entry.querySelector('[data-menu-label]')?.textContent === 'Remove from HarnessDesk')!
+  expect(remove.querySelector('[data-menu-hint]')?.textContent).toBe('This is the only copy.')
 })
 
-it('keeps the agent-copy tooltip for an unlisted agent with readable history', () => {
+it('says the agent keeps its copy for an unlisted agent with readable history', () => {
   const owner = runtimeId('agent')
   const row = summary({ id: 'unlisted-copy', runtime: owner, title: 'Unlisted copy' })
   const runtime = { id: owner, presentation: { name: 'Agent' }, capabilities: { listHistory: false, readableHistory: true } } as unknown as RuntimeInfo
@@ -2522,8 +2746,8 @@ it('keeps the agent-copy tooltip for an unlisted agent with readable history', (
   const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
   act(() => root.render(<StoreProvider store={store}><SessionTree now={3} /></StoreProvider>))
   act(() => container.querySelector<HTMLButtonElement>('button[aria-label="Actions for Unlisted copy"]')!.click())
-  const remove = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(entry => entry.textContent === 'Remove from HarnessDesk')!
-  expect(remove.title).toBe('Agent keeps its own copy')
+  const remove = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(entry => entry.querySelector('[data-menu-label]')?.textContent === 'Remove from HarnessDesk')!
+  expect(remove.querySelector('[data-menu-hint]')?.textContent).toBe('Leaves the sidebar; Agent keeps its own copy')
 })
 
 it('the project keeps one-click New session and its keyboard context menu', async () => {
@@ -3283,4 +3507,47 @@ it('allows explicit cleanup of a stopped protected Run from the Team menu only a
   expect(dialog.textContent).toContain('Finish stopping this Run?')
   await act(async () => [...dialog.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === 'Stop run')!.click())
   expect(stopFlowExecution).toHaveBeenCalledExactlyOnceWith('protected-run', 'You stopped this Run. No further step starts.')
+})
+
+it('lists switched native sessions once under the original title and current agent', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  const first = { runtime: runtimeId('first'), sessionId: sessionId('one') }
+  const last = { runtime: runtimeId('last'), sessionId: sessionId('two') }
+  const conversation = { conversationId: 'exchange', segments: [first, last] }
+  const rows = conversation.segments.map((segment, i): SessionSummary => ({ ...segment, id: segment.sessionId, conversation,
+    title: i ? 'Continuation' : 'Original question', cwd: '/project', createdAt: i, updatedAt: i, status: { type: 'idle' } }))
+  Object.assign(store.getSnapshot(), { status: 'open', activeRuntime: first.runtime, workspace: { path: '/project', name: 'project' },
+    runtimes: conversation.segments.map(({ runtime }) => ({ id: runtime, presentation: { name: runtime }, capabilities: {} })) })
+  const notify = (store.transport as unknown as { handlers: TransportEvents }).handlers.onNotification
+  act(() => notify({ method: 'session/indexChanged', params: { upserted: rows, removed: [] } } as WireNotification))
+  await act(async () => root.render(<StoreProvider store={store}><SessionTree now={3} /></StoreProvider>))
+  const entries = container.querySelectorAll('[data-region="session-row"]')
+  expect(entries).toHaveLength(1)
+  expect(entries[0]?.getAttribute('data-session-key')).toBe(sessionKey(first.runtime, first.sessionId))
+  expect(entries[0]?.textContent).toContain('Original question')
+  expect(entries[0]?.querySelector('[aria-label="last"]')).not.toBeNull()
+})
+
+it('says how long ago a conversation was last active on its row\'s hover, with no visible column (blind test round 23)', () => {
+  const owner = runtimeId('agent')
+  const hour = 60 * 60 * 1000
+  const row: SessionSummary = { runtime: owner, id: sessionId('dated'), title: 'Dated task', cwd: '/repo', createdAt: 0, updatedAt: 10 * hour, status: { type: 'notLoaded' } }
+  const runtime = { id: owner, presentation: { name: 'Agent' }, capabilities: { listHistory: true } } as unknown as RuntimeInfo
+  const snapshot = { ...emptySnapshot(), history: [row], runtimes: [runtime] }
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
+  act(() => root.render(<StoreProvider store={store}><SessionTree now={13 * hour} /></StoreProvider>))
+  const button = container.querySelector<HTMLButtonElement>('[data-region="session-row"] [data-left-row] button')!
+  expect(button.title.split(' · ')).toContain('3h ago')
+  expect(button.textContent).not.toContain('3h ago')
+})
+
+// Blind test round 25 (G9): two conversations started side by side were both
+// named "Sleep 20 seconds test" by their agent and could not be told apart.
+// The later one is numbered in the list; the first keeps its name.
+it('numbers a later conversation whose name repeats a sibling’s in the same project', () => {
+  const first = summary({ id: 'session-a', title: 'session-sleep test', createdAt: 10, updatedAt: 30 })
+  const second = summary({ id: 'session-b', title: 'session-sleep test', createdAt: 20, updatedAt: 40 })
+  const other = summary({ id: 'session-c', title: 'session-other', createdAt: 5, updatedAt: 5 })
+  const { container: tree } = treeWith([], [first, second, other])
+  expect(rowTitles(tree)).toEqual(['session-sleep test (2)', 'session-sleep test', 'session-other'])
 })

@@ -132,7 +132,9 @@ test('a conversation in the open folder runs its tool calls in that folder as it
   }
 })
 
-test('a main-checkout conversation follows a workspace switch before its first capability call', async (t) => {
+// It used to follow the switch into the newly opened checkout, while the agent's own commands and edits stayed in the
+// main checkout: a file it had just written read as missing (blind UX round 10). Its calls now stay where it works.
+test('a main-checkout conversation keeps its own checkout after a workspace switch before its first capability call', async (t) => {
   const d = await rig(t)
   const opened = join(d.linked, 'src')
   for (const first of ['tool', 'context']) {
@@ -141,9 +143,10 @@ test('a main-checkout conversation follows a workspace switch before its first c
     const record = d.host.registry.get(d.agent.info.id, scope.sessionId as Session['id'])!
     assert.equal(record.shellCheckout, null)
     await d.host.call('workspace/open', { path: opened })
+    // Entered as its own checkout, whose branch the opened workspace does not describe.
     const expected = {
-      tool: { root: opened, branch: 'feature', read: 'linked src', names: ['file.txt'], editor: 'opened' },
-      context: { root: opened, branch: 'feature', read: 'linked src' },
+      tool: { root: d.project, branch: null, read: 'top', names: ['file.txt', 'src'], editor: 'opened' },
+      context: { root: d.project, branch: null, read: 'top' },
     }
     const actual = first === 'tool'
       ? { tool: await d.where(scope), context: await d.context(scope) }

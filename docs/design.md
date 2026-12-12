@@ -32,10 +32,23 @@ re-vendored by [`script/vendor-fonts.mjs`](../script/vendor-fonts.mjs). One
 variable file per unicode range covers weights 400–600, so a weight change costs
 nothing in network requests.
 
-Every size in this document is drawn against Geist's metrics, so a row set in
-it occupies the space the layout was drawn for. Substituting a face that sets
-narrower or shorter makes the same nominal size arrive visibly smaller, and the
-whole scale reads denser than it was designed to.
+The activity rail and the work-tool tab strip use `--hd-font-activity`, the
+platform UI face with the same language fallbacks. An activity section heading
+uses secondary ink at 13px and weight 500. Its main reading, such as a folder
+name or the current plan step, uses 14px regular type on a 20px line. Sheet uses one inset divider between groups. Cards gives each
+group a border and follows the chosen corner radius. This keeps the reading prominent even in
+a narrow floating rail.
+
+Settings › Appearance › Typography extends the system face to the whole
+interface. Body text uses the regular 14px step. Headings and labels keep
+their roles, and the code editor uses its own font preference.
+
+Settings › Appearance › Text size makes the whole window larger or smaller
+(80% to 150%), and ⌘=, ⌘− and ⌘0 step it. It is a zoom of the window, not a
+larger type scale: the four sizes, the row heights and the composer's fold
+widths are measured in the same pixels, so they grow together and a word never
+outgrows its row. A focused page in the browser pane keeps its own zoom on the
+same keys. `lib/text-size.ts` holds the steps.
 
 `--hd-font-code` is `ui-monospace` first, then the platform's monospace. It
 never prefers a downloaded face: code should look the same on every machine,
@@ -196,9 +209,16 @@ including padding and borders, so a spacing change keeps the last message clear.
 The observer follows the mounted dock, releasing a detached element and measuring
 its replacement when returning to a conversation.
 
-An approval's outer edge uses the dialog tier in an overlay and the card
-tier when docked beside a composer. Its warning mark hangs before the text
-column; title and body keep that same column in both placements.
+Lead, session and Team decisions share `DecisionCard`. Put the facts that
+change the answer directly above the choices. A plan shows its goal and spending
+limit, a command shows its requester, command and folder, and a result shows
+the checks that ran. Explain a disabled choice beside the action. Optional
+publication actions can expand after the main choices.
+
+`DecisionCardContent` also supplies the reading order inside a pane-local approval
+dialog. Its outer edge uses the dialog inset in an overlay and the card inset
+when docked. A leading mark occupies its own gutter. Title, evidence and
+actions share a text edge, and long action labels wrap within the card.
 
 A prose inspector chooses `PanelFrame inset="reading"`: its tool bar and body
 share one `PaneColumn` gutter, rather than adding dense body padding before it.
@@ -602,6 +622,12 @@ mode, permissions, work-in, and sort/show menus. Agent and account lists show
 each entry's mark or avatar. A group label never gets an icon. A menu has no
 duplicate labels at one level.
 
+In a project or session menu, the trigger supplies the object: **New session**
+and **Open terminal** act on that project. Name the object when it distinguishes
+actions (**Copy title**, **Copy path**). The trailing column carries the current
+value, shortcut or selection mark on the label line, even above a wrapped hint.
+Rows without metadata give the space back to the label.
+
 The top bar's **More** button appears only when its current page, view or folded
 controls provide at least one row. A page with no applicable action has no
 button to open an empty menu. The shell derives this from the current slots, so
@@ -742,7 +768,9 @@ A line that passes the test still fails if it cannot be read. Two of them were
 set to `white-space: nowrap` with an ellipsis inside a fixed-width surface, so
 the sentence was cut every time: the account menu's *"Local only — nothing syncs
 betwe…"* and an agent card's tagline. A consequence delivered as an ellipsis is
-not delivered — it costs the height and pays nothing back.
+not delivered — it costs the height and pays nothing back. The notice strip
+above a pane was a third: a broken agent's message was cut before the
+instruction that said what to do. The strip now wraps.
 
 So the ellipsis is a fork in the road, not a layout detail, and it has three
 ways out rather than two:
@@ -844,8 +872,9 @@ select; the pass of 2026-11-25 below retired that predicate.
 | History | hint | hover — a destination |
 | Refresh models | hint | hover — the label is the sentence |
 | Attach images… | hint | hover — a shortcut, not a consequence |
-| Reply here with X | hint | hover — the check mark already says it |
-| Hand off to X… (×N) | N identical hints | one `MenuNote` over the group |
+| This chat: X (was Reply here with X) | hint | hover — the check mark already says it |
+| Bring this chat’s work to X… (×N, was Continue in a new chat with) | N identical hints | one `MenuNote` over the group |
+| Add (×N, Installed on this Mac) | what Add changes, nowhere | a draft: one `MenuNote` over the group, nothing installed. A conversation: no Add rows — the installed agents sit under their own `MenuLabel` inside **Start fresh with** and **Bring this chat’s work to**, and choosing one adds it on the way (hover says so) |
 | Agent taglines (Start with) | hint on the one agent that had one | hover — a line only some rows have is a ragged edge, not a column |
 | Runtime tagline (Settings › Runtimes card) | truncated line | hover — a definition of a runtime you already installed; still shown in full in Add a runtime, first run and sign-in |
 | HarnessDesk, in the account menu | truncated line | a **Local** chip — earned, but a word, not a sentence; the clause is on `title` and on Settings › Account |
@@ -868,6 +897,7 @@ What stayed, and why:
 | Copy path · route endpoints · branch ages | Data, not prose. |
 | Move down (at the end) | Drops the project back into automatic order. |
 | Model descriptions (Codex) | The labels are codenames, and the six sentences are six. |
+| Manual note under the permission modes (Claude Code) | A consequence the label cannot carry: *Manual* reads as "asks for everything", and read-only commands still run without asking. One `MenuNote` for the group, from the adapter. |
 | Ask the agent to revert / cherry-pick | Drafts a message; does not do the thing. |
 | Open links in Browser pane · Persist sessions | Each says what the *off* state does. |
 | Clear browsing data | Names its blast radius: this pane, not your browser. |
@@ -1467,6 +1497,33 @@ tile. Other tones colour the tile only. Success uses `--hd-success-dim` and
 or moving something to the Trash. A default state or a limit working as
 designed stays neutral. Empty content draws no shell.
 
+The strip above a pane (`NoticeStrip`) is the slim member of the family: a
+20px tile, one message, an inline link for its action, then the pager and the
+dismiss pushed to the far edge. It stays one line while the message fits, and
+the message takes the width it needs before the row gives any away. A longer
+message wraps onto as many lines as it needs and is never cut with an ellipsis.
+Wrapped (`data-wrapped`), it follows the table: the tile and the link stay
+centred on the copy, and the pager and the dismiss keep the strip's top inset,
+together, because they are the strip's own controls rather than the message's.
+Over a composer, the strip keeps the same layout in the stack's rounded shape,
+and the composer notice beside it (`ComposerNotice`) follows the same rule:
+wrapped, its tile and buttons centre on the copy and its dismiss keeps the top
+inset, so two bars in one stack never disagree.
+
+An action never sits beside a message narrower than a readable line. Both bar
+notices hold the tile, the words and the action in one wrapping row
+(`notice-message`), and the words are offered 256px beside the action
+(`calc(var(--hd-space-16) * 4)`, about forty characters at 13px). Where the
+room beside the action is less, the action takes the line under the words: a
+strip's link starting where the words start, because a link reads on from the
+sentence; a composer notice's buttons at the right. The room decides, not the
+notice's width, because a long action and a strip's pager take that room as
+surely as a narrow pane does: a long message with a link and a pager folds in
+a 414px pane, while a short one keeps its link beside it at the same width.
+The tile hangs in the row's start padding, so it stays centred on the words,
+and a notice whose action has folded counts as wrapped: its dismiss and pager
+go to the top inset.
+
 ## Adding to the app
 
 When adding a control, row or surface to HarnessDesk:
@@ -1494,8 +1551,11 @@ When adding a control, row or surface to HarnessDesk:
   and dismiss share one vertical centre. When copy wraps, the tile stays centred
   on the whole text block, actions sit beside it, and the dismiss follows the
   card's top inset. Three or more actions, or a container below about 400px,
-  move the actions below the copy, at the right. This is rule C, replacing
-  the first-line rule from #1222. Measure text by its cap-height glyph box;
+  move the actions below the copy, at the right; a bar notice moves its action
+  below whenever the room beside it would leave the words under 256px, a
+  strip's inline link at the words' edge. This is rule C, for the card, the
+  strip and the composer notice alike, replacing the first-line rule from #1222.
+  Measure text by its cap-height glyph box;
   the font's ascent/descent asymmetry is a separate correction.
   Trailing notice buttons use `edge="end"` so the glyph lands on the surface edge.
   Above a composer that edge is the toolbar's trailing inset, shared with Send.
@@ -2413,7 +2473,8 @@ Selected model and effort labels take their natural width while space remains.
 The Mode fact never leaves a lone initial on screen: a new-session composer uses
 the mode mark with the value available to assistive technology, or hides it at
 the tightest width; a conversation composer keeps the whole value in a
-content-sized track while it fits. Usage shows only its ring; its accessible
+content-sized track while it fits, then the mark with the value available to
+assistive technology — never nothing, since it describes turns already sent. Usage shows only its ring; its accessible
 name and title say Usage. The `Composer fit:` frame contracts check the
 selected values, folder name, ring and fold order at wide, narrow and folded
 widths in both themes.

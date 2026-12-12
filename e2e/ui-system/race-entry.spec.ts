@@ -35,10 +35,10 @@ for (const theme of ['light', 'dark'] as const) {
     await page.goto(`/preview.html?race-entry=loading&theme=${theme}`)
     const loading = page.getByLabel('Loading Team form')
     await expect(loading.locator('[data-slot="row"]')).toHaveCount(2)
-    await expect(page.locator('#team-start-reason')).toHaveText('Reading the shape…')
+    await expect(page.locator('#team-start-reason')).toHaveText('Reading the Flow…')
     const start = page.getByRole('button', { name: 'Start Team', exact: true })
     await expect(start).toBeDisabled()
-    await expect(start).toHaveAccessibleDescription('Reading the shape…')
+    await expect(start).toHaveAccessibleDescription('Reading the Flow…')
     if (process.env.HD_FRAMES_DIR) await page.screenshot({ path: path.join(process.env.HD_FRAMES_DIR, `loading-${theme}.png`) })
   })
 

@@ -1,16 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 
-import type { GitFileStatus, GitStatus } from '@harnessdesk/protocol'
+import { currentTurn, type GitFileStatus, type GitStatus } from '@harnessdesk/protocol'
 
 import { COLLAPSE_AFTER, countChanges, DiffOptions, splitByFile, splitHunks, type DiffHunk, DiffView, useDiffPreferences } from '../editor'
 import { inView } from '../lib/git-view'
 import { Button, Card, ChangeStats, CodeText, EmptyState, Note, Page, PageColumns, PageOptions, PageStack, PatchHeader, Section, Separator, SummaryList, SummaryItem, MiddleTruncate, Text, ToolbarGap } from '../design'
-import { useStore } from '../state/context'
+import { useActiveSession, useSessionKey, useStore } from '../state/context'
 import { DestinationBar, useDestinationPage } from '../panels/destination-page'
 import { ReviewFilter, ReviewIndex } from '../panels/review-index'
 import type { WorkView } from '../state/destinations'
 import { handOverToComposer } from '../lib/compose'
-import { useWorkingTree } from '../lib/tree-refresh'
+import { landedEdits, useWorkingTree } from '../lib/tree-refresh'
+import { branchFailed, branchFiles, committedStatus, COMMITTED_FAILED, COMMITTED_TITLE, useBranchChanges } from '../lib/branch-changes'
+import { LineNotes, useLineNoteTarget } from './LineNotes'
 
 
 /**
@@ -25,6 +27,9 @@ import { useWorkingTree } from '../lib/tree-refresh'
  * conversation; this is where a person goes to *read* a day's work, which
  * needs the width and the folder shape the panel cannot give.
  */
+
+/** A committed file's place on the page, apart from the same path still changing in the tree. */
+const COMMITTED = 'committed:'
 
 /** How much of a hunk rides a revise request; enough to identify, not a paste bomb. */
 const QUOTE_CAP = 1_800
@@ -75,11 +80,25 @@ const Counts = ({ added, removed }: { added: number; removed: number }) =>
   added + removed > 0 ? <ChangeStats added={added} removed={removed} /> : null
 
 interface ReviewProps { readonly root: string | null; readonly returnTo: WorkView }
+
+/** Length and a 32-bit FNV-1a hash: enough to tell one diff from the next. */
+const diffFingerprint = (diff: string | null | undefined): string | null => {
+  if (diff == null) return null
+  let hash = 0x811c9dc5
+  for (let index = 0; index < diff.length; index++) hash = Math.imul(hash ^ diff.charCodeAt(index), 0x01000193)
+  return `${diff.length}:${(hash >>> 0).toString(36)}`
+}
+
 export const ChangesReview = (props: ReviewProps) => <ReviewBody key={JSON.stringify([props.root, props.returnTo])} {...props} />
 
 const ReviewBody = ({ root, returnTo }: ReviewProps) => {
   const store = useStore()
   const { active } = useDestinationPage()
+  /** The conversation that opened this review: its notes ride to its agent, but only for a diff of its own checkout. */
+  const sessionKey = useSessionKey()
+  const session = useActiveSession()
+  const cwd = session?.cwd
+  const noteKey = sessionKey && root && cwd && (cwd === root || cwd.startsWith(`${root.replace(/\/$/, '')}/`)) ? sessionKey : null
 
   const [staged, setStaged] = useState(false)
   const [query, setQuery] = useState('')
@@ -93,9 +112,25 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
   // The page is read when it opens and again whenever the tree may have
   // changed outside a turn: the window coming back, or a quiet interval while
   // it is in front. Only the page being looked at reads (#2338).
-  const read = useWorkingTree(root, staged, active, null)
+  //
+  // And when a turn of the conversation that opened it ends, as the side
+  // panel's Changes does: an agent that amends its commit moves HEAD and
+  // nothing else, and a window that is not in front never polls, so the page
+  // went on showing the first commit's lines (blind test round 9, G4).
+  const turn = noteKey && session ? currentTurn(session) : undefined
+  const busy = noteKey !== null && session?.status?.type === 'active'
+  // The turn's diff keys the read by a fingerprint taken once per new diff,
+  // not by the text itself, which the trigger would serialize every render.
+  const diffKey = useMemo(() => diffFingerprint(turn?.diff), [turn?.diff])
+  // Each edit the turn lands is a reason too, as in the side panel (round 19, G4).
+  const edits = landedEdits(turn)
+  const read = useWorkingTree(root, staged, active, [busy, turn?.id, turn?.status, diffKey, edits], !busy)
   const git = read.git ?? null
   const treeDiff = read.diffStaged === staged ? read.treeDiff : ''
+
+  /* What the conversation's checkout committed since it started (HEAD after its start) — only
+     for its own checkout, and only beside the working tree, not the index. */
+  const branch = useBranchChanges(noteKey, root, git?.headSha)
 
   /** Each path's own diff, cut once from the tree's. */
   const diffs = useMemo(() => {
@@ -115,6 +150,10 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
     [git, staged, needle],
   )
   const groups = useMemo(() => groupByFolder(files), [files])
+  const committed = useMemo(
+    () => staged ? [] : branchFiles(branch).filter((file) => needle.length === 0 || file.path.toLowerCase().includes(needle)),
+    [branch, staged, needle],
+  )
 
   const total = files.reduce(
     (sum, file) => {
@@ -152,7 +191,10 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
    * scrolling box. Plain keys, so only while this page is the one in view and
    * nothing that takes typing, or a menu or dialog, has the focus.
    */
-  const paths = useMemo(() => groups.flatMap(group => group.files.map(file => file.path)), [groups])
+  const paths = useMemo(() => [
+    ...committed.map(file => `${COMMITTED}${file.path}`),
+    ...groups.flatMap(group => group.files.map(file => file.path)),
+  ], [committed, groups])
   useEffect(() => {
     if (!active || paths.length === 0) return
     const step = (event: KeyboardEvent): void => {
@@ -180,7 +222,75 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
   }, [active, paths])
 
   const absolute = (path: string): string => (path.startsWith('/') || !root ? path : `${root}/${path}`)
-  const empty = git !== null && git.files.length === 0
+  const empty = git !== null && git.files.length === 0 && branch !== undefined && !branchFailed(branch) && branchFiles(branch).length === 0
+  const noteTo = useLineNoteTarget(noteKey)
+
+  /** One file's card: its header, then its hunks, each with Revise. `id` is where J, K and the index find it. */
+  const fileCard = (id: string, path: string, diff: string, status: GitFileStatus['status']) => {
+    const hunks = splitHunks(diff)
+    const count = countChanges(diff)
+    const folded = count.added + count.removed > COLLAPSE_AFTER && !unfolded.has(id)
+    return (
+      <section
+        key={id}
+        data-review-file={path}
+        ref={(element) => {
+          if (element) sections.current.set(id, element)
+          else sections.current.delete(id)
+        }}
+      >
+        <Card as="article" variant="flush">
+          <PatchHeader>
+            <Text role="row" truncate title={path}>
+              {basename(path)}
+            </Text>
+            <Counts added={count.added} removed={count.removed} />
+            <ToolbarGap />
+            <Button variant="quiet" size="content" onClick={() => store.openFile(absolute(path))}>
+              Open
+            </Button>
+            {!folded && hunks.length > 0 && <DiffOptions prefs={diffPreferences.prefs} set={diffPreferences.set} />}
+          </PatchHeader>
+          {folded ? (
+            <Note inset="patch" action={
+              <Button variant="ghost" size="sm" onClick={() => setUnfolded(before => new Set(before).add(id))}>
+                Show all
+              </Button>
+            }>
+              {(count.added + count.removed).toLocaleString()} changed lines, folded.
+            </Note>
+          ) : hunks.length === 0 ? (
+            <Note inset="patch">
+              {status === 'untracked'
+                ? 'New file — open it to read it.'
+                : staged
+                  ? 'No staged diff for this file.'
+                  : 'No diff to show.'}
+            </Note>
+          ) : (
+            hunks.map((hunk, index) => (
+              /* Hunks are told apart by the app's one hairline. */
+              <section key={`${id}-${index}`}>
+                {index > 0 && <Separator />}
+                <PatchHeader level="hunk">
+                  <Text role="meta"><CodeText as="code">{hunk.header}</CodeText></Text>
+                  <ToolbarGap />
+                  <Button
+                    variant="quiet" size="content"
+                    title="Quote this hunk into the composer as a revision request"
+                    onClick={() => reviseHunk(path, hunk)}
+                  >
+                    Revise this hunk…
+                  </Button>
+                </PatchHeader>
+                <DiffView diff={hunk.text} options={false} quote={{ path, send: toComposer, ...noteTo }} />
+              </section>
+            ))
+          )}
+        </Card>
+      </section>
+    )
+  }
 
   return (
     <>
@@ -196,12 +306,23 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
               {files.length} file{files.length === 1 ? '' : 's'}
               {total.added + total.removed > 0 ? ` · +${total.added} −${total.removed}` : ''}
             </SummaryItem></SummaryList>
-            <ReviewIndex jump={jumpTo} groups={groups.map(group => ({
+            <ReviewIndex jump={jumpTo} groups={[...(committed.length > 0 ? [{
+              folder: COMMITTED_TITLE, files: committed.map(file => ({ path: `${COMMITTED}${file.path}`, name: basename(file.path), ...countChanges(file.diff) })),
+            }] : []), ...groups.map(group => ({
               folder: group.folder, files: group.files.map(file => ({ path: file.path, name: basename(file.path),
                 ...countChanges(diffs.get(file.path) ?? '') })),
-            }))} />
+            }))]} />
           </>}>
             <PageStack>
+              <LineNotes sessionKey={noteKey} />
+              {!staged && branchFailed(branch) && (
+                <Section level="heading" title={COMMITTED_TITLE}><EmptyState variant="inline" title={COMMITTED_FAILED} /></Section>
+              )}
+              {committed.length > 0 && (
+                <Section level="heading" title={COMMITTED_TITLE}>
+                  {committed.map((file) => fileCard(`${COMMITTED}${file.path}`, file.path, file.diff, committedStatus(file.diff)))}
+                </Section>
+              )}
               {groups.length === 0 && (
                 <EmptyState
                   variant="inline"
@@ -214,72 +335,7 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
               )}
               {groups.map((group) => (
                 <Section level="heading" key={group.folder || '.'} title={group.folder || 'in this folder'}>
-                  {group.files.map((file) => {
-                    const diff = diffs.get(file.path) ?? ''
-                    const hunks = splitHunks(diff)
-                    const count = countChanges(diff)
-                    const folded = count.added + count.removed > COLLAPSE_AFTER && !unfolded.has(file.path)
-                    return (
-                      <section
-                        key={file.path}
-                        data-review-file={file.path}
-                        ref={(element) => {
-                          if (element) sections.current.set(file.path, element)
-                          else sections.current.delete(file.path)
-                        }}
-                      >
-                        <Card as="article" variant="flush">
-                          <PatchHeader>
-                            <Text role="row" truncate title={file.path}>
-                              {basename(file.path)}
-                            </Text>
-                            <Counts added={count.added} removed={count.removed} />
-                            <ToolbarGap />
-                            <Button variant="quiet" size="content" onClick={() => store.openFile(absolute(file.path))}>
-                              Open
-                            </Button>
-                            {!folded && hunks.length > 0 && <DiffOptions prefs={diffPreferences.prefs} set={diffPreferences.set} />}
-                          </PatchHeader>
-                          {folded ? (
-                            <Note inset="patch" action={
-                              <Button variant="ghost" size="sm" onClick={() => setUnfolded(before => new Set(before).add(file.path))}>
-                                Show all
-                              </Button>
-                            }>
-                              {(count.added + count.removed).toLocaleString()} changed lines, folded.
-                            </Note>
-                          ) : hunks.length === 0 ? (
-                            <Note inset="patch">
-                              {file.status === 'untracked'
-                                ? 'New file — open it to read it.'
-                                : staged
-                                  ? 'No staged diff for this file.'
-                                  : 'No diff to show.'}
-                            </Note>
-                          ) : (
-                            hunks.map((hunk, index) => (
-                              /* Hunks are told apart by the app's one hairline. */
-                              <section key={`${file.path}-${index}`}>
-                                {index > 0 && <Separator />}
-                                <PatchHeader level="hunk">
-                                  <Text role="meta"><CodeText as="code">{hunk.header}</CodeText></Text>
-                                  <ToolbarGap />
-                                  <Button
-                                    variant="quiet" size="content"
-                                    title="Quote this hunk into the composer as a revision request"
-                                    onClick={() => reviseHunk(file.path, hunk)}
-                                  >
-                                    Revise this hunk…
-                                  </Button>
-                                </PatchHeader>
-                                <DiffView diff={hunk.text} options={false} quote={{ path: file.path, send: toComposer }} />
-                              </section>
-                            ))
-                          )}
-                        </Card>
-                      </section>
-                    )
-                  })}
+                  {group.files.map((file) => fileCard(file.path, file.path, diffs.get(file.path) ?? '', file.status))}
                 </Section>
               ))}
             </PageStack>

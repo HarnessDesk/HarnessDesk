@@ -52,7 +52,7 @@ export const moderationCases: {
 }[] = (() => {
   const text = 'Original answer <script>untrusted()</script>.'
   const base = { ...agentFinal, text } as Extract<ThreadItem, { type: 'agentMessage' }>
-  const cases: { name: string; moderation: typeof base.moderation; expected: string }[] = [
+  const cases: { name: string; moderation: Pick<NonNullable<typeof base.moderation>, 'moderated' | 'display'> | null; expected: string }[] = [
     { name: 'no moderation', moderation: null, expected: text },
     { name: 'no display', moderation: { moderated: true, display: null }, expected: text },
     { name: 'show', moderation: { moderated: true, display: { mode: 'show', version: 1, trustedContacts: 'skip' } }, expected: text },
@@ -66,7 +66,7 @@ export const moderationCases: {
     { name: 'block cyber untrusted', moderation: { moderated: true, display: { mode: 'block', version: 1, reason: { kind: 'cyber', trustedAccess: false } } }, expected: 'This message was withheld.\n\nReason: Cyber safety.' },
   ]
   return cases.map(({ name, moderation, expected }, index) => ({
-    name, item: { ...base, id: `moderated-${index}`, moderation }, expected,
+    name, item: { ...base, id: `moderated-${index}`, moderation: moderation && { promptWellbeingResults: null, ...moderation } }, expected,
   }))
 })()
 

@@ -1,5 +1,5 @@
 import type { ForgeSeat, HarnessContext, HarnessPlugin } from '@harnessdesk/cordis-host'
-import { DESK_POST_MARKER, GIT_READ_HARDENING_ARGS, threadAnswerProblem, type ForgeReference, type ScopeQuery } from '@harnessdesk/protocol'
+import { DESK_POST_MARKER, GIT_READ_HARDENING_ARGS, isHarnessDeskRepository, isReleaseLanding, threadAnswerProblem, type ForgeReference, type ScopeQuery } from '@harnessdesk/protocol'
 import { assessCheckRuns, type RequiredCheck } from './check-runs.js'
 
 /**
@@ -558,6 +558,7 @@ export interface GhPullRequest {
   body?: string | null
   headRefName?: string
   baseRefName?: string
+  isCrossRepository?: boolean
 }
 
 interface GhIssue {
@@ -571,7 +572,7 @@ interface GhIssue {
   comments?: readonly { author?: { login?: string } | null; body?: string; createdAt?: string }[]
 }
 
-const PR_FIELDS = 'number,title,state,isDraft,url,author,additions,deletions,changedFiles,body,headRefName,baseRefName'
+const PR_FIELDS = 'number,title,state,isDraft,url,author,additions,deletions,changedFiles,body,headRefName,baseRefName,isCrossRepository'
 const ISSUE_FIELDS = 'number,title,state,url,author,body,labels,comments'
 
 const stateOf = (pr: GhPullRequest): ForgeReference['state'] =>
@@ -1333,13 +1334,13 @@ export const gitPlugin: HarnessPlugin = {
         name: 'pr_merge',
         title: 'Merge a pull request',
         description:
-          'Merge a pull request, through HarnessDesk, with the person’s own gh — only one you were asked to merge, only at the reviewed commit, and only after every required check on the base branch is green. It reads the base branch’s rules and classic protection summary and uses their combined requirements; if either answer cannot be read, every check on the commit must be green. A missing, pending or failed required check refuses the merge. GitHub also refuses if the branch moved since review. Squash unless told otherwise. Only a seat whose ceiling is merge may call this; the desk refuses it for any other.',
+          'Merge a pull request at the reviewed commit, after the base branch’s required checks pass. The host also checks HarnessDesk’s CI proof when landing in its own repository. A HarnessDesk release from development to main uses a merge commit. Other pull requests default to squash. Only a seat whose ceiling is merge may call this.',
         inputSchema: {
           type: 'object',
           properties: {
             number: { type: 'number', description: 'The pull request number.' },
             head: { type: 'string', description: 'The full commit the pull request must still be at — the one that was reviewed.' },
-            method: { type: 'string', enum: ['squash', 'merge', 'rebase'], description: 'How to merge it. Squash unless told otherwise.' },
+            method: { type: 'string', enum: ['squash', 'merge', 'rebase'], description: 'Use the repository’s merge method. The default uses a merge commit for HarnessDesk releases and squash elsewhere.' },
           },
           required: ['number', 'head'],
         },
@@ -1355,11 +1356,12 @@ export const gitPlugin: HarnessPlugin = {
           if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(head)) {
             throw new Error('"head" must be the whole commit the pull request was reviewed at — 40 hex characters, or 64.')
           }
-          const method = args.method ?? 'squash'
+          const current = await pinnedView(selector)
+          const release = isHarnessDeskRepository(repository) && isReleaseLanding(current.headRefName ?? '', current.baseRefName ?? '', current.isCrossRepository)
+          const method = args.method ?? (release ? 'merge' : 'squash')
           if (method !== 'squash' && method !== 'merge' && method !== 'rebase') {
             throw new Error('method must be squash, merge or rebase.')
           }
-          const current = await pinnedView(selector)
           const requiredChecks = await readRequiredChecks(pinnedGh, repository, current.baseRefName)
           let runs: { name: string; id: number | string; started_at: string | null; status: string; conclusion: string | null }[]
           try {

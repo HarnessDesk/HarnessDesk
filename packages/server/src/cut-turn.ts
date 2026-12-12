@@ -1,0 +1,37 @@
+import type { AgentItem, Turn } from '@harnessdesk/protocol'
+
+/**
+ * What a turn reads when the app closed under it. The words are the stopped
+ * turn's own vocabulary (`code: 'interrupted'`, a neutral notice, the next
+ * message carries on), with the reason named.
+ */
+export const QUIT_CUT_MESSAGE = 'Stopped when HarnessDesk quit. Send a message to continue.'
+
+/** A turn the host recorded as cut off, rather than one that finished or failed. */
+export const isCutOff = (turn: Turn): boolean => turn.status === 'failed' && turn.error?.code === 'interrupted'
+
+type Step = Extract<AgentItem, { type: 'toolCall' | 'command' | 'subagent' }>
+const isStep = (item: AgentItem): item is Step => item.type === 'toolCall' || item.type === 'command' || item.type === 'subagent'
+
+const spanOf = (turn: Turn, endedAt: number): number | null =>
+  typeof turn.startedAt === 'number' && Number.isFinite(turn.startedAt) && endedAt >= turn.startedAt ? endedAt - turn.startedAt : null
+
+/**
+ * The turn as it stood when the process ended, ended there: failed with the
+ * `interrupted` code, its pending steps no longer pending, and its time
+ * counted up to `endedAt` — the instant the host last knew it was alive —
+ * never to a later replay, which would count the hours the app was closed.
+ */
+export const cutTurn = (turn: Turn, endedAt: number, message = QUIT_CUT_MESSAGE): Turn => {
+  const pending = turn.items.filter(isStep).filter((item) => item.status === 'inProgress')
+  const duration = spanOf(turn, endedAt)
+  return {
+    ...turn,
+    items: pending.length ? turn.items.map((item): AgentItem => isStep(item) && item.status === 'inProgress' ? { ...item, status: 'failed' } : item) : turn.items,
+    status: 'failed',
+    error: { message, code: 'interrupted' },
+    interruptedItems: pending.map((item) => item.id),
+    completedAt: endedAt,
+    durationMs: duration,
+  }
+}

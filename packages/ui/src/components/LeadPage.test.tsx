@@ -1,11 +1,11 @@
 import { act, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
-import { LEAD_CONTROL_REFUSALS, LEAD_LIMITS, type LeadWindowProjection } from '@harnessdesk/protocol'
+import { LEAD_CONTROL_REFUSALS, LEAD_LIMITS, leadRequestFailure, type LeadWindowProjection } from '@harnessdesk/protocol'
 import { AppStore } from '../state/store'
 import { StoreProvider } from '../state/context'
 import { previewStore } from '../preview/harness'
-import { leadBudget, leadPlan, leadProjection, leadWorkFixture } from '../preview/lead-fixture'
+import { leadBudget, leadPlan, leadProjection, leadResult, leadWorkFixture } from '../preview/lead-fixture'
 import { pageRailOpen } from '../state/workbench'
 import { DestinationPageScope } from '../panels/destination-page'
 import { LeadSettingsSection } from './LeadSettings'
@@ -42,7 +42,12 @@ const mount = async (projection = leadProjection(), loading = false, hosted = fa
   const store = new AppStore('ws://localhost:0/'), box = document.createElement('div'); document.body.append(box)
   Object.assign(store.getSnapshot(), previewStore({ leadAvailable: true }).getSnapshot())
   if (!loading) store.lead.changed({ method: 'lead/changed', params: projection })
-  const request = vi.spyOn(store.transport, 'request').mockImplementation(async () => loading ? new Promise<never>(() => {}) : projection as never)
+  const request = vi.spyOn(store.transport, 'request').mockImplementation(async method => {
+    if (loading) return new Promise<never>(() => {})
+    if (method === 'git/record/list') return { repository: projection.thread?.pr?.repository ?? null,
+      entries: [], counts: { all: 0, outside: 0, refused: 0 } } as never
+    return projection as never
+  })
   const root = createRoot(box)
   let navigate: (settings: boolean) => void = () => {}
   let setDoor: (door: { focus: string | null; nonce?: number }) => void = () => {}
@@ -76,6 +81,18 @@ it('keeps decision controls in the shared composer notice stack without a duplic
   expect(box.querySelector('[data-lead-decision]')?.closest('[data-slot="composer-notices"]')).toBe(notices)
   expect(box.querySelector('[data-slot="reading-measure"] > [data-slot="form-stack"]')).toBeNull()
 })
+it('keeps one reviewed-result decision beside its evidence and highlights inspection', async () => {
+  const base = leadProjection()
+  const { box } = await mount({ ...base, thread: { ...base.thread, cards: [leadResult] } })
+  const result = box.querySelector('[data-lead-card-type="result"]')
+  const decisions = box.querySelectorAll('[data-lead-decision-type="result"]')
+  expect(decisions).toHaveLength(1)
+  expect(result?.closest('[role="region"]')?.contains(decisions[0]!)).toBe(true)
+  expect(decisions[0]?.querySelector('[aria-label="Open changes"]')?.getAttribute('data-variant')).toBe('default')
+  expect(decisions[0]?.querySelector('[aria-label="Accept and open PR"]')).toBeNull()
+  await act(async () => button('Publication options').click())
+  expect(decisions[0]?.querySelector('[aria-label="Accept and open PR"]')?.getAttribute('data-variant')).toBe('quiet')
+})
 it('has no empty reading measure and form stack above an idle composer', async () => {
   const { box } = await mount()
   expect(box.querySelector('[data-slot="reading-measure"] > [data-slot="form-stack"]')).toBeNull()
@@ -93,10 +110,10 @@ it.each([null, 'resume', 'decide-plan'] as const)('shows Resume only for wayOut=
   if (wayOut === 'decide-plan') { expect(button('Review plan')).toBeUndefined(); await focusDecision('plan'); expect(document.activeElement?.closest('[data-lead-decision]')?.getAttribute('data-lead-decision')).toBe('plan') }
 })
 it.each([
-  ['lead-request-unsent', "The desk did not send Dex's last request, so nothing was spent. Sending a message tries again.", false],
-  ['lead-request-unsent-again', "The desk again did not send Dex's request, so nothing was spent. The desk log names the check that stopped it.", true],
-  ['lead-request-held', "The desk held back Dex's last request because part of the conversation looked like a password, key or token", false],
-  ['lead-request-held-again', "The desk held back Dex's request again because part of the conversation still looks like a password, key or token. The desk log names the request.", true],
+  ['lead-request-unsent', "This computer did not send Dex's last request, so nothing was spent. Sending a message tries again.", false],
+  ['lead-request-unsent-again', "This computer again did not send Dex's request, so nothing was spent. This computer's log names the check that stopped it.", true],
+  ['lead-request-held', "This computer held back Dex's last request because part of the conversation looked like a password, key or token", false],
+  ['lead-request-held-again', "This computer held back Dex's request again because part of the conversation still looks like a password, key or token. This computer's log names the request.", true],
   ['lead-request-withheld', "Dex's instructions, memory or rules look like they hold a password, key or token", false],
 ] as const)('says %s was not sent, and what to do, without Resume', async (waitReason, words, log) => {
   const base = leadProjection(), { box } = await mount({ ...base, wayOut: null, waitReason, thread: { ...base.thread, state: 'waiting-for-user' } })
@@ -104,10 +121,66 @@ it.each([
   expect(button('Resume')).toBeUndefined()
   expect(box.textContent).not.toContain('also continues')
   expect(box.textContent).not.toContain('{label}')
-  // The desk log is named only once the same kind of refusal has come back.
-  expect(box.textContent?.includes('desk log')).toBe(log)
+  // The log is named only once the same kind of refusal has come back.
+  expect(box.textContent?.includes("This computer's log")).toBe(log)
   // Only the instructions refusal blames the instructions, memory or rules.
   expect(box.textContent?.includes('memory or rules')).toBe(waitReason === 'lead-request-withheld')
+})
+// A failed request used to read "The request was interrupted" whatever went wrong. Each cause is now its own sentence.
+it.each([
+  ['lead-request-key-missing', 'Dex has no model key, so nothing was sent. Add a model key in Settings › Lead.'],
+  ['lead-request-key-unreadable', "This computer can't read the saved model key, so nothing was sent. Enter it again in Settings › Lead."],
+  ['lead-request-key-refused', 'The model service refused the saved model key, so nothing was spent. Enter a working key in Settings › Lead.'],
+] as const)('says %s, offers Lead settings as the fix, and never Resume', async (waitReason, words) => {
+  const base = leadProjection(), { box } = await mount({ ...base, wayOut: null, waitReason, failure: leadRequestFailure(waitReason, 'Dex')!, thread: { ...base.thread, state: 'waiting-for-user' } })
+  expect(box.textContent).toContain(words)
+  expect(box.textContent).not.toContain('was interrupted')
+  expect(button('Resume')).toBeUndefined()
+  // The action is the fix: it opens Settings › Lead, where the key row is.
+  await act(async () => button('Open Lead settings').click())
+  expect([...document.querySelectorAll('[data-slot="row"]')].some(row => row.textContent?.startsWith('Key'))).toBe(true)
+})
+it.each([
+  ['lead-request-rejected', "The model service refused Dex's request, so nothing was spent. Try again, or send it in other words."],
+  ['lead-request-too-long', "The conversation is too long for the model, so nothing was spent. Summarise it from Dex's menu, or start a new request."],
+  ['lead-request-provider-error', "The model service had an error. What this try cost is unknown, so its full estimate counts toward the spending limit. Try again."],
+  ['lead-request-key-locked', "The computer's keychain did not release the model key, so nothing was sent. Unlock the computer and try again."],
+  ['lead-request-unreachable', "This computer couldn't reach the model service, so nothing was sent. Check the connection, then try again."],
+  ['lead-request-timed-out', "The model service took too long to answer. What this try cost is unknown, so its full estimate counts toward the spending limit. Try again."],
+  ['lead-request-rate-limited', 'The model service is limiting requests, and Dex stopped retrying, so nothing was spent. Try again in a few minutes.'],
+  ['lead-request-uncertain', "The request was interrupted before an answer came back. What it cost is unknown, so its full estimate counts toward the spending limit. Try again."],
+] as const)('says %s in its own sentence beside Resume', async (waitReason, words) => {
+  const base = leadProjection(), { box } = await mount({ ...base, wayOut: 'resume', waitReason, failure: leadRequestFailure(waitReason, 'Dex')!, thread: { ...base.thread, state: 'waiting-for-user' } })
+  expect(box.textContent).toContain(words)
+  expect(box.textContent).not.toContain('{label}')
+  expect(button('Resume')).toBeDefined()
+  expect(button('Open Lead settings')).toBeUndefined()
+})
+it('says how long the model service asked to wait, in the host\'s own sentence', async () => {
+  const base = leadProjection(), failure = leadRequestFailure('lead-request-rate-limited', 'Dex', { retryAt: Date.parse('2026-10-18T12:10:00Z'), waitMs: 600_000 })!
+  const { box } = await mount({ ...base, wayOut: 'resume', waitReason: 'lead-request-rate-limited', failure, thread: { ...base.thread, state: 'waiting-for-user' } })
+  expect(box.textContent).toContain('The model service is limiting requests and asked for a wait of about 10 minutes, so Dex stopped and nothing was spent. Try again after that.')
+  expect(box.textContent).not.toContain('Try again in a few minutes')
+})
+it('says a stored key this computer cannot read is not Configured, and offers to enter it again', async () => {
+  const base = leadProjection()
+  await mount({ ...base, settings: { ...base.settings, key: { configured: true, protection: 'encrypted', unreadable: true } } })
+  await act(async () => button('Settings').click())
+  const row = [...document.querySelectorAll('[data-slot="row"]')].find(row => row.textContent?.startsWith('Key'))!
+  expect(row.textContent).toContain("Can't be read on this computer")
+  expect(row.textContent).not.toContain('Configured')
+  expect(row.textContent).toContain('Nothing is sent until you enter it again.')
+  expect(button('Enter again…')).toBeDefined(); expect(button('Replace…')).toBeUndefined()
+  // A key this computer reads keeps the row it had.
+  clean.splice(0).forEach(fn => fn())
+  await mount(); await act(async () => button('Settings').click())
+  const plain = [...document.querySelectorAll('[data-slot="row"]')].find(row => row.textContent?.startsWith('Key'))!
+  expect(plain.textContent).toContain('Configured'); expect(plain.textContent).not.toContain("Can't be read")
+})
+it('tells the person to restart after adding an agent the plan needs, and does not call an unconfirmed provider a different one', async () => {
+  const base = leadProjection(), { box } = await mount({ ...base, wayOut: null, waitReason: 'lead-plan-not-independent', thread: { ...base.thread, state: 'waiting-for-user' } })
+  expect(box.textContent).toContain("The desk can't confirm that the plan's reviewer uses a different provider from the agent that writes. Add an agent from another provider and restart HarnessDesk so Dex sees it, or ask for an ordinary chat for this task.")
+  expect(box.textContent).not.toContain('Add one on the desk')
 })
 it('names a second stop at the same step and points at the desk log, without offering Resume again', async () => {
   const base = leadProjection(), { box } = await mount({ ...base, wayOut: null, waitReason: 'lead-child-exited-again', thread: { ...base.thread, state: 'waiting-for-user' } })
@@ -599,7 +672,7 @@ it('shows checks and reviews on the observed head while the person owns the bran
     branch: 'worker', head: 'a'.repeat(40), observedHead: head, branchOwner: 'person', state: 'open',
     check: { head, state: 'passed', total: 1 }, review: { id: 1, head, state: 'approved' }, at: 100 } } })
   expect(box.textContent).toContain('Checks passed')
-  expect(box.textContent).toContain('Review approved')
+  expect(box.textContent).toContain('Latest review approved')
   expect(box.textContent).toContain('Your branch')
   expect(box.querySelector('[data-slot="lead-pr-status"] button')?.getAttribute('title')).toBe(head)
 })
@@ -634,6 +707,37 @@ it('keeps Raise limit available on the current stopped goal', async () => {
     logicalGoalId: 'goal-stopped', usdMicros: 4000000, caps: { usdMicros: 5000000, rounds: 4 } }
   const { box } = await mount({ ...base, thread: { ...base.thread, state: 'stopped', budget: { ...leadBudget, logicalGoalId: 'goal-stopped', stop: { reason: 'cancelled', revision: 3 } }, cards: [warning] } })
   expect(box.textContent).toContain('Raise limit…')
+})
+
+it('shows failed checks and opens the repair Team only for the observed head', async () => {
+  const base = leadProjection(), head = 'b'.repeat(40)
+  const pr = { repository: 'acme/widgets', number: 12, branch: 'fix', head, branchOwner: 'lead' as const, state: 'open' as const,
+    check: { head, state: 'failed' as const, total: 4, failedCheckNames: ['Browser tests', '<example>'] },
+    review: { head, state: 'approved' as const, id: 4 }, at: 1 }
+  const handback = { key: 'repair', event: 'failure', kind: 'checks' as const, head, runId: 'run', teamId: 'team',
+    round: 2, stage: 'running' as const, at: 1, publishedHead: null }
+  const { box, store, update } = await mount({ ...base, thread: { ...base.thread, state: 'running', pr, handback } })
+  const card = () => box.querySelector('[data-slot="lead-pr-status"]')!
+  expect(card().textContent).toContain('Browser tests')
+  expect(card().textContent).toContain('<example>')
+  expect(card().querySelector('example')).toBeNull()
+  const open = vi.spyOn(store, 'openGoal').mockImplementation(() => {})
+  await act(async () => button('Open repair Team').click())
+  expect(open).toHaveBeenCalledWith('team')
+  await update({ thread: { ...base.thread, state: 'following', pr: { ...pr, observedHead: 'c'.repeat(40), branchOwner: 'person' }, handback } })
+  expect(card().textContent).toContain('Your branch')
+  expect(card().textContent).not.toContain('Browser tests')
+  expect(card().textContent).not.toContain('Open repair Team')
+  expect(card().textContent).not.toContain('approved')
+  const publishedHead = 'd'.repeat(40)
+  const published = { ...handback, stage: 'awaiting-ci' as const, publishedHead }
+  await update({ thread: { ...base.thread, state: 'following', pr, handback: published } })
+  expect(card().textContent).not.toContain('Open repair Team')
+  await update({ thread: { ...base.thread, state: 'following', pr: { ...pr, head: publishedHead }, handback: published } })
+  expect(card().textContent).toContain('Waiting for CI on the repair')
+  await update({ thread: { ...base.thread, state: 'accepted', pr: { ...pr, state: 'merged' }, handback: published } })
+  expect(card().textContent).toContain('Merged')
+  expect(card().textContent).not.toContain('View checks')
 })
 
 it('links the followed PR with check, review and ownership chips and limits working text to the active repair', async () => {
@@ -698,6 +802,17 @@ it.each([
   expect(box.querySelector('[data-lead-decision]')).toBeNull()
 })
 
+it('keeps an unconfirmed worker follow-up paused until the person resumes', async () => {
+  const base = leadProjection()
+  const { box, request } = await mount({ ...base, thread: { ...base.thread!, state: 'waiting-for-user', cards: [] },
+    wayOut: 'resume', waitReason: 'lead-worker-completion-unconfirmed' })
+  expect(box.textContent).toContain('The desk lost confirmation of the follow-up.')
+  expect(request.mock.calls.filter(([method]) => method === 'lead/resume')).toHaveLength(0)
+  expect(button('Resume').disabled).toBe(false)
+  await act(async () => { button('Resume').click() })
+  expect(request.mock.calls.filter(([method]) => method === 'lead/resume')).toHaveLength(1)
+})
+
 it('names the Lead by its own name in a wait, the way the phone does', async () => {
   const base = leadProjection()
   const { box } = await mount({ ...base, thread: { ...base.thread!, state: 'waiting-for-user', cards: [] }, wayOut: 'resume', waitReason: 'lead-host-shutdown' })
@@ -718,15 +833,17 @@ it('explains a repair recovery refusal separately from publication', async () =>
   expect(box.textContent).not.toContain('could not be published')
 })
 
-it("starting an opening job preserves the person's unfinished composer draft", async () => {
+it("an opening suggestion appends to the unfinished draft and waits for Send", async () => {
   const { store, box } = await mount()
   Object.assign(store.getSnapshot(), { goals: new Map([['team-1', { goal: { id: 'team-1', root: '/workspace/demo', state: 'open', sentence: 'Keyboard focus' } }]]),
     flowExecutions: new Map([['run-1', { id: 'run-1', goal: 'team-1', state: 'stalled', rounds: [] }]]) })
   await input(box.querySelector('textarea')!, 'Keep this unfinished goal')
-  const start = box.querySelector<HTMLButtonElement>('button[aria-label="Start Unblock Keyboard focus"]')!
+  const send = vi.spyOn(store.lead, 'send')
+  const start = box.querySelector<HTMLButtonElement>('button[aria-label="Add to draft: Unblock Keyboard focus"]')!
   expect(start).not.toBeNull()
   await act(async () => start.click())
-  expect(box.querySelector('textarea')!.value).toBe('Keep this unfinished goal')
+  expect(box.querySelector('textarea')!.value).toMatch(/^Keep this unfinished goal\n\nDraft a plan to investigate stalled run run-1/)
+  expect(send).not.toHaveBeenCalled()
 })
 
 

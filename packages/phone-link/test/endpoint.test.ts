@@ -4,9 +4,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { b64u, fromB64u, generateSigningIdentity, handshakeDeviceMessage, handshakeEnrollMessage, startPhoneHandshake } from '@harnessdesk/crypto'
+import { CloseCode } from '@harnessdesk/contract'
 import { DeviceRegistry, EventRing, loadOrCreateDeskIdentity, PhoneEndpoint } from '../src/index.js'
 
-const rig = async (t: { after(fn: () => Promise<void>): void }) => {
+const rig = async (t: { after(fn: () => Promise<void>): void }, hasCapacity = () => true) => {
   const dir = await mkdtemp(join(tmpdir(), 'hd-endpoint-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   const identity = await loadOrCreateDeskIdentity(dir), registry = await DeviceRegistry.open(join(dir, 'devices.json'))
@@ -16,10 +17,44 @@ const rig = async (t: { after(fn: () => Promise<void>): void }) => {
     policy: { methods: { read: 'read' }, topics: {}, defaultTiers: ['read'] },
     call: async (...args) => { calls.push(args); return null },
     confirm: async () => { waiting = true; return new Promise(resolve => { confirm = resolve }) },
-  }, { send: frame => { frames.push(frame) }, close: (...args) => { closes.push(args) } })
+  }, { send: frame => { if (!hasCapacity()) return false; frames.push(frame) }, close: (...args) => { closes.push(args) } })
   t.after(async () => { endpoint.dispose(); confirm?.(null) })
   return { endpoint, registry, identity, frames, closes, calls, waiting: () => waiting, confirm: () => confirm(['read']) }
 }
+
+test('a transport that cannot take a handshake frame closes that endpoint', async t => {
+  const s = await rig(t, () => false)
+  const handshake = await startPhoneHandshake(fromB64u(s.identity.pub))
+  await s.endpoint.receive(handshake.hello)
+  assert.equal(s.endpoint.closed, true)
+  assert.deepEqual(s.closes, [[CloseCode.RATE_LIMITED, 'too much to send']])
+  assert.deepEqual(s.frames, [])
+})
+
+test('a paused transport refuses a signed-in reply without affecting another endpoint', async t => {
+  let canSend = true
+  const first = await rig(t, () => canSend), second = await rig(t)
+  const open = async (s: typeof first) => {
+    const phone = await generateSigningIdentity()
+    const handshake = await startPhoneHandshake(fromB64u(s.identity.pub))
+    await s.endpoint.receive(handshake.hello)
+    const session = await handshake.finish(s.frames.shift()! as Uint8Array<ArrayBuffer>)
+    const offer = s.registry.issueOffer(1000, Date.now())
+    const enrolling = s.endpoint.receive(await session.sealJson({ t: 'enroll', secret: b64u(offer.secret), devicePub: b64u(phone.pub), name: 'Demo phone', sig: b64u(await phone.sign(handshakeEnrollMessage(session.th))) }))
+    for (let i = 0; !s.waiting() && i < 100; i++) await new Promise(resolve => setTimeout(resolve, 1))
+    assert.ok(s.waiting())
+    s.confirm()
+    await enrolling
+    await session.openJson(s.frames.shift()! as Uint8Array<ArrayBuffer>)
+    return session
+  }
+  const [a, b] = await Promise.all([open(first), open(second)])
+  canSend = false
+  await Promise.all([first.endpoint.receive(await a.sealJson({ t: 'ping' })), second.endpoint.receive(await b.sealJson({ t: 'ping' }))])
+  assert.deepEqual(first.closes, [[CloseCode.RATE_LIMITED, 'too much to send']])
+  assert.deepEqual(await b.openJson(second.frames.shift()! as Uint8Array<ArrayBuffer>), { t: 'pong' })
+  assert.equal(second.endpoint.open, true)
+})
 
 test('queued frames and bytes are bounded before asynchronous processing', async t => {
   for (const mode of ['frames', 'bytes']) {

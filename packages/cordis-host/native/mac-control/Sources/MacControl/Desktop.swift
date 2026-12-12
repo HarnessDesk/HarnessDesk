@@ -8,13 +8,24 @@ func checkCancelled() throws {
 }
 func checkDesktopAvailable() throws {
     try checkCancelled()
-    guard let state = CGSessionCopyCurrentDictionary() as? [String: Any] else { throw ControlFailure("locked", "Computer use is unavailable while the screen is locked or no desktop session is active.") }
+    if let reason = desktopLockReason() { throw ControlFailure("locked", reason) }
+}
+/// The lock alone (no session, a locked screen): one cheap call, read before every phone input.
+func sessionLockReason() -> String? {
+    guard let state = CGSessionCopyCurrentDictionary() as? [String: Any] else { return "Computer use is unavailable while the screen is locked or no desktop session is active." }
     if state["CGSSessionScreenIsLocked"] as? Bool == true || state["kCGSSessionOnConsoleKey"] as? Bool == false {
-        throw ControlFailure("locked", "Computer use is unavailable while the screen is locked.")
+        return "Computer use is unavailable while the screen is locked."
     }
+    return nil
+}
+/// Why the desk cannot be used right now (no session, a lock, the
+/// screensaver), or nil when it can.
+func desktopLockReason() -> String? {
+    if let reason = sessionLockReason() { return reason }
     if NSWorkspace.shared.runningApplications.contains(where: { $0.bundleIdentifier?.lowercased().contains("screensaver") == true || $0.executableURL?.lastPathComponent == "ScreenSaverEngine" }) {
-        throw ControlFailure("locked", "Computer use is unavailable while the screensaver is running.")
+        return "Computer use is unavailable while the screensaver is running."
     }
+    return nil
 }
 func requireAccessibility() throws {
     guard AXIsProcessTrusted() else { throw ControlFailure("permission", "Accessibility permission is missing. Open Settings › Computer use to grant it.") }

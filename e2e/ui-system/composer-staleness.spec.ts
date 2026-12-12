@@ -71,7 +71,12 @@ for (const theme of ['light', 'dark'] as const) {
     await writeFile(testInfo.outputPath(`visible-text-${theme}.txt`), `${await surface.innerText()}\nMenu:\n${await menu.innerText()}`)
     await page.keyboard.press('Escape')
     const toolbar = surface.locator('[data-composer-layout="live"]')
+    // Folding is staged: at 320px the model gives up its name but keeps its chevron,
+    // because the toolbar already fits; only a narrower row takes the chevron too.
     await toolbar.evaluate((node) => { node.style.width = '320px' })
+    await expect(surface.locator('[data-composer-track="model"]')).toHaveAttribute('data-folded')
+    await expect(surface.locator('[data-composer-track="model"]')).not.toHaveAttribute('data-tight')
+    await toolbar.evaluate((node) => { node.style.width = '240px' })
     await expect(surface.locator('[data-composer-track="model"]')).toHaveAttribute('data-tight')
     expect(await model.evaluate((trigger) => {
       const track = trigger.closest('[data-composer-track]')!.getBoundingClientRect()

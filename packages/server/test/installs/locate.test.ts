@@ -96,6 +96,23 @@ test('copies are probed, deduplicated through symlinks, and ordered newest first
   assert.equal(probed.length, 3)
 })
 
+test('a long install history is fully checked with bounded simultaneous CLI probes', async () => {
+  const paths = Array.from({ length: 19 }, (_, index) => `/opt/releases/1.0.${index}/agent`)
+  let running = 0, peak = 0
+  const found = await findInstalls({ commands: ['agent'], paths }, {
+    env: { PATH: '' }, home: HOME, exists: () => true, realpath: path => path,
+    probe: async path => {
+      peak = Math.max(peak, ++running)
+      await new Promise<void>(resolve => setImmediate(resolve))
+      running--
+      return path.split('/').at(-2)!
+    },
+  })
+  assert.equal(found.length, paths.length)
+  assert.equal(found[0]?.version, '1.0.18')
+  assert.ok(peak > 1 && peak <= 8)
+})
+
 test('the newest copy that meets the floor is chosen; a pin wins; unreadable is never run', () => {
   const copy = (path: string, version: string | null) => ({
     path,
@@ -153,6 +170,20 @@ test("a managed download whose --version prints no number is versioned by its fo
   )
   assert.equal(found[0]?.version, '1.1.1')
   assert.equal(found[0]?.channel, 'harnessdesk')
+})
+
+test('a PATH alias takes its archive version from the resolved release directory when the probe returns a build banner', async () => {
+  const managed = '/fixture/state/acp-agents'
+  const archived = `${managed}/antigravity-acp/1.2.3/agy_acp_server`
+  const alias = '/fixture/linked/agy_acp_server'
+  const older = '/fixture/other/agy_acp_server'
+  const found = await findInstalls({ commands: ['agy_acp_server'] }, {
+    env: { PATH: '/fixture/linked:/fixture/other' }, managedDir: managed + '/', also: [archived], home: HOME,
+    exists: path => [archived, alias, older].includes(path), realpath: path => path === alias ? archived : path,
+    probe: async path => path === older ? '1.0.0' : 'Built from changelist 123456 in a fixture client',
+  })
+  assert.deepEqual(found.map(copy => [copy.path, copy.version]), [[alias, '1.2.3'], [older, '1.0.0']])
+  assert.equal(judgeInstalls(found, {}).chosen?.path, alias)
 })
 
 test('a PATH entry written with a trailing slash still counts as on PATH', async () => {

@@ -67,7 +67,7 @@ test('Lists R9 Agents show each seat mark and the shortened source path', async 
   // Five effective roles and one lower-precedence copy; the copy stays in
   // Sources rather than becoming a duplicate role card in the catalogue.
   await expect(rows).toHaveCount(6)
-  const faces = rows.locator('[data-slot="agent-card-face"], [data-slot="row-face"]')
+  const faces = rows.locator('[data-slot="row-face"]')
   await expect(faces).toHaveCount(6)
   const faceKinds = await faces.evaluateAll(nodes => nodes.map(node => ({
     runtime: node.querySelector('svg[class*="brand-"]') !== null,
@@ -81,6 +81,27 @@ test('Lists R9 Agents show each seat mark and the shortened source path', async 
   const source = agents.locator('section[aria-label="Sources: Project"] [data-slot="middle-truncate"]')
   await expect(source).toContainText(`${project}/.harnessdesk/agents`)
   await expect(source).toHaveAttribute('title', `${root}/.harnessdesk/agents`)
+})
+
+test('Agents keep wrapped controls in the text column and centre each seat mark at 375px', async ({ page }) => {
+  await openFrame(page, 'frame-wall=agents', 'dark', 375)
+  const cards = page.locator('[data-page-destination="agents"]:visible [data-slot="agent-card"]')
+  await expect(cards).toHaveCount(5)
+  const records = await cards.evaluateAll(rows => rows.map(row => {
+    const box = row.getBoundingClientRect()
+    const face = row.querySelector('[data-slot="row-face"]')!.getBoundingClientRect()
+    const title = row.querySelector('[data-slot="row-title"]')!.getBoundingClientRect()
+    const control = row.querySelector('[data-slot="row-ctl"]')?.getBoundingClientRect()
+    return {
+      centreOffset: Math.abs(box.top + box.height / 2 - face.top - face.height / 2),
+      controlOffset: control && control.top >= title.bottom ? Math.abs(control.left - title.left) : null,
+    }
+  }))
+  const wrapped = records.flatMap(row => row.controlOffset === null ? [] : [row.controlOffset])
+  expect(wrapped.length).toBeGreaterThan(0)
+  for (const offset of [...records.map(row => row.centreOffset), ...wrapped]) {
+    expect(offset).toBeLessThanOrEqual(1)
+  }
 })
 
 test('Lists R9 Library filter and skill detail use group-level facts', async ({ page }) => {

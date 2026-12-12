@@ -92,7 +92,7 @@ export const sessionToMarkdown = (session: Session): string => {
           }
           break
         case 'command':
-          out.push(`**Ran** ${code(item.command)}${item.exitCode ? ` → exit ${item.exitCode}` : ''}`)
+          out.push(`**${item.startedInBackground ? 'Started in background' : 'Ran'}** ${code(item.command)}${item.exitCode ? ` → exit ${item.exitCode}` : ''}`)
           if (item.output?.trim()) out.push(fence(item.output.trim()))
           break
         case 'fileChange':

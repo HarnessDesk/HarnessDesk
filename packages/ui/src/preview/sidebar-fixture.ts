@@ -569,7 +569,7 @@ export const previewHistory: SessionSummary[] = [
   ),
 ]
 
-export const previewWorkspace = { path: HOME, name: 'HarnessDesk', lastOpenedAt: Date.now() }
+export const previewWorkspace = { path: HOME, realPath: HOME, folderIdentity: 'preview-harnessdesk', name: 'HarnessDesk', lastOpenedAt: Date.now() }
 
 export const previewWorkspaces = [
   previewWorkspace,

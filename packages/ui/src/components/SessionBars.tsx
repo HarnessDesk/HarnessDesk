@@ -1,5 +1,5 @@
-import { Alert, Button, ChangeStats, Chip, CodeText, FileState, InlineParts, PaneColumn, Spinner, Text, type Tone } from '../design'
-import { useEffect, useMemo, useState } from 'react'
+import { Alert, Button, ChangeStats, Chip, CodeText, FileState, InlineParts, PaneColumn, Popover, MenuNote, Spinner, Text, type Tone } from '../design'
+import { createContext, useContext, useEffect, useMemo, useState } from 'react'
 
 import { allItems, currentTurn, unwrapGitCommand, type FileChangeItem, type Session } from '@harnessdesk/protocol'
 
@@ -36,7 +36,10 @@ const GOAL_TONE: Record<string, Tone> = {
   complete: 'success',
 }
 
+export const GoalBudgetDetail = createContext(false)
+
 export const GoalBar = () => {
+  const compactBudget = useContext(GoalBudgetDetail)
   const store = useStore()
   const session = useActiveSession()
   const goal = session?.goal
@@ -47,6 +50,9 @@ export const GoalBar = () => {
       ? `${Math.round((goal.tokensUsed / goal.tokenBudget) * 100)}% of budget`
       : `${goal.tokensUsed.toLocaleString()} tokens`
 
+  const state = <Chip tone={compactBudget && goal.status === 'active' ? 'neutral' : GOAL_TONE[goal.status] ?? 'neutral'}>
+    {STATUS_LABEL[goal.status] ?? goal.status}
+  </Chip>
   return (
     <Alert tone="neutral" className={styles.goal}>
       <InlineParts className="w-full">
@@ -56,10 +62,9 @@ export const GoalBar = () => {
         <Text role="row" className={styles.goalText} title={goal.objective}>
           {goal.objective}
         </Text>
-        <Text role="meta" numeric className={styles.goalBudget}>{budget}</Text>
-        <Chip tone={GOAL_TONE[goal.status] ?? 'neutral'}>
-          {STATUS_LABEL[goal.status] ?? goal.status}
-        </Chip>
+        {compactBudget
+          ? <Popover title="Goal budget" drop="up" align="right" label={state}>{() => <MenuNote>{budget}</MenuNote>}</Popover>
+          : <><Text role="meta" numeric className={styles.goalBudget}>{budget}</Text>{state}</>}
         <InlineParts className={styles.goalClear}><Button
           type="button"
           variant="ghost" size="icon-xs" edge="end" edgeGlyph={11}

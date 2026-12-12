@@ -74,8 +74,9 @@ That bound makes a computer call finite end to end — its checks, the approval
 and the operation — and an installed plugin's process and the host's deadline
 for the plugin's tool call both wait for exactly that long, so a person taking
 their time over the card never times the plugin out. Only an explicit Deny is remembered. The always-allow
-and always-deny lists use exact bundle ids; a deny wins, and editing settings
-releases current control.
+and always-deny lists use exact bundle ids. A deny wins. Editing settings
+releases current control, and removing an always-allow rule applies in existing
+conversations. An explicit approval for a conversation lasts until it closes.
 
 | Tier | Apps | Allowed |
 | --- | --- | --- |
@@ -122,6 +123,17 @@ successive steps in one turn.
 
 A headless host uses the same helper, policy and approvals without a shell
 indicator or global shortcut. Its connected client's Stop remains available.
+
+A paired phone using this computer's apps ([phone screen](phone-screen.md))
+holds the same one-owner lease as `phone:<device>`, under the phone's own name,
+so the indicator reads, for example, **“Jane’s iPhone is using your computer · Esc to stop”**
+and an agent's computer calls answer busy meanwhile. Esc, the desk's Stop and
+host disposal end the phone's session as stopped at the desk. A phone asking
+while an agent holds the computer is refused as busy unless the person on the
+phone chose Take over, which stops that agent first; a phone never takes the
+computer from another phone. The phone's session uses its own streaming helper
+process, not the agent's one-shot helper, and the [policy table](#access-and-tiers)'s
+never-allowed apps stay off its lists; agent tiers do not apply to the person.
 
 ## Redaction and local transport
 

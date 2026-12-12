@@ -2358,7 +2358,8 @@ for (const restart of [false, true]) {
     let refuseAbandon = false
     const rig = await goalRig(t, {
       mutate: async (snapshot, refused) => {
-        if (refuseAbandon && snapshot()?.intents.some(card => card.role === 'referee' && card.state === 'abandoned')) {
+        const board = snapshot()
+        if (refuseAbandon && board?.intents.some(card => card.role === 'referee' && card.state === 'abandoned')) {
           const error = new Error('the person-card save failed')
           refused?.(error)
           throw error

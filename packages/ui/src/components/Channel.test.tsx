@@ -565,6 +565,15 @@ it('an addressed post introduces its recipient even inside a run of the same sen
     .toEqual(['a:introduced', 'b:introduced', 'c:introduced'])
 })
 
+it('introduces the sender again when a calendar day or the broadcast audience changes', () => {
+  const beforeMidnight = new Date(2026, 1, 1, 23, 59).getTime() - AT
+  expect(runs([post('a', 'Good night', member(1), beforeMidnight), post('b', 'Good morning', member(1), beforeMidnight + 60_000)]))
+    .toEqual(['a:introduced', 'b:introduced'])
+  expect(runs([post('a', 'Check the change', member(1), 0), post('b', 'Check the change', member(2), 0),
+    post('c', 'Check again', member(1), 1000), post('d', 'Check again', member(3), 1000)]))
+    .toEqual(['a:introduced', 'c:introduced'])
+})
+
 it('two posts to the same member still read as one run', () => {
   expect(runs([post('a', 'Start with the header', member(1), 0), post('b', 'Then the footer', member(1), 1000)]))
     .toEqual(['a:introduced', 'b:grouped'])
@@ -671,6 +680,7 @@ it('uses actor ownership for direction while preserving safe rich content and qu
   expect(own?.querySelector('br')).not.toBeNull()
   expect(own?.querySelector('script')).toBeNull()
   expect(agent?.hasAttribute('data-own')).toBe(false)
+  expect(agent?.querySelector('[data-slot="icon-tile"] svg')).not.toBeNull()
   expect(agent?.querySelector('[data-slot="message"]')?.getAttribute('data-align')).toBe('start')
   expect(agent?.querySelector('[data-channel-recipient]')?.textContent).toBe('to Reviewer')
   const activity = container.querySelector('[data-channel="signal"]')!

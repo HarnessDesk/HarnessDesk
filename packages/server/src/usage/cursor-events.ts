@@ -152,6 +152,7 @@ export interface FetchCursorEventsOptions {
   readonly endpoint?: string
   readonly fetch?: typeof globalThis.fetch
   readonly pageSize?: number
+  readonly appliesToAccount?: () => boolean
   readonly maxPages?: number
 }
 
@@ -172,6 +173,7 @@ export const fetchCursorEvents = async (options: FetchCursorEventsOptions): Prom
   let completed = false
 
   for (let page = 1; page <= maxPages; page += 1) {
+    if (options.appliesToAccount?.() === false) return null
     let response: Response
     try {
       response = await fetchImpl(endpoint, {
@@ -325,6 +327,7 @@ export const aggregateCursorEvents = (
 }
 
 export interface CursorEventsSourceOptions {
+  readonly usesCursorAccount?: () => boolean
   readonly databasePath?: string
   readonly endpoint?: string
   readonly fetch?: typeof globalThis.fetch
@@ -337,35 +340,40 @@ export interface CursorEventsSourceOptions {
  */
 export class CursorEventsSource implements RemoteEventsSource {
   readonly runtime: string
+  readonly #usesCursorAccount: () => boolean
   readonly #path: string
   readonly #endpoint: string | undefined
   readonly #fetch: typeof globalThis.fetch | undefined
 
   constructor(runtime: string, options: CursorEventsSourceOptions = {}) {
     this.runtime = runtime
+    this.#usesCursorAccount = options.usesCursorAccount ?? (() => true)
     this.#path = options.databasePath ?? join(homedir(), DB)
     this.#endpoint = options.endpoint
     this.#fetch = options.fetch
   }
 
   async resolveFile(): Promise<string | null> {
+    if (!this.#usesCursorAccount()) return null
     const hash = this.#accountHash()
     return hash ? `cursor-events:${hash}` : null
   }
 
   async sync(range: { readonly from: number; readonly to: number }, file: string): Promise<{ readonly rows: readonly UsageRow[] } | null> {
+    if (!this.#usesCursorAccount()) return null
     const token = readCursorToken(this.#path)
     if (token === null) return null
     const cookie = cursorCookie(token)
     if (cookie === null) return null
     const events = await fetchCursorEvents({
       cookie,
+      appliesToAccount: this.#usesCursorAccount,
       since: range.from,
       until: range.to,
       ...(this.#endpoint ? { endpoint: this.#endpoint } : {}),
       ...(this.#fetch ? { fetch: this.#fetch } : {}),
     })
-    if (events === null) return null
+    if (events === null || !this.#usesCursorAccount()) return null
     // Cursor's date filter is the only guard on the window boundary; keep
     // only events actually inside `[from, to)` so a re-sync never lets one
     // outside it add into a neighbouring row through the store's ON CONFLICT

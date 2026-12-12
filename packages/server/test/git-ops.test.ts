@@ -401,6 +401,29 @@ test('a turn without file changes cannot be reverted', async () => {
   }
 })
 
+test('counts commits beyond origin/HEAD only when asked, and says null when it is unset', async () => {
+  const dir = await repo()
+  try {
+    await checkout(dir, 'feature/x', { create: true })
+    await writeFile(join(dir, 'b.txt'), 'b\n')
+    await git(dir, 'add', 'b.txt')
+    await git(dir, 'commit', '-q', '-m', 'work')
+    await checkout(dir, 'main')
+    await checkout(dir, 'feat/--x', { create: true })
+    await checkout(dir, 'main')
+    assert.equal((await listBranches(dir))[0]!.aheadOfBase, undefined)
+    // No origin/HEAD: the base is unknown, whatever a local main says.
+    const unset = await listBranches(dir, { withBase: true })
+    assert.deepEqual(unset.map((branch) => branch.aheadOfBase), unset.map(() => null))
+    await git(dir, 'update-ref', 'refs/remotes/origin/main', 'main')
+    await git(dir, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
+    const counted = Object.fromEntries((await listBranches(dir, { withBase: true })).map((branch) => [branch.name, branch.aheadOfBase]))
+    assert.deepEqual(counted, { main: 0, 'feat/--x': 0, 'feature/x': 1 })
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 test('lists branches with the current one marked, and checks out only on a clean tree', async () => {
   const dir = await repo()
   try {

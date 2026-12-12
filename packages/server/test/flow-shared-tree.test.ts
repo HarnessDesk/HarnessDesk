@@ -84,7 +84,7 @@ test('the dry run of a shared-tree committing pair mints no start token, and nam
   const previews = new FlowPreviews({
     confine: async () => {},
     agents: async () => [agent('writer')],
-    previewAgent: async (_root, id) => ({
+    previewAgent: async ({ id }) => ({
       id, from: 'prefer', winner: 0, blocked: null, ceiling: { level: 'edit', hold: 'asked' },
       candidates: [{ seat: { runtime: 'alpha' }, label: 'Alpha', runtimeName: 'Alpha', state: 'taken', reason: null, fix: null }],
     } satisfies SeatPlan),
@@ -102,7 +102,7 @@ test('the dry run says, per Seat, whether it is there to review — decided by t
   const previews = new FlowPreviews({
     confine: async () => {},
     agents: async () => [both],
-    previewAgent: async (_root, id) => ({
+    previewAgent: async ({ id }) => ({
       id, from: 'prefer', winner: 0, blocked: null, ceiling: { level: 'edit', hold: 'asked' },
       candidates: [{ seat: { runtime: 'alpha' }, label: 'Alpha', runtimeName: 'Alpha', state: 'taken', reason: null, fix: null }],
     } satisfies SeatPlan),

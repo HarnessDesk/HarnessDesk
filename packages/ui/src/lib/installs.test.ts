@@ -79,6 +79,11 @@ describe('copy lines', () => {
     // The row's own command, already listed as the copy in use, is not said twice.
     const chosen = copy({ path: '/x' })
     expect(describeFallback(info({ chosen, copies: [chosen], fallback: { command: '/x', version: '1.2.3', managed: false } }))).toBeNull()
+    // A managed download already listed with its own update action also needs only one row when a different copy answers.
+    const download = copy({ path: '/dl', managed: true, standing: 'older' })
+    expect(describeFallback(info({
+      chosen, copies: [chosen, download], fallback: { command: download.path, version: '1.0.0', managed: true }, registryUpdate: { version: '1.1.0' },
+    }))).toBeNull()
     // Nor when it is the same program reached by a different spelling — an
     // installed copy answers, so the row's own command has nothing to add.
     expect(

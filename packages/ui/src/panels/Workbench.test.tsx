@@ -280,7 +280,7 @@ it('labels the reader as read only without exposing a missing runtime id', () =>
 const panels = (): HTMLElement[] => [...container.querySelectorAll<HTMLElement>('[data-slot="dock-panel"]')]
 
 const tabs = (): string[] =>
-  [...container.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent ?? '')
+  [...container.querySelectorAll('[aria-label="Terminal shells"] [role="tab"]')].map((tab) => tab.textContent ?? '')
 
 const control = (label: string): HTMLButtonElement => {
   const found = [...container.querySelectorAll('button')].find(
@@ -304,17 +304,20 @@ it('an area with nothing docked draws no panel at all', () => {
   expect(container.querySelector('[data-testid="panes"]')).not.toBeNull()
 })
 
-it('a fixed work tool has a retained body without a dock tab', () => {
+it('a fixed work tool has a primary tab and keeps its retained body', () => {
   const { store } = rig(start => dock(start, 'right', { kind: 'changes' }))
   render(store)
-  expect(tabs()).toEqual([])
+  const selected = container.querySelector('[aria-label="Open tools"] [role="tab"][aria-selected="true"]')
+  expect(selected?.textContent).toBe('Changes')
+  expect(document.getElementById(selected!.getAttribute('aria-controls')!)?.getAttribute('role')).toBe('tabpanel')
+  expect(container.querySelector('[aria-label="Add tool"]')).not.toBeNull()
   expect(container.querySelector('[data-testid="view-changes"]')).not.toBeNull()
   expect(container.querySelector('[data-slot="dock-panel-tabs"]')).toBeNull()
   expect(container.querySelector('[aria-label^="Move or split"]')).toBeNull()
   expect(container.querySelector('[data-frame-region="rail"]')).not.toBeNull()
   expect(container.querySelector('[data-work-pane-header]')?.textContent).toContain('Changes')
   expect(container.querySelector('[aria-label="Swap pane into main"]')).not.toBeNull()
-  expect(container.querySelector('[aria-label="Close pane"]')).not.toBeNull()
+  expect(container.querySelector('[aria-label="Close selected tab"]')).not.toBeNull()
 })
 
 it('terminal process documents have no split action at any width', () => {

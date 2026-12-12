@@ -162,3 +162,16 @@ it('does not rank zero starts or usage of shapes absent from this catalogue', ()
   expect(pickerSections(shapes, { comparison: 0, missing: 3 }, '').most).toEqual([])
   expect(pickerSections(shapes, { comparison: 1 }, '').most.map(one => one.id)).toEqual(['comparison'])
 })
+
+it('finds a reviewing shape by what the person wants, not by its name (blind test round 4, G10)', () => {
+  const flows = (Object.entries(TEAM_START_POLICIES) as [string, FlowPolicy][]).map(([id, policy]) => entry(id, { name: id === 'fix-and-review' ? 'Write and review' : id, description: null, summary: null, policy }))
+  const found = (query: string) => {
+    const sections = pickerSections(flows, {}, query)
+    return [...sections.project, ...sections.most, ...sections.more].map(one => one.id)
+  }
+  expect(found('have another agent review the work')).toContain('fix-and-review')
+  expect(found('second opinion')).toContain('fix-and-review')
+  // A word nothing says keeps every shape out.
+  expect(found('have another agent paint the work')).toEqual([])
+  expect(found('write and review')).toEqual(['fix-and-review'])
+})

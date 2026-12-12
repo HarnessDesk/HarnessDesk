@@ -2,11 +2,11 @@ import assert from 'node:assert/strict'
 import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, test } from 'node:test'
+import { afterEach, beforeEach, describe, mock, test } from 'node:test'
 import { b64u } from '@harnessdesk/crypto'
 import {
-  DeviceRegistry, EventRing, PhoneCallError, PhoneLinkService, loadOrCreateDeskIdentity,
-  type PhonePolicy,
+  DeviceRegistry, EventRing, PhoneCallError, PhoneLinkService, USED_OFFERS_KEPT, loadOrCreateDeskIdentity,
+  type PhoneLinkChange, type PhonePolicy,
 } from '../src/index.js'
 import { PhoneSim } from '../src/sim.js'
 
@@ -53,6 +53,52 @@ describe('device registry', () => {
     assert.equal(registry.takeOffer(text, 21), false)
     const late = registry.issueOffer(1000, 10)
     assert.equal(registry.takeOffer(b64u(late.secret), expiresAt + 1), false)
+  })
+
+  test('a used code is remembered by its id, never its secret, and only the latest few are kept', async () => {
+    const registry = await DeviceRegistry.open(join(dir, 'devices.json'))
+    // A wrong secret and an expired code spend nothing.
+    const late = registry.issueOffer(5, 10)
+    assert.equal(registry.takeOffer(b64u(late.secret), late.expiresAt + 1), false)
+    const first = registry.issueOffer(1000, 10)
+    assert.notEqual(first.id, b64u(first.secret))
+    assert.deepEqual(registry.usedOffers, [])
+    registry.takeOffer('x'.repeat(22), 20)
+    assert.deepEqual(registry.usedOffers, [])
+    assert.equal(registry.takeOffer(b64u(first.secret), 20), true)
+    assert.deepEqual(registry.usedOffers, [first.id])
+    // A new code retires the live one, so each is used before the next is made.
+    const more = Array.from({ length: USED_OFFERS_KEPT }, () => { const offer = registry.issueOffer(1000, 30); registry.takeOffer(b64u(offer.secret), 40); return offer })
+    assert.deepEqual(registry.usedOffers, more.map(offer => offer.id))
+    // Past its ten minutes a used code is still a used one, when expired codes are swept: the window says used.
+    registry.takeOffer('y'.repeat(22), 10_000)
+    assert.deepEqual(registry.usedOffers, more.map(offer => offer.id))
+  })
+
+  test('a new code retires every other live code, remembered by id, and expiry still works', async () => {
+    const registry = await DeviceRegistry.open(join(dir, 'devices.json'))
+    const first = registry.issueOffer(1000, 10)
+    assert.equal(first.replaced, 0)
+    assert.deepEqual(registry.replacedOffers, [])
+    const second = registry.issueOffer(1000, 20)
+    assert.equal(second.replaced, 1)
+    assert.deepEqual(registry.replacedOffers, [first.id])
+    assert.equal(registry.takeOffer(b64u(first.secret), 30), false)
+    assert.equal(registry.liveOffers, 1)
+    // A code that already ran out is not "replaced": it expired.
+    const third = registry.issueOffer(5, 40)
+    const fourth = registry.issueOffer(1000, 100)
+    assert.equal(third.replaced, 1)
+    assert.equal(fourth.replaced, 0)
+    assert.deepEqual(registry.replacedOffers, [first.id, second.id])
+    assert.equal(registry.takeOffer(b64u(fourth.secret), 110), true)
+    assert.deepEqual(registry.usedOffers, [fourth.id])
+    // Only the latest few are kept.
+    const many = Array.from({ length: USED_OFFERS_KEPT + 2 }, () => registry.issueOffer(1000, 200))
+    assert.deepEqual(registry.replacedOffers, many.slice(0, -1).slice(-USED_OFFERS_KEPT).map(offer => offer.id))
+    const late = registry.issueOffer(5, 300)
+    registry.issueOffer(1000, 400)
+    assert.equal(registry.takeOffer(b64u(late.secret), 301), false)
   })
 
   test('remembers devices and removals across a restart, and refuses a file it cannot read', async () => {
@@ -124,6 +170,25 @@ describe('the LAN link', () => {
   }
   afterEach(async () => { calls.length = 0; await service?.close() })
 
+  // A phone dropped because Mobile was switched off could only say the computer was asleep or offline.
+  test('a phone is told why the desk dropped it: Mobile switched off, or the desk closing', async () => {
+    const { default: WebSocket } = await import('ws')
+    const dropped = async (close: (service: PhoneLinkService) => unknown) => {
+      const running = await start()
+      const socket = new WebSocket(`ws://127.0.0.1:${running.port}/phone`)
+      await new Promise<void>((resolve, reject) => { socket.once('open', () => resolve()); socket.once('error', reject) })
+      const closed = new Promise<[number, string]>(resolve => socket.once('close', (code, reason) => resolve([code, reason.toString()])))
+      await close(running)
+      const answer = await closed
+      await running.close()
+      return answer
+    }
+    assert.deepEqual(await dropped(service => service.close('mobile-off')), [1001, 'mobile-off'])
+    assert.deepEqual(await dropped(service => service.close()), [1001, 'desk-closed'])
+    // The reason a seal gave stands when the close that follows names none.
+    assert.deepEqual(await dropped(service => { service.seal('mobile-off'); return service.close() }), [1001, 'mobile-off'])
+  })
+
   test('a restarted desk listens where its paired phones last found it, or anywhere free when that is taken', async () => {
     const first = (await start()).port
     await service.close()
@@ -173,6 +238,19 @@ describe('the LAN link', () => {
     phone.close()
   })
 
+  test('a phone that leaves is last seen when it left, not when it signed in', async () => {
+    let t = 1_000_000
+    await start({ now: () => t })
+    const phone = await pair()
+    await allowNext()
+    await phone.next(m => m.t === 'enroll.ok')
+    assert.equal(service.devices()[0]!.lastSeenAt, 1_000_000)
+    t += 3_600_000
+    phone.close()
+    for (let i = 0; i < 200 && service.devices()[0]!.lastSeenAt !== t; i++) await new Promise(r => setTimeout(r, 10))
+    assert.equal(service.devices()[0]!.lastSeenAt, t)
+  })
+
   test('the answer no turns the phone away, and so does silence', async () => {
     await start()
     const refused = await pair()
@@ -188,16 +266,82 @@ describe('the LAN link', () => {
   test('a pairing code works once', async () => {
     await start()
     const code = service.createPairingCode()
+    const changes: { change: PhoneLinkChange; used: readonly string[]; pending: number }[] = []
+    service.onChange(change => changes.push({ change, used: service.usedCodes(), pending: service.pending().length }))
+    assert.deepEqual(service.usedCodes(), [])
     const first = await PhoneSim.fromCode(code.url)
     await first.open(service.port, service.deskPub)
     await first.enroll(first.offer!.enroll)
     await allowNext()
+    // The code is spent when the phone shows it, and said so before "Allow this phone?" is asked.
+    assert.deepEqual(changes.slice(0, 2), [{ change: 'codes', used: [code.id], pending: 0 }, { change: 'pending', used: [code.id], pending: 1 }])
     await first.next(m => m.t === 'enroll.ok')
     const second = await PhoneSim.fromCode(code.url)
     await second.open(service.port, service.deskPub)
     await second.enroll(second.offer!.enroll)
     assert.equal((await second.next(m => m.t === 'error')).code, 4401)
     assert.equal(service.devices().length, 1)
+    assert.deepEqual(service.usedCodes(), [code.id])
+    assert.equal(changes.filter(({ change }) => change === 'codes').length, 1)
+  })
+
+  test('a new pairing code ends the older one, tells the window, and leaves a phone already asking alone', async () => {
+    await start()
+    const changes: PhoneLinkChange[] = []
+    service.onChange(change => changes.push(change))
+    const older = service.createPairingCode()
+    assert.deepEqual(changes, [])
+    const shown = service.createPairingCode()
+    assert.deepEqual(changes, ['codes'])
+    assert.deepEqual(service.replacedCodes(), [older.id])
+    const waiting = await PhoneSim.fromCode(shown.url)
+    await waiting.open(service.port, service.deskPub)
+    await waiting.enroll(waiting.offer!.enroll)
+    for (let i = 0; i < 100 && service.pending().length === 0; i++) await new Promise(r => setTimeout(r, 10))
+    // The phone already showed its code, so a newer one has nothing of it to retire and its question stays.
+    changes.length = 0
+    const newest = service.createPairingCode()
+    assert.equal(service.pending().length, 1)
+    assert.deepEqual(changes, [])
+    assert.deepEqual(service.replacedCodes(), [older.id])
+    await allowNext()
+    await waiting.next(m => m.t === 'enroll.ok')
+    // The retired code is refused; the live one pairs.
+    const stale = await PhoneSim.fromCode(older.url)
+    await stale.open(service.port, service.deskPub)
+    await stale.enroll(stale.offer!.enroll)
+    assert.equal((await stale.next(m => m.t === 'error')).code, 4401)
+    const good = await PhoneSim.fromCode(newest.url)
+    await good.open(service.port, service.deskPub)
+    await good.enroll(good.offer!.enroll)
+    await allowNext()
+    await good.next(m => m.t === 'enroll.ok')
+    assert.equal(service.devices().length, 2)
+  })
+
+  test('media goes to the connection a phone has now, outside the JSON lane, and nowhere without one', async () => {
+    await start()
+    const phone = await pair()
+    await allowNext()
+    await phone.next(m => m.t === 'enroll.ok')
+    assert.equal(service.connection(phone.id)?.route, 'nearby')
+    assert.equal(typeof service.connection(phone.id)?.pressure, 'number')
+    assert.equal(service.sendMedia(phone.id, Uint8Array.of(1, 2, 3)), true)
+    assert.deepEqual([...(await phone.mediaCount(1))[0]!], [1, 2, 3])
+    // The phone comes back on a new connection before the old one has gone: media follows it there.
+    const back = await PhoneSim.create(phone.key)
+    await back.open(service.port, service.deskPub)
+    await back.auth()
+    await back.next(m => m.t === 'auth.ok')
+    assert.equal(service.sendMedia(phone.id, Uint8Array.of(4)), true)
+    assert.deepEqual([...(await back.mediaCount(1))[0]!], [4])
+    assert.equal(phone.media.length, 1)
+    assert.ok(await back.request('lead/thread/read'))
+    back.close(); phone.close()
+    for (let i = 0; i < 100 && service.connection(phone.id); i++) await new Promise(r => setTimeout(r, 10))
+    assert.equal(service.connection(phone.id), null)
+    assert.equal(service.sendMedia(phone.id, Uint8Array.of(5)), false)
+    assert.equal(service.sendMedia('unknown-device', Uint8Array.of(5)), false)
   })
 
   test('a known phone signs in with its key, and a wrong key is refused', async () => {
@@ -223,6 +367,236 @@ describe('the LAN link', () => {
     await unknown.auth()
     assert.equal((await unknown.next(m => m.t === 'error')).code, 4401)
     back.close()
+  })
+
+  describe('refused attempts', () => {
+    const settle = async (service: PhoneLinkService, count: number) => {
+      for (let i = 0; i < 100 && service.refusals().length < count; i++) await new Promise(r => setTimeout(r, 10))
+    }
+    const enrollWith = async (url: string, name: string) => {
+      const phone = await PhoneSim.fromCode(url)
+      await phone.open(service.port, service.deskPub)
+      await phone.enroll(phone.offer!.enroll, name)
+      return phone
+    }
+
+    test('a device that is not paired is recorded, and told only that it is not paired', async () => {
+      await start()
+      const changes: PhoneLinkChange[] = []
+      service.onChange(change => changes.push(change))
+      const stranger = await PhoneSim.create()
+      await stranger.open(service.port, service.deskPub)
+      await stranger.auth()
+      const error = await stranger.next(m => m.t === 'error')
+      assert.equal(error.reason, 'not-paired')
+      await settle(service, 1)
+      assert.deepEqual(service.refusals().map(({ reason, name }) => ({ reason, name })), [{ reason: 'not-paired', name: null }])
+      assert.ok(changes.includes('refusals'))
+    })
+
+    test('a code that was replaced or already used is recorded with the name the phone gave, and the phone is told only "rejected"', async () => {
+      await start()
+      const older = service.createPairingCode()
+      const live = service.createPairingCode()
+      const stale = await enrollWith(older.url, 'Jane Doe’s phone')
+      assert.equal((await stale.next(m => m.t === 'error')).reason, 'code-rejected')
+      const first = await enrollWith(live.url, 'First phone')
+      await allowNext()
+      await first.next(m => m.t === 'enroll.ok')
+      // Pairing clears the notice, so the second attempt starts a fresh one.
+      assert.deepEqual(service.refusals(), [])
+      const again = await enrollWith(live.url, 'Jane Doe’s tablet')
+      assert.equal((await again.next(m => m.t === 'error')).reason, 'code-rejected')
+      await settle(service, 1)
+      assert.deepEqual(service.refusals().map(({ reason, name }) => ({ reason, name })), [{ reason: 'code-used', name: 'Jane Doe’s tablet' }])
+    })
+
+    test('an expired code is recorded as expired', async () => {
+      let t = 1_000_000
+      await start({ now: () => t })
+      const code = service.createPairingCode(60)
+      t += 61_000
+      await enrollWith(code.url, 'Jane Doe’s phone')
+      await settle(service, 1)
+      assert.deepEqual(service.refusals().map(({ reason }) => reason), ['code-expired'])
+    })
+
+    test('a removed phone and a wrong key are recorded', async () => {
+      await start()
+      const phone = await pair()
+      await allowNext()
+      await phone.next(m => m.t === 'enroll.ok')
+      const wrong = await PhoneSim.create()
+      await wrong.open(service.port, service.deskPub)
+      await wrong.send({ t: 'auth', dev: phone.id, sig: b64u(new Uint8Array(64)) })
+      assert.equal((await wrong.next(m => m.t === 'error')).code, 4401)
+      await service.revoke(phone.id)
+      const back = await PhoneSim.create(phone.key)
+      await back.open(service.port, service.deskPub)
+      await back.auth()
+      assert.equal((await back.next(m => m.t === 'error')).reason, 'removed')
+      await settle(service, 2)
+      assert.deepEqual(service.refusals().map(({ reason }) => reason), ['removed', 'unknown-key'])
+    })
+
+    test('the list is capped, folds repeats, expires and keeps no code, key or address', async () => {
+      let t = 5_000_000
+      await start({ now: () => t })
+      // Seven codes in a row: each retires the one before, so the first six are dead when their phones show them.
+      const codes = Array.from({ length: 7 }, () => service.createPairingCode())
+      const secrets = codes.flatMap(code => [code.url, code.offer.enroll])
+      for (let i = 0; i < 6; i++) {
+        const phone = await enrollWith(codes[i]!.url, `Phone ${i}\u0007  ${'x'.repeat(60)}`)
+        await phone.next(m => m.t === 'error')
+        t += 1000
+      }
+      const list = service.refusals()
+      assert.equal(list.length, 5)
+      assert.equal(list[0]!.at > list[4]!.at, true)
+      assert.equal(list.some(entry => entry.name?.startsWith('Phone 0')), false)
+      assert.ok(list.every(entry => entry.name === null || (entry.name.length <= 40 && !/[\u0000-\u001f]/.test(entry.name))))
+      const text = JSON.stringify(list)
+      for (const secret of secrets) assert.equal(text.includes(secret), false)
+      assert.equal(text.includes('127.0.0.1'), false)
+      assert.equal(text.includes(service.deskPub), false)
+      assert.deepEqual(Object.keys(list[0]!).sort(), ['at', 'name', 'reason'])
+      t += 10 * 60_000 + 1
+      assert.deepEqual(service.refusals(), [])
+    })
+
+    test('a code the desk never issued records no name and says so apart from an expired one', async () => {
+      await start()
+      const code = service.createPairingCode()
+      // A secret the desk never issued: the same shape, different bytes.
+      const phone = await PhoneSim.fromCode(code.url)
+      await phone.open(service.port, service.deskPub)
+      await phone.enroll('A'.repeat(22), 'Mallory “the desk”')
+      assert.equal((await phone.next(m => m.t === 'error')).reason, 'code-rejected')
+      await settle(service, 1)
+      assert.deepEqual(service.refusals().map(({ reason, name }) => ({ reason, name })), [{ reason: 'code-unknown', name: null }])
+    })
+
+    test('a full desk is recorded as full, with the name the phone gave', async () => {
+      await start()
+      for (let i = 0; i < 8; i++) {
+        const phone = await pair(`Phone ${i}`)
+        await allowNext()
+        await phone.next(m => m.t === 'enroll.ok')
+      }
+      const code = service.createPairingCode()
+      const ninth = await enrollWith(code.url, 'Ninth phone')
+      await ninth.next(m => m.t === 'error')
+      await settle(service, 1)
+      assert.deepEqual(service.refusals().map(({ reason, name }) => ({ reason, name })), [{ reason: 'desk-full', name: 'Ninth phone' }])
+    })
+
+    test('names lose bidi, zero-width, combining and double-quote characters on the way in', async () => {
+      await start()
+      const older = service.createPairingCode()
+      service.createPairingCode()
+      await enrollWith(older.url, 'Jane\u202e Doe\u200b “x” "y" «z» Jane’s')
+      await settle(service, 1)
+      const [entry] = service.refusals()
+      assert.equal(entry!.name, "Jane Doe 'x' 'y' 'z' Jane’s")
+    })
+
+    test('attempts past the cap are counted, not lost without a trace', async () => {
+      let t = 9_000_000
+      await start({ now: () => t })
+      const codes = Array.from({ length: 9 }, () => service.createPairingCode())
+      for (let i = 0; i < 8; i++) {
+        const phone = await enrollWith(codes[i]!.url, `Phone ${i}`)
+        await phone.next(m => m.t === 'error')
+        t += 1000
+      }
+      assert.equal(service.refusals().length, 5)
+      assert.equal(service.refusalsMore(), 3)
+      t += 10 * 60_000
+      assert.equal(service.refusalsMore(), 0)
+    })
+
+    test('expiry tells listeners, and the timer ends with the list', async () => {
+      let t = 7_000_000
+      await start({ now: () => t })
+      const code = service.createPairingCode()
+      service.createPairingCode()
+      const changes: PhoneLinkChange[] = []
+      const recorded = new Promise<void>(resolve => service.onChange(change => { changes.push(change); if (change === 'refusals') resolve() }))
+      mock.timers.enable({ apis: ['setTimeout'] })
+      try {
+        const phone = await PhoneSim.fromCode(code.url)
+        await phone.open(service.port, service.deskPub)
+        await phone.enroll(phone.offer!.enroll, 'Jane Doe’s phone')
+        await recorded
+        assert.equal(service.refusals().length, 1)
+        t += 10 * 60_000
+        mock.timers.tick(10 * 60_000 + 100)
+        assert.deepEqual(changes, ['refusals', 'refusals'])
+        assert.deepEqual(service.refusals(), [])
+      } finally { mock.timers.reset() }
+    })
+
+    test('a refusal that lands after the desk is sealed is neither kept nor announced', async () => {
+      await start()
+      const code = service.createPairingCode()
+      service.createPairingCode()
+      const phone = await PhoneSim.fromCode(code.url)
+      await phone.open(service.port, service.deskPub)
+      const changes: PhoneLinkChange[] = []
+      service.onChange(change => changes.push(change))
+      service.seal()
+      await phone.enroll(phone.offer!.enroll, 'Jane Doe’s phone').catch(() => undefined)
+      await new Promise(r => setTimeout(r, 100))
+      assert.deepEqual(service.refusals(), [])
+      assert.equal(changes.includes('refusals'), false)
+    })
+
+    test('the dropped count has a hard cap that a flood cannot pass', async () => {
+      let t = 3_000_000
+      await start({ now: () => t })
+      for (let i = 0; i < 1010; i++) { service.recordRefusal('not-paired', `Device ${i}`); t += 1 }
+      assert.equal(service.refusals().length, 5)
+      assert.equal(service.refusalsMore(), 999)
+    })
+
+    test('the count expires on the timer of whichever is oldest, the kept line or the counted attempt', async () => {
+      let t = 4_000_000
+      const start0 = t
+      await start({ now: () => t })
+      mock.timers.enable({ apis: ['setTimeout'] })
+      try {
+        // Six attempts: the first falls off the list and is only counted, and it is older than every line kept.
+        for (let i = 0; i < 6; i++) { service.recordRefusal('not-paired', `Device ${i}`); t += 1000 }
+        assert.equal(service.refusalsMore(), 1)
+        const changes: PhoneLinkChange[] = []
+        service.onChange(change => changes.push(change))
+        t = start0 + 10 * 60_000
+        mock.timers.tick(10 * 60_000)
+        assert.equal(service.refusalsMore(), 0)
+        assert.equal(service.refusals().length, 5)
+        assert.deepEqual(changes, ['refusals'])
+      } finally { mock.timers.reset() }
+    })
+
+    test('a Vietnamese name survives whole, even decomposed, and a run of stacked combining marks is cut', async () => {
+      await start()
+      const older = service.createPairingCode()
+      service.createPairingCode()
+      await enrollWith(older.url, 'Nguye\u0302\u0303n Va\u0306n ' + 'a\u0301'.repeat(1) + 'z' + '\u0300\u0301\u0302\u0303\u0304\u0305')
+      await settle(service, 1)
+      assert.equal(service.refusals()[0]!.name, 'Nguyễn Văn áz\u0300\u0301')
+    })
+
+    test('the same kind from the same name moves up rather than adding a line', async () => {
+      await start()
+      const code = service.createPairingCode()
+      service.createPairingCode()
+      await enrollWith(code.url, 'Jane Doe’s phone')
+      await settle(service, 1)
+      await enrollWith(code.url, 'Jane Doe’s phone')
+      await new Promise(r => setTimeout(r, 100))
+      assert.equal(service.refusals().length, 1)
+    })
   })
 
   test('only what the table lists is answered, each at its tier', async () => {

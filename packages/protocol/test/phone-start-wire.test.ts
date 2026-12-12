@@ -10,3 +10,18 @@ test('phone start validates optional model and effort while rejecting hidden con
     assert.throws(() => start({ text: 'Hello', ...params }), ValidationError)
   }
 })
+test('phone start takes permission picks as option ids to choice values, bounded', () => {
+  assert.doesNotThrow(() => start({ text: 'Hello', permissions: { approvals: 'untrusted' } }))
+  assert.doesNotThrow(() => start({ text: 'Hello', permissions: { approvals: 'untrusted', permissions: ':workspace' } }))
+  const nine = Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`option-${i}`, 'ask']))
+  for (const permissions of [{ approvals: '' }, { approvals: 1 }, { approvals: true }, { approvals: 'x'.repeat(121) }, { [' ']: 'ask' }, { ['x'.repeat(121)]: 'ask' }, nine, ['ask']]) {
+    assert.throws(() => start({ text: 'Hello', permissions }), ValidationError)
+  }
+})
+
+test('phone start refuses a permission pick keyed __proto__ rather than letting it vanish', () => {
+  // The shape a phone's JSON arrives in: `__proto__` is an own key here, as JSON.parse leaves it.
+  const permissions = JSON.parse('{"__proto__":"never","approvals":"untrusted"}')
+  assert.throws(() => start({ text: 'Hello', permissions }), ValidationError)
+  assert.throws(() => start({ text: 'Hello', permissions: JSON.parse('{"constructor":"never"}') }), ValidationError)
+})

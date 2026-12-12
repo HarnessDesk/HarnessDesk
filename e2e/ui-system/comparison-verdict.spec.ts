@@ -149,3 +149,20 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(decision.getByRole('button',{name:'Keep B instead'})).toHaveCount(0)
   })
 }
+
+test('a long merge destination wraps inside the decision in a narrow pane', async ({ page }) => {
+  await page.goto('/preview.html?comparison-verdict=combined')
+  const card = page.locator('[data-slot="comparison-decision"]')
+  const action = card.getByRole('button', { name: 'Merge A into main' })
+  await expect(action).toBeEnabled()
+  // Exercise the component with an unbroken ref and a pane narrower than the window.
+  await card.evaluate(node => { node.style.maxWidth = '288px' })
+  const label = 'Merge A into feature/' + '修正键盘焦点-repair'.repeat(14)
+  await action.evaluate((node, text) => { node.textContent = text }, label)
+  const longAction = card.getByRole('button', { name: label })
+  expect(await longAction.evaluate(node => {
+    const card = node.closest('[data-slot="comparison-decision"]')!
+    return node.scrollHeight <= node.clientHeight + 1 && card.scrollWidth <= card.clientWidth + 1
+      && node.getBoundingClientRect().right <= card.getBoundingClientRect().right
+  })).toBe(true)
+})

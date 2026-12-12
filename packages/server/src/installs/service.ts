@@ -2,6 +2,7 @@ import { extendedArgs } from './args.js'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, isAbsolute, join, sep, win32 } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 
 import type {
   AcpAgentConfig,
@@ -11,10 +12,11 @@ import type {
 } from '@harnessdesk/adapter-acp'
 import type { InstallCopy, InstallInfo } from '@harnessdesk/protocol'
 
-import type { AgentRegistryStore } from '../agent-registry.js'
+import { isEnv } from '../acp-registry.js'
+import { bundledBridgePath, type AgentRegistryStore } from '../agent-registry.js'
 import { channelLabel } from './channels.js'
-import { KNOWN_AGENTS, knownAgent, knownAgentByCommand, type CommandSpec, type KnownAgent } from './known-agents.js'
-import { expandHome, findInstalls, judgeInstalls, type JudgedInstall, type LocateOptions } from './locate.js'
+import { KNOWN_AGENTS, knownAgent, knownAgentByCommand, isUnifiedGrokVersion, unifiedGrokSignIn, type CommandSpec, type KnownAgent } from './known-agents.js'
+import { expandHome, findInstalls, judgeInstalls, realpathOrSelf, type JudgedInstall, type LocateOptions } from './locate.js'
 
 /**
  * Why the launch is being decided: a start settles every question the agent
@@ -25,6 +27,7 @@ export type LaunchOccasion = 'start' | 'recheck'
 
 /** What one scan concluded: every copy, and the one that answers. */
 type Judgement = ReturnType<typeof judgeInstalls>
+type CopyLocation = Pick<JudgedInstall, 'path' | 'version' | 'managed'>
 import { runForOutput } from './run.js'
 
 /**
@@ -59,7 +62,7 @@ type Log = (message: string, details?: Record<string, unknown>) => void
 
 export interface InstallServiceOptions {
   readonly stateDir: string
-  readonly store: Pick<AgentRegistryStore, 'entry' | 'patch'>
+  readonly store: Pick<AgentRegistryStore, 'entry' | 'patch' | 'managedLaunch'>
   /** The registry's current version of an entry, for the update advisory. */
   readonly registryVersion?: (id: string) => Promise<string | null>
   readonly locate?: Partial<LocateOptions>
@@ -101,8 +104,9 @@ export const matchesCommand = (command: string, commands: readonly string[] | un
 }
 
 export class InstallService {
-  readonly #last = new Map<string, InstallInfo>()
-  readonly #owners = new Map<string, object>()
+  readonly #last = new Map<string, { info: InstallInfo; pin: string | null }>()
+  readonly #registrations = new Map<string, { owner: object; launchBaseEnv: AcpAgentConfig['env'] }>()
+  readonly #descriptions = new Map<string, { read: Promise<InstallInfo | null>; selecting: boolean }>()
   readonly #managedDir: string
 
   constructor(private readonly options: InstallServiceOptions) {
@@ -159,10 +163,7 @@ export class InstallService {
 
   async #judge(config: AcpAgentConfig, known: KnownAgent) {
     const spec = {
-      commands: known.cli.commands,
-      ...(known.cli.paths ? { paths: known.cli.paths } : {}),
-      ...(known.cli.versionArgs ? { versionArgs: known.cli.versionArgs } : {}),
-      ...(known.cli.minVersion ? { minVersion: known.cli.minVersion } : {}),
+      ...known.cli,
       publish: {
         npmPackage: known.publish.npm ?? null,
         brewFormula: known.publish.brew ?? null,
@@ -170,17 +171,27 @@ export class InstallService {
         selfUpdate: known.publish.selfUpdate ?? null,
       },
     }
-    const found = await findInstalls(spec, this.#locateOptions(config, known))
+    const options = this.#locateOptions(config, known)
+    const configured = known.cli.unifiedAlias ? [
+      config.executable?.command,
+      config.env?.['CURSOR_ACP_COMMAND'],
+      ...(config.executable || ['npx', 'uvx', 'node', 'electron'].includes(commandName(config.command)) ? [] : [config.command]),
+    ].find(value => value && isPathAbsolute(value)) : undefined
+    const pin = this.#pinOf(config.id)
+    const also = [...(options.also ?? []), ...(configured ? [configured] : []), ...(pin && known.cli.unifiedAlias ? [pin] : [])]
+    const found = await findInstalls(spec, { ...options, also })
+    const preferred = pin ?? configured
     return judgeInstalls(found, {
       ...(known.cli.minVersion ? { minVersion: known.cli.minVersion } : {}),
-      pinnedPath: this.#pinOf(config.id),
+      pinnedPath: preferred && known.cli.unifiedAlias ? (options.realpath ?? realpathOrSelf)(preferred) : preferred ?? null,
     })
   }
 
   /**
    * The whole picture for the interface: every copy, the one that answers,
    * the fallback, and what the knowledge says about updating, homes and
-   * signing in. Null for an agent the desk has no table for. Remembered,
+   * signing in. A registry entry without a known profile still has a managed
+   * fallback and update advisory. Remembered,
    * so `RuntimeInfo` can carry it without a scan per read.
    */
   async describe(config: AcpAgentConfig, judged: Judgement | undefined, owner: object): Promise<InstallInfo | null> {
@@ -190,59 +201,129 @@ export class InstallService {
 
   /** Bind scans to the runtime registered by the host, before it can start. */
   register(id: string, owner: object): void {
-    this.#owners.set(id, owner)
+    let base = 'launchBaseEnv' in owner ? owner.launchBaseEnv : undefined
+    if (base === undefined) {
+      const env = this.options.store.entry(id)?.['env']
+      if (env && !this.options.store.managedLaunch(id)) base = env
+    }
+    this.#registrations.set(id, { owner, launchBaseEnv: isEnv(base) ? base : undefined })
     this.#last.delete(id)
+    this.#descriptions.delete(id)
   }
 
   /** Retire this registration and all descriptions that began under it. */
   forget(id: string): void {
-    this.#owners.delete(id)
+    this.#registrations.delete(id)
     this.#last.delete(id)
+    this.#descriptions.delete(id)
   }
 
-  async #describe(config: AcpAgentConfig, judged: Judgement | undefined, owner: object): Promise<InstallInfo | null> {
-    if (!owner || this.#owners.get(config.id) !== owner) return null
+  async #describe(config: AcpAgentConfig, judged: Judgement | undefined, owner: object, reuse?: Pick<InstallInfo, 'copies' | 'chosen'>): Promise<InstallInfo | null> {
+    if (!owner || this.#registrations.get(config.id)?.owner !== owner) return null
+    const pin = this.#pinOf(config.id)
+    const read: Promise<InstallInfo | null> = Promise.resolve().then(() => this.#readDescription(config, judged, owner, reuse, pin, () => {
+      const latest = this.#descriptions.get(config.id)?.read
+      return latest === read ? undefined : latest
+    }))
+    const description = { read, selecting: reuse === undefined }
+    this.#descriptions.set(config.id, description)
+    try {
+      return await read
+    } finally {
+      description.selecting = false
+    }
+  }
+
+  async #readDescription(config: AcpAgentConfig, judged: Judgement | undefined, owner: object,
+    reuse: Pick<InstallInfo, 'copies' | 'chosen'> | undefined, pin: string | null,
+    newer: () => Promise<InstallInfo | null> | undefined): Promise<InstallInfo | null> {
+    if (this.#registrations.get(config.id)?.owner !== owner) return null
+    const next = newer()
+    if (next) return next
     const known = this.knowledgeFor(config)
-    if (!known) return null
+    const managed = this.options.store.managedLaunch(config.id)
+    if (!known && !managed) return null
     // Handed the judgement its caller already made, when there is one. Every
     // scan spawns one `--version` per copy on the machine, and describing a
     // decision by making it again doubled that for every agent start — ten
     // agents coming up at once meant twenty machine-wide scans, the second
     // ten racing the starts they were describing.
-    const { chosen, copies } = judged ?? (await this.#judge(config, known))
+    const current = managed ? { ...config, command: managed.command, args: managed.args } : config
+    const { chosen, copies } = reuse ?? copyInfo(judged ?? (known ? await this.#judge(current, known) : { chosen: null, copies: [] }))
+    if (this.#registrations.get(config.id)?.owner !== owner) return null
+    const afterScan = newer()
+    if (afterScan) return afterScan
+    // The same runtime can outlive a registry update. A scan of the old
+    // archive cannot describe or choose the newly installed package runner.
+    if (pin !== this.#pinOf(config.id) || !isDeepStrictEqual(managed, this.options.store.managedLaunch(config.id))) return this.#describe(config, undefined, owner)
     const row = this.options.store.entry(config.id) ?? {}
     const provenance = row['registry'] as { id?: string; version?: string } | undefined
-    const fallback = this.#fallbackOf(config, copies)
-    let registryUpdate: { version: string } | null = null
-    if (provenance?.id && provenance.version && this.options.registryVersion) {
-      const current = await this.options.registryVersion(provenance.id).catch(() => null)
-      if (current && isNewer(current, provenance.version)) registryUpdate = { version: current }
-    }
+    const fallback = managed ? this.#managedFallback(managed, copies) : this.#fallbackOf(config, copies)
+    const advisory = this.last(config.id)?.registryUpdate
+    // Settings reads today's registry row. A runtime registered while its
+    // download was deferred still launches with its original home override.
+    const launchBaseEnv = this.#registrations.get(config.id)?.launchBaseEnv
+    const unified = known?.cli.unifiedAlias && isUnifiedGrokVersion(chosen?.version)
     const info: InstallInfo = {
-      copies: copies.map(toCopy),
-      chosen: chosen ? toCopy(chosen) : null,
-      policy: this.#pinOf(config.id) ? 'pinned' : 'newest',
+      copies,
+      chosen,
+      policy: pin ? 'pinned' : 'newest',
       fallback,
-      ...(known.cli.minVersion ? { minVersion: known.cli.minVersion } : {}),
-      ...(known.cli.minVersionReason ? { minVersionReason: known.cli.minVersionReason } : {}),
-      registryUpdate,
-      home: {
-        path: known.home.path,
-        ...(known.home.env ? { env: known.home.env } : {}),
-        ...(known.home.note ? { note: known.home.note } : {}),
-      },
-      signIn: signInFor(known, config),
-      installCommand: known.publish.installCommand,
+      ...(known?.cli.minVersion ? { minVersion: known.cli.minVersion } : {}),
+      ...(known?.cli.minVersionReason ? { minVersionReason: known.cli.minVersionReason } : {}),
+      registryUpdate: advisory && provenance?.version && isNewer(advisory.version, provenance.version) ? advisory : null,
+      ...(known ? {
+        home: {
+          ...(unified ? { path: '~/.grok', env: 'GROK_HOME' } : {
+            path: known.home.path,
+            ...(known.home.env ? { env: known.home.env } : {}),
+            ...(known.home.note ? { note: known.home.note } : {}),
+          }),
+        },
+        signIn: unified ? { note: unifiedGrokSignIn } : signInFor(known, {
+          ...(managed ? launchBaseEnv : config.env), ...managed?.env,
+          ...(chosen && !known.acp.bridge ? known.acp.env : undefined),
+        }),
+        installCommand: known.publish.installCommand,
+      } : {}),
       checkedAt: (this.options.now ?? Date.now)(),
     }
-    if (!owner || this.#owners.get(config.id) !== owner) return null
-    this.#last.set(config.id, info)
+    if (provenance?.id && provenance.version && this.options.registryVersion) {
+      // Replace an already displayed managed release immediately. A new
+      // registration publishes its first description after its lookup settles.
+      if (managed && this.#last.has(config.id)) this.#last.set(config.id, { info, pin })
+      const latest = await this.options.registryVersion(provenance.id).catch(() => null)
+      if (this.#registrations.get(config.id)?.owner !== owner) return null
+      // A newer description may already have published an updated install
+      // while this advisory was travelling to the registry.
+      const afterLookup = newer()
+      if (afterLookup) return afterLookup
+      if (pin !== this.#pinOf(config.id) || !isDeepStrictEqual(managed, this.options.store.managedLaunch(config.id))) return this.#describe(config, undefined, owner)
+      const refreshed = { ...info, registryUpdate: latest && isNewer(latest, provenance.version) ? { version: latest } : null }
+      this.#last.set(config.id, { info: refreshed, pin })
+      return refreshed
+    }
+    this.#last.set(config.id, { info, pin })
     return info
   }
 
   /** The last description, without a scan. */
   last(id: string): InstallInfo | null {
-    return this.#last.get(id) ?? null
+    return this.#last.get(id)?.info ?? null
+  }
+
+  /** The scan keeps the first path to each executable, including a PATH link to a registry download. */
+  #copyOf(command: string, copies: readonly CopyLocation[]): CopyLocation | undefined {
+    if (!isPathAbsolute(command)) return undefined
+    const realpath = this.options.locate?.realpath ?? realpathOrSelf
+    const target = realpath(command)
+    return copies.find(copy => copy.path === command || realpath(copy.path) === target)
+  }
+
+  #managedFallback(launch: Extract<AcpLaunchDecision, { command: string }>, copies: readonly CopyLocation[]): NonNullable<InstallInfo['fallback']> {
+    // Settings matches an archive to its listed copy. A package runner is identified by its arguments.
+    const command = isPathAbsolute(launch.command) ? this.#copyOf(launch.command, copies)?.path ?? launch.command : [launch.command, ...launch.args].join(' ')
+    return { command, version: launch.version, managed: true }
   }
 
   /**
@@ -250,11 +331,11 @@ export class InstallService {
    * the desk made is `managed` (the desk may replace it); so is a package
    * runner, whose pinned version the desk wrote and may rewrite.
    */
-  #fallbackOf(config: AcpAgentConfig, copies: readonly JudgedInstall[]): InstallInfo['fallback'] {
+  #fallbackOf(config: AcpAgentConfig, copies: readonly CopyLocation[]): InstallInfo['fallback'] {
     const command = config.command
-    const stored = isPathAbsolute(command) ? copies.find((copy) => copy.path === command) : undefined
+    const stored = this.#copyOf(command, copies)
     if (stored) {
-      return { command, version: stored.version, managed: stored.managed }
+      return { command: stored.path, version: stored.version, managed: stored.managed }
     }
     const runner = commandName(command)
     if (runner === 'npx' || runner === 'uvx') {
@@ -275,15 +356,29 @@ export class InstallService {
    * qualifies and the row's fallback is the right answer.
    */
   async launchFor(config: AcpAgentConfig, occasion: LaunchOccasion, owner: object): Promise<AcpLaunchDecision | null> {
-    if (!owner || this.#owners.get(config.id) !== owner) return null
+    if (!owner || this.#registrations.get(config.id)?.owner !== owner) return null
     const known = this.knowledgeFor(config)
-    if (!known || known.acp.bridge) return null
-    const judged = await this.#judge(config, known)
-    if (this.#owners.get(config.id) !== owner) return null
+    const managed = this.options.store.managedLaunch(config.id)
+    if (!known || (known.acp.bridge && !known.cli.unifiedAlias)) {
+      const cached = this.#last.get(config.id)
+      // The bridge's own executable scan publishes the current selection.
+      // A wrapper refresh may reuse a settled scan only for the pin it judged.
+      const canRefresh = !known || (cached && !this.#descriptions.get(config.id)?.selecting)
+      if (managed && canRefresh && !isDeepStrictEqual(cached?.info.fallback, this.#managedFallback(managed, cached?.info.copies ?? []))) {
+        const reuse = cached?.pin === this.#pinOf(config.id) ? cached.info : undefined
+        void this.#describe(config, undefined, owner, reuse)
+      }
+      return managed
+    }
+    const current = managed ? { ...config, command: managed.command, args: managed.args } : config
+    const pin = this.#pinOf(config.id)
+    const judged = await this.#judge(current, known)
+    if (this.#registrations.get(config.id)?.owner !== owner) return null
+    const stillCurrent = () => pin === this.#pinOf(config.id) && isDeepStrictEqual(managed, this.options.store.managedLaunch(config.id))
+    if (!stillCurrent()) return this.launchFor(config, occasion, owner)
     const { chosen, copies } = judged
-    const cli = chosen?.path ?? null
-    if (!cli) {
-      const fallback = this.#fallbackOf(config, copies)
+    if (!chosen) {
+      const fallback = this.#fallbackOf(current, copies)
       // Which fallbacks are worth running when nothing qualified.
       //
       // A package runner is: it fetches its own pinned version, which is not
@@ -294,11 +389,14 @@ export class InstallService {
       // mattered: with the row at `/usr/local/bin/gemini` and that copy below
       // the floor, `chosen` was null but the fallback looked runnable, so the
       // start went ahead on the very binary the floor exists to refuse.
-      const rowNamesTheCli = matchesCommand(config.command, known.cli.commands)
-      const rowWasJudged = copies.some((copy) => copy.path === config.command)
-      if (fallback && !rowNamesTheCli && !rowWasJudged) {
+      const rowNamesTheCli = matchesCommand(current.command, known.cli.commands)
+      const rowWasJudged = this.#copyOf(current.command, copies) !== undefined
+      const ambiguousAgent = !isPathAbsolute(current.command) && matchesCommand(current.command, ['agent'])
+      if (fallback && !rowNamesTheCli && !rowWasJudged && !(known.cli.unifiedAlias && (known.acp.bridge || ambiguousAgent))) {
         void this.#describe(config, judged, owner)
-        return null
+        // A registry release carries its version even when the publisher
+        // kept the same package command. A custom row still runs as written.
+        return managed
       }
       const tooOld = copies.find((copy) => copy.standing === 'too-old')
       void this.#describe(config, judged, owner)
@@ -328,6 +426,51 @@ export class InstallService {
             },
       }
     }
+    const cli = chosen.path
+    const rowCwd = managed ? managed.cwd : config.cwd
+    const cwd = !managed || cli === this.#copyOf(managed.command, copies)?.path ? rowCwd : undefined
+    if (known.cli.unifiedAlias && isUnifiedGrokVersion(chosen.version)) {
+      void this.#describe(config, judged, owner)
+      return {
+        command: cli, args: ['agent', 'stdio'], version: chosen.version,
+        ...(managed?.env ? { env: managed.env } : {}),
+        ...(cwd ? { cwd } : {}),
+        unified: {
+          account: {
+            status: { command: cli, args: ['whoami', '--format', 'json'] },
+            statusFallback: { command: cli, args: ['status', '--format', 'json'] },
+            login: { command: cli, args: ['login', '--device-auth'], deviceCode: true },
+            logout: { command: cli, args: ['logout'] },
+          },
+          secrets: [
+            { env: 'XAI_API_KEY', label: 'xAI API key', optional: true },
+            { env: 'CURSOR_API_KEY', label: 'Cursor API key', optional: true },
+            { env: 'GROK_BUILD_API_KEY', label: 'Grok Build API key', optional: true },
+          ],
+        },
+      }
+    }
+    if (known.acp.bridge) {
+      void this.#describe(config, judged, owner)
+      if (matchesCommand(current.command, ['agent']) && !isPathAbsolute(current.command)) return { blocked: { reason: 'unknown', message: 'Configure the Cursor bridge or a unified CLI executable.' } }
+      const executable = { path: cli, version: chosen.version }
+      // A row can name the CLI itself, including a configured path. Calendar builds
+      // speak the old command protocol and always need a bridge in front of them.
+      const dateVersion = /^\d{4}[.-]\d{2}[.-]\d{2}/.test(chosen.version ?? '')
+      if (matchesCommand(current.command, known.cli.commands) || (dateVersion && this.#copyOf(current.command, copies))) {
+        const bridge = bundledBridgePath(known.acp.bridge.command)
+        if (!bridge) return { blocked: { reason: 'notInstalled', message: 'This build does not carry the legacy Cursor bridge.' } }
+        return {
+          command: process.execPath, args: [bridge], version: null, executable,
+          ...(process.versions.electron ? { env: { ...managed?.env, ELECTRON_RUN_AS_NODE: '1' } } : managed?.env ? { env: managed.env } : {}),
+          ...(rowCwd ? { cwd: rowCwd } : {}),
+        }
+      }
+      return {
+        ...(managed ?? { command: config.command, args: config.args ?? [], version: null, ...(config.cwd ? { cwd: config.cwd } : {}) }),
+        executable,
+      }
+    }
     const withCli = (spec: CommandSpec): CommandSpec =>
       matchesCommand(spec.command, known.cli.commands) ? { ...spec, command: cli } : spec
     const check = this.options.check ?? runCheck
@@ -339,7 +482,8 @@ export class InstallService {
     // 20-second-budget commands per known agent for the life of the app.
     if (occasion === 'start' && known.preflight) {
       const result = await check(withCli(known.preflight.command))
-      if (this.#owners.get(config.id) !== owner) return null
+      if (this.#registrations.get(config.id)?.owner !== owner) return null
+      if (!stillCurrent()) return this.launchFor(config, occasion, owner)
       if (!result.ok) {
         void this.#describe(config, judged, owner)
         return {
@@ -353,7 +497,8 @@ export class InstallService {
     }
     if (occasion === 'start' && known.daemon) {
       const result = await check(withCli(known.daemon.check))
-      if (this.#owners.get(config.id) !== owner) return null
+      if (this.#registrations.get(config.id)?.owner !== owner) return null
+      if (!stillCurrent()) return this.launchFor(config, occasion, owner)
       if (!result.ok) {
         void this.#describe(config, judged, owner)
         return {
@@ -368,8 +513,9 @@ export class InstallService {
     void this.#describe(config, judged, owner)
     return {
       command: cli,
-      args: extendedArgs(known.acp.args, config.args),
-      ...(known.acp.env ? { env: known.acp.env } : {}),
+      args: extendedArgs(known.acp.args, current.args),
+      ...(cwd ? { cwd } : {}),
+      ...(managed?.env || known.acp.env ? { env: { ...managed?.env, ...known.acp.env } } : {}),
       version: chosen?.version ?? null,
     }
   }
@@ -380,12 +526,19 @@ export class InstallService {
    * through the same probe, so a bridge for an unknown CLI still works.
    */
   async executableFor(config: AcpAgentConfig, spec: AcpExecutableSpec, owner: object): Promise<ResolvedExecutable | null> {
-    if (!owner || this.#owners.get(config.id) !== owner) return null
+    if (!owner || this.#registrations.get(config.id)?.owner !== owner) return null
     const known = this.knowledgeFor(config)
+    if (known?.cli.unifiedAlias) {
+      const judged = await this.#judge({ ...config, executable: spec }, known)
+      if (this.#registrations.get(config.id)?.owner !== owner) return null
+      void this.#describe(config, judged, owner)
+      return judged.chosen ? { path: judged.chosen.path, version: judged.chosen.version } : null
+    }
     const found = await findInstalls(
       {
         commands: known && matchesCommand(spec.command, known.cli.commands) ? known.cli.commands : [spec.command],
         ...(known?.cli.paths ? { paths: known.cli.paths } : {}),
+        ...(known?.cli.versionDirectory && matchesCommand(spec.command, known.cli.commands) ? { versionDirectory: known.cli.versionDirectory } : {}),
         ...(spec.versionArgs ? { versionArgs: spec.versionArgs } : known?.cli.versionArgs ? { versionArgs: known.cli.versionArgs } : {}),
         publish: known
           ? {
@@ -398,7 +551,7 @@ export class InstallService {
       },
       { ...this.#locateOptions(config, known), also: isPathAbsolute(spec.command) ? [spec.command] : [] },
     )
-    if (this.#owners.get(config.id) !== owner) return null
+    if (this.#registrations.get(config.id)?.owner !== owner) return null
     const judged = judgeInstalls(found, {
       ...(known?.cli.minVersion ? { minVersion: known.cli.minVersion } : {}),
       pinnedPath: this.#pinOf(config.id),
@@ -442,13 +595,9 @@ export class InstallService {
    * what the add page asks before offering a download, and what the
    * template rows say beside their names.
    */
-  async installedCopyOf(known: KnownAgent): Promise<JudgedInstall | null> {
-    const spec = {
-      commands: known.cli.commands,
-      ...(known.cli.paths ? { paths: known.cli.paths } : {}),
-      ...(known.cli.versionArgs ? { versionArgs: known.cli.versionArgs } : {}),
-    }
-    const found = await findInstalls(spec, { managedDir: this.#managedDir, ...this.options.locate })
+  async installedCopyOf(known: KnownAgent, configured?: AcpAgentConfig): Promise<JudgedInstall | null> {
+    if (configured) return (await this.#judge(configured, known)).chosen
+    const found = await findInstalls(known.cli, { managedDir: this.#managedDir, ...this.options.locate })
     return judgeInstalls(found, { ...(known.cli.minVersion ? { minVersion: known.cli.minVersion } : {}) }).chosen
   }
 
@@ -472,6 +621,11 @@ const toCopy = (copy: JudgedInstall): InstallCopy => ({
   updateCommand: copy.updateCommand,
 })
 
+const copyInfo = ({ copies, chosen }: Judgement): Pick<InstallInfo, 'copies' | 'chosen'> => ({
+  copies: copies.map(toCopy),
+  chosen: chosen ? toCopy(chosen) : null,
+})
+
 const isNewer = (latest: string, running: string): boolean => {
   const parse = (raw: string) => {
     const match = /(\d+)\.(\d+)\.(\d+)/.exec(raw)
@@ -491,10 +645,10 @@ const isNewer = (latest: string, running: string): boolean => {
  * ignores the variable for a sign-in, told so instead of offered a command
  * that cannot sign it in.
  */
-const signInFor = (known: KnownAgent, config: AcpAgentConfig): NonNullable<InstallInfo['signIn']> => {
+const signInFor = (known: KnownAgent, env: AcpAgentConfig['env']): NonNullable<InstallInfo['signIn']> => {
   const terminal = known.auth.terminal
   const variable = known.home.env
-  const moved = variable ? config.env?.[variable] : undefined
+  const moved = variable ? env?.[variable] : undefined
   if (!terminal) return { note: known.auth.note }
   if (!variable || !moved) return { terminal, note: known.auth.note }
   if (known.auth.terminalIgnoresHome) return { note: known.auth.terminalIgnoresHome }

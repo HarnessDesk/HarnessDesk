@@ -55,6 +55,7 @@ for (const theme of WALL_THEMES) {
           if (query === 'frame-wall=settings' && width === 720) await page.getByRole('button', { name: 'Show sidebar', exact: true }).click()
           await page.locator('body').evaluate((body, value) => { body.dataset.hdInterface = value }, foundation)
           const navigation = page.locator(query === 'frame-wall=settings' ? '[aria-label="Settings navigation"]' : '[data-left-settings]')
+          await expect(navigation.getByRole('button', { name: 'General', exact: true })).toBeVisible()
           const groups = await navigation.locator('[data-left-group]').evaluateAll(groups => groups.map(group => {
             const previousRow = group.previousElementSibling?.querySelector('[data-left-row]:last-child')
             const label = group.querySelector(':scope > [data-slot="group-label"]')!

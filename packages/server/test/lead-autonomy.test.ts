@@ -240,12 +240,12 @@ test('the person\'s room: automatic starts stop at the cap and on a nearly spent
 test('headroom reads the binding window; a blocked account has none and an unreadable one says nothing', async () => {
   const { headroomOf } = await import('../src/lead/pacing.js')
   const report = (usedPercent: number | null, extra: object = {}) => ({ runtime: 'r', account: null, plan: null, lanes: usedPercent === null ? [] : [{ id: 'w', label: 'Weekly', usedPercent, resetsAt: null, windowMinutes: 10080 }],
-    credits: null, spend: null, reached: null, source: 'api', fetchedAt: 0, staleAfterMs: 1, error: null, ...extra }) as any
-  assert.equal(headroomOf(report(35)), 65)
-  assert.equal(headroomOf(report(100)), 0)
-  assert.equal(headroomOf(report(null)), null)
-  assert.equal(headroomOf(null), null)
-  assert.equal(headroomOf(report(35, { error: { kind: 'failed', message: 'x' } })), null)
+    credits: null, spend: null, reached: null, source: 'api', fetchedAt: 100, staleAfterMs: 1000, error: null, ...extra }) as any
+  assert.equal(headroomOf(report(35), 200), 65)
+  assert.equal(headroomOf(report(100), 200), 0)
+  assert.equal(headroomOf(report(null), 200), null)
+  assert.equal(headroomOf(null, 200), null)
+  assert.equal(headroomOf(report(35, { error: { kind: 'failed', message: 'x' } }), 200), null)
 })
 
 test('a deadline reports once at 80% of the time and stops new rounds at 100%', async t => {

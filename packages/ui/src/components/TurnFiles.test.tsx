@@ -287,12 +287,24 @@ it('uses the partial reason for a stopped Redo and clears it after Redo succeeds
   expect(close().title).toBe('Hide this card. The changes stay in the Changes panel.')
 })
 
-it('Review explicitly opens the first file in the owning conversation editor', async () => {
+it('Review opens Changes beside the conversation on the files the turn edited, never Editor mode', async () => {
   const { store } = await rig([])
   ;(store as any).reviewEditorFiles = vi.fn()
+  ;(store as any).reviewTurnChanges = vi.fn()
   await act(async () => button('Review')!.click())
-  expect((store as any).reviewEditorFiles).toHaveBeenCalledWith(KEY, CHANGES[0]!.path)
-  expect(store.setDetailsTab).not.toHaveBeenCalled()
+  // Named as git names them, so Changes finds them in the tree or among the branch's commits.
+  expect((store as any).reviewTurnChanges).toHaveBeenCalledWith(KEY, ['src/retry.ts'])
+  // Editor mode would move the conversation to the other side of the window (blind test round 3, G4).
+  expect((store as any).reviewEditorFiles).not.toHaveBeenCalled()
+})
+
+it('Review of a committed turn still opens Changes on its files', async () => {
+  const diff = 'diff --git a/src/retry.ts b/src/retry.ts\n--- a/src/retry.ts\n+++ b/src/retry.ts\n@@ -4,4 +4,4 @@\n a\n b\n-c\n+C\n d\n'
+  const { store } = await rig([], CHANGES, { ...TURN, diff }, undefined, [], 'abcd1234567890')
+  ;(store as any).reviewTurnChanges = vi.fn()
+  expect(container.textContent).toContain('Committed abcd123')
+  await act(async () => button('Review')!.click())
+  expect((store as any).reviewTurnChanges).toHaveBeenCalledWith(KEY, ['src/retry.ts'])
 })
 
 it('retires Undo for a committed turn while retaining Review', async () => {
@@ -349,6 +361,29 @@ it('labels outside edits without changing the turn total or undo request and fol
   await act(async () => refresh({ workspaces: [{ path: '/tmp', name: 'tmp', lastOpenedAt: 1 }] } as Partial<AppSnapshot>))
   expect(container.textContent).not.toContain('Outside')
   expect(container.textContent).not.toContain('1 outside')
+})
+
+it('does not label an edit in a folder the conversation was given as outside, and still does for one it was not', async () => {
+  const changes: FileChange[] = [
+    ...CHANGES,
+    // A repository the project links from beside its own folder: the host gave it to the conversation.
+    { path: '/work/lib/src/x.ts', kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-a\n+b' },
+    { path: '/tmp/check.js', kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-a\n+b' },
+  ]
+  const { refresh } = await rig([], changes)
+  const holding = (workspaceRoots: readonly string[]) => ({
+    sessions: new Map([[KEY, { cwd: '/work/storefront', status: { type: 'idle' }, settings: { cwd: '/work/storefront', workspaceRoots } }]]),
+  }) as unknown as Partial<AppSnapshot>
+  // The host has not said what the conversation holds: both are outside, as they always were.
+  expect(container.textContent).toContain('2 outside')
+  await act(async () => refresh(holding(['/work/storefront', '/work/lib'])))
+  expect(container.textContent).toContain('1 outside')
+  expect(container.textContent).not.toContain('2 outside')
+  expect([...container.querySelectorAll('[data-slot="chip"]')].filter(el => el.textContent === 'Outside')).toHaveLength(1)
+  expect(container.querySelector('button[title="Open /tmp/check.js"]')?.textContent).toContain('Outside')
+  expect(container.querySelector('button[title="Open /work/lib/src/x.ts"]')?.textContent).not.toContain('Outside')
+  await act(async () => refresh(holding(['/work/storefront'])))
+  expect(container.textContent).toContain('2 outside')
 })
 
 it('labels a single outside edit in its heading', async () => {
@@ -447,7 +482,8 @@ it('names a file a shell command wrote from the repository root when the convers
   const { store } = await rig([], [], { ...SHELL_TURN, diff })
   expect(container.querySelector('[data-slot="card"] [data-slot="change-stats"]')?.textContent).toBe('+2−0')
   const review = vi.fn()
-  ;(store as unknown as { reviewEditorFiles: typeof review }).reviewEditorFiles = review
+  ;(store as unknown as { reviewTurnChanges: typeof review }).reviewTurnChanges = review
   await act(async () => button('Review')!.click())
-  expect(review).toHaveBeenCalledWith(KEY, '/work/storefront/gen.ts')
+  // Relative to the repository's top, which is above the conversation's folder.
+  expect(review).toHaveBeenCalledWith(KEY, ['storefront/gen.ts'])
 })

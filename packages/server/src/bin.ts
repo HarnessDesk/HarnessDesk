@@ -76,6 +76,8 @@ const { host, logger, extensions } = createDefaultHost({
   mobileEnabled: values['phone-link'] === true || process.env['HARNESSDESK_PHONE_LINK'] === '1',
   phoneLink: { port: Number(flag('phone-port') ?? process.env['HARNESSDESK_PHONE_PORT'] ?? 0),
     includeLoopback: values['phone-loopback'] === true || process.env['HARNESSDESK_PHONE_LOOPBACK'] === '1' },
+  // This standalone host runs out of a checkout, never inside the packaged app, so the development switch applies.
+  syntheticScreen: process.env['HD_SCREEN_SYNTHETIC'] === '1',
 })
 
 await loadBuiltinPlugins(extensions)

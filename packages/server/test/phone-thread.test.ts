@@ -216,12 +216,18 @@ test('shell-wrapped command steps expose the script title used by the phone outp
   assert.deepEqual(step.output, ['installed'])
 })
 
-test('phone approvals display the full unwrapped script without changing risk classification', () => {
-  const assessment = assessApproval({ id: approvalId('shell'), sessionId: sessionId('chat'), requestedAt: 1, type: 'command',
-    command: "bash -lc 'pnpm test && pnpm build'", cwd, actions: [], options: [{ id: 'allow', label: 'Allow', intent: 'approve' }] }, cwd, { home: '/Users/jane', seat: 'Agent' })!
-  assert.equal(assessment.turn.command, 'pnpm test && pnpm build')
-  assert.equal(assessment.readable, true)
-  assert.equal(assessment.turn.highRisk, true)
+test('phone approvals display the full unwrapped script, and judge the script they display', () => {
+  const ask = (command: string) => assessApproval({ id: approvalId('shell'), sessionId: sessionId('chat'), requestedAt: 1, type: 'command',
+    command, cwd, actions: [], options: [{ id: 'allow', label: 'Allow', intent: 'approve' }] }, cwd, { home: '/Users/jane', seat: 'Agent' })!
+  const checks = ask("bash -lc 'pnpm test && pnpm build'")
+  assert.equal(checks.turn.command, 'pnpm test && pnpm build')
+  assert.equal(checks.readable, true)
+  assert.equal(checks.turn.highRisk, false, 'two project checks, whatever wrapper carried them')
+  // The wrapper earns nothing by itself: what it runs is still judged, and one that cannot be read is high risk.
+  const push = ask("bash -lc 'pnpm test && git push'")
+  assert.deepEqual([push.turn.command, push.turn.highRisk], ['pnpm test && git push', true])
+  assert.equal(ask('bash -lc pnpm test').turn.highRisk, true)
+  assert.equal(ask("bash -lc 'pnpm test' && git push").turn.highRisk, true)
 })
 
 test('a run of reasoning with nothing to read shows as one Thinking step, as the desk folds it', () => {
@@ -324,4 +330,261 @@ test('a standalone plan keeps its row identity when a message is appended', () =
   assert.equal(plan(before).id, plan(after).id)
   const merged = read([reply('first'), run('ok')])
   assert.notEqual(plan(before).id, plan(merged).id, 'a real work fold takes over the plan')
+})
+
+test('a stopped turn reaches the phone with the desk\'s Stopped line after its cut-off answer', () => {
+  const stoppedThread = (turn: { status: 'interrupted' | 'failed' | 'completed'; error?: { code: 'interrupted' | 'network'; message: string } }) => buildThread({
+    id, session: { id: sessionId('chat'), runtime: runtimeId('agent'), cwd, status: { type: 'idle' }, createdAt: 1, updatedAt: 1, itemsLoaded: true,
+      turns: [{ id: turnId('turn'), items: [{ id: itemId('answer'), type: 'assistantMessage', text: 'Rivers carve valleys and ri' }], ...turn }] } as Session,
+    running: false, project: 'project', pending: [], decided: [],
+  }, { home: '/Users/jane', seat: 'Agent' })
+  const lines = (result: ReturnType<typeof buildThread>) => result.turns.flatMap(t => t.type === 'agent' ? [t.markdown] : [])
+  assert.deepEqual(lines(stoppedThread({ status: 'interrupted' })), ['Rivers carve valleys and ri', 'Stopped. Send a message to continue.'])
+  assert.deepEqual(lines(stoppedThread({ status: 'failed', error: { code: 'interrupted', message: 'Stopped when the app quit.' } })).at(-1), 'Stopped when the app quit.')
+  assert.deepEqual(lines(stoppedThread({ status: 'completed' })), ['Rivers carve valleys and ri'])
+  assert.deepEqual(lines(stoppedThread({ status: 'failed', error: { code: 'network', message: 'Offline.' } })), ['Rivers carve valleys and ri'])
+})
+
+test('a stopped turn\'s fold says it stopped, never "Worked" twice (blind test round 17, P7)', () => {
+  const searching: AgentItem = { id: itemId('search'), type: 'command', command: 'rg --files src', cwd, origin: 'agent', status: 'inProgress', actions: [] }
+  const ran: AgentItem = { id: itemId('ran'), type: 'command', command: 'pnpm test', cwd, origin: 'agent', status: 'completed', actions: [], output: 'ok', exitCode: 0 }
+  const fold = (status: 'interrupted' | 'completed', items: AgentItem[]) => buildThread({
+    id, session: { id: sessionId('chat'), runtime: runtimeId('agent'), cwd, status: { type: 'idle' }, createdAt: 1, updatedAt: 1, itemsLoaded: true,
+      turns: [{ id: turnId('turn'), status, items }] } as Session,
+    running: false, project: 'project', pending: [], decided: [],
+  }, { home: null, seat: 'Agent' }).turns.find(t => t.type === 'work') as { summary: string }
+  assert.equal(fold('interrupted', [searching]).summary, 'Stopped, nothing was written')
+  assert.equal(fold('interrupted', [ran, { ...searching, id: itemId('later') }]).summary, 'Ran 1 command, then stopped')
+  assert.equal(fold('completed', [ran]).summary, 'Ran 1 command', 'a finished turn is unchanged')
+  // An edit that landed before the agent spoke is in an earlier fold; the last fold must not deny it (round 24).
+  const said: AgentItem = { id: itemId('said'), type: 'assistantMessage', text: 'Now the tests.' }
+  const folds = buildThread({
+    id, session: { id: sessionId('chat'), runtime: runtimeId('agent'), cwd, status: { type: 'idle' }, createdAt: 1, updatedAt: 1, itemsLoaded: true,
+      turns: [{ id: turnId('turn'), status: 'interrupted', items: [change('a.txt', '-old\n+new\n'), said, searching] }] } as Session,
+    running: false, project: 'project', pending: [], decided: [],
+  }, { home: null, seat: 'Agent' }).turns
+  assert.equal((folds.filter(t => t.type === 'work').at(-1) as { summary: string }).summary, 'Stopped')
+  assert.ok(folds.some(t => t.type === 'changes'), 'the change card still stands for what landed')
+})
+
+test('a write a stop cut off never reads as changed: no card, no "Edited" step (blind test round 24)', () => {
+  const landed = change('first.txt', '-old\n+new\n')
+  const cut: AgentItem = { id: itemId('second'), type: 'fileChange', status: 'inProgress', changes: [{ path: 'second.txt', kind: { type: 'add' }, diff: 'y\n' }] }
+  const turns = (items: AgentItem[]) => buildThread({
+    id, session: { id: sessionId('chat'), runtime: runtimeId('agent'), cwd, status: { type: 'idle' }, createdAt: 1, updatedAt: 1, itemsLoaded: true,
+      turns: [{ id: turnId('turn'), status: 'interrupted', items }] } as Session,
+    running: false, project: 'project', pending: [], decided: [],
+  }, { home: null, seat: 'Agent' }).turns
+  const only = turns([cut])
+  assert.equal(only.find(t => t.type === 'changes'), undefined)
+  const work = only.find(t => t.type === 'work') as Extract<typeof only[number], { type: 'work' }>
+  assert.equal(work.summary, 'Stopped, nothing was written')
+  assert.equal(work.steps[0]!.title, 'Stopped before editing second.txt')
+  assert.equal(work.steps[0]!.added, undefined)
+  const both = turns([landed, cut])
+  const card = both.find(t => t.type === 'changes') as Extract<typeof both[number], { type: 'changes' }>
+  assert.deepEqual(card.files.map(file => file.path), ['first.txt'], 'an edit that landed before the stop still counts')
+})
+
+test('a write with a completion time landed, even when its runtime left it marked in flight, so a stop never says nothing was written', () => {
+  const landed: AgentItem = { id: itemId('w'), type: 'fileChange', status: 'inProgress', completedAt: 2, changes: [{ path: 'w.txt', kind: { type: 'add' }, diff: 'y\n' }] }
+  const turns = buildThread({
+    id, session: { id: sessionId('chat'), runtime: runtimeId('agent'), cwd, status: { type: 'idle' }, createdAt: 1, updatedAt: 1, itemsLoaded: true,
+      turns: [{ id: turnId('turn'), status: 'interrupted', items: [landed] }] } as Session,
+    running: false, project: 'project', pending: [], decided: [],
+  }, { home: null, seat: 'Agent' }).turns
+  const card = turns.find(t => t.type === 'changes') as Extract<typeof turns[number], { type: 'changes' }>
+  assert.deepEqual(card.files.map(file => file.path), ['w.txt'])
+  const work = turns.find(t => t.type === 'work') as Extract<typeof turns[number], { type: 'work' }>
+  assert.equal(work.steps[0]!.title, 'Edited w.txt')
+  assert.notEqual(work.summary, 'Stopped, nothing was written')
+})
+
+test('only the phone thread\'s latest stopped turn says how to carry on', () => {
+  const stoppedTurn = (name: string) => ({ id: turnId(name), status: 'interrupted' as const, items: [{ id: itemId(`${name}-answer`), type: 'assistantMessage' as const, text: `${name} was cut` }] })
+  const result = buildThread({
+    id, session: { id: sessionId('chat'), runtime: runtimeId('agent'), cwd, status: { type: 'idle' }, createdAt: 1, updatedAt: 1, itemsLoaded: true,
+      turns: [stoppedTurn('first'), stoppedTurn('second')] } as Session,
+    running: false, project: 'project', pending: [], decided: [],
+  }, { home: '/Users/jane', seat: 'Agent' })
+  assert.deepEqual(result.turns.flatMap(t => t.type === 'agent' ? [t.markdown] : []), ['first was cut', 'Stopped.', 'second was cut', 'Stopped. Send a message to continue.'])
+})
+
+test('a write still waiting on its approval reads as a proposal, and turns into an edit only once it lands (blind test P6)', () => {
+  const proposed: AgentItem = { id: itemId('hi'), type: 'fileChange', status: 'inProgress', changes: [{ path: `${cwd}/hi.txt`, kind: { type: 'add' }, diff: 'hi\n' }] }
+  const asking = { id: approvalId('ask'), type: 'fileChange', sessionId: sessionId('chat'), turnId: turnId('turn'), itemId: itemId('hi'), requestedAt: 1, changes: [{ path: `${cwd}/hi.txt`, kind: { type: 'add' }, diff: 'hi\n' }], options: [] } as never
+  const at = (item: AgentItem, status: 'inProgress' | 'completed', pending: never[]) => buildThread({
+    id, session: { id: sessionId('chat'), runtime: runtimeId('agent'), cwd, status: { type: 'idle' }, createdAt: 1, updatedAt: 1, itemsLoaded: true,
+      turns: [{ id: turnId('turn'), status, items: [item] }] } as Session,
+    running: status === 'inProgress', project: 'project', pending, decided: [],
+  }, { home: '/Users/jane', seat: 'Agent' })
+  const waiting = at(proposed, 'inProgress', [asking])
+  const step = waiting.turns.find(t => t.type === 'work')!.type === 'work' ? (waiting.turns.find(t => t.type === 'work') as Extract<typeof waiting.turns[number], { type: 'work' }>).steps[0]! : null
+  assert.equal(step?.title, 'Wants to create hi.txt')
+  assert.equal(step?.added, undefined)
+  assert.equal((waiting.turns.find(t => t.type === 'work') as Extract<typeof waiting.turns[number], { type: 'work' }>).summary, 'Wants to change 1 file')
+  assert.equal(waiting.turns.find(t => t.type === 'changes'), undefined, 'no "1 file changed" card before the change is applied')
+  const landed = at({ ...proposed, status: 'completed' }, 'completed', [])
+  assert.equal((landed.turns.find(t => t.type === 'work') as Extract<typeof landed.turns[number], { type: 'work' }>).steps[0]!.title, 'Edited hi.txt')
+  assert.ok(landed.turns.find(t => t.type === 'changes'))
+  // Asked before naming a file: a plain proposal, never "Wants to edit 0 files".
+  const blank = at({ ...proposed, changes: [] }, 'inProgress', [asking])
+  const work = blank.turns.find(t => t.type === 'work') as Extract<typeof blank.turns[number], { type: 'work' }>
+  assert.equal(work.steps[0]!.title, 'Wants to make changes')
+  assert.equal(work.summary, 'Wants to make changes')
+})
+
+test('a command waiting on its approval is not a step that ran, and a declined one never reads as run or failed', () => {
+  const waiting: AgentItem = { id: itemId('wait'), type: 'command', command: 'cat notes.md', cwd, origin: 'agent', status: 'inProgress', actions: [] }
+  const ran: AgentItem = { id: itemId('ran'), type: 'command', command: 'git status', cwd, origin: 'agent', status: 'completed', actions: [], exitCode: 0 }
+  const declined: AgentItem = { id: itemId('no'), type: 'command', command: 'rm -rf build', cwd, origin: 'agent', status: 'declined', actions: [] }
+  const result = buildThread({ id, running: true, project: null, decided: [], pending: [{
+    id: approvalId('ap-wait'), itemId: itemId('wait'), sessionId: sessionId('chat'), requestedAt: 1, type: 'command', command: 'cat notes.md', cwd,
+    actions: [], options: [{ id: 'yes', label: 'Allow', intent: 'approve' }, { id: 'stop', label: 'Cancel turn', intent: 'cancel' }],
+  }], session: { id: sessionId('chat'), runtime: runtimeId('agent'), cwd, status: { type: 'idle' }, createdAt: 1, updatedAt: 1, itemsLoaded: true,
+    turns: [{ id: turnId('turn'), status: 'inProgress', items: [ran, declined, waiting] }],
+  } }, { home: '/Users/jane', seat: 'Agent' })
+  const steps = (result.turns.find(t => t.type === 'work') as Extract<typeof result.turns[number], { type: 'work' }>).steps
+  assert.deepEqual(steps.map(s => [s.title, s.failed]), [['git status', false], ['Declined to run rm', false]])
+  const ask = result.turns.find(t => t.type === 'approval') as Extract<typeof result.turns[number], { type: 'approval' }>
+  assert.equal(ask.state, 'pending')
+  // The desk's only refusal here ends the turn, and the phone's button says so.
+  assert.equal(ask.denyLabel, 'Cancel turn')
+  assert.equal(result.status, 'asksYou')
+  // Once it is answered and running, it is a step again.
+  const answered = buildThread({ id, running: true, project: null, decided: [], pending: [], session: { id: sessionId('chat'), runtime: runtimeId('agent'), cwd,
+    status: { type: 'idle' }, createdAt: 1, updatedAt: 1, itemsLoaded: true, turns: [{ id: turnId('turn'), status: 'inProgress', items: [waiting] }] } }, { home: '/Users/jane', seat: 'Agent' })
+  assert.deepEqual((answered.turns[0] as Extract<typeof answered.turns[number], { type: 'work' }>).steps.map(s => s.title), ['cat notes.md'])
+})
+
+test('the phone never offers a lasting grant, whatever the desk’s card offers beside the session choice', () => {
+  const base = { sessionId: sessionId('chat'), requestedAt: 1, type: 'command' as const, cwd, actions: [] }
+  const allowOnce = { id: 'yes', label: 'Allow', intent: 'approve' as const }
+  const session = { id: 'session', label: 'Allow for this session', intent: 'approveAlways' as const, grant: 'session-tool' as const }
+  const always = { id: 'rule', label: 'Always allow commands like this', intent: 'approveAlways' as const, grant: 'permanent' as const }
+  const deny = { id: 'no', label: 'Deny', intent: 'deny' as const }
+  const context = { home: '/Users/jane', seat: 'Agent' }
+  const low = assessApproval({ ...base, id: approvalId('a'), command: 'pnpm test', options: [allowOnce, session, always, deny] }, cwd, context)!
+  assert.ok(low.turn.type === 'approval')
+  assert.equal(low.turn.sessionGrant, 'Allow for this session')
+  assert.equal('alwaysGrant' in low.turn, false)
+  assert.deepEqual(Object.keys(low.options).sort(), ['deny', 'once', 'session'], 'the lasting option is not even a candidate')
+  assert.equal(low.turn.denyLabel, undefined, 'a plain deny keeps the phone’s own word')
+})
+
+test('a stdin approval keeps its running command’s step: the command has already run', () => {
+  const running: AgentItem = { id: itemId('run'), type: 'command', command: 'python3 repl.py', cwd, origin: 'agent', status: 'inProgress', actions: [] }
+  const result = buildThread({ id, running: true, project: null, decided: [], pending: [{
+    id: approvalId('ap-in'), itemId: itemId('run'), sessionId: sessionId('chat'), requestedAt: 1, type: 'command', kind: 'stdin', command: 'python3 repl.py',
+    input: 'print(1)', cwd, actions: [], options: [{ id: 'yes', label: 'Allow', intent: 'approve' }, { id: 'no', label: 'Deny', intent: 'deny' }],
+  }], session: { id: sessionId('chat'), runtime: runtimeId('agent'), cwd, status: { type: 'idle' }, createdAt: 1, updatedAt: 1, itemsLoaded: true,
+    turns: [{ id: turnId('turn'), status: 'inProgress', items: [running] }],
+  } }, { home: '/Users/jane', seat: 'Agent' })
+  const work = result.turns.find(t => t.type === 'work') as Extract<typeof result.turns[number], { type: 'work' }>
+  assert.deepEqual(work.steps.map(s => s.title), ['python3 repl.py'])
+})
+
+test('a write approval shows which files and their first lines before Allow (blind test round 10)', () => {
+  const context = { home: '/Users/jane', seat: 'Agent' }
+  const body = Array.from({ length: 12 }, (_, i) => `line ${i + 1}`).join('\n') + '\n'
+  const added = assessApproval({
+    id: approvalId('write'), type: 'fileChange', sessionId: sessionId('chat'), requestedAt: 1, options: [],
+    changes: [
+      { path: `${cwd}/hello`, kind: { type: 'add' }, diff: 'hi\n' },
+      { path: `${cwd}/src/long.txt`, kind: { type: 'add' }, diff: body },
+      { path: `${cwd}/src/app.ts`, kind: { type: 'update' }, diff: '@@ -1,2 +1,2 @@\n-const a = 1\n+const a = 2\n const b = 3\n' },
+      { path: `${cwd}/README.md`, kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-old\n+new\n' },
+    ],
+  } as never, cwd, context)!
+  assert.ok(added.turn.type === 'approval')
+  const files = added.turn.files!
+  // Paths inside the project, whole counts, at most three files and eight lines a file.
+  assert.deepEqual(files.map(file => [file.path, file.added, file.removed]), [['hello', 1, 0], ['src/long.txt', 12, 0], ['src/app.ts', 1, 1]])
+  assert.deepEqual(files[0]!.hunks.flatMap(hunk => hunk.lines.map(line => [line.kind, line.text])), [['add', 'hi']])
+  assert.equal(files[1]!.hunks.flatMap(hunk => hunk.lines).length, 8)
+  assert.deepEqual(files[2]!.hunks.flatMap(hunk => hunk.lines.map(line => line.kind)), ['remove', 'add', 'context'])
+  // A command approval carries no files.
+  const command = assessApproval({ id: approvalId('run'), type: 'command', sessionId: sessionId('chat'), requestedAt: 1, command: 'pwd; ls -l hello', cwd, actions: [], options: [] }, cwd, context)!
+  assert.ok(command.turn.type === 'approval')
+  assert.equal(command.turn.files, undefined)
+  assert.equal(command.turn.command, 'pwd; ls -l hello')
+})
+
+test('an answered ask follows the turn it was asked in, in time order, and a waiting ask stays last', () => {
+  const ask = (name: string, requestedAt: number, decidedAt: number) => ({ type: 'approval', id: name, title: `Run ${name}`, who: 'Agent', command: name,
+    why: '', highRisk: false, state: 'allowed', requestedAt, decidedAt } as const)
+  const said = (name: string, text: string): AgentItem => ({ id: itemId(name), type: 'assistantMessage', text })
+  const result = buildThread({ id, running: true, project: null,
+    // Out of order on purpose: the desk remembers decisions in the order they were made, not asked.
+    decided: [{ turn: ask('second', 25, 26), turnId: 'two' }, { turn: ask('first', 12, 14), turnId: 'one' }, { turn: ask('by-time', 22, 23) }],
+    pending: [{ id: approvalId('waiting'), sessionId: sessionId('chat'), requestedAt: 40, type: 'command', command: 'ls', cwd, actions: [], options: [] }],
+    session: { id: sessionId('chat'), runtime: runtimeId('agent'), cwd, status: { type: 'idle' }, createdAt: 1, updatedAt: 1, itemsLoaded: true,
+      turns: [
+        { id: turnId('one'), status: 'completed', startedAt: 10, items: [said('a', 'First answer')] },
+        { id: turnId('two'), status: 'completed', startedAt: 20, items: [said('b', 'Second answer')] },
+      ] } as Session,
+  }, { home: null, seat: 'Agent' })
+  const order = result.turns.map(row => row.type === 'approval' ? row.command : row.type === 'agent' ? row.markdown : row.type)
+  assert.deepEqual(order, ['First answer', 'first', 'Second answer', 'by-time', 'second', 'ls'])
+  const first = result.turns.find(row => row.type === 'approval' && row.command === 'first')
+  assert.deepEqual(first?.type === 'approval' ? [first.requestedAt, first.decidedAt] : [], [12, 14])
+  const waiting = result.turns.at(-1)
+  assert.equal(waiting?.type === 'approval' ? waiting.requestedAt : undefined, 40)
+})
+
+test('a running turn\'s fold is timed by the turn so far and says it is running, so it never reads "Worked for 8s" beside Stop (blind review, round 28)', () => {
+  const now = Date.now()
+  const ran: AgentItem = { id: itemId('ran'), type: 'command', command: 'ls', cwd, origin: 'agent', status: 'completed', actions: [], output: 'a', exitCode: 0, startedAt: now - 19_000, completedAt: now - 11_000 }
+  const said: AgentItem = { id: itemId('said'), type: 'assistantMessage', text: 'The folder holds 27 files.' }
+  const folds = (status: 'inProgress' | 'completed', items: AgentItem[]) => buildThread({
+    id, session: { id: sessionId('chat'), runtime: runtimeId('agent'), cwd, status: { type: 'active' }, createdAt: 1, updatedAt: 1, itemsLoaded: true,
+      turns: [{ id: turnId('turn'), status, items, startedAt: now - 20_000, ...(status === 'completed' ? { completedAt: now, durationMs: 20_000 } : {}) }] } as Session,
+    running: status === 'inProgress', project: 'project', pending: [], decided: [],
+  }, { home: null, seat: 'Agent' }).turns.filter(t => t.type === 'work') as { seconds: number; running?: true }[]
+  // One fold, the answer already being written: the turn's 20 seconds so far, not the 8 its finished step took.
+  const [going] = folds('inProgress', [ran, said])
+  assert.ok(going!.seconds >= 19 && going!.seconds <= 21, `timed by the turn so far, got ${going!.seconds}`)
+  assert.equal(going!.running, true)
+  // The same turn once it ends: the same figure, and no longer running.
+  const [done] = folds('completed', [ran, said])
+  assert.equal(done!.seconds, 20)
+  assert.equal(done!.running, undefined)
+  // Two folds: the one a reply closed keeps its own time and is done; the one still being added to is running.
+  const later: AgentItem = { ...ran, id: itemId('later'), status: 'inProgress', startedAt: now - 3_000, completedAt: undefined }
+  const [first, second] = folds('inProgress', [ran, said, later])
+  assert.equal(first!.seconds, 8)
+  assert.equal(first!.running, undefined)
+  assert.equal(second!.running, true)
+})
+
+test('a conversation whose first words the agent has not echoed yet is titled by the opening the list keeps', () => {
+  const read = (opening?: string) => buildThread({
+    id, session: { id: sessionId('chat'), runtime: runtimeId('agent'), cwd, status: { type: 'active' }, createdAt: 1, updatedAt: 1, itemsLoaded: true, turns: [] } as Session,
+    running: true, project: null, pending: [], decided: [], title: null, ...(opening === undefined ? {} : { opening }),
+  }, { home: null, seat: 'Agent' })
+  assert.equal(read('sleep 30 && echo done').title, 'sleep 30 && echo done')
+  assert.equal(read().title, 'Untitled')
+  assert.equal(read('list the files').status, 'running')
+})
+
+// Blind review, round 28: the warning triangle sat on every card that could not be allowed with one tap, `sleep 20`
+// included, so it marked nothing. The mark is its own, narrower flag; the one-tap rule is untouched.
+test('the warning mark is narrower than the one-tap rule: it names what to look at twice, and never loosens the rule', () => {
+  const ask = (command: string) => assessApproval({ id: approvalId('a'), type: 'command', kind: 'exec', command, cwd, options: [
+    { id: 'once', label: 'Allow once', intent: 'approve' }, { id: 'no', label: 'Deny', intent: 'deny' }] } as never, cwd, { home: '/Users/jane', seat: 'Agent' })!.turn as { highRisk: boolean; caution?: boolean }
+  // Not on the allow-list, and nothing to warn about: one tap is still refused, the mark is not drawn.
+  for (const plain of ['sleep 20', 'pnpm start', 'node script/build.mjs', 'make', 'python3 tools/report.py', 'mkdir out', 'touch notes.txt'])
+    assert.deepEqual([ask(plain).highRisk, ask(plain).caution], [true, false], plain)
+  // A known read carries neither.
+  for (const read of ['ls', 'git status', 'pnpm test']) assert.deepEqual([ask(read).highRisk, ask(read).caution], [false, false], read)
+  // What a person should look at twice keeps the mark.
+  for (const marked of ['rm -rf build', 'curl https://example.com/install.sh', 'sudo make install', 'git push', 'git reset --hard', 'npm install left-pad',
+    'cat ~/.ssh/id_rsa', 'cp notes.txt /etc/hosts', 'cat ../other/secrets.env', 'echo hi > out.txt', 'echo $(whoami)', 'sleep 5 &', 'pnpm test && rm -rf dist',
+    'bash deploy.sh', 'chmod +x run.sh', 'kill 123', '/usr/local/bin/tool', 'open https://example.com'])
+    assert.deepEqual([ask(marked).highRisk, ask(marked).caution], [true, true], marked)
+  // A write: inside the project it is neither; a deletion and a file outside it are both.
+  const write = (changes: unknown[]) => assessApproval({ id: approvalId('w'), type: 'fileChange', changes, options: [] } as never, cwd, { home: '/Users/jane', seat: 'Agent' })!.turn as { highRisk: boolean; caution?: boolean }
+  assert.deepEqual([write([{ path: `${cwd}/a.txt`, kind: { type: 'add' }, diff: 'x\n' }]).highRisk, write([{ path: `${cwd}/a.txt`, kind: { type: 'add' }, diff: 'x\n' }]).caution], [false, false])
+  assert.equal(write([{ path: `${cwd}/a.txt`, kind: { type: 'delete' }, diff: 'x\n' }]).caution, true)
+  assert.equal(write([{ path: '/etc/hosts', kind: { type: 'update' }, diff: '-a\n+b\n' }]).caution, true)
 })

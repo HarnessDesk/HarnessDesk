@@ -85,18 +85,22 @@ export const LeadSettings = ({ settings, expiry, update, setSpendLimit, onError,
     const value = key.current.value.trim(); key.current.value = ''
     void submit({ credential: { provider: 'anthropic', key: value } }, () => setEditingKey(false))
   }
+  // A key another build's keystore item encrypted is stored and useless here; the row says so instead of Configured.
+  const keyUnreadable = settings.key.configured && settings.key.unreadable === true
   const waiting = (type: LeadCard['type']) => { const card = cards.find(card => card.type === type); return card ? <Row title="Waiting for your approval in the conversation" control={<Button variant="outline" onClick={() => onOpen(card.id)}>Open</Button>} /> : null }
   return <>
       {error && <Banner role="alert" tone="warning">{error}</Banner>}
       <Section title="Who runs your desk"><LeadNameChoice value={settings.name} pending={pending} onChange={name => void submit({ name })} /><Text as="p" role="muted">Only the name and the look differ.</Text></Section>
       <Section title="Provider key">
       <Rows>
-        <Row title="Key" titleChip={<Chip tone="neutral">{settings.key.configured ? 'Configured' : 'Not set'}</Chip>} control={<InlineParts>
+        <Row title="Key" titleChip={<Chip tone={keyUnreadable ? 'warning' : 'neutral'}>{keyUnreadable ? "Can't be read on this computer" : settings.key.configured ? 'Configured' : 'Not set'}</Chip>}
+          // A consequence the chip cannot carry: nothing is sent until the key is entered again.
+          desc={keyUnreadable ? 'Another build saved this key. Nothing is sent until you enter it again.' : undefined} control={<InlineParts>
           {editingKey ? <><Input ref={key} aria-label="Provider key" type="password" autoComplete="new-password" disabled={pending} /><Button disabled={pending || settings.key.protection !== 'encrypted'} aria-busy={pending} onClick={credential}>Save</Button><Button variant="quiet" disabled={pending} onClick={() => { if (key.current) key.current.value = ''; setEditingKey(false) }}>Cancel</Button></>
-            : <Button variant="outline" disabled={pending} onClick={() => setEditingKey(true)}>{settings.key.configured ? 'Replace…' : 'Add…'}</Button>}
+            : <Button variant="outline" disabled={pending} onClick={() => setEditingKey(true)}>{keyUnreadable ? 'Enter again…' : settings.key.configured ? 'Replace…' : 'Add…'}</Button>}
           {settings.key.configured && <Button variant="destructive" disabled={pending} onClick={() => setRemove(true)}>Remove</Button>}
         </InlineParts>} />
-        <Row title="Model" desc={settings.model} />
+        <Row title="Model" desc={settings.modelName ?? settings.model} />
       </Rows>
       {settings.key.protection !== 'encrypted' && <Banner>Encrypted key storage is unavailable.</Banner>}
       </Section>

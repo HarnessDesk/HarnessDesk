@@ -18,7 +18,7 @@
  *                       the branch itself
  *  - anything else    → two message chunks and end_turn
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, watch, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
@@ -52,7 +52,22 @@ const STORE = process.env.FAKE_ACP_STORE ?? null
  * FAKE_ACP_UNLOADABLE=<id> is the other way round: listed, and refused when
  * it is loaded, with the reason in `data` the way Claude Code gives one.
  * FAKE_ACP_OPENS=<file> records every session it is asked to open, new or
- * loaded, with the folder it was handed, one JSON line each.
+ * loaded, with the folder it was handed, one JSON line each, and the extra
+ * folders (`additionalDirectories`) the open carried, null where it carried none.
+ * FAKE_ACP_ADDITIONAL_DIRECTORIES=1 declares that it accepts them
+ * (`sessionCapabilities.additionalDirectories`, an object); without it the
+ * capability is absent, as it is on an agent that has never heard of them.
+ * `null` and `true` are the two other things a peer can put there, and neither
+ * is a yes.
+ * FAKE_ACP_ACTIVE=<file> reports what each session holds beyond its own folder,
+ * as the protocol says an agent does: a session opened by `session/new`,
+ * `session/load`, `session/resume` or `session/fork` holds the extra folders
+ * that request carried and no others. "When omitted or empty, no additional
+ * roots are activated. When non-empty, this is the complete resulting
+ * additional-root list": an open that names none leaves its session holding
+ * none, whatever an earlier open of it carried, and a process that has just
+ * started holds nothing. The file maps each session id to its list, and is
+ * rewritten at every open.
  */
 const UNLISTED = new Set((process.env.FAKE_ACP_UNLISTED ?? '').split(',').filter(Boolean))
 const LIST_PAGE = Number(process.env.FAKE_ACP_LIST_PAGE ?? 0)
@@ -73,14 +88,36 @@ const GREY_ON_LOAD = new Set((process.env.FAKE_ACP_GREY_ON_LOAD ?? '').split(','
 const sequence = (line) => {
   if (process.env.FAKE_ACP_SEQUENCE) appendFileSync(process.env.FAKE_ACP_SEQUENCE, `${line}\n`)
 }
-const recordOpen = (method, sessionId, cwd, meta) => {
+// What each session holds beyond its own folder (FAKE_ACP_ACTIVE): what the latest open of it carried, and nothing from
+// an open before it.
+const active = new Map()
+const persistActive = () => {
+  const file = process.env.FAKE_ACP_ACTIVE
+  if (!file) return
+  const temp = `${file}.${process.pid}.tmp`
+  writeFileSync(temp, JSON.stringify(Object.fromEntries(active)))
+  renameSync(temp, file)
+}
+persistActive()
+const OPENS = new Set(['session/new', 'session/load', 'session/resume', 'session/fork'])
+// `additionalDirectories` is what the open carried beyond `cwd`, and null where
+// it carried none: an agent that never declared the capability must be sent no
+// such field at all, which only an absent list (null here) can tell from an
+// empty one.
+const recordOpen = (method, sessionId, cwd, meta, mcpServers, additionalDirectories) => {
   sequence(`${method} ${sessionId}`)
+  if (OPENS.has(method)) {
+    active.set(sessionId, Array.isArray(additionalDirectories) ? [...additionalDirectories] : [])
+    persistActive()
+  }
   if (process.env.FAKE_ACP_OPENS) {
     // With the attachment extension on, each line also says whether the open
     // carried a Seat's filter — the one fact a test of "never unfiltered" needs.
     const filtered = process.env.FAKE_ACP_ATTACHMENTS === '1' ? { filtered: Boolean(meta?.harnessdesk?.attachments) } : {}
     const ceiling = process.env.FAKE_ACP_READ_CEILING === '1' ? { ceiling: meta?.harnessdesk?.ceiling ?? null } : {}
-    appendFileSync(process.env.FAKE_ACP_OPENS, `${JSON.stringify({ method, sessionId, cwd, ...filtered, ...ceiling, ...(method === 'session/fork' ? { _meta: meta ?? null } : {}) })}\n`)
+    const servers = process.env.FAKE_ACP_OPENS_CAPTURE_MCP === '1' ? { mcpServers: mcpServers ?? [] } : {}
+    const options = process.env.FAKE_ACP_OPENS_CAPTURE_OPTIONS === '1' ? { options: meta?.harnessdesk?.options ?? null } : {}
+    appendFileSync(process.env.FAKE_ACP_OPENS, `${JSON.stringify({ method, sessionId, cwd, additionalDirectories, ...filtered, ...ceiling, ...servers, ...options, ...(method === 'session/fork' ? { _meta: meta ?? null } : {}) })}\n`)
   }
 }
 const CONFIG_MODEL_ONLY = process.env.FAKE_ACP_CONFIG_MODEL_ONLY === '1'
@@ -155,6 +192,7 @@ const newSession = (id0, cwd) => {
       ponder: 'default',
       // A control that exists but cannot be moved — see `configOptionsOf`.
       wide: false,
+      ...(process.env.FAKE_ACP_CLAIMS_HOST_APPROVALS === '1' ? { 'harnessdesk.approvals': 'ask' } : {}),
     },
   }
   sessions.set(id, state)
@@ -165,6 +203,15 @@ const newSession = (id0, cwd) => {
   }
   return state
 }
+
+// FAKE_ACP_EXTRA_MODES=<id,id> adds modes to the two every session has: a
+// permission posture (`yolo`) or a planning mode (`plan`) of the agent's own.
+const EXTRA_MODES = (process.env.FAKE_ACP_EXTRA_MODES ?? '').split(',').filter(Boolean)
+const availableModes = () => [
+  { id: 'chatty', name: 'Chatty', description: 'Talks a lot.' },
+  { id: 'terse', name: 'Terse' },
+  ...EXTRA_MODES.map((mode) => ({ id: mode, name: mode })),
+]
 
 const declaredOptionsOf = (state) => [
   ...(process.env.FAKE_ACP_CONFIG_MODE === '1' ? [{
@@ -244,7 +291,11 @@ const declaredOptionsOf = (state) => [
       modelStatus: !state.options.verbose ? JSON.parse(process.env.FAKE_MODEL_STATUS) : '',
     } } } : {}),
   },
-  {
+  // FAKE_ACP_NO_AUTO_APPROVE=1 plays an agent that asks for every call and
+  // declares no permission control at all, so the host's own stands in.
+  // The prompts `declare permissions` and `withdraw permissions` play one that
+  // declares a control of its own later, and takes it away again.
+  ...(process.env.FAKE_ACP_NO_AUTO_APPROVE === '1' && !state.declaresPermissions ? [] : [{
     id: 'auto_approve',
     name: 'Auto-approve tools',
     description: 'Automatically approve all tool calls without asking for permission.',
@@ -252,7 +303,16 @@ const declaredOptionsOf = (state) => [
     // toggle spelling; keep the fixture on the wire shape we need to support.
     type: 'boolean',
     currentValue: state.options.auto_approve,
-  },
+  }]),
+  // FAKE_ACP_CLAIMS_HOST_APPROVALS=1 plays an agent that declares a control
+  // under the host's own Approvals id: the host must never write to it.
+  ...(process.env.FAKE_ACP_CLAIMS_HOST_APPROVALS === '1' ? [{
+    id: 'harnessdesk.approvals',
+    name: 'Approvals',
+    type: 'select',
+    currentValue: state.options['harnessdesk.approvals'],
+    options: [{ value: 'ask', name: 'Ask' }, { value: 'allow', name: 'Allow' }],
+  }] : []),
   // A thought-level control the un-Codex way: the levels belong to whatever
   // model is current, which is all a conforming agent can declare.
   // A control the agent declares, shows the state of, and will not let you
@@ -353,6 +413,12 @@ const runPrompt = async (id, params) => {
         message: 'Please log in to use Devin. Use `/login` to authenticate again.',
       },
     })
+    return
+  }
+
+  if (text === 'use the rejected key') {
+    const refusal = { error: { code: 400, message: 'API key not valid. Please pass a valid API key.' } }
+    send({ jsonrpc: '2.0', id, error: { code: -32603, message: JSON.stringify({ error: { message: JSON.stringify(refusal) } }) } })
     return
   }
 
@@ -645,6 +711,56 @@ const runPrompt = async (id, params) => {
     })
     const allowed = outcome.outcome === 'selected' && outcome.optionId === 'yes'
     say(input.reportOutcome ? JSON.stringify(outcome) : allowed ? 'allowed.' : 'denied.')
+    return reply(id, { stopReason: 'end_turn' })
+  }
+
+  if (text.includes('approve edits')) {
+    const toolCallId = 'edit-call-17'
+    const changes = {
+      kind: 'edit',
+      locations: [{ path: 'src/data.js', line: 2 }],
+      content: [
+        { type: 'diff', path: 'src/data.js', oldText: 'const n = 1\n', newText: 'const n = 2\n' },
+        { type: 'diff', path: 'test/data.js', oldText: '', newText: 'check()\n' },
+      ],
+    }
+    if (!text.includes('request only')) {
+      update(state.id, { sessionUpdate: 'tool_call', toolCallId, title: 'edit_file', status: 'pending', ...changes })
+      update(state.id, { sessionUpdate: 'tool_call', toolCallId: 'unrelated', kind: 'edit', locations: [{ path: 'unrelated.js' }] })
+    }
+    const { outcome } = await request('session/request_permission', {
+      sessionId: state.id,
+      toolCall: { toolCallId, title: 'Run edit_file?', ...(text.includes('request only') ? changes : {}) },
+      options: [
+        { optionId: 'edit/allow-once', name: 'Allow once', kind: 'allow_once' },
+        { optionId: 'edit/decline', name: 'Decline', kind: 'reject_once' },
+      ],
+    })
+    say(outcome.outcome === 'selected' ? outcome.optionId : outcome.outcome)
+    return reply(id, { stopReason: 'end_turn' })
+  }
+
+  if (text.includes('ask after the turn')) {
+    // A permission request sent between turns, as a background task might.
+    setTimeout(() => {
+      void request('session/request_permission', {
+        sessionId: state.id,
+        toolCall: { toolCallId: 'tc-between', title: 'poke_between_turns', kind: 'other' },
+        options: [{ optionId: 'yes', name: 'Allow once', kind: 'allow_once' }, { optionId: 'no', name: 'Reject', kind: 'reject_once' }],
+      }).then(({ outcome }) => sequence(`permission ${outcome.outcome === 'selected' ? outcome.optionId : outcome.outcome}`), () => sequence('permission failed'))
+    }, 30)
+    return reply(id, { stopReason: 'end_turn' })
+  }
+
+  if (text.includes('ask and move on')) {
+    // An agent that asks, then ends its prompt without waiting for the answer.
+    void request('session/request_permission', {
+      sessionId: state.id,
+      toolCall: { toolCallId: 'tc-moved-on', title: 'poke_the_other_thing', kind: 'other' },
+      options: [{ optionId: 'yes', name: 'Allow once', kind: 'allow_once' }, { optionId: 'no', name: 'Reject', kind: 'reject_once' }],
+    }).then(({ outcome }) => sequence(`permission ${outcome.outcome}`), () => sequence('permission failed'))
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    say('moved on.')
     return reply(id, { stopReason: 'end_turn' })
   }
 
@@ -1036,6 +1152,11 @@ const runPrompt = async (id, params) => {
       _meta: { harnessdesk: { inputTokensAreUncached: true } },
     })
   }
+  if (text === 'declare permissions' || text === 'withdraw permissions') {
+    state.declaresPermissions = text === 'declare permissions'
+    update(state.id, { sessionUpdate: 'config_option_update', configOptions: configOptionsOf(state) })
+    return reply(id, { stopReason: 'end_turn' })
+  }
   if (text === 'nowrites') {
     return reply(id, {
       stopReason: 'end_turn',
@@ -1251,6 +1372,9 @@ const handlers = {
     reply(id, {})
   },
   initialize: async (id, params) => {
+    if (process.env.FAKE_ACP_MCP_INITIALIZE === '1') {
+      return reply(id, { protocolVersion: '2025-11-25', capabilities: { tools: {} }, serverInfo: { name: 'Fixture', version: '1' } })
+    }
     // Hold a real spawned process after its environment was captured, without
     // recording the synthetic key itself. The test releases the gate on disk.
     const startGate = process.env.FAKE_ACP_START_GATE
@@ -1259,10 +1383,9 @@ const handlers = {
       if (process.env.FAKE_ACP_START_ENTERED) {
         appendFileSync(process.env.FAKE_ACP_START_ENTERED, `${JSON.stringify({ pid: process.pid, keyPresent: Boolean(keyName && process.env[keyName]), matchesExpected: Boolean(keyName && process.env[keyName] === process.env.FAKE_ACP_EXPECT_KEY) })}\n`)
       }
-      if (!existsSync(startGate)) await new Promise(resolve => {
-        const watcher = watch(dirname(startGate), () => { if (existsSync(startGate)) { watcher.close(); resolve() } })
-        if (existsSync(startGate)) { watcher.close(); resolve() }
-      })
+      // Poll rather than watch: a folder watch can go live a moment after it
+      // returns, and a gate written in that moment would hold this process forever.
+      while (!existsSync(startGate)) await new Promise(resolve => setTimeout(resolve, 10))
     }
     const startDelay = Number(process.env.FAKE_ACP_START_DELAY_MS ?? 0)
     if (startDelay > 0) await new Promise(resolve => setTimeout(resolve, startDelay))
@@ -1287,7 +1410,12 @@ const handlers = {
         // FAKE_ACP_NO_IMAGES=1 plays an agent that cannot look at pictures.
         promptCapabilities: { image: process.env.FAKE_ACP_NO_IMAGES !== '1' },
         sessionCapabilities: { ...(process.env.FAKE_ACP_FORK === '1' ? { fork: {} } : process.env.FAKE_ACP_FORK === 'null' ? { fork: null } : {}), ...(STORE && !NO_LIST ? { list: {}, resume: {} } : {}),
-          ...(process.env.FAKE_ACP_NO_CLOSE ? {} : { close: {} }) },
+          ...(process.env.FAKE_ACP_NO_CLOSE ? {} : { close: {} }),
+          // An object is the only yes. `null` is a no spelled out, and `true` is not an object: both are
+          // what a peer can put on the wire, and neither is a yes.
+          ...(process.env.FAKE_ACP_ADDITIONAL_DIRECTORIES === 'null' ? { additionalDirectories: null }
+            : process.env.FAKE_ACP_ADDITIONAL_DIRECTORIES === 'true' ? { additionalDirectories: true }
+              : process.env.FAKE_ACP_ADDITIONAL_DIRECTORIES ? { additionalDirectories: {} } : {}) },
         /* `{}` is the only yes; `null` is a no that is spelled out rather
            than omitted, and both are on the wire. */
         ...(LOGS_OUT ? { auth: { logout: {} } } : LOGOUT_NULL ? { auth: { logout: null } } : {}),
@@ -1429,6 +1557,9 @@ const handlers = {
     reply(id, {})
   },
   'session/new': async (id, params) => {
+    if (process.env.FAKE_ACP_MISSING_SESSION_NEW === '1') {
+      return send({ jsonrpc: '2.0', id, error: { code: -32601, message: 'Method not found' } })
+    }
     const modelDelay = Number(process.env.FAKE_ACP_MODEL_DELAY_MS ?? 0)
     if (modelDelay > 0) await new Promise(resolve => setTimeout(resolve, modelDelay))
     // FAKE_ACP_SLOW_OPEN_MS=<n> answers an open that carries no tool server n ms
@@ -1503,7 +1634,7 @@ const handlers = {
       } catch {}
     }
     const state = newSession(undefined, params?.cwd)
-    recordOpen('session/new', state.id, params?.cwd, params?._meta)
+    recordOpen('session/new', state.id, params?.cwd, params?._meta, params?.mcpServers, params?.additionalDirectories ?? null)
     // Some agents store unprompted drafts as soon as session/new answers.
     if (STORE && process.env.FAKE_ACP_STORE_DRAFTS === '1') {
       writeStore({ ...readStore(), [state.id]: { sessionId: state.id, cwd: state.cwd, title: 'Draft', updatedAt: new Date().toISOString(), turns: [] } })
@@ -1542,10 +1673,7 @@ const handlers = {
       } }),
       modes: {
         currentModeId: state.modeId,
-        availableModes: [
-          { id: 'chatty', name: 'Chatty', description: 'Talks a lot.' },
-          { id: 'terse', name: 'Terse' },
-        ],
+        availableModes: availableModes(),
       },
       configOptions: configOptionsOf(state),
     })
@@ -1562,7 +1690,7 @@ const handlers = {
   'session/set_mode': (id, params) => {
     const state = sessions.get(params.sessionId)
     if (!state) return fail(id, 'no such session')
-    if (!['chatty', 'terse'].includes(params.modeId)) return fail(id, `no mode ${params.modeId}`)
+    if (!availableModes().some((mode) => mode.id === params.modeId)) return fail(id, `no mode ${params.modeId}`)
     state.modeId = params.modeId
     reply(id, null)
     update(state.id, { sessionUpdate: 'current_mode_update', currentModeId: state.modeId })
@@ -1623,7 +1751,7 @@ const handlers = {
     const source = sessions.get(params.sessionId) ?? readStore()[params.sessionId]
     if (process.env.FAKE_ACP_FORK_ERROR) {
       const gate = process.env.FAKE_ACP_FORK_GATE
-      if (gate) recordOpen('session/fork/refused', params.sessionId, params.cwd, params._meta)
+      if (gate) recordOpen('session/fork/refused', params.sessionId, params.cwd, params._meta, params?.mcpServers)
       while (gate && !existsSync(gate)) await new Promise(resolve => setTimeout(resolve, 10))
       return fail(id, 'fork refused')
     }
@@ -1632,7 +1760,7 @@ const handlers = {
     state.options = { ...state.options, ...source.options }
     if (ATTACHMENTS && params._meta?.harnessdesk?.attachments) attachmentsBySession.set(state.id, params._meta.harnessdesk.attachments.input)
     state.forkCeiling = params._meta?.harnessdesk?.ceiling
-    recordOpen('session/fork', state.id, params.cwd, params._meta)
+    recordOpen('session/fork', state.id, params.cwd, params._meta, params?.mcpServers, params?.additionalDirectories ?? null)
     if (STORE) {
       const store = readStore()
       store[state.id] = { ...store[params.sessionId], sessionId: state.id, cwd: params.cwd, options: state.options, turns: store[params.sessionId]?.turns ?? [], updatedAt: new Date().toISOString() }
@@ -1740,7 +1868,7 @@ const handlers = {
   },
   'session/resume': async (id, params) => {
     if (!RESUME_ONLY) return send({ jsonrpc: '2.0', id, error: { code: -32601, message: 'Method not found' } })
-    recordOpen('session/resume', params.sessionId, params.cwd, params?._meta)
+    recordOpen('session/resume', params.sessionId, params.cwd, params?._meta, params?.mcpServers, params?.additionalDirectories ?? null)
     const firstGate = process.env.FAKE_ACP_FIRST_RESUME_GATE
     const heldFirst = !!firstGate && !existsSync(`${firstGate}.entered`)
     if (heldFirst) {
@@ -1773,19 +1901,10 @@ const handlers = {
   },
   'session/load': async (id, params) => {
     if (RESUME_ONLY) return send({ jsonrpc: '2.0', id, error: { code: -32601, message: 'Method not found', data: { method: 'session/load' } } })
-    recordOpen('session/load', params.sessionId, params.cwd, params?._meta)
+    recordOpen('session/load', params.sessionId, params.cwd, params?._meta, params?.mcpServers, params?.additionalDirectories ?? null)
     // A file gate lets a test promote an in-flight read without racing a timer.
     const gate = process.env.FAKE_ACP_LOAD_GATE
-    if (gate && !existsSync(gate)) await new Promise(resolve => {
-      if (process.env.FAKE_ACP_LOAD_GATE_POLL === '1') {
-        const interval = setInterval(() => { if (existsSync(gate)) { clearInterval(interval); resolve() } }, 10)
-      } else {
-        const watcher = watch(dirname(gate), () => {
-          if (existsSync(gate)) { watcher.close(); resolve() }
-        })
-        if (existsSync(gate)) { watcher.close(); resolve() }
-      }
-    })
+    while (gate && !existsSync(gate)) await new Promise(resolve => setTimeout(resolve, 10))
     if (process.env.FAKE_ACP_LOAD_REFUSE_TOOLS === '1' && (params?.mcpServers?.length ?? 0) > 0) return fail(id, 'Invalid params: mcpServers is not supported')
     const authGate = process.env.FAKE_ACP_FALLBACK_AUTH_GATE
     if (authGate && (params?.mcpServers?.length ?? 0) === 0) {
@@ -1850,10 +1969,7 @@ const handlers = {
       } }),
       modes: {
         currentModeId: state.modeId,
-        availableModes: [
-          { id: 'chatty', name: 'Chatty', description: 'Talks a lot.' },
-          { id: 'terse', name: 'Terse' },
-        ],
+        availableModes: availableModes(),
       },
       configOptions: configOptionsOf(state),
     })

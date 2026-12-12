@@ -1,10 +1,11 @@
 import { readdir } from 'node:fs/promises'
 import { expect, test, type Page } from '@playwright/test'
-import { bounded, buildLeadRenderer, openLeadHost } from './lead-host'
+import { bounded, buildHostRenderer } from './host-renderer'
+import { openLeadHost } from './lead-host'
 
 test.use({ screenshot: 'off', trace: 'off', video: 'off' })
 let renderer: string
-test.beforeAll(async ({}, info) => { test.setTimeout(120_000); renderer = info.outputPath('renderer'); await buildLeadRenderer(renderer) })
+test.beforeAll(async ({}, info) => { test.setTimeout(120_000); renderer = info.outputPath('renderer'); await buildHostRenderer(renderer) })
 const destinations = [['Agents', 'agents'], ['Flows', 'flows'], ['Dashboard', 'dashboard']] as const
 const structure = (node: Element) => ({
   headings: [...node.querySelectorAll('h1,h2,h3')].map(element => [element.tagName, element.textContent]),
@@ -65,7 +66,7 @@ for (const theme of ['light', 'dark'] as const) test(`the flag-off host preserve
       // Assert absence independently of the enabled comparison: a control
       // leaking into both sittings must still fail this contract.
       await expect(sections.getByRole('button', { name: /^(Lead|Dex|Lex)$/ })).toHaveCount(0)
-      await expect(sections.locator('[title="Lead"]')).toHaveCount(0)
+      await expect(sections.locator('[title="Lead"], [title^="Lead\\a "]')).toHaveCount(0)
       await expect(page.locator('[data-page-destination="lead"]')).toHaveCount(0)
       await expect(page.getByRole('region', { name: 'Dex thread', exact: true })).toHaveCount(0)
       await expect(page.locator('[data-slot="top-bar"]').getByRole('button', { name: 'Lead settings', exact: true })).toHaveCount(0)

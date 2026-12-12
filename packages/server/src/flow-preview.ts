@@ -49,8 +49,8 @@ export interface FlowPreviewPort {
   confine(root: string): Promise<void>
   /** The Agent roster this preview resolves against, project-first. */
   agents(root: string): Promise<readonly AgentEntry[]>
-  /** One Agent's seat plan for the exact seats and grant a role names; `requireHeld` passes over every seat that cannot hold. */
-  previewAgent(root: string, agent: string, seats: readonly FlowSeat[], grant: CeilingLevel, options?: { readonly unattended?: boolean; readonly requireHeld?: true; readonly includeCandidateCeilings?: true }): Promise<SeatPlan>
+  /** Weigh the same project roster entry that supplied the role's definition, with that role's seats and grant. */
+  previewAgent(entry: AgentEntry, seats: readonly FlowSeat[], grant: CeilingLevel, options?: { readonly unattended?: boolean; readonly requireHeld?: true; readonly includeCandidateCeilings?: true }): Promise<SeatPlan>
   /** Dry attachment decisions for the final winning candidate, after independence has been checked. */
   preflightAttachments?(root: string, agent: AgentEntry, seat: FlowSeat, ceiling: CeilingLevel): Promise<NonNullable<FlowPreviewSeat['attachments']>>
   /** Reads the provider a runtime would use in this checkout; null means independence cannot be proven. */
@@ -95,6 +95,9 @@ const TOKEN_TTL_MS = 10 * 60_000
  * and the preview only warns.
  */
 const confirmedRoles = (roles: readonly string[] | undefined): ReadonlySet<string> | null => roles ? new Set(roles) : null
+/** How many Seat plans one preview reads at once; each may start an agent's own program. */
+const PLAN_READS = 4
+
 export const CHANGED_PREVIEW = 'This flow or its seating changed. Review the dry run again before starting.'
 
 interface HeldPreview {
@@ -179,6 +182,83 @@ const commandsOf = (root: string, compiled: CompiledFlow): FlowPreview['commands
   }
   return out
 }
+
+/**
+ * The independence question, for a newcomer: what the person decides first,
+ * then why it matters, what cannot be read, and the two ways on. It used to
+ * open on "Can't tell which company runs the model behind Claude", which read
+ * as a fault with an agent that was working (blind test round 13), and then
+ * on "a different provider", which read as the agent's own maker — so a
+ * person looking at Claude beside Codex could not see why they were asked
+ * (round 16). It asks about the model's company and says why the obvious
+ * answer can't be taken for granted: an agent can run another company's model.
+ *
+ * It named both agents in its question — "Is Claude’s model made by a
+ * different company than Codex’s?" (round 19, G10) — and that read as a quiz
+ * about two products, not as a choice the person was making (round 23). It
+ * now opens on what the answer decides, whether the checking step is a second
+ * opinion, and names both agents where the person says what they know.
+ * `who` is the agent whose model can't be read; `names` are the agents on this
+ * step and on the steps it checks, when each is known. Every name comes from
+ * the runtime's presentation (AGENTS.md rule 8).
+ */
+export const independenceQuestion = (
+  role: string,
+  writers: readonly string[],
+  who: string,
+  unknownIsWriter = false,
+  names: { readonly checker?: string | null; readonly checked?: string | null } = {},
+  named: StepNames = NO_STEP_NAMES,
+): string => {
+  const checker = names.checker ?? (unknownIsWriter ? null : who)
+  const checked = names.checked ?? null
+  const pair = checker && checked && checker !== checked
+    ? `If ${checker} and ${checked} use different companies’ models, say so`
+    : `If you know their models differ, say so`
+  // Three sentences, not four (round 24 read four as a wall): the question, why it matters joined to why it is
+  // asked, and what to do. "Can run another company’s model, which can’t be read here" read as internal text.
+  return `Should ${agentOnSteps([role], named)} be a different kind from ${agentOnSteps(writers, named)}? `
+    + `A second opinion from the same company’s model catches less, and this app can’t see whose model ${who} uses. `
+    + `${pair}; if not, choose another agent ${named.get(role)?.another ?? `for the ${role} step`}.`
+}
+
+/**
+ * Steps named the way the New Team dialog's cards name them, where a card says
+ * what the step does rather than its id: in a flow whose reviewer sends work
+ * back to the first step, the cards read "Writes" and "Reviews", so a question
+ * about "the fixer step" named a step no card showed (blind test round 23).
+ */
+export type StepNames = ReadonlyMap<string, { readonly agent: string; readonly another: string }>
+const NO_STEP_NAMES: StepNames = new Map()
+
+/** The card names of a flow's steps, when it has a review loop (`FlowStart`'s cards read the same rule). */
+export const stepNamesOf = (flow: { readonly seed: { readonly role: string }; readonly rules: readonly { readonly on: string; readonly then: { readonly role: string } }[] }): StepNames =>
+  flow.rules.some((rule) => rule.on === 'reviewer' && rule.then.role === flow.seed.role)
+    ? new Map([[flow.seed.role, { agent: 'the agent that writes', another: 'to write' }], ['reviewer', { agent: 'the agent that reviews', another: 'to review' }]])
+    : NO_STEP_NAMES
+
+/** The agents on some steps, by name, when every one of them is known: "Codex", "Codex and Cursor". */
+const namesOn = (ids: readonly string[], byRole: ReadonlyMap<string, readonly (string | null)[]>): string | null => {
+  const all = ids.flatMap((id) => byRole.get(id) ?? [null])
+  if (all.length === 0 || all.some((one) => one === null)) return null
+  const unique = [...new Set(all as string[])]
+  return unique.length === 1 ? unique[0]! : `${unique.slice(0, -1).join(', ')} and ${unique[unique.length - 1]}`
+}
+
+/**
+ * A step's id is a noun ("writer", "fixer") or a verb ("implement"), never a
+ * phrase that fits a sentence by itself: "the agent doing fixer" was what
+ * the New Team dialog read (blind test round 17). A sentence names the step
+ * as a step — "the fixer step", "the writer and fixer steps".
+ */
+export const stepsPhrase = (ids: readonly string[]): string => {
+  if (ids.length <= 1) return `the ${ids[0] ?? 'earlier'} step`
+  return `the ${ids.slice(0, -1).join(', ')} and ${ids[ids.length - 1]} steps`
+}
+
+/** The agent (or agents) on those steps: "the agent on the fixer step". */
+export const agentOnSteps = (ids: readonly string[], named: StepNames = NO_STEP_NAMES): string =>
+  (ids.length === 1 ? named.get(ids[0]!)?.agent : undefined) ?? `${ids.length > 1 ? 'the agents' : 'the agent'} on ${stepsPhrase(ids)}`
 
 export class FlowPreviews {
   readonly #port: FlowPreviewPort
@@ -331,20 +411,48 @@ export class FlowPreviews {
       const raw: {
         readonly role: AgentRole
         readonly binding: (typeof compiled.bindings)[number]
+        readonly entry: AgentEntry
         readonly plan: SeatPlan
       }[] = []
+      /* Seat plans are read side by side, then kept in role order. Each plan
+         reads its candidates' accounts, models and usage, and read one after
+         another a two-role Flow waited twice for the same agents: a New Team
+         dialog sat on "Reading Flow…" for seconds (blind test, round 10).
+         Two bindings asking the same question share one read, and at most
+         PLAN_READS run at once, so a wide Flow cannot start a dozen agent
+         programs together and push them all past their deadline. */
+      const plans = new Map<string, Promise<SeatPlan>>()
+      const waiting: (() => void)[] = []
+      let running = 0
+      const slot = async <T>(read: () => Promise<T>): Promise<T> => {
+        if (running >= PLAN_READS) await new Promise<void>(resolve => waiting.push(resolve))
+        running += 1
+        try { return await read() } finally { running -= 1; waiting.shift()?.() }
+      }
+      const planOf = (entry: AgentEntry, binding: (typeof compiled.bindings)[number]): Promise<SeatPlan> => {
+        const key = JSON.stringify([entry.id, entry.digest, binding.seats, binding.grant])
+        let pending = plans.get(key)
+        if (!pending) {
+          pending = slot(() => this.#port.previewAgent(entry, binding.seats, binding.grant, {
+            ...(unattended ? { unattended: true } : {}),
+            ...(requireHeld ? { requireHeld: true as const } : {}),
+            includeCandidateCeilings: true,
+          }))
+          plans.set(key, pending)
+        }
+        return pending
+      }
+      const pending: Promise<(typeof raw)[number]>[] = []
       for (const role of compiled.document.flow.roles) {
         if (role.kind !== 'agent') continue
         const bindings = compiled.bindings.filter((one) => one.role === role.id).sort((a, b) => a.index - b.index)
         for (const binding of bindings) {
-          const plan = await this.#port.previewAgent(root, binding.agent.id, binding.seats, binding.grant, {
-            ...(unattended ? { unattended: true } : {}),
-            ...(requireHeld ? { requireHeld: true as const } : {}),
-            includeCandidateCeilings: true,
-          })
-          raw.push({ role, binding, plan })
+          // The compiler makes a binding only for an entry present in this roster.
+          const entry = agents.find(one => one.id === binding.agent.id)!
+          pending.push(planOf(entry, binding).then(plan => ({ role, binding, entry, plan })))
         }
       }
+      raw.push(...await Promise.all(pending))
       const providerCache = new Map<string, Promise<string | null>>()
       const provider = (runtime: string, cwd: string): Promise<string | null> => {
         const key = `${runtime}\u0000${cwd}`
@@ -356,6 +464,9 @@ export class FlowPreviews {
         return pending
       }
       const providersByRole = new Map<string, (string | null)[]>()
+      /** Who sits on each step, by the agent's own name, for the independence question. */
+      const namesByRole = new Map<string, (string | null)[]>()
+      const named = stepNamesOf(compiled.document.flow)
       const asked = new Set<string>()
       const rawByRole = new Map<string, typeof raw>()
       for (const entry of raw) rawByRole.set(entry.role.id, [...(rawByRole.get(entry.role.id) ?? []), entry])
@@ -374,7 +485,7 @@ export class FlowPreviews {
         ordered.push(...(rawByRole.get(id) ?? []))
       }
       for (const { role } of raw) visit(role.id)
-      for (const { role, binding, plan: originalPlan } of ordered) {
+      for (const { role, binding, entry, plan: originalPlan } of ordered) {
         let plan = originalPlan
         // `rolesAtPredecessor` uses the same `handedCheckout` rule as a run;
         // either an isolated role or a role opened on handed work reads its lane.
@@ -395,7 +506,7 @@ export class FlowPreviews {
           // independence decision when this role is reached; the preview warns
           // rather than refusing a start it cannot judge.
           const canJudgeIndependence = writerProviders.some((one) => one !== null)
-          const writers = role.independentOf.join(', ')
+          const writers = role.independentOf
           // A person's dry run asks once whether to treat the unknown as
           // independent; the role is then confirmed for the run's life.
           const ask = confirmed !== null && !confirmed.has(role.id)
@@ -405,29 +516,34 @@ export class FlowPreviews {
             problems.push({ level: 'error', at: `roles.${role.id}`, text, confirm: { kind: 'independent', role: role.id } })
           }
           // What the person chose stays visible, once per role.
+          const checked = namesOn(writers, namesByRole)
+          const ownName = plan.winner === null ? null : plan.candidates[plan.winner]?.runtimeName ?? null
           const noteConfirmed = (): void => {
             if (asked.has(role.id)) return
             asked.add(role.id)
-            problems.push({ level: 'warning', at: `roles.${role.id}`, text: `You chose to treat ${role.id} as independent of ${writers}, although a provider here can’t be read.` })
+            const said = ownName && checked && ownName !== checked
+              ? `${ownName}’s model is made by a different company than ${checked}’s`
+              : `${agentOnSteps([role.id], named)} runs a model from a different company than ${agentOnSteps(writers, named)}`
+            problems.push({ level: 'warning', at: `roles.${role.id}`, text: `You said ${said}. They count as independent on your word, because which company runs each model can’t be told here.` })
           }
           if (!canJudgeIndependence && confirmed === null) problems.push({
             level: 'warning',
             at: `roles.${role.id}`,
-            text: `Can’t read which provider ${writers} uses here, so independence is checked when this step is reached.`,
+            text: `Can’t tell which company runs the model behind ${stepsPhrase(writers)} here, so independence is checked when this step is reached.`,
           })
-          else if (!canJudgeIndependence && ask) askOnce(`Can’t read which provider ${writers} uses here, so ${role.id} can’t be shown to be independent of it. Treat ${role.id} as independent of ${writers}?`)
+          else if (!canJudgeIndependence && ask) askOnce(independenceQuestion(role.id, writers, checked ?? agentOnSteps(writers, named), true, { checker: ownName, checked }, named))
           else if (!canJudgeIndependence) noteConfirmed()
           const knownWriters = new Set<string | null>(writerProviders.length === 0 ? [null] : writerProviders)
           const warned = new Set<string>()
-          const warnUnknown = (label: string) => {
+          const warnUnknown = (label: string, name: string) => {
             if (confirmed?.has(role.id)) return noteConfirmed()
-            if (ask) return askOnce(`Can’t read which provider ${label} uses, so ${role.id} can’t be shown to be independent of ${writers}. Treat ${role.id} as independent of ${writers}?`)
+            if (ask) return askOnce(independenceQuestion(role.id, writers, name, false, { checker: name, checked }, named))
             if (warned.has(label)) return
             warned.add(label)
             problems.push({
               level: 'warning',
               at: `roles.${role.id}`,
-              text: `Can’t confirm that ${label} uses a different provider from ${writers}, so independence is checked when this step is reached.`,
+              text: `Can’t tell whether ${label} uses a model from a different company than ${agentOnSteps(writers, named)}, so independence is checked when this step is reached.`,
             })
           }
           const candidates = [...plan.candidates]
@@ -443,7 +559,7 @@ export class FlowPreviews {
             // ahead, warned, and the run decides when the step is reached —
             // independence is judged at that step, not in the opening plan.
             if (!reason || reason.kind === 'unknownProvider') {
-              if (reason) warnUnknown(candidate.label)
+              if (reason) warnUnknown(candidate.label, candidate.runtimeName)
               winner = index
               break
             }
@@ -461,7 +577,7 @@ export class FlowPreviews {
             const selected = candidates[winner]!
             const actualProvider = await provider(selected.seat.runtime, providerRoot)
             const reason = independentProviderReason(actualProvider, knownWriters)
-            if (reason?.kind === 'unknownProvider') warnUnknown(selected.label)
+            if (reason?.kind === 'unknownProvider') warnUnknown(selected.label, selected.runtimeName)
             else if (reason) {
               candidates[winner] = {
                 ...selected,
@@ -494,8 +610,8 @@ export class FlowPreviews {
           ...(providersByRole.get(role.id) ?? []),
           selected ? await provider(selected.seat.runtime, providerRoot) : null,
         ])
-        const entry = agents.find(one => one.id === binding.agent.id)
-        const attachments = !plan.blocked && selected && plan.ceiling && entry?.definition &&
+        namesByRole.set(role.id, [...(namesByRole.get(role.id) ?? []), selected?.runtimeName ?? null])
+        const attachments = !plan.blocked && selected && plan.ceiling && entry.definition &&
           (entry.definition.skills.length > 0 || entry.definition.mcp.length > 0)
           ? await this.#port.preflightAttachments?.(root, entry, selected.seat, plan.ceiling.level)
           : undefined

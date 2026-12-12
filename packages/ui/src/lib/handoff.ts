@@ -127,7 +127,7 @@ export const titleOf = (session: Session): string =>
  * this, every further hop's `## Goal` is the instruction, and by the third
  * agent nobody is told what the work actually is.
  */
-const carriedGoal = (session: Session): string | null => {
+export const carriedGoal = (session: Session): string | null => {
   for (const turn of session.turns) {
     for (const item of turn.items) {
       if (item.type !== 'userMessage') continue

@@ -32,8 +32,8 @@ interface Desk {
   readonly identity: { readonly invocation: string; readonly profile: string; readonly caller: { readonly runtime: string; readonly sessionId: string } }
 }
 
-const desk = async (t: { after: (fn: () => Promise<void>) => void }): Promise<Desk> => {
-  const harness = await start()
+const desk = async (t: { after: (fn: () => Promise<void>) => void }, options: Parameters<typeof start>[0] = {}): Promise<Desk> => {
+  const harness = await start(options)
   t.after(() => stop(harness))
   const session = (await harness.host.call('session/create', { runtime: harness.runtime.info.id, options: { cwd: harness.stateDir } })) as { id: string }
   const params = { runtime: harness.runtime.info.id, sessionId: session.id as SessionId }
@@ -128,7 +128,11 @@ test("a phone's Stop withdraws a waiting browser question, as the window's does"
 })
 
 test('the computer-use overlay\'s Escape withdraws a waiting browser question before it stops the turn', async (t) => {
-  const { harness, params, identity } = await desk(t)
+  // Escape stops the conversation that holds computer use, and only that one: this one holds it.
+  let owner = ''
+  const engine = { stopOwner: (id: string) => id === owner, stop() {}, close() {}, dispose() {}, release() {}, startTurn() {} }
+  const { harness, params, identity } = await desk(t, { computer: { engine } as never })
+  owner = JSON.stringify([String(params.runtime), String(params.sessionId)])
   const access = harness.host.browserAccess
   const waiting = access.admit({ kind: 'site', url: 'https://example.com/' }, identity).then(() => 'allowed', (error: Error) => error.message)
   await browserAsk(harness, params, 'site')
@@ -139,7 +143,7 @@ test('the computer-use overlay\'s Escape withdraws a waiting browser question be
     pendingAtInterrupt = pending(harness, params).length
     return interrupt()
   }
-  await harness.host.stopComputerUse(JSON.stringify([String(params.runtime), String(params.sessionId)]))
+  await harness.host.stopComputerUse(owner)
   assert.equal(pendingAtInterrupt, 0, 'the question was withdrawn before the interrupt was sent')
   assert.equal(await waiting, 'The turn was stopped before the person answered about example.com.')
 })

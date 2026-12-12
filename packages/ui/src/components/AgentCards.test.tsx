@@ -181,6 +181,19 @@ const trigger = (): Element => {
 
 const openCard = (): Element | null => document.querySelector('[data-popup-kind="info-card"]')
 
+it.each([false, true])('the session card reports its captured folder’s own missing state (%s)', gone => {
+  vi.useFakeTimers()
+  const path = '/real/project'
+  const row = { ...SESSION, cwd: '/saved/project', folderBinding: { path, identity: 'one' }, folderGone: gone }
+  const snapshot = { ...emptySnapshot(), foldersGone: new Map([[row.cwd, 'The old spelling disappeared.']]) }
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
+  act(() => root.render(<StoreProvider store={store}><SessionHoverCard session={row}><span>glyph</span></SessionHoverCard></StoreProvider>))
+  rest(trigger())
+  const card = openCard()!
+  expect(card.textContent?.includes('The transcript is read-only.')).toBe(gone)
+  expect(card.textContent).not.toContain('The old spelling disappeared.')
+})
+
 it('a verb in subject More dismisses facts and retains its callback', () => {
   vi.useFakeTimers()
   const open = vi.fn()

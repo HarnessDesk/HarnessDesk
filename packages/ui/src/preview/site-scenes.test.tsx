@@ -266,17 +266,18 @@ it('gives every weekday work in every month, with lighter weekends and a gradual
 
 it('renders Activity facts and its busiest weekday from the fictional year', async () => {
   const cells = buildYearGrid(dashboardData(NOW).ledger(365, 'runtime'), NOW).weeks.flat().filter(cell => cell !== null)
-  await act(async () => root.render(<SiteScene name="dashboard-activity" />))
-  const facts = host.querySelectorAll('[data-slot="chart-card"] [data-slot="stat"]')
-  expect(facts[0]?.textContent).toBe(`Last 12 months${formatTokens(cells.reduce((sum, cell) => sum + cell.tokens, 0))}`)
-  expect(facts[1]?.textContent).toBe(`Active days${cells.filter(cell => cell.tokens > 0).length}365 days scanned`)
+  await act(async () => root.render(<SiteScene name="dashboard" />))
+  const facts = host.querySelectorAll('section[aria-label="When it ran"] [data-slot="chart-card"] [data-slot="stat"]')
+  expect(facts[0]?.textContent).toBe(`Tokens${formatTokens(cells.reduce((sum, cell) => sum + cell.tokens, 0))}Last 12 months`)
+  expect(facts[1]?.textContent).toBe('Days with records365 / 365')
+  expect(facts[2]?.textContent).toBe(`Active days${cells.filter(cell => cell.tokens > 0).length}`)
   const streak = streaksFor(cells, 'tokens')
-  expect(facts[2]?.textContent).toBe(`Streak · best ${streak.best}${streak.current} days`)
+  expect(facts[3]?.textContent).toBe(`Recorded streak · best ${streak.best}${streak.current} days`)
   expect(host.textContent).toContain(`Busiest on ${WEEKDAY_NAMES[busiestWeekday(cells, 'tokens')!]}s`)
   const peak = busiestDay(cells, 'tokens')!
-  expect(facts[3]?.textContent).toBe(`${dayLabelLong(peak.day)}${formatTokens(peak.tokens)}`)
+  expect(facts[4]?.textContent).toBe(`Busiest day${formatTokens(peak.tokens)}${dayLabelLong(peak.day)}`)
   expect(leadingAgent(cells, 'tokens')).toBe('claude')
-  expect(facts[4]?.textContent).toBe('Did the most' + dashboardData(NOW).store.getSnapshot().runtimes[0]!.presentation.name)
+  expect(facts[5]?.textContent).toBe('Did the most' + dashboardData(NOW).store.getSnapshot().runtimes[0]!.presentation.name)
 })
 
 it.each([

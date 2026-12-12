@@ -11,6 +11,11 @@ export const LEAD_STEP_THINKING = 'Thinking'
 export const LEAD_STEP_WORKING = 'Working'
 /** The child has handed its answer over and the host is keeping it. */
 export const LEAD_STEP_REPLYING = 'Writing the reply'
+/** The model service answered that it is limiting requests, and the request waits this long before it is sent again. */
+export const leadRateLimitStep = (waitMs: number): string => {
+  const seconds = Math.max(1, Math.ceil(waitMs / 1000))
+  return `Waiting ${seconds} second${seconds === 1 ? '' : 's'} for the model service, then trying again`
+}
 
 const LEAD_STEP_WORDS: Readonly<Record<string, string>> = {
   'lead/usage/summary': 'Checking what is left',

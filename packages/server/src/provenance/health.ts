@@ -24,13 +24,14 @@ const messages = {
   off: ['Capture is off on this machine.', 'Turn capture on.'],
   external: ["This repository's metadata is outside the captured project.", 'Open its main checkout, or use a checkout with local metadata.'],
   storage: ['Capture could not save its observations.', 'Repair the local state file or its permissions, then retry capture.'],
+  noRepository: ['Commit capture needs a Git repository.', 'Initialize Git in this folder, then retry capture.'],
   missing: ["This project's folder is unavailable.", 'Open the folder again, then retry capture.'],
 } as const
 
 export const captureHealth = (input: HealthInput): CaptureHealth => {
   const { fatal, issues, ...base } = input
   const key: keyof typeof messages = !input.enabled && !issues.includes('preference-invalid') ? 'off'
-    : fatal ? issues.includes('external-metadata') ? 'external' : issues.includes('folder-unavailable') ? 'missing' : issues.includes('storage-failed') ? 'storage' : issues.includes('journal-changed') ? 'journalChanged' : issues.includes('journal-limit-exceeded') ? 'journalLimit' : 'storage'
+    : fatal ? issues.includes('external-metadata') ? 'external' : issues.includes('folder-unavailable') ? 'missing' : issues.includes('not-a-repository') ? 'noRepository' : issues.includes('storage-failed') ? 'storage' : issues.includes('journal-changed') ? 'journalChanged' : issues.includes('journal-limit-exceeded') ? 'journalLimit' : 'storage'
     : issues.includes('limit-exceeded') ? 'limit'
     : input.gaps > 0 || issues.includes('history-gap') ? 'history'
     : issues.includes('evidence-skipped') ? 'evidence'

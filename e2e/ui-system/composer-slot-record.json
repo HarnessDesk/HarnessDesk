@@ -1,29 +1,5 @@
 {
-  "composer": {
-    "draft": {
-      "folded": [
-        "agent"
-      ],
-      "tight": []
-    },
-    "live": {
-      "folded": [],
-      "tight": []
-    },
-    "overrides": {
-      "Assistant C": {
-        "draft": {
-          "folded": [],
-          "tight": []
-        },
-        "live": {
-          "folded": [],
-          "tight": []
-        }
-      }
-    }
-  },
-  "560": {
+  "320": {
     "draft": {
       "folded": [
         "agent",
@@ -33,14 +9,37 @@
         "context",
         "model"
       ],
-      "tight": []
+      "tight": [
+        "agent",
+        "permissions",
+        "mode",
+        "more",
+        "context",
+        "model"
+      ],
+      "fitted": [
+        "permissions",
+        "model"
+      ]
     },
     "live": {
       "folded": [
         "agent",
-        "more"
+        "permissions",
+        "mode",
+        "more",
+        "context",
+        "model"
       ],
-      "tight": []
+      "tight": [
+        "permissions",
+        "mode",
+        "more",
+        "context"
+      ],
+      "fitted": [
+        "permissions"
+      ]
     },
     "overrides": {
       "Assistant B": {
@@ -53,16 +52,34 @@
             "context",
             "model"
           ],
-          "tight": []
+          "tight": [
+            "agent",
+            "permissions",
+            "mode",
+            "more",
+            "context",
+            "model"
+          ],
+          "fitted": [
+            "model"
+          ]
         },
         "live": {
           "folded": [
             "agent",
+            "permissions",
+            "mode",
+            "more",
+            "context",
+            "model"
+          ],
+          "tight": [
+            "permissions",
             "mode",
             "more",
             "context"
           ],
-          "tight": []
+          "fitted": []
         }
       },
       "Assistant C": {
@@ -74,13 +91,28 @@
             "context",
             "model"
           ],
-          "tight": []
+          "tight": [
+            "agent",
+            "permissions",
+            "more",
+            "context",
+            "model"
+          ],
+          "fitted": []
         },
         "live": {
           "folded": [
-            "agent"
+            "agent",
+            "permissions",
+            "more",
+            "context",
+            "model"
           ],
-          "tight": []
+          "tight": [
+            "more",
+            "context"
+          ],
+          "fitted": []
         }
       }
     }
@@ -102,6 +134,10 @@
         "more",
         "context",
         "model"
+      ],
+      "fitted": [
+        "permissions",
+        "model"
       ]
     },
     "live": {
@@ -114,15 +150,54 @@
         "model"
       ],
       "tight": [
-        "agent",
-        "permissions",
         "mode",
         "more",
-        "context",
-        "model"
+        "context"
+      ],
+      "fitted": [
+        "permissions"
       ]
     },
     "overrides": {
+      "Assistant B": {
+        "draft": {
+          "folded": [
+            "agent",
+            "permissions",
+            "mode",
+            "more",
+            "context",
+            "model"
+          ],
+          "tight": [
+            "agent",
+            "permissions",
+            "mode",
+            "more",
+            "context",
+            "model"
+          ],
+          "fitted": [
+            "model"
+          ]
+        },
+        "live": {
+          "folded": [
+            "agent",
+            "permissions",
+            "mode",
+            "more",
+            "context",
+            "model"
+          ],
+          "tight": [
+            "mode",
+            "more",
+            "context"
+          ],
+          "fitted": []
+        }
+      },
       "Assistant C": {
         "draft": {
           "folded": [
@@ -136,9 +211,9 @@
             "agent",
             "permissions",
             "more",
-            "context",
-            "model"
-          ]
+            "context"
+          ],
+          "fitted": []
         },
         "live": {
           "folded": [
@@ -148,81 +223,173 @@
             "context",
             "model"
           ],
-          "tight": []
+          "tight": [
+            "more",
+            "context"
+          ],
+          "fitted": []
         }
       }
     }
   },
-  "320": {
+  "560": {
     "draft": {
       "folded": [
         "agent",
         "permissions",
         "mode",
         "more",
-        "context",
-        "model"
+        "context"
       ],
       "tight": [
-        "agent",
-        "permissions",
         "mode",
         "more",
-        "context",
+        "context"
+      ],
+      "fitted": [
+        "permissions",
         "model"
       ]
     },
     "live": {
       "folded": [
-        "agent",
         "permissions",
         "mode",
         "more",
-        "context",
-        "model"
+        "context"
       ],
       "tight": [
-        "agent",
-        "permissions",
         "mode",
         "more",
-        "context",
-        "model"
+        "context"
+      ],
+      "fitted": [
+        "agent",
+        "permissions"
       ]
     },
     "overrides": {
+      "Assistant B": {
+        "draft": {
+          "folded": [
+            "agent",
+            "permissions",
+            "mode",
+            "more",
+            "context"
+          ],
+          "tight": [
+            "mode",
+            "more",
+            "context"
+          ],
+          "fitted": [
+            "model"
+          ]
+        },
+        "live": {
+          "folded": [
+            "permissions",
+            "mode",
+            "more",
+            "context"
+          ],
+          "tight": [
+            "mode",
+            "more",
+            "context"
+          ],
+          "fitted": [
+            "agent"
+          ]
+        }
+      },
       "Assistant C": {
         "draft": {
           "folded": [
             "agent",
             "permissions",
             "more",
-            "context",
-            "model"
+            "context"
           ],
           "tight": [
-            "agent",
-            "permissions",
             "more",
-            "context",
-            "model"
-          ]
+            "context"
+          ],
+          "fitted": []
         },
         "live": {
           "folded": [
-            "agent",
-            "permissions",
             "more",
-            "context",
-            "model"
+            "context"
           ],
           "tight": [
-            "agent",
-            "permissions",
             "more",
-            "context",
-            "model"
+            "context"
+          ],
+          "fitted": [
+            "agent"
           ]
+        }
+      }
+    }
+  },
+  "composer": {
+    "draft": {
+      "folded": [
+        "more",
+        "context"
+      ],
+      "tight": [
+        "more",
+        "context"
+      ],
+      "fitted": [
+        "agent",
+        "permissions",
+        "model"
+      ]
+    },
+    "live": {
+      "folded": [
+        "more"
+      ],
+      "tight": [],
+      "fitted": []
+    },
+    "overrides": {
+      "Assistant B": {
+        "draft": {
+          "folded": [
+            "mode",
+            "more",
+            "context"
+          ],
+          "tight": [
+            "mode",
+            "more",
+            "context"
+          ],
+          "fitted": []
+        },
+        "live": {
+          "folded": [],
+          "tight": [],
+          "fitted": []
+        }
+      },
+      "Assistant C": {
+        "draft": {
+          "folded": [
+            "more"
+          ],
+          "tight": [],
+          "fitted": []
+        },
+        "live": {
+          "folded": [],
+          "tight": [],
+          "fitted": []
         }
       }
     }

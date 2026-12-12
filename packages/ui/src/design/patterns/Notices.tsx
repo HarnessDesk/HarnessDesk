@@ -7,6 +7,7 @@ import { InboxMenu } from './InboxMenu'
 import { inlineNoticeTitle } from '../primitives/Notice'
 import { NoticeHost, type BannerTone } from '../primitives/Banner'
 import { cn } from '@/lib/utils'
+import { DecisionCard } from './DecisionCard'
 import { Button } from '../ui/button'
 import { Checkbox } from '../ui/checkbox'
 import { revealMotion } from '../ui/motion'
@@ -14,30 +15,53 @@ import { toast } from '../ui/toast'
 import { Chip, Text } from './Settings'
 import styles from './Notices.module.css'
 
-const useWrappedText = (ref: React.RefObject<HTMLElement | null>, dependencies: readonly unknown[]) => {
+/** How many lines a box's text takes, read from where its text lands; undefined where nothing is laid out. */
+const textLines = (element: HTMLElement): number | undefined => {
+  const tops: number[] = []
+  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
+  while (walker.nextNode()) {
+    const node = walker.currentNode as Text
+    if (!node.textContent?.trim()) continue
+    const range = document.createRange()
+    if (typeof range.getClientRects !== 'function') return undefined
+    range.selectNodeContents(node)
+    tops.push(...[...range.getClientRects()].filter(rect => rect.width > 0 && rect.height > 0).map(rect => rect.top))
+  }
+  tops.sort((a, b) => a - b)
+  return tops.filter((top, index) => index === 0 || Math.abs(top - tops[index - 1]!) >= 1).length
+}
+
+/**
+ * Whether a bar notice's message takes more than one line: its words wrap, or
+ * its action has moved to the line under them. Either way the notice is taller
+ * than one line, and its own controls go to the top inset (rule C).
+ */
+const useWrappedMessage = (
+  messageRef: React.RefObject<HTMLElement | null>,
+  lineRef: React.RefObject<HTMLElement | null>,
+  actionRef: React.RefObject<HTMLElement | null>,
+  dependencies: readonly unknown[],
+) => {
   const [wrapped, setWrapped] = useState(false)
   useLayoutEffect(() => {
-    const element = ref.current
-    if (!element) return
+    const message = messageRef.current
+    const line = lineRef.current
+    if (!message || !line) return
     const update = () => {
-      const tops: number[] = []
-      const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
-      while (walker.nextNode()) {
-        const node = walker.currentNode as Text
-        if (!node.textContent?.trim()) continue
-        const range = document.createRange()
-        if (typeof range.getClientRects !== 'function') return
-        range.selectNodeContents(node)
-        tops.push(...[...range.getClientRects()].filter(rect => rect.width > 0 && rect.height > 0).map(rect => rect.top))
-      }
-      tops.sort((a, b) => a - b)
-      const lines = tops.filter((top, index) => index === 0 || Math.abs(top - tops[index - 1]!) >= 1).length
-      setWrapped(lines > 1)
+      const lines = textLines(line)
+      if (lines === undefined) return
+      const words = line.getBoundingClientRect()
+      const action = actionRef.current?.getBoundingClientRect()
+      const folded = action !== undefined && words.height > 0 && action.top >= words.bottom
+      setWrapped(lines > 1 || folded)
     }
     update()
     if (typeof ResizeObserver === 'undefined') return
+    // The message box changes size when the action folds even where the words
+    // keep their width; the line changes when the words wrap.
     const observer = new ResizeObserver(update)
-    observer.observe(element)
+    observer.observe(message)
+    observer.observe(line)
     return () => observer.disconnect()
   }, dependencies)
   return wrapped
@@ -54,11 +78,15 @@ const useWrappedText = (ref: React.RefObject<HTMLElement | null>, dependencies: 
  *             update to relaunch into, an offer). One at a time, paged.
  *   composer  above the composer of the conversation it blocks: a spent plan,
  *             an agent that is not signed in. Never over any other pane.
- *   strip     one slim line above the pane, one message at a time, paged: for
- *             a desk that would rather keep everything in one place.
+ *   strip     a slim bar above the pane, one message at a time, paged: for
+ *             a desk that would rather keep everything in one place. One
+ *             line while the message fits; a longer one wraps, never cut.
  *   inbox     kept: a message worth reading later, behind the bell in the
  *             seat menu, unread until opened.
- *   toast     the result of what was just done. It leaves on its own.
+ *   toast     the result of what was just done. It leaves on its own: a
+ *             result in a few seconds, a failure after a minute with a ×
+ *             to close it sooner. The raiser also keeps a failure in the
+ *             inbox, which is why leaving is safe.
  *
  * A failure of the thing a person just pressed is none of these: it is said
  * in place, beside the control (`ActionError`), in plain words.
@@ -80,6 +108,13 @@ export type NoticeMessage = {
   readonly title: ReactNode
   readonly body?: ReactNode
   readonly action?: NoticeAct
+  /**
+   * Where the thing it reports went, as a link at the end of the body
+   * ("Archived. It is in **Settings › Archive**."). A place to go, not a
+   * second button: a toast with two buttons is a dialog that moves. Only a
+   * toast draws it.
+   */
+  readonly place?: NoticeAct
   /** When it was raised, for the inbox's time column. */
   readonly at?: number
   /** Only the inbox keeps read state. */
@@ -215,6 +250,35 @@ const Pager = ({ at, count, onPrevious, onNext }: { at: number; count: number; o
   )
 }
 
+/**
+ * The message of a bar notice — `ComposerNotice` and `NoticeStrip` — and
+ * whether it takes more than one line. The tile, the words and the action are
+ * one row that folds by the room the words get (`.message` in the
+ * stylesheet), and the two notices measure it the same way, so they follow one
+ * rule (rule C): one line, and every part shares its centre; wrapped, the
+ * tile and the action stay centred on the copy while the notice's own
+ * controls keep its top inset.
+ */
+const useMessageLine = (message: NoticeMessage | undefined, ...actions: readonly unknown[]) => {
+  // The line is a flex item of the message row, so it is a box a
+  // ResizeObserver can follow as the bar narrows; the text span inside it may
+  // be inline.
+  const messageRef = useRef<HTMLDivElement>(null)
+  const lineRef = useRef<HTMLSpanElement>(null)
+  const actionRef = useRef<HTMLDivElement>(null)
+  const wrapped = useWrappedMessage(messageRef, lineRef, actionRef, [message?.title, message?.body, message?.action?.label, ...actions])
+  return { messageRef, lineRef, actionRef, wrappedAttribute: wrapped ? { 'data-wrapped': '' } : {} }
+}
+
+const MessageLine = ({ message, lineRef }: { message: NoticeMessage; lineRef: React.RefObject<HTMLSpanElement | null> }) => (
+  <span ref={lineRef} className={styles.line} data-slot="notice-message-line">
+    <span className={styles.lineText}>
+      <span className={styles.lineTitle} data-part="notice-title">{inlineNoticeTitle(message.title, message.body)}</span>
+      {message.body ? <span className={styles.lineBody} data-part="notice-detail"> {message.body}</span> : null}
+    </span>
+  </span>
+)
+
 const ActionButton = ({ action, variant, className }: { action: NoticeAct; variant: 'default' | 'outline'; className?: string }) => (
   <Button size="sm" variant={variant} type="button" className={className} onClick={action.onSelect}>
     {action.label}
@@ -247,11 +311,11 @@ export const NoticeCard = ({
         <Pager at={pager.at} count={messages.length} onPrevious={pager.previous} onNext={pager.next} />
         <Dismiss onDismiss={() => onDismiss(message.id)} onMute={onMute?.(message.id)} />
       </div>
-      <Text as="div" role="subject" data-part="notice-title">
+      <Text as="div" role="subject" data-part="notice-title" title={typeof message.body === 'string' ? message.body : undefined}>
         {message.title}
       </Text>
       {message.body ? (
-        <p className={styles.cardBody} data-slot="notice-description">
+        <p className={styles.cardBody} data-slot="notice-description" data-plain={typeof message.body === 'string' ? '' : undefined}>
           {message.body}
         </p>
       ) : null}
@@ -264,9 +328,12 @@ export const NoticeCard = ({
  * A message about the conversation it sits over, fastened to the top of that
  * conversation's composer — the control it is about. A calm bar the
  * composer's own width: the tone is in the tile, the words wrap, and the
- * action sits at the right as a small button, moving below the copy in a
- * narrow container. An optional secondary action keeps the primary choice
- * prominent while retaining a distinct alternative in the same action group.
+ * action sits at the right as a small button, moving below the copy, still at
+ * the right, rather than leave the words narrower than a readable line — the
+ * strip's rule. Wrapped copy follows the strip's rule too (rule C): the tile
+ * and the action stay centred on it, the dismiss keeps the top inset. An
+ * optional secondary action keeps the primary choice prominent while
+ * retaining a distinct alternative in the same action group.
  */
 export const ComposerNotice = ({
   message,
@@ -285,21 +352,17 @@ export const ComposerNotice = ({
 )
 
 const ComposerNoticeRow = ({ message, secondaryAction, onDismiss, onMute }: { message: NoticeMessage; secondaryAction?: NoticeAct | undefined; onDismiss?: () => void; onMute?: (() => void) | undefined }) => {
-  const lineRef = useRef<HTMLSpanElement>(null)
-  const wrapped = useWrappedText(lineRef, [message.title, message.body])
+  const { messageRef, lineRef, actionRef, wrappedAttribute } = useMessageLine(message, secondaryAction?.label)
   return (
-    <div className={styles.composer} data-slot="composer-notice" data-surface="" data-tone={message.tone ?? 'neutral'} {...(wrapped ? { 'data-wrapped': '' } : {})} role="status">
-      <Lead message={message} />
-      <span className={styles.line} data-slot="notice-message-line">
-        <span ref={lineRef} className={styles.lineText}>
-          <span className={styles.lineTitle} data-part="notice-title">{inlineNoticeTitle(message.title, message.body)}</span>
-          {message.body ? <span className={styles.lineBody} data-part="notice-detail"> {message.body}</span> : null}
-        </span>
-      </span>
-      {message.action || secondaryAction ? <div className={styles.composerActions}>
-        {message.action && <ActionButton action={message.action} variant={secondaryAction ? 'default' : 'outline'} />}
-        {secondaryAction && <ActionButton action={secondaryAction} variant="outline" />}
-      </div> : null}
+    <div className={styles.composer} data-slot="composer-notice" data-surface="" data-tone={message.tone ?? 'neutral'} {...wrappedAttribute} role="status">
+      <div ref={messageRef} className={styles.message} data-slot="notice-message">
+        <Lead message={message} />
+        <MessageLine message={message} lineRef={lineRef} />
+        {message.action || secondaryAction ? <div ref={actionRef} className={styles.composerActions} data-slot="notice-actions">
+          {message.action && <ActionButton action={message.action} variant={secondaryAction ? 'default' : 'outline'} />}
+          {secondaryAction && <ActionButton action={secondaryAction} variant="outline" />}
+        </div> : null}
+      </div>
       {onDismiss ? <Dismiss onDismiss={onDismiss} onMute={onMute} /> : null}
     </div>
   )
@@ -318,6 +381,8 @@ export interface DecisionChoice {
    * screen, so it costs no line of its own (rule 9).
    */
   readonly hint?: string
+  /** What an available choice does, on hover, where its label alone could be read as a neighbour's (rule 9: `title`, not a line). */
+  readonly title?: string
 }
 
 /** One more place the answer could go, listed behind the card's "other" link. */
@@ -395,51 +460,45 @@ export const DecisionNotice = ({
 }) => {
   const [remember, setRemember] = useState(false)
   const [menuAt, setMenuAt] = useState<MenuPoint | null>(null)
-  const labelId = useId()
   const hintId = useId()
   const lead: NoticeMessage = { id: 'decision', tone, title: message, ...(mark ? { mark } : {}) }
   const hints = choices.filter(choice => choice.disabled && choice.hint)
   return (
     <div className={styles.composerFrame}>
-      <div className={cn(styles.composer, styles.decision)} data-slot="decision-notice" data-surface="" data-tone={tone} role="group" aria-labelledby={labelId} aria-busy={busy || undefined}>
-        <Lead message={lead} />
-        <div className={styles.decisionBody}>
-          <span className={styles.lineText} id={labelId}>
-            <span className={styles.lineTitle} data-part="notice-title">{message}</span>
-            {detail ? <span className={styles.lineBody} data-part="notice-detail"> {detail}</span> : null}
-          </span>
-          <div className={styles.decisionActions} data-slot="decision-choices">
-            {[...choices].sort((a, b) => Number(Boolean(b.primary)) - Number(Boolean(a.primary))).map(choice => (
-              <Button
-                key={choice.id}
-                size="sm"
-                variant={choice.primary ? 'default' : 'outline'}
-                type="button"
-                disabled={busy || choice.disabled}
-                title={choice.disabled ? choice.hint : undefined}
-                {...(choice.disabled && choice.hint ? { 'aria-describedby': `${hintId}-${choice.id}` } : {})}
-                onClick={() => onChoose(choice.id, remember)}
-              >
-                {choice.label}
-              </Button>
-            ))}
-            {alternatives && alternatives.items.length > 0 ? (
-              <Button
-                variant="link"
-                size="inline"
-                type="button"
-                disabled={busy}
-                aria-haspopup="menu"
-                aria-expanded={menuAt !== null}
-                onClick={(event) => {
-                  const rect = event.currentTarget.getBoundingClientRect()
-                  setMenuAt({ x: rect.left, y: rect.bottom + 4 })
-                }}
-              >
-                {alternatives.label}
-              </Button>
-            ) : null}
-          </div>
+      <DecisionCard data-slot="decision-notice" data-surface="" data-tone={tone} role="group" aria-busy={busy || undefined}
+        heading={<span data-part="notice-title">{message}</span>} mark={<Lead message={lead} />}
+        choicesSlot="decision-choices" actions={<>
+          {[...choices].sort((a, b) => Number(Boolean(b.primary)) - Number(Boolean(a.primary))).map(choice => (
+            <Button
+              key={choice.id}
+              size="sm"
+              variant={choice.primary ? 'default' : 'outline'}
+              type="button"
+              disabled={busy || choice.disabled}
+              title={choice.disabled ? choice.hint : choice.title}
+              {...(choice.disabled && choice.hint ? { 'aria-describedby': `${hintId}-${choice.id}` } : {})}
+              onClick={() => onChoose(choice.id, remember)}
+            >
+              {choice.label}
+            </Button>
+          ))}
+          {alternatives && alternatives.items.length > 0 ? (
+            <Button
+              variant="link"
+              size="inline"
+              type="button"
+              disabled={busy}
+              aria-haspopup="menu"
+              aria-expanded={menuAt !== null}
+              onClick={(event) => {
+                const rect = event.currentTarget.getBoundingClientRect()
+                setMenuAt({ x: rect.left, y: rect.bottom + 4 })
+              }}
+            >
+              {alternatives.label}
+            </Button>
+          ) : null}
+        </>} options={<>
           {always ? (
             <Checkbox
               className={styles.decisionAlways}
@@ -450,8 +509,10 @@ export const DecisionNotice = ({
             />
           ) : null}
           {children}
-          {hints.map(choice => <span key={choice.id} id={`${hintId}-${choice.id}`} className="sr-only">{choice.hint}</span>)}
-        </div>
+        </>}>
+        {detail && <Text as="p" role="muted" data-part="notice-detail">{detail}</Text>}
+        {hints.map(choice => <Text as="p" role="meta" key={choice.id} id={`${hintId}-${choice.id}`}>{choice.label} · {choice.hint}</Text>)}
+      </DecisionCard>
         {alternatives ? (
           <ContextMenu at={menuAt} label={alternatives.label} onClose={() => setMenuAt(null)} icons={alternatives.items.some(item => item.mark) ? 'all' : 'none'}>
             {groupsOf(alternatives.items).map(([group, items]) => {
@@ -468,7 +529,6 @@ export const DecisionNotice = ({
             })}
           </ContextMenu>
         ) : null}
-      </div>
     </div>
   )
 }
@@ -495,7 +555,17 @@ export const ComposerTail = ({ children, variant = 'default' }: { children: Reac
   </div>
 )
 
-/** One slim line above a pane, one message at a time. */
+/**
+ * A slim bar above a pane, one message at a time. It is one line while the
+ * message fits and as many as the message needs when it does not: a sentence
+ * wraps, never ends in an ellipsis. Wrapped (`data-wrapped`), the tile and the
+ * inline action stay centred on the copy, and the pager and dismiss keep the
+ * top inset, where a wrapped `Banner` puts its dismiss — the rule
+ * `ComposerNotice` follows too. The link never sits beside words left
+ * narrower than a readable line: when the room beside it is less, which a
+ * long link and a pager shrink as much as a narrow pane does, it moves onto
+ * its own line under the message, starting where the message starts.
+ */
 export const NoticeStrip = ({
   messages,
   onDismiss,
@@ -507,22 +577,24 @@ export const NoticeStrip = ({
 }) => {
   const pager = usePager(messages.length)
   const message = messages[pager.at]
+  const { messageRef, lineRef, actionRef, wrappedAttribute } = useMessageLine(message)
   if (!message) return null
   return (
-    <div className={styles.strip} data-slot="notice-strip" data-surface="" data-tone={message.tone ?? 'neutral'} role="status">
-      <Lead message={message} size="sm" />
-      <span className={styles.line} data-slot="notice-message-line">
-        <span className={styles.lineText}>
-          <span className={styles.lineTitle} data-part="notice-title">{inlineNoticeTitle(message.title, message.body)}</span>
-          {message.body ? <span className={styles.lineBody} data-part="notice-detail"> {message.body}</span> : null}
-        </span>
-      </span>
-      {message.action ? (
-        <Button variant="link" size="inline" type="button" className={cn(styles.link, 'h-auto p-0')} onClick={message.action.onSelect}>
-          {message.action.label}
-        </Button>
-      ) : null}
-      <span className={styles.fill} />
+    <div className={styles.strip} data-slot="notice-strip" data-surface="" data-tone={message.tone ?? 'neutral'} {...wrappedAttribute} role="status">
+      <div ref={messageRef} className={styles.message} data-slot="notice-message">
+        <Lead message={message} size="sm" />
+        <MessageLine message={message} lineRef={lineRef} />
+        {message.action ? (
+          // The link's own place in the message: beside the words, or on the
+          // line under them when they would be left too narrow. The place
+          // moves, never the link's hit area, which stays the size of its words.
+          <div ref={actionRef} className={styles.stripAction} data-slot="notice-strip-action">
+            <Button variant="link" size="inline" type="button" className={cn(styles.link, 'h-auto p-0')} onClick={message.action.onSelect}>
+              {message.action.label}
+            </Button>
+          </div>
+        ) : null}
+      </div>
       <Pager at={pager.at} count={messages.length} onPrevious={pager.previous} onNext={pager.next} />
       <Dismiss onDismiss={() => onDismiss(message.id)} onMute={onMute?.(message.id)} />
     </div>
@@ -705,20 +777,46 @@ export const InboxPanel = ({
 }
 
 /**
+ * How long a failure toast stays up before it leaves on its own. Long enough
+ * to be read after a glance away, short enough that it is never still there
+ * an hour later on another page; the inbox keeps what it said.
+ */
+export const FAILURE_TOAST_MS = 60_000
+
+/**
+ * How long a result toast that offers something — **Undo**, **Open** — stays
+ * when it names no deadline of its own. Sonner's four seconds were gone
+ * before a person looked up from the row they archived, so an Archive
+ * looked like it did nothing and its Undo was never seen. It also gets a ×.
+ */
+export const ACTION_TOAST_MS = 10_000
+
+/**
  * A result, said as a toast: the same message shape, through the registry's
  * Sonner so every toast in the app looks the same.
+ *
+ * `persist` marks a failure: it gets a × and stays for `FAILURE_TOAST_MS`;
+ * with `stay` too it waits for an answer and stays until closed. A result
+ * with an action and no `expiresAt` stays for `ACTION_TOAST_MS`.
+ * Whoever raises one also keeps it in the inbox (`store.keep`), so a failure
+ * that left unread is still there to read.
  */
 export const showToast = (
   message: Omit<NoticeMessage, 'id'> & { id?: string },
-  how: { readonly persist?: boolean; readonly expiresAt?: number } = {},
+  how: { readonly persist?: boolean; readonly stay?: boolean; readonly expiresAt?: number } = {},
 ): void => {
+  const key = message.id ?? `toast-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+  const place = message.place
+  const body = place ? <>{message.body}{message.body ? ' ' : null}<Button variant="link" size="inline-link" data-slot="toast-place"
+    onClick={() => { place.onSelect(); toast.dismiss(key) }}>{place.label}</Button></> : message.body
   const options = {
-    ...(message.id ? { id: message.id } : {}),
+    ...(message.id || place ? { id: key } : {}),
     ...(how.expiresAt === undefined ? {} : { duration: Math.max(0, how.expiresAt - Date.now()) }),
-    // A failure stays until it is closed: a toast that left before it was
-    // read is a failure nobody saw.
-    ...(how.persist ? { duration: Number.POSITIVE_INFINITY, closeButton: true } : {}),
-    ...(message.body ? { description: message.body } : {}),
+    // A failure stays long enough to be read and can be closed at once; it is
+    // kept in the inbox, so leaving is not losing it.
+    ...(message.action && !how.persist && how.expiresAt === undefined ? { duration: ACTION_TOAST_MS, closeButton: true } : {}),
+    ...(how.persist ? { duration: how.stay ? Number.POSITIVE_INFINITY : FAILURE_TOAST_MS, closeButton: true } : {}),
+    ...(body ? { description: body } : {}),
     ...(message.action ? { action: { label: message.action.label, onClick: message.action.onSelect } } : {}),
   }
   const id = message.tone === 'danger' ? toast.error(message.title, options)

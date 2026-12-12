@@ -15,7 +15,7 @@ import styles from './TurnFiles.module.css'
  *
  * One file is named with its counts in the head. Several get three rows and
  * an explicit way to reveal the rest; the rows open each diff, Review opens
- * Editor mode, and Undo asks the host to put exactly this turn's edits
+ * Changes beside the conversation, and Undo asks the host to put exactly this turn's edits
  * back — the turn's diff reversed, refused whole if a file was touched since.
  *
  * An undo is offered back as a Redo, because the edits it removed exist
@@ -46,8 +46,10 @@ export const TurnFiles = ({ turn, changes, root }: { turn: Turn; changes: readon
   // A workspace refresh invalidates Git evidence even when this turn's
   // checkout is not the open folder (or is absent from the recent list).
   const workspaces = useSelect((snapshot) => snapshot.workspaces)
+  // The folders this conversation was given beyond its own count too: an edit in a repository its project links is the
+  // work it was sent to do, not a stray one.
   const openRoots = useSnapshotSelector(
-    snapshot => knownOpenRoots(snapshot.workspaces, snapshot.workspace, [...snapshot.sessions.values()].map(session => session.cwd), null),
+    snapshot => knownOpenRoots(snapshot.workspaces, snapshot.workspace, [...snapshot.sessions.values()].map(session => session.cwd), null, key ? snapshot.sessions.get(key)?.settings?.workspaceRoots : undefined),
     (a, b) => a.length === b.length && a.every((value, index) => value === b[index]),
   )
   const roots = knownOpenRoots([], null, openRoots, root)
@@ -118,6 +120,13 @@ export const TurnFiles = ({ turn, changes, root }: { turn: Turn; changes: readon
   const locationChip = (path: string) => {
     const location = locationForFile(path)
     return location === 'inside' ? null : <Chip tone="neutral" size="sm" title={location === 'outside' ? 'Reported path is outside the known open workspace and conversation roots.' : 'The reported path cannot be located against the known open roots.'}>{location === 'outside' ? 'Outside' : 'Location unknown'}</Chip>
+  }
+  /* Review opens Changes beside the conversation on the files this turn
+     edited, named as git names them, whether they are still in the tree or
+     already committed. */
+  const review = (): void => {
+    if (!key) return
+    store.reviewTurnChanges(key, files.map((file) => relativeTo(file.path, repository)))
   }
   const one = files.length === 1 ? files[0] : undefined
   const shown = one ? [] : expanded ? files : files.slice(0, 3)
@@ -208,8 +217,8 @@ export const TurnFiles = ({ turn, changes, root }: { turn: Turn; changes: readon
             ))}
           <Button
             variant="quiet" size="sm" className={styles.action}
-            onClick={() => key && store.reviewEditorFiles(key, files[0]!.path)}
-            title="Review in Editor mode"
+            onClick={review}
+            title="Show this change in Changes, beside the conversation, committed or not. Pick lines there to add notes for the agent."
           >
             Review
           </Button>

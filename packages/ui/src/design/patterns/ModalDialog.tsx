@@ -180,6 +180,18 @@ export const DialogFooter = ({
 )
 
 /**
+ * `true` reserves a fixed height while choices populate; `available` fills
+ * the shared ceiling; `window` keeps the content's own height but lets it
+ * grow to the window's bound (`--hd-dialog-max-height`) instead of stopping
+ * at 720px — for a form that ends in a drawing, which a short window would
+ * otherwise cut off under the footer. `window-reserved` takes that whole
+ * bound from the first frame, for a form whose sections arrive after it opens:
+ * a centred dialog that grows moves its top edge, and with it everything
+ * under the pointer.
+ */
+type DialogHeight = boolean | 'available' | 'window' | 'window-reserved'
+
+/**
  * The application dialog pattern: Base UI owns focus, dismissal, stacking,
  * the portal and accessibility; this layer owns HarnessDesk's header, body,
  * footer and measured sizes.
@@ -196,10 +208,13 @@ export const DialogFooter = ({
  * needs what `Dialog` does not take (an embedded, non-modal specimen), so it
  * is drawn the same and moves with it.
  */
-export const modalSurfaceClass = (size: keyof typeof DIALOG_WIDTH = 'sm', tall = false): string => cn(
+export const modalSurfaceClass = (size: keyof typeof DIALOG_WIDTH = 'sm', tall: DialogHeight = false): string => cn(
   DIALOG_WIDTH[size],
   'flex max-h-[min(80vh,720px)] flex-col gap-0 overflow-hidden rounded-(--hd-surface-radius) bg-(--hd-surface-fill) p-0 text-(--hd-popover-foreground) shadow-(--hd-surface-shadow)',
-  tall && 'h-[min(62vh,560px)] max-h-[min(62vh,560px)]',
+  tall === true && 'h-[min(62vh,560px)] max-h-[min(62vh,560px)]',
+  tall === 'available' && 'h-full',
+  tall === 'window' && 'max-h-(--hd-dialog-max-height)',
+  tall === 'window-reserved' && 'h-(--hd-dialog-max-height) max-h-(--hd-dialog-max-height)',
 )
 
 export const Dialog = ({
@@ -227,7 +242,8 @@ export const Dialog = ({
   scrollDescription?: boolean
   tone?: 'default' | 'destructive'
   size?: keyof typeof DIALOG_WIDTH
-  tall?: boolean
+  /** Reserve the full dialog height while asynchronous choices populate. */
+  tall?: DialogHeight
   flush?: boolean
   onClose: () => void
   /** Optional first item inside the padded body, such as a path breadcrumb. */

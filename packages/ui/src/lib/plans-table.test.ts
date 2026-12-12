@@ -19,6 +19,8 @@ import {
   sortRows,
   statusOf,
   statusPresentation,
+  STATUS_LABEL,
+  type RowStatus,
   type PlanRow,
 } from './plans-table'
 import { describeReport } from './usage'
@@ -513,6 +515,12 @@ describe('statusOf', () => {
     expect(statusPresentation(statusOf(failed, 'windows', describeReport(failed, { now: NOON }), NOON)).label).toBe('Unknown')
     const silent = report({ notReporting: true })
     expect(statusPresentation(statusOf(silent, 'none', describeReport(silent, { now: NOON }), NOON)).label).toBe('Not reporting')
+  })
+
+  // Every status word in the Plans table says on hover what it means (blind test, round 10: "Short" read as unexplained).
+  it('gives every status word a hover explanation', () => {
+    for (const status of Object.keys(STATUS_LABEL) as RowStatus[]) expect(statusPresentation(status).title.length).toBeGreaterThan(20)
+    expect(statusPresentation('short').title).toContain('runs out before it resets')
   })
 
   // The phone says Not reporting for exactly `isSilentUsage || answeredWithNothing`; the Plans row says it for the same

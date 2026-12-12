@@ -80,6 +80,10 @@ rl.on('line', (line) => {
 
   if (method === 'initialize') {
     if (mode === 'slow-init') return // never answers, to exercise the timeout
+    if (mode === 'refuse-init') {
+      send({ id, error: { code: -32603, message: 'initialize refused by fixture' } })
+      return
+    }
     send({
       id,
       result: {

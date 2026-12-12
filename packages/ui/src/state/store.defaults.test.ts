@@ -1,6 +1,7 @@
-import { expect, it, vi } from 'vitest'
-import { runtimeId, sessionId, type ConfigOption, type HostMethodName } from '@harnessdesk/protocol'
+import { describe, expect, it, vi } from 'vitest'
+import { runtimeId, sessionId, sessionKey, turnId, type AgentEvent, type ConfigOption, type HostMethodName, type Session } from '@harnessdesk/protocol'
 import { AppStore } from './store'
+import { draftCarriedOf } from '../lib/carried-levels'
 import type { TransportEvents } from '../lib/transport'
 
 const runtime = runtimeId('test-agent')
@@ -618,4 +619,284 @@ it('reads the Team start model from a fresh probe and takes its note from the se
   expect(request).toHaveBeenCalledWith('runtime/sessionDefaults', { runtime, cwd: '/project', fresh: true })
   request.mockResolvedValue([{ ...model, choices: [{ value: 'current', label: 'Current model' }] }] as never)
   expect(await store.startModelFor(runtime, '/project')).toEqual({ model: 'current', note: null })
+})
+
+describe('a model default that cannot be used', () => {
+  const setup = () => {
+    const store = new AppStore('ws://localhost:0/')
+    let preferences: Record<string, unknown> = {}
+    vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName, params: Record<string, unknown>) => {
+      if (method === 'runtime/sessionDefaults') {
+        const model = (params.values as Record<string, unknown> | undefined)?.['model'] ?? 'old'
+        return [{ ...declared[0]!, currentValue: model }]
+      }
+      if (method === 'app/state/set') { preferences = { ...preferences, ...(params.patch as Record<string, unknown>) }; return {} }
+      return null
+    }) as never)
+    const id = sessionId('one')
+    const key = sessionKey(runtime, id)
+    const modelOn = (model: string): Session => ({
+      id, runtime, cwd: '/workspace', status: { type: 'idle' }, turns: [], createdAt: 0, updatedAt: 0, itemsLoaded: true,
+      options: [{ ...declared[0]!, currentValue: model }],
+    } as never)
+    const finish = (model: string, status: 'completed' | 'failed', code?: string) => {
+      Object.assign(store.getSnapshot(), { sessions: new Map([[key, modelOn(model)]]) })
+      ;(store.transport as unknown as { handlers: TransportEvents }).handlers.onEvent(runtime, { type: 'turn/completed', sessionId: id,
+        turn: { id: turnId('t'), status, items: [], ...(code ? { error: { message: 'x', code } } : {}) } } as AgentEvent)
+    }
+    return { store, finish, preferences: () => preferences }
+  }
+
+  it('moves to the last model that finished a turn when the new pick does not exist', async () => {
+    const { store, finish, preferences } = setup()
+    await store.setNewSessionDefault(runtime, 'model', 'old')
+    finish('old', 'completed')
+    await store.setNewSessionDefault(runtime, 'model', 'current')
+    finish('current', 'failed', 'modelUnavailable')
+    await vi.waitFor(() => expect(preferences()['draftValues']).toEqual({ [runtime]: { model: 'old' } }))
+    expect(preferences()['completedModels']).toEqual({ [runtime]: ['old'] })
+  })
+
+  it('drops a never-worked pick when nothing is known to have worked', async () => {
+    const { store, finish, preferences } = setup()
+    await store.setNewSessionDefault(runtime, 'model', 'current')
+    finish('current', 'failed', 'modelUnavailable')
+    await vi.waitFor(() => expect(preferences()['draftValues']).toEqual({ [runtime]: {} }))
+  })
+
+  it.each(['auth', 'network', 'credits', 'rateLimit', 'unknown'])('keeps the default when the failure is %s, not the model', async code => {
+    const { store, finish, preferences } = setup()
+    await store.setNewSessionDefault(runtime, 'model', 'current')
+    finish('current', 'failed', code)
+    await new Promise(done => setTimeout(done, 20))
+    expect(preferences()['draftValues']).toEqual({ [runtime]: { model: 'current' } })
+  })
+
+  it('never demotes a pick that has finished a turn before', async () => {
+    const { store, finish, preferences } = setup()
+    await store.setNewSessionDefault(runtime, 'model', 'current')
+    finish('current', 'completed')
+    finish('current', 'failed', 'modelUnavailable')
+    await new Promise(done => setTimeout(done, 20))
+    expect(preferences()['draftValues']).toEqual({ [runtime]: { model: 'current' } })
+  })
+
+  it('does not restore a last-good model the catalogue no longer lists', async () => {
+    const { store, finish, preferences } = setup()
+    finish('retired', 'completed')
+    await store.setNewSessionDefault(runtime, 'model', 'current')
+    finish('current', 'failed', 'modelUnavailable')
+    await vi.waitFor(() => expect(preferences()['draftValues']).toEqual({ [runtime]: {} }))
+  })
+})
+
+it('starts a desk conversation on a high-risk mode saved as the agent default, which a phone start drops (phone-work.test.ts)', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  const request = vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName, params: { values?: Record<string, unknown> }) => {
+    if (method === 'runtime/sessionDefaults') {
+      return [{ id: 'mode', label: 'Mode', category: 'mode', type: 'select', currentValue: params.values?.mode ?? 'default', recommendedValue: 'default',
+        choices: [{ value: 'default', label: 'Default' }, { value: 'bypassPermissions', label: 'Skip all permissions', risk: 'high' }] }]
+    }
+    if (method === 'session/create') return { runtime, id: sessionId('skip-all'), cwd: '/workspace', status: { type: 'idle' }, turns: [], createdAt: 0, updatedAt: 0 }
+    return {}
+  }) as never)
+  await store.setNewSessionDefault(runtime, 'mode', 'bypassPermissions')
+  await store.newSession({ runtime, cwd: '/workspace' })
+  expect(request.mock.calls.find(([method]) => method === 'session/create')?.[1])
+    .toMatchObject({ options: { options: { mode: 'bypassPermissions' } } })
+})
+
+describe('a draft pick before the runtime answers', () => {
+  it('shows on the control at once and is replaced by the answer', async () => {
+    const store = new AppStore('ws://localhost:0/')
+    Object.assign(store.getSnapshot(), { activeRuntime: runtime, draftOptions: declared })
+    let answer!: (options: readonly ConfigOption[]) => void
+    vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName) => {
+      if (method === 'runtime/sessionDefaults') return new Promise<readonly ConfigOption[]>((resolve) => { answer = resolve })
+      return {}
+    }) as never)
+    const picked = store.setNewSessionDefault(runtime, 'model', 'current')
+    expect(store.getSnapshot().draftOptions?.find((one) => one.id === 'model')?.currentValue).toBe('current')
+    answer([{ ...declared[0]!, currentValue: 'current' } as ConfigOption, declared[1]!])
+    await picked
+    expect(store.getSnapshot().draftOptions?.find((one) => one.id === 'model')?.currentValue).toBe('current')
+    expect(store.getSnapshot().draftValues).toEqual({ model: 'current' })
+  })
+
+  it('goes back to the last known value when nothing answers', async () => {
+    const store = new AppStore('ws://localhost:0/')
+    vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName, params: { values?: Record<string, unknown> }) => {
+      if (method === 'runtime/sessionDefaults' && !params.values) return declared
+      if (method === 'runtime/sessionDefaults') throw new Error('The runtime stopped.')
+      return {}
+    }) as never)
+    Object.assign(store.getSnapshot(), { activeRuntime: runtime })
+    await store.loadDraftOptions()
+    expect(store.getSnapshot().draftOptions?.find((one) => one.id === 'model')?.currentValue).toBe('old')
+    const picked = store.setNewSessionDefault(runtime, 'model', 'current')
+    expect(store.getSnapshot().draftOptions?.find((one) => one.id === 'model')?.currentValue).toBe('current')
+    await picked
+    expect(store.getSnapshot().draftOptions?.find((one) => one.id === 'model')?.currentValue).toBe('old')
+  })
+
+  it('never draws a choice the runtime does not offer', async () => {
+    const store = new AppStore('ws://localhost:0/')
+    Object.assign(store.getSnapshot(), { activeRuntime: runtime, draftOptions: declared })
+    vi.spyOn(store.transport, 'request').mockImplementation((async () => new Promise(() => {})) as never)
+    void store.setNewSessionDefault(runtime, 'model', 'missing')
+    expect(store.getSnapshot().draftOptions?.find((one) => one.id === 'model')?.currentValue).toBe('old')
+  })
+})
+
+it('a model picked in a conversation is the next new chat\'s model for that agent', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  Object.assign(store.getSnapshot(), { activeRuntime: runtime, workspace: { path: '/workspace', name: 'workspace' } })
+  const request = vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName, params: { values?: Record<string, unknown> }) => {
+    if (method === 'runtime/sessionDefaults') return [{ ...declared[0]!, currentValue: params.values?.model ?? 'old' }]
+    if (method === 'session/create') return { runtime, id: sessionId('next'), cwd: '/workspace', status: { type: 'idle' }, turns: [], createdAt: 0, updatedAt: 0 }
+    return null
+  }) as never)
+  const key = sessionKey(runtime, sessionId('running'))
+  const running = { runtime, id: sessionId('running'), cwd: '/workspace', status: { type: 'idle' }, turns: [], createdAt: 0, updatedAt: 0 } as unknown as Session
+  const layout = store.getSnapshot().layout
+  Object.assign(store.getSnapshot(), { sessions: new Map([[key, running]]),
+    layout: { ...layout, root: { kind: 'pane', id: 'running-pane', view: { kind: 'conversation', session: key } } } })
+
+  await store.setOption('model', 'current', key)
+  await vi.waitFor(() => expect(store.getSnapshot().draftValues).toEqual({ model: 'current' }))
+
+  request.mockClear()
+  await store.newSession({ runtime, cwd: '/workspace', reveal: false })
+  expect(request.mock.calls.find(([method]) => method === 'session/create')?.[1])
+    .toMatchObject({ options: { options: { model: 'current' } } })
+})
+
+it('a model picked in a Team seat\'s conversation leaves the agent\'s next-chat model alone', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  const request = vi.spyOn(store.transport, 'request').mockResolvedValue(null as never)
+  const key = sessionKey(runtime, sessionId('seat'))
+  const seat = { runtime, id: sessionId('seat'), cwd: '/workspace', status: { type: 'idle' }, turns: [], createdAt: 0, updatedAt: 0 } as unknown as Session
+  Object.assign(store.getSnapshot(), { sessions: new Map([[key, seat]]), teams: new Map([['t1', { members: [key] }]]) })
+  await store.setOption('model', 'seat-model', key)
+  expect(store.getSnapshot().draftValues?.['model']).toBeUndefined()
+  expect(request.mock.calls.map(([method]) => method)).toEqual(['session/options/set'])
+  const agentSeat = { ...seat, id: sessionId('agent'), settings: { agent: 'reviewer' } } as unknown as Session
+  const agentKey = sessionKey(runtime, sessionId('agent'))
+  Object.assign(store.getSnapshot(), { sessions: new Map([[agentKey, agentSeat]]), teams: new Map() })
+  await store.setOption('model', 'seat-model', agentKey)
+  expect(store.getSnapshot().draftValues?.['model']).toBeUndefined()
+})
+
+it('an open new chat keeps its own model pick when a conversation picks another', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  Object.assign(store.getSnapshot(), { activeRuntime: runtime, workspace: { path: '/workspace', name: 'workspace' } })
+  vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName, params: { values?: Record<string, unknown> }) => {
+    if (method === 'runtime/sessionDefaults') return [{ ...declared[0]!, currentValue: params.values?.model ?? 'old' }]
+    return null
+  }) as never)
+  await store.setNewSessionDefault(runtime, 'model', 'old')
+  expect(store.getSnapshot().draftValues).toEqual({ model: 'old' })
+  const key = sessionKey(runtime, sessionId('running'))
+  const running = { runtime, id: sessionId('running'), cwd: '/elsewhere', status: { type: 'idle' }, turns: [], createdAt: 0, updatedAt: 0 } as unknown as Session
+  const layout = store.getSnapshot().layout
+  Object.assign(store.getSnapshot(), {
+    sessions: new Map([[key, running]]),
+    layout: { ...layout, root: { kind: 'pane', id: 'draft-pane', view: { kind: 'conversation', session: null } } },
+  })
+  await store.setOption('model', 'current', key)
+  expect(store.getSnapshot().draftValues).toEqual({ model: 'old' })
+})
+
+describe('a permission level picked in a conversation (blind test round 23)', () => {
+  // A control that ranks its levels and says where the agent starts, like Codex's approvals.
+  const ranked: ConfigOption = { id: 'approvals', label: 'Approvals', category: '_permissions', type: 'select', currentValue: 'on-request',
+    recommendedValue: 'on-request', carefulOrder: ['untrusted', 'on-request', 'never'],
+    choices: [{ value: 'untrusted', label: 'Ask for everything' }, { value: 'on-request', label: 'Agent decides' },
+      { value: 'on-failure', label: 'Ask on failure' }, { value: 'never', label: 'Never ask', risk: 'high' }] }
+  // One like Claude Code's modes: ranked, with no recommendation, a reviewer that answers in the person's place and Plan.
+  const modes: ConfigOption = { id: 'mode', label: 'Mode', category: '_permissions', type: 'select', currentValue: 'acceptEdits',
+    carefulOrder: ['default', 'acceptEdits', 'auto', 'bypassPermissions'], collaboration: { planValue: 'plan', actValue: 'acceptEdits' },
+    choices: [{ value: 'default', label: 'Manual' }, { value: 'acceptEdits', label: 'Accept edits' }, { value: 'auto', label: 'Auto', risk: 'elevated' },
+      { value: 'bypassPermissions', label: 'Bypass', risk: 'high' }, { value: 'plan', label: 'Plan' }] }
+  // One that says nothing about risk or order.
+  const unmarked: ConfigOption = { id: 'approval', label: 'Permissions', category: '_permissions', type: 'select', currentValue: 'auto',
+    choices: [{ value: 'manual', label: 'Manual' }, { value: 'auto', label: 'Auto' }] }
+  const projects = [{ path: '/project-a', name: 'project-a', lastOpenedAt: 0 }, { path: '/project-b', name: 'project-b', lastOpenedAt: 0 }]
+  const running = (store: AppStore, options: readonly ConfigOption[], cwd = '/project-a') => {
+    const key = sessionKey(runtime, sessionId('running'))
+    const session = { runtime, id: sessionId('running'), cwd, status: { type: 'idle' }, turns: [], createdAt: 0, updatedAt: 0, options } as unknown as Session
+    const layout = store.getSnapshot().layout
+    Object.assign(store.getSnapshot(), { activeRuntime: runtime, sessions: new Map([[key, session]]), workspaces: projects,
+      layout: { ...layout, root: { kind: 'pane', id: 'running-pane', view: { kind: 'conversation', session: key } } } })
+    return key
+  }
+  const started = () => {
+    const store = new AppStore('ws://localhost:0/')
+    vi.spyOn(store.transport, 'request').mockResolvedValue(null as never)
+    return store
+  }
+  /** What a new chat in a project would start on, from what the store kept. */
+  const draftIn = (store: AppStore, project: string, options: readonly ConfigOption[]) =>
+    draftCarriedOf({ ...store.getSnapshot(), workspace: projects.find((one) => one.path === project)!, draftOptions: options, draftValues: {} })
+
+  it('carries a level no wider than the agent’s own start to the project’s next chat', async () => {
+    const store = started()
+    await store.setOption('approvals', 'untrusted', running(store, [ranked]))
+    expect(draftIn(store, '/project-a', [ranked])).toEqual({ approvals: 'untrusted' })
+    // Kept for the project, never written as the agent's default for every project.
+    expect(store.getSnapshot().draftValues['approvals']).toBeUndefined()
+  })
+
+  it.each([
+    ['a level that runs without asking', [ranked], 'approvals', 'never'],
+    ['a reviewer answering in the person’s place', [modes], 'mode', 'auto'],
+    ['a level wider than the most careful, with no recommendation', [modes], 'mode', 'acceptEdits'],
+    ['a level the control leaves unranked', [ranked], 'approvals', 'on-failure'],
+    ['Plan', [modes], 'mode', 'plan'],
+    ['a level on a control that says nothing about risk', [unmarked], 'approval', 'manual'],
+  ] as const)('leaves %s with its conversation', async (_name, options, id, value) => {
+    const store = started()
+    await store.setOption(id, value, running(store, options))
+    expect(store.getSnapshot().carriedLevels).toEqual({})
+    expect(draftIn(store, '/project-a', options)).toBeNull()
+  })
+
+  it('carries the most careful level of a control with no recommendation', async () => {
+    const store = started()
+    await store.setOption('mode', 'default', running(store, [modes]))
+    expect(draftIn(store, '/project-a', [modes])).toEqual({ mode: 'default' })
+  })
+
+  it('keeps one project’s level out of another project', async () => {
+    const store = started()
+    await store.setOption('approvals', 'untrusted', running(store, [ranked]))
+    expect(draftIn(store, '/project-b', [ranked])).toBeNull()
+  })
+
+  it('forgets the kept level when a wider one is picked later', async () => {
+    const store = started()
+    const key = running(store, [ranked])
+    await store.setOption('approvals', 'untrusted', key)
+    await store.setOption('approvals', 'never', key)
+    expect(draftIn(store, '/project-a', [ranked])).toBeNull()
+  })
+
+  it('starts the new conversation on the level the composer showed', async () => {
+    const store = new AppStore('ws://localhost:0/')
+    Object.assign(store.getSnapshot(), { activeRuntime: runtime })
+    const request = vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName) => {
+      if (method === 'runtime/sessionDefaults') return [ranked]
+      if (method === 'session/create') return { runtime, id: sessionId('carried'), cwd: '/project-a', status: { type: 'idle' }, turns: [], createdAt: 0, updatedAt: 0 }
+      return []
+    }) as never)
+    await store.newSession({ cwd: '/project-a', reveal: false, carried: { runtime, values: { approvals: 'untrusted' } } })
+    expect(request.mock.calls.find(([method]) => method === 'session/create')?.[1])
+      .toMatchObject({ options: { options: { approvals: 'untrusted' } } })
+  })
+
+  it('yields to a default saved for the agent', async () => {
+    const store = started()
+    await store.setOption('approvals', 'untrusted', running(store, [ranked]))
+    expect(draftCarriedOf({ ...store.getSnapshot(), workspace: projects[0]!, draftOptions: [ranked], draftValues: { approvals: 'on-request' } })).toBeNull()
+  })
 })

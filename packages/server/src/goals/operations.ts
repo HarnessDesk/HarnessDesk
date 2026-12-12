@@ -59,6 +59,8 @@ export interface GoalOperationPort {
   /** `until` is the stop already read for this release, if any (issue #1042 P1); a recovered wrap's per-seat release has none to give. */
   releaseClaim(goal: string, seat: SeatId, until: string | null): Promise<void>
   refuseMail(goal: string, seat: SeatId): Promise<void>
+  /** Keep the departing member addressable until closing, claim release and mail refusal settle. */
+  trackRelease?(goal: string, seat: SeatId, release: (closed?: () => void) => Promise<void>): Promise<void>
   retainLane(seat: SeatId): Promise<void>
   /** Lets go of a lane opened only for this reading Seat (#1053) once it has closed; any other lane is left as it is. */
   releaseReadingLane?(seat: SeatId): Promise<void>
@@ -73,6 +75,19 @@ export interface CarryPort {
   finish(operation: Extract<GoalOperation, { kind: 'carry' }>): Promise<void>
 }
 
+/** One departure, from the live roster through its durable claim and mail receipts. */
+export function releaseSeat(
+  port: GoalOperationPort, goal: string, seat: SeatId, reason: 'released' | 'wrapped', until: string | null, alreadyClosed = false,
+): Promise<void> {
+  const release = async (closed?: () => void): Promise<void> => {
+    if (!alreadyClosed) await port.closeId(seat, reason)
+    closed?.()
+    await port.releaseClaim(goal, seat, until)
+    await port.refuseMail(goal, seat)
+  }
+  return port.trackRelease ? port.trackRelease(goal, seat, release) : release()
+}
+
 /** All effects are idempotent. The operation stays in the document until the last write. */
 export async function recoverOperation(operation: GoalOperation, port: GoalOperationPort, carry?: CarryPort | null): Promise<void> {
   switch (operation.kind) {
@@ -84,18 +99,14 @@ export async function recoverOperation(operation: GoalOperation, port: GoalOpera
       port.wake(operation.goal)
       return
     case 'release':
-      await port.closeId(operation.seat, operation.reason)
-      await port.releaseClaim(operation.goal, operation.seat, operation.until)
-      await port.refuseMail(operation.goal, operation.seat)
+      await releaseSeat(port, operation.goal, operation.seat, operation.reason, operation.until)
       await port.releaseReadingLane?.(operation.seat)
       await port.finish(operation.goal, operation.id)
       port.wake(operation.goal)
       return
     case 'wrap':
       for (const seat of operation.receipt.seats) {
-        await port.closeId(seat, 'wrapped')
-        await port.releaseClaim(operation.goal, seat, operation.stops?.[seat] ?? null)
-        await port.refuseMail(operation.goal, seat)
+        await releaseSeat(port, operation.goal, seat, 'wrapped', operation.stops?.[seat] ?? null)
         await port.retainLane(seat)
         await port.releaseReadingLane?.(seat)
       }

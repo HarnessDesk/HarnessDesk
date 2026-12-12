@@ -3,7 +3,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-import { itemId, sessionId, sessionKey, turnId, type Session } from '@harnessdesk/protocol'
+import { itemId, sessionId, splitSessionKey, sessionKey, turnId, type Session } from '@harnessdesk/protocol'
 
 import { KeyboardHereContext, PaneProvider, StoreProvider } from '../state/context'
 import { AppStore, emptySnapshot, type AppSnapshot } from '../state/store'
@@ -166,10 +166,57 @@ it('and when the conversation is already open', () => {
   expect(count()).toBe('1/3')
 })
 
+it('keeps the search pending while the old native pane is still mounted during a redirect', async () => {
+  const store = rig()
+  render(store, false, OTHER)
+  act(() => askFindIn(OTHER, 'zebra', KEY))
+  expect(box()).toBeNull()
+  const segments = [OTHER, KEY].map(key => {
+    const { runtime, id } = splitSessionKey(key)
+    return { runtime, sessionId: id }
+  })
+  Object.assign(store.getSnapshot(), { conversationLineages: new Map([[KEY, { conversationId: 'chat', segments }]]) })
+  store.readConversationSegment = vi.fn(async () => session())
+  render(store, false, KEY)
+  await act(async () => {})
+  expect(box()?.value).toBe('zebra')
+})
+
 it('leaves a request for another conversation alone', () => {
   render(rig(), false)
   act(() => askFindIn(sessionKey('codex', sessionId('other')), 'zebra'))
   expect(box()).toBeNull()
+})
+
+it.each([false, true])('reveals a palette hit in the oldest segment despite colliding native IDs (already open: %s)', async alreadyOpen => {
+  const store = rig()
+  const oldest = { runtime: 'first', sessionId: sessionId('s-1') }
+  const middle = { runtime: 'second', sessionId: sessionId('s-1') }
+  const active = { runtime: 'codex', sessionId: sessionId('s-1') }
+  const oldestKey = sessionKey(oldest.runtime, oldest.sessionId)
+  const highlights = new Map<string, Set<Range>>()
+  class Highlight extends Set<Range> { constructor(...ranges: Range[]) { super(ranges) } }
+  vi.stubGlobal('CSS', { ...globalThis.CSS, highlights })
+  vi.stubGlobal('Highlight', Highlight)
+  Object.assign(store.getSnapshot(), { conversationLineages: new Map([[KEY, { conversationId: 'chat', segments: [oldest, middle, active] }]]) })
+  store.readConversationSegment = vi.fn(async runtime => ({ ...session(), runtime }))
+  if (alreadyOpen) {
+    render(store, false)
+    await act(async () => {})
+    expect(store.readConversationSegment).toHaveBeenCalledTimes(1)
+  }
+  act(() => askFindIn(oldestKey, 'zebra'))
+  render(store, false)
+  await act(async () => {})
+  expect(box()?.value).toBe('zebra')
+  await vi.waitFor(() => expect(highlights.get('hd-find-active')?.values().next().value?.startContainer.parentElement
+    ?.closest('[data-conversation-segment]')?.getAttribute('data-conversation-segment')).toBe(oldestKey))
+  expect(store.readConversationSegment).toHaveBeenCalledWith(oldest.runtime, oldest.sessionId, expect.any(AbortSignal))
+  expect(container.querySelectorAll('[aria-label="Edit this message"]')).toHaveLength(1)
+  expect(container.querySelector('[data-turn="t-1"]')?.closest('[data-read-only-transcript]')).toBeNull()
+  press('Escape')
+  expect(box()).toBeNull()
+  expect(highlights.has('hd-find')).toBe(false)
 })
 
 

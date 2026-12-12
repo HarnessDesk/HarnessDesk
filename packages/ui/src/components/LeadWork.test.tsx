@@ -34,7 +34,7 @@ it('draws the Work card in the rail from the host board: four groups, the wait o
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 450)) })
   const card = box.querySelector<HTMLElement>('section[aria-label="Work"]')!
   expect(card).not.toBeNull()
-  expect(groups(box)).toEqual(['needs-you', 'working', 'in-review', 'done', 'reminders'])
+  expect(groups(box)).toEqual(['needs-you', 'working', 'in-review', 'reminders', 'done'])
   expect(items(box, 'needs-you')).toEqual(['work-4'])
   expect(items(box, 'working')).toEqual(['work-3', 'work-5'])
   // The item that waits on an approval, and the Team the desk says needs you that no item holds.
@@ -132,7 +132,7 @@ it('a live board from the host replaces the card, and no tracked work draws no c
   const { box, store } = await mount('empty')
   expect(box.querySelector('section[aria-label="Work"]')).toBeNull()
   await act(async () => { store.lead.changed({ method: 'lead/work/changed', params: leadWorkFixture }) })
-  expect(groups(box)).toEqual(['needs-you', 'working', 'in-review', 'done', 'reminders'])
+  expect(groups(box)).toEqual(['needs-you', 'working', 'in-review', 'reminders', 'done'])
 })
 
 const reminders = (box: HTMLElement) => [...box.querySelectorAll('[data-work-reminder]')].map(row => row.getAttribute('data-work-reminder'))

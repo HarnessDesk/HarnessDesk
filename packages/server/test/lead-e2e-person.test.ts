@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { PhoneSim } from '@harnessdesk/phone-link/sim'
 import { startPhoneLink } from '../src/phone-link.js'
-import { createLeadRig } from './fixtures/lead-rig.js'
+import { createLeadRig, observedResult, resultAtPersonGates } from './fixtures/lead-rig.js'
 
 const personSurface = async (rig: Awaited<ReturnType<typeof createLeadRig>>, surface: string, t: TestContext) => {
   if (surface === 'window') return (params: any) => rig.host.call('lead/action/perform', params)
@@ -257,6 +257,8 @@ test('a comment asking to stop ends the goal its thread opened the way Stop does
 test('the phone names each Lead Team by its step, refuses a wrap before acceptance, and wraps both once the person accepts', async t => {
   const rig = await createLeadRig(); t.after(() => rig.dispose())
   await rig.reviewed()
+  await rig.waitFor(() => resultAtPersonGates(rig), 'reviewed result at its person gates')
+  await observedResult(rig, 'reviewed result after the final worker and person-gate observations')
   const teams = [...new Set(rig.journal.state.runs.map(run => run.teamId))]
   assert.equal(teams.length, 2)
   const teamItems = async () => (await rig.host.call('workspace/read', {})).items.filter(item => item.kind === 'team' && teams.includes(item.id))
@@ -291,4 +293,58 @@ test('the phone names each Lead Team by its step, refuses a wrap before acceptan
   await assert.rejects(rig.host.call('workspace/team/wrap', { team: teams[0]! }), /not ready to wrap/)
   await assert.rejects(rig.host.call('workspace/team/wrap', { team: 'not-a-lead-team' }), /Wrap this Team on the desk/)
   assert.equal(branches(), kept)
+})
+
+test('a worker finishes before desktop restart; Resume delivers the completion and starts the next approved step once', async t => {
+  const rig = await createLeadRig({ checksBeforeReview: true, acceptedPredecessor: true, holdWorkers: true, holdRunning: true }); t.after(() => rig.dispose())
+  await rig.sendGoal()
+  await rig.waitFor(() => !!rig.pending('plan'), 'plan')
+  await rig.decide(rig.pending('plan')!, 'approve')
+  await rig.waitFor(() => rig.provider.pending && rig.journal.state.runs.length === 1, 'Lead held before completion')
+  const first = rig.journal.state.runs[0]!
+  await rig.releaseWorkers()
+  await rig.waitFor(() => rig.personGates().some(card => card.state === 'open'), 'first Team ready for acceptance')
+  await rig.host.call('team/intent', { room: first.teamId, id: rig.personGates().find(card => card.state === 'open')!.id, action: 'done', outcome: 'accepted' })
+  await rig.waitFor(() => rig.host.flowsPlane.executionOf(first.runId)?.state === 'settled', 'first approved step finished')
+  const cards = rig.host.teamPlane.stateFor(first.teamId).intents.filter(card => card.workerCompletion)
+  assert.ok(cards.length > 0)
+  assert.deepEqual(rig.journal.state.workerCompletions, [])
+  await rig.interruptAt('host-restart')
+  const paused = await rig.host.call('lead/thread/read', {})
+  assert.equal(paused.thread.state, 'waiting-for-user')
+  assert.equal(paused.wayOut, 'resume')
+  assert.equal(rig.journal.state.runs.length, 1)
+  await rig.host.call('lead/resume', { expectedRevision: paused.revision })
+  await rig.waitFor(() => rig.journal.state.runs.length === 2, 'the next approved step started')
+  const records = await rig.records()
+  const claimed = records.flatMap(record => record.type === 'budget' && record.event.type === 'reserve' ? record.event.workerCompletions ?? [] : [])
+  for (const card of cards) assert.equal(claimed.filter(notice => notice.id === card.workerCompletion).length, 1)
+  const delivery = rig.provider.requests.find(request => JSON.stringify(request.body.messages).includes('Desk record: worker cards finished'))
+  assert.ok(delivery?.delivered, 'the provider received and answered the completion-bearing turn')
+  assert.equal([...rig.journal.state.attempts.values()].filter(attempt =>
+    attempt.stepId === 'second' && attempt.method === 'flow/start-goal' && attempt.dispatched).length, 1)
+  await rig.assertNoForbiddenEffects()
+})
+
+test('a lost acknowledgement of a worker-completion request leaves one claim and a visible wait', async t => {
+  const rig = await createLeadRig({ holdWorkers: true, holdWorkerCompletion: true }); t.after(() => rig.dispose())
+  await rig.sendGoal()
+  await rig.waitFor(() => !!rig.pending('plan'), 'plan')
+  await rig.decide(rig.pending('plan')!, 'approve')
+  await rig.workerWaiting()
+  await rig.releaseWorkers(['write'])
+  await rig.waitFor(() => rig.provider.pending && !!rig.journal.state.budget?.requests.some(request => request.reservation.workerCompletions?.length),
+    'provider received the worker completion before acknowledgement')
+  const notice = rig.journal.state.budget!.requests.flatMap(request => request.reservation.workerCompletions ?? [])[0]!
+  const paid = rig.provider.requests.at(-1)!
+  assert.equal(paid.delivered, false)
+  await rig.interruptAt('connection-gap')
+  const paused = await rig.host.call('lead/thread/read', {})
+  assert.equal(paused.thread.state, 'waiting-for-user')
+  assert.equal(paused.waitReason, 'lead-worker-completion-unconfirmed')
+  assert.equal(rig.journal.state.runs.length, 1)
+  const records = await rig.records()
+  const claims = records.flatMap(record => record.type === 'budget' && record.event.type === 'reserve' ? record.event.workerCompletions ?? [] : [])
+  assert.equal(claims.filter(one => one.id === notice.id).length, 1)
+  assert.equal(rig.provider.requests.filter(request => request.id === paid.id).length, 1)
 })

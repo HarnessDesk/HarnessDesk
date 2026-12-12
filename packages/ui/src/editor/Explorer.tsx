@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { splitSessionKey, type FileMatch, type GitStatus, type RuntimeId, type SessionKey } from '@harnessdesk/protocol'
 import { Button, Dialog, LeftColumnBody, LeftColumnEmpty, LeftColumnExplorerFoot, LeftColumnExplorerHead, LeftColumnRow, NavigationList, Search } from '../design'
 import { FileIcon, FolderIcon } from '../components/Icons'
 import { useSnapshot, useStore } from '../state/context'
 import { editorConversation, effectiveExplorerFilter } from './state'
 import { explorerChanges, explorerPath, explorerRows, type ExplorerEntry } from './explorer-tree'
+import { branchFiles, committedStatus, useBranchChanges } from '../lib/branch-changes'
 
 /** Session metadata owns both the folder and runtime; a selected workspace is never a substitute. */
 export const Explorer = ({ session, onOpen }: { readonly session: SessionKey; readonly onOpen?: (path: string) => void }) => {
@@ -12,10 +13,11 @@ export const Explorer = ({ session, onOpen }: { readonly session: SessionKey; re
   const conversation = snapshot.sessions.get(session)
   const root = conversation?.cwd ? explorerPath(conversation.cwd, conversation.cwd) : null
   const runtime = conversation?.runtime ?? splitSessionKey(session).runtime
-  return root ? <ExplorerFolder key={`${session}:${runtime}:${root}`} subject={`session:${session}`} root={root} runtime={runtime} onOpen={onOpen} />
+  return root ? <ExplorerFolder key={`${session}:${runtime}:${root}`} subject={`session:${session}`} root={root} runtime={runtime} session={session} onOpen={onOpen} />
     : <LeftColumnBody><LeftColumnEmpty>This conversation's folder is not available yet.</LeftColumnEmpty></LeftColumnBody>
 }
-export const ExplorerFolder = ({ subject, root, runtime, onOpen }: { subject: string; root: string; runtime: RuntimeId; onOpen?: (path: string) => void }) => {
+/** `session`, when the folder is a conversation's: what was committed since it started counts as changed too. */
+export const ExplorerFolder = ({ subject, root, runtime, session, onOpen }: { subject: string; root: string; runtime: RuntimeId; session?: SessionKey; onOpen?: (path: string) => void }) => {
   const store = useStore(), snapshot = useSnapshot()
   const state = editorConversation(snapshot.editorState, subject)
   const [listings, setListings] = useState<ReadonlyMap<string, readonly ExplorerEntry[]>>(new Map())
@@ -65,7 +67,9 @@ export const ExplorerFolder = ({ subject, root, runtime, onOpen }: { subject: st
     window.addEventListener('harnessdesk:go-to-file', open)
     return () => window.removeEventListener('harnessdesk:go-to-file', open)
   }, [onOpen])
-  const changes = explorerChanges(root, git)
+  const branch = useBranchChanges(session ?? null, root, git?.headSha)
+  const committed = useMemo(() => branchFiles(branch).map(file => ({ path: file.path, status: committedStatus(file.diff) })), [branch])
+  const changes = explorerChanges(root, git, committed)
   const filter = git ? effectiveExplorerFilter(state.filter, changes.size > 0) : 'all'
   const rows = explorerRows(root, listings, state.expanded, filter, changes)
   return <>

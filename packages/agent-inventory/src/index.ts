@@ -1,10 +1,11 @@
-import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { closeSync, constants, fstatSync, lstatSync, openSync, realpathSync, readSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, isAbsolute, join, resolve } from 'node:path'
 
+import { validSkillName } from './skill-paths.js'
 import { classifySkillFiles } from './skill-risk.js'
 import { digestOf } from './digest.js'
-import { canHostMcp, canonicalMcp, decodeMcpEntry, dialectFor, type McpServerSpec } from './mcp.js'
+import { canHostMcp, canonicalMcp, decodeMcpEntry, dialectFor, readRawMcpEntry, tomlTables, type McpServerSpec } from './mcp.js'
 import {
   expand,
   extraSkillRoots,
@@ -13,6 +14,8 @@ import {
   knownRoots,
   locate,
   LOCATIONS,
+  profileLocations,
+  type BrandLocations,
   type LocationSpec,
   type McpFileSpec,
 } from './locations.js'
@@ -64,6 +67,7 @@ import type {
   LibraryReach,
   ReachState,
   RuntimeId,
+  RuntimeInventoryProfile,
 } from '@harnessdesk/protocol'
 
 /**
@@ -271,25 +275,21 @@ const readMcpFile = (path: string, spec: McpFileSpec): readonly FoundCopy[] => {
     // `[mcp_servers.browser.tools.click]` is a real shape in the wild — would
     // otherwise arrive as one library row per tool, which reads as six servers
     // where the user configured one.
-    const head = new RegExp(`^\\s*\\[${spec.key}\\.([^\\]]+)\\]`)
+    const lines = text.split('\n')
+    const tables = new Map(tomlTables(lines).map(table => [table.index, table.path]))
     let current: string | null = null
-    const body: Record<string, string[]> = {}
-    for (const line of text.split('\n')) {
-      const match = head.exec(line)
-      if (match?.[1]) {
-        const first = /^\s*(?:"([^"]+)"|'([^']+)'|([^.\s]+))/.exec(match[1])
-        current = first?.[1] ?? first?.[2] ?? first?.[3] ?? null
-        if (current !== null) body[current] ??= []
+    const body = new Map<string, string[]>()
+    for (const [index, line] of lines.entries()) {
+      const table = tables.get(index)
+      if (table) {
+        current = table[0] === spec.key ? table[1] ?? null : null
+        if (current !== null && !body.has(current)) body.set(current, [])
         continue
       }
-      if (/^\s*\[/.test(line)) {
-        current = null
-        continue
-      }
-      if (current) body[current]?.push(line)
+      if (current !== null) body.get(current)?.push(line)
     }
     servers = Object.fromEntries(
-      Object.entries(body).map(([name, lines]) => [name, lines.join('\n')]),
+      [...body].map(([name, lines]) => [name, lines.join('\n')]),
     )
   }
 
@@ -299,7 +299,7 @@ const readMcpFile = (path: string, spec: McpFileSpec): readonly FoundCopy[] => {
     scope: spec.scope,
     hollow: false,
     digest: digestOf(typeof value === 'string' ? value : JSON.stringify(value)),
-    readOnly: false,
+    readOnly: spec.readOnly === true,
     ...(describeServer(value) ? { description: describeServer(value) } : {}),
   }))
 }
@@ -319,6 +319,7 @@ const describeServer = (value: unknown): string | undefined => {
 }
 
 interface RuntimeScan {
+  readonly table: BrandLocations | undefined
   readonly runtime: RuntimeId
   readonly brand: string
   readonly locations: readonly LibraryLocation[]
@@ -353,6 +354,7 @@ interface RuntimeScan {
  * `ReachBasis`.
  */
 export interface InventoryAgent {
+  readonly inventoryProfile?: RuntimeInventoryProfile
   readonly id: RuntimeId
   /**
    * The vendor key the location table is written against — `codex`, `claude`,
@@ -410,8 +412,8 @@ const scanRuntime = async (
   cwd: string | undefined,
   home: string,
 ): Promise<RuntimeScan> => {
-  const brand = runtime.brand
-  const table = LOCATIONS[brand]
+  const brand = runtime.inventoryProfile?.brand ?? runtime.brand
+  const table = runtime.inventoryProfile ? profileLocations(runtime.inventoryProfile, home) : LOCATIONS[brand]
   const specs: readonly (LocationSpec & { kind: LibraryKind })[] = [
     ...(table?.skills ?? []).map((one) => ({ ...one, kind: 'skill' as const })),
   ]
@@ -446,7 +448,7 @@ const scanRuntime = async (
       scope: spec.scope,
       scanned: spec.scanned,
       exists,
-      readOnly: false,
+      readOnly: spec.readOnly === true,
     })
   }
 
@@ -497,6 +499,7 @@ const scanRuntime = async (
   return {
     runtime: runtime.id,
     brand,
+    table,
     locations,
     reported,
     reportedOff,
@@ -754,7 +757,7 @@ export const readLibrary = async (
   // digesting the decoded spec makes identical servers compare equal.
   const mcpDigests = new Map<string, string>()
   for (const scan of scans) {
-    const table = LOCATIONS[scan.brand]
+    const table = scan.table
     for (const spec of table?.mcp ?? []) {
       const path =
         spec.scope === 'project' ? (cwd ? resolve(cwd, spec.path) : null) : expand(spec.path, home)
@@ -763,7 +766,7 @@ export const readLibrary = async (
       const copies = readMcpFile(path, spec)
       for (const copy of copies) add('mcp', copy)
       const dialect = dialectFor(scan.brand)
-      if (dialect === null) continue
+      if (dialect === null && spec.format !== 'toml') continue
       let text: string | null = null
       try {
         text = readFileSync(path, 'utf8')
@@ -844,7 +847,7 @@ export const readLibrary = async (
           'This agent does not report what it loaded, so its column is read from disk and is only as current as the directories this build knows about.',
       })
     }
-    if (!LOCATIONS[scan.brand]) {
+    if (!scan.table) {
       gaps.push({
         runtime: scan.runtime,
         kind: 'mcp',
@@ -986,7 +989,7 @@ const walkBundle = (root: string): { files: LibraryFile[]; more: number } => {
  */
 export const readDefinition = (
   request: { readonly kind: LibraryKind; readonly name: string; readonly path: string },
-  options: { readonly cwd?: string; readonly home?: string } = {},
+  options: { readonly cwd?: string; readonly home?: string; readonly profiles?: readonly RuntimeInventoryProfile[] } = {},
 ): LibraryDefinition | null => {
   const cwd = normaliseCwd(options.cwd)
   const home = options.home ?? homedir()
@@ -994,14 +997,43 @@ export const readDefinition = (
   // in a skills directory is a legitimate flat definition, and an MCP
   // config file is only ever read from its own table.
   const roots = [...knownRoots('skill', home, cwd), ...knownRoots('mcp', home, cwd)]
-  if (!insideRoots(request.path, roots)) return null
+  let matchesProfile = false
+  let mcpKey: string | undefined
+  for (const profile of options.profiles ?? []) {
+    const table = profileLocations(profile, home)
+    if (!table) continue
+    if (request.kind === 'mcp') {
+      // The rest of the vendor config can contain account and model settings.
+      mcpKey = table.mcp.find(spec => locate(spec, home, cwd) === request.path)?.key
+      matchesProfile = mcpKey !== undefined
+    } else {
+      matchesProfile = table.skills.some(spec => {
+        const root = locate(spec, home, cwd)
+        if (!root || !validSkillName(request.name)) return false
+        const bundle = request.path === join(root, request.name)
+        if (!bundle && request.path !== join(root, request.name + '.md')) return false
+        try {
+          const path = bundle ? join(request.path, 'SKILL.md') : request.path
+          return isInsideRoot(realpathSync(path), realpathSync(root))
+        } catch { return false }
+      })
+    }
+    if (matchesProfile) break
+  }
+  if (!matchesProfile && !insideRoots(request.path, roots)) return null
 
   const bundle = isDir(request.path)
   const definitionPath = bundle ? join(request.path, 'SKILL.md') : request.path
 
   let text: string
   try {
+    if (mcpKey !== undefined && !lstatSync(definitionPath).isFile()) return null
     text = readFileSync(definitionPath, 'utf8')
+    if (mcpKey !== undefined) {
+      const entry = readRawMcpEntry(text, 'toml', mcpKey, request.name)
+      if (entry === null) return null
+      text = entry
+    }
   } catch {
     return null
   }

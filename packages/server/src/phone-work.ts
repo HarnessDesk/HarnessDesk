@@ -1,13 +1,16 @@
 import type { DispatchAdmission } from './dispatch-admission.js'
-import { brandKeyField } from '@harnessdesk/protocol'
-import type { LeadAutonomyView, LeadChatControl, LeadInbox, LeadWorkBoard, PhoneLeadMemory, UserContent, ModelInfo, PhoneAgentChoice, PhoneModelChoice } from '@harnessdesk/protocol'
+import { brandKeyField, phonePermissionValues } from '@harnessdesk/protocol'
+import type { LeadAutonomyView, LeadChatControl, LeadInbox, LeadWorkBoard, PhoneLeadMemory, UserContent, ModelInfo, PhoneAgentChoice, PhoneModelChoice, PhonePermissionControl, PhoneSessionPermission, PhoneStartDefaults } from '@harnessdesk/protocol'
 import { LEAD_MEMORY_LIMITS, LEAD_RULE_LIMITS } from '@harnessdesk/protocol'
 import {
   findOption, leadTeamKey, leadWorkWaiting, recommendedOptionValues, refuseOptionValue, runtimeId, sessionId as makeSessionId, wireCodeOf, type ConfigOption, type OptionValue, type Approval, type HostParams, type HostResult, type PhoneApprovalState, type PhoneWorkCapabilities, type PhoneWorkSnapshot,
   type PhoneWorkThread, type RuntimeId, type Session, type SessionId, type SessionSummary,
 } from '@harnessdesk/protocol'
-import { assessApproval, buildThread, phoneApprovalId, type PhoneApprovalTurn, type ThreadContext } from './phone-thread.js'
+import { assessApproval, buildThread, phoneApprovalId, type Assessment, type PhoneApprovalTurn, type ThreadContext } from './phone-thread.js'
 import { folderName, phoneAppliesAtDesk, phoneProposalLine, scrub, scrubText } from './phone-redact.js'
+import { isShellProjectIdentity } from './shell-project.js'
+import { isManagedChatFolder } from './chats.js'
+import type { StateStore } from './state.js'
 import type { PhoneWorkspace } from './phone-workspace.js'
 
 /**
@@ -15,6 +18,31 @@ import type { PhoneWorkspace } from './phone-workspace.js'
  * `phone-workspace.ts` and `phone-thread.ts` and owns nothing of the desk's: narrow ports dispatch the window's
  * existing methods, so permissions, held ceilings, lifecycle and approval rules remain the host's.
  */
+
+/**
+ * The opened folders a phone may start a session in. A session's own worktree is recorded as an opened folder too,
+ * and it takes its project's name; offered beside the project, the two made one name with two roots, which the phone
+ * may not start in, so neither was offered and the phone had no folder to pick. A worktree of a project that is itself
+ * open belongs to that project and is left out.
+ */
+export const phoneProjectRoots = (
+  workspaces: readonly { readonly path: string; readonly realPath?: string; readonly shellIdentity?: unknown }[],
+  platform: NodeJS.Platform = process.platform,
+): string[] => {
+  // macOS volumes are case-insensitive by default: /Users/jane/Proj and /Users/jane/proj are one folder there.
+  const key = (path: string): string => (platform === 'darwin' ? path.toLowerCase() : path)
+  const opened = new Set(workspaces.flatMap(workspace => [key(workspace.path), key(workspace.realPath ?? workspace.path)]))
+  return workspaces.filter(workspace => {
+    const identity = workspace.shellIdentity
+    // A linked worktree's checkout is not its project's; a folder inside the main checkout shares the checkout's.
+    if (!isShellProjectIdentity(identity) || key(identity.checkoutRoot) === key(identity.project)) return true
+    return !opened.has(key(identity.project))
+  }).map(workspace => workspace.path)
+}
+
+/** The desk's folders a phone may start a session in: every opened folder but the host's own chat folders. */
+export const deskPhoneProjectRoots = (state: StateStore, platform: NodeJS.Platform = process.platform): string[] =>
+  phoneProjectRoots(state.state.workspaces.filter(workspace => !isManagedChatFolder(state, workspace.path)), platform)
 
 export interface PhoneWorkPorts {
   /** Cancel a host-owned recovery wait; no native interrupt capability is needed. */
@@ -58,15 +86,32 @@ export interface PhoneWorkPorts {
   /** A runtime's models only if the desk already holds them or the runtime is running; null rather than start it. */
   readonly knownModels: (runtime: RuntimeId) => Promise<readonly ModelInfo[] | null>
   readonly newSessionValues: (runtime: RuntimeId, cwd?: string, choices?: PhoneStartChoices, cautious?: boolean) => Promise<Readonly<Record<string, OptionValue>>>
+  /** What a start on `runtime` uses when the phone picks nothing (`phoneStartDefaults`); absent on a desk that cannot say. */
+  readonly startDefaults?: (runtime: RuntimeId) => Promise<PhoneStartDefaults>
+  /** The desk's saved new-session choices for `runtime`, as text: a different answer is a different set of start defaults. */
+  readonly savedStartChoices?: (runtime: RuntimeId) => string
   /** Host-only receipts: invoke after preflight, immediately before the actual
    * allocation, queue mutation, send or interrupt. Never take these from wire data. */
   readonly create: (params: HostParams<'session/create'>, effectStarted?: () => void) => Promise<HostResult<'session/create'>>
   readonly send: (params: HostParams<'turn/send'>, admitCwd?: DispatchAdmission<string>, effectStarted?: () => void) => Promise<void>
   readonly queue: (params: HostParams<'turn/queue'>, admit?: () => Promise<void>, effectStarted?: () => void, admitCwd?: DispatchAdmission<string>) => Promise<HostResult<'turn/queue'>>
   readonly interrupt: (params: HostParams<'turn/interrupt'>, effectStarted?: () => void, admitCwd?: DispatchAdmission<string>) => Promise<void>
+  /** A session's option list as the desk already holds it, never by opening the session; null when it holds none. */
+  readonly options?: (runtime: RuntimeId, id: SessionId) => readonly ConfigOption[] | null
+  /** The session's current option list, opening it as the desk's own option change would. */
+  readonly liveOptions?: (runtime: RuntimeId, id: SessionId) => Promise<readonly ConfigOption[]>
+  /** The desk's own `session/options/set`, through the host's door, so its checks are the desk's. Host-only. */
+  readonly setOption?: (params: HostParams<'session/options/set'>) => Promise<void>
+  /** Whether the Lead holds this conversation now (its worker, or a chat it directs that the person has not taken over). */
+  readonly leadHolds?: (runtime: RuntimeId, id: SessionId) => boolean
   /** Whether a piece of text could hold a secret. */
   readonly hasSecret: (text: string) => boolean
   readonly now: () => number
+  /**
+   * The request a push's notification was about (`PhonePushSender.noticeRequest`): runtime, session and the approval's
+   * own id, while it waits. Null for a push this desk does not know; absent while no phone link runs.
+   */
+  readonly noticeRequest?: (pushId: string) => { readonly runtime: string; readonly sessionId: string; readonly approvalId: string } | null
   /** Wraps a Team the Lead started once its result is accepted; throws, in words, what keeps it on the desk. */
   readonly wrapTeam?: (team: string) => Promise<void>
 }
@@ -80,6 +125,8 @@ const CAPABILITIES: PhoneWorkCapabilities = {
 const AGENTS = 8
 /** How long a snapshot waits for another agent's models, and how long a failed read is not retried. */
 const AGENT_MODELS_WAIT = 2_000, AGENT_MODELS_RETRY = 60_000
+/** How long a read of the default agent's start defaults stands before a snapshot reads it again. */
+const START_DEFAULTS_FRESH = 15_000
 /** The longest agent id a phone start can name (the wire's own bound). */
 const AGENT_ID = 120
 const REMEMBER_DECISIONS = 200
@@ -91,7 +138,115 @@ export class PhoneWorkRefusal extends Error {}
 
 const refuse = (message: string): never => { throw new PhoneWorkRefusal(message) }
 
-type PhoneStartChoices = Pick<HostParams<'workspace/session/start'>, 'model' | 'effort'>
+/** What a notification's answer is refused with when the desk will not take it from there: the app can still. */
+export const NOTICE_REFUSAL = 'Open HarnessDesk to answer this request.'
+
+/**
+ * Whether a request may be answered from a notification: not high risk, no warning mark, read whole, with an Allow
+ * once to press, and not a run of the project's own checks (`runsChecks`), which the card offers but a notification
+ * does not. The one reading a push's `risk` and an answer given on a notification are both held to.
+ */
+const answerableAsLowRisk = (assessed: Assessment): boolean =>
+  !assessed.turn.highRisk && !assessed.turn.caution && assessed.readable && !!assessed.options.once && !assessed.runsChecks
+
+type PhoneStartChoices = Pick<HostParams<'workspace/session/start'>, 'model' | 'effort' | 'permissions'>
+
+/**
+ * The permission controls a phone may set for a new session: the agent's own permission lists (the controls the
+ * desk's composer puts under its shield), or, for an agent with none, its mode list when that carries a
+ * recommendation, the same fallback Settings › General uses. Only choices that are neither high risk nor disabled are
+ * offered: a choice that widens what the agent may do the most is made at the desk. A list left with one choice is not
+ * offered. A list whose own value is high risk is offered on its first safe choice, the one a phone start (always
+ * cautious) falls back to.
+ */
+export const phonePermissionControls = (options: readonly ConfigOption[]): PhonePermissionControl[] => {
+  const lists = options.filter((option): option is Extract<ConfigOption, { type: 'select' }> => option.type === 'select' && !option.disabled)
+  const own = lists.filter(option => option.category === '_permissions')
+  const offered = own.length > 0 ? own : lists.filter(option => option.category === 'mode' && option.recommendedValue !== undefined)
+  return offered.flatMap(option => {
+    const choices = option.choices.filter(choice => choice.risk !== 'high' && !choice.disabled)
+    if (choices.length < 2) return []
+    const value = choices.some(choice => choice.value === option.currentValue) ? option.currentValue : cautiousChoice(option)?.value
+    if (value === undefined) return []
+    const hint = scrub(option.description ?? '', 200)
+    return [{
+      id: option.id, name: scrub(option.label, 60) || 'Permissions', ...(hint ? { hint } : {}), value,
+      choices: choices.map(choice => {
+        const said = scrub(choice.description ?? '', 200)
+        return { value: choice.value, name: scrub(choice.label, 60) || choice.value, ...(said ? { hint: said } : {}) }
+      }),
+    }]
+  })
+}
+
+/**
+ * A running session's permission controls as the phone gets them: each control a phone may change
+ * (`phonePermissionValues`), listing only its current value and the more careful values it may move to, so a phone never
+ * offers what the desk would refuse. The current value keeps `risky` when it is one. A control already at its most
+ * careful value is still listed, with its current value as its only choice, so the phone can show the state it is in;
+ * so is a control frozen while another one answers in the person's place (the freeze is the one refusal read with the
+ * other controls taken away). Unranked, disabled, confirming and planning controls are left out. Showing the current
+ * value offers nothing: setting it is a no-op that `sessionOption` answers without reaching the desk.
+ */
+export const phoneSessionPermissions = (options: readonly ConfigOption[]): PhoneSessionPermission[] => options.flatMap(option => {
+  // The fallback is for display only: it lists a frozen control on its current value. Nothing here authorises a set;
+  // `sessionOption` recomputes `phonePermissionValues` with every control before it changes anything.
+  const pickable = phonePermissionValues(options, option) ?? (phonePermissionValues([option], option) ? [option.currentValue] : null)
+  if (option.type !== 'select' || !pickable) return []
+  return [{
+    id: option.id, name: option.collaboration ? 'Permissions' : scrub(option.label, 60) || 'Permissions',
+    value: option.currentValue,
+    choices: pickable.flatMap(value => {
+      const choice = option.choices.find(one => one.value === value)
+      if (!choice) return []
+      const said = scrub(choice.description ?? '', 200)
+      return [{ value: choice.value, name: scrub(choice.label, 60) || choice.value, ...(said ? { description: said } : {}), ...(choice.risk ? { risky: true as const } : {}) }]
+    }),
+  }]
+})
+
+/** The name of the model a session is on, from its own option list; undefined when the list has no model or no name for it. */
+export const phoneSessionModel = (options: readonly ConfigOption[] | null): string | undefined => {
+  const option = options?.find(one => one.type === 'select' && one.category === 'model')
+  if (!option || option.type !== 'select') return undefined
+  return scrub(option.choices.find(choice => choice.value === option.currentValue)?.label ?? '', 60) || undefined
+}
+
+/** The choice a cautious start takes in place of a high-risk one: the first that is neither high risk nor disabled.
+ * Adapters list a permission list's choices from the most careful to the widest, so the first safe one is the safest. */
+const cautiousChoice = (option: Extract<ConfigOption, { type: 'select' }>) =>
+  option.choices.find(choice => choice.risk !== 'high' && !choice.disabled)
+
+/** The phone's step for a runtime's effort value: the inverse of `effortId`, or undefined for a level it has no step for. */
+const phoneEffort = (levels: readonly { readonly id: string }[], value: string): NonNullable<PhoneStartChoices['effort']> | undefined =>
+  (['low', 'medium', 'high', 'extra'] as const).find(effort => effortId(levels, effort) === value)
+
+/**
+ * What a start on `runtime` with no choices from the phone would use: the values `phoneSessionValues` resolves (as
+ * cautiously as a phone start does), read back as the model, the effort and the permission controls a phone can show
+ * as their defaults.
+ *
+ * Read without a project: the snapshot is one per desk, and the phone picks the project after it has the defaults.
+ * A project whose own configuration starts elsewhere still gets its own: the phone sends only what the person
+ * changed, so an untouched model, effort or permission is resolved by the start in that project, and a pick that
+ * project does not offer is refused there with "Refresh and try again".
+ */
+export async function phoneStartDefaults(
+  runtime: RuntimeId, preferences: Readonly<Record<string, unknown>>,
+  resolve: (params: HostParams<'runtime/sessionDefaults'>) => Promise<readonly ConfigOption[]>,
+): Promise<PhoneStartDefaults> {
+  const values = await phoneSessionValues(runtime, undefined, preferences, resolve, {}, true)
+  const options = await resolve({ runtime, ...(Object.keys(values).length ? { values } : {}) })
+  const model = options.find(option => option.category === 'model' && option.type === 'select')
+  const thought = options.find(option => option.category === 'thought_level' && option.type === 'select')
+  const effort = thought?.type === 'select' ? phoneEffort(thought.choices.map(choice => ({ id: choice.value })), thought.currentValue) : undefined
+  const permissions = phonePermissionControls(options)
+  return {
+    ...(model?.type === 'select' && model.currentValue ? { model: model.currentValue } : {}),
+    ...(effort ? { effort } : {}),
+    ...(permissions.length ? { permissions } : {}),
+  }
+}
 
 /** The phone has one step above high; use the highest step the runtime declares. */
 const effortId = (levels: readonly { readonly id: string }[], effort: NonNullable<PhoneStartChoices['effort']>): string | undefined => {
@@ -111,8 +266,8 @@ export async function phoneSessionValues(
   runtime: RuntimeId, cwd: string | undefined, preferences: Readonly<Record<string, unknown>>,
   resolve: (params: HostParams<'runtime/sessionDefaults'>) => Promise<readonly ConfigOption[]>,
   choices: PhoneStartChoices = {},
-  /** Work the Lead starts, not the person: a saved or recommended choice that widens what the agent may do the most
-   * (`risk: 'high'`, such as bypassing permissions) is never carried into it. The safest choice stands in. */
+  /** Work the Lead starts, not the person: a recommended choice that widens what the agent may do the most
+   * (`risk: 'high'`, such as bypassing permissions) is not carried into it either. The safest choice stands in. */
   cautious = false,
 ): Promise<Readonly<Record<string, OptionValue>>> {
   const drafts = preferences['draftValues']
@@ -144,7 +299,13 @@ export async function phoneSessionValues(
     if (option?.type === 'boolean') return option.category === '_permissions' && value === true
     return option?.type === 'select' && option.choices.some(choice => choice.value === value && choice.risk === 'high')
   }
-  if (cautious) for (const [id, value] of Object.entries(saved)) if (highRisk(base, id, value)) delete saved[id]
+  // A saved default that widens what the agent may do the most — the host's
+  // Approvals Allow, an agent's own skip-all-permissions mode, an approve-
+  // everything switch — is a choice the person makes on the desk, where they
+  // can see it and answer for it. Work started away from the desk, from the
+  // phone or by the Lead, never takes one from a saved default: the agent's own
+  // starting choice stands in, as it does when nothing is saved.
+  for (const [id, value] of Object.entries(saved)) if (highRisk(base, id, value)) delete saved[id]
   if (choices.model !== undefined) {
     for (const option of base) if (selector(option) || option.category === 'thought_level') delete saved[option.id]
     const model = base.find(option => option.category === 'model')
@@ -169,9 +330,18 @@ export async function phoneSessionValues(
     if (!option || !value || refuseOptionValue(option, value)) return refuse('That effort is not available for this model.')
     saved[option.id] = value
   }
-  // A model or profile can declare a value high risk that the base read did not, so a cautious start checks the saved
-  // dependent values again against what the chosen selectors declare.
-  if (cautious) for (const [id, value] of Object.entries(saved)) if (!(id in savedSelectors) && highRisk(declared, id, value)) delete saved[id]
+  // The phone's permission picks: only a control and a choice the desk offers a phone, never a high-risk one.
+  if (choices.permissions !== undefined) {
+    const offered = phonePermissionControls(declared)
+    for (const [id, value] of Object.entries(choices.permissions)) {
+      const control = offered.find(one => one.id === id)
+      if (!control || !control.choices.some(choice => choice.value === value)) return refuse('That permission choice is not available on this desk. Refresh and try again.')
+      saved[id] = value
+    }
+  }
+  // A model or profile can declare a value high risk that the base read did not, so the saved dependent values are
+  // checked again against what the chosen selectors declare.
+  for (const [id, value] of Object.entries(saved)) if (!(id in savedSelectors) && highRisk(declared, id, value)) delete saved[id]
   const dependentSaved = Object.fromEntries(Object.entries(saved).filter(([id]) => !(id in savedSelectors)))
   validate(dependentSaved, declared)
   const dependentRecommendations = (options: readonly ConfigOption[]) => {
@@ -188,7 +358,7 @@ export async function phoneSessionValues(
       if (option.type !== 'select' || selector(option) || option.id in saved) continue
       const value = recommended[option.id] ?? option.currentValue
       if (!highRisk(options, option.id, value)) continue
-      const safe = option.choices.find(choice => choice.risk !== 'high' && !choice.disabled)
+      const safe = cautiousChoice(option)
       if (safe) recommended[option.id] = safe.value
       else delete recommended[option.id]
     }
@@ -262,7 +432,9 @@ export const phoneMemory = (memory: PhoneLeadMemory): PhoneLeadMemory => ({
 export class PhoneWork {
   readonly #ports: PhoneWorkPorts
   /** What the phone answered lately, so a thread read after the answer still shows it. In memory only. */
-  readonly #decided = new Map<string, { turn: PhoneApprovalTurn; session: string; at: number }>()
+  readonly #decided = new Map<string, { turn: PhoneApprovalTurn; turnId?: string; session: string; at: number }>()
+  /** Approvals this phone door is answering right now, by session and approval. */
+  readonly #answering = new Set<string>()
 
   constructor(ports: PhoneWorkPorts) { this.#ports = ports }
 
@@ -297,17 +469,59 @@ export class PhoneWork {
     finally { clearTimeout(timer) }
   }
 
+  /** The last start defaults read, per agent and saved choices, and the read under way. In memory only. */
+  readonly #startDefaults = new Map<string, { key: string; at: number; value: PhoneStartDefaults | null; reading?: Promise<PhoneStartDefaults | null>; since?: number }>()
+
+  /**
+   * What a start on the default agent uses when the phone picks nothing. A snapshot takes what was last read at once;
+   * a read older than 15 seconds is refreshed in the background, so a slow or hung agent never holds a snapshot up.
+   * Only the first read for an agent and its saved choices is waited for, and that for at most 2 seconds. Snapshots
+   * that arrive together share one read, and a read that hangs is given up on after a minute.
+   */
+  async #startDefaultsOf(runtime: RuntimeId | null): Promise<PhoneStartDefaults | null> {
+    if (runtime === null || !this.#ports.startDefaults) return null
+    const id = String(runtime), key = this.#ports.savedStartChoices?.(runtime) ?? '', now = this.#ports.now()
+    let held = this.#startDefaults.get(id)
+    if (held && held.key !== key) { this.#startDefaults.delete(id); held = undefined }
+    const read = () => {
+      const entry = this.#startDefaults.get(id) ?? { key, at: 0, value: null }
+      if (entry.reading && now - (entry.since ?? now) < AGENT_MODELS_RETRY) return entry.reading
+      const reading = this.#ports.startDefaults!(runtime).then(value => value, () => null).then(value => {
+        const current = this.#startDefaults.get(id)
+        // A read for saved choices that have since changed is dropped: the next snapshot reads the new ones.
+        if (current && current.key === key) this.#startDefaults.set(id, { key, at: this.#ports.now(), value })
+        return value
+      })
+      this.#startDefaults.set(id, { ...entry, key, reading, since: now })
+      return reading
+    }
+    if (held && held.at > 0) {
+      if (now - held.at >= START_DEFAULTS_FRESH) void read()
+      return held.value
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), AGENT_MODELS_WAIT) })
+    try {
+      const value = await Promise.race([read(), late])
+      // Given up on: later snapshots take "none" at once while the read goes on, instead of each waiting again.
+      const entry = this.#startDefaults.get(id)
+      if (entry && entry.key === key && entry.at === 0) this.#startDefaults.set(id, { ...entry, at: now })
+      return value
+    }
+    finally { clearTimeout(timer) }
+  }
+
   async snapshot(): Promise<PhoneWorkSnapshot> {
     const runtime = this.#ports.defaultRuntime()
     const ids = this.#agents(runtime)
     const reads = [...new Set(runtime ? [runtime, ...ids] : ids)]
     // Only the default agent is started for its models; a snapshot never starts any other agent.
     const read = (one: RuntimeId) => one === runtime ? this.#ports.models(one) : this.#knownModels(one)
-    const [items, usage, catalogues, work, autonomy, memory, inbox, teams] = await Promise.all([this.#ports.workspace.workItems(), this.#ports.workspace.workUsage(),
+    const [items, usage, catalogues, work, autonomy, memory, inbox, teams, startDefaults] = await Promise.all([this.#ports.workspace.workItems(), this.#ports.workspace.workUsage(),
       Promise.all(reads.map(one => read(one).then(modelChoices).catch((): PhoneModelChoice[] => []))),
       this.#ports.leadWork?.().catch(() => null) ?? null, this.#ports.leadAutonomy?.().catch(() => null) ?? null,
       this.#ports.leadMemory?.().catch(() => null) ?? null, this.#ports.leadInbox?.().catch(() => null) ?? null,
-      this.#ports.leadTeams?.().catch(() => []) ?? []])
+      this.#ports.leadTeams?.().catch(() => []) ?? [], this.#startDefaultsOf(runtime)])
     // The Inbox's needs-you Teams and chats no work item holds, so the phone's Work list counts what its Inbox counts.
     const waiting = work ? leadWorkWaiting(work, inbox, leadTeamKey(teams)) : []
     const choices = new Map(reads.map((one, index) => [one, catalogues[index]!]))
@@ -325,7 +539,8 @@ export class PhoneWork {
       ...(memory ? { memory: phoneMemory(memory) } : {}),
       ...(waiting.length ? { workWaiting: waiting.map(entry => ({ ...entry, title: scrub(entry.title, 120) || 'Untitled' })) } : {}),
       models, agents, flows: [], commands: [],
-      capabilities: { ...CAPABILITIES, delete: this.#ports.readyRuntimes().some(id => this.#ports.canDelete?.(id) === true), chooseModel: models.length > 0, chooseAgent: agents.length > 1 },
+      ...(startDefaults && Object.keys(startDefaults).length ? { startDefaults } : {}),
+      capabilities: { ...CAPABILITIES, choosePermissions: this.#ports.setOption !== undefined && this.#ports.liveOptions !== undefined, delete: this.#ports.readyRuntimes().some(id => this.#ports.canDelete?.(id) === true), chooseModel: models.length > 0, chooseAgent: agents.length > 1 },
       threads: [],
     }
   }
@@ -378,14 +593,23 @@ export class PhoneWork {
     const now = this.#ports.now()
     const decided = [...this.#decided.values()]
       .filter(one => one.session === key && now - one.at < DECISION_TTL)
-      .slice(-SHOW_DECISIONS).map(one => one.turn)
-      .filter(turn => !live.pending.some(approval => String(approval.id) === turn.id))
+      .slice(-SHOW_DECISIONS)
+      .filter(one => !live.pending.some(approval => String(approval.id) === one.turn.id))
+      .map(one => ({ turn: one.turn, ...(one.turnId !== undefined ? { turnId: one.turnId } : {}) }))
     const control = await this.#ports.chatControl?.(key, read.cwd)
     this.#target(params.id, true)
+    // Only what the desk already holds: reading a conversation never opens it, and an archived one is not offered.
+    const options = this.#ports.setOption && !summary?.archived && !this.#ports.leadHolds?.(runtime, session) ? this.#ports.options?.(runtime, session) ?? read.options ?? null : null
+    const permissions = options ? phoneSessionPermissions(options) : []
+    // The model the session runs on, as its own list names it: a fact for the conversation's header. A phone cannot
+    // change it, so it is read whatever the phone may set, and left out when the desk holds no list for the session.
+    const model = phoneSessionModel(this.#ports.options?.(runtime, session) ?? read.options ?? null)
     return buildThread({
       ...(control ? { leadControl: control } : {}),
+      ...(permissions.length ? { permissions } : {}),
+      ...(model ? { model } : {}),
       id: key, session: read, running: live.running, pending: live.pending,
-      project: summary?.repo ? folderName(summary.repo.root) : null, title: summary?.title, decided,
+      project: summary?.repo ? folderName(summary.repo.root) : null, title: summary?.title, opening: summary?.preview, decided,
     }, this.#context(runtime))
   }
 
@@ -414,17 +638,24 @@ export class PhoneWork {
       if (matches.length > 1) return refuse('More than one project has that name. Start it on the desk.')
       cwd = matches[0]!
     }
-    return this.startInProject(params, cwd)
+    // A phone start is always cautious: nothing that widens what the agent may do the most rides in on a saved
+    // default or the agent's own recommendation; the person chooses that at the desk.
+    return this.startInProject({ ...params, cautious: true }, cwd)
   }
 
   /** Host-owned exact project root. `input` is a host-only envelope override, never phone params. Without `agent` it starts on the default runtime. */
-  async startInProject(params: { text: string; agent?: string; cautious?: boolean } & PhoneStartChoices, cwd?: string, admit?: (id?: string) => Promise<void>, effectStarted?: () => void, admitCwd?: DispatchAdmission<string>, input?: readonly UserContent[], firstMessageStarted?: () => void): Promise<HostResult<'workspace/session/start'>> {
+  async startInProject(params: { text: string; agent?: string; cautious?: boolean } & PhoneStartChoices, cwd?: string, admit?: (id: string | undefined, runtime: RuntimeId) => Promise<void>, effectStarted?: () => void, admitCwd?: DispatchAdmission<string>, input?: readonly UserContent[], firstMessageStarted?: () => void): Promise<HostResult<'workspace/session/start'>> {
     const preferred = this.#ports.defaultRuntime()
     const runtime = params.agent === undefined ? preferred : this.#agents(preferred).find(one => String(one) === params.agent) ?? null
     if (runtime === null && params.agent !== undefined) return { id: '', problem: 'That agent is not available on this desk. Refresh and try again.' }
     if (runtime === null) return refuse('No agent is available to start a session.')
+    // Permission picks are offered for the default agent only (`startDefaults`); another agent's controls are its own.
+    if (params.permissions !== undefined && Object.keys(params.permissions).length && runtime !== preferred) {
+      return { id: '', problem: 'Permission choices are only for the default agent. Start on it, or choose on the desk.' }
+    }
     return guarded(async () => {
-      const choices: PhoneStartChoices = { ...(params.model !== undefined ? { model: params.model } : {}), ...(params.effort !== undefined ? { effort: params.effort } : {}) }
+      const choices: PhoneStartChoices = { ...(params.model !== undefined ? { model: params.model } : {}), ...(params.effort !== undefined ? { effort: params.effort } : {}),
+        ...(params.permissions !== undefined && Object.keys(params.permissions).length ? { permissions: params.permissions } : {}) }
       let values: Readonly<Record<string, OptionValue>>
       try {
         if (choices.model !== undefined && !modelChoices(await this.#ports.models(runtime)).some(model => model.id === choices.model)) {
@@ -433,15 +664,15 @@ export class PhoneWork {
         values = await this.#ports.newSessionValues(runtime, cwd, choices, params.cautious === true)
       }
       catch (error) {
-        if (choices.model !== undefined || choices.effort !== undefined) return { id: '', problem: scrub(error instanceof Error ? error.message : '', 200) || 'Those model choices are no longer available.' }
+        if (choices.model !== undefined || choices.effort !== undefined || choices.permissions !== undefined) return { id: '', problem: scrub(error instanceof Error ? error.message : '', 200) || 'Those choices are no longer available.' }
         throw error
       }
-      await admit?.()
+      await admit?.(undefined, runtime)
       const session = await this.#ports.create({ runtime, options: { ...(cwd ? { cwd } : {}), ...(Object.keys(values).length ? { options: values } : {}) } }, effectStarted)
       const id = `${runtime}:${session.id}`
       let started = false
       try {
-        await admit?.(id)
+        await admit?.(id, runtime)
         await this.#ports.send({ runtime, sessionId: session.id, input: input ?? [{ type: 'text', text: params.text }] }, admitCwd, () => { started = true; firstMessageStarted?.() })
       }
       catch {
@@ -460,6 +691,34 @@ export class PhoneWork {
     return result.sent ? {} : { queued: true }
   }
 
+  /**
+   * Sets one of a session's permission controls for a phone, through the desk's own option change, and only ever
+   * toward more careful (`phonePermissionValues`): a control the adapter ranks, a value at or before the current one, never
+   * a risky, disabled or planning one, nothing that asks a confirmation, and nothing on a conversation the Lead holds.
+   * Everything else is decided at the desk.
+   */
+  async sessionOption(params: HostParams<'workspace/session/option'>): Promise<HostResult<'workspace/session/option'>> {
+    const { runtime, session } = this.#target(params.id)
+    const read = this.#ports.liveOptions, set = this.#ports.setOption
+    if (!read || !set) return refuse('Change this session’s permissions on the desk.')
+    const held = (): void => { if (this.#ports.leadHolds?.(runtime, session)) refuse('The Lead is managing this conversation. Take it over on the desk to change its permissions.') }
+    held()
+    return guarded(async () => {
+      const options = await read(runtime, session)
+      this.#target(params.id)
+      held()
+      const option = options.find(one => one.id === params.optionId)
+      if (!option || option.type !== 'select' || option.category !== '_permissions') return refuse('That setting cannot be changed from a phone.')
+      if (option.disabled) return refuse(scrub(option.disabled, 200) || 'That setting cannot be changed right now.')
+      if (params.value === option.currentValue) return {}
+      const pickable = phonePermissionValues(options, option)
+      if (!pickable) return refuse('This setting can only be changed on the desk.')
+      if (!pickable.includes(params.value)) return refuse('From a phone, a session can only be made more careful. Choose this on the desk.')
+      await set({ runtime, sessionId: session, optionId: option.id, value: params.value })
+      return {}
+    })
+  }
+
   async stop(params: HostParams<'workspace/stop'>, admit?: () => Promise<void>, effectStarted?: () => void, admitCwd?: DispatchAdmission<string>): Promise<HostResult<'workspace/stop'>> {
     const { runtime, session } = this.#target(params.id)
     let cancelledRecovery = false
@@ -476,10 +735,31 @@ export class PhoneWork {
 
   /**
    * Answers one approval for a phone. "Once" picks the approval's plain allow, "session" its option scoped to the
-   * session and nothing wider, and a deny its deny. What cannot be read on a phone, and what only the desk can
-   * answer, is refused rather than guessed.
+   * session and nothing wider (never a lasting rule), and a deny its deny. What cannot be read on a phone, and what
+   * only the desk can answer, is refused rather than guessed.
    */
-  async approvalDecide(params: { id: string; session: string; allow: boolean; scope?: 'once' | 'session' }): Promise<Record<string, never>> {
+  /**
+   * How careful an answer to this request must be, for a push about it: `low` only when the phone's own card for it
+   * would offer Allow once with no warning mark (`assessApproval`: not high risk, read whole, an Allow once to press)
+   * and the request reads rather than runs the project's checks (`answerableAsLowRisk`).
+   * Anything else, or a session this desk cannot read, is `high`, and the notification only opens the card.
+   */
+  pushRisk(runtime: string, session: string, approval: Approval): 'low' | 'high' {
+    try {
+      const id = runtimeId(runtime)
+      const assessed = assessApproval(approval, this.#ports.live(id, makeSessionId(session)).cwd, this.#context(id))
+      return assessed && answerableAsLowRisk(assessed) ? 'low' : 'high'
+    } catch {
+      return 'high'
+    }
+  }
+
+  /**
+   * `notice`: the id of the push whose notification the person answered on. The desk then takes the answer only for
+   * the request that push was about, and an allow only once and only while the request still reads low risk; anything
+   * else is refused with `NOTICE_REFUSAL`, so the person answers in the app. A desk restarted since the push knows none.
+   */
+  async approvalDecide(params: { id: string; session: string; allow: boolean; scope?: 'once' | 'session'; notice?: string }): Promise<Record<string, never>> {
     const { runtime, session, key } = this.#target(params.session)
     const held = this.#ports.live(runtime, session)
     const counts = new Map<string, number>()
@@ -494,10 +774,20 @@ export class PhoneWork {
     if (candidates.length !== 1 || held.pending.filter(one => one.id === approval.id).length !== 1) {
       return refuse('That request is ambiguous. Answer it on the desk.')
     }
+    if (params.notice !== undefined) {
+      // The desk checks the request itself: the push must have been about exactly this one, in this session.
+      let about: ReturnType<NonNullable<PhoneWorkPorts['noticeRequest']>> = null
+      try { about = this.#ports.noticeRequest?.(params.notice) ?? null } catch { about = null }
+      if (!about || about.runtime !== String(runtime) || about.sessionId !== String(session) || about.approvalId !== String(approval.id)) return refuse(NOTICE_REFUSAL)
+    }
     const assessed = assessApproval(approval, held.cwd, this.#context(runtime))
     if (!assessed) return refuse('The agent asked a question. Answer it on the desk.')
     const scope = params.scope ?? 'once'
+    // The wire refuses any other scope; one that reaches here anyway is never read as Allow once.
+    if (scope !== 'once' && scope !== 'session') return refuse('A phone can allow once or for this session only.')
     if (scope === 'session' && !params.allow) return refuse('Only an allow can last for the session.')
+    // An allow from a notification is once, and only for what reads low risk now, by the reading its push was sent by.
+    if (params.notice !== undefined && params.allow && (scope !== 'once' || !answerableAsLowRisk(assessed))) return refuse(NOTICE_REFUSAL)
 
     let option, state: PhoneApprovalState
     if (!params.allow) {
@@ -518,8 +808,13 @@ export class PhoneWork {
       }
     }
 
-    await guarded(() => this.#ports.respond({ runtime, sessionId: session, approvalId: approval.id, decision: { type: 'option', optionId: option.id } }))
-    this.#remember(key, { ...assessed.turn, state })
+    // The phone's own answer goes through the desk's door like any other; it is recorded here as what the phone chose,
+    // never as answered elsewhere.
+    const own = `${key}\u0000${String(approval.id)}`
+    this.#answering.add(own)
+    try { await guarded(() => this.#ports.respond({ runtime, sessionId: session, approvalId: approval.id, decision: { type: 'option', optionId: option.id } })) }
+    finally { this.#answering.delete(own) }
+    this.#remember(key, { ...assessed.turn, state, decidedAt: this.#ports.now() }, approval.turnId === undefined ? undefined : String(approval.turnId))
     return {}
   }
 
@@ -531,10 +826,22 @@ export class PhoneWork {
     return {}
   }
 
-  #remember(session: string, turn: PhoneApprovalTurn): void {
+  /**
+   * An approval of one of the person's own sessions was answered on the desk (the window, the Lead, anything but this
+   * phone's own answer). The thread keeps it as answered, with no word of which way: the step under it says what ran.
+   * Without this the card a phone had open simply left, and nothing said the question had been dealt with.
+   */
+  answeredElsewhere(runtime: RuntimeId, session: SessionId, approval: Approval): void {
+    const key = `${runtime}:${session}`
+    if (this.#answering.has(`${key}\u0000${String(approval.id)}`) || !this.#ports.isOwn(runtime, session, true)) return
+    const assessed = assessApproval(approval, this.#ports.live(runtime, session).cwd, this.#context(runtime), 'answered')
+    if (assessed) this.#remember(key, { ...assessed.turn, decidedAt: this.#ports.now() }, approval.turnId === undefined ? undefined : String(approval.turnId))
+  }
+
+  #remember(session: string, turn: PhoneApprovalTurn, turnId?: string): void {
     const id = `${session}\u0000${turn.id}`
     this.#decided.delete(id)
-    this.#decided.set(id, { turn, session, at: this.#ports.now() })
+    this.#decided.set(id, { turn, ...(turnId !== undefined ? { turnId } : {}), session, at: this.#ports.now() })
     while (this.#decided.size > REMEMBER_DECISIONS) this.#decided.delete(this.#decided.keys().next().value!)
   }
 }

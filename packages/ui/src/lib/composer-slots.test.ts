@@ -14,8 +14,25 @@ it('projects planning into a valid acting permission summary without changing th
   const slots = optionsBySlot([option])
   expect(summarise(slots.permissions)).toBe('Manual')
   expect(summarise(slots.mode)).toBe('Plan')
+  // Each half is headed by what it is, not by the agent's one word for both.
+  expect(slots.permissions[0]?.label).toBe('Permissions')
+  expect(slots.mode[0]?.label).toBe('Collaboration mode')
   expect(option.currentValue).toBe('planning')
+  expect(option.label).toBe('Mode')
   expect(option.choices).toHaveLength(2)
+})
+
+it('keeps the permission levels\' note with Permissions, and says what Act and Plan mean on their own rows', () => {
+  const note = 'Manual asks before edits and commands that change things.'
+  const option: ConfigOption = { id: 'mode', label: 'Mode', type: 'select', category: '_permissions', currentValue: 'auto',
+    collaboration: { planValue: 'plan', actValue: 'auto' }, notes: [note],
+    choices: [{ value: 'default', label: 'Manual' }, { value: 'auto', label: 'Auto', description: 'A safety check approves routine actions.' }, { value: 'plan', label: 'Plan', description: 'Plans.' }],
+  }
+  const slots = optionsBySlot([option])
+  expect(slots.permissions[0]?.notes).toEqual([note])
+  expect(slots.mode[0]?.notes).toBeUndefined()
+  const modes = slots.mode[0]?.type === 'select' ? slots.mode[0].choices : []
+  expect(modes.map(choice => [choice.label, choice.description])).toEqual([['Act', mapping.ACT_MEANS], ['Plan', mapping.PLAN_MEANS]])
 })
 
 describe('composer option slots', () => {

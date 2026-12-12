@@ -109,7 +109,7 @@ export const RunView = ({ home, model, execution, stepsInput, attemptsRead, face
   const endActions = (primary = false) => header.end ? <>
     {header.end.kind === 'complete' && onWrap && <Button size="sm" variant={primary ? "default" : "outline"} onClick={onWrap}>Wrap</Button>}
     {header.interruptedCheck !== null && onReviewCheck ? <Button size="sm" variant={primary ? "default" : "outline"} onClick={onReviewCheck}>Review and run again…</Button>
-      : header.end.kind !== 'complete' && onRunAgain ? <Button size="sm" variant={primary ? "default" : "outline"} onClick={onRunAgain}>Run again…</Button> : null}
+      : onRunAgain ? <Button size="sm" variant={primary && header.end.kind !== 'complete' ? "default" : "outline"} onClick={onRunAgain}>Run again…</Button> : null}
     {header.end.kind === 'unrouted' && onBoard && <Button size="sm" variant="outline" onClick={onBoard}>Board</Button>}
   </> : null
   const needActions = header.end ? endActions(true) : waiting ? <Button onClick={() => onSelect(waiting.id)}>Answer…</Button>

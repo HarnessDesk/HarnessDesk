@@ -207,51 +207,21 @@ CI; `pnpm verify` remains the full gate.
 pnpm verify
 ```
 
-It validates the lockfile with `pnpm install --frozen-lockfile`, runs the build,
-every test suite (Node packages, gate scripts, UI and desktop) with the Node
-packages' tests in the groups `script/node-tests.mjs` declares — the Node
-end-to-end group (flow-host-evidence, intake, the command line's end-to-end
-files and the Lead journal's disk-rotation file) and the Lead end-to-end group at a wider per-file timeout than the rest
-(Node 22 caps `--test-timeout` per file, cumulatively, where these legitimately
-run long), the host-retention test file in an invocation of its own (its heap
-and CPU workload runs without competing server fixtures), the Lead group
-(supervisor, service, client, assembly child and host repair) on its runtime,
-and the plugin-confinement file on the same runtime —
-the Swift simulator tests (macOS with Xcode 27; otherwise skipped),
-the UI typecheck,
-the layering rule, the half-applied-fixes check, the tracked-secrets scan, the reachable-methods check, the data-boundaries check, the
-third-party notices check, the design-system gates, the UI-system architecture gate, interface drift, the
-command-line reference check, the recorded-claims link, the doc-paths check, the gate-against-CI check below,
-the Codex protocol drift check, and a check that this paragraph and
-CONTRIBUTING.md name every step the gate runs.
-
-CI deliberately excludes the Codex protocol drift check, which needs a real
-`codex` binary the runner lacks. The local gate and CI are held to the same
-commands by `script/check-verify-drift.mjs`, which also checks the tier trigger
-and proof wiring: every other command `pnpm verify`
-runs must also be in the workflow, and the one exception is recorded, with its
-reason, in that script's `NOT_IN_CI`. Run it **unpiped**: `pnpm verify | tail`
-reports the exit status of `tail`, which has hidden a red run before now.
+Run the full local gate on Node 26. Swift simulator tests require Xcode 27,
+and Mac Control tests require Swift 6 on macOS. See
+[the gate in CONTRIBUTING.md](CONTRIBUTING.md#the-gate) for coverage and CI
+selection. Run `pnpm verify` directly to read its exit status.
 
 Reviewed changes land on `development`, whose pushes run core CI; its nightly
 full run and full-tier release PR into `main` guard a merge commit that starts
 a release.
 
-Pull requests targeting `development` use scoped CI only for allowlisted docs,
-test files and local component/panel changes with a complete affected selection.
-Every selected browser spec runs; the local four-shard sampling budget cannot
-authorize landing. Unknown paths, missing/stale selection evidence, shared UI,
-host, permissions, protocol, persistence, lifecycle, build and CI inputs start
-full CI immediately (`planCIChange` in `script/ci-changes.mjs`). Core checks —
-build, typecheck, Node tests and end-to-end, UI tests and gates — remain in every
-tier. Full CI retains every browser spec and native smoke, and also runs for
-`main`, release and `batch/` PRs, `full-ci` PRs, manual and nightly dispatches.
-The full-ci label triggers PR CI directly; other labels skip under separate names.
-Local `check:push` and development pushes retain their bounded selections.
-Required check names stay fixed. `script/land-safe.mjs` accepts completed scoped
-or full proof only from the same check suite as selection and required checks;
-bounded proof is refused, and releases still require full proof.
-See CONTRIBUTING.md for local selection and its limits.
+Only `development` accepts scoped CI with complete affected coverage.
+`planCIChange` in `script/ci-changes.mjs` sends shared, unclassified or unproven
+changes to full CI. Required check names stay fixed. `script/land-safe.mjs`
+and the app's `pr_merge` require the tier marker, selection and required checks
+from the same check suite on the reviewed head. Bounded runs cannot authorize
+landing. Use `docs/release.md` for the release procedure.
 
 ## Account, publication, Lead and phone boundaries
 

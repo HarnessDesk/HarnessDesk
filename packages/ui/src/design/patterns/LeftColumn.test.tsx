@@ -216,6 +216,25 @@ test('Team fold controls use the project visibility rule without changing label 
 })
 
 
+test('a state mark explains itself on hover while its accessible name stays the word', () => {
+  mount(<LeftColumnRow label="Writer" trailing={{ kind: 'mark', label: 'Needs you', title: 'Needs you: waiting for your answer.', icon: <span /> }} />)
+  const mark = container.querySelector('[data-left-mark]')!
+  expect(mark.getAttribute('aria-label')).toBe('Needs you')
+  expect(mark.getAttribute('title')).toBe('Needs you: waiting for your answer.')
+  // Pointing at the row hides the mark behind its ⋯ button, so the row's own hover says it too (round 19).
+  expect(button('Writer').title).toBe('Writer\nNeeds you: waiting for your answer.')
+})
+
+test('a mark that already names its row is not preceded by the name again', () => {
+  mount(<LeftColumnRow label="checkout.ts" trailing={{ kind: 'mark', label: 'M', title: 'checkout.ts: modified', icon: <span /> }} />)
+  expect(button('checkout.ts').title).toBe('checkout.ts: modified')
+})
+
+test('a row with no state mark, or only a count, keeps its own hover', () => {
+  mount(<LeftColumnRow label="Writer" title="Writer · storefront" trailing={{ kind: 'count', value: 3, label: '3 agents' }} />)
+  expect(button('Writer').title).toBe('Writer · storefront')
+})
+
 test('a card prefix shares the full-width label slot while its text keeps intrinsic space', () => {
   mount(<LeftColumnRow label="Writer" trailing={{ kind: 'mark', label: 'Working', icon: <span />, prefix: '#12345' }} />)
   const label = button('Writer').querySelector('[data-slot="sidebar-menu-label"]')!
@@ -228,4 +247,42 @@ test('the seat owns an inset slot directly above its hairline', () => {
   const notice = container.querySelector('[data-left-seat-above]')!
   expect(notice.querySelector('[data-sign-in-notice]')).not.toBeNull()
   expect(notice.nextElementSibling?.getAttribute('data-rule')).toBe('top')
+})
+
+test('a badge is a word on the label line, after the name, the fold and any prefix, never a second line or the trailing slot', () => {
+  mount(<LeftColumnGroup label="Projects">
+    <LeftColumnRow project label="Storefront" expanded badge={<span>2 repos</span>} />
+    <LeftColumnRow label="Plain row" badge={<span>3 repos</span>} />
+    <LeftColumnRow label="Prefixed row" badge={<span>4 repos</span>} trailing={{ kind: 'mark', icon: <span>!</span>, label: 'Held', prefix: 'M' }} />
+    <LeftColumnRow label="No badge" />
+  </LeftColumnGroup>)
+  const rows = [...container.querySelectorAll<HTMLElement>('[data-left-row]')]
+  expect(rows).toHaveLength(4)
+  for (const [index, words] of ['2 repos', '3 repos', '4 repos'].entries()) {
+    const line = rows[index]!.querySelector('[data-slot="sidebar-menu-label"]')!
+    expect(line.textContent).toContain(words)
+    expect(rows[index]!.querySelector('[data-left-trailing]')!.textContent).not.toContain(words)
+    expect(rows[index]!.hasAttribute('data-left-badged')).toBe(true)
+  }
+  expect(rows[3]!.hasAttribute('data-left-badged')).toBe(false)
+  expect(rows[3]!.querySelector(`.${styles.badge}`)).toBeNull()
+  // The accessible name is still the row's own label; the badge is what the row says besides, so it describes it.
+  const described = button('Storefront').getAttribute('aria-describedby')!
+  expect(container.querySelector(`[id="${described}"]`)?.textContent).toBe('2 repos')
+  expect(button('No badge').hasAttribute('aria-describedby')).toBe(false)
+  expect(rows[0]!.querySelectorAll('[data-slot="sidebar-menu-label"]')).toHaveLength(1)
+  // The fold still follows the name directly; the badge follows the fold.
+  const name = rows[0]!.querySelector('[data-left-fold-name]')!, fold = rows[0]!.querySelector('[data-slot="disclosure-chevron"]')!
+  expect(name.nextElementSibling).toBe(fold)
+  expect(fold.compareDocumentPosition(rows[0]!.querySelector(`.${styles.badge}`)!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  // After a labelEnd prefix, never before it.
+  const prefix = rows[2]!.querySelector('[data-left-mark-prefix]')!, badge = rows[2]!.querySelector(`.${styles.badge}`)!
+  expect(prefix.compareDocumentPosition(badge) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(sheet).toMatch(/\.badge\s*\{[^}]*flex: none;[^}]*margin-inline-start: var\(--hd-space-1\);/)
+})
+
+test('the Settings gear is named Settings and its hover gives the shortcut', () => {
+  mount(<LeftColumnSeat menu={<button>Seat</button>} settingsOpen={false} onSettings={() => {}} />)
+  const gear = container.querySelector('[aria-label="Settings"]')!
+  expect(gear.getAttribute('title')).toBe('Settings (⌘,)')
 })

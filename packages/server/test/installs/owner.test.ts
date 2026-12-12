@@ -12,12 +12,158 @@ import { InstallService } from '../../src/installs/service.js'
 import { FakeRuntime } from '../fixtures/fake-runtime.js'
 
 const id = 'fixture-reused' as RuntimeId
+for (const operation of ['describe', 'launch'] as const) {
+  test(`a held ${operation} scan follows a registry release changed under the same owner`, async t => {
+    const dir = await mkdtemp(join(tmpdir(), 'hd-install-release-'))
+    const store = new AgentRegistryStore(join(dir, 'agents.json'))
+    const id = 'codebuddy-code'
+    const retired = join(dir, 'acp-agents', id, '1.0.0', 'old-binary')
+    const provenance = (version: string) => ({ id, version })
+    store.add({ id, name: 'Fixture', command: retired, args: ['--acp'], cwd: dir, registry: provenance('1.0.0') })
+    const started = deferred()
+    const finish = deferred()
+    const config = store.configs()[0]!
+    const owner = {}
+    const service = new InstallService({ stateDir: dir, store, locate: {
+      home: dir, env: { PATH: '' }, exists: path => path === retired, realpath: path => path,
+      probe: async () => { started.resolve(null); await finish.promise; return '1.0.0' },
+    } })
+    service.register(id, owner)
+    t.after(async () => { finish.resolve(null); await rm(dir, { recursive: true, force: true }) })
+    const pending = operation === 'describe' ? service.describe(config, undefined, owner) : service.launchFor(config, 'start', owner)
+    await started.promise
+    const next = { command: 'npx', args: ['-y', 'fixture@2.0.0', '--acp'], version: '2.0.0' }
+    store.patch(id, { command: next.command, args: next.args, cwd: undefined, registry: provenance(next.version) })
+    assert.deepEqual(await service.launchFor(config, 'recheck', owner), next)
+    const latest = await service.describe(config, undefined, owner)
+    assert.equal(latest?.chosen, null)
+    assert.equal(latest?.fallback?.version, '2.0.0')
+    finish.resolve(null)
+    const settled = await pending
+    if (operation === 'launch') assert.deepEqual(settled, next)
+    else assert.ok(settled && 'fallback' in settled && settled.fallback?.version === '2.0.0' && settled.chosen === null)
+    assert.deepEqual(service.last(id)?.fallback, latest?.fallback)
+    assert.equal(service.last(id)?.chosen, null)
+  })
+}
 const empty = { chosen: null, copies: [] }
 const deferred = () => {
   let resolve!: (value: string | null) => void
   const promise = new Promise<string | null>((done) => { resolve = done })
   return { promise, resolve }
 }
+
+for (const change of ['pin', 'installed version'] as const) {
+  test(`a managed bridge recheck keeps the active scan for a changed ${change}`, async (t) => {
+    const dir = await mkdtemp(join(tmpdir(), 'hd-bridge-pin-'))
+    const store = new AgentRegistryStore(join(dir, 'agents.json'))
+    const runtime = new FakeRuntime({ id: 'pi-acp' as RuntimeId })
+    const runtimeId = runtime.info.id
+    const agents = new AgentDirectory({ store, build: () => runtime, usageFor: () => null, which: async () => null })
+    const first = '/fixture/first/pi', second = '/fixture/second/pi'
+    const row = (version: string) => ({ args: ['-y', `pi-acp@${version}`], registry: { id: 'pi-acp', version } })
+    store.add({ id: runtimeId, name: 'Fixture', command: 'npx', ...row('1.0.0') })
+    const config = store.configs()[0]!
+    const entered = deferred(), release = deferred()
+    let held = false, newerSecondCopy = false
+    const installs = new InstallService({ stateDir: dir, store, locate: {
+      home: dir, env: { PATH: '/fixture/first:/fixture/second' }, exists: path => path === first || path === second,
+      realpath: path => path, probe: async path => {
+        if (held) { entered.resolve(null); await release.promise }
+        return path === first ? '2.0.0' : newerSecondCopy ? '3.0.0' : '1.0.0'
+      },
+    } })
+    const host = new Host({ logger: new Logger('test', { level: 'error', console: false }), state: new StateStore(join(dir, 'state.json')), agents, installs, catalogRefreshMs: 0 })
+    t.after(async () => { release.resolve(null); await host.dispose(); await rm(dir, { recursive: true, force: true }) })
+    host.register(runtime)
+    assert.equal((await host.call('runtime/installs', { runtime: runtimeId })).chosen?.path, first)
+    store.patch(runtimeId, row('2.0.0'))
+    held = true
+    newerSecondCopy = change === 'installed version'
+    const selection = change === 'pin' ? host.call('runtime/installs/use', { runtime: runtimeId, path: second }) : host.call('runtime/installs', { runtime: runtimeId })
+    await entered.promise
+    assert.deepEqual(await installs.launchFor(config, 'recheck', runtime), { command: 'npx', args: ['-y', 'pi-acp@2.0.0'], version: '2.0.0' })
+    release.resolve(null)
+    const selected = await selection
+    assert.equal(selected.chosen?.path, second)
+    assert.equal(selected.chosen?.standing, change === 'pin' ? 'pinned' : 'chosen')
+    assert.equal(selected.fallback?.version, '2.0.0')
+    assert.deepEqual(installs.last(runtimeId), selected)
+  })
+}
+
+for (const row of ['first managed', 'cached deferred'] as const) {
+  for (const firstToFinish of ['old', 'new'] as const) {
+    test(`a pin wins overlapping descriptions of a ${row} registration when the ${firstToFinish} lookup finishes first`, async (t) => {
+      const dir = await mkdtemp(join(tmpdir(), 'hd-install-pin-race-'))
+      const store = new AgentRegistryStore(join(dir, 'agents.json'))
+      const runtime = new FakeRuntime({ id })
+      const agents = new AgentDirectory({ store, build: () => runtime, usageFor: () => null, which: async () => null })
+      const newest = '/fixture/new/codebuddy'
+      const pinned = '/fixture/pin/codebuddy'
+      const deferredRow = row === 'cached deferred'
+      store.add({ id, name: 'Fixture', agent: 'codebuddy-code', command: deferredRow ? newest : 'npx',
+        registry: { id: 'codebuddy-code', version: '1.0.0', ...(deferredRow ? { deferred: true } : {}) } })
+      const arrived = [deferred(), deferred()]
+      const answers = [deferred(), deferred()]
+      let hold = false, requests = 0
+      const installs = new InstallService({ stateDir: dir, store, locate: {
+        home: dir, env: { PATH: '/fixture/new:/fixture/pin' }, exists: path => path === newest || path === pinned,
+        realpath: path => path, probe: async path => path === newest ? '2.0.0' : '1.0.0',
+      }, registryVersion: async () => {
+        if (!hold) return '1.0.0'
+        const index = requests++
+        arrived[index]!.resolve(null)
+        return answers[index]!.promise
+      } })
+      const host = new Host({ logger: new Logger('test', { level: 'error', console: false }), state: new StateStore(join(dir, 'state.json')), agents, installs, catalogRefreshMs: 0 })
+      t.after(async () => { for (const gate of answers) gate.resolve(null); await host.dispose(); await rm(dir, { recursive: true, force: true }) })
+      host.register(runtime)
+      if (deferredRow) assert.equal((await host.call('runtime/installs', { runtime: id })).chosen?.path, newest)
+      hold = true
+      const before = host.call('runtime/installs', { runtime: id })
+      await arrived[0]!.promise
+      const after = host.call('runtime/installs/use', { runtime: id, path: pinned })
+      await arrived[1]!.promise
+      const first = firstToFinish === 'old' ? 0 : 1
+      answers[first]!.resolve(first === 0 ? '2.0.0' : '3.0.0')
+      await new Promise(resolve => setImmediate(resolve))
+      answers[1 - first]!.resolve(first === 0 ? '3.0.0' : '2.0.0')
+      const [oldReply, pinReply] = await Promise.all([before, after])
+      assert.equal(pinReply.chosen?.path, pinned)
+      assert.equal(pinReply.chosen?.standing, 'pinned')
+      assert.deepEqual(pinReply.registryUpdate, { version: '3.0.0' })
+      assert.deepEqual(installs.last(id), pinReply)
+      assert.deepEqual(oldReply, pinReply)
+    })
+  }
+}
+
+test('an earlier launch waiting on preflight returns and describes the newly pinned executable', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'hd-install-pinned-launch-'))
+  const store = new AgentRegistryStore(join(dir, 'agents.json'))
+  store.add({ id, name: 'Fixture', agent: 'openclaw', command: 'openclaw' })
+  const original = '/fixture/new/openclaw', pinned = '/fixture/pin/openclaw'
+  const entered = deferred(), finish = deferred()
+  const installs = new InstallService({ stateDir: dir, store, locate: {
+    home: dir, env: { PATH: '/fixture/new:/fixture/pin' }, exists: path => path === original || path === pinned,
+    realpath: path => path, probe: async path => path === original ? '2026.10.1' : '2026.9.1',
+  }, check: async spec => {
+    if (spec.command === original) { entered.resolve(null); await finish.promise }
+    return { ok: true, output: '' }
+  } })
+  const owner = {}, config = store.configs()[0]!
+  installs.register(id, owner)
+  t.after(async () => { finish.resolve(null); await rm(dir, { recursive: true, force: true }) })
+  const pending = installs.launchFor(config, 'start', owner)
+  await entered.promise
+  installs.pin(id, pinned)
+  assert.equal((await installs.describe(config, undefined, owner))?.chosen?.path, pinned)
+  finish.resolve(null)
+  const launch = await pending
+  assert.equal(launch && 'command' in launch ? launch.command : null, pinned)
+  assert.equal(installs.last(id)?.chosen?.standing, 'pinned')
+})
 
 for (const oldFinishesFirst of [true, false]) {
   test(`install metadata follows its registration when old work finishes ${oldFinishesFirst ? 'first' : 'last'}`, async (t) => {

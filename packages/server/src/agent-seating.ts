@@ -3,6 +3,7 @@ import {
   narrower,
   permissionOfCeiling,
   type AgentDefinition,
+  type AgentEntry,
   type AgentId,
   type CeilingLevel,
   type ConfigOption,
@@ -649,7 +650,7 @@ export const candidateOf = (one: PassedOver, words: SeatWords): SeatCandidate =>
  * is passed over, so the chooser's list lines up with the candidates by index.
  */
 export const planSeats = (
-  id: AgentId,
+  entry: AgentEntry,
   candidates: readonly FlowSeat[],
   offers: readonly SeatOffer[],
   words: SeatWords,
@@ -661,7 +662,7 @@ export const planSeats = (
   const winner = chosen.seat === null ? null : chosen.passed.length
   const taken = chosen.seat ? offers.find((one) => one.runtime === chosen.seat?.runtime) : undefined
   return {
-    id,
+    ...planSource(entry),
     from,
     winner,
     blocked: null,
@@ -691,9 +692,16 @@ export const planSeats = (
   }
 }
 
+/** A string names an id absent from the roster. An unreadable file still has an entry. */
+const planSource = (entry: AgentEntry | AgentId) => {
+  if (typeof entry === 'string') return { id: entry, identity: null }
+  const { id, path, origin, digest } = entry
+  return { id, identity: { path, origin, digest } }
+}
+
 /** An Agent that cannot be weighed at all, with why. */
-export const blockedPlan = (id: AgentId, why: string, from: SeatPlan['from'] = 'prefer'): SeatPlan => ({
-  id,
+export const blockedPlan = (entry: AgentEntry | AgentId, why: string, from: SeatPlan['from'] = 'prefer'): SeatPlan => ({
+  ...planSource(entry),
   from,
   candidates: [],
   winner: null,

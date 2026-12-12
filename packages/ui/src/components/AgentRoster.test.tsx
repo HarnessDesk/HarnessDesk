@@ -9,9 +9,10 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { runtimeId, type AgentEntry, type RuntimeInfo, type SeatPlan } from '@harnessdesk/protocol'
 
 import { StoreProvider } from '../state/context'
-import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
+import { AppStore, emptySnapshot, type AppSnapshot } from '../state/store'
 import { ShellProvider, type ShellActions } from '../panels/views'
 import { AgentsRosterSection } from './AgentRoster'
+import { AgentsWindow } from './AgentsWindow'
 
 /**
  * The Agents catalogue keeps role purpose, observed seats and ceilings distinct.
@@ -183,6 +184,43 @@ it('heads the page as the roadmap says', () => {
   expect(container.textContent).toContain('Reusable roles for your Teams.')
 })
 
+it('offers Retry for the first roster read and shows origin counts only after the host answers', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  let refuse!: (error: Error) => void
+  let finish!: (agents: AgentEntry[]) => void
+  const list = vi.fn<() => Promise<AgentEntry[]>>()
+    .mockImplementationOnce(() => new Promise((_, reject) => { refuse = reject }))
+    .mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  const nextFrame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+  vi.spyOn(store.transport, 'request').mockImplementation((async method => method === 'agent/list' ? list() : []) as typeof store.transport.request)
+  await act(async () => root.render(<StoreProvider store={store}><TopBarProvider>
+    <DestinationPageScope owner="destination:agents" active><AgentsWindow focus={null} onFocus={() => {}} /></DestinationPageScope>
+  </TopBarProvider></StoreProvider>))
+  expect(container.textContent).toContain('Loading Agents…')
+  expect(container.textContent).not.toContain('None ship with this build')
+  await act(async () => { refuse(new Error('Agent catalogue is unavailable.')); await nextFrame() })
+  expect(container.textContent).toContain('Agent catalogue is unavailable.')
+  expect(container.textContent).not.toContain('None ship with this build')
+  const retry = [...container.querySelectorAll('button')].find(button => button.textContent === 'Retry')!
+  await act(async () => { retry.click(); await nextFrame() })
+  expect(list).toHaveBeenCalledTimes(2)
+  expect(container.textContent).toContain('Loading Agents…')
+  await act(async () => { finish([]); await nextFrame() })
+  expect(container.textContent).toContain('None ship with this build')
+  expect(container.textContent).not.toContain('Agent catalogue is unavailable.')
+})
+
+it('retains Agents from the previous folder without claiming which origins are empty in the open project', () => {
+  mount({ agents: [ROSTER[0]!], agentsProject: '/w/other' })
+  expect(catalogueCard('Storefront reviewer')).toBeTruthy()
+  expect(container.textContent).not.toContain('None ship with this build')
+  expect(container.textContent).toContain('Loading Agents')
+  mount({ agents: [ROSTER[0]!], agentsProject: '/w/other', agentsProblem: 'Project files could not be read.' })
+  expect(catalogueCard('Storefront reviewer')).toBeTruthy()
+  expect(container.textContent).toContain('Project files could not be read.')
+  expect(container.textContent).not.toContain('None ship with this build')
+})
+
 it('lists role sections and disclosed source folders in precedence order', () => {
   mount()
   const headings = [...container.querySelectorAll('section[aria-label]')].map((one) => one.getAttribute('aria-label'))
@@ -195,6 +233,45 @@ it('lists role sections and disclosed source folders in precedence order', () =>
   expect(projectSource.getAttribute('title')).toBe('/w/storefront/.harnessdesk/agents')
   expect(sectionText('Sources: Yours')).toContain('~/.harnessdesk/agents')
   expect(sectionText('Sources: Built in')).toContain('Ships with HarnessDesk')
+})
+
+it('keeps a retained definition readable without its actions until the same ID is read in the new checkout', async () => {
+  const before = agent('reviewer', 'First reviewer', 'project')
+  const after = agent('reviewer', 'Second reviewer', 'project')
+  const startAsAgent = vi.fn()
+  const loadAgents = vi.fn()
+  const readAgentAttachments = vi.fn(async () => null)
+  const readAgentNotes = vi.fn(async () => null)
+  const show = async (entry: AgentEntry, project: string, problem: string | null) => {
+    mount({ agents: [entry], agentsProject: project, agentsProblem: problem },
+      { startAsAgent, loadAgents, readAgentAttachments, readAgentNotes }, { focus: 'reviewer' })
+    await act(async () => {})
+  }
+  await show(before, '/w/first', null)
+  expect(container.textContent).toContain('First reviewer')
+  expect(container.textContent).toContain('Loading Agents')
+  expect(container.textContent).not.toMatch(/Start a conversation|Choose runtime|Customize|Open in editor/)
+  await show(before, '/w/first', 'The checkout is unavailable.')
+  expect(container.textContent).toContain('The checkout is unavailable.')
+  expect(container.textContent).not.toContain('Start a conversation')
+  expect(readAgentAttachments).not.toHaveBeenCalled()
+  expect(readAgentNotes).not.toHaveBeenCalled()
+  await act(async () => [...container.querySelectorAll('button')].find(button => button.textContent === 'Retry')!.click())
+  expect(loadAgents).toHaveBeenCalledOnce()
+  await show(after, '/w/storefront', null)
+  await act(async () => [...container.querySelectorAll('button')].find(button => button.textContent === 'Start a conversation as Second reviewer')!.click())
+  expect(startAsAgent).toHaveBeenCalledWith(after)
+})
+
+it('starts a new project Agent in the open linked checkout when the previous catalogue is visible', async () => {
+  const customizeAgent = vi.fn(async () => { throw new Error('Copy refused') })
+  mount({ workspace: { path: '/w/linked/src', name: 'src', lastOpenedAt: 1, checkoutRoot: '/w/linked',
+    repo: { root: '/w/main', worktree: true } } }, { customizeAgent })
+  const newAgent = container.querySelector<HTMLButtonElement>('button[aria-label="New Agent…"]')!
+  await act(async () => newAgent.click())
+  const copy = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(button => button.textContent === 'Copy and open')!
+  await act(async () => copy.click())
+  expect(customizeAgent).toHaveBeenCalledWith('judge', 'builtin', 'project', '/w/linked')
 })
 
 it('middle-truncates the Yours source path and keeps its full title', async () => {
@@ -345,6 +422,19 @@ it('discloses a shadowed copy under its source with a value and explanatory sent
   expect(row.textContent).toContain('Shadowed by the project copy. This copy is not used.')
   expect(chip?.textContent).toBe('Shadowed')
   expect(chip?.getAttribute('data-tone')).toBe('neutral')
+})
+
+it.each([null, 'Could not load global Agents.'])('shows only applicable sources after leaving a project with a retained catalogue (%s)', async problem => {
+  const project = ROSTER[0]!
+  const scope = { workspace: null, agentsProject: '/w/old', agentsProblem: problem }
+  mount({ ...scope, agents: [project] })
+  expect(container.querySelector('[data-slot="agent-catalogue-sources"]')).toBeNull()
+  mount({ ...scope, agents: [project, ROSTER[1]!] })
+  openSources()
+  expect(catalogueCard('Scout')).toBeTruthy()
+  expect(container.textContent).not.toContain('Shadowed by the project copy')
+  expect(container.textContent).not.toContain('Storefront reviewer')
+  await act(async () => {})
 })
 
 it('lists a file that will not parse, with why', () => {
@@ -529,6 +619,23 @@ const setOrigin = (value: string) => act(() => {
 })
 const catalogueNames = () => [...container.querySelectorAll('[data-slot="agent-card-title"]')].map(node => node.textContent)
 
+it.each([null, 'Project files are unavailable.'])('explains an unmatched filter on cached Agents while the next roster is unavailable (%s)', (agentsProblem) => {
+  mount({ agents: [ROSTER[2]!], agentsProject: null, agentsProblem })
+  expect(container.textContent).not.toContain('previous folder')
+  setSearch('missing')
+  expect(container.textContent).toContain('No matches in the last loaded Agents')
+  expect(container.textContent).not.toContain('Showing Agents')
+  setSearch('')
+  setOrigin('project')
+  expect(container.textContent).toContain('No matches in the last loaded Agents')
+  expect(container.textContent).not.toContain('No Agents in this project')
+})
+
+it.each([null, 'Project files are unavailable.'])('omits source sections without any loaded rows for the new folder (%s)', (agentsProblem) => {
+  mount({ agents: [], agentsProject: '/w/previous', agentsProblem })
+  expect(container.querySelector('[data-slot="agent-catalogue-sources"]')).toBeNull()
+})
+
 it('searches role purpose and observed seat metadata within the chosen source and keeps exact detail identity', () => {
   const onFocus = vi.fn()
   mount({}, {}, { focus: null, onFocus })
@@ -589,4 +696,14 @@ it('points a person who came to add a coding program to Settings › Runtimes', 
   expect(add).toBeDefined()
   act(() => add!.click())
   expect(openRuntimes).toHaveBeenCalledTimes(1)
+})
+
+it('creates a project Agent in the verified folder behind the selected alias', async () => {
+  const workspace = { path: '/w/selected', realPath: '/w/alpha', folderIdentity: 'alpha', name: 'selected', lastOpenedAt: 1 }
+  const customizeAgent = vi.fn(async () => { throw new Error('Copy refused') })
+  mount({ workspace, agentsProject: workspace.path }, { customizeAgent })
+  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="New Agent…"]')!.click())
+  const copy = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(button => button.textContent === 'Copy and open')!
+  await act(async () => copy.click())
+  expect(customizeAgent).toHaveBeenCalledWith('judge', 'builtin', 'project', workspace.realPath)
 })

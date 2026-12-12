@@ -60,7 +60,7 @@ export const Page = ({ width, measure, gutter = 'page', fill = false, scroll = f
 export const PageStack = ({ spacing = 'page', children, ...props }: Omit<HTMLAttributes<HTMLDivElement>, 'className' | 'style'> & {
   readonly spacing?: 'page' | 'compact' | 'caption'
   readonly children: ReactNode
-}) => <div data-slot="page-stack" data-spacing={spacing} {...props} className={`flex min-w-0 flex-col *:my-0 ${spacing === 'compact' ? 'gap-(--hd-space-3)' : spacing === 'caption' ? 'gap-(--hd-space-1-5)' : 'gap-(--hd-space-4)'}`}>{children}</div>
+}) => <div data-slot="page-stack" data-spacing={spacing} {...props} className={`flex min-w-0 flex-col *:my-0 ${spacing === 'compact' ? 'gap-(--hd-space-3)' : spacing === 'caption' ? 'gap-(--hd-space-1-5)' : 'gap-(--hd-page-stack)'}`}>{children}</div>
 
 /**
  * A detail's reading body and its fact column (`--hd-page-aside`) become one column below the large breakpoint.

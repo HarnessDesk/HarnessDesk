@@ -945,13 +945,13 @@ it('keeps command names off the opening card', async () => {
 
 it('cards summarize loaded runtimes and keep their names on hover', async () => {
   await mount(library([entry('alpha', ['reaches', 'unscanned'])]))
-  expect(cards()[0]?.querySelector('[title="First Agent"]')?.textContent).toBe('1 runtime')
+  expect(cards()[0]?.querySelector('[title^="Loaded by First Agent"]')?.textContent).toBe('1 agent')
   expect(cards()[0]?.querySelectorAll('[data-runtime-state]')).toHaveLength(0)
 })
 
 it.each([
-  { states: ['reaches', 'unscanned'] as const, count: '1 runtime', readers: 'Loaded by First Agent' },
-  { states: ['unscanned', 'absent'] as const, count: 'Not read yet', readers: 'Runtime availability has not been read' },
+  { states: ['reaches', 'unscanned'] as const, count: '1 agent', readers: 'Loaded by First Agent' },
+  { states: ['unscanned', 'absent'] as const, count: 'Not read yet', readers: 'No agent’s skill folders have been read yet' },
 ])('describes card scope and runtime availability: $count', async ({ states, count, readers }) => {
   await mount(library([entry('alpha', states, { description: 'A useful skill' })]))
   const description = cards()[0]!.getAttribute('aria-describedby')!.split(' ').map(id => document.getElementById(id)?.textContent).join(' ')
@@ -1524,7 +1524,7 @@ it('a copy an agent has not read back yet says so, and is not filed as a fault',
   )
   // The row a second after an install: it worked, and the last step is the
   // agent's.
-  expect(cards()[0]?.querySelector('[title="First Agent"]')?.textContent).toBe('1 runtime')
+  expect(cards()[0]?.querySelector('[title^="Loaded by First Agent"]')?.textContent).toBe('1 agent')
   // Quietly — the problems filter is for defects, and this is not one, so
   // there is no problem to choose.
   await openFilter()
@@ -1880,7 +1880,7 @@ it('names every loaded runtime in the compact summary hover', async () => {
   const infos = Array.from({ length: 6 }, (_, i) => runtime(`runtime-${i}`, `Runtime ${i + 1}`))
   const loaded = entry('shared', [], { reach: infos.map(info => ({ runtime: info.id, state: 'reaches', basis: 'reported' })) })
   await mount({ ...library([loaded]), runtimes: infos.map(info => info.id) }, undefined, { runtimes: infos })
-  expect(cards()[0]?.querySelector('[title="Runtime 1, Runtime 2, Runtime 3, Runtime 4, Runtime 5, Runtime 6"]')?.textContent).toBe('6 runtimes')
+  expect(cards()[0]?.querySelector('[title^="Loaded by Runtime 1, Runtime 2, Runtime 3, Runtime 4, Runtime 5, Runtime 6"]')?.textContent).toBe('6 agents')
 })
 
 it('uses Banner anatomy for the empty-directory alert and keeps cleanup actionable', async () => {
@@ -2237,7 +2237,7 @@ it('cards have one finding at most, quiet updates and every runtime state', asyn
   expect(card('update').querySelector('[data-card-finding] [data-tone="warning"]')).toBeNull()
   expect(card('update').textContent).toContain('Update available')
   expect(card('plain').textContent).toContain('No description in its frontmatter')
-  expect(card('plain').querySelector('[title="First Agent"]')?.textContent).toBe('1 runtime')
+  expect(card('plain').querySelector('[title^="Loaded by First Agent"]')?.textContent).toBe('1 agent')
   expect(card('plain').textContent).not.toContain('/plain')
   expect(card('plain').querySelectorAll('button')).toHaveLength(0)
   const descriptions = card('plain').getAttribute('aria-describedby')!.split(' ').map(id => document.getElementById(id)!)
@@ -2512,7 +2512,7 @@ it('List view keeps skill names, descriptions and detail navigation', async () =
   expect(cards()).toHaveLength(0)
   const row = [...container.querySelectorAll<HTMLButtonElement>('button')].find(one => one.querySelector('[data-slot="row-title"]')?.textContent === 'alpha')!
   expect(row.textContent).toContain('Review the current changes.')
-  expect(row.textContent).toContain('1 runtime')
+  expect(row.textContent).toContain('1 agent')
   await act(async () => row.click())
   expect(container.querySelector('[data-slot="skill-page"]')).not.toBeNull()
 })

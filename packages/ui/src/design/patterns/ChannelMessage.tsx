@@ -1,3 +1,4 @@
+import { Separator } from '../ui/separator'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 
 import { BrandMark } from '../../components/BrandIcons'
@@ -8,15 +9,13 @@ import { IconTile } from '../ui/icon-tile'
 import { AgentIcon } from '../../components/Icons'
 import { Message, MessageContent, MessageFooter } from '../ui/message'
 import type { Tone } from '../ui/tone'
-import { Chip, CodeText, MetaList, Text } from './Settings'
+import { Chip, CodeText, Dot, MetaList, Text } from './Settings'
 import { TurnItem } from './TurnWork'
 
 /**
- * A channel message uses the transcript's Message and Bubble parts: the
- * current person's own words stand on the right, on the shared muted bubble;
- * everyone else's words stand on the left, unframed in the reading column.
- * The plain runtime glyph identifies its sender; a compact name and separate
- * timestamp sit above the words. Full identity stays available on hover.
+ * The shared Message and Bubble parts align a person's words to the right and
+ * an agent's to the left. A portrait introduces each speaker, with their name,
+ * explicit recipient and time above the words. Hover reveals their full name.
  * Consecutive delivered messages share a header, while each keeps its time.
  * Delivery trouble, retry history and the exact envelope remain inspectable.
  * Long bodies fold only when the rendered content actually overflows.
@@ -25,13 +24,15 @@ import { TurnItem } from './TurnWork'
 export type ChannelState = 'delivered' | 'queued' | 'held' | 'refused' | 'shown'
 
 /** The face column, which every row keeps open so its words start on one line. */
-const FACE = 'grid-cols-[var(--hd-space-8)_minmax(0,1fr)] gap-(--hd-space-3)'
+const FACE = 'grid-cols-[var(--hd-space-10)_minmax(0,1fr)] gap-(--hd-space-2)'
 /** The same column, held open by a row with no face — a board event, a notice. */
-const SPINE = 'mr-3 w-8 flex-none'
+const SPINE = 'mr-2 flex w-10 flex-none justify-center self-stretch'
 
 export type ChannelMessageProps = {
   /** Ownership comes from the actor, never from a display name such as "You". */
   readonly own?: boolean
+  /** The record identifies a specific person who posted. */
+  readonly showOwnName?: boolean
   /** The sender's display name — "You", or the conversation and its agent. */
   readonly from: string
   readonly fromTitle?: string
@@ -53,6 +54,8 @@ export type ChannelMessageProps = {
   /** Who it reached. Absent means the whole board. */
   readonly to?: string
   readonly toTitle?: string
+  /** An unaddressed post is already in the shared room. */
+  readonly roomPost?: boolean
   readonly at: string
   /**
    * Wraps the author's name, for a surface that can say more about who spoke
@@ -143,12 +146,14 @@ const troubleTone = (state: string): Tone => TROUBLE_TONE[state] ?? 'neutral'
 
 export const ChannelMessage = ({
   own = false,
+  showOwnName = false,
   from,
   fromTitle,
   brand,
   face,
   to,
   toTitle,
+  roomPost = false,
   at,
   identify,
   text,
@@ -215,7 +220,7 @@ export const ChannelMessage = ({
     <Text
       role="meta"
       numeric
-      className="whitespace-nowrap opacity-0 select-none group-hover:opacity-100 group-focus-within:opacity-100"
+      className="max-w-full opacity-0 select-none group-hover:opacity-100 group-focus-within:opacity-100"
       title={whisper ?? undefined}
     >
       {at}
@@ -223,12 +228,20 @@ export const ChannelMessage = ({
     </Text>
   )
 
+  const envelopeButton = envelope ? (
+    <Button variant="muted" size="xs" type="button" data-slot="channel-peek"
+      className={`self-start ${peeking ? '' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100'}`}
+      aria-expanded={peeking} onClick={() => setPeeking(on => !on)}>
+      {peeking ? 'Hide envelope' : 'Envelope'}
+    </Button>
+  ) : null
+
   return (
     <TurnItem
-      {...(grouped ? { register: 'light' as const } : {})}
+      register={grouped ? 'light' : 'spacious'}
       /* Grouped, the gutter holds a time rather than a face, and it sits on
          the first line of the words beside it rather than at the row's top. */
-      className={`group grid ${own ? 'grid-cols-[minmax(0,1fr)_var(--hd-space-8)] gap-(--hd-space-3)' : FACE} data-[grouped]:items-baseline`}
+      className={`group grid ${own ? 'grid-cols-[minmax(0,1fr)_var(--hd-space-10)] gap-(--hd-space-2)' : FACE} data-[grouped]:items-baseline`}
       data-channel="message"
       data-own={own ? '' : undefined}
       data-grouped={grouped ? '' : undefined}
@@ -259,13 +272,13 @@ export const ChannelMessage = ({
             gutter. It keeps its own line inside the message column. */}
         {own && grouped ? groupedTime : null}
         {!grouped && (
-          <div data-slot="channel-head" className={`mb-px flex min-w-0 items-baseline gap-1.5 ${own ? 'w-2/3 flex-wrap justify-end' : ''}`}>
-            <div data-slot="channel-sender" className={own ? 'sr-only' : 'flex min-w-0 max-w-1/2 shrink-0 items-baseline gap-1'}>{wrap(<Text role="row" ink="primary" truncate className="block min-w-0" title={fromTitle ?? from} aria-label={fromTitle ?? from}>{from}</Text>)}</div>
+          <div data-slot="channel-head" title={roomPost ? toTitle : undefined} className={`mb-1 flex min-w-0 flex-wrap items-baseline gap-x-1.5 ${own ? 'w-2/3 justify-end' : ''}`}>
+            <div data-slot="channel-sender" className={own && !showOwnName ? 'sr-only' : 'flex min-w-0 max-w-1/2 shrink-0 items-baseline gap-1'}>{wrap(<Text role="row" ink="primary" weight="semibold" truncate className="block min-w-0" title={fromTitle ?? from} aria-label={fromTitle ?? from}>{from}</Text>)}</div>
             {/* `min-w-0`, or `truncate` is decoration: a flex item will not
                 shrink below its content without it, and a recipient list of
                 138 names ran off the row and gave the channel a scrollbar. */}
             {to && (
-              <Text role="meta" truncate data-channel-recipient="" className={`min-w-0 flex-1 ${own ? 'text-right' : ''}`} title={toTitle ?? `to ${to}`} aria-label={`To ${toTitle ?? to}`}>
+              <Text role="meta" truncate data-channel-recipient="" className={roomPost ? 'sr-only' : `min-w-0 ${own ? 'text-right' : ''}`} title={toTitle ?? `to ${to}`} aria-label={`To ${toTitle ?? to}`}>
                 to {to}
               </Text>
             )}
@@ -273,12 +286,13 @@ export const ChannelMessage = ({
                 how it went — because that is the line every chat window has.
                 In a narrow room it wraps a whole fact at a time, never "04:54"
                 on one line and "AM" on the next. */}
-            <MetaList className="ml-auto shrink-0 whitespace-nowrap">
+            <MetaList ink="muted" className="shrink-0 whitespace-nowrap">
               <span title={whisper ?? undefined}>
                 {at}
                 {whisper && <span className="sr-only">, {whisper}</span>}
               </span>
             </MetaList>
+            {envelopeButton}
           </div>
         )}
 
@@ -298,7 +312,7 @@ export const ChannelMessage = ({
               line at the reading size, the same unit Items' own clamp is
               expressed in rather than a pixel count the audit cannot see.
               The "Show more" below opens the rest. */}
-          <Bubble variant={own ? 'secondary' : 'ghost'}>
+          <Bubble variant={own ? 'secondary' : 'ghost'} compact={!own}>
             <BubbleContent
               ref={bodyRef}
               data-slot="channel-body"
@@ -354,7 +368,7 @@ export const ChannelMessage = ({
             <MessageFooter align={own ? 'end' : 'start'} className={`mt-1.5 flex-wrap gap-1.5 ${own ? 'max-w-2/3' : ''}`}>
               <Chip tone={troubleTone(state)}>{state}</Chip>
               {reason && (
-                <Text role="meta" className="min-w-0 flex-1 basis-48">
+                <Text role="meta" className="min-w-0 [overflow-wrap:anywhere]">
                   {reason}
                 </Text>
               )}
@@ -372,31 +386,11 @@ export const ChannelMessage = ({
             </Text>
           )}
 
-          {envelope && (
-            <>
-              {/* The exact envelope is a diagnostic, not part of reading the
-                  message, so the room holds it back until the pointer or the
-                  keyboard arrives — opacity, never `hidden`, so it stays in the
-                  accessibility tree and stays tabbable. */}
-              <Button
-                variant="muted"
-                size="xs"
-                type="button"
-                data-slot="channel-peek"
-                className={`mt-1 ${
-                  peeking ? '' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
-                }`}
-                aria-expanded={peeking}
-                onClick={() => setPeeking((on) => !on)}
-              >
-                {peeking ? 'Hide envelope' : 'Envelope'}
-              </Button>
-              {peeking && (
-                <CodeText as="pre" block ground="muted" wrap className="mt-1.5">
-                  {envelope}
-                </CodeText>
-              )}
-            </>
+          {grouped && envelopeButton}
+          {envelope && peeking && (
+            <CodeText as="pre" block ground="muted" wrap className="mt-1.5">
+              {envelope}
+            </CodeText>
           )}
         </MessageContent>
       </Message>
@@ -450,11 +444,9 @@ export const ChannelSignal = ({
   readonly at: string
 }) => (
   <TurnItem register="light" data-channel="signal" className="flex items-baseline">
-    {/* The spine holds the face column open so a signal's sentence starts on
-        the same line as a message's name. Nothing is drawn in it: the
-        alignment is the spine, and a dash here read as an artifact rather
-        than a thread. */}
-    <span className={SPINE} aria-hidden />
+    <span className={SPINE} aria-hidden>
+      <Dot className="mt-1.5" />
+    </span>
     <div className="min-w-0 flex-1">
       <div data-slot="channel-event-head" className="flex min-w-0 items-baseline gap-(--hd-space-2)">
       <Text role="meta" className="min-w-0 flex-1">
@@ -526,3 +518,12 @@ export const ChannelNotice = ({
 }
 
 ChannelNotice.displayName = 'ChannelNotice'
+
+/** The day said once, between the last of one day and the first of the next. */
+export const ChannelDayDivider = ({ label }: { label: string }) => (
+  <div className="my-(--hd-space-3) flex items-center gap-(--hd-space-3)" role="separator" aria-label={label}>
+    <Separator className="w-auto flex-1" />
+    <Text role="meta" ink="secondary" weight="medium">{label}</Text>
+    <Separator className="w-auto flex-1" />
+  </div>
+)

@@ -2,6 +2,7 @@ import { execFile, spawn, type ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import {
   appendFileSync,
+  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -15,9 +16,10 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { basename, join, resolve } from 'node:path'
+import { basename, isAbsolute, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import type { Readable, Writable } from 'node:stream'
+import { stripVTControlCharacters } from 'node:util'
 
 import { laneEnvironmentOf, openingOf, withoutCompaction } from '@harnessdesk/protocol'
 
@@ -137,7 +139,10 @@ export const writeToolPlugin = (
 ): string => {
   if (!CHAT_ID.test(chatId)) throw new Error(`Invalid session id: ${chatId}`)
   const dir = join(root, chatId, 'plugin')
-  mkdirSync(join(dir, '.cursor-plugin'), { recursive: true })
+  // Per-conversation state is this user's alone, like the host's other state;
+  // the chmod also covers a folder an older build created with defaults.
+  mkdirSync(join(dir, '.cursor-plugin'), { recursive: true, mode: 0o700 })
+  for (const folder of [root, join(root, chatId), dir]) chmodSync(folder, 0o700)
   writeFileSync(
     join(dir, '.cursor-plugin', 'plugin.json'),
     JSON.stringify(
@@ -150,8 +155,9 @@ export const writeToolPlugin = (
       2,
     ),
   )
+  const tools = join(dir, '.mcp.json')
   writeFileSync(
-    join(dir, '.mcp.json'),
+    tools,
     JSON.stringify(
       {
         mcpServers: Object.fromEntries(
@@ -164,7 +170,9 @@ export const writeToolPlugin = (
       null,
       2,
     ),
+    { mode: 0o600 },
   )
+  chmodSync(tools, 0o600)
   return dir
 }
 
@@ -594,6 +602,18 @@ const briefingOf = (params: Record<string, unknown>): string | null => {
   return typeof text === 'string' && text.trim() !== '' ? text.trim() : null
 }
 
+/**
+ * The extra folders a client names for a conversation, as the CLI is given
+ * them: absolute, distinct, and never the conversation's own folder. Whatever
+ * else arrives — a relative path, which the CLI would read against a folder
+ * the client never meant, a flag-shaped string, a value that is no string at
+ * all — is dropped.
+ */
+const extraDirectories = (cwd: string, value: unknown): string[] =>
+  Array.isArray(value)
+    ? [...new Set(value.filter((entry): entry is string => typeof entry === 'string' && isAbsolute(entry) && !entry.includes('\0') && entry !== cwd))]
+    : []
+
 const readIndex = (): StoredSession[] => {
   try {
     const parsed = JSON.parse(readFileSync(join(stateDir(), 'sessions.json'), 'utf8')) as {
@@ -893,6 +913,12 @@ interface Session {
   readonly chatId: string
   readonly cwd: string
   readonly environment?: Readonly<Record<string, string>>
+  /**
+   * The other folders the conversation works across, each handed to the CLI
+   * as `--add-dir` on every turn. Set when the conversation is opened and
+   * never changed after: a client that wants others opens it again.
+   */
+  readonly additionalDirectories: readonly string[]
   modeId: string
   /** The resolved concrete catalog id ('auto' when the family is auto). */
   modelId: string
@@ -1030,7 +1056,9 @@ export class CursorAcpBridge {
           protocolVersion: PROTOCOL_VERSION,
           agentCapabilities: {
             loadSession: true,
-            sessionCapabilities: { list: {}, resume: {}, close: {} },
+            // `additionalDirectories`: a conversation may be opened with folders
+            // beyond its own, which reach the CLI as `--add-dir`.
+            sessionCapabilities: { list: {}, resume: {}, close: {}, additionalDirectories: {} },
             // Images: cursor-agent has no image flag, but it reads an image
             // file the prompt names with `@path` — so each image block is
             // written to disk and referenced. See #textOf.
@@ -1335,12 +1363,14 @@ export class CursorAcpBridge {
     pluginDir: string | null = null,
     briefing: string | null = null,
     environment?: Readonly<Record<string, string>>,
+    additionalDirectories: readonly string[] = [],
   ): Promise<unknown> {
     const families = await this.#families()
     const session: Session = {
       chatId,
       cwd,
       ...(environment ? { environment: laneEnvironmentOf(environment) } : {}),
+      additionalDirectories,
       modeId: modeId ?? 'default',
       modelId: 'auto',
       familyId: 'auto',
@@ -1416,7 +1446,18 @@ export class CursorAcpBridge {
   async #newSession(params: Record<string, unknown>): Promise<unknown> {
     const servers = toolServersOf(params)
     const cwd = typeof params['cwd'] === 'string' ? params['cwd'] : process.cwd()
-    const chatId = (await this.#run(['create-chat'], cwd)).trim()
+    let chatId: string
+    try {
+      chatId = (await this.#run(['create-chat'], cwd)).trim()
+    } catch (error) {
+      // Some CLI releases time out here without diagnosing a signed-out account.
+      // Ask the CLI only after a failure so a new chat normally takes one command.
+      const status = await this.#run(['status'], cwd, 5_000).catch(() => '')
+      if (/^not logged in$/im.test(stripVTControlCharacters(status).trim())) {
+        throw Object.assign(new Error('Authentication required. Sign in with cursor-agent login to open a conversation.'), { code: -32000 })
+      }
+      throw error
+    }
     if (chatId === '' || chatId.includes('\n')) {
       throw new Error(`cursor-agent create-chat returned no usable id: ${JSON.stringify(chatId)}`)
     }
@@ -1430,6 +1471,7 @@ export class CursorAcpBridge {
       servers ? writeToolPlugin(chatId, servers) : null,
       briefingOf(params),
       environmentIn(params['_meta']),
+      extraDirectories(cwd, params['additionalDirectories']),
     )
   }
 
@@ -1468,6 +1510,13 @@ export class CursorAcpBridge {
         { code: -32602 },
       )
     }
+    // ACP says what the list of a load is: "When omitted or empty, no additional
+    // roots are activated. When non-empty, this is the complete resulting
+    // additional-root list for the loaded session." So the folders are the ones
+    // this open names and no others: none where it names none, however the chat
+    // was opened before, which is how a client takes them all back. Nothing is
+    // kept of an earlier open.
+    const additionalDirectories = extraDirectories(cwd, params['additionalDirectories'])
     return this.#openSession(
       sessionId,
       cwd,
@@ -1475,6 +1524,7 @@ export class CursorAcpBridge {
       servers ? writeToolPlugin(sessionId, servers) : null,
       briefingOf(params),
       environmentIn(params['_meta']) ?? indexed?.environment,
+      additionalDirectories,
     )
   }
 
@@ -1739,7 +1789,7 @@ export class CursorAcpBridge {
     try {
       const text = this.#textOf(params['prompt'], session)
       if (text.trim() === '') throw new Error('the prompt contains no text')
-      const wantedMaxMode = session.wantedMaxMode
+      const { familyId, modelId, wantedMaxMode } = session
 
       // Two ways to name a model, and only one of them can widen a window.
       // `--model <slug>` names a fixed variant of the flat catalogue, context
@@ -1748,9 +1798,9 @@ export class CursorAcpBridge {
       // instead, which lives in the config rather than on the command line, so
       // the flag comes off and the config carries the choice.
       const wide =
-        wantedMaxMode && session.familyId !== 'auto'
+        wantedMaxMode && familyId !== 'auto'
           ? (() => {
-              const known = this.#parameterisedFor(session.familyId)
+              const known = this.#parameterisedFor(familyId)
               return known ? withContext(known, MAX_CONTEXT) : null
             })()
           : null
@@ -1764,7 +1814,7 @@ export class CursorAcpBridge {
         '--trust',
         '--resume',
         session.chatId,
-        ...(!wide && session.modelId !== 'auto' ? ['--model', session.modelId] : []),
+        ...(!wide && modelId !== 'auto' ? ['--model', modelId] : []),
         ...(session.modeId !== 'default' ? ['--mode', session.modeId] : []),
         // Left off entirely at `default`, because the flag overrides Cursor's
         // own configuration and "no opinion" is not one of its two values.
@@ -1774,6 +1824,10 @@ export class CursorAcpBridge {
         // CLI's per-server approval prompt, and the only server in this
         // directory is the one HarnessDesk itself offered.
         ...(session.pluginDir ? ['--plugin-dir', session.pluginDir, '--approve-mcps'] : []),
+        // The folders beyond its own the conversation works across: one flag
+        // and one argument each, never through a shell. They stay among the
+        // flags — after the terminator below they would be part of the prompt.
+        ...session.additionalDirectories.flatMap((directory) => ['--add-dir', directory]),
         '--', // a prompt that begins with `-` must stay a prompt
         // The client's briefing rides ahead of the first prompt only; the chat
         // remembers it from there. Marked briefed only once a turn has run
@@ -1798,7 +1852,7 @@ export class CursorAcpBridge {
           return { stopReason: 'cancelled' }
         }
         try {
-          const outcome = await this.#runTurn(session, args, configHome, wantedMaxMode, spoke, leave)
+          const outcome = await this.#runTurn(session, args, configHome, { familyId, modelId, wantedMaxMode }, spoke, leave)
           // The agent has read the prompt — briefing included — whatever the
           // turn's outcome; the chat remembers it under `--resume`.
           session.briefed = true
@@ -1869,12 +1923,11 @@ export class CursorAcpBridge {
     session: Session,
     args: readonly string[],
     configHome: string,
-    wantedMaxMode: boolean,
+    selection: Pick<Session, 'familyId' | 'modelId' | 'wantedMaxMode'>,
     spoke: { yet: boolean },
     leave: () => void,
   ): Promise<TurnOutcome> {
-    const familyId = session.familyId
-    const modelId = session.modelId
+    const { familyId, modelId, wantedMaxMode } = selection
     const child = spawn(this.#command, [...args], {
       cwd: session.cwd,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -2209,12 +2262,12 @@ export class CursorAcpBridge {
   }
 
   /** One short-lived cursor-agent subcommand; stdout, trimmed of nothing. */
-  #run(args: readonly string[], cwd: string): Promise<string> {
+  #run(args: readonly string[], cwd: string, timeout = 30_000): Promise<string> {
     return new Promise((resolve, reject) => {
       execFile(
         this.#command,
         [...args],
-        { cwd, timeout: 30_000, env: { ...process.env } },
+        { cwd, timeout, env: { ...process.env } },
         (error, stdout, stderr) => {
           if (error) {
             const detail = stderr.trim().split('\n').slice(-2).join(' · ')

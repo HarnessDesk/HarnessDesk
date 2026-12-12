@@ -104,7 +104,8 @@ const restartKeepsDefault = async (t: TestContext, freshFirst: boolean): Promise
   t.mock.timers.tick(5_000)
   t.mock.timers.reset()
   await until(async () => (await read(closes)).trim() !== '', 'the probe rests')
-  assert.equal(await runtime.stopForIdle(), true)
+  // The peer writes its close log before the client receives the close response.
+  await until(() => runtime.stopForIdle(), 'the client finished closing its probe and stopped')
   await runtime.start()
   if (freshFirst) await runtime.defaultSessionOptions(undefined, {}, { fresh: true })
   assert.equal((await runtime.listModels()).find((model) => model.isDefault)?.id, marked, 'the restarted process marks it too')

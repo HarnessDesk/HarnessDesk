@@ -7,10 +7,15 @@ defines raw scales, semantic roles, and component contracts in that order.
 presets that override semantic aliases under existing `data-hd-*` selectors.
 They are not independent component themes.
 
-`tokens.sheet.css` is the one foundation overlay of that kind: the Sheet
-surface, keyed on `body[data-hd-surface='sheet']` and imported after the
-presets, redefines only the card, panel-card and left-column surface tokens.
+`tokens.sheet.css` defines the Sheet surface. It loads after the presets and
+redefines the card, panel-card and left-column surface tokens under
+`body[data-hd-surface='sheet']`.
 Cards, the default, is `tokens.css` itself.
+
+The desktop loads `tokens.reading.css` on startup. The frame preview selects
+the same foundation with `reading-study=on`.
+It assigns the shared page, section, figure and navigation roles to the compact
+scale. Window and file controls use the shared switcher variants.
 
 The application imports the cascade once, in `styles/app.css`: reset and raw
 palette, canonical tokens, preference presets, specialized bridges, and finally

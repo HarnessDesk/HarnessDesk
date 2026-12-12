@@ -28,6 +28,7 @@ export interface McpMessage {
 }
 
 export interface McpServer {
+  readonly close: () => Promise<number | null>
   readonly send: (message: object) => void
   readonly request: (method: string, params?: object) => Promise<McpMessage>
   readonly tool: (name: string, input?: object, meta?: object) => Promise<any>
@@ -55,12 +56,12 @@ export const mcpServer = (t: TestContext, env: Readonly<Record<string, string>>)
   })
   child.stderr.on('data', chunk => { stderr += chunk.toString() })
   const exit = new Promise<number | null>(resolve => child.once('close', resolve))
-  t.after(async () => {
+  const close = async () => {
     child.stdin.end()
     const kill = setTimeout(() => child.kill('SIGKILL'), LOADED_MACHINE_MS)
-    await exit
-    clearTimeout(kill)
-  })
+    try { return await exit } finally { clearTimeout(kill) }
+  }
+  t.after(close)
   let next = 1
   const send = (message: object) => { child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`) }
   const waitFor = (predicate: (message: McpMessage) => boolean, what: string) => new Promise<McpMessage>((resolve, reject) => {
@@ -78,7 +79,7 @@ export const mcpServer = (t: TestContext, env: Readonly<Record<string, string>>)
   }
   const tool = async (name: string, input: object = {}, meta?: object) =>
     (await request('tools/call', { name, arguments: input, ...(meta ? { _meta: meta } : {}) })).result
-  return { send, request, tool, waitFor, messages, nextId: () => next++, stderr: () => stderr }
+  return { close, send, request, tool, waitFor, messages, nextId: () => next++, stderr: () => stderr }
 }
 
 /** Says hello as the placeholder client every MCP test uses. */

@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { watch } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { AgentEvent, AgentSession } from '@harnessdesk/protocol'
@@ -36,14 +35,8 @@ for (const path of ['already open', 'still loading'] as const) {
     let reading: ReturnType<AcpRuntime['readSession']> | undefined
     if (path === 'still loading') {
       await original.close()
-      const loading = new Promise<void>(resolve => {
-        const watcher = watch(opens, async () => {
-          if ((await readFile(opens, 'utf8')).includes('session/load')) { watcher.close(); resolve() }
-        })
-        t.after(() => watcher.close())
-      })
       reading = runtime.readSession(original.id)
-      await loading
+      await t.waitFor(async () => assert.match(await readFile(opens, 'utf8'), /session\/load/), { interval: 10, timeout: 5_000 })
     }
     const resuming = runtime.resumeSession(original.id, { knownCwd: cwd, requestedCeiling: 'read' })
     if (reading) await writeFile(gate, 'release')

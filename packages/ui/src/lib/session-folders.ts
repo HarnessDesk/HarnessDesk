@@ -1,0 +1,86 @@
+import { sessionKey, type SessionSummary } from '@harnessdesk/protocol'
+
+import type { AppSnapshot } from '../state/snapshot'
+
+type Folder = Pick<SessionSummary, 'cwd' | 'folderBinding' | 'folderGone'>
+type History = Pick<AppSnapshot, 'history' | 'historyIdentity'>
+type Availability = Pick<AppSnapshot, 'foldersGone' | 'boundFolderStates'>
+
+export const measuredSessionFolder = (row: Folder): string => row.folderBinding?.path ?? row.cwd
+
+/** Two different directories can occupy the same pathname over a conversation's lifetime. */
+export const sameSessionFolder = (a: Folder, b: Folder): boolean =>
+  measuredSessionFolder(a) === measuredSessionFolder(b) && a.folderBinding?.identity === b.folderBinding?.identity
+
+/** A runtime's live body can omit the folder retained in its own indexed row. */
+export function sessionFolderRecord(snapshot: History, row: SessionSummary): SessionSummary {
+  if (row.folderGone !== undefined) return row
+  const matches = (entry: SessionSummary) => entry.runtime === row.runtime && entry.id === row.id
+  const saved = snapshot.history.find(matches) ?? snapshot.historyIdentity.find(matches)
+  if (!saved) return row
+  if (row.folderBinding !== undefined) {
+    return Boolean(row.folderBinding) === Boolean(saved.folderBinding) && sameSessionFolder(row, saved) ? saved : row
+  }
+  return saved.cwd === row.cwd || saved.folderBinding?.path === row.cwd ? saved : row
+}
+
+const unavailable = (path: string): string => `This conversation's original folder is unavailable (${path}).`
+
+export function missingSessionFolder(row: Folder & Pick<SessionSummary, 'runtime' | 'id'>, snapshot: Availability & Pick<AppSnapshot, 'retainedFolderSessions'>): string | null {
+  if (snapshot.retainedFolderSessions.has(sessionKey(row.runtime, row.id))) return null
+  const path = measuredSessionFolder(row), identity = row.folderBinding?.identity
+  if (identity) {
+    const observed = snapshot.boundFolderStates.get(path)?.get(identity)
+    if (observed !== undefined) return observed
+    return row.folderGone ? unavailable(path) : null
+  }
+  if (row.folderBinding && row.folderGone !== undefined) return row.folderGone ? snapshot.foldersGone.get(path) ?? unavailable(path) : null
+  return snapshot.foldersGone.get(path) ?? null
+}
+
+/** Keep reports for the captured directory distinct from general project availability at its pathname. */
+export function measureSessionFolders(snapshot: Availability, rows: readonly Folder[], options: { readonly verified?: boolean; readonly refusal?: string } = {}): Partial<Availability> {
+  const changed = new Map<string, Map<string, string | null>>()
+  const goneByPath = new Map<string, boolean>()
+  for (const row of rows) {
+    const path = measuredSessionFolder(row)
+    if (!path || (row.folderBinding && row.folderGone === undefined)) continue
+    const gone = row.folderGone === true, identity = row.folderBinding?.identity
+    if (identity) {
+      const states = changed.get(path) ?? snapshot.boundFolderStates.get(path)
+      const before = states?.get(identity)
+      const after = gone ? options.refusal ?? before ?? unavailable(path) : null
+      // History pages can have been measured before a newer workspace open.
+      // Only a direct filesystem observation can displace another identity.
+      const supersedes = !gone && options.verified && states && [...states].some(([other, value]) => other !== identity && value === null)
+      if (after !== before || supersedes) {
+        const updated = changed.get(path) ?? new Map(states)
+        if (supersedes) {
+          for (const [other, previous] of updated) {
+            if (other !== identity && previous === null) updated.set(other, unavailable(path))
+          }
+        }
+        updated.set(identity, after)
+        changed.set(path, updated)
+      }
+    }
+    goneByPath.set(path, gone || goneByPath.get(path) === true)
+  }
+
+  let foldersGone: Map<string, string> | undefined
+  for (const [path, gone] of goneByPath) {
+    const states = changed.get(path) ?? snapshot.boundFolderStates.get(path)
+    // A newer directory positively observed here keeps this spelling available to project actions.
+    const present = states && [...states.values()].includes(null)
+    const before = snapshot.foldersGone.get(path)
+    const after = gone && !present ? options.refusal ?? before ?? `This conversation's folder no longer exists (${path}).` : undefined
+    if (before === after) continue
+    foldersGone ??= new Map(snapshot.foldersGone)
+    if (after === undefined) foldersGone.delete(path)
+    else foldersGone.set(path, after)
+  }
+  return {
+    ...(foldersGone ? { foldersGone } : {}),
+    ...(changed.size ? { boundFolderStates: new Map([...snapshot.boundFolderStates, ...changed]) } : {}),
+  }
+}

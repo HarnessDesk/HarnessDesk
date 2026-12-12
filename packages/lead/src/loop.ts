@@ -1,3 +1,4 @@
+import { leadCompletionSeen, leadWorkerCompletions } from './worker-completions.js'
 import { leadClockLine } from './clock.js'
 import { LEAD_REVIEWED_RESULT } from './recipes/reviewed-result.js'
 import { isWaitingOnYou, type LeadStage } from '@harnessdesk/protocol'
@@ -6,7 +7,7 @@ import { leadProactiveReport, type LeadWakeRecord, clientTierFor, parseLeadAccep
 import type { ClientEvent, ClientSnapshot } from '@harnessdesk/client'
 import { isLeadQuiet, leadApprovedPlan, leadInstructions, leadObservation, type LeadSeatChoices } from './instructions.js'
 import { leadWakeAutonomy } from './autonomy.js'
-import { classifyLeadRuns, createLeadWakeGate, leadChatFingerprint, type LeadRunReading, type LeadWakeCounts } from './wake.js'
+import { classifyLeadRuns, createLeadWakeGate, leadDeskFingerprint, leadChatFingerprint, type LeadRunReading, type LeadWakeCounts } from './wake.js'
 import { createLeadMessages } from './messages.js'
 import type { LeadMessagesOptions, LeadMessagesRequest, LeadMessagesResult, MessagesText, MessagesTurn, MessagesUsage } from './messages-types.js'
 import { LEAD_CONTEXT, type LeadEpochHeld, leadAppendUser, leadRefreshedDesk, leadTurnDesk, leadWithPlan, leadCloseOpenLoop, leadContextBytes, leadContextMarkOf, leadContextRecord, leadPruneContext, leadStubVolatile, type LeadContextRecord } from './context.js'
@@ -106,6 +107,18 @@ const resultSignature = (contract: string, assertions: readonly LeadAssertionRes
   budget: { caps: budget.caps, leadUsdMicros: budget.leadUsdMicros, workerUsdMicros: budget.workerUsdMicros,
     reservedUsdMicros: budget.reservedUsdMicros, spend: budget.spend, stop: budget.stop },
 })
+/**
+ * The wait a failed request's own cause names, or null when the result names none and its status says all there is.
+ * A timeout's billing is unknown and a refused key's is nothing; both are in the sentence each wait is shown with.
+ */
+const REQUEST_CAUSE_WAITS: Readonly<Record<string, string>> = Object.freeze({
+  'lead-messages-key-missing': 'lead-request-key-missing', 'lead-messages-key-unreadable': 'lead-request-key-unreadable', 'lead-messages-key-locked': 'lead-request-key-locked',
+  'lead-messages-auth': 'lead-request-key-refused', 'lead-messages-request': 'lead-request-rejected', 'lead-messages-too-long': 'lead-request-too-long',
+  'lead-messages-provider-error': 'lead-request-provider-error',
+  'lead-messages-unreachable': 'lead-request-unreachable', 'lead-messages-timeout': 'lead-request-timed-out',
+})
+export const leadRequestCauseWait = (result: Pick<LeadMessagesResult, 'reason'>): string | null =>
+  result.reason !== undefined && Object.hasOwn(REQUEST_CAUSE_WAITS, result.reason) ? REQUEST_CAUSE_WAITS[result.reason]! : null
 const empty = (): ClientSnapshot => ({ teams: [], runs: [], boards: [], seats: [], approvals: [], reviews: [], waiting: [] })
 // A tool reply must remain the next user turn after its tool use. Desk context
 // belongs in that same turn, after the correlated results, even during a wake.
@@ -135,6 +148,7 @@ export const createLeadLoop = (options: LeadLoopOptions) => {
   const { journal, desk, project, clock, nextId } = options
   let synchronized = false, generation = 0, closed = false, reason: string | null = null
   let personActions: LeadAction[] = []
+  let planRuns: ClientSnapshot['runs'] = []
   let snapshot: ClientSnapshot | null = null, relays: ReturnType<typeof leadWorkerApprovalRelay>[] = []
   let acceptance: { runId: string; result: LeadAcceptanceResult }[] = []
   let cancelBatch: (() => void) | null = null, dirty = false, continuationPending = false
@@ -297,8 +311,12 @@ export const createLeadLoop = (options: LeadLoopOptions) => {
       const actions: LeadAction[] = []
       // A busy current step must not wait behind another read of an older
       // acceptance gate. Keep the published evidence in plan order below.
+      const currentRuns: ClientSnapshot['runs'] = []
       for (const run of [...leadPlanRuns(state)].reverse()) {
-        await read({ method: 'flow/execution', params: { run: run.runId } })
+        // The project subscription baseline contains only active runs. The existing owned-run read
+        // also supplies settled rounds after restart, so their worker completions remain discoverable.
+        const execution = await read({ method: 'flow/execution', params: { run: run.runId } }) as ClientSnapshot['runs'][number]
+        if (execution?.id === run.runId && execution.goal === run.teamId && Array.isArray(execution.rounds)) currentRuns.push(execution)
         const facts = structuredClone(await options.readEvidence(run.runId, read))
         sources.unshift({ runId: run.runId, reviewedHead: facts.revision, evidenceRevision: leadPublicationEvidenceRevision(facts) })
         actions.unshift(...facts.personActions ?? [])
@@ -314,6 +332,7 @@ export const createLeadLoop = (options: LeadLoopOptions) => {
           { now: clock.now(), freshnessMs: options.freshnessMs ?? 60_000, revision: journal.state.seq }) })
       }
       if (closed || generation !== expected) return
+      planRuns = currentRuns
       personActions = actions
       // A host second look already handled this stop. Consume its fingerprint
       // without buying a model turn; subsequent actual run progress still wakes.
@@ -398,6 +417,18 @@ export const createLeadLoop = (options: LeadLoopOptions) => {
     if (reason === 'lead-budget-unknown') reason = null
     return false
   }
+  // Only a completed card in a round of the current approved plan is a worker notice.
+  // A channel reply, a person's Done, and cards from a previous run on this Team confer no work.
+  const workerNotices = () => {
+    if (!snapshot || !synchronized || journal.state.phase !== 'running') return []
+    const plan = leadPlanRuns(journal.state)
+    const current = snapshot
+    return planRuns.flatMap(run => {
+      if (!plan.some(owned => owned.runId === run.id && owned.teamId === run.goal)) return []
+      const board = current.boards.find(board => board.id === run.goal)
+      return board ? leadWorkerCompletions(run, board) : []
+    })
+  }
   const deliveredAllowanceWarnings = new Set<string>()
   const personOwed = () => journal.state.messages.findLast(message => message.role === 'user' || message.role === 'assistant')?.role === 'user'
   /** What is owed is a reminder's words, not an answer to the person's message, when the turn waiting is a wake. */
@@ -419,7 +450,17 @@ export const createLeadLoop = (options: LeadLoopOptions) => {
     const instructed = input.proactive ? withObservation(allowed, 'This is an automatic wake. Reply with the proactive finding/caveat/ask envelope from your instructions, or stay quiet.') : allowed
     // The desk clock closes every request: desk context of this moment, after the cache mark, and stubbed when stored.
     // It goes last, after the desk's other words, so at the block cap it is the one that yields.
-    const request = { ...sendable, messages: withClock(instructed, leadClockLine(clock.now(), options.timeZone)) }
+    const notices = workerNotices()
+    const lastTurn = instructed.at(-1)
+    const fits = lastTurn?.role !== 'user' || lastTurn.content.length < TURN_BLOCKS
+    const pending = fits ? notices.filter(notice => !leadCompletionSeen(journal.state.workerCompletions, notice)).slice(0, 256) : []
+    const observed = pending.length ? withObservation(instructed,
+      `Desk record: worker cards finished: ${JSON.stringify(pending.map(({ run, card }) => ({ run, card })))}. Inspect the current board and follow the approved plan. Answer the person's message first.`) : instructed
+    const request = { ...sendable, messages: withClock(observed, leadClockLine(clock.now(), options.timeZone)) }
+    // A person turn (including Resume) carries the queued completions. A replay of the same snapshot
+    // must not buy another turn after the first one; a newer desk fingerprint still wakes normally.
+    let shown = notices.length && (!requestTemplate || pending.length && input.wakeSource === 'person')
+      ? leadDeskFingerprint(snapshot, owned(), personActions, observedChats()) : null
     const system = [input.system, standingInstructions()].filter(Boolean).join('\n')
     let spent: MessagesUsage | undefined
     // The step's last request and what it carried: the store's pressure is that request, never the sum of a retry.
@@ -427,8 +468,23 @@ export const createLeadLoop = (options: LeadLoopOptions) => {
     try {
       await memoryRecorded
       if (memoryRecordFailed) { instructionsFor = null; throw new Error('lead-memory-epoch-unrecorded') }
-      const sent = request.messages
-      result = await messages.request({ ...request, messages: sent, system }, active.signal)
+      let sent = request.messages
+      result = await messages.request({ ...request, messages: sent, system,
+        ...(pending.length ? { workerCompletions: pending } : {}) }, active.signal)
+      // Only this named refusal proves the provider never saw the stale notification.
+      // Keep an already-admitted person turn, dropping the worker context that lost its authority.
+      const stale = result.reason === 'lead-completion-stale'
+      if (stale && input.wakeSource !== 'person') return result
+      if (stale && !active.signal.aborted && !blocked()) {
+        await refresh()
+        if (!blocked()) {
+          sent = withClock(instructed, leadClockLine(clock.now(), options.timeZone))
+          result = await messages.request({ ...request, messages: sent, system }, active.signal)
+          shown = leadDeskFingerprint(snapshot, owned(), personActions, observedChats())
+          if (workerNotices().some(notice => !leadCompletionSeen(journal.state.workerCompletions, notice))) schedule(true)
+        }
+      }
+      if (shown && !deskWake && (stale || !pending.length || pending.every(notice => leadCompletionSeen(journal.state.workerCompletions, notice)))) gate.shown(shown)
       spent = result.usage
       if (result.usage) last = { usage: result.usage, messages: sent }
       // A person's message is answered, never left to silence. A desk event that arrives inside their turn can
@@ -518,9 +574,13 @@ export const createLeadLoop = (options: LeadLoopOptions) => {
       }
       await writeOffUncertain()
       // Not sent at all: settled at zero, and the person is told why rather than to send it again as it was.
-      await waitForUser(result.reason === 'lead-messages-withheld' ? 'lead-request-withheld'
+      // A result that names its cause (the key, the provider, the connection) waits under that cause, never under its
+      // status alone: "interrupted" told the person nothing they could act on.
+      await waitForUser(pending.length && result.status === 'uncertain' ? 'lead-worker-completion-unconfirmed'
+        : result.reason === 'lead-messages-withheld' ? 'lead-request-withheld'
         : result.reason === 'lead-messages-held' ? again ? 'lead-request-held-again' : 'lead-request-held'
-        : result.reason === 'lead-messages-unsent' ? again ? 'lead-request-unsent-again' : 'lead-request-unsent' : `lead-request-${result.status}`)
+        : result.reason === 'lead-messages-unsent' ? again ? 'lead-request-unsent-again' : 'lead-request-unsent'
+        : leadRequestCauseWait(result) ?? `lead-request-${result.status}`)
       return result
     }
     try { await tools.settleStarts() }
@@ -599,11 +659,12 @@ export const createLeadLoop = (options: LeadLoopOptions) => {
     finally {
       const state = journal.state, said = state.messages.filter(message => message.role === 'assistant' && message.revision > before.seq)
       const asked = said.some(message => !!message.proactive || !!message.ask || /\?/.test(message.text)) || state.cards.some(card => (state.cardPositions[card.id] ?? 0) > before.seq)
-      const known = !!result?.usage && !state.budget?.requests.some(request => request.uncertain)
+      const known = (!!result?.usage || result?.unbilled === true) && !state.budget?.requests.some(request => request.uncertain)
       const used = result ? stepUsage as MessagesUsage | undefined : undefined
       // A wake whose request did not complete failed; it did not choose silence. One the desk never sent had no model turn.
       const failed = !!result && !['completed', 'cancelled'].includes(result.status)
-      const unsent = result?.reason === 'lead-messages-unsent' || result?.reason === 'lead-messages-withheld' || result?.reason === 'lead-messages-held'
+      // Settled at zero (never sent, or refused by the provider before any processing): no model turn, and a cost known to be nothing.
+      const unsent = result?.unbilled === true || result?.reason === 'lead-messages-unsent' || result?.reason === 'lead-messages-withheld' || result?.reason === 'lead-messages-held'
       await journal.recordWake({ ...wake, modelTurn: !!result && !unsent && !['refused', 'cancelled'].includes(result.status), decision: asked ? 'asked' : said.length ? 'spoke' : failed ? 'failed' : 'silent',
         usdMicros: known ? Math.max(0, (state.budget?.leadUsdMicros ?? 0) - (before.budget?.leadUsdMicros ?? 0)) : null,
         ...(used ? { tokens: { input: used.inputTokens, output: used.outputTokens, cacheRead: used.cacheReadTokens, cacheWrite: used.cacheWriteTokens } } : {}) })
@@ -636,6 +697,10 @@ export const createLeadLoop = (options: LeadLoopOptions) => {
         let stepped = false, caused = continueTools || fromEvidence
         try {
           if (journal.state.phase === 'following') return
+          if (requested && !continueTools) {
+            dirty ||= activity; evidenced ||= fromEvidence; batchAgain = true
+            return
+          }
           // The previous tool turn already read fresh evidence after dispatch.
           // Reuse it only until a desk/evidence event makes another read due.
           if (!continueTools || activity || !synchronized || refreshPending) await refresh()
@@ -651,14 +716,15 @@ export const createLeadLoop = (options: LeadLoopOptions) => {
           const chatChanges = [...changedChats]
           const look = activity ? gate.look(snapshot, owned(), personActions, clock.now(), observedChats()) : null
           report()
+          const completion = workerNotices().some(notice => !leadCompletionSeen(journal.state.workerCompletions, notice))
           if (look?.wake || chatChanges.length || deskOwed) caused = true
-          if (look && !look.wake && !continueTools && !deskOwed && !chatChanges.length) return
+          if (look && !look.wake && !continueTools && !deskOwed && !chatChanges.length && !completion) return
           // The person's Off and Observe for unasked reports: the host looked, nothing woke the model. Observe says what it
           // would have done in the wake ledger; the change is taken as seen, so it is said once and not at every check.
           // A wake the person's own request owes (a tool waiting on the desk) is theirs; every other one is checked now, at
           // the moment it would run, not at the moment it was owed.
-          if (!continueTools && deskOwed !== 'person' && (look?.wake || chatChanges.length || deskOwed)) {
-            const gated = leadWakeAutonomy(journal.state, look?.why ?? null, { ownRuns: look?.ownChanged === true, now: clock.now() })
+          if (!continueTools && deskOwed !== 'person' && (look?.wake || completion || chatChanges.length || deskOwed)) {
+            const gated = leadWakeAutonomy(journal.state, look?.why ?? null, { ownRuns: completion || look?.ownChanged === true, now: clock.now() })
             if (!gated.allow) {
               if (look) gate.shown(look.fingerprint)
               for (const [id, state] of chatChanges) if (changedChats.get(id) === state) changedChats.delete(id)
@@ -788,7 +854,10 @@ export const createLeadLoop = (options: LeadLoopOptions) => {
           // Fence immediately, then invalidate durable cards through the writer.
           await invalidate(); reason = event.type === 'gap' ? 'lead-connection-gap' : 'lead-connection-ended'
           if (event.type === 'end') return
-          void queue(refresh).catch(() => {})
+          void queue(async () => {
+            await refresh()
+            if (workerNotices().some(notice => !leadCompletionSeen(journal.state.workerCompletions, notice))) schedule(true)
+          }).catch(() => {})
         } else {
           const state = journal.state
           if ('run' in event && !state.runs.some(run => run.runId === event.run)) continue
@@ -847,6 +916,7 @@ export const createLeadLoop = (options: LeadLoopOptions) => {
       requested++; reportActivity()
       return queue(async () => {
         await start()
+        if (refreshPending || !synchronized) await refresh()
         // Stored history stubs this turn's desk context; a tool continuation of it gets it back whole (#2180).
         const turn = ++turns
         turnDesk = { turn, blocks: options.context || input.stable ? leadTurnDesk(input.messages, input.kept ?? input.stable) : [] }

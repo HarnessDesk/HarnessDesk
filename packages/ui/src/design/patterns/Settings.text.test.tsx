@@ -21,7 +21,7 @@ afterEach(() => {
   container.remove()
 })
 
-it('sets the page text role on the wordmark type', () => {
+it('lets page titles follow the foundation while sharing the wordmark face', () => {
   act(() => root.render(
     <>
       <Text role="wordmark">HarnessDesk</Text>
@@ -32,16 +32,15 @@ it('sets the page text role on the wordmark type', () => {
   const wordmark = container.querySelector<HTMLElement>('[data-role="wordmark"]')
   const page = container.querySelector<HTMLElement>('[data-role="page"]')
   expect(page?.tagName).toBe('H1')
-  expect(page?.className).toContain('text-(length:--hd-heading)')
-  expect(page?.className).toContain('leading-(--hd-line-heading)')
-  expect(page?.className).toContain('font-semibold')
-  // The heading face and its tracking are tokens, so a foundation moves both.
-  expect(page?.className).toContain('font-(family-name:--hd-font-heading)')
-  expect(page?.className).toContain('tracking-(--hd-tracking-heading)')
-  const typeClasses = (node: HTMLElement | null) => node?.className
-    .split(' ')
-    .filter(name => /^(?:text-\(length|leading-|font-|tracking-)/.test(name))
-  expect(typeClasses(page)).toEqual(typeClasses(wordmark))
+  expect(page?.className).toContain('text-(length:--hd-page-title-size)')
+  expect(page?.className).toContain('leading-(--hd-page-title-line)')
+  expect(wordmark?.className).toContain('text-(length:--hd-heading)')
+  expect(wordmark?.className).toContain('leading-(--hd-line-heading)')
+  for (const title of [page, wordmark]) {
+    expect(title?.className).toContain('font-semibold')
+    expect(title?.className).toContain('font-(family-name:--hd-font-heading)')
+    expect(title?.className).toContain('tracking-(--hd-tracking-heading)')
+  }
 })
 
 it('keeps a page title in primary ink inside a muted container', () => {

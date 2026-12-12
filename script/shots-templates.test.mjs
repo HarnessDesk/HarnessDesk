@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, writeSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, writeSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -81,12 +81,19 @@ test('template journeys assert the persistent New Team and its explicit dry run 
 test('the template rig restores only a legacy project record and keeps all transport local', { timeout: 60000 }, async t => {
   const directory = mkdtempSync(join(tmpdir(), 'hd-template-test-'))
   const phases = []
-  const rig = await createTemplateRig({ home: join(directory, 'home'), work: join(directory, 'work'), template: 'fix-and-review', phase: name => phases.push(name) })
+  const home = join(directory, 'home')
+  const projectOnDisk = () => JSON.parse(readFileSync(join(home, 'state.json'), 'utf8')).workspaces[0]
+  let seeded
+  const rig = await createTemplateRig({ home, work: join(directory, 'work'), template: 'fix-and-review', phase: name => {
+    phases.push(name)
+    if (name === 'host-start:begin') seeded = projectOnDisk()
+  } })
   t.after(async () => { await rig.dispose(); rmSync(directory, { recursive: true, force: true }); assert.ok(phases.includes('host-dispose:begin') && phases.includes('host-dispose:end')) })
   assert.ok(phases.includes('seed:begin') && phases.includes('seed:end') && phases.includes('host-start:begin') && phases.includes('host-start:end'))
-  const project = JSON.parse(readFileSync(rig.stateFile, 'utf8')).workspaces[0]
-  assert.deepEqual(Object.keys(project).sort(), ['id', 'lastOpenedAt', 'name', 'path'])
-  assert.equal(project.path, rig.repo)
+  assert.deepEqual(Object.keys(seeded).sort(), ['id', 'lastOpenedAt', 'name', 'path'])
+  assert.equal(seeded.path, rig.repo)
+  const restored = await rig.host.call('workspace/recent', {})
+  assert.ok(restored.some(project => project.path === rig.repo && project.realPath === realpathSync(rig.repo)))
   assert.equal(rig.git('remote', 'get-url', 'origin'), join(directory, 'home', 'storefront.git'))
   assert.equal(rig.git('branch', '--show-current'), TEMPLATE_PUBLISH_BRANCH, 'publication starts on an existing feature branch')
   const runtimes = (await rig.host.call('host/hello', {})).runtimes

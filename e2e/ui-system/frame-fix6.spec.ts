@@ -84,9 +84,32 @@ const openFrame = async (page: Page, query: string, theme: 'light' | 'dark', wid
     })
     expect(geometry.rowOverflow, `composer row should not overflow at ${width}px in ${theme}: ${JSON.stringify(geometry)}`).toBeLessThanOrEqual(0)
     expect(geometry.sendOutside, `Send should stay inside the composer at ${width}px in ${theme}`).toBe(false)
+    // Names truncate, sentences never do. Two names may: the folder's, which
+    // is the toolbar's one yielding track, and, since a new conversation keeps
+    // its agent named (c5bd4f91c), the agent's in its fixed track. This
+    // fixture's agent name is far longer than a real one, so it is cut; the
+    // button still carries it whole as its accessible name.
+    const names = new Set(['work-in', 'agent'])
     const clipped = geometry.labels.filter(label => label.clipped)
+    expect(clipped.filter(label => !names.has(label.track!)), `only names may truncate at ${width}px in ${theme}: ${JSON.stringify(geometry)}`).toEqual([])
+    const agentButton = toolbar.locator('[data-composer-track="agent"] button').first()
+    if (clipped.some(label => label.track === 'agent')) {
+      await expect(agentButton).toHaveAccessibleName(/Storefront catalogue review and checkout diagnostics/)
+      await expect(agentButton).toHaveAttribute('title', /^Storefront catalogue review and checkout diagnostics — /)
+    }
+    if (width === 1280) {
+      // The folder's name yields a few letters before the permission level
+      // goes to its shield: a level is a fact, a name has its path on hover
+      // (blind test round 23, where 1280 showed the shield alone).
+      expect(clipped.filter(label => label.track === 'work-in' && label.labelWidth < label.textWidth / 2), `the folder keeps half its name at least at ${width}px in ${theme}`).toEqual([])
+      // At 1280 the agent is named, never folded to its mark. This fixture's
+      // name is 52 letters in the agent's fixed 112px place, so it cannot be
+      // whole here: its words keep most of that place and the hover gives the rest.
+      const agent = geometry.labels.find(label => label.track === 'agent')
+      expect(agent, `the agent is named at ${width}px in ${theme}`).toBeDefined()
+      expect(agent!.labelWidth, `the agent name keeps most of its place at ${width}px in ${theme}`).toBeGreaterThanOrEqual(agent!.trackWidth / 2)
+    }
     if (width === 720) {
-      expect(clipped.every(label => label.track === 'work-in'), `only the folder name may truncate at ${width}px in ${theme}`).toBe(true)
       expect(geometry.folded.filter(track => track.hasVisibleWords), `folded controls should be icon-only at ${width}px in ${theme}`).toEqual([])
       for (const track of await toolbar.locator('[data-composer-track][data-folded]').all()) {
         const name = await track.getAttribute('data-composer-track')
@@ -98,8 +121,6 @@ const openFrame = async (page: Page, query: string, theme: 'light' | 'dark', wid
           await expect(track.locator('button').first(), `folded ${name} control should stay named`).toHaveAccessibleName(/\S/)
         }
       }
-    } else {
-      expect(clipped, `visible composer labels should fit at ${width}px in ${theme}: ${JSON.stringify(geometry)}`).toEqual([])
     }
     const usage = toolbar.locator('[data-composer-track="context"] button')
     await expect(usage).toHaveAccessibleName('Usage')
@@ -112,8 +133,8 @@ const openFrame = async (page: Page, query: string, theme: 'light' | 'dark', wid
       await expect(toolbar.locator('[data-composer-track="work-in"]').getByRole('button', { name: state.folder, exact: true }))
         .toHaveAttribute('title', `/work/${state.folder}`)
       const permissions = toolbar.locator('[data-composer-track="permissions"]')
-      if (await permissions.getAttribute('data-folded') !== null) await expect(permissions.locator('button')).toHaveAccessibleName(/Workspace write/)
-      else await expect(permissions.locator('[data-slot="text"][data-role="row"]')).toHaveText('Workspace write')
+      await expect(permissions).not.toHaveAttribute('data-folded')
+      await expect(permissions.locator('[data-slot="text"][data-role="row"]')).toHaveText('Workspace write')
       const mode = toolbar.locator('[data-composer-track="mode"]')
       if (await mode.getAttribute('data-folded') !== null) {
         await expect(mode.locator('button')).toHaveAccessibleName(/Default/)
@@ -220,7 +241,10 @@ const openInvestigation = async (page: Page, theme: 'light' | 'dark', width: num
     const seat = dialog.locator('[aria-label="Who does what"] [data-slot="team-role-seat"]').first()
     const role = seat.locator('[data-slot="team-role-mark"]').locator('..').locator('[data-slot="text"][data-role="row"]')
     await expect(seat).toBeVisible()
-    await expect(seat.getByRole('button', { name: 'Configure Research', exact: true })).toBeVisible()
+    // Since blind test round 19 (G10) each step's agent is picked in the
+    // Who does what list above the drawing; the drawing's card is read-only.
+    await expect(dialog.getByRole('group', { name: 'Who does what', exact: true }).getByRole('button', { name: 'Configure Research', exact: true })).toBeVisible()
+    await expect(seat.getByRole('button')).toHaveCount(0)
     // The graph seat's own role header keeps its sentence case, separately
     // from the selected instructions and runtime beneath it.
     await expect(role).toHaveText('Research')

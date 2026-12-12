@@ -45,6 +45,24 @@ test('the person order decides ties, and a reading that is stale ranks behind a 
   assert.equal(choose({ codex: { pace: 'soonest' } }, stale)?.agent, 'codex-2')
 })
 
+test('the reserve ignores expired quota evidence and keeps live account limits and overage coverage', async () => {
+  let observation = report('codex', 100, H, { fetchedAt: NOW - 2 * H })
+  const port = pacingPort({ startableAgents: () => ['codex'], infoOf: () => ({ presentation: { name: 'Agent' } }),
+    defaultRuntime: () => 'codex', preferences: () => ({}), usage: () => observation, now: () => NOW })
+  assert.equal(await port.headroom(), null, 'the observation is stale')
+  observation = report('codex', 100, -H)
+  assert.equal(await port.headroom(), null, 'the exhausted window already reset')
+  const expired = observation.lanes[0]!
+  const live = { ...expired, id: 'week', windowMinutes: 10080, usedPercent: 96, resetsAt: NOW + H }
+  observation = { ...observation, lanes: [expired, live] }
+  assert.equal(await port.headroom(), 4, 'the live weekly limit still applies')
+  observation = report('codex', 100, H)
+  const plan = { ...observation.lanes[0]!, layer: 'plan' as const }
+  const overage = { ...plan, id: 'overage', layer: 'overage' as const, usedPercent: 35 }
+  observation = { ...observation, lanes: [plan, overage] }
+  assert.equal(await port.headroom(), 65, 'the enabled overage covers the spent plan')
+})
+
 test('a "reached" that is stale or past its reset is unknown, not out, so that account can still be chosen', () => {
   const stale = [report('codex', 100, H, { fetchedAt: NOW - 5 * H }), report('codex-2', 100, H)]
   assert.equal(choose({ codex: { pace: 'soonest' } }, stale)?.agent, 'codex', 'the stale one stays in play; the fresh out one is dropped')

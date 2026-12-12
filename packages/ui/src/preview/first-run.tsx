@@ -7,11 +7,15 @@ import { StoreProvider } from '../state/context'
 import { previewStore, runtime } from './harness'
 import '../styles/app.css'
 
-const names = ['Alpha', 'Beta', 'Gamma']
-const infos = names.map(name => ({ ...runtime(name.toLowerCase(), name), presentation: { name } }))
+// Four programs installed but not added, so a ready desk shows two and folds the rest.
+const names = ['Alpha', 'Beta', 'Gamma', 'Delta', 'Epsilon']
+// Gamma is known by a second name too, so the gallery and frames show the alias chip.
+const ALIAS: Record<string, string> = { Gamma: 'Gamma Classic' }
+const infos = names.map(name => ({ ...runtime(name.toLowerCase(), name), presentation: { name, ...(ALIAS[name] ? { alias: ALIAS[name] } : {}) } }))
 const templates: readonly AgentTemplateInfo[] = infos.slice(1).map(info => ({
   key: info.id, name: info.presentation.name, available: true, registered: false,
   requires: { command: `${info.id}-cli`, found: true },
+  ...(info.presentation.alias ? { alias: info.presentation.alias } : {}),
 }))
 const query = new URLSearchParams(location.search)
 // `worked`: the same desk after a first finished turn, which opens drafts on the plain pane again.
@@ -44,7 +48,9 @@ store.addAgent = async ({ template }) => {
   return added.id
 }
 store.selectRuntime = async id => { store.patch({ activeRuntime: id }) }
-const folder = { path: '/work/storefront', name: 'storefront', lastOpenedAt: 1 }
+// `repo`: the folder is a committed repository, so a draft defaults to a new worktree, as on most real desks.
+const folder = { path: '/work/storefront', name: 'storefront', lastOpenedAt: 1,
+  ...(query.has('repo') ? { git: { branch: 'main', sha: 'a'.repeat(40) }, repo: { root: '/work/storefront', worktree: false }, realPath: '/work/storefront', checkoutRoot: '/work/storefront' } : {}) }
 const request = store.transport.request.bind(store.transport)
 store.transport.request = (async (method, params) => method === 'workspace/browse'
   ? { path: folder.path, parent: '/work', entries: [] }

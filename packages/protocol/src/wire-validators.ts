@@ -1,4 +1,5 @@
 import { LEAD_STAGES } from './lead-stage.js'
+import { SIMULATOR_UDID } from './ios.js'
 import { parseLeadApprovalRevoke, parseLeadRepeatControl, parseLeadBudgetRaise, parseLeadSpendLimitSet, parseLeadActionInput, parseLeadCardDecision, parseLeadEmpty, parseLeadResume, parseLeadSettingsUpdate, parseLeadSteerInput, parseLeadScheduleUpdate, parseLeadMemoryUpdate, parseLeadThreadSend } from './lead.js'
 import { AGENT_DESCRIPTION_LIMIT, AGENT_NAME_LIMIT, SEAT_PREFERENCE_LIMIT } from './agent.js'
 import { AUTHORING_AGENT_LIMIT, SHAPE_LAYOUT_SIZE_LIMIT, type AgentFieldEdit, type AuthoringTarget, type StartContext, type WritableAuthoringTarget } from './authoring.js'
@@ -48,7 +49,8 @@ import type { ReviewRequest } from './runtime.js'
 import { parseLeadWorkClose, parseLeadWorkList, parseLeadWorkNote, parseLeadWorkRead, parseLeadReminderSet, parseLeadReminderCancel } from './lead-work.js'
 import { parseLeadAutonomySet, parseLeadDeadlineSet, parseLeadRulesUpdate } from './lead-autonomy.js'
 import { parseLeadAutonomyPropose, parseLeadRulesPropose, parseLeadSettingsDecide } from './lead-autonomy.js'
-import { parseLeadBriefUpdate, parseLeadPresenceDismiss, parseLeadPresenceRead } from './lead-presence.js'
+import { parseLeadBriefUpdate, parseLeadDeviceRef, parseLeadPresenceDismiss, parseLeadPresenceRead } from './lead-presence.js'
+import { SCREEN_LIMITS, type ScreenInput, type ScreenModifier, type ScreenOpen, type ScreenStartParams, type ScreenViewport } from './screen.js'
 import { parseLeadMemoryChange, parseLeadMemoryProposal, parseLeadMemorySearch } from './lead-memory.js'
 
 /**
@@ -59,6 +61,13 @@ import { parseLeadMemoryChange, parseLeadMemoryProposal, parseLeadMemorySearch }
  */
 
 /** Exact native application identities; these are never shell text or launch paths. */
+const simulatorUdid: Validator<string> = (value, path = '') => {
+  const id = isString(value, path)
+  if (!SIMULATOR_UDID.test(id)) throw new ValidationError(path, 'expected an exact Simulator device UUID')
+  return id
+}
+const nullableSimulatorUdid: Validator<string | null> = (value, path) => value === null ? null : simulatorUdid(value, path)
+
 const computerBundleId: Validator<string> = (value, path = '') => {
   const id = isString(value, path)
   if (id.length > 255 || !/^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/.test(id)) throw new ValidationError(path, 'expected an app bundle id')
@@ -93,6 +102,17 @@ const phoneText = (max: number): Validator<string> => (value, path = '') => {
   const text = isString(value, path)
   if (!text.trim() || text.length > max) throw new ValidationError(path, `expected non-empty text up to ${max} characters`)
   return text
+}
+
+/** A phone start's permission picks: at most eight option ids, each set to one listed choice's value. */
+const phonePermissionPicks: Validator<Record<string, string>> = (value, path = '') => {
+  // Read the keys as sent: a `__proto__` key would otherwise vanish on the way into a plain object rather than be refused.
+  const sent = value !== null && typeof value === 'object' && !Array.isArray(value) ? Object.keys(value) : []
+  if (sent.some(id => id === '__proto__' || id === 'constructor' || id === 'prototype')) throw new ValidationError(path, 'expected permission control ids')
+  const picks = recordOf(phoneText(120))(value, path)
+  const ids = Object.keys(picks)
+  if (ids.length > 8 || ids.some(id => !id.trim() || id.length > 120)) throw new ValidationError(path, 'expected at most 8 permission choices')
+  return picks
 }
 
 const phonePageLimit: Validator<number> = (value, path = '') => {
@@ -220,6 +240,7 @@ export const approvalDecisionValidator: Validator<ApprovalDecision> = taggedUnio
  * not even the right shape should not get that far.
  */
 const isRuntimeId: Validator<RuntimeId> = (value, path = '') => runtimeId(isString(value, path))
+const workspaceFolderBinding = shape({ path: isString, identity: optional(isString) })
 
 /** A string with something in it. An empty id or folder names nothing, and would be read as "the default". */
 const isFilled: Validator<string> = (value, path = '') => {
@@ -384,6 +405,15 @@ const goalShape = <T extends Record<string, unknown>>(
   }
 }
 
+// Existing requests keep their original shape when no folder check was requested.
+const withWorkspaceFolder = <T extends Record<string, unknown>>(read: Validator<T>) =>
+  (value: unknown, path = '') => {
+    const object = isObject(value, path)
+    if (!Object.hasOwn(object, 'expectedFolder')) return read(object, path)
+    const { expectedFolder, ...params } = object
+    return { ...read(params, path), expectedFolder: workspaceFolderBinding(expectedFolder, `${path}.expectedFolder`) }
+  }
+
 /** Preserve every role key, including prototype names: the Flow compiler
  * must report an unknown role rather than silently dropping its override. */
 const flowSeatOverrides: Validator<Record<string, FlowSeat[]>> = (value, path = '') => {
@@ -423,6 +453,8 @@ const goalDependencies: Validator<string[]> = (value, path = '') => {
   if (ids.length > 128) throw new ValidationError(path, 'expected at most 128 dependencies')
   return ids
 }
+const agentEntrySelection = goalShape({ path: isFilled, origin: literalUnion('project', 'user', 'builtin'), digest: isFilled })
+
 const goalGrant = taggedUnion<import('./goal.js').SeatGrant, 'kind'>('kind', {
   permission: goalShape({ kind: literalUnion('permission'), permission: grantValidator }),
   ceiling: goalShape({ kind: literalUnion('ceiling'), level: literalUnion('read', 'edit', 'publish', 'merge') }),
@@ -473,15 +505,15 @@ const goalValidators = {
     root: atMost(4096, isFilled), cwd: optional(atMost(4096, isFilled)), sentence: goalSentence,
     checkout: optional(literalUnion('shared', 'isolated')), dependsOn: optional(goalDependencies),
   }),
-  'goal/start': goalShape({
+  'goal/start': withWorkspaceFolder(goalShape({
     root: atMost(4096, isFilled), sentence: goalSentence,
     checkout: optional(literalUnion('shared', 'isolated')),
-  }),
+  })),
   'goal/update': goalShape({
     goal: goalId, revision: goalInteger(0), sentence: optional(goalSentence), dependsOn: optional(goalDependencies),
   }),
   'goal/seat': goalShape({
-    goal: goalId, agent: goalIdentifier, seats: optional(seatListValidator),
+    goal: goalId, agent: goalIdentifier, expected: optional(agentEntrySelection), seats: optional(seatListValidator),
     grant: optional(goalGrant), card: optional(goalInteger(1)), isolate: optional(isBoolean),
   }),
   'goal/assign': goalShape({
@@ -958,7 +990,7 @@ const triggerDefinitionsValidator: Validator<TriggerDefinition[]> = (value, path
 }
 
 const authoringValidators = {
-  'authoring/read': goalShape({ target: anyAuthoringTarget }),
+  'authoring/read': withWorkspaceFolder(goalShape({ target: anyAuthoringTarget })),
   'authoring/flow/remove': goalShape({
     target: ((value: unknown, path = '') => {
       const target = writableAuthoringTarget(value, path)
@@ -967,7 +999,7 @@ const authoringValidators = {
     }) as Validator<Extract<WritableAuthoringTarget, { readonly kind: 'flow' }>>,
     expected: authoringDigest,
   }),
-  'authoring/agent/patch': goalShape({
+  'authoring/agent/patch': withWorkspaceFolder(goalShape({
     target: ((value: unknown, path = '') => {
       const target = writableAuthoringTarget(value, path)
       if (target.kind !== 'agent') throw new ValidationError(`${path}.kind`, 'expected an Agent')
@@ -975,13 +1007,13 @@ const authoringValidators = {
     }) as Validator<Extract<WritableAuthoringTarget, { readonly kind: 'agent' }>>,
     expected: authoringDigest,
     edit: agentFieldEdit,
-  }),
-  'authoring/save/preview': goalShape({
+  })),
+  'authoring/save/preview': withWorkspaceFolder(goalShape({
     target: writableAuthoringTarget,
     expected: ((value: unknown, path = '') => (value === null ? null : authoringDigest(value, path))) as Validator<string | null>,
     source: atMost(256 * 1024),
     agents: optional(authoringAgents),
-  }),
+  })),
   'authoring/save/apply': goalShape({ token: triggerOpaque }),
   'authoring/save/pending': goalShape({}),
   'authoring/save/resume': goalShape({ id: goalHex([32]) }),
@@ -1089,12 +1121,12 @@ const insightValidators = {
   'insight/goal': goalShape({ goal: goalId }),
   'insight/goals': goalShape({ goals: distinctGoals(INSIGHT_GOALS_LIMIT) }),
   'insight/usage': insightQuery,
-  'insight/agent': goalShape({ root: optional(atMost(4096, isFilled)), agent: goalIdentifier, origin: literalUnion('project', 'user', 'builtin') }),
+  'insight/agent': withWorkspaceFolder(goalShape({ root: optional(atMost(4096, isFilled)), agent: goalIdentifier, origin: literalUnion('project', 'user', 'builtin') })),
   'insight/compare': insightCompare,
-  'insight/order/preview': goalShape({
+  'insight/order/preview': withWorkspaceFolder(goalShape({
     root: atMost(4096, isFilled), from: insightMillis, to: insightMillis, goals: insightGoals,
     left: insightSelector, right: insightSelector, agent: goalIdentifier, origin: literalUnion('project', 'user', 'builtin'), current: optional(seatListValidator),
-  }),
+  })),
   'insight/order/apply': goalShape({ stamp: atMost(256, isFilled) }),
 }
 
@@ -1138,7 +1170,90 @@ const planBudgetInputValidator = shape({
   currency: isString,
 })
 
-const phoneTier = literalUnion('read', 'run', 'answer')
+const phoneTier = literalUnion('read', 'run', 'answer', 'screen')
+
+/*
+ * The phone screen's bounds (docs/phone-screen.md). A refusal never repeats what was sent: text events carry
+ * passwords and one-time codes, and a link can carry a token, so no message below quotes a value.
+ */
+const screenAt = (path: string, key: string) => path ? `${path}.${key}` : key
+// The protocol runs in the window as well as the host, so bytes are counted without Node's Buffer.
+const utf8Length = (value: string) => new TextEncoder().encode(value).byteLength
+const screenOneOf = <const T extends readonly string[]>(...allowed: T): Validator<T[number]> => (value, path = '') => {
+  if (typeof value !== 'string' || !(allowed as readonly string[]).includes(value)) throw new ValidationError(path, `expected one of ${allowed.join(' | ')}`)
+  return value as T[number]
+}
+const screenNumber = (min: number, max: number, whole = false): Validator<number> => (value, path = '') => {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max || (whole && !Number.isInteger(value)))
+    throw new ValidationError(path, `expected ${whole ? 'a whole number' : 'a number'} from ${min} to ${max}`)
+  return value
+}
+const screenBytes = (min: number, max: number, what: string): Validator<string> => (value, path = '') => {
+  if (typeof value !== 'string') throw new ValidationError(path, `expected ${what}`)
+  const bytes = utf8Length(value)
+  if (bytes < min || bytes > max) throw new ValidationError(path, `expected ${what} of ${min} to ${max} UTF-8 bytes`)
+  return value
+}
+const screenId = screenNumber(1, SCREEN_LIMITS.u32, true)
+const screenUnit = screenNumber(0, 1)
+const screenButton = screenOneOf('left', 'right')
+const screenModifiers: Validator<ScreenModifier[]> = (value, path = '') => {
+  if (!Array.isArray(value) || value.length > SCREEN_LIMITS.modifiers) throw new ValidationError(path, `expected at most ${SCREEN_LIMITS.modifiers} modifiers`)
+  const modifier = screenOneOf('command', 'option', 'control', 'shift')
+  return [...new Set(value.map((entry, index) => modifier(entry, `${path}[${index}]`)))]
+}
+const screenViewport: Validator<ScreenViewport> = phoneShape({
+  width: screenNumber(SCREEN_LIMITS.viewportMin, SCREEN_LIMITS.viewportMax),
+  height: screenNumber(SCREEN_LIMITS.viewportMin, SCREEN_LIMITS.viewportMax),
+  pixelScale: screenNumber(SCREEN_LIMITS.pixelScaleMin, SCREEN_LIMITS.pixelScaleMax),
+  textScale: screenNumber(SCREEN_LIMITS.textScaleMin, SCREEN_LIMITS.textScaleMax),
+})
+const screenInputs: Record<ScreenInput['k'], Validator<ScreenInput>> = {
+  pointer: phoneShape({ k: screenOneOf('pointer'), phase: screenOneOf('down', 'move', 'up'), x: screenUnit, y: screenUnit, button: screenButton }),
+  click: phoneShape({ k: screenOneOf('click'), x: screenUnit, y: screenUnit, button: screenButton, count: screenNumber(1, 3, true) as Validator<1 | 2 | 3> }),
+  scroll: phoneShape({ k: screenOneOf('scroll'), x: screenUnit, y: screenUnit, dx: screenNumber(-SCREEN_LIMITS.scroll, SCREEN_LIMITS.scroll), dy: screenNumber(-SCREEN_LIMITS.scroll, SCREEN_LIMITS.scroll) }),
+  text: phoneShape({ k: screenOneOf('text'), text: screenBytes(1, SCREEN_LIMITS.textBytes, 'text') }),
+  key: phoneShape({ k: screenOneOf('key'), key: screenBytes(1, SCREEN_LIMITS.keyBytes, 'a key name'), modifiers: screenModifiers }),
+}
+const screenInput: Validator<ScreenInput> = (value, path = '') => {
+  const source = isObject(value, path)
+  return screenInputs[screenOneOf('pointer', 'click', 'scroll', 'text', 'key')(source.k, screenAt(path, 'k'))](source, path)
+}
+const screenEvents: Validator<ScreenInput[]> = (value, path = '') => {
+  if (!Array.isArray(value) || value.length < 1 || value.length > SCREEN_LIMITS.eventsPerCall) throw new ValidationError(path, `expected 1 to ${SCREEN_LIMITS.eventsPerCall} events`)
+  return value.map((entry, index) => screenInput(entry, `${path}[${index}]`))
+}
+/** A bundle id as macOS spells one; dots are not required (some apps have none). */
+export const screenBundleId: Validator<string> = (value, path = '') => {
+  if (typeof value !== 'string' || value.length < 1 || value.length > SCREEN_LIMITS.bundleIdChars || !/^[A-Za-z0-9.-]+$/.test(value))
+    throw new ValidationError(path, `expected a bundle id of 1 to ${SCREEN_LIMITS.bundleIdChars} letters, digits, dots and hyphens`)
+  return value
+}
+/** The apps one `screen/icons` call names: 1 to 64 bundle ids. */
+const screenBundleIds: Validator<string[]> = (value, path = '') => {
+  if (!Array.isArray(value) || value.length < 1 || value.length > SCREEN_LIMITS.iconsPerCall) throw new ValidationError(path, `expected 1 to ${SCREEN_LIMITS.iconsPerCall} bundle ids`)
+  return value.map((entry, index) => screenBundleId(entry, `${path}[${index}]`))
+}
+/** An http or https link with no spaces or control characters, at most 2,048 UTF-8 bytes. */
+export const screenUrl: Validator<string> = (value, path = '') => {
+  const refuse = () => new ValidationError(path, `expected an http or https link of at most ${SCREEN_LIMITS.urlBytes} UTF-8 bytes, with no spaces`)
+  if (typeof value !== 'string' || !value || utf8Length(value) > SCREEN_LIMITS.urlBytes || /[\s\u0000-\u001f\u007f-\u009f]/u.test(value) || !/^https?:\/\//i.test(value)) throw refuse()
+  let url: URL
+  try { url = new URL(value) } catch { throw refuse() }
+  if ((url.protocol !== 'http:' && url.protocol !== 'https:') || !url.hostname) throw refuse()
+  return value
+}
+const screenOpen: Validator<ScreenOpen> = (value, path = '') => {
+  const open = phoneShape({ bundleId: optional(screenBundleId), url: optional(screenUrl) })(value, path)
+  if (open.bundleId === undefined && open.url === undefined) throw new ValidationError(path, 'expected a bundle id, a link, or both')
+  return open.bundleId === undefined ? { url: open.url } : open.url === undefined ? { bundleId: open.bundleId } : { bundleId: open.bundleId, url: open.url }
+}
+const screenCaller = { device: optional(parseLeadDeviceRef) }
+const screenStart: Validator<ScreenStartParams> = (value, path = '') => {
+  const start = phoneShape({ ...screenCaller, window: optional(screenId), open: optional(screenOpen), viewport: screenViewport, takeOver: optional(isBoolean) })(value, path)
+  if ((start.window === undefined) === (start.open === undefined)) throw new ValidationError(path, 'expected exactly one of window and open')
+  return start as ScreenStartParams
+}
 const phoneTriageLimit: Validator<number> = (value, path = '') => {
   const number = isNumber(value, path)
   if (!Number.isSafeInteger(number) || number < 1 || number > 100) throw new ValidationError(path, 'expected a whole number from 1 to 100')
@@ -1177,13 +1292,21 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'phone/allow': shape({ id: isString, tiers: optional(arrayOf(phoneTier)) }),
   'phone/deny': shape({ id: isString }),
   'phone/revoke': shape({ device: isString }),
+  'phone/unpair': phoneShape({ device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
+  // The phone's own report rides the ask: whether the app may notify, whether the account took its registration, and
+  // whether the phone is signed in to an account at all.
+  'phone/alerts/read': phoneShape({ device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)),
+    notifications: optional(literalUnion('allowed', 'denied', 'notAsked')), registered: optional(isBoolean),
+    account: optional(literalUnion('signedIn', 'signedOut')) }),
+  'phone/device/update': shape({ device: phoneText(64), tiers: arrayOf(phoneTier) }),
   'phone/sessions/list': shape({ state: optional(literalUnion('running', 'needs-you', 'done', 'archived')), limit: optional(isNumber), cursor: optional(isString) }),
   'phone/teams/list': shape({ limit: optional(isNumber) }),
   'phone/dashboard/read': shape({ range: optional(literalUnion('today', '7d', '30d')) }),
   'workspace/read': parseLeadEmpty,
   'workspace/sessions/list': phoneShape({ archived: optional(isBoolean), cursor: optional(phoneText(2048)), limit: optional(phonePageLimit) }),
-  'workspace/session/start': phoneShape({ text: phoneText(32_000), project: optional(phoneText(120)), agent: optional(phoneText(120)), model: optional(phoneText(300)), effort: optional(literalUnion('low', 'medium', 'high', 'extra')) }),
+  'workspace/session/start': phoneShape({ text: phoneText(32_000), project: optional(phoneText(120)), agent: optional(phoneText(120)), model: optional(phoneText(300)), effort: optional(literalUnion('low', 'medium', 'high', 'extra')), permissions: optional(phonePermissionPicks) }),
   'workspace/session/send': phoneShape({ id: phoneText(300), text: phoneText(32_000) }),
+  'workspace/session/option': phoneShape({ id: phoneText(300), optionId: phoneText(120), value: phoneText(300) }),
   'workspace/session/rename': phoneShape({ id: phoneText(300), title: (value, path) => phoneText(200)(value, path).trim() }),
   'workspace/session/archive': phoneShape({ id: phoneText(300), archived: isBoolean }),
   'workspace/session/pin': phoneShape({ id: phoneText(300), pinned: isBoolean }),
@@ -1192,7 +1315,8 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'workspace/thread/read': shape({ id: isString }),
   'workspace/session/opened': phoneShape({ id: phoneText(300) }),
   'workspace/team/wrap': phoneShape({ team: phoneText(300) }),
-  'workspace/approval/decide': shape({ id: isString, session: isString, allow: isBoolean, scope: optional(literalUnion('once', 'session')) }),
+  // `notice`: a push's own id, 1 to 64 characters as `PushPlaintext.id` is.
+  'workspace/approval/decide': shape({ id: isString, session: isString, allow: isBoolean, scope: optional(literalUnion('once', 'session')), notice: optional(atMost(64, isFilled)) }),
   'lead/usage/summary': phoneShape({}),
   'lead/desk/summary': phoneShape({ limit: (value, path = '') => {
     if (value === undefined) return undefined
@@ -1281,7 +1405,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'diagnostics/bundle': isObject,
   'runtime/warm': shape({ runtime: isString }),
   'runtime/models': shape({ runtime: isString }),
-  'runtime/account': shape({ runtime: isString }),
+  'runtime/account': shape({ runtime: isString, background: optional(isBoolean) }),
   'runtime/limits': shape({ runtime: isString }),
   'usage/reports': isObject,
   'usage/refresh': shape({ runtime: optional(isString) }),
@@ -1344,6 +1468,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   // `null` is how a goal is cleared. `optional` turns it into undefined, and
   // the adapter clears only on null, so a clear arrived as nothing (#25).
   'session/goal': shape({ runtime: isString, sessionId: isString, objective: nullableString }),
+  'session/reviewBase': shape({ runtime: isString, sessionId: isString }),
   'audit/query': shape({ root: optional(isString), sinceDays: optional(isNumber) }),
   'credentials/list': isObject,
   'credentials/store': shape({ name: isString, value: isString }),
@@ -1414,8 +1539,17 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'session/loadout': shape({ session: isString, runtime: optional(isString) }),
   'session/prepare-eviction': shape({ runtime: isString, sessionId: isString, identity: atMost(64, isString) }),
   'session/cache-snapshot': shape({ runtime: isString, sessionId: isString }),
+  'session/conversation': shape({ runtime: isFilled, sessionId: isFilled }),
+  'session/handoffText': shape({ runtime: isFilled, sessionId: isFilled }),
+  'session/switchAgent': shape({ runtime: isFilled, sessionId: isFilled, targetRuntime: isFilled, attemptId: atMost(128, isFilled) }),
+  'session/switchRecovery': (value, path) => {
+    const parsed = shape({ runtime: isFilled, sessionId: isFilled, action: literalUnion('releaseAllocation', 'skipHandoff'), attemptId: optional(atMost(128, isFilled)) })(value, path)
+    if (parsed.action === 'releaseAllocation' && parsed.attemptId === undefined || parsed.action === 'skipHandoff' && parsed.attemptId !== undefined)
+      throw new ValidationError(`${path}.attemptId`, 'required only when releasing an allocation')
+    return parsed
+  },
   'session/read': shape({ runtime: isString, sessionId: isString }),
-  'session/create': shape({ runtime: isString, options: withoutHostOnly(shape({ cwd: optional(isString) })) }),
+  'session/create': shape({ runtime: isString, options: withoutHostOnly(shape({ cwd: optional(isString) })), expectedFolder: optional(workspaceFolderBinding) }),
   'session/resume': shape({ runtime: isString, sessionId: isString, options: optional(withoutHostOnly(isObject)) }),
   'session/fork': shape({ runtime: isString, sessionId: isString, options: optional(withoutHostOnly(isObject)) }),
   'session/worktreePreview': shape({ runtime: isString, sessionId: isString }),
@@ -1497,8 +1631,12 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
 
   'workspace/recent': isObject,
   'workspace/commands/read': shape({ root: isString }),
-  'workspace/commands/set': shape({ root: isString, run: projectCommand, setup: optional(projectCommand) }),
-  'workspace/open': shape({ path: isString }),
+  'workspace/commands/set': shape({ root: isString, run: optional(projectCommand), setup: optional(projectCommand) }),
+  'workspace/repositories/read': shape({ root: isString, discover: optional(isBoolean) }),
+  'workspace/repositories/set': shape({ root: isString, paths: arrayOf(isString) }),
+  'workspace/repositories/pick': shape({ root: isString }),
+  'workspace/verifyFolder': shape({ folder: workspaceFolderBinding }),
+  'workspace/open': shape({ path: isString, expectedFolder: optional(workspaceFolderBinding) }),
   'workspace/forget': shape({ path: isString }),
   'workspace/reveal': shape({ path: isString }),
   'workspace/pick': isObject,
@@ -1548,6 +1686,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'terminal/open': shape({
     runtime: isString,
     cwd: isString,
+    expectedFolder: optional(workspaceFolderBinding),
     size: shape({ rows: isNumber, cols: isNumber }),
     sessionId: optional(isString),
     command: optional((value, path) => typeof value === 'string' ? projectCommand(value, path) as string : arrayOf(isString)(value, path)),
@@ -1558,8 +1697,8 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'terminal/stop': shape({ terminalId: isString }),
   'terminal/close': shape({ terminalId: isString }),
 
-  'worktree/list': shape({ root: isString }),
-  'worktree/create': shape({ root: isString, name: isString, base: optional(isString), fromDefault: optional(isBoolean) }),
+  'worktree/list': shape({ root: isString, expectedFolder: optional(workspaceFolderBinding) }),
+  'worktree/create': shape({ root: isString, name: isString, base: optional(isString), fromDefault: optional(isBoolean), expectedFolder: optional(workspaceFolderBinding) }),
   'worktree/changes': shape({ path: isString }),
   'worktree/remove': shape({ path: isString, force: optional(isBoolean) }),
   'worktree/bringHome': shape({ path: isString }),
@@ -1648,7 +1787,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
     retry: optional(shape({ run: isFilled, card: goalInteger(1) })),
     independent: optional(confirmedRoles),
   }),
-  'flow/start-goal': goalShape({
+  'flow/start-goal': withWorkspaceFolder(goalShape({
     seats: optional(flowSeatOverrides),
     attended: optional(isBoolean),
     root: isString,
@@ -1659,7 +1798,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
     continues: optionalNullable(isFilled),
     goal: optional(startGoal),
     cause: optional(literalUnion('person', 'automatic')),
-  }),
+  })),
   'flow/execution': goalShape({ run: isFilled }),
   'flow/execution/stop': goalShape({ run: isFilled, reason: atMost(4096, isFilled) }),
   'flow/execution/source': goalShape({ run: isFilled }),
@@ -1676,55 +1815,56 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'flow/customize/preview': goalShape({ root: isString, id: isFilled }),
   'flow/customize/apply': goalShape({ root: isString, id: isFilled, token: isFilled }),
 
-  'agent/list': shape({ project: optional(isString) }),
-  'agent/read': shape({ id: isString, project: optional(isString) }),
-  'agent/seat/dry': shape({ ids: optional(arrayOf(isString)), project: optional(isString) }),
-  'agent/seat': shape({
+  'agent/list': withWorkspaceFolder(shape({ project: optional(isString) })),
+  'agent/read': withWorkspaceFolder(shape({ id: isString, project: optional(isString) })),
+  'agent/seat/dry': withWorkspaceFolder(shape({ ids: optional(arrayOf(isString)), project: optional(isString), intent: optional(literalUnion('start')) })),
+  'agent/seat': withWorkspaceFolder(shape({
     id: isFilled,
     cwd: isFilled,
     project: optional(isString),
+    expected: optional(agentEntrySelection),
     seats: optional(seatListValidator),
     permission: optional(grantValidator),
-  }),
+  })),
   'agent/seating/read': isObject,
   'agent/seating/set': shape({
     id: isFilled,
     seats: (value: unknown, path = '') => (value === null ? null : seatListValidator(value, path)),
     expected: optionalNullable(seatListValidator),
   }),
-  'agent/create': shape({
+  'agent/create': withWorkspaceFolder(shape({
     name: atMost(AGENT_NAME_LIMIT, isFilled),
     description: optional(atMost(AGENT_DESCRIPTION_LIMIT)),
     ceiling: ceilingValidator,
     seat: flowSeatValidator,
     to: literalUnion('user', 'project'),
     project: optional(isString),
-  }),
-  'agent/ceiling/preview': shape({
+  })),
+  'agent/ceiling/preview': withWorkspaceFolder(shape({
     id: isFilled,
     origin: literalUnion('user', 'project'),
     project: optional(isString),
     level: ceilingValidator,
-  }),
-  'agent/ceiling/write': shape({
+  })),
+  'agent/ceiling/write': withWorkspaceFolder(shape({
     id: isFilled,
     origin: literalUnion('user', 'project'),
     project: optional(isString),
     level: ceilingValidator,
     digest: isFilled,
-  }),
-  'agent/copy': shape({
+  })),
+  'agent/copy': withWorkspaceFolder(shape({
     id: isFilled,
     from: literalUnion('project', 'user', 'builtin'),
     to: literalUnion('user', 'project'),
     project: optional(isString),
-  }),
-  'agent/remove': shape({ id: isFilled, origin: literalUnion('user', 'project'), project: optional(isString) }),
-  'agent/reveal': shape({
+  })),
+  'agent/remove': withWorkspaceFolder(shape({ id: isFilled, origin: literalUnion('user', 'project'), project: optional(isString) })),
+  'agent/reveal': withWorkspaceFolder(shape({
     id: isFilled,
     origin: optional(literalUnion('project', 'user', 'builtin')),
     project: optional(isString),
-  }),
+  })),
 
   // `goalShape`, not the plain `shape` most methods above use: decision 2 of
   // Task 5 is explicit that these particular methods reject an extra key
@@ -1732,43 +1872,43 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   // client can never plant on a request it does not own. `goalShape` is
   // exactly that check (already proven by every `goal/*` method above);
   // named for where it was first needed, not for what it is.
-  'attachment/agent': goalShape({
+  'attachment/agent': withWorkspaceFolder(goalShape({
     id: isFilled,
     origin: literalUnion('project', 'user', 'builtin'),
     project: optional(isString),
-  }),
-  'attachment/edit/preview': goalShape({
+  })),
+  'attachment/edit/preview': withWorkspaceFolder(goalShape({
     id: isFilled,
     origin: literalUnion('user', 'project'),
     project: optional(isString),
     skills: arrayOf(isString),
     mcp: arrayOf(isString),
-  }),
-  'attachment/edit/write': goalShape({
+  })),
+  'attachment/edit/write': withWorkspaceFolder(goalShape({
     id: isFilled,
     origin: literalUnion('user', 'project'),
     project: optional(isString),
     skills: arrayOf(isString),
     mcp: arrayOf(isString),
     digest: isFilled,
-  }),
-  'attachment/notes': goalShape({
+  })),
+  'attachment/notes': withWorkspaceFolder(goalShape({
     id: isFilled,
     origin: literalUnion('project', 'user', 'builtin'),
     project: optional(isString),
-  }),
-  'attachment/notes/clear': goalShape({
+  })),
+  'attachment/notes/clear': withWorkspaceFolder(goalShape({
     id: isFilled,
     origin: literalUnion('user', 'project'),
     project: optional(isString),
     digest: isFilled,
-  }),
-  'attachment/review': goalShape({
+  })),
+  'attachment/review': withWorkspaceFolder(goalShape({
     id: isFilled,
     origin: literalUnion('project', 'user', 'builtin'),
     root: atMost(4096, isFilled),
     runtime: optional(isFilled),
-  }),
+  })),
   'attachment/approve': goalShape({ token: atMost(200, isFilled), acknowledgeHidden: optional(isBoolean) }),
   'attachment/seat': goalShape({ seat: isFilled }),
 
@@ -1785,10 +1925,10 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
 
   'git/record/list': shape({ root: isString, branch: optional(isString), number: optional(goalInteger(1)), view: optional(literalUnion('all', 'outside', 'refused')), limit: optional(goalInteger(1)), before: optional(isString) }),
   'git/record/attribute': shape({ root: isString, branch: isString, sha: isString }),
-  'git/status': shape({ root: isString }),
+  'git/status': shape({ root: isString, expectedFolder: optional(workspaceFolderBinding) }),
   'git/concludingMessage': shape({ root: isString }),
   'git/conflictMarkerSize': shape({ root: isString, path: isString }),
-  'git/branches': shape({ root: isString }),
+  'git/branches': withWorkspaceFolder(shape({ root: isString, withBase: optional(isBoolean) })),
   'git/checkout': shape({ root: isString, branch: isString, create: optional(isBoolean) }),
   'git/diff': shape({ root: isString, path: optional(isString), staged: optional(isBoolean) }),
   'git/log': shape({
@@ -1826,6 +1966,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'git/stashApply': shape({ root: isString, ref: isString, pop: optional(isBoolean) }),
   'git/stashDrop': shape({ root: isString, ref: isString }),
   'git/patch': shape({ root: isString, sha: isString }),
+  'git/isAncestor': shape({ root: isString, ancestor: isString, descendant: isString }),
   'git/diffRange': shape({ root: isString, from: isString, to: isString }),
   'git/pullRequestUrl': shape({ root: isString, branch: isString }),
   'git/worktrees': shape({ root: isString }),
@@ -1899,6 +2040,22 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'computer/configure': shape({ settings: shape({ enabled: isBoolean, alwaysAllow: computerApps, alwaysDeny: computerApps }) }),
   'computer/requestPermissions': isObject,
   'computer/openPermissionSettings': shape({ permission: literalUnion('accessibility', 'screenRecording') }),
+  'screen/state': phoneShape(screenCaller),
+  'screen/windows': phoneShape({ ...screenCaller, icons: optional(isBoolean) }),
+  'screen/apps': phoneShape(screenCaller),
+  'screen/icons': phoneShape({ ...screenCaller, bundleIds: screenBundleIds }),
+  'screen/start': screenStart,
+  'screen/viewport': phoneShape({ ...screenCaller, stream: screenId, viewport: screenViewport }),
+  'screen/input': phoneShape({ ...screenCaller, stream: screenId, events: screenEvents }),
+  'screen/keyframe': phoneShape({ ...screenCaller, stream: screenId }),
+  'screen/stats': phoneShape({ ...screenCaller, stream: screenId, seq: screenNumber(0, SCREEN_LIMITS.u32, true), decodeMs: optional(screenNumber(0, 60_000)) }),
+  'screen/stop': phoneShape({ ...screenCaller, stream: optional(screenId) }),
+  'screen/settings/update': shape({ enabled: isBoolean }),
+  'simulator/state': isObject,
+  'simulator/setDefault': shape({ udid: nullableSimulatorUdid }),
+  'simulator/boot': shape({ udid: simulatorUdid }),
+  'simulator/frame': shape({ udid: simulatorUdid }),
+  'simulator/tap': shape({ udid: simulatorUdid, x: nonNegativeSafeInteger, y: nonNegativeSafeInteger, frameId: isString }),
   'app/features/repair': isObject,
   'app/features/read': isObject,
   'app/features/set': shape({ feature: literalUnion('lead', 'mobile'), enabled: isBoolean }),
@@ -1912,6 +2069,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
     }),
   }),
   'app/state/set': shape({ patch: windowPreferences, noticeBase: optional(shape({ inbox: optional(arrayOf(isObject)), noticePolicy: optional(isObject) })) }),
+  'app/approvals/remember': shape({ path: isString, allow: isBoolean }),
   'app/browsers': isObject,
   'app/mcpStarts/get': isObject,
   'app/mcpStarts/set': goalShape({ revision: goalInteger(0), mayStart: optional(isBoolean), dailyStarts: optional(mcpDailyStarts) }),
@@ -1949,7 +2107,7 @@ const incidentObservation: Validator<import('./lead.js').LeadChatIncidentObserva
   chatId: atMost(300, isFilled), kind: literalUnion('quota', 'credits', 'transient', 'failed'), attempts: nonNegativeSafeInteger,
   firstAt: nonNegativeSafeInteger, lastAt: nonNegativeSafeInteger, turnId: optional(atMost(300, isFilled)),
   resetsAt: (v, p) => v === null ? null : nonNegativeSafeInteger(v, p),
-  lastError: shape({ code: literalUnion('auth', 'credits', 'rateLimit', 'versionGate', 'sandboxDenied', 'network', 'interrupted', 'runtimeUnavailable', 'protocol', 'unknown'), message: atMost(300, isString) }),
+  lastError: shape({ code: literalUnion('auth', 'credits', 'rateLimit', 'versionGate', 'sandboxDenied', 'network', 'interrupted', 'runtimeUnavailable', 'modelUnavailable', 'protocol', 'unknown'), message: atMost(300, isString) }),
   state: literalUnion('waiting-reset', 'retrying', 'asked', 'moved', 'stopped', 'cleared'), movedTo: optional(atMost(300, isFilled)),
   candidates: (v, p) => { const list = arrayOf(shape({ key: atMost(300, isFilled), name: atMost(80, isFilled) }))(v, p)
     if (list.length > 8) throw new ValidationError(p ?? '', 'too many recovery candidates')

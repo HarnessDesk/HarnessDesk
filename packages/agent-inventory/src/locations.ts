@@ -1,6 +1,6 @@
-import { join, resolve, sep } from 'node:path'
+import { isAbsolute, join, resolve, sep } from 'node:path'
 
-import type { LibraryKind } from '@harnessdesk/protocol'
+import type { LibraryKind, RuntimeInventoryProfile } from '@harnessdesk/protocol'
 
 /**
  * Where each agent keeps things — the one table the scanner and the write
@@ -25,9 +25,8 @@ export const expand = (path: string, home: string): string =>
 /**
  * Where one runtime keeps one kind of thing.
  *
- * Keyed by `RuntimePresentation.brand` rather than runtime id, because the id
- * of an ACP agent is whatever the user's registry called it while the brand is
- * the stable name of the software.
+ * The installed CLI supplies the profile when its layout differs from its
+ * mark. Other runtimes use their presentation brand, independent of seat id.
  */
 export interface BrandLocations {
   /** Directories holding one bundle each, or a flat definition file. */
@@ -41,7 +40,7 @@ export interface LocationSpec {
   readonly scope: 'user' | 'project'
   /** False for a directory this agent imports from rather than loads. */
   readonly scanned: boolean
-  /** Shipped by the agent: listed, never a write target. */
+  /** Listed by the library, never a write target. */
   readonly readOnly?: boolean
 }
 
@@ -50,6 +49,7 @@ export interface McpFileSpec {
   readonly scope: 'user' | 'project'
   /** Where in the parsed file the servers live. */
   readonly key: string
+  readonly readOnly?: boolean
   readonly format: 'json' | 'toml'
   readonly scanned: boolean
 }
@@ -155,6 +155,23 @@ export const LOCATIONS: Readonly<Record<string, BrandLocations>> = {
   ...(BRANDED['claudecode'] ? { claude: BRANDED['claudecode'] } : {}),
   ...(BRANDED['codex'] ? { openaicodex: BRANDED['codex'] } : {}),
   ...(BRANDED['geminicli'] ? { gemini: BRANDED['geminicli'] } : {}),
+}
+
+/** A unified install uses Grok's native skill bundles and MCP tables. These
+ * locations are for inventory only. Writes retain the measured static table. */
+export const profileLocations = (profile: RuntimeInventoryProfile, home: string): BrandLocations | undefined => {
+  if (profile.brand !== 'grok') return undefined
+  const root = profile.home && isAbsolute(profile.home) ? profile.home : join(home, '.grok')
+  return {
+    skills: [
+      { path: join(root, 'skills'), scope: 'user', scanned: true, readOnly: true },
+      { path: '.grok/skills', scope: 'project', scanned: true, readOnly: true },
+    ],
+    mcp: [
+      { path: join(root, 'config.toml'), scope: 'user', key: 'mcp_servers', format: 'toml', scanned: true, readOnly: true },
+      { path: '.grok/config.toml', scope: 'project', key: 'mcp_servers', format: 'toml', scanned: true, readOnly: true },
+    ],
+  }
 }
 
 /** Every directory any agent might keep skills in, whether it loads them or not. */

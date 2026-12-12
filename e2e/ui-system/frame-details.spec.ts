@@ -23,31 +23,29 @@ for (const theme of WALL_THEMES) {
         await expect(body).toContainText('Source folder; the worktree is made when the message goes')
         await expect(body).toContainText('harnessdesk/checkout-retry')
       } else {
-        await expect(body).toContainText('Recovery reviewer')
+        await expect(body.getByRole('region', { name: 'Sub-agents', exact: true })).toContainText(state === 'active' ? '1 working · 2 done' : '3 done')
         const plan = body.locator('[data-slot="checklist-item"]')
         if (state === 'cleared') {
           await expect(plan).toHaveCount(0)
           await expect(body.getByRole('region', { name: 'Plan', exact: true })).toHaveCount(0)
           await expect(body).not.toContainText('No plan yet.')
         } else {
+          const summary = body.getByRole('region', { name: 'Plan', exact: true }).getByRole('button')
+          await expect(summary).toHaveAccessibleName(state === 'complete' ? 'Plan complete' : 'Check the long account-recovery path and retry behavior')
+          await summary.click()
           await expect(plan).toHaveCount(3)
           expect(await plan.evaluateAll(nodes => nodes.map(node => node.getAttribute('data-state'))))
             .toEqual(state === 'complete' ? ['done', 'done', 'done'] : ['done', 'active', 'pending'])
+          await summary.click()
         }
         if (state === 'asked') await expect(body).toContainText('Asked, not held')
       }
-      const keyWidths = await body.locator('[aria-label="Conversation facts"] dt').evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().width))
-      if (state === 'armed') {
-        // A draft has no reported permission ceiling. Its facts must not
-        // invent one merely to match a conversation's row count.
-        // Nor a Context row: until usage is known the card head says nothing about it.
-        await expect(body.locator('[aria-label="Conversation facts"] dt')).toHaveText(['Runtime', 'Folder', 'Branch'])
-      } else {
-        // Context is said once, in the card head, so no row repeats it.
-        await expect(body.locator('[aria-label="Conversation facts"] dt')).toHaveText(['Agent', 'Ceiling', 'Folder', 'Branch'])
-        expect(keyWidths).toHaveLength(4)
-      }
-      // The facts are icon rows: each key is its glyph's width.
+      const workspaceFacts = body.getByLabel('Workspace facts', { exact: true })
+      await expect(workspaceFacts.locator('dt')).toHaveText(['Folder', 'Branch'])
+      const conversation = body.getByRole('region', { name: 'Conversation', exact: true })
+      await expect(conversation.getByLabel('Conversation facts', { exact: true }).locator('dt')).toHaveText([state === 'armed' ? 'Runtime' : 'Agent'])
+      if (state !== 'armed') await expect(conversation.getByRole('button', { name: /Held/i })).toBeVisible()
+      const keyWidths = await workspaceFacts.locator('dt').evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().width))
       for (const width of keyWidths) expect(width).toBe(FRAME.summaryKey.icon)
       await page.evaluate(async () => { await document.fonts.ready })
       await page.screenshot({ path: `output/frame-wall/B3-details-${state}-1440-${theme}.png` })
@@ -77,11 +75,11 @@ for (const theme of WALL_THEMES) {
       if (state === 'active') {
         await expect(body.locator('[data-slot="tool-scroll"]')).toHaveCount(1)
         const subagents = body.getByRole('region', { name: 'Sub-agents', exact: true })
-        const reveal = subagents.getByRole('button', { name: 'Sub-agents', exact: true })
+        const reveal = subagents.getByRole('button', { name: '1 working · 2 done', exact: true })
         await expect(reveal).toHaveAttribute('aria-expanded', 'false')
         await reveal.click()
         await expect(reveal).toHaveAttribute('aria-expanded', 'true')
-        const reviewer = body.getByText('Recovery reviewer', { exact: true })
+        const reviewer = subagents.getByText('Recovery reviewer', { exact: true }).last()
         await reviewer.scrollIntoViewIfNeeded()
         await expect(reviewer).toBeInViewport()
         await page.screenshot({ path: `output/frame-wall/B3-details-subagents-720-${theme}.png` })
@@ -97,3 +95,28 @@ for (const theme of WALL_THEMES) {
     await page.screenshot({ path: `output/frame-wall/B3-toolbody-catalogue-${theme}.png`, fullPage: true })
   })
 }
+
+test('the latest-turn row opens its files again after filtering or visiting History', async ({ page }) => {
+  await page.setViewportSize({ width: 1800, height: 900 })
+  await page.goto('/preview.html?frame-wall=conversation&frame-details-case=active')
+  const rail = page.locator('[data-frame-region="rail"]')
+  const toggle = page.getByRole('button', { name: 'Toggle rail', exact: true })
+  const changes = rail.getByRole('button', { name: 'Open latest turn changes' })
+  const openLatestTurn = async () => {
+    if (!await changes.isVisible()) await toggle.click()
+    await changes.click()
+  }
+  const panel = page.locator('[data-frame-region="right"]')
+  await openLatestTurn()
+  await expect(panel.getByText('This turn · 2 files', { exact: true })).toBeVisible()
+  const filter = panel.getByPlaceholder('Filter files')
+  await filter.fill('unknown-file')
+  await expect(panel.getByText('This turn · 2 files', { exact: true })).toHaveCount(0)
+  await openLatestTurn()
+  await expect(filter).toHaveValue('')
+  await expect(panel.getByText('This turn · 2 files', { exact: true })).toBeVisible()
+  await panel.getByRole('tab', { name: 'History', exact: true }).click()
+  await openLatestTurn()
+  await expect(panel.getByRole('tablist', { name: 'Changes view' }).getByRole('tab', { name: 'Changes', exact: true })).toHaveAttribute('aria-selected', 'true')
+  await expect(panel.getByText('This turn · 2 files', { exact: true })).toBeVisible()
+})

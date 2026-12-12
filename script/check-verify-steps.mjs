@@ -3,10 +3,8 @@
  * does: the "Before you commit" section of `AGENTS.md` and "The gate" section
  * of `CONTRIBUTING.md`.
  *
- * Both list the steps in prose and nothing compared either list with
- * `verify.mjs`. #189 brought them up to date by hand; the next step added
- * would leave both short again with nothing to say so, which is how AGENTS.md
- * went wrong in the first place (#92, #246).
+ * CONTRIBUTING.md explains the full suite. AGENTS.md can point to its gate
+ * section so the same list does not need to be maintained in two places.
  *
  * The prose does not repeat the step names — "the layering rule" for a step
  * called `layering rule`, one phrase covering the four test suites — so the
@@ -54,14 +52,11 @@ export const DESCRIBED_AS = new Map([
   ['lockfile installs', /\blockfile\b/i],
   ['build', /(?:\bruns|,)\s+the build\b/i],
   ['node tests', /every test suite/i],
-  ['node end-to-end tests', /Node end-to-end group/i],
-  ['host-retention tests', /host-retention/i],
-  ['lead tests', /Lead group/i],
-  ['lead e2e tests', /Lead end-to-end group/i],
   ['gate tests', /gate scripts/i],
   ['ui typecheck', /UI typecheck/i],
   ['ui tests', /UI and desktop/i],
   ['ios native tests', /Swift simulator tests/i],
+  ['mac native tests', /Swift Mac Control tests/i],
   ['desktop tests', /UI and desktop/i],
   ['layering rule', /layering rules?/i],
   ['half-applied fixes', /half-applied-fixes/i],
@@ -80,7 +75,7 @@ export const DESCRIBED_AS = new Map([
   ['doc paths', /doc-paths/i],
   ['gate matches CI', /gate-against-CI|gate and CI to one list/i],
   ['codex protocol drift', /Codex protocol drift/i],
-  ['steps are documented', /name every step the gate runs/i],
+  ['steps are documented', /names? every step/i],
 ])
 
 /**
@@ -150,6 +145,7 @@ export const problemsWith = (steps, docs, described = DESCRIBED_AS) => {
       continue
     }
     for (const [file, text] of flat) {
+      if (file === 'AGENTS.md' && text.includes('](CONTRIBUTING.md#the-gate)') && docs['CONTRIBUTING.md'] !== undefined) continue
       if (!pattern.test(text)) problems.push(`${step} — ${file} does not name it (${pattern})`)
     }
   }
@@ -182,5 +178,5 @@ if (isMain) {
     process.exit(1)
   }
 
-  process.stdout.write(`both documents name all ${steps.length} steps the gate runs\n`)
+  process.stdout.write(`the contributor instructions document all ${steps.length} verification steps\n`)
 }

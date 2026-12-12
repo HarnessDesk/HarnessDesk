@@ -2,11 +2,12 @@ import { LEAD_STAGES, type LeadStage } from './lead-stage.js'
 import { LEAD_APPROVAL_DETAIL_CHARS, parseLeadApprovalEntries, type LeadSavedApproval } from './goal-worker-approval.js'
 import { CLIENT_ACTION_TIERS, CLIENT_METHODS, type ClientMethodName } from './client-surface.js'
 import type { CeilingLevel } from './evidence.js'
+import { validFailedCheckNames, type ObservedPullCheck, type TriggerCheck } from './intake.js'
 import type { FlowSeat } from './flow.js'
 import { flowSeatValidator } from './flow-seat.js'
 import { parseLeadDeviceRef } from './lead-presence.js'
 import { LEAD_AUTONOMY_KINDS } from './lead-autonomy.js'
-import { LEAD_REQUEST_FAILURES, type LeadRequestFailure } from './lead-recovery.js'
+import { LEAD_REQUEST_CAUSES, LEAD_REQUEST_FAILURES, LEAD_REQUEST_FIXES, type LeadRequestFailure } from './lead-recovery.js'
 import { isBoolean, isObject, literalUnion, optional, optionalNullable, ValidationError, type Validator } from './validate.js'
 import { formatElapsed } from './elapsed.js'
 
@@ -121,9 +122,17 @@ export interface LeadBudgetState {
   readonly reservedUsdMicros: LeadUsdMicros
   readonly roundsAdmitted: number
   readonly spend: 'known' | 'unknown' | 'stale' | 'partial' | 'ambiguous'
-  /** Durable latch; a higher cap alone does not clear it. */
-  readonly stop: { readonly reason: LeadStopReason; readonly revision: LeadRevision } | null
+  /** Durable latch; a higher cap alone does not clear it. `at` (epoch ms) is when the desk latched it; absent when the
+   * journal record that latched it carried no time (a desk older than the field), never guessed. */
+  readonly stop: { readonly reason: LeadStopReason; readonly revision: LeadRevision; readonly at?: number } | null
 }
+export interface LeadWorkerCompletion {
+  readonly run: string
+  readonly round: number
+  readonly card: number
+  readonly id: string
+}
+
 /** Trusted owner input, never model output. Observations are cumulative worker-only
  * totals for their named executions; alternative sources must never be added.
  * A terminal observation names one run and its final cost, retained without expiry. */
@@ -139,9 +148,10 @@ export type LeadBudgetEvent = { readonly version: 1; readonly now: number } & (
       readonly inputUsdMicrosPerMillion: number; readonly outputUsdMicrosPerMillion: number;
       readonly cacheReadUsdMicrosPerMillion: number; readonly cacheWriteUsdMicrosPerMillion: number
       /** A request that writes a checkpoint of the conversation rather than answering it. */
-      readonly purpose?: 'compaction' }
+      readonly purpose?: 'compaction'
+      readonly workerCompletions?: readonly LeadWorkerCompletion[] }
   /** Actual inputTokens exclude the separately billed cache-read/write counts. */
-  | { readonly type: 'settle'; readonly requestId: string; readonly inputTokens: number; readonly outputTokens: number;
+  | { readonly type: 'settle'; readonly requestId: string; readonly workerCompletionsUnsent?: true; readonly inputTokens: number; readonly outputTokens: number;
       readonly cacheReadTokens?: number; readonly cacheWriteTokens?: number }
   | { readonly type: 'uncertain'; readonly requestId: string }
   /** Conservatively settle a possibly billed request at its full reservation. */
@@ -158,6 +168,9 @@ interface LeadCardBase {
   readonly version: 1
   readonly id: string
   readonly revision: LeadRevision
+  /** When the desk offered this revision of the card, epoch ms. The host's clock, never the model's; absent on a card
+   * whose journal record carried no time. */
+  readonly at?: number
 }
 export type LeadCard = (LeadCardBase & { readonly contractDigest: string } & (
   | { readonly type: 'plan'; readonly contract: LeadAcceptanceContract }
@@ -259,6 +272,11 @@ export interface LeadMessageRef { readonly kind: LeadMessageRefKind; readonly id
 /** At most this many refs on one reply. */
 export const LEAD_MESSAGE_REFS_MAX = 8
 export interface LeadMessage {
+  /**
+   * When the desk wrote the message, epoch ms (for a receipt that records a stop or a failure: when that happened). The
+   * host's clock; absent on a message whose journal record carried no time, never filled in afterwards.
+   */
+  readonly at?: number
   /** Work items the reply names, in the order it names them; assistant replies only. */
   readonly refs?: readonly LeadMessageRef[]
   /** Host attribution: consent counts only the person's own messages. */
@@ -280,6 +298,16 @@ export interface LeadMessage {
    * user turn; a thread projection shows it as a `system` line reading the reminder's own words.
    */
   readonly wake?: LeadMessageWake
+  /**
+   * Journal only, on a host receipt that answers a proposal (a kept note): the journal position the proposal was made
+   * at. The thread a surface reads has the line placed where the proposal's card sat, and never carries this field.
+   */
+  readonly under?: number
+  /**
+   * On a host receipt that answers a proposal (a note kept or declined): the proposal's id, so a surface that still
+   * holds the card knows this line is its answer. Optional; an older reader ignores it.
+   */
+  readonly answers?: string
   /**
    * A line the desk wrote in the Lead's name to say the person's reminder `reminded` while the thread waited on them:
    * no model wrote it, so it is not the Lead's reply to what came before (the chats it started since its last reply
@@ -353,11 +381,14 @@ export interface LeadMessageWake { readonly kind: 'reminder'; readonly reminder:
 export type LeadThreadState = 'draft' | 'planning' | 'awaiting-plan' | 'running' | 'waiting-for-user' | 'following' | 'accepted' | 'declined' | 'stopped'
 export const LEAD_MANAGEMENT_REASONS = [
   'lead-predecessor-unavailable', 'lead-predecessor-unverifiable', 'lead-renewal-blocked',
-  'lead-disabled', 'lead-key-changed', 'lead-host-shutdown', 'lead-child-exited', 'lead-child-exited-again', 'lead-ownership-withdrawn',
+  'lead-disabled', 'lead-key-changed', 'lead-host-shutdown', 'lead-worker-completion-unconfirmed', 'lead-child-exited', 'lead-child-exited-again', 'lead-ownership-withdrawn',
   'lead-result-awaiting-person', 'lead-handback-limit', 'lead-handback-pending', 'lead-publication-needs-you', 'lead-pr-head-changed', 'lead-pr-branch-rewritten', 'lead-result-revisions-exhausted', 'lead-start-binding-failed', 'lead-plan-refused', 'lead-activity-failed', 'lead-subscription-failed', 'lead-tools-refused',
   'lead-repair-failed', 'lead-repair-withdrawn', 'lead-repair-abandoned', 'lead-repair-unverified', 'lead-repair-recovery-failed',
   'lead-card-too-large', 'lead-send-deadline', 'lead-request-refused', 'lead-request-rate-limited', 'lead-request-failed', 'lead-request-max-tokens', 'lead-request-invalid-response', 'lead-request-cancelled', 'lead-request-uncertain',
   'lead-request-unsent', 'lead-request-unsent-again', 'lead-request-withheld', 'lead-request-held', 'lead-request-held-again',
+  // Why a request was not made, or failed, by its cause: each one is a sentence that says what to do (lead-recovery.ts).
+  'lead-request-key-missing', 'lead-request-key-unreadable', 'lead-request-key-locked', 'lead-request-key-refused', 'lead-request-rejected', 'lead-request-too-long',
+  'lead-request-provider-error', 'lead-request-unreachable', 'lead-request-timed-out',
   'lead-worker-audit-failed', 'lead-chat-effect-uncertain', 'lead-run-not-started', 'lead-budget-unknown', 'lead-plan-unseatable', 'lead-plan-not-independent',
 ] as const
 export interface LeadThread {
@@ -382,6 +413,18 @@ export interface LeadThread {
   readonly handback?: LeadHandback | null
   readonly pr?: LeadPullRequest | null
 }
+/**
+ * A model id in the words a person says: `claude-sonnet-5-5` reads "Claude Sonnet 5.5". Only an id of that plain
+ * shape (a maker, a family, a version, and at most a date) is named; anything else has no name, and a surface shows
+ * the id. The name is read off the id, never looked up: a model this build has not heard of is named the same way.
+ */
+export const leadModelName = (id: string): string | null => {
+  const match = /^([a-z]+)-([a-z]+)-(\d{1,2})(?:-(\d{1,2}))?(?:-\d{8})?$/.exec(id)
+  if (!match) return null
+  const word = (part: string) => part[0]!.toUpperCase() + part.slice(1)
+  return `${word(match[1]!)} ${word(match[2]!)} ${match[3]}${match[4] === undefined ? '' : `.${match[4]}`}`
+}
+
 export type LeadName = 'dex' | 'lex'
 
 const LEAD_DISPLAY_NAMES: Readonly<Record<LeadName, string>> = { dex: 'Dex', lex: 'Lex' }
@@ -415,7 +458,7 @@ export interface LeadPullRequest {
   readonly releaseReason?: string
   readonly observedHead?: string
   readonly review?: import('./intake.js').TriggerReview | null
-  readonly state: 'open' | 'merged' | 'closed'; readonly check: import('./intake.js').TriggerCheck | null; readonly at: number
+  readonly state: 'open' | 'merged' | 'closed'; readonly check: ObservedPullCheck | null; readonly at: number
 }
 export interface LeadSettingsProjection {
   readonly unavailable?: 'runtime'
@@ -425,7 +468,11 @@ export interface LeadSettingsProjection {
   readonly name: LeadName
   readonly version: 1
   readonly model: string
-  readonly key: { readonly configured: boolean; readonly protection: 'encrypted' | 'unavailable' }
+  /** The model in the words a person says (`leadModelName`), when its id reads as one. Optional; `model` is always sent. */
+  readonly modelName?: string
+  /** `unreadable`: a key is stored, but this build cannot decrypt it (another build's keystore item wrote it). It is
+   * sent only when true; a desk older than the field leaves it out, and a reader then takes the key as readable. */
+  readonly key: { readonly configured: boolean; readonly protection: 'encrypted' | 'unavailable'; readonly unreadable?: boolean }
   readonly policy: LeadPermissionPolicy
   readonly caps: LeadCaps
   /** The person's standing money limit per goal in USD micros; null is Off. Absent only on a desk that has not
@@ -505,7 +552,9 @@ export interface LeadSteer { readonly id: string; readonly text: string; readonl
   readonly after?: number }
 /** Live host-owned requests. These are not model-proposed cards or LeadCardDecision inputs. */
 export type LeadAction =
-  | { readonly kind: 'worker-approval'; readonly id: string; readonly runId: string; readonly role: string; readonly request: string; readonly choices: readonly ('yes-once' | 'yes-goal' | 'no')[]; readonly details?: string }
+  | { readonly kind: 'worker-approval'; readonly id: string; readonly runId: string; readonly role: string; readonly request: string; readonly choices: readonly ('yes-once' | 'yes-goal' | 'no')[]; readonly details?: string
+      /** When the agent asked, epoch ms: the approval's own `requestedAt`. Absent when the approval carries no time. */
+      readonly requestedAt?: number }
   | { readonly kind: 'check'; readonly id: string; readonly runId: string; readonly name: string; readonly command: string }
 export interface LeadActionInput { readonly id: string; readonly contractDigest: string; readonly choice: 'yes-once' | 'yes-goal' | 'no' | 'run' }
 /** Window projection adds the host's guarded way out; child observations grant no control. */
@@ -550,7 +599,7 @@ export interface LeadNameReceipt {
 export const LEAD_CONTROL_REFUSALS = ['lead-runtime-unsupported', 'lead-unavailable', 'lead-operation-refused', 'lead-secret-refused', 'lead-revision-stale',
   'lead-approval-not-live', 'lead-no-person-wait', 'lead-plan-pending', 'lead-card-stale', 'lead-card-decided', 'lead-worker-approval',
   'lead-gate-changed', 'lead-gate-save-failed', 'lead-settings-combination', 'lead-evidence-read-refused',
-  'lead-change-pending', 'lead-card-too-large', 'lead-projection-failed', 'lead-key-missing', 'lead-secret-in-thread',
+  'lead-change-pending', 'lead-card-too-large', 'lead-projection-failed', 'lead-key-missing', 'lead-key-unreadable', 'lead-key-locked', 'lead-secret-in-thread',
   'lead-chat-effect-uncertain', 'lead-thread-closed', 'lead-budget-stopped', 'lead-protection-unavailable', 'lead-request-in-flight', 'lead-project-missing', 'lead-steer-unavailable', 'lead-repeat-missing', 'lead-repeat-quiet', 'lead-repeat-cleanup-pending', 'lead-ask-expired', 'lead-ask-answered', 'lead-slot-reserved', 'lead-rules-stale', 'lead-rule-empty', 'lead-rule-version-missing', 'lead-deadline-goal', 'lead-deadline-past',
   'lead-memory-missing', 'lead-memory-stale', 'lead-memory-full', 'lead-memory-core-full', 'lead-memory-instruction-refused', 'lead-ask-replaced',
   'lead-proposal-missing', 'lead-proposal-decided', 'lead-proposal-desk-only'] as const
@@ -678,6 +727,7 @@ const variables: Validator<Readonly<Record<string, string>>> = (value, path = ''
     return [id(key, path), content(value, `${path}.${key}`)]
   }))
 }
+export const parseLeadWorkerCompletion = object<LeadWorkerCompletion>({ run: id, round: integer(1), card: integer(1), id })
 export const parseLeadCaps: Validator<LeadCaps> = object({ usdMicros: micros, rounds: integer(1, LEAD_LIMITS.rounds) })
 const projectPath: Validator<string> = (value, path = '') => {
   const parsed = text(LEAD_LIMITS.pathChars)(value, path)
@@ -735,7 +785,7 @@ const stopReason = literalUnion('budget', 'rounds', 'unknown-spend', 'cancelled'
 const budgetState: Validator<LeadBudgetState> = object({
   version, logicalGoalId: optional(id), revision, caps: parseLeadCaps, leadUsdMicros: micros, workerUsdMicros: micros, reservedUsdMicros: micros,
   roundsAdmitted: integer(0, LEAD_LIMITS.rounds), spend: literalUnion('known', 'unknown', 'stale', 'partial', 'ambiguous'),
-  stop: nullable(object({ reason: stopReason, revision })),
+  stop: nullable(omitUnset(object<NonNullable<LeadBudgetState['stop']>>({ reason: stopReason, revision, at: optional(integer()) }), ['at'])),
 })
 /** The spend observation reaching the cap and its stop latch must land in one journal
  * record, never as separately persisted snapshots. A zero-dollar initial budget includes
@@ -767,8 +817,9 @@ const budgetEvent = tag<LeadBudgetEvent>({
   },
   reserve: object<BudgetOf<'reserve'>>({ ...budgetBase, type: literalUnion('reserve'), requestId: id, inputTokens: tokenCount,
     maxOutputTokens: tokenCount, inputUsdMicrosPerMillion: micros, outputUsdMicrosPerMillion: micros,
-    cacheReadUsdMicrosPerMillion: micros, cacheWriteUsdMicrosPerMillion: micros, purpose: optional(literalUnion('compaction')) }),
-  settle: object<BudgetOf<'settle'>>({ ...budgetBase, type: literalUnion('settle'), requestId: id, inputTokens: tokenCount, outputTokens: tokenCount, cacheReadTokens: optional(tokenCount), cacheWriteTokens: optional(tokenCount) }),
+    cacheReadUsdMicrosPerMillion: micros, cacheWriteUsdMicrosPerMillion: micros, purpose: optional(literalUnion('compaction')),
+    workerCompletions: optional(list(parseLeadWorkerCompletion, 256, 1, item => item.id)) }),
+  settle: object<BudgetOf<'settle'>>({ ...budgetBase, type: literalUnion('settle'), requestId: id, workerCompletionsUnsent: optional((value, path = '') => value === true ? true as const : fail(path, 'expected true')), inputTokens: tokenCount, outputTokens: tokenCount, cacheReadTokens: optional(tokenCount), cacheWriteTokens: optional(tokenCount) }),
   'write-off': object<BudgetOf<'write-off'>>({ ...budgetBase, type: literalUnion('write-off'), requestId: id }),
   uncertain: object<BudgetOf<'uncertain'>>({ ...budgetBase, type: literalUnion('uncertain'), requestId: id }),
   observe: object<BudgetOf<'observe'>>({ ...budgetBase, type: literalUnion('observe'), at: integer(), revision, source: literalUnion('insight/goal', 'worker-samples'),
@@ -786,7 +837,7 @@ export const parseLeadBudgetEvent: Validator<LeadBudgetEvent> = (value, path = '
     fail(path, 'invalid spend observation')
   return Object.fromEntries(Object.entries(parsed).filter(([, item]) => item !== undefined)) as LeadBudgetEvent
 }
-const cardBase = { version, id, revision, contractDigest: digest }
+const cardBase = { version, id, revision, contractDigest: digest, at: optional(integer()) }
 type CardOf<T extends LeadCard['type']> = Extract<LeadCard, { type: T }>
 const card = tag<LeadCard>({
   'branch-ownership': object<CardOf<'branch-ownership'>>({ ...cardBase, type: literalUnion('branch-ownership'), repository: opaque, number: integer(1), observedHead: opaque, summary: content }),
@@ -804,6 +855,7 @@ const card = tag<LeadCard>({
 })
 export const parseLeadCard: Validator<LeadCard> = (value, path = '') => {
   const parsed = card(value, path)
+  if (parsed.at === undefined) Reflect.deleteProperty(parsed, 'at')
   if (parsed.type === 'plan' && parsed.contractDigest !== parsed.contract.digest) fail(path, 'plan card digest differs from contract')
   if (parsed.type === 'waiting' && parsed.kind === 'worker-approval' && parsed.personCardId !== null) fail(path, 'worker approval cannot be a person decision')
   if (parsed.type === 'waiting' && parsed.kind === 'person' && parsed.personCardId === null) fail(path, 'person decision requires a live gate identifier')
@@ -910,7 +962,7 @@ export const parseLeadMessageTrigger: Validator<LeadMessageTrigger> = (value, pa
   if (trigger.from !== undefined && trigger.event !== 'mentioned') fail(`${path}.from`, 'who asked belongs to a request')
   return trigger
 }
-const leadMessageShape = omitUnset(object<LeadMessage>({ version, id, revision, source: optional(literalUnion('person', 'automatic', 'schedule')), proactive: optional(parseLeadProactive), ask: optional(parseLeadAsk), approval: optional(parseLeadApprovalAudit), role: literalUnion('user', 'assistant', 'system', 'notice'), text: content, checkpoint: optional(parseLeadCheckpointMarker), refs: optional(parseLeadMessageRefs), wake: optional(parseLeadMessageWake), reminded: optional(id), surface: optional(literalUnion(...LEAD_MESSAGE_SURFACES)), trigger: optional(parseLeadMessageTrigger) }), ['proactive', 'ask', 'approval', 'source', 'checkpoint', 'refs', 'wake', 'reminded', 'surface', 'trigger'])
+const leadMessageShape = omitUnset(object<LeadMessage>({ version, id, revision, at: optional(integer()), source: optional(literalUnion('person', 'automatic', 'schedule')), proactive: optional(parseLeadProactive), ask: optional(parseLeadAsk), approval: optional(parseLeadApprovalAudit), role: literalUnion('user', 'assistant', 'system', 'notice'), text: content, checkpoint: optional(parseLeadCheckpointMarker), refs: optional(parseLeadMessageRefs), wake: optional(parseLeadMessageWake), reminded: optional(id), under: optional(revision), answers: optional(opaque), surface: optional(literalUnion(...LEAD_MESSAGE_SURFACES)), trigger: optional(parseLeadMessageTrigger) }), ['at', 'proactive', 'ask', 'approval', 'source', 'checkpoint', 'refs', 'wake', 'reminded', 'under', 'answers', 'surface', 'trigger'])
 export const parseLeadMessage: Validator<LeadMessage> = (value, path = '') => {
   const message = leadMessageShape(value, path)
   if (message.approval !== undefined && message.role !== 'notice' || message.role === 'notice' && message.proactive) fail(path, 'invalid host notice')
@@ -932,17 +984,26 @@ const cardPositions: Validator<Readonly<Record<string, number>>> = (value, path 
   return Object.fromEntries(entries.map(([key, value]) => [id(key, path), integer(1)(value, path)]))
 }
 export const parseLeadOrigin: Validator<LeadOrigin> = object({ source: literalUnion('pull-request', 'issue', 'schedule'), event: id, subject: opaque, url: nullable(content) })
+export const LEAD_HANDBACK_DETAIL_CHARS = 8000
 const handbackParser: Validator<LeadHandback> = object({ key: id, event: id, kind: literalUnion('checks', 'reviews'), head: opaque,
-  runId: id, teamId: id, round: integer(1), at: integer(), stage: literalUnion('prepared', 'running', 'awaiting-ci', 'completed', 'failed', 'abandoned', 'withdrawn'), publishedHead: nullable(opaque), detail: optional(boundedText(8000, false, proseControls)) })
+  runId: id, teamId: id, round: integer(1), at: integer(), stage: literalUnion('prepared', 'running', 'awaiting-ci', 'completed', 'failed', 'abandoned', 'withdrawn'), publishedHead: nullable(opaque), detail: optional(boundedText(LEAD_HANDBACK_DETAIL_CHARS, false, proseControls)) })
 export const parseLeadHandback: Validator<LeadHandback> = (value, path = '') => Object.fromEntries(Object.entries(handbackParser(value, path)).filter(([, item]) => item !== undefined)) as unknown as LeadHandback
 export const parseLeadFollowPreferences: Validator<LeadFollowPreferences> = object({ checks: isBoolean, reviews: isBoolean })
+const checkAggregate: Validator<TriggerCheck> = object({ head: opaque, state: literalUnion('absent', 'pending', 'passed', 'failed'), total: integer() })
+const pullRequestCheck: Validator<ObservedPullCheck> = (value, path = '') => {
+  const { failedCheckNames, ...aggregate } = isObject(value, path)
+  const check = checkAggregate(aggregate, path)
+  if (failedCheckNames === undefined) return check
+  if (check.state !== 'failed' || !validFailedCheckNames(failedCheckNames, check.total)) return fail(path, 'invalid failed check names')
+  return { ...check, failedCheckNames: [...failedCheckNames] }
+}
 const pullRequestParser: Validator<LeadPullRequest> = object({
   review: optional(nullable(object({ id: integer(1), head: opaque, state: literalUnion('commented', 'changes-requested', 'approved') }))),
   branchOwner: optional(literalUnion('lead', 'person')), branchChange: optional(literalUnion('fast-forward', 'rewrite')), releaseReason: optional(content),
   observedHead: optional(opaque),
   repository: (value, path = '') => typeof value === 'string' && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(value) ? value : fail(path, 'expected repository'),
   number: integer(1), branch: opaque, head: (value, path = '') => typeof value === 'string' && /^[a-f0-9]{40,64}$/.test(value) ? value : fail(path, 'expected commit'),
-  state: literalUnion('open', 'merged', 'closed'), at: integer(), check: nullable(object({ head: opaque, state: literalUnion('absent', 'pending', 'passed', 'failed'), total: integer() })),
+  state: literalUnion('open', 'merged', 'closed'), at: integer(), check: nullable(pullRequestCheck),
 })
 export const parseLeadPullRequest: Validator<LeadPullRequest> = (value, path = '') => {
   const parsed = pullRequestParser(value, path)
@@ -1009,11 +1070,11 @@ export const migrateLeadThread: Validator<LeadThread> = (value, path = '') => {
 }
 export const parseLeadSettingsProjection: Validator<LeadSettingsProjection> = omitUnset(object<LeadSettingsProjection>({
   unavailable: optional(literalUnion('runtime')), unavailableReason: optional(text(LEAD_LIMITS.unavailableReasonChars)),
-  version, name: literalUnion('dex', 'lex'), nameChosen: optional(isBoolean), model: opaque, key: object({ configured: isBoolean, protection: literalUnion('encrypted', 'unavailable') }),
+  version, name: literalUnion('dex', 'lex'), nameChosen: optional(isBoolean), model: opaque, modelName: optional(opaque), key: omitUnset(object({ configured: isBoolean, protection: literalUnion('encrypted', 'unavailable'), unreadable: optional(isBoolean) }), ['unreadable']),
   policy: parseLeadPermissionPolicy, caps: parseLeadCaps, follow: (value, path) => value === undefined ? { checks: true, reviews: true } : parseLeadFollowPreferences(value, path),
   // Zero is only an older desk's closed allowance carried over; a person sets 1 or more.
   spendLimitUsdMicros: optionalNullable(micros),
-}), ['nameChosen', 'unavailable', 'unavailableReason', 'spendLimitUsdMicros'])
+}), ['nameChosen', 'unavailable', 'unavailableReason', 'spendLimitUsdMicros', 'modelName'])
 export const parseLeadHostProjection: Validator<LeadHostProjection> = object({
   version, revision, thread: parseLeadThread, settings: parseLeadSettingsProjection,
 })
@@ -1077,13 +1138,13 @@ const actionBase = { id, runId: id }
 const parseLeadAction: Validator<LeadAction> = (value, path = '') => {
   const kind = (value as { kind?: unknown })?.kind
   return kind === 'worker-approval'
-    ? object<Extract<LeadAction, { kind: 'worker-approval' }>>({ ...actionBase, kind: literalUnion('worker-approval'), role: text(80),
-      request: text(240), details: optional(boundedText(LEAD_APPROVAL_DETAIL_CHARS, false, proseControls)), choices: list(literalUnion('yes-once', 'yes-goal', 'no'), 3) })(value, path)
+    ? omitUnset(object<Extract<LeadAction, { kind: 'worker-approval' }>>({ ...actionBase, kind: literalUnion('worker-approval'), role: text(80),
+      request: text(240), details: optional(boundedText(LEAD_APPROVAL_DETAIL_CHARS, false, proseControls)), choices: list(literalUnion('yes-once', 'yes-goal', 'no'), 3), requestedAt: optional(integer()) }), ['details', 'requestedAt'])(value, path)
     : object<Extract<LeadAction, { kind: 'check' }>>({ ...actionBase, kind: literalUnion('check'), name: text(40), command: boundedText(2000, false, proseControls) })(value, path)
 }
 export const parseLeadWindowProjection: Validator<LeadWindowProjection> = ipc(object({
   version, revision, canStop: optional(isBoolean), stage: optional(literalUnion(...LEAD_STAGES)), stageReason: optional(text(80)), thread: parseLeadThread, settings: parseLeadSettingsProjection, requestInFlight: isBoolean, recordedStepInFlight: optional(isBoolean), activity: optional(object({ since: integer(0, Number.MAX_SAFE_INTEGER), method: nullable(text(120)), step: optional(text(80)) })), wayOut: nullable(literalUnion('resume', 'decide-plan')),
-  waitReason: nullable(literalUnion(...LEAD_MANAGEMENT_REASONS)), failure: optional(object<LeadRequestFailure>({ reason: literalUnion(...LEAD_REQUEST_FAILURES), detail: text(400) })), planConsentExpiresAt: nullable(integer(0, Number.MAX_SAFE_INTEGER)), progress: optional(parseLeadProgress), team: optional(id),
+  waitReason: nullable(literalUnion(...LEAD_MANAGEMENT_REASONS)), failure: optional(omitUnset(object<LeadRequestFailure>({ reason: literalUnion(...LEAD_REQUEST_FAILURES), detail: text(400), cause: optional(literalUnion(...LEAD_REQUEST_CAUSES)), fix: optional(literalUnion(...LEAD_REQUEST_FIXES)), retryAt: optional(integer(0, Number.MAX_SAFE_INTEGER)), at: optional(integer()) }), ['cause', 'fix', 'retryAt', 'at'])), planConsentExpiresAt: nullable(integer(0, Number.MAX_SAFE_INTEGER)), progress: optional(parseLeadProgress), team: optional(id),
   savedApprovals: optional(list(object<LeadSavedApproval>({ id, target: text(240), count: integer(), uncertain: optional((value, path) => value === true ? true : fail(path ?? '', 'expected true')), entries: optional(parseLeadApprovalEntries) }), 128, 0, rule => rule.id)),
   revokedApprovals: optional(list(object<LeadSavedApproval>({ id, target: text(240), count: integer(), uncertain: optional((value, path) => value === true ? true : fail(path ?? '', 'expected true')), entries: optional(parseLeadApprovalEntries) }), 128, 0, rule => rule.id)),
   personActions: optional(list(parseLeadAction, 1024, 0, action => action.id)), presence: optional(parseLeadPresence),
