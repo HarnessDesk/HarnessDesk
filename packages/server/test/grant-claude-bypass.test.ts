@@ -55,7 +55,7 @@ test('Claude’s bypass mode is not carried to the other account, and its other 
   }
 })
 
-test('a chat the Lead starts does not take Claude’s bypass mode, and a person’s own start keeps it', async t => {
+test('a chat the Lead starts does not take Claude’s bypass mode, and the account itself still opens on it when asked', async t => {
   const home = tempDir('grant-claude-lead-')
   const runtime = account('claude-code', home)
   await runtime.start()
@@ -63,8 +63,12 @@ test('a chat the Lead starts does not take Claude’s bypass mode, and a person�
   const resolve: Parameters<typeof phoneSessionValues>[3] = async params => runtime.defaultSessionOptions(params.cwd ?? home, params.values, { fresh: true })
   const id = runtime.info.id
   const bypass = { draftValues: { [id]: { mode: 'bypassPermissions' } } }
-  assert.equal((await phoneSessionValues(id, home, bypass, resolve))['mode'], 'bypassPermissions', 'a person’s own start keeps what they saved')
+  // The saved Bypass is the person's pick for the chats they start at the desk, which do not read it through here. A start
+  // resolved here is made away from the desk, so it leaves a saved choice marked high risk behind, cautious or not.
+  assert.notEqual((await phoneSessionValues(id, home, bypass, resolve))['mode'], 'bypassPermissions', 'a start made away from the desk does not take what was saved')
   assert.notEqual((await phoneSessionValues(id, home, bypass, resolve, {}, true))['mode'], 'bypassPermissions', 'the Lead’s start does not take it')
+  // It is the saved choice that is left behind, not a mode the account cannot be on: asked for outright, the account opens on it.
+  assert.equal(findOption(await resolve({ runtime: id, cwd: home, values: { mode: 'bypassPermissions' } }), 'mode')?.currentValue, 'bypassPermissions', 'the account opens on it when asked')
   // Accepting edits is not Bypass, so it is the Lead's to inherit like any other saved choice.
   const edits = { draftValues: { [id]: { mode: 'acceptEdits' } } }
   assert.equal((await phoneSessionValues(id, home, edits, resolve, {}, true))['mode'], 'acceptEdits')
