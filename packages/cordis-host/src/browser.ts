@@ -907,6 +907,11 @@ export class BrowserService extends Service {
       },
       (request) => this.admit(request.kind, request.url),
     )
+    // `reach` collected the engine's events before the page was read, and a
+    // navigation that committed in between is admitted for the new site with
+    // the old document's console and requests still in the ring. Collecting
+    // again brings in that commit, which cuts them (`currentDocumentEvents`).
+    if (site) await pump(cdp)
     return cdp
   }
 

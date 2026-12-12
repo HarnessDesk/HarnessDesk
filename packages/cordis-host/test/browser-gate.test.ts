@@ -35,12 +35,19 @@ const pageEngine = (start: string) => {
   const calls: { method: string; params?: Record<string, unknown> }[] = []
   /** What the page logs and fetches, handed over on the next drain. */
   const pending: { method: string; params: Record<string, unknown> }[] = []
+  /** Runs once, as the next read of the history begins: the page moving just then. */
+  const hooks: { history?: () => void } = {}
   const engine: BrowserEngine = {
     async ensure() {
       return {
         async send(method, params) {
           calls.push({ method, ...(params ? { params } : {}) })
-          if (method === 'Page.getNavigationHistory') return { currentIndex: index, entries: entries.map((entry) => ({ ...entry, title: 'Page' })) }
+          if (method === 'Page.getNavigationHistory') {
+            const moving = hooks.history
+            hooks.history = undefined
+            moving?.()
+            return { currentIndex: index, entries: entries.map((entry) => ({ ...entry, title: 'Page' })) }
+          }
           if (method === 'Page.navigate') {
             entries = [...entries.slice(0, index + 1), { id: entries.length + 1, url: String(params?.['url']) }]
             index = entries.length - 1
@@ -59,6 +66,7 @@ const pageEngine = (start: string) => {
   return {
     engine,
     calls,
+    hooks,
     go: (address: string) => { entries[index] = { ...entries[index]!, url: address } },
     emit: (...events: { method: string; params: Record<string, unknown> }[]) => { pending.push(...events) },
   }
@@ -259,6 +267,28 @@ test('a response body is read only for a request the page open now made', async 
   assert.deepEqual(bodies(), [], 'neither reached the browser')
   assert.deepEqual(valueOf(await call('requests', { requestId: 'doc' })), { body: '', base64: false })
   assert.deepEqual(bodies(), ['doc'])
+})
+
+test('a page that moved just before the call read where it is gives back nothing of the document before', async (t) => {
+  const { call, emit, calls, asked, go, hooks } = await desk(t, 'https://example.com/a')
+  const log = (text: string) => ({ method: 'Runtime.consoleAPICalled', params: { type: 'log', args: [{ type: 'string', value: text }] } })
+  emit(
+    log('logged on example.com'),
+    { method: 'Network.requestWillBeSent', params: { requestId: 'from-a', loaderId: 'loader-a', type: 'Fetch', request: { method: 'GET', url: 'https://example.com/api' } } },
+  )
+  assert.equal((await call('logs')).ok, true, 'example.com is read while the page is on it')
+  asked.length = 0
+  // The next call collects what the engine holds first; the page commits
+  // a navigation to acme.dev after that, as the call reads where it is.
+  const moved = () => {
+    go('https://acme.dev/b')
+    emit({ method: 'Page.frameNavigated', params: { frame: { id: 'main', loaderId: 'loader-b', url: 'https://acme.dev/b' } } })
+  }
+  hooks.history = moved
+  assert.match(errorOf(await call('requests', { requestId: 'from-a' })), /not one the page open now made/)
+  assert.deepEqual(asked.map((entry) => entry.url), ['https://acme.dev/b'], 'only acme.dev was admitted')
+  assert.equal(calls.some((entry) => entry.method === 'Network.getResponseBody'), false, "example.com's body never left the browser")
+  assert.equal(JSON.stringify(valueOf(await call('logs'))).includes('logged on example.com'), false, "nor its console, through acme.dev's")
 })
 
 test('only pages are opened; the browser\'s own pages and code addresses are refused, whoever asks', async (t) => {
