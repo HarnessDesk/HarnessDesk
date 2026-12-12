@@ -388,7 +388,7 @@ export class LeadService {
           if ((response.status === 429 || response.status === 529) && processing === 'not-started') {
             // The child's own rule, read here: a wait it will sit out is named as the step, and one it gives up on
             // is logged once, with the wait the model service asked for kept for the person.
-            const retry = this.#rateLimited.get(requestId) ?? 0, now = Date.now()
+            const retry = this.#rateLimited.get(requestId) ?? 0, now = (this.options.now ?? Date.now)()
             const wait = leadRateLimitWait(retry, response.retryAfter, now)
             if (wait !== null) {
               this.#rateLimited.set(requestId, retry + 1)

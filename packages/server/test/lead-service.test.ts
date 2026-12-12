@@ -1782,6 +1782,16 @@ test('the transport tells a connection never made from a timeout, and an error o
   ] as const) assert.equal(leadProviderProcessing(status, body), undefined, JSON.stringify([status, body]))
 })
 
+test('a rate-limit wait given up on is dated by the desk\'s own clock', async t => {
+  // A clock a day ahead of the system's: the wait kept for the person is counted from it, not from Date.now.
+  const ahead = 86_400_000, clock = () => Date.now() + ahead
+  const s = await recordedRig(t, async () => ({ status: 429, body: '', processing: 'not-started', retryAfter: '600' }), { now: clock })
+  const before = clock()
+  assert.deepEqual(await ask(s), { status: 'rate-limited', reason: 'lead-messages-rate-limit', unbilled: true })
+  assert.equal(s.service.rateLimit?.waitMs, 600_000)
+  assert.ok(s.service.rateLimit!.retryAt >= before + 600_000 && s.service.rateLimit!.retryAt <= clock() + 600_000)
+})
+
 test('a rate-limit wait is named as the step while it lasts, and one given up on is settled at zero, logged once and keeps the wait asked for', async t => {
   let limited = { status: 429, body: '', processing: 'not-started', retryAfter: '2' } as any, calls = 0
   const s = await recordedRig(t, async () => { calls++; return limited })
