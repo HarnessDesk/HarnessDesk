@@ -5081,6 +5081,21 @@ that registry intact. Reachable from your phone opens the relay connection
 only while signed in (2026-11-01). These separate lifetimes keep each
 operation within the connection the person chose.
 
+What a phone still paired here can do after the desk signs in again
+(2026-12-11). Signing back in names the desk to the account with a new key, so
+the account's links to the old desk are gone and the phone's saved route to it
+ends. The phone-link registry is untouched, so a phone whose key it still holds
+(allowed once, not removed) signs in again with that key, near or through the
+relay, as soon as it has a route: from a new pairing code's invite, which links
+it to the new desk without spending the code. It is not asked about again,
+because it is not a new phone. A key the registry does not hold always has to
+show an unspent code's secret and wait for Allow this phone?, on this network
+and through the relay alike; an account link alone signs nothing in. The
+phone's words say exactly that: a saved pairing reconnects only through a link
+the account still has, and after the computer signs in again a new code is
+needed even for a phone it already knows. `relay.test.ts` holds all three
+cases.
+
 ## Phone sessions page the desk index and reuse its controls — 2026-10-27
 
 A live audit of a populated desk found 198 active ordinary conversations but

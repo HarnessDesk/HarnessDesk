@@ -1269,9 +1269,11 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'phone/deny': shape({ id: isString }),
   'phone/revoke': shape({ device: isString }),
   'phone/unpair': phoneShape({ device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
-  // The phone's own report rides the ask: whether the app may notify and whether the account took its registration.
+  // The phone's own report rides the ask: whether the app may notify, whether the account took its registration, and
+  // whether the phone is signed in to an account at all.
   'phone/alerts/read': phoneShape({ device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)),
-    notifications: optional(literalUnion('allowed', 'denied', 'notAsked')), registered: optional(isBoolean) }),
+    notifications: optional(literalUnion('allowed', 'denied', 'notAsked')), registered: optional(isBoolean),
+    account: optional(literalUnion('signedIn', 'signedOut')) }),
   'phone/device/update': shape({ device: phoneText(64), tiers: arrayOf(phoneTier) }),
   'phone/sessions/list': shape({ state: optional(literalUnion('running', 'needs-you', 'done', 'archived')), limit: optional(isNumber), cursor: optional(isString) }),
   'phone/teams/list': shape({ limit: optional(isNumber) }),

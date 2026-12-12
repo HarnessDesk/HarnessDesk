@@ -8,6 +8,7 @@ import { Banner, Button, Chip, CodeText, ConfirmDialog, CopyButton, InlineParts,
 import { useStore } from '../state/context'
 import { sanitizeText } from '../lib/sanitize'
 import { useDestinationActive } from '../panels/destination-page'
+import { shortWhen } from '../lib/when'
 
 const TIER_WORDS: Readonly<Record<PhoneTier, string>> = { read: 'Read', run: 'Run', answer: 'Answer', screen: 'Use apps' }
 const tiersText = (tiers: readonly PhoneTier[]) => tiers.map(tier => TIER_WORDS[tier]).join(', ') || 'None'
@@ -20,9 +21,10 @@ const TIER_MEANING: Readonly<Record<PhoneTier, string>> = {
 }
 const tiersTitle = (tiers: readonly PhoneTier[]) => tiers.length === 0 ? 'This phone can do nothing here.'
   : `This phone can ${tiers.map(tier => `${TIER_MEANING[tier]} (${TIER_WORDS[tier]})`).join('; ')}.`
-const lastSeen = (at: number | null) => at === null ? 'Not connected yet' : `Last seen ${new Date(at).toLocaleString()}`
-const connection = (device: PhoneDeviceView) => device.route === 'nearby' ? 'Connected on this network'
-  : device.route === 'account' ? 'Connected through your account' : lastSeen(device.lastSeenAt)
+/** When a phone was last connected, in the app's short form ("3:15 PM", "Yesterday 9:04 AM"), never a raw timestamp. */
+export const lastSeen = (at: number | null, now: number) => at === null ? 'Not connected yet' : `Last seen ${shortWhen(at, now)}`
+export const connection = (device: PhoneDeviceView, now: number = Date.now()) => device.route === 'nearby' ? 'Connected on this network'
+  : device.route === 'account' ? 'Connected through your account' : lastSeen(device.lastSeenAt, now)
 /**
  * Whether a notification reaches a paired phone while its app is closed, and why not: the reason `phone/alerts/read`
  * gives that phone, said here about it. A fact that varies per phone, so it earns the row's second line.
@@ -33,6 +35,7 @@ export const ALERTS_WHILE_CLOSED: Readonly<Record<PhoneAlertsReason | 'yes' | 'u
   'no-account': 'Alerts reach it only while its app is open: this computer is not signed in to a HarnessDesk account.',
   'not-reachable': 'Alerts reach it only while its app is open: Reachable from your phone is off.',
   'not-linked': 'Alerts reach it only while its app is open: it is not signed in to the HarnessDesk account this computer uses.',
+  'signed-in-not-linked': 'Alerts reach it only while its app is open: your HarnessDesk account does not link it to this computer. Show a new code and scan it with the phone to link it.',
   'no-push-key': 'Alerts reach it only while its app is open: it has no notification key. Remove it and pair it again.',
   'not-allowed': 'Alerts reach it only while its app is open: notifications are not allowed for the app on the phone.',
   'not-registered': 'Alerts reach it only while its app is open: it has not registered for notifications with your account yet.',
@@ -322,7 +325,7 @@ export const PhoneSettings = ({ state, pairing, error, busy, onPair, onRevoke, o
         Allow / Not now on this page was the same question twice. */}
     <Section title="Phones">
       {state.devices.length === 0 ? <Text role="prose">No phone is paired.</Text> : <Rows>{state.devices.map(device =>
-        <Row key={device.id} title={device.name} titleChip={<Chip tone="neutral" title={tiersTitle(device.tiers)}>{tiersText(device.tiers)}</Chip>} desc={device.alerts ? `${connection(device)}. ${alertsWhileClosed(device.alerts)}` : connection(device)}
+        <Row key={device.id} title={device.name} titleChip={<Chip tone="neutral" title={tiersTitle(device.tiers)}>{tiersText(device.tiers)}</Chip>} desc={device.alerts ? `${connection(device, clock.now())}. ${alertsWhileClosed(device.alerts)}` : connection(device, clock.now())}
           control={<Button variant="destructive" disabled={busy} onClick={() => setRemoving(device)}>Remove</Button>} />)}</Rows>}
     </Section>
     {screenActions && <PhoneScreenSettings screen={screen} devices={state.devices} busy={busy} actions={screenActions} />}

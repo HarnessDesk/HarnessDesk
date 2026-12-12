@@ -422,3 +422,73 @@ test('the phone link answers a phone by its own report, keeps the report for tha
     await rm(home, { recursive: true, force: true })
   }
 })
+
+// Account-mode check, 2026-12-11: a phone signed out of its account kept "Alerts reach it with its app closed." on
+// both sides (signing out withdraws its push registration), and a phone paired on the same network that then signed in
+// kept being called "not signed in".
+test('a phone that says it is signed out is not linked whatever the account lists, and a signed-in one it does not link is told to pair again', () => {
+  const linked = device('Linked phone'), nearby = device('Nearby only')
+  const status = signedIn([linked])
+  const ready = { notifications: 'allowed', registered: true } as const
+  assert.equal(phoneReach(status, [linked, nearby], linked.id, { ...ready, account: 'signedIn' }), null)
+  assert.equal(phoneReach(status, [linked, nearby], linked.id, { notifications: 'allowed', registered: false, account: 'signedOut' }), 'not-linked')
+  assert.equal(phoneReach(status, [linked, nearby], nearby.id, { ...ready, account: 'signedIn' }), 'signed-in-not-linked')
+  assert.equal(phoneReach(status, [linked, nearby], nearby.id, { ...ready, account: 'signedOut' }), 'not-linked')
+  assert.equal(phoneReach(status, [linked, nearby], nearby.id, ready), 'not-linked', 'a phone that does not say keeps today\'s answer')
+  assert.match(phoneAlertsOf('signed-in-not-linked').said, /show a new code in Settings › Mobile on the computer/)
+})
+
+test('the phone link reads the account again for a phone it does not list yet, and tells the phones when their answers move', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'hd-phone-alerts-'))
+  const fresh = device('Just linked')
+  await mkdir(join(home, 'phone-link'), { recursive: true })
+  await writeFile(join(home, 'phone-link', 'phone-devices.json'), JSON.stringify({ v: 1, devices: [fresh], revoked: {} }))
+  // The account was last read before the phone redeemed its code's invite.
+  let status = signedIn([])
+  let follow: (next: HarnessDeskAccountStatus) => void = () => {}
+  let reads = 0
+  const account: PhoneRelayAccount = {
+    status: async () => status, onChange: listener => { follow = listener; return () => {} },
+    relayAccess: async () => { throw new Error('no relay in this test') },
+    createPhoneInvite: async () => { throw new Error('no invites in this test') },
+    unlinkPhone: async () => status,
+    sendPush: async () => 'sent',
+    refreshPhones: async () => { reads++; status = signedIn([fresh]); follow(status); return status },
+  }
+  const host = { call: async () => ({}), addBroadcaster: () => () => {}, attachPhoneLink: (_control: PhoneLinkControl) => {} }
+  const running = await startPhoneLink(host as never, new Logger('test', { console: false }), { home, host: '127.0.0.1', name: 'Test desk', account })
+  const told: unknown[] = []
+  const publish = running.service.publish.bind(running.service)
+  running.service.publish = (topic: string, data: unknown) => { if (topic === 'alerts') told.push(data); publish(topic, data) }
+  try {
+    await new Promise(resolve => setTimeout(resolve, 20))
+    const ready = { notifications: 'allowed', registered: true, account: 'signedIn' } as const
+    // The account was last read without it: it is read again before the phone is answered.
+    assert.deepEqual(await running.control.alerts(fresh.id, ready), phoneAlertsOf(null))
+    assert.equal(reads, 1, 'the account is read again at once')
+    assert.deepEqual(running.control.state().devices[0]!.alerts, phoneAlertsOf(null), 'the window follows the account')
+    assert.deepEqual(told, [{ v: 1 }], 'the phone is told its answer moved, with no answer in the event')
+    assert.deepEqual(await running.control.alerts(fresh.id, ready), phoneAlertsOf(null))
+    assert.equal(reads, 1, 'a listed phone does not have the account read again')
+    // The phone signs out of its account: the answer moves, and the phones hear it.
+    assert.deepEqual(await running.control.alerts(fresh.id, { notifications: 'allowed', registered: false, account: 'signedOut' }), phoneAlertsOf('not-linked'))
+    assert.equal(told.length, 2)
+    // Reachable off on the computer moves every phone's answer too.
+    status = signedIn([fresh], false)
+    follow(status)
+    assert.equal(told.length, 3)
+    assert.equal(reads, 1, 'a signed-out phone, or Reachable off, never has the account read for it')
+    // A phone the account still does not list after the read is told to pair again, and the account is not read
+    // for it on every ask.
+    status = signedIn([])
+    follow(status)
+    const unlisted: PhoneRelayAccount['refreshPhones'] = async () => { reads++; return status }
+    account.refreshPhones = unlisted
+    assert.deepEqual(await running.control.alerts(fresh.id, ready), phoneAlertsOf('signed-in-not-linked'))
+    assert.deepEqual(await running.control.alerts(fresh.id, ready), phoneAlertsOf('signed-in-not-linked'))
+    assert.equal(reads, 1, 'read again at most once in a few seconds for one phone')
+  } finally {
+    await running.close()
+    await rm(home, { recursive: true, force: true })
+  }
+})

@@ -108,7 +108,8 @@ export const pushBody = (ref: string, title: string, body: string, ts: number, w
 
 /**
  * Whether a push can reach this phone while its app is closed, and the first reason it cannot: the desk's own facts
- * first (signed in, Reachable, linked by the account, a push key), then what the phone last said of itself. The
+ * first (signed in, Reachable, linked by the account, a push key), then what the phone last said of itself (signed in
+ * to an account, notifications allowed, registered). The
  * account service tells the desk nothing about a phone's push registration, so a phone that reported nothing gets
  * `'unconfirmed'`: the desk sends, and claims nothing about whether it arrives. `null` is a yes the phone confirmed.
  */
@@ -119,7 +120,10 @@ export const phoneReach = (status: HarnessDeskAccountStatus | null, devices: rea
   // The phone that asks holds the read tier (the method needs it), which is the sender's last condition; a phone
   // this desk does not hold is not linked to it either.
   const device = devices.find(one => one.id === deviceId)
-  if (!device || !status.phones.some(phone => phone.deviceId === deviceId)) return 'not-linked'
+  // A phone that says it is signed out has no push registration with the account (signing out withdraws it), whatever
+  // link the account still lists for it.
+  if (report?.account === 'signedOut') return 'not-linked'
+  if (!device || !status.phones.some(phone => phone.deviceId === deviceId)) return report?.account === 'signedIn' ? 'signed-in-not-linked' : 'not-linked'
   if (!(typeof device.pushKey === 'string' && device.pushKey.length > 0 && Number.isInteger(device.kid) && device.kid >= 1)) return 'no-push-key'
   if (report?.notifications !== undefined && report.notifications !== 'allowed') return 'not-allowed'
   if (report?.registered === false) return 'not-registered'
