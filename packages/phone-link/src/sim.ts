@@ -5,6 +5,9 @@ import {
 } from '@harnessdesk/crypto'
 import WebSocket from 'ws'
 
+/** How long the sim waits for a frame by default: long enough for a loaded CI runner, never reached by a passing test. */
+const SIM_WAIT_MS = 10_000
+
 /** A stand-in phone for tests and local checks: the real one is the iOS app, which speaks the same bytes. */
 export class PhoneSim {
   session: Session | null = null
@@ -82,7 +85,8 @@ export class PhoneSim {
     await this.send({ t: 'auth', dev: this.id, sig: b64u(sig) })
   }
 
-  async next(match: (m: any) => boolean = () => true, ms = 3000): Promise<any> {
+  // The default only has to outlast a loaded CI runner: a pass returns as soon as the frame arrives (#2612).
+  async next(match: (m: any) => boolean = () => true, ms = SIM_WAIT_MS): Promise<any> {
     const deadline = Date.now() + ms
     for (;;) {
       const at = this.inbox.findIndex(match)
@@ -94,7 +98,7 @@ export class PhoneSim {
   }
 
   /** Waits for the nth media frame (from one) to have arrived. */
-  async mediaCount(count: number, ms = 3000): Promise<Uint8Array[]> {
+  async mediaCount(count: number, ms = SIM_WAIT_MS): Promise<Uint8Array[]> {
     const deadline = Date.now() + ms
     while (this.media.length < count) {
       if (this.closed) throw new Error(`closed ${this.closed.code} ${this.closed.reason}`)
