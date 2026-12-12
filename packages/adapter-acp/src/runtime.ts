@@ -5899,6 +5899,13 @@ class AcpSession implements AgentSession {
    * (forms, and Claude Code's `AskUserQuestion`) are not here: a stopped turn's question stays the desk's.
    */
   readonly #pendingPermissionAsks = new Map<ApprovalId, string | undefined>()
+  /** Each open permission's tool call and its refusing options, so a refusal is remembered against the call. */
+  readonly #permissionCalls = new Map<ApprovalId, { readonly toolCallId: string; readonly refusals: ReadonlySet<string> }>()
+  /**
+   * Tool calls the person refused. An agent answers a refusal with a failed tool call, the same as one that ran and
+   * broke, and the turn then said "edited 1 file · 1 failed" for a file nobody wrote: a failure here is a decline.
+   */
+  readonly #refusedCalls = new Set<string>()
 
   #replaying = false
   /** A stop's close and reopen, while it runs; a send waits for it. */
@@ -6538,6 +6545,7 @@ class AcpSession implements AgentSession {
       // A turn's end closes only its own asks; one asked between turns waits for a stop or its answer.
       if (turn !== null && asked !== turn) continue
       this.#pendingPermissionAsks.delete(id)
+      this.#permissionCalls.delete(id)
       const resolve = this.#pendingPermissions.get(id)
       this.#pendingPermissions.delete(id)
       resolve?.(null)
@@ -6629,6 +6637,9 @@ class AcpSession implements AgentSession {
     this.#pendingPermissions.delete(id)
     this.#pendingForms.delete(id)
     this.#pendingPermissionAsks.delete(id)
+    const asked = this.#permissionCalls.get(id)
+    this.#permissionCalls.delete(id)
+    if (asked && decision.type === 'option' && asked.refusals.has(decision.optionId)) this.#refusedCalls.add(asked.toolCallId)
     resolve(decision)
     this.#host.emit({
       type: 'approval/resolved',
@@ -6863,7 +6874,8 @@ class AcpSession implements AgentSession {
           }
         const status =
           update.status === undefined ? previous.status :
-            update.status === 'completed' ? 'completed' : update.status === 'failed' ? 'failed' : 'inProgress'
+            update.status === 'completed' ? 'completed'
+              : update.status === 'failed' ? (this.#refusedCalls.has(update.toolCallId) ? 'declined' : 'failed') : 'inProgress'
         // An agent that reports output only as text blocks in `content` —
         // DeepSeek Harness's own server sends no rawOutput at all — has that
         // text kept as the result, and a picture among those blocks — a
@@ -7404,6 +7416,10 @@ class AcpSession implements AgentSession {
         }
       }),
     }
+    this.#permissionCalls.set(id, {
+      toolCallId: request.toolCall.toolCallId,
+      refusals: new Set(request.options.filter(option => option.kind === 'reject_once' || option.kind === 'reject_always').map(option => option.optionId)),
+    })
     return new Promise((resolve) => {
       this.#pendingPermissions.set(id, (decision) => resolve({ outcome: permissionOutcome(decision) }))
       this.#pendingPermissionAsks.set(id, this.#currentTurn?.id === undefined ? undefined : String(this.#currentTurn.id))

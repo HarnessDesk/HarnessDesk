@@ -1404,6 +1404,25 @@ for (const source of ['earlier tool call', 'request only']) {
   })
 }
 
+test('an edit the person declined stays declined when the agent then reports it failed', async t => {
+  // Blind test, 2026-12-12: Grok answered a refused write with a failed tool call, and the turn read
+  // "edited 1 file · 1 failed" for a file nobody wrote. Only the person's own deny turns failed into declined.
+  const runtime = make()
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  const tape = record(runtime)
+  const session = await runtime.createSession({ cwd: '/tmp/w' })
+  await session.send([{ type: 'text', text: 'approve edits: fail on decline' }])
+  const event = await tape.until(e => e.type === 'approval/requested')
+  assert.equal(event.type, 'approval/requested')
+  await session.respondToApproval(event.approval.id, { type: 'option', optionId: 'edit/decline' })
+  const end = await tape.until(e => e.type === 'turn/completed')
+  assert.equal(end.type, 'turn/completed')
+  const edit = end.turn.items.find(item => item.id === 'edit-call-17')
+  assert.ok(edit, JSON.stringify(end.turn.items.map(item => item.id)))
+  assert.equal((edit as { status?: string }).status, 'declined')
+})
+
 test('the per-tool MCP adapter presents the session label and preserves each Gemini approval scope', async () => {
   const runtime = new AcpRuntime({
     id: 'gemini',

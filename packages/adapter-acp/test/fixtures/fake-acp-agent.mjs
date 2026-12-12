@@ -736,6 +736,10 @@ const runPrompt = async (id, params) => {
         { optionId: 'edit/decline', name: 'Decline', kind: 'reject_once' },
       ],
     })
+    // Grok and others report a refused call as failed, the same as one that ran and broke.
+    if (text.includes('fail on decline') && outcome.outcome === 'selected' && outcome.optionId === 'edit/decline') {
+      update(state.id, { sessionUpdate: 'tool_call_update', toolCallId, status: 'failed' })
+    }
     say(outcome.outcome === 'selected' ? outcome.optionId : outcome.outcome)
     return reply(id, { stopReason: 'end_turn' })
   }
