@@ -143,6 +143,9 @@ export interface FrontDoorBinding {
   readonly goal: { readonly id: string; readonly revision: number } | null
 }
 
+/** The winning candidate as a start would seat it, without the words it is shown in. */
+const winnerFacts = (candidate: FlowPreviewSeat['plan']['candidates'][number] | null) =>
+  candidate === null ? null : { seat: candidate.seat, runtimeName: candidate.runtimeName, state: candidate.state, ceiling: candidate.ceiling ?? null }
 /** The one comparable shape a token's fingerprint is taken of: the winning seat and its candidate, never the whole passed-over list. */
 const fingerprint = (input: { compiled: CompiledFlow; seats: readonly FlowPreviewSeat[]; commands: FlowPreview['commands'] }): string =>
   JSON.stringify({
@@ -150,7 +153,13 @@ const fingerprint = (input: { compiled: CompiledFlow; seats: readonly FlowPrevie
     commands: input.commands,
     seats: input.seats.map((seat) => ({
       role: seat.role, index: seat.index, agent: seat.agent, isolate: seat.isolate,
-      blocked: seat.plan.blocked, winner: seat.plan.winner === null ? null : seat.plan.candidates[seat.plan.winner] ?? null,
+      blocked: seat.plan.blocked,
+      /* What the start would seat — the seat as written, on which runtime,
+         under which ceiling — not how it reads. A label comes from a fresh
+         read of the model's defaults, which can time out and read
+         differently a minute later; binding it refused an unchanged start
+         with "this flow or its seating changed". */
+      winner: winnerFacts(seat.plan.winner === null ? null : seat.plan.candidates[seat.plan.winner] ?? null),
       ceiling: seat.plan.ceiling,
     })),
   })
