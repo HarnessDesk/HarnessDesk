@@ -10,6 +10,12 @@ import { REACH_SENTENCE } from '../lib/reach-states'
 import { McpConnectionTest } from './McpConnectionTest'
 import { installSource, type LibraryColumn, type LibraryFlow } from './LibraryActions'
 
+/** What a project file the last commit does not have means for a conversation cut from that commit (#2414). */
+export const UNCOMMITTED_SENTENCE = {
+  untracked: 'Not committed. A conversation in its own worktree starts from the last commit, so it will not have this server until the file is committed.',
+  changed: 'Changed since the last commit. A conversation in its own worktree starts from the last commit, so it has the committed version until this change is committed.',
+} as const
+
 /** MCP keeps its existing reading dialog; skills have their own destination. */
 export const McpSheet = ({ entry, columns, hosts, cwd, home, onFlow, onChanged, onClose }: {
   entry: LibraryEntry
@@ -119,6 +125,7 @@ export const McpSheet = ({ entry, columns, hosts, cwd, home, onFlow, onChanged, 
             </Text>}
             {declined.map(one => <Text as="p" role="meta" tone="warning" key={one.runtime} className="m-0">{labelOf(one.runtime)} — {one.reason}</Text>)}
             {stillStale.length > 0 && <Text as="p" role="meta" tone="warning" className="m-0">{stillStale.length === 1 ? `${labelOf(stillStale[0]!.runtime)} re-read and still does not list it — the definition may be one it will not accept.` : `${stillStale.length} of them re-read and still do not list it — the definition may be one they will not accept.`}</Text>}
+            <Text as="p" role="meta" className="m-0">A conversation reads its MCP servers when it starts: one already open needs a new conversation to pick up a server added or changed since.</Text>
             {entry.reach.some(reach => reach.basis === 'scanned') && <Text as="p" role="meta" className="m-0">{entry.reach.every(reach => reach.basis === 'scanned') ? 'Read from disk against this build’s table of where each runtime looks — the runtimes themselves were not asked.' : 'Some rows are what the runtime itself reported; the rest are read from disk.'}</Text>}
           </section>
           {groupedWhy.size > 0 && <section className="flex flex-col gap-1.5"><Text as="h3" role="muted" className="m-0">Why</Text><div role="list" className="flex flex-col gap-1">{[...groupedWhy].map(([note, names]) => <Text as="p" role="meta" key={note} className="m-0"><Text role="meta" ink="primary">{names.join(', ')}</Text> — {note}</Text>)}</div></section>}
@@ -128,6 +135,7 @@ export const McpSheet = ({ entry, columns, hosts, cwd, home, onFlow, onChanged, 
               <div className="flex min-w-0 items-start gap-1"><Text role="meta" ink="primary" className="min-w-0 flex-1 [overflow-wrap:anywhere]">{shortPath(copy.path, home)}</Text>
                 {!copy.readOnly && <Button variant="ghost" size="icon-sm" className="-mt-0.5 flex-none" aria-label={`Remove ${entry.name} from ${copy.path}`} title="Remove this — previewed first, backed up before it goes" onClick={() => onFlow({ type: 'plan', title: `Remove ${entry.name}`, intents: [{ kind: 'removeMcp', name: entry.name, path: copy.path }] })}><TrashIcon size={12} /></Button>}
               </div><Text role="meta">{copy.hollow ? 'No definition inside — the name lists and nothing loads.' : copy.readBy.length === 0 ? 'No runtime reads this file.' : `Read by ${copy.readBy.map(labelOf).join(', ')}.`}{copy.readOnly && ' Read-only in the library.'}</Text>
+              {copy.uncommitted && <Text role="meta" tone="warning">{UNCOMMITTED_SENTENCE[copy.uncommitted]}</Text>}
               {!copy.hollow && <McpConnectionTest name={entry.name} path={copy.path} cwd={cwd} readBy={copy.readBy} home={home} />}
             </div>)}</div>
           </section>
