@@ -6,9 +6,18 @@ interface SeatCarryOnTransport {
 
 /** A seat's finished move, kept for its notice: the incident as it moved, and the seat that asked. */
 export interface SeatMove {
+  /** This hop's own key: an incident that moves twice has a notice for each hop (#2554). */
+  readonly key: string
   /** The session key of the seat whose question this was — the one that moved, not its replacement. */
   readonly seat: string
   readonly incident: CarryOnIncidentView
+}
+
+/** One hop of an incident: the seat that asked this time, and how it moved, once it has. */
+interface Hop {
+  readonly n: number
+  readonly seat: string
+  readonly from?: string
 }
 
 /**
@@ -24,20 +33,35 @@ export interface SeatMove {
  * says where a seat went keeps the move under the seat that asked, until the
  * person puts it away. It lasts as long as the window: the durable record of
  * a move is the replaced seat itself, closed for its limit.
+ *
+ * When the replacement reaches a limit too, the host reopens the same
+ * incident under the replacement's conversation and moves it on. That is a
+ * hop of its own: its notice names the replacement as the seat that asked,
+ * and putting the first notice away does not hide it (#2554).
  */
 export const createSeatCarryOnState = (transport: SeatCarryOnTransport) => {
   let state: ReadonlyMap<string, CarryOnIncidentView> = new Map()
   let moves: ReadonlyMap<string, SeatMove> = new Map()
-  /** Where each incident was first seen — the seat that asked. */
-  const origin = new Map<string, string>()
+  /** Each incident's current hop: where it was seen asking, and how it moved. */
+  const hops = new Map<string, Hop>()
+  /** Put-away notices, by hop key. */
   const dismissed = new Set<string>()
   const listeners = new Set<() => void>()
   const notify = () => { for (const listener of listeners) listener() }
   const note = (key: string, incident: CarryOnIncidentView) => {
-    if (!origin.has(incident.incidentId)) origin.set(incident.incidentId, key)
-    if (incident.state !== 'moved' || dismissed.has(incident.incidentId)) return
+    const id = incident.incidentId
+    const from = JSON.stringify([incident.from.name, incident.from.model ?? null, incident.from.account ?? null])
+    let hop = hops.get(id)
+    // A moved incident seen again, asking, or moved from somewhere else, was
+    // reopened under the seat that replaced the first one.
+    if (!hop) hop = { n: 0, seat: key }
+    else if (hop.from !== undefined && (incident.state !== 'moved' || hop.from !== from)) hop = { n: hop.n + 1, seat: key }
+    if (incident.state === 'moved') hop = { ...hop, from }
+    hops.set(id, hop)
+    const moveKey = `${id}#${hop.n}`
+    if (incident.state !== 'moved' || dismissed.has(moveKey)) return
     const next = new Map(moves)
-    next.set(incident.incidentId, { seat: origin.get(incident.incidentId)!, incident })
+    next.set(moveKey, { key: moveKey, seat: hop.seat, incident })
     moves = next
   }
   const keep = (key: string, incident: CarryOnIncidentView | null) => {
@@ -51,9 +75,9 @@ export const createSeatCarryOnState = (transport: SeatCarryOnTransport) => {
   }
   return {
     get state(): ReadonlyMap<string, CarryOnIncidentView> { return state },
-    /** Finished moves, by incident, until each is put away. */
+    /** Finished moves, by hop, until each is put away. */
     get moves(): ReadonlyMap<string, SeatMove> { return moves },
-    reset(): void { state = new Map(); moves = new Map(); origin.clear(); dismissed.clear(); notify() },
+    reset(): void { state = new Map(); moves = new Map(); hops.clear(); dismissed.clear(); notify() },
     subscribe(listener: () => void): () => void { listeners.add(listener); return () => { listeners.delete(listener) } },
     changed(notification: WireNotification): void {
       if (notification.method !== 'carryOn/changed') return
@@ -75,12 +99,12 @@ export const createSeatCarryOnState = (transport: SeatCarryOnTransport) => {
       const { incident } = await transport.request('carryOn/decide', decision)
       keep(sessionKey(incident.runtime, incident.sessionId), incident)
     },
-    /** The person put a moved seat's notice away. */
-    dismissMove(incidentId: string): void {
-      dismissed.add(incidentId)
-      if (!moves.has(incidentId)) return
+    /** The person put a moved seat's notice away: one hop's, by its `SeatMove.key`. */
+    dismissMove(key: string): void {
+      dismissed.add(key)
+      if (!moves.has(key)) return
       const next = new Map(moves)
-      next.delete(incidentId)
+      next.delete(key)
       moves = next
       notify()
     },

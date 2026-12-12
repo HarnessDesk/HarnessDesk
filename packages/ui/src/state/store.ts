@@ -3925,7 +3925,19 @@ export class AppStore {
    * override (#2323). The agent's own note on the model travels with it.
    * Null when the agent cannot say.
    */
-  async startModelFor(runtime: RuntimeId, cwd?: string): Promise<{ readonly model: string; readonly note: string | null } | null> {
+  startModelFor(runtime: RuntimeId, cwd?: string): Promise<{ readonly model: string; readonly note: string | null } | null> {
+    // Seats on the same agent and folder share one read while it is in flight (#2524).
+    const key = JSON.stringify([runtime, cwd ?? null])
+    const pending = this.#startModelReads.get(key)
+    if (pending) return pending
+    const read = this.#readStartModel(runtime, cwd).finally(() => { this.#startModelReads.delete(key) })
+    this.#startModelReads.set(key, read)
+    return read
+  }
+
+  readonly #startModelReads = new Map<string, Promise<{ readonly model: string; readonly note: string | null } | null>>()
+
+  async #readStartModel(runtime: RuntimeId, cwd?: string): Promise<{ readonly model: string; readonly note: string | null } | null> {
     // `fresh`: a Composer or Settings pick already applied to the shared draft
     // is not what a bare Seat starts with, so it must not be read back here.
     const options = await this.transport.request('runtime/sessionDefaults', { runtime, ...(cwd ? { cwd } : {}), fresh: true }).catch(() => null)

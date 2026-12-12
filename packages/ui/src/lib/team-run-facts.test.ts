@@ -49,3 +49,18 @@ it('does not reserve a step for a final role the loop cannot reach', () => {
   } } }
   expect(reviewRound(disconnected, null)).toEqual({ now: 3, of: 3 })
 })
+
+it('counts a writer that routes back to itself one round per engine round (#2534)', () => {
+  const execution = loopRun(6)
+  if (execution.document.format !== 'agents') throw new Error('Expected an agents Flow')
+  const flow = execution.document.flow
+  const selfLoop: FlowExecution = { ...execution,
+    document: { format: 'agents', flow: { ...flow,
+      roles: flow.roles.filter(role => role.id === 'writer'),
+      rules: [{ id: 'again', on: 'writer', then: { role: 'writer', title: 'Again' } }],
+    } },
+    rounds: execution.rounds.map(round => ({ ...round, role: 'writer' })),
+  }
+  expect(reviewRound(selfLoop, null, 3)).toEqual({ now: 3, of: 6 })
+  expect(reviewRound(selfLoop, null)).toEqual({ now: 6, of: 6 })
+})

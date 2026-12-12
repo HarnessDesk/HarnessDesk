@@ -53,7 +53,7 @@ const mount = (incidents: readonly CarryOnIncidentView[], onOpen = vi.fn(), move
     ...emptySnapshot(),
     status: 'open',
     seatCarryOn: new Map(incidents.map(one => [sessionKey(one.runtime, one.sessionId), one])),
-    seatMoves: new Map(moves.map(one => [one.incident.incidentId, one])),
+    seatMoves: new Map(moves.map(one => [one.key, one])),
   } as AppSnapshot
   const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, seatCarryOn: { decide, dismissMove } } as unknown as AppStore
   act(() => root.render(<StoreProvider store={store}><SeatCarryOnNotices seats={SEATS} onOpen={onOpen} /></StoreProvider>))
@@ -79,20 +79,20 @@ it('offers the other agents behind one link', async () => {
 
 it('says where a moved seat went, opens the conversation it continued in, and can be put away', async () => {
   const handoff = incident({ state: 'moved', to: { name: 'Beta', account: 'personal' }, mode: 'handoff', link: { runtime: OTHER, sessionId: 'thread-9' as SessionId } })
-  const { onOpen, dismissMove } = mount([], undefined, [{ seat: SEAT, incident: handoff }])
+  const { onOpen, dismissMove } = mount([], undefined, [{ key: 'incident-1#0', seat: SEAT, incident: handoff }])
   expect(container.textContent).toContain('Builder moved to Beta · personal')
   expect(container.textContent).toContain('A new conversation took the task')
   expect(button('Continue in Beta')).toBeUndefined()
   await act(async () => { button('Open conversation')!.click() })
   expect(onOpen).toHaveBeenCalledWith(sessionKey(OTHER, 'thread-9'))
   await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="Dismiss"]')!.click() })
-  expect(dismissMove).toHaveBeenCalledWith('incident-1')
+  expect(dismissMove).toHaveBeenCalledWith('incident-1#0')
 })
 
 it('names the seat that asked after a same-thread move, though the incident now follows its replacement', async () => {
   // The host re-keys a same-thread move to the conversation it continued in and links nothing.
   const moved = incident({ state: 'moved', runtime: OTHER, to: { name: 'Alpha', account: 'personal' }, mode: 'sameThread' })
-  const { onOpen } = mount([moved], undefined, [{ seat: SEAT, incident: moved }])
+  const { onOpen } = mount([moved], undefined, [{ key: 'incident-1#0', seat: SEAT, incident: moved }])
   expect(container.textContent).toContain('Builder moved to Alpha · personal')
   expect(container.textContent).not.toContain('Builder 2 moved')
   expect(container.textContent).toContain('Same conversation, same task.')
@@ -101,7 +101,7 @@ it('names the seat that asked after a same-thread move, though the incident now 
 })
 
 it('keeps a moved seat’s notice after the host lets the incident go', () => {
-  mount([], undefined, [{ seat: SEAT, incident: incident({ state: 'moved', to: { name: 'Beta' }, mode: 'handoff' }) }])
+  mount([], undefined, [{ key: 'incident-1#0', seat: SEAT, incident: incident({ state: 'moved', to: { name: 'Beta' }, mode: 'handoff' }) }])
   expect(container.textContent).toContain('Builder moved to Beta')
 })
 

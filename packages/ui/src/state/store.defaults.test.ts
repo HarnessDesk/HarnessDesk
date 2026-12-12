@@ -621,6 +621,23 @@ it('reads the Team start model from a fresh probe and takes its note from the se
   expect(await store.startModelFor(runtime, '/project')).toEqual({ model: 'current', note: null })
 })
 
+it('shares one start-model read across Seats on the same agent and folder (#2524)', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  const model: ConfigOption = { id: 'model', label: 'Model', category: 'model', type: 'select', currentValue: 'current',
+    choices: [{ value: 'current', label: 'Current model' }] }
+  let answer!: (value: never) => void
+  const request = vi.spyOn(store.transport, 'request').mockImplementation(() => new Promise(resolve => { answer = resolve as never }))
+  const first = store.startModelFor(runtime, '/project'), second = store.startModelFor(runtime, '/project')
+  expect(request).toHaveBeenCalledTimes(1)
+  answer([model] as never)
+  expect(await Promise.all([first, second])).toEqual([{ model: 'current', note: null }, { model: 'current', note: null }])
+  // Once answered, a later read asks again: the agent's configuration may have changed.
+  request.mockResolvedValue([model] as never)
+  await store.startModelFor(runtime, '/project')
+  await store.startModelFor(runtime, '/other')
+  expect(request).toHaveBeenCalledTimes(3)
+})
+
 describe('a model default that cannot be used', () => {
   const setup = () => {
     const store = new AppStore('ws://localhost:0/')
