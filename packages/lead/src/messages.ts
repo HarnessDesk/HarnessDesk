@@ -363,7 +363,8 @@ const proposals = (text: string, outer?: string): { text: string; plan: LeadAcce
   const source = object(candidate, ['version', 'type', 'text', 'ask', 'proactive', 'plan', 'cards', 'refs'])
   if (source.version !== 1 || source.ask !== undefined && source.proactive !== undefined) return fail()
   if (source.cards !== undefined && (!Array.isArray(source.cards) || source.cards.length > LIMIT.blocks)) return fail()
-  const cards = source.cards === undefined ? [] : (source.cards as unknown[]).map(value => parseLeadCard(value))
+  // A card's `at` is the desk's time, stamped when it is kept; one the model chose is dropped here.
+  const cards = source.cards === undefined ? [] : (source.cards as unknown[]).map(value => { const { at: _at, ...card } = parseLeadCard(value); return card as LeadCard })
   if (new Set(cards.map(card => card.id)).size !== cards.length) fail()
   const own = source.text === undefined ? '' : stripLeadToolMarkup(string(source.text)).text
   return { text: prose && own && !prose.includes(own) ? `${prose}\n\n${own}` : prose || own,

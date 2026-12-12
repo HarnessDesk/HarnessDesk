@@ -191,6 +191,19 @@ test('plan and card proposals validate as assistant output and never become tool
   assert.equal((await invalid.client.request(input, new AbortController().signal)).status, 'invalid-response')
 })
 
+test('a card the model proposes never carries a time of its own: the desk dates a card', async () => {
+  const plan = parseLeadAcceptanceContract({ version: 1, revision: 1, digest: 'a'.repeat(64), goal: 'Inspect checks', project,
+    policyRevision: 1, steps: [{ id: 'inspect', title: 'Inspect', flow: 'lead-reviewed-result', sourceRevision: 'source-1',
+      variables: {}, attendance: 'attended', assignments: [{ role: 'inspect', agent: 'reviewer', seat: { runtime: 'fixture' }, ceiling: 'read' }] }],
+    assertions: [{ id: 'check', kind: 'check', description: 'Checks pass' }], caps: { usdMicros: 100, rounds: 3 } })
+  const card = { version: 1, id: 'plan-1', revision: 1, type: 'plan', contractDigest: plan.digest, contract: plan, at: 123 }
+  const envelope = { version: 1, type: 'lead-output', text: 'Proposed plan', plan, cards: [card] }
+  const s = await setup([message([{ type: 'text', text: JSON.stringify(envelope) }])])
+  const result = await s.client.request(input, new AbortController().signal)
+  const { at: _at, ...asProposed } = card
+  assert.deepEqual(result.proposals, { plan, cards: [asProposed] })
+})
+
 test('the envelope\'s refs reach the result; a malformed or repeated ref is dropped, never the reply', async () => {
   const refs = [{ kind: 'team', id: 'goal-7', title: 'Build a game' }, { kind: 'nope', id: 'x' }, { kind: 'team', id: 'goal-7' }, { kind: 'chat', id: 'chat-2' }]
   const s = await setup([message([{ type: 'text', text: `The Team is running.\n\n${JSON.stringify({ version: 1, type: 'lead-output', refs })}` }])])
