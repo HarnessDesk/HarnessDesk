@@ -56,8 +56,8 @@ export const leadProviderTransport: MessagesTransport = {
       response.once('error', () => reject(failed()))
       response.once('end', () => {
         const status = response.statusCode ?? 0, retryAfter = response.headers['retry-after']
-        resolve({ status, body: Buffer.concat(chunks).toString('utf8'), ...(typeof retryAfter === 'string' ? { retryAfter } : {}),
-          ...(status === 429 || status === 529 ? { processing: 'not-started' as const } : {}) })
+        // Whether the request was processed is read from the answer by `leadProviderProcessing`, never from the status.
+        resolve({ status, body: Buffer.concat(chunks).toString('utf8'), ...(typeof retryAfter === 'string' ? { retryAfter } : {}) })
       })
     })
     outgoing.once('finish', () => { sent = true })

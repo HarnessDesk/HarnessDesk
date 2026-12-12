@@ -1726,6 +1726,10 @@ test('a server error or a timeout in the provider\'s own shape stays uncertain: 
     // A kind from the list under a status that is not its own proves nothing, nor does one that reports usage.
     [{ status: 400, body: providerError('api_error') }, 'lead-messages-billing-unknown'], [{ status: 401, body: providerError('invalid_request_error') }, 'lead-messages-billing-unknown'],
     [{ status: 400, body: JSON.stringify({ type: 'error', error: { type: 'invalid_request_error' }, usage: { input_tokens: 1 } }) }, 'lead-messages-billing-unknown'],
+    // A rate limit or an overload that reports usage, or that is only a status, may have been run: never read as not started.
+    [{ status: 429, body: JSON.stringify({ type: 'error', error: { type: 'rate_limit_error' }, usage: { input_tokens: 1 } }) }, 'lead-messages-billing-unknown'],
+    [{ status: 529, body: JSON.stringify({ type: 'error', error: { type: 'overloaded_error' }, usage: { input_tokens: 1 } }) }, 'lead-messages-provider-error'],
+    [{ status: 429, body: '<html>too many requests</html>' }, 'lead-messages-billing-unknown'],
     // A transport that says the billing is unknown is believed over the answer's shape.
     [{ status: 401, body: providerError('authentication_error'), processing: 'unknown' }, 'lead-messages-billing-unknown'],
   ] as const) {
