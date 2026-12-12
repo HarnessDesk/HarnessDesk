@@ -15,6 +15,8 @@ test('the production host releases finished-seat MCP processes, protects work, a
     HD_STATE: root, HD_REPO: repo.dir, HD_BOOTSTRAP: new URL('../src/bootstrap.js', import.meta.url).href,
     HD_FAKE: fileURLToPath(new URL('../../../adapter-codex/test/fixtures/fake-codex.mjs', import.meta.url)),
     // Codex closes an unsubscribed idle thread after a minute; the scripted one does so at once.
+    // Agents start from an allowlist (`agent-env.ts`); the fake reads its script from FAKE_*.
+    HARNESSDESK_AGENT_ENV_ALLOW: 'FAKE_*',
     FAKE_CODEX_MODE: 'hold', FAKE_CODEX_MCP_CHILDREN: join(root, 'children.ndjson'), FAKE_CODEX_UNLOAD_MS: '1',
     FAKE_CODEX_PAGED_HISTORY: '1', FAKE_CODEX_FILE_ROOT: repo.dir,
   }
