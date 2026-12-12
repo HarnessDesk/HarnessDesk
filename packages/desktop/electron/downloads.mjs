@@ -78,3 +78,35 @@ export const downloadOutcome = ({ name, path, state, bytes }) => ({
         ? `The download of ${name} was cancelled.`
         : `The download of ${name} did not finish.`,
 })
+
+/**
+ * A download held for the person's word: an agent's turn set it off, so it
+ * waits paused while they are asked about where it comes from, then goes on
+ * or is cancelled by their answer. `ask` is the host's question — null when
+ * nothing is asked (the person's own download) — and is given a signal that
+ * fires when the download goes away first, so the host stops waiting on it.
+ * Withdrawn questions (the turn ended) answer no, and the download is
+ * cancelled; there is no answer for "still waiting", so a long wait never
+ * cancels it while the question is open.
+ *
+ * `item` is the shell's DownloadItem, or anything with its four methods and
+ * its `done` event: pure, so the holding is tested without a browser.
+ */
+export const holdDownload = (item, ask) => {
+  const gone = new AbortController()
+  let asking = null
+  try { asking = ask(item.getURL(), gone.signal) ?? null } catch { asking = null }
+  if (!asking) return null
+  item.pause()
+  item.once('done', () => gone.abort())
+  const settled = Promise.resolve(asking).then(
+    (allowed) => allowed === true,
+    () => false,
+  ).then((allowed) => {
+    if (item.getState() !== 'progressing') return allowed
+    if (allowed) item.resume()
+    else item.cancel()
+    return allowed
+  })
+  return settled
+}

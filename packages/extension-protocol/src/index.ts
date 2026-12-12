@@ -91,7 +91,15 @@ import type {
 // 19 adds `computer/call` — `{ invocation, call }` — and the parent-minted
 //    `computerInvocations` an invocation carries, which name the calls a
 //    plugin granted `computer` may make for that invocation only.
-export const EXTENSION_PROTOCOL_VERSION = 19
+// 20 adds `browser/access` — `{ invocation, kind, url }`, where kind
+//    `browser` is the whole browser — and `browser/takeover` —
+//    `{ invocation, reason }`: the person's say over the site an agent's call
+//    acts on, and the browser handed to the person. The parent answers both
+//    for the conversation its own lease names, and holds an agent's
+//    `browser/ensure`, `browser/send`, `browser/events`, `browser/close` and
+//    `browser/handoff` to the same say itself, so any of them may wait on
+//    the person.
+export const EXTENSION_PROTOCOL_VERSION = 20
 
 /** What `plugin/inspect` reports, for the consent dialog; nothing is imported. */
 export interface InspectedPlugin {
@@ -340,6 +348,16 @@ export interface ChildToHostMethods {
   'browser/savePdf': { params: { readonly invocation: string; readonly data: string; readonly name: string }; result: string }
   /** A confined process's upload: the files among these the parent finds no file at. */
   'browser/missing': { params: { readonly invocation: string; readonly paths: readonly string[] }; result: readonly string[] }
+  /**
+   * Before an agent's call acts on a site: the parent asks the person, for
+   * the conversation its own lease names, and answers null or refuses.
+   */
+  'browser/access': {
+    params: { readonly invocation: string; readonly kind: 'site' | 'download' | 'upload' | 'devtools' | 'browser'; readonly url: string }
+    result: null
+  }
+  /** The browser handed to the person until they return it: what the agent is told, or a refusal. */
+  'browser/takeover': { params: { readonly invocation: string; readonly reason: string }; result: string }
 
   /**
    * The editor plane — the same four shapes as the browser above, for the

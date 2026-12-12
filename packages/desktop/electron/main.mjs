@@ -10,7 +10,7 @@ import { createDefaultHost, loadBuiltinPlugins, loginShellPath, packagedPath, re
 import electronUpdater from 'electron-updater'
 
 import { createInlineBrowserEngine } from './browser-engine.mjs'
-import { downloadOutcome, remember, uniqueName } from './downloads.mjs'
+import { downloadOutcome, holdDownload, remember, uniqueName } from './downloads.mjs'
 import { respondToCrash } from './crash-policy.mjs'
 import { attachQuitSignals } from './quit-signals.mjs'
 import { attachQuitConfirmation } from './quit-confirm.mjs'
@@ -680,6 +680,11 @@ const watchDownloads = (guestSession, profile) => {
     const path = join(dir, name)
     inFlightDownloads.add(path)
     item.setSavePath(path)
+    // A download while the conversation's agent is working waits, paused,
+    // for the person's word on where the file comes from; any other is the
+    // person's own and is never asked about. The path is set first, here,
+    // because only this callback may set it.
+    void holdDownload(item, (url, signal) => host?.browserDownloadAllowed(profile, url, signal) ?? null)
     item.once('done', (_done, state) => {
       inFlightDownloads.delete(path)
       const outcome = downloadOutcome({ name, path, state, bytes: item.getReceivedBytes() })

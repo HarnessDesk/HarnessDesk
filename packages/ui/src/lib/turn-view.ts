@@ -2,6 +2,7 @@ import { cutOffByStop, effectiveItemStatus, formatWorkDuration, turnElapsedMs, t
 import type { AgentItem, FileChange, Turn } from '@harnessdesk/protocol'
 
 import { changeLines, countChanges, splitByFile } from '../editor'
+import { browserDoing, isBrowserCall } from './browser-stretch'
 import { GROUP_THRESHOLD, describedTitle, isDescribed, isPlanCall, isSilentReasoning } from './group-items'
 
 /**
@@ -512,8 +513,11 @@ export const activityLabel = (item: AgentItem): string => {
       if (first?.type === 'listFiles') return 'Listing files'
       return `Running ${unwrapGitCommand(item.command).slice(0, 80)}`
     }
-    case 'toolCall':
-      return item.tool
+    case 'toolCall': {
+      // A browser step says what it is doing, in the same words as its card.
+      const tool = item.tool
+      return isBrowserCall(item) ? browserDoing(item) : tool
+    }
     case 'fileChange':
       return item.changes.length === 1 ? `Editing ${item.changes[0]?.path.split('/').pop() ?? 'a file'}` : `Editing ${item.changes.length} files`
     case 'webSearch':

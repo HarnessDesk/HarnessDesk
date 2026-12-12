@@ -8,7 +8,7 @@ import { chmodSync, existsSync, mkdirSync, renameSync, unlinkSync, writeFileSync
 import { AcpRuntime, geminiTrustsFolder, geminiTrustsFolderStatus, type AcpAgentConfig } from '@harnessdesk/adapter-acp'
 import { SIMULATOR_UDID, runtimeId, sessionId, type AgentSession, type RuntimeInfo } from '@harnessdesk/protocol'
 import { CodexRuntime, CODEX_RUNTIME_ID } from '@harnessdesk/adapter-codex'
-import { ComputerEngine, ComputerHelper, IosEngine, ScreenStreams, ExtensionKernel, setBrowserEngine, type BrowserEngine, type ComputerControl as ComputerLease } from '@harnessdesk/cordis-host'
+import { ComputerEngine, ComputerHelper, IosEngine, ScreenStreams, ExtensionKernel, setBrowserAccess, setBrowserEngine, type BrowserEngine, type ComputerControl as ComputerLease } from '@harnessdesk/cordis-host'
 import { SupervisedExtensionHost } from '@harnessdesk/extension-host'
 import { bridgeToolView, invokeForBridge, ToolGateway, type BridgeCaller } from './tool-gateway.js'
 import { GatedRegistry } from './ceilings/gate.js'
@@ -824,6 +824,11 @@ export const createDefaultHost = (
   // And the consult plane: `ctx.agents.ask`, one read-only question from a
   // Flow seat to another agent, answered in a hidden conversation.
   extensions.setAgentsEngine(host.consultPlane)
+  // And the site gate: an agent's browser call asks the person about a site
+  // once, through the host's approvals. Built-ins reach it here; a plugin's
+  // own process asks its parent, which answers from this same gate.
+  setBrowserAccess(host.browserAccess)
+  host.onDispose(() => setBrowserAccess(null))
 
   // Codex writes its rollouts where the ledger can read them, and meters
   // itself over its own API — so it needs a corpus and no meter.

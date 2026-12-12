@@ -68,6 +68,7 @@ import {
   type StartContext,
   type TeamPeerInfo,
   type TeamState,
+  type BrowserSitesChange,
 } from '@harnessdesk/protocol'
 
 import { SignInMode } from '../components/SignInMode'
@@ -119,6 +120,7 @@ import { terminalAttach } from './terminal-fixture'
 import { PREVIEW_GOAL, PREVIEW_GOALS, PREVIEW_TRIGGER_GOAL } from './goal-fixture'
 import { FIX_PREVIEW, PREVIEW_FLOW_CUSTOMIZE, PREVIEW_FLOW_SOURCE, PREVIEW_FLOW_UPDATE, PREVIEW_FLOWS, previewFlowPreviewFor } from './flow-fixture'
 import { frontDoorPreviewFor } from './front-door-fixture'
+import { createBrowserSitesFixture } from './browser-work-fixture'
 import { triggerArmPreview, triggerDecision, triggerDecisionsPage, triggerGoalStatus, triggerHistoryPage, triggerPreferences as triggerPreferencesFixture, triggerProjectView, triggerView } from './intake-fixture'
 /* The editor surface opens this file, and is given this file — its real
    source, read at build time. Edit `brands.ts` and the editor shows the edit;
@@ -2125,6 +2127,17 @@ class PreviewStore {
   listBrowsers = async () => [
     { name: 'Google Chrome', path: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' },
   ]
+  /**
+   * Settings › Browser › Sites: a fresh desk's local default and no rules;
+   * with `frame-browser-sites=rules` a site always allowed, one blocked and
+   * one allowed downloads; with `frame-browser-sites=reset` the notice that an
+   * unreadable list was set aside.
+   */
+  readonly #browserSites = createBrowserSitesFixture(((mode) => (mode === 'rules' || mode === 'reset' ? mode : 'fresh'))(
+    typeof location !== 'undefined' ? new URLSearchParams(location.search).get('frame-browser-sites') : null,
+  ))
+  loadBrowserSites = () => this.#browserSites.load()
+  changeBrowserSites = (change: BrowserSitesChange) => this.#browserSites.change(change)
   loadWorktrees = async () => {}
   /** `BranchSwitcher`'s own list — a few ordinary branches, one of them checked out, so the switcher has something to filter and pick from. */
   listBranches = async (): Promise<readonly { name: string; current: boolean; committedAt: number; aheadOfBase?: number | null }[]> => [
@@ -2408,6 +2421,8 @@ class PreviewStore {
   transport = {
     request: async (method: string, params?: unknown): Promise<unknown> => {
       if (method === 'app/features/read') return this.#snapshot.features
+      if (method === 'app/browserSites/get') return this.#browserSites.load()
+      if (method === 'app/browserSites/set') return this.#browserSites.change(params as BrowserSitesChange)
       if (method === 'app/features/set') {
         const { feature, enabled } = params as { feature: 'lead' | 'mobile'; enabled: boolean }
         await this.setFeature(feature, enabled)

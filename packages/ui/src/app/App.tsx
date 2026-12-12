@@ -13,6 +13,7 @@ import { useLeadName } from '../components/use-lead-name'
 import { useLeadPresence } from '../components/LeadAway'
 import { afterPaint } from '../lib/after-paint'
 import { desktop, isDesktop, onOpenGoal, onOpenSession, onPromptLink, onShortcut, setWindowTitle } from '../lib/desktop'
+import { useFrontBrowserHandoffs } from '../lib/browser-handoff-front'
 import { windowTitleOf } from '../lib/window-title'
 import { startTrayUpdates } from '../lib/tray'
 import { accountsOnRuntime, hasCompletedTurn } from '../lib/readiness'
@@ -364,6 +365,9 @@ export const App = () => {
     window.addEventListener('harnessdesk:browse-folders', open)
     return () => window.removeEventListener('harnessdesk:browse-folders', open)
   }, [chooseFolder])
+
+  // A hand-off brings its page to the front, in the in-app pane only.
+  useFrontBrowserHandoffs(snapshot.approvals, snapshot.browserPrefs.placement, store)
 
   // The desktop shell asks for the browser pane when an agent's browser tool
   // needs a page and none is open, for it to go when the tool closes it, and

@@ -566,6 +566,32 @@ export const browserPlugin: HarnessPlugin = {
       })
 
       ctx.tools.register({
+        name: 'browser_handoff',
+        title: 'Hand the browser to the person',
+        description:
+          'Give the browser to the person for a step only they should do, and wait until they hand it back. ' +
+          'Use it for a sign-in, a CAPTCHA, a two-factor code, a payment, or anything else the person must do themselves. ' +
+          'Never ask for a password, a code or card details in chat, and never type one you were given: hand over instead. ' +
+          'Say in `reason` what they need to do, in a few words. While the person has the browser, the other browser tools refuse. ' +
+          'When they return control, look at the page again before acting: it may have changed.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            reason: {
+              type: 'string',
+              description: 'What the person needs to do, for example "sign in to example.com".',
+            },
+          },
+          required: ['reason'],
+        },
+        execute: async (args: { reason?: string }) => {
+          const reason = String(args.reason ?? '').trim().replace(/\s+/g, ' ')
+          if (!reason) throw new Error('Say what the person needs to do in `reason`.')
+          return ctx.browser.handoff(reason.length > 200 ? `${reason.slice(0, 199)}…` : reason)
+        },
+      })
+
+      ctx.tools.register({
         name: 'browser_close',
         title: 'Close the browser',
         description: 'Close the browser and end its profile session.',

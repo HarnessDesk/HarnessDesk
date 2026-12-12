@@ -1,4 +1,4 @@
-import { browserProfileStorageName } from '@harnessdesk/protocol'
+import { browserAddressRefusal, browserProfileStorageName, browserSiteOf, type BrowserCallKind } from '@harnessdesk/protocol'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, type Dirent } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
@@ -6,10 +6,12 @@ import { dirname, join } from 'node:path'
 
 import { Service, type Context } from '@deepseek-ai/cordis'
 
+import { HeldDownloads } from './browser-downloads.js'
 import { PAGE_HELPERS, callHelper } from './browser-page.js'
 import {
   BrowserScopes,
   currentBrowserIdentity,
+  currentInvocationSignal,
   drainBrowserInvocations,
   type BrowserIdentity,
 } from './browser-scopes.js'
@@ -262,6 +264,58 @@ export const setBrowserSettings = (next: Partial<BrowserSettings>): void => {
 
 export const browserSettings = (): BrowserSettings => settings
 
+/**
+ * The person's say over the sites an agent's browser calls reach.
+ *
+ * The Browser permission says an agent may drive the browser at all; this is
+ * asked per site. The host installs it, because only the host can ask the
+ * person and knows which conversation a call belongs to. Without one every
+ * call goes through, as it did before. Only an agent's calls are held to it:
+ * a command the person runs, and a context read, are not.
+ * `docs/browser-control.md`.
+ */
+export interface BrowserAccess {
+  /**
+   * Resolves when the call may go on; rejects with a sentence the agent can
+   * read when it may not. `browser` is the whole browser, and its `url` is
+   * not read.
+   */
+  admit(request: BrowserAccessRequest, identity: BrowserIdentity, signal?: AbortSignal): Promise<void>
+  /**
+   * Gives the browser to the person until they hand it back. Resolves with
+   * what the agent is told when they return it; rejects when they cancel or
+   * the turn ends first.
+   */
+  handoff(reason: string, identity: BrowserIdentity, signal?: AbortSignal): Promise<string>
+  /**
+   * Whether the conversation has full access to its browser now, without
+   * asking: a raw read of the event stream then carries the whole stream.
+   */
+  holdsBrowser?(identity: BrowserIdentity): boolean
+  /**
+   * A download in a browser the desk drives over DevTools — a separate
+   * window — named by the profile it runs in. Null when nobody is asked;
+   * otherwise whether the file may be kept. `signal` is the download going
+   * away first.
+   */
+  download?(profile: string, url: string, signal?: AbortSignal): Promise<boolean> | null
+}
+
+/** One thing the person's say covers: a kind of access to an address, or the whole browser. */
+export interface BrowserAccessRequest {
+  readonly kind: BrowserCallKind
+  readonly url: string
+}
+
+let access: BrowserAccess | null = null
+
+export const setBrowserAccess = (next: BrowserAccess | null): void => {
+  access = next
+}
+
+/** The gate this process installed: how a plugin host's parent answers for a confined call. */
+export const browserAccess = (): BrowserAccess | null => access
+
 /** The engine the setting asks for, or the nearest thing this process has. */
 export const browserSettingsForProfile = (settings: BrowserSettings, profile: string): BrowserSettings =>
   profile === 'default'
@@ -292,6 +346,327 @@ const engine = (state = scopes.current()): BrowserEngine => {
       return installedEngine ?? chromeFor(state)
   }
 }
+
+/**
+ * The page a call is about to act in: the committed entry, so a navigation
+ * still on its way does not count as arrived. Read from the browser's own
+ * history, not by running code in the page, so knowing where the page is
+ * needs no developer access. A page that will not say where it is is not
+ * acted in.
+ */
+const committedPage = async (cdp: CdpSender): Promise<BrowserPage> => {
+  try {
+    const history = (await cdp.send('Page.getNavigationHistory')) as
+      | { currentIndex?: number; entries?: readonly { url?: unknown; title?: unknown }[] }
+      | undefined
+    const entry = history?.entries?.[history.currentIndex ?? -1]
+    if (typeof entry?.url === 'string') return { url: entry.url, title: typeof entry.title === 'string' ? entry.title : '' }
+  } catch (error) {
+    // Only an engine without the method is asked another way. Any other
+    // failure — the person's answer above all — is final: the page is not
+    // then read by running code in it.
+    if (!(error instanceof Error && /wasn't found|not found|not supported|unknown method/i.test(error.message))) throw error
+  }
+  const result = (await cdp
+    .send('Runtime.evaluate', { expression: 'JSON.stringify({ url: location.href, title: document.title })', returnByValue: true })
+    .catch(() => null)) as { result?: { value?: unknown } } | null
+  const value = result?.result?.value
+  if (typeof value === 'string') {
+    try {
+      const page = JSON.parse(value) as { url?: unknown; title?: unknown }
+      if (typeof page.url === 'string') return { url: page.url, title: typeof page.title === 'string' ? page.title : '' }
+    } catch {
+      /* Said below. */
+    }
+  }
+  throw new Error('Could not tell which site the page is on, so nothing was done. Try again once it has loaded.')
+}
+
+/** The address of the page a call is about to act in; see `committedPage`. */
+export const browserPageAddress = async (cdp: CdpSender): Promise<string> => (await committedPage(cdp)).url
+
+/**
+ * Where a history entry goes, read from the browser's own history: going back
+ * or forward opens that page, so it is asked about by the site it loads, not
+ * the one it leaves. An entry the history does not hold goes nowhere.
+ */
+export const browserHistoryAddress = async (cdp: CdpSender, entryId: number): Promise<string> => {
+  const history = (await cdp.send('Page.getNavigationHistory')) as { entries?: readonly { id?: unknown; url?: unknown }[] } | undefined
+  const entry = history?.entries?.find((candidate) => candidate.id === entryId)
+  if (typeof entry?.url !== 'string') throw new Error("That page is not in this tab's history.")
+  return entry.url
+}
+
+/**
+ * What one raw protocol call reaches, for a plugin process whose calls the
+ * parent cannot see the meaning of: the person's say is asked by what the
+ * method can do, not by which tool sent it. It is an allowlist, so a method
+ * nobody has read is never waved through as using a page.
+ *
+ * - `Page.navigate` is using the site it goes to, and so is going back or
+ *   forward to a history entry.
+ * - Reading and operating the page — input, screenshots, the accessibility
+ *   tree, reading the DOM, the page's own history — is using its site.
+ * - `DOM.setFileInputFiles`, and a drag that carries files, is an upload to
+ *   the page's site.
+ * - Running code in the page, or rewriting its DOM (which can run code
+ *   through a handler), is developer access on its site.
+ * - Everything else — other tabs, the browser itself, storage and cookies,
+ *   the network and its headers, request interception, scripts that outlive
+ *   the page, the debugger, streams and where downloads go — is full
+ *   developer access to the browser.
+ *
+ * `frames` marks a call that reaches the page's documents rather than the
+ * page as it shows: code, files, and reading the DOM, the accessibility tree
+ * or the frame tree. Sent to the page, such a call is not held to its top
+ * document — an isolated world can be made in any frame, and a node or an
+ * object from a frame's document is that frame's — so each site framed in
+ * the page is asked about too (`browserFramedRequests`). Input and
+ * screenshots are the page as the person sees it, frames and all.
+ *
+ * `url` is the address the call names; without one it is the current page's.
+ */
+export const browserCdpAccess = (
+  method: string,
+  params: Readonly<Record<string, unknown>> | undefined,
+): { readonly kinds: readonly BrowserCallKind[]; readonly url?: string; readonly historyEntry?: number; readonly frames?: true } => {
+  if (method === 'Page.navigate') return { kinds: ['site'], url: typeof params?.['url'] === 'string' ? params['url'] : '' }
+  // Going back or forward opens the page the entry holds: its own site is asked
+  // about, read from the history by `browserHistoryAddress` before it loads.
+  if (method === 'Page.navigateToHistoryEntry') return { kinds: ['site'], historyEntry: typeof params?.['entryId'] === 'number' ? params['entryId'] : -1 }
+  if (method === 'DOM.setFileInputFiles') return { kinds: ['site', 'upload'], frames: true }
+  if (method === 'Input.dispatchDragEvent') {
+    // Files dropped land in whichever frame is under the pointer.
+    const files = (params?.['data'] as { readonly files?: unknown } | undefined)?.files
+    return Array.isArray(files) && files.length > 0 ? { kinds: ['site', 'upload'], frames: true } : { kinds: ['site'] }
+  }
+  // A reload is using the page, unless it brings a script, which runs in every frame.
+  if (method === 'Page.reload') return params?.['scriptToEvaluateOnLoad'] === undefined ? { kinds: ['site'] } : { kinds: ['devtools'], frames: true }
+  if (PAGE_USE_METHODS.has(method)) return READS_DOCUMENTS(method) ? { kinds: ['site'], frames: true } : { kinds: ['site'] }
+  if (PAGE_CODE_METHODS.has(method)) return { kinds: ['devtools'], frames: true }
+  return { kinds: ['browser'] }
+}
+
+/** Reads that can return a framed document's nodes, or where its frames are. */
+const READS_DOCUMENTS = (method: string): boolean =>
+  method.startsWith('DOM.') || method.startsWith('Accessibility.') || method === 'Page.getFrameTree'
+
+interface FrameTreeNode {
+  readonly frame?: { readonly url?: unknown }
+  readonly childFrames?: readonly FrameTreeNode[]
+}
+
+/**
+ * The sites framed in the page, as the questions a call that reaches its
+ * documents (`browserCdpAccess` `frames`) adds to the page's own: the same
+ * kinds, once for each site other than the page's. A frame with no document
+ * yet, or on about:, data: or a blob: no site made, is the page's own or
+ * nobody's. A frame on any other address — one of the browser's own pages —
+ * takes the whole browser, and so does a frame tree that cannot be read.
+ */
+export const browserFramedRequests = async (
+  cdp: CdpSender,
+  kinds: readonly BrowserCallKind[],
+  page: string,
+): Promise<readonly BrowserAccessRequest[]> => {
+  let tree: FrameTreeNode | undefined
+  try {
+    tree = ((await cdp.send('Page.getFrameTree')) as { frameTree?: FrameTreeNode } | undefined)?.frameTree
+  } catch {
+    return [{ kind: 'browser', url: '' }]
+  }
+  const seen = new Set<string>([browserSiteOf(page)?.key ?? ''])
+  const requests: BrowserAccessRequest[] = []
+  let whole = false
+  const walk = (node: FrameTreeNode | undefined): void => {
+    for (const child of node?.childFrames ?? []) {
+      const url = typeof child.frame?.url === 'string' ? child.frame.url : ''
+      const site = browserSiteOf(url)
+      if (site) {
+        if (!seen.has(site.key)) {
+          seen.add(site.key)
+          requests.push(...kinds.map((kind) => ({ kind, url })))
+        }
+      } else if (url && !/^(?:about|data|blob):/i.test(url)) {
+        whole = true
+      }
+      walk(child)
+    }
+  }
+  walk(tree)
+  return whole ? [...requests, { kind: 'browser', url: '' }] : requests
+}
+
+/** How many times a call asks again for a page that moved while it was asked about, before it gives up. */
+const ADMIT_ROUNDS = 3
+
+export const PAGE_KEPT_MOVING =
+  'The page kept moving to other sites while the person was asked, so nothing was done. Call the tool again once it has settled.'
+
+/** One question per kind of access and site: a page that moves within a site needs nothing new. */
+const requestKey = (request: BrowserAccessRequest): string =>
+  `${request.kind}\n${request.kind === 'browser' ? '' : browserSiteOf(request.url)?.key ?? request.url}`
+
+/**
+ * Admits what a call needs for the page as it is once the admission ends,
+ * not as it was when the call began. Waiting on the person can take minutes,
+ * and the page can go to another site meanwhile — the person using the pane,
+ * a redirect, a timer — so `read` is asked again after every round of
+ * questions, and whatever it names that was not admitted yet is asked about
+ * before the call goes on. A page that keeps moving is refused, not chased.
+ * What is left is the moment between the last read and the act
+ * (docs/browser-control.md, "What this does not cover").
+ */
+export const admitBrowserRequests = async (
+  read: () => Promise<readonly BrowserAccessRequest[]>,
+  admit: (request: BrowserAccessRequest) => Promise<void>,
+): Promise<void> => {
+  const admitted = new Set<string>()
+  for (let round = 0; ; round++) {
+    const fresh = (await read()).filter((request) => !admitted.has(requestKey(request)))
+    if (!fresh.length) return
+    if (round === ADMIT_ROUNDS) throw new Error(PAGE_KEPT_MOVING)
+    for (const request of fresh) {
+      await admit(request)
+      admitted.add(requestKey(request))
+    }
+  }
+}
+
+/** Methods that read or operate the page in front, and reach nothing past it. */
+const PAGE_USE_METHODS: ReadonlySet<string> = new Set([
+  'Page.enable',
+  'Page.disable',
+  'Page.stopLoading',
+  'Page.captureScreenshot',
+  'Page.printToPDF',
+  'Page.getNavigationHistory',
+  'Page.getLayoutMetrics',
+  'Page.getFrameTree',
+  'Page.bringToFront',
+  'Page.setLifecycleEventsEnabled',
+  'Page.handleJavaScriptDialog',
+  'Page.startScreencast',
+  'Page.stopScreencast',
+  'Page.screencastFrameAck',
+  'Input.dispatchMouseEvent',
+  'Input.dispatchKeyEvent',
+  'Input.dispatchTouchEvent',
+  'Input.insertText',
+  'Input.imeSetComposition',
+  'Input.synthesizeScrollGesture',
+  'Input.synthesizeTapGesture',
+  'Input.synthesizePinchGesture',
+  'DOM.enable',
+  'DOM.disable',
+  'DOM.getDocument',
+  'DOM.getFlattenedDocument',
+  'DOM.requestChildNodes',
+  'DOM.querySelector',
+  'DOM.querySelectorAll',
+  'DOM.describeNode',
+  'DOM.getAttributes',
+  'DOM.getOuterHTML',
+  'DOM.getBoxModel',
+  'DOM.getContentQuads',
+  'DOM.getNodeForLocation',
+  'DOM.getFrameOwner',
+  'DOM.resolveNode',
+  'DOM.requestNode',
+  'DOM.pushNodesByBackendIdsToFrontend',
+  'DOM.scrollIntoViewIfNeeded',
+  'DOM.focus',
+  'Accessibility.enable',
+  'Accessibility.disable',
+  'Accessibility.getFullAXTree',
+  'Accessibility.getPartialAXTree',
+  'Accessibility.queryAXTree',
+  'Accessibility.getRootAXNode',
+  'Accessibility.getChildAXNodes',
+  'Accessibility.getAXNodeAndAncestors',
+  'Emulation.setDeviceMetricsOverride',
+  'Emulation.clearDeviceMetricsOverride',
+  'Emulation.setEmulatedMedia',
+  'Emulation.setTouchEmulationEnabled',
+  'Emulation.setFocusEmulationEnabled',
+  'Runtime.enable',
+  'Runtime.disable',
+  'Runtime.releaseObject',
+  'Runtime.releaseObjectGroup',
+  'Log.enable',
+  'Log.disable',
+  'Log.clear',
+  // What the in-host tools treat as using the page: going back or forward,
+  // throttling and the user agent. A response body is not here: a raw read
+  // names a request by id alone, with nothing to say which document made it,
+  // so it takes the whole browser.
+  'Page.navigateToHistoryEntry',
+  'Network.emulateNetworkConditions',
+  'Emulation.setUserAgentOverride',
+])
+
+/**
+ * The events an agent's call may collect from a page on the strength of
+ * using its site: what the page logged, and its requests without their
+ * headers — what the console and network reads show — and the bare fact that
+ * the page in front committed a new document, which is where those reads
+ * start. Headers carry cookies and tokens, and the rest of the stream is the
+ * whole browser's.
+ */
+export const browserSiteEvents = (events: readonly CdpEvent[]): readonly CdpEvent[] =>
+  events.flatMap((event): CdpEvent[] => {
+    const params = event.params ?? {}
+    const pick = (value: unknown, keys: readonly string[]): Record<string, unknown> | undefined => {
+      if (!value || typeof value !== 'object') return undefined
+      const source = value as Record<string, unknown>
+      return Object.fromEntries(
+        keys.filter((key) => key in source).map((key) => [key, key === 'url' && typeof source[key] === 'string' ? scrubUrl(source[key]) : source[key]]),
+      )
+    }
+    switch (event.method) {
+      case 'Runtime.consoleAPICalled':
+      case 'Runtime.exceptionThrown':
+      case 'Log.entryAdded':
+        return [event]
+      case 'Network.requestWillBeSent':
+        return [{ method: event.method, params: { ...pick(params, ['requestId', 'loaderId', 'type', 'timestamp']), request: pick(params['request'], ['method', 'url']) } }]
+      case 'Page.frameNavigated': {
+        // Only that the page in front became a new document, and its loader:
+        // never where it went, nor anything about a frame inside it.
+        const frame = params['frame'] as { parentId?: unknown; loaderId?: unknown } | undefined
+        if (!frame || frame.parentId !== undefined) return []
+        return [{ method: event.method, params: { frame: typeof frame.loaderId === 'string' ? { loaderId: frame.loaderId } : {} } }]
+      }
+      case 'Network.responseReceived':
+        return [{ method: event.method, params: { ...pick(params, ['requestId', 'type', 'timestamp']), response: pick(params['response'], ['url', 'status', 'statusText', 'mimeType']) } }]
+      case 'Network.loadingFinished':
+        return [{ method: event.method, params: pick(params, ['requestId', 'timestamp', 'encodedDataLength']) ?? {} }]
+      case 'Network.loadingFailed':
+        return [{ method: event.method, params: pick(params, ['requestId', 'timestamp', 'type', 'errorText', 'canceled']) ?? {} }]
+      default:
+        return []
+    }
+  })
+/** Methods that run code in the page in front, or rewrite its DOM. */
+const PAGE_CODE_METHODS: ReadonlySet<string> = new Set([
+  'Runtime.evaluate',
+  'Runtime.callFunctionOn',
+  'Runtime.compileScript',
+  'Runtime.runScript',
+  'Runtime.awaitPromise',
+  'Runtime.getProperties',
+  'Runtime.globalLexicalScopeNames',
+  'Page.createIsolatedWorld',
+  'DOM.setAttributeValue',
+  'DOM.setAttributesAsText',
+  'DOM.removeAttribute',
+  'DOM.setOuterHTML',
+  'DOM.setNodeValue',
+  'DOM.setNodeName',
+  'DOM.removeNode',
+  'DOM.moveTo',
+  'DOM.copyTo',
+])
 
 const closeAllBrowsers = async (): Promise<void> => {
   await drainBrowserInvocations()
@@ -363,6 +738,10 @@ export interface ConsoleEntry {
   readonly url?: string
   readonly line?: number
 }
+
+/** A body asked for by an id the page in front never used. */
+export const REQUEST_NOT_ON_PAGE =
+  'That request is not one the page open now made. List the requests again and use one of those ids.'
 
 export interface NetworkEntry {
   readonly requestId: string
@@ -491,6 +870,46 @@ export class BrowserService extends Service {
     }
   }
 
+  /**
+   * Gives the browser to the person: a sign-in, a CAPTCHA, a code or a
+   * payment is theirs to do. Resolves when they hand it back.
+   */
+  async handoff(reason: string): Promise<string> {
+    this.runtime.owner(this.ctx).gate.assertBrowser()
+    if (currentActor() !== 'agent') throw new Error('Only an agent hands the browser to the person.')
+    const identity = currentBrowserIdentity(true)!
+    if (!access) throw new Error('This desk cannot hand the browser to the person.')
+    // The page is up before the person is asked to use it.
+    if (settingsFor(scopes.current()).placement !== 'system') await this.reach()
+    return access.handoff(reason, identity, currentInvocationSignal())
+  }
+
+  /** The person's say over one kind of access to an address, for an agent's call. */
+  private async admit(kind: BrowserCallKind, url: string): Promise<void> {
+    if (!access || currentActor() !== 'agent') return
+    await access.admit({ kind, url }, currentBrowserIdentity(true)!, currentInvocationSignal())
+  }
+
+  /**
+   * The page, for a call that acts in it: an agent's call is admitted for the
+   * site the page is on before anything is sent to it — the site it is on
+   * once the person has answered, since it can move while they are asked.
+   * The whole browser is admitted without reading where the page is.
+   */
+  private async acting(...kinds: readonly BrowserCallKind[]): Promise<CdpSender> {
+    const cdp = await this.reach()
+    if (!access || currentActor() !== 'agent') return cdp
+    const site = kinds.some((kind) => kind !== 'browser')
+    await admitBrowserRequests(
+      async () => {
+        const url = site ? await browserPageAddress(cdp) : ''
+        return kinds.map((kind) => ({ kind, url }))
+      },
+      (request) => this.admit(request.kind, request.url),
+    )
+    return cdp
+  }
+
   /** The gate, then the page — the two lines every call below starts with. */
   private async reach(): Promise<CdpSender> {
     this.runtime.owner(this.ctx).gate.assertBrowser()
@@ -521,6 +940,13 @@ export class BrowserService extends Service {
     // The system browser is a hand-off, not a session: there is nothing to
     // wait for and nothing to ask afterwards, so say so plainly.
     currentBrowserIdentity(currentActor() === 'agent')
+    // Only addresses that are pages: a javascript: address would act on
+    // whatever site is open without that site being asked about, and the
+    // browser's own pages (view-source:, chrome:, devtools:) are not the
+    // agent's. Decided on the parsed scheme, whoever asks.
+    const refused = browserAddressRefusal(url)
+    if (refused) throw new Error(refused)
+    await this.admit('site', url)
     const state = scopes.current()
     if (settingsFor(state).placement === 'system') {
       await systemHandOff(url)
@@ -538,18 +964,18 @@ export class BrowserService extends Service {
     return this.page()
   }
 
+  /**
+   * Where the page is and what it is called. Reading them is using the page,
+   * so an agent's read is asked about the site it ended up on (a redirect
+   * can land somewhere else) and refused while the person has the browser.
+   */
   async page(): Promise<BrowserPage> {
-    const cdp = await this.reach()
-    const result = (await cdp.send('Runtime.evaluate', {
-      expression: 'JSON.stringify({ url: location.href, title: document.title })',
-      returnByValue: true,
-    })) as { result?: { value?: string } }
-    return JSON.parse(result.result?.value ?? '{}') as BrowserPage
+    return committedPage(await this.acting('site'))
   }
 
   /** A PNG of the viewport — or the document, or one element — as a data: URL. */
   async screenshot(options: ScreenshotOptions = {}): Promise<string> {
-    const cdp = await this.reach()
+    const cdp = await this.acting('site')
     const params: Record<string, unknown> = { format: 'png' }
     if (options.ref) {
       const box = await this.locate(cdp, options.ref)
@@ -586,7 +1012,7 @@ export class BrowserService extends Service {
    * rather than "wasn't found".
    */
   async pdf(options: { landscape?: boolean; printBackground?: boolean } = {}): Promise<string> {
-    const cdp = await this.reach()
+    const cdp = await this.acting('site')
     const result = (await cdp
       .send('Page.printToPDF', {
         printBackground: options.printBackground ?? true,
@@ -646,21 +1072,21 @@ export class BrowserService extends Service {
 
   /** A full click — move, press, release — at the screenshot's own pixels. */
   async click(x: number, y: number, options: PointerOptions = {}): Promise<void> {
-    const cdp = await this.reach()
+    const cdp = await this.acting('site')
     const ratio = await deviceRatio(cdp)
     await this.pointerAt(cdp, x / ratio, y / ratio, options)
   }
 
   /** The same click, aimed by a reference the page handed out — already CSS pixels. */
   async clickRef(ref: string, options: PointerOptions = {}): Promise<void> {
-    const cdp = await this.reach()
+    const cdp = await this.acting('site')
     const box = await this.locate(cdp, ref)
     await this.pointerAt(cdp, box.x, box.y, options)
   }
 
   /** Moves the pointer without pressing — menus and tooltips open on this alone. */
   async hover(target: PointerTarget): Promise<void> {
-    const cdp = await this.reach()
+    const cdp = await this.acting('site')
     const point = await this.aim(cdp, target)
     await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: point.x, y: point.y, button: 'none' })
     await settle(200)
@@ -672,7 +1098,7 @@ export class BrowserService extends Service {
    * `scrollTop`.
    */
   async scroll(deltaX: number, deltaY: number, target?: PointerTarget): Promise<void> {
-    const cdp = await this.reach()
+    const cdp = await this.acting('site')
     const point = target ? await this.aim(cdp, target) : await this.centre(cdp)
     await cdp.send('Input.dispatchMouseEvent', {
       type: 'mouseWheel',
@@ -686,7 +1112,7 @@ export class BrowserService extends Service {
 
   /** Press at one point, move in steps, release at another. */
   async drag(from: PointerTarget, to: PointerTarget): Promise<void> {
-    const cdp = await this.reach()
+    const cdp = await this.acting('site')
     const start = await this.aim(cdp, from)
     const end = await this.aim(cdp, to)
     await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: start.x, y: start.y, button: 'none' })
@@ -721,7 +1147,7 @@ export class BrowserService extends Service {
 
   /** Presses a key (`Enter`, `ArrowLeft`, a single character…) `count` times. */
   async key(key: string, count = 1, modifiers: readonly string[] = []): Promise<void> {
-    const cdp = await this.reach()
+    const cdp = await this.acting('site')
     const mask = modifierMask(modifiers)
     const spec = namedKey(key)
     for (let i = 0; i < Math.min(count, 50); i += 1) {
@@ -782,9 +1208,9 @@ export class BrowserService extends Service {
       // text silently and the field stayed empty. Clicking is what a person
       // does, and it is what makes the caret real.
       await this.clickRef(options.ref)
-      await this.evaluateHelper(await this.reach(), `__hd.focus(${JSON.stringify(options.ref)})`)
+      await this.evaluateHelper(await this.acting('site'), `__hd.focus(${JSON.stringify(options.ref)})`)
     }
-    const cdp = await this.reach()
+    const cdp = await this.acting('site')
     await cdp.send('Input.insertText', { text })
     await settle(120)
     if (options.submit) await this.key('Enter')
@@ -792,13 +1218,13 @@ export class BrowserService extends Service {
 
   /** Sets a form control's value the way the page's own framework expects. */
   async fill(ref: string, value: string | boolean): Promise<unknown> {
-    const cdp = await this.reach()
+    const cdp = await this.acting('site')
     return this.evaluateHelper(cdp, `__hd.fill(${JSON.stringify(ref)}, ${JSON.stringify(value)})`)
   }
 
   /** Hands a file input real files, which only the browser can do. */
   async upload(ref: string, files: readonly string[]): Promise<void> {
-    const cdp = await this.reach()
+    const cdp = await this.acting('site', 'upload')
     const missing = hostFiles ? await hostFiles.missing(files) : files.filter((file) => !existsSync(file))
     if (missing.length) throw new Error(`No file at ${missing.join(', ')}.`)
     await cdp.send('DOM.enable')
@@ -815,7 +1241,7 @@ export class BrowserService extends Service {
 
   /** Evaluates an expression in the page; the JSON value comes back. */
   async evaluate(expression: string): Promise<unknown> {
-    const cdp = await this.reach()
+    const cdp = await this.acting('devtools')
     return evaluateValue(cdp, expression)
   }
 
@@ -824,7 +1250,7 @@ export class BrowserService extends Service {
    * `ref_N` handles — the question a model asks before every other one.
    */
   async readPage(options: ReadPageOptions = {}): Promise<string> {
-    const cdp = await this.reach()
+    const cdp = await this.acting('site')
     const call =
       options.format === 'text'
         ? `__hd.text(${JSON.stringify({ maxChars: options.maxChars })})`
@@ -838,18 +1264,21 @@ export class BrowserService extends Service {
 
   /** Back, forward, or reload — the three buttons a browser has. */
   async history(direction: 'back' | 'forward' | 'reload'): Promise<BrowserPage> {
-    const cdp = await this.reach()
+    const cdp = await this.acting('site')
     if (direction === 'reload') {
       await cdp.send('Page.reload')
     } else {
       const history = (await cdp.send('Page.getNavigationHistory')) as {
         currentIndex?: number
-        entries?: { id: number }[]
+        entries?: { id: number; url?: string }[]
       }
       const entries = history.entries ?? []
       const index = (history.currentIndex ?? 0) + (direction === 'back' ? -1 : 1)
       const entry = entries[index]
       if (!entry) throw new Error(`There is no page to go ${direction} to.`)
+      // The page it goes to is a site of its own, asked about before it loads
+      // and runs; the one it leaves was asked about above.
+      await this.admit('site', typeof entry.url === 'string' ? entry.url : '')
       await cdp.send('Page.navigateToHistoryEntry', { entryId: entry.id })
     }
     await settle(1_200)
@@ -862,7 +1291,7 @@ export class BrowserService extends Service {
    * engine and it cannot miss an event that fired before the wait began.
    */
   async waitFor(options: WaitOptions = {}): Promise<boolean> {
-    const cdp = await this.reach()
+    const cdp = await this.acting('site')
     const deadline = Date.now() + (options.timeoutMs ?? 10_000)
     const call = `__hd.settled(${JSON.stringify({
       selector: options.selector,
@@ -878,7 +1307,7 @@ export class BrowserService extends Service {
 
   /** Device metrics, user agent, colour scheme, and being offline. */
   async emulate(options: EmulateOptions = {}): Promise<void> {
-    const cdp = await this.reach()
+    const cdp = await this.acting('site')
     if (options.reset) {
       await cdp.send('Emulation.clearDeviceMetricsOverride')
       await cdp.send('Emulation.setUserAgentOverride', { userAgent: '' })
@@ -922,7 +1351,7 @@ export class BrowserService extends Service {
 
   /** What the page has logged, including what the browser logged about it. */
   async console(options: { limit?: number; onlyErrors?: boolean; pattern?: string } = {}): Promise<readonly ConsoleEntry[]> {
-    const cdp = await this.reach()
+    const cdp = await this.acting('site')
     this.assertSubscribable(cdp, 'console messages')
     const state = scopes.current()
     let entries = consoleFrom(state.events)
@@ -939,10 +1368,18 @@ export class BrowserService extends Service {
   async network(
     options: { limit?: number; urlPattern?: string; requestId?: string } = {},
   ): Promise<readonly NetworkEntry[] | { body: string; base64: boolean }> {
-    const cdp = await this.reach()
+    const cdp = await this.acting('site')
     this.assertSubscribable(cdp, 'network requests')
     if (options.requestId) {
-      const body = (await cdp.send('Network.getResponseBody', { requestId: options.requestId })) as {
+      // A body is read only for a request the document in front made: an id
+      // learned on an earlier page, whose site this call was never admitted
+      // for, names nothing here (the read starts at the page's own document).
+      const requestId = options.requestId
+      const ours = scopes.current().events.some(
+        (event) => event.method === 'Network.requestWillBeSent' && event.params?.['requestId'] === requestId,
+      )
+      if (!ours) throw new Error(REQUEST_NOT_ON_PAGE)
+      const body = (await cdp.send('Network.getResponseBody', { requestId })) as {
         body?: string
         base64Encoded?: boolean
       }
@@ -968,7 +1405,9 @@ export class BrowserService extends Service {
    * consent string says in those words.
    */
   async cdp(method: string, params: Record<string, unknown> = {}): Promise<unknown> {
-    const cdp = await this.reach()
+    // A raw protocol call can reach every tab, cookie and download in this
+    // browser, so it is asked about as the whole browser.
+    const cdp = await this.acting('browser')
     const result = await cdp.send(method, params)
     await pump(cdp)
     return result ?? null
@@ -976,8 +1415,10 @@ export class BrowserService extends Service {
 
   /** The raw event stream, for a domain the methods above do not model. */
   async events(options: { method?: string; limit?: number } = {}): Promise<readonly CdpEvent[]> {
-    const cdp = await this.reach()
+    const cdp = await this.acting('browser')
     this.assertSubscribable(cdp, 'protocol events')
+    // What arrived since the last call, collected under the access just given.
+    await pump(cdp)
     const state = scopes.current()
     let kept = state.events
     if (options.method) {
@@ -991,6 +1432,9 @@ export class BrowserService extends Service {
   async close(): Promise<void> {
     this.runtime.owner(this.ctx).gate.assertBrowser()
     const identity = currentBrowserIdentity(currentActor() === 'agent')
+    // Closing reaches no site, but the browser is not the agent's to close
+    // while the person has it.
+    await this.admit('site', 'about:blank')
     const state = scopes.current()
     state.events = []
     await chromeFor(state).close()
@@ -1087,7 +1531,36 @@ async function pump(cdp: CdpSender, state = scopes.current()): Promise<void> {
   }
   if (!fresh.length) return
   state.events.push(...fresh)
+  if (fresh.some((event) => event.method === 'Page.frameNavigated')) state.events = [...currentDocumentEvents(state.events)]
   if (state.events.length > EVENT_CAP) state.events.splice(0, state.events.length - EVENT_CAP)
+}
+
+/**
+ * The events of the document in front. What a page logged and fetched belongs
+ * to the document that did it: a fresh document is a fresh console and a fresh
+ * set of requests, whoever navigated, so a site the conversation may no longer
+ * use is never read back through the next one's console. The cut is the main
+ * frame's last commit; the new document's own requests, which start before it
+ * commits, are kept by their loader, and the old document's are not.
+ */
+export const currentDocumentEvents = (events: readonly CdpEvent[]): readonly CdpEvent[] => {
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index]!
+    if (event.method !== 'Page.frameNavigated') continue
+    const frame = (event.params?.['frame'] ?? {}) as { parentId?: unknown; loaderId?: unknown }
+    if (frame.parentId !== undefined) continue
+    const loader = typeof frame.loaderId === 'string' ? frame.loaderId : null
+    const requests = new Set<unknown>()
+    const started = loader === null ? [] : events.slice(0, index).filter((earlier) => {
+      if (earlier.method === 'Network.requestWillBeSent' && earlier.params?.['loaderId'] === loader) {
+        requests.add(earlier.params['requestId'])
+        return true
+      }
+      return earlier.method.startsWith('Network.') && requests.has(earlier.params?.['requestId'])
+    })
+    return [...started, ...events.slice(index)]
+  }
+  return events
 }
 
 /** One `Runtime.consoleAPICalled` argument, as the text a person would read. */
@@ -1581,6 +2054,11 @@ async function ensureChrome(state: BrowserState): Promise<void> {
     mkdirSync(profile, { recursive: true })
     rmSync(join(profile, 'DevToolsActivePort'), { force: true })
     state.profileDir = profile
+    // Where this window's downloads wait for the person's word. What an
+    // earlier connection left there was never kept, so it goes now.
+    const staging = join(profile, 'HarnessDesk held downloads')
+    rmSync(staging, { recursive: true, force: true })
+    mkdirSync(staging, { recursive: true })
 
     if (!state.child || state.child.exitCode !== null) {
       state.child = spawn(
@@ -1627,6 +2105,14 @@ async function ensureChrome(state: BrowserState): Promise<void> {
     })
 
     const connection: CdpConnection = { socket, pending: new Map(), events: [], nextId: 0 }
+    // No download item here is the desk's to pause, so each file is saved
+    // aside and kept on the person's word, as the pane's would be.
+    const held = new HeldDownloads({
+      staging,
+      downloads: join(homedir(), 'Downloads'),
+      ask: (url, signal) => access?.download?.(state.profile, url, signal) ?? null,
+      cancel: (guid) => send(state, 'Browser.cancelDownload', { guid }),
+    })
     socket.addEventListener('message', (event) => {
       let message: { id?: number; method?: string; params?: Record<string, unknown>; result?: unknown; error?: { message?: string } }
       try {
@@ -1637,6 +2123,7 @@ async function ensureChrome(state: BrowserState): Promise<void> {
       // No id and a method: this is the browser talking, not answering.
       if (message.id === undefined) {
         if (!message.method) return
+        if (message.method.startsWith('Browser.download')) held.event(message.method, message.params ?? {})
         connection.events.push({ method: message.method, params: message.params ?? {} })
         if (connection.events.length > EVENT_CAP) connection.events.splice(0, connection.events.length - EVENT_CAP)
         return
@@ -1650,6 +2137,7 @@ async function ensureChrome(state: BrowserState): Promise<void> {
     socket.addEventListener('close', () => {
       for (const waiter of connection.pending.values()) waiter.reject(new Error('Chrome closed the connection.'))
       connection.pending.clear()
+      held.dispose()
       if (state.connection === connection) state.connection = null
     })
     state.connection = connection
@@ -1658,6 +2146,18 @@ async function ensureChrome(state: BrowserState): Promise<void> {
     // Console and network are what makes this a debugger rather than a
     // remote control. A browser that refuses either still drives.
     await enableQuietly(state, ['Log.enable', 'Network.enable'])
+    // Downloads are saved aside, by id, and announced, for `HeldDownloads`.
+    // A browser that cannot do that refuses them rather than letting one
+    // past the person's question.
+    try {
+      await send(state, 'Browser.setDownloadBehavior', { behavior: 'allowAndName', downloadPath: staging, eventsEnabled: true })
+    } catch {
+      try {
+        await send(state, 'Page.setDownloadBehavior', { behavior: 'deny' })
+      } catch {
+        // An engine with neither has no downloads to hold.
+      }
+    }
   }
 
 /** Domains whose absence is a smaller loss than a failed `browser_open`. */

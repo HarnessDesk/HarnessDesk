@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { downloadOutcome, remember, uniqueName } from './downloads.mjs'
+import { downloadOutcome, holdDownload, remember, uniqueName } from './downloads.mjs'
 
 test('a second download of the same name is numbered, never a replacement', () => {
   const have = new Set(['/d/report.csv', '/d/report (2).csv'])
@@ -69,4 +69,65 @@ test('the outcome is said in the words a notice uses', () => {
   assert.equal(downloadOutcome({ name: 'a.csv', path: '/d/a.csv', state: 'completed', bytes: 12 }).ok, true)
   assert.match(downloadOutcome({ name: 'a.csv', path: '/d/a.csv', state: 'interrupted', bytes: NaN }).message, /did not finish/)
   assert.equal(downloadOutcome({ name: 'a.csv', path: '/d/a.csv', state: 'cancelled' }).ok, false)
+})
+
+/** A DownloadItem's four methods and its `done` event, recorded. */
+const fakeItem = (url) => {
+  const calls = []
+  const listeners = []
+  let state = 'progressing'
+  return {
+    calls,
+    getURL: () => url,
+    getState: () => state,
+    pause: () => calls.push('pause'),
+    resume: () => calls.push('resume'),
+    cancel: () => { calls.push('cancel'); state = 'cancelled' },
+    once: (event, listener) => { if (event === 'done') listeners.push(listener) },
+    finish: (next) => { state = next; for (const listener of listeners.splice(0)) listener({}, next) },
+  }
+}
+
+test('a download nobody asks about is left alone', () => {
+  const item = fakeItem('https://example.com/report.csv')
+  assert.equal(holdDownload(item, () => null), null)
+  assert.deepEqual(item.calls, [])
+})
+
+test('a held download is asked about by its own address, paused, and resumed on a yes', async () => {
+  const item = fakeItem('blob:https://example.com/7d1c')
+  let asked
+  const settled = holdDownload(item, (url) => { asked = url; return Promise.resolve(true) })
+  assert.equal(asked, 'blob:https://example.com/7d1c')
+  assert.deepEqual(item.calls, ['pause'])
+  assert.equal(await settled, true)
+  assert.deepEqual(item.calls, ['pause', 'resume'])
+})
+
+test('a held download is cancelled on a no, and when the question is withdrawn', async () => {
+  const refused = fakeItem('https://example.com/a.zip')
+  assert.equal(await holdDownload(refused, () => Promise.resolve(false)), false)
+  assert.deepEqual(refused.calls, ['pause', 'cancel'])
+  // The turn ended: the host withdraws the question and answers no.
+  const withdrawn = fakeItem('https://example.com/b.zip')
+  assert.equal(await holdDownload(withdrawn, () => Promise.reject(new Error('withdrawn'))), false)
+  assert.deepEqual(withdrawn.calls, ['pause', 'cancel'])
+})
+
+test('a held download stays paused while the question is open, and its end is told to the host', async () => {
+  const item = fakeItem('https://example.com/c.zip')
+  let signal
+  let answer
+  const settled = holdDownload(item, (_url, given) => {
+    signal = given
+    return new Promise((resolve) => { answer = resolve })
+  })
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.deepEqual(item.calls, ['pause'], 'no answer yet: neither resumed nor cancelled')
+  assert.equal(signal.aborted, false)
+  item.finish('interrupted')
+  assert.equal(signal.aborted, true, 'the host stops waiting on a download that went away')
+  answer(true)
+  assert.equal(await settled, true)
+  assert.deepEqual(item.calls, ['pause'], 'a finished download is not resumed')
 })

@@ -7,7 +7,7 @@ import { runtimeId, sessionId, sessionKey } from '@harnessdesk/protocol'
 import type { SettingsRoute } from '../state/destinations'
 
 const native = vi.hoisted(() => ({run: (_action: string) => {}}))
-vi.mock('../lib/desktop', () => ({ desktop: () => undefined, isDesktop: () => false,
+vi.mock('../lib/desktop', () => ({ desktop: () => undefined, hasInlineBrowser: () => false, isDesktop: () => false,
   onOpenGoal: () => () => {}, onOpenSession: () => () => {}, onShortcut: (run: (action:string)=>void) => { native.run=run; return () => {} }, setTraySummary: () => {}, setWindowTitle: () => {} }))
 vi.mock('../panels/Workbench', () => ({ Workbench: ({sidebar, pages, pageActive}: {sidebar:ReactNode;pages:ReactNode;pageActive:boolean}) =>
   <>{sidebar}<div data-slot="retained-work" hidden={pageActive} inert={pageActive}><input defaultValue="Remembered draft" /></div>{pages}</> }))

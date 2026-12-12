@@ -68,6 +68,17 @@ export {
   placedBrowserEngine,
   handPageToSystem,
   setBrowserSettings,
+  setBrowserAccess,
+  browserAccess,
+  admitBrowserRequests,
+  browserCdpAccess,
+  browserFramedRequests,
+  browserHistoryAddress,
+  browserPageAddress,
+  browserSiteEvents,
+  PAGE_KEPT_MOVING,
+  type BrowserAccess,
+  type BrowserAccessRequest,
   type BrowserEngine,
   type BrowserPage,
   type BrowserPlacement,
@@ -87,6 +98,7 @@ export { EditorService, setEditorEngine, type EditorEngine } from './editor.js'
 export { TeamService, setTeamEngine, type TeamEngine, type TeamScope } from './team.js'
 export { AgentsService, setAgentsEngine, type AgentsEngine, type AgentsScope, type AskAnswer, type AskInput } from './agents.js'
 export {
+  BROWSER_UNOWNED,
   BrowserInvocations,
   BrowserScopes,
   browserPartition,
@@ -94,6 +106,7 @@ export {
   currentInvocationSignal,
   runBrowserInvocation,
   withBrowserIdentity,
+  type BrowserCaller,
   type BrowserIdentity,
 } from './browser-scopes.js'
 export { validateForgeArgs, type ForgeVerb, type ForgeAssociatedPullRequest, type ForgePush, type ForgeCreate, type ForgeUpdate, type ForgeMerge, type ForgeReview, type ForgeComment, type ForgeRecordQuery, type ForgeAttribute, type ForgeRequester, type ForgeGitEntry, type ForgeWriteResult, type ForgeThreadsQuery, type ForgeReviewThreads, type ForgeThreadSettle, type ForgeThreadSettled, FORGE_READS, ForgeService, setForgeEngine, type ForgeEngine, type ForgeIdentity, type ForgeScope, type ForgeSeat } from './forge.js'

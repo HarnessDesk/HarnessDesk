@@ -1,5 +1,5 @@
-import { Button, DisclosureChevron, Separator, Spinner, TurnItem } from '../design'
-import { useState } from 'react'
+import { Button, DisclosureChevron, Separator, Spinner, Text, TurnItem } from '../design'
+import { useState, type ReactNode } from 'react'
 
 import type { AgentItem } from '@harnessdesk/protocol'
 
@@ -26,11 +26,29 @@ export const StepGroup = ({
   running,
   root,
   register,
+  mark,
+  summary,
+  detail,
+  tooltip,
+  openWhileRunning = true,
 }: {
   items: readonly AgentItem[]
   running: boolean
   root?: string
   register?: 'light'
+  /** What leads the header; a generic tool glyph unless the caller has better. */
+  mark?: ReactNode
+  /** The header's words; the group's count of what it did unless given. */
+  summary?: ReactNode
+  /** A quieter fact after the words: the step running now. */
+  detail?: ReactNode
+  /** The whole header on hover, when its words are cut. */
+  tooltip?: string
+  /**
+   * Open while the work runs, so the reader can watch it. A card that says
+   * the running step itself in its header (the browser's) stays folded.
+   */
+  openWhileRunning?: boolean
 }) => {
   const [open, setOpen] = useState(false)
   const [pinned, setPinned] = useState(false)
@@ -42,7 +60,7 @@ export const StepGroup = ({
   // other folded.
   // A find in the conversation opens the group that holds its match.
   const revealed = useFindReveal(items)
-  const expanded = revealed || (pinned ? open : running)
+  const expanded = revealed || (pinned ? open : running && openWhileRunning)
 
   return (
     <TurnItem register={register} className={styles.item}>
@@ -57,8 +75,11 @@ export const StepGroup = ({
           }}
         >
           <DisclosureChevron open={expanded} size="sm" />
-          <ToolIcon size={13} />
-          <span className={styles.groupSummary}>{describeGroup(items)}</span>
+          {mark ?? <ToolIcon size={13} />}
+          <span className={styles.groupSummary} title={tooltip}>
+            {summary ?? describeGroup(items)}
+            {detail != null && <Text as="span" role="muted" ink="muted"> · {detail}</Text>}
+          </span>
           {running && <Spinner size="sm" tone="brand" />}
         </Button>
         {expanded && (

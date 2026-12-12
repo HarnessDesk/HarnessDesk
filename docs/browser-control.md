@@ -2,8 +2,10 @@
 
 An agent can open a page, look at it, click it, type into it, read what it
 logged and what it fetched, and reach any DevTools method the tools do not
-model — in a pane inside the window, or in your own Chrome. Fourteen
-tools, one service, two engines behind the same interface.
+model — in a pane inside the window, or in your own Chrome. Fifteen
+tools, one service, two engines behind the same interface. The person keeps
+the say over which sites it may use, and takes the browser over for the steps
+only they should do.
 
 ## Why it exists
 
@@ -42,6 +44,7 @@ turn.
 | `browser_evaluate {expression}` | reads page state (a score, a DOM fact) | JSON text |
 | `browser_cdp {method, params}` | any DevTools method at all; `events: true` reads the raw stream | JSON text (or text for events) |
 | `browser_close` | closes the driven browser | text |
+| `browser_handoff {reason}` | gives the browser to the person for a sign-in, a CAPTCHA, a code or a payment, and waits | text, once they hand it back |
 
 **Every interaction tool returns a fresh screenshot**, because the next thing
 an agent does after acting is look. Folding the look into the act halves the
@@ -155,6 +158,9 @@ page said would send an agent hunting a CSP bug in code that has none.
 
 `browser_network` is one row per request, folded from its four events, with the
 request id that `browser_network {requestId}` turns into the response body.
+The id has to be one the page open now made: an id kept from an earlier page
+is refused, because that body is the earlier site's, and the call was asked
+about the page in front.
 
 **Events are pulled, never pushed.** CDP pushes console and network events, and
 a plugin runs in a child process reached by request and reply. The obvious
@@ -177,12 +183,14 @@ permission model — everything above is the same protocol, and a plugin that ma
 click a page may already read it — but it does mean `browser: true` grants the
 *browser*, so the consent string says so in those words: "Open and control a
 browser on this machine, and read its pages, console and network activity".
+When an agent uses it, the person is asked first, as full developer access to
+the conversation's browser (below).
 
 ## The engine
 
 The browser service only ever spoke DevTools Protocol, so the transport is a
 `BrowserEngine` (`packages/cordis-host/src/browser.ts`) with two
-implementations. The fourteen tools do not know which one is behind them.
+implementations. The fifteen tools do not know which one is behind them.
 
 **The pane's `<webview>`, over `webContents.debugger`** — the desktop shell
 (`packages/desktop/electron/browser-engine.mjs`). The pane names its guest by id
@@ -370,12 +378,12 @@ These are **application** preferences, stored beside `listPrefs` in `app/state`,
 not layout state: which pages are open belongs to a workspace, but whether this
 app keeps cookies is a standing answer.
 
-Three things this menu deliberately does not offer. There is no site
-allowlist: browser access is gated at the plugin permission, and a second,
-different security model in a pane menu would be a claim the app does not
-implement. There is no auto-verify toggle, because nothing here behaves that
-way. And there is no **Open file…** picker, because the address bar already
-takes `file:///…`, which is the capability.
+Two things this menu deliberately does not offer. There is no auto-verify
+toggle, because nothing here behaves that way. And there is no **Open file…**
+picker, because the address bar already takes `file:///…`, which is the
+capability. The list of sites an agent may use is not here either: it lives in
+**Settings › Browser › Sites**, beside the other standing answers, and is
+described under [Sites](#which-sites-an-agent-may-use) below.
 
 ### What persists
 
@@ -383,6 +391,304 @@ takes `file:///…`, which is the capability.
 replaces `{ kind: 'browser', url }` in the layout, per workspace. A layout
 written by the old shape is read as a single tab on that URL, so no one loses
 their page to the upgrade.
+
+## The person's say: sites, hand-offs, and one card
+
+Until 2026-11-26 the pane said it had no site allowlist, and that was true:
+access was gated once, at the plugin permission, and after that an agent's
+browser tools reached any site. What the person saw depended on the agent. One
+agent asked about every single call — forty asks to check a page — and the
+others asked about none. Neither is a say over *where* the agent goes. So the
+host now asks about sites, once each, for every agent alike, and the per-call
+asks are gone.
+
+### Which sites an agent may use
+
+The first time a conversation's browser tool acts on a site, the person is
+asked once: **"Allow *agent* to use example.com?"** Acting is everything that
+touches a page: opening it, clicking, typing, filling, keys, the pointer, the
+page actions, reading it, reading where it is and what it is called, and
+taking a screenshot. The answers:
+
+| Answer | Lasts |
+| --- | --- |
+| Allow once | until this turn ends |
+| Allow in this conversation | until the conversation closes |
+| Always allow this site | until the person removes it in Settings |
+| Don't allow | this turn; the call fails with "The person did not allow example.com." |
+
+Later calls on an allowed site go straight through. Two calls that reach a new
+site at the same moment share one question. A site the person refused is
+refused for every kind of access for the rest of the turn, without asking
+again.
+
+**A site is its host and port.** `http` and `https` are one site. A name in
+another script is shown and kept in its ASCII form (`xn--…`), so a lookalike
+cannot pass for the name it imitates. A `blob:` page belongs to the site that
+made it.
+
+**Files on this computer are one site,** asked about once, as "Allow *agent*
+to open files on this computer?". They are not covered by the local default
+below: a file can be anything on the disk, not the thing the agent just built.
+
+**Pages that reach no site** — `about:blank`, `about:srcdoc` and `data:` — are
+used without asking, and nothing past using them is allowed. Developer access,
+an upload or a download on one is refused with: "Open a site first: developer
+access, uploads and downloads need a site the person can answer for."
+
+**Only pages are opened.** The browser tools open `http`, `https`, `file`,
+`about:blank`, `about:srcdoc`, `data` and `blob` addresses, decided on the
+parsed scheme, and refuse every other address with a sentence that says why:
+
+- a `javascript:` address, in any spelling (`JAVA\tSCRIPT:`, a leading control
+  character), would run code in whatever page is open, so the agent is pointed
+  at `browser_evaluate`;
+- `view-source:`, `chrome:`, `chrome-extension:`, `devtools:` and any other
+  `about:` page are the browser's own;
+- `ftp:` and every other scheme are not pages.
+
+This holds whoever asks, the person's own commands included.
+
+**Local sites are allowed without asking.** `localhost`, `127.0.0.1`, `[::1]`,
+`*.localhost` and `*.test` are what an agent is usually checking: the thing it
+just built. The local default covers using such a site and developer access on
+its pages (`browser_evaluate`), and nothing else: files on this computer,
+uploads, downloads and full developer access to the browser are asked about on
+a local page too. The default is a switch in Settings, not a rule hidden in
+code. Turn it off and local sites are asked about like any other.
+
+**Three things are asked about on their own,** with the same four answers,
+even on a site already allowed:
+
+- a **download** the agent's turn starts (see below);
+- a **file upload** (`browser_page {action:"upload"}`);
+- **developer access on the site**: `browser_evaluate`, which runs the agent's
+  own code in the site's pages and can read what they hold, a signed-in
+  session included.
+
+Allowing developer access on a site also allows the site. Blocking a site
+blocks every kind of access to it.
+
+**Full developer access to the browser is a question of its own.**
+`browser_cdp` can call any DevTools method, and many of them reach past the
+page: every tab, every site's cookies and storage, request interception, the
+debugger, where downloads go. So it is not asked about per site. The question
+is **"Allow *agent* full developer access to this conversation's browser? It
+can read and change every site open in it, including sign-ins."**, and its
+answers are *Allow once*, *Allow in this conversation* and *Don't allow*.
+There is no *Always*: the answer lasts the conversation at most and is never
+written down, so Settings never lists it. The raw event stream
+(`browser_cdp {events: true}`) is the same access. Developer access on a site
+does not reach it, and it is refused while the person has the browser. Without
+it, an agent's reads of a page's events carry only what using the site shows;
+with it, a plugin's reads carry the whole stream, in its own process or not.
+
+**Downloads are asked about while the agent is working.** A download that
+begins while a turn of the conversation that owns the browser is running is
+the agent's, and is asked about; any other download is the person's own, and
+never is. While the question is open the download is paused. *Allow* resumes
+it; *Don't allow* cancels it; so does the turn ending or the question being
+withdrawn. A question that is still open is not a refusal: the agent's client
+being told to call again leaves the download paused, not cancelled. The
+question names where the file comes from: the address's site, the site that
+made a `blob:`, or, for a `data:` address, "a file the page made", which is
+asked as *Allow once* or *Allow in this conversation* and never kept.
+In a separate window the desk drives the browser over DevTools and has no
+download of its own to pause, so the browser saves the file aside, under its
+download id, while the question is open; *Allow* moves it into Downloads and
+*Don't allow* stops it and removes what arrived. A download nobody is asked
+about lands there as soon as it finishes.
+
+**Settings › Browser › Sites** lists what has been answered for good: every
+site always allowed and every site blocked, each with a *Remove* button, a box
+to add one by hand, and the local-sites switch. The host keeps the list in
+`browser-sites.json` in its state folder, so every window and every
+conversation reads the same one. A file that cannot be read, or that does not
+have the list's shape, is never read as the defaults in silence: it is copied
+aside to `browser-sites.json.corrupt-<time>`, the reset replaces it in one
+rename (so a reset the disk refuses leaves the damaged file where it was, and
+it is never read as a first run with local sites allowed), the host logs it,
+and the Sites
+page shows a banner — *The standing answers were reset* — naming the kept file
+until the person dismisses it. Every site is asked about again, local ones
+included: the local-sites switch starts off, because the damaged file may have
+been the one that turned it off.
+
+The question goes down the same path as every other approval — the same card,
+the same queue, the same "waiting on you" on the conversation's row
+(`BrowserAccessGate` in `packages/server/src/browser-access.ts`).
+
+### Where the say is enforced
+
+The gate sits in the browser service itself (`packages/cordis-host/src/browser.ts`),
+so it holds for every in-process route: the host's own tools, the desk's MCP
+server and an agent's dynamic tools. Each call is admitted for the page it is
+about to act in, read from the browser's own history (the committed entry), so
+knowing which site to ask about needs no code run in the page.
+
+**A confined plugin process is held to it by its parent.** A third-party
+plugin runs in its own process and speaks raw DevTools to the browser through
+the host (`packages/extension-host/src/supervisor.ts`). The process asks first,
+as a courtesy, but the parent is the boundary: before it forwards an agent's
+call it decides what the call reaches and asks the gate itself, whether or not
+the process asked.
+
+The classification is an allowlist: a method nobody has read is never waved
+through as using a page.
+
+| What the process sends | Asked as |
+| --- | --- |
+| `Page.navigate` | the site of the address it goes to |
+| reading and operating the page: `Input.*` events and text, screenshots, the accessibility tree, reading the DOM, the page's history, a plain reload | the page's site |
+| `DOM.setFileInputFiles`, or a drag that carries files | the page's site, and an upload |
+| running code in the page (`Runtime.evaluate`, `callFunctionOn`, `compileScript`, `runScript`, `getProperties`, an isolated world, a reload with a script) or rewriting its DOM | developer access on the page's site |
+| any other method: other tabs, the browser itself, storage and cookies, the network and its headers, a response body named by id (which says nothing of the document that made it), request interception, scripts that outlive the page, the debugger, streams, where downloads go | full developer access to the browser |
+| collecting the events the page sent | the page's site; only its console and its requests come back, each request as its method, address (secrets hidden), status and type, never headers or cookies (`browserSiteEvents`) |
+| starting or closing the browser | nothing, but refused while the person has the browser |
+
+A call sent to the page is not held to its top document. An isolated world can
+be made in any frame the page holds, and a node or an object taken from a
+frame's document belongs to that frame. So a call that reaches the page's
+documents — running code, rewriting the DOM, putting files in it, or reading
+its DOM, its accessibility tree or where its frames are — is also asked about,
+with the same kinds, for each other site framed in the page
+(`browserFramedRequests`). A frame on about:, data: or a blob: no site made is
+the page's own or nobody's. A frame on one of the browser's own pages, or a
+frame tree that cannot be read, takes full developer access to the browser.
+Input, screenshots and the rest of using the page are asked about by the page's
+own site, because they are the page as the person sees it, frames and all.
+
+While the person has the browser, every call is refused. A host with no gate to
+ask refuses a call that belongs to a conversation rather than letting it
+through unasked (`browserCdpAccess` is the classification). One consequence is
+deliberate: a confined plugin that reads a page by running code in it needs
+developer access on a public site, because from outside the process its read
+and any other code look the same. On a local site the local default covers it.
+
+### Calls that belong to no conversation
+
+Every agent call is either asked about for its conversation or refused with a
+reason; none passes unasked.
+
+| Route | What happens |
+| --- | --- |
+| An agent's dynamic tools, and the desk's MCP server with a conversation's token | asked for that conversation |
+| The desk's MCP server with no token, an external client through the tool gateway, or a token the host no longer knows | refused: "Browser tools act only for an agent in a conversation, and this call does not belong to one, so it was not run." |
+| A call whose browser has no owning conversation | refused with the same sentence |
+| A seat in a lane profile | asked for the seat's conversation; its pane is the lane's, so a hand-off shows as a card |
+| A confined plugin's tool | asked by the parent for the conversation its lease names |
+| The Lead | has no browser route of its own; its Teams' seats are conversations |
+| A command the person runs from the palette | the person's own, never asked about |
+| Context reads and hooks | a plugin's own work, not an agent's call: not asked about, as the host's own reads are not |
+
+### What each agent asked before, and asks now
+
+| Agent | Before | Now |
+| --- | --- | --- |
+| Codex | nothing; its dynamic tools ran without an ask | the site question |
+| Claude Code | every `mcp__harnessdesk__browser_*` call, in its default mode, as a card: Allow, Always allow (this tool), Reject | the site question; its per-call ask is answered by the host |
+| Cursor | nothing; `--approve-mcps` | the site question |
+| other ACP agents | whatever the agent's own policy says | the site question, and the agent's own asks unchanged |
+
+The per-call ask is answered with the agent's own **one-call** approval, never
+"always allow", and only for the `harnessdesk` server's browser tools. Each
+answer is written to the audit log under the rule *desk browser tool: the site
+is asked about instead*. No agent setting the person controls is changed: a
+person who runs an agent in a stricter mode keeps it for every other tool.
+
+An agent whose own client gives up on a tool call before a person could answer
+is told to call again, and the question stays up. Cursor's client gives up
+after about a minute, so a question it raises is held for 50 seconds per call.
+
+### Handing the browser to the person
+
+`browser_handoff {reason}` gives the browser to the person. Where the
+conversation's own Browser pane is open and visible, the pane comes to the
+front with a bar across its top: **"*Agent* needs you"**, the agent's reason
+under it, and two buttons, **Return control** and **Cancel**. It is a notice,
+not a dialog: the page underneath is the thing the person is meant to use.
+
+Everywhere else the same question is an ordinary approval card with the same
+two buttons, so it can always be answered: pages placed in the system browser
+or a separate window, a seat's lane profile, the phone, the web build, and a
+pane that is closed, hidden or showing another conversation.
+
+The call waits until the person presses one, and the agent is told "The
+person returned control." or "The person cancelled." While the person has the
+browser, every other browser tool refuses with a sentence saying so, reading
+where the page is and what it is called included, and so does full developer
+access. The conversation's row shows it as waiting on the person, the same as
+an approval. The tool's description tells the model to use it for a sign-in, a
+CAPTCHA, a two-factor code or a payment, and never to ask for a password, a
+code or card details in chat.
+
+### One card for a stretch of work
+
+An agent working a page makes a dozen small calls, and drawn one row each they
+bury the sentences either side of them. In the conversation, consecutive
+browser calls in a turn fold into **one card**:
+
+- the latest screenshot as a thumbnail (only a picture the result carried
+  inline; a link is never fetched for a thumbnail);
+- the page's title, or its host;
+- the number of steps;
+- while a step runs, what it is doing: *Typing*, *Reading the page*, *Waiting
+  for you*.
+
+Once the stretch is over the card reads as a short headline: **"Opened
+localhost:5173 · 6 steps"**, and how many steps failed, if any did. Opening it
+shows every call exactly as it is drawn anywhere else. The card stays folded
+while it runs, because a running stretch is the one most likely to grow.
+
+Only the desk's own browser tools fold: the `harnessdesk` MCP server's, the
+browser plugin's dynamic tools, and those an agent reports as built in. A
+`browser_*` tool of any other MCP server is someone else's tool and stays an
+ordinary row.
+
+Page titles and addresses are the page's words, so the card sanitizes them
+before drawing them (`packages/ui/src/lib/sanitize.ts`). The reading is
+`readBrowserStretch` in `packages/ui/src/lib/browser-stretch.ts`, and the card
+is `StepGroup` with a mark, a summary and a detail
+(`packages/ui/src/components/BrowserStretch.tsx`).
+
+### When a turn ends
+
+When a turn ends, finished or stopped:
+
+- a hand-off still waiting is released, as cancelled, and its bar or card goes;
+- questions still open are withdrawn, and a download held for one is cancelled;
+- *Allow once* and *Don't allow* answers lapse;
+- the pane's driven-tab "working" state clears.
+
+Stopping a turn does the first two at once, so nothing the person was asked
+holds the interrupt up, and the agent reads "The turn was stopped before the
+person …". That holds for every stop: the window's Stop, a phone's, the Lead's,
+a Team that stops or lets go of a Seat, and Escape on the computer-use overlay. The
+turn's answers lapse when the turn has actually ended, so a stop the agent
+refuses leaves them as they were.
+
+When a conversation closes, *Allow in this conversation* lapses too, full
+developer access with it. Only the answers in Settings outlive it.
+
+### What this does not cover
+
+- **The page can move between the read and the act.** A call reads where the
+  page is, is admitted for that site, reads where the page is again, and then
+  acts. The second read is what keeps a question the person took minutes over
+  from authorising a site they were not asked about: a page that went to
+  another site meanwhile (the person using the pane, a redirect, a timer) is
+  asked about there before anything acts, and one that keeps moving is refused
+  (`admitBrowserRequests`, in the service and in a confined plugin's parent
+  alike). What is left is the moment between that last read and the act: a
+  navigation the page starts in it can still land the act on a site that was
+  not asked about. Closing that would mean pausing the page around every call;
+  it is accepted, and the next call is asked about wherever the page has gone.
+- **A page reaches what it reaches.** The say is over what the agent's calls
+  do. An allowed page's own scripts, frames and requests go where the page
+  sends them, as they would for the person.
+- **Developer access is a whole site.** Once allowed on a site, the agent's
+  code can read anything that site's pages hold; the withholding of secret
+  fields above is not a lock on it.
 
 ## Which agents actually get the tools
 
