@@ -25,6 +25,24 @@ test('an open folder above a checkout marks it open, and a sibling with a shared
   assert.deepEqual(sibling.map((row) => row.open), [false])
 })
 
+test('a linked worktree beneath the main checkout marks only itself open (#2594)', async () => {
+  const listed = [entry('/repo'), entry('/repo/.worktrees/a'), entry('/repo/.worktrees/b')]
+  const linked = await markOpen(listed, ['/repo/.worktrees/a', '/repo/.worktrees/b/src'], async (path) => path)
+  assert.deepEqual(linked.map((row) => row.open), [false, true, true])
+  const main = await markOpen(listed, ['/repo/src'], async (path) => path)
+  assert.deepEqual(main.map((row) => row.open), [true, false, false])
+  const itself = await markOpen(listed, ['/repo'], async (path) => path)
+  assert.deepEqual(itself.map((row) => row.open), [true, false, false])
+  const above = await markOpen(listed, ['/'], async (path) => path)
+  assert.deepEqual(above.map((row) => row.open), [true, true, true])
+})
+
+test('a linked worktree beneath the main checkout marks only itself open under Windows path rules (#2594)', async () => {
+  const listed = [entry('C:\\repo'), entry('C:\\repo\\.worktrees\\a')]
+  const marked = await markOpen(listed, ['C:\\repo\\.worktrees\\a\\src'], async (path) => path, withinPathOf(win32))
+  assert.deepEqual(marked.map((row) => row.open), [false, true])
+})
+
 test('a path whose real path never resolves does not hold the answer, and is not open (#2571)', async () => {
   const real = (path: string): Promise<string> => (path === '/mnt/stalled' ? new Promise<string>(() => {}) : Promise.resolve(path))
   const started = Date.now()

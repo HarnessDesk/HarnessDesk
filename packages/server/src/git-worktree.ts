@@ -880,9 +880,13 @@ export const move = async (
 }
 
 /**
- * Marks each checkout something open already stands on, by real path: a
- * folder inside it, or one it sits inside. Containment follows the platform's
- * own path rules (`\` on Windows), never a hard-coded separator.
+ * Marks each checkout something open already stands on, by real path. A
+ * folder inside a listed checkout stands on its own checkout only, the
+ * nearest one that holds it: linked worktrees kept beneath the main checkout
+ * (`/repo/.worktrees/a`) do not make `/repo` open (#2594). A folder that no
+ * listed checkout holds, such as a parent of several, stands on every
+ * checkout inside it. Containment follows the platform's own path rules
+ * (`\` on Windows), never a hard-coded separator.
  */
 // One resolution per path stays in flight until it settles: a timed-out
 // `realpath` cannot be cancelled, so asking again on a stalled mount would pile
@@ -919,10 +923,17 @@ export const markOpen = async (
     }
   }
   const opened = (await Promise.all(openRoots.map(bounded))).filter((path): path is string => path !== null)
-  return Promise.all(
-    listed.map(async (entry) => {
-      const real = (await bounded(entry.path)) ?? entry.path
-      return { ...entry, open: opened.some((path) => within(real, path) || within(path, real)) }
-    }),
-  )
+  const reals = await Promise.all(listed.map(async (entry) => (await bounded(entry.path)) ?? entry.path))
+  const open = new Set<number>()
+  for (const path of opened) {
+    // The deepest listed checkout holding the folder: one holding another
+    // checkout that holds the folder is not the folder's own.
+    let own = -1
+    reals.forEach((real, index) => {
+      if (within(real, path) && (own < 0 || within(reals[own]!, real))) own = index
+    })
+    if (own >= 0) open.add(own)
+    else reals.forEach((real, index) => { if (within(path, real)) open.add(index) })
+  }
+  return listed.map((entry, index) => ({ ...entry, open: open.has(index) }))
 }

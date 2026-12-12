@@ -19,11 +19,16 @@ it.each([
   ['the same folder', '/work/app/packages/ui', true],
   ['another checkout', '/work/other', false],
   ['a sibling whose name starts the same', '/work/app-two', false],
-] as const)('shows the turn on %s', async (_name, pinned, shown) => {
+  // A Windows conversation reports its cwd with backslashes, and the drive's
+  // letter case can differ from the checkout's own spelling (#2600).
+  ['a Windows checkout the conversation works in a subfolder of', 'C:\\work\\app', true, 'C:\\work\\app\\packages\\ui'],
+  ['a Windows checkout spelled with forward slashes and another case', 'c:/Work/App', true, 'C:\\work\\app\\packages\\ui'],
+  ['a Windows sibling whose name starts the same', 'C:\\work\\app-two', false, 'C:\\work\\app\\packages\\ui'],
+] as const)('shows the turn on %s', async (_name, pinned, shown, cwd: string = '/work/app/packages/ui') => {
   const host = document.createElement('div'); document.body.append(host); const root = createRoot(host)
   const key = sessionKey('fixture', 'one')
   const diff = ['diff --git a/src/a.ts b/src/a.ts', '@@ -1 +1 @@', '-a', '+b'].join('\n')
-  const session = { cwd: '/work/app/packages/ui', status: { type: 'idle' }, turns: [{ id: turnId('one'), status: 'completed', items: [], diff }] } as unknown as Session
+  const session = { cwd, status: { type: 'idle' }, turns: [{ id: turnId('one'), status: 'completed', items: [], diff }] } as unknown as Session
   const snapshot = { ...emptySnapshot(), activeSessionKey: key, sessions: new Map([[key, session]]), workspace: { path: '/work/app', name: 'app', lastOpenedAt: 1 } } as AppSnapshot
   const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, notice: vi.fn(), transport: { request: vi.fn(async (method: string) => method === 'git/status' ? { root: pinned, branch: 'main', ahead: 0, behind: 0, files: [] } : { diff: '' }) } } as unknown as AppStore
   try {

@@ -6,7 +6,7 @@ import { dropSessionBody, openSessionDatabase } from './session-database.js'
 
 import { ConversationSegments } from './conversation-segments.js'
 import { seedSummaries } from './session-index-seed.js'
-import { worktreePathKey } from './path-identity.js'
+import { worktreePathKey, worktreePathWithin } from './path-identity.js'
 
 export interface SessionIndexChange {
   readonly resolveRepos?: boolean
@@ -70,8 +70,10 @@ const pendingKey = (runtime: RuntimeId, id: SessionId): string => `pending:${JSO
 const startCommitKey = (runtime: RuntimeId, id: SessionId): string => `start-commit:${JSON.stringify([runtime, id])}`
 const removalOriginKey = (runtime: RuntimeId, id: SessionId): string => `removed-origin:${JSON.stringify([runtime, id])}`
 export const SESSION_REMOVE_UNDO_MS = 8_000
-const worktreeRoot = `CASE WHEN w.root IS NOT NULL AND (s.cwd=s.worktree_path OR
-  substr(s.cwd,1,length(s.worktree_path)+1)=s.worktree_path||'/') THEN w.root END`
+// Windows spells one folder with either separator and any letter case (#2595, #2601).
+const [cwdKey, worktreeKey] = windowsPaths ? ['worktree_path_key(s.cwd)', 'worktree_path_key(s.worktree_path)'] : ['s.cwd', 's.worktree_path']
+const worktreeRoot = `CASE WHEN w.root IS NOT NULL AND (${cwdKey}=${worktreeKey} OR
+  substr(${cwdKey},1,length(${worktreeKey})+1)=${worktreeKey}||'/') THEN w.root END`
 const listingRoot = `COALESCE(r.repo_root,${worktreeRoot},CASE WHEN f.path IS NULL AND raw.cwd IS NULL THEN s.repo_root END)`
 // Bound conversations use their own physical measurement. Several conversations can share a former alias.
 const SELECT = `SELECT s.*, r.repo_root AS cached_root, r.worktree, r.origin_url,
@@ -105,7 +107,7 @@ const summaryOf = (row: Row): SessionSummary => ({
     // A worktree folder that is gone answers git nothing, but the conversation's
     // own worktree record still names the repository it was cut from, so the
     // row stays under that project rather than one named after the folder.
-    : row.worktree_root && row.worktree_path && (row.cwd === row.worktree_path || row.cwd.startsWith(`${row.worktree_path}/`))
+    : row.worktree_root && row.worktree_path && worktreePathWithin(row.worktree_path, row.cwd)
       ? { root: row.worktree_root, worktree: true }
       : null,
   ...(row.worktree_path && row.worktree_state ? { worktree: { path: row.worktree_path, branch: row.worktree_branch, state: row.worktree_state } } : {}),
