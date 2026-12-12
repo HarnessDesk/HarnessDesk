@@ -328,6 +328,15 @@ export class SessionIndex {
     return this.#ranUntil.get(`${runtime}\0${id}`)
   }
 
+  /**
+   * Whether any of the person's own conversations has finished a turn: the rows `list` would show, unarchived and
+   * archived, but with no runtime filter, so a runtime since unregistered still counts (#2553).
+   */
+  worked(): boolean {
+    return this.#db.prepare(`SELECT 1 AS worked FROM sessions WHERE origin='desk' AND removed_at IS NULL
+      AND (archived = 1 OR team_id IS NULL) AND last_completed_at IS NOT NULL LIMIT 1`).get() !== undefined
+  }
+
   list(options: { cursor?: string; pageSize?: number; archived?: 'exclude' | 'only'; runtimes?: readonly RuntimeId[] } = {}): Page<SessionSummary> {
     const pageSize = Math.min(500, Math.max(1, Math.floor(options.pageSize ?? 50)))
     const archived = options.archived === 'only' ? 1 : 0

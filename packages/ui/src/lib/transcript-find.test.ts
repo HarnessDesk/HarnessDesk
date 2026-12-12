@@ -56,3 +56,15 @@ it('keeps source offsets after supplementary characters and contextual lowercase
   expect(findRanges(root, 'ος').map(range => range.toString())).toEqual(['ΟΣ'])
   expect(findRanges(root, 'after').map(range => range.toString())).toEqual(['after'])
 })
+
+it('reveals a folded tool row for the keys its arguments and structured result draw, not for item bookkeeping (#2551)', () => {
+  const tool = { id, type: 'toolCall', tool: 'fetch', source: { kind: 'builtin' }, status: 'completed',
+    args: { endpoint: '/health', options: { retryBudget: 3 } },
+    result: [{ type: 'json', value: { statusCode: 404, headers: { contentType: 'text/plain' } } }],
+  } as AgentItem
+  for (const query of ['endpoint', 'retryBudget', 'statusCode', 'contentType', '"statusCode": 404']) {
+    expect(itemsMatch([tool], query), query).toBe(true)
+  }
+  // The item's own fields stay out: its status, source kind and tool name key.
+  for (const query of ['completed', 'builtin', 'source']) expect(itemsMatch([tool], query), query).toBe(false)
+})

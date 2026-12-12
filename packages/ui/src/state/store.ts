@@ -2994,7 +2994,7 @@ export class AppStore {
    * conversation belongs to this folder, or its folder would not open, so the
    * caller shows it in place.
    */
-  async #historyInItsFolder(key: SessionKey, after: DestinationHistory, project: string | null): Promise<'shown' | 'superseded' | 'here'> {
+  async #historyInItsFolder(key: SessionKey, after: DestinationHistory, project: string | null): Promise<'shown' | 'superseded' | 'here' | 'removed'> {
     // A page hides work without leaving it. Revealing that same conversation
     // must retain its docks and terminals, even when its checkout differs
     // from the selected project; reopening the folder restores another layout.
@@ -3003,8 +3003,21 @@ export class AppStore {
     const cwd = this.#snapshot.sessions.get(key)?.cwd
     if (!cwd || cwd === project) return 'here'
     const source = { path: project, workbench: this.#snapshot.workbench }
+    // A removal while the folder opens prunes history without moving the
+    // epoch, so the step also checks the conversation is still held, as
+    // `openSession` does (#2532): otherwise the late folder reply restores a
+    // pane for it and `after` makes it the current destination again.
+    const removal = this.#sessionRemovalRevisions.get(key) ?? 0
+    const stillHeld = () => (this.#sessionRemovalRevisions.get(key) ?? 0) === removal
     const navigation = ++this.#navigationEpoch
-    const selected = await this.#openWorkspace(cwd, () => navigation === this.#navigationEpoch, key, source)
+    const selected = await this.#openWorkspace(cwd, () => navigation === this.#navigationEpoch && stillHeld(), key, source)
+    if (!stillHeld()) {
+      if (navigation !== this.#navigationEpoch || (this.#snapshot.workspace?.path ?? null) !== project) return 'superseded'
+      // Only the conversation went away: the bump above was this step's own,
+      // so this step and the ones behind it go on through the pruned history.
+      for (const ticket of this.#historyTickets) if (ticket.project === project) ticket.epoch = navigation
+      return 'removed'
+    }
     if (selected !== null) {
       if (selected !== this.#navigationEpoch) return 'superseded'
       // Nothing from outside intervened: the steps still queued follow this one.
@@ -3037,7 +3050,9 @@ export class AppStore {
             this.#setWorkbench({ ...this.#snapshot.workbench, navigation: this.#withoutSessionHistory(target.view.session) })
             continue
           }
-          if (!stillSelected() || await this.#historyInItsFolder(target.view.session, after, ticket.project) !== 'here') return
+          const shown = stillSelected() ? await this.#historyInItsFolder(target.view.session, after, ticket.project) : 'superseded'
+          if (shown === 'removed') continue
+          if (shown !== 'here') return
         } else if (!stillSelected()) return
         const remembered = focusedPane(this.#snapshot.layout).view
         const unchanged = target.kind !== 'work' || ((remembered.kind === 'conversation' || remembered.kind === 'room')
@@ -3080,7 +3095,9 @@ export class AppStore {
             skipped = true
             continue
           }
-          if (!stillSelected() || await this.#historyInItsFolder(target.view.session, after, ticket.project) !== 'here') return
+          const shown = stillSelected() ? await this.#historyInItsFolder(target.view.session, after, ticket.project) : 'superseded'
+          if (shown === 'removed') continue
+          if (shown !== 'here') return
         } else if (!stillSelected()) return
         const remembered = focusedPane(this.#snapshot.layout).view
         const unchanged = target.kind !== 'work' || ((remembered.kind === 'conversation' || remembered.kind === 'room')
@@ -4272,6 +4289,8 @@ export class AppStore {
       const nextFoldersGone = measureSessionFolders(this.#snapshot, history)
       this.#historyCapacity = capacity
       this.#historyLoaded = true
+      this.#historyRetryDelay = ACCOUNT_RETRY_FIRST_MS
+      if (this.#historyRetry) { clearTimeout(this.#historyRetry); this.#historyRetry = null }
       const removedFromPage = page.data.some(row => changes.get(sessionKey(row.runtime, row.id)) === null)
       this.#historyCursor = merged.length > capacity
         ? sessionIndexCursorOf(history.at(-1)!)
@@ -4290,6 +4309,11 @@ export class AppStore {
       })
     } catch (error) {
       this.#backgroundNotice('warning', describe(error))
+      // Until a first page lands, nothing that waits on the index can settle:
+      // the first-run welcome, and the archived-work check behind it. So the
+      // first read is asked again after a growing wait, as that check's own
+      // failures are (#2553); a later page's failure leaves the loaded one.
+      if (!this.#historyLoaded && requestId === this.#historyPageRequestId) this.#retryFirstHistory()
     } finally {
       if (requestId === this.#historyPageRequestId) {
         this.#historyPageChanges = null
@@ -4297,6 +4321,16 @@ export class AppStore {
         if (!this.#historyQuery) this.#patch({ historyLoading: false })
       }
     }
+  }
+
+  #retryFirstHistory(): void {
+    const delay = this.#historyRetryDelay
+    this.#historyRetryDelay = Math.min(delay * 2, ACCOUNT_RETRY_LAST_MS)
+    if (this.#historyRetry) clearTimeout(this.#historyRetry)
+    this.#historyRetry = setTimeout(() => {
+      this.#historyRetry = null
+      if (!this.#historyLoaded) void this.loadHistory({ reset: true })
+    }, delay)
   }
 
   #historyEligible(row: SessionSummary): boolean {
@@ -4383,30 +4417,20 @@ export class AppStore {
 
   /**
    * Answers whether the desk has worked (#2346). The sidebar index holds only
-   * its newest page and leaves archived conversations out, so this reads the
-   * whole index, unarchived and then archived, across every runtime, until a
-   * conversation has finished a turn. Asked only while the loaded index shows
-   * no finished turn, so a desk whose recent work shows never pays for it. A
-   * failed read is asked again after a growing wait rather than leaving the
-   * answer unknown.
+   * its newest page, leaves archived conversations out and reads only the
+   * runtimes registered now, so the host answers from every retained row
+   * instead: archived or not, on any runtime it has held, a since-removed one
+   * included (#2553). Asked only while the loaded index shows no finished
+   * turn, so a desk whose recent work shows never pays for it. A failed read
+   * is asked again after a growing wait rather than leaving the answer unknown.
    */
   async checkDeskWorked(): Promise<void> {
     if (this.#snapshot.deskWorked !== null) return
     this.#deskWorkedCheck ??= (async () => {
       try {
-        for (const archived of [undefined, 'only'] as const) {
-          let cursor: string | undefined
-          for (;;) {
-            const page = await this.transport.request('session/index', {
-              pageSize: 500, ...(archived ? { archived } : {}), ...(cursor ? { cursor } : {}),
-            })
-            if (this.#snapshot.deskWorked === true) return
-            if (page.data.some(row => row.lastCompletedAt !== undefined)) { this.#patch({ deskWorked: true }); return }
-            if (!page.nextCursor) break
-            cursor = page.nextCursor
-          }
-        }
-        const worked = [...this.#snapshot.history, ...this.#snapshot.historyIdentity].some(row => row.lastCompletedAt !== undefined)
+        const answered = await this.transport.request('session/deskWorked', {})
+        if (this.#snapshot.deskWorked === true) return
+        const worked = answered === true || [...this.#snapshot.history, ...this.#snapshot.historyIdentity].some(row => row.lastCompletedAt !== undefined)
         this.#patch({ deskWorked: worked })
         this.#deskWorkedRetryDelay = ACCOUNT_RETRY_FIRST_MS
       } catch (error) {
@@ -12245,6 +12269,8 @@ export class AppStore {
   #historyCapacity = 50
   #sessionPinsRevision = 0
   #historyLoaded = false
+  #historyRetry: ReturnType<typeof setTimeout> | null = null
+  #historyRetryDelay = ACCOUNT_RETRY_FIRST_MS
   #deskWorkedCheck: Promise<void> | null = null
   #deskWorkedRetry: ReturnType<typeof setTimeout> | null = null
   #deskWorkedRetryDelay = ACCOUNT_RETRY_FIRST_MS

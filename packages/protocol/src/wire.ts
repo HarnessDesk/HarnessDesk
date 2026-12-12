@@ -1751,6 +1751,14 @@ export interface HostMethods {
     params: { readonly cursor?: string; readonly pageSize?: number; readonly archived?: 'exclude' | 'only'; readonly runtimes?: readonly RuntimeId[] }
     result: Page<SessionSummary>
   }
+  /**
+   * Whether any of the person's conversations has finished a turn on this
+   * desk (#2553): every retained row, archived or not, whichever runtime it
+   * was on — a runtime since unregistered included, which `session/index`
+   * leaves out. The first-run welcome asks this, so a worked desk never
+   * looks new.
+   */
+  'session/deskWorked': { params: Record<string, never>; result: boolean }
   'session/list': {
     params: { readonly runtime: RuntimeId } & ListSessionsQuery
     result: Page<SessionSummary>

@@ -165,6 +165,8 @@ export interface HostContext {
   }
   readonly sessionIndex: {
     list(params: HostParams<'session/index'>): Page<SessionSummary>
+    /** Whether any retained own conversation, on any runtime ever registered, has finished a turn. */
+    worked(): boolean
     record(session: Session): void
     reopen(session: Session): void
     refreshMissingFolder(cwd: string, runtime: RuntimeId, id: SessionId): Promise<boolean | undefined>
