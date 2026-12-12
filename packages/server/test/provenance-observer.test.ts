@@ -1024,3 +1024,27 @@ for (const code of ['ENOSPC', 'EACCES']) test(`an observer stops for a durable j
   await observer.idle()
   assert.ok(problems.some(problem => problem.kind === 'stopped' && problem.reason === 'storage-failed'))
 })
+
+// Tester, 2026-12-11: a project folder given `git init` after it was opened kept saying capture needs a Git repository.
+test('a folder that becomes a repository under the same path is captured without a retry', async () => {
+  const repo = await makeRepo()
+  await rename(join(repo.dir, '.git'), join(repo.stateDir, 'git-aside'))
+  const store = new EvidenceStore(join(repo.stateDir, 'evidence'))
+  const plane = new ProvenancePlane({
+    evidence: { store, seats: { byId: () => null } } as unknown as EvidencePlane,
+    stateDir: repo.stateDir, projects: () => [repo.dir], push: () => {}, log: () => {},
+  })
+  try {
+    await plane.start()
+    await waitUntil(async () => (await plane.status()).find(one => one.project === repo.dir)?.state === 'stopped', 'a stopped plain folder')
+    // An ordinary folder looked at again stays as it is.
+    plane.setProjects([repo.dir])
+    await delay(50)
+    assert.equal((await plane.status()).find(one => one.project === repo.dir)?.state, 'stopped')
+    await rename(join(repo.stateDir, 'git-aside'), join(repo.dir, '.git'))
+    plane.setProjects([repo.dir])
+    await waitUntil(async () => (await plane.status()).find(one => one.project === repo.dir)?.state !== 'stopped', 'capture after git init')
+  } finally {
+    await plane.close()
+  }
+})

@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import type {
@@ -91,6 +91,8 @@ export class ProvenancePlane {
   #roots: readonly string[] = []
   /** Every project folder this plane admitted and has not released: whatever else happens, none outlives `close()`. */
   #handles = new Set<RepoHandle>()
+  /** When each refused folder's `.git` was last seen, so a refusal is tried again only after it changes. */
+  readonly #gitSeen = new Map<string, number>()
   #revision = 0
   #generation = 0
   #closed = false
@@ -134,7 +136,10 @@ export class ProvenancePlane {
   setProjects(roots: readonly string[]): void {
     if (this.#closed) return
     const next = [...new Set(roots)].sort()
-    if (JSON.stringify(next) === JSON.stringify(this.#roots) && this.#projects.size) return
+    if (JSON.stringify(next) === JSON.stringify(this.#roots) && this.#projects.size) {
+      void this.#readmitNewRepositories(next).catch(() => this.#port.log('provenance projects could not be checked again'))
+      return
+    }
     this.#roots = next
     const generation = ++this.#generation
     if (!this.#started) return
@@ -173,6 +178,28 @@ export class ProvenancePlane {
         }
       }
     }).catch(() => this.#port.log('provenance registration failed'))
+  }
+
+  /* A folder that was not a repository when it was opened can become one
+     (`git init`) without its path changing, so the list above arrives
+     unchanged and nothing looked again: capture went on saying "needs a Git
+     repository" of a repository until someone pressed retry. When such a
+     folder has a `.git` it did not have at the last look, register the list
+     afresh, once; a folder still refused is not tried again until its `.git`
+     changes, so an ordinary folder never restarts the others' capture. */
+  async #readmitNewRepositories(roots: readonly string[]): Promise<void> {
+    const stopped = [...this.#projects.values()].filter((state) => state.handle === null && state.issues.has('not-a-repository'))
+    if (stopped.length === 0) return
+    let changed = false
+    for (const state of stopped) {
+      const seen = await stat(join(state.project, '.git')).then((info) => info.mtimeMs, () => null)
+      if (seen === null || this.#gitSeen.get(state.project) === seen) continue
+      this.#gitSeen.set(state.project, seen)
+      changed = true
+    }
+    if (!changed || this.#closed || JSON.stringify(roots) !== JSON.stringify(this.#roots)) return
+    this.#roots = []
+    this.setProjects(roots)
   }
 
   #journal(project: string): ProvenanceJournal {
