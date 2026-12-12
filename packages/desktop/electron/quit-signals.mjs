@@ -14,4 +14,11 @@ export const attachQuitSignals = (app, signals = process, { onSignal = () => {},
   }
   signals.on('SIGTERM', quit)
   signals.on('SIGINT', quit)
+  return {
+    /**
+     * The quit did not go ahead after all: it left the agents finishing in the
+     * background (Keep agents running), so a later signal must quit again.
+     */
+    rearm: () => { quitting = false },
+  }
 }

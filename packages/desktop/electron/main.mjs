@@ -1111,6 +1111,8 @@ const enterBackground = () => {
     if (!window.isDestroyed()) window.close()
   }
   app.dock?.hide()
+  // That quit stopped short of disposal, so a signal from now on must still stop the agents.
+  quitSignals.rearm()
   showFinishing(working)
   logger?.info('finishing agents after quit', { working })
   try {
@@ -1181,7 +1183,7 @@ app.whenReady().then(() => {
 
 // SIGTERM must run the same disposal as the menu: ACP agents own separate groups.
 // A signal is a forced quit: it neither asks nor leaves agents finishing.
-attachQuitSignals(app, process, {
+const quitSignals = attachQuitSignals(app, process, {
   onSignal: () => { quitController.force(); quitConfirmation.signalled() },
   held: () => quitConfirmation.asking(),
 })

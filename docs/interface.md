@@ -1693,8 +1693,9 @@ first: it stops both features, keeps history and phone pairings, preserves the
 damaged files and acknowledges both as Off only after cleanup succeeds.
 
 On macOS, **General › Keep agents running after HarnessDesk quits** is off
-until the person turns it on. With it on, Quit while a turn, a queued message,
-a background task or a Lead run is under way closes the windows, hides the Dock
+until the person turns it on. With it on, Quit while a turn, a sub-agent that
+outlasted its turn, a queued message, a background task, a Flow run or a Lead
+run is under way closes the windows, hides the Dock
 icon and shows the status item even if it was hidden. The item reads
 **Finishing N agents…** with **Open HarnessDesk** and **Quit Now (stops the
 agents)**, and one notification says the same. The app quits by itself once

@@ -103,6 +103,7 @@ import {
   type SeatCeiling,
   flowStepOf,
   isBusy,
+  isStoppable,
   isNoticeTurn,
   isSessionBusy,
   isSessionGone,
@@ -924,10 +925,10 @@ export class Host {
    * for real once this reaches zero. A turn waiting on an approval counts.
    */
   workInProgress(): number {
-    const conversations = this.registry.all().filter(record => record.running.size > 0 || isBusy(record.session) ||
+    // `isStoppable`, not `isBusy`: a conversation whose own turn ended while its sub-agents work is still working.
+    const conversations = this.registry.all().filter(record => record.running.size > 0 || isStoppable(record.session) ||
       record.queue.messages.length > 0 || record.tasks.some(task => task.state === 'running')).length
-    const runs = this.#flows.leadRuns().filter(run => run.state === 'running' || run.state === 'stalled').length
-    return conversations + runs
+    return conversations + this.#flows.underway()
   }
 
   readonly registry = new SessionRegistry()
