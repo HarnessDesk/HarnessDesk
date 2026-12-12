@@ -286,7 +286,9 @@ describe('buildHandoff', () => {
       ],
     } as unknown as Partial<Session>)
     const packet = buildHandoff({ agentName: 'Claude Code', session: chat }, 'files')!
-    expect(packet).toContain('No files were changed in this conversation.')
+    expect(packet).toContain('This conversation recorded no file edits.')
+    expect(packet).toContain('`git status` in the working folder lists what is uncommitted.')
+    expect(packet).not.toContain('No files were changed')
     const summary = buildHandoff({ agentName: 'Claude Code', session: chat }, 'summary')!
     expect(summary).not.toContain('No files were changed')
   })

@@ -266,8 +266,11 @@ export const buildHandoff = (source: HandoffSource, carry: Carry): string | null
     )
   } else if (carry === 'files') {
     // The reader picked "files changed only" — a packet that never mentions
-    // files reads as an omission, where a sentence reads as an answer.
-    sections.push('## Files changed\nNo files were changed in this conversation.')
+    // files reads as an omission, where a sentence reads as an answer. It
+    // says only what the conversation recorded: an agent that edits through a
+    // shell command leaves no edit behind, and "no files were changed" sat
+    // beside a worktree with two of them uncommitted (blind test, 2026-12-12).
+    sections.push('## Files changed\nThis conversation recorded no file edits. Commands it ran can still have changed files: `git status` in the working folder lists what is uncommitted.')
   }
 
   if (carry !== 'files' && todos && todos.some((todo) => !todo.done)) {
