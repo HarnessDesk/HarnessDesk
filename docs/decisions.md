@@ -7925,3 +7925,7 @@ Rejected: opening a temporary file in the app (which file type, and a file left 
 ## A notification answers a reader, not a run of the project's checks — 2026-12-11
 
 *Review of round 28.* The phone's card reads a project's own checks (`pnpm test`, `cargo build`, `pytest`, `tsc --noEmit`) as low risk, and keeps offering Allow once for them. A notification shows one line and is answered without the card, so until the owner decides otherwise a push says `risk: 'low'`, and the desk takes an allow given on a notification, only for a request that reads (`lowRiskCommandKind` is `read`; the assessed request's `runsChecks` is false). A check runs the project's own code, which one line cannot show.
+
+## A phone's risk reading judges paths as written — 2026-12-11
+
+*Review of round 28.* `insideProject` and `staysPut` in `packages/server/src/phone-thread.ts` judge a path lexically: a symbolic link inside the project that points outside it reads as inside. Resolving each word on disk was not added: the reading runs synchronously on every thread read and push, many times a second while a conversation moves, and a path not yet written could not be resolved anyway. What still refuses whatever a link points at is the sensitive-name list (`SENSITIVE_PATH`, `namesSecret`), the refusal of `~`, `..` and absolute paths outside the project, and the rule that an allow from a phone is once and, from a notification, only for a reader.
