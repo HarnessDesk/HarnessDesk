@@ -6,7 +6,7 @@ import { TYPED_ANSWER_MAX, type Approval, type ApprovalOption } from '@harnessde
 import { useIsFocusedPane, useRuntime, useSessionKey, useSnapshot, useStore } from '../state/context'
 import { wholeFileOf, DiffView } from '../editor'
 import { boardToolPhrase, toolSentences } from '../lib/tool-names'
-import { approvalChoiceOrder } from '../lib/approval-order'
+import { approvalChoiceOrder, approvalShortcuts } from '../lib/approval-order'
 import { boardToolLabel, boardToolNamedBy, boardToolNote, boardToolPlacement, offersPermanentGrant, permissionSummary } from '../lib/board-tool-note'
 import { folderShown } from '../lib/projects'
 import { AlertIcon, CheckAllIcon, CheckIcon, CrossIcon } from './Icons'
@@ -363,8 +363,9 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
     [answers, typed, approval, key, store],
   )
 
+  const shortcuts = useMemo(() => approvalShortcuts(options), [options])
   useApprovalKeys(scope, Boolean(approval && (docked || focused)), docked,
-    options.map((option, index) => ({ shortcut: index + 1, onSelect: () => choose(option) })),
+    options.map((option) => ({ shortcut: shortcuts.get(option)!, onSelect: () => choose(option) })),
     () => { const deny = options.find(option => option.intent === 'deny') ?? options.at(-1); if (deny) choose(deny) }, typedThrough)
 
   if (!approval) return null
@@ -380,7 +381,7 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
       : option.label,
     description: option.description,
     icon: INTENT_ICON[option.intent],
-    shortcut: options.indexOf(option) + 1,
+    shortcut: shortcuts.get(option)!,
     // When the card explains a board-tool request, a permanent grant is shown quiet and apart from the plain
     // "Allow", so granting it is a deliberate click and never the filled, default-looking choice.
     placement: explainBoardTool
