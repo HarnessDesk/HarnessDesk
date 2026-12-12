@@ -178,8 +178,10 @@ export function createProfileBrowserEngine({
   }
   // A guest nobody is looking at draws no frame, and CDP's screenshot waits
   // for one: an agent whose Browser tab sat behind another conversation timed
-  // out on every look and could not see its own page. Electron's capture can
-  // draw a hidden page, so a screenshot CDP will not answer is taken that way.
+  // out on every look and could not see its own page. Electron's capture marks
+  // the page as being captured, which makes it paint, so a screenshot CDP will
+  // not answer is taken that way. (CDP's `fromSurface: false` answers, but with
+  // the window around the guest, not the guest.)
   const screenshot = async (wc, params) => {
     try {
       return await answered('Page.captureScreenshot', wc.debugger.sendCommand('Page.captureScreenshot', params), screenshotTimeoutMs)
@@ -189,7 +191,10 @@ export function createProfileBrowserEngine({
       const rect = clip && !params.captureBeyondViewport
         ? { x: Math.round(clip.x), y: Math.round(clip.y), width: Math.round(clip.width), height: Math.round(clip.height) }
         : undefined
-      const image = await answered('a screenshot', wc.capturePage(rect, { stayHidden: true }), 10_000)
+      // Not `stayHidden`: that keeps the guest hidden, and a hidden guest draws no frame for this capture either —
+      // seen live, it timed out the same way. Counted as a capturer, the page paints for the capture alone; it is
+      // still not on screen, and nothing the person is looking at moves.
+      const image = await answered('a screenshot', wc.capturePage(rect), 10_000)
       if (image.isEmpty()) throw error
       return { data: image.toPNG().toString('base64') }
     }

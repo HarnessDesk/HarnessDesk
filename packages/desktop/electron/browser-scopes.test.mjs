@@ -278,7 +278,7 @@ test('a screenshot the hidden page never answers is drawn by Electron instead', 
   }
   const shot = await engine.capture(wc.id)
   assert.equal(shot.toString(), 'drawn')
-  assert.deepEqual(asked, [[undefined, { stayHidden: true }]])
+  assert.deepEqual(asked, [[undefined, undefined]])
   wc.capturePage = async () => ({ isEmpty: () => true, toPNG: () => Buffer.alloc(0) })
   await assert.rejects(engine.capture(wc.id), /did not answer Page.captureScreenshot/)
 })
