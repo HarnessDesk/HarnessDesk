@@ -90,6 +90,7 @@ function rig(keep = true, storedPartitions = []) {
     resolveProfile: partition => ['session-WyJhIiwiMSJd', 'session-WyJhIiwiMiJd'].find(profile => [browserPartition(profile, true), browserPartition(profile, false)].includes(partition)),
     keep: () => keep,
     readyTimeoutMs: 25,
+    screenshotTimeoutMs: 25,
   })
   return { engine, ipc, window, makeGuest, fronts, contents, sessionForPartition, allowedProfiles }
 }
@@ -263,4 +264,21 @@ test('global clear reaches a known persistent session before any browser guest a
   assert.equal(cold.cookies, undefined)
   assert.equal(cold.cacheClears, 1)
   assert.equal(contents.size, 0)
+})
+
+test('a screenshot the hidden page never answers is drawn by Electron instead', async () => {
+  const { engine, contents } = rig()
+  await engine.ensure(identity('lane-a'))
+  const wc = [...contents.values()].at(-1)
+  wc.debugger.sendCommand = (method) => method === 'Page.captureScreenshot' ? new Promise(() => {}) : Promise.resolve({})
+  const asked = []
+  wc.capturePage = async (rect, options) => {
+    asked.push([rect, options])
+    return { isEmpty: () => false, toPNG: () => Buffer.from('drawn') }
+  }
+  const shot = await engine.capture(wc.id)
+  assert.equal(shot.toString(), 'drawn')
+  assert.deepEqual(asked, [[undefined, { stayHidden: true }]])
+  wc.capturePage = async () => ({ isEmpty: () => true, toPNG: () => Buffer.alloc(0) })
+  await assert.rejects(engine.capture(wc.id), /did not answer Page.captureScreenshot/)
 })
