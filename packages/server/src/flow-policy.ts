@@ -333,7 +333,7 @@ const parseAgents = (root: Record<string, unknown>, problems: FlowProblem[]): Fl
       const count = record['count'] === undefined ? undefined : integer(record['count'], `${at}.count`, problems, 1, 1, SLOT_LIMIT)
       const specSeats = parsed.seats.map(seatSpec)
       try { expandSlots({ uses, seats: specSeats, ...(count === undefined ? {} : { count }) }) } catch (error) {
-        problems.push(problem('error', `${at}.count`, error instanceof Error ? error.message : String(error)))
+        problems.push(problem('error', uses.length === 0 ? `${at}.uses` : `${at}.count`, error instanceof Error ? error.message : String(error)))
       }
       const grant = asText(record['grant'])?.trim() || 'read'
       if (!isCeilingLevel(grant)) problems.push(problem('error', `${at}.grant`, 'grant is read, edit, publish or merge'))
