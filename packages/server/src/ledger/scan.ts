@@ -1590,6 +1590,8 @@ export const listTargets = async (
     readonly limit?: number
     /** Told of each folder the walk could not open and passed over. */
     readonly unreadable?: (folder: string, error: unknown) => void
+    /** Told of each corpus whose walk stopped at `limit`, so some of its files were never listed. */
+    readonly truncated?: (corpus: CorpusSpec) => void
   } = {},
 ): Promise<ScanTarget[]> => {
   const limit = options.limit ?? 20_000
@@ -1602,9 +1604,9 @@ export const listTargets = async (
       continue
     }
     const keep = corpus.kind === 'gemini' || corpus.kind === 'qwen' ? inChats : undefined
-    for (const file of await walkJsonl(corpus.root, limit, unreadable, keep)) {
-      targets.push({ runtime: corpus.runtime, kind: corpus.kind, ...file })
-    }
+    const files = await walkJsonl(corpus.root, limit, unreadable, keep)
+    if (files.length >= limit) options.truncated?.(corpus)
+    for (const file of files) targets.push({ runtime: corpus.runtime, kind: corpus.kind, ...file })
   }
   return targets
 }

@@ -63,6 +63,21 @@ export interface WorkspaceRecord {
   readonly folderIdentity?: string
   /** Host-owned identity; old records need an explicit workspace open or Team start before granting shell access. */
   readonly shellIdentity?: ShellProjectIdentity
+  /**
+   * Listed by a restored backup and not opened on this machine since. Such a
+   * row groups conversations in the sidebar and nothing more: it is never
+   * recovered as the latest folder, never vouches for a linked repository, and
+   * grants no folder or shell access until the person opens it, which replaces
+   * the row with a measured one.
+   */
+  readonly fromBackup?: true
+}
+
+/** What a backup carries for one project: where it was, what it was called, when it was last opened. */
+export interface PortableWorkspace {
+  readonly path: string
+  readonly name: string
+  readonly lastOpenedAt: number
 }
 
 export interface AppState {
@@ -83,6 +98,9 @@ export const savedWorkspaceBinding = (entry: WorkspaceRecord) => {
 
 /** Bumped only when an older build could no longer read the file truthfully. */
 const FORMAT = 1
+
+/** The most projects the list remembers; the managed chats folder is not counted. */
+const WORKSPACE_LIMIT = 50
 
 const EMPTY: AppState = { workspaces: [], preferences: {} }
 
@@ -304,7 +322,7 @@ export class StateStore {
     const replacedFolder = existing !== undefined && (Boolean(rebound || replaced) || (existing.id !== undefined && id !== existing.id))
     let keptChat = false, projects = 0
     const workspaces = [{ ...record, id }, ...others].filter(entry => {
-      if (!isManagedChatFolder(this, entry.path)) return ++projects <= 50
+      if (!isManagedChatFolder(this, entry.path)) return ++projects <= WORKSPACE_LIMIT
       if (keptChat) return false
       keptChat = true
       return true
@@ -315,6 +333,59 @@ export class StateStore {
     this.#announceApprovals(approvals)
     await this.#persist()
     return this.#state.workspaces
+  }
+
+  /**
+   * The projects list as a backup carries it: path, name and recency only.
+   * The folder identity, physical path and shell grant were measured on this
+   * machine and mean nothing on another; the managed chats folder is this
+   * machine's own.
+   */
+  portableWorkspaces(): PortableWorkspace[] {
+    return this.#state.workspaces
+      .filter(entry => isAbsolute(entry.path) && !isManagedChatFolder(this, entry.path))
+      .map(({ path, name, lastOpenedAt }) => ({
+        path,
+        name: typeof name === 'string' && name !== '' ? name : basename(path) || path,
+        lastOpenedAt: typeof lastOpenedAt === 'number' && Number.isFinite(lastOpenedAt) ? lastOpenedAt : 0,
+      }))
+  }
+
+  /**
+   * Adds the projects a backup listed, after every project already here, and
+   * never over one: a path this machine already lists is skipped, as is
+   * anything that is not an absolute path, and anything past the list's cap.
+   * Each restored row is marked `fromBackup`, so it lists conversations but
+   * grants nothing until the person opens it.
+   */
+  async restoreWorkspaces(raw: unknown): Promise<{ restored: number; skipped: number }> {
+    const entries = Array.isArray(raw) ? raw : []
+    let skipped = 0
+    const listed = this.#state.workspaces.filter(entry => !isManagedChatFolder(this, entry.path)).length
+    const added: WorkspaceRecord[] = []
+    for (const entry of entries) {
+      const { path, name, lastOpenedAt } = (entry ?? {}) as Partial<Record<keyof PortableWorkspace, unknown>>
+      if (typeof path !== 'string' || path === '' || path.length > 4096 || path.includes('\0') || !isAbsolute(path) ||
+        isManagedChatFolder(this, path) ||
+        this.#state.workspaces.some(row => row.path === path) || added.some(row => row.path === path) ||
+        listed + added.length >= WORKSPACE_LIMIT) {
+        skipped += 1
+        continue
+      }
+      added.push({
+        path,
+        name: typeof name === 'string' && name.trim() !== '' && name.length <= 1_000 ? name : basename(path) || path,
+        lastOpenedAt: typeof lastOpenedAt === 'number' && Number.isFinite(lastOpenedAt) ? lastOpenedAt : 0,
+        id: randomUUID(),
+        fromBackup: true,
+      })
+    }
+    if (added.length > 0) {
+      this.#state = { ...this.#state, workspaces: [...this.#state.workspaces, ...added] }
+      await this.#persist()
+    }
+    const restored = added.length
+    return { restored, skipped }
   }
 
   /** Drops a folder from the opened list. The folder itself is untouched. */

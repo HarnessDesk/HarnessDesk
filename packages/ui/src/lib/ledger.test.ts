@@ -645,6 +645,20 @@ it('keeps rowless interior and later days unknown, even when coveredDays names o
   expect(previousPeriod(series, 2, 0).change).toBeNull()
 })
 
+it('draws a rowless day a scan read through as zero, and keeps a day no scan reached unknown (#1580)', () => {
+  const ledger = report(5, [
+    { day: TODAY - 4 * DAY, runtime: CODEX, cost: 5 },
+    { day: TODAY - 2 * DAY, runtime: CODEX, cost: 1 },
+  ], TODAY - 4 * DAY)
+  // Scanned: the empty day between two days with usage, and today. Not scanned: the day before yesterday's neighbour.
+  Object.assign(ledger.coverage, { scannedDays: [TODAY - 3 * DAY, TODAY] })
+  const series = stackDaily(ledger, NOON)
+  expect(series.days.map(day => day.unknown)).toEqual([false, false, false, true, false])
+  expect(series.days[1]?.total).toBe(0)
+  expect(series.days[3]?.unknownReason).toBe('no-record')
+  expect(periodTotals(series, [5])[0]?.daysRead).toBe(4)
+})
+
 it('treats rowless days in a legacy report without coverage metadata as unknown', () => {
   const ledger = report(2, [{ day: TODAY, runtime: CODEX, cost: 1 }])
   expect(stackDaily(ledger, NOON).days.map(day => day.unknown)).toEqual([true, false])

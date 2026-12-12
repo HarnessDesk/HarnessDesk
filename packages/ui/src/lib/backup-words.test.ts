@@ -76,3 +76,13 @@ it('an export that left out lines it could not read says so', () => {
     'Exported 1 runtime configuration, 0 Agents of yours, 0 conversations and 2 records of seats and work evidence. 2 records this build cannot read were left out.',
   )
 })
+
+it('names and projects a backup carried are said after the rest, and only when there are some', () => {
+  expect(restoredSentence(report({ names: { restored: 3, skipped: 1 }, projects: { restored: 1, skipped: 0 } }))).toBe(
+    'Restored 2 runtime configurations, 1 Agent, 1 seat choice, 3 preferences, 4 conversations and 12 records of seats and work evidence. Added 3 conversation names and 1 project.',
+  )
+  expect(restoredSentence(report({ names: { restored: 0, skipped: 2 }, projects: { restored: 0, skipped: 0 } }))).not.toMatch(/Added/)
+  expect(exportedSentence({ ...backup(undefined), names: [{ runtime: 'fake', sessionId: 's1', name: 'reviewer' }], projects: [] })).toMatch(
+    / It also carries 1 conversation name\.$/,
+  )
+})

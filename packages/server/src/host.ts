@@ -8182,7 +8182,7 @@ export class Host {
   /** A first local action can restore the latest direct folder before any window asks for its recents. */
   async #recoverActionFolder(target?: string, startFolder?: string): Promise<void> {
     const latest = this.#state.state.workspaces[0]
-    if (!latest || latest.folderIdentity || typeof latest.path !== 'string' || !isAbsolute(latest.path)) return
+    if (!latest || latest.folderIdentity || latest.fromBackup || typeof latest.path !== 'string' || !isAbsolute(latest.path)) return
     const path = savedWorkspaceFolder(latest) ?? latest.path
     if (target) {
       const expected = expectedRecentFolderPath(latest), requested = directFolderPath(target)
@@ -8602,6 +8602,8 @@ export class Host {
         lanes: this.#laneStore.loaded ? this.#lanes.list() : [],
       },
       memory: await exportMemory(this.#memoryBackupPort()),
+      names: await this.#names.entries(),
+      projects: this.#state.portableWorkspaces(),
     }
     // Read the acknowledged snapshot last: other export stores may have awaited a live transition.
     const choices = this.#features.choices()
@@ -8714,6 +8716,19 @@ export class Host {
       preferences += Object.entries(patch).filter(
         ([key, value]) => JSON.stringify(applied[key]) === JSON.stringify(value),
       ).length
+    }
+
+    // Projects and names before transcripts, so a restored conversation is
+    // indexed under its own name, in a project the list already shows.
+    const projects = await this.#state.restoreWorkspaces(file.projects)
+    if (projects.restored > 0) this.#boardRoots.clear()
+    const restoredNames = await this.#names.restore(file.names)
+    const names = { restored: restoredNames.restored.length, skipped: restoredNames.skipped }
+    for (const { runtime, sessionId, name } of restoredNames.restored) {
+      const id = runtimeId(runtime)
+      // A runtime that keeps its own names is the authority; ours never shadows it.
+      if (this.#runtimes.get(id)?.info.capabilities.nameHistory === true) continue
+      this.#sessionIndex.setTitle(id, makeSessionId(sessionId), name)
     }
 
     const transcripts = { restored: 0, skipped: 0 }
@@ -8832,8 +8847,8 @@ export class Host {
       }
     }
     const memory = await importMemory(this.#memoryBackupPort(), file.memory)
-    this.#logger.info('backup restored', { agents, preferences, transcripts, agentFolders, seating, evidence, provenance, goals, memory })
-    return { agents, preferences, transcripts, agentFolders, seating, evidence, provenance, memory, ...(goals ? { goals } : {}) }
+    this.#logger.info('backup restored', { agents, preferences, transcripts, agentFolders, seating, evidence, provenance, goals, memory, names, projects })
+    return { agents, preferences, transcripts, agentFolders, seating, evidence, provenance, memory, names, projects, ...(goals ? { goals } : {}) }
   }
 
   /**

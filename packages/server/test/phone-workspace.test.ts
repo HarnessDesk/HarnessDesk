@@ -1113,6 +1113,8 @@ test('a refresh that fails after a good reading keeps the figures and their read
   } finally { await before.done(); await after.done() }
 })
 
+const summaryLabel = (summary: { pacing: { account: string } | null }): string | undefined => summary.pacing?.account
+
 test('the phone and the Lead are told which account to use first, with its reset time and read time (Q15)', async () => {
   const f = await fixture()
   try {
@@ -1124,7 +1126,9 @@ test('the phone and the Lead are told which account to use first, with its reset
       report('team@acme.dev', { lanes: weekly(30, 20 * HOUR), fetchedAt: NOW - 3 * 60_000, staleAfterMs: HOUR }),
     ]
     const usage = (await f.workspace.workUsage())!
-    assert.deepEqual(usage.pacing, { id: usage.runtimes[1]!.id, name: usage.runtimes[1]!.name, window: 'Weekly', left: 0.7, resetsAt: NOW + 20 * HOUR, readAt: NOW - 3 * 60_000 })
+    assert.deepEqual(usage.pacing, { id: usage.runtimes[1]!.id, name: usage.runtimes[1]!.name, label: 'Fake Agent · Pro · account 2', window: 'Weekly', left: 0.7, resetsAt: NOW + 20 * HOUR, readAt: NOW - 3 * 60_000 })
+    // #2103: the phone names the account as the Lead does, so two accounts on one agent can be told apart without an address.
+    assert.equal(usage.pacing?.label, summaryLabel(await f.workspace.usageSummary(f.reports)))
     assert.equal(usage.runtimes[1]!.useFirst, true)
     assert.deepEqual(leaks(usage.pacing), [])
 

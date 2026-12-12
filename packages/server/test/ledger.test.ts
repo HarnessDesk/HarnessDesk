@@ -8,7 +8,7 @@ import { tempDir } from './scratch.js'
 
 import { Ledger } from '../src/ledger/index.js'
 import { Pricing } from '../src/ledger/pricing.js'
-import { readLines, scanClaudeTranscript, scanCodexRollout } from '../src/ledger/scan.js'
+import { listTargets, readLines, scanClaudeTranscript, scanCodexRollout } from '../src/ledger/scan.js'
 import { LedgerStore } from '../src/ledger/store.js'
 
 /**
@@ -1486,4 +1486,106 @@ test('a window holding a transcript the scan could not read is never said to be 
     chmodSync(unread, 0o644)
     ledger.close()
   }
+})
+
+const claudeLineAt = (id: string, at: number): string =>
+  `${JSON.stringify({ type: 'assistant', timestamp: new Date(at).toISOString(), cwd: '/tmp/project', message: { id, model: 'claude-opus-5', usage: { input_tokens: 10, output_tokens: 10 } } })}\n`
+
+test('a complete scan records the days it read through, so a scanned empty day is told from an unscanned one (#1580)', async () => {
+  const dir = scratch()
+  const claude = join(dir, 'claude-projects')
+  mkdirSync(claude)
+  // Usage four days ago and two days ago; nothing three days ago, which the scan still read through.
+  writeFileSync(join(claude, 'session.jsonl'), claudeLineAt('msg_1', NOON - 4 * DAY_MS) + claudeLineAt('msg_2', NOON - 2 * DAY_MS))
+  const logged: string[] = []
+  const ledger = quietLedger(dir, [{ runtime: 'claude-code', kind: 'claude', root: claude }], logged)
+  try {
+    await ledger.scan()
+    const report = ledger.query({ days: 30, groupBy: 'runtime' })
+    const rowDays = new Set(report.daily.map(row => row.day))
+    const scanned = new Set(report.coverage.scannedDays)
+    const dayOf = (back: number) => { const at = new Date(NOON - back * DAY_MS); return new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime() }
+    assert.ok(rowDays.has(dayOf(4)) && rowDays.has(dayOf(2)))
+    assert.equal(rowDays.has(dayOf(3)), false)
+    assert.ok(scanned.has(dayOf(3)), 'the empty day between two days with usage was scanned')
+    assert.ok(scanned.has(dayOf(0)) && scanned.has(dayOf(7)), 'a scan vouches for the last week')
+    assert.equal(scanned.has(dayOf(8)), false, 'and no further back: older transcripts may already be gone')
+    assert.deepEqual(new Set(ledger.spendFor('claude-code' as never, 30)?.coverage?.scannedDays), scanned)
+  } finally { ledger.close() }
+})
+
+test('a runtime with a source that files whole sessions on one day records no scanned days (#1580)', async () => {
+  const dir = scratch()
+  const claude = join(dir, 'claude-projects')
+  mkdirSync(claude)
+  writeFileSync(join(claude, 'session.jsonl'), claudeLineAt('msg_1', NOON - DAY_MS))
+  const ledger = new Ledger({
+    stateDir: dir,
+    databasePath: join(dir, 'usage.sqlite'),
+    corpora: [
+      { runtime: 'claude-code', kind: 'claude', root: claude },
+      // A session-total source puts a multi-day session on its last day, so an empty day there proves nothing.
+      { runtime: 'claude-code', kind: 'opencode', root: join(dir, 'opencode.db') },
+    ],
+    pricing: new Pricing({ cachePath: join(dir, 'cache.json'), overlayPath: join(dir, 'missing.json'), fetchCatalogue: async () => ({}) }),
+    now: () => NOON,
+    log: () => undefined,
+  })
+  try {
+    await ledger.scan()
+    assert.deepEqual(ledger.query({ days: 30, groupBy: 'runtime' }).coverage.scannedDays, [])
+  } finally { ledger.close() }
+})
+
+test('a configured runtime with no scanned dates keeps every rowless day unknown in the overall report (#1580)', () => {
+  const dir = scratch(), databasePath = join(dir, 'usage.sqlite')
+  const now = new Date(2026, 9, 11, 12).getTime()
+  const today = new Date(2026, 9, 11).getTime(), yesterday = new Date(2026, 9, 10).getTime()
+  const store = new LedgerStore(databasePath)
+  store.markScanned('alpha', [yesterday, today])
+  store.close()
+  const corpora = [{ runtime: 'alpha', kind: 'claude' as const, root: join(dir, 'a') }, { runtime: 'beta', kind: 'codex' as const, root: join(dir, 'b') }]
+  const both = new Ledger({ stateDir: dir, databasePath, corpora, now: () => now })
+  try {
+    // beta could not be read, so it has neither rows nor scanned dates: it must not drop out of the question.
+    assert.deepEqual(both.query({ days: 7, groupBy: 'runtime' }).coverage.scannedDays, [])
+  } finally { both.close() }
+  const alone = new Ledger({ stateDir: dir, databasePath, corpora: corpora.slice(0, 1), now: () => now })
+  try {
+    assert.deepEqual(alone.query({ days: 7, groupBy: 'runtime' }).coverage.scannedDays, [yesterday, today])
+  } finally { alone.close() }
+})
+
+test('a remote source counts toward the overall scanned days only once it has synced (#1580)', async () => {
+  const dir = scratch()
+  const claude = join(dir, 'claude-projects')
+  mkdirSync(claude)
+  writeFileSync(join(claude, 'session.jsonl'), claudeLineAt('msg_1', NOON - DAY_MS))
+  const dayOf = (back: number) => { const at = new Date(NOON - back * DAY_MS); return new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime() }
+  let signedIn = false
+  const ledger = new Ledger({
+    stateDir: dir, databasePath: join(dir, 'usage.sqlite'), now: () => NOON,
+    corpora: [{ runtime: 'claude-code', kind: 'claude', root: claude }],
+    remoteSources: [{ runtime: 'cursor', syncEveryScan: true, resolveFile: async () => signedIn ? 'remote:cursor' : null, sync: async () => ({ rows: [] }) }],
+    pricing: new Pricing({ cachePath: join(dir, 'cache.json'), overlayPath: join(dir, 'missing.json'), fetchCatalogue: async () => ({}) }),
+  })
+  try {
+    await ledger.scan()
+    assert.deepEqual(ledger.query({ days: 7, groupBy: 'runtime' }).coverage.scannedDays, [], 'a signed-out remote source has not answered for any day')
+    signedIn = true
+    await ledger.scan()
+    assert.ok(new Set(ledger.query({ days: 7, groupBy: 'runtime' }).coverage.scannedDays).has(dayOf(3)))
+  } finally { ledger.close() }
+})
+
+test('a corpus walk cut short at its file limit says so (#1580)', async () => {
+  const dir = scratch()
+  for (const name of ['a.jsonl', 'b.jsonl', 'c.jsonl']) writeFileSync(join(dir, name), '')
+  const cut: string[] = []
+  const corpus = { runtime: 'claude-code', kind: 'claude' as const, root: dir }
+  await listTargets([corpus], { limit: 2, truncated: one => cut.push(one.runtime) })
+  assert.deepEqual(cut, ['claude-code'])
+  cut.length = 0
+  await listTargets([corpus], { limit: 10, truncated: one => cut.push(one.runtime) })
+  assert.deepEqual(cut, [])
 })

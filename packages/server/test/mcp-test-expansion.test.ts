@@ -61,6 +61,19 @@ test('Cursor leaves bare VAR references literal; it uses env:NAME instead', asyn
   assert.equal(result.tools, 6)
 })
 
+test('OpenCode expands {env:NAME} and leaves ${NAME} literal, from its own config (#2415)', async t => {
+  const home = await realpath(await mkdtemp(join(tmpdir(), 'hd-mcp-expand-')))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const path = join(home, '.config/opencode/opencode.json')
+  await mkdir(join(home, '.config/opencode'), { recursive: true })
+  await writeFile(path, JSON.stringify({ mcp: { servers: { probe: {
+    type: 'local', command: [process.execPath, PROBE, '${MISSING}'], environment: { PROBE_TOOLS: '{env:COUNT}' },
+  } } } }))
+  const result = await new McpConnectionTests({ home, baseEnv: { COUNT: '4' } }).test({ name: 'probe', path })
+  assert.ok(result.ok, JSON.stringify(result))
+  assert.equal(result.tools, 4)
+})
+
 test('Codex passes env_vars names through, overriding inherited values with explicit env', async t => {
   const f = await setup(t, 'codex')
   await writeFile(f.path, `[mcp_servers.probe]\ncommand = ${JSON.stringify(process.execPath)}\nargs = [${JSON.stringify(PROBE)}, "\u0024{MISSING}"]\nenv_vars = ["PROBE_TOOLS", "PROBE_SECRET"]\nenv = { PROBE_SECRET = "literal" }\n`)

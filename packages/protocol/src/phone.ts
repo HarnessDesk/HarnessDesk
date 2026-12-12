@@ -551,6 +551,13 @@ export interface PhoneWorkPacing {
   readonly id: string
   /** The row's own name. */
   readonly name: string
+  /**
+   * The account to use first, said the way the desktop's note and the Lead tell it from the agent's other accounts:
+   * the agent's name, its plan when the source names one, and the account's number when the agent is signed in more
+   * than once ("Codex · Pro · account 2"). Never an address or handle: those stay on the desk. Left out by a desk older
+   * than this field; a phone then says `name`.
+   */
+  readonly label?: string
   /** The window about to refill ("Weekly"). */
   readonly window: string
   /** 0–1 of that window still unspent. */

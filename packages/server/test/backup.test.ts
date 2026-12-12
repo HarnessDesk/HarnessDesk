@@ -36,7 +36,7 @@ import { Client, halt, start as startHarness } from './fixtures/harness.js'
 
 const silent = new Logger('test', { level: 'error', console: false })
 
-const hostAt = async (stateDir: string, options: { logger?: Logger; ownsRuntime?: (id: RuntimeId | string) => boolean } = {}) => {
+const hostAt = async (stateDir: string, options: { logger?: Logger; ownsRuntime?: (id: RuntimeId | string) => boolean; state?: StateStore } = {}) => {
   const store = new AgentRegistryStore(join(stateDir, 'agents.json'))
   const directory = new AgentDirectory({
     store,
@@ -47,7 +47,7 @@ const hostAt = async (stateDir: string, options: { logger?: Logger; ownsRuntime?
   })
   const host = new Host({
     logger: options.logger ?? silent,
-    state: new StateStore(join(stateDir, 'state.json')),
+    state: options.state ?? new StateStore(join(stateDir, 'state.json')),
     agents: directory,
     catalogRefreshMs: 0,
   })
@@ -191,7 +191,7 @@ test('what one host exports, a fresh host restores — and can prove it has', as
   // Nothing credential-shaped travels: the file has exactly the stores a backup owns.
   assert.deepEqual(
     Object.keys(backup).sort(),
-    ['agentFolders', 'agents', 'evidence', 'exportedAt', 'features', 'goals', 'hostVersion', 'kind', 'memory', 'preferences', 'provenance', 'seating', 'transcripts', 'version'],
+    ['agentFolders', 'agents', 'evidence', 'exportedAt', 'features', 'goals', 'hostVersion', 'kind', 'memory', 'names', 'preferences', 'projects', 'provenance', 'seating', 'transcripts', 'version'],
   )
   assert.deepEqual(backup.goals, { version: 1, documents: [], lanes: [] })
   assert.deepEqual(backup.memory, { version: 1, objects: [], indexes: [], attachments: [] })
@@ -222,6 +222,102 @@ test('what one host exports, a fresh host restores — and can prove it has', as
   const again = await b.host.call('backup/import', { backup })
   assert.deepEqual(again.agents, { restored: 0, skipped: 1 })
   assert.deepEqual(again.transcripts, { restored: 0, skipped: 1 })
+})
+
+test('a backup carries conversation names and the projects list, and restore adds them without replacing any (#2403)', async (t) => {
+  const dirA = await mkdtemp(join(tmpdir(), 'hd-backup-names-a-'))
+  const dirB = await mkdtemp(join(tmpdir(), 'hd-backup-names-b-'))
+  const dispose = disposeHostsThenRemove(t, [dirA, dirB])
+  const shop = join(dirA, 'work', 'shop'), site = join(dirA, 'work', 'site')
+  // A measured row: its folder identity and shell grant belong to this machine and must not travel.
+  await writeFile(join(dirA, 'state.json'), JSON.stringify({
+    version: 1,
+    workspaces: [
+      { path: shop, name: 'shop', lastOpenedAt: 200, id: 'a-shop', realPath: shop, folderIdentity: 'dev:1',
+        shellIdentity: { project: shop, checkoutRoot: shop, gitCommonDir: null } },
+      { path: site, name: 'site', lastOpenedAt: 100, id: 'a-site' },
+    ],
+    preferences: {},
+  }))
+  await writeFile(join(dirA, 'names.json'), JSON.stringify({ version: 1, entries: [
+    { runtime: 'fake', sessionId: 's1', name: 'reviewer' },
+    { runtime: 'fake', sessionId: 's2', name: 'planner' },
+  ] }))
+  const stateA = new StateStore(join(dirA, 'state.json'))
+  await stateA.load()
+  const a = await hostAt(dirA, { state: stateA })
+  dispose(a.host)
+  const backup = await a.host.call('backup/export', {})
+  assert.deepEqual(backup.projects, [
+    { path: shop, name: 'shop', lastOpenedAt: 200 },
+    { path: site, name: 'site', lastOpenedAt: 100 },
+  ], 'path, name and recency only: no identity, physical path or shell grant')
+  assert.deepEqual(backup.names, [
+    { runtime: 'fake', sessionId: 's1', name: 'reviewer' },
+    { runtime: 'fake', sessionId: 's2', name: 'planner' },
+  ])
+
+  // The new desk already has its own project and its own name for s2.
+  const own = join(dirB, 'own')
+  await writeFile(join(dirB, 'state.json'), JSON.stringify({
+    version: 1, workspaces: [{ path: own, name: 'own', lastOpenedAt: 300, id: 'b-own' }], preferences: {},
+  }))
+  await writeFile(join(dirB, 'names.json'), JSON.stringify({ version: 1, entries: [{ runtime: 'fake', sessionId: 's2', name: 'mine' }] }))
+  const stateB = new StateStore(join(dirB, 'state.json'))
+  await stateB.load()
+  const b = await hostAt(dirB, { state: stateB })
+  dispose(b.host)
+  const hostile = {
+    ...backup,
+    projects: [...(backup.projects ?? []), { path: 'relative/elsewhere', name: 'x', lastOpenedAt: 1 }, { path: own, name: 'renamed', lastOpenedAt: 9 }],
+    names: [...(backup.names ?? []), { runtime: 'fake', sessionId: 's3', name: '   ' }],
+  }
+  const report = await b.host.call('backup/import', { backup: hostile })
+  assert.deepEqual(report.projects, { restored: 2, skipped: 2 }, 'a relative path and a project already listed are skipped')
+  assert.deepEqual(report.names, { restored: 1, skipped: 2 }, 'a name already set here and an empty one are skipped')
+
+  const saved = JSON.parse(await readFile(join(dirB, 'state.json'), 'utf8')) as { workspaces: Record<string, unknown>[] }
+  assert.deepEqual(saved.workspaces.map(row => [row['path'], row['name'], row['fromBackup'] ?? null]), [
+    [own, 'own', null],
+    [shop, 'shop', true],
+    [site, 'site', true],
+  ], 'restored projects come after the ones already here, and the existing one keeps its name')
+  for (const row of saved.workspaces.slice(1)) {
+    assert.equal(row['folderIdentity'], undefined)
+    assert.equal(row['realPath'], undefined)
+    assert.equal(row['shellIdentity'], undefined)
+    assert.ok(typeof row['id'] === 'string' && row['id'] !== 'a-shop' && row['id'] !== 'a-site', 'a restored project gets an id of its own')
+  }
+  const names = JSON.parse(await readFile(join(dirB, 'names.json'), 'utf8')) as { entries: { sessionId: string; name: string }[] }
+  assert.deepEqual(Object.fromEntries(names.entries.map(entry => [entry.sessionId, entry.name])), { s1: 'reviewer', s2: 'mine' })
+
+  // A restored project lists conversations but asks to be opened before it grants anything.
+  const recent = await b.host.call('workspace/recent', {})
+  const restoredRows = recent.filter(row => row.path === shop || row.path === site)
+  assert.equal(restoredRows.length, 2)
+  for (const row of restoredRows) assert.equal((row as { requiresOpen?: boolean }).requiresOpen, true)
+
+  const again = await b.host.call('backup/import', { backup })
+  assert.deepEqual(again.projects, { restored: 0, skipped: 2 })
+  assert.deepEqual(again.names, { restored: 0, skipped: 2 })
+})
+
+test('a project restored onto an empty desk is never recovered as the latest folder (#2403)', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'hd-backup-projects-empty-'))
+  const dispose = disposeHostsThenRemove(t, [dir])
+  const folder = join(dir, 'real-folder')
+  await mkdir(folder)
+  const { host } = await hostAt(dir)
+  dispose(host)
+  const report = await host.call('backup/import', {
+    backup: { ...backupWith([]), projects: [{ path: folder, name: 'real-folder', lastOpenedAt: 1 }] },
+  })
+  assert.deepEqual(report.projects, { restored: 1, skipped: 0 })
+  const recent = await host.call('workspace/recent', {})
+  assert.equal(recent.length, 1)
+  assert.equal((recent[0] as { requiresOpen?: boolean }).requiresOpen, true, 'the folder exists, but a backup cannot bind it')
+  const saved = JSON.parse(await readFile(join(dir, 'state.json'), 'utf8')) as { workspaces: Record<string, unknown>[] }
+  assert.equal(saved.workspaces[0]?.['folderIdentity'], undefined)
 })
 
 test('backup import warnings do not expose malformed agent fields', async (t) => {

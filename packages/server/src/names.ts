@@ -47,6 +47,10 @@ interface Stored {
 
 const FORMAT = 1
 
+/** The most names one restore reads, and the longest name it accepts: a backup is untrusted input. */
+const NAMES_LIMIT = 100_000
+const NAME_LENGTH_LIMIT = 1_000
+
 const keyOf = (runtime: string, id: string): string => `${runtime} ${id}`
 
 export class SessionNames {
@@ -108,6 +112,47 @@ export class SessionNames {
     await this.load()
     if (!this.#entries.delete(keyOf(String(runtime), String(id)))) return
     await this.#write()
+  }
+
+  /** Every name set here, for a backup. */
+  async entries(): Promise<Entry[]> {
+    await this.load()
+    return [...this.#entries].map(([key, name]) => {
+      const gap = key.indexOf(' ')
+      return { runtime: key.slice(0, gap), sessionId: key.slice(gap + 1), name }
+    })
+  }
+
+  /**
+   * Adds the names a backup carried, never over a name already set here: a
+   * restore adds what is missing and never rolls a rename back. Returns the
+   * entries it wrote, so the caller can show them; anything malformed or
+   * already named is counted as skipped.
+   */
+  async restore(raw: unknown): Promise<{ restored: Entry[]; skipped: number }> {
+    await this.load()
+    const restored: Entry[] = []
+    let skipped = 0
+    for (const entry of Array.isArray(raw) ? raw.slice(0, NAMES_LIMIT) : []) {
+      const { runtime, sessionId, name } = (entry ?? {}) as Partial<Record<keyof Entry, unknown>>
+      const trimmed = typeof name === 'string' ? name.trim() : ''
+      if (typeof runtime !== 'string' || runtime === '' || runtime.includes(' ') ||
+        typeof sessionId !== 'string' || sessionId === '' ||
+        trimmed === '' || trimmed.length > NAME_LENGTH_LIMIT) {
+        skipped += 1
+        continue
+      }
+      const key = keyOf(runtime, sessionId)
+      if (this.#entries.has(key)) {
+        skipped += 1
+        continue
+      }
+      this.#entries.set(key, trimmed)
+      restored.push({ runtime, sessionId, name: trimmed })
+    }
+    if (Array.isArray(raw) && raw.length > NAMES_LIMIT) skipped += raw.length - NAMES_LIMIT
+    if (restored.length > 0) await this.#write()
+    return { restored, skipped }
   }
 
   async #write(): Promise<void> {
