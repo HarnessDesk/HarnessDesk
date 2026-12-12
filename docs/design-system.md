@@ -330,7 +330,7 @@ Controls are one height so a row of them lines up without anyone counting pixels
 | `--hd-composer-track-more-folded` | `48px` |
 | `--hd-composer-track-more-tight` | `24px` |
 | `--hd-composer-track-context` | `32px` |
-| `--hd-composer-track-model` | `160px` |
+| `--hd-composer-track-model` | `176px` |
 | `--hd-composer-track-model-folded` | `48px` |
 | `--hd-composer-track-model-tight` | `24px` |
 | `--hd-composer-track-send` | `32px` |
@@ -1552,6 +1552,10 @@ this layer has no store — so it is handed back rather than dropped. A row
 that stays shown while the tick is up hears about it through
 `onCopiedChange`.
 
+Where the copy is the row's main action rather than a convenience beside
+some text, `caption` gives it words ("Copy link"), drawn as an outline
+button that reads "Copied" for the same moment.
+
 ### `CustomizeTabs`
 
 `packages/ui/src/design/patterns/CustomizeTabs.tsx`
@@ -2390,6 +2394,15 @@ How long a failure toast stays up before it leaves on its own. Long enough
 to be read after a glance away, short enough that it is never still there
 an hour later on another page; the inbox keeps what it said.
 
+### `ACTION_TOAST_MS`
+
+`packages/ui/src/design/patterns/Notices.tsx`
+
+How long a result toast that offers something — **Undo**, **Open** — stays
+when it names no deadline of its own. Sonner's four seconds were gone
+before a person looked up from the row they archived, so an Archive
+looked like it did nothing and its Undo was never seen. It also gets a ×.
+
 ### `showToast`
 
 `packages/ui/src/design/patterns/Notices.tsx`
@@ -2398,7 +2411,8 @@ A result, said as a toast: the same message shape, through the registry's
 Sonner so every toast in the app looks the same.
 
 `persist` marks a failure: it gets a × and stays for `FAILURE_TOAST_MS`;
-with `stay` too it waits for an answer and stays until closed.
+with `stay` too it waits for an answer and stays until closed. A result
+with an action and no `expiresAt` stays for `ACTION_TOAST_MS`.
 Whoever raises one also keeps it in the inbox (`store.keep`), so a failure
 that left unread is still there to read.
 
@@ -2637,7 +2651,9 @@ A pull request's state in a word, toned as the judgement it is: merged is good n
 
 `packages/ui/src/design/patterns/SelectionAction.tsx`
 
-A selection keeps focus while its one action floats above the selected text.
+A selection keeps focus while its actions float above the selected text:
+ask about it in the conversation and, on a change, write a note on it that
+waits with the others until they are sent to the agent.
 
 ### `Dot`
 
@@ -3035,6 +3051,14 @@ place in an order when the list is one (an agent's accounts, used first to
 last), and destructive removal. A move that cannot happen — the first row
 moving up — is drawn and refused rather than missing, so the menu keeps its
 shape from row to row.
+
+### `ROW_STATE_TITLE`
+
+`packages/ui/src/design/patterns/SidebarMenuState.tsx`
+
+What each sidebar state mark means, said on hover. The marks are a dot, a
+spinner or a red dot with no word beside them, so the hover is the only
+place a newcomer learns the colours; a state the person acts on says what to do.
 
 ### `SidebarMenuState`
 

@@ -3,7 +3,8 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { runtimeId, sessionId, sessionKey, type HostMethodName, type Session } from '@harnessdesk/protocol'
 
 import { AppStore } from './store'
-import { dockViews, terminals as terminalsIn } from './workbench'
+import { activeView, dockViews, terminals as terminalsIn } from './workbench'
+import { BLANK, type BrowserView, type PaneId } from './layout'
 import type { TransportEvents } from '../lib/transport'
 
 const RUNTIME = runtimeId('codex')
@@ -457,4 +458,184 @@ it('uses the bound conversation and its runtime for shell restart, and keeps an 
   const opened = request.mock.calls.find(([method]) => method === 'terminal/open')!
   expect(opened[1]).toMatchObject({ cwd: workspace.realPath, expectedFolder: { path: workspace.realPath, identity: 'later' } })
   expect(opened[1]).not.toHaveProperty('sessionId')
+})
+
+/** A blank browser tab to press Run in, and a way to read where that tab is now. */
+const blankBrowser = () => {
+  store.openBrowser()
+  const workbench = store.getSnapshot().workbench
+  const mount = [...dockViews(workbench.right), ...dockViews(workbench.bottom)].find(one => one.view.kind === 'browser')!
+  const view = mount.view as BrowserView
+  const paneId = mount.id as PaneId, tabId = view.active
+  expect(view.tabs.find(tab => tab.id === tabId)?.url).toBe(BLANK)
+  const url = () => {
+    const now = store.getSnapshot().workbench
+    const found = [...dockViews(now.right), ...dockViews(now.bottom)].find(one => one.id === mount.id)!.view as BrowserView
+    return found.tabs.find(tab => tab.id === tabId)?.url
+  }
+  return { paneId, tabId, url }
+}
+const output = (text: string, terminalId = 'fixture-pty') => {
+  const handlers = (store.transport as unknown as { handlers: TransportEvents }).handlers
+  handlers.onNotification({ method: 'terminal/output', params: { terminalId, data: btoa(text) } } as never)
+}
+
+it('runs the project from a blank browser and loads the first local address it prints into that tab', async () => {
+  await store.selectRuntime(RUNTIME)
+  await store.openWorkspace(PROJECT)
+  store.setWindowSize(1280, 800)
+  const tab = blankBrowser()
+  await store.runProjectInBrowser({ cwd: PROJECT, command: 'pnpm dev', paneId: tab.paneId, tabId: tab.tabId })
+  expect(store.transport.request).toHaveBeenCalledWith('terminal/open', expect.objectContaining({ cwd: PROJECT, command: 'pnpm dev' }))
+  // Vite bolds the port, and a chunk can end mid-address: neither is read short.
+  output('  VITE ready\n  Local:   \x1b[36mhttp://localhost:\x1b[1m51')
+  expect(tab.url()).toBe(BLANK)
+  output('73\x1b[22m/\x1b[39m\n')
+  expect(tab.url()).toBe('http://localhost:5173/')
+  // One shot: a second address later is the server's business, not the tab's.
+  output('  Network: http://127.0.0.1:5174/\n')
+  expect(tab.url()).toBe('http://localhost:5173/')
+})
+
+it('catches an address the server prints before the terminal has answered with its id', async () => {
+  await store.selectRuntime(RUNTIME)
+  await store.openWorkspace(PROJECT)
+  store.setWindowSize(1280, 800)
+  const tab = blankBrowser()
+  const request = vi.mocked(store.transport.request)
+  const fallback = request.getMockImplementation()!
+  let answer!: () => void
+  request.mockImplementation(((method: HostMethodName, params: unknown) => method === 'terminal/open'
+    ? new Promise(resolve => { answer = () => resolve({ terminalId: 'quick-pty', runtime: RUNTIME }) })
+    : fallback(method as never, params as never)) as never)
+  const running = store.runProjectInBrowser({ cwd: PROJECT, command: 'pnpm dev', paneId: tab.paneId, tabId: tab.tabId })
+  await vi.waitFor(() => expect(request).toHaveBeenCalledWith('terminal/open', expect.anything()))
+  // A fast server: its address is out before `terminal/open` answers.
+  output('  Local:   http://localhost:4321/\n', 'quick-pty')
+  answer()
+  await running
+  expect(tab.url()).toBe('http://localhost:4321/')
+})
+
+for (const [label, printed] of [
+  ['an address whose host is past an @', '  Local: http://localhost:3000@evil.com\n'],
+  ['a remote address with a local-looking path', '  Local: https://evil.com/localhost:80\n'],
+] as const) {
+  it(`never loads ${label} into the tab`, async () => {
+    await store.selectRuntime(RUNTIME)
+    await store.openWorkspace(PROJECT)
+    store.setWindowSize(1280, 800)
+    const tab = blankBrowser()
+    await store.runProjectInBrowser({ cwd: PROJECT, command: 'pnpm dev', paneId: tab.paneId, tabId: tab.tabId })
+    output(printed)
+    expect(tab.url()).toBe(BLANK)
+  })
+}
+
+it('leaves a tab the person has since taken somewhere else', async () => {
+  await store.selectRuntime(RUNTIME)
+  await store.openWorkspace(PROJECT)
+  store.setWindowSize(1280, 800)
+  const tab = blankBrowser()
+  await store.runProjectInBrowser({ cwd: PROJECT, command: 'pnpm dev', paneId: tab.paneId, tabId: tab.tabId })
+  // The server is slow; meanwhile the person typed an address of their own.
+  store.navigateBrowserTab(tab.paneId, tab.tabId, 'https://example.com/docs')
+  output('  Local: http://localhost:5173/\n')
+  expect(tab.url()).toBe('https://example.com/docs')
+})
+
+const exited = (exitCode: number, terminalId = 'fixture-pty') => {
+  const handlers = (store.transport as unknown as { handlers: TransportEvents }).handlers
+  handlers.onNotification({ method: 'terminal/exited', params: { terminalId, exitCode } } as never)
+}
+
+it('keeps the browser in front while the project it started runs in a terminal tab beside it', async () => {
+  await store.selectRuntime(RUNTIME)
+  await store.openWorkspace(PROJECT)
+  await store.openSession(ID, { runtime: RUNTIME })
+  store.setWindowSize(1280, 800)
+  const tab = blankBrowser()
+  const subject = store.workSubject()!
+  expect(store.getSnapshot().workbench.frameTools[subject]).toMatchObject({ tool: 'browser', open: true })
+  await store.runProjectInBrowser({ cwd: WORKTREE, command: 'npm ci && npm run dev', session: sessionKey(RUNTIME, ID), paneId: tab.paneId, tabId: tab.tabId })
+  const intent = store.getSnapshot().workbench.frameTools[subject]!
+  // The page appears where the person pressed; the terminal waits in its own tab.
+  expect(intent).toMatchObject({ tool: 'browser', open: true })
+  expect(intent.tabs?.map(one => one.mode)).toEqual(expect.arrayContaining(['browser', 'terminal']))
+  expect(intent.selectedTerminal).toBeDefined()
+  output('  Local: http://localhost:5190/\n')
+  expect(tab.url()).toBe('http://localhost:5190/')
+  expect(store.getSnapshot().workbench.frameTools[subject]?.tool).toBe('browser')
+})
+
+it('says in the blank tab when the project stopped before printing an address, with its last line', async () => {
+  await store.selectRuntime(RUNTIME)
+  await store.openWorkspace(PROJECT)
+  await store.openSession(ID, { runtime: RUNTIME })
+  store.setWindowSize(1280, 800)
+  const tab = blankBrowser()
+  await store.runProjectInBrowser({ cwd: WORKTREE, command: 'npm run dev', session: sessionKey(RUNTIME, ID), paneId: tab.paneId, tabId: tab.tabId })
+  output('\r\n> lantern@0.0.1 dev\r\n> vite --port 5190\r\n\r\n\x1b[31msh: vite: command not found\x1b[39m\r\n')
+  exited(127)
+  expect(store.getSnapshot().browserRunFailures.get(tab.tabId)).toEqual({ terminalId: 'fixture-pty', exitCode: 127, line: 'sh: vite: command not found' })
+  expect(tab.url()).toBe(BLANK)
+  // Open terminal brings that terminal's tab to the front.
+  const subject = store.workSubject()!
+  store.showTerminal('fixture-pty')
+  expect(store.getSnapshot().workbench.frameTools[subject]).toMatchObject({ tool: 'terminal', open: true })
+  // The next press starts clean.
+  await store.runProjectInBrowser({ cwd: WORKTREE, command: 'npm run dev', session: sessionKey(RUNTIME, ID), paneId: tab.paneId, tabId: tab.tabId })
+  expect(store.getSnapshot().browserRunFailures.has(tab.tabId)).toBe(false)
+})
+
+for (const [label, run] of [
+  ['a server that stops after printing its address', () => { output('  Local: http://localhost:5190/\n'); exited(1) }],
+  ['a command that ends cleanly', () => { output('built in 2s\n'); exited(0) }],
+  ['a run stopped with Ctrl-C', () => { output('starting\n'); exited(130) }],
+  ['a run stopped by a signal', () => { output('starting\n'); exited(143) }],
+  ['a terminal the person closed', () => { output('starting\n'); store.closeTerminal('fixture-pty'); exited(1) }],
+] as const) {
+  it(`does not call ${label} a failure`, async () => {
+    await store.selectRuntime(RUNTIME)
+    await store.openWorkspace(PROJECT)
+    store.setWindowSize(1280, 800)
+    const tab = blankBrowser()
+    await store.runProjectInBrowser({ cwd: PROJECT, command: 'pnpm dev', paneId: tab.paneId, tabId: tab.tabId })
+    run()
+    expect(store.getSnapshot().browserRunFailures.size).toBe(0)
+  })
+}
+
+it('reads a character split across two output chunks whole', async () => {
+  await store.selectRuntime(RUNTIME)
+  await store.openWorkspace(PROJECT)
+  store.setWindowSize(1280, 800)
+  const tab = blankBrowser()
+  await store.runProjectInBrowser({ cwd: PROJECT, command: 'pnpm dev', paneId: tab.paneId, tabId: tab.tabId })
+  const bytes = new TextEncoder().encode('✗ Cannot find module “vite”\n')
+  const handlers = (store.transport as unknown as { handlers: TransportEvents }).handlers
+  const send = (part: Uint8Array) => handlers.onNotification({ method: 'terminal/output', params: { terminalId: 'fixture-pty', data: btoa(String.fromCharCode(...part)) } } as never)
+  // The cut falls inside the three bytes of ✗.
+  send(bytes.slice(0, 1))
+  send(bytes.slice(1))
+  exited(1)
+  expect(store.getSnapshot().browserRunFailures.get(tab.tabId)?.line).toBe('✗ Cannot find module “vite”')
+})
+
+it('Open terminal brings the terminal forward where no conversation holds the frame', async () => {
+  await store.selectRuntime(RUNTIME)
+  await store.openWorkspace(PROJECT)
+  store.setWindowSize(1280, 800)
+  let next = 0
+  const request = vi.mocked(store.transport.request)
+  const fallback = request.getMockImplementation()!
+  request.mockImplementation(((method: HostMethodName, params: unknown) => method === 'terminal/open'
+    ? Promise.resolve({ terminalId: `pty-${++next}`, runtime: RUNTIME })
+    : fallback(method as never, params as never)) as never)
+  await store.openTerminal({ cwd: PROJECT })
+  await store.openTerminal({ cwd: PROJECT })
+  const active = () => activeView(store.getSnapshot().workbench.bottom)?.view
+  expect(active()).toMatchObject({ terminalId: 'pty-2' })
+  store.showTerminal('pty-1')
+  expect(active()).toMatchObject({ terminalId: 'pty-1' })
 })

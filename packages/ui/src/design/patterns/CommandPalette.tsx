@@ -119,7 +119,7 @@ export const CommandPaletteEmpty = ({ children }: { children: ReactNode }) => (
 
 /** The compact keyboard-hint footer below the result list. */
 export const CommandPaletteFooter = ({ children }: { children: ReactNode }) => (
-  <div className={styles.footer} aria-label="Keyboard hints">{children}</div>
+  <div className={styles.footer} data-slot="command-palette-footer" aria-label="Keyboard hints">{children}</div>
 )
 
 /** A named action and the key that invokes it. */

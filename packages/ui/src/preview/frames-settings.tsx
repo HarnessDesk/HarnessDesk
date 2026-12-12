@@ -3,7 +3,7 @@ import { StoreProvider } from '../state/context'
 import { capabilityListsStore } from './capability-lists-fixture'
 import { useState } from 'react'
 
-import { runtimeId, type AgentEntry, type PhoneLinkState, type PhonePairing } from '@harnessdesk/protocol'
+import { phoneAlertsOf, runtimeId, type AgentEntry, type PhoneLinkState, type PhonePairing, type ScreenState } from '@harnessdesk/protocol'
 
 import { AgentNew } from '../components/AgentNew'
 import { ArchiveSection } from '../components/Archive'
@@ -16,7 +16,7 @@ import { SchemaForm } from '../components/SchemaForm'
 import { SetupDesk } from '../components/SetupDesk'
 import { UsageSection } from '../components/SettingsAgents'
 import { McpSheet } from '../components/McpSheet'
-import { PhoneSettings } from '../components/PhoneSettings'
+import { PhoneSettings, type PairingClock } from '../components/PhoneSettings'
 import { Boundary } from './boundary'
 import { Dial, Frame } from './main'
 import { libraryColumnsFor, LIBRARY } from './harness'
@@ -62,8 +62,8 @@ const SCHEMA_FIXTURE = {
 const PHONE_LINK_FIXTURE = {
   enabled: true, deskName: 'Studio', deskId: 'desk-preview', port: 4455, relay: 'connected',
   devices: [
-    { id: 'd1', name: 'Jane Doe’s phone', tiers: ['read', 'run', 'answer'], createdAt: 1, lastSeenAt: 3, route: 'account' },
-    { id: 'd3', name: 'Jane Doe’s iPad', tiers: ['read'], createdAt: 1, lastSeenAt: 3, route: 'nearby' },
+    { id: 'd1', name: 'Jane Doe’s phone', tiers: ['read', 'run', 'answer'], createdAt: 1, lastSeenAt: 3, route: 'account', alerts: phoneAlertsOf(null) },
+    { id: 'd3', name: 'Jane Doe’s iPad', tiers: ['read'], createdAt: 1, lastSeenAt: 3, route: 'nearby', alerts: phoneAlertsOf('not-linked') },
   ],
   pending: [{ id: 'p1', name: 'Jane Doe’s tablet', deviceId: 'd2', requestedAt: 2 }],
   usedCodes: [],
@@ -72,8 +72,16 @@ const PHONE_LINK_FIXTURE = {
   refusalsMore: 0,
 } as const satisfies PhoneLinkState
 const PHONE_PAIRING_FIXTURE = { id: 'code-preview', url: 'harnessdesk://pair?c=preview-frame', expiresAt: Date.now() + 600_000, addresses: [], away: true } as const satisfies PhonePairing
+/** A clock read eleven minutes after the code was shown: the row says the code expired, as a fact. */
+const PHONE_CLOCK_EXPIRED: PairingClock = { now: () => PHONE_PAIRING_FIXTURE.expiresAt + 60_000, every: () => () => {}, after: () => () => {} }
 /** The same page once the waiting tablet has used the code: the code goes, and the row says why. */
 const PHONE_LINK_CODE_USED = { ...PHONE_LINK_FIXTURE, usedCodes: [PHONE_PAIRING_FIXTURE.id] } as const satisfies PhoneLinkState
+
+/** The apps switch off and on, with phones paired: each phone's Use apps switch sits at the same height in both. */
+const PHONE_APPS_OFF: ScreenState = { enabled: false, available: false, reason: 'off', permissions: { screenRecording: true, accessibility: true }, session: null }
+const PHONE_APPS_ON: ScreenState = { enabled: true, available: true, permissions: { screenRecording: true, accessibility: true }, session: null }
+const PHONE_APPS_ACTIONS = { onEnable: () => {}, onAllowPermission: () => {}, onUseApps: () => {}, onStop: () => {} }
+const PHONE_LINK_PAIRED = { ...PHONE_LINK_FIXTURE, pending: [] } as const satisfies PhoneLinkState
 
 /** A phone that was turned away with no one paired: the notice, with a placeholder name. */
 const PHONE_LINK_REFUSED = {
@@ -134,21 +142,35 @@ export const SettingsFrames = () => {
       <Frame id="settings-phone" title="Settings › Phone">
         <div className="p-4">
           <PhoneSettings state={PHONE_LINK_FIXTURE} pairing={PHONE_PAIRING_FIXTURE} error={null} busy={false}
-            onPair={() => {}} onAllow={() => {}} onDeny={() => {}} onRevoke={() => {}} />
+            onPair={() => {}} onRevoke={() => {}} />
         </div>
       </Frame>
       <Frame id="settings-phone-code-used" title="Settings › Phone — a used code">
         <div className="p-4">
           <PhoneSettings state={PHONE_LINK_CODE_USED} pairing={PHONE_PAIRING_FIXTURE} error={null} busy={false}
-            onPair={() => {}} onAllow={() => {}} onDeny={() => {}} onRevoke={() => {}} />
+            onPair={() => {}} onRevoke={() => {}} />
+        </div>
+      </Frame>
+      <Frame id="settings-phone-code-expired" title="Settings › Phone — an expired code">
+        <div className="p-4">
+          <PhoneSettings state={{ ...PHONE_LINK_FIXTURE, pending: [] }} pairing={PHONE_PAIRING_FIXTURE} error={null} busy={false}
+            onPair={() => {}} onRevoke={() => {}} clock={PHONE_CLOCK_EXPIRED} />
         </div>
       </Frame>
       <Frame id="settings-phone-refused" title="Settings › Phone — a device was refused">
         <div className="p-4">
           <PhoneSettings state={PHONE_LINK_REFUSED} pairing={null} error={null} busy={false}
-            onPair={() => {}} onAllow={() => {}} onDeny={() => {}} onRevoke={() => {}} />
+            onPair={() => {}} onRevoke={() => {}} />
         </div>
       </Frame>
+      {([['off', PHONE_APPS_OFF], ['on', PHONE_APPS_ON]] as const).map(([state, screen]) => (
+        <Frame key={state} id={`settings-phone-apps-${state}`} title={`Settings › Phone — this computer's apps, ${state}`}>
+          <div className="p-4">
+            <PhoneSettings state={PHONE_LINK_PAIRED} pairing={null} error={null} busy={false}
+              onPair={() => {}} onRevoke={() => {}} screen={screen} screenActions={PHONE_APPS_ACTIONS} />
+          </div>
+        </Frame>
+      ))}
       <Frame id="settings-archive" title="Settings › Archive">
         <div className="p-4">
           <ArchiveSection />

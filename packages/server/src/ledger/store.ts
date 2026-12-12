@@ -147,6 +147,10 @@ export class LedgerStore {
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true })
     this.#db = new DatabaseSync(path)
     this.#db.exec('PRAGMA journal_mode = WAL')
+    // A first scan commits once per transcript, thousands of times. Under WAL,
+    // NORMAL syncs at checkpoints rather than on every commit, and a crash can
+    // lose only the last commits — which the file cursors then read again.
+    this.#db.exec('PRAGMA synchronous = NORMAL')
     this.#db.exec(SCHEMA)
     this.#migrate()
     this.#migrateHours()
@@ -341,8 +345,12 @@ export class LedgerStore {
     return { path: row.path, size: row.size, mtime: row.mtime, offset: row.offset, tail }
   }
 
+  #preparedInsertRow: StatementSync | undefined
+  #commitStatements: { readonly dropRows: StatementSync; readonly dropHours: StatementSync; readonly addHour: StatementSync; readonly saveCursor: StatementSync } | undefined
+
+  /** Prepared once: a first scan commits thousands of files, and re-preparing four statements for each was work spent on nothing. */
   #insertRowStatement(): StatementSync {
-    return this.#db.prepare(`
+    return this.#preparedInsertRow ??= this.#db.prepare(`
       INSERT INTO usage (file, day, runtime, model, project, input, output, cacheRead, cacheWrite, reasoning, requests, turns, vendorCost, vendored)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(file, day, runtime, model, project, vendored) DO UPDATE SET
@@ -384,25 +392,28 @@ export class LedgerStore {
 
   /** One file's new rows, folded in atomically with its cursor. */
   commit(cursor: FileCursor, rows: readonly UsageRow[], scannedAt: number, replace: boolean, hours: readonly UsageHourRow[] = []): void {
+    const statements = this.#commitStatements ??= {
+      dropRows: this.#db.prepare('DELETE FROM usage WHERE file = ?'),
+      dropHours: this.#db.prepare('DELETE FROM usage_hours WHERE file = ?'),
+      addHour: this.#db.prepare(`INSERT INTO usage_hours (file, day, hour, runtime, requests, tokens)
+        VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(file, day, hour, runtime) DO UPDATE SET
+        requests = requests + excluded.requests, tokens = tokens + excluded.tokens`),
+      saveCursor: this.#db.prepare(
+        `INSERT INTO files (path, size, mtime, offset, tail, scannedAt) VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(path) DO UPDATE SET size = excluded.size, mtime = excluded.mtime,
+           offset = excluded.offset, tail = excluded.tail, scannedAt = excluded.scannedAt`,
+      ),
+    }
     this.#db.exec('BEGIN IMMEDIATE')
     try {
       if (replace) {
-        this.#db.prepare('DELETE FROM usage WHERE file = ?').run(cursor.path)
-        this.#db.prepare('DELETE FROM usage_hours WHERE file = ?').run(cursor.path)
+        statements.dropRows.run(cursor.path)
+        statements.dropHours.run(cursor.path)
       }
       const add = this.#insertRowStatement()
       for (const row of rows) this.#insertRow(add, row)
-      const addHour = this.#db.prepare(`INSERT INTO usage_hours (file, day, hour, runtime, requests, tokens)
-        VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(file, day, hour, runtime) DO UPDATE SET
-        requests = requests + excluded.requests, tokens = tokens + excluded.tokens`)
-      for (const hour of hours) addHour.run(hour.file, hour.day, hour.hour, hour.runtime, hour.requests, hour.tokens)
-      this.#db
-        .prepare(
-          `INSERT INTO files (path, size, mtime, offset, tail, scannedAt) VALUES (?, ?, ?, ?, ?, ?)
-           ON CONFLICT(path) DO UPDATE SET size = excluded.size, mtime = excluded.mtime,
-             offset = excluded.offset, tail = excluded.tail, scannedAt = excluded.scannedAt`,
-        )
-        .run(cursor.path, cursor.size, cursor.mtime, cursor.offset, JSON.stringify(cursor.tail), scannedAt)
+      for (const hour of hours) statements.addHour.run(hour.file, hour.day, hour.hour, hour.runtime, hour.requests, hour.tokens)
+      statements.saveCursor.run(cursor.path, cursor.size, cursor.mtime, cursor.offset, JSON.stringify(cursor.tail), scannedAt)
       this.#db.exec('COMMIT')
     } catch (error) {
       this.#db.exec('ROLLBACK')

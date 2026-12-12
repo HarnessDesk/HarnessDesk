@@ -794,3 +794,27 @@ test('a new turn announcement outside a read advances an indexed conversation', 
   assert.deepEqual(after.data.map(row => row.id), [older.id, newer.id])
   assert.equal(after.data[0]?.updatedAt, 300)
 })
+
+test('a turn that ends on the desk shows the phone when the conversation last worked', async t => {
+  const root = tempDir('hd-index-turn-end-')
+  const runtime = new FakeRuntime()
+  const host = new Host({ logger: silent, state: new StateStore(join(root, 'state.json')),
+    builtinAgents: join(root, 'agents'), libraryHome: join(root, 'library'), catalogRefreshMs: 0 })
+  t.after(() => host.dispose())
+  host.register(runtime)
+  await host.start()
+  const created = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: root } })
+  const live = runtime.sessions.get(String(created.id))!
+  // The runtime's own record keeps the time it was opened, as Codex's does: start and last activity were one instant.
+  const record = host.registry.get(runtime.info.id, created.id)!
+  record.session = { ...record.session, createdAt: 1_000, updatedAt: 1_000 }
+  await host.call('turn/send', { runtime: runtime.info.id, sessionId: created.id, input: [{ type: 'text', text: 'Say done' }] })
+  const before = Date.now()
+  live.finish('Done')
+  const row = (await host.call('workspace/sessions/list', {})).items.find(one => one.id === `${runtime.info.id}:${created.id}`)
+  assert.ok(row, 'the conversation is listed')
+  assert.ok(row.updatedAt >= before, `last activity ${row.updatedAt} follows the turn's end`)
+  // The index keeps the runtime's own time: a kept transcript's base is checked against it.
+  const indexed = (await host.call('session/index', {})).data.find(one => one.id === created.id)
+  assert.ok(indexed && indexed.updatedAt < before)
+})

@@ -6,11 +6,12 @@ import { test } from 'node:test'
 import { PushPlaintext, SendPushRequest } from '@harnessdesk/contract'
 import { b64u, fromB64u, generatePushKey, openPushJson, randomBytes } from '@harnessdesk/crypto'
 import type { Device } from '@harnessdesk/phone-link'
-import type { AgentEvent, HarnessDeskAccountStatus, LeadInbox, LeadInboxItem, WireNotification } from '@harnessdesk/protocol'
+import { PHONE_ALERTS_SAID, phoneAlertsOf, type AgentEvent, type Approval, type HarnessDeskAccountStatus, type LeadInbox, type LeadInboxItem, type WireNotification } from '@harnessdesk/protocol'
 import type { PhonePushStatus, SealedPhonePush } from '../src/harnessdesk-account.js'
 import { Logger } from '../src/log.js'
+import { phoneApprovalId } from '../src/phone-thread.js'
 import { startPhoneLink, type PhoneLinkControl, type PhoneRelayAccount } from '../src/phone-link.js'
-import { PhonePushSender, PUSH_BODY_CHARS, PUSH_TITLE_CHARS, pushCollapse } from '../src/phone-push.js'
+import { phoneReach, PhonePushSender, PUSH_BODY_CHARS, PUSH_TITLE_CHARS, pushBody, pushCollapse } from '../src/phone-push.js'
 
 const device = (name: string, extra: Partial<Device> = {}): Device => ({
   id: b64u(randomBytes(16)), pub: b64u(randomBytes(32)), name, tiers: ['read', 'run', 'answer'], pushKey: b64u(generatePushKey()), kid: 1,
@@ -46,12 +47,13 @@ class FakeAccount {
   }
 }
 
-const rig = (devices: Device[], linked: Device[], options: { reachable?: boolean } = {}) => {
+const rig = (devices: Device[], linked: Device[], options: { reachable?: boolean; approvalRisk?: (runtime: string, session: string, approval: Approval) => 'low' | 'high' } = {}) => {
   const account = new FakeAccount(signedIn(linked, options.reachable ?? true))
   let inbox = inboxOf()
   const logs: string[] = []
   const sender = new PhonePushSender({
     account, devices: () => devices, inbox: async () => inbox, leadName: async () => 'Dex', log: message => { logs.push(message) }, delayMs: 1,
+    ...(options.approvalRisk ? { approvalRisk: options.approvalRisk } : {}),
   })
   const round = async (next: LeadInbox) => {
     inbox = next
@@ -66,9 +68,31 @@ const open = async (target: Device, push: SealedPhonePush) => {
   const opened = PushPlaintext.parse(await openPushJson(fromB64u(target.pushKey), push.deviceId, { kid: push.kid, nonce: push.nonce, ciphertext: push.ciphertext }))
   assert.match(opened.id, /^[A-Za-z0-9_-]{22}$/)
   assert.ok(Number.isInteger(opened.ts) && opened.ts > 0)
-  const { id: _id, ts: _ts, ...rest } = opened
+  // The count of what waits rides on every push; the test for it reads it with `waitingOf`.
+  const { id: _id, ts: _ts, waiting: _waiting, ...rest } = opened
   return rest
 }
+const waitingOf = async (target: Device, push: SealedPhonePush) =>
+  PushPlaintext.parse(await openPushJson(fromB64u(target.pushKey), push.deviceId, { kid: push.kid, nonce: push.nonce, ciphertext: push.ciphertext })).waiting
+
+// Blind review, round 28: an approval waiting did not badge the phone's icon. A closed app cannot count for itself,
+// so the push carries how many things wait on the person as it is sent.
+test('each push carries how many things wait on the person now, for the app icon, and an older phone can ignore it', async () => {
+  const linked = device('Linked phone')
+  const { account, round, sender } = rig([linked], [linked])
+  await round(inboxOf(waiting('team:g1', 'team', 'Ship the release')))
+  await round(inboxOf(waiting('team:g1', 'team', 'Ship the release'), waiting('chat:codex:s1', 'chat', 'Fix the login page', { target: 'codex:s1' }),
+    { id: 'notice:n1', kind: 'notice', title: 'A notice', at: 1, needsYou: false }))
+  assert.equal(account.sent.length, 1)
+  assert.equal(await waitingOf(linked, account.sent[0]!.push), 2, 'the one already waiting and the new one; a notice is not counted')
+  await round(inboxOf(waiting('team:g1', 'team', 'Ship the release'), waiting('chat:codex:s1', 'chat', 'Fix the login page', { target: 'codex:s1' }), waiting('ask:q1', 'ask', 'Which colour?')))
+  assert.equal(await waitingOf(linked, account.sent[1]!.push), 3)
+  // The field is optional in the contract, and a body without it (an older desk's) is still a push.
+  assert.equal(pushBody('chat:codex:s1', 'Title', 'Line', 5)!.waiting, undefined)
+  assert.equal(pushBody('chat:codex:s1', 'Title', 'Line', 5, 123456)!.waiting, 9999)
+  assert.equal(PushPlaintext.safeParse({ v: 1, id: 'a', ts: 1, kind: 'needs-you', title: 't', body: 'b', waiting: -1 }).success, false)
+  sender.dispose()
+})
 
 test('a newly waiting item sends one sealed push to each phone the account linked, and only to those', async () => {
   const linked = device('Linked phone')
@@ -291,4 +315,261 @@ test('the phone link pushes through the account when the Inbox changes', async (
     await running.close()
     await rm(home, { recursive: true, force: true })
   }
+})
+
+// Blind review, round 28: the phone promised "hear when something waits on you" where no notification could arrive.
+test('the sender says whether a push can reach a phone, by the facts it sends by, and the first reason it cannot', async () => {
+  const linked = device('Linked phone'), nearby = device('Nearby only'), keyless = device('No push key', { pushKey: '' })
+  const { account, sender } = rig([linked, nearby, keyless], [linked, keyless])
+  // The account says nothing of the phone's push registration, so without the phone's own word this is not a yes.
+  assert.equal(await sender.reach(linked.id), 'unconfirmed')
+  assert.equal(await sender.reach(linked.id, { notifications: 'allowed', registered: true }), null)
+  assert.equal(await sender.reach(nearby.id), 'not-linked', 'paired on this network, not signed in to the account')
+  assert.equal(await sender.reach(keyless.id), 'no-push-key')
+  assert.equal(await sender.reach('nobody'), 'not-linked', 'a phone this desk does not hold')
+  account.snapshot = signedIn([linked], false)
+  assert.equal(await sender.reach(linked.id), 'not-reachable')
+  account.snapshot = { status: 'signedOut', desk: { name: 'Test desk', reachable: true }, phones: [] }
+  assert.equal(await sender.reach(linked.id), 'no-account')
+  sender.dispose()
+})
+
+// Account-mode check, 2026-12-11: the help named Settings › Account, which has no such switch.
+test('the help for Reachable from your phone names the page the switch is on', () => {
+  assert.match(PHONE_ALERTS_SAID['not-reachable'], /Reachable from your phone in Settings › Mobile/)
+  for (const said of Object.values(PHONE_ALERTS_SAID)) assert.doesNotMatch(said, /Settings › Account/)
+})
+
+// Account-mode check, 2026-12-11: the desk said "can notify this phone … open or closed" for a phone that had never
+// allowed notifications, so no push could ever reach it. A yes now needs the phone's own word.
+test('whether a phone can be alerted while closed rests on what the phone said of itself, after the desk\'s own facts', async () => {
+  const linked = device('Linked phone')
+  const status = signedIn([linked])
+  assert.equal(phoneReach(status, [linked], linked.id), 'unconfirmed', 'an older phone that reports nothing')
+  assert.equal(phoneReach(status, [linked], linked.id, {}), 'unconfirmed')
+  assert.equal(phoneReach(status, [linked], linked.id, { notifications: 'denied', registered: false }), 'not-allowed')
+  assert.equal(phoneReach(status, [linked], linked.id, { notifications: 'notAsked' }), 'not-allowed')
+  assert.equal(phoneReach(status, [linked], linked.id, { notifications: 'allowed', registered: false }), 'not-registered')
+  assert.equal(phoneReach(status, [linked], linked.id, { registered: false }), 'not-registered')
+  assert.equal(phoneReach(status, [linked], linked.id, { notifications: 'allowed' }), 'unconfirmed', 'allowed, registration not said')
+  assert.equal(phoneReach(status, [linked], linked.id, { notifications: 'allowed', registered: true }), null)
+  // The desk's own facts come first: a phone that did everything still cannot be reached through an account that is not there.
+  const ready = { notifications: 'allowed', registered: true } as const
+  assert.equal(phoneReach(null, [linked], linked.id, ready), 'no-account')
+  assert.equal(phoneReach({ status: 'signedOut', desk: { name: 'Test desk', reachable: true }, phones: [] }, [linked], linked.id, ready), 'no-account')
+  assert.equal(phoneReach(signedIn([linked], false), [linked], linked.id, ready), 'not-reachable')
+  assert.equal(phoneReach(signedIn([]), [linked], linked.id, ready), 'not-linked')
+})
+
+test('each reason has its own sentence, and none but a confirmed yes promises a notification with the app closed', () => {
+  assert.deepEqual(phoneAlertsOf(null), { whileClosed: true, said: PHONE_ALERTS_SAID.yes })
+  const unconfirmed = phoneAlertsOf('unconfirmed')
+  assert.deepEqual([unconfirmed.whileClosed, unconfirmed.unconfirmed, unconfirmed.reason], [true, true, undefined])
+  assert.doesNotMatch(unconfirmed.said, /can notify/)
+  assert.match(unconfirmed.said, /arrives only if notifications are allowed/)
+  const said = new Set(Object.values(PHONE_ALERTS_SAID))
+  assert.equal(said.size, Object.keys(PHONE_ALERTS_SAID).length, 'one sentence per answer')
+  assert.match(phoneAlertsOf('not-allowed').said, /allow notifications for the app on this phone/)
+  assert.match(phoneAlertsOf('not-registered').said, /has not registered for notifications with your account/)
+})
+
+test('the phone link answers a phone by its own report, keeps the report for that phone\'s row, and forgets it when the phone goes', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'hd-phone-alerts-'))
+  const linked = device('Linked phone')
+  const nearby = device('Nearby only')
+  await mkdir(join(home, 'phone-link'), { recursive: true })
+  await writeFile(join(home, 'phone-link', 'phone-devices.json'), JSON.stringify({ v: 1, devices: [linked, nearby], revoked: {} }))
+  let status = signedIn([linked])
+  let follow: (next: HarnessDeskAccountStatus) => void = () => {}
+  const account: PhoneRelayAccount = {
+    status: async () => status, onChange: listener => { follow = listener; return () => {} },
+    relayAccess: async () => { throw new Error('no relay in this test') },
+    createPhoneInvite: async () => { throw new Error('no invites in this test') },
+    unlinkPhone: async () => status,
+    sendPush: async () => 'sent',
+  }
+  const host = {
+    call: async () => ({}),
+    addBroadcaster: () => () => {},
+    attachPhoneLink: (_control: PhoneLinkControl) => {},
+  }
+  const running = await startPhoneLink(host as never, new Logger('test', { console: false }), { home, host: '127.0.0.1', name: 'Test desk', account })
+  try {
+    await new Promise(resolve => setTimeout(resolve, 20))
+    const row = (id: string) => running.control.state().devices.find(one => one.id === id)!.alerts
+    let changes = 0
+    const off = running.control.onChange(() => { changes++ })
+    assert.deepEqual(row(linked.id), phoneAlertsOf('unconfirmed'), 'nothing heard from the phone yet')
+    assert.deepEqual(row(nearby.id), phoneAlertsOf('not-linked'))
+    assert.deepEqual(await running.control.alerts(linked.id, { notifications: 'notAsked', registered: false }), phoneAlertsOf('not-allowed'))
+    assert.deepEqual(row(linked.id), phoneAlertsOf('not-allowed'), 'the row says what the phone was told')
+    assert.ok(changes >= 1, 'the window hears that the row moved')
+    assert.deepEqual(await running.control.alerts(linked.id, { notifications: 'allowed', registered: false }), phoneAlertsOf('not-registered'))
+    assert.deepEqual(await running.control.alerts(linked.id, { notifications: 'allowed', registered: true }), phoneAlertsOf(null))
+    assert.deepEqual(row(linked.id), phoneAlertsOf(null))
+    // The account moves: the row follows without the phone asking again.
+    status = signedIn([linked], false)
+    follow(status)
+    assert.deepEqual(row(linked.id), phoneAlertsOf('not-reachable'))
+    status = signedIn([linked])
+    follow(status)
+    // An older phone asks with nothing to say: what it said before no longer stands.
+    assert.deepEqual(await running.control.alerts(linked.id), phoneAlertsOf('unconfirmed'))
+    await running.control.alerts(linked.id, { notifications: 'denied' })
+    await running.control.revoke(linked.id)
+    assert.equal(running.control.state().devices.some(one => one.id === linked.id), false)
+    off()
+  } finally {
+    await running.close()
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+// Account-mode check, 2026-12-11: a phone signed out of its account kept "Alerts reach it with its app closed." on
+// both sides (signing out withdraws its push registration), and a phone paired on the same network that then signed in
+// kept being called "not signed in".
+test('a phone that says it is signed out is not linked whatever the account lists, and a signed-in one it does not link is told to pair again', () => {
+  const linked = device('Linked phone'), nearby = device('Nearby only')
+  const status = signedIn([linked])
+  const ready = { notifications: 'allowed', registered: true } as const
+  assert.equal(phoneReach(status, [linked, nearby], linked.id, { ...ready, account: 'signedIn' }), null)
+  assert.equal(phoneReach(status, [linked, nearby], linked.id, { notifications: 'allowed', registered: false, account: 'signedOut' }), 'not-linked')
+  assert.equal(phoneReach(status, [linked, nearby], nearby.id, { ...ready, account: 'signedIn' }), 'signed-in-not-linked')
+  assert.equal(phoneReach(status, [linked, nearby], nearby.id, { ...ready, account: 'signedOut' }), 'not-linked')
+  assert.equal(phoneReach(status, [linked, nearby], nearby.id, ready), 'not-linked', 'a phone that does not say keeps today\'s answer')
+  assert.match(phoneAlertsOf('signed-in-not-linked').said, /show a new code in Settings › Mobile on the computer/)
+})
+
+test('the phone link reads the account again for a phone it does not list yet, and tells the phones when their answers move', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'hd-phone-alerts-'))
+  const fresh = device('Just linked')
+  await mkdir(join(home, 'phone-link'), { recursive: true })
+  await writeFile(join(home, 'phone-link', 'phone-devices.json'), JSON.stringify({ v: 1, devices: [fresh], revoked: {} }))
+  // The account was last read before the phone redeemed its code's invite.
+  let status = signedIn([])
+  let follow: (next: HarnessDeskAccountStatus) => void = () => {}
+  let reads = 0
+  const account: PhoneRelayAccount = {
+    status: async () => status, onChange: listener => { follow = listener; return () => {} },
+    relayAccess: async () => { throw new Error('no relay in this test') },
+    createPhoneInvite: async () => { throw new Error('no invites in this test') },
+    unlinkPhone: async () => status,
+    sendPush: async () => 'sent',
+    refreshPhones: async () => { reads++; status = signedIn([fresh]); follow(status); return status },
+  }
+  const host = { call: async () => ({}), addBroadcaster: () => () => {}, attachPhoneLink: (_control: PhoneLinkControl) => {} }
+  const running = await startPhoneLink(host as never, new Logger('test', { console: false }), { home, host: '127.0.0.1', name: 'Test desk', account })
+  const told: unknown[] = []
+  const publish = running.service.publish.bind(running.service)
+  running.service.publish = (topic: string, data: unknown) => { if (topic === 'alerts') told.push(data); publish(topic, data) }
+  try {
+    await new Promise(resolve => setTimeout(resolve, 20))
+    const ready = { notifications: 'allowed', registered: true, account: 'signedIn' } as const
+    // The account was last read without it: it is read again before the phone is answered.
+    assert.deepEqual(await running.control.alerts(fresh.id, ready), phoneAlertsOf(null))
+    assert.equal(reads, 1, 'the account is read again at once')
+    assert.deepEqual(running.control.state().devices[0]!.alerts, phoneAlertsOf(null), 'the window follows the account')
+    assert.deepEqual(told, [{ v: 1 }], 'the phone is told its answer moved, with no answer in the event')
+    assert.deepEqual(await running.control.alerts(fresh.id, ready), phoneAlertsOf(null))
+    assert.equal(reads, 1, 'a listed phone does not have the account read again')
+    // The phone signs out of its account: the answer moves, and the phones hear it.
+    assert.deepEqual(await running.control.alerts(fresh.id, { notifications: 'allowed', registered: false, account: 'signedOut' }), phoneAlertsOf('not-linked'))
+    assert.equal(told.length, 2)
+    // Reachable off on the computer moves every phone's answer too.
+    status = signedIn([fresh], false)
+    follow(status)
+    assert.equal(told.length, 3)
+    assert.equal(reads, 1, 'a signed-out phone, or Reachable off, never has the account read for it')
+    // A phone the account still does not list after the read is told to pair again, and the account is not read
+    // for it on every ask.
+    status = signedIn([])
+    follow(status)
+    const unlisted: PhoneRelayAccount['refreshPhones'] = async () => { reads++; return status }
+    account.refreshPhones = unlisted
+    assert.deepEqual(await running.control.alerts(fresh.id, ready), phoneAlertsOf('signed-in-not-linked'))
+    assert.deepEqual(await running.control.alerts(fresh.id, ready), phoneAlertsOf('signed-in-not-linked'))
+    assert.equal(reads, 1, 'read again at most once in a few seconds for one phone')
+  } finally {
+    await running.close()
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+// The notification answers a plain request where it is: the push names the request by its card's id on the phone and
+// says how careful an answer must be, inside the sealed body only.
+test('a push about a session\'s request names its card and its risk, sealed; a push with no request carries neither', async () => {
+  const linked = device('Linked phone')
+  const risks = new Map([['low-1', 'low' as const], ['high-1', 'high' as const]])
+  const { account, round, sender } = rig([linked], [linked], { approvalRisk: (_runtime, _session, approval) => risks.get(String(approval.id)) ?? 'high' })
+  await round(inboxOf())
+  const ask = (id: string, sessionId: string, cmd: string) => ({
+    type: 'approval/requested', approval: { type: 'command', id, sessionId, requestedAt: 1, command: cmd, cwd: '/tmp/project', actions: [], options: [] },
+  }) as unknown as AgentEvent
+  sender.noteEvent('codex', ask('low-1', 's1', 'pnpm test'))
+  sender.noteEvent('codex', ask('high-1', 's2', 'rm -rf build'))
+  await round(inboxOf(
+    waiting('chat:codex:s1', 'chat', 'Fix the login page', { target: 'codex:s1' }),
+    waiting('chat:codex:s2', 'chat', 'Clean the build', { target: 'codex:s2' }),
+    waiting('team:g1', 'team', 'Ship the release'),
+  ))
+  const bodies = await Promise.all(account.sent.map(one => open(linked, one.push)))
+  const of = (deep: string) => bodies.find(body => body.deep === deep)!
+  assert.deepEqual([of('chat:codex:s1').card, of('chat:codex:s1').risk], [phoneApprovalId('low-1'), 'low'])
+  assert.deepEqual([of('chat:codex:s2').card, of('chat:codex:s2').risk], [phoneApprovalId('high-1'), 'high'])
+  assert.equal('card' in of('team:g1') || 'risk' in of('team:g1'), false, 'a Team waiting names no request')
+  // Nothing new in the clear: the account is handed the same sealed shape as before.
+  for (const one of account.sent) assert.deepEqual(Object.keys(one.push).sort(), ['ciphertext', 'collapse', 'deviceId', 'kid', 'nonce', 'priority'])
+  sender.dispose()
+})
+
+// An answer given on a notification is checked by the desk against the request that notification was about.
+test('a push about a request is remembered by its id until the request is answered or its session ends', async () => {
+  const linked = device('Linked phone')
+  const { account, round, sender } = rig([linked], [linked], { approvalRisk: () => 'low' })
+  await round(inboxOf())
+  const ask = (id: string, sessionId: string) => ({
+    type: 'approval/requested', approval: { type: 'command', id, sessionId, requestedAt: 1, command: 'git status', cwd: '/tmp/project', actions: [], options: [] },
+  }) as unknown as AgentEvent
+  sender.noteEvent('codex', ask('a1', 's1'))
+  sender.noteEvent('codex', ask('b1', 's2'))
+  await round(inboxOf(
+    waiting('chat:codex:s1', 'chat', 'Fix the login page', { target: 'codex:s1' }),
+    waiting('chat:codex:s2', 'chat', 'Clean the build', { target: 'codex:s2' }),
+    waiting('team:g1', 'team', 'Ship the release'),
+  ))
+  const bodies = await Promise.all(account.sent.map(async one => PushPlaintext.parse(await openPushJson(fromB64u(linked.pushKey), one.push.deviceId,
+    { kid: one.push.kid, nonce: one.push.nonce, ciphertext: one.push.ciphertext }))))
+  const of = (deep: string) => bodies.find(body => body.deep === deep)!
+  assert.deepEqual(sender.noticeRequest(of('chat:codex:s1').id), { runtime: 'codex', sessionId: 's1', approvalId: 'a1' })
+  assert.deepEqual(sender.noticeRequest(of('chat:codex:s2').id), { runtime: 'codex', sessionId: 's2', approvalId: 'b1' })
+  assert.equal(sender.noticeRequest(of('team:g1').id), null, 'a push that names no request answers none')
+  assert.equal(sender.noticeRequest('unknown'), null)
+  sender.noteEvent('codex', { type: 'approval/resolved', sessionId: 's1', approvalId: 'a1', resolution: { outcome: 'timedOut' } } as unknown as AgentEvent)
+  assert.equal(sender.noticeRequest(of('chat:codex:s1').id), null, 'answered: forgotten')
+  sender.noteEvent('codex', { type: 'session/closed', sessionId: 's2' } as unknown as AgentEvent)
+  assert.equal(sender.noticeRequest(of('chat:codex:s2').id), null, 'session ended: forgotten')
+  sender.dispose()
+})
+
+test('without a risk reading every request is high, and a chat with no open request names none', async () => {
+  const linked = device('Linked phone')
+  const { account, round, sender } = rig([linked], [linked])
+  await round(inboxOf())
+  sender.noteEvent('codex', { type: 'approval/requested', approval: { type: 'command', id: 'a1', sessionId: 's1', requestedAt: 1, command: 'pnpm test', cwd: '/tmp', actions: [], options: [] } } as unknown as AgentEvent)
+  await round(inboxOf(waiting('chat:codex:s1', 'chat', 'Fix it', { target: 'codex:s1' }), waiting('chat:codex:s9', 'chat', 'Other', { target: 'codex:s9' })))
+  const bodies = await Promise.all(account.sent.map(one => open(linked, one.push)))
+  assert.equal(bodies.find(body => body.deep === 'chat:codex:s1')!.risk, 'high')
+  const none = bodies.find(body => body.deep === 'chat:codex:s9')!
+  assert.equal(none.card, undefined)
+  assert.equal(none.risk, undefined)
+  sender.dispose()
+})
+
+test('the push body keeps its older shape: no risk decodes, and only low or high is a risk', () => {
+  const old = { v: 1, id: 'a', ts: 1, kind: 'needs-you', title: 't', body: 'b', card: 'c1', deep: 'chat:codex:s1' }
+  assert.equal(PushPlaintext.safeParse(old).success, true)
+  assert.equal(PushPlaintext.safeParse({ ...old, risk: 'low' }).success, true)
+  assert.equal(PushPlaintext.safeParse({ ...old, risk: 'medium' }).success, false)
+  assert.equal(pushBody('chat:codex:s1', 'T', 'L', 5)!.risk, undefined)
+  assert.deepEqual(pushBody('chat:codex:s1', 'T', 'L', 5, 1, { card: 'c1', risk: 'low' })!.risk, 'low')
 })

@@ -26,10 +26,10 @@ const controlsModule = async (): Promise<any> => {
   assert.equal(typeof module.LeadControls, 'function', 'host-owned LeadControls must exist')
   return module
 }
-const rig = async (over: { configured?: boolean; manage?: boolean; service?: Record<string, any>; controls?: Record<string, any> } = {}) => {
+const rig = async (over: { configured?: boolean; manage?: boolean; service?: Record<string, any>; controls?: Record<string, any>; clock?: () => number } = {}) => {
   const records: LeadJournalRecord[] = [], notifications: WireNotification[] = [], sends: unknown[] = [], answers: unknown[] = []
   const storage = { async read() { return records }, async append(record: LeadJournalRecord) { records.push(record) } }
-  const journal = await createLeadJournal(storage)
+  const journal = await createLeadJournal(storage, {}, over.clock)
   await journal.setPolicy(over.manage ? { ...policy, mode: 'manage' } : policy)
   await journal.updateBudget({ version: 1, type: 'initialize', now: 100, logicalGoalId: 'logical', caps: contract.caps, freshnessMs: 1000 })
   let configured = over.configured ?? false
@@ -240,7 +240,7 @@ test('stale, changed-digest and double clicks cannot change a plan gate', async 
 })
 
 test('resume reports plan-pending, stale and no-wait reasons without changing state', async () => {
-  const s = await rig()
+  const s = await rig({ configured: true })
   await assert.rejects(s.call('lead/resume', { expectedRevision: s.journal.state.seq }), code('lead-no-person-wait'))
   await s.journal.setManagementPhase('waiting-for-user', 'lead-request-failed')
   await assert.rejects(s.call('lead/resume', { expectedRevision: 0 }), code('lead-revision-stale'))
@@ -735,6 +735,113 @@ test('server projects each wayOut, typed wait reason and exact 24-hour consent e
   await r.journal.setManagementPhase('waiting-for-user', 'lead-result-awaiting-person')
   assert.equal((await r.controls.readThread()).wayOut, null)
 })
+// The owner's desk could not decrypt the stored key: every message failed in a third of a second, the phone said only
+// "couldn't send", and Resume repeated it. A key the desk cannot use is now said where the person acts, by name.
+test('a key this build cannot read refuses a send and a Resume at once, by name, and leaves the window readable', async () => {
+  const s = await rig({ configured: true, service: { async status() { return { configured: true, protection: 'synthetic cipher', readable: false } } } })
+  await assert.rejects(s.controls.send({ idempotencyKey: 'unreadable', text: 'Inspect this private request' }), code('lead-key-unreadable'))
+  assert.equal(s.sends.length, 0); assert.equal(s.journal.state.messages.length, 0, 'nothing is appended for a request that cannot be made')
+  const thread = await s.controls.readThread()
+  assert.deepEqual(thread.settings.key, { configured: true, protection: 'encrypted', unreadable: true })
+  // A wait an earlier build left offers Resume; pressing it comes back with the reason, and nothing changes.
+  await s.journal.setManagementPhase('waiting-for-user', 'lead-request-failed')
+  const before = s.journal.state.seq
+  await assert.rejects(s.controls.resume({ expectedRevision: before }), code('lead-key-unreadable'))
+  assert.equal(s.journal.state.seq, before); assert.equal(s.journal.state.managementReason, 'lead-request-failed'); assert.equal(s.sends.length, 0)
+  // A readable key says nothing extra, and a missing one is the refusal it always was.
+  const readable = await rig({ configured: true })
+  assert.deepEqual((await readable.controls.readThread()).settings.key, { configured: true, protection: 'encrypted' })
+  const missing = await rig()
+  await missing.journal.setManagementPhase('waiting-for-user', 'lead-request-failed')
+  await assert.rejects(missing.controls.resume({ expectedRevision: missing.journal.state.seq }), code('lead-key-missing'))
+})
+
+// A locked keychain after sleep makes one decrypt throw. That is not a key to enter again: the person unlocks and retries.
+test('a keychain that did not release the key refuses a send and a Resume by that name, records nothing, and works once it does', async () => {
+  let locked = true, attempts = 0
+  const s = await rig({ configured: true, service: { async status(_provider: string, attempt = false) { if (attempt && locked) attempts++; return { configured: true, protection: 'synthetic cipher', ...(locked ? { locked: true } : {}) } } } })
+  await assert.rejects(s.controls.send({ idempotencyKey: 'locked', text: 'Inspect' }), code('lead-key-locked'))
+  assert.equal(s.sends.length, 0); assert.equal(s.journal.state.messages.length, 0)
+  assert.equal(attempts, 1, 'the send is one of the person\'s tries')
+  assert.equal((await s.controls.readThread()).settings.key.unreadable, undefined, 'the key is not called unreadable')
+  await s.journal.setManagementPhase('waiting-for-user', 'lead-request-key-locked')
+  const wait = await s.controls.readThread()
+  assert.equal(wait.wayOut, 'resume', 'trying again can work')
+  assert.deepEqual(wait.failure, { reason: 'lead-request-key-locked', cause: 'auth', detail: "The computer's keychain did not release the model key, so nothing was sent. Unlock the computer and try again." })
+  const before = s.journal.state.seq
+  await assert.rejects(s.controls.resume({ expectedRevision: before }), code('lead-key-locked'))
+  assert.equal(s.journal.state.seq, before); assert.equal(attempts, 2); assert.equal(s.sends.length, 0)
+  // Reads are not tries.
+  await s.controls.readThread(); assert.equal(attempts, 2)
+  // Unlocked: the same Resume goes through, with nothing entered again.
+  locked = false
+  await s.controls.resume({ expectedRevision: s.journal.state.seq }); await s.controls.idle()
+  assert.equal(s.sends.length, 1)
+  // A window whose scan met the locked keychain says so too, never that key storage is unavailable.
+  const scan = await rig({ configured: true, service: { assertPublic: async () => { throw Object.assign(new Error('x'), { wireCode: 'lead-key-locked' }) } } })
+  await assert.rejects(scan.controls.readThread(), code('lead-key-locked'))
+  // A Lead that could not start for it waits under that cause, and may be resumed.
+  const start = await rig({ configured: true, service: { async send() { throw Object.assign(new Error('lead-key-locked'), { wireCode: 'lead-key-locked' }) } } })
+  await start.controls.send({ idempotencyKey: 'start', text: 'Inspect' }); await start.controls.idle()
+  const parked = await start.controls.readThread()
+  assert.equal(parked.waitReason, 'lead-request-key-locked'); assert.equal(parked.wayOut, 'resume'); assert.equal(parked.failure?.fix, undefined)
+})
+
+test('a Lead that cannot start for want of a key waits under that cause, with the key as the fix and no Resume', async () => {
+  for (const [wireCode, reason, words] of [
+    ['lead-key-unreadable', 'lead-request-key-unreadable', "This computer can't read the saved model key, so nothing was sent. Enter it again in Settings › Lead."],
+    ['lead-key-missing', 'lead-request-key-missing', 'Dex has no model key, so nothing was sent. Add a model key in Settings › Lead.'],
+  ] as const) {
+    const logged: unknown[] = []
+    const s = await rig({ configured: true, service: { async send() { throw Object.assign(new Error(wireCode), { wireCode }) } },
+      controls: { onFailure: (stage: string, failure: { wireCode?: string }) => logged.push([stage, failure.wireCode]) } })
+    await s.controls.send({ idempotencyKey: wireCode, text: 'Inspect' }); await s.controls.idle()
+    const wait = await s.controls.readThread()
+    assert.equal(wait.waitReason, reason); assert.equal(wait.wayOut, null, 'Resume would only fail the same way')
+    assert.deepEqual(wait.failure, { reason, detail: words, cause: 'auth', fix: 'model-key' })
+    assert.equal(wait.stage, 'you-blocked')
+    assert.deepEqual(logged, [['request', wireCode]], 'one log line, by code')
+    await assert.rejects(s.controls.resume({ expectedRevision: s.journal.state.seq }), code('lead-no-person-wait'))
+  }
+  // Any other start failure is the generic failed request it was, and may be resumed.
+  const other = await rig({ configured: true, service: { async send() { throw new Error('lead-child-startup-failed') } } })
+  await other.controls.send({ idempotencyKey: 'other', text: 'Inspect' }); await other.controls.idle()
+  const wait = await other.controls.readThread()
+  assert.equal(wait.waitReason, 'lead-request-failed'); assert.equal(wait.wayOut, 'resume'); assert.equal(wait.failure?.fix, undefined)
+})
+
+test('every named cause reaches the window as a failure with its sentence; only a key problem withholds Resume', async () => {
+  for (const [reason, resume] of [
+    ['lead-request-key-missing', false], ['lead-request-key-unreadable', false], ['lead-request-key-refused', false],
+    ['lead-request-key-locked', true], ['lead-request-rejected', true], ['lead-request-too-long', true], ['lead-request-provider-error', true],
+    ['lead-request-unreachable', true], ['lead-request-timed-out', true], ['lead-request-rate-limited', true], ['lead-request-uncertain', true],
+  ] as const) {
+    const s = await rig({ configured: true })
+    await s.journal.setManagementPhase('waiting-for-user', reason)
+    const wait = await s.controls.readThread()
+    assert.equal(wait.waitReason, reason); assert.equal(wait.wayOut, resume ? 'resume' : null, reason)
+    assert.equal(wait.failure?.reason, reason); assert.ok(wait.failure!.detail.length > 20 && !wait.failure!.detail.includes('{label}'), reason)
+    assert.equal(wait.failure?.fix, resume ? undefined : 'model-key', reason)
+    assert.doesNotMatch(wait.failure!.detail, /was interrupted\. Sending/, `${reason} says its own cause`)
+    // The journal keeps the reason across a restart.
+    assert.equal((await createLeadJournal(s.storage)).state.managementReason, reason)
+  }
+})
+
+test('a rate limit given up on carries the wait the model service asked for to the person', async () => {
+  const s = await rig({ configured: true, controls: { readRateLimit: () => ({ retryAt: 600_100, waitMs: 600_000 }) } })
+  await s.journal.setManagementPhase('waiting-for-user', 'lead-request-rate-limited')
+  const wait = await s.controls.readThread()
+  assert.deepEqual(wait.failure, { reason: 'lead-request-rate-limited', cause: 'rate-limit', retryAt: 600_100,
+    detail: 'The model service is limiting requests and asked for a wait of about 10 minutes, so Dex stopped and nothing was spent. Try again after that.' })
+  assert.equal(wait.wayOut, 'resume')
+  // Without a stated wait the sentence still says what happened and what to do.
+  const plain = await rig({ configured: true })
+  await plain.journal.setManagementPhase('waiting-for-user', 'lead-request-rate-limited')
+  assert.deepEqual((await plain.controls.readThread()).failure, { reason: 'lead-request-rate-limited', cause: 'rate-limit',
+    detail: 'The model service is limiting requests, and Dex stopped retrying, so nothing was spent. Try again in a few minutes.' })
+})
+
 test('a goal that stalled with nothing started projects its own wait reason and offers Resume', async () => {
   const s = await rig({ configured: true })
   await s.journal.offerCard(plan); await s.controls.decide(planClick); await s.controls.idle()
@@ -794,7 +901,7 @@ test('a stopped budget refuses send with its own code', async () => {
   await assert.rejects(s.controls.send({ idempotencyKey: 'budget', text: 'Inspect' }), code('lead-budget-stopped'))
 })
 test('restart between admission and reply projects resume for the unanswered user message', async () => {
-  const s = await rig(); await s.journal.appendMessage('crash', 'Inspect', 'person')
+  const s = await rig({ configured: true }); await s.journal.appendMessage('crash', 'Inspect', 'person')
   const reopened = await createLeadJournal(s.storage)
   const { LeadControls } = await controlsModule()
   const controls = new LeadControls({ journal: reopened, service: s.service, project, model: 'fixture-model', now: () => 100, nextId: () => 'card', push() {}, decidePerson: async () => {}, decideResult: async () => {} })
@@ -2455,4 +2562,54 @@ for (const source of ['person', 'automatic', 'schedule'] as const) test(`consent
     const reopened = await createLeadJournal(s.storage)
     assert.equal(reopened.state.messages.find(message => message.role === 'user')?.source, source)
   } finally { s.controls.close() }
+})
+
+test('a stop kept once the thread moves on says what stopped and carries the stop\'s time, not the time it was written', async () => {
+  let now = 1_000
+  const s = await rig({ configured: true, clock: () => now, controls: { readRequestInFlight: () => false, now: () => now } })
+  now = 2_000; await s.journal.stop(); await s.journal.runStopEffects(async () => {})
+  assert.equal(s.journal.state.budget!.stop!.at, 2_000)
+  // The desk is away for a while; a message queued meanwhile arrives much later and moves the stopped thread on.
+  now = 900_000; await s.controls.send({ idempotencyKey: 'later', text: 'Say hello once' })
+  const kept = s.journal.state.messages.find(message => message.role === 'system' && message.text === 'This goal was stopped.')
+  assert.ok(kept, 'the kept line says what stopped')
+  assert.equal(kept!.at, 2_000, 'dated at the stop')
+  const shown = (await s.controls.readThread()).thread.messages
+  assert.equal(shown.find((message: any) => message.id === kept!.id)?.at, 2_000)
+  assert.equal(shown.find((message: any) => message.role === 'user')?.at, 900_000)
+})
+
+test('a failure line kept by a Resume that did not go through is not written again by the next one', async () => {
+  let now = 1_000
+  const s = await rig({ configured: true, clock: () => now, controls: { readRequestInFlight: () => false, now: () => now } })
+  try {
+    now = 3_000; await s.journal.setManagementPhase('waiting-for-user', 'lead-request-failed')
+    now = 9_000
+    const resume = s.journal.resume.bind(s.journal)
+    let refuse = true
+    s.journal.resume = (async (...args: Parameters<typeof resume>) => {
+      if (refuse) { refuse = false; throw new Error('synthetic resume failure') }
+      return resume(...args)
+    }) as typeof resume
+    await assert.rejects(s.call('lead/resume', { expectedRevision: s.journal.state.seq }))
+    const kept = () => s.journal.state.messages.filter(message => message.role === 'system' && message.text === 'The request was interrupted.')
+    assert.equal(kept().length, 1, 'the first press kept the line before its resume failed')
+    await s.call('lead/resume', { expectedRevision: s.journal.state.seq })
+    assert.equal(s.journal.state.phase, 'running')
+    assert.equal(kept().length, 1, 'the second press found it already written')
+    assert.equal(kept()[0]!.at, 3_000)
+  } finally { s.controls.close() }
+})
+
+test('a failed request on the window carries the time its wait began, and none when that record had none', async () => {
+  let now = 1_000
+  const timed = await rig({ configured: true, clock: () => now, controls: { readRequestInFlight: () => false, now: () => now } })
+  now = 3_000; await timed.journal.setManagementPhase('waiting-for-user', 'lead-request-unsent')
+  now = 9_000
+  assert.equal((await timed.controls.readThread()).failure?.at, 3_000)
+  const untimed = await rig({ configured: true, controls: { readRequestInFlight: () => false } })
+  await untimed.journal.setManagementPhase('waiting-for-user', 'lead-request-unsent')
+  const failure = (await untimed.controls.readThread()).failure
+  assert.ok(failure)
+  assert.equal(Object.hasOwn(failure, 'at'), false)
 })

@@ -3,9 +3,10 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNod
 import { allItems, currentTurn, type GitFileStatus, type GitStatus, type ProjectRepositories, type ProjectRepository } from '@harnessdesk/protocol'
 
 import { handOverToComposer } from '../lib/compose'
-import { lineNotes } from '../lib/line-notes'
-import { LineNotes } from './LineNotes'
-import { useWorkingTree } from '../lib/tree-refresh'
+import { LineNotes, useLineNoteTarget } from './LineNotes'
+import { landedEdits, useWorkingTree } from '../lib/tree-refresh'
+import { branchFailed, branchFiles, committedStatus, COMMITTED_FAILED, COMMITTED_TITLE, useBranchChanges } from '../lib/branch-changes'
+import { takeChangesReveal, useChangesReveal } from '../lib/changes-reveal'
 import { projectRootOf } from '../lib/projects'
 import { countChanges, splitByFile, DiffView, DiffFilesView } from '../editor'
 import { isPathInside, knownOpenRoots, reportedAbsolutePath, reportedPathsLocation } from '../lib/paths'
@@ -52,11 +53,12 @@ import styles from './Details.module.css'
  * call sites below. Both are the registry's now, and this file is four lists
  * of rows.
  *
- * Changes has two sources, deliberately kept apart: what this turn changed
- * (the runtime's aggregated turn diff) and what the working tree looks like
- * now (git). They answer different questions — "what did the agent just do"
- * versus "what would I be committing" — and conflating them hides
- * uncommitted work the agent did not make.
+ * Changes has three sources, deliberately kept apart: what this turn changed
+ * (the runtime's aggregated turn diff), what the conversation has committed
+ * since it started (git, base..HEAD, while HEAD is after the start), and what is not committed
+ * (the working tree). They answer different questions — "what did the agent
+ * just do", "what has been committed since", "what would I be committing" — and
+ * conflating them hides uncommitted work the agent did not make.
  */
 
 /** What a tab reports about its own list, for the one footer they share. */
@@ -195,7 +197,8 @@ const groupedBy = (
 export const ChangesView = ({ turnReveal = 0 }: { turnReveal?: number }) => {
   const [query, setQuery] = useState('')
   const [empty, setEmpty] = useState(false)
-  useEffect(() => { if (turnReveal > 0) setQuery('') }, [turnReveal])
+  const review = useChangesReveal(useSessionKey())
+  useEffect(() => { if (turnReveal > 0 || review) setQuery('') }, [turnReveal, review])
   // Staged and unstaged answer different questions — "what have I decided to
   // commit" versus "what else is there" — so the panel shows one at a time
   // rather than a merged diff that hides which is which.
@@ -380,7 +383,17 @@ const Changes = ({
   // The whole tree's diff is what makes a per-file count possible without a
   // request for every row.
   const busy = session?.status.type === 'active'
-  const { git, treeDiff } = useWorkingTree(root, staged, true, [busy, turnDiff, moved, refresh], !busy)
+  // The turn itself is a reason too, not only the busy flag: an agent that
+  // amends its commit leaves the tree and the file list as they were and
+  // reports no diff of its own, and when busy and idle reach the window in
+  // one update nothing else moved — Changes kept the first commit's lines
+  // (blind test round 6, G4).
+  // And each edit the turn lands: nothing polls while it runs, and an agent
+  // asked to revise a line it already changed leaves the file list and the
+  // counts as they were, so the old lines stayed up until the turn ended or the
+  // person did something else (blind test round 19, G4).
+  const edits = landedEdits(turn)
+  const { git, treeDiff } = useWorkingTree(root, staged, true, [busy, turn?.id, turn?.status, turnDiff, edits, moved, refresh], !busy)
 
   // What is committed from the commit dialog is read again when it closes, rather than at the next poll.
   const committing = repository !== undefined && snapshot.commitFor === repository.path
@@ -395,6 +408,16 @@ const Changes = ({
   const report = useRef(onCount)
   report.current = onCount
   useEffect(() => { if (held !== undefined) report.current?.(held) }, [held])
+
+  /* What the conversation committed since it started. Only for its own
+     folder: a Changes pinned to another checkout shows that checkout's tree. */
+  const ownKey = session && ownTurn ? sessionKey : null
+  /* The start it is read from is a commit of the checkout the conversation works in, and no other repository of a
+     project has it: a linked repository answers for the committed work only when that checkout is inside it, rather
+     than reading every other one against a commit it does not hold. */
+  const branchKey = repository && !(cwd != null && isPathInside(cwd, repository.path)) ? null : ownKey
+  const branch = useBranchChanges(branchKey, root, git?.headSha)
+  const [committedOpen, setCommittedOpen] = useState<string | null>(null)
 
   /*
    * Mid-merge, git stages every file the merge settled by itself and leaves
@@ -481,6 +504,17 @@ const Changes = ({
       ),
     [turnDiff, needle],
   )
+  const committedFiles = useMemo(
+    () => branchFiles(branch).filter((file) => needle.length === 0 || file.path.toLowerCase().includes(needle)),
+    [branch, needle],
+  )
+  const committedTotal = useMemo(
+    () => committedFiles.reduce((sum, file) => {
+      const count = countChanges(file.diff)
+      return { added: sum.added + count.added, removed: sum.removed + count.removed }
+    }, { added: 0, removed: 0 }),
+    [committedFiles],
+  )
   const turnHeading = useRef<HTMLSpanElement>(null), revealed = useRef(0)
   useEffect(() => {
     if (turnReveal === revealed.current || query || !turnHeading.current) return
@@ -512,7 +546,45 @@ const Changes = ({
     { added: 0, removed: 0 },
   )
 
-  const empty = git !== undefined && git !== null && git.files.length === 0 && turnFiles.length === 0
+  /* Never empty while the branch read is out: "No changes yet" over work the
+     agent already committed is the claim this panel exists to not make. */
+  const empty = git !== undefined && git !== null && git.files.length === 0 && turnFiles.length === 0 &&
+    branch !== undefined && !branchFailed(branch) && branchFiles(branch).length === 0
+
+  /*
+   * A turn's Review lands here: on this turn's patch when the runtime gave
+   * one, else on the first file the turn edited wherever it is now — still in
+   * the tree, or committed on the branch. Acted on once both reads are in.
+   */
+  const review = useChangesReveal(ownKey)
+  const rowRefs = useRef(new Map<string, HTMLDivElement>())
+  const [landOn, setLandOn] = useState<string | null>(null)
+  useEffect(() => {
+    if (!review || git === undefined || branch === undefined) return
+    takeChangesReveal(review)
+    if (turnFiles.length > 0) {
+      turnHeading.current?.scrollIntoView?.({ block: 'nearest' })
+      turnHeading.current?.focus({ preventScroll: true })
+      return
+    }
+    const wanted = new Set(review.paths)
+    const inTree = staged ? undefined : (git?.files ?? []).find((file) => inView(file, false) && wanted.has(file.path))
+    if (inTree) { setSelected(inTree.path); setLandOn(`tree:${inTree.path}`); return }
+    const committed = branchFiles(branch).find((file) => wanted.has(file.path)) ?? branchFiles(branch)[0]
+    if (committed) { setCommittedOpen(committed.path); setLandOn(`committed:${committed.path}`) }
+  }, [review, git, branch, turnFiles.length, staged])
+  useEffect(() => {
+    if (!landOn) return
+    const row = rowRefs.current.get(landOn)
+    if (!row) return
+    row.scrollIntoView?.({ block: 'start' })
+    row.querySelector<HTMLElement>('button, [tabindex]')?.focus({ preventScroll: true })
+    setLandOn(null)
+  }, [landOn, committedOpen, selected])
+  const rowRef = (id: string) => (element: HTMLDivElement | null): void => {
+    if (element) rowRefs.current.set(id, element)
+    else rowRefs.current.delete(id)
+  }
 
   useEffect(() => { onEmptyChange(empty) }, [empty, onEmptyChange])
 
@@ -532,7 +604,7 @@ const Changes = ({
   }
   /** Notes go to this conversation's agent, and only for its own folder's diff. */
   const noteKey = session && ownTurn ? sessionKey : null
-  const noteTo = noteKey ? { addNote: (quoted: string, note: string) => lineNotes.add(noteKey, quoted, note) } : {}
+  const noteTo = useLineNoteTarget(noteKey)
   const revise = (path: string): void => toComposer(`Please revise your change to ${path}: `)
   const absolute = (path: string): string => (path.startsWith('/') || !root ? path : `${root}/${path}`)
   /** A status path is relative to the repository's top, which the session's folder may be below. */
@@ -562,8 +634,57 @@ const Changes = ({
 
   const workingTree = (
     <>
+      {!staged && branchFailed(branch) && (
+        <>
+          <GroupLine left={COMMITTED_TITLE} />
+          <PanelEmpty>{COMMITTED_FAILED}</PanelEmpty>
+        </>
+      )}
+      {!staged && committedFiles.length > 0 && (
+        <>
+          <GroupLine
+            left={`${COMMITTED_TITLE} · ${committedFiles.length}`}
+            right={committedTotal.added + committedTotal.removed > 0 ? `+${committedTotal.added} −${committedTotal.removed}` : undefined}
+          />
+          {committedFiles.map((file) => {
+            const count = countChanges(file.diff)
+            const status = committedStatus(file.diff)
+            return (
+              <div key={file.path} ref={rowRef(`committed:${file.path}`)}>
+                <PanelRow
+                  mark={<FileIcon size={13} />}
+                  title={basename(file.path)}
+                  sub={where(file.path, STATUS_WORD[status] ?? status)}
+                  subPath={dirname(file.path) !== ''}
+                  tooltip={file.path}
+                  selected={committedOpen === file.path}
+                  onClick={() => setCommittedOpen(committedOpen === file.path ? null : file.path)}
+                  trail={<Counts added={count.added} removed={count.removed} />}
+                />
+                {committedOpen === file.path && (
+                  <ListRowDetail>
+                    <div className={styles.fileActions}>
+                      {status !== 'deleted' && <Button type="button" variant="ghost" size="sm" onClick={() => store.openFile(fromTop(file.path))}>Open</Button>}
+                      <Button
+                        type="button"
+                        variant="ghost" size="sm"
+                        onClick={() => revise(file.path)}
+                        title="Start a message asking the agent to change this whole file. For particular lines, click their line numbers in the diff below to quote them or add a note."
+                      >
+                        Revise…
+                      </Button>
+                    </div>
+                    <DiffView diff={file.diff} quote={{ path: file.path, send: toComposer, ...noteTo }} />
+                  </ListRowDetail>
+                )}
+              </div>
+            )
+          })}
+        </>
+      )}
+
       <GroupLine
-        left={`${staged ? 'Staged' : 'Working tree'} · ${files.length}`}
+        left={`${staged ? 'Staged' : 'Not committed'} · ${files.length}`}
         right={total.added + total.removed > 0 ? `+${total.added} −${total.removed}` : undefined}
         actions={shapeable.length > 0 ? (
           <>
@@ -597,7 +718,7 @@ const Changes = ({
         files.map((file) => {
           const count = counts.get(file.path)
           return (
-            <div key={file.path}>
+            <div key={file.path} ref={rowRef(`tree:${file.path}`)}>
               <PanelRow
                 mark={<FileIcon size={13} />}
                 title={basename(file.path)}
@@ -622,6 +743,7 @@ const Changes = ({
                       type="button"
                       variant="ghost" size="sm"
                       onClick={() => revise(file.path)}
+                      title="Start a message asking the agent to change this whole file. For particular lines, click their line numbers in the diff below to quote them or add a note."
                     >
                       Revise…
                     </Button>

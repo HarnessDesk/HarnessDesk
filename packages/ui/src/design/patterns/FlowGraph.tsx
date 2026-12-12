@@ -95,6 +95,18 @@ export const FlowGraph = ({ model, overlay, selectedStep, onSelectStep, stepCont
   const extent = Math.ceil(layout.height * yScale + FLOW_MARGIN)
   const controlsSpace = showControls !== false && !inert ? stepContent ? ' + var(--hd-space-8)' : ' + var(--hd-space-16)' : ''
   const readingHeight = controlsSpace ? `calc(${extent}px${controlsSpace})` : extent
+  /* A summary sits in a form, under the fields it configures, so its drawing
+     takes the height the plan needs, not the scaled layout's: only the rows
+     grow with the card, the lanes above and below them do not, and a plan
+     wider than the form is drawn smaller, down to the canvas's least zoom.
+     The old measure left an empty band over the cards that pushed them out
+     of a dialog's view. */
+  const topRow = Math.min(...layout.nodes.map(node => node.box.y))
+  const lastRow = Math.max(...layout.nodes.map(node => node.box.y))
+  const below = layout.height - Math.max(...layout.nodes.map(node => node.box.y + node.box.h))
+  const planHeight = Math.ceil(topRow + (lastRow - topRow) * yScale + cardHeight + below)
+  const planWidth = layout.width * xScale + FLOW_MARGIN
+  const summaryHeight = `calc(clamp(${Math.ceil(planHeight * (stepContent ? 0.8 : 0.5))}px, 100cqw * ${(planHeight / planWidth).toFixed(4)}, ${Math.min(planHeight, extent)}px)${controlsSpace})`
   const nodes = layout.nodes.map(node => {
     const step = stepsById.get(node.id)!
     const run = overlay?.steps.get(node.id), selected = selectedStep === node.id, activity = activities.get(node.id)!
@@ -130,7 +142,7 @@ export const FlowGraph = ({ model, overlay, selectedStep, onSelectStep, stepCont
           role={seats?.length ? 'img' : undefined} aria-label={seats?.length ? `${seats.length} ${seats.length === 1 ? 'seat' : 'seats'}` : undefined} aria-hidden={seats?.length ? undefined : true}>
           {seats?.length === 1 ? faces?.get(seats[0]!) ?? <AgentIcon size={20} /> : <Mark size={20} />}
         </span>
-        <Text role="row" ink={run?.state === 'future' ? 'secondary' : undefined} truncate title={step.name}>{step.name}</Text>
+        <Text role="row" ink={run?.state === 'future' ? 'secondary' : undefined} truncate title={step.about ?? step.name}>{step.name}</Text>
         <Text role="meta" className="col-start-2" ink={run?.state === 'future' ? 'muted' : undefined} truncate={step.kind !== 'agent' || run?.state === 'working'} title={titleOf(step, run, activity.object)}>{lineOf(step, run, activity.object)}</Text>
         </>}
       </FlowStepSurface>
@@ -149,11 +161,15 @@ export const FlowGraph = ({ model, overlay, selectedStep, onSelectStep, stepCont
     }
   })
   return (
-    <div ref={ref} data-slot="flow-graph" style={{ containerType: 'inline-size' }} className="flex min-h-0 min-w-0 flex-1 flex-col gap-4">
+    /* A floating rail lies over the right of the page (#2353). Text under it
+       comes back when it is put away; a drawing fitted to its box does not —
+       its steps sat under the rail at 125% text size (blind test round 26) —
+       so the drawing's box stops where the rail begins. */
+    <div ref={ref} data-slot="flow-graph" style={{ containerType: 'inline-size', marginInlineEnd: 'min(var(--frame-rail-cover, 0px), 50%)' }} className="flex min-h-0 min-w-0 flex-1 flex-col gap-4">
       <div data-slot="flow-drawing" className="min-h-0 flex-1" style={listPlacement === 'inline' ? { height: 360, flex: 'none' } : listDocked ? undefined : narrow ? {
         minHeight: readingHeight,
         height: `calc(100cqw * ${(layout.height * yScale + FLOW_MARGIN) / (layout.width * xScale + FLOW_MARGIN)}${controlsSpace})`, flex: 'none',
-      } : { height: readingHeight, flex: 'none' }}>
+      } : listPlacement === 'summary' ? { height: summaryHeight, flex: 'none' } : { height: readingHeight, flex: 'none' }}>
         <FlowCanvas nodes={nodes} edges={edges} minZoom={stepContent ? 0.8 : undefined} readOnly title={title} actions={actions} showControls={showControls} inert={inert} NodeComponent={RunStep}
           onEdgesChange={changes => {
             const selection = changes.find(change => change.type === 'select' && change.selected)

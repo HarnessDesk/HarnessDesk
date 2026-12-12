@@ -58,7 +58,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { action: 'conversation-next', label: 'Next conversation', key: 'arrowdown', code: 'ArrowDown', alt: true, group: 'Sessions' },
   ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n): Shortcut => ({ action: `conversation-${n}`, label: `Go to conversation ${n}`, key: String(n), group: 'Sessions' })),
   { action: 'toggle-terminal', label: 'Show or hide Terminal', key: '`', controlOnly: true, group: 'Window' },
-  { action: 'ask-in-chat', label: 'Ask in chat', key: 'l', group: 'Window' },
+  { action: 'ask-in-chat', label: 'Quote in message', key: 'l', group: 'Window' },
   { action: 'toggle-editor-mode', label: 'Switch Conversation and Editor mode', key: 'g', group: 'Window' },
   { action: 'toggle-sidebar', label: 'Show or hide the sidebar', key: 'b', group: 'Window' },
   /* Back and forward through what the middle has shown. The lead's arrows
@@ -76,6 +76,10 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { action: 'tile-expand', label: 'Expand or return the focused tile', key: 'enter', code: 'Enter', alt: true, group: 'Window' },
   { action: 'show-changes', label: 'Show changes', key: 'd', shift: true, group: 'Window' },
   { action: 'settings', label: 'Settings', key: ',', group: 'Window' },
+  /* Settings › Appearance › Text size, a step at a time. */
+  { action: 'zoom-in', label: 'Make everything larger', key: '=', group: 'Window' },
+  { action: 'zoom-out', label: 'Make everything smaller', key: '-', group: 'Window' },
+  { action: 'zoom-reset', label: 'Actual size', key: '0', group: 'Window' },
   { action: 'usage', label: 'Dashboard', key: 'u', group: 'Window' },
   { action: 'palette', label: 'Command palette', key: 'k', group: 'Finding things' },
   { action: 'find', label: 'Find in conversation', key: 'f', group: 'Finding things' },

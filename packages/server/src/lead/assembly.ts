@@ -260,7 +260,8 @@ export class LeadAssembly {
     const seats = leadSeatChoices(options.readySeats())
     const storage = await LeadFileJournal.open(options.home, LEAD_THREAD)
     this.#storage = storage
-    const journal = await createLeadJournal(storage)
+    // The journal dates each record by the host's clock, so the thread's messages, cards and stops carry their times.
+    const journal = await createLeadJournal(storage, {}, options.now)
     if (!journal.state.policy) await journal.setPolicy({ version: 1, revision: 1, mode: 'manage', rules: [] } satisfies LeadPermissionPolicy)
     if (journal.state.spendLimit === null) {
       const migrated = leadSpendLimitMigration(journal.state)

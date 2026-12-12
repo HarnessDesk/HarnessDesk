@@ -93,7 +93,7 @@ it('creates once and retries only unfinished staffing', async () => {
   const { store, onClose } = await mount(seatGoal)
   typeSentence('Ship the checkout rewrite')
   for (const name of ['Builder', 'Reviewer']) {
-    const control = document.querySelector<HTMLButtonElement>(`[role="checkbox"][aria-label="Seat ${name}"]`)!
+    const control = document.querySelector<HTMLButtonElement>(`[role="checkbox"][aria-label="Include ${name}"]`)!
     act(() => control.click())
   }
   press('Start')
@@ -129,7 +129,7 @@ it('validates the one required sentence and creates an unstaffed Goal', async ()
 it('retains the task before seating and does not duplicate it when staffing is retried', async () => {
   const seatGoal = vi.fn().mockRejectedValueOnce(new Error('Builder is busy.')).mockResolvedValue({ id: 'seat-builder' })
   const { store, onClose } = await mount(seatGoal, { task: '  Investigate the cart  ', done: 'The cause is documented' })
-  act(() => document.querySelector<HTMLButtonElement>('[aria-label="Seat Builder"]')!.click())
+  act(() => document.querySelector<HTMLButtonElement>('[aria-label="Include Builder"]')!.click())
   press('Start')
   await act(async () => {})
   expect(store.teamAdd).toHaveBeenCalledWith('g1', { title: 'Investigate the cart' })

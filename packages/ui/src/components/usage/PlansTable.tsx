@@ -32,7 +32,7 @@ import {
   Text,
 } from '../../design'
 import { formatTokens } from '../../lib/context-usage'
-import { accountActivitySummary, type AccountActivitySummary } from '../../lib/usage'
+import { accountActivitySummary, UNAVAILABLE_LABEL, UNAVAILABLE_TITLE, type AccountActivitySummary } from '../../lib/usage'
 import { accountForUsage, runtimeAccountBadge, runtimeTint, shownAccountLabel } from '../../lib/accounts'
 import type { AppSnapshot } from '../../state/store'
 import { CaretIcon } from '../Icons'
@@ -238,7 +238,8 @@ const TableRowGroup = ({
           <DashboardPlanName name={account ?? name} meta={description} />
         </TableCell>
         <TableCell>
-          <Chip tone={statusPresentation(row.status).tone} label={row.status === 'unknown' && row.raw.error?.needsSignIn ? 'Unavailable' : statusPresentation(row.status).label} stale={keptReading(row.raw)} />
+          <Chip tone={statusPresentation(row.status).tone} label={row.status === 'unknown' && row.raw.error?.needsSignIn ? UNAVAILABLE_LABEL : statusPresentation(row.status).label}
+            title={row.status === 'unknown' && row.raw.error?.needsSignIn ? UNAVAILABLE_TITLE : statusPresentation(row.status).title} stale={keptReading(row.raw)} />
         </TableCell>
         <TableCell numeric>
           <LeftCell row={row} name={account ?? name} />

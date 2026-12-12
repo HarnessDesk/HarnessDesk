@@ -81,6 +81,25 @@ export const promptSynthetic = (params: unknown): boolean => {
   return meta?.harnessdesk?.synthetic === true
 }
 const DEFAULT = 'default'
+/** What the default ("Manual") permission mode does not ask about, in the words the composer shows under the modes. */
+export const MANUAL_MODE_NOTE = 'Manual asks before edits and commands that change things. Commands that only read or wait, such as ls, cat or sleep, run without asking.'
+/**
+ * What each permission mode lets Claude Code do without asking, one line each,
+ * shown under the mode in the composer's Permissions menu. Claude Code's own
+ * lines ("Accepts all permissions", "Claude handles permission decisions") said
+ * who decides, not what then happens (blind test round 18). A mode not listed
+ * keeps the agent's own line.
+ */
+export const PERMISSION_MODE_LINES: Readonly<Record<string, string>> = {
+  default: 'Asks before edits and commands that change things.',
+  acceptEdits: 'Edits files and runs file commands such as mkdir, mv or rm in the project without asking; asks before other commands.',
+  plan: 'Reads and plans; changes nothing until you approve the plan.',
+  auto: 'A safety check approves routine actions; risky ones are stopped or come to you.',
+  dontAsk: 'Never asks: runs only what was allowed beforehand and refuses the rest.',
+  bypassPermissions: 'Runs every edit and command without asking.',
+}
+/** Claude Code's permission modes, most careful first. */
+export const PERMISSION_MODE_ORDER: readonly string[] = ['default', 'acceptEdits', 'auto', 'bypassPermissions']
 const EFFORT_OPTION_ID = 'effort'
 const AUTOCOMPACT_OPTION_ID = 'autocompact'
 const OUTPUT_STYLE_OPTION_ID = 'output_style'
@@ -250,6 +269,25 @@ const safeBlock = (block: unknown): unknown => {
   }
   return { type: 'text', text: `[${typeof shaped.type === 'string' ? shaped.type : 'unknown'} content]` }
 }
+/**
+ * A finished Read, with Claude Code's own tool_result carried through: a
+ * picture or a document the adapter cannot shape arrives as raw blocks, and
+ * the record keeps the raw result whichever way it came.
+ *
+ * A text file's result is a plain string. That string is already the record
+ * (`rawOutput`, which the transcript shows), so it adds no content entry: a
+ * string is not a block, and shaping it as one put an "[unreadable content]"
+ * box above every text Read whose result came without content of its own.
+ */
+export const withRawReadResult = (
+  update: Extract<SessionNotification['update'], { sessionUpdate: 'tool_call_update' }>,
+  raw: unknown,
+): SessionNotification['update'] => {
+  if (raw === undefined || update.rawOutput !== undefined) return update
+  const hasContent = Array.isArray(update.content) && update.content.length > 0
+  const content = hasContent || !Array.isArray(raw) ? undefined : raw.map((block) => ({ type: 'content', content: safeBlock(block) }))
+  return { ...update, ...(content && content.length > 0 ? { content } : {}), rawOutput: raw } as SessionNotification['update']
+}
 export const acpSafeToolContent = (update: SessionNotification['update']): SessionNotification['update'] => {
   if (update.sessionUpdate !== 'tool_call' && update.sessionUpdate !== 'tool_call_update') return update
   const entries = (update as { content?: readonly unknown[] }).content
@@ -367,6 +405,18 @@ const SESSION_ENV = { ...SHELL_APPROVAL_ENV, ...VENDOR_BROWSER_ENV }
 const THINKING_DISPLAY_FLAG = 'thinking-display'
 /** Claude Code's own id for its Fast mode switch. */
 const FAST_MODE_OPTION_ID = 'fast'
+/**
+ * What Fast mode trades, for its hover. Claude Code's own line says only
+ * "Faster responses on supported models", so "Fast mode Off" read as either
+ * cheaper or dearer (blind test round 26). The trade is the point: the same
+ * model answers faster and each token costs more.
+ */
+const FAST_MODE_LINE = 'The same model answers faster, at a higher price per token. Off is the usual speed and price.'
+/** Turns Claude Code's Fast mode line into ours, keeping any reason it adds for being unavailable. */
+export const fastModeDescription = (upstream: unknown): string => {
+  const reason = typeof upstream === 'string' ? upstream.split(' — ').slice(1).join(' — ') : ''
+  return reason ? `${FAST_MODE_LINE} ${reason}` : FAST_MODE_LINE
+}
 
 const withSessionGuards = (meta: Meta, cwd?: string) => {
   const claudeCode = (meta?.['claudeCode'] ?? {}) as { options?: Record<string, unknown> }
@@ -923,7 +973,39 @@ export const withReadGuardAdmission = (value: unknown, recordedCall?: RecordedTo
 }
 
 type StoredControls = { values: Record<string, string>; meta?: Meta; cwd: string }
-type ModelInfo = { value: string; supportedEffortLevels?: readonly string[] }
+type ModelInfo = { value: string; supportedEffortLevels?: readonly string[]; resolvedModel?: string | null }
+
+/** What the `default` row says on hover once it carries its model's name. */
+export const DEFAULT_MODEL_ROW_NOTE = "Claude Code's default model. A chat on it follows the default when it changes."
+
+/**
+ * One model, one name. Claude Code lists its default as a row of its own —
+ * "Default (recommended)" — beside the concrete row it runs, so the same
+ * model was "Sonnet 5.5" in one place and "Default (recommended)" in the
+ * next. When the default runs a listed model, the default row takes that
+ * model's name. Both values stay offered — a draft or a carried-on chat may
+ * ask for either — and the picker lists two rows of one name once.
+ */
+/** A choice's `_meta` with HarnessDesk's own keys merged in, never replacing ones already there. */
+const withHarnessdesk = (choice: { _meta?: { [key: string]: unknown } | null }, keys: Record<string, unknown>): { [key: string]: unknown } => {
+  const own = choice._meta?.['harnessdesk']
+  return { ...(choice._meta ?? {}), harnessdesk: { ...(typeof own === 'object' && own !== null ? own : {}), ...keys } }
+}
+
+export const namedDefaultRow = <R extends { value: string; name: string; description?: string | null; _meta?: { [key: string]: unknown } | null }>(
+  rows: readonly R[],
+  modelInfos: readonly ModelInfo[],
+): R[] => {
+  const row = rows.find((entry) => entry.value === DEFAULT)
+  if (!row) return [...rows]
+  const resolved = modelInfos.find((info) => info.value === DEFAULT)?.resolvedModel
+  const target =
+    (resolved ? rows.find((entry) => entry.value !== DEFAULT && modelInfos.find((info) => info.value === entry.value)?.resolvedModel === resolved) : undefined) ??
+    (row.description ? rows.find((entry) => entry.value !== DEFAULT && entry.name === row.description) : undefined)
+  if (!target) return [...rows]
+  // The marker is what lets the interface fold the pair into one row; a shared name alone never does.
+  return rows.map((entry) => entry === row ? { ...entry, name: target.name, description: DEFAULT_MODEL_ROW_NOTE, _meta: withHarnessdesk(entry, { aliasOf: target.value }) } : entry)
+}
 type StoredControlsWithRuntime = StoredControls & {
   styles: readonly string[]
   spawned: Record<string, string>
@@ -966,27 +1048,43 @@ const decorateSessionOptions = <T extends { configOptions?: SessionConfigOption[
       return { ...option, currentValue: effort }
     }
     if (option.id === 'mode' && option.type === 'select') {
-      return { ...option, category: '_permissions', _meta: { ...option._meta,
+      const manual = option.options.some((choice) => 'value' in choice && choice.value === DEFAULT)
+      const options = option.options.map((choice) => 'value' in choice && PERMISSION_MODE_LINES[choice.value]
+        ? { ...choice, description: PERMISSION_MODE_LINES[choice.value] } : choice) as typeof option.options
+      return { ...option, options, category: '_permissions', _meta: { ...option._meta,
         harnessdesk: { ...option._meta?.['harnessdesk'] as Record<string, unknown>,
-          collaboration: { planValue: 'plan', actValue: option.currentValue === 'plan' ? 'default' : option.currentValue } },
+          collaboration: { planValue: 'plan', actValue: option.currentValue === 'plan' ? 'default' : option.currentValue },
+          // Claude Code's levels from the most careful to the widest (`SelectOption.carefulOrder`). Plan stands apart
+          // as the collaboration mode, and a level this list does not name (Don't ask) has no rank.
+          carefulOrder: PERMISSION_MODE_ORDER.filter(value => option.options.some(choice => 'value' in choice && choice.value === value)),
+          // Bypass skips every prompt; Auto has a check answer in the person's place.
+          risks: { bypassPermissions: 'high', auto: 'elevated' },
+          // "Manual" reads as "asks for everything", and Claude Code's default
+          // mode does not: it asks before changes, and runs the commands its
+          // own list calls read-only (ls, cat, git status, and sleep) without asking.
+          ...(manual ? { notes: [MANUAL_MODE_NOTE] } : {}) },
       } }
     }
     // Fast mode is a lane of the model, not a setting of the conversation:
     // it is shown beside the model, where the person chose what it speeds up.
-    if (option.id === FAST_MODE_OPTION_ID) return { ...option, category: '_speed' }
+    if (option.id === FAST_MODE_OPTION_ID) return { ...option, category: '_speed', description: fastModeDescription(option.description) }
     if (option.id !== 'model' || option.type !== 'select' || !Array.isArray(option.options)) return option
     const decorateChoice = (choice: (typeof option.options)[number]): (typeof option.options)[number] => {
       if ('value' in choice) {
         return {
           ...choice,
-          _meta: { ...(choice._meta ?? {}), harnessdesk: { effortLevels: levelsFor(choice.value) } },
+          _meta: withHarnessdesk(choice, { effortLevels: levelsFor(choice.value) }),
         }
       }
-      return { ...choice, options: choice.options.map((nested) => ({ ...nested, _meta: { ...(nested._meta ?? {}), harnessdesk: { effortLevels: levelsFor(nested.value) } } })) }
+      return { ...choice, options: choice.options.map((nested) => ({ ...nested, _meta: withHarnessdesk(nested, { effortLevels: levelsFor(nested.value) }) })) }
     }
+    const flat = option.options.every((choice) => 'value' in choice)
+    const options = flat
+      ? namedDefaultRow(option.options as readonly { value: string; name: string; description?: string | null; _meta?: { [key: string]: unknown } | null }[], modelInfos) as typeof option.options
+      : option.options
     return {
       ...option,
-      options: option.options.map(decorateChoice),
+      options: options.map(decorateChoice),
     }
   })
   return configOptions || controls ? { ...response, configOptions: [...(configOptions ?? []), ...(controls ? customOptions(controls) : [])] } : response
@@ -1193,10 +1291,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
       const update = next.update
       if (update.sessionUpdate === 'tool_call_update' && typeof update.toolCallId === 'string' && (update.status === 'completed' || update.status === 'failed')) {
         const raw = this.#rawToolResults.get(params.sessionId)?.get(update.toolCallId)
-        if (raw?.name === 'Read' && raw.content !== undefined && update.rawOutput === undefined) {
-          const content = Array.isArray(raw.content) ? raw.content.map((block) => ({ type: 'content', content: safeBlock(block) })) : [{ type: 'content', content: safeBlock(raw.content) }]
-          next = { ...params, update: { ...update, ...(Array.isArray(update.content) && update.content.length > 0 ? {} : { content }), rawOutput: raw.content } } as SessionNotification
-        }
+        if (raw?.name === 'Read') next = { ...params, update: withRawReadResult(update, raw.content) } as SessionNotification
         this.#rawToolResults.get(params.sessionId)?.delete(update.toolCallId)
       }
       if (next.update.sessionUpdate === 'config_option_update') {

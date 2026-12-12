@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import type { CodexProtocol } from '@harnessdesk/codex'
-import { findOption, refuseOptionValue } from '@harnessdesk/protocol'
+import { findOption, phonePermissionValues, refuseOptionValue, type SelectOption } from '@harnessdesk/protocol'
 
 import {
   CODEX_CEILINGS,
@@ -212,6 +212,18 @@ test('full access and unattended approvals are marked as risks', () => {
   assert.equal(approvals.type === 'select' && approvals.choices.find((c) => c.value === 'never')?.risk, 'high')
   const custom = permissions.type === 'select' && permissions.choices.find((c) => c.value === 'ci')
   assert.equal(custom && custom.description, 'From the project')
+})
+
+test('every approval and reviewer choice says what it does, for the menu row hover', () => {
+  const options = sessionOptions(state, catalog)
+  for (const id of ['approvals', 'approvalsReviewer']) {
+    const option = byId(options, id)
+    assert.ok(option.type === 'select')
+    for (const choice of option.choices) assert.ok((choice.description ?? '').length > 20, `${id}:${choice.value} explains itself`)
+  }
+  const approvals = byId(options, 'approvals')
+  assert.match(approvals.type === 'select' ? approvals.choices.find((c) => c.value === 'on-request')!.description! : '', /asks you when/)
+  assert.match(approvals.type === 'select' ? approvals.choices.find((c) => c.value === 'on-failure')!.description! : '', /fails there/)
 })
 
 test('a granular approval policy is shown as a custom choice rather than misreported', () => {
@@ -580,4 +592,39 @@ test('the write control sets the person as reviewer, needs the working folder, a
   assert.deepEqual(CODEX_GRANT_CONTROLS.write.settings, [{ option: 'approvalsReviewer', value: 'user' }])
   assert.equal(CODEX_GRANT_CONTROLS.write.includesCwd, true)
   assert.equal(CODEX_GRANT_CONTROLS.write.folderOff, 'Turning this off removes this folder for this agent.')
+})
+
+// A phone may only make a session more careful: run the rule over this mapping's own permission controls.
+test('a phone can only tighten Codex permissions, approvals and reviewer, and never touches a configured profile', () => {
+  const pick = (over: Partial<ThreadState>, id: string) => {
+    const options = sessionOptions({ ...state, ...over }, catalog)
+    return phonePermissionValues(options, byId(options, id) as SelectOption)
+  }
+  const options = sessionOptions(state, catalog)
+  assert.deepEqual((byId(options, 'permissions') as SelectOption).carefulOrder, [':read-only', ':workspace', ':danger-full-access'])
+  assert.deepEqual((byId(options, 'approvals') as SelectOption).carefulOrder, ['untrusted', 'on-request', 'never'])
+  assert.deepEqual((byId(options, 'approvalsReviewer') as SelectOption).carefulOrder, ['user', 'auto_review', 'guardian_subagent'])
+  // Workspace → read only is allowed; read only → workspace is not.
+  assert.deepEqual(pick({}, 'permissions'), [':read-only', ':workspace'])
+  assert.deepEqual(pick({ permissions: ':read-only' }, 'permissions'), [':read-only'])
+  // Full access can come back down, and is never a target.
+  assert.deepEqual(pick({ permissions: ':danger-full-access' }, 'permissions'), [':read-only', ':workspace', ':danger-full-access'])
+  // A configured profile has no rank: from it nothing, and it is never offered.
+  assert.equal(pick({ permissions: 'ci' }, 'permissions'), null)
+  assert.ok(!pick({}, 'permissions')!.includes('ci'))
+  // Ask for everything → Agent decides is refused; Agent decides → Ask for everything is allowed.
+  assert.deepEqual(pick({ approvalPolicy: 'untrusted' }, 'approvals'), ['untrusted'])
+  assert.deepEqual(pick({}, 'approvals'), ['untrusted', 'on-request'])
+  assert.deepEqual(pick({ approvalPolicy: 'never' }, 'approvals'), ['untrusted', 'on-request', 'never'])
+  // Ask on failure and a custom policy are unranked either way.
+  assert.equal(pick({ approvalPolicy: 'on-failure' as never }, 'approvals'), null)
+  assert.ok(!pick({}, 'approvals')!.includes('on-failure'))
+  assert.equal(pick({ approvalPolicy: { granular: { sandbox_approval: true, rules: true, skill_approval: true, request_permissions: true, mcp_elicitations: true } } }, 'approvals'), null)
+  // A reviewer can only come back to you.
+  assert.deepEqual(pick({}, 'approvalsReviewer'), ['user'])
+  assert.deepEqual(pick({ approvalsReviewer: 'guardian_subagent' }, 'approvalsReviewer'), ['user', 'guardian_subagent'])
+  // While a reviewer answers in the person's place, asking more would put more to it: approvals and the sandbox
+  // stay as they are until the reviewer is you again.
+  assert.equal(pick({ approvalPolicy: 'never', approvalsReviewer: 'auto_review' }, 'approvals'), null)
+  assert.equal(pick({ approvalsReviewer: 'guardian_subagent' }, 'permissions'), null)
 })

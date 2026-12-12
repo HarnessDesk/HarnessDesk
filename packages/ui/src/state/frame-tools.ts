@@ -110,6 +110,19 @@ export const chooseSubjectTool = (before: Workbench, subject: string, tool: Work
   return { ...next, beforeEditor }
 }
 
+/**
+ * Adds a tool's tab beside what the subject is showing, without selecting it:
+ * a process started from the Browser runs in a Terminal tab while the page it
+ * serves appears where the person pressed. With no tool open, it is chosen.
+ */
+export const addSubjectToolTab = (before: Workbench, subject: string, tool: WorkTool, mode: string = tool): ToolIntent => {
+  const prior = before.frameTools[subject]
+  if (!prior?.open || prior.tool === tool) return chooseSubjectTool(before, subject, tool, mode)
+  const tabs = intentTabs(prior)
+  if (tabs.some(tab => toolOf(tab.mode) === tool)) return prior
+  return { ...prior, tabs: [...tabs, { mode }] }
+}
+
 /** A restored tab can never select another subject's retained mount. */
 export const workToolTabs = (before: Workbench, subject: string, contributions: readonly CapabilityContribution[] = []): readonly WorkToolTab[] => {
   const entries = dockViews(before.right)

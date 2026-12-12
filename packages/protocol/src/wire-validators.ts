@@ -105,6 +105,17 @@ const phoneText = (max: number): Validator<string> => (value, path = '') => {
   return text
 }
 
+/** A phone start's permission picks: at most eight option ids, each set to one listed choice's value. */
+const phonePermissionPicks: Validator<Record<string, string>> = (value, path = '') => {
+  // Read the keys as sent: a `__proto__` key would otherwise vanish on the way into a plain object rather than be refused.
+  const sent = value !== null && typeof value === 'object' && !Array.isArray(value) ? Object.keys(value) : []
+  if (sent.some(id => id === '__proto__' || id === 'constructor' || id === 'prototype')) throw new ValidationError(path, 'expected permission control ids')
+  const picks = recordOf(phoneText(120))(value, path)
+  const ids = Object.keys(picks)
+  if (ids.length > 8 || ids.some(id => !id.trim() || id.length > 120)) throw new ValidationError(path, 'expected at most 8 permission choices')
+  return picks
+}
+
 const phonePageLimit: Validator<number> = (value, path = '') => {
   const limit = isNumber(value, path)
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new ValidationError(path, 'expected an integer from 1 to 100')
@@ -1200,6 +1211,11 @@ export const screenBundleId: Validator<string> = (value, path = '') => {
     throw new ValidationError(path, `expected a bundle id of 1 to ${SCREEN_LIMITS.bundleIdChars} letters, digits, dots and hyphens`)
   return value
 }
+/** The apps one `screen/icons` call names: 1 to 64 bundle ids. */
+const screenBundleIds: Validator<string[]> = (value, path = '') => {
+  if (!Array.isArray(value) || value.length < 1 || value.length > SCREEN_LIMITS.iconsPerCall) throw new ValidationError(path, `expected 1 to ${SCREEN_LIMITS.iconsPerCall} bundle ids`)
+  return value.map((entry, index) => screenBundleId(entry, `${path}[${index}]`))
+}
 /** An http or https link with no spaces or control characters, at most 2,048 UTF-8 bytes. */
 export const screenUrl: Validator<string> = (value, path = '') => {
   const refuse = () => new ValidationError(path, `expected an http or https link of at most ${SCREEN_LIMITS.urlBytes} UTF-8 bytes, with no spaces`)
@@ -1264,14 +1280,21 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'phone/allow': shape({ id: isString, tiers: optional(arrayOf(phoneTier)) }),
   'phone/deny': shape({ id: isString }),
   'phone/revoke': shape({ device: isString }),
+  'phone/unpair': phoneShape({ device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
+  // The phone's own report rides the ask: whether the app may notify, whether the account took its registration, and
+  // whether the phone is signed in to an account at all.
+  'phone/alerts/read': phoneShape({ device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)),
+    notifications: optional(literalUnion('allowed', 'denied', 'notAsked')), registered: optional(isBoolean),
+    account: optional(literalUnion('signedIn', 'signedOut')) }),
   'phone/device/update': shape({ device: phoneText(64), tiers: arrayOf(phoneTier) }),
   'phone/sessions/list': shape({ state: optional(literalUnion('running', 'needs-you', 'done', 'archived')), limit: optional(isNumber), cursor: optional(isString) }),
   'phone/teams/list': shape({ limit: optional(isNumber) }),
   'phone/dashboard/read': shape({ range: optional(literalUnion('today', '7d', '30d')) }),
   'workspace/read': parseLeadEmpty,
   'workspace/sessions/list': phoneShape({ archived: optional(isBoolean), cursor: optional(phoneText(2048)), limit: optional(phonePageLimit) }),
-  'workspace/session/start': phoneShape({ text: phoneText(32_000), project: optional(phoneText(120)), agent: optional(phoneText(120)), model: optional(phoneText(300)), effort: optional(literalUnion('low', 'medium', 'high', 'extra')) }),
+  'workspace/session/start': phoneShape({ text: phoneText(32_000), project: optional(phoneText(120)), agent: optional(phoneText(120)), model: optional(phoneText(300)), effort: optional(literalUnion('low', 'medium', 'high', 'extra')), permissions: optional(phonePermissionPicks) }),
   'workspace/session/send': phoneShape({ id: phoneText(300), text: phoneText(32_000) }),
+  'workspace/session/option': phoneShape({ id: phoneText(300), optionId: phoneText(120), value: phoneText(300) }),
   'workspace/session/rename': phoneShape({ id: phoneText(300), title: (value, path) => phoneText(200)(value, path).trim() }),
   'workspace/session/archive': phoneShape({ id: phoneText(300), archived: isBoolean }),
   'workspace/session/pin': phoneShape({ id: phoneText(300), pinned: isBoolean }),
@@ -1280,7 +1303,8 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'workspace/thread/read': shape({ id: isString }),
   'workspace/session/opened': phoneShape({ id: phoneText(300) }),
   'workspace/team/wrap': phoneShape({ team: phoneText(300) }),
-  'workspace/approval/decide': shape({ id: isString, session: isString, allow: isBoolean, scope: optional(literalUnion('once', 'session')) }),
+  // `notice`: a push's own id, 1 to 64 characters as `PushPlaintext.id` is.
+  'workspace/approval/decide': shape({ id: isString, session: isString, allow: isBoolean, scope: optional(literalUnion('once', 'session')), notice: optional(atMost(64, isFilled)) }),
   'lead/usage/summary': phoneShape({}),
   'lead/desk/summary': phoneShape({ limit: (value, path = '') => {
     if (value === undefined) return undefined
@@ -1597,7 +1621,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
 
   'workspace/recent': isObject,
   'workspace/commands/read': shape({ root: isString }),
-  'workspace/commands/set': shape({ root: isString, run: projectCommand, setup: optional(projectCommand) }),
+  'workspace/commands/set': shape({ root: isString, run: optional(projectCommand), setup: optional(projectCommand) }),
   'workspace/repositories/read': shape({ root: isString, discover: optional(isBoolean) }),
   'workspace/repositories/set': shape({ root: isString, paths: arrayOf(isString) }),
   'workspace/repositories/pick': shape({ root: isString }),
@@ -1932,6 +1956,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'git/stashApply': shape({ root: isString, ref: isString, pop: optional(isBoolean) }),
   'git/stashDrop': shape({ root: isString, ref: isString }),
   'git/patch': shape({ root: isString, sha: isString }),
+  'git/isAncestor': shape({ root: isString, ancestor: isString, descendant: isString }),
   'git/diffRange': shape({ root: isString, from: isString, to: isString }),
   'git/pullRequestUrl': shape({ root: isString, branch: isString }),
   'git/worktrees': shape({ root: isString }),
@@ -2008,6 +2033,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'screen/state': phoneShape(screenCaller),
   'screen/windows': phoneShape({ ...screenCaller, icons: optional(isBoolean) }),
   'screen/apps': phoneShape(screenCaller),
+  'screen/icons': phoneShape({ ...screenCaller, bundleIds: screenBundleIds }),
   'screen/start': screenStart,
   'screen/viewport': phoneShape({ ...screenCaller, stream: screenId, viewport: screenViewport }),
   'screen/input': phoneShape({ ...screenCaller, stream: screenId, events: screenEvents }),

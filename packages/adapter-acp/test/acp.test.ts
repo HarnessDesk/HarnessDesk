@@ -1528,6 +1528,40 @@ test('a skill shell claim from a peer that is not a shipped bridge earns no fact
   }
 })
 
+for (const [label, toolCall, asks] of [
+  ['a shell command', { toolCallId: 'tc-run', title: '`npm test`', kind: 'execute', rawInput: { command: 'npm test' } }, 'command'],
+  ['a wider sandbox', { toolCallId: 'tc-wide', title: 'Write outside the workspace', kind: 'other' }, undefined],
+  // A command that asks to escalate is a wider grant, whatever its kind says:
+  // "Run this command?" would understate it.
+  ['a command that escalates', { toolCallId: 'tc-escalate', title: 'Escalate to run `npm publish`', kind: 'execute', rawInput: { command: 'npm publish' } }, undefined],
+  ['a command outside the sandbox', { toolCallId: 'tc-unsandboxed', title: '`curl example.com`', kind: 'execute', rawInput: { command: ['curl', 'example.com'], sandbox_permissions: 'require_escalated', justification: 'needs the network' } }, undefined],
+  ['a command with full access', { toolCallId: 'tc-full', title: '`rm -rf build`', kind: 'execute', rawInput: { command: 'rm -rf build', reason: 'Needs full access to the disk' } }, undefined],
+  ['an execute call with no command', { toolCallId: 'tc-empty', title: 'Run something', kind: 'execute', rawInput: {} }, undefined],
+] as const) {
+  test(`a permission for ${label} ${asks ? 'asks to run a command' : 'stays a grant of access'}`, async () => {
+    const runtime = make()
+    await runtime.start()
+    const tape = record(runtime)
+    try {
+      const session = await runtime.createSession({ cwd: '/tmp/w' })
+      await session.send([{ type: 'text', text: `ceiling permission ${JSON.stringify(toolCall)}` }])
+      const requested = await tape.until((event) => event.type === 'approval/requested')
+      const approval = (requested as Extract<AgentEvent, { type: 'approval/requested' }>).approval
+      assert.equal(approval.type, 'permission')
+      if (approval.type !== 'permission') return
+      // The dialog titles a command "Run this command?"; only a request that
+      // widens what the agent may do keeps "Grant additional access?".
+      assert.equal(approval.asks, asks)
+      assert.equal(approval.summary, toolCall.title)
+      assert.equal(approval.facts, undefined)
+      await session.respondToApproval(approval.id, { type: 'option', optionId: 'yes' })
+      await tape.until((event) => event.type === 'turn/completed')
+    } finally {
+      await runtime.dispose()
+    }
+  })
+}
+
 test('a permission request with null/non-object blocks in content does not throw and becomes an approval', async () => {
   const runtime = make()
   await runtime.start()

@@ -91,6 +91,11 @@
       "title": "Settings \u203a Phone \u2014 a used code"
     },
     {
+      "selector": "[data-frame-id=\"settings-phone-code-expired\"] > div",
+      "id": "settings-phone-code-expired",
+      "title": "Settings \u203a Phone \u2014 an expired code"
+    },
+    {
       "selector": "[data-frame-id=\"settings-phone-refused\"] > div",
       "id": "settings-phone-refused",
       "title": "Settings \u203a Phone \u2014 a device was refused"

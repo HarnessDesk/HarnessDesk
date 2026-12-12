@@ -108,6 +108,13 @@ export type NoticeMessage = {
   readonly title: ReactNode
   readonly body?: ReactNode
   readonly action?: NoticeAct
+  /**
+   * Where the thing it reports went, as a link at the end of the body
+   * ("Archived. It is in **Settings › Archive**."). A place to go, not a
+   * second button: a toast with two buttons is a dialog that moves. Only a
+   * toast draws it.
+   */
+  readonly place?: NoticeAct
   /** When it was raised, for the inbox's time column. */
   readonly at?: number
   /** Only the inbox keeps read state. */
@@ -304,11 +311,11 @@ export const NoticeCard = ({
         <Pager at={pager.at} count={messages.length} onPrevious={pager.previous} onNext={pager.next} />
         <Dismiss onDismiss={() => onDismiss(message.id)} onMute={onMute?.(message.id)} />
       </div>
-      <Text as="div" role="subject" data-part="notice-title">
+      <Text as="div" role="subject" data-part="notice-title" title={typeof message.body === 'string' ? message.body : undefined}>
         {message.title}
       </Text>
       {message.body ? (
-        <p className={styles.cardBody} data-slot="notice-description">
+        <p className={styles.cardBody} data-slot="notice-description" data-plain={typeof message.body === 'string' ? '' : undefined}>
           {message.body}
         </p>
       ) : null}
@@ -374,6 +381,8 @@ export interface DecisionChoice {
    * screen, so it costs no line of its own (rule 9).
    */
   readonly hint?: string
+  /** What an available choice does, on hover, where its label alone could be read as a neighbour's (rule 9: `title`, not a line). */
+  readonly title?: string
 }
 
 /** One more place the answer could go, listed behind the card's "other" link. */
@@ -466,7 +475,7 @@ export const DecisionNotice = ({
               variant={choice.primary ? 'default' : 'outline'}
               type="button"
               disabled={busy || choice.disabled}
-              title={choice.disabled ? choice.hint : undefined}
+              title={choice.disabled ? choice.hint : choice.title}
               {...(choice.disabled && choice.hint ? { 'aria-describedby': `${hintId}-${choice.id}` } : {})}
               onClick={() => onChoose(choice.id, remember)}
             >
@@ -775,11 +784,20 @@ export const InboxPanel = ({
 export const FAILURE_TOAST_MS = 60_000
 
 /**
+ * How long a result toast that offers something — **Undo**, **Open** — stays
+ * when it names no deadline of its own. Sonner's four seconds were gone
+ * before a person looked up from the row they archived, so an Archive
+ * looked like it did nothing and its Undo was never seen. It also gets a ×.
+ */
+export const ACTION_TOAST_MS = 10_000
+
+/**
  * A result, said as a toast: the same message shape, through the registry's
  * Sonner so every toast in the app looks the same.
  *
  * `persist` marks a failure: it gets a × and stays for `FAILURE_TOAST_MS`;
- * with `stay` too it waits for an answer and stays until closed.
+ * with `stay` too it waits for an answer and stays until closed. A result
+ * with an action and no `expiresAt` stays for `ACTION_TOAST_MS`.
  * Whoever raises one also keeps it in the inbox (`store.keep`), so a failure
  * that left unread is still there to read.
  */
@@ -787,13 +805,18 @@ export const showToast = (
   message: Omit<NoticeMessage, 'id'> & { id?: string },
   how: { readonly persist?: boolean; readonly stay?: boolean; readonly expiresAt?: number } = {},
 ): void => {
+  const key = message.id ?? `toast-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+  const place = message.place
+  const body = place ? <>{message.body}{message.body ? ' ' : null}<Button variant="link" size="inline-link" data-slot="toast-place"
+    onClick={() => { place.onSelect(); toast.dismiss(key) }}>{place.label}</Button></> : message.body
   const options = {
-    ...(message.id ? { id: message.id } : {}),
+    ...(message.id || place ? { id: key } : {}),
     ...(how.expiresAt === undefined ? {} : { duration: Math.max(0, how.expiresAt - Date.now()) }),
     // A failure stays long enough to be read and can be closed at once; it is
     // kept in the inbox, so leaving is not losing it.
+    ...(message.action && !how.persist && how.expiresAt === undefined ? { duration: ACTION_TOAST_MS, closeButton: true } : {}),
     ...(how.persist ? { duration: how.stay ? Number.POSITIVE_INFINITY : FAILURE_TOAST_MS, closeButton: true } : {}),
-    ...(message.body ? { description: message.body } : {}),
+    ...(body ? { description: body } : {}),
     ...(message.action ? { action: { label: message.action.label, onClick: message.action.onSelect } } : {}),
   }
   const id = message.tone === 'danger' ? toast.error(message.title, options)

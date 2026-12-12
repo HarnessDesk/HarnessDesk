@@ -53,7 +53,7 @@ import { HarnessMark, RuntimeMark } from './BrandIcons'
 import { HarnessDeskSignInPending, HarnessDeskSignOut, useHarnessDeskAccountAction } from './HarnessDeskAccount'
 import { Clipped, EmptyState } from '../design'
 import type { Section } from './Settings'
-import { describeHostReport, formatMoney, reportNeedsYou, workingAccount } from '../lib/usage'
+import { describeHostReport, formatMoney, reportNeedsYou, todaySpendTitle, workingAccount } from '../lib/usage'
 import { usageReadingTone } from '../lib/limits'
 import { usageAccount } from '../lib/usage-alerts'
 import { useInboxWaiting } from './use-inbox-waiting'
@@ -187,7 +187,7 @@ export const Sidebar = ({
   const sessionsHead = (
     <LeftColumnNavigation>
       <LeftColumnRow label="New session" icon={<PlusIcon size={16} />}
-        disabled={!ready || !snapshot.workspace} title="Start a session here" onClick={() => store.newDraft()}
+        disabled={!ready || !snapshot.workspace} title="Start a session here" onClick={() => store.newProjectDraft()}
         menu={{ icons: 'all', label: 'More ways to start', onOpenChange: open => { if (open) { void store.loadWorktrees(); if (workspace) void store.refreshWorkspaceGit(workspace.path) } },
           content: close => <WorktreeItems close={close} onBrowseFolders={onBrowseFolders} onChoose={root => { store.returnToWork(); setTeamRoot(root) }} /> }} />
       {collaboration ? snapshot.leadAvailable && <LeadSidebarEntry selected={activeDestination === 'lead'} /> : destinations}
@@ -269,7 +269,7 @@ const WorktreeItems = ({ onChoose, close, onBrowseFolders }: { readonly onChoose
 
   return (
         <Menu close={close}>
-          <MenuItem icon={<PlusIcon size={14} />} label="New session" shortcut="⌘N" onSelect={() => { close(); store.newDraft() }} />
+          <MenuItem icon={<PlusIcon size={14} />} label="New session" shortcut="⌘N" onSelect={() => { close(); store.newProjectDraft() }} />
           <MenuItem icon={<FolderOpenIcon size={14} />} label="Open folder…" onSelect={() => { close(); onBrowseFolders() }} />
           <MenuItem icon={<TeamIcon size={14} />} label="New Team…" shortcut="⌘⇧N" {...(!teamRoot ? { disabled: 'Open a folder to start one.' } : {})} onSelect={() => { close(); if (teamRoot) onChoose(teamRoot) }} />
           {isRepo && workspace?.git?.sha === null ? (
@@ -597,7 +597,7 @@ export const AccountFooter = ({
               accountRef.current?.querySelector<HTMLButtonElement>('[data-slot="popover-trigger"]')?.focus()
             }}
           >
-          {deskSignedIn ? <Submenu icon={<PersonFace pictureDataUrl={deskAccount.account?.pictureDataUrl} size={16} />} label={yourName} hint={hide ? undefined : deskAccount.account?.email ?? undefined} icons="all">
+          {deskSignedIn ? <Submenu icon={<PersonFace pictureDataUrl={deskAccount.account?.pictureDataUrl} size={16} />} label={yourName} hint={hide || yourName === deskAccount.account?.email ? undefined : deskAccount.account?.email ?? undefined} icons="all">
             <MenuLabel>HarnessDesk account</MenuLabel>
             <MenuItem icon={<UserIcon size={16} />} label="Linked phones" value={String(deskAccount.phones.length)} onSelect={() => onOpenSettings('profile')} />
             <MenuItem icon={<SettingsIcon size={16} />} label="Account settings" onSelect={() => onOpenSettings('profile')} />
@@ -730,6 +730,6 @@ const SeatUsageFacts = ({ meter, now, hostTime, account }: { meter: StripMeter; 
       countdownTitle: lane.gatedUntil !== null ? `blocked until ${lane.gatedClock}` : lane.resetClock ? `resets ${lane.resetClock}` : undefined,
       tone: lane.tone === 'bad' ? 'danger' as const : lane.tone === 'warn' ? 'warning' as const : 'neutral' as const, barless: true }
   })} />
-  <MenuNote>{[meter.report.spend?.todayCost != null ? `${formatMoney(meter.report.spend.todayCost, meter.report.spend.currency)} today` : null,
-    meter.report.source.label, describeHostReport(meter.report, hostTime).age].filter(Boolean).join(' · ')}</MenuNote>
+  <MenuNote>{meter.report.spend?.todayCost != null && <><span title={todaySpendTitle(meter.report.spend.provenance)}>{`${formatMoney(meter.report.spend.todayCost, meter.report.spend.currency)} today`}</span>{' · '}</>}
+    {[meter.report.source.label, describeHostReport(meter.report, hostTime).age].filter(Boolean).join(' · ')}</MenuNote>
 </div>

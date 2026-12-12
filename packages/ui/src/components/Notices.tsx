@@ -64,11 +64,13 @@ export const Notices = () => {
           // id per occurrence. A plain toast's words are the whole story, so
           // asking again for the identical words replaces the one already on
           // screen instead of stacking a second beside it, which is what a
-          // deliberate retry of a failing action used to do.
-          id: notice.action ? notice.id : `${notice.level}:${notice.message}`,
+          // deliberate retry of a failing action used to do. A notice about one
+          // named thing (one conversation archived) replaces its own toast.
+          id: notice.subject ?? (notice.action ? notice.id : `${notice.level}:${notice.message}`),
           tone: TOAST_TONE[notice.level] ?? 'neutral',
           title: shortenNoticeText(notice.message, store.getSnapshot().home),
           ...(notice.action ? { action: { label: notice.action.label, onSelect: () => notice.action?.run() } } : {}),
+          ...(notice.place ? { body: notice.place.text, place: { label: notice.place.label, onSelect: () => notice.place?.run() } } : {}),
         },
         notice.level === 'info' ? { expiresAt: notice.action?.expiresAt }
           // An action is something to answer: it stays until closed.

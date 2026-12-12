@@ -7,6 +7,26 @@ the rule is the last line of its section.
 
 ---
 
+## A command that ends inside its turn is not a background task — 2026-12-09
+
+Codex opens every command it runs as a shell session: a `unifiedExecStartup` item with a process id, completed when the process exits. The adapter listed each one as a background task, so after a one-sentence question the panel read **Background tasks — 1 failed** because `rg` found nothing and exited 1 (blind test round 26). The adapter now holds a session back while the turn that started it is going: if it ends inside that turn it is forgotten, and the transcript keeps its row; if it is still running when the turn ends, it is a background task from then on, and a later failure keeps its exit code. The summary chip's hover names each failed or stopped task and how it ended. Codex's schema does not say whether a startup item completes when its process exits or as soon as it is up, so an ended item is never taken as proof: it waits, hidden, for a poll begun after it, and only a process the live list no longer names counts as finished. One still listed runs on as a task, and the startup's exit code is not its own. An ended item whose start this client never saw (a reconnect or resume) is placed outside the running turn when no turn is running, Codex names another turn, or it ran longer than the running turn has, and a failure there is listed.
+
+**Rule:** a background task is work that outlives its turn; a runtime's way of starting a command does not make it one.
+
+## A reading from a past window is not what is left — 2026-12-09
+
+The owner's phone said **97% left · Ready · Read Dec 2** for Claude on Dec 9. The figure was a weekly read on Dec 2 whose window had reset on Dec 8, so it described a cycle that was over. The host now marks such a reading once (`markResetSinceRead`), on every report that leaves the usage service, lane by lane: each lane that refilled since the read says `resetSinceRead` and `usageKnown: false`, loses its severity, and a `reached` naming it is cleared. When no lane is still inside the cycle it was read in, the report itself is marked (`UsageReport.stale: 'reset'`) and `usageStandingOf` answers Unknown; the Dashboard card and agent pages then say **Not current** and "Not read since Dec 2 — the window has reset since", and the phone gets `resetSinceRead` with the read time and no share left (a phone older than the field shows Unknown with the read date). When some lanes are still inside their window, they keep their figures and decide the standing, and the refilled row says "Reset since it was read" (`PhoneWorkLane.resetSinceRead` on the phone). A read time ahead of the clock counts as an unknown age. A reading that is old but still inside its window keeps its figure and its read time.
+
+- **The host decides, the surfaces read.** The renderer and the phone never compare a reset with a read time themselves; the cache keeps the reading as read and the mark is applied as it leaves. Rejected: a rule in each surface (three clocks that can disagree), and dropping the lanes (the Lead and the detail still need the window and its reset).
+- **Only the refilled lanes lose their figure.** A weekly lane still inside its cycle is still a fact, and decides the standing: a refilled 5-hour window must not make an account with weekly room read Unknown to the Dashboard or to the Lead's pacing.
+
+The same reading had not moved for a week because nothing asked a source that could move it. Claude Code's bridge answers `_harnessdesk/usage/read` only from a live query (an open conversation), and the runtime rests when no conversation is open; the file fallback is Claude Code's own `cachedUsageUtilization`, which only the CLI rewrites. Its account file is rewritten often, so the watcher kept re-ingesting the Dec 2 figures, without an error. Now:
+
+- **An out-of-date reading is asked again, on a clock of its own.** A reading an hour old, or one whose window has refilled, is re-read with `getRateLimits({ refresh: true })`; the host may start a resting agent for it (`wakeRuntime`, counted as activity, so the quiet interval stops it again), and the ACP adapter answers through its silent draft when no conversation is open — the catalogue's probe, never a model turn. One unref'd timer per metered agent fires a minute after its next reset or an hour on, whichever is first. Nothing but the person's own refresh (`usage/refresh` on the wire, `byPerson`; with no agent named, the Dashboard's one Refresh for every agent it shows) wakes an agent more than once in 15 minutes: the host's own `refresh` calls (a goal's allowance check, the Lead's meter before a dispatch) are held to the floor like a poll. Nothing automatic wakes an agent whose last answer was that it needs signing in, or one removed or switched off since. This revises "no permanent host poller" (2026-11-14) at the owner's request: the timer follows the reading's own clock, not an interval.
+- **An old number is never the answer to a failed refresh.** A live read that fails is no longer cleared by an old file read beside it, and a refresh that could not reach the agent at all (starting, not available) says so; both reach the card as "Couldn't read usage: …" beside the old figures, and back off like any failure. A refresh that reached its source and got the same figures back is not a failure: they stand, with when they were read.
+
+**Rule:** no surface shows a percentage for a lane whose window reset after it was read; the host marks it, and asks again.
+
 ## Fork falls back to a transcript hand-off, not a refusal — 2026-12-06
 
 Fork is offered for every conversation, but only agents that declare
@@ -4201,6 +4221,19 @@ record. Choosing Recommended removes a saved value; changing the default
 runtime uses the existing persisted runtime selection. The data, backup and
 support sections stay where they are.
 
+A model the person picks in their own running conversation becomes that
+agent's saved pick for its next new conversation, the same as a pick made in a
+draft (blind test round 15: a new chat went back to the agent's own default).
+It is only recorded, not checked against the open folder: the next new
+conversation validates its saved picks against its own folder when it starts.
+A Team or Agent seat's pick, an open new chat's own pick and a pick still
+being answered are left alone.
+
+A permission level picked in a running conversation carries differently:
+per project, and only a level no wider than the agent's own start (blind test
+round 23) — see "A permission level picked in a conversation is the next
+one's" below.
+
 ## 2026-10-16 — Project entry and finished Teams (#1675 D4, D5, D11)
 
 The owner chose D4 A+B: **Open a folder…** in an empty composer and
@@ -5047,6 +5080,21 @@ enabled. Pairing needs no account link; account sign-out and deletion leave
 that registry intact. Reachable from your phone opens the relay connection
 only while signed in (2026-11-01). These separate lifetimes keep each
 operation within the connection the person chose.
+
+What a phone still paired here can do after the desk signs in again
+(2026-12-11). Signing back in names the desk to the account with a new key, so
+the account's links to the old desk are gone and the phone's saved route to it
+ends. The phone-link registry is untouched, so a phone whose key it still holds
+(allowed once, not removed) signs in again with that key, near or through the
+relay, as soon as it has a route: from a new pairing code's invite, which links
+it to the new desk without spending the code. It is not asked about again,
+because it is not a new phone. A key the registry does not hold always has to
+show an unspent code's secret and wait for Allow this phone?, on this network
+and through the relay alike; an account link alone signs nothing in. The
+phone's words say exactly that: a saved pairing reconnects only through a link
+the account still has, and after the computer signs in again a new code is
+needed even for a phone it already knows. `relay.test.ts` holds all three
+cases.
 
 ## Phone sessions page the desk index and reuse its controls — 2026-10-27
 
@@ -6777,7 +6825,7 @@ Not done: the composer's chips and "Jump to latest" (the permission chip's wordi
 - **Act and Plan carry no sentence.** The collaboration control's two rows were copies of permission levels and inherited their descriptions; they are stripped, since Act is not what Accept edits says.
 - **The chip is unchanged.** It already names the selected level in words, Auto included; it folds to the shield only at the narrowest toolbar widths, by design (Composer selected values), where the title and accessible name still say the level (revised 2026-12-11: its tone is no longer always calm; Claude's Auto is now marked elevated risk, so the chip is drawn in the warn tone, with the warning shield, while Auto is chosen, and the words and the fold to the shield are as written here).
 
-Rejected: showing the line only on the selected row (a line that moves with the selection is a ragged edge), and marking Auto as elevated risk (that would change the chip's tone, which is a permission-presentation change this issue did not ask for) (revised 2026-12-11: Auto is marked elevated now, and not only for its colour. An account switch resets a marked choice and a conversation the Lead starts never inherits one, and an unmarked Auto would have been carried into both. See "A conversation's access limits are HarnessDesk's, held only where read back", below, and `OptionChoice.risk`).
+Rejected: showing the line only on the selected row (a line that moves with the selection is a ragged edge), and marking Auto as elevated risk (that would change the chip's tone, which is a permission-presentation change this issue did not ask for). Reversed on 2026-12-09 by "A phone can only make a running session more careful": Auto is now marked `elevated`, because a phone's tighten-only rule needs the adapter to say which choices hand approvals to the agent, and the chip's warning tone is the honest consequence. (revised 2026-12-11: the mark is not only for the colour. An account switch resets a marked choice, and a conversation the Lead starts, or one started from a phone, never inherits one from a saved default, and an unmarked Auto would have been carried into all three. See "A conversation's access limits are HarnessDesk's, held only where read back", below, and `OptionChoice.risk`.)
 
 ## The Help menu opens the project's own pages and the shortcuts page — 2026-11-22
 
@@ -6806,6 +6854,12 @@ Rejected: an **Add a runtime** button beside **New Agent…** (two adds in one b
 The rule stays: an unknown provider is never independent on its own. What changes is who may vouch for it. A person's dry run (New Team, Run again) now turns the unreadable case into one question per role, an error that stops the start, with **Treat {role} as independent** beside it. Confirming re-runs the dry run with the role confirmed; the preview token carries the answer to `flow/start-goal`, and the run records it in `FlowExecution.independent`, so the step seats the reviewer, a restart does not ask again, and the record says who decided. A provider the writer is known to share is still refused, answered or not. The answer travels with the token, never with the start request, so it can only be for the exact plan the person saw.
 
 Asking is the caller's to opt into: the dialogs send `independent` on every dry run, and a call without it (a Lead's plan, a trigger, the command line) keeps the warning and the step's own check, unchanged, so no client that cannot show the question is left with a start it cannot answer.
+
+*Round 8 (2026-12-08).* The answer was renamed **They use different providers**: "Treat reviewer as independent" named the rule's word, not the fact the person knows. The rule and the token are unchanged; the button's hover carries the rule.
+
+*Round 16 (2026-12-09).* "Provider" read as the agent's maker: a tester looking at Claude beside Codex could not see why they were asked, and the answer **They use different providers** seemed already known. The question now opens on what the person decides, about the model's company ("Does Claude run a model from a different company than the agent doing fixer?"), says an agent can run another company's model, and the answer is **Yes, a different company**. The rule and the token are unchanged.
+
+*Round 17 (2026-12-09).* A step id is a noun ("fixer") or a verb ("implement"), never a phrase, so "the agent doing fixer" read as garbled. Every sentence that composes a step id now names it as a step ("the agent on the fixer step", "the writer and fixer steps"), through one helper in `flow-preview.ts`.
 
 Rejected: treating two different runtimes on different model families as independent when a provider is unreadable (a runtime's name decides nothing here, and a gateway can route either anywhere), and asking at the step instead of at the start (the writer's work is already paid for by then).
 
@@ -6885,6 +6939,26 @@ A project keeps one run command in the host’s existing local project preferenc
 ## Worktree setup is an explicit terminal action — 2026-11-22
 
 A project’s setup command is saved beside its run command (#2329). Details offers Run setup for a draft defaulting to a new worktree, an explicitly armed draft or an existing worktree, and Save setup command opens the project settings when none is saved. Setup never runs from a mount, a save, worktree creation, or Send. Run setup on an armed draft creates its checkout before any agent session or turn and then uses the same terminal/open process provider introduced for saved run commands (#2330); setup is sent as shell text for host-platform selection, and output and Stop stay in the terminal. A late allocation cannot repoint a newer draft or run under a changed runtime. Once created, the draft points at the existing checkout so Send or retry does not make another one. Rejected: inferred installation commands, automatic installs, and a second process runner.
+
+Revised after a blind usability test (2026-12, round 2): a new worktree failed
+`npm run dev` with "vite: command not found" because it had no packages, and
+the tester could not tell what the "No setup command saved" row was for. The
+row now says what setup is for in one line, and while none is saved the host
+reads the project's manifest and lockfile (`workspace/commands/read`'s
+`suggestedSetup`) and the row offers **Use `npm ci`** — or `pnpm install`,
+`yarn install`, `bun install`, `uv sync`, and so on. That button only saves the
+command the way project settings › Commands does; running it is still the
+separate Run setup click. Automatic installs and a second process runner stay
+rejected; a suggestion is offered only when the manifests agree, and only
+from what sits in the project root.
+
+Revised again (blind test round 11): the card still read as noise beside a
+one-line question. With nothing saved it now folds to one line — **Worktree
+setup · None saved** — and opens on the same sentence, which now also says
+where the command is kept (Settings › Workspaces), and the same offers. A
+saved command keeps the card open with **Run setup**. It is not hidden: the
+suggestion is the remedy the round 2 tester needed.
+
 ## A diff line is quoted from its number, through the hunk's own hand-over — 2026-11-22
 
 *Issue #2341.* A hunk could be sent to the composer whole ("Revise this hunk…"), but a person reading a diff usually means one line or three, and had to copy it and type the file and line numbers by hand.
@@ -6919,7 +6993,7 @@ Not done: collapsing a lockfile or other huge file by default, and counting an u
 
 *Issues #2342 and #2340.* Getting a worktree's work into main took the git menu, a separate commit, and "Bring it back", which is a checkout and not a merge. Three designs were drawn from the design system (one sheet behind the git control, the Changes pane as a track, the conversation carrying it); the owner picked the conversation.
 
-- **The question comes when a turn ends, over the composer.** `MergeBackNotice` reads `worktree/mergeState` each time the conversation goes idle and fills `DecisionNotice`, the card a usage limit already uses. Answers that need the agent — commit, resolve a conflict — are queued to it as an ordinary message and arm a merge for when that turn ends, so one answer carries the work the whole way.
+- **The question comes when a turn ends, over the composer.** *(Reversed for committed work on 2026-12-09: see "Committed worktree work is a status line, not a question".)* `MergeBackNotice` reads `worktree/mergeState` each time the conversation goes idle and fills `DecisionNotice`, the card a usage limit already uses. Answers that need the agent — commit, resolve a conflict — are queued to it as an ordinary message and arm a merge for when that turn ends, so one answer carries the work the whole way.
 - **A conflict never lands in the main checkout.** `worktree/mergeBack` tries the merge with `git merge-tree --write-tree` (git 2.38) first. A clean one is made in the main checkout. One that would conflict leaves it untouched and merges main into the worktree instead: the agent can write there, the person may have edits open in the main checkout, and `git/mergeAbort` there risks nothing of theirs. Once concluded, the work merges back cleanly.
 - **The worktree stays after a merge.** Removing it is its own answer, through the existing removal dialog, which lists what git ignores before anything goes; a box on the merge would have hidden that.
 - **The base is the branch the main checkout is on**, read when asked; a detached main checkout is refused with the reason.
@@ -7032,8 +7106,9 @@ past their expiry, so a used code still reads as used ten minutes later. Expiry
 needs no word from the host: the page holds the code's `expiresAt` and drops it
 on time.
 
-The link the code carries is offered as a copy, not printed: it is long, opaque
-and secret-bearing, and its use is a paste on the phone.
+The link the code carries was first offered as a copy only, not printed. That
+was reversed on 2026-12-10 (see "The pairing link is shown as text"): the link
+is now on the page while its code is live.
 
 Rule: the window shows a pairing code only while the host has not listed it as
 used and its `expiresAt` has not passed.
@@ -7059,6 +7134,16 @@ quits the app (Windows and Linux). A Cancel leaves no quit under way, so a signa
 it still quits; a quit that disposal has taken over is not interrupted by a second one.
 Keeping runs alive across a quit needs a host that outlives the window and is
 a separate piece of work.
+
+A turn the person stopped carries the same marker. The host already records
+it `interrupted`, and that record, not the runtime's replay, is what the
+transcript is drawn from; one protocol helper, `stoppedTurnLine`, turns either
+record into the line under the turn ("Stopped. Send a message to continue.",
+or the cut's own message). The desk draws it with Continue, and the phone's
+thread ends the turn with the same line as a plain row, so neither shows an
+answer cut off mid-word with nothing after it. No wire field was added: the
+status was on the wire, and the phone takes the line as one of the agent rows
+it already draws.
 
 ## Runtime setup and switch traps (2026-12-07)
 
@@ -7097,8 +7182,9 @@ elevated permission choices apply unchanged: switching agents refuses it, the
 slot shows its tone, and a conversation the Lead starts (the only caller of the
 cautious start) drops it as a saved pick. A conversation started from a phone
 drops a saved Allow too, and starts on Ask me (revised 2026-12-07, below).
-(revised 2026-12-11: the Lead's start drops any saved choice its runtime marks as
-widening, elevated or high, not only this one, and a switch to another account of
+(revised 2026-12-11: the Lead's start, and a phone's, which is cautious in the same
+way, drops any saved choice its runtime marks as widening, elevated or high, not
+only this one, and a switch to another account of
 the same agent does not refuse an Allow but starts the new account on Ask me; a
 switch to a different agent still refuses it. Both are in "A conversation's
 access limits are HarnessDesk's, held only where read back", below.)
@@ -7248,13 +7334,91 @@ Who never starts on a remembered Allow:
   unseen. For the same reasons a phone start drops a default saved for the
   agent in Settings when that default is Allow, and starts on Ask me; this
   replaces the earlier rule that a saved Allow reaches a phone start. A saved
-  Ask me still applies.
+  Ask me still applies. The same holds for every saved default the agent marks
+  high risk (2026-12-07): an agent's own skip-all-permissions mode, or a switch
+  that approves everything, saved as its default in Settings still reaches a
+  conversation started at the desk, but a phone start drops it and takes the
+  agent's own starting choice instead, exactly as if nothing were saved
+  (revised 2026-12-11: a phone start is cautious as the Lead's is, so a saved
+  default the agent marks elevated, such as Auto or a Codex reviewer, is dropped
+  from it too, and a choice the person picks on the phone itself stands).
 
 Rule: a remembered Allow reaches only a conversation the person starts from
 the composer in that project, on the host's own control, and a conversation's
 own reopen; never a seat, the Lead, a phone, or an agent's own control.
 
-- **Failure toasts leave after a minute (2026-12-07).** A failure toast stayed until closed, so one was still on screen 40 minutes later across pages. Failure toasts now carry a × and leave after `FAILURE_TOAST_MS` (60 s, in `design/patterns/Notices.tsx`). The rule: every failure toast that leaves on its own is kept in the notification center (unless its kind is muted), and a toast that carries an action, which needs an answer, stays until closed and is not copied. Results keep their short life and Undo its deadline.
+- **Failure toasts leave after a minute (2026-12-07).** A failure toast stayed until closed, so one was still on screen 40 minutes later across pages. Failure toasts now carry a × and leave after `FAILURE_TOAST_MS` (60 s, in `design/patterns/Notices.tsx`). The rule: every failure toast that leaves on its own is kept in the notification center (unless its kind is muted), and a toast that carries an action, which needs an answer, stays until closed and is not copied. Results keep their short life and Undo its deadline. A result that carries an action but names no deadline (an archive's **Undo**, a started chat's **Open**) stays `ACTION_TOAST_MS` (10 s) with a ×: at Sonner's four seconds a blind tester never saw the archive's Undo (2026-12-08).
+
+## A first usage scan reads newest first and shows figures as soon as any are counted — 2026-12-08
+
+A blind tester's Dashboard showed dashes and **20 of 7133 files** for minutes. Measured: that history was about 98 GB of transcripts, listed oldest first (Codex's dated folders sort that way), and a single line of tens of megabytes (a pasted image) cost seconds because each 64 KiB chunk was joined onto the line so far, copying it again per chunk (a 48 MB line: 2.1 s before, 48 ms after). Per-file overhead was under a millisecond and was not the cause.
+
+- **Newest first.** `Ledger` sorts the files a scan will read by mtime, newest first, so the window people look at (the last thirty days) is counted before the history behind it. Totals at the end are the same whatever the order.
+- **A line is joined once.** `readLines` keeps the chunks of a line still waiting for its newline and joins them when it arrives.
+- **Progress at least once a second**, beside every twentieth file, so a scan of huge files never goes quiet.
+- **Ask again on the first count, then every three seconds.** The Dashboard used to re-read its figures at each tenth of the way through, which on a long history was minutes. It now re-reads the moment anything is counted and then at most every five seconds, still captioned **Still counting**. The tick is one `scanRefresh` counter in the store, bumped from `usage/scanProgress`, so two Dashboard panes share it rather than each asking on its own timer.
+- **Say whose history it is, once.** The page's explanation says the figures are each agent's whole history on this Mac, not only work done here. The standing words keep one word on the card and explain themselves in a `title` (rule 9: the meaning is the same on every card); the old-reading note names what it is, **Last known figures — it may have used more since**.
+
+## An empty browser offers the project's run command, and runs it only on a press — 2026-12-08
+
+A blind tester opening the Browser pane for a game project found an address box and nothing else, and had to start the dev server in a terminal by hand. The project already knew how to start itself: a saved run command, or a `dev`/`start` script in its package.json.
+
+- **Read, never run.** `workspace/commands/read` returns `suggestedRun` from the root package.json and its lockfile only, exactly as `suggestedSetup` is read: no process, port or folder scan, and nothing guessed when the manifests disagree about the manager. A saved run command replaces the suggestion.
+- **One button, one press.** The blank page shows the command on the button. Pressing it opens a docked terminal with the line (the same terminal, sandbox and permission rules as Details › Run command) and watches its output for the first loopback address, colour codes stripped, for a minute; the tab loads it. The watch holds output from the press itself, so an address printed before the terminal's id comes back is not missed. An address is read only where a word starts (`https://evil.com/localhost:80` is not loopback), and only a tab that is still blank is filled: one the person took elsewhere meanwhile keeps their page. Opening the pane, reading the suggestion or rendering the button runs nothing; its hover says the press runs the project's own scripts.
+- **Not agent pages.** A pane that shows the pages an agent opens does not offer it; nor does the preview, which cannot frame a dev server.
+- **Install first, on the same press (round 4).** The next tester pressed **Run `npm run dev`** in a fresh worktree and got `sh: vite: command not found`, exit 127; the remedy was the Worktree setup card in another panel, and the press had switched the panel to the terminal. Now `workspace/commands/read` also returns `installFirst` for the checkout the command runs in (not the main checkout): present when its package.json declares dependencies and it shows no finished install — an empty or partial `node_modules` (a failed `npm ci`, or only `.vite`) does not count; the `.bin` folder in `node_modules`, or its `.package-lock.json`, `.modules.yaml`, `.yarn-state.yml` or a `.pnp.cjs` does — and only when `detectSetupCommand`'s agreement rules name an install, which is the command it returns. The button becomes **Install and run** and runs `install && run`; both are fixed lines from the manifests, never a script's contents, and its hover names both. The terminal opens as a tab beside the Browser instead of in front of it (`addSubjectToolTab`), so the page appears where the person pressed. A process that ends non-zero before printing an address leaves `browserRunFailures` on the tab (exit code and last line, sanitized), which the blank page shows with **Open terminal**; the next press clears it. A signal exit (above 128: Ctrl-C, a stop) or a terminal the person closed is not reported, and output is decoded as UTF-8 across chunks. The press reads the commands again, so a stale card never repeats an install. A saved setup command is not used here: it can be anything, and this line has to be one the host can vouch for.
+
+## The composer folds every other chip before the permission mode or the model — 2026-12-08
+
+The permission chip folded to its icon in an ordinary draft composer (a folder chip and a New worktree chip were enough), because chips folded one whole chip at a time in a fixed order. Folding now goes in stages: the agent, More, context and mode chips lose their names, then their chevrons, and only then do Permissions and the model. The chip names the permission choice the person moved off the adapter's recommendation, so on Codex a changed approvals choice is what it shows, not the sandbox. A request to run a shell line is titled as a command on the approval card (`PermissionApproval.asks`), and the wider-access title is kept for requests that widen the sandbox. The adapter marks a request a command only when it is an execute call whose input carries the command and nothing in its title or input mentions the sandbox, an escalation, a permission or full access; anything that might be an escalation keeps the grant title, since “Run this command?” must never understate one.
+
+**2026-12-09, the model's kept place outranks More and context.** Since the model keeps a 176px place for its usual names (so a name that changes, as an agent reports its default after it starts, never slides the chips on its left), More and context give up their names earlier: in a new conversation at the full composer width More and context fold to their marks, and in a conversation at 560px context folds with More and the agent goes to its bare mark. That is accepted rather than giving the place back first. *(Revised for conversations on 2026-12-09: see "A running conversation's agent chip keeps its name".)* Giving it back under pressure would bring the movement back at exactly the widths where pointers are closest together, while a folded More or context keeps its mark, its hover and its accessible name and loses only a word. A new conversation still gives the place up before the agent's name folds, because there the agent is the choice being made. The model's picker is drawn at the end of the place, beside Send, so its words do not move when the place is given up or taken back. `e2e/ui-system/composer-slot-record.json` records these folds.
+
+## A phone hears that Use apps changed; it allows once or for the session, never lastingly — 2026-12-08
+
+The round-four blind test found the phone's Use apps page still saying "Not allowed for this phone yet" after the
+person had allowed it at the desk, and the phone's approval card offering less than the desk's. The page only
+re-read on a 3/10/30-second watch, because a phone without the `screen` tier hears nothing on the `screen` topic, and
+the watch stopped early when the desk also reported a missing system grant. The desk now publishes a bare `{v: 1}` on
+a read-tier `screenState` topic when what decides a phone's Use apps moves: the desk's switch, a system grant, the
+lock or the macOS check (as the window's `screen/changed` reports them), or a phone's own `screen` tier. A session or
+window change alone publishes nothing. The topic carries no state, so it tells a phone nothing a `screen/state` read
+would not; the read itself stays tier-checked. The watch stays as the fallback and never treats "not allowed" as final.
+
+On approvals, Codex's options carried no grant type, so even the session choice never reached the phone, and the
+desk's "Cancel turn" read as "Deny". The Codex adapter now types its session choices (`session-tool`), and the phone
+thread sends the desk's words for a refusal that ends the turn (`denyLabel`).
+
+A phone never offers a lasting allow, and `workspace/approval/decide` takes only `once` and `session`. We built one
+and took it out before it shipped. Codex's lasting choice ("Always allow commands like this") saves an exec-policy
+prefix that Codex chooses, which can be wider than the command shown (`["node"]` for one `node` script), into its
+global rules, so it outlives the session and reaches every project. The phone cannot show that prefix, so a person
+would grant something they cannot read. The session choice is enough for a phone; anything lasting is decided at the
+desk, which shows the agent's own card. Codex's lasting options stay untyped, so the desk's Approvals card reads them
+exactly as before.
+
+A command still waiting on its approval is no longer drawn as a step that ran (a stdin approval, which types into a
+command already running, keeps its step), and a declined one reads "Declined to run …" without a failure mark.
+
+**The rule:** a phone may allow once or for the session, never lastingly; and a phone that is not allowed something
+still hears that it changed, never what it is.
+
+## The desktop chooses a folder in the system dialog only; a refused choice is said, not re-asked — 2026-12-08
+
+A blind usability sitting found two folder dialogs: the system one, then the in-app listing at the home folder. The
+in-app picker was the fallback for *any* failure of `workspace/pick`, so a folder chosen in the system dialog that then
+would not open was answered with a second, different dialog as if nothing had been chosen; and ⌘O, File › Open Folder
+and the palette's `/workspace` opened the in-app picker directly on the desktop. Every entry now goes through one
+`chooseFolderWith`: the system dialog on the desktop, the in-app picker only in the browser build or when the host says
+it has no system dialog, and a refusal of the chosen folder shown as an error. The in-app picker opens beside the
+latest project (its parent folder), at the home folder only on a desk with none, and filters its listing as it is typed.
+The Starts in panel no longer repeats **Open folder…** beside **Not chosen**: the composer's folder chip and the empty
+page already ask. Rejected: dropping the in-app picker (the browser build has nothing else).
+
+Escape still leaves Settings, as it leaves the other former window destinations (`App.tsx`), after any open menu or
+dialog has taken it. The sitting's "Escape left Settings while a dropdown was open" was the rig: Text size is a native
+select, whose macOS menu is drawn by the system, so a page screenshot never shows it and a key sent through the debugger
+bypasses it. A person's Escape closes that menu first.
 
 ## A conversation in a project carries its linked repositories, and the host takes back only what it gave — 2026-12-08
 
@@ -7436,6 +7600,237 @@ list it is not sent leaves what it holds. The host takes back only a folder that
 is a saved link or one it remembers giving; any other folder is the person's,
 and what it cannot tell it does not give: fewer folders, never more.
 
+## The sidebar's rows hold still under the pointer — 2026-12-09
+
+The sidebar lists conversations and projects newest first, so a conversation that starts or moves pushes the rows below
+it down. In round 17 a tester reached for a row while another session started, and the click opened the one that slid
+into its place. While the pointer is over the list, its rows and projects keep the places they had when it arrived; a
+new row waits at the end of its list, and the usual order returns when the pointer leaves (`lib/held-order.ts`).
+Only passive re-sorts are held — an agent's activity, a session arriving from elsewhere. Anything the person does lets
+the real order through at once: a click in the list (open, create, pin, rename, delete), a drag starting, a key in the
+list, focus leaving it, the window losing focus, and the open conversation or the pins changing by any route. A session
+the person just made or chose is never parked at the end, and a keyboard user always sees the real order.
+Rejected: inserting new rows at the bottom always (the newest-first order is what the list is for), and holding only
+the hovered row (every row below an insertion still moves).
+
+## A phone can only make a running session more careful — 2026-12-09
+
+A phone used to start a session on a chosen permission level and then had no
+way to change it; the person walked to the desk to make a running session ask
+before an edit. `workspace/session/option` lets a Run phone set one control of
+the composer's Permissions slot, through the desk's own `session/options/set`,
+and only toward more careful. A first version refused only choices marked
+`risk`, and review found that was not enough: a runtime's levels were not all
+marked (Claude Code's Bypass reached the phone unflagged once its mode moved
+to the Permissions slot), and an unmarked level can still be wider than the
+current one (Accept edits from Manual, Workspace from Read only). So the
+adapter, which knows what its values mean, ranks them most careful first in
+`SelectOption.carefulOrder`, and a phone may pick only the current value or
+one ranked before it, still never one with `risk`, a disabled one or one
+behind a confirmation (the phone cannot show its words). A value the adapter
+does not rank (a configured profile, Ask on failure, Custom, Don't ask) is
+never a target, and a control on one is left alone; a control with no ranking
+is never offered. Plan is refused: leaving it lets the agent act. Codex's
+three controls combine, and narrowing one can widen the whole: asking for
+more approvals while a reviewer agent answers them puts more to the agent, not
+the person. So while any Permissions control holds an `elevated` choice, the
+others are frozen and only that control may move, toward the person. Full
+access and Never ask route nothing elsewhere, so they do not freeze the
+others. A conversation the Lead holds is refused, because `session/options/set`
+has no Lead rule of its own. The thread lists only the pickable values, so the
+phone never offers what the desk would refuse. Claude Code's Bypass is now
+marked `high` and Auto `elevated` on the desk too, so the composer colours
+them and the desk's own rules for risky choices apply.
+Round 20 found that leaving out a control with nothing left to move to hid
+its state: once the phone set Codex approvals to Ask for everything, the
+control vanished and the phone could no longer show it was on. A qualifying
+control at its most careful value is now listed with its current value as
+its only choice, and so is a control frozen by another, for display; the
+unranked, disabled, confirming and planning ones stay out. Setting the
+current value is a no-op that never reaches the desk, so this offers nothing
+new.
+Rule: a phone method that changes what an agent may do moves it only toward the
+start of the adapter's `carefulOrder`, refuses any choice with `risk`, and
+reaches the same host method the window uses.
+
+
+## A permission level says under its name what it lets through — 2026-12-09
+
+Menus keep a choice's description on hover (rule 9), and the Permissions
+menu did too. In blind test round 18 a tester read the chip "Auto" without
+knowing it was the permission setting, and the menu's names (Auto, Accept
+edits, Bypass permissions) without knowing what each lets the agent do
+unasked. That is a consequence the label cannot carry, which is what earns a
+visible line, so an ungrouped `_permissions` choice now shows its runtime's
+description under its name, and keeps it as the hover too. A named profile
+(a grouped choice) is the person's own and keeps its words on hover. The
+chip's accessible name and hover open on "Permissions:". The words stay the
+adapter's: the Claude bridge replaces its upstream lines that say who
+decides ("Accepts all permissions") with what then happens
+(`PERMISSION_MODE_LINES`), and every other runtime's lines pass through.
+
+Round 20 found the other half: the adapter's note about Manual printed under
+Act and Plan too, because the split copied it to both controls, so a tester
+looking for Manual opened Collaboration mode first. The split now leaves the
+note with Permissions, Act and Plan each say on hover what they mean, and the
+mode chip's name and hover open on "Collaboration mode:" the way the
+permission chip's open on "Permissions:". No visible words were added; the
+chips keep their one-word values. *(Reversed for the permission chip on
+2026-12-09: see "The permission chip says Permissions while the row has
+room".)*
+
+## A phone's Use apps switch turns the computer's switch on, for that phone only — 2026-12-09
+
+Reverses the two-act flow from blind test round 10, which was recorded only in
+the code (`USE_APPS_NEEDS_SWITCH`): each phone's **Use apps** switch was held
+until **Use this computer's apps from a phone** was on, and a quiet line said
+"Next: turn on … above, then choose which phone". Testers kept reaching for the
+phone's own switch first and finding it dead, round after round through round
+19, so the line was not doing its job.
+
+Now a phone's switch works while the computer's is off, and turning it on is
+one act that turns the computer's switch on and allows that phone. Consent
+stays phone by phone because the act names the phone. The other direction is
+unchanged: turning the computer's switch on never allows a phone.
+
+A phone's allowance (its `screen` tier) outlives the computer's switch going
+off. Without care, allowing phone B would bring back phone A, allowed before
+the switch went off, with nothing said. So the act allows only the phone it
+names. The other phones' allowances are cleared first, then the switch goes on,
+then the named phone is allowed. While another phone still holds an allowance,
+the note says **for that phone only**. A failure partway through therefore
+always leaves a narrower grant than the one asked for, never a wider one.
+
+**The rule:** an act that turns on this computer's apps for a phone allows
+exactly the phone it names.
+
+## Enable Mobile is the one way on, and shows the code when no phone is paired — 2026-12-09
+
+Reverses the round 16 choice, recorded only in the code and in
+`docs/interface.md`, that kept an **Add a phone** section on Settings › Mobile
+while Mobile was off, holding a **Turn on Mobile and show code** button. That
+section answered a real finding (the phone's steps named a code the page did
+not show with Mobile off), but it sat under **Enable Mobile**, which turned
+Mobile on too. A round 21 tester read the two as duplicates and could not tell
+which to use.
+
+The switch carries the action, because the repository rule is that Settings ›
+Mobile always offers its own enablement switch, and because `docs/data-boundaries.md`
+names that switch as what opens the LAN listener. Turned on from the page with
+no phone paired yet, it asks for the pairing code at once, so "turn Mobile on
+and show the code" is still one act. With a phone already paired it asks for
+nothing: turning Mobile on is then for that phone's return, and a code nobody
+needs is not made. An ask that was waiting when Mobile went off is dropped, as
+before. Rejected: replacing the switch with the button while Mobile is off,
+which would have left the off state without the switch the rule requires and
+taken focus away from it after a repair.
+
+**The rule:** one control turns a desk feature on; a page whose way on leads
+somewhere says so in that control's own line.
+
+## Committed worktree work is a status line, not a question — 2026-12-09
+
+*Blind UX round 22.* A tester asked an agent for a one-line edit; the agent committed in its worktree, the turn ended, and a card asked **Merge 1 commit into main?** with **Merge into main** and **Not now**. They read it as a prompt nobody had raised. Every other merge-back state answers something the person or a merge started (a conflict, uncommitted work handed to the agent, a merge just made); committed work waiting is the one the desk raises on its own.
+
+- **Said as a fact, with the step on it.** The `ready` state draws as a `ComposerNotice`: "1 commit is not in main yet.", the merge icon in the tile, **Merge into main** as the action, **Bring main in first** beside it when main has moved, and the × in place of **Not now** (the same dismissal, held until new work). The other states keep `DecisionNotice`.
+- **Still where the work is.** It stays over the composer of the conversation that made the commit rather than moving to the git control or the side panel, which the 2026-11-22 choice of the conversation carrying it already settled.
+- **Rejected:** showing nothing until the person opens a git surface — the work would sit unmerged with nothing to say so, which is what #2342 fixed.
+
+## The permission chip says Permissions while the row has room — 2026-12-09
+
+*Blind UX round 22.* Round 18 put "Permissions:" in the chip's hover and accessible name and left the visible chip at its value. A round-22 tester still had to try the neighbouring **Act** chip first, and scored finding the permission setting 3 of 5 because the shield chip read only **Auto**. A hover does not help someone who does not yet know which chip to hover.
+
+- **A kind word, quieter than the value.** The chip reads **Permissions** in the muted ink, then its value in the row ink: "Permissions Auto". The accessible name already said this, so the word is `aria-hidden` and the name is unchanged.
+- **Through the fold system, not beside it.** The word is a `fitted` stage of the permissions track, measured as the model's kept place is: the stepper records the chip's width without the word and, once fitted, keeps the whole width as last read, so the row does not flicker across the threshold.
+- **Its place in the order.** In a conversation More's word goes first and the kind word next, ahead of the agent's name; a folded More keeps its mark, hover and name, which the 2026-12-09 fold entry already counted as losing only a word. In a new conversation More and context fold first, as before, and then the kind word, so the agent's name — the choice being made there — is untouched. *(Revised for new conversations on 2026-12-09: see "A new conversation names its permission level at the default window".)* `composer-slot-record.json` records the one change: at the full composer width a conversation's More now folds to its mark when the kind word would not otherwise fit.
+- **Only Permissions.** The collaboration chip keeps its one word; nobody has yet failed to find it.
+
+## A new conversation names its permission level at the default window — 2026-12-09
+
+*Blind UX round 23.* On a 1280px window with the side panel open — the window a new desk opens to — a new conversation's permission chip was its shield and a chevron, with neither the kind word nor the value, while the row kept an empty stretch beside the mode. The round-22 order folded the kind word third in a new conversation, so it was never drawn there, even at the full column; and the row also kept a fixed place beside the agent's short name and the model's for longer ones, so with Codex's **Workspace write** the value went too. Measured on the fake-agent rig: the stepper was right about the room, and the order was what spent it.
+
+- **Spare room goes before words.** In a new conversation the agent's track now has a `fitted` stage like the model's: it gives up the place it keeps for a longer name and takes its own width. Both fitted stages come after the mode's word and before the permission kind word.
+- **The order in a new conversation.** More and context fold and tighten, then the mode's word and chevron (its mark, hover and name stay), then the model's and the agent's spare room, then the permission kind word, then the permission value and the agent's name, then their chevrons, and the model's words and chevron last. At 1280 a short level reads "Permissions Auto"; a long one such as Codex's "Workspace write" keeps its value, since the word and the value together would cost the folder or the model its name; the agent keeps its name in both.
+- **The mode gives up its word only when that buys the kind word.** When folding the mode's word would not make room for the kind word, the row folds in the same order with the mode's stages after the kind word, so the mode keeps "Default" rather than losing it for nothing (the 736px draft frame).
+- **A label never costs a name; a value may.** While the kind word is drawn the folder counts at its whole width, so "No folder" is never cut to "N…" to make room for the word "Permissions". Once the word has gone, the folder's name yields to its floor before the permission value folds: a level is a fact, and the folder's path is on its hover (rule 9).
+- **The model's spare room is measured from its controls.** The fitted model was measured with a range over its track, which saw nothing past the wrapper that has no box, so it counted some 50px short and the folder's name was squeezed past its floor to pay for it.
+- **A conversation is unchanged.** Its order already put the kind word just after More's word, and it has no folder chip to make room for.
+- **Recorded, not just folded.** `composer-slot-record.json` now records each track's `fitted` state as well as its folds, so a kind word that never draws fails the record; `composer-slots.spec.ts` checks the 1280px window case by name.
+
+## A permission level picked in a conversation is the next one's — 2026-12-09
+
+*Blind UX round 23.* A tester set Manual in one conversation and found the next new one back on the default, and nothing on the chip said where the value came from. A level picked before the first message already became the agent's default; one picked in a running conversation stayed there, and its hover said "This conversation only".
+
+- **Deny by default: only a level no wider than the agent's own start carries.** A level carries only when its adapter vouches for it: the control ranks its values (`carefulOrder`), the level is ranked no later than the control's recommended value, and it carries no `risk`. With no recommended value only the most careful ranked level carries. A control with no ranking, or a level it leaves unranked (Codex's Ask on failure, a configured profile), carries nothing, since the data cannot tell whether it is wider. So Claude Code's Accept edits, Auto and Bypass, Codex's Never ask, Full access and its reviewer agents (`auto_review`, `guardian_subagent`) all stay in the conversation they were picked for; Ask for everything, Read only, Agent decides, Workspace write and Manual carry. Picking a level that does not carry clears what was kept, so the next conversation starts on the agent's default rather than an older pick. `lib/carried-levels.ts`.
+- **Per agent and per project.** A level is kept for the conversation's project, the way Approvals is (`approvalsProjectOf`: a worktree counts as its project, a chat with no project keeps nothing), and only for the agent it was picked on. Choosing Read only in one repository says nothing about another. It is never written as the agent's default; a default saved in Settings › New conversations names the control outright and wins. Kept in the app's state (`carriedLevels`).
+- **The new chat says so.** When a new chat starts on a kept level, the permission menu opens on "From your last chat in this project." as a note over its rows, and the chip's hover says the same. It is a fact that varies, so it is shown, but as one note for the group rather than a line under a row (rule 9).
+- **Not the model's path.** The model a conversation picks still becomes the agent's saved pick (round 15). A level does not take that path: a saved pick applies in every project and would carry an elevated level everywhere.
+- **Seats keep theirs.** A Team's or an Agent's seat runs what its seating chose; its picks are not kept.
+
+## The independence question asks what it decides — 2026-12-09
+
+*Blind UX round 23.* "Is Claude’s model made by a different company than Codex’s?" read as a quiz about two products, not a choice the person was making, and the tester called it jargon. The question now opens on what the answer decides — "Should the agent that reviews be a different kind from the agent that writes? A second opinion catches more…" — and names both agents where the person answers ("If Claude and Codex use different companies’ models, say so"). The logic and the confirmed note are unchanged, and every name still comes from the runtime's presentation (rule 8).
+
+- **Steps named as the cards name them.** In a flow whose reviewer sends work back to its first step (Write and review), the cards read **Writes** and **Reviews**, so a question about "the fixer step" named a step no card showed. There the host says "the agent that writes" and "the agent that reviews" (`stepNamesOf`, which reads the rule the cards read); any other flow keeps its step ids, as its cards do.
+- **The answers use the question's word.** The buttons read **Yes, a different kind** and **No, the same kind**, not "company", which the question had stopped opening on.
+- **Three sentences, not four (round 24).** The tester still read the question as a wall, and "can run another company’s model, which can’t be read here" as internal text. Why it matters and why it is asked are now one sentence: "A second opinion from the same company’s model catches less, and this app can’t see whose model Claude uses."
+
+"Completion and dry run" folds what it holds behind one click, so its explanation is the button's `title`, not a second line (rule 9).
+
+## Remove says what it does under its label — 2026-12-09
+
+*Blind UX round 23.* Archive, Remove from HarnessDesk and Delete everywhere read alike, and Remove's consequence was only on hover. Remove now carries an earned hint, "Leaves the sidebar; <agent> keeps its own copy" (the agent's name from its presentation), the consequence that tells it apart from the other two (rule 9). Remove takes the row out and drops the desk's own copy after Undo, leaving the agent's files alone ("Remove forgets the desk's copy", above), so the hint promises nothing about the desk's history. Where the desk holds the only copy the hint still says so. The red Delete everywhere was already last, behind its own divider; a test now holds that.
+
+## A running conversation's agent chip keeps its name — 2026-12-09
+
+*Blind UX round 25, G2 scored 3.* In a running conversation at 1280px with the side panel open, the agent chip had folded to its coloured mark, and the tester took the permission chip for the way to another agent. The chip is that way, so its name is now one of the last words to go: in a conversation the agent first gives up the spare room it keeps for a longer name (a `fitted` stage, as in a new conversation), then the mode its word, and the agent's name only after the permission level has gone to its shield. The mode keeps its mark and its value on hover, which is what a folded chip has always kept. Rejected: leaving the order and adding the agent's name to the hover (the tester never hovered it, because nothing said it was a choice).
+
+The menu's three ways onto another agent also read alike ("Start an empty chat with" against "Continue in a new chat with"). They now sit under one group title, **Switch agent**, the words the tester searched for, and are named as opposites: **Start fresh with**, **Switch this chat to**, **Bring this chat’s work to**. Each keeps its full sentence on hover and no row gains a second line (rule 9). Rejected: one flat row per agent per choice ("Claude — new chat"), which triples the rows for every added agent.
+
+## Lookalike characters are marked in a diff — 2026-12-09
+
+*Blind UX rounds 21 to 25, G4/G5.* Five rounds reported that after a line note asking for a hyphen in place of an em dash, the Changes pane still showed the em dash. Round 25 settled it with evidence: the session's worktree file held U+002D, and the pane's diff was current (it already carried the next turn's added line), so the pane was neither stale nor diffing the wrong base. A code face draws an em dash and a hyphen in one cell each, and the diff compares with the branch's base, which never had a dash, so the revision itself is never a changed pair. Earlier rounds' tests for uncommitted, committed and amended edits re-reading the pane stand.
+
+A diff now outlines each character that passes for a plain one (the hyphen and dash family, the minus sign, the non-breaking spaces) where it is drawn, and its hover names it ("Em dash (U+2014), not a hyphen"). The outline takes no width, so no column moves. Curly quotes are not marked: prose is full of them, and marking every one would mark nothing. For the same reason only added and removed lines are marked: a context line the change did not touch keeps its em dashes plain. Rejected: diffing the pane against the file as it was before the agent's last turn (a second base the rest of the pane does not have), and a different code face (every monospaced face draws both one cell wide).
+
+## Siblings named alike are numbered in the sidebar — 2026-12-09
+
+*Blind UX round 25, G9.* Two conversations started side by side were both named "Sleep 20 seconds test" by their agent. Within one project's rows, a later conversation whose label repeats an earlier one's is drawn with " (2)", " (3)" in the order they started; the first keeps its name. Only the sidebar's drawing changes: the agent's own title, the index and rename are untouched (rule 3), so renaming one makes the number go.
+
+## An answered phone ask follows the turn it was asked in — 2026-12-09
+
+*Blind test round 26.* `buildThread` put every request the phone had answered after the whole conversation, with no time, so a phone that first saw them already decided drew them out of order.
+
+- **Each answered ask goes after its own turn.** The host remembers the turn the agent named with the decision (`DecidedAsk.turnId`); with none, the ask goes after the last shown turn that had started when it was asked. Within a turn, asks keep the order they were asked in. An ask with no turn shown (it belongs to a turn older than the phone is sent) stays after the conversation, as before; a waiting ask is always last.
+- **The approval row carries `requestedAt` and `decidedAt`** (epoch ms). Both are optional and additive: an older phone skips a field it does not know, and a desk that recorded no time leaves it out.
+
+Rejected: placing an answered ask at the item that waited on it (the turn's step list is already folded into its work row, so the row is the turn's, not the item's).
+
+## The phone's pointer is the desk's real pointer — 2026-12-09
+
+*Owner's report from real use, and a rig sitting.* On the phone the window's picture came through, but tapping did nothing. The helper posted the phone's input to the streamed app's process (`postToPid`). On the rig, with the app raised and in front, both grants held and every event reaching the helper mapped onto the right frame, that route delivered **no pointer event to any app tried** — TextEdit, Calculator, Clock, Chrome: click, double click, right click, press-and-drag and scroll were all lost, while keys and text arrived. The same events posted where the hardware's own enter worked in all four. So the cause was the posting route, not the mapping, a grant, or the wire.
+
+- **Pointer, click and scroll go in as system input.** The pointer is moved to the point and the event is posted at the HID event tap, the owner's "real pointer" choice. Every app honours it because it is what a mouse does. The cost is that the desk's own pointer moves while a phone holds the session; the indicator on every display already says who is using the computer, and the pointer now shows in the picture so the person can see where it is.
+- **Nothing is clicked through.** A real click lands on whatever is in front, so each point is checked first (`ScreenCover`): the first window on screen that holds the point must be the streamed app's. Another app's ordinary window is raised over once; anything else refuses the call with `covered`, a new code only `screen/input` answers, and the phone says so in a line. The pointer's own window and the desk app's click-through indicator are looked through. Rejected: clicking and then checking what took it (too late), and asking Accessibility for the app at every point (a call into the app per event; it is asked only when a floating window is in the way).
+- **Keys and text stay on the app's process.** The sitting showed they arrive that way, and the system route would be worse: an Esc posted there trips the desk's own Esc-to-stop (seen on the rig: the session ended as "Stopped at the computer"), and ⌘Tab, ⌘Space and every other global shortcut would be the phone's, which would let it leave the streamed app and type into anything, never-allowed apps included. Per-process keys cannot reach another app by construction.
+- **Clicks are counted once.** The phone sends a click of one, then a click of two for a double tap; replayed whole at the system's input that is three presses, which the system reads as a triple click. The helper adds only the presses not yet made and numbers them as the system numbers a mouse's (`PointerDriver`), so an older phone gets the same fix.
+- **A held button is always let go.** `stop`, Esc, a refusal, the end of input and a signal release it in the helper; a helper that died is followed by a `release` on a helper of its own, because a press held at the system's input outlives the process that made it.
+- **The text field is told, not guessed.** After the phone's input the helper reads the focused element's role and frame and sends `focus`, so the phone's keyboard comes up for a field and the picture moves to keep it in view. Only the phone's input is followed (no polling), and only a flag, whether it hides text, and a frame are sent.
+- **60 frames a second on the local network.** Measured on the rig from the tap's ring to the first changed picture: about 135 ms at 30 frames a second and about 90 ms at 60 for a browser page, 65 to 85 ms for a native app. Reading the lock before each input walked every running app (15 to 25 ms); input now goes by the watch's last read.
+- **One app is one process.** ScreenCaptureKit names an app by its bundle, so a second running copy of the streamed app showed in the picture. Its windows are excepted by name. Input was already per-process through the cover check.
+
+*Security review, the same day.* Five things the first cut got wrong, and what replaced them:
+
+- **Look-through is by window number, not by owner and layer.** The cover check skipped every floating window of the desk app, on the reasoning that the indicator is one. So is an open desk menu, a popover or a tooltip, and a click "through" one of those lands on the desk app itself, the one app a phone must never drive. The shell now hands the host the indicator's window numbers (`computerIndicator.windowNumbers`, from the window's capture id), the host names them with every `input`, and the helper looks through a named window only if a desk process owns it and it floats. With no shell, nothing is looked through.
+- **Nothing overturns a refusal.** A point the window list called covered was allowed if Accessibility's hit test answered with the streamed app. That oracle answers with whatever is underneath when the covering window gives it nothing, which turns a refusal into a click. It is gone; a click-through overlay of another app now blocks the phone, which is the safe way to be wrong. (The pointer's own window, which had made the oracle seem necessary, is left out of the list by its layer.) On the rig a custom-drawn overlay with no accessibility was refused before and after; the change is on principle.
+- **The person at the desk wins the pointer.** The pointer was warped before each event, which holds the desk's own mouse back for a quarter of a second each time; a stream of the phone's moves would have left the person there with only Esc. Nothing is warped now, the event source's suppression interval is zero, and a pointer found away from where the phone put it pauses the phone's pointer input (`inUse`, "Someone is using the computer.") until the mouse has been still for a second and a half. The rig has no hand on a mouse: what was measured is the source's interval (0.25 s before, 0 after) and, with the pointer moved by another process, the refusal and the resumption. The pointer goes back where it was at the end unless the person moved it.
+- **Moving the pointer never takes the focus.** A hover or a scroll over an app that was not in front raised it. Only a press does now (`ScreenCover.step`).
+- **Only a button the session pressed is released.** The release after a dead helper posted both buttons up wherever the pointer was, which could end a drag of the person's. The host tracks the button the phone left pressed and names it; nothing held, nothing released.
+
+Also from the review: the frame rate is 60 only for a phone known to be on the local network; the lock is read before every event rather than from a half-second-old read; the phone's keyboard comes up once for a field and stays as the person left it; a coasting scroll stops at a refusal.
+
+Agents' own computer use (`Input.swift`) is not part of this change and still posts to the app's process. The sitting covered only the phone's path; whether an agent's clicks are dropped the same way is a separate sitting.
+
 ## Access limits survive a fork and a restore, and a loosening never carries — 2026-12-09
 
 A conversation's access limits (the grant stored for it, and for every
@@ -7529,6 +7924,126 @@ the helper is placed under already, when it stores no limit (what a Seat, a Flow
 seat or a consult was opened with was never written down, and is not written down
 for a helper now), when what it stores narrows nothing, or when the desk holds a
 conversation of that id, which is its own.
+
+## A Lead request that was not sent costs nothing, and every failure says its cause — 2026-12-10
+
+*From real use and a scripted-provider phone test.* A desktop build could not decrypt the stored Lead key, because another build's keystore item had encrypted it. Every message failed in a third of a second. The host answered the child with a bare failure, the child could not tell "never sent" from "sent and lost", so it marked the reservation uncertain and the loop wrote the whole of it off against the goal. The person read "The request was interrupted", the phone said "couldn't send", Resume repeated it, and the desk log had no line. A provider that answered 500 every time did the same, and said nothing about it: each Resume wrote off another reservation, and the goal's spend rose from $0.14 to $0.58 labelled Cost unknown.
+
+`providerSend` now has three stages. **Before the transport** nothing has left the machine: a key that is missing or cannot be read here, a lifecycle that changed, a cancelled send. The host answers the child by name (`LEAD_PROVIDER_NOT_SENT`), and the child settles the reservation at zero. **At the transport**, a connection the system itself says was never made (the name did not resolve, nothing answered at the address) is not sent either. Everything else there is conservative: this host's own timeout is named and stays uncertain even when it ran out before the request had gone, and an abort before the connection or a reset while nothing was sent stays uncertain too, because only the system's word that there was no connection is taken as proof. **At the provider**, an answer is read as refused before processing only when its status and the kind in the provider's own error object are a pair on a short list and it reports no usage (`leadProviderProcessing`): 400 `invalid_request_error`, 401 `authentication_error`, 403 `permission_error`, 404 `not_found_error`, 413 `request_too_large`, 429 `rate_limit_error`, 529 `overloaded_error`. Before, only 429 and 529 were, and only from the real transport. A 500, a 504, a 408 and a 409 stay uncertain whatever they carry: a long request can be run and billed upstream and still come back as a server error or a timeout with no usage, and calling that free would let a goal pass the limit the person set. A status alone proves nothing either (a gateway's page, a cut body), and a transport that says the billing is unknown is believed. The repository records only `invalid_request_error` in its fixtures; the other kinds on the list are the provider's request-validation, key and load-shedding kinds as named in review, kept to the ones the code already treated as unprocessed plus the client-validation and key kinds.
+
+A reservation this host made and never handed to its transport is also settled at zero when its child goes away before settling, instead of being written off (`#handed`). The child's own claim is still worth nothing: a zero settlement is admitted only for a request the host reserved in this lifetime and never sent, or whose every send the host itself saw refused.
+
+A stored key has three ways to be unusable, and they are not the same. None stored is `missing`. One written under another protection than this host's cipher is `unreadable`, which is final and is decided without asking the cipher. One the cipher throws on is `locked`: a keystore locked or allowing no interaction after sleep throws once and then works, so the failure is never remembered (only a success is), the next call asks again, and the person is told to unlock the computer and try again, never to enter the key again over a good one. A keystore that keeps refusing a key this process has never read is called unreadable only after three of the person's own tries (a send, a Resume, or a request made for them) over a minute or more; reading the window never counts, and a key this process has read once is never called unreadable. While the keystore is locked the public scan fails closed, as it always did, but says so (`lead-key-locked`) instead of that key storage is unavailable.
+
+Each cause is its own wait and its own sentence (`LEAD_REQUEST_FAILURE_TEXT`): no model key, a key this computer cannot read, a keychain that did not release the key, a key the model service refused, a request it refused, a conversation too long, a provider error, a rate limit given up on (with the wait the service asked for), no connection, a timeout. The sentence says what the try cost: nothing, or unknown with the amount held for it counted. A cost of nothing is recorded as known, with no model turn, so the wake ledger says Cost unknown only when it is. The three key waits offer Settings › Lead in place of Resume, and a send or a Resume without a usable key is refused at once with the same reason. While a rate-limited request waits, the live line says so and for how long. The host logs one warning per failed request: the stage, a reason code and whether anything can have been spent, never the key, the body or a provider's words.
+
+Rejected:
+
+- **Zero for every failure.** A request that went out and came back with nothing may have been processed; calling it free would hide spend from the limit the person set.
+- **Trusting a status code alone.** A 502 from something between the desk and the provider says nothing about what the provider did.
+- **Retrying a provider error inside the request.** No automatic retry exists for a failed request, and none is added: each further try is the person's own Resume or message. Against a service that keeps failing with a server error, each of those tries is counted in full, because its cost is unknown, so repeated Resume is bounded only by the person and by the goal's limit. What changed is that each try now says so in its sentence and its wake reads Cost unknown, instead of spending without a word.
+- **Zero for any error in the provider's own shape.** The first version of this change did that, and it reached 500 and 504. Review caught it: the shape says who answered, not whether the request ran.
+- **Remembering that a key could not be read.** One thrown decrypt would have refused every send until restart and told the person to enter a key that was fine.
+- **Putting the cause in the generic sentence's place only on the desktop.** The sentence is the host's (`failure.detail`), so a phone that knows none of the new reasons still shows it.
+- **Refreshing the Lead's agent list while it runs.** The list is part of the standing instructions, which stay byte for byte for a goal so the provider accepts replayed reasoning. An agent added later is seen after a restart, and the wait and the instructions now say so.
+
+**Rule:** only a request handed to the transport whose outcome is unknown may be uncertain, and a server error, a timeout, an abort and a reset always are; a failure is settled at zero only when the host never handed it over, the system said no connection was made, or the provider's status and error kind are a pair on the refused-before-processing list. Every failure waits under its own cause with what to do and is logged once by stage and code, and a key is called unreadable only on a protection mismatch or after repeated tries.
+
+## A phone's quick allow is an allow-list — 2026-12-10
+
+*Feature sweep of the phone, F115.* On a paired phone an agent's request to run a command can either be allowed with one tap or needs a closer look: a warning on the card, Face ID before **Allow once**, and no choice for the session. An agent that asks first sends plain reads all day, alone, joined in one line or inside a shell wrapper, and every one of them got the closer look, so the warning said nothing.
+
+The rule (`isLowRiskCommand` in `packages/server/src/phone-thread.ts`) is an allow-list read word by word. Each program it counts as a read or a project check has a list of the options and the kinds of word it may be given. A program, an option or a word that is not listed needs the closer look, whatever it would do. A shell wrapper is read through only when its script is known exactly as written, and a path must stay in the project and away from the names and folders that usually hold credentials. When in doubt the answer is the closer look: a wrong one costs a Face ID, and the list grows by adding one narrow case with its tests.
+
+Two limits are accepted. A link that already sits inside the project and points outside it is followed like any other path in the project, and a git read honours what the project's own git configuration sets up. Putting either in place takes a command that itself needs the closer look, so the person was asked then. Test runners and the project's scripts run the project's code by design: allowing `pnpm test` trusts the project, as opening it did.
+
+Rejected: judging the wrapper's name, or a joined line as one unit, which sent everything to the closer look until nobody read the warning; and a list of forms to refuse, which is only as complete as the forms someone thought of.
+
+## A message handed to the agent is running, and names its conversation — 2026-12-10
+
+*Blind review of the phone, round 28.* A phone read **Nothing running** and **Untitled** for a conversation the desk was already working on. Both came from waiting for the agent: a conversation counted as running only from the agent's `turn/started`, and was named only once the agent had echoed the first message. Measured on a desk with a real agent, the row was Untitled and done for 0.3 s after the start and Untitled for 1.5 s more; with a slow agent start it was seconds.
+
+A message the host has handed to the agent is work from that moment (`#sendingNow`, which already kept the queue from sending a second one). The phone's live sessions and its thread count it as running. A conversation with no title, no opening and no message yet is named by the person's first words when they are sent (`#nameByOpening` writes the index row's opening, by the rule every list names a conversation with), and the phone's thread falls back to that opening.
+
+A running turn's fold is timed by the turn so far, by the rule a finished turn already used, and carries `running: true` (`PhoneWorkTurn`), so a phone says work is under way instead of "Worked for 8s" beside Stop.
+
+**Rule:** what the person started is shown as started. Nothing a surface says about a conversation waits for the agent to say it back.
+
+## A stop, a failed request and an answered card stay where they happened — 2026-12-10
+
+*Blind review of the phone, round 28.* In the Lead's conversation **Stopped** and a failed request's line were drawn from the thread's present state, on the desk and the phone alike, so each vanished with the next message or Resume. A kept note's card was removed and a **Kept** line appended at the end, under whatever had been said since.
+
+The journal is append-only and already has a host line (`receipt`, a `system` message both surfaces draw). Just before an admitted message or Resume moves the thread on, the window writes the line the thread stands on as a receipt (`LeadWindow#keepStanding`: the stop's reason, or the first sentence of the failure, which states the fact without the way out). It is written lazily, not when the stop happens, because while the stop is the latest thing both surfaces already draw it, with its way out; a second line then would say it twice. It is written only once nothing can still refuse the message, so a refused message writes nothing.
+
+A receipt that answers a proposal carries the journal position the proposal was made at (`receipt.after`, kept on the message as `under`) and the proposal's id (`receipt.proposal`, sent as `answers`, so a surface that still holds the card knows the line is its answer). A declined note is recorded too (**Not kept · …**): #2176 left No without a line, on the reasoning that the card going was its own answer, but a card that vanishes is a record that changed. The projection places the line under the reply the card sat under, by the rule both surfaces place the card with, giving it that reply's revision; `under` is not sent. No surface changes: a phone already draws `system` lines in order of revision.
+
+Not covered: a failure the Lead recovers from with no person step (a wake that retries) leaves no line.
+
+Rejected: writing the line when the stop happens and teaching each surface to hide its live line (two surfaces, and an older phone would show both); a new message role (an older phone drops what it does not know).
+
+## An empty credit cap is explained by the desk — 2026-12-10
+
+*Blind review of the phone, round 28.* A phone showed **Ready** and **48% left** over **Monthly credits · 0% left**, and wrote its own sentence for why. The standing was right: a cap on spend past the plan (`beyondPlan`) stops nothing while a plan window has room (`idleCap`, #2564). What was missing was the desk saying so.
+
+`usageLaneNote` (protocol) is the one sentence for a window whose figure alone would mislead: extra credit that is empty, in use or waiting its turn, and a model-scoped window that is used up while others work. The phone's allowance carries `window` (the name of the window that decided the standing), and each lane `deciding`, `extra` and `note`. A phone shows the note as given. `standingSaid` is the standing in one sentence that names its window (`usageStandingSaid`), and a lane's `blocks` marks a used-up window that holds the agent now (`usageLaneBlocks`): the phone no longer words a conclusion from the figures. The Dashboard's own window rows carry the same sentence on hover and name extra credit on the row.
+
+The Lead's model goes out with a name beside its id (`LeadSettingsProjection.modelName`, read off the id's shape by `leadModelName`, never looked up), so no surface shows `claude-sonnet-5-5` to a person.
+
+**Rule:** a reassuring word and an exhausted window never sit together without the desk's own sentence between them.
+
+## The pairing link is shown as text — 2026-12-10
+
+*Blind review of the phone, round 28.* The link was offered as a copy only, on the reasoning that it is long, opaque and carries the code's secret. A copy that did not reach the phone then left no way to carry the link there, and the reviewer decoded the code's picture by hand. The picture beside it already shows the same secret to anyone who can see the page, so printing the text adds nothing to what the page gives away; it is on the page only while the code is live. It is drawn as code text that one click selects whole.
+
+Copy uses the clipboard API and, when that refuses (a window that does not hold the keyboard), the copy command on a selection, so **Copied** is said only when one of them took the text. The **A device tried to connect** notice can be closed; it stays closed until a newer attempt.
+
+## A phone's list of apps and windows leaves file panels out — 2026-12-10
+
+*Blind review of the phone, round 28.* Opening TextEdit from the phone showed its Open panel: the app was running with no document, and the panel was its only window. The phone got a list of the person's folders where it asked for an app. The same review could not find Calculator: the apps list read `/Applications` and `~/Applications`, and the apps macOS ships are in `/System/Applications`.
+
+The desk never puts a file panel in front of a phone on its own account (docs/phone-screen.md, **Open and Save panels**; `screenShowsFilePanel` is the rule in one place). Opening an app asks it for an empty document, and refuses with `fileChoice` when it has no way to make one; a panel standing alone is not in the list a phone picks from. A panel the person opens during a session, from the phone's own keys, is followed like any other window of that app: they asked for it, and they need to see it to choose a file. So "never shown" is not the rule; "never shown unasked" is.
+
+The document is asked for through the app's File menu: the menu after the Apple menu and the app's own, and in it the item whose key equivalent is ⌘N with no other modifier (`screenNewCommand`). The item is found by its place and its key, never by its name: a rule on the name's shape ("one word") told New from New Window only in languages written with spaces. One consequence is accepted: an app that puts another command on that key runs that command. Preview's is New from Clipboard, which is disabled without a picture on the clipboard (the phone is then told a file choice is waiting) and makes a document from the picture when there is one.
+
+Reading which windows are panels asks every app with a window through Accessibility, and a phone that shows the list reads it again to follow it. The reading is bounded: an app gets a tenth of a second and the whole list four tenths, an app that does not answer is listed without the filter, and the host answers every read of the list from one helper answer for a second.
+
+App icons travel by `screen/icons`, 64 apps a call, not inside `screen/apps`: 500 icons are several megabytes, past one frame, and a list draws a screenful at a time. The host keeps an icon by its app's bundle id and the app's modification time: a read within a minute asks the helper nothing, a later one sends the stamps held and the helper draws only the apps that changed. One phone may ask 30 times a minute.
+
+Rejected: opening a temporary file in the app (which file type, and a file left behind); sending ⌘N as a key (it would reach whatever has the keyboard in the app, the panel included); never following a panel (a person who pressed ⌘O on the phone would be left with a picture that takes no taps and a panel they cannot see).
+
+## A push carries how many things wait — 2026-12-10
+
+*Blind review of the phone, round 28.* An approval waiting did not badge the phone's icon: the app counts for itself only while it runs. `PushPlaintext.waiting` is the number of Inbox items waiting on the person as the push is sent. It is optional, so an older desk sends none and an older phone ignores it. The count goes down only with the next push or when the app opens; the desk sends no push for an item that stopped waiting.
+
+## The warning mark on a phone's approval is narrower than the one-tap rule — 2026-12-10
+
+*Blind review of the phone, round 28.* The card's warning mark followed `highRisk`, which is true for anything the allow-list does not name: `sleep 20`, the project's own build. A mark on every such card marks nothing. `PhoneWorkTurn` approvals now carry `caution` beside `highRisk`. `highRisk` decides the one-tap rule exactly as before. `caution` (`commandNeedsCaution`) is true for a command the desk cannot read word for word, one that deletes, reaches the network, changes permissions or processes, or runs whatever it is handed, and any word naming a place outside the project or a file that usually holds a secret; and for every request that is not a plain command and needs the closer look (typed input, a write outside the project or a deletion, a change of what the agent may do). It is never true where `highRisk` is false, and a phone older than the field marks by `highRisk`.
+
+**Rule:** the mark never loosens what may be allowed. It only says which of the cards that need the closer look are the ones to read twice.
+
+## A phone is told whether a notification can reach it — 2026-12-10
+
+*Blind review of the phone, round 28.* The phone's Notifications page promised to say when something waits on the person. The desk sends a notification only through the HarnessDesk account service: with the desk signed in, **Reachable from your phone** on, the phone linked by that account, and a key from the phone to seal it with (`PhonePushSender#targets`). A phone paired on the local network with no account hears what waits only while its app is open and connected; closed, nothing reaches it. That is how the link is built (the account service is the only thing that can wake a closed app), not a fault to patch here, so the desk states it: `phone/alerts/read` answers the phone that asks with `whileClosed`, the first `reason` it is false, and one sentence saying what to do (`PHONE_ALERTS_SAID`). No new transport was added.
+
+## A yes about alerts while the app is closed needs the phone's own word — 2026-12-11
+
+*Account-mode check of the phone link, 2026-12-11.* Signed in, Reachable on, the phone linked and holding a push key, the desk answered `phone/alerts/read` with "can notify this phone … with the app open or closed" for a phone that had never allowed notifications, so no push could reach it. The desk could not know better: the account service answers `POST /v1/push/send` with `unregistered` only after the fact, and has no read of a phone's registration. Rather than ask the service for a new read, the phone, which alone knows, says it with the ask: `notifications` (`allowed`, `denied`, `notAsked`) and `registered`. The desk checks its own facts first, then the phone's: `not-allowed`, `not-registered`, or a yes. A phone that says nothing (an older one) gets `whileClosed: true` with `unconfirmed: true` and a sentence that says only what the desk does ("sends a notification through your account, which arrives only if notifications are allowed"), never that one will arrive. The latest report is kept in memory per phone, so Settings › Mobile says the same on each phone's row.
+
+**Rule:** the desk claims a notification will reach a closed app only when the phone itself said it allows them and registered; what the desk does not know, its sentence does not say.
+
+## The desk checks the request itself before a notification's answer is taken — 2026-12-11
+
+*Review of round 28.* A push's `risk` told the phone whether its notification could offer Allow once and Deny, but the desk took the answer like any tap on the card: it did not know the answer came from a notification, nor which request that notification was about. `workspace/approval/decide` now takes an optional `notice`, the id of the push the person answered on. The push sender remembers, in memory and bounded, which request each push that named one was about (runtime, session, the approval's own id), and forgets it when that request is answered or its session ends. With `notice`, the desk refuses ("Open HarnessDesk to answer this request.") unless the push was about exactly this request; an allow must also be once and the request must still read low risk by the reading the push's `risk` was sent by. A Deny needs only the match. A desk restarted since the push remembers nothing, so an old notification's answer is refused and the person answers in the app. Without `notice` nothing changes.
+
+**Rule:** what a notification may answer is decided by the desk at the moment of the answer, not by what the push said when it was sent.
+
+## A notification answers a reader, not a run of the project's checks — 2026-12-11
+
+*Review of round 28.* The phone's card reads a project's own checks (`pnpm test`, `cargo build`, `pytest`, `tsc --noEmit`) as low risk, and keeps offering Allow once for them. A notification shows one line and is answered without the card, so until the owner decides otherwise a push says `risk: 'low'`, and the desk takes an allow given on a notification, only for a request that reads (`lowRiskCommandKind` is `read`; the assessed request's `runsChecks` is false). A check runs the project's own code, which one line cannot show.
+
+## A phone's risk reading judges paths as written — 2026-12-11
+
+*Review of round 28.* `insideProject` and `staysPut` in `packages/server/src/phone-thread.ts` judge a path lexically: a symbolic link inside the project that points outside it reads as inside. Resolving each word on disk was not added: the reading runs synchronously on every thread read and push, many times a second while a conversation moves, and a path not yet written could not be resolved anyway. What still refuses whatever a link points at is the sensitive-name list (`SENSITIVE_PATH`, `namesSecret`), the refusal of `~`, `..` and absolute paths outside the project, and the rule that an allow from a phone is once and, from a notification, only for a reader.
 
 ## A conversation's access limits are HarnessDesk's, held only where read back — 2026-12-11
 
@@ -7844,9 +8359,11 @@ agent. How an adapter holds a list is in `docs/extending.md`.
   keeps it out of a conversation the Lead starts: the Lead's cautious start now
   drops any saved choice its runtime marks, not only a high-risk one, so a saved
   Auto and Codex's automatic and guardian reviewers are dropped too. The owner
-  confirmed this on 2026-12-11. `OptionChoice.risk` says so, because a mark that
-  colours and also decides should not be left off a value that widens, or put on
-  one that does not.
+  confirmed this on 2026-12-11. A phone's start is the same cautious start, so it
+  follows; what a person picks on the phone itself, from the choices the desk
+  offers a phone, which are never high risk, is their own and stands.
+  `OptionChoice.risk` says so, because a mark that colours and also decides
+  should not be left off a value that widens, or put on one that does not.
 - **A start the Lead makes keeps what it replaces.** An account whose own
   settings open a control on a choice its runtime marks, and that recommends
   nothing else, is sent the first ordinary choice on every read of the start, so

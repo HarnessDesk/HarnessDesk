@@ -48,3 +48,11 @@ it('reads focus-tile modifiers and range keys from the shortcut table', async ()
     expect([...row.querySelectorAll('kbd')].map(cap => cap.textContent)).toEqual(['⇧', '⌘', '5 – 8'])
   } finally { vi.doUnmock('../lib/shortcuts'); vi.resetModules() }
 })
+
+it('opens on the command palette: Finding things is the first group (blind test round 6, G15)', () => {
+  const container = document.createElement('div')
+  container.innerHTML = renderToStaticMarkup(<ShortcutsSection />)
+  const first = container.querySelector('[data-slot="row"]')!
+  expect(first.querySelector('[data-slot="row-title"]')?.textContent).toBe('Command palette')
+  expect([...first.querySelectorAll('kbd')].map(cap => cap.textContent)).toEqual(['⌘', 'K'])
+})

@@ -122,7 +122,7 @@ export interface HostContext {
     openPermissionSettings(permission: import('@harnessdesk/protocol').ComputerPermission): Promise<void>
   }
   /** This computer's apps on a paired phone: the switch, the session and its flow; absent where no stream helper is wired in. */
-  readonly screen?: Pick<import('../phone-screen.js').PhoneScreen, 'state' | 'windows' | 'apps' | 'start' | 'viewport' | 'input' | 'keyframe' | 'stats' | 'stop' | 'setEnabled'>
+  readonly screen?: Pick<import('../phone-screen.js').PhoneScreen, 'state' | 'windows' | 'apps' | 'icons' | 'start' | 'viewport' | 'input' | 'keyframe' | 'stats' | 'stop' | 'setEnabled'>
   readonly simulator?: Pick<import('@harnessdesk/protocol').IosCapability, 'diagnose' | 'devices' | 'boot'> & {
     defaultDevice(): string | null
     /** A frame for the person's Simulator pane, from the same engine the agent's screenshots use. */
@@ -201,7 +201,7 @@ export interface HostContext {
   /** Redacted, phone-sized projections of sessions, Teams and spend; what a paired phone may read of the desk's work. */
   readonly phoneWorkspace: Pick<import('../phone-workspace.js').PhoneWorkspace, 'sessionsList' | 'teamsList' | 'dashboardRead'>
   /** The phone's projected work, ordinary session controls and approval answers. */
-  readonly phoneWork: Pick<import('../phone-work.js').PhoneWork, 'snapshot' | 'sessionsList' | 'sessionOpened' | 'sessionRename' | 'sessionArchive' | 'sessionPin' | 'sessionDelete' | 'sessionStart' | 'sessionSend' | 'stop' | 'threadRead' | 'approvalDecide' | 'teamWrap'>
+  readonly phoneWork: Pick<import('../phone-work.js').PhoneWork, 'snapshot' | 'sessionsList' | 'sessionOpened' | 'sessionRename' | 'sessionArchive' | 'sessionPin' | 'sessionDelete' | 'sessionStart' | 'sessionSend' | 'sessionOption' | 'stop' | 'threadRead' | 'approvalDecide' | 'teamWrap'>
   /** Person-owned controls, reachable from the window only. */
   readonly leadChatControl: {
     reset(): Promise<import('@harnessdesk/protocol').LeadChatControlList>

@@ -38,6 +38,15 @@ export const ApprovalCode = ({ className, ...props }: ComponentProps<'pre'>) => 
 )
 
 /**
+ * A path or a name wraps after its separators, never inside a word: a file
+ * read as "Fi / le" or a folder cut mid-name is harder to check than one
+ * broken at "/" (blind test round 9, G5). A segment longer than the line
+ * still breaks, since the value must arrive whole.
+ */
+const breakAtSeparators = (text: string): ReactNode[] =>
+  text.split(/(?<=[/\\])/).flatMap((part, index) => index === 0 ? [part] : [<wbr key={index} />, part])
+
+/**
  * A compact labelled value that locates an approved action.
  *
  * `kind="folder"` is a place, not something a shell reads: it is set in the
@@ -52,7 +61,7 @@ export const ApprovalMeta = ({ label, kind = 'code', wrap, className, children, 
 }) => (
   <div data-slot="approval-meta" data-kind={kind} data-wrap={wrap || undefined} className={`${styles.meta} ${className ?? ''}`} {...props}>
     <span className={styles.metaLabel}>{label}</span>
-    <span className={styles.metaValue}>{children}</span>
+    <span className={styles.metaValue}>{wrap && typeof children === 'string' ? breakAtSeparators(children) : children}</span>
   </div>
 )
 

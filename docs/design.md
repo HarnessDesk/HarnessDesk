@@ -43,6 +43,13 @@ Settings › Appearance › Typography extends the system face to the whole
 interface. Body text uses the regular 14px step. Headings and labels keep
 their roles, and the code editor uses its own font preference.
 
+Settings › Appearance › Text size makes the whole window larger or smaller
+(80% to 150%), and ⌘=, ⌘− and ⌘0 step it. It is a zoom of the window, not a
+larger type scale: the four sizes, the row heights and the composer's fold
+widths are measured in the same pixels, so they grow together and a word never
+outgrows its row. A focused page in the browser pane keeps its own zoom on the
+same keys. `lib/text-size.ts` holds the steps.
+
 `--hd-font-code` is `ui-monospace` first, then the platform's monospace. It
 never prefers a downloaded face: code should look the same on every machine,
 and a face like JetBrains Mono means the app looks like itself only where
@@ -867,8 +874,9 @@ select; the pass of 2026-11-25 below retired that predicate.
 | History | hint | hover — a destination |
 | Refresh models | hint | hover — the label is the sentence |
 | Attach images… | hint | hover — a shortcut, not a consequence |
-| Reply here with X | hint | hover — the check mark already says it |
-| Hand off to X… (×N) | N identical hints | one `MenuNote` over the group |
+| This chat: X (was Reply here with X) | hint | hover — the check mark already says it |
+| Bring this chat’s work to X… (×N, was Continue in a new chat with) | N identical hints | one `MenuNote` over the group |
+| Add (×N, Installed on this Mac) | what Add changes, nowhere | a draft: one `MenuNote` over the group, nothing installed. A conversation: no Add rows — the installed agents sit under their own `MenuLabel` inside **Start fresh with** and **Bring this chat’s work to**, and choosing one adds it on the way (hover says so) |
 | Agent taglines (Start with) | hint on the one agent that had one | hover — a line only some rows have is a ragged edge, not a column |
 | Runtime tagline (Settings › Runtimes card) | truncated line | hover — a definition of a runtime you already installed; still shown in full in Add a runtime, first run and sign-in |
 | HarnessDesk, in the account menu | truncated line | a **Local** chip — earned, but a word, not a sentence; the clause is on `title` and on Settings › Account |
@@ -891,6 +899,7 @@ What stayed, and why:
 | Copy path · route endpoints · branch ages | Data, not prose. |
 | Move down (at the end) | Drops the project back into automatic order. |
 | Model descriptions (Codex) | The labels are codenames, and the six sentences are six. |
+| Manual note under the permission modes (Claude Code) | A consequence the label cannot carry: *Manual* reads as "asks for everything", and read-only commands still run without asking. One `MenuNote` for the group, from the adapter. |
 | Ask the agent to revert / cherry-pick | Drafts a message; does not do the thing. |
 | Open links in Browser pane · Persist sessions | Each says what the *off* state does. |
 | Clear browsing data | Names its blast radius: this pane, not your browser. |
@@ -2466,7 +2475,8 @@ Selected model and effort labels take their natural width while space remains.
 The Mode fact never leaves a lone initial on screen: a new-session composer uses
 the mode mark with the value available to assistive technology, or hides it at
 the tightest width; a conversation composer keeps the whole value in a
-content-sized track while it fits. Usage shows only its ring; its accessible
+content-sized track while it fits, then the mark with the value available to
+assistive technology — never nothing, since it describes turns already sent. Usage shows only its ring; its accessible
 name and title say Usage. The `Composer fit:` frame contracts check the
 selected values, folder name, ring and fold order at wide, narrow and folded
 widths in both themes.

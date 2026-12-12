@@ -653,6 +653,16 @@ it('uses the HarnessDesk identity and confirms its own sign-out separately', asy
   expect(onOpenSettings).not.toHaveBeenCalled()
 })
 
+it('names an account with no name by its address once in the account menu', () => {
+  mount({ harnessDeskAccount: {
+    status: 'signedIn', desk: { name: 'Demo desk', reachable: true }, phones: [],
+    account: { name: null, email: 'dev@example.com', pictureUrl: null },
+  } })
+  click(row())
+  const menu = document.querySelector('[role="menu"]')!
+  expect(menu.textContent!.split('dev@example.com').length - 1).toBe(1)
+})
+
 /** jsdom lays nothing out, so a width is whatever the test says it is. */
 const sized = (node: HTMLElement, scroll: number, client: number): void => {
   Object.defineProperty(node, 'scrollWidth', { configurable: true, value: scroll })

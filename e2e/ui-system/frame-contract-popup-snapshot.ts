@@ -241,7 +241,7 @@ export const readSurface = async (surface: Locator): Promise<{ tokens: PopupToke
   }
 }
 
-export const SELECTION_ACTION = 'Ask in chat ⌘L'
+export const SELECTION_ACTION = 'Quote in message ⌘L'
 
 /** The selection popover's one Button, read through its accessible name. */
 export const readSelectionAction = async (surface: Locator): Promise<SelectionAction> => {

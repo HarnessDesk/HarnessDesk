@@ -130,6 +130,20 @@ test('an open desk polls its phone list only while Mobile is on', async () => {
     assert.equal(r.timers.length, 0, 'after Mobile is turned off, the next check is the last')
   } finally { r.service.close() }
 })
+test('reading the phones again reads the account at once while signed in, and nothing while signed out', async () => {
+  const r = await rig({ watchPhones: false })
+  try {
+    const reads = () => r.calls.filter(c => c.path === '/v1/desk/account').length
+    assert.equal((await r.service.refreshPhones()).status, 'signedOut')
+    assert.equal(reads(), 0)
+    await r.service.signIn(); r.approve(); await r.timers.shift()!()
+    assert.equal(reads(), 1)
+    const status = await r.service.refreshPhones()
+    assert.equal(reads(), 2)
+    assert.equal(status.status, 'signedIn')
+    assert.equal(status.phones.length, 1)
+  } finally { r.service.close() }
+})
 test('a check that fails after Mobile is turned off does not keep retrying', async () => {
   const r = await rig()
   try {

@@ -137,7 +137,8 @@ func cgPoint(_ point: Point) -> CGPoint { CGPoint(x: point.x, y: point.y) }
     return try await captures.capture(record)
 }
 
-let reader = BoundedLines(read: { try FileHandle.standardInput.read(upToCount: 4096) })
+// Each request is answered when its line arrives, not when 4096 bytes or the end of input do.
+let reader = BoundedLines(read: { readAvailable(STDIN_FILENO) })
 while true {
     var id = ""
     do {

@@ -1,4 +1,5 @@
 import { DEFAULT_DIFF_PREFS, type DiffPrefs } from '../editor'
+import { DEFAULT_TEXT_SIZE, type TextSize } from '../lib/text-size'
 import type { BrowserTileMount } from '../lib/browser-tiles'
 import type {
   DeskFeatureState,
@@ -204,6 +205,13 @@ export interface Notice {
    * toast expires.
    */
   readonly action?: NoticeAction
+  /** Where what it reports went: a sentence, then a link to that place, after the message. */
+  readonly place?: { readonly text: string; readonly label: string; readonly run: () => void }
+  /**
+   * What the toast is about, when that is one thing: a second notice about the same thing replaces the toast on
+   * screen rather than stacking beside it (archive, Undo, archive again leaves one toast, not two).
+   */
+  readonly subject?: string
 }
 
 export interface NoticeAction {
@@ -266,6 +274,13 @@ export interface TeamFrameRequest {
   readonly serial: number
   readonly page: 'board' | 'run'
   readonly runView?: 'timeline' | 'flow'
+}
+
+export interface BrowserRunFailure {
+  readonly terminalId: string
+  readonly exitCode: number
+  /** The last line of output, colour codes removed; empty when it printed nothing. */
+  readonly line: string
 }
 
 export interface AppSnapshot {
@@ -408,6 +423,13 @@ export interface AppSnapshot {
    * it. Derived from the fields above on every change (`draftApprovalsOf`).
    */
   readonly draftApprovals: import('../lib/folder-approvals').HostApprovals | null
+  /** Permission levels kept per agent and project from a conversation (`lib/carried-levels`). */
+  readonly carriedLevels: import('../lib/carried-levels').CarriedLevels
+  /**
+   * The kept levels the draft's controls show and the next conversation from
+   * the composer starts on, or null. Derived on every change (`draftCarriedOf`).
+   */
+  readonly draftCarried: Readonly<Record<string, string>> | null
   /**
    * Models kept out of the composer's picker, by agent. An account can offer
    * two hundred of them — Cursor's does — and a list that long is a scroll
@@ -506,6 +528,12 @@ export interface AppSnapshot {
   /** Last observation for each captured directory, keyed by physical path and filesystem identity. */
   /** Conversations still usable on a host handle after their captured directory moved. */
   readonly retainedFolderSessions: ReadonlySet<SessionKey>
+  /**
+   * A blank browser tab whose Run ended before the server printed an address,
+   * keyed by tab id: the exit code and the last line it printed, so the page
+   * says what happened where the person pressed. Cleared by the next press.
+   */
+  readonly browserRunFailures: ReadonlyMap<string, BrowserRunFailure>
   readonly boundFolderStates: ReadonlyMap<string, ReadonlyMap<string, string | null>>
   /** Worktrees of the open workspace's repository, refreshed with git status. */
   readonly worktrees: readonly Worktree[]
@@ -561,6 +589,29 @@ export interface AppSnapshot {
    * request.
    */
   readonly raceStart: { readonly task: string } | null
+  /**
+   * Each draft's first message while its conversation is being made — the
+   * worktree cut, the agent started, the window moved to its folder — keyed
+   * by the draft's id (`draftIds`). Shown in that draft's place so the send
+   * reads as taken, and a second send from the same draft waits. Another
+   * draft, in another pane or opened by "New session", takes its own.
+   */
+  readonly draftsStarting: ReadonlyMap<number, { readonly text: string }>
+  /**
+   * A draft's first message after its conversation exists and before that
+   * message is on its transcript, by conversation. The agent can take
+   * seconds to take its first prompt; the empty conversation shows the
+   * message as sent meanwhile, never the welcome that reads as if it was lost.
+   */
+  readonly firstSends: ReadonlyMap<SessionKey, { readonly text: string }>
+  /**
+   * Which draft each pane holds, by pane id. A pane gets a new id whenever a
+   * fresh draft is shown in it — "New session", closing its conversation, a
+   * folder switch — so a send still making an earlier draft's conversation
+   * can tell it has been left, and does not take over the draft the person
+   * is now typing in. A pane missing here holds draft 0.
+   */
+  readonly draftIds: ReadonlyMap<string, number>
   /** What the desk observed on each room's cards, newest host read by stamp. */
   readonly boardEvidence: ReadonlyMap<string, BoardEvidence>
   /** Rooms whose first evidence read failed before any facts could be established. */
@@ -670,6 +721,12 @@ export interface AppSnapshot {
   readonly usageAsked?: readonly RuntimeId[]
   /** Progress of the transcript scan behind the money figures. */
   readonly scan: ScanProgress | null
+  /**
+   * Bumped when a running scan's figures are worth asking for again: the
+   * moment anything is counted, then at most every `SCAN_REFRESH_MS`. One
+   * tick for the window, so two Dashboards never double the reads.
+   */
+  readonly scanRefresh: number
 
   /**
    * The inspector on screen, wherever it is docked — right panel, bottom
@@ -764,6 +821,8 @@ export interface AppSnapshot {
    */
   readonly surface: 'cards' | 'sheet'
   readonly typography: 'default' | 'system'
+  /** How large the whole window draws, as a zoom factor (lib/text-size.ts). */
+  readonly textSize: TextSize
   /**
    * Tasks the person reworded, by session key. The Tasks panel is a read of
    * the conversation, so an edit is the one thing in it the transcript does
@@ -1005,6 +1064,8 @@ const EMPTY: AppSnapshot = {
   approvalsAllowFolders: new Set(),
   draftApprovalsPick: null,
   draftApprovals: null,
+  carriedLevels: {},
+  draftCarried: null,
   teamsPrefs: { hidden: {} },
   hiddenModels: {},
   routes: [],
@@ -1026,6 +1087,7 @@ const EMPTY: AppSnapshot = {
   historyCursor: null,
   usage: [],
   scan: null,
+  scanRefresh: 0,
   workbench: EMPTY_WORKBENCH,
   layout: EMPTY_WORKBENCH.main,
   activeSessionKey: null,
@@ -1037,6 +1099,7 @@ const EMPTY: AppSnapshot = {
   foldersGone: new Map(),
   boundFolderStates: new Map(),
   retainedFolderSessions: new Set(),
+  browserRunFailures: new Map(),
   worktrees: [],
   teams: new Map(),
   seatActivities: new Map(),
@@ -1052,6 +1115,9 @@ const EMPTY: AppSnapshot = {
   flowExecutions: new Map(),
   flowStopProblems: new Map(),
   raceStart: null,
+  draftsStarting: new Map(),
+  firstSends: new Map(),
+  draftIds: new Map(),
   boardEvidence: new Map(),
   boardEvidenceFailed: new Set(),
   closedTurnFiles: new Set(),
@@ -1097,6 +1163,7 @@ const EMPTY: AppSnapshot = {
   look: 'desk',
   surface: 'cards',
   typography: 'default',
+  textSize: DEFAULT_TEXT_SIZE,
   planEdits: {},
   listPrefs: { density: 'compact', agent: null, sort: 'recency', pinned: [], pinnedSessions: [], collapsed: [], panelsCollapsed: [], othersOpen: false },
   editorPrefs: DEFAULT_EDITOR_PREFS,
@@ -1149,6 +1216,7 @@ export const emptySnapshot = (): AppSnapshot => ({
   foldersGone: new Map(),
   boundFolderStates: new Map(),
   retainedFolderSessions: new Set(),
+  browserRunFailures: new Map(),
   loadingSessions: new Set(),
   agentPlans: new Map(),
   agentPlansFailed: false,
@@ -1163,3 +1231,8 @@ export const emptySnapshot = (): AppSnapshot => ({
   seatCarryOn: new Map(),
   seatMoves: new Map(),
 })
+
+/** The draft a pane holds — the focused one when none is named. */
+export function draftIdOf(snapshot: Pick<AppSnapshot, 'draftIds' | 'layout'>, paneId?: string): number {
+  return snapshot.draftIds.get(paneId ?? snapshot.layout.focused) ?? 0
+}

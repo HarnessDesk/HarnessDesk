@@ -21,6 +21,8 @@ export const SCREEN_LIMITS = Object.freeze({
   bundleIdChars: 255,
   urlBytes: 2048,
   apps: 500,
+  /** How many apps one `screen/icons` call names. */
+  iconsPerCall: 64,
   /** Stream ids and frame sequence numbers travel as u32. */
   u32: 0xffff_ffff,
 })
@@ -28,10 +30,17 @@ export const SCREEN_LIMITS = Object.freeze({
 /**
  * `busy` is an agent holding the computer, which `takeOver` can end; `phoneBusy` is another phone's session, which
  * nothing from this phone ends. `failed` is a native failure on the computer (no encoder, the display went away,
- * capture stopped): nothing the phone can fix.
+ * capture stopped): nothing the phone can fix. `covered` answers `screen/input` alone: something other than the
+ * streamed app is in front where the input pointed (or the app could not be brought to the front for keys), so nothing
+ * was sent; the session goes on. `inUse` answers it too: the person at the desk moved the real mouse, and the phone's
+ * pointer input waits until it has been still for a moment. A phone older than either code reads it as a refusal it
+ * does not know and carries on. `fileChoice` answers `screen/start`: the only window the app has is its Open or Save
+ * panel, a browser of the person's folders, which a session never starts on; the app waits for a file to be chosen at the
+ * computer. A phone older than the code shows the sentence that comes with it.
  */
 export const SCREEN_ERROR_CODES = [
   'screenOff', 'permissions', 'locked', 'appNotAllowed', 'appNotFound', 'noWindow', 'busy', 'phoneBusy', 'windowGone', 'noStream', 'badInput', 'failed',
+  'covered', 'inUse', 'fileChoice',
 ] as const
 export type ScreenErrorCode = typeof SCREEN_ERROR_CODES[number]
 
@@ -60,6 +69,12 @@ export interface ScreenState {
   /** To a phone only: whether that phone holds the `screen` tier. */
   readonly allowed?: boolean
   readonly session: ScreenSession | null
+  /**
+   * The switch is off because the last paired phone was removed (at the desk or with Disconnect on the phone), and the
+   * person has not set it since: Settings › Mobile says so beside the switch. Held in memory until the switch is set or
+   * a phone pairs; left out otherwise, and by a desk older than this field.
+   */
+  readonly offWithLastPhone?: true
 }
 
 export interface ScreenWindow {
@@ -76,6 +91,11 @@ export interface ScreenWindowList {
   readonly windows: readonly ScreenWindow[]
   /** 64×64 PNGs, base64, keyed by bundle id. */
   readonly icons?: Readonly<Record<string, string>>
+}
+
+/** `screen/icons`: 64×64 PNGs, base64, keyed by the bundle ids asked for. An app with no icon to give has no entry. */
+export interface ScreenIcons {
+  readonly icons: Readonly<Record<string, string>>
 }
 
 export interface ScreenApp {
@@ -121,10 +141,25 @@ export type ScreenInput =
 
 export type ScreenEndedReason = 'stopped' | 'stoppedAtDesk' | 'windowClosed' | 'revoked' | 'turnedOff' | 'phoneAway' | 'failed'
 
-/** Topic `screen`. A phone ignores an event that names another device. */
+/** A place on the picture: 0–1 across the streamed window, from its top left. */
+export interface ScreenRect {
+  readonly x: number
+  readonly y: number
+  readonly width: number
+  readonly height: number
+}
+
+/**
+ * Topic `screen`. A phone ignores an event that names another device, and one whose kind it does not know.
+ *
+ * `focus` follows the phone's own input: what has the keyboard in the streamed app changed between a text field and
+ * anything else, or the field moved. `text` says whether it takes typing, `secure` that it hides it (a password),
+ * and `rect` where it is, when the app says. The phone brings its keyboard up for a field and keeps the field in view.
+ */
 export type ScreenEvent =
   | { readonly kind: 'ended'; readonly device: string; readonly stream: number; readonly reason: ScreenEndedReason }
   | { readonly kind: 'resized'; readonly device: string; readonly stream: number; readonly size: ScreenSize; readonly pixels: ScreenSize; readonly window: ScreenWindow }
+  | { readonly kind: 'focus'; readonly device: string; readonly stream: number; readonly text: boolean; readonly secure?: boolean; readonly rect?: ScreenRect }
 
 /** What the phone link adds to a phone's call: which phone is asking. The window's calls carry none. */
 export interface ScreenCaller { readonly device?: LeadDeviceRef }
@@ -137,6 +172,8 @@ export type ScreenStartParams = ScreenCaller & { readonly viewport: ScreenViewpo
 export type ScreenStateParams = ScreenCaller
 export type ScreenWindowsParams = ScreenCaller & { readonly icons?: boolean }
 export type ScreenAppsParams = ScreenCaller
+/** The apps whose icons a list is about to draw: 1 to `SCREEN_LIMITS.iconsPerCall` bundle ids. */
+export type ScreenIconsParams = ScreenCaller & { readonly bundleIds: readonly string[] }
 export type ScreenViewportParams = ScreenCaller & { readonly stream: number; readonly viewport: ScreenViewport }
 export type ScreenInputParams = ScreenCaller & { readonly stream: number; readonly events: readonly ScreenInput[] }
 export type ScreenKeyframeParams = ScreenCaller & { readonly stream: number }

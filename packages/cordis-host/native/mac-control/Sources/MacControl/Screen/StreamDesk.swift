@@ -58,6 +58,10 @@ struct CaptureTarget: Equatable {
     func appWindows(pid: Int32) -> [UInt32]
     func keyWindow(pid: Int32) -> UInt32?
     func icons(_ bundleIds: [String]) -> [String: String]
+    /// When each app was last changed on disk, in seconds: an icon read under one stamp is still right under the same one.
+    func iconStamps(_ bundleIds: [String]) -> [String: Double]
+    /// Whether the window is the app's Open or Save panel: a browser of the person's folders, never listed or streamed on its own.
+    func isFilePanel(_ window: DeskWindow) -> Bool
     func apps() -> [CatalogApp]
     func open(bundleId: String?, url: String?) async throws -> DeskWindow
 
@@ -75,10 +79,18 @@ struct CaptureTarget: Equatable {
     func retarget(_ target: CaptureTarget) async throws
     func setCaptureRate(fps: Int) async
     func stopCapture() async
+    /// Keeps what the capture leaves out up to date: called on the session's watch.
+    func tidyCapture() async
 
-    // Input at the window's frame.
-    func input(_ events: [ScreenInputEvent], target: CaptureTarget, cancelled: @escaping () -> Bool) async throws
+    // Input at the window's frame. A point where another app is in front is refused with `covered`.
+    /// `lookThrough` names the desk's click-through indicator windows, the only ones the cover check looks through.
+    func input(_ events: [ScreenInputEvent], target: CaptureTarget, lookThrough: [UInt32], cancelled: @escaping () -> Bool) async throws
+    /// Lets go of a held button and, unless the person has moved the pointer since, puts it back where it was.
     func releaseInput()
+    /// Lets go of one mouse button where the pointer is, after a helper that held it for the phone died.
+    func recoverInput(_ button: PointerButton)
+    /// What has the keyboard in the streamed app, for the phone's own keyboard.
+    func focus(_ target: CaptureTarget) -> ScreenFocus
 }
 
 /// Where a streamed window is shown. Phase 1 fits it in place on the desk

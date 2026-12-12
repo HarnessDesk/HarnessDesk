@@ -8,7 +8,7 @@ import { startPhoneLink, type RunningPhoneLink, type PhoneLinkOptions } from './
 import type { DispatchAdmission } from './dispatch-admission.js'
 import { isDeepStrictEqual } from 'node:util'
 import { localSessionCloseOrigin } from '@harnessdesk/protocol'
-import { firstAsk, leadMessageWords, isLeadMessageSource, leadDisplayName, leadMessageKey, splitContextContent, wrapContext, type LeadChatControlList, type LeadChatHolder } from '@harnessdesk/protocol'
+import { firstAsk, openingOfContent, leadMessageWords, isLeadMessageSource, leadDisplayName, leadMessageKey, splitContextContent, wrapContext, type LeadChatControlList, type LeadChatHolder } from '@harnessdesk/protocol'
 import { canonicalTranscriptBody, LEAD_MEMORY_KIND_LABELS, PendingTranscript, type LeadMemoryView, type LeadWorkBoard } from '@harnessdesk/protocol'
 import { DescriptorCache, PendingSessionOverlay, recoveryDescriptor } from './recovery-descriptor.js'
 import { LeadChatControlStore, LeadChatHeldError } from './lead/chat-control.js'
@@ -48,7 +48,7 @@ import { LeadConversationCorpus, leadMemoryRank, type LeadMemoryDoc } from './le
 import { createLeadMemoryTidier, runLeadMemoryTidy } from './lead/memory-tidy.js'
 import { phoneLinkOff } from './phone-link.js'
 import { PhoneWorkspace } from './phone-workspace.js'
-import { PhoneWork, phoneSessionValues } from './phone-work.js'
+import { PhoneWork, deskPhoneProjectRoots, phoneSessionValues, phoneStartDefaults } from './phone-work.js'
 import { folderName } from './phone-redact.js'
 import { pacingPort } from './lead/pacing.js'
 import { leadContainsSecret } from './lead/secrets.js'
@@ -260,7 +260,7 @@ import { canonicalDestination } from './git-worktree.js'
 import { canonicalPath, pathWithin, withCanonicalPaths } from './path-identity.js'
 import { extraRoots, openProjectLinks, projectRootsFor, projectRootsWith, readLinkedRepository, rememberedSpellings, requestedRoots, withoutGifts, type ProjectRoot } from './project-repositories.js'
 import { dropFlowBase, fetchFlowBase } from './flow-base.js'
-import { samePath, shellCheckoutIdentity, Worktrees, createDetached, hasRegisteredCheckout, managedWorktreePath, openRepositoryRoot, remove as removeWorktree, removeCheckoutsLeftBehind, repositoryOf } from './worktree.js'
+import { samePath, shellCheckoutIdentity, Worktrees, createDetached, hasRegisteredCheckout, managedWorktreePath, worktreeHomePath, openRepositoryRoot, remove as removeWorktree, removeCheckoutsLeftBehind, repositoryOf } from './worktree.js'
 import { commitCardWork } from './card-commit.js'
 import type { InventoryAgent } from '@harnessdesk/agent-inventory'
 import { LibrarySources, type LibrarySourcesOptions } from './library-sources.js'
@@ -3472,6 +3472,15 @@ export class Host {
     this.#usage ??= new UsageService({
       runtimes: () => this.#meteredRuntimes(),
       withRuntimeRead: (runtime, read) => this.#withRuntimeRead(runtime, read),
+      // An out-of-date reading may wake a resting agent once to ask again; it is activity like any read that starts
+      // the agent, so the quiet interval puts it back to rest afterwards. An agent removed, or with usage switched off,
+      // since the read was scheduled is never started for it: the read goes ahead without waking anything.
+      wakeRuntime: (runtime, read) => this.#meteredRuntimes().includes(runtime)
+        ? this.#withRuntimeActivity(runtime, async () => {
+          await this.#ensureStarted(runtime)
+          return read()
+        })
+        : this.#withRuntimeRead(runtime, read),
       meters: this.#meters,
       historyPath: join(this.#state.directory, 'usage-last-observation.json'),
       historyAllowed: id => this.#meteredRuntimes().some(runtime => runtime.info.id === id),
@@ -4633,9 +4642,12 @@ export class Host {
       // Off goes first, so a phone link that fails to close cannot leave the poll running.
       if (enabled) {
         this.#mobileService ??= await startPhoneLink(this, this.#logger,
-          { ...this.options.phoneLink, name: () => this.#harnessDeskAccount.deskName(), home: this.#state.directory, account: this.phoneRelayAccount(), available: () => !this.#disposed && !this.#features.read().problem })
+          { ...this.options.phoneLink, name: () => this.#harnessDeskAccount.deskName(), home: this.#state.directory, account: this.phoneRelayAccount(), available: () => !this.#disposed && !this.#features.read().problem,
+            threadVisible: (runtime, id) => this.#sessionIndex.isOwn(runtimeId(runtime), makeSessionId(id), true),
+            approvalRisk: (runtime, id, approval) => this.#phoneWorkView().pushRisk(runtime, id, approval) })
         this.#harnessDeskAccount.watchPhones(true)
-      } else { this.#harnessDeskAccount.watchPhones(false); await this.#mobileService?.close(); this.#mobileService = null }
+      // The phone is told why it is dropped, so it can say Mobile was turned off here instead of that the computer sleeps.
+      } else { this.#harnessDeskAccount.watchPhones(false); await this.#mobileService?.close('mobile-off'); this.#mobileService = null }
       return
     }
     if (!enabled) {
@@ -5088,6 +5100,8 @@ export class Host {
         return serviceOptions.createSupervisor ? serviceOptions.createSupervisor(warned) : new LeadSupervisor(warned)
       },
       onRequestRefused: refusal => this.#logger.warn('Lead request refused before sending', { ...refusal }),
+      // One line for each request that failed any other way: how far it got, a reason code, and whether anything can have been spent.
+      onRequestFailed: failure => this.#logger.warn('Lead request failed', { ...failure }),
       // Where the Lead's child failed and the failure's code: a stop, or one it caught and carried on from. Never content.
       onFailure: failure => this.#logger.warn(failure.stopped ? 'Lead child stopped' : 'Lead child failed and carried on', { stage: failure.stage, code: failure.code }),
       onRequestWithheld: report => this.#logger.warn('Lead request sent with parts withheld', { ...report }),
@@ -5305,6 +5319,7 @@ export class Host {
       onFailure: (stage, failure) => this.#logger.warn('Lead request failed', { stage, code: leadFailureCode(failure) }),
       readActiveTool: () => this.#leadService?.activeTool ?? null,
       readActiveStep: () => this.#leadService?.step ?? null,
+      readRateLimit: () => this.#leadService?.rateLimit ?? null,
       readChatEffectQueued: () => this.#leadChats?.effectsQueued ?? false,
       service: this.#leadService, project, model: options.model ?? LEAD_MESSAGES_DEFAULTS.model,
       now: () => Date.now(), nextId: () => `lead-card-${randomUUID()}`, push: notification => this.#push(notification),
@@ -5511,10 +5526,10 @@ export class Host {
    * One host notice in the Lead's thread for a change the person's own press made: a kept memory, an applied settings
    * proposal (#2176). Both surfaces draw it as a host notice. A thread that cannot take it leaves the change as it is.
    */
-  async #leadReceipt(text: string): Promise<void> {
+  async #leadReceipt(text: string, after?: number, proposal?: string): Promise<void> {
     const journal = this.#leadJournal
     if (!journal) return
-    await journal.receipt(text.length > 600 ? `${text.slice(0, 599)}…` : text).catch(error => { this.#logger.warn(`lead receipt not written: ${(error as Error).message}`) })
+    await journal.receipt(text.length > 600 ? `${text.slice(0, 599)}…` : text, after, proposal && /^[A-Za-z0-9._:-]{1,128}$/.test(proposal) ? proposal : undefined).catch(error => { this.#logger.warn(`lead receipt not written: ${(error as Error).message}`) })
   }
 
   /** The board with the Lead's open question on it, by the desk's ask states; the board as it is when none is open. */
@@ -5933,7 +5948,21 @@ export class Host {
     }
     const finish = method !== 'session/prepare-eviction' && method !== 'session/cache-snapshot' && typeof address?.runtime === 'string' && typeof address.sessionId === 'string'
       ? this.#beginTranscriptOperation(runtimeId(address.runtime), makeSessionId(address.sessionId)) : null
-    try { return await dispatch(context, method, params) }
+    // An approval answered through any door but the phone's own: the phone that had its card open sees where the answer
+    // came from, rather than a card that just leaves. Taken before the answer goes, while the approval is still held.
+    const answering = method === 'approval/respond' && this.#phoneWork
+      ? this.registry.get((params as HostParams<'approval/respond'>).runtime, (params as HostParams<'approval/respond'>).sessionId)
+        ?.approvals.get(String((params as HostParams<'approval/respond'>).approvalId)) : undefined
+    try {
+      const result = await dispatch(context, method, params)
+      if (answering) {
+        const answered = params as HostParams<'approval/respond'>
+        // Bookkeeping for the phone after the answer went: a failure here never fails an answer that was given.
+        try { this.#phoneWork?.answeredElsewhere(answered.runtime, answered.sessionId, answering) }
+        catch (error) { this.#logger.warn('a phone could not be told an approval was answered', { error: error instanceof Error ? error.name : 'error' }) }
+      }
+      return result
+    }
     finally {
       finish?.()
       if (key) {
@@ -6362,10 +6391,13 @@ export class Host {
     let checkout = record?.shellCheckout ?? kept?.checkout
     let admitted: ShellProjectIdentity | undefined
     let ordinaryRoot: string | undefined
+    // The ordinary conversation's own folder, as a real path: where a fallback to its project's main checkout runs.
+    let ordinaryCwd: string | undefined
     // Runtime cwd is only a candidate for an ordinary conversation, never a replacement for Seat placement.
     if (record && !retained && !record.seatedAs && !this.#seating.has(sessionKey(record.runtime, record.session.id)) &&
       (!record.shellCheckout || record.shellCheckout.source === 'fallback') && isAbsolute(record.session.cwd)) {
       const realCwd = await realpath(record.session.cwd).catch(() => undefined)
+      ordinaryCwd = realCwd
       const requested = realCwd ? await shellCheckoutIdentity(realCwd) : null
       if (realCwd && requested && !samePath(requested.gitDir, requested.gitCommonDir) &&
         (samePath(realCwd, requested.checkoutRoot) || realCwd.startsWith(`${requested.checkoutRoot}${sep}`))) {
@@ -6398,7 +6430,15 @@ export class Host {
       ? ordinaryRoot ? 'own' : record?.shellCheckout?.source ?? (kept ? 'own' : 'fallback')
       : 'fallback'
     if (record) record.shellCheckout = { project, cwd, source }
-    return { root: cwd, enterCheckout: source === 'own' && !samePath(cwd, this.#shellCheckoutRoot ?? '') }
+    // A conversation working in the project's main checkout while the desk has a linked worktree open falls back to the
+    // main checkout, which the open workspace also admits; without entering it, a call ran in the open worktree and read
+    // that checkout's files instead of the conversation's own (a phone-started session's `hello` read as missing).
+    // Both sides as real paths: the root may be spelt through a symlink (/tmp for /private/tmp) while the folder is not,
+    // and a root that cannot be resolved is no fallback (the call then stays where it was).
+    const realRoot = ordinaryCwd === undefined ? undefined : await realpath(cwd).catch(() => undefined)
+    const inFallback = ordinaryCwd !== undefined && realRoot !== undefined &&
+      (samePath(ordinaryCwd, realRoot) || ordinaryCwd.startsWith(`${realRoot}${sep}`))
+    return { root: cwd, enterCheckout: (source === 'own' || inFallback) && !samePath(cwd, this.#shellCheckoutRoot ?? '') }
   }
 
   /** The folder a live session works in, straight off the registry; null when that session is not live. */
@@ -7531,6 +7571,7 @@ export class Host {
         deny: id => this.#requirePhoneLink().deny(id),
         revoke: device => this.#requirePhoneLink().revoke(device),
         setTiers: (device, tiers) => this.#requirePhoneLink().setTiers(device, tiers),
+        alerts: (device, report) => this.#requirePhoneLink().alerts(device, report),
       },
       phoneWorkspace: this.#phoneWorkspaceView(),
       phoneWork: this.#phoneWorkView(),
@@ -7601,11 +7642,17 @@ export class Host {
       leadMemoryUpdate: async params => (await this.#leadMemory()).replaceLegacy(params.memory, this.#leadJournal?.state.seq ?? 0),
       leadMemoryView: async () => this.#leadMemoryShown((await this.#leadMemory()).view()),
       leadMemoryChange: async params => {
-        // Keep says what it kept in the thread, in the words and kind it was kept with (#2176). No leaves no receipt. The
-        // store names the entry this Keep made, so two Keeps at once never both name the same one.
+        // Keep says what it kept in the thread, in the words and kind it was kept with (#2176), and No says what was
+        // not kept: an answered card is part of the record either way, where the card sat. The store names the entry
+        // this Keep made, so two Keeps at once never both name the same one.
         let kept = undefined as { readonly kind: keyof typeof LEAD_MEMORY_KIND_LABELS; readonly text: string } | undefined
-        const view = await (await this.#leadMemory()).change(params, this.#leadJournal?.state.seq ?? 0, entry => { kept = entry })
-        if (kept) await this.#leadReceipt(`Kept · ${LEAD_MEMORY_KIND_LABELS[kept.kind]}: ${kept.text}`)
+        const memory = await this.#leadMemory()
+        // The proposal as it stood when answered: where its card sits in the thread, and the words a No declined.
+        const proposed = params.action === 'keep' || params.action === 'dismiss' ? memory.view().inbox.find(candidate => candidate.id === params.id) : undefined
+        const view = await memory.change(params, this.#leadJournal?.state.seq ?? 0, entry => { kept = entry })
+        if (kept) await this.#leadReceipt(`Kept · ${LEAD_MEMORY_KIND_LABELS[kept.kind]}: ${kept.text}`, proposed?.afterSeq, proposed?.id)
+        else if (params.action === 'dismiss' && proposed && !view.inbox.some(candidate => candidate.id === proposed.id))
+          await this.#leadReceipt(`Not kept · ${LEAD_MEMORY_KIND_LABELS[proposed.kind]}: ${proposed.text}`, proposed.afterSeq, proposed.id)
         return this.#leadMemoryShown(view)
       },
       leadMemoryPropose: async params => (await this.#leadMemory()).propose(params, this.#leadJournal?.state.seq ?? 0, this.#leadPersonSeq()),
@@ -8570,9 +8617,23 @@ export class Host {
       return (await this.#repoOf(confined))?.root ?? (await this.#topLevelOf(confined)) ?? confined
     } catch (refusal) {
       const real = await this.#projectPath(root)
+      const repositories = new Set<string>()
       for (const open of await this.#openRoots()) {
         const repository = await this.#repoOf(open)
-        if (repository !== null && (await this.#realPath(repository.root)) === real) return real
+        if (repository === null) continue
+        const main = await this.#realPath(repository.root)
+        if (main === real) return real
+        repositories.add(main)
+      }
+      // A linked checkout of an open repository — the one the desk cuts for a
+      // new conversation, read before any session reports it — belongs to that
+      // project. The main checkout's own worktree list says so; git is never
+      // run inside the candidate. An entry counts only when it is the candidate
+      // itself or sits in the desk's managed folder for that repository.
+      const signal = AbortSignal.timeout(WORKSPACE_FOLDER_TIMEOUT_MS)
+      for (const main of repositories) {
+        const container = await worktreeHomePath(main, this.#state.directory)
+        if (await hasRegisteredCheckout(main, real, signal, container)) return main
       }
       throw refusal
     }
@@ -12333,7 +12394,9 @@ export class Host {
       }
       if (pending) this.#clearSettledHistoryPending(pending)
       try {
-        return await this.#readTranscriptUntracked(runtime, id, allowReopen, admitCwd, check)
+        const read = await this.#readTranscriptUntracked(runtime, id, allowReopen, admitCwd, check)
+        this.#backfillOpening(read)
+        return read
       } catch (error) {
         check()
         // Only a refused persistence operation permits this projection. Runtime,
@@ -12347,6 +12410,19 @@ export class Host {
       }
     }
     finally { finishHistoryRead(); finishRead() }
+  }
+
+  /**
+   * A row written before the index kept openings has neither a title nor an opening, and every list that reads it
+   * calls it untitled. The first whole body read for it (the window opening it, a phone reading it) fills the opening
+   * in; a row that has either is left as it is.
+   */
+  #backfillOpening(session: Session): void {
+    if (!session.itemsLoaded || session.partialHistory) return
+    const row = this.#sessionIndex.get(session.runtime, session.id)
+    if (!row || row.title || row.preview) return
+    const opening = (session.preview ?? firstAsk(session))?.slice(0, 120)
+    if (opening) this.#sessionIndex.fillOpening(session.runtime, session.id, opening)
   }
 
   /** Check a silent read against the exact retained body before it can be saved. */
@@ -12553,6 +12629,7 @@ export class Host {
     // had marked the same conversation, must not clear the later one's mark.
     const mark = Symbol('sending')
     this.#sendingNow.set(key, mark)
+    this.#nameByOpening(record, input)
     let released = false
     const release = () => {
       if (released) return
@@ -12589,6 +12666,18 @@ export class Host {
       if (sendStarted) await admitLive?.dispatchUnconfirmed?.().catch(() => this.#logger.warn('Lead chat recovery could not settle an unconfirmed send'))
       throw error
     }
+  }
+
+  /**
+   * A conversation is called by the person's first words from the moment they are sent. The agent's own echo of
+   * them can be seconds away, and until it arrived every list, a paired phone's included, showed the conversation
+   * with no name. Only a row with neither a title nor an opening is written, and only before the first message.
+   */
+  #nameByOpening(record: SessionRecord, input: readonly UserContent[]): void {
+    if (record.session.title || record.session.preview || record.session.turns.some(turn => turn.items.some(item => item.type === 'userMessage'))) return
+    const said = openingOfContent(input)
+    // Cut as every list cuts a long name, so a row reads the same before the agent's echo and after it.
+    if (said) this.#sessionIndex.fillOpening(record.runtime, record.session.id, said.length > 120 ? `${said.slice(0, 119).trimEnd()}…` : said)
   }
 
   /**
@@ -13878,9 +13967,17 @@ export class Host {
       return
     }
     const named = this.#names.nameOf(session.runtime, session.id)
+    // An agent names a conversation's opening only once it has stored a turn, and the copy held here is the one
+    // from before that. So a conversation started on this desk had no opening in its row, and was named only from
+    // the body in memory: once that body was released, every list that reads the row (a paired phone's, this
+    // window's after a restart) called it untitled. The row keeps the opening the body shows, cut where the
+    // agents cut theirs; a released body says nothing either way, so it leaves the row's opening as it is.
+    const opening = session.preview ?? (session.itemsLoaded && !session.partialHistory
+      ? firstAsk(session)?.slice(0, 120) || null
+      : this.#sessionIndex.get(session.runtime, session.id)?.preview ?? null)
     this.#sessionIndex.upsert({
       id: session.id, runtime: session.runtime, cwd: session.cwd,
-      title: named ?? session.title ?? null, preview: session.preview ?? null,
+      title: named ?? session.title ?? null, preview: opening,
       createdAt: session.createdAt, updatedAt: session.updatedAt,
       status: session.status, git: session.git ?? null,
     }, { origin: 'imported', teamId: this.#indexTeamOf(session.runtime, session.id) })
@@ -14567,6 +14664,8 @@ export class Host {
     const eventSession = event.type === 'session/started' ? event.session.id : event.type === 'approval/requested' ? event.approval.sessionId :
       'sessionId' in event ? event.sessionId : undefined
     const priorRecord = eventSession ? this.registry.get(runtime, eventSession) : undefined
+    // Read before the fold clears it: only a turn this host saw running moves the conversation's activity time.
+    const ranHere = event.type === 'turn/completed' && priorRecord?.running.has(event.turn.id) === true
     // An idle status that differs from the idle before it only in
     // `subagentsRunning`, with no turn started since the last idle the host
     // handled as a turn ending, says a sub-agent started or stopped while the
@@ -14699,6 +14798,7 @@ export class Host {
       this.#recordSessionIndex(record.session, event.type === 'turn/completed' || event.type === 'session/started' || event.type === 'session/title')
       // last_completed_turn makes replayed completion observations inert.
       if (event.type === 'turn/completed') this.#sessionIndex.completed(runtime, record.session.id, Date.now(), String(event.turn.id))
+      if (ranHere) this.#sessionIndex.ranUntil(runtime, record.session.id, Date.now())
     }
     // The numbers moved because a turn just spent some: re-read that agent
     // only, and only when someone could be looking. Cheaper and fresher than
@@ -16027,13 +16127,17 @@ export class Host {
         touchedSince: (since) => this.#sessionIndex.touchedSince(since),
         coldStoppedSince: (since, live) => this.#sessionIndex.coldStoppedSince(since, live),
         costliestSince: (since, limit) => this.#sessionIndex.costliestSince(since, limit),
+        lastRanAt: (runtime, id) => this.#sessionIndex.lastRanAt(runtime, id),
       },
       stopped: (runtime, id) => !this.registry.get(runtime, id) && this.#transcripts.lastTurnStopped(runtime, id),
       live: () => this.registry.all().flatMap((record) => {
         const id = record.session.id
         if (!this.#sessionIndex.isOwn(record.runtime, id)) return []
         const cost = record.session.usage?.cost
-        return [{ runtime: record.runtime, id, failed: record.session.status.type === 'error', queuePaused: record.queue.status === 'paused' && record.queue.messages.length > 0, queued: record.queue.messages.length > 0, running: record.running.size > 0, waiting: record.approvals.size > 0,
+        return [{ runtime: record.runtime, id, failed: record.session.status.type === 'error', queuePaused: record.queue.status === 'paused' && record.queue.messages.length > 0, queued: record.queue.messages.length > 0,
+          // A message the agent has been handed is work from that moment, not from its `turn/started`: a phone told
+          // "Nothing running" in between is told something untrue.
+          running: record.running.size > 0 || this.#sendingNow.has(recordKey(record)), waiting: record.approvals.size > 0,
           stopped: record.session.turns.at(-1)?.status === 'interrupted', updatedAt: record.session.updatedAt,
           cost: cost && cost.currency === 'USD' ? cost.amount : null,
           preview: record.session.preview || firstAsk(record.session) }]
@@ -16303,6 +16407,7 @@ export class Host {
     const readLead = async <T>(read: () => Promise<T>): Promise<T | null> => await this.#leadLifetime?.run(read) ?? null
     return this.#phoneWork ??= new PhoneWork({
       workspace: this.#phoneWorkspaceView(),
+      noticeRequest: pushId => this.#mobileService?.noticeRequest(pushId) ?? null,
       leadWork: () => readLead(async () => this.#leadWork ? await this.#leadWork.board() : null),
       leadInbox: () => readLead(async () => this.#leadWork ? await this.#leadInboxRead() : null),
       leadTeams: async () => (await this.#goals.list()).map(view => ({ goal: view.goal.id as string, room: view.board?.id ?? null })),
@@ -16354,6 +16459,7 @@ export class Host {
             ? await this.#pendingTranscriptView(held) : held.session
           : await this.#readTranscript(this.#runtime({ runtime }), id, false, admitCwd)
         if (!this.#sessionIndex.isOwn(runtime, id, true)) throw new Error('That is not a session this desk can show.')
+        this.#backfillOpening(session)
         const protectedBase = this.#protectedReadBases.get(session)
         if (protectedBase) return this.#holdProtectedRead(session, protectedBase)
         return session
@@ -16362,15 +16468,24 @@ export class Host {
         const record = this.registry.get(runtime, id)
         const key = `${runtime}:${id}`, project = this.#leadChatProject
         const retrying = project && this.#leadChatControl?.current(project.path).chats.some(chat => chat.id === key && chat.holder === 'lead') && this.#leadChats?.incidents?.waiting(key)
-        return { running: (record?.running.size ?? 0) > 0 || !!retrying, pending: record ? [...record.approvals.values()] : [], cwd: record?.session.cwd ?? null, queued: record?.queue.messages.length ?? 0 }
+        return { running: (record?.running.size ?? 0) > 0 || (record ? this.#sendingNow.has(recordKey(record)) : false) || !!retrying, pending: record ? [...record.approvals.values()] : [], cwd: record?.session.cwd ?? null, queued: record?.queue.messages.length ?? 0 }
       },
       respond: async (params) => { await this.call('approval/respond', params) },
+      options: (runtime, id) => {
+        const record = this.registry.get(runtime, id)
+        return record ? record.live?.options() ?? record.session.options ?? null : null
+      },
+      liveOptions: async (runtime, id) => (await this.#live({ runtime, sessionId: id })).options(),
+      // The same hold agent switching refuses on; `session/options/set` itself has no Lead rule.
+      leadHolds: (runtime, id) => !!this.#leadOwnsWorker?.(runtime, id, false) || !!this.#leadChatProject &&
+        !!this.#leadChatControl?.current(this.#leadChatProject.path).chats.some(chat => chat.id === `${runtime}:${id}` && chat.holder === 'lead'),
+      setOption: async params => { await this.call('session/options/set', params) },
       defaultRuntime: () => {
         const preferred = this.#state.state.preferences['activeRuntime']
         return ((typeof preferred === 'string' ? this.#runtimes.get(preferred) : undefined) ?? this.#runtimes.values().next().value)?.info.id ?? null
       },
       readyRuntimes: () => this.#readyRuntimes(),
-      projectRoots: () => this.#state.state.workspaces.filter(workspace => !isManagedChatFolder(this.#state, workspace.path)).map(workspace => workspace.path),
+      projectRoots: () => deskPhoneProjectRoots(this.#state),
       projectName: root => folderName(this.#sessionIndex.repo(root)?.repo?.root ?? root),
       canDelete: runtime => this.#runtimes.get(runtime)?.info.capabilities.deleteHistory === 'trash',
       canInterrupt: runtime => this.#runtimes.get(runtime)?.info.capabilities.interrupt === true,
@@ -16387,6 +16502,15 @@ export class Host {
       newSessionValues: async (runtime, cwd, choices, cautious) => {
         await this.#ensureStarted(this.#runtime({ runtime }))
         return phoneSessionValues(runtime, cwd, this.#state.state.preferences, params => this.call('runtime/sessionDefaults', params), choices, cautious)
+      },
+      startDefaults: async runtime => {
+        await this.#ensureStarted(this.#runtime({ runtime }))
+        return phoneStartDefaults(runtime, this.#state.state.preferences, params => this.call('runtime/sessionDefaults', params))
+      },
+      savedStartChoices: runtime => {
+        const drafts = this.#state.state.preferences['draftValues']
+        const saved = drafts && typeof drafts === 'object' && !Array.isArray(drafts) ? (drafts as Record<string, unknown>)[runtime] : undefined
+        return JSON.stringify(saved ?? null) ?? ''
       },
       create: (params, effectStarted) => createConversation(this.#context, params, effectStarted),
       send: async (params, admitCwd, effectStarted) => {

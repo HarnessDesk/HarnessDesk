@@ -26,6 +26,13 @@ export const FlowExample = ({ model, rounds }: FlowExampleProps) => {
   }, [])
   useEffect(() => { setPathIndex(0); setCursor(0); setPlaying(false); setSelectedRule(null) }, [model, rounds])
   const path = paths[pathIndex] ?? paths[0]
+  const chain = (one: typeof paths[number]): string => one.steps.map(id => model.steps.find(step => step.id === id)?.name ?? id).join(' → ')
+  const pathWords = (one: typeof paths[number], full: boolean): string => {
+    const when = one.rules.map(id => model.rules.find(rule => rule.id === id)?.when ?? id)
+    // Two routes through the same steps are told apart by the condition that ends them.
+    const shared = paths.filter(other => chain(other) === chain(one)).length > 1
+    return full ? `${chain(one)} · ${when.join('; ')}` : shared && when.length > 0 ? `${chain(one)} · ${when.at(-1)}` : chain(one)
+  }
   const frame = path ? exampleFrame(model, path, cursor) : null
   useEffect(() => {
     if (!playing || !frame || frame.person || frame.complete || reduced) { setPlaying(false); return }
@@ -42,11 +49,14 @@ export const FlowExample = ({ model, rounds }: FlowExampleProps) => {
       <Button variant="secondary" size="sm" disabled={frame.complete} onClick={() => { setPlaying(false); setSelectedRule(null); setCursor(value => value + 1) }}>Next</Button>
       <Button variant="quiet" size="sm" onClick={() => { setPlaying(false); setCursor(0); setSelectedRule(null) }}>Reset</Button>
     </div>
-    <Note>Local illustration of the declared steps and conditions. No agents or checks run.</Note>
-    {paths.length > 1 && <Field label="Example path">{control => <NativeSelect {...control} value={pathIndex} onChange={event => { setPathIndex(Number(event.target.value)); setCursor(0); setPlaying(false); setSelectedRule(null) }}>
-      {paths.map((one, index) => <option key={index} value={index}>{one.steps.map(id => model.steps.find(step => step.id === id)?.name ?? id).join(' → ')} · {one.rules.map(id => model.rules.find(rule => rule.id === id)?.when ?? id).join('; ')}</option>)}
+    <Note>A preview of how this Flow goes. Nothing runs until you start a Team with it.</Note>
+    {/* A path is a route of step names, so it truncates like any path and is whole on hover. The conditions that
+        choose it are sentences: they were joined into the same option, cut off mid-word in a closed select (blind
+        test round 24), and are said in full on hover instead, and step by step under the graph as the example plays. */}
+    {paths.length > 1 && <Field label="Example path">{control => <NativeSelect {...control} title={path ? pathWords(path, true) : undefined} value={pathIndex} onChange={event => { setPathIndex(Number(event.target.value)); setCursor(0); setPlaying(false); setSelectedRule(null) }}>
+      {paths.map((one, index) => <option key={index} value={index} title={pathWords(one, true)}>{pathWords(one, false)}</option>)}
     </NativeSelect>}</Field>}
-    <Text role="prose" as="p" aria-live="polite">{frame.complete ? path.bounded ? 'Example finished at its illustration limit.' : 'Example finished.' : frame.person ? 'Paused for a person. Next continues the illustration without answering for you.' : reduced ? 'Use Next with reduced motion.' : `Example step: ${model.steps.find(step => step.id === frame.step)?.name ?? frame.step}`}</Text>
+    <Text role="prose" as="p" aria-live="polite">{frame.complete ? path.bounded ? 'Example finished at its preview limit.' : 'Example finished.' : frame.person ? 'Paused for a person. Next continues the preview without answering for you.' : reduced ? 'Use Next with reduced motion.' : `Example step: ${model.steps.find(step => step.id === frame.step)?.name ?? frame.step}`}</Text>
     {inspectedRules.map(one => <Note key={one.id}>{`${model.steps.find(step => step.id === one.on)?.name ?? one.on} → ${model.steps.find(step => step.id === one.to)?.name ?? one.to}: ${one.when}.`}</Note>)}
     <FlowGraph model={model} overlay={frame.overlay} selectedStep={frame.complete ? null : frame.step} selectedRule={rule?.id} onSelectRule={setSelectedRule} listPlacement="summary" />
   </section>

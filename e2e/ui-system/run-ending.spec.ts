@@ -114,7 +114,7 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(dialog.getByLabel('Brief', { exact: true })).toHaveValue(/Retry the checkout call/)
     await expect(dialog.getByLabel('Task', { exact: true })).toHaveValue('Retry the checkout call')
     await dialog.getByLabel('Task', { exact: true }).fill('Check the bounded retry')
-    await dialog.getByLabel('writer · Seat preference').selectOption({ label: 'Alpha · High' })
+    await dialog.getByLabel('writer · Agent').selectOption({ label: 'Alpha · High' })
     await expect(dialog.getByRole('button', { name: 'Start', exact: true })).toBeEnabled()
     expect(textReasons(await page.evaluate(COLLECT))).toEqual([])
     if (process.env.RUN_ENDING_FRAMES_DIR) await dialog.screenshot({ path: path.join(process.env.RUN_ENDING_FRAMES_DIR, `run-again-${theme}.png`) })
@@ -166,7 +166,7 @@ for (const theme of ['light', 'dark'] as const) {
         if (scene === 'failed') await expect(dialog).toContainText('The earlier Run’s source could not be read.')
         if (scene === 'superseded') {
           await expect(dialog).toContainText('A newer Run continues this one. Start work on that Run instead.')
-          await expect(dialog.getByLabel('writer · Seat preference')).toHaveCount(0)
+          await expect(dialog.getByLabel('writer · Agent')).toHaveCount(0)
         }
       }
       expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
@@ -185,9 +185,9 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(dialog.getByRole('button', { name: 'Start', exact: true })).toBeEnabled()
     if (process.env.RUN_ENDING_FRAMES_DIR) await dialog.screenshot({ path: path.join(process.env.RUN_ENDING_FRAMES_DIR, `run-again-two-seats-${theme}.png`) })
     await expect(dialog.getByRole('combobox')).toHaveCount(2)
-    await dialog.getByLabel('writer · Seat 1 · Seat preference').selectOption({ label: 'Alpha · High' })
-    await expect(dialog.getByLabel('writer · Seat 2 · Seat preference')).toHaveValue(JSON.stringify({ runtime: 'codex', effort: 'high' }))
-    await expect(dialog).toContainText('It opens 2 seats')
+    await dialog.getByLabel('writer 1 · Agent').selectOption({ label: 'Alpha · High' })
+    await expect(dialog.getByLabel('writer 2 · Agent')).toHaveValue(JSON.stringify({ runtime: 'codex', effort: 'high' }))
+    await expect(dialog).toContainText('It starts 2 agents')
     await expect(dialog.getByRole('button', { name: 'Start', exact: true })).toBeEnabled()
     expect(textReasons(await page.evaluate(COLLECT))).toEqual([])
     if (process.env.RUN_ENDING_FRAMES_DIR) await dialog.screenshot({ path: path.join(process.env.RUN_ENDING_FRAMES_DIR, `run-again-two-seats-edited-${theme}.png`) })

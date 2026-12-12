@@ -147,7 +147,7 @@ import { CliMcp, type AcpMcpCommands } from './mcp.js'
 import { decodeLoadout, loadoutItem, loadoutPart } from './loadout.js'
 import { AcpTasks } from './tasks.js'
 import { usageLimits } from './usage.js'
-import { permissionEditPaths, projectToolItem, type ToolItemState } from './tool-items.js'
+import { permissionRunsCommand, permissionEditPaths, projectToolItem, type ToolItemState } from './tool-items.js'
 import { whichOnPath } from './which.js'
 import { ACP_STEER, ACP_GOAL, supportsSteering, supportsGoals, goalUpdate } from './session-controls.js'
 
@@ -925,6 +925,15 @@ export const flatConfigOptions = (
     }
   })
 
+/** An agent's own word that this choice stands for another in the same list; anything else is not an alias. */
+const aliasOf = (
+  choice: { readonly value: string; readonly _meta?: { readonly [key: string]: unknown } | null },
+  all: readonly { readonly value: string }[],
+): { aliasOf?: string } => {
+  const target = (choice._meta?.['harnessdesk'] as { aliasOf?: unknown } | undefined)?.aliasOf
+  return typeof target === 'string' && target !== choice.value && all.some((one) => one.value === target) ? { aliasOf: target } : {}
+}
+
 const isChoiceGroup = (
   choice: unknown,
 ): choice is { readonly group: string; readonly options: NonNullable<AcpConfigOption['options']> } =>
@@ -1589,6 +1598,9 @@ export class AcpRuntime implements AgentRuntime {
             // which `start` opens eagerly for exactly this reason.
             pluginTools: Boolean(this.#config.toolServer) && !this.#toolServerRefused,
             backgroundTasks: this.#tasks !== null,
+            // Notes ride on the agent's own option declarations; an agent
+            // that states none shows none.
+            optionNotes: true,
             instructions: this.#briefs,
           }
         : {}),
@@ -2863,12 +2875,23 @@ export class AcpRuntime implements AgentRuntime {
     }
   }
 
-  async getRateLimits(): Promise<RateLimits | null> {
+  async getRateLimits(options?: { readonly refresh?: boolean }): Promise<RateLimits | null> {
     if (!this.info.capabilities.metered || this.#health.state !== 'ready') return null
+    const ask = async () => usageLimits(await this.#connection.request(ACP_USAGE_READ, {}, 10_000))
+    let limits: RateLimits | null
     try {
-      return usageLimits(await this.#connection.request(ACP_USAGE_READ, {}, 10_000))
+      limits = await ask()
     } catch {
       throw new Error('Could not refresh usage from the running agent.')
+    }
+    // An agent that answers usage only from an open conversation says nothing while none is open, and the desk's
+    // last reading then never moves (the owner's Claude reading stood at Dec 2 for a week). Asked to refresh, the
+    // silent draft is that open conversation: it is opened, asked, and reaped like any catalogue read.
+    if (limits !== null || options?.refresh !== true) return limits
+    try {
+      return await this.#useProbe(undefined, ask)
+    } catch {
+      throw new Error('Could not open the agent to read its usage.')
     }
   }
 
@@ -5998,6 +6021,13 @@ class AcpSession implements AgentSession {
   >()
   /** The open approvals that are forms (`elicitation/create`), which a stop answers with a cancel at once. */
   readonly #pendingForms = new Set<ApprovalId>()
+  /**
+   * The open approvals that are permission requests (not questions), by the turn that asked. They close with their
+   * turn: a stop answers them `cancelled` at once, as ACP asks of a client after `session/cancel`, and a turn that
+   * ends any other way closes whatever it left open, so no card stays answerable on the desk or a phone. Questions
+   * (forms, and Claude Code's `AskUserQuestion`) are not here: a stopped turn's question stays the desk's.
+   */
+  readonly #pendingPermissionAsks = new Map<ApprovalId, string | undefined>()
 
   #replaying = false
   /** A stop's close and reopen, while it runs; a send waits for it. */
@@ -6208,7 +6238,16 @@ class AcpSession implements AgentSession {
       // The agent says where its control belongs; an unfamiliar or absent
       // category lands under "More", which is what `other` means.
       const category = acpCategory(option.id, option.category)
-      const metadata = option._meta?.['harnessdesk'] as { modelStatus?: unknown; recommendedValue?: unknown; collaboration?: { planValue?: unknown; actValue?: unknown } } | undefined
+      const metadata = option._meta?.['harnessdesk'] as { modelStatus?: unknown; recommendedValue?: unknown; notes?: unknown; collaboration?: { planValue?: unknown; actValue?: unknown }; carefulOrder?: unknown; risks?: unknown } | undefined
+      // A peer's own ranking of its permission values (`SelectOption.carefulOrder`) and the risk of each, both
+      // read only for values the option lists.
+      const listed = new Set((option.options ?? []).flatMap(choice => 'value' in choice ? [String(choice.value)] : []))
+      const carefulOrder = Array.isArray(metadata?.carefulOrder) && metadata.carefulOrder.every(value => typeof value === 'string' && listed.has(value))
+        && new Set(metadata.carefulOrder).size === metadata.carefulOrder.length && metadata.carefulOrder.length > 0
+        ? metadata.carefulOrder as string[] : undefined
+      const risks = typeof metadata?.risks === 'object' && metadata.risks !== null ? metadata.risks as Record<string, unknown> : {}
+      const riskOf = (value: string): { risk: 'high' | 'elevated' } | Record<string, never> =>
+        risks[value] === 'high' || risks[value] === 'elevated' ? { risk: risks[value] } : {}
       const modelStatus = metadata?.modelStatus
       const recommendation = metadata?.recommendedValue
       const split = metadata?.collaboration
@@ -6216,8 +6255,12 @@ class AcpSession implements AgentSession {
         && option.options?.some(choice => choice.value === split.planValue)
         && option.options.some(choice => choice.value === split.actValue)
         ? { planValue: split.planValue, actValue: split.actValue } : undefined
+      // Read-only facts the agent states about its own option (`optionNotes`).
+      const notes = Array.isArray(metadata?.notes)
+        ? metadata.notes.filter((note): note is string => typeof note === 'string' && note.length > 0) : []
       const report = {
         ...(typeof modelStatus === 'string' && modelStatus ? { modelStatus } : {}),
+        ...(notes.length > 0 ? { notes } : {}),
         ...(typeof recommendation === 'string' || typeof recommendation === 'boolean' ? { recommendedValue: recommendation } : {}),
       }
       if (option.type === 'toggle' || option.type === 'boolean') {
@@ -6243,12 +6286,15 @@ class AcpSession implements AgentSession {
           ...(option.disabled ? { disabled: option.disabled } : {}),
           ...(option.confirm ? { confirm: acpConfirm(option.confirm) } : {}),
           ...(collaboration ? { collaboration } : {}),
+          ...(carefulOrder ? { carefulOrder } : {}),
           currentValue: String(option.currentValue),
           choices: (option.options ?? []).map((choice) => ({
             value: choice.value,
             label: choice.value === 'xhigh' ? 'Extra high' : choice.name,
             ...(choice.description ? { description: choice.description } : {}),
+            ...riskOf(choice.value),
             ...(choice.disabled ? { disabled: choice.disabled } : {}),
+            ...aliasOf(choice, option.options ?? []),
             ...(choice._meta ? { _meta: choice._meta } : {}),
           })),
         })
@@ -6655,6 +6701,28 @@ class AcpSession implements AgentSession {
     if (this.busy && this.#currentTurn) this.#currentTurn.interruptRequested = true
     this.#host.connectionFor(this.id).notify('session/cancel', { sessionId: this.id })
     this.#cancelForms()
+    this.#closePermissionAsks(null, 'The turn was stopped before it was answered.')
+  }
+
+  /**
+   * Closes the permission requests one turn asked and left open (`null`, a stop: every one), answering each `cancelled` and telling
+   * every card it was abandoned. Questions are left alone (`#pendingPermissionAsks`).
+   */
+  #closePermissionAsks(turn: string | null, reason: string): void {
+    for (const [id, asked] of [...this.#pendingPermissionAsks]) {
+      // A turn's end closes only its own asks; one asked between turns waits for a stop or its answer.
+      if (turn !== null && asked !== turn) continue
+      this.#pendingPermissionAsks.delete(id)
+      const resolve = this.#pendingPermissions.get(id)
+      this.#pendingPermissions.delete(id)
+      resolve?.(null)
+      this.#host.emit({
+        type: 'approval/resolved',
+        sessionId: this.id,
+        approvalId: id,
+        resolution: { outcome: 'abandoned', reason },
+      })
+    }
   }
 
   /**
@@ -6735,6 +6803,7 @@ class AcpSession implements AgentSession {
     if (!resolve) return
     this.#pendingPermissions.delete(id)
     this.#pendingForms.delete(id)
+    this.#pendingPermissionAsks.delete(id)
     resolve(decision)
     this.#host.emit({
       type: 'approval/resolved',
@@ -7458,8 +7527,13 @@ class AcpSession implements AgentSession {
     }
     const flowBoardTool = this.#host.trustsBridgeProvenance ? flowBoardToolOf(request) : null
     const skillShell = this.#host.trustsBridgeProvenance ? skillShellOf(request) : null
+    const pendingTool = this.#currentTurn?.tools?.get(request.toolCall.toolCallId)
     const files = flowBoardTool || skillShell ? []
-      : permissionEditPaths(request.toolCall, this.#currentTurn?.tools?.get(request.toolCall.toolCallId), this.#cwd)
+      : permissionEditPaths(request.toolCall, pendingTool, this.#cwd)
+    // A plain shell command is one thing to run, not a wider sandbox: the
+    // card is titled as such. It carries no facts, so a Lead still reads it
+    // as a whole request and its summary still says what the line is.
+    const command = !flowBoardTool && !skillShell && !files.length && permissionRunsCommand(request.toolCall, pendingTool)
     const approval: Approval = {
       id,
       sessionId: this.id,
@@ -7475,6 +7549,7 @@ class AcpSession implements AgentSession {
       // reaches the model: which skill, and the exact command it would run.
       ...(skillShell ? { facts: [{ label: 'Skill', value: skillShell.skill }, { label: 'Command', value: skillShell.command }] } : {}),
       ...(files.length ? { facts: files.map((value, index) => ({ label: files.length === 1 ? 'File' : `File ${index + 1}`, value })) } : {}),
+      ...(command ? { asks: 'command' as const } : {}),
       // Why the agent is asking, when the agent said. ACP carries that on the
       // request's own tool call, and reading only the title threw it away:
       // DeepSeek Harness sends "escalate sandbox to danger-full-access: the
@@ -7506,6 +7581,7 @@ class AcpSession implements AgentSession {
     }
     return new Promise((resolve) => {
       this.#pendingPermissions.set(id, (decision) => resolve({ outcome: permissionOutcome(decision) }))
+      this.#pendingPermissionAsks.set(id, this.#currentTurn?.id === undefined ? undefined : String(this.#currentTurn.id))
       this.#host.emit({ type: 'approval/requested', approval })
     })
   }
@@ -7597,6 +7673,7 @@ class AcpSession implements AgentSession {
     }
     this.#pendingPermissions.clear()
     this.#pendingForms.clear()
+    this.#pendingPermissionAsks.clear()
   }
 
   /**
@@ -7652,6 +7729,8 @@ class AcpSession implements AgentSession {
 
   #finishTurn(turn: MutableTurn, stopReason?: AcpStopReason | string | null): void {
     if (this.#currentTurn?.id !== turn.id) return
+    // Its open permission requests close before its end is told.
+    this.#closePermissionAsks(String(turn.id), 'The turn ended before it was answered.')
     const completedAt = Date.now()
     const reason = typeof stopReason === 'string' ? stopReason : stopReason == null ? 'end_turn' : String(stopReason)
     this.#finishToolDelegations(turn, reason)
@@ -7705,6 +7784,7 @@ class AcpSession implements AgentSession {
 
   #failTurn(turn: MutableTurn, message: string, code: AgentError['code'], resetsAt?: number): void {
     if (this.#currentTurn?.id !== turn.id) return
+    this.#closePermissionAsks(String(turn.id), 'The turn ended before it was answered.')
     const completedAt = Date.now()
     this.#finishToolDelegations(turn, 'failed')
     this.#currentTurn = null

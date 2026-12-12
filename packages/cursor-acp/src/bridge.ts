@@ -2,6 +2,7 @@ import { execFile, spawn, type ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import {
   appendFileSync,
+  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -138,7 +139,10 @@ export const writeToolPlugin = (
 ): string => {
   if (!CHAT_ID.test(chatId)) throw new Error(`Invalid session id: ${chatId}`)
   const dir = join(root, chatId, 'plugin')
-  mkdirSync(join(dir, '.cursor-plugin'), { recursive: true })
+  // Per-conversation state is this user's alone, like the host's other state;
+  // the chmod also covers a folder an older build created with defaults.
+  mkdirSync(join(dir, '.cursor-plugin'), { recursive: true, mode: 0o700 })
+  for (const folder of [root, join(root, chatId), dir]) chmodSync(folder, 0o700)
   writeFileSync(
     join(dir, '.cursor-plugin', 'plugin.json'),
     JSON.stringify(
@@ -151,8 +155,9 @@ export const writeToolPlugin = (
       2,
     ),
   )
+  const tools = join(dir, '.mcp.json')
   writeFileSync(
-    join(dir, '.mcp.json'),
+    tools,
     JSON.stringify(
       {
         mcpServers: Object.fromEntries(
@@ -165,7 +170,9 @@ export const writeToolPlugin = (
       null,
       2,
     ),
+    { mode: 0o600 },
   )
+  chmodSync(tools, 0o600)
   return dir
 }
 

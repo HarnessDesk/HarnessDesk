@@ -1,11 +1,11 @@
-import { carryOnMarkerLine, firstAsk, sessionLabel, isLeadMessageSource, LEAD_MESSAGE_PREFIX, leadMessageKey, leadMessageWords, splitContextContent, wrapContext, type LeadChatControl } from '@harnessdesk/protocol'
+import { carryOnMarkerLine, cutOffByStop, turnWasStopped, firstAsk, planOf, turnElapsedMs, turnWorkCounts, stoppedTurnLine, sessionLabel, isLeadMessageSource, LEAD_MESSAGE_PREFIX, leadMessageKey, leadMessageWords, splitContextContent, wrapContext, type LeadChatControl, type PhoneSessionPermission } from '@harnessdesk/protocol'
 import { basename, isAbsolute, relative } from 'node:path'
 import { createHash } from 'node:crypto'
 import type {
   AgentItem, Approval, ApprovalOption, CommandItem, FileChange, PhoneApprovalState, PhoneDiffLine, PhoneDiffHunk, PhoneWorkFileChange, PhoneWorkStep, PhoneWorkThread, PhoneWorkTurn,
   PlanStep, Session, Turn, UserContent,
 } from '@harnessdesk/protocol'
-import { commandForApproval, commandTitle, projectPath, scrub, scrubText, scrubProjectText } from './phone-redact.js'
+import { commandForApproval, commandTitle, projectPath, scrub, scrubText, scrubProjectText, unwrapPhoneCommand } from './phone-redact.js'
 
 /**
  * A conversation as a paired phone reads it. Like the rest of what the phone sees it is built field by field and
@@ -55,56 +55,376 @@ export interface Assessment {
   readonly options: { readonly once?: ApprovalOption; readonly session?: ApprovalOption; readonly deny?: ApprovalOption }
   /** False when a person could not read the whole request on a phone, so a phone cannot allow it. */
   readonly readable: boolean
+  /**
+   * True for a command that is low risk only as a project's own check (`pnpm test`, `cargo build`, `pytest`): it runs
+   * the project's scripts rather than reading. The card offers it as before; a notification does not (`lowRiskCommandKind`).
+   */
+  readonly runsChecks: boolean
 }
 
-/** Programs that only read, or that run a project's own checks. Anything else is not low risk. */
-const READERS = new Set(['ls', 'cat', 'head', 'tail', 'wc', 'pwd', 'grep', 'rg', 'tree', 'stat', 'file', 'which'])
-const GIT_READS = new Set(['status', 'diff', 'log', 'show', 'rev-parse', 'ls-files', 'blame'])
-const PACKAGE_MANAGERS = new Set(['npm', 'pnpm', 'yarn', 'bun'])
-const PROJECT_CHECKS = new Set(['test', 'lint', 'build', 'typecheck', 'check'])
-const FIND_WRITES = new Set(['-delete', '-exec', '-execdir', '-ok', '-okdir', '-fprint', '-fprint0', '-fprintf', '-fls'])
 /** Shell syntax that chains, redirects, substitutes or backgrounds: the command is then more than its first word says. */
 const SHELL_SYNTAX = /[<>`$&|;\n\r(){}\\!]/
-/** Where a change is code that runs later, or holds a credential. */
-const SENSITIVE_PATH = /(^|[/:=])(\.git|\.env[^/]*|\.ssh|\.aws|\.github|\.husky|\.npmrc|\.netrc)(\/|$)/
+/**
+ * Dot-names that hold a credential or run later, as a file or a folder at any depth. Matched whatever their case.
+ */
+const SENSITIVE_PATH = /(^|[/:=])(\.git|\.env[^/]*|\.ssh|\.aws|\.kube|\.docker|\.gnupg|\.config|\.github|\.husky|\.npmrc|\.netrc|\.pgpass|\.htpasswd)(\/|$)/i
+/** Endings of key, certificate and state files. */
+const SENSITIVE_ENDING = /\.(?:pem|key|p12|pfx|keystore|jks|tfstate|tfvars)$/i
+/** Well-known names of files that hold a key, a password or a token. */
+const SENSITIVE_NAME = /^(?:id_.*|kubeconfig|credentials.*|secrets?(?:[._-].*)?|tokens?(?:[._-].*)?|service-account.*\.json|env\..*)$/i
+/** Endings of source and prose. A file with one is code or text about a subject, whatever its name starts with. */
+const SOURCE_ENDING = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs|py|go|rs|swift|kt|java|c|h|cc|cpp|hpp|m|mm|rb|php|cs|css|scss|less|html|vue|svelte|md|mdx|sql)$/i
+/** Whether a path names a file that usually holds a secret: by its ending anywhere, or by its own name. */
+const namesSecret = (path: string): boolean => {
+  const parts = path.split(/[/:=]/)
+  if (parts.some(part => SENSITIVE_ENDING.test(part))) return true
+  const name = parts.at(-1) ?? ''
+  return SENSITIVE_NAME.test(name) && !SOURCE_ENDING.test(name)
+}
+/** Characters a shell or a tool expands into more names than the word says. */
+const WILDCARD = /[*?[\]]/
+
+/**
+ * A command line as the plain commands it runs and each one's words, or null when it is anything the rule below
+ * cannot read word for word. Commands may be joined by `;`, `&&`, `||` or one `|`; a word may be quoted. Everything
+ * else the shell gives a meaning to (a redirect, a substitution, a variable, a group, a background `&`, an escape, a
+ * line break) makes the whole line unreadable here, and so does an unclosed quote or an empty command. Inside single
+ * quotes every character is itself; inside double quotes the ones the shell still reads are refused. The words come
+ * back without their quotes, as the program receives them.
+ */
+const plainCommands = (text: string): string[][] | null => {
+  const commands: string[][] = []
+  let words: string[] = [], word: string | null = null
+  const endWord = (): void => { if (word !== null) { words.push(word); word = null } }
+  const endCommand = (): boolean => { endWord(); if (words.length === 0) return false; commands.push(words); words = []; return true }
+  for (let at = 0; at < text.length; at++) {
+    const char = text[at]!
+    if (char === '\'' || char === '"') {
+      const close = text.indexOf(char, at + 1)
+      if (close === -1) return null
+      const inside = text.slice(at + 1, close)
+      if (/[\n\r]/.test(inside) || (char === '"' && /[$`\\!]/.test(inside))) return null
+      word = (word ?? '') + inside
+      at = close
+    } else if (char === ' ' || char === '\t') endWord()
+    else if (char === ';') { if (!endCommand()) return null }
+    else if (char === '&' || char === '|') {
+      // `&&`, `||` and a single `|` join two commands; a lone `&` backgrounds one.
+      const double = text[at + 1] === char
+      if (char === '&' && !double) return null
+      if (!endCommand()) return null
+      if (double) at++
+    } else if (SHELL_SYNTAX.test(char)) return null
+    else word = (word ?? '') + char
+  }
+  return endCommand() ? commands : null
+}
+
+/**
+ * What one word of a command may be. Every word is first held to `staysPut` (inside the project, and nowhere that
+ * holds a credential or runs later); the kind then says what else it may contain.
+ *  - `path`: a file or folder, named whole: no wildcard, no `=`.
+ *  - `names`: a pattern for a tool that only lists names, so a wildcard is allowed.
+ *  - `text`: words searched for, which are not a place: anything.
+ *  - `name`: a plain identifier (a test, a package, a file type).
+ *  - `number`: digits.
+ *  - `rev`: a git revision or a path.
+ *  - `folder`: a path that is not the project's own top.
+ *  - `shown`: a path with no dot-name in it, for a tool that passes over dot-names unless one is named to it.
+ */
+type Kind = 'path' | 'folder' | 'shown' | 'names' | 'text' | 'name' | 'number' | 'rev' | RegExp
+
+const NAME = /^[A-Za-z0-9_][A-Za-z0-9_.:,@+-]*$/
+const REVISION = /^[A-Za-z0-9_][A-Za-z0-9_./^@~:+-]*$|^--$/
+
+/** A word that names nothing outside the project, and nothing that holds a credential or runs later. */
+const staysPut = (word: string, cwd: string | null | undefined, place = true): boolean => {
+  const bare = word.split('\\').join('/')
+  if (SENSITIVE_PATH.test(bare)) return false
+  // Words searched for or said are not a place: "token" as what to look for is a word.
+  if (place && namesSecret(bare)) return false
+  if (bare.startsWith('~') || bare.split('/').includes('..')) return false
+  // A place after `name=` is still a place.
+  const value = bare.includes('=') ? bare.slice(bare.indexOf('=') + 1) : ''
+  if (value.startsWith('~') || (isAbsolute(value) && !insideProject(value, cwd))) return false
+  return !isAbsolute(bare) || insideProject(bare, cwd)
+}
+
+const fits = (word: string, kind: Kind, cwd: string | null | undefined): boolean => {
+  if (!staysPut(word, cwd, kind !== 'text')) return false
+  if (kind instanceof RegExp) return kind.test(word)
+  switch (kind) {
+    case 'text': return true
+    case 'names': return !word.includes('=')
+    case 'path': return !WILDCARD.test(word) && !word.includes('=') && !word.startsWith('-')
+    case 'folder': return fits(word, 'path', cwd) && word.split('/').some(part => part !== '' && part !== '.')
+    case 'shown': return fits(word, 'path', cwd) && !word.split('/').some(part => part.startsWith('.') && part !== '.')
+    case 'name': return NAME.test(word)
+    case 'number': return /^\d+$/.test(word)
+    case 'rev': return REVISION.test(word)
+  }
+}
+
+/** The arguments one program may be given. A word that fits nothing here leaves the command for the closer look. */
+interface Usage {
+  /** Options that stand alone, by exact name. */
+  readonly flags?: readonly string[]
+  /** Options that stand alone, by shape: joined short letters, `-20`. */
+  readonly shapes?: readonly RegExp[]
+  /** Options that take the next word, and what that word may be. */
+  readonly valued?: Readonly<Record<string, Kind>>
+  /** `--name=value` options, and what the value may be. */
+  readonly assigned?: Readonly<Record<string, Kind>>
+  /** What a word that is no option may be, by its place among such words; null when none may be given. */
+  readonly rest?: (index: number) => Kind | null
+}
+
+const follows = (words: readonly string[], usage: Usage, cwd: string | null | undefined): boolean => {
+  let place = 0
+  for (let at = 0; at < words.length; at++) {
+    const word = words[at]!
+    if (usage.flags?.includes(word) || usage.shapes?.some(shape => shape.test(word))) continue
+    const valued = usage.valued && Object.hasOwn(usage.valued, word) ? usage.valued[word] : undefined
+    if (valued !== undefined) {
+      const value = words[++at]
+      if (value === undefined || !fits(value, valued, cwd)) return false
+      continue
+    }
+    const equals = word.indexOf('=')
+    const assigned = equals > 0 && usage.assigned && Object.hasOwn(usage.assigned, word.slice(0, equals)) ? usage.assigned[word.slice(0, equals)] : undefined
+    if (assigned !== undefined) {
+      if (!fits(word.slice(equals + 1), assigned, cwd)) return false
+      continue
+    }
+    const kind = word.startsWith('-') && word !== '--' ? null : usage.rest?.(place++) ?? null
+    if (kind === null || !fits(word, kind, cwd)) return false
+  }
+  return true
+}
+
+const paths = (): Kind => 'path'
+const COUNT: Usage = { shapes: [/^-\d+$/, /^-[nc]\d+$/, /^-[qv]+$/], valued: { '-n': 'number', '-c': 'number' }, rest: paths }
+/** A search: the first word that is no option is what to look for, unless `-e` already said it; the rest are places. */
+const search = (words: readonly string[], place: Kind = 'path'): ((index: number) => Kind) => {
+  const said = words.includes('-e')
+  return index => index === 0 && !said ? 'text' : place
+}
+
+/**
+ * Which files a search of contents may be narrowed to: files left out (`!…`), or source and text files by their
+ * ending, anywhere or under named folders. A pattern that names files to take in also takes in ones the search would
+ * otherwise pass over, so nothing wider than a known ending is read here.
+ */
+const SOURCE_FILES = /^(?:!.+|(?:[A-Za-z0-9_][A-Za-z0-9_.-]*\/)*(?:\*\*\/)?\*\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs|py|go|rs|swift|kt|java|c|h|cc|cpp|hpp|m|mm|rb|php|cs|md|mdx|css|scss|html|vue|svelte|sql|sh|txt))$/
+
+const RG_NAMES: Usage = {
+    flags: ['--files', '--hidden', '--no-ignore', '--no-ignore-vcs', '-u', '-uu', '-uuu', '-.'],
+    valued: { '-g': 'names', '--glob': 'names', '--iglob': 'names', '--max-depth': 'number', '--maxdepth': 'number', '-d': 'number', '--sort': 'name', '--sortr': 'name', '-t': 'name', '--type': 'name', '-T': 'name', '--type-not': 'name' },
+    rest: paths,
+}
+
+/** Programs that only read, and how each may be asked to. */
+const READERS: Readonly<Record<string, (words: readonly string[]) => Usage>> = {
+  ls: () => ({ shapes: [/^-[1AaCcdFfGghiklnopqRrSsTtuUx]+$/], rest: paths }),
+  pwd: () => ({ shapes: [/^-[LP]$/] }),
+  cat: () => ({ shapes: [/^-[benstuv]+$/], rest: paths }),
+  head: () => COUNT,
+  tail: () => COUNT,
+  wc: () => ({ shapes: [/^-[clmwL]+$/], rest: paths }),
+  stat: () => ({ shapes: [/^-[Fnqrsx]+$/], rest: paths }),
+  file: () => ({ shapes: [/^-[bhiI]+$/], rest: paths }),
+  which: () => ({ shapes: [/^-[as]+$/], rest: () => 'name' }),
+  // Ordering what a read printed: nothing that names a file to write, a folder or a program.
+  sort: () => ({ shapes: [/^-[bdfghiMnRrsuV]+$/] }),
+  tree: () => ({ shapes: [/^-[adfhipsugDFCNqrtv]+$/], flags: ['--dirsfirst', '--noreport', '--gitignore'], valued: { '-L': 'number', '-I': 'names', '-P': 'names' }, rest: paths }),
+  // grep reads every file it is pointed at, dot-names included, so it is given its files by name: going through a
+  // folder (`-r` and its other spellings) is left for the closer look.
+  grep: words => ({
+    shapes: [/^-[inHhclLvwxEFoqsI]+$/], flags: ['--color=never', '--color=auto', '--line-number', '--ignore-case', '--count', '--fixed-strings', '--extended-regexp'],
+    valued: { '-e': 'text', '-m': 'number', '-A': 'number', '-B': 'number', '-C': 'number' }, rest: search(words),
+  }),
+  // Listing names (`--files`) may look everywhere in the project; a search of what files hold keeps to what the
+  // project shows and tracks, so no place it is pointed at may be a dot-name.
+  rg: (words): Usage => words.includes('--files') ? RG_NAMES : {
+    shapes: [/^-[inwsSFlcHNoxv]+$/],
+    flags: ['--line-number', '--no-line-number', '--heading', '--no-heading', '--ignore-case', '--smart-case', '--fixed-strings', '--count', '--files-with-matches', '--column', '--trim', '--color=never', '--color=auto'],
+    valued: { '-e': 'text', '-m': 'number', '--max-count': 'number', '-A': 'number', '-B': 'number', '-C': 'number', '--max-depth': 'number', '--maxdepth': 'number', '-t': 'name', '--type': 'name', '-T': 'name', '--type-not': 'name', '-j': 'number',
+      '-g': SOURCE_FILES, '--glob': SOURCE_FILES, '--iglob': SOURCE_FILES },
+    rest: search(words, 'shown'),
+  },
+  // Names only: where to look, then tests on a name, a kind or a depth. Nothing that acts on what it finds.
+  find: () => ({
+    flags: ['-print', '-prune', '-o', '-a', '-not', '-empty'],
+    valued: { '-name': 'names', '-iname': 'names', '-path': 'names', '-ipath': 'names', '-type': /^[fdl]$/, '-maxdepth': 'number', '-mindepth': 'number' },
+    rest: paths,
+  }),
+}
+
+const GIT_READS = new Set(['status', 'diff', 'log', 'show', 'rev-parse', 'ls-files', 'blame'])
+/** What a git read may be given: how to print, how far back, which revisions and paths. Nothing that names a program,
+ * a driver or a file to write. */
+const GIT_READ: Usage = {
+  flags: ['--short', '-s', '--branch', '-b', '--porcelain', '--porcelain=v1', '--porcelain=v2', '-z', '--ignored', '-uno', '-uall', '-unormal',
+    '--untracked-files=no', '--untracked-files=all', '--untracked-files=normal', '--stat', '--shortstat', '--numstat', '--name-only', '--name-status',
+    '--cached', '--staged', '--no-color', '--color=never', '-w', '--no-ext-diff', '--no-textconv', '--word-diff', '--oneline', '--graph', '--decorate',
+    '--all', '--no-merges', '--merges', '--reverse', '--abbrev-commit', '--first-parent', '-p', '--patch', '--no-patch', '--follow', '--abbrev-ref',
+    '--show-toplevel', '--git-dir', '--is-inside-work-tree', '--verify', '--others', '--modified', '--deleted', '--exclude-standard', '-m', '-o', '-d', '-c', '--'],
+  shapes: [/^-\d+$/, /^-U\d+$/],
+  valued: { '-n': 'number', '--max-count': 'number', '-L': /^\d+,\+?\d+$/ },
+  assigned: { '--pretty': 'text', '--format': 'text', '--since': 'text', '--until': 'text', '--author': 'text', '--grep': 'text', '--date': 'name' },
+  rest: () => 'rev',
+}
+
+const PACKAGE_MANAGERS = new Set(['npm', 'pnpm', 'yarn', 'bun'])
+const PROJECT_CHECKS = new Set(['test', 'lint', 'build', 'typecheck', 'check'])
+/**
+ * Programs that run a project's own checks, by subcommand. Each takes a short fixed list of options and plain names:
+ * nothing that names another program, a configuration, a manifest or an output, and no word with a space or `=`.
+ */
+const RUNNERS: Readonly<Record<string, { readonly subs: readonly string[]; readonly usage: Usage }>> = {
+  cargo: {
+    subs: ['test', 'check', 'build', 'clippy'],
+    usage: {
+      flags: ['--release', '--all', '--workspace', '--all-targets', '--all-features', '--no-default-features', '--lib', '--bins', '--tests', '--quiet', '-q', '--verbose', '-v', '--locked', '--offline', '--frozen', '--no-run'],
+      valued: { '-p': 'name', '--package': 'name', '--features': 'name', '-j': 'number' }, rest: () => 'name',
+    },
+  },
+  go: {
+    subs: ['test', 'build', 'vet'],
+    usage: {
+      flags: ['-v', '-race', '-short', '-cover', '-failfast', '-json'],
+      valued: { '-run': 'name', '-count': 'number', '-p': 'number', '-timeout': /^\d+[smh]$/ },
+      rest: () => /^\.(?:\/[A-Za-z0-9_][A-Za-z0-9_.-]*)*(?:\/\.\.\.)?$/,
+    },
+  },
+}
+const PYTEST: Usage = {
+  flags: ['-q', '-qq', '-v', '-vv', '-x', '-s', '-l', '--lf', '--ff', '--co', '--collect-only'],
+  valued: { '-k': 'name', '-m': 'name' }, rest: () => /^[A-Za-z0-9_][A-Za-z0-9_./-]*(?:::[A-Za-z0-9_-]+)*$/,
+}
+const TSC: Usage = { flags: ['--noEmit', '--pretty', '--skipLibCheck'], valued: { '-p': 'path', '--project': 'path' } }
+/** After a project's script: quiet options, and words that are test names or paths in the project, never options. */
+const SCRIPT: Usage = { flags: ['--silent', '-s', '--if-present', '--'], rest: () => /^[A-Za-z0-9_][A-Za-z0-9_./:@-]*$/ }
+/** Which word asks each of these programs for its version and nothing else. */
+const VERSION_QUERIES: Readonly<Record<string, readonly string[]>> = {
+  node: ['-v', '--version'], npm: ['-v', '--version'], pnpm: ['-v', '--version'], yarn: ['-v', '--version'], bun: ['-v', '--version'], deno: ['-V', '--version'],
+  git: ['--version'], python: ['-V', '--version'], python3: ['-V', '--version'], pip: ['-V', '--version'], pip3: ['-V', '--version'], uv: ['-V', '--version'],
+  go: ['version'], cargo: ['-V', '--version'], rustc: ['-V', '--version'], tsc: ['-v', '--version'], ruby: ['-v', '--version'], java: ['-version', '--version'],
+  swift: ['--version'], rg: ['-V', '--version'],
+}
+/** `sed` only as a way to print a range of lines: `-n`, one `N,Mp`, and the files. */
+const SED_PRINT = /^\d+(?:,\d+)?p$/
 
 /**
  * Whether a command is one a person can wave through from a phone. The desk keeps no notion of risk, so this is the
  * phone's own and it errs the other way from an allow list in a window: a command is high risk unless it is known to
  * be a read or a project's own check, run plain, and touching nothing outside the project or in a place that holds
- * credentials or runs code later. A high risk command can still be allowed from the phone, once, but only behind the
- * phone's Face ID, and never "until the session ends".
+ * credentials or runs code later. Known means accounted for word by word (`READERS`, `GIT_READ`, `RUNNERS`): a
+ * program, an option or a word this file does not list makes the command high risk, whatever it would do. The script
+ * inside a shell wrapper is read where the wrapper can be read exactly, and several commands joined in one line are
+ * judged one by one (`plainCommands`). A high risk command can still be allowed from the phone, once, but only behind
+ * the phone's Face ID, and never "until the session ends".
  */
-export const isLowRiskCommand = (command: string, cwd: string | null | undefined): boolean => {
-  const text = command.trim()
-  if (text === '' || SHELL_SYNTAX.test(text)) return false
-  const words = text.split(/\s+/)
-  const [program = '', sub = ''] = words
-  if (!words.slice(1).every(word => wordStaysInProject(word, cwd))) return false
-  if (READERS.has(program)) {
-    if (program === 'rg' && words.some(word => word.startsWith('--pre'))) return false
-    if (program === 'tree' && words.includes('-o')) return false
-    return true
+export const isLowRiskCommand = (command: string, cwd: string | null | undefined): boolean => lowRiskCommandKind(command, cwd) !== null
+
+/**
+ * Why a command is low risk: `read` when every part of it only reads (`READERS`, `GIT_READ`, a version query, `cd`,
+ * `echo`, `sed -n`), `run` when some part runs a project's own checks (`PROJECT_CHECKS`, `RUNNERS`, `pytest`, `tsc`),
+ * which execute the project's code. Null when it is not low risk at all.
+ */
+export const lowRiskCommandKind = (command: string, cwd: string | null | undefined): 'read' | 'run' | null => {
+  const script = unwrapPhoneCommand(command, true)
+  const commands = script === null ? null : plainCommands(script.trim())
+  if (commands === null) return null
+  let kind: 'read' | 'run' = 'read'
+  for (const words of commands) {
+    const one = lowRiskPlainKind(words, cwd)
+    if (one === null) return null
+    if (one === 'run') kind = 'run'
   }
-  if (program === 'find') return !words.some(word => FIND_WRITES.has(word))
-  if (program === 'git') return GIT_READS.has(sub) && !words.some(word => word.startsWith('--output'))
-  if (PACKAGE_MANAGERS.has(program)) {
-    const script = sub === 'run' ? words[2] ?? '' : sub
-    return PROJECT_CHECKS.has(script) && !words.some(word => /^--(?:script-shell|userconfig|registry)\b/.test(word))
-  }
-  if (program === 'cargo') return ['test', 'check', 'build', 'clippy'].includes(sub)
-  if (program === 'go') return ['test', 'build', 'vet'].includes(sub)
-  if (program === 'pytest') return true
-  if (program === 'tsc') return words.includes('--noEmit')
-  return false
+  return kind
 }
 
-/** An argument that names nothing outside the project, and nothing that holds a credential or runs later. */
-const wordStaysInProject = (word: string, cwd: string | null | undefined): boolean => {
-  const bare = word.replace(/^["']|["']$/g, '')
-  if (SENSITIVE_PATH.test(bare.split('\\').join('/'))) return false
-  if (bare.startsWith('~') || bare.split(/[\\/]/).includes('..')) return false
-  return !isAbsolute(bare) || insideProject(bare, cwd)
+/** Programs that delete, reach the network, change who may do what, or run whatever they are handed. */
+const CAUTION_PROGRAMS = new Set([
+  'rm', 'rmdir', 'unlink', 'shred', 'srm', 'trash', 'dd', 'mkfs', 'diskutil', 'truncate',
+  'curl', 'wget', 'ssh', 'scp', 'sftp', 'rsync', 'nc', 'ncat', 'netcat', 'telnet', 'ftp',
+  'sudo', 'su', 'doas', 'chmod', 'chown', 'chgrp', 'kill', 'killall', 'pkill', 'launchctl', 'defaults', 'security', 'osascript', 'open', 'crontab',
+  'sh', 'bash', 'zsh', 'fish', 'eval', 'exec', 'source', '.', 'xargs', 'env', 'nohup',
+  'docker', 'kubectl', 'gh', 'aws', 'gcloud', 'az', 'terraform', 'brew', 'npx', 'pipx',
+])
+/** What a version-control command does beyond reading: discards work, rewrites it, or talks to a remote. */
+const CAUTION_GIT = new Set(['push', 'pull', 'fetch', 'clone', 'remote', 'submodule', 'clean', 'reset', 'restore', 'checkout', 'rebase', 'filter-branch', 'config', 'stash', 'gc'])
+/** What a package tool does beyond running the project's own scripts: fetches code, or publishes it. */
+const CAUTION_PACKAGES = new Set(['install', 'i', 'ci', 'add', 'remove', 'rm', 'uninstall', 'update', 'up', 'upgrade', 'publish', 'dlx', 'exec', 'create', 'link', 'login', 'get'])
+const PACKAGE_TOOLS = new Set(['npm', 'pnpm', 'yarn', 'bun', 'pip', 'pip3', 'gem', 'cargo', 'go', 'uv', 'poetry'])
+
+/**
+ * Whether a command earns the warning mark, which is narrower than "cannot be allowed with one tap". The one-tap
+ * rule is an allow-list: `sleep 20` is not on it, and neither is the project's own build, yet neither is a reason
+ * to warn anyone. A warning on every such card is a warning nobody reads. The mark is for what a person should look
+ * at twice: a command the rule cannot read word for word (a redirect, a substitution, a variable, a background
+ * job), one that deletes, reaches the network, changes permissions or processes, or runs whatever it is handed, and
+ * any word that names a place outside the project or a file that usually holds a secret. It never loosens the
+ * allow rule: a command without the mark is still allowed only once, behind the phone's own check.
+ */
+export const commandNeedsCaution = (command: string, cwd: string | null | undefined): boolean => {
+  const script = unwrapPhoneCommand(command, true)
+  const commands = script === null ? null : plainCommands(script.trim())
+  if (commands === null) return true
+  return commands.some(([program = '', ...given]) => {
+    const name = program.split('/').at(-1) ?? program
+    if (program.includes('/') && !staysPut(program, cwd)) return true
+    if (CAUTION_PROGRAMS.has(name)) return true
+    if (name === 'git') return CAUTION_GIT.has(given.find(word => !word.startsWith('-')) ?? '')
+    if (PACKAGE_TOOLS.has(name) && CAUTION_PACKAGES.has(given.find(word => !word.startsWith('-')) ?? '')) return true
+    return given.some(word => !staysPut(word, cwd))
+  })
+}
+
+const lowRiskPlainKind = (words: readonly string[], cwd: string | null | undefined): 'read' | 'run' | null => {
+  const read = isLowRiskRead(words, cwd)
+  if (read) return 'read'
+  return read === false ? null : isLowRiskRun(words, cwd) ? 'run' : null
+}
+
+/** A plain command that only reads: true or false when the program is a reader, undefined when it is not one. */
+const isLowRiskRead = (words: readonly string[], cwd: string | null | undefined): boolean | undefined => {
+  const [program = '', ...given] = words
+  if (given.length === 1 && Object.hasOwn(VERSION_QUERIES, program) && VERSION_QUERIES[program]!.includes(given[0]!)) return true
+  if (Object.hasOwn(READERS, program)) return follows(given, READERS[program]!(given), cwd)
+  // Saying words: with no redirect to carry them anywhere (`plainCommands` refuses one), they only reach the answer.
+  if (program === 'echo') return follows(given, { shapes: [/^-[neE]+$/], rest: () => 'text' }, cwd)
+  // Into a folder of the project, named whole. What follows is judged as it stands: a path that climbs back out, or
+  // names a place for secrets, is refused wherever the command runs.
+  if (program === 'cd') return given.length === 1 && fits(given[0]!, 'folder', cwd)
+  if (program === 'sed') return given[0] === '-n' && SED_PRINT.test(given[1] ?? '') && given.slice(2).every(word => fits(word, 'path', cwd))
+  if (program === 'git') {
+    // `--no-optional-locks` only keeps a read from taking the index lock; it changes nothing the subcommand may do.
+    const after = given[0] === '--no-optional-locks' ? given.slice(1) : given
+    // Bare, `branch` lists the branches; with anything after it, it changes them.
+    if (after.length === 1 && after[0] === 'branch') return true
+    return GIT_READS.has(after[0] ?? '') && follows(after.slice(1), GIT_READ, cwd)
+  }
+  return undefined
+}
+
+/** A plain command that runs a project's own checks, plainly. */
+const isLowRiskRun = (words: readonly string[], cwd: string | null | undefined): boolean => {
+  const [program = '', ...given] = words
+  if (PACKAGE_MANAGERS.has(program)) {
+    // pnpm's `-r` runs the same script in every package of the project.
+    const each = program === 'pnpm' && (given[0] === '-r' || given[0] === '--recursive') ? given.slice(1) : given
+    const after = each[0] === 'run' ? each.slice(1) : each
+    return PROJECT_CHECKS.has(after[0] ?? '') && follows(after.slice(1), SCRIPT, cwd)
+  }
+  if (Object.hasOwn(RUNNERS, program)) {
+    const runner = RUNNERS[program]!
+    return runner.subs.includes(given[0] ?? '') && follows(given.slice(1), runner.usage, cwd)
+  }
+  if (program === 'pytest') return follows(given, PYTEST, cwd)
+  if (program === 'tsc') return given.includes('--noEmit') && follows(given, TSC, cwd)
+  return false
 }
 
 const insideProject = (path: string, cwd: string | null | undefined): boolean => {
@@ -138,13 +458,16 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
   const deny = options.find(option => option.intent === 'deny') ?? options.find(option => option.intent === 'cancel')
   let why = scrub(approval.reason ?? '', 200)
 
-  let title: string, command: string, highRisk: boolean, readable = true
+  let title: string, command: string, highRisk: boolean, readable = true, runsChecks = false
+  let files: PhoneWorkFileChange[] | undefined
   if (approval.type === 'command' && approval.kind !== 'stdin') {
     const view = commandForApproval(approval.command, approval.cwd, context.home, hasSecret)
     title = 'Run a command'
     readable = view.whole
     command = view.whole ? view.text : view.text === '' ? 'Hidden: it may hold a secret. Review it on the desk.' : `${view.text}\n(cut short: review it on the desk)`
-    highRisk = !view.whole || !isLowRiskCommand(approval.command, approval.cwd)
+    const kind = lowRiskCommandKind(approval.command, approval.cwd)
+    highRisk = !view.whole || kind === null
+    runsChecks = kind === 'run'
   } else if (approval.type === 'command') {
     // Typing into a program that is already running: what is typed may be a password, and is never shown.
     title = 'Type into a running command'
@@ -158,6 +481,8 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
     })
     title = `Change ${plural(approval.changes.length, 'file')}`
     command = [...lines, ...(approval.changes.length > lines.length ? [`and ${approval.changes.length - lines.length} more`] : [])].join('\n')
+    // What would be written, before it is: each file's path, its counts and the first lines of its change.
+    files = approvalPreview(approval.changes, cwd)
     highRisk = !!approval.grantRoot || approval.changes.length === 0 || !approval.changes.every(change => changeIsLowRisk(change, cwd))
   } else {
     title = 'Change what the agent may do'
@@ -170,17 +495,49 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
     highRisk = true
     why = 'Extra permissions need review on the desk.'
   }
+  // The warning mark: every request that is not a plain command keeps it whenever it needs the closer look (typed
+  // input, a write outside the project or over a secret, a deletion, a change of what the agent may do). A command
+  // keeps it only for what `commandNeedsCaution` names.
+  const caution = highRisk && (approval.type !== 'command' || approval.kind === 'stdin' || !readable || !!approval.extraGrants?.length || commandNeedsCaution(approval.command, approval.cwd))
 
   return {
     readable,
+    runsChecks,
     options: { ...(once ? { once } : {}), ...(session ? { session } : {}), ...(deny ? { deny } : {}) },
     turn: {
-      type: 'approval', id: String(approval.id), title, who: context.seat, command, why, highRisk, state,
+      type: 'approval', id: String(approval.id), title, who: context.seat, command, why, highRisk, caution, state,
+      ...(files?.length ? { files } : {}),
+      ...(Number.isFinite(approval.requestedAt) ? { requestedAt: approval.requestedAt } : {}),
       // Offered only where it is safe and the desk has the option: never for a high risk request.
       ...(!highRisk && readable && session ? { sessionGrant: scrub(session.label, 80) || 'Allow for this session' } : {}),
+      // Nothing that outlives the session is ever offered: an agent's lasting rule can reach wider than the request
+      // shown (a prefix the agent picks, in its global rules), which a phone cannot show. decisions.md, 2026-12-08.
+      // A refusal that ends the turn says so, as the desk's button does, rather than reading as a plain Deny.
+      ...(deny?.intent === 'cancel' ? { denyLabel: scrub(deny.label, 40) || 'Cancel turn' } : {}),
     },
   }
 }
+
+/** Files a write approval names, and lines of each, at most: enough to see what is written, short enough for a card. */
+const PREVIEW_FILES = 3
+const PREVIEW_LINES = 8
+
+/**
+ * A write approval's files as the phone draws a change: path, counts, and the first lines of each, so a person sees
+ * which file and what goes into it before Allow. Counts stay whole; a file's lines past the preview are left out.
+ */
+const approvalPreview = (changes: readonly FileChange[], cwd: string | null | undefined): PhoneWorkFileChange[] =>
+  changesWithHunks(changes, cwd ?? '', () => {}).slice(0, PREVIEW_FILES).map(file => {
+    let left = PREVIEW_LINES
+    const hunks: PhoneDiffHunk[] = []
+    for (const hunk of file.hunks) {
+      if (left <= 0) break
+      const lines = hunk.lines.slice(0, left)
+      left -= lines.length
+      hunks.push({ header: hunk.header, lines })
+    }
+    return { ...file, hunks }
+  })
 
 // --------------------------------------------------------------------- the work
 
@@ -236,6 +593,8 @@ const outputTail = (output: string, cwd: string, noteTruncated: () => void): str
 }
 
 const commandStep = (item: CommandItem, cwd: string, noteTruncated: () => void): PhoneWorkStep => {
+  // Declined at its approval: it never ran, and it did not fail. Said as the desk's row says it, never "Ran …".
+  if (item.status === 'declined') return step(String(item.id), 'run', `Declined to run ${commandTitle(item.command)}`)
   const action = item.actions[0]
   const failed = item.status === 'failed' || (typeof item.exitCode === 'number' && item.exitCode !== 0)
   const common: Partial<PhoneWorkStep> = {
@@ -247,14 +606,30 @@ const commandStep = (item: CommandItem, cwd: string, noteTruncated: () => void):
   return step(String(item.id), 'run', commandTitle(item.command), { ...common, output: outputTail(item.output ?? '', cwd, noteTruncated) })
 }
 
-const stepOf = (item: AgentItem, cwd: string, noteTruncated: () => void): PhoneWorkStep | null => {
+/** A cut-off write's step: no counts, like a proposal, but not one — nothing waits on it now. */
+const CUT_OFF_EDIT = 'Stopped before editing '
+
+const stepOf = (item: AgentItem, cwd: string, noteTruncated: () => void, waiting: ReadonlySet<string> = new Set(), turn?: Turn): PhoneWorkStep | null => {
   const id = String(item.id)
   switch (item.type) {
-    case 'command': return commandStep(item, cwd, noteTruncated)
+    // A command still waiting on its approval has not run: the approval's own line ("Wants to run") and card say it, so
+    // a step here would read "Ran" beside them.
+    case 'command': return item.status === 'inProgress' && waiting.has(id) ? null : commandStep(item, cwd, noteTruncated)
     case 'fileChange': {
       const merged = mergeChanges(item.changes, cwd)
+      const target = merged.length === 1 ? basename(merged[0]!.path) : plural(merged.length, 'file')
+      // A write still waiting on its approval is a proposal, not a change, as the desk's row says (#2355): no counts yet.
+      if (item.status === 'inProgress' && waiting.has(id)) {
+        // Before the agent has named a file there is nothing to count: never "Wants to edit 0 files".
+        if (merged.length === 0) return step(id, 'edit', 'Wants to make changes', { files: [] })
+        const created = item.changes.length > 0 && item.changes.every(change => change.kind.type === 'add')
+        return step(id, 'edit', `Wants to ${created ? 'create' : 'edit'} ${target}`, { files: merged.map(file => file.path) })
+      }
+      // A write the stop cut off before it landed (its approval declined by Stop) never happened: no "Edited" and no
+      // counts, the same rule the turn's change card keeps (blind test round 24).
+      if (turn && cutOffByStop(item, turn)) return step(id, 'edit', `${CUT_OFF_EDIT}${target}`, { files: merged.map(file => file.path) })
       const added = merged.reduce((sum, file) => sum + file.added, 0), removed = merged.reduce((sum, file) => sum + file.removed, 0)
-      return step(id, 'edit', merged.length === 1 ? `Edited ${basename(merged[0]!.path)}` : `Edited ${plural(merged.length, 'file')}`, {
+      return step(id, 'edit', `Edited ${target}`, {
         files: merged.map(file => file.path), added, removed, failed: item.status === 'failed', ...(seconds(item) !== undefined ? { seconds: seconds(item)! } : {}),
       })
     }
@@ -333,18 +708,28 @@ const changesWithHunks = (changes: readonly FileChange[], cwd: string, noteTrunc
   return files
 }
 
-const summaryOf = (steps: readonly PhoneWorkStep[]): string => {
-  const count = (kind: PhoneWorkStep['kind']): number => steps.filter(one => one.kind === kind).length
-  const edited = new Set(steps.filter(one => one.kind === 'edit').flatMap(one => one.files)).size
+/**
+ * The fold's one line after its time: what the work amounted to, counted off the turn's items by the desktop's own
+ * function (`turnWorkCounts`), so the phone and the desk say the same thing about the same turn. A write still waiting
+ * on its approval is not counted there (it has not happened); the phone, which shows the waiting turn folded, says it
+ * is wanted.
+ */
+const summaryOf = (items: readonly AgentItem[], steps: readonly PhoneWorkStep[], planWithNoToolCall: boolean): string => {
+  const proposals = steps.filter(one => one.kind === 'edit' && one.added === undefined && !one.title.startsWith(CUT_OFF_EDIT))
+  const proposed = new Set(proposals.flatMap(one => one.files)).size
   const parts = [
-    count('run') > 0 ? `ran ${plural(count('run'), 'command')}` : '',
-    edited > 0 ? `edited ${plural(edited, 'file')}` : '',
-    count('read') > 0 ? `read ${plural(count('read'), 'file')}` : '',
-    count('search') > 0 ? `searched ${count('search') === 1 ? 'once' : `${count('search')} times`}` : '',
+    ...turnWorkCounts(items, planWithNoToolCall),
+    proposed > 0 ? `wants to change ${plural(proposed, 'file')}` : proposals.length > 0 ? 'wants to make changes' : '',
   ].filter(Boolean)
   const text = parts.join(', ')
-  return text === '' ? 'Worked' : `${text[0]!.toUpperCase()}${text.slice(1)}`
+  return text === '' ? NOTHING_COUNTED : `${text[0]!.toUpperCase()}${text.slice(1)}`
 }
+
+/** A fold's summary when nothing it did is counted. */
+const NOTHING_COUNTED = 'Worked'
+
+/** A plan-writing tool call, read the way the desktop's fold reads one. */
+const isPlanCall = (item: AgentItem): boolean => item.type === 'toolCall' && planOf(item.args) !== null
 
 const planStep = (turn: Turn): PhoneWorkStep | null => {
   const plan: readonly PlanStep[] = turn.plan ?? []
@@ -380,24 +765,26 @@ const resetTime = (at: number): string => {
 
 interface Timed { readonly id: string; readonly startedAt?: number; readonly completedAt?: number; readonly durationMs?: number }
 
-const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: ReadonlySet<string>, chatId: string, rowId: (kind: string, position: number) => string): PhoneWorkTurn[] => {
+const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: ReadonlySet<string>, chatId: string, rowId: (kind: string, position: number) => string, latest: boolean, waiting: ReadonlySet<string> = new Set()): PhoneWorkTurn[] => {
   const turns: PhoneWorkTurn[] = []
   // `silent` is whether the last step is reasoning with nothing to read, so a run of them shows as one Thinking row, as the desk folds them.
-  let fold: { id: string; position: number; steps: PhoneWorkStep[]; from: number; to: number; spent: number; silent: boolean } | null = null
+  let fold: { id: string; position: number; steps: PhoneWorkStep[]; items: AgentItem[]; from: number; to: number; spent: number; silent: boolean } | null = null
   // The turn's plan sits at the end of its first fold of work, or on its own where it did none.
   let plan = planStep(turn)
   const close = (): void => {
     if (!fold) return
+    const planned = plan !== null && !turn.items.some(isPlanCall)
     if (plan) { fold.steps.push(plan); plan = null }
     const shown = fold.steps.slice(-FOLD_STEPS)
     if (shown.length < fold.steps.length) noteTruncated()
     const wall = fold.to > fold.from ? Math.round((fold.to - fold.from) / 1000) : 0
-    turns.push({ type: 'work', id: rowId('work', fold.position), seconds: wall || fold.spent, summary: summaryOf(fold.steps), steps: shown })
+    turns.push({ type: 'work', id: rowId('work', fold.position), seconds: wall || fold.spent, summary: summaryOf(fold.items, fold.steps, planned), steps: shown })
     fold = null
   }
   // -1 names a standalone plan; real item positions are always nonnegative.
-  const into = (item: Timed, one: PhoneWorkStep, silent = false, position = -1): void => {
-    fold ??= { id: item.id, position, steps: [], from: Infinity, to: 0, spent: 0, silent: false }
+  const into = (item: Timed, one: PhoneWorkStep, silent = false, position = -1, raw?: AgentItem): void => {
+    fold ??= { id: item.id, position, steps: [], items: [], from: Infinity, to: 0, spent: 0, silent: false }
+    if (raw) fold.items.push(raw)
     if (!(silent && fold.silent)) fold.steps.push(one)
     fold.silent = silent
     if (item.startedAt !== undefined) fold.from = Math.min(fold.from, item.startedAt)
@@ -405,6 +792,7 @@ const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: Reado
     if (end !== undefined) fold.to = Math.max(fold.to, end)
     fold.spent += Math.round((item.durationMs ?? 0) / 1000)
   }
+  const stoppedTurn = turnWasStopped(turn)
   for (const [position, item] of turn.items.entries()) {
     if (item.type === 'userMessage') { close(); const you = youOf(item, noteTruncated, sent, chatId); if (you) turns.push({ ...you, id: rowId('you', position) }); continue }
     if (item.type === 'assistantMessage' && item.phase !== 'commentary') {
@@ -417,17 +805,44 @@ const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: Reado
     if (item.type === 'error') { close(); turns.push({ type: 'agent', id: rowId('agent', position), markdown: `Something went wrong: ${scrub(item.message, 300)}` }); continue }
     // A change of account, agent or model is never folded into the work: it stands as its own plain line, as the desk's marker does.
     if (item.type === 'carryOn') { close(); turns.push({ type: 'agent', id: rowId('agent', position), markdown: scrub(carryOnMarkerLine(item, resetTime), 300) }); continue }
-    const one = stepOf(item, cwd, noteTruncated)
+    const one = stepOf(item, cwd, noteTruncated, waiting, turn)
     // The same rule that names the step Thinking.
     const silent = item.type === 'reasoning' && scrub(item.summary[0] ?? '', TEXT_STEP_TITLE) === ''
-    if (one) into({ id: String(item.id), startedAt: item.startedAt, completedAt: item.completedAt, durationMs: item.durationMs }, one, silent, position)
+    if (one) into({ id: String(item.id), startedAt: item.startedAt, completedAt: item.completedAt, durationMs: item.durationMs }, one, silent, position, item)
   }
   close()
   if (plan) { into({ id: `${turn.id}:plan` }, plan); close() }
-
+  // A finished turn that is one fold of work is timed as the desk times it: the turn's own duration, not its steps'.
+  const folded = turns.flatMap((one, index) => one.type === 'work' ? [index] : [])
+  // A turn still going is timed by the same rule, so far: its one fold counted only its finished steps, so it read
+  // "Worked for 8s" beside Stop and jumped to the turn's 20s at the end. The fold a running turn is still adding to
+  // (its only one, or the one nothing follows yet) says it is running, so a reader words it as work under way.
+  const working = turn.status === 'inProgress'
+  const took = folded.length !== 1 ? null : turnElapsedMs(turn, Date.now())
+  if (took !== null) turns[folded[0]!] = { ...turns[folded[0]!] as Extract<PhoneWorkTurn, { type: 'work' }>, seconds: Math.round(took / 1000) }
+  const open = !working ? undefined : folded.length === 1 ? folded[0] : turns.at(-1)?.type === 'work' ? turns.length - 1 : undefined
+  if (open !== undefined) turns[open] = { ...turns[open] as Extract<PhoneWorkTurn, { type: 'work' }>, running: true }
   // What the turn changed, once, at its end: the files by their project path and the size of each change.
-  const files = changesWithHunks(turn.items.flatMap(item => item.type === 'fileChange' && item.status !== 'failed' && item.status !== 'declined' ? item.changes : []), cwd, noteTruncated)
+  // A change still in flight in a running turn is not applied yet; the desk's card leaves it out by the same rule (turn-view).
+  // A change still marked in flight once the turn was stopped never landed either (Stop declines its approval),
+  // unless it carries a completion time: then it landed, whatever status the runtime left on it.
+  const files = changesWithHunks(turn.items.flatMap(item => item.type === 'fileChange' && item.status !== 'failed' && item.status !== 'declined'
+    && !(item.status === 'inProgress' && turn.status === 'inProgress') && !cutOffByStop(item, turn) ? item.changes : []), cwd, noteTruncated)
+  // A stopped turn's last fold says it stopped. With nothing counted it read "Worked for 18s · Worked" (blind test
+  // round 17); the desk's own fold says "Stopped after 18s · nothing was written" for the same turn. "Nothing was
+  // written" is a claim about the whole turn, not the last fold: the desk folds a turn once, but the phone starts a
+  // fold after each reply, so an edit that landed before the agent spoke sat in an earlier fold while the last one
+  // said nothing was written above the turn's "1 file changed" card (blind test round 24).
+  const last = folded.at(-1)
+  if (last !== undefined && stoppedTurn) {
+    const work = turns[last] as Extract<PhoneWorkTurn, { type: 'work' }>
+    const summary = work.summary !== NOTHING_COUNTED ? `${work.summary}, then stopped` : files.length > 0 ? 'Stopped' : 'Stopped, nothing was written'
+    turns[last] = { ...work, summary }
+  }
   if (files.length > 0) turns.push({ type: 'changes', id: rowId('changes', 0), files })
+  // A stopped turn ends where it was cut, often mid-word; the desk's marker says so, and so does the phone's thread. Only the latest says how to carry on.
+  const stopped = stoppedTurnLine(turn, latest)
+  if (stopped) turns.push({ type: 'agent', id: rowId('stopped', 0), markdown: scrub(stopped, 300) })
   return turns
 }
 
@@ -474,6 +889,10 @@ const boundThread = (thread: PhoneWorkThread, noteTruncated: () => void): PhoneW
 
 export interface ThreadInput {
   readonly leadControl?: LeadChatControl
+  /** The session's permission controls (`phoneSessionPermissions`), already projected. */
+  readonly permissions?: readonly PhoneSessionPermission[]
+  /** The model the session is on, by the name its own list gives it (`phoneSessionModel`). */
+  readonly model?: string
   readonly id: string
   readonly session: Session
   readonly running: boolean
@@ -481,9 +900,33 @@ export interface ThreadInput {
   readonly project: string | null
   /** The title the sessions list shows, which the desk keeps; the agent's own read may not carry one. */
   readonly title?: string | null
+  /** The opening the sessions list keeps: the person's first words, held from the moment they were sent. */
+  readonly opening?: string | null
   readonly pending: readonly Approval[]
   /** Approvals the phone decided lately, already projected, so the thread still shows what was answered. */
-  readonly decided: readonly PhoneApprovalTurn[]
+  readonly decided: readonly DecidedAsk[]
+}
+
+/** An answered approval and the source turn it was asked in, when the agent named one. */
+export interface DecidedAsk { readonly turn: PhoneApprovalTurn; readonly turnId?: string }
+
+/**
+ * Which shown source turn each answered ask belongs to: the turn the agent named, else the last turn that had started
+ * by the time it asked. An ask with neither (no turn shown it belongs to) stays after the conversation, as before.
+ */
+const placeDecided = (turns: readonly Turn[], first: number, decided: readonly DecidedAsk[]): { readonly at: Map<number, PhoneWorkTurn[]>; readonly rest: PhoneWorkTurn[] } => {
+  const at = new Map<number, PhoneWorkTurn[]>(), rest: PhoneWorkTurn[] = []
+  const ordered = [...decided].sort((a, b) => (a.turn.requestedAt ?? a.turn.decidedAt ?? 0) - (b.turn.requestedAt ?? b.turn.decidedAt ?? 0))
+  for (const ask of ordered) {
+    const row = { ...ask.turn, id: phoneApprovalId(ask.turn.id) }
+    let index = -1
+    if (ask.turnId !== undefined) index = turns.findLastIndex(turn => String(turn.id) === ask.turnId)
+    const when = ask.turn.requestedAt
+    if (index < 0 && when !== undefined) index = turns.findLastIndex(turn => typeof turn.startedAt === 'number' && turn.startedAt <= when)
+    if (index < first) { rest.push(row); continue }
+    at.set(index, [...at.get(index) ?? [], row])
+  }
+  return { at, rest }
 }
 
 export const buildThread = (input: ThreadInput, context: ThreadContext): PhoneWorkThread => {
@@ -493,6 +936,12 @@ export const buildThread = (input: ThreadInput, context: ThreadContext): PhoneWo
   const sent = new Set(input.leadControl?.sent ?? [])
   const occurrences = new Map<string, number>()
   const turns: PhoneWorkTurn[] = []
+  // The items a pending approval belongs to, matched as the desk's rows match them.
+  // An item whose own run waits on an approval. A stdin approval asks to type into a command that is already running,
+  // so that command has run and keeps its step.
+  const answered = placeDecided(session.turns, omittedSourceTurns, input.decided)
+  const waiting = new Set(input.pending.flatMap(approval =>
+    approval.itemId !== undefined && !(approval.type === 'command' && approval.kind === 'stdin') ? [String(approval.itemId)] : []))
   for (const [index, turn] of session.turns.entries()) {
     const sourceId = String(turn.id)
     const occurrence = occurrences.get(sourceId) ?? 0
@@ -501,7 +950,9 @@ export const buildThread = (input: ThreadInput, context: ThreadContext): PhoneWo
     // The source ID can be long; hash it once per selected turn, not once per projected row.
     const turnIdentity = phoneRowId(['turn', sourceId, occurrence])
     turns.push(...turnsOf(turn, session.cwd, () => { truncated = true }, sent, input.id,
-      (kind, position) => phoneRowId(['source', turnIdentity, kind, position])))
+      (kind, position) => phoneRowId(['source', turnIdentity, kind, position]), index === session.turns.length - 1, waiting))
+    // What the person answered in this turn follows it, in the order it was asked; a waiting ask stays at the end.
+    turns.push(...answered.at.get(index) ?? [])
   }
   // The sessions list's own project, so a row and its conversation never name two.
   const { project } = input
@@ -520,17 +971,18 @@ export const buildThread = (input: ThreadInput, context: ThreadContext): PhoneWo
     ...(session.historyPending ? { historyPending: true } : {}),
     ...(input.leadControl ? { leadChatHolder: input.leadControl.holder } : {}),
     id: input.id,
-    title: scrub(sessionLabel(input.title ?? session.title, session.preview, '') || firstAsk(session) || '') || 'Untitled',
+    title: scrub(sessionLabel(input.title ?? session.title, session.preview, '') || firstAsk(session) || sessionLabel(null, input.opening, '') || '') || 'Untitled',
     ...(project ? { project } : {}),
-    agent: { name: context.seat },
+    agent: { name: context.seat, ...(input.model ? { model: input.model } : {}) },
     status: input.pending.length > 0 ? 'asksYou' : input.running ? 'running' : 'done',
     turns: [
       ...turns,
-      ...input.decided.map(turn => ({ ...turn, id: phoneApprovalId(turn.id) })),
+      ...answered.rest,
       // A structured question cannot be answered from here; say so rather than leave an unexplained "asks you".
       ...(question ? [{ type: 'agent', id: phoneRowId(['question']), markdown: 'The agent asked a question. Answer it on the desk.' } as const] : []),
       ...asks,
     ],
+    ...(input.permissions?.length ? { permissions: input.permissions } : {}),
   }
   const bounded = boundThread(result, () => { truncated = true })
   return Object.defineProperty(bounded, projectionKey, { value: { omittedSourceTurns, truncated } satisfies ThreadProjection })

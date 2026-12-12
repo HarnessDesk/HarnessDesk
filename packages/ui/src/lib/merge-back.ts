@@ -7,7 +7,8 @@ import type { WorktreeMergeBack, WorktreeMergeState } from '@harnessdesk/protoco
  *
  * Four questions, each with its answers recommended first:
  * - work not committed yet: have the agent commit it, then merge;
- * - commits ready: merge them into the main checkout's branch;
+ * - commits ready: said as a fact with a Merge button, not asked — nobody
+ *   asked to merge, so the notice offers the step rather than poses it;
  * - a merge stopped on conflicts in the worktree: the agent resolves them,
  *   the person does, or the merge is aborted;
  * - merged: push, or remove the worktree.
@@ -20,7 +21,7 @@ export interface MergeBackView {
   readonly tone: 'neutral' | 'warning' | 'success'
   readonly message: string
   readonly detail?: string
-  readonly choices: readonly { readonly id: MergeBackChoiceId; readonly label: string; readonly primary?: boolean }[]
+  readonly choices: readonly { readonly id: MergeBackChoiceId; readonly label: string; readonly primary?: boolean; readonly title?: string }[]
 }
 
 const plural = (count: number, one: string, many = `${one}s`): string => `${count} ${count === 1 ? one : many}`
@@ -80,7 +81,7 @@ export const mergeBackView = (state: WorktreeMergeState, merged?: Extract<Worktr
         : `${plural(state.uncommitted.length, 'file')} not committed`,
       choices: [
         { id: 'commit', label: `Commit and merge into ${base}`, primary: true },
-        { id: 'review', label: 'Review first' },
+        { id: 'review', label: 'Review first', title: 'Open the Changes panel to read every uncommitted file before anything is committed' },
         state.merging ? { id: 'abort', label: 'Abort merge' } : { id: 'later', label: 'Not now' },
       ],
     }
@@ -89,7 +90,8 @@ export const mergeBackView = (state: WorktreeMergeState, merged?: Extract<Worktr
   return {
     kind: 'ready',
     tone: 'neutral',
-    message: `Merge ${plural(state.ahead, 'commit')} into ${base}?`,
+    // A fact with its action, not a question: nobody asked to merge yet.
+    message: `${plural(state.ahead, 'commit')} ${state.ahead === 1 ? 'is' : 'are'} not in ${base} yet.`,
     ...(state.behind > 0 ? { detail: `${base} has ${plural(state.behind, 'new commit')} since this branch started` } : {}),
     choices: [
       { id: 'merge', label: `Merge into ${base}`, primary: true },

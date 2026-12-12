@@ -125,6 +125,7 @@ export class SessionIndex {
   readonly #get: StatementSync
   readonly #write: StatementSync
   readonly #onChange: ((change: SessionIndexChange) => void) | undefined
+  readonly #ranUntil = new Map<string, number>()
   readonly #pending = new Map<string, { runtime: RuntimeId; id: SessionId; summary: SessionSummary | null; resolveRepos: boolean }>()
   #scheduled = false
   #closed = false
@@ -307,6 +308,24 @@ export class SessionIndex {
     const result = this.#db.prepare(`UPDATE sessions SET last_completed_at=MAX(?,COALESCE(last_opened_at,0)+1),last_completed_turn=?
       WHERE runtime=? AND id=? AND last_completed_turn IS NOT ?`).run(at, turn, runtime, id, turn)
     if (result.changes) this.#notify(runtime, id, false)
+  }
+
+  /**
+   * A turn this host watched run ended at `at`. The conversation's own record keeps the time it was opened (`updatedAt`
+   * on the session a runtime hands back), so without this a conversation that has just worked reads as started and
+   * finished in the same instant: a phone's Dashboard drew no agent time for it. Only a turn seen running here counts;
+   * a replayed completion is history. Kept beside the row, never in `updated_at`: that column is the runtime's own
+   * time, and a kept transcript's base is checked against it. Never moves back; lasts as long as this host.
+   */
+  ranUntil(runtime: RuntimeId, id: SessionId, at: number): void {
+    if (!this.#db.prepare('SELECT 1 FROM sessions WHERE runtime=? AND id=? AND removed_at IS NULL').get(runtime, id)) return
+    const key = `${runtime}\0${id}`
+    this.#ranUntil.set(key, Math.max(this.#ranUntil.get(key) ?? 0, at))
+  }
+
+  /** When a turn last ended on this desk for a conversation, if one has since this host started. */
+  lastRanAt(runtime: RuntimeId, id: SessionId): number | undefined {
+    return this.#ranUntil.get(`${runtime}\0${id}`)
   }
 
   list(options: { cursor?: string; pageSize?: number; archived?: 'exclude' | 'only'; runtimes?: readonly RuntimeId[] } = {}): Page<SessionSummary> {
@@ -584,6 +603,13 @@ export class SessionIndex {
   /** IDs the desk knew before asking an adapter to allocate a new conversation, including hidden history. */
   knownIds(runtime: RuntimeId): Set<SessionId> {
     return new Set(this.#db.prepare('SELECT id FROM sessions WHERE runtime=?').all(runtime).map(row => row.id as SessionId))
+  }
+
+  /** The opening of a row that has neither a title nor an opening; any other row is left as it is. */
+  fillOpening(runtime: RuntimeId, id: SessionId, opening: string): void {
+    const result = this.#db.prepare('UPDATE sessions SET preview=? WHERE runtime=? AND id=? AND title IS NULL AND preview IS NULL AND removed_at IS NULL')
+      .run(opening, runtime, id)
+    if (result.changes) this.#notify(runtime, id, false)
   }
 
   setTitle(runtime: RuntimeId, id: SessionId, title: string | null): void {

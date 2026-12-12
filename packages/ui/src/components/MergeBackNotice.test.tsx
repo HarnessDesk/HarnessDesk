@@ -109,9 +109,9 @@ const button = (text: string): HTMLButtonElement | undefined =>
 
 const text = (): string => document.body.textContent ?? ''
 
-it('asks to merge committed work, merges it, then offers the push', async () => {
+it('says committed work is not in main yet, merges it on the button, then offers the push', async () => {
   const { store } = await rig()
-  expect(text()).toContain('Merge 1 commit into main?')
+  expect(text()).toContain('1 commit is not in main yet.')
 
   await act(async () => button('Merge into main')!.click())
 
@@ -136,13 +136,15 @@ it('lets a merge it reported go once a later turn leaves new work', async () => 
   await settle({ ahead: 1 }, true)
   await settle({}, false)
   expect(text()).not.toContain('Merged into main.')
-  expect(text()).toContain('Merge 1 commit into main?')
+  expect(text()).toContain('1 commit is not in main yet.')
 })
 
 it('hands uncommitted work to the agent and merges when its turn ends', async () => {
   const { store, settle } = await rig({ state: { ...STATE, ahead: 0, uncommitted: ['src/parser.ts'] } })
   expect(text()).toContain('This work is not in main yet.')
   expect(text()).toContain('1 file not committed')
+  // Review first says where it leads, so it is not taken for the edit card's Review.
+  expect(button('Review first')!.title).toContain('Open the Changes panel')
 
   await act(async () => button('Commit and merge into main')!.click())
   expect(store.queue).toHaveBeenCalledWith([{ type: 'text', text: commitPrompt('main') }], KEY)
@@ -171,7 +173,7 @@ it('offers the agent, the person or an abort for a conflict in the worktree', as
   await act(async () => button('Abort merge')!.click())
   // Bound to the merge the notice read, so a stale button cannot abort a newer one.
   expect(store.abortMerge).toHaveBeenCalledWith(TREE.path, { mergeHead: 'f00dfeed12', branch: 'harnessdesk/parser' })
-  expect(text()).toContain('Merge 1 commit into main?')
+  expect(text()).toContain('1 commit is not in main yet.')
 })
 
 it('says nothing in the main checkout, while a turn runs, or with nothing to merge', async () => {
@@ -189,7 +191,7 @@ it('says nothing in the main checkout, while a turn runs, or with nothing to mer
 
 it('stays dismissed until there is new work', async () => {
   const { settle } = await rig()
-  await act(async () => button('Not now')!.click())
+  await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Dismiss"]')!.click())
   expect(text()).toBe('')
 
   await settle({}, true)
@@ -198,7 +200,7 @@ it('stays dismissed until there is new work', async () => {
 
   await settle({ ahead: 2 }, true)
   await settle({}, false)
-  expect(text()).toContain('Merge 2 commits into main?')
+  expect(text()).toContain('2 commits are not in main yet.')
 })
 
 it('drops an armed merge when the turn end cannot be read', async () => {
@@ -212,7 +214,7 @@ it('drops an armed merge when the turn end cannot be read', async () => {
   await settle({}, true)
   await settle({}, false)
   expect(store.mergeWorktreeBack).not.toHaveBeenCalled()
-  expect(text()).toContain('Merge 1 commit into main?')
+  expect(text()).toContain('1 commit is not in main yet.')
 })
 
 it('does not carry an armed merge to a branch the main checkout switched to during the turn', async () => {
@@ -222,7 +224,7 @@ it('does not carry an armed merge to a branch the main checkout switched to duri
   // The agent committed, and meanwhile the main checkout moved to another branch.
   await settle({ ahead: 1, uncommitted: [], base: 'release' }, false)
   expect(store.mergeWorktreeBack).not.toHaveBeenCalled()
-  expect(text()).toContain('Merge 1 commit into release?')
+  expect(text()).toContain('1 commit is not in release yet.')
 })
 
 it('offers to bring main in first when it has moved', async () => {

@@ -3,7 +3,7 @@ import { type ReactNode, useMemo, useState } from 'react'
 import type { AccountStatus, LedgerReport, LedgerRow, RuntimeId, RuntimeInfo, UsageReport } from '@harnessdesk/protocol'
 import { isSilentUsage, keptReading } from '@harnessdesk/protocol'
 
-import { dashboardReadLabel } from '../../lib/dashboard-read'
+import { dashboardReadLabel, resetSinceReadLine } from '../../lib/dashboard-read'
 import { prefsForUsage, runtimeTint, type AccountPrefs, type AccountPrefsMap } from '../../lib/accounts'
 import { formatTokens } from '../../lib/context-usage'
 import { useAccountLabel } from '../../state/context'
@@ -22,6 +22,9 @@ import {
   previousPeriod,
   shareOf,
   stackDailyMetric,
+  ledgerCountedSoFar,
+  ledgerStillReading,
+  countingProgress,
   type ChartMetric,
 } from '../../lib/ledger'
 import { paletteTone, usageReadingTone, type Tone } from '../../lib/limits'
@@ -46,7 +49,13 @@ import {
   standingSentence,
   formatWhen,
   STANDING_LABEL,
+  STANDING_TITLE,
+  NOT_CURRENT_LABEL,
+  NOT_CURRENT_TITLE,
   NOT_REPORTING_LABEL,
+  NOT_REPORTING_TITLE,
+  UNAVAILABLE_LABEL,
+  UNAVAILABLE_TITLE,
   STANDING_TONE,
   usageStandingOf,
   type Balance,
@@ -316,6 +325,8 @@ export const Card = ({
   // keeps that reading — its figures, its standing, marked stale, with the read time in the foot (#2094).
   // (Another sign-in's cached figures are labelled as such in the note.)
   const unread = !borrowed && ownStanding.status === 'unknown'
+  // The host marked a window as refilled since this reading: no figure is current, and the card says when it was read.
+  const resetSince = !borrowed && report.stale === 'reset'
   const kept = !borrowed && keptReading(report)
   const figure = unread
     ? '—'
@@ -327,7 +338,7 @@ export const Card = ({
       ? amount(Math.abs(balance.remaining), balance.unit)
       : (money ?? '—')
   const word = hero
-    ? unread ? 'not reporting' : view.all.length === 1 ? `left · ${hero.title}` : 'left'
+    ? resetSince ? 'not current' : unread ? 'not reporting' : view.all.length === 1 ? `left · ${hero.title}` : 'left'
     : balance && !unread
       ? balance.remaining < 0 ? 'overdrawn' : 'left on the balance'
       : unread || report.error
@@ -339,8 +350,13 @@ export const Card = ({
   // or usually does and did not this time.
   const note = silent
     ? { text: 'Nothing came back when it was last asked.' }
+    : resetSince
+      ? {
+          text: report.error ? `${resetSinceReadLine(report.fetchedAt, now)}. Couldn't read usage: ${report.error.message}` : resetSinceReadLine(report.fetchedAt, now),
+          tone: 'warn' as const,
+        }
     : uncertainStanding && !drawn.error
-      ? { text: 'Usage not current — last known values', tone: 'warn' as const }
+      ? { text: 'Last known figures — it may have used more since', title: NOT_CURRENT_TITLE, tone: 'warn' as const }
     : borrowed && !drawn.error && view.blocked
       ? {
           text: `Everything is spent on the ${account ?? 'other sign-in'} — ${agent} may be signed in as another account`,
@@ -362,7 +378,8 @@ export const Card = ({
       {/* The canonical card inset holds the recorded heading and its state. */}
       <DashboardAccountHead mark={info ? <RuntimeMark runtime={info} size={15} /> : undefined}
         name={agent} agent={account ?? undefined}
-        states={<>{shapeChip}{plan && <Chip tone="neutral" label={plan} title={report.plan ?? undefined} />}<Chip tone={uncertainStanding ? 'warning' : STANDING_TONE[ownStanding.status]} label={onDetails && unread && report.error?.needsSignIn ? 'Unavailable' : silent ? NOT_REPORTING_LABEL : uncertainStanding ? 'Not current' : STANDING_LABEL[ownStanding.status]} stale={kept} /></>} />
+        states={<>{shapeChip}{plan && <Chip tone="neutral" label={plan} title={report.plan ?? undefined} />}<Chip tone={uncertainStanding || resetSince ? 'warning' : STANDING_TONE[ownStanding.status]} label={onDetails && unread && report.error?.needsSignIn ? UNAVAILABLE_LABEL : silent ? NOT_REPORTING_LABEL : uncertainStanding || resetSince ? NOT_CURRENT_LABEL : STANDING_LABEL[ownStanding.status]}
+          title={onDetails && unread && report.error?.needsSignIn ? UNAVAILABLE_TITLE : silent ? NOT_REPORTING_TITLE : uncertainStanding || resetSince ? NOT_CURRENT_TITLE : STANDING_TITLE[ownStanding.status]} stale={kept} /></>} />
 
       {moneyRow}
 
@@ -395,7 +412,10 @@ export const Card = ({
           <DashboardLanes>
             <Separator />
           {view.lanes.map((lane) => (
-            <UsageMeterRow key={lane.id} name={lane.title} percent={lane.remainingPercent} countdown={lane.resetCountdown} countdownTitle={lane.resetClock ? `resets ${lane.resetClock}` : undefined} tone={paletteTone(lane.tone)} />
+            // Extra credit says what it is on its own line, and its hover says what an empty one means: "0%" under
+            // an account that is Ready read as a fault with no word why.
+            <UsageMeterRow key={lane.id} name={lane.extra ? `${lane.title} · extra credit` : lane.title} percent={lane.remainingPercent} countdown={lane.resetCountdown} countdownTitle={lane.note ? `${lane.note}${lane.resetClock ? ` Resets ${lane.resetClock}.` : ''}` : lane.resetClock ? `resets ${lane.resetClock}` : undefined} tone={paletteTone(lane.tone)}
+              note={lane.resetSinceRead ? RESET_SINCE_READ_LANE : undefined} />
           ))}
           {view.overflow > 0 && (
             <Text as="div" role="meta">
@@ -408,7 +428,7 @@ export const Card = ({
         {!onDetails && report.historical && <HistoricalReading history={report.historical} now={now} />}
 
         {note && (
-          <DashboardReadingNote glyph={noteGlyph(note.tone)} text={<Text role="muted" tone={note.tone ? paletteTone(note.tone) : 'neutral'}>{note.text}</Text>} />
+          <DashboardReadingNote glyph={noteGlyph(note.tone)} text={<Text role="muted" tone={note.tone ? paletteTone(note.tone) : 'neutral'} title={'title' in note ? note.title : undefined}>{note.text}</Text>} />
         )}
       </DashboardAccountBody>
 
@@ -470,6 +490,9 @@ export const LanePace = ({ lane, now }: { lane: LaneView; now: number }) => {
     />
   )
 }
+
+/** A window's row once it has refilled since the reading: its old figure is gone, and the row says why. */
+const RESET_SINCE_READ_LANE = 'Reset since it was read'
 
 const describeMargin = (margin: number): string => {
   const points = Math.abs(Math.round(margin))
@@ -674,7 +697,7 @@ export const noteOf = (
   now: number,
 ): { text: string; tone?: Tone } | null => {
   // A refresh that failed after a good reading: the figures above are that reading, and the foot says how old.
-  if (report.error && keptReading(report)) return { text: `Couldn't refresh — ${report.error.message}`, tone: 'warn' }
+  if (report.error && keptReading(report)) return { text: `Couldn't read usage: ${report.error.message}`, tone: 'warn' }
   if (report.error) return { text: report.error.message, tone: 'bad' }
   const standing = usageStandingOf(report, now)
   // The balance decides when there is no plan lane, or when the source says the credits are what it hit.
@@ -737,6 +760,9 @@ const MODE_OPTIONS = [
   { value: 'bars', label: 'Bars' },
   { value: 'line', label: 'Line' },
 ] as const
+
+/** Whose usage the history figures count: every agent's on this Mac, not only this app's. */
+const HISTORY_SCOPE_WORDS = 'all agent use on this Mac'
 
 /** What each of `Spend`'s three plottable quantities is called and drawn as. */
 const METRIC_WORDS: Record<ChartMetric, { readonly title: string; readonly empty: string; readonly noun: string }> = {
@@ -820,11 +846,18 @@ export const Spend = ({
   // figure on this page uses, rather than a number that is quietly only
   // part of the truth.
   const turnsPartial = metric === 'turns' && ledger !== null && ledger.totals?.turns === undefined
+  // A first read in progress: the empty store is not "no usage", it is not read yet.
+  // Once it has counted something, its figures show as they grow, labelled
+  // as still counting: `reading` is then only the read that has nothing yet.
+  const counting = ledgerCountedSoFar(ledger, scan)
+  const reading = ledgerStillReading(ledger, scan) && !counting
   const noRecordedUsage = ledger !== null && ledger.daily.length === 0 && (ledger.totalTokens ?? 0) === 0
-  const hasTotal = ledger !== null && !turnsPartial
+  const hasTotal = ledger !== null && !turnsPartial && !reading
     && (metric !== 'cost' || ledger.totalCost !== null)
     && (metric !== 'tokens' || (ledger.totalTokens !== null && !noRecordedUsage))
-  const headline = hasTotal ? format(series.total) : '—'
+  // A sum of the transcripts read so far is not the window's total: it
+  // counts, and the figure shows once the read behind it has finished.
+  const headline = counting ? 'Counting…' : hasTotal ? format(series.total) : '—'
 
   const previous = useMemo(
     () => previousPeriod(wideSeries, range, series.total),
@@ -877,8 +910,8 @@ export const Spend = ({
   )
   const todayIndex = buckets.length - 1
   const metricCoverage = metric === 'cost' ? 'known cost' : 'turn counts'
-  const showPlot = series.peak > 0 || (compare && previous.total > 0)
-    || (aggregate && series.days.some(day => !day.unknown))
+  const showPlot = !reading && (series.peak > 0 || (compare && previous.total > 0)
+    || (aggregate && series.days.some(day => !day.unknown)))
   const emptyTitle = () => {
     if (scan?.running) return 'Reading transcripts'
     if (!ledger) return 'Reading usage history'
@@ -890,6 +923,7 @@ export const Spend = ({
 
   const periodFigures = <DashboardStats facts={periods.map(period => {
     const metricUnavailable = series.days.slice(-period.days).some(day => day.unknownReason === 'metric-unavailable')
+    if (counting) return { id: String(period.days), label: period.label, value: '—', caption: 'Still counting' }
     return {
       id: String(period.days), label: period.label, value: period.unknown ? '—' : format(period.cost),
       caption: period.unknown
@@ -933,14 +967,19 @@ export const Spend = ({
           <ChartHead>
             <div>
               <ChartTitle figure>{headline}</ChartTitle>
-              {ledger && <ChartHint>{coverageLabel(ledger)}</ChartHint>}
-              {(!detailFacts || (metric === 'cost' && ledger && ledger.provenance !== 'unknown')) && <ChartHint>
-                {metric === 'cost' && ledger && ledger.provenance !== 'unknown'
-                  ? `Last ${ledger?.days ?? range} days — ${spendHint(ledger?.provenance)}`
-                  : `Last ${ledger?.days ?? range} days`}
-              </ChartHint>}
+              {counting && countingProgress(scan) && <ChartHint>{countingProgress(scan)}</ChartHint>}
+              {ledger && !reading && !counting && <ChartHint>{coverageLabel(ledger)}</ChartHint>}
+              {/* The figures are every agent's history on this Mac, not only what ran in this app; a reader who
+                  missed the page's explanation took them for this app's own spend (blind test round 24). */}
+              <ChartHint>
+                {(!detailFacts || (metric === 'cost' && ledger && ledger.provenance !== 'unknown'))
+                  ? metric === 'cost' && ledger && ledger.provenance !== 'unknown'
+                    ? `Last ${ledger?.days ?? range} days of ${HISTORY_SCOPE_WORDS} — ${spendHint(ledger?.provenance)}`
+                    : `Last ${ledger?.days ?? range} days of ${HISTORY_SCOPE_WORDS}`
+                  : `${HISTORY_SCOPE_WORDS.charAt(0).toUpperCase()}${HISTORY_SCOPE_WORDS.slice(1)}`}
+              </ChartHint>
             </div>
-            {compare && completeCurrent && !turnsPartial && previous.change !== null && (
+            {compare && completeCurrent && !turnsPartial && !counting && previous.change !== null && (
               <Delta
                 value={Math.round(previous.change)}
                 better="down"
@@ -949,7 +988,7 @@ export const Spend = ({
               />
             )}
           </ChartHead>
-          {!detailFacts && periodFigures}
+          {!detailFacts && !reading && periodFigures}
         </ChartCard>
 
         {showPlot ? (
@@ -1057,9 +1096,12 @@ export const Ranked = ({
   tintOf,
   compact,
   metric,
+  reading = false,
 }: {
   ledger: LedgerReport | null
   wideLedger: LedgerReport | null
+  /** A first read in progress: an empty window is not read yet, not quiet. */
+  reading?: boolean
   pivot: Pivot
   range: number
   now: number
@@ -1079,7 +1121,7 @@ export const Ranked = ({
   }, [ledger, wideLedger, measure, pivot, range, now])
 
   if (!ledger || ledger.rows.length === 0) {
-    return <EmptyState tight title={ledger ? 'Nothing recorded in this window' : 'Reading usage history'} />
+    return <EmptyState tight title={reading ? 'Reading transcripts' : ledger ? 'Nothing recorded in this window' : 'Reading usage history'} />
   }
   const measured = (row: LedgerRow): number | null => {
     if (measure === 'cost' && row.hasUnpriced && row.cost === 0) return null

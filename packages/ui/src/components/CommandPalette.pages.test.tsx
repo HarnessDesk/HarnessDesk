@@ -124,10 +124,10 @@ it('Agents opens the window, never Settings — it is not one of the settings pa
   expect(openSettings).not.toHaveBeenCalled()
 })
 
-it('history import keywords reach the History settings section', async () => {
+it('history import keywords reach the Imported settings section', async () => {
   const { openSettings } = await mount()
   type('past conversations')
-  await choose('Settings › History')
+  await choose('Settings › Imported')
   expect(openSettings).toHaveBeenCalledWith('history')
 })
 
@@ -147,4 +147,11 @@ it.each([false, true])('Settings › Lead remains available in the palette with 
 
 it.each([['desk name', 'General', 'general'], ['rename', 'General', 'general'], ['app icon', 'Appearance', 'appearance'], ['dock icon', 'Appearance', 'appearance']])('finds the distinct %s setting', async (query, label, section) => {
  const { openSettings } = await mount(); type(query); await choose(`Settings › ${label}`); expect(openSettings).toHaveBeenCalledWith(section)
+})
+
+it.each(['connect a phone', 'pair phone', 'iphone'])('"%s" reaches Connect a phone, which opens Settings › Mobile', async query => {
+  const { openSettings } = await mount()
+  type(query)
+  await choose('Connect a phone')
+  expect(openSettings).toHaveBeenCalledWith('phone')
 })

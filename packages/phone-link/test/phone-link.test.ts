@@ -170,6 +170,25 @@ describe('the LAN link', () => {
   }
   afterEach(async () => { calls.length = 0; await service?.close() })
 
+  // A phone dropped because Mobile was switched off could only say the computer was asleep or offline.
+  test('a phone is told why the desk dropped it: Mobile switched off, or the desk closing', async () => {
+    const { default: WebSocket } = await import('ws')
+    const dropped = async (close: (service: PhoneLinkService) => unknown) => {
+      const running = await start()
+      const socket = new WebSocket(`ws://127.0.0.1:${running.port}/phone`)
+      await new Promise<void>((resolve, reject) => { socket.once('open', () => resolve()); socket.once('error', reject) })
+      const closed = new Promise<[number, string]>(resolve => socket.once('close', (code, reason) => resolve([code, reason.toString()])))
+      await close(running)
+      const answer = await closed
+      await running.close()
+      return answer
+    }
+    assert.deepEqual(await dropped(service => service.close('mobile-off')), [1001, 'mobile-off'])
+    assert.deepEqual(await dropped(service => service.close()), [1001, 'desk-closed'])
+    // The reason a seal gave stands when the close that follows names none.
+    assert.deepEqual(await dropped(service => { service.seal('mobile-off'); return service.close() }), [1001, 'mobile-off'])
+  })
+
   test('a restarted desk listens where its paired phones last found it, or anywhere free when that is taken', async () => {
     const first = (await start()).port
     await service.close()
@@ -217,6 +236,19 @@ describe('the LAN link', () => {
     const reply = await phone.request('lead/thread/read')
     assert.deepEqual(reply.result, { echoed: 'lead/thread/read' })
     phone.close()
+  })
+
+  test('a phone that leaves is last seen when it left, not when it signed in', async () => {
+    let t = 1_000_000
+    await start({ now: () => t })
+    const phone = await pair()
+    await allowNext()
+    await phone.next(m => m.t === 'enroll.ok')
+    assert.equal(service.devices()[0]!.lastSeenAt, 1_000_000)
+    t += 3_600_000
+    phone.close()
+    for (let i = 0; i < 200 && service.devices()[0]!.lastSeenAt !== t; i++) await new Promise(r => setTimeout(r, 10))
+    assert.equal(service.devices()[0]!.lastSeenAt, t)
   })
 
   test('the answer no turns the phone away, and so does silence', async () => {

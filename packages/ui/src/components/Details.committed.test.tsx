@@ -1,0 +1,267 @@
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { sessionKey, turnId, type Session } from '@harnessdesk/protocol'
+
+import { StoreProvider, PaneProvider } from '../state/context'
+import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
+import { requestChangesReveal } from '../lib/changes-reveal'
+import { lineNotes } from '../lib/line-notes'
+import { ChangesView } from './Details'
+
+/*
+ * Blind test round 3, G4: the agent committed its edit in a new worktree, and
+ * Changes said "No changes yet" while the merge card beside it offered to
+ * merge the commit. Changes now reads what the conversation committed on its
+ * branch since it started, names it apart from what is not committed, opens
+ * there on Review, and takes line notes on it.
+ */
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const BASE = 'a'.repeat(40)
+const HEAD = 'b'.repeat(40)
+const KEY = sessionKey('fixture', 'worktree')
+const BRANCH_DIFF = [
+  'diff --git a/README.md b/README.md',
+  'index 1111111..2222222 100644',
+  '--- a/README.md',
+  '+++ b/README.md',
+  '@@ -1,2 +1,2 @@',
+  '-# Lantern Drift',
+  '+# Lantern Drift — beta',
+  ' ',
+].join('\n')
+
+let host: HTMLDivElement
+let root: Root
+beforeEach(() => { host = document.createElement('div'); document.body.append(host); root = createRoot(host) })
+afterEach(async () => { await act(async () => root.unmount()); host.remove(); lineNotes.clear(String(KEY)) })
+
+interface Rig {
+  readonly base?: string
+  readonly files?: readonly { path: string; status: string; staged: boolean }[]
+  readonly ancestor?: boolean
+  readonly diffFails?: boolean
+  /** The status's branch: null is a detached HEAD. */
+  readonly branch?: string | null
+  /** The conversation's folder and the repository's: a project folder it shares, or its own worktree. */
+  readonly folder?: string
+  readonly treeDiff?: string
+}
+
+const rig = async ({ base = BASE, files = [], ancestor = true, diffFails = false, branch = 'harnessdesk/readme', folder = '/work/wt', treeDiff = '' }: Rig = {}) => {
+  const session = { runtime: 'fixture', id: 'worktree', cwd: folder, status: { type: 'idle' }, turns: [{ id: turnId('t1'), status: 'completed', items: [] }] } as unknown as Session
+  const snapshot = { ...emptySnapshot(), activeSessionKey: KEY, sessions: new Map([[KEY, session]]), workspace: { path: folder, name: 'wt', lastOpenedAt: 1 } } as AppSnapshot
+  const request = vi.fn(async (method: string, params: Record<string, unknown>) => {
+    if (method === 'git/status') return { root: folder, branch, headSha: HEAD, ahead: 1, behind: 0, files }
+    if (method === 'session/reviewBase') return { sha: base, source: 'recorded' }
+    if (method === 'git/isAncestor') return { ancestor }
+    if (method === 'git/diffRange') {
+      if (diffFails) throw new Error('Could not diff: object not found')
+      return { diff: params.from === BASE && params.to === HEAD ? BRANCH_DIFF : '' }
+    }
+    return { diff: treeDiff }
+  })
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, notice: vi.fn(), transport: { request } } as unknown as AppStore
+  await act(async () => root.render(<StoreProvider store={store}><PaneProvider scope={{ paneId: 'owner', view: { kind: 'conversation', session: KEY }, sessionKey: KEY }}><ChangesView /></PaneProvider></StoreProvider>))
+  await act(async () => { await Promise.resolve() })
+  return request
+}
+
+const button = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === label || one.getAttribute('aria-label') === label)
+
+it('shows what the conversation committed on its branch, never "No changes yet"', async () => {
+  const request = await rig()
+  expect(host.textContent).not.toContain('No changes yet')
+  expect(host.textContent).toContain('Committed since this conversation started · 1')
+  expect(host.textContent).toContain('README.md')
+  // The tree is clean, and says so under its own name.
+  expect(host.textContent).toContain('Not committed · 0')
+  expect(request).toHaveBeenCalledWith('git/isAncestor', { root: '/work/wt', ancestor: BASE, descendant: HEAD })
+  expect(request).toHaveBeenCalledWith('git/diffRange', { root: '/work/wt', from: BASE, to: HEAD })
+})
+
+it('says it could not read the committed changes rather than "No changes yet" when the diff fails', async () => {
+  await rig({ diffFails: true })
+  expect(host.textContent).toContain('Could not read the committed changes.')
+  expect(host.textContent).not.toContain('No changes yet')
+})
+
+it('shows nothing committed when HEAD is not after the start: another branch checked out in a shared folder', async () => {
+  // The conversation began on main in the project folder; the person then checked out a branch beside it.
+  const request = await rig({ ancestor: false, branch: 'feature/elsewhere', folder: '/work/project' })
+  expect(host.textContent).not.toContain('Committed since')
+  expect(host.textContent).toContain('No changes yet')
+  expect(request).not.toHaveBeenCalledWith('git/diffRange', expect.anything())
+})
+
+it('names commits in a shared project folder for what they are: committed since the conversation started', async () => {
+  await rig({ branch: 'main', folder: '/work/project' })
+  expect(host.textContent).toContain('Committed since this conversation started · 1')
+  expect(host.textContent).not.toContain('on this branch')
+})
+
+it('reads committed work on a detached HEAD the same way', async () => {
+  await rig({ branch: null })
+  expect(host.textContent).toContain('Committed since this conversation started · 1')
+})
+
+it('lists a file edited again after its commit in both places', async () => {
+  const treeDiff = ['diff --git a/README.md b/README.md', '--- a/README.md', '+++ b/README.md', '@@ -1 +1 @@', '-# Lantern Drift — beta', '+# Lantern Drift - beta'].join('\n')
+  await rig({ files: [{ path: 'README.md', status: 'modified', staged: false }], treeDiff })
+  expect(host.textContent).toContain('Committed since this conversation started · 1')
+  expect(host.textContent).toContain('Not committed · 1')
+  expect([...host.querySelectorAll('[title="README.md"]')].length).toBe(2)
+})
+
+it('says "No changes yet" only when nothing is committed since the start either', async () => {
+  await rig({ base: HEAD })
+  expect(host.textContent).toContain('No changes yet')
+  expect(host.textContent).not.toContain('Committed since')
+})
+
+it('opens the committed file on Review, and takes a line note there', async () => {
+  await rig()
+  expect(host.querySelector('button[aria-label^="Add a note"]')).toBeNull()
+  await act(async () => requestChangesReveal(KEY, ['README.md']))
+  // The file the turn edited is open at its diff, with the visible note button on each line.
+  const plus = host.querySelector<HTMLButtonElement>('button[aria-label="Add a note on line 1"]')
+  expect(plus).not.toBeNull()
+  await act(async () => plus!.click())
+  const field = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Note for the agent"]')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, 'Use a hyphen')
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(async () => button('Add note')!.click())
+  expect(lineNotes.of(String(KEY)).map(note => note.note)).toEqual(['Use a hyphen'])
+  expect(lineNotes.of(String(KEY))[0]!.quoted).toContain('README.md:1')
+  expect(host.textContent).toContain('Send note to agent')
+})
+
+it('lands on the file in the tree when the turn left it uncommitted', async () => {
+  await rig({ files: [{ path: 'README.md', status: 'modified', staged: false }] })
+  await act(async () => requestChangesReveal(KEY, ['README.md']))
+  // The uncommitted file is the one open (Stage belongs to the tree), not its committed twin.
+  expect(button('Stage')).toBeDefined()
+  expect([...host.querySelectorAll('button')].filter(one => one.textContent === 'Revise…')).toHaveLength(1)
+})
+
+// Blind test round 6, G4: the agent amended its commit, and the open diff kept
+// the first commit's line. An amend moves HEAD sideways, the file list and its
+// counts stay the same; the diff must still follow the new HEAD.
+it('follows an amended commit after the turn that amended it ends', async () => {
+  const AMENDED = 'c'.repeat(40)
+  const AMENDED_DIFF = BRANCH_DIFF.replace('+# Lantern Drift — beta', '+# Lantern Drift - beta')
+  let head = HEAD
+  let session = { runtime: 'fixture', id: 'worktree', cwd: '/work/wt', status: { type: 'idle' }, turns: [{ id: turnId('t1'), status: 'completed', items: [] }] } as unknown as Session
+  const listeners = new Set<() => void>()
+  let snapshot = { ...emptySnapshot(), activeSessionKey: KEY, sessions: new Map([[KEY, session]]), workspace: { path: '/work/wt', name: 'wt', lastOpenedAt: 1 } } as AppSnapshot
+  const publish = (next: Session): void => {
+    session = next
+    snapshot = { ...snapshot, sessions: new Map([[KEY, session]]) }
+    listeners.forEach(one => one())
+  }
+  const request = vi.fn(async (method: string, params: Record<string, unknown>) => {
+    if (method === 'git/status') return { root: '/work/wt', branch: 'harnessdesk/readme', headSha: head, ahead: 1, behind: 0, files: [] }
+    if (method === 'session/reviewBase') return { sha: BASE, source: 'recorded' }
+    if (method === 'git/isAncestor') return { ancestor: true }
+    if (method === 'git/diffRange') return { diff: params.to === AMENDED ? AMENDED_DIFF : BRANCH_DIFF }
+    return { diff: '' }
+  })
+  const store = { subscribe: (fn: () => void) => { listeners.add(fn); return () => listeners.delete(fn) }, getSnapshot: () => snapshot, notice: vi.fn(), transport: { request } } as unknown as AppStore
+  await act(async () => root.render(<StoreProvider store={store}><PaneProvider scope={{ paneId: 'owner', view: { kind: 'conversation', session: KEY }, sessionKey: KEY }}><ChangesView /></PaneProvider></StoreProvider>))
+  await act(async () => { await Promise.resolve() })
+  await act(async () => requestChangesReveal(KEY, ['README.md']))
+  expect(host.textContent).toContain('Lantern Drift — beta')
+  await act(async () => publish({ ...session, status: { type: 'active' }, turns: [...session.turns, { id: turnId('t2'), status: 'inProgress', items: [] }] } as unknown as Session))
+  head = AMENDED
+  await act(async () => publish({ ...session, status: { type: 'idle' }, turns: [session.turns[0], { id: turnId('t2'), status: 'completed', items: [] }] } as unknown as Session))
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+  expect(host.textContent).toContain('Lantern Drift - beta')
+  expect(host.textContent).not.toContain('Lantern Drift — beta')
+})
+
+// The same amend when the desk's busy and idle reach the window together (or
+// the busy state is never seen): only the finished turn says anything moved.
+it('follows an amended commit when the turn ends without a busy state the panel saw', async () => {
+  const AMENDED = 'c'.repeat(40)
+  const AMENDED_DIFF = BRANCH_DIFF.replace('+# Lantern Drift — beta', '+# Lantern Drift - beta')
+  let head = HEAD
+  let session = { runtime: 'fixture', id: 'worktree', cwd: '/work/wt', status: { type: 'idle' }, turns: [{ id: turnId('t1'), status: 'completed', items: [] }] } as unknown as Session
+  const listeners = new Set<() => void>()
+  let snapshot = { ...emptySnapshot(), activeSessionKey: KEY, sessions: new Map([[KEY, session]]), workspace: { path: '/work/wt', name: 'wt', lastOpenedAt: 1 } } as AppSnapshot
+  const request = vi.fn(async (method: string, params: Record<string, unknown>) => {
+    if (method === 'git/status') return { root: '/work/wt', branch: 'harnessdesk/readme', headSha: head, ahead: 1, behind: 0, files: [] }
+    if (method === 'session/reviewBase') return { sha: BASE, source: 'recorded' }
+    if (method === 'git/isAncestor') return { ancestor: true }
+    if (method === 'git/diffRange') return { diff: params.to === AMENDED ? AMENDED_DIFF : BRANCH_DIFF }
+    return { diff: '' }
+  })
+  const store = { subscribe: (fn: () => void) => { listeners.add(fn); return () => listeners.delete(fn) }, getSnapshot: () => snapshot, notice: vi.fn(), transport: { request } } as unknown as AppStore
+  await act(async () => root.render(<StoreProvider store={store}><PaneProvider scope={{ paneId: 'owner', view: { kind: 'conversation', session: KEY }, sessionKey: KEY }}><ChangesView /></PaneProvider></StoreProvider>))
+  await act(async () => { await Promise.resolve() })
+  await act(async () => requestChangesReveal(KEY, ['README.md']))
+  expect(host.textContent).toContain('Lantern Drift — beta')
+  head = AMENDED
+  session = { ...session, turns: [session.turns[0], { id: turnId('t2'), status: 'completed', items: [] }] } as unknown as Session
+  snapshot = { ...snapshot, sessions: new Map([[KEY, session]]) }
+  await act(async () => { listeners.forEach(one => one()) })
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+  expect(host.textContent).toContain('Lantern Drift - beta')
+})
+
+// Blind test round 21, G4 (third report): after the agent revised an
+// uncommitted em dash to a hyphen, the open README diff was said to still show
+// the em dash. The two diffs below were recorded from real git (`git diff --
+// README.md` in a repository whose README was already modified, before and
+// after the second edit of the same line); the renderer may not run git itself.
+// The file is open in Changes as Review leaves it, the status does not change,
+// and the open diff must draw the hyphen and no em dash, mid-turn and after.
+const DASH_DIFF = 'diff --git a/README.md b/README.md\nindex 85e8efa..1f871d5 100644\n--- a/README.md\n+++ b/README.md\n@@ -1,3 +1,3 @@\n-# Lantern Drift\n+# Lantern Drift — beta\n \n An original small 3D web game.\n'
+const HYPHEN_DIFF = 'diff --git a/README.md b/README.md\nindex 85e8efa..fe3806a 100644\n--- a/README.md\n+++ b/README.md\n@@ -1,3 +1,3 @@\n-# Lantern Drift\n+# Lantern Drift - beta\n \n An original small 3D web game.\n'
+it('redraws an open uncommitted diff when the agent revises the same line again (round 21, G4)', async () => {
+  const repo = '/work/lantern-drift'
+  let worktree = DASH_DIFF
+  let session = { runtime: 'fixture', id: 'worktree', cwd: repo, status: { type: 'idle' }, turns: [{ id: turnId('t1'), status: 'completed', items: [] }] } as unknown as Session
+  const listeners = new Set<() => void>()
+  let snapshot = { ...emptySnapshot(), activeSessionKey: KEY, sessions: new Map([[KEY, session]]), workspace: { path: repo, name: 'wt', lastOpenedAt: 1 } } as AppSnapshot
+  const publish = (next: Session): void => {
+    session = next
+    snapshot = { ...snapshot, sessions: new Map([[KEY, session]]) }
+    listeners.forEach(one => one())
+  }
+  const head = 'f'.repeat(40)
+  const request = vi.fn(async (method: string) => {
+    if (method === 'git/status') return { root: repo, branch: 'main', headSha: head, ahead: 0, behind: 0, files: [{ path: 'README.md', status: 'modified', staged: false }] }
+    if (method === 'session/reviewBase') return { sha: head, source: 'recorded' }
+    if (method === 'git/isAncestor') return { ancestor: true }
+    if (method === 'git/diffRange') return { diff: '' }
+    if (method === 'git/diff') return { diff: worktree }
+    return null
+  })
+  const store = { subscribe: (fn: () => void) => { listeners.add(fn); return () => listeners.delete(fn) }, getSnapshot: () => snapshot, notice: vi.fn(), transport: { request } } as unknown as AppStore
+  await act(async () => root.render(<StoreProvider store={store}><PaneProvider scope={{ paneId: 'owner', view: { kind: 'conversation', session: KEY }, sessionKey: KEY }}><ChangesView /></PaneProvider></StoreProvider>))
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+  await act(async () => requestChangesReveal(KEY, ['README.md']))
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+  const drawn = (): string => [...host.querySelectorAll('td')].map(cell => cell.textContent).join('\n')
+  expect(drawn()).toContain('Lantern Drift — beta')
+
+  // The note's turn: the agent's edit of the same line lands while it runs.
+  await act(async () => publish({ ...session, status: { type: 'active' }, turns: [...session.turns, { id: turnId('t2'), status: 'inProgress', items: [] }] } as unknown as Session))
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+  expect(drawn()).toContain('Lantern Drift — beta')
+  worktree = HYPHEN_DIFF
+  const edit = { id: 'e1', type: 'fileChange', status: 'completed', changes: [{ path: 'README.md', kind: { type: 'update' }, diff: '' }] }
+  await act(async () => publish({ ...session, turns: [session.turns[0], { id: turnId('t2'), status: 'inProgress', items: [edit] }] } as unknown as Session))
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+  expect(drawn()).toContain('Lantern Drift - beta')
+  expect(drawn()).not.toContain('—')
+
+  await act(async () => publish({ ...session, status: { type: 'idle' }, turns: [session.turns[0], { id: turnId('t2'), status: 'completed', items: [edit] }] } as unknown as Session))
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+  expect(drawn()).toContain('Lantern Drift - beta')
+  expect(drawn()).not.toContain('—')
+})

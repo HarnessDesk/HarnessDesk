@@ -724,6 +724,32 @@ test('a full turn streams through as an ordered event sequence', async (t) => {
   assert.equal(folded.turns[0]?.status, 'completed')
 })
 
+test('a stop closes the turn’s open approval before the turn ends, so no card stays answerable', async (t) => {
+  const runtime = makeRuntime()
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  const tape = recorder(runtime)
+
+  const session = await runtime.createSession({ cwd: '/w', model: 'gpt-5.5' })
+  await session.send([{ type: 'text', text: 'List the files here.' }])
+  await tape.until((events) => events.some((event) => event.type === 'approval/requested'))
+  const requested = tape.events.find(
+    (event): event is Extract<AgentEvent, { type: 'approval/requested' }> => event.type === 'approval/requested',
+  )
+
+  await session.interrupt()
+  await tape.until((events) => events.some((event) => event.type === 'turn/completed'))
+
+  const resolvedAt = tape.events.findIndex((event) => event.type === 'approval/resolved')
+  const completedAt = tape.events.findIndex((event) => event.type === 'turn/completed')
+  assert.ok(resolvedAt >= 0 && resolvedAt < completedAt, 'the ask closes before the stopped turn is told')
+  const resolved = tape.events[resolvedAt]
+  assert.equal(resolved?.type === 'approval/resolved' && resolved.approvalId, requested?.approval.id)
+  assert.equal(resolved?.type === 'approval/resolved' && resolved.resolution.outcome, 'abandoned')
+  // A late answer from a card that was still on screen is refused, never sent into the ended turn.
+  await assert.rejects(Promise.resolve().then(() => session.respondToApproval(requested!.approval.id, { type: 'option', optionId: 'opt-0' })))
+})
+
 test('the tokens Codex reported survive re-reading the session', async (t) => {
   const runtime = makeRuntime()
   t.after(() => runtime.dispose())

@@ -401,7 +401,12 @@ for (const mode of ['turn', 'delegated-approval']) {
     assert.equal(resolved.length, 1, 'the other conversation keeps its pending approval')
     assert.equal(resolved[0]!.approvalId, approval.id)
     assert.equal(resolved[0]!.sessionId, approval.sessionId)
-    assert.deepEqual(resolved[0]!.resolution, { outcome: 'abandoned', reason: 'The conversation was closed.' })
+    // A close stops the turn first: the root's ask ends with its turn, the
+    // delegated child's (whose own turn is not the one stopped) with the close.
+    assert.deepEqual(resolved[0]!.resolution, {
+      outcome: 'abandoned',
+      reason: mode === 'turn' ? 'The turn ended before it was answered.' : 'The conversation was closed.',
+    })
     assert.equal(d.runtime.session(other.id), other)
     await other.close()
   })

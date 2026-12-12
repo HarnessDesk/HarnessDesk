@@ -108,7 +108,11 @@ const TabsTrigger = ({ className, icon, iconOnly = false, count, children, ...pr
     data-slot="tabs-trigger"
     {...(icon ? { 'data-icon-only': String(iconOnly) } : {})}
     className={cn(
-      'relative inline-flex items-center justify-center gap-1.5 rounded-(--hd-radius-sm) border border-transparent px-(--hd-tabs-inset) text-sm font-medium whitespace-nowrap outline-none transition-colors',
+      'relative inline-flex items-center justify-center gap-1.5 rounded-(--hd-radius-sm) border border-transparent px-(--hd-tabs-inset) text-sm font-medium whitespace-nowrap outline-none',
+      /* No colour transition: which tab is selected changes in the frame the
+         click lands. A fade runs on the main thread, so while the view it
+         opened was still drawing, the old tab stayed lit over the new view's
+         content — the strip said Overview above Spend. */
       'text-(--hd-muted-foreground) hover:text-(--hd-foreground)',
       // Section strips scroll: keep the keyboard outline inside the tab.
       'group-data-[variant=section]/tabs-list:focus-visible:outline-offset-[calc(-1*var(--hd-ring-width))]',
@@ -120,7 +124,7 @@ const TabsTrigger = ({ className, icon, iconOnly = false, count, children, ...pr
       'group-[:is([data-variant=line],[data-variant=section])]/tabs-list:data-active:bg-transparent group-[:is([data-variant=line],[data-variant=section])]/tabs-list:data-active:text-(--hd-foreground)',
       /* The indicator, drawn as an ::after so it costs no layout and cannot
          shift the row when it appears. The line and section variants reveal it. */
-      'after:absolute after:bg-(--hd-foreground) after:opacity-0 after:transition-opacity',
+      'after:absolute after:bg-(--hd-foreground) after:opacity-0',
       'group-data-[orientation=horizontal]/tabs:after:inset-x-0 group-data-[orientation=horizontal]/tabs:after:-bottom-px group-data-[orientation=horizontal]/tabs:after:h-0.5',
       'group-data-[orientation=vertical]/tabs:after:inset-y-0 group-data-[orientation=vertical]/tabs:after:-right-px group-data-[orientation=vertical]/tabs:after:w-0.5',
       'group-[:is([data-variant=line],[data-variant=section])]/tabs-list:data-active:after:opacity-100',

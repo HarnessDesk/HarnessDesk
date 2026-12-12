@@ -1,6 +1,6 @@
 import type { LedgerReport, RuntimeId, RuntimeInfo } from '@harnessdesk/protocol'
 
-import type { ChartMetric } from '../../lib/ledger'
+import { ledgerStillReading, type ChartMetric } from '../../lib/ledger'
 import { formatMoney } from '../../lib/usage'
 import { formatTokens } from '../../lib/context-usage'
 import { DashboardStats, PageOptions, Section } from '../../design'
@@ -85,6 +85,7 @@ export const SpendView = ({
         now={now}
         byId={byId}
         tintOf={agentTints}
+        reading={ledgerStillReading(ledger, scan)}
       />
     </Section>
   </>

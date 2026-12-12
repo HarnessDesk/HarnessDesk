@@ -8,6 +8,8 @@ const docks = new Set<HTMLElement>()
 let observer: ResizeObserver | undefined
 let visibility: MutationObserver | undefined
 let frame: number | undefined
+/** How far an open dialog lifts the stack: to just above its footer (modal-toast-lift). */
+let modalLift = 0
 
 const publish = (): void => {
   let clearance = 0
@@ -16,8 +18,11 @@ const publish = (): void => {
     if (rect.width <= 0 || rect.height <= 0 || getComputedStyle(dock).visibility === 'hidden') continue
     clearance = Math.max(clearance, window.innerHeight - rect.top)
   }
-  const value = clearance > 0
-    ? `calc(${clearance}px + var(--hd-toast-gap))`
+  // The composer's clearance stays the composer's own; the toast stands over
+  // whichever of the two reaches higher.
+  const lift = Math.max(clearance, modalLift)
+  const value = lift > 0
+    ? `calc(${lift}px + var(--hd-toast-gap))`
     : 'var(--hd-toast-gap)'
   const measured = `${clearance}px`
   if (document.body.style.getPropertyValue('--hd-composer-clearance') !== measured) {
@@ -81,3 +86,19 @@ export const registerComposerDock = (dock: HTMLElement): (() => void) => {
     }
   }
 }
+
+/**
+ * An open dialog's footer — its buttons, a palette's key hints — must stay
+ * readable under a result raised before or while it is open (blind test
+ * round 22). The dialog layer reports how far from the window's bottom that
+ * footer begins; the stack stands above it.
+ */
+export const setModalToastLift = (lift: number): void => {
+  const next = Math.max(0, Math.round(lift))
+  if (next === modalLift) return
+  modalLift = next
+  publish()
+}
+
+/** Whether an open dialog holds the stack up, so the page lane under it is not re-measured. */
+export const modalToastLifted = (): boolean => modalLift > 0

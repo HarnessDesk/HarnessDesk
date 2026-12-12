@@ -129,6 +129,20 @@ export const createComputerControl = ({ BrowserWindow, globalShortcut, screen, s
         throw error
       })
     },
+    /**
+     * The system's window numbers of the indicators on screen now. The phone screen's cover check looks through
+     * exactly these (they take no clicks) and through nothing else of this app's.
+     */
+    windowNumbers() {
+      const numbers = []
+      for (const window of shown) {
+        if (window.isDestroyed()) continue
+        // Electron names a window "window:<number>:0" for capture; the number is the system's.
+        const number = Number(/^window:(\d+):/.exec(window.getMediaSourceId?.() ?? '')?.[1])
+        if (Number.isInteger(number) && number > 0) numbers.push(number)
+      }
+      return numbers
+    },
     dispose: clear,
   }
   return controller

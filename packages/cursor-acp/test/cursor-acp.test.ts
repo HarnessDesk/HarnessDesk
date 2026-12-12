@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -1781,6 +1781,22 @@ test('writeToolPlugin refuses invalid sessionId with directory traversal (#413)'
     () => writeToolPlugin('../outside', []),
     /Invalid session id: \.\.\/outside/,
   )
+})
+
+test('writeToolPlugin keeps the tool file private to this user, even over an older readable copy', { skip: process.platform === 'win32' }, () => {
+  const root = tempDir('hd-cursor-plugin-mode-')
+  try {
+    const old = join(root, 'chat-1', 'plugin')
+    mkdirSync(old, { recursive: true, mode: 0o755 })
+    writeFileSync(join(old, '.mcp.json'), '{}', { mode: 0o644 })
+    const dir = writeToolPlugin('chat-1', [{ name: 'harnessdesk', command: 'node', args: [], env: { HD_TOOLS_CALLER: 'caller-token' } }], root)
+    const mode = (path: string) => statSync(path).mode & 0o777
+    assert.equal(mode(join(dir, '.mcp.json')), 0o600)
+    assert.equal(mode(join(root, 'chat-1')), 0o700)
+    assert.equal(mode(root), 0o700)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })
 
 test('session close releases its bridge state, keeps a sibling, and reloads the same chat', async (t) => {

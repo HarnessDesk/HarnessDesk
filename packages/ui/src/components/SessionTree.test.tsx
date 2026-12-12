@@ -1,3 +1,4 @@
+import { ROW_STATE_TITLE } from '../design'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -419,6 +420,7 @@ it('a background conversation spins and keeps running facts on hover', () => {
   const glyph = (title: string): HTMLElement | null => row(title).parentElement?.querySelector('[data-slot="spinner"]') ?? null
   expect(glyph('Busy one')).not.toBeNull()
   expect(row('Busy one').parentElement?.querySelector('[data-left-mark]')?.getAttribute('aria-label')).toBe('Working')
+  expect(row('Busy one').parentElement?.querySelector('[data-left-mark]')?.getAttribute('title')).toBe(ROW_STATE_TITLE.working)
   expect(row('Busy one').title).toContain('running in the background')
   // Finished work carries no background activity fact.
   expect(glyph('Quiet one')).toBeNull()
@@ -2142,6 +2144,10 @@ it('renames an inactive session without opening it or changing active session (#
     .map((item) => item.querySelector('[data-menu-label]')?.textContent?.trim()))
     .toEqual(['Rename', 'Pin', 'Open on the right', 'Branch from here', 'Copy title', 'Archive', 'Remove from HarnessDesk', 'Delete everywhere…'])
   expect(menu.querySelectorAll('[role="separator"]')).toHaveLength(3)
+  // The bin belongs to the deletion alone; Remove leaves the agent's copy and must not look like it.
+  expect([...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+    .filter(item => item.querySelector('[data-menu-icon] .lucide-trash-2'))
+    .map(item => item.querySelector('[data-menu-label]')?.textContent?.trim())).toEqual(['Delete everywhere…'])
   const branchOption = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')]
     .find((item) => item.textContent?.includes('Branch from here'))!
   expect(branchOption.getAttribute('title')).toBe('This agent cannot branch a conversation, so Branch from here starts a new one that carries the full transcript.')
@@ -2192,6 +2198,57 @@ it('renames an inactive session without opening it or changing active session (#
   expect(openSession).not.toHaveBeenCalled()
   // Must call renameSession with the title and keyB
   expect(renameSession).toHaveBeenCalledWith('Renamed Conversation', keyB)
+})
+
+it('starts Rename with the name the row shows, selected, even when that name is the first message', () => {
+  const runtime = { id: 'agent', name: 'Agent', capabilities: {}, presentation: { name: 'Agent' } } as unknown as RuntimeInfo
+  const untitled = {
+    id: 'session-u', runtime: runtime.id, title: null, preview: 'In one sentence, what is this project?',
+    cwd: '/repo', status: { type: 'idle' }, createdAt: 1, updatedAt: 2, archived: false,
+  } as unknown as SessionSummary
+  const snapshot = { ...emptySnapshot(), status: 'open', activeRuntime: runtime.id, runtimes: [runtime], history: [untitled] } as AppSnapshot
+  const renameSession = vi.fn()
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, openSession: vi.fn(), renameSession } as unknown as AppStore
+  act(() => { root.render(<StoreProvider store={store}><SessionTree now={3} /></StoreProvider>) })
+
+  const shown = 'In one sentence, what is this project?'
+  const actions = [...container.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="menu"]')]
+    .find(button => button.getAttribute('aria-label') === `Actions for ${shown}`)
+  expect(actions).toBeDefined()
+  act(() => actions!.click())
+  const rename = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.includes('Rename'))!
+  act(() => rename.click())
+
+  const input = container.querySelector<HTMLInputElement>('[data-left-rename] input')!
+  expect(input.value).toBe(shown)
+  expect([input.selectionStart, input.selectionEnd]).toEqual([0, shown.length])
+
+  // Confirmed as offered, nothing is renamed: the row keeps following its first message.
+  act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
+  expect(renameSession).not.toHaveBeenCalled()
+})
+
+it('starts Rename on a numbered row with the name alone, never its (2)', () => {
+  const runtime = { id: 'agent', name: 'Agent', capabilities: {}, presentation: { name: 'Agent' } } as unknown as RuntimeInfo
+  const asked = (id: string, createdAt: number) => ({
+    id, runtime: runtime.id, title: null, preview: 'Sleep 20 seconds test',
+    cwd: '/repo', status: { type: 'idle' }, createdAt, updatedAt: createdAt, archived: false,
+  } as unknown as SessionSummary)
+  const snapshot = { ...emptySnapshot(), status: 'open', activeRuntime: runtime.id, runtimes: [runtime], history: [asked('session-a', 1), asked('session-b', 2)] } as AppSnapshot
+  const renameSession = vi.fn()
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, openSession: vi.fn(), renameSession } as unknown as AppStore
+  act(() => { root.render(<StoreProvider store={store}><SessionTree now={3} /></StoreProvider>) })
+
+  const actions = [...container.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="menu"]')]
+    .find(button => button.getAttribute('aria-label') === 'Actions for Sleep 20 seconds test (2)')
+  expect(actions).toBeDefined()
+  act(() => actions!.click())
+  act(() => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.includes('Rename'))!.click())
+  const input = container.querySelector<HTMLInputElement>('[data-left-rename] input')!
+  expect(input.value).toBe('Sleep 20 seconds test')
+  // Left as offered, nothing is renamed, and the number never becomes part of a name.
+  act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
+  expect(renameSession).not.toHaveBeenCalled()
 })
 
 it('keeps a pinned gone-folder row’s worktree and Needs you marks without duplicate activity', () => {
@@ -2628,8 +2685,17 @@ it.each(['trash', 'erase', false, 'unavailable'] as const)('offers Archive, Remo
   act(() => container.querySelector<HTMLButtonElement>('button[aria-label="Actions for Synthetic task"]')!.click())
   const menu = document.querySelector('[role="menu"]')!
   const item = (label: string) => [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(entry => entry.querySelector('[data-menu-label]')?.textContent?.trim() === label)!
-  expect(item('Archive').title).toBe('Hide it from the sidebar; find it in Archive')
-  expect(item('Remove from HarnessDesk').title).toBe(disposition === 'unavailable' ? '' : 'Agent keeps its own copy')
+  expect(item('Archive').title).toBe('Hide it from the sidebar; restore it from Archive')
+  // Archive's title already says it can be undone, so the row spends no second line on it.
+  expect(item('Archive').querySelector('[data-menu-hint]')).toBeNull()
+  // Only a deletion that will happen says where it goes; a refused one keeps its reason alone.
+  expect(item('Delete everywhere…').querySelector('[data-menu-hint]')?.textContent).toBe(disposition === 'trash' ? 'Moves it to the Trash' : item('Delete everywhere…').title)
+  // Remove says its consequence under its label, which is what tells it from Archive and Delete (blind test round 23).
+  expect(item('Remove from HarnessDesk').querySelector('[data-menu-hint]')?.textContent).toBe(disposition === 'unavailable' ? undefined : 'Leaves the sidebar; Agent keeps its own copy')
+  expect(item('Remove from HarnessDesk').title).toBe('')
+  // The red deletion is last, behind a divider of its own.
+  expect(item('Delete everywhere…').previousElementSibling?.getAttribute('role')).toBe('separator')
+  expect(item('Delete everywhere…').nextElementSibling).toBeNull()
   const deletion = item('Delete everywhere…')
   expect(deletion).toBeDefined()
   expect(deletion.getAttribute('aria-disabled') === 'true').toBe(disposition !== 'trash')
@@ -2640,6 +2706,23 @@ it.each(['trash', 'erase', false, 'unavailable'] as const)('offers Archive, Remo
   }
   act(() => item('Remove from HarnessDesk').click())
   expect(removeSession).toHaveBeenCalledWith(summary.id, summary.runtime)
+})
+
+it('gives a linked conversation\'s refused rows their reason, never the consequence of acting', () => {
+  const owner = runtimeId('agent')
+  const runtime = { id: owner, presentation: { name: 'Agent' }, capabilities: { deleteHistory: 'trash', listHistory: true } } as unknown as RuntimeInfo
+  const summary = { runtime: owner, id: sessionId('linked-row'), title: 'Linked task', cwd: '/repo', createdAt: 1, updatedAt: 2,
+    status: { type: 'notLoaded' }, conversation: { conversationId: 'c1', segments: [] } } as unknown as SessionSummary
+  const snapshot = { ...emptySnapshot(), history: [summary], runtimes: [runtime] }
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
+  act(() => root.render(<StoreProvider store={store}><SessionTree now={3} /></StoreProvider>))
+  act(() => container.querySelector<HTMLButtonElement>('button[aria-label="Actions for Linked task"]')!.click())
+  const menu = document.querySelector('[role="menu"]')!
+  const item = (label: string) => [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(entry => entry.querySelector('[data-menu-label]')?.textContent?.trim() === label)!
+  for (const label of ['Archive', 'Remove from HarnessDesk', 'Delete everywhere…']) {
+    expect(item(label).getAttribute('aria-disabled')).toBe('true')
+    expect(item(label).querySelector('[data-menu-hint]')?.textContent).toBe('Linked sessions are kept together.')
+  }
 })
 
 it.each([{ readableHistory: false }, { deskCopy: true }, { listHistory: false, readableHistory: false }, { listHistory: false, deskCopy: true }])('warns when the desk holds the only readable body: %s', patch => {
@@ -2655,7 +2738,7 @@ it.each([{ readableHistory: false }, { deskCopy: true }, { listHistory: false, r
   expect(remove.querySelector('[data-menu-hint]')?.textContent).toBe('This is the only copy.')
 })
 
-it('keeps the agent-copy tooltip for an unlisted agent with readable history', () => {
+it('says the agent keeps its copy for an unlisted agent with readable history', () => {
   const owner = runtimeId('agent')
   const row = summary({ id: 'unlisted-copy', runtime: owner, title: 'Unlisted copy' })
   const runtime = { id: owner, presentation: { name: 'Agent' }, capabilities: { listHistory: false, readableHistory: true } } as unknown as RuntimeInfo
@@ -2663,8 +2746,8 @@ it('keeps the agent-copy tooltip for an unlisted agent with readable history', (
   const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
   act(() => root.render(<StoreProvider store={store}><SessionTree now={3} /></StoreProvider>))
   act(() => container.querySelector<HTMLButtonElement>('button[aria-label="Actions for Unlisted copy"]')!.click())
-  const remove = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(entry => entry.textContent === 'Remove from HarnessDesk')!
-  expect(remove.title).toBe('Agent keeps its own copy')
+  const remove = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(entry => entry.querySelector('[data-menu-label]')?.textContent === 'Remove from HarnessDesk')!
+  expect(remove.querySelector('[data-menu-hint]')?.textContent).toBe('Leaves the sidebar; Agent keeps its own copy')
 })
 
 it('the project keeps one-click New session and its keyboard context menu', async () => {
@@ -3443,4 +3526,28 @@ it('lists switched native sessions once under the original title and current age
   expect(entries[0]?.getAttribute('data-session-key')).toBe(sessionKey(first.runtime, first.sessionId))
   expect(entries[0]?.textContent).toContain('Original question')
   expect(entries[0]?.querySelector('[aria-label="last"]')).not.toBeNull()
+})
+
+it('says how long ago a conversation was last active on its row\'s hover, with no visible column (blind test round 23)', () => {
+  const owner = runtimeId('agent')
+  const hour = 60 * 60 * 1000
+  const row: SessionSummary = { runtime: owner, id: sessionId('dated'), title: 'Dated task', cwd: '/repo', createdAt: 0, updatedAt: 10 * hour, status: { type: 'notLoaded' } }
+  const runtime = { id: owner, presentation: { name: 'Agent' }, capabilities: { listHistory: true } } as unknown as RuntimeInfo
+  const snapshot = { ...emptySnapshot(), history: [row], runtimes: [runtime] }
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
+  act(() => root.render(<StoreProvider store={store}><SessionTree now={13 * hour} /></StoreProvider>))
+  const button = container.querySelector<HTMLButtonElement>('[data-region="session-row"] [data-left-row] button')!
+  expect(button.title.split(' · ')).toContain('3h ago')
+  expect(button.textContent).not.toContain('3h ago')
+})
+
+// Blind test round 25 (G9): two conversations started side by side were both
+// named "Sleep 20 seconds test" by their agent and could not be told apart.
+// The later one is numbered in the list; the first keeps its name.
+it('numbers a later conversation whose name repeats a sibling’s in the same project', () => {
+  const first = summary({ id: 'session-a', title: 'session-sleep test', createdAt: 10, updatedAt: 30 })
+  const second = summary({ id: 'session-b', title: 'session-sleep test', createdAt: 20, updatedAt: 40 })
+  const other = summary({ id: 'session-c', title: 'session-other', createdAt: 5, updatedAt: 5 })
+  const { container: tree } = treeWith([], [first, second, other])
+  expect(rowTitles(tree)).toEqual(['session-sleep test (2)', 'session-sleep test', 'session-other'])
 })

@@ -941,7 +941,8 @@ the wording changes.
 **The start asks once rather than refusing.** When a person starts a run — New
 Team or Run again — and a reviewer's provider, or the provider of the work it
 must be independent of, cannot be read, the dry run says so and asks once per
-role: "Treat reviewer as independent of fixer?" Nothing starts until that is
+role, and names the other ways out (sign the agent in, or choose a different
+agent for the role). Nothing starts until that is
 answered (the question is an error on the dry run, with **Treat as
 independent** beside it). Answering it re-runs the dry run with the role
 confirmed, and the token carries the answer to the run, which records it

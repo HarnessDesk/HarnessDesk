@@ -166,6 +166,28 @@ public func screenAppCatalog(running: [CatalogApp], installed: [CatalogApp], nev
     }
     return result
 }
+/// AppKit's own names for an app's Open and Save panels, as Accessibility reports a window's identifier.
+public func screenFilePanel(identifier: String?) -> Bool { identifier == "open-panel" || identifier == "save-panel" }
+/// When an app's Open or Save panel may be the window a phone is shown. The desk never puts one in front of a phone
+/// on its own account: opening an app steps past it (`opened`), and it is not in the list a phone picks from
+/// (`picked`). One the person opens during a session, from the phone's own keys, is theirs to see and choose a file
+/// in: the stream follows it as it follows any other window of the app (`followed`).
+public enum ScreenPanelMoment { case opened, picked, followed }
+public func screenShowsFilePanel(_ moment: ScreenPanelMoment) -> Bool { moment == .followed }
+/// Where a Mac app's File menu sits in its menu bar: after the Apple menu and the app's own.
+public let screenFileMenuIndex = 2
+/// One item of a menu, as far as choosing the New command needs it.
+public struct ScreenMenuItem: Equatable {
+    public let key: String?; public let modifiers: Int?; public let enabled: Bool
+    public init(key: String?, modifiers: Int?, enabled: Bool) { self.key = key; self.modifiers = modifiers; self.enabled = enabled }
+}
+/// The File menu's New command: the item whose key equivalent is ⌘N with no other modifier (Accessibility reports
+/// that as modifiers 0), whatever language its name is in. Nil when the menu has none or it is disabled. A name is
+/// never read: "one word" told New from New Window only in languages written with spaces.
+public func screenNewCommand(in items: [ScreenMenuItem]) -> Int? {
+    guard let index = items.firstIndex(where: { $0.key?.uppercased() == "N" && $0.modifiers == 0 }), items[index].enabled else { return nil }
+    return index
+}
 extension AppPolicy {
     /// The policy's blocked entries. The agent tiers (view-only, click-only) do
     /// not apply to the person on the phone.

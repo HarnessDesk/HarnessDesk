@@ -17,7 +17,8 @@ export const LeftColumnLayout = createContext<'standard' | 'stacked'>('standard'
 
 export type LeftColumnTrail =
   | { readonly kind: 'count'; readonly value: number; readonly label: string }
-  | { readonly kind: 'mark'; readonly icon: ReactNode; readonly label: string; readonly prefix?: ReactNode }
+  /** `title` says on hover what the mark means and what to do about it; absent, the hover is the label. */
+  | { readonly kind: 'mark'; readonly icon: ReactNode; readonly label: string; readonly title?: string; readonly prefix?: ReactNode }
 export interface LeftColumnAction {
   readonly label: string
   readonly onClick: (event: MouseEvent<HTMLButtonElement>) => void
@@ -60,6 +61,20 @@ export interface LeftColumnRowProps {
   readonly onContextMenu?: (event: MouseEvent<HTMLDivElement>) => void
   readonly buttonProps?: Pick<ComponentProps<'button'>, 'aria-label' | 'aria-describedby' | 'onKeyDown' | 'onDragOver' | 'onDrop'>
 }
+/**
+ * The row's own hover, with what its state mark means. Pointing at a row
+ * swaps the mark for the row's ⋯ button, so the mark's own title could never
+ * be read with the pointer: the orange and blue dots had no legend anywhere
+ * (blind test round 19, G9). The row's hover now ends with the mark's.
+ */
+const rowTitle = (props: LeftColumnRowProps): string => {
+  const own = props.title ?? props.label
+  const mark = props.trailing?.kind === 'mark' ? props.trailing.title ?? props.trailing.label : null
+  if (!mark || mark === own) return own
+  // A mark that already names its row ("checkout.ts: modified") says all of it: the name is not said twice.
+  return mark.startsWith(`${own}:`) || mark.startsWith(`${own} `) ? mark : `${own}\n${mark}`
+}
+
 export const LeftColumnRow = forwardRef<HTMLButtonElement, LeftColumnRowProps>((props, ref) => {
   // The button is named by the label alone; the badge is what the row says besides, so it describes the row.
   const badgeId = useId()
@@ -72,7 +87,7 @@ export const LeftColumnRow = forwardRef<HTMLButtonElement, LeftColumnRowProps>((
         {props.badge != null && <span id={badgeId} data-left-badge className={styles.badge}>{props.badge}</span>}
       </> : undefined}
       icon={props.tree ? props.tree.expanded === undefined ? <span aria-hidden="true" /> : <DisclosureChevron open={props.tree.expanded} size="xs" /> : props.expanded === undefined ? props.icon ?? <span aria-hidden="true" /> : undefined} isActive={props.selected}
-      title={props.title ?? props.label} disabled={props.disabled}
+      title={rowTitle(props)} disabled={props.disabled}
       aria-pressed={props.multiSelected === undefined ? undefined : props.multiSelected}
       aria-current={props.selected ? 'page' : undefined} aria-expanded={props.disclosure?.open ?? (props.tree ? props.tree.expanded : props.expanded)}
       aria-label={props.label} aria-describedby={props.badge != null ? badgeId : undefined} onClick={props.onClick} onDoubleClick={props.onDoubleClick} {...props.buttonProps} />
@@ -84,7 +99,7 @@ export const LeftColumnRow = forwardRef<HTMLButtonElement, LeftColumnRowProps>((
         props.disclosure?.onToggle()
       }}><DisclosureChevron open={props.disclosure.open} size="xs" /></Button>}
     <span data-left-trailing className={styles.trailing}>
-      {props.trailing && <span data-left-mark className={styles.mark} role="img" aria-label={props.trailing.label} title={props.trailing.label}>
+      {props.trailing && <span data-left-mark className={styles.mark} role="img" aria-label={props.trailing.label} title={props.trailing.kind === 'mark' ? props.trailing.title ?? props.trailing.label : props.trailing.label}>
         {props.trailing.kind === 'count' ? <Text role="meta" numeric>{props.trailing.value}</Text> : props.trailing.icon}
       </span>}
       {props.menu ? <Popover icons={props.menu.icons} title={props.menu.label} label={<CaretIcon size={16} />} panelWidth="wide" drop="down" align="right"
@@ -190,7 +205,7 @@ export const LeftColumnSeat = ({ above, menu, notifications, settingsOpen, onSet
 }) => <>{above && <div data-left-seat-above><NoticeHost inset>{above}</NoticeHost></div>}<Bar inset="rail" size="lg" rule="top" paintedRule><div data-left-seat className={styles.seat}>
   <div className={styles.seatMenu}>{menu}</div>
   <div className={`${styles.topActions} hd-no-drag`}>{notifications}</div>
-  <Button variant="ghost" size="pattern" className={styles.topButton} aria-label="Settings" title="Settings"
+  <Button variant="ghost" size="pattern" className={styles.topButton} aria-label="Settings" title="Settings (⌘,)"
     aria-pressed={settingsOpen} onClick={onSettings}><SettingsIcon size={16} /></Button>
 </div></Bar></>
 export const LeftColumn = ({ top, head, body, footer, active = true }: {

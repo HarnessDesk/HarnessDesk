@@ -4,7 +4,7 @@ import {
   WORKSPACE_TEXT_LIMIT_BYTES,
 } from '@harnessdesk/protocol'
 
-import { readProjectCommands, saveProjectCommands } from '../project-commands.js'
+import { detectMissingInstall, detectSetupCommand, detectRunCommand, readProjectCommands, saveProjectCommands } from '../project-commands.js'
 import { readProjectRepositories, saveProjectRepositories } from '../project-repositories.js'
 import { within, type Within } from '../seat-reads.js'
 import { isShellProjectIdentity } from '../shell-project.js'
@@ -120,12 +120,21 @@ export const workspaceMethods = {
 
   'workspace/commands/read': async (ctx, params) => {
     const project = await ctx.workspaces.realPath(await ctx.workspaces.confineProjectRoot(params.root))
-    return readProjectCommands(ctx.state, project)
+    const saved = readProjectCommands(ctx.state, project)
+    // Confinement above admitted this checkout itself, not only its project:
+    // whether it is installed is a fact of the checkout the command runs in.
+    const installFirst = await detectMissingInstall(await ctx.workspaces.realPath(params.root))
+    return {
+      ...saved,
+      ...(saved.setup ? {} : { suggestedSetup: await detectSetupCommand(project) }),
+      ...(saved.run ? {} : { suggestedRun: await detectRunCommand(project) }),
+      ...(installFirst ? { installFirst } : {}),
+    }
   },
 
   'workspace/commands/set': async (ctx, params) => {
     const project = await ctx.workspaces.realPath(await ctx.workspaces.confineProjectRoot(params.root))
-    return saveProjectCommands(ctx.state, project, { run: params.run, ...(params.setup !== undefined ? { setup: params.setup } : {}) })
+    return saveProjectCommands(ctx.state, project, { ...(params.run !== undefined ? { run: params.run } : {}), ...(params.setup !== undefined ? { setup: params.setup } : {}) })
   },
 
   'workspace/repositories/read': async (ctx, params) => {
@@ -181,7 +190,7 @@ export const workspaceMethods = {
 
   'workspace/pick': async (ctx) => {
     if (!ctx.options.pickDirectory) {
-      throw new Error('A native directory picker is not available in this build.')
+      throw Object.assign(new Error('A native directory picker is not available in this build.'), { wireCode: 'noFolderDialog' })
     }
     const picked = await ctx.options.pickDirectory()
     return picked ? ctx.workspaces.open(picked) : null

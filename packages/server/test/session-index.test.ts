@@ -507,6 +507,24 @@ test('opening and completing a session publish unread facts without changing act
   } finally { index.close() }
 })
 
+test('a turn that ran here is kept beside the row, moves forward only, and skips removed rows', () => {
+  const index = new SessionIndex(':memory:')
+  try {
+    index.upsert(row('one', 10))
+    assert.equal(index.lastRanAt(runtime, idOf('one')), undefined)
+    index.ranUntil(runtime, idOf('one'), 50)
+    assert.equal(index.lastRanAt(runtime, idOf('one')), 50)
+    assert.equal(index.get(runtime, idOf('one'))?.updatedAt, 10, 'the runtime\'s own time is left alone')
+    index.ranUntil(runtime, idOf('one'), 30)
+    assert.equal(index.lastRanAt(runtime, idOf('one')), 50, 'an earlier time never moves it back')
+    index.ranUntil(runtime, idOf('missing'), 70)
+    assert.equal(index.lastRanAt(runtime, idOf('missing')), undefined)
+    index.remove(runtime, idOf('one'))
+    index.ranUntil(runtime, idOf('one'), 90)
+    assert.equal(index.lastRanAt(runtime, idOf('one')), 50)
+  } finally { index.close() }
+})
+
 test('pin migration accepts the window\'s NUL-separated legacy keys as well as runtime:id', () => {
   const index = new SessionIndex(':memory:')
   try {

@@ -1,7 +1,7 @@
 import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdirSync, readdirSync } from 'node:fs'
-import { readFile, rename, rmdir, writeFile } from 'node:fs/promises'
+import { readFile, rename, rm, rmdir, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ComputerEngine, ScreenStreams, type ComputerControl as ComputerLease, type ComputerHelperTransport, type ScreenStream } from '@harnessdesk/cordis-host'
@@ -42,6 +42,7 @@ class FakeLink implements PhoneScreenLink {
   connection(device: string) { return this.connections.get(device) ?? null }
   publish(event: ScreenEvent): void { this.events.push(event) }
   onDevicesChanged(listener: () => void) { this.listeners.add(listener); return () => { this.listeners.delete(listener) } }
+  paired(): number { return this.phones.size }
   changed(): void { for (const listener of this.listeners) listener() }
   ended() { return this.events.filter((event): event is Extract<ScreenEvent, { kind: 'ended' }> => event.kind === 'ended') }
 }
@@ -52,6 +53,9 @@ interface RigOptions {
   readonly permissions?: { accessibility: boolean; screenRecording: boolean }
   readonly streams?: ScreenStreams
   readonly dir?: string
+  readonly indicatorWindows?: () => readonly number[]
+  /** False: the phone has no connection when the rig is built. */
+  readonly connected?: boolean
 }
 
 async function rig(t: TestContext, options: RigOptions = {}) {
@@ -76,10 +80,11 @@ async function rig(t: TestContext, options: RigOptions = {}) {
     stateDir: dir, streams, logger, now: () => clock.now, timers: false,
     lease: { holder: () => engine.holder(), claimExternal: (control, lost) => engine.claimExternal(control, lost), releaseExternal: id => engine.releaseExternal(id), permissions: () => engine.permissions() },
     takeOver: async id => { takeOvers.push(id); engine.stopOwner(id) },
+    ...(options.indicatorWindows ? { indicatorWindows: options.indicatorWindows } : {}),
   })
   const link = new FakeLink()
   link.phones.set(PHONE, { id: PHONE, name: 'Jane’s iPhone', tiers: ['read', 'screen'] })
-  link.connections.set(PHONE, { route: 'nearby', pressure: 0 })
+  if (options.connected !== false) link.connections.set(PHONE, { route: 'nearby', pressure: 0 })
   const detach = screen.attach(link)
   if (options.enabled !== false) await screen.setEnabled(true)
   t.after(async () => { await screen.dispose(); engine.dispose() })
@@ -123,6 +128,30 @@ test('off, the state answers without asking macOS: the grants wait for the switc
   await r.screen.setEnabled(true)
   assert.deepEqual((await r.screen.state()).permissions, { screenRecording: true, accessibility: true })
   assert.ok(r.asked.includes('permissions'))
+})
+
+test('reads of the grants at the same moment ask macOS once, and a later read asks again', async t => {
+  let calls = 0
+  let gate: Promise<void> = Promise.resolve()
+  const screen = new PhoneScreen({
+    stateDir: tempDir('hd-phone-screen-'), logger: new Logger('test', { console: false }), now: () => 0, timers: false,
+    streams: { supported: () => true, once: async () => ({}), open: () => { throw new Error('not in this test') } } as never,
+    lease: { holder: () => null, claimExternal: () => { throw new Error('not in this test') }, releaseExternal: () => {},
+      permissions: async () => { calls++; await gate; return { accessibility: true, screenRecording: false } } } as never,
+    takeOver: async () => {},
+  })
+  t.after(() => screen.dispose())
+  await screen.setEnabled(true)
+  let release!: () => void
+  gate = new Promise(resolve => { release = resolve })
+  const before = calls
+  const reads = [screen.state(), screen.state(), screen.state()]
+  await new Promise(resolve => setTimeout(resolve, 10))
+  release()
+  for (const state of await Promise.all(reads)) assert.equal(state.reason, 'permissions')
+  assert.equal(calls, before + 1)
+  await screen.state()
+  assert.equal(calls, before + 2)
 })
 
 test('below macOS 14 and without both grants, the state says why and every call is refused', async t => {
@@ -291,6 +320,33 @@ test('the bitrate halves after a two-second stall down to the floor, and rises b
   r.link.connections.set(PHONE, { route: 'account', pressure: 0 })
   r.screen.tick()
   assert.equal(r.screen.flow()!.bitrate, SCREEN_FLOW.relayCeiling)
+  // The frame rate follows the route too: a phone's own pace on the local network, half of it through the relay.
+  const rate = async () => (await r.helper().request('inspect')).rate as { fps: number; bitrate: number }
+  assert.deepEqual(await rate(), { fps: SCREEN_FLOW.relayFps, bitrate: SCREEN_FLOW.relayCeiling })
+  r.link.connections.set(PHONE, { route: 'nearby', pressure: 0 })
+  r.screen.tick()
+  assert.equal((await rate()).fps, SCREEN_FLOW.nearbyFps)
+  // A phone with no connection is not known to be on the local network: the rate does not stay at the local one.
+  r.link.connections.delete(PHONE)
+  r.screen.tick()
+  assert.equal((await rate()).fps, SCREEN_FLOW.relayFps)
+  assert.equal(SCREEN_FLOW.nearbyFps, 60)
+  assert.equal(SCREEN_FLOW.relayFps, 30)
+})
+
+test('a session starts at the local frame rate only when the phone is known to be on the local network', async t => {
+  const fps = async (r: Awaited<ReturnType<typeof rig>>) => ((await r.helper().request('inspect')).rate as { fps: number }).fps
+  const nearby = await rig(t, { config: { frameMs: 1000 } })
+  await nearby.start()
+  assert.equal(await fps(nearby), SCREEN_FLOW.nearbyFps)
+  const relay = await rig(t, { config: { frameMs: 1000 } })
+  relay.link.connections.set(PHONE, { route: 'account', pressure: 0 })
+  await relay.start()
+  assert.equal(await fps(relay), SCREEN_FLOW.relayFps)
+  // The route is not known yet (the phone's connection is between two): the relay's rate, never the local one.
+  const unknown = await rig(t, { config: { frameMs: 1000 }, connected: false })
+  await unknown.start()
+  assert.equal(await fps(unknown), SCREEN_FLOW.relayFps)
 })
 
 test('a frame the link cannot send, or one over a megabyte, is dropped for a keyframe and never stops the session', async t => {
@@ -388,10 +444,68 @@ for (const [what, reason, end] of endings) {
     assert.equal((await r.screen.state()).session, null)
     assert.equal(r.engine.holder(), null)
     await until(async () => (await r.lines('restores.ndjson')).length >= 1, 5000, 'the restore')
-    await assert.rejects(async () => r.screen.stats({ device: ref(), stream: started.stream, seq: 1 }), (error: { wireCode?: string }) => error.wireCode === (reason === 'turnedOff' ? 'screenOff' : 'noStream'))
+    await assert.rejects(async () => r.screen.stats({ device: ref(), stream: started.stream, seq: 1 }), (error: { wireCode?: string }) => error.wireCode === (reason === 'turnedOff' || what === 'the phone unpaired' ? 'screenOff' : 'noStream'))
     if (reason === 'stoppedAtDesk' && what.includes('lock')) assert.equal((await r.screen.state()).reason, 'locked')
   })
 }
+
+test('removing the last paired phone turns the switch off; removing one of two, or a desk with none, leaves it', async t => {
+  const r = await rig(t)
+  r.link.phones.set('phone-2', { id: 'phone-2', name: 'Phone B', tiers: ['read'] })
+  r.link.changed()
+  r.link.phones.delete('phone-2')
+  r.link.changed()
+  assert.equal((await r.screen.state()).enabled, true, 'one phone is still paired')
+  assert.equal((await r.screen.state()).offWithLastPhone, undefined)
+  r.link.phones.delete(PHONE)
+  r.link.changed()
+  const off = await r.screen.state()
+  assert.equal(off.enabled, false, 'off at once')
+  assert.equal(off.offWithLastPhone, true, 'and the desk can say why')
+  await until(async () => JSON.parse(await readFile(join(r.dir, 'phone-screen.json'), 'utf8')).enabled === false, 5000, 'the file off')
+  assert.equal((await r.screen.state()).offWithLastPhone, true, 'still why, once written')
+  // Turned on again with no phone paired, it stays on until a phone comes and goes.
+  await r.screen.setEnabled(true)
+  r.link.changed()
+  assert.equal((await r.screen.state()).enabled, true)
+  assert.equal((await r.screen.state()).offWithLastPhone, undefined, 'the person set it since')
+})
+
+test('the reason the switch went off with the last phone is dropped once a phone pairs, or the person turns it off', async t => {
+  const r = await rig(t)
+  r.link.phones.delete(PHONE)
+  r.link.changed()
+  assert.equal((await r.screen.state()).offWithLastPhone, true)
+  r.link.phones.set('phone-2', { id: 'phone-2', name: 'Phone B', tiers: ['read'] })
+  r.link.changed()
+  assert.equal((await r.screen.state()).offWithLastPhone, undefined, 'a newly paired phone')
+  r.link.phones.delete('phone-2')
+  r.link.changed()
+  assert.equal((await r.screen.state()).offWithLastPhone, undefined, 'the switch was already off, so this removal turned nothing off')
+  await r.screen.setEnabled(false)
+  assert.equal((await r.screen.state()).offWithLastPhone, undefined)
+})
+
+test('a turn-off for the last phone that cannot be written reads as off at once, and is written once the file can be', async t => {
+  const r = await rig(t, { config: { frameMs: 1000 } })
+  const started = await r.start()
+  // The file cannot be replaced while its path is a folder.
+  const file = join(r.dir, 'phone-screen.json')
+  await rm(file)
+  mkdirSync(file)
+  r.link.phones.delete(PHONE)
+  r.link.changed()
+  const off = await r.screen.state()
+  assert.equal(off.enabled, false, 'off from the moment the last phone went')
+  await assert.rejects(r.start(), code('screenOff'))
+  await until(() => r.link.ended().length === 1, 5000, 'the end')
+  assert.equal(r.link.ended()[0]!.stream, started.stream)
+  await until(async () => (await readFile(r.logFile, 'utf8').catch(() => '')).includes('phone screen switch not yet written off'), 5000, 'the failed write')
+  await rmdir(file)
+  // The next read tries again.
+  assert.equal((await r.screen.state()).enabled, false)
+  await until(async () => { try { return JSON.parse(await readFile(file, 'utf8')).enabled === false } catch { return false } }, 5000, 'the file off')
+})
 
 test('Mobile turning off ends the session as turnedOff, though no phone can hear it', async t => {
   const r = await rig(t, { config: { frameMs: 1000 } })
@@ -550,6 +664,53 @@ test('the stream follows the app’s key window, returns to the previous one, an
   assert.deepEqual((await r.lines('restores.ndjson'))[0].fits.map((fit: { window: number }) => fit.window).sort(), [11, 21], 'every fitted window goes back')
 })
 
+// Blind review, round 28: the apps list had no pictures to draw, so every app was a letter tile.
+test('icons: the apps a phone names get their icons, never a never-allowed app, and nothing the phone did not ask for', async t => {
+  const r = await rig(t)
+  const asked = ['com.apple.calculator', 'com.apple.TextEdit', 'com.example.NoIcon', 'com.1password.1password', 'app.harnessdesk.desktop', 'com.apple.calculator']
+  const { icons } = await r.screen.icons({ device: ref(), bundleIds: asked })
+  assert.deepEqual(Object.keys(icons).sort(), ['com.apple.TextEdit', 'com.apple.calculator'])
+  assert.equal(icons['com.apple.calculator'], 'iVBORw0KGgo=')
+  assert.deepEqual((await r.lines('icons.ndjson')).map(o => o.bundleIds), [['com.apple.calculator', 'com.apple.TextEdit', 'com.example.NoIcon']], 'the helper is asked once, for allowed apps, each once')
+  // Only never-allowed apps asked for: the helper is not asked at all.
+  assert.deepEqual(await r.screen.icons({ device: ref(), bundleIds: ['com.1password.1password'] }), { icons: {} })
+  assert.equal((await r.lines('ops.ndjson')).filter(o => o.op === 'icons').length, 1)
+  await assert.rejects(r.screen.icons({ device: ref(OTHER), bundleIds: ['com.apple.calculator'] }), code('screenOff'))
+})
+
+test('icons are kept by app and stamp: a read within a minute asks nothing, a later one draws only what changed, and a phone is held to 30 calls a minute', async t => {
+  const r = await rig(t)
+  const ids = ['com.apple.calculator', 'com.apple.TextEdit']
+  const first = await r.screen.icons({ device: ref(), bundleIds: ids })
+  assert.deepEqual(await r.screen.icons({ device: ref(), bundleIds: ids }), first)
+  assert.equal((await r.lines('icons.ndjson')).length, 1, 'the second read is answered from what is kept')
+  // A minute on the helper is told the stamps held; both apps are the same on disk, so nothing is drawn again.
+  r.clock.now += 61_000
+  assert.deepEqual(await r.screen.icons({ device: ref(), bundleIds: ids }), first)
+  assert.deepEqual((await r.lines('icons.ndjson')).at(-1), { bundleIds: ids, have: { 'com.apple.calculator': 7, 'com.apple.TextEdit': 7 } })
+  // The bound: 30 calls a minute for one phone, counted whether or not the helper was asked.
+  r.clock.now += 61_000
+  for (let call = 0; call < 30; call++) await r.screen.icons({ device: ref(), bundleIds: ['com.apple.calculator'] })
+  await assert.rejects(r.screen.icons({ device: ref(), bundleIds: ['com.apple.calculator'] }), (error: Error & { wireCode?: string }) => error.wireCode === 'badInput' && /Too many icon requests/.test(error.message))
+  r.clock.now += 61_000
+  assert.deepEqual(Object.keys((await r.screen.icons({ device: ref(), bundleIds: ['com.apple.calculator'] })).icons), ['com.apple.calculator'])
+})
+
+test('the window list is read from the helper once a second however often a phone asks', async t => {
+  const r = await rig(t)
+  const reads = async () => (await r.lines('ops.ndjson')).filter(o => o.op === 'windows').length
+  const before = await reads()
+  const first = await r.screen.windows({ device: ref() })
+  assert.deepEqual(await r.screen.windows({ device: ref() }), first)
+  assert.equal(await reads(), before + 1)
+  // A read that wants icons is not answered from one that carried none.
+  assert.ok((await r.screen.windows({ device: ref(), icons: true })).icons)
+  assert.equal(await reads(), before + 2)
+  r.clock.now += 1_001
+  await r.screen.windows({ device: ref() })
+  assert.equal(await reads(), before + 3)
+})
+
 test('open: a link in the default browser, an app, and every refusal', async t => {
   const r = await rig(t, { config: { frameMs: 1000 } })
   const link = await r.start({ open: { url: 'https://accounts.example.com/sign-in?next=%2F' } })
@@ -559,6 +720,9 @@ test('open: a link in the default browser, an app, and every refusal', async t =
   await r.screen.stop({ device: ref(), stream: link.stream })
   await assert.rejects(r.start({ open: { bundleId: 'com.example.Missing' } }), code('appNotFound'))
   await assert.rejects(r.start({ open: { bundleId: 'com.example.NoWindow' } }), code('noWindow'))
+  // An app whose only window is its Open or Save panel: refused in the host's own sentence, which an older phone shows.
+  await assert.rejects(r.start({ open: { bundleId: 'com.example.FilePanel' } }), (error: Error & { wireCode?: string }) =>
+    error.wireCode === 'fileChoice' && error.message === 'That app is waiting for a file to be chosen on this computer. Choose one there, or open another app.')
   const asked = (await r.lines('ops.ndjson')).filter(o => o.op === 'start').length
   await assert.rejects(r.start({ open: { bundleId: 'com.apple.keychainaccess' } }), code('appNotAllowed'))
   await assert.rejects(r.start({ open: { bundleId: 'app.harnessdesk.desktop', url: 'https://example.com' } }), code('appNotAllowed'))
@@ -592,6 +756,90 @@ test('typed text reaches the helper as text input and is never written to the lo
   assert.equal(log.includes(secret), false)
   assert.equal(log.includes('correct horse'), false)
   assert.equal(JSON.stringify(r.link.events).includes('correct horse'), false)
+})
+
+test('input where another app is in front is refused as covered, in the host’s words, and the session goes on', async t => {
+  const r = await rig(t, { config: { frameMs: 1000 } })
+  const started = await r.start()
+  const tap = (x: number, y: number) => ({ k: 'click' as const, x, y, button: 'left' as const, count: 1 as const })
+  await assert.rejects(
+    r.screen.input({ device: ref(), stream: started.stream, events: [tap(0.5, 0.5), tap(0.9, 0.1), { k: 'text', text: 'never sent' }] }),
+    (error: Error & { wireCode?: string }) => error.wireCode === 'covered' && error.message === 'Something else is in front of that on this computer.',
+  )
+  // What came before the refused point went in; nothing after it did.
+  assert.deepEqual(((await r.helper().request('inspect')).inputs as { k: string; x?: number }[]).map(e => [e.k, e.x]), [['click', 0.5]])
+  assert.equal(r.link.ended().length, 0)
+  assert.equal((await r.screen.state()).session?.device, PHONE)
+  await r.screen.input({ device: ref(), stream: started.stream, events: [tap(0.2, 0.8)] })
+  assert.equal(((await r.helper().request('inspect')).inputs as unknown[]).length, 2)
+})
+
+test('what has the keyboard is told to the phone as a flag and a place, and nothing else of it', async t => {
+  const r = await rig(t, { config: { frameMs: 1000 } })
+  const started = await r.start()
+  const focus = () => r.link.events.filter((event): event is Extract<ScreenEvent, { kind: 'focus' }> => event.kind === 'focus')
+  await r.helper().request('simulate', { focus: { text: true, secure: true, rect: { x: 0.1, y: 0.8, width: 0.8, height: 0.07 }, value: 'never forwarded' } })
+  await until(() => focus().length === 1, 5000, 'the focus')
+  assert.deepEqual(focus()[0], { kind: 'focus', device: PHONE, stream: started.stream, text: true, secure: true, rect: { x: 0.1, y: 0.8, width: 0.8, height: 0.07 } })
+  // A place that is not on the picture is no place; a field that is not text carries neither.
+  await r.helper().request('simulate', { focus: { text: true, rect: { x: 0.5, y: 1.4, width: 0.2, height: 0.1 } } })
+  await r.helper().request('simulate', { focus: { text: false, secure: true, rect: { x: 0.1, y: 0.8, width: 0.8, height: 0.07 } } })
+  await r.helper().request('simulate', { focus: { text: 'yes' } })
+  await until(() => focus().length === 3, 5000, 'the later focus events')
+  assert.deepEqual(focus().slice(1), [
+    { kind: 'focus', device: PHONE, stream: started.stream, text: true, secure: false },
+    { kind: 'focus', device: PHONE, stream: started.stream, text: false },
+  ])
+  assert.equal(JSON.stringify(r.link.events).includes('never forwarded'), false)
+})
+
+test('a helper that died holding a button for the phone is followed by one that lets go of that button, and no other', async t => {
+  const r = await rig(t, { config: { frameMs: 1000 } })
+  const press = (phase: 'down' | 'up', button: 'left' | 'right' = 'left') => ({ k: 'pointer' as const, phase, x: 0.5, y: 0.5, button })
+  const crash = async () => { const before = r.link.ended().length; await r.helper().request('simulate', { crash: true }).catch(() => {}); await until(() => r.link.ended().length === before + 1, 5000, 'the end') }
+  const releases = () => r.lines('releases.ndjson')
+  // Nothing held: a dead helper is not followed by a mouse-up, which could cut a drag the person has going.
+  let started = await r.start()
+  await r.screen.input({ device: ref(), stream: started.stream, events: [{ k: 'click', x: 0.5, y: 0.5, button: 'left', count: 1 }, press('down'), press('up')] })
+  await crash()
+  await until(async () => (await r.lines('restores.ndjson')).length === 1, 5000, 'the restore')
+  assert.deepEqual(await releases(), [])
+  // The right button held when it died: that button is let go.
+  started = await r.start()
+  await r.screen.input({ device: ref(), stream: started.stream, events: [press('down', 'right')] })
+  await crash()
+  await until(async () => (await releases()).length === 1, 5000, 'the release')
+  assert.deepEqual(await releases(), [{ from: 'release', button: 'right' }])
+  // A press the helper refused (and let go of itself) is not held; a clean stop needs no release either.
+  started = await r.start()
+  await assert.rejects(r.screen.input({ device: ref(), stream: started.stream, events: [press('down'), { k: 'pointer', phase: 'move', x: 0.9, y: 0.1, button: 'left' }, { k: 'click', x: 0.9, y: 0.1, button: 'left', count: 1 }] }), code('covered'))
+  await crash()
+  started = await r.start()
+  await r.screen.input({ device: ref(), stream: started.stream, events: [press('down')] })
+  await r.screen.stop({ device: ref(), stream: started.stream })
+  assert.equal((await releases()).length, 1)
+})
+
+test('every input names the indicator’s windows, which are the only ones the helper looks through', async t => {
+  let windows: number[] = [41, 42]
+  const r = await rig(t, { config: { frameMs: 1000 }, indicatorWindows: () => windows })
+  const started = await r.start()
+  const tap = { k: 'click' as const, x: 0.5, y: 0.5, button: 'left' as const, count: 1 as const }
+  await r.screen.input({ device: ref(), stream: started.stream, events: [tap] })
+  assert.deepEqual((await r.helper().request('inspect')).lookThrough, [41, 42])
+  // The indicator was drawn again for a new display: the next input names the windows shown now.
+  windows = [43]
+  await r.screen.input({ device: ref(), stream: started.stream, events: [tap] })
+  assert.deepEqual((await r.helper().request('inspect')).lookThrough, [43])
+  // Anything that is not a window number is not passed on.
+  windows = [0, -1, 1.5, 44, Number.NaN, 2 ** 40]
+  await r.screen.input({ device: ref(), stream: started.stream, events: [tap] })
+  assert.deepEqual((await r.helper().request('inspect')).lookThrough, [44])
+  // A host with no shell names none.
+  const bare = await rig(t, { config: { frameMs: 1000 } })
+  const other = await bare.start()
+  await bare.screen.input({ device: ref(), stream: other.stream, events: [tap] })
+  assert.deepEqual((await bare.helper().request('inspect')).lookThrough, [])
 })
 
 test('viewport refits the window; a stale or foreign stream is noStream', async t => {
@@ -674,6 +922,47 @@ test('the real helper, synthetic desk: a lock ends the session at the desk and r
   assert.equal((await r.screen.state()).reason, 'locked')
   await until(async () => { try { await r.screen.windows({ device: ref() }); return true } catch { return false } }, 15_000, 'the lock to lift')
   assert.equal((await r.screen.state()).reason, undefined)
+})
+
+test('the real helper, synthetic desk: a covered point is refused, and a text field taking the keyboard is told with its place', { skip: skipReal, timeout: 60_000 }, async t => {
+  const r = await rig(t, { streams: synthetic() })
+  r.link.ack = (stream, seq) => r.screen.stats({ device: ref(), stream, seq })
+  const started = await r.start({ window: 1 })
+  const tap = (x: number, y: number) => ({ k: 'click' as const, x, y, button: 'left' as const, count: 1 as const })
+  const focus = () => r.link.events.filter((event): event is Extract<ScreenEvent, { kind: 'focus' }> => event.kind === 'focus')
+  // The synthetic desk's top right corner is another app's window.
+  await assert.rejects(r.screen.input({ device: ref(), stream: started.stream, events: [tap(0.9, 0.15)] }), code('covered'))
+  assert.equal(r.link.ended().length, 0)
+  // A press held when a later point is refused is let go, and the session takes input again.
+  await assert.rejects(r.screen.input({ device: ref(), stream: started.stream, events: [
+    { k: 'pointer', phase: 'down', x: 0.5, y: 0.5, button: 'left' }, { k: 'pointer', phase: 'up', x: 0.5, y: 0.5, button: 'left' }, tap(0.95, 0.12),
+  ] }), code('covered'))
+  await r.screen.input({ device: ref(), stream: started.stream, events: [tap(0.5, 0.83)] })
+  await until(() => focus().length === 1, 10_000, 'the text field taking the keyboard')
+  assert.deepEqual(focus()[0], { kind: 'focus', device: PHONE, stream: started.stream, text: true, secure: false, rect: { x: 0.1, y: 0.8, width: 0.8, height: 0.07 } })
+  await r.screen.input({ device: ref(), stream: started.stream, events: [tap(0.3, 0.4)] })
+  await until(() => focus().length === 2, 10_000, 'the text field giving the keyboard up')
+  assert.deepEqual(focus()[1], { kind: 'focus', device: PHONE, stream: started.stream, text: false })
+  await r.screen.stop({ device: ref(), stream: started.stream })
+})
+
+test('the real helper, synthetic desk: only the indicator the host names is looked through; the desk app’s own menu covers', { skip: skipReal, timeout: 60_000 }, async t => {
+  const tap = (x: number, y: number) => ({ k: 'click' as const, x, y, button: 'left' as const, count: 1 as const })
+  // The synthetic desk's indicator is window 9001 along the top, and its own menu window 9002 on the left.
+  const named = await rig(t, { streams: synthetic(), indicatorWindows: () => [9001] })
+  named.link.ack = (stream, seq) => named.screen.stats({ device: ref(), stream, seq })
+  let started = await named.start({ window: 1 })
+  await named.screen.input({ device: ref(), stream: started.stream, events: [tap(0.5, 0.05)] })
+  await assert.rejects(named.screen.input({ device: ref(), stream: started.stream, events: [tap(0.1, 0.35)] }), code('covered'))
+  await named.screen.stop({ device: ref(), stream: started.stream })
+  // Naming the menu too would look through it; naming nothing looks through nothing, the indicator included.
+  const bare = await rig(t, { streams: synthetic() })
+  bare.link.ack = (stream, seq) => bare.screen.stats({ device: ref(), stream, seq })
+  started = await bare.start({ window: 1 })
+  await assert.rejects(bare.screen.input({ device: ref(), stream: started.stream, events: [tap(0.5, 0.05)] }), code('covered'))
+  await assert.rejects(bare.screen.input({ device: ref(), stream: started.stream, events: [tap(0.1, 0.35)] }), code('covered'))
+  await bare.screen.input({ device: ref(), stream: started.stream, events: [tap(0.5, 0.5)] })
+  await bare.screen.stop({ device: ref(), stream: started.stream })
 })
 
 test('the real helper, synthetic desk: a window whose record cannot be saved is streamed where it is', { skip: skipReal, timeout: 60_000 }, async t => {

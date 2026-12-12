@@ -188,6 +188,10 @@ export const gitMethods = {
     patch: await gitActions.patch(await ctx.workspaces.confineGitRoot(params.root), params.sha),
   }),
 
+  'git/isAncestor': async (ctx, params) => ({
+    ancestor: await gitActions.isAncestor(await ctx.workspaces.confineGitRoot(params.root), params.ancestor, params.descendant),
+  }),
+
   'git/diffRange': async (ctx, params) => ({
     diff: await gitActions.diffRange(await ctx.workspaces.confineGitRoot(params.root), params.from, params.to),
   }),

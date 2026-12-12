@@ -5,7 +5,9 @@ import { runtimeId, type LedgerReport, type RuntimeId } from '@harnessdesk/proto
 import {
   alignGhost,
   axisTicks,
+  comparableReports,
   foldOther,
+  ledgerStillReading,
   niceCeiling,
   periodTotals,
   previousByRuntime,
@@ -652,4 +654,25 @@ it('withholds the previous-period percentage when the current window has an unkn
  const wide=stackDaily(report(4,Array.from({length:4},(_,back)=>({day:TODAY-back*DAY,runtime:CODEX,cost:1}))),NOON)
  const gap={...wide,days:wide.days.map((day,index)=>({...day,unknown:index===3}))}
  expect(previousPeriod(gap,2,2).change).toBeNull()
+})
+
+describe('ledgerStillReading', () => {
+  const report = (scannedAt: number | null) => ({ scannedAt }) as LedgerReport
+  it('is reading only while a scan runs and no scan behind the report has finished', () => {
+    expect(ledgerStillReading(report(null), { running: true })).toBe(true)
+    expect(ledgerStillReading(null, { running: true })).toBe(true)
+    // An earlier finished scan stays on screen while a later one tops it up.
+    expect(ledgerStillReading(report(1_000), { running: true })).toBe(false)
+    expect(ledgerStillReading(report(null), { running: false })).toBe(false)
+    expect(ledgerStillReading(report(null), null)).toBe(false)
+  })
+  it('shows a window a first scan has already read back past, while the older history is still read', () => {
+    const whole = { scannedAt: null, windowRead: true } as LedgerReport
+    expect(ledgerStillReading(whole, { running: true })).toBe(false)
+  })
+  it('never compares a whole window with a wider one that is still a sum so far', () => {
+    const base = (extra: Partial<LedgerReport>) => ({ totalTokens: 10, ...extra }) as LedgerReport
+    expect(comparableReports(base({ scannedAt: null, windowRead: true }), base({ scannedAt: null }), 'tokens')).toBe(false)
+    expect(comparableReports(base({ scannedAt: null, windowRead: true }), base({ scannedAt: null, windowRead: true }), 'tokens')).toBe(true)
+  })
 })

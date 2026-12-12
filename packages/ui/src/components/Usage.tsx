@@ -34,7 +34,14 @@ export type DashboardView = 'overview' | 'plans' | 'spend' | 'activity' | 'proje
 
 /** Start a read on first use. One promise per input shares pending reads on tab switches.
  * Only the current input may paint, even if a previous scope answers late. */
-function useDashboardRead<T>(enabled: boolean, read: () => Promise<T | null>) {
+/**
+ * One read, redone whenever `read` changes. `query` names what is asked,
+ * apart from when: a read redone for the same question (a first scan
+ * counting further, a refresh) keeps the last answer on screen until the new
+ * one lands, rather than blanking every figure between two partial totals.
+ * A different question (another range, grouping or account) starts blank.
+ */
+function useDashboardRead<T>(enabled: boolean, read: () => Promise<T | null>, query: string) {
   const request = useMemo(() => {
     let pending: Promise<T | null> | null = null
     return () => pending ??= read().then(value => {
@@ -45,18 +52,18 @@ function useDashboardRead<T>(enabled: boolean, read: () => Promise<T | null>) {
       throw error
     })
   }, [read])
-  const [result, setResult] = useState<{ request: typeof request; value: T | null; error: string | null } | null>(null)
+  const [result, setResult] = useState<{ request: typeof request; query: string; value: T | null; error: string | null } | null>(null)
   useEffect(() => {
     if (!enabled) return
     let current = true
     void request().then(value => {
-      if (current) setResult({ request, value, error: null })
+      if (current) setResult({ request, query, value, error: null })
     }, (error: unknown) => {
-      if (current) setResult({ request, value: null, error: error instanceof Error ? error.message : 'Recorded usage could not be read.' })
+      if (current) setResult({ request, query, value: null, error: error instanceof Error ? error.message : 'Recorded usage could not be read.' })
     })
     return () => { current = false }
-  }, [enabled, request])
-  return result?.request === request ? result : null
+  }, [enabled, request, query])
+  return result?.request === request || (result?.query === query && result.value !== null) ? result : null
 }
 
 /** Controlled retained Dashboard body. View and account scope belong to destination history. */
@@ -114,10 +121,12 @@ export const DashboardPage = ({ view, scope, onView, onScope, onSignIn, onOpenPl
   }, [active, store])
 
   const scanFinished = snapshot.scan?.finishedAt
+  // One tick for the window, held by the store: see `AppSnapshot.scanRefresh`.
+  const scanStep = snapshot.scan?.running ? snapshot.scanRefresh : -1
   const today = localMidnight(now)
   // A new scan, day or activation starts a fresh set of reports. The same
   // project or runtime query can be used by more than one Dashboard view.
-  const ledgerCache = useMemo(() => new Map<string, Promise<LedgerReport | null>>(), [store, scanFinished, today, revision, active])
+  const ledgerCache = useMemo(() => new Map<string, Promise<LedgerReport | null>>(), [store, scanFinished, scanStep, today, revision, active])
   const readLedger = useCallback((days: number, groupBy: LedgerQuery['groupBy']) => {
     const key = JSON.stringify([days, groupBy, scope])
     const saved = ledgerCache.get(key)
@@ -131,14 +140,14 @@ export const DashboardPage = ({ view, scope, onView, onScope, onSignIn, onOpenPl
   }, [store, scope, ledgerCache])
   const history = view === 'overview' || view === 'spend'
   const periodRead = useDashboardRead(active && history,
-    useCallback(() => readLedger(range, pivot), [readLedger, range, pivot]))
+    useCallback(() => readLedger(range, pivot), [readLedger, range, pivot]), JSON.stringify(['period', range, pivot, scope]))
   const ledger = periodRead?.value ?? null
   const wideLedger = useDashboardRead(active && history,
-    useCallback(() => readLedger(Math.min(365, range * 2), 'runtime'), [readLedger, range]))?.value ?? null
+    useCallback(() => readLedger(Math.min(365, range * 2), 'runtime'), [readLedger, range]), JSON.stringify(['wide', range, scope]))?.value ?? null
   const yearRead = useDashboardRead(active && view === 'activity',
-    useCallback(() => readLedger(365, 'runtime'), [readLedger]))
+    useCallback(() => readLedger(365, 'runtime'), [readLedger]), JSON.stringify(['year', scope]))
   const projectLedger = useDashboardRead(active && view === 'projects',
-    useCallback(() => readLedger(range, 'project'), [readLedger, range]))?.value
+    useCallback(() => readLedger(range, 'project'), [readLedger, range]), JSON.stringify(['projects', range, scope]))?.value
 
   const projectRoot = snapshot.workspace?.repo?.root ?? snapshot.workspace?.path ?? null
   // A range belongs to its project. Reset before its new read, rather than
@@ -150,7 +159,7 @@ export const DashboardPage = ({ view, scope, onView, onScope, onSignIn, onOpenPl
     if (!projectRoot) return null
     const to = Date.now()
     return store.readUsageInsight({ root: projectRoot, from: to - insightDays * 86_400_000, to, ...(scope ? { runtime: scope } : {}) })
-  }, [store, projectRoot, insightDays, scope, scanFinished, today, revision, active]))
+  }, [store, projectRoot, insightDays, scope, scanFinished, today, revision, active]), JSON.stringify(['insight', projectRoot, insightDays, scope]))
 
   const off = useMemo(() => new Set(snapshot.usageOff), [snapshot.usageOff])
   const tracked = useMemo(
@@ -223,10 +232,27 @@ export const DashboardPage = ({ view, scope, onView, onScope, onSignIn, onOpenPl
     } finally { setRefreshing(false) }
   }
 
-  const oldest = snapshot.usage.filter(report => !off.has(report.runtime) && (scope === null || report.runtime === scope)).reduce<number | null>(
-    (at, report) => (at === null ? report.fetchedAt : Math.min(at, report.fetchedAt)),
-    null,
-  )
+  /*
+   * When the page was read, from the same reading each card dates itself by.
+   * The header used to give only the oldest reading, unnamed, so a desk whose
+   * Codex card said "Read just now" was headed "Read 5d ago" because another
+   * agent's figures came from its own five-day-old cache (blind test round 9,
+   * G12). It now gives the newest reading, and names an older one with the
+   * same age its card shows.
+   */
+  const inScope = snapshot.usage.filter(report => !off.has(report.runtime) && (scope === null || report.runtime === scope))
+  const ageOf = (at: number): string | null =>
+    hostTime && formatAge(at, hostTime.lowerMs) === formatAge(at, hostTime.upperMs) ? formatAge(at, hostTime.lowerMs) : null
+  const newest = inScope.reduce<typeof inScope[number] | null>((best, report) => (best === null || report.fetchedAt > best.fetchedAt ? report : best), null)
+  const oldest = inScope.reduce<typeof inScope[number] | null>((best, report) => (best === null || report.fetchedAt < best.fetchedAt ? report : best), null)
+  const readNote = (() => {
+    if (!newest || !oldest) return null
+    const latest = ageOf(newest.fetchedAt)
+    if (latest === null) return 'Read time unverified'
+    const earliest = ageOf(oldest.fetchedAt)
+    if (earliest === latest) return `Read ${latest}`
+    return `Read ${latest} · ${nameOf(oldest.runtime)} ${earliest ?? 'read time unverified'}`
+  })()
 
   const scoped = scope === null ? null : (byId.get(scope) ?? null)
 
@@ -248,10 +274,11 @@ export const DashboardPage = ({ view, scope, onView, onScope, onSignIn, onOpenPl
   return <HostTimeProvider interval={hostTime}><Page width="wide">
     <PageOptions title="Dashboard" choices={[{ id: 'scope', label: 'Scope the dashboard to one runtime', mode: 'menu',
       value: scope ?? '', items: scopeItems, change: value => onScope(value ? value as RuntimeId : null) }]}
-      read={oldest === null ? null : hostTime && formatAge(oldest, hostTime.lowerMs) === formatAge(oldest, hostTime.upperMs) ? `Read ${formatAge(oldest, hostTime.lowerMs)}` : 'Read time unverified'}
+      read={readNote}
       action={{ label: refreshing ? 'Refreshing…' : 'Refresh', disabled: refreshing, run: () => void refresh() }} />
-    <DashboardBar view={view} attention={lowCount} changeView={onView} />
-    {blurb && <PageExplanation>{blurb}</PageExplanation>}
+    <DashboardBar view={view} attention={lowCount} changeView={onView}
+      pending={refreshing || !hostTime || reports.some(report => describeHostReport(report, hostTime).stale)} />
+    <PageExplanation>{blurb ? `${HISTORY_SCOPE} ${blurb}` : HISTORY_SCOPE}</PageExplanation>
           {view === 'overview' && (
             <OverviewView
               historyProblem={periodRead?.value === null ? unreadHistory : undefined}
@@ -373,3 +400,10 @@ export {
   stateOf,
   type Tone,
 } from './usage/shared'
+
+/**
+ * Said once, at the top of every view: the figures are each agent's own
+ * records on this Mac, so they include work done outside HarnessDesk — the
+ * reading a newcomer least expects from a desk's dashboard.
+ */
+const HISTORY_SCOPE = 'Figures count each agent’s whole history on this Mac, not only work done in HarnessDesk.'

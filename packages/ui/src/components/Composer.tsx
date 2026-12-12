@@ -49,6 +49,7 @@ import { SubagentStrip } from './SubagentFlow'
 import { HoldingMessagesChip, RoomMessagesHeld } from './RoomMessaging'
 import { ComposerNoticeStack } from '../design'
 import { mainNoticeHost } from '../state/workbench'
+import { draftIdOf } from '../state/snapshot'
 import { availableCommands, matchCommands, type CommandDefinition } from '../state/commands'
 import { contributionsHere, scopeHere } from '../lib/contributions'
 import { stepPromptHistory, type SentPrompt } from '../lib/composer-prompt-history'
@@ -305,9 +306,11 @@ const usePendingPlan = (key: ReturnType<typeof useSessionKey>, session: ReturnTy
     return { currentPlan, pendingPlanNote: planEditNote(currentPlan ?? [], planEdits[key] ?? []) }
   }, [key, session, planEdits])
 
+/** A send in flight; a draft's names the draft it was typed in. */
+type SendHold = { readonly draft: number | null }
 // Folder selection can replace the composer before its send has settled.
 // Every incarnation of the new-session draft shares one submission hold.
-const draftSubmissions = new WeakMap<ReturnType<typeof useStore>, object>()
+const draftSubmissions = new WeakMap<ReturnType<typeof useStore>, SendHold>()
 
 /** How long ⌘ is held alone before the corner shows what ⌘↵ would do. */
 const CHORD_PREVIEW_MS = 150
@@ -326,6 +329,9 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
   const sessionPresent = Boolean(session)
   const key = useSessionKey()
   const pane = usePane()
+  // The draft this composer's pane holds; a fresh one gets a new id.
+  const draftId = draftIdOf(snapshot, pane?.paneId.split(':')[0])
+  const draftStarting = key === null && snapshot.draftsStarting.has(draftId)
   const record = isRecordConversation(goals.values(), key)
   const focused = useIsFocusedPane()
   const mount = useMount()
@@ -403,7 +409,15 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
   /* Stop outlives the turn when sub-agents it started are still working: the
      host says so on the session's own status, and only Stop follows it —
      sending, queueing and the placeholder still read the turn as over. */
-  const stoppable = session ? isStoppable(session) : false
+  const turnStoppable = session ? isStoppable(session) : false
+  /* Background work the agent left running after its turn — a `sleep 60`, a
+     watcher — keeps the conversation's sidebar row spinning, so the composer
+     offers Stop for it too: a spinner with nothing to stop it read as a turn
+     that could not be ended. Only work the runtime says it can stop counts. */
+  const backgroundStoppable = useMemo(() => key && !turnStoppable
+    ? (snapshot.tasks.get(key) ?? []).filter((task) => task.state === 'running' && task.stoppable).map((task) => task.id)
+    : [], [key, turnStoppable, snapshot.tasks])
+  const stoppable = turnStoppable || backgroundStoppable.length > 0
   /* One stop at a time: from the press until the turn has actually stopped,
      Stop says it is stopping and takes no second press. And Stop appears in the
      exact place Send just was, so the second click of a double-click on Send
@@ -441,14 +455,18 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
     // turn ends, so the answer is not the end: Stopping lasts until the turn
     // is no longer stoppable (the effect above). A refusal ends it at once,
     // and a turn that ignores the cancel gets its Stop back for another try.
-    void store.interrupt(key).then(
+    // With no turn or sub-agent left, Stop ends the background work instead.
+    const ending = turnStoppable
+      ? store.interrupt(key)
+      : store.stopTasks(backgroundStoppable, key).then(() => true)
+    void ending.then(
       (accepted) => {
         if (accepted === false) settled(key, ticket)
         else window.setTimeout(() => settled(key, ticket), STOP_RETRY_MS)
       },
       () => settled(key, ticket),
     )
-  }, [key, settled, stopping, store])
+  }, [key, settled, stopping, store, turnStoppable, backgroundStoppable])
   /* ⌘ held on its own, past a beat, shows what ⌘↵ or ⌘-click would do: Send
      turns into "Add to this turn". The beat keeps ⌘C and ⌘V from flashing
      the corner; any other key, letting go, or leaving the box ends it. */
@@ -583,6 +601,9 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
     canType &&
     (Boolean(session) || ready) &&
     !awaitingConversation &&
+    // A draft whose first message is still making its conversation holds the
+    // next one: sent now, it would make a second conversation beside it.
+    !draftStarting &&
     (text.trim().length > 0 || attachments.length > 0 || handoff !== null || pendingPlanNote !== null)
   const root = workspace?.path ?? session?.cwd
 
@@ -965,12 +986,16 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
      message twice, and on a draft with a new worktree armed, cut two. The
      hold ends when the box is cleared: what is typed after that is a new
      message, and a steer on ⌘Enter behind a queued one must still go — in a
-     conversation that exists. A draft holds until its first send has made one. */
-  const sending = useRef<object | null>(null)
+     conversation that exists. A draft holds until its first send has made one
+     — that draft, not the next: "New session" while it is still starting
+     opens another draft, whose first message must go, not vanish. */
+  const sending = useRef<SendHold | null>(null)
   const submit = useCallback(
     async (mode: 'auto' | 'now' = 'auto') => {
-      if (sending.current || (key === null && draftSubmissions.has(store))) return
-      const mine = {}
+      const epoch = draftIdOf(store.getSnapshot(), pane?.paneId.split(':')[0])
+      const holds = (hold: SendHold | null | undefined): boolean => Boolean(hold) && (hold!.draft === null || hold!.draft === epoch)
+      if (holds(sending.current) || (key === null && holds(draftSubmissions.get(store)))) return
+      const mine: SendHold = { draft: key === null ? epoch : null }
       sending.current = mine
       if (key === null) draftSubmissions.set(store, mine)
       const release = (): void => {
@@ -986,7 +1011,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
         release()
       }
     },
-    [deliver, key, stopping, store],
+    [deliver, key, pane?.paneId, stopping, store],
   )
 
   /**
@@ -1227,6 +1252,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
     if (record) return RECORD_REASON
     if (switchingAgent) return 'Switching agent. You can keep typing.'
     if (awaitingConversation) return 'Opening the conversation — you can keep typing'
+    if (!sessionPresent && draftStarting) return 'Starting the session — you can keep typing'
     if (!sessionPresent) return 'Describe a task to start a session — / for commands, @ for files'
     if (busy && stopping) return 'Type the next message — it is sent once this turn has stopped'
     if (busy) {
@@ -1238,7 +1264,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
       return `Adds to the ${waiting} message${waiting === 1 ? '' : 's'} already waiting`
     }
     return 'Type a reply — / for commands, @ for files'
-  }, [record, busy, canSteer, awaitingConversation, switchingAgent, session, stopping, waiting])
+  }, [record, busy, canSteer, awaitingConversation, switchingAgent, session, stopping, waiting, draftStarting])
 
   // ⌘ held over a message the running turn can take: the corner previews it.
   const steering = chord && busy && canSteer && canSend && !stopping
@@ -1567,7 +1593,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
                 stop()
               }}
               aria-label={stopping ? 'Stopping' : 'Stop'}
-              title={stopping ? 'Stopping…' : busy ? 'Stop this turn (Esc)' : 'Stop the sub-agents still working (Esc)'}
+              title={stopping ? 'Stopping…' : busy ? 'Stop this turn (Esc)' : turnStoppable ? 'Stop the sub-agents still working (Esc)' : 'Stop the work still running in the background (Esc)'}
             >
               <StopIcon size={12} />
             </ComposerSend>

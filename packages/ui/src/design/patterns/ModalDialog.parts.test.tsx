@@ -156,6 +156,7 @@ it('makes only an overflowing opted-in description tabbable and remeasures text 
   vi.stubGlobal('ResizeObserver', class {
     observe = vi.fn()
     disconnect = vi.fn()
+    unobserve = vi.fn()
     constructor(callback: ResizeObserverCallback) { observers.push({ check: () => callback([], this as unknown as ResizeObserver), observe: this.observe, disconnect: this.disconnect }) }
   })
   try {
@@ -188,6 +189,7 @@ it('disconnects removed descriptions and ignores their queued observer callbacks
   vi.stubGlobal('ResizeObserver', class {
     observe = vi.fn()
     disconnect = vi.fn()
+    unobserve = vi.fn()
     constructor(callback: ResizeObserverCallback) { observers.push({ check: () => callback([], this as unknown as ResizeObserver), disconnect: this.disconnect }) }
   })
   try {

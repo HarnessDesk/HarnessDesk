@@ -62,6 +62,10 @@ const UNREACHED = {
     'the raw attribution lookup is the pull half of the attribution already carried by git/record/list; the window reads those complete rows',
   'phone/sessions/list':
     'a paired phone is the caller, over the phone link: its allowlist is `PHONE_POLICY`, and the iOS app is outside the directories searched',
+  'phone/unpair':
+    'likewise — a paired phone removes itself here when the person chooses Disconnect; the window removes a phone with phone/revoke',
+  'phone/alerts/read':
+    'likewise — a paired phone asks whether a notification can reach it while its app is closed; the answer is about the phone that asks',
   'phone/teams/list':
     'likewise — the paired phone reads Teams through this projection, and the window already holds the full records',
   'phone/dashboard/read':
@@ -76,6 +80,8 @@ const UNREACHED = {
     'likewise — the native phone marks a visible session opened here; its Swift caller is outside the directories searched, and the window uses session/opened',
   'workspace/session/send':
     'likewise — the native phone replies here; the window uses turn/send directly',
+  'workspace/session/option':
+    'likewise — a paired phone changes a session’s permission control here; the window uses session/options/set directly',
   'workspace/session/rename':
     'likewise — a paired phone renames here; the desktop uses session/setTitle',
   'workspace/session/archive':
@@ -100,6 +106,8 @@ const UNREACHED = {
     'likewise — a paired phone with Use apps lists the desk\'s windows here (docs/phone-screen.md); the window reaches only screen/state, the switch and an id-less screen/stop',
   'screen/apps':
     'likewise — a paired phone with Use apps lists the apps it may open here',
+  'screen/icons':
+    'likewise — a paired phone with Use apps asks for the icons of the apps its list is about to draw',
   'screen/start':
     'likewise — a paired phone with Use apps starts its session here; the window never starts one',
   'screen/viewport':

@@ -2,10 +2,11 @@ import { activeSegmentKey, conversationRows, segmentKey } from '../state/convers
 import { sessionVisible } from '../state/session-visible'
 import { isChatFolder, requiresWorkspaceOpen } from '../lib/chats'
 import { conversationOrder } from '../lib/conversation-order'
+import { useHeldOrder } from '../lib/held-order'
 import { selectOnFocus } from '../lib/select-on-focus'
 import { teamsInput } from '../lib/teams-snapshot'
 import { goneProjectFolders, roomsByProjectFor } from '../lib/room-folders'
-import { SidebarMenuState } from '../design'
+import { ROW_STATE_TITLE, SidebarMenuState } from '../design'
 import { teamInSidebar, teamListRow, type TeamListState } from '../lib/teams-list'
 import {
   Button,
@@ -45,8 +46,8 @@ import { childrenOfSession } from '../lib/subagent-flow'
 
 import { agentGroups, agentKey, agentKeyOf } from '../lib/accounts'
 import { measuredSessionFolder, missingSessionFolder, sessionFolderRecord } from '../lib/session-folders'
-import { folderName, groupByProject, groupHolding, isWorktreeSession, migratedRoots, projectGroupRootOf, projectRootOf, roomGroupRootOf, seatProjectsOf, type ProjectGroup } from '../lib/projects'
-import { firstAsk, indexedSessionLabel } from '../lib/sessions'
+import { folderName, groupByProject, groupHolding, isWorktreeSession, migratedRoots, newSessionRootOf, projectGroupRootOf, projectRootOf, roomGroupRootOf, seatProjectsOf, type ProjectGroup } from '../lib/projects'
+import { firstAsk, indexedSessionLabel, repeatedLabelNumbers } from '../lib/sessions'
 import { recreatableWorktree } from '../lib/session-worktree'
 import { seatLabelsOf } from '../lib/seat-names'
 import { captureForRoot } from '../lib/provenance'
@@ -65,6 +66,7 @@ import {
   ClockIcon,
   CollapseAllIcon,
   CopyIcon,
+  CrossIcon,
   EveryoneIcon,
   ExpandAllIcon,
   FolderGoneIcon,
@@ -154,7 +156,7 @@ const WorkingChildren = ({ lines, summary }: { lines: string; summary: SessionSu
   })
   const shown = children.slice(0, CHILD_ROWS)
   const more = children.length - shown.length
-  const working: LeftColumnTrail = { kind: 'mark', label: 'Working', icon: <Spinner size="sm" aria-hidden /> }
+  const working: LeftColumnTrail = { kind: 'mark', label: 'Working', title: ROW_STATE_TITLE.working, icon: <Spinner size="sm" aria-hidden /> }
   return <LeftColumnSeats>
     {shown.map(child => <li key={child.id} data-region="subagent-row"><LeftColumnRow nested label={child.name}
       icon={<SubagentIcon size={16} />}
@@ -181,9 +183,12 @@ const SessionRow = memo(({
   virtualKey,
   virtualIndex,
   virtualCount,
+  repeat,
 }: {
   summary: SessionSummary
   now: number
+  /** This row's number among siblings named alike (`repeatedLabelNumbers`), from 2. */
+  repeat?: number
   multiSelected?: boolean
   onSelectionMenu?: (event: ReactMouseEvent) => void
   onPick?: (summary: SessionSummary, event: ReactMouseEvent<HTMLButtonElement>) => void
@@ -242,7 +247,8 @@ const SessionRow = memo(({
      read can still carry that runtime's older title, so an indexed title wins;
      live titles fill in only before the index has one. */
   /* A Seat without a person's first message is named by its job and Team. */
-  const label = indexedSessionLabel(summary, { title: liveTitle, preview: livePreview }, seatLabel ?? undefined)
+  const named = indexedSessionLabel(summary, { title: liveTitle, preview: livePreview }, seatLabel ?? undefined)
+  const label = repeat ? `${named} (${repeat})` : named
   const traceShown = trace !== null && (ACTIVE_STATES.has(trace) || trace === 'waiting' || trace === 'failed')
   const worktree = isWorktreeSession(summary)
   const running = !needsYou && (backgrounded > 0 || (trace !== null && ACTIVE_STATES.has(trace)) || busy)
@@ -257,14 +263,32 @@ const SessionRow = memo(({
     if (active) rowRef.current?.scrollIntoView?.({ block: 'nearest' })
   }, [active])
 
+  /* The box starts with the name the row shows, selected, so typing replaces
+     it and a small fix is an edit (#2352). A conversation with no title of
+     its own is shown by its first message; that is the name a person sees and
+     means to change, so it is the one offered. Left as offered, nothing is
+     renamed: the row keeps following its first message. */
+  const offered = useRef('')
   const startRename = useCallback(() => {
-    setDraft(summary.title ?? '')
+    // The name without the "(2)" a sibling's repeat adds: the number is the
+    // list's, not part of the name, and editing around it must not save it.
+    offered.current = summary.title ?? named
+    setDraft(offered.current)
     setRenaming(true)
-  }, [summary.title])
+  }, [summary.title, named])
+  /* Selected once the menu that asked for it has finished closing: the
+     menu's own focus return lands after the box's autofocus and leaves the
+     caret at the end, so typing appended to the name instead of replacing it. */
+  const renameBox = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (!renaming) return
+    const frame = requestAnimationFrame(() => { const box = renameBox.current; if (box) { box.focus({ preventScroll: true }); box.select() } })
+    return () => cancelAnimationFrame(frame)
+  }, [renaming])
   const commitRename = useCallback(() => {
     const title = draft.trim()
     setRenaming(false)
-    if (title.length === 0 || title === summary.title) return
+    if (title.length === 0 || title === summary.title || title === offered.current.trim()) return
     void store.renameSession(title, key)
   }, [draft, key, store, summary.title])
 
@@ -280,17 +304,17 @@ const SessionRow = memo(({
   ].filter(Boolean).join(' · ')
   const unread = !visible && (summary.lastCompletedAt ?? 0) > (summary.lastOpenedAt ?? 0)
   const trailing: LeftColumnTrail | undefined = needsYou
-    ? { kind: 'mark', icon: <SidebarMenuState label="Needs you" tone="warning" state="limit" compact />, label: 'Needs you' }
+    ? { kind: 'mark', icon: <SidebarMenuState label="Needs you" title={ROW_STATE_TITLE.needsYou} tone="warning" state="limit" compact />, label: 'Needs you', title: ROW_STATE_TITLE.needsYou }
     : error !== null || trace === 'failed'
-      ? { kind: 'mark', icon: <Dot state="broken" variant="navigation" />, label: error ?? 'Failed' }
+      ? { kind: 'mark', icon: <Dot state="broken" variant="navigation" />, label: error ?? 'Failed', title: error === null ? ROW_STATE_TITLE.failed : `Failed: ${error}` }
       : folderGone
-        ? { kind: 'mark', icon: <FolderGoneIcon size={16} />, label: `${folderGone}. The transcript can be read; nothing more can be sent.` }
-        : running ? { kind: 'mark', icon: <Spinner size="sm" aria-hidden />, label: 'Working' }
-          : unread ? { kind: 'mark', icon: <SidebarMenuState label="New" tone="info" state="new" compact />, label: 'New' } : undefined
+        ? { kind: 'mark', icon: <FolderGoneIcon size={16} />, label: `${folderGone}. The transcript can be read; nothing more can be sent.`, title: `${folderGone}. ${ROW_STATE_TITLE.folderGone}` }
+        : running ? { kind: 'mark', icon: <Spinner size="sm" aria-hidden />, label: 'Working', title: ROW_STATE_TITLE.working }
+          : unread ? { kind: 'mark', icon: <SidebarMenuState label="New" title={ROW_STATE_TITLE.new} tone="info" state="new" compact />, label: 'New', title: ROW_STATE_TITLE.new } : undefined
 
   return <div data-region="session-row" data-virtual-key={virtualKey} data-virtual-index={virtualIndex}
     data-session-key={String(key)} data-virtual-count={virtualCount} onContextMenu={multiSelected && onSelectionMenu ? onSelectionMenu : menu.open}>
-    {renaming ? <LeftColumnRename input={<Input variant="quiet" controlSize="row"
+    {renaming ? <LeftColumnRename input={<Input ref={renameBox} variant="quiet" controlSize="row"
       value={draft} autoFocus onFocus={selectOnFocus} onChange={event => setDraft(event.target.value)} onBlur={commitRename}
       onKeyDown={event => {
         if (event.key === 'Enter') commitRename()
@@ -347,15 +371,21 @@ const SessionRow = memo(({
           icon={<ArchiveIcon size={13} />}
           label="Archive"
           disabled={Boolean(summary.conversation)}
-          title={summary.conversation ? 'Linked sessions are kept together.' : 'Hide it from the sidebar; find it in Archive'}
+          title={summary.conversation ? 'Linked sessions are kept together.' : 'Hide it from the sidebar; restore it from Archive'}
           onSelect={() => void store.archiveSession(summary.id, summary.runtime, label)}
         />
+        {/* Only Delete everywhere wears the bin: Remove leaves the agent's own
+            copy, so it must not look like the deletion below it (blind test
+            round 9, G14). */}
         <MenuItem
-          icon={<TrashIcon size={13} />}
+          icon={<CrossIcon size={13} />}
           label="Remove from HarnessDesk"
           disabled={Boolean(summary.conversation)}
-          hint={onlyCopy ? 'This is the only copy.' : undefined}
-          title={summary.conversation ? 'Linked sessions are kept together.' : runtime && !onlyCopy ? `${agentName} keeps its own copy` : undefined}
+          // Its consequence is what tells it apart from Archive and Delete
+          // everywhere, so it is said under the label, not on hover (blind
+          // test round 23; AGENTS.md rule 9).
+          hint={summary.conversation ? undefined : onlyCopy ? 'This is the only copy.' : runtime ? `Leaves the sidebar; ${agentName} keeps its own copy` : undefined}
+          title={summary.conversation ? 'Linked sessions are kept together.' : undefined}
           onSelect={() => void store.removeSession(summary.id, summary.runtime)}
         />
         <MenuSeparator />
@@ -364,6 +394,7 @@ const SessionRow = memo(({
           label="Delete everywhere…"
           danger
           disabled={Boolean(summary.conversation) || runtime?.capabilities.deleteHistory !== 'trash'}
+          hint={!summary.conversation && runtime?.capabilities.deleteHistory === 'trash' ? 'Moves it to the Trash' : undefined}
           title={summary.conversation ? 'Linked sessions are kept together.' : !runtime ? 'This conversation’s runtime is unavailable.' : runtime.capabilities.deleteHistory === 'erase'
             ? `${agentName} erases it for good, so delete it there` : runtime.capabilities.deleteHistory !== 'trash'
               ? `${agentName} doesn’t support deletion.` : undefined}
@@ -536,7 +567,7 @@ const GroupHead = ({
         trailing={stopped ? { kind: 'mark', icon: <Dot variant="navigation" />, label: `${stopped.reason} ${stopped.nextStep}` }
           : undefined}
         action={verified && !requiresWorkspaceOpen(snapshot, actualRoot) ? { kind: 'new', label: `New session in ${group.name}`,
-          onClick: () => { void store.startSessionIn(actualRoot) } } : undefined} />
+          onClick: () => { void store.startSessionIn(current ? newSessionRootOf(snapshot.workspace, actualRoot) : actualRoot) } } : undefined} />
       <WorkspaceMenu
         group={group}
         current={current}
@@ -628,8 +659,8 @@ const RoomRow = ({ room, state, news, open, onToggle, overview, historyByKey, me
   const ready = state === 'settled'
   const attention = waiting ? 'Needs you' : news && !selected ? 'New' : null
   const trailing: LeftColumnTrail | undefined = attention
-    ? { kind: 'mark', icon: <SidebarMenuState label={attention} tone={waiting ? 'warning' : 'info'} state={waiting ? 'limit' : 'new'} compact />, label: attention }
-    : running && !open ? { kind: 'mark', icon: <Spinner size="sm" aria-hidden />, label: 'Working' } : undefined
+    ? { kind: 'mark', icon: <SidebarMenuState label={attention} title={waiting ? ROW_STATE_TITLE.needsYou : ROW_STATE_TITLE.new} tone={waiting ? 'warning' : 'info'} state={waiting ? 'limit' : 'new'} compact />, label: attention, title: waiting ? ROW_STATE_TITLE.needsYou : ROW_STATE_TITLE.new }
+    : running && !open ? { kind: 'mark', icon: <Spinner size="sm" aria-hidden />, label: 'Working', title: ROW_STATE_TITLE.working } : undefined
   const displayMembers = seats.filter(hasConversation).map(seat => ({ record: records.get(seat.record.id), nickname: seat.name, runtimeName: snapshot.runtimes.find(one => one.id === seat.record.session.runtime)?.presentation.name }))
   const labelOf = new Map(seats.flatMap(seat => {
     const row = seatRows.get(seat.record.id)
@@ -667,9 +698,9 @@ const RoomRow = ({ room, state, news, open, onToggle, overview, historyByKey, me
       const working = row.state === 'working' || Boolean(seat.key && snapshot.tasks.get(seat.key)?.some(task => task.state === 'running'))
       const stateLabel = row.state === 'needs-you' ? 'Needs you' : row.state === 'unread' ? 'New' : error ?? (working ? 'Working' : 'Idle')
       const mark: LeftColumnTrail | undefined = row.state === 'needs-you' || row.state === 'unread'
-        ? { kind: 'mark', label: stateLabel, icon: <SidebarMenuState label={stateLabel} tone={row.state === 'needs-you' ? 'warning' : 'info'} state={row.state === 'needs-you' ? 'limit' : 'new'} compact /> }
-        : error ? { kind: 'mark', label: error, icon: <Dot state="broken" variant="navigation" /> }
-          : working ? { kind: 'mark', label: 'Working', prefix: row.card ? `#${row.card.id}` : undefined, icon: <Spinner size="sm" aria-hidden /> } : undefined
+        ? { kind: 'mark', label: stateLabel, title: row.state === 'needs-you' ? ROW_STATE_TITLE.needsYou : ROW_STATE_TITLE.new, icon: <SidebarMenuState label={stateLabel} title={row.state === 'needs-you' ? ROW_STATE_TITLE.needsYou : ROW_STATE_TITLE.new} tone={row.state === 'needs-you' ? 'warning' : 'info'} state={row.state === 'needs-you' ? 'limit' : 'new'} compact /> }
+        : error ? { kind: 'mark', label: error, title: error === 'Failed' ? ROW_STATE_TITLE.failed : `Failed: ${error}`, icon: <Dot state="broken" variant="navigation" /> }
+          : working ? { kind: 'mark', label: 'Working', title: ROW_STATE_TITLE.working, prefix: row.card ? `#${row.card.id}` : undefined, icon: <Spinner size="sm" aria-hidden /> } : undefined
       return <li key={row.seat} data-region="seat-row"><LeftColumnRow nested label={label}
         icon={runtime ? <RuntimeMark runtime={runtime} size={16} /> : <AgentIcon size={16} />}
         title={[runtime?.presentation.name, (live ? sessionModel(live) : null) ?? record?.seat?.model, row.card?.title, stateLabel, canOpen ? null : 'Not open'].filter(Boolean).join(' · ')}
@@ -1692,6 +1723,8 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
   const [dragging, setDragging] = useState<string | null>(null)
   const [over, setOver] = useState<DropTarget | null>(null)
   const [announcement, setAnnouncement] = useState('')
+  // What the person changed outside the list's own events lets the hold go: the open conversation, the pins.
+  const hold = useHeldOrder(JSON.stringify([activeKey, snapshot.listPrefs.pinned, snapshot.listPrefs.pinnedSessions]))
 
   const arrange = useArrangeProjects(groups, near, snapshot.listPrefs.pinned, snapshot.workspace, store, setAnnouncement)
   const drag = projectDragHandlers(dragging, over, near, arrange, setDragging, setOver)
@@ -1720,7 +1753,7 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
     const pinnedIndexes = new Map(
       snapshot.listPrefs.pinnedSessions.map((key, index) => [String(key), index]),
     )
-    const allRows = [
+    const sortedRows = [
       ...rooms.map((room) => ({
         kind: 'room' as const,
         room,
@@ -1742,6 +1775,20 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
       }
       return b.updatedAt - a.updatedAt
     })
+    // Under the pointer, rows keep their places; a new one waits at the end.
+    const allRows = hold.order(folderless ? 'chats' : group.root, sortedRows,
+      (row) => row.kind === 'room' ? `room:${row.room.id}` : String(sessionKey(row.summary.runtime, row.summary.id)))
+    const repeats = repeatedLabelNumbers(loose.map((summary) => {
+      const key = sessionKey(summary.runtime, summary.id)
+      const live = snapshot.sessions.get(key)
+      return {
+        key: String(key),
+        // Only a name the conversation earned counts: an untitled one, or one
+        // called by its seat, is not "named alike" (an empty label is skipped).
+        label: indexedSessionLabel(summary, live ? { title: live.title, preview: live.preview ?? firstAsk(live) } : undefined, ''),
+        createdAt: summary.createdAt,
+      }
+    }))
     const selectedIndex = selectedProjectRowIndex(allRows, activeKey, activeTeam?.id ?? null, snapshot.layout.root)
     const expanded = expandedProjects.has(group.root)
     const rows = expanded ? allRows : allRows.slice(0, COLLAPSED_LIMIT)
@@ -1784,7 +1831,7 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
                 })
               }} /> : undefined}
             renderRow={(row, index) => {
-              if (row.kind === 'session') return <SessionRow key={row.summary.id} summary={row.summary} now={now} onDelete={setDeleting} suppressSelection={suppressSelection} multiSelected={selection.size ? selection.has(String(sessionKey(row.summary.runtime, row.summary.id))) : undefined} onSelectionMenu={selection.size > 1 ? selectionMenu.open : undefined} onPick={pickSession} virtualKey={`session:${row.summary.runtime}:${row.summary.id}`} virtualIndex={index} virtualCount={rows.length} />
+              if (row.kind === 'session') return <SessionRow key={row.summary.id} summary={row.summary} now={now} onDelete={setDeleting} suppressSelection={suppressSelection} multiSelected={selection.size ? selection.has(String(sessionKey(row.summary.runtime, row.summary.id))) : undefined} onSelectionMenu={selection.size > 1 ? selectionMenu.open : undefined} onPick={pickSession} virtualKey={`session:${row.summary.runtime}:${row.summary.id}`} virtualIndex={index} virtualCount={rows.length} repeat={repeats.get(String(sessionKey(row.summary.runtime, row.summary.id)))} />
               const selected = activeTeam?.id === row.room.id || panes(snapshot.layout.root).some(pane => pane.view.kind === 'room' && pane.view.room === row.room.id)
               const matchingMembers = searching || snapshot.listPrefs.agent !== null
                 ? roomMembers(row.room, group.sessions, snapshot, liftedKeys, historyByKey)
@@ -1835,13 +1882,13 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
     )
   }
 
-  const nearContent = near.map(group => renderGroup(group))
-  const farContent = othersOpen ? far.map(group => renderGroup(group)) : null
+  const nearContent = hold.order('near', near, group => group.root).map(group => renderGroup(group))
+  const farContent = othersOpen ? hold.order('far', far, group => group.root).map(group => renderGroup(group)) : null
 
   const noFolderContent = (hasChatRooms || noFolder.some(summary => !teamKeys.has(String(sessionKey(summary.runtime, summary.id))) && !liftedKeys.has(String(sessionKey(summary.runtime, summary.id))))) ? renderGroup(noFolderGroup, true) : null
   const selectedRows = selectionOrder.filter(row => selection.has(String(sessionKey(row.runtime, row.id))))
   const linkedSelection = selectedRows.some(row => Boolean(row.conversation))
-  const archiveTitle = linkedSelection ? 'Linked sessions are kept together.' : undefined
+  const archiveTitle = linkedSelection ? 'Linked sessions are kept together.' : 'Hide them from the sidebar; restore them from Archive'
   const cannotDeleteCount = selectedRows.filter(row => row.conversation || snapshot.runtimes.find(runtime => runtime.id === row.runtime)?.capabilities.deleteHistory !== 'trash').length
   const deleteTitle = cannotDeleteCount ? `${cannotDeleteCount} selected conversation${cannotDeleteCount === 1 ? '' : 's'} cannot be deleted from here.` : undefined
   const allPinned = selectedRows.every(row => snapshot.listPrefs.pinnedSessions.includes(String(sessionKey(row.runtime, row.id))))
@@ -1888,7 +1935,8 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
       const row = target.closest<HTMLElement>('[data-virtual-index]')
       const root = row?.closest<HTMLElement>('[data-navigation-root]')?.dataset.navigationRoot
       if (root && row) setNavigationTarget({ root, index: Number(row.dataset.virtualIndex) })
-    }} role="group" aria-label="Conversations" data-region="session-tree">
+    }} {...hold.handlers}
+      role="group" aria-label="Conversations" data-region="session-tree">
       {pinnedBand}
       {projectsHead}
       {nearContent}

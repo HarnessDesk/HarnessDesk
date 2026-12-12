@@ -179,6 +179,12 @@ a session, including projects with no sessions yet; ambiguous names and the
 folders the desk makes for no-folder chats are omitted, and no project root
 paths are sent. A session with no title of its own is named, as on the desk,
 from the scrubbed first line of its opening message.
+A conversation it reads carries the name of the model the session is on, as
+the session's own list names it.
+While a conversation is working, a phone with Read is also told which
+conversation moved (its id, at most once a second for each, never a word of
+it), so the one it has open is read again as steps and output arrive. Only
+the person's own conversations, the ones the phone can open, are named.
 Command output tails are limited to 40 lines, 300 characters per line and 8 KB
 per step. Diff hunks carry at most 400 lines per file and 1,500 per turn,
 300 characters per line; totals remain complete. Both are scrubbed like
@@ -191,8 +197,19 @@ is matched against the target session’s pending requests on the desk, and an
 ambiguous alias or legacy ID is refused.
 With Run it can create a session in an admitted project or a fresh chat folder,
 send text to an active ordinary session, and interrupt a supported running
-turn. These actions reuse the desk's host methods without changing session
-permissions. New sessions may choose a model and effort from the default
+turn. These actions reuse the desk's host methods. With Run it can also set
+one permission control of an active ordinary session (`workspace/session/option`:
+the session id, the control's id and a listed value), through the desk's own
+option change, and only toward more careful: to the current value or one its
+agent ranks as more careful (`carefulOrder`), never a risky, disabled,
+unranked or planning one, nothing behind a confirmation, nothing while
+another control lets an agent answer in the person's place, and nothing on a
+conversation the Lead holds. A thread read carries each ranked, enabled
+Permissions control that asks no confirmation and is not on Plan, including
+one already at its most careful value or frozen by another control, which
+lists its current value as its only choice: each control's id, the agent's
+scrubbed label and choice descriptions, the current value and the pickable
+values, and whether the current one is risky; no path or account. New sessions may choose a model and effort from the default
 runtime's own catalogue; the phone receives its model names, descriptions,
 effort choices and fast-tier capability, never a hard-coded model list. It
 also receives up to eight agents a session can start on, default first. Each
@@ -212,12 +229,19 @@ retained entries in `savedApprovals`. The paired phone receives this bounded
 history, including read-only revoked rows and an uncertainty flag for unacknowledged dispatches; it is excluded from the Lead provider conversation. Each paired phone also gets a push key of its own when it pairs, inside the
 encrypted session, and again on every later sign-in, so a phone that did not keep it has it again; the desk seals
 that phone's pushes with it (see the account section) and no service ever holds it. The desk identity, paired-device keys and push keys, grants, revocations and port
-live under `phone-link/` in the local state folder. Removing a phone closes its
-connection and requires pairing again. Turning Mobile off closes LAN and relay
+live under `phone-link/` in the local state folder, with each phone's name, when
+it paired and when it was last seen (the time its last connection ended, or
+signed in while it is connected). Removing a phone closes its
+connection and requires pairing again. A phone can remove itself: Disconnect on
+the phone calls `phone/unpair` (read tier), which the phone link names with the
+calling phone, so it never reaches another phone; the desk removes it exactly as
+Remove in Settings › Mobile does, its account link included, and closes its link. A call that would remove no phone is refused rather than answered as done. Turning Mobile off closes LAN and relay
 connections but keeps the independent pairing registry; turning it back on uses
 the same identity and pairings. Account sign-out and deletion do not remove this
 separate registry or change the Mobile choice. Relay access retains its own
 account sign-in and Reachable requirements.
+
+A phone can also ask whether a notification can reach it while its app is closed (`phone/alerts/read`, read tier, named with the calling phone the same way). With the ask the phone may say three things about itself: whether iOS lets the app notify (`allowed`, `denied` or `notAsked`), whether the account service took its push registration for the device id it uses here (`registered`), and whether it is signed in to a HarnessDesk account at all (`account`: `signedIn` or `signedOut`). The desk keeps the latest of those per paired phone in memory only, never on disk and never sent on, and forgets it when the phone is removed; Settings › Mobile shows the same answer on that phone's row. The account service tells the desk nothing about a phone's push registration (no request reads it), so the answer rests on the desk's own facts and the phone's word alone. The answer is a yes or no, one of seven reasons (no account on the computer, Reachable off, the phone not linked by that account, the phone signed in but not linked by the account this computer uses, no push key for the phone, notifications not allowed on the phone, the phone not registered with the account), a flag when the yes is unconfirmed because the phone said nothing of itself, and one sentence; it carries no account name, address or token. When a paired phone that has not said it is signed out asks, or signs in through the relay, and the account's last-read list of linked phones does not name it, the desk reads that list again at once (`GET /v1/desk/account`, the same request the scheduled read makes, at most once in five seconds for one phone) rather than wait for the next scheduled read. When any paired phone's answer changes — the computer's account or Reachable, a link, a phone's own report — the desk sends the topic `alerts` (read tier) with `{ v: 1 }` and nothing else, and each phone asks again for its own answer.
 
 ### Optional phone use of this computer's apps
 
@@ -231,14 +255,18 @@ settings operation, and the helper never prompts. No remote endpoint is added.
 
 A phone with Use apps receives the open windows (app name, bundle id, title,
 size, whether frontmost or full screen) and the installed and running apps
-(name and bundle id), with 64×64 icons on request — never those of the apps
+(name and bundle id), with 64×64 icons on request (of the windows' apps with the list, and of up to 64 named apps a call through `screen/icons`) — never those of the apps
 computer use blocks outright, HarnessDesk included. During a session it receives one app window's picture as H.264
 frames, sealed in the paired phone's existing end-to-end session (plaintext
 kind `0x02`), over the local network or the account relay, which sees only
 ciphertext and frame sizes. The phone sends pointer, scroll, key and text
-events into that window. Frames exist only in memory between capture and the
-socket: nothing is recorded, transcribed or sent to an agent or provider, and
-typed text never appears in a log, the stats or an error.
+events into that window. After the phone's own input the desk also tells it
+what has the keyboard in that app: whether it is a text field, whether it
+hides its text, and its frame on the picture — never the field's name or
+contents. The picture carries the pointer, and leaves out the windows of any
+other running copy of the same app. Frames exist only in memory between
+capture and the socket: nothing is recorded, transcribed or sent to an agent
+or provider, and typed text never appears in a log, the stats or an error.
 
 The one thing written down is where a fitted window was: the helper reports a
 window's frame before it moves it, and the host keeps those frames in
@@ -284,7 +312,9 @@ no account address travels in either. The phone's agent, allowance and session
 rows (`PhoneWorkAllowance`, `PhoneSeatUsage`, `PhoneSessionRow`, `PhoneAgentLabel`,
 `PhoneAgentChoice`) also carry an optional `brand`: the key of the mark the desktop
 draws for that agent (`brandForRuntime`), lower-case letters and digits only, never
-a label or an account. Skill-use counts are a separate read.
+a label or an account. The phone's usage also carries `spentTodaySaid`, one of a
+few fixed sentences saying what today's spend counts and whether it is a price
+or a bill; it carries no account, path or figure. Skill-use counts are a separate read.
 For transcript reads and chat actions, only ordinary sessions in the selected canonical project are available; Team
 seats and other projects are refused. Chat state notifications contain ids and
 state, not transcript bytes. Ordinary delegated chats use the desk's saved session
@@ -746,7 +776,7 @@ never become the desktop's desk token.
 | Browser opens `GET /link#code=…` | Verification URL with the short code in its fragment; the fragment is not part of the HTTP request | After creating the pending request, or choosing Open page again; the person approves the named desk in the browser |
 | `POST /v1/desk-link/poll` | The pending request's poll secret | While approval is pending, at the service's interval clamped to 1–30 seconds; also during best-effort unfinished-sign-in cleanup on Cancel or startup |
 | `POST /v1/desk/session` | Desk public key, challenge and signature proving the desk key | After approval or whenever the saved desk session has at most 60 seconds left; it follows a new challenge |
-| `GET /v1/desk/account` | Desk bearer token; no body | After approval and on restoring an existing sign-in; then, only while Mobile is on, at intervals of 1–60 seconds, bounded by session renewal, so a phone unlinked elsewhere leaves this desk's list. Turning Mobile on starts that within a second; turning it off lets the pending check be the last. Transient background failures retry after 30 seconds |
+| `GET /v1/desk/account` | Desk bearer token; no body | After approval and on restoring an existing sign-in; then, only while Mobile is on, at intervals of 1–60 seconds, bounded by session renewal, so a phone unlinked elsewhere leaves this desk's list. Turning Mobile on starts that within a second; turning it off lets the pending check be the last. Also at once when a paired phone the last read did not name asks whether alerts reach it or signs in through the relay (at most once in five seconds for one phone; `phone/alerts/read` above). Transient background failures retry after 30 seconds |
 | Picture `GET` to the returned HTTPS picture URL | Raster accept header; no cookies, credentials or referrer | When account metadata names a picture not already cached; the host validates the public address and bounded image before supplying local image data |
 | `POST /v1/account/profile` | Desk bearer token and exactly `{nickname: string \| null}`; no account target or provider fields | When Display name Save is confirmed; blank editor values reset with null. Updated id/nickname/provider metadata is cached only in this origin’s encrypted account file |
 | `POST /v1/desk/rename` | Desk bearer token and new desk name | When Rename is confirmed while signed in; a signed-out rename only saves locally |
@@ -763,13 +793,22 @@ The desk name is one local preference (`accountDeskName`) shared by account disc
 
 The sealed push is AES-GCM under that phone's own push key, bound to its device id and key number, and at most
 2,048 bytes before sealing. Inside it is the contract's `PushPlaintext` (`packages/contract/src/api.ts`):
-`{"v":1,"id","ts","kind":"needs-you","title","body","deep"}`, where `id` names the push and `ts` is when it was made in
-seconds. The title is the
+`{"v":1,"id","ts","kind":"needs-you","title","body","deep","waiting","card","risk"}`, where `id` names the push and `ts` is when it was made in
+seconds. `waiting` is a count and nothing else: how many Inbox items wait on the person as the push is sent, for the
+number on the app's icon (optional, 0 to 9999; a phone older than the field ignores it). The title is the
 conversation's or Team's name, or the Lead's name for the Lead and its questions (at most 80 characters); the body is
 one line (at most 120 characters) saying what it waits on: the Lead's question, how many things the Lead waits on, or
 for a conversation the request of its newest open approval (the command, scrubbed as the phone's transcript is; a
 single file's name or a count of files; a permission's summary; the question asked), otherwise "Waiting on you"; and
-`deep` is the Inbox's own id for the item (`ask:<id>`, `lead`, `chat:<agent>:<session>` or `team:<id>`). The account
+`deep` is the Inbox's own id for the item (`ask:<id>`, `lead`, `chat:<agent>:<session>` or `team:<id>`). For a
+conversation with an open approval, `card` is that request's id as the phone's card for it carries it (a hash of the
+approval's id, not its words) and `risk` is `low` or `high`: `low` only when the phone's own card would offer Allow
+once with no warning mark (the same reading, `assessApproval` in `packages/server/src/phone-thread.ts`) and the
+request only reads (a command that runs the project's own checks, such as `pnpm test`, is `high` here though its card
+offers Allow once), `high` otherwise; with `low` the notification may offer Allow once and Deny, which answer over the phone link like a tap on
+the card, naming the push's `id` as `notice` in `workspace/approval/decide`. The desk keeps, in memory only, which
+request each such push was about until that request is answered or its session ends, and takes a notification's answer
+only for that request; an allow only once, and only while the request still reads `low`. Any other push carries neither. Both are inside the sealed body only. The account
 service checks that the phone is linked to this desk, passes the sealed push to the phone's push service with a fixed
 visible alert ("HarnessDesk", "New activity"), and sees which phone, when and how large, never the content. Source:
 `packages/server/src/phone-push.ts`.

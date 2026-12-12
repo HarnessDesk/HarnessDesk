@@ -12,9 +12,17 @@ public enum ScreenCode {
     public static let appNotAllowed = "appNotAllowed"
     public static let appNotFound = "appNotFound"
     public static let noWindow = "noWindow"
+    /// The window the app has is its Open or Save panel, a browser of the person's folders: a session never starts on it.
+    /// The app waits for a file to be chosen at the computer.
+    public static let fileChoice = "fileChoice"
     public static let busy = "busy"
     public static let windowGone = "windowGone"
     public static let noStream = "noStream"
+    /// Input at a point where something other than the streamed app is in front, or keys while the app could
+    /// not be brought to the front: nothing was sent, and the session goes on.
+    public static let covered = "covered"
+    /// The person at the desk moved the real mouse: the phone's pointer input waits until it is still.
+    public static let inUse = "inUse"
     /// Not one of the phone-facing codes: an unexpected native failure (capture
     /// or encoder). The host ends the session as `failed`.
     public static let failed = "failed"
@@ -26,6 +34,9 @@ public enum ScreenLimits {
     public static let pixelScale: ClosedRange<Double> = 1...4
     public static let textScale: ClosedRange<Double> = 0.5...2
     public static let eventsPerCall = 64
+    /// How many apps one `icons` call names: 64 icons stay well under the reply's size.
+    public static let iconsPerCall = 64
+    public static let lookThrough = 16
     public static let eventsPerSecond = 240
     public static let textBytes: ClosedRange<Int> = 1...4096
     public static let scrollTravel = 10_000.0
@@ -72,6 +83,7 @@ public struct ScreenRect: Equatable {
         guard right > left, bottom > top else { return nil }
         return ScreenRect(x: left, y: top, width: right - left, height: bottom - top)
     }
+    public func holds(_ px: Double, _ py: Double) -> Bool { px >= minX && px < maxX && py >= minY && py < maxY }
     public func contains(_ other: ScreenRect, tolerance: Double = 0.5) -> Bool {
         other.minX >= minX - tolerance && other.minY >= minY - tolerance && other.maxX <= maxX + tolerance && other.maxY <= maxY + tolerance
     }
@@ -130,14 +142,21 @@ public struct FitRecord: Equatable {
 public enum ScreenCommand: Equatable {
     case windows(icons: Bool)
     case apps
+    /// The icons of the apps named, for a list that shows apps with no window open. Never-allowed apps get none.
+    /// `have`: the stamp the host already holds for an app's icon; an app whose stamp is the same gets no picture again.
+    case icons([String], have: [String: Double])
     case start(StartTarget, viewport: ScreenViewport, fps: Int, bitrate: Int)
     case viewport(ScreenViewport)
-    case input([ScreenInputEvent])
+    /// `lookThrough`: the window numbers of the desk's click-through indicator, as the host names them now.
+    case input([ScreenInputEvent], lookThrough: [UInt32])
     case credit(Int)
     case keyframe
     case rate(fps: Int?, bitrate: Int?)
     case stop(restore: Bool)
     case restore([FitRecord])
+    /// Lets go of one mouse button where the pointer is: sent on a helper of its own after a session's helper
+    /// died holding that button for the phone, when the press would otherwise stay down.
+    case release(PointerButton)
     /// The host's answer to the `fit` event numbered `seq`: whether its record is on disk.
     case recorded(seq: Int64, saved: Bool)
     /// Commands the host sends without waiting for a reply.
@@ -346,6 +365,20 @@ public func parseScreenRequest(_ line: String) throws -> ScreenRequest {
         command = .windows(icons: try flag(object["icons"], default: false, "icons"))
     case "apps":
         command = .apps
+    case "icons":
+        guard let ids = object["bundleIds"] as? [Any], (1...ScreenLimits.iconsPerCall).contains(ids.count) else { throw bad("icons takes 1 to \(ScreenLimits.iconsPerCall) bundle ids.") }
+        var have: [String: Double] = [:]
+        if let given = object["have"] {
+            guard let stamps = given as? [String: Any], stamps.count <= ScreenLimits.iconsPerCall else { throw bad("have names at most \(ScreenLimits.iconsPerCall) apps.") }
+            for (id, value) in stamps {
+                guard validBundleId(id), let stamp = finiteNumber(value), stamp >= 0 else { throw bad("have maps a bundle id to a stamp.") }
+                have[id] = stamp
+            }
+        }
+        command = .icons(try ids.map { value in
+            guard let id = value as? String, validBundleId(id) else { throw bad("Each bundle id is 1 to 255 letters, digits, dots and hyphens.") }
+            return id
+        }, have: have)
     case "start":
         let hasWindow = object["window"] != nil, hasOpen = object["open"] != nil
         guard hasWindow != hasOpen else { throw bad("start takes exactly one of window and open.") }
@@ -359,7 +392,12 @@ public func parseScreenRequest(_ line: String) throws -> ScreenRequest {
         command = .viewport(try parseViewport(object["viewport"]))
     case "input":
         guard let events = object["events"] as? [Any], events.count <= ScreenLimits.eventsPerCall else { throw bad("input takes at most 64 events.") }
-        command = .input(try events.map(parseInputEvent))
+        var lookThrough: [UInt32] = []
+        if let raw = object["lookThrough"] {
+            guard let list = raw as? [Any], list.count <= ScreenLimits.lookThrough else { throw bad("lookThrough names at most 16 windows.") }
+            lookThrough = try list.map { UInt32(try boundedInteger($0, 1...Double(UInt32.max), "lookThrough")) }
+        }
+        command = .input(try events.map(parseInputEvent), lookThrough: lookThrough)
     case "credit":
         command = .credit(try boundedInteger(object["n"], ScreenLimits.credit, "n"))
     case "keyframe":
@@ -385,6 +423,8 @@ public func parseScreenRequest(_ line: String) throws -> ScreenRequest {
                              window: UInt32(try boundedInteger(fit["window"], 1...Double(UInt32.max), "window")),
                              before: try parseRect(fit["before"], "before"), afters: try afters.map { try parseRect($0, "afters") })
         })
+    case "release":
+        command = .release(try parseButton(object["button"]))
     default:
         throw bad("Unknown op.")
     }

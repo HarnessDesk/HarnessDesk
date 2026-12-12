@@ -965,6 +965,19 @@ export const patch = async (root: string, sha: string): Promise<string> => {
 }
 
 /** The plain difference between two revisions' trees. */
+/** Whether `ancestor` is reachable from `descendant`; a revision that names no commit is a refusal, as in `diffRange`. */
+export const isAncestor = async (root: string, ancestor: string, descendant: string): Promise<boolean> => {
+  const older = await resolveCommitish(root, ancestor)
+  const newer = await resolveCommitish(root, descendant)
+  try {
+    await git(root, ['--no-replace-objects', 'merge-base', '--is-ancestor', older, newer])
+    return true
+  } catch (error) {
+    if ((error as { code?: number }).code === 1) return false
+    return fail('Could not compare the commits', error)
+  }
+}
+
 export const diffRange = async (root: string, from: string, to: string): Promise<string> => {
   const base = await resolveCommitish(root, from)
   const target = await resolveCommitish(root, to)

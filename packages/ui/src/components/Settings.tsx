@@ -1492,7 +1492,7 @@ const WorktreeRows = () => {
  */
 const SETTINGS_LABELS = {
   profile: 'Account', general: 'General', appearance: 'Appearance', notifications: 'Notifications', shortcuts: 'Keyboard shortcuts',
-  workspaces: 'Workspaces', archive: 'Archive', history: 'History', storage: 'Storage', runtimes: 'Runtimes', models: 'Models',
+  workspaces: 'Workspaces', archive: 'Archive', history: 'Imported', storage: 'Storage', runtimes: 'Runtimes', models: 'Models',
   skills: 'Skills', hooks: 'Hooks', extensions: 'Extensions', permissions: 'Permissions', browser: 'Browser', computer: 'Computer use', simulator: 'Simulator', lead: 'Lead', phone: 'Mobile',
 } as const
 export const Settings = ({ route, onRoute, onSignIn }: {

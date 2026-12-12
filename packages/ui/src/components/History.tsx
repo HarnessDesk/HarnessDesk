@@ -128,7 +128,7 @@ export const HistorySection = ({ focus = null, onOpenAgent, onOpen }: {
   useEffect(() => { if (!destinationActive) { setDeleting(null) } }, [destinationActive])
 
   return <>
-    <PageExplanation>Conversations imported from your runtimes. Open one to preview it; send a message to add it to the sidebar.</PageExplanation>
+    <PageExplanation>Conversations imported from your runtimes’ own history. The ones you have here are in the sidebar under their project, and archived ones are in Archive. Open one to preview it; send a message to add it to the sidebar.</PageExplanation>
     {hasSearchableHistory && <>
       <PageControls search={{label:'Search history titles',placeholder:'Search titles',value:query,change:setQuery}}
         choices={[{id:'agent',title:'Runtime',value:agent,options:[{value:'',label:'All runtimes'},...snapshot.runtimes.map(info=>({value:info.id,label:info.presentation.name}))],change:setAgent},

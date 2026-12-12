@@ -8,7 +8,7 @@ import {
 import { AgentIcon, BranchIcon, CheckIcon, DiffIcon, FolderIcon, PlanIcon, ShieldIcon, TeamIcon, UsageIcon } from '../components/Icons'
 import { countChanges, splitByFile } from '../editor'
 import { canIsolateDraft } from '../lib/draft-isolation'
-import { folderName } from '../lib/projects'
+import { folderName, isWorktreePath } from '../lib/projects'
 import { useSnapshot, useRuntime, useStore } from '../state/context'
 import { useSeatAgent } from '../state/seat-agent'
 import { ceilingTitle, seatCeilingOf } from '../lib/ceilings'
@@ -30,10 +30,12 @@ import { BackgroundTasksView } from '../components/BackgroundTasks'
 import { Slot } from '../slots/registry'
 import { useRailLeave } from './top-bar'
 
-export const ConversationDetails = ({ session, placeAction, onChooseProject }: {
+/** The worktree chip's hover: the composer's own words for what a worktree is. */
+export const WORKTREE_TITLE = 'Runs in a worktree: a checkout of its own, on a branch of its own. The project folder is left as it is.'
+
+export const ConversationDetails = ({ session, placeAction }: {
   session: Session | null
   placeAction?: ReactNode
-  onChooseProject?: () => void | Promise<boolean>
 }) => {
   const store = useStore(), snapshot = useSnapshot(), runtime = useRuntime(), seated = useSeatAgent(session)
   const leave = useRailLeave()
@@ -48,6 +50,13 @@ export const ConversationDetails = ({ session, placeAction, onChooseProject }: {
     ?? (pointedAway && snapshot.draftPlace?.kind === 'existing' ? snapshot.draftPlace.branch : null)
     ?? (cwd === snapshot.workspace?.path ? snapshot.workspace?.git?.branch ?? null : null)
     ?? checkout?.branch ?? session?.git?.branch ?? null
+  /* A conversation running in a worktree says so beside its folder's name:
+     the name alone (readme-beta) read the same as the project folder it was
+     cut from, and nothing else in the window said the work was in a separate
+     checkout (blind test round 20, G3). Git's answer first — the history's
+     repository facts, then the worktree list — and the path only without it. */
+  const indexed = session ? snapshot.history.find(one => one.id === session.id && one.runtime === session.runtime) : undefined
+  const inWorktree = Boolean(session && cwd && (indexed?.repo ? indexed.repo.worktree : checkout ? !checkout.isMain : isWorktreePath(cwd)))
   const reportedRuntime = snapshot.runtimes.find(one => one.id === session?.runtime)
   const agentName = seated?.name ?? (session ? reportedRuntime?.presentation.name ?? 'Not reported' : runtime.presentation.name)
   const shown = session ? seatCeilingOf(session.settings, [...snapshot.flowRuns.values()].flat(), String(session.runtime), String(session.id)) : null
@@ -97,9 +106,11 @@ export const ConversationDetails = ({ session, placeAction, onChooseProject }: {
     {context?.fill?.tone === 'bad' && <ToolSection label="Context" value={contextValue}>{contextDetails}</ToolSection>}
     <ToolSection label={session ? 'Workspace' : 'Starts in'} fold>
       <SummaryList surface="panel" keys="icon" aria-label="Workspace facts">
-        <SummaryItem label="Folder" icon={<FolderIcon />} action={!session && !cwd && onChooseProject
-          ? <Button variant="ghost" size="sm" onClick={() => void onChooseProject()}>Open folder…</Button> : placeAction} title={cwd ?? undefined}>
-          {cwd ? folderName(cwd) : 'Not chosen'}
+        {/* A draft with no folder says so and offers nothing more here: the
+            composer's folder chip and the page's own Choose folder… already
+            ask, and a third button for the same dialog read as a different one. */}
+        <SummaryItem label="Folder" icon={<FolderIcon />} action={cwd ? placeAction : undefined} title={cwd ?? undefined}>
+          {cwd ? inWorktree ? <>{folderName(cwd)} <Chip size="sm" tone="neutral" title={WORKTREE_TITLE}>worktree</Chip></> : folderName(cwd) : 'Not chosen'}
         </SummaryItem>
         {branch && <SummaryItem label="Branch" icon={<BranchIcon />} action={armed ? <Chip size="sm" tone="neutral">Planned</Chip> : undefined}>{sanitizeText(branch)}</SummaryItem>}
       </SummaryList>

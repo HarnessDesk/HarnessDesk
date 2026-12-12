@@ -8,10 +8,8 @@ for (const feature of ['phone', 'lead'] as const) test(`${feature} stays discove
   const toggle = page.getByRole('switch', { name: `Enable ${label}`, exact: true })
   await expect(toggle).toBeVisible(); await expect(toggle).not.toBeChecked()
   await toggle.click(); await expect(toggle).toBeChecked()
-  if (feature === 'phone') {
-    await page.getByRole('button', { name: 'Show code', exact: true }).click()
-    await expect(page.getByRole('img', { name: 'Pairing code', exact: true })).toBeVisible()
-  }
+  // With no phone paired, turning Mobile on shows the pairing code by itself.
+  if (feature === 'phone') await expect(page.getByRole('img', { name: 'Pairing code', exact: true })).toBeVisible()
   await toggle.click(); await expect(toggle).not.toBeChecked()
   await expect(page.getByRole('img', { name: 'Pairing code', exact: true })).toHaveCount(0)
   const nav = page.getByRole('navigation', { name: 'Settings navigation', exact: true })
@@ -27,6 +25,18 @@ for (const feature of ['phone', 'lead'] as const) test(`${feature} stays discove
     await expect(page.getByLabel('Lead identity', { exact: true })).toBeVisible()
     await expect(page.getByText('The Lead could not complete that action.', { exact: true })).toHaveCount(0)
   }
+})
+// Round 21: Enable Mobile is the one way on; a second button that also turned it on is gone.
+test('Mobile off offers one way on, Enable Mobile, which names the pairing code it leads to', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 640 })
+  await page.goto('/preview.html?frame-wall=settings&frame-section=phone&frame-features=off')
+  const toggle = page.getByRole('switch', { name: 'Enable Mobile', exact: true })
+  await expect(toggle).not.toBeChecked()
+  await expect(page.getByText('Turning it on shows a pairing code if no phone is paired yet', { exact: false })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Turn on Mobile and show code', exact: true })).toHaveCount(0)
+  await toggle.click()
+  await expect(toggle).toBeChecked()
+  await expect(page.getByRole('img', { name: 'Pairing code', exact: true })).toBeVisible()
 })
 test('feature problem fences switches and repair follows its acknowledged off state', async ({ page }) => {
   await page.goto('/preview.html?frame-wall=settings&frame-section=phone&frame-features=problem')

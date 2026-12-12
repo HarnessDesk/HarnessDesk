@@ -216,6 +216,25 @@ test('Team fold controls use the project visibility rule without changing label 
 })
 
 
+test('a state mark explains itself on hover while its accessible name stays the word', () => {
+  mount(<LeftColumnRow label="Writer" trailing={{ kind: 'mark', label: 'Needs you', title: 'Needs you: waiting for your answer.', icon: <span /> }} />)
+  const mark = container.querySelector('[data-left-mark]')!
+  expect(mark.getAttribute('aria-label')).toBe('Needs you')
+  expect(mark.getAttribute('title')).toBe('Needs you: waiting for your answer.')
+  // Pointing at the row hides the mark behind its ⋯ button, so the row's own hover says it too (round 19).
+  expect(button('Writer').title).toBe('Writer\nNeeds you: waiting for your answer.')
+})
+
+test('a mark that already names its row is not preceded by the name again', () => {
+  mount(<LeftColumnRow label="checkout.ts" trailing={{ kind: 'mark', label: 'M', title: 'checkout.ts: modified', icon: <span /> }} />)
+  expect(button('checkout.ts').title).toBe('checkout.ts: modified')
+})
+
+test('a row with no state mark, or only a count, keeps its own hover', () => {
+  mount(<LeftColumnRow label="Writer" title="Writer · storefront" trailing={{ kind: 'count', value: 3, label: '3 agents' }} />)
+  expect(button('Writer').title).toBe('Writer · storefront')
+})
+
 test('a card prefix shares the full-width label slot while its text keeps intrinsic space', () => {
   mount(<LeftColumnRow label="Writer" trailing={{ kind: 'mark', label: 'Working', icon: <span />, prefix: '#12345' }} />)
   const label = button('Writer').querySelector('[data-slot="sidebar-menu-label"]')!
@@ -260,4 +279,10 @@ test('a badge is a word on the label line, after the name, the fold and any pref
   const prefix = rows[2]!.querySelector('[data-left-mark-prefix]')!, badge = rows[2]!.querySelector(`.${styles.badge}`)!
   expect(prefix.compareDocumentPosition(badge) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   expect(sheet).toMatch(/\.badge\s*\{[^}]*flex: none;[^}]*margin-inline-start: var\(--hd-space-1\);/)
+})
+
+test('the Settings gear is named Settings and its hover gives the shortcut', () => {
+  mount(<LeftColumnSeat menu={<button>Seat</button>} settingsOpen={false} onSettings={() => {}} />)
+  const gear = container.querySelector('[aria-label="Settings"]')!
+  expect(gear.getAttribute('title')).toBe('Settings (⌘,)')
 })

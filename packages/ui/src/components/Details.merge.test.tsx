@@ -70,14 +70,14 @@ const MERGED: GitFileStatus[] = [
 describe('Changes during a merge', () => {
   it("keeps the merge's staged files in view beside the conflict, without turning Staged on", async () => {
     const view = await open([conflict, ...MERGED], 'merge')
-    expect(view.host.textContent).toContain('Working tree · 1')
+    expect(view.host.textContent).toContain('Not committed · 1')
     expect(view.host.textContent).toContain('Staged for the merge · 3')
     for (const name of ['one.js', 'two.js', 'README.md']) expect(view.host.textContent).toContain(name)
   })
 
   it('lists a file staged and changed again once, in the working tree', async () => {
     const view = await open([conflict, ...MERGED, { path: 'src/one.js', status: 'modified', staged: false }], 'merge')
-    expect(view.host.textContent).toContain('Working tree · 2')
+    expect(view.host.textContent).toContain('Not committed · 2')
     expect(view.host.textContent).toContain('Staged for the merge · 2')
   })
 

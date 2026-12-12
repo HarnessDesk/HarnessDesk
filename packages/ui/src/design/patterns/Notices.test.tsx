@@ -1,4 +1,4 @@
-import { act } from 'react'
+import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
@@ -12,7 +12,7 @@ const { toast } = vi.hoisted(() => {
 })
 vi.mock('../ui/toast', () => ({ toast }))
 
-import { ComposerTail, ComposerNotice, FAILURE_TOAST_MS, InboxList, InboxPanel, NoticeCard, NoticeStrip, showProgress, showToast, type NoticeMessage } from './Notices'
+import { ACTION_TOAST_MS, ComposerTail, ComposerNotice, FAILURE_TOAST_MS, InboxList, InboxPanel, NoticeCard, NoticeStrip, showProgress, showToast, type NoticeMessage } from './Notices'
 
 let host: HTMLDivElement
 let root: Root
@@ -100,7 +100,8 @@ it('folds a bar notice’s action by the room its words get, never by a width', 
   expect(ruleOf(".tile[data-size='sm']")).toMatch(/width:\s*var\(--hd-space-5\)/)
   // No width threshold and no reordering: the room decides, in reading order.
   const css = noticeCss.replace(/\/\*[\s\S]*?\*\//g, '')
-  expect(css).not.toMatch(/@container|@media/)
+  // (A short window's height query is not a width threshold: it only shortens the sidebar card.)
+  expect(css).not.toMatch(/@container|@media[^{]*width/)
   expect(css).not.toMatch(/\border:/)
   expect(ruleOf('.strip')).not.toMatch(/container|width:/)
 })
@@ -465,7 +466,7 @@ it('the canonical Inbox menu retains a complete title when title-only guidance e
 it('routes a completed Library write through success with its single action and no body', () => {
   const onSelect = vi.fn()
   showToast({ tone: 'success', title: 'Saved 3 skills', action: { label: 'View changes', onSelect } })
-  expect(toast.success).toHaveBeenCalledWith('Saved 3 skills', { action: { label: 'View changes', onClick: onSelect } })
+  expect(toast.success).toHaveBeenCalledWith('Saved 3 skills', { duration: ACTION_TOAST_MS, closeButton: true, action: { label: 'View changes', onClick: onSelect } })
 })
 
 
@@ -490,4 +491,49 @@ it('a failure toast can be closed at once and leaves by itself after about a min
   showToast({ tone: 'danger', title: 'Could not save' }, { persist: true })
   expect(toast.error).toHaveBeenLastCalledWith('Could not save', { duration: FAILURE_TOAST_MS, closeButton: true })
   expect(FAILURE_TOAST_MS).toBe(60_000)
+})
+
+it('a result with Undo stays long enough to be reached, with a ×, unless it names its own deadline', () => {
+  toast.mockClear()
+  const undo = vi.fn()
+  showToast({ tone: 'info', title: 'Archived "Greeting test".', action: { label: 'Undo', onSelect: undo } })
+  expect(toast).toHaveBeenLastCalledWith('Archived "Greeting test".', { duration: ACTION_TOAST_MS, closeButton: true, action: { label: 'Undo', onClick: undo } })
+  expect(ACTION_TOAST_MS).toBe(10_000)
+  showToast({ tone: 'info', title: 'Done' })
+  expect(toast).toHaveBeenLastCalledWith('Done', {})
+})
+
+it('a result can say where the thing went, as a link at the end of its body that closes the toast (round 19, G14)', () => {
+  toast.mockClear()
+  const open = vi.fn()
+  showToast({ id: 'archived-1', tone: 'info', title: 'Archived "Greeting test".', body: 'It is in', action: { label: 'Undo', onSelect: () => {} }, place: { label: 'Settings › Archive', onSelect: open } })
+  const options = toast.mock.lastCall![1] as { id: string; action: { label: string }; description: ReactNode }
+  expect(options.id).toBe('archived-1')
+  expect(options.action.label).toBe('Undo')
+  act(() => root.render(<>{options.description}</>))
+  expect(host.textContent).toBe('It is in Settings › Archive')
+  const link = host.querySelector<HTMLButtonElement>('[data-slot="toast-place"]')!
+  act(() => link.click())
+  expect(open).toHaveBeenCalledOnce()
+  expect(toast.dismiss).toHaveBeenCalledWith('archived-1')
+})
+
+it('keeps a sidebar card to its title and action in a short window, with its sentence on the title\'s hover (round 26)', () => {
+  const css = noticeCss.replace(/\/\*[\s\S]*?\*\//g, '')
+  const short = css.match(/@media \(max-height: 720px\)\s*\{([\s\S]*?)\n\}/)?.[1] ?? ''
+  // Never removed outright: a plain sentence is hidden from sight only, and anything else keeps one clamped line.
+  expect(short).not.toMatch(/display:\s*none/)
+  expect(short).toMatch(/\.cardBody\[data-plain\]\s*\{[^}]*clip-path:\s*inset\(50%\)/)
+  expect(short).toMatch(/\.cardBody:not\(\[data-plain\]\)\s*\{[^}]*-webkit-line-clamp:\s*1/)
+  act(() => root.render(<NoticeCard messages={[offer]} onDismiss={vi.fn()} />))
+  expect(host.querySelector('[data-part="notice-title"]')?.getAttribute('title')).toBe(offer.body)
+  const plain = host.querySelector('[data-slot="notice-description"]')!
+  expect(plain.hasAttribute('data-plain')).toBe(true)
+  expect(plain.textContent).toBe(offer.body)
+  // A body with a part of its own has no hover to move to: it stays in the card, unmarked, and the title has no hover.
+  act(() => root.render(<NoticeCard messages={[{ ...offer, body: <>Read <a href="#guide">the guide</a></> }]} onDismiss={vi.fn()} />))
+  const rich = host.querySelector('[data-slot="notice-description"]')!
+  expect(rich.hasAttribute('data-plain')).toBe(false)
+  expect(rich.textContent).toBe('Read the guide')
+  expect(host.querySelector('[data-part="notice-title"]')?.hasAttribute('title')).toBe(false)
 })

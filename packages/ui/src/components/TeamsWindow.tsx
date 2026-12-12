@@ -156,7 +156,9 @@ const TeamsList = ({onNew}: TeamsPageProps) => {
   {problem !== null && <Banner tone="warning" title={items.length?'Teams could not be refreshed':'Could not load Teams'}
    actions={<Button variant="secondary" onClick={refresh}>Retry</Button>}>{words(problem)}</Banner>}
   {items.length===0 && problem===null && snapshot.goalList.status==='loading' && <Note role="status">Loading Teams…</Note>}
-  {items.length===0 && problem===null && snapshot.goalList.status==='ready' && <EmptyState fill icon={<TeamIcon/>} title="No Teams yet" description="Create a Team to bring agents together on a project.">
+  {items.length===0 && problem===null && snapshot.goalList.status==='ready' && <EmptyState fill icon={<TeamIcon/>} title="No Teams yet" description="Create a Team to bring agents together on a project."
+   footer={<>Want set roles, such as one agent writing and another reviewing?{' '}
+    <Button variant="quiet" size="inline-link" onClick={()=>store.openDestination({kind:'flows',root:snapshot.workspace?.path ?? null,id:null,origin:null})}>Start from a Flow</Button></>}>
    <Button variant="outline" disabled={!snapshot.workspace} title={!snapshot.workspace?'Open a project folder first.':undefined} onClick={onNew}>New Team</Button>
   </EmptyState>}
   {items.length>0 && <>

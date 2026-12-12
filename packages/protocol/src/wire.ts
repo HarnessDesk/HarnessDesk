@@ -933,6 +933,30 @@ export interface ProjectCommands {
   readonly run: string | null
 }
 
+export interface ProjectCommandsRead extends ProjectCommands {
+  /**
+   * What the project's manifest and lockfile say a fresh worktree needs
+   * (`pnpm install`, `npm ci`, …), offered while no setup is saved. Read,
+   * never run. Absent once a setup is saved; null when nothing is clear.
+   */
+  readonly suggestedSetup?: string | null
+  /**
+   * What the project's manifest says runs it for looking at (`pnpm dev`,
+   * `npm start`, …), offered while no run command is saved — the empty
+   * Browser pane's one button. Read, never run until pressed. Absent once a
+   * run command is saved; null when nothing is clear.
+   */
+  readonly suggestedRun?: string | null
+  /**
+   * The install this checkout has not had (`npm ci`, `pnpm install`, …):
+   * present when its package.json declares dependencies, it has no
+   * `node_modules`, and the manifests agree on the manager — the same
+   * command and rules as `suggestedSetup`. The empty Browser pane then runs
+   * it before the run command, on one press. Read, never run.
+   */
+  readonly installFirst?: string
+}
+
 /** A repository the person linked into a multi-repository project. `folder` is its name relative to the anchor, unique in the project. */
 export interface ProjectRepository { readonly path: string; readonly folder: string }
 
@@ -968,6 +992,16 @@ export interface HostMethods {
   'phone/allow': { params: { readonly id: string; readonly tiers?: readonly PhoneTier[] }; result: PhoneLinkState }
   'phone/deny': { params: { readonly id: string }; result: PhoneLinkState }
   'phone/revoke': { params: { readonly device: string }; result: PhoneLinkState }
+  /**
+   * A paired phone removes itself: Disconnect on the phone. The phone link names the caller in `device`, and in
+   * `phone` the paired id exactly as the desk holds it (`device.id` is that id made safe to show, which need not
+   * match); whatever the phone sent in either is overwritten. A call without them (the window) is refused, since the
+   * window has `phone/revoke`, and so is one that removes nothing. The desk closes the phone's link at once as it
+   * does for any removed phone (4423), usually before this answer can arrive, and the phone takes either as done.
+   */
+  'phone/unpair': { params: { readonly device?: import('./lead-presence.js').LeadDeviceRef; readonly phone?: string }; result: Record<string, never> }
+  // Whether this computer can notify the phone that asks while its app is closed, and why not. The link names the caller.
+  'phone/alerts/read': { params: { readonly device?: import('./lead-presence.js').LeadDeviceRef; readonly phone?: string } & import('./phone.js').PhoneAlertsReport; result: import('./phone.js').PhoneAlerts }
   /** The window only: a paired phone's tiers, which is how the person grants or takes back Use apps (`screen`). */
   'phone/device/update': { params: { readonly device: string; readonly tiers: readonly PhoneTier[] }; result: PhoneLinkState }
   /** What a paired phone reads of the person's sessions: redacted rows, counts per state, newest first. */
@@ -986,10 +1020,22 @@ export interface HostMethods {
     params: { readonly archived?: boolean; readonly cursor?: string; readonly limit?: number }
     result: { readonly items: readonly PhoneWorkItem[]; readonly nextCursor: string | null }
   }
-  /** Start with the desk's ordinary runtime and settings; a project is a displayed, admitted name. */
-  'workspace/session/start': { params: { readonly text: string; readonly project?: string; readonly agent?: string; readonly model?: string; readonly effort?: 'low' | 'medium' | 'high' | 'extra' }; result: { readonly id: string; readonly problem?: string } }
+  /**
+   * Start with the desk's ordinary runtime and settings; a project is a displayed, admitted name. `permissions` sets
+   * one or more of the permission controls the snapshot's `startDefaults.permissions` lists (option id to a listed
+   * choice's value), for a start on the default agent only. A high-risk choice is never accepted from a phone.
+   */
+  'workspace/session/start': { params: { readonly text: string; readonly project?: string; readonly agent?: string; readonly model?: string; readonly effort?: 'low' | 'medium' | 'high' | 'extra'; readonly permissions?: Readonly<Record<string, string>> }; result: { readonly id: string; readonly problem?: string } }
   'workspace/session/opened': { params: { readonly id: string }; result: null }
   'workspace/session/send': { params: { readonly id: string; readonly text: string }; result: { readonly queued?: boolean } }
+  /**
+   * Sets one of a session's permission controls, the ones its thread lists in `permissions` (option id to one listed
+   * choice's value). Run tier. Only an option of the desk composer's Permissions slot, and never a choice marked
+   * `risky`: a phone can make a session ask more, or ask differently, but anything that lets the agent do more without
+   * asking is chosen at the desk. Goes through the desk's own `session/options/set`, so a Team seat's ceiling and a
+   * switched conversation refuse it as they do on the desk. Answers `{}`; the new value arrives with the next thread read.
+   */
+  'workspace/session/option': { params: { readonly id: string; readonly optionId: string; readonly value: string }; result: Record<string, never> }
   'workspace/session/rename': { params: { readonly id: string; readonly title: string }; result: HostMethods['session/setTitle']['result'] }
   'workspace/session/archive': { params: { readonly id: string; readonly archived: boolean }; result: HostMethods['session/archive']['result'] }
   'workspace/session/pin': { params: { readonly id: string; readonly pinned: boolean }; result: null }
@@ -999,10 +1045,12 @@ export interface HostMethods {
   'workspace/thread/read': { params: { readonly id: string }; result: PhoneWorkThread }
   /**
    * Answers one approval a session is waiting on. `scope: "session"` picks that approval's own session-scoped choice and
-   * nothing wider, and only with `allow: true`. Answers `{}`; the new state arrives on the `workspace` topic.
+   * nothing wider, and only with `allow: true`. `notice` is the id of the push (`PushPlaintext.id`) whose notification
+   * the person answered on: the desk then takes the answer only for the request that push was about, and an allow only
+   * once and only while the request reads low risk. Answers `{}`; the new state arrives on the `workspace` topic.
    */
   'workspace/approval/decide': {
-    params: { readonly id: string; readonly session: string; readonly allow: boolean; readonly scope?: 'once' | 'session' }
+    params: { readonly id: string; readonly session: string; readonly allow: boolean; readonly scope?: 'once' | 'session'; readonly notice?: string }
     result: Record<string, never>
   }
   /**
@@ -2136,8 +2184,9 @@ export interface HostMethods {
   'workspace/recent': { params: Record<string, never>; result: readonly WorkspaceEntry[] }
   /** Whether an opened physical directory still exists at its recorded location. Null if the disk has not answered. */
   'workspace/verifyFolder': { params: { readonly folder: WorkspaceFolderBinding }; result: boolean | null }
-  'workspace/commands/read': { params: { readonly root: string }; result: ProjectCommands }
-  'workspace/commands/set': { params: { readonly root: string; readonly run: string | null; readonly setup?: string | null }; result: ProjectCommands }
+  'workspace/commands/read': { params: { readonly root: string }; result: ProjectCommandsRead }
+  /** Saves the project's commands. A field left out keeps its saved value, so a caller saving one cannot undo a newer edit of the other. */
+  'workspace/commands/set': { params: { readonly root: string; readonly run?: string | null; readonly setup?: string | null }; result: ProjectCommands }
   /**
    * The repositories inside a project folder, and the ones the person linked. `discover: false` is for a reader that
    * only counts the linked ones (the sidebar's heading): the host then walks no folder and answers `found: []`.
@@ -3143,6 +3192,15 @@ export interface HostMethods {
     params: { readonly root: string; readonly sha: string }
     result: { readonly patch: string }
   }
+  /**
+   * Whether `ancestor` is reachable from `descendant` (`merge-base
+   * --is-ancestor`): what decides that a diff between them is work done since,
+   * not another branch's difference after a checkout or a reset.
+   */
+  'git/isAncestor': {
+    params: { readonly root: string; readonly ancestor: string; readonly descendant: string }
+    result: { readonly ancestor: boolean }
+  }
   /** The plain difference between two revisions' trees. */
   'git/diffRange': {
     params: { readonly root: string; readonly from: string; readonly to: string }
@@ -3336,6 +3394,7 @@ export interface HostMethods {
   'screen/state': { params: import('./screen.js').ScreenStateParams; result: import('./screen.js').ScreenState }
   'screen/windows': { params: import('./screen.js').ScreenWindowsParams; result: import('./screen.js').ScreenWindowList }
   'screen/apps': { params: import('./screen.js').ScreenAppsParams; result: { readonly apps: readonly import('./screen.js').ScreenApp[] } }
+  'screen/icons': { params: import('./screen.js').ScreenIconsParams; result: import('./screen.js').ScreenIcons }
   'screen/start': { params: import('./screen.js').ScreenStartParams; result: import('./screen.js').ScreenStarted }
   'screen/viewport': { params: import('./screen.js').ScreenViewportParams; result: { readonly size: import('./screen.js').ScreenSize; readonly pixels: import('./screen.js').ScreenSize } }
   'screen/input': { params: import('./screen.js').ScreenInputParams; result: Record<string, never> }

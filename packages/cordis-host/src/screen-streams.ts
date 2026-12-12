@@ -18,7 +18,7 @@ export const SCREEN_RECORD_MEDIA = 2
 /** A command line the host writes is small; a bound keeps a bug from becoming a flood. */
 const COMMAND_MAX = 256 * 1024
 /** `start` may open an app and wait ten seconds for its window; everything else answers quickly. */
-export const screenOpTimeoutMs = (op: string): number => op === 'start' ? 30_000 : op === 'apps' || op === 'windows' ? 20_000 : 10_000
+export const screenOpTimeoutMs = (op: string): number => op === 'start' ? 30_000 : op === 'apps' || op === 'windows' || op === 'icons' ? 20_000 : 10_000
 
 /** A refusal from the helper: one of the contract's codes and a sentence, or the driver's own `failed`. */
 export class ScreenHelperError extends Error {

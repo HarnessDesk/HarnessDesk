@@ -156,6 +156,7 @@ import {
   SquareSlash,
   SquareTerminal,
   Tablet,
+  TextQuote,
   Target,
   ThumbsDown,
   ThumbsUp,
@@ -395,6 +396,8 @@ export const SessionIcon = icon(MessagesSquare, 'SessionIcon')
 export const AnnotateIcon = animated(MessageSquarePlusGlyph, MessageSquarePlus, 'AnnotateIcon')
 /** A block of context the desk composed and put on a message — never a plugin's. */
 export const NoteIcon = icon(StickyNote, 'NoteIcon')
+/** Lines put into the next message as a quote — not a note left on them, which is NoteIcon. */
+export const QuoteIcon = icon(TextQuote, 'QuoteIcon')
 /** The objective a session is working towards. */
 export const GoalIcon = icon(Target, 'GoalIcon')
 /** A plan or task list the agent is working through. */

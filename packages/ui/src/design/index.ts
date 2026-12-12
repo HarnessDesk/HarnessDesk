@@ -95,7 +95,7 @@ export {
   type TextRole,
 } from './patterns/Settings'
 export { SettingsRowMenu } from './patterns/SettingsRowMenu'
-export { SidebarMenuState, type SidebarMenuStateProps } from './patterns/SidebarMenuState'
+export { ROW_STATE_TITLE, SidebarMenuState, type SidebarMenuStateProps } from './patterns/SidebarMenuState'
 export { MiddleTruncate } from './ui/key-value'
 export { Button, buttonVariants, buttonEdge } from './ui/button'
 export { Bar } from './ui/bar'

@@ -63,6 +63,7 @@ import { RuntimeMark } from './BrandIcons'
 import { summonable } from '../panels/views'
 import type { Section } from './Settings'
 import { useProjectList } from './SessionTree'
+import { hasEveryWord, meaningfulWords } from '../lib/search-words'
 
 /**
  * Every settings page ⌘K can open, by the name on its nav row, except the
@@ -77,7 +78,7 @@ import { useProjectList } from './SessionTree'
  */
 const SETTINGS_PAGE: Record<Exclude<Section, 'archive'>, { label: string; icon: React.ReactNode; keywords: string }> = {
   lead: { label: 'Lead', icon: <LeadIcon size={14} />, keywords: 'lead dex lex provider key allowances' },
-  phone: { label: 'Mobile', icon: <MobileIcon size={14} />, keywords: 'phone pair qr code mobile devices remove' },
+  phone: { label: 'Mobile', icon: <MobileIcon size={14} />, keywords: 'phone iphone pair qr code mobile devices remove use apps' },
   runtimes: { label: 'Runtimes', icon: <ServerIcon size={14} />, keywords: 'runtimes installed agents accounts sign in' },
   profile: { label: 'Account', icon: <UserIcon size={14} />, keywords: 'profile account nickname display name account name picture photo identity' },
   general: { label: 'General', icon: <SlidersIcon size={14} />, keywords: 'general desk name rename this desk backup restore diagnostics data' },
@@ -85,7 +86,7 @@ const SETTINGS_PAGE: Record<Exclude<Section, 'archive'>, { label: string; icon: 
   notifications: { label: 'Notifications', icon: <SlidersIcon size={14} />, keywords: 'notifications banners alerts mute' },
   shortcuts: { label: 'Keyboard shortcuts', icon: <SlidersIcon size={14} />, keywords: 'keyboard shortcuts keys bindings' },
   storage: { label: 'Storage', icon: <FolderIcon size={14} />, keywords: 'storage disk space clean up worktrees cache' },
-  history: { label: 'History', icon: <ArchiveIcon size={14} />, keywords: 'history import other agents past conversations' },
+  history: { label: 'Imported', icon: <ArchiveIcon size={14} />, keywords: 'history imported import other agents past conversations' },
   workspaces: { label: 'Workspaces', icon: <SlidersIcon size={14} />, keywords: 'workspaces folders projects worktrees' },
   models: { label: 'Models', icon: <SlidersIcon size={14} />, keywords: 'models endpoints presets routes' },
   skills: { label: 'Skills', icon: <SlidersIcon size={14} />, keywords: 'skills commands hooks' },
@@ -169,8 +170,11 @@ const filterOf = (entry: Entry): EntryFilter | null => entry.filter ?? GROUP_FIL
 
 /**
  * How well an entry answers the query. A substring anywhere in the label,
- * keywords or hint counts, earliest best; a scattered subsequence counts
- * only in the label, and only when at least two letters sit together —
+ * keywords or hint counts, earliest best. A query of several words — a
+ * sentence describing what the person wants, such as "have another agent
+ * review the work" — also counts when each word that means something appears
+ * somewhere in them, below any whole-phrase match. A scattered subsequence
+ * counts only in the label, and only when at least two letters sit together —
  * "pong" must not surface "Start with OPeNAI" by letters alone.
  */
 const score = (query: string, label: string, extra: string): number => {
@@ -181,6 +185,8 @@ const score = (query: string, label: string, extra: string): number => {
   if (inLabel > 0) return 80 - Math.min(inLabel, 40)
   const inExtra = extra.toLowerCase().indexOf(needle)
   if (inExtra >= 0) return 30
+  const words = meaningfulWords(needle)
+  if (words.length > 1 && hasEveryWord(`${label} ${extra}`, words)) return 25
   const haystack = label.toLowerCase()
   let at = 0
   let last = -2
@@ -353,7 +359,7 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
         icon: <PlusIcon size={14} />,
         run: () => {
           close()
-          store.newDraft()
+          store.newProjectDraft()
         },
       },
       {
@@ -381,6 +387,8 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
               group: 'Actions' as const,
               label: 'Start with a team',
               title: 'Choose a shape this project ships',
+              // What a Team is for, in the words of someone who does not know the noun yet.
+              keywords: 'flow flows another agent second agent reviewer review the work review my changes second opinion write and review several agents',
               icon: <TeamIcon size={14} />,
               run: () => {
                 close()
@@ -485,11 +493,24 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
         id: 'archive',
         group: 'Actions',
         label: 'Archive',
+        title: 'Archived conversations; restore one from here',
         icon: <ArchiveIcon size={14} />,
         keywords: 'archived sessions old deleted restore settings',
         run: () => {
           close()
           host.openSettings('archive')
+        },
+      },
+      {
+        // Under the words someone holding a phone types; Settings › Mobile is where it is filed.
+        id: 'connect-phone',
+        group: 'Actions',
+        label: 'Connect a phone',
+        icon: <MobileIcon size={14} />,
+        keywords: 'connect add pair phone iphone mobile qr code link settings',
+        run: () => {
+          close()
+          host.openSettings('phone')
         },
       },
       ...SETTINGS_PAGES.map(
@@ -840,7 +861,7 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
             size="sm"
             aria-label="Include tool output"
             aria-pressed={includeTools}
-            title="Include tool output"
+            title="Also search what commands and tools printed inside conversations, not only the messages"
             {...(includeTools ? { 'data-active': '' } : {})}
             onClick={() => {
               const checked = !includeTools

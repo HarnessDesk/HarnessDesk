@@ -8,7 +8,7 @@ import type { AgentEntry, CompiledFlow, FlowEntry, FlowPolicy, FlowPreview, Flow
 import { StoreProvider } from '../state/context'
 import { emptySnapshot } from '../state/snapshot'
 import type { AppStore } from '../state/store'
-import { FlowPreviewReport, FlowStart, type FlowChoice } from './FlowStart'
+import { FlowPreviewReport, FlowStart, IndependentAnswers, type FlowChoice } from './FlowStart'
 import { TEAM_START_POLICIES } from '../preview/team-start-fixture'
 import { withAttemptCheck } from '../lib/team-start'
 import { CONTEST_START_POLICY } from '../lib/contest-start-fixture'
@@ -115,7 +115,7 @@ it('keeps usage pricing and preview warnings visible while technical Details are
   const details = container.querySelector<HTMLElement>('[data-flow-details]')!
   const toggle = [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.trim() === 'Details')!
   const notices = () => {
-    const cost = [...container.querySelectorAll('[data-slot="note"]')].filter(note => note.textContent?.includes('On usage-based pricing, charges include each Agent’s work throughout the Run, beyond opening its Seat.'))
+    const cost = [...container.querySelectorAll('[data-slot="note"]')].filter(note => note.textContent?.includes('On usage-based pricing, each agent is charged for all its work in this run, not only for starting.'))
     const warnings = [...container.querySelectorAll('[data-slot="alert"]')].filter(banner => banner.textContent?.includes(warning))
     expect(cost).toHaveLength(1)
     expect(warnings).toHaveLength(1)
@@ -123,7 +123,9 @@ it('keeps usage pricing and preview warnings visible while technical Details are
     const plan = container.querySelector('[aria-label="Who does what"]')!
     for (const notice of [...cost, ...warnings]) expect(notice.compareDocumentPosition(plan) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(warnings[0]?.textContent).toContain('Worth reading first')
-    expect(warnings[0]?.textContent).toContain('roles.reviewer')
+    // Never the role's key in the sentence; it stays on hover.
+    expect(warnings[0]?.textContent).not.toContain('roles.reviewer')
+    expect(warnings[0]?.querySelector('[title="roles.reviewer"]')?.textContent).toBe(warning)
   }
   expect(details.hidden).toBe(true)
   notices()
@@ -140,11 +142,11 @@ it('keeps standalone Flow preview reports cost and warning notices by default', 
   const theStore = store({ entries: [], source: () => '', preview: emptyPreview })
   await act(async () => root.render(<StoreProvider store={theStore}><FlowPreviewReport preview={preview} flow={null}
     warnings={[{ level: 'warning', at: 'roles.fixer', text: warning }]} roster={new Map()} /></StoreProvider>))
-  expect(container.textContent).toContain('On usage-based pricing, charges include each Agent’s work throughout the Run, beyond opening its Seat.')
+  expect(container.textContent).toContain('On usage-based pricing, each agent is charged for all its work in this run, not only for starting.')
   expect(container.textContent).toContain(warning)
 })
 
-it('shows one compact role configuration with its resolved model and instructions', async () => {
+it('lists each step with its agent as a row above the drawing, and the drawing names the agent (round 19, G10)', async () => {
   const policy = TEAM_START_POLICIES['fix-and-review']
   const theStore = store({ entries: [], source: () => '', preview: emptyPreview,
     runtimes: [{ id: 'gamma', presentation: { name: 'Gamma' } } as never] })
@@ -154,7 +156,15 @@ it('shows one compact role configuration with its resolved model and instruction
     preview: { ...emptyPreview(), seats: [writer] }, roster: new Map([['builder', AGENT('builder', 'Builder instructions')]]), vars: {}, onVar: () => {}, onReadingChange: () => {}, onPolicy: () => {},
   }} /></StoreProvider>))
   expect(container.querySelectorAll('[aria-label="Configure Writes"]')).toHaveLength(1)
-  expect(container.querySelector('[data-step="fixer"] [aria-label="Configure Writes"]')).not.toBeNull()
+  // The choice is made in the step's own row, before the drawing, never inside a card below it.
+  const rows = container.querySelector('[data-slot="fieldset"]')!
+  expect(rows.textContent).toContain('Who does what')
+  expect(rows.querySelector('[aria-label="Configure Writes"]')).not.toBeNull()
+  expect(rows.compareDocumentPosition(container.querySelector('[data-slot="flow-graph"]')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(container.querySelector('[data-step="fixer"] [aria-label="Configure Writes"]')).toBeNull()
+  await vi.waitFor(() => expect(container.querySelector('[data-step="fixer"]')?.textContent).toContain('Gamma · Large model'))
+  // The independence question's No finds a step's agent by this tag.
+  expect(container.querySelector<HTMLElement>('[aria-label="Configure Writes"]')?.dataset.flowRole).toBe('fixer')
   expect(container.querySelectorAll('[data-slot="flow-graph"]')).toHaveLength(1)
   expect(container.querySelector('[aria-label="Configure Writes"]')?.textContent).toContain('Gamma · Large model')
   expect(container.textContent).toContain('Builder instructions')
@@ -187,7 +197,7 @@ it.each(['bound', 'unlisted', 'changed without a binding', 'legacy'] as const)('
   }} /></StoreProvider>))
   const configure = container.querySelector<HTMLButtonElement>('[aria-label="Configure Writes"]')!
   expect(container.querySelector('[data-step="fixer"]')?.textContent).toContain(name)
-  expect(container.querySelector('[aria-label="Seats this would open"]')?.textContent).toContain(`${name} — fixer`)
+  expect(container.querySelector('[aria-label="Agents this would start"]')?.textContent).toContain(`${name} — fixer`)
   await act(async () => configure.click())
   const selected = document.querySelector<HTMLSelectElement>('[aria-label="Instructions for fixer 1"]')!.selectedOptions[0]!
   expect(selected.textContent).toBe(name)
@@ -509,20 +519,24 @@ it('previews the recorded source and inputs without reading the current catalogu
 // #2316: an unreadable provider is never independent on its own, so the dry run asks once,
 // and the answer goes with the next dry run (and its token), never with the start request.
 it('asks once whether to treat a reviewer as independent, and the answer goes with the dry run', async () => {
-  const question = 'Can’t read which provider fixer uses here, so reviewer can’t be shown to be independent of it. Treat reviewer as independent of fixer?'
+  const question = 'Does the agent on the reviewer step run a model from a different company than the agent on the fixer step? The reviewer step catches what the fixer step missed, and a model from the same company tends to miss the same things. The agent on the fixer step can run another company’s model, so which one can’t be read here. If you know they differ, say so; if not, choose a different agent for the reviewer step. The Team starts once you answer.'
   const theStore = store({ entries: [], source: () => '', preview: (_source, options) => options?.independent?.includes('reviewer')
-    ? { ...emptyPreview(), problems: [{ level: 'warning', at: 'roles.reviewer', text: 'You chose to treat reviewer as independent of fixer, although a provider here can’t be read.' }] }
+    ? { ...emptyPreview(), problems: [{ level: 'warning', at: 'roles.reviewer', text: 'You said the agent on the reviewer step runs a model from a different company than the agent on the fixer step. They count as independent on your word, because which company runs each model can’t be told here.' }] }
     : { ...emptyPreview(), token: null, problems: [{ level: 'error', at: 'roles.reviewer', text: question, confirm: { kind: 'independent', role: 'reviewer' } }] } })
   const initial = { source: 'saved', vars: {}, seats: {}, attended: true }
   const change = vi.fn()
   await act(async () => root.render(<StoreProvider store={theStore}><FlowStart root="/repo" initial={initial} onChange={change} /></StoreProvider>))
   expect(container.textContent).toContain(question)
   expect(change).toHaveBeenLastCalledWith(null)
-  const answer = [...container.querySelectorAll('button')].find(one => one.textContent === 'Treat reviewer as independent')!
+  const answer = [...container.querySelectorAll('button')].find(one => one.textContent === 'Yes, a different kind')!
+  // Both answers are offered, and neither looks like the only way on (blind test round 18, G10).
+  const no = [...container.querySelectorAll('button')].find(one => one.textContent === 'No, the same kind')!
+  expect(no).toBeTruthy()
+  expect(no.className).toBe(answer.className)
   await act(async () => answer.click())
   expect(theStore.previewFlow).toHaveBeenLastCalledWith('/repo', 'saved', {}, { seats: {}, attended: true, independent: ['reviewer'] })
   expect(container.textContent).not.toContain(question)
-  expect(container.textContent).toContain('You chose to treat reviewer as independent of fixer')
+  expect(container.textContent).toContain('You said the agent on the reviewer step runs a model from a different company than the agent on the fixer step')
   expect(change).toHaveBeenLastCalledWith({ source: 'saved', vars: {}, token: 't', seats: {}, attended: true })
 })
 
@@ -658,7 +672,7 @@ it('renders provider warnings, held-ceiling refusals, and additional provider re
       ],
     } as SeatPlan,
   }
-  const warning = 'You chose to treat reviewer as independent of fixer, although a provider here can’t be read.'
+  const warning = 'You said the agent on the reviewer step runs a model from a different company than the agent on the fixer step. They count as independent on your word, because which company runs each model can’t be told here.'
   const preview: FlowPreview = { ...emptyPreview(), seats: [reviewer], problems: [{ level: 'warning', at: 'roles.reviewer', text: warning }] }
   const theStore = store({
     entries: [ENTRY('fix')], agents: [AGENT('reviewer', 'Reviewer')],
@@ -1280,14 +1294,14 @@ it('confirms each unreadable role separately and resets consent when the source 
   const change = vi.fn()
   const initial = { source: 'saved', vars: {}, seats: {}, attended: true }
   const render = async (value = initial) => act(async () => root.render(<StoreProvider store={theStore}><FlowStart root="/repo" initial={value} onChange={change} /></StoreProvider>))
-  const buttons = () => [...container.querySelectorAll<HTMLButtonElement>('button')].filter(one => one.textContent?.startsWith('Treat '))
+  const buttons = () => [...container.querySelectorAll<HTMLButtonElement>('button')].filter(one => one.title.startsWith('Vouch that '))
   await render()
   expect(buttons()).toHaveLength(2)
-  await act(async () => buttons().find(one => one.textContent?.includes('reviewer'))!.click())
+  await act(async () => buttons().find(one => one.textContent === 'Reviewer uses another company’s model')!.click())
   expect(theStore.previewFlow).toHaveBeenLastCalledWith('/repo', 'saved', {}, expect.objectContaining({ independent: ['reviewer'] }))
   expect(change).toHaveBeenLastCalledWith(null)
   expect(buttons()).toHaveLength(1)
-  expect(buttons()[0]!.textContent).toContain('auditor')
+  expect(buttons()[0]!.title).toContain('auditor')
   await act(async () => buttons()[0]!.click())
   expect(change).toHaveBeenLastCalledWith(expect.objectContaining({ token: 'confirmed' }))
   await render({ ...initial })
@@ -1308,8 +1322,29 @@ it('keeps the first confirmation after choosing a Flow with no input fields', as
   await act(async () => root.render(<StoreProvider store={theStore}><FlowStart root="/repo" onChange={change} /></StoreProvider>))
   const select = container.querySelector<HTMLSelectElement>('select[aria-label="Flow"]')!
   await act(async () => { select.value = 'review'; select.dispatchEvent(new Event('change', { bubbles: true })) })
-  const answer = [...container.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === 'Treat reviewer as independent')!
+  const answer = [...container.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === 'Yes, a different kind')!
   await act(async () => answer.click())
   expect(theStore.previewFlow).toHaveBeenLastCalledWith('/repo', 'source', {}, { independent: ['reviewer'] })
   expect(change).toHaveBeenLastCalledWith(expect.objectContaining({ token: 't' }))
+})
+
+// Blind test round 18, G10: No is the other way on the question offers. It vouches for nothing, takes focus to that
+// step's agent so another can be chosen.
+it('No moves to the step’s agent and vouches for nothing', async () => {
+  const onAnswer = vi.fn()
+  await act(async () => root.render(<>
+    <IndependentAnswers roles={['reviewer']} onAnswer={onAnswer} />
+    <button type="button" data-flow-role="fixer">Configure Writes</button>
+    <button type="button" data-flow-role="reviewer">Configure Reviews</button>
+  </>))
+  const no = [...container.querySelectorAll('button')].find(one => one.textContent === 'No, the same kind')!
+  await act(async () => no.click())
+  expect(onAnswer).not.toHaveBeenCalled()
+  expect(document.activeElement?.textContent).toBe('Configure Reviews')
+})
+
+it('with two steps to answer, each has its own Yes and No', async () => {
+  await act(async () => root.render(<IndependentAnswers roles={['reviewer', 'judge']} onAnswer={() => {}} />))
+  expect([...container.querySelectorAll('button')].map(one => one.textContent)).toEqual([
+    'Reviewer uses another company’s model', 'Reviewer uses the same company’s model', 'Judge uses another company’s model', 'Judge uses the same company’s model'])
 })

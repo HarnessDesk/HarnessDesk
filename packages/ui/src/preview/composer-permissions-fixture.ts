@@ -3,8 +3,10 @@ import { hostApprovalsOption, type ConfigOption } from '@harnessdesk/protocol'
 const permissionMode: ConfigOption = {
   id: 'mode', type: 'select', category: '_permissions', label: 'Mode', description: 'Session permission mode',
   currentValue: 'acceptEdits', collaboration: { planValue: 'plan', actValue: 'acceptEdits' },
+  // The adapter's own note (claude-acp's MANUAL_MODE_NOTE): Manual does not ask about read-only commands.
+  notes: ['Manual asks before edits and commands that change things. Commands that only read or wait, such as ls, cat or sleep, run without asking.'],
   choices: [
-    { value: 'default', label: 'Manual', description: 'Asks before every edit and command.' },
+    { value: 'default', label: 'Manual', description: 'Always ask before making changes' },
     { value: 'acceptEdits', label: 'Accept edits', description: 'Edits files without asking; commands still ask.' },
     { value: 'plan', label: 'Plan', description: 'Plans without changing anything.' },
     { value: 'auto', label: 'Auto', description: 'Decides which actions need your approval.', risk: 'elevated' },

@@ -2,6 +2,7 @@ export {
   HarnessDeskClaudeAgent,
   VERSION,
   acpSafeToolContent,
+  withRawReadResult,
   optionsIn,
   readCeilingAllowsMode,
   readCeilingDecision,

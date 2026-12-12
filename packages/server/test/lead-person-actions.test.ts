@@ -346,3 +346,13 @@ test('a counted check without a verdict can be run again through the existing pe
     assert.equal((await actions.read()).length, verdict.exit === null || verdict.timedOut ? 1 : 0)
   }
 })
+
+test('a worker approval carries the time the agent asked, and none when the approval has no time', async () => {
+  const s = rig(), [action] = await s.actions.read()
+  assert.ok(action?.kind === 'worker-approval')
+  assert.equal(action.requestedAt, 1)
+  const t = rig(); delete (t.approval as { requestedAt?: number }).requestedAt
+  const [untimed] = await t.actions.read()
+  assert.ok(untimed?.kind === 'worker-approval')
+  assert.equal(Object.hasOwn(untimed, 'requestedAt'), false)
+})

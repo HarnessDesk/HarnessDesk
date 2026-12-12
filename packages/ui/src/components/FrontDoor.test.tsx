@@ -266,10 +266,29 @@ it('shows three quick Flows, then replaces the catalogue with the selected polic
   expect(document.querySelector('[data-slot="selected-flow"]')?.textContent).toContain('Flow e')
 })
 
+// Round 6: with several refusals the footer names the first and counts the rest.
+it('names the first of several dry-run refusals and counts the others', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  requestSpy(store, {
+    'flow/catalog': () => [ENTRY('review', 'Review')], 'agent/list': () => [], 'flow/source': () => 'source',
+    'authoring/start/preview': () => previewOf({ ...emptyFlow(null), problems: [
+      { level: 'error', at: 'roles.a', text: 'First refusal.' },
+      { level: 'error', at: 'roles.b', text: 'Second refusal.' },
+      { level: 'error', at: 'roles.c', text: 'Third refusal.' },
+    ] }),
+  })
+  render(store)
+  await settle()
+  await act(async () => rowFor('Review').click())
+  await settle()
+  expect(document.getElementById('team-start-reason')?.textContent).toBe('First refusal. (and 2 more above)')
+  expect(button('Start Team').disabled).toBe(true)
+})
+
 // #2316: the dry run asks once whether to treat an unreadable reviewer as independent;
 // the answer goes with every later dry run of this door, and another shape asks again.
 it('asks once whether to treat a reviewer as independent and starts only after the answer', async () => {
-  const question = 'Can’t read which provider fixer uses here, so reviewer can’t be shown to be independent of it. Treat reviewer as independent of fixer?'
+  const question = 'Does the agent on the reviewer step run a model from a different company than the agent on the fixer step? The reviewer step catches what the fixer step missed, and a model from the same company tends to miss the same things. The agent on the fixer step can run another company’s model, so which one can’t be read here. If you know they differ, say so; if not, choose a different agent for the reviewer step. The Team starts once you answer.'
   const store = new AppStore('ws://localhost:0/')
   const asked: (readonly string[] | undefined)[] = []
   requestSpy(store, {
@@ -287,7 +306,13 @@ it('asks once whether to treat a reviewer as independent and starts only after t
   await act(async () => rowFor('Review').click())
   await settle()
   expect(document.body.textContent).toContain(question)
-  await act(async () => button('Treat reviewer as independent').click())
+  // The footer points at the question rather than repeating it, and the
+  // question sits over the plan, not under its graph.
+  expect(document.getElementById('team-start-reason')?.textContent).toBe('Answer “One question before it starts” first.')
+  const refusal = [...document.querySelectorAll('[data-slot="banner"], [role="alert"], section, div')].find(one => one.textContent?.startsWith('One question before it starts'))!
+  const plan = document.querySelector('[aria-label="Who does what"]')
+  if (plan) expect(refusal.compareDocumentPosition(plan) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  await act(async () => button('Yes, a different kind').click())
   await settle()
   expect(asked.at(-1)).toEqual(['reviewer'])
   expect(document.body.textContent).not.toContain(question)
@@ -355,6 +380,8 @@ it('keeps optional completion and dry-run controls folded without adding another
   const disclosure = button('Completion and dry run')
   const details = document.getElementById(disclosure.getAttribute('aria-controls')!)!
   expect(disclosure.getAttribute('aria-expanded')).toBe('false')
+  // What the fold holds is said on hover, with no second line (blind test round 23).
+  expect(disclosure.getAttribute('title')).toBe('Say when the Team is done, and check the agents and inputs before anything starts.')
   expect(details.hidden).toBe(true)
   expect(details.querySelector('[aria-label="Done when · optional"]')).not.toBeNull()
   expect(button('Dry run').closest('[data-slot="dialog-footer"]')).toBeNull()
@@ -1074,7 +1101,7 @@ const plainSeats = async (entries: AgentEntry[], root = '/repo') => {
   return { store, start, add, seat, onClose, replace: (next: AgentEntry[]) => { roster = next } }
 }
 
-const teamChoice = (name: string) => document.querySelector<HTMLButtonElement>(`[role="checkbox"][aria-label="Seat ${name}"]`)
+const teamChoice = (name: string) => document.querySelector<HTMLButtonElement>(`[role="checkbox"][aria-label="Include ${name}"]`)
 const expectedAgent = ({ path, origin, digest }: AgentEntry) => ({ path, origin, digest })
 
 it.each(['replacement', 'removal'] as const)('Just a Team requires an explicit choice after a checked Agent’s %s', async change => {
@@ -1124,7 +1151,7 @@ it('Just a Team sends the checked definition without a refresh and retries only 
   await act(async () => teamChoice('Second reviewer')!.click())
   await act(async () => button('Completion and dry run').click())
   await act(async () => button('Dry run').click())
-  expect(document.body.textContent).toContain('1 already seated · 1 left to seat.')
+  expect(document.body.textContent).toContain('1 already added · 1 left to add.')
   await act(async () => button('Retry unfinished').click())
   expect(rig.seat.mock.calls.at(-1)?.[0]).toEqual({ goal: 'team', agent: second.id, expected: expectedAgent(second) })
   expect(rig.seat).toHaveBeenCalledTimes(3)
@@ -1271,7 +1298,7 @@ it('review is choice then Start, and leaves navigation to its caller', async () 
   // Click one: choose the shape.
   act(() => rowFor('Review').click())
   await settle()
-  expect(document.body.textContent).toContain('It opens no Agents')
+  expect(document.body.textContent).toContain('It starts no agents')
   expect(button('Start Team').hasAttribute('disabled')).toBe(false)
 
   // Click two: Start.
@@ -1735,8 +1762,8 @@ it.each(['try', 'preview', 'folder'])('Just a Team reopens a changed checkout af
   const { onClose } = render(store, { kind: 'project', root: '/work/storefront' }, undefined, 'Inspect the cart')
   await settle()
   await act(async () => rowFor('Just a Team').click())
-  const writer = () => document.querySelector<HTMLButtonElement>('[aria-label="Seat Writer"]')!
-  const reviewer = () => document.querySelector<HTMLButtonElement>('[aria-label="Seat Reviewer"]')!
+  const writer = () => document.querySelector<HTMLButtonElement>('[aria-label="Include Writer"]')!
+  const reviewer = () => document.querySelector<HTMLButtonElement>('[aria-label="Include Reviewer"]')!
   await act(async () => writer().click())
   await act(async () => button('Start Team').click())
   expect(document.body.textContent).toContain(refusal)
@@ -1846,7 +1873,7 @@ it.each([['alpha', 'beta', false], ['beta', 'beta', false], ['alpha', 'beta', tr
   await settle()
   if (delayed) expect(button('Start Team').disabled).toBe(true)
   if (delayed) {
-    expect(document.body.textContent).toContain('Reading signed-in runtimes…')
+    expect(document.body.textContent).toContain('Checking which agents are signed in…')
     await act(async () => { accountReads.forEach(resolve => resolve()) })
   }
   expect(document.querySelector<HTMLTextAreaElement>('[aria-label="What should both try?"]')?.value).toBe('Fix the cart total')
@@ -1857,6 +1884,56 @@ it.each([['alpha', 'beta', false], ['beta', 'beta', false], ['alpha', 'beta', tr
   await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Configure Attempt A"]')!.click())
   expect(button('Start Team').disabled).toBe(false)
   expect(spy.mock.calls.filter(call => call[0] === 'authoring/start/preview').at(-1)?.[1]).toMatchObject({ vars: { task: 'Fix the cart total' } })
+})
+
+it('shows a saved Flow from the catalogue at once and says what the wait is for', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  let release!: (source: string) => void
+  let answer!: (preview: FrontDoorPreview) => void
+  const policy = (emptyFlow('t').compiled.document.format === 'agents' ? emptyFlow('t').compiled.document.flow : neverFlow()) as unknown as NonNullable<FlowEntry['policy']>
+  requestSpy(store, { 'flow/catalog': () => [ENTRY('review', 'Review', { policy })], 'agent/list': () => [],
+    'flow/source': () => new Promise<string>(resolve => { release = resolve }),
+    'authoring/start/preview': () => new Promise<FrontDoorPreview>(resolve => { answer = resolve }),
+  })
+  render(store)
+  await settle()
+  act(() => rowFor('Review').click())
+  await settle()
+  const selected = () => document.querySelector('[aria-label="Selected Flow"]')!
+  // The graph is the catalogue's; nothing waits on the host to draw it (blind test, round 10).
+  expect(selected().textContent).not.toContain('Reading Flow')
+  expect(selected().getAttribute('aria-busy')).toBeNull()
+  expect(document.getElementById('team-start-reason')!.textContent).toBe('Reading the Flow…')
+  await act(async () => release('version: 2\nname: Review\n'))
+  expect(document.getElementById('team-start-reason')!.textContent).toBe('Checking which agents can take each step…')
+  await act(async () => answer(previewOf(emptyFlow('token'))))
+})
+
+// Blind test round 16: the dialog showed two short "…" rows, then grew into
+// the plan's drawing once the agents were checked, so it jumped. A known plan
+// now holds its place with the same drawing while the check runs.
+it('holds the plan’s drawing in place while its agents are checked', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  let answer!: (preview: FrontDoorPreview) => void
+  const base = emptyFlow('t').compiled.document.format === 'agents' ? emptyFlow('t').compiled.document.flow : neverFlow()
+  const policy = { ...base, roles: [{ id: 'reviewer', kind: 'agent', uses: ['reviewer'], seats: [], isolate: false, grant: 'read', independentOf: [] }] } as unknown as NonNullable<FlowEntry['policy']>
+  requestSpy(store, { 'flow/catalog': () => [ENTRY('review', 'Review', { policy })], 'agent/list': () => [],
+    'flow/source': () => 'source',
+    'authoring/start/preview': () => new Promise<FrontDoorPreview>(resolve => { answer = resolve }),
+  })
+  render(store)
+  await settle()
+  act(() => rowFor('Review').click())
+  await settle()
+  const plan = document.querySelector('section[aria-label="Who does what"]')
+  expect(plan?.getAttribute('aria-busy')).toBe('true')
+  expect(plan?.textContent).toContain('Choosing an agent…')
+  // No short placeholder rows to be replaced by a taller form.
+  expect(document.querySelector('[aria-label="Loading Team form"]')).toBeNull()
+  // The selected card stays one line; the drawing is below, where the checked one goes.
+  expect(document.querySelector('[aria-label="Selected Flow"] [data-slot="flow-graph"]')).toBeNull()
+  await act(async () => answer(previewOf(emptyFlow('token'))))
+  expect(document.querySelector('section[aria-label="Who does what"][aria-busy="true"]')).toBeNull()
 })
 
 it('keeps placeholder rows visible until the chosen form has loaded and explains disabled Start', async () => {
@@ -1872,7 +1949,7 @@ it('keeps placeholder rows visible until the chosen form has loaded and explains
   await settle()
   expect(document.querySelector('[aria-label="Loading Team form"]')?.querySelectorAll('[data-slot="row"]').length).toBeGreaterThanOrEqual(2)
   const reason = document.getElementById('team-start-reason')!
-  expect(reason.textContent).toContain('Reading the shape')
+  expect(reason.textContent).toContain('Reading the Flow')
   expect(reason.closest('[data-slot="dialog-footer"]')).not.toBeNull()
   expect(reason.closest('[data-slot="dialog-footer-navigation"]')).toBeNull()
   expect(button('Start Team').getAttribute('aria-describedby')).toBe(reason.id)
@@ -1952,9 +2029,9 @@ it('confirms every unreadable role separately and keeps those answers on a start
   await settle()
   await act(async () => rowFor('Review').click())
   await settle()
-  const answers = () => [...document.querySelectorAll<HTMLButtonElement>('button')].filter(one => one.textContent?.startsWith('Treat '))
+  const answers = () => [...document.querySelectorAll<HTMLButtonElement>('button')].filter(one => one.title.startsWith('Vouch that '))
   expect(answers()).toHaveLength(2)
-  await act(async () => answers().find(one => one.textContent?.includes('reviewer'))!.click())
+  await act(async () => answers().find(one => one.textContent === 'Reviewer uses another company’s model')!.click())
   await settle()
   expect(asked.at(-1)).toEqual(['reviewer'])
   expect(button('Start Team').disabled).toBe(true)

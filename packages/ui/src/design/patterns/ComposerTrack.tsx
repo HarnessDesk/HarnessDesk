@@ -56,6 +56,7 @@ export const ComposerTrack = ({
   folded = false,
   tight = false,
   contentSized = false,
+  fitted = false,
   shrinkable = false,
   children,
 }: {
@@ -63,6 +64,8 @@ export const ComposerTrack = ({
   folded?: boolean
   tight?: boolean
   contentSized?: boolean
+  /** A content-sized model or agent gives up the spare room it keeps for longer names. */
+  fitted?: boolean
   shrinkable?: boolean
   children?: ReactNode
 }) => (
@@ -71,6 +74,7 @@ export const ComposerTrack = ({
     data-composer-track={name}
     data-folded={folded || undefined}
     data-tight={tight || undefined}
+    data-fitted={fitted || undefined}
     className={`${styles.track} ${wideTrackClass[name]} ${folded ? foldedTrackClass[name] ?? '' : ''} ${tight ? tightTrackClass[name] ?? '' : ''} ${contentSized ? styles.trackContentSized ?? '' : ''} ${shrinkable ? styles.trackShrinkable ?? '' : ''}`}
     style={name === 'context' ? { width: `var(--hd-composer-track-context-${tight ? 'tight' : folded ? 'folded' : 'wide'})` } : undefined}
   >

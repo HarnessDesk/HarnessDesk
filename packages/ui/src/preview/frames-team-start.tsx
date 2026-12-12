@@ -1,6 +1,6 @@
 import { CurrentPagePreview } from './page-preview'
 import { useMemo, useState } from 'react'
-import type { FlowEntry, FlowPolicy, FlowPreview, FlowPreviewSeat, FrontDoorPreviewInput, ShapeLayout } from '@harnessdesk/protocol'
+import type { FlowEntry, FlowPolicy, FlowPreview, FlowPreviewSeat, FlowProblem, FrontDoorPreviewInput, ShapeLayout } from '@harnessdesk/protocol'
 import { FrontDoor } from '../components/FrontDoor'
 import { Sidebar } from '../components/Sidebar'
 import { Button, Text } from '../design'
@@ -100,12 +100,21 @@ export const teamStartStore = (): AppStore => {
         } }
       }))
       // The problems list repeats a declaration's own sentence with where it is about, as the host writes both (#1582).
-      const problems: FlowPreview['problems'] = seats.flatMap(seat => (seat.attachments?.declarations ?? [])
+      const problems: FlowProblem[] = seats.flatMap(seat => (seat.attachments?.declarations ?? [])
         .filter(one => one.problem !== null).map(one => ({
           level: 'warning' as const, at: `roles.${seat.role}.seat`,
           text: `${seat.role}[${seat.index + 1}] ${one.kind === 'mcp' ? 'server' : 'skill'} “${one.name}”: ${one.problem}`,
         })))
-      const flow: FlowPreview = { token: 'synthetic-team-start', compiled: { document: { format: 'agents', flow: policy }, bindings: [], problems: [] }, seats, // hd-secrets-ok: invented preview token, never a host credential.
+      // `ask=independent`: the host could not read the reviewer's provider, so
+      // a person's dry run asks once, then notes the answer (#2316), in the
+      // host's own words.
+      if (new URLSearchParams(location.search).get('ask') === 'independent' && policy.roles.some(role => role.id === 'reviewer')) {
+        problems.push((input.independent ?? target.getSnapshot().frontDoor?.independent ?? []).includes('reviewer')
+          ? { level: 'warning', at: 'roles.reviewer', text: 'You said Runtime 3’s model is made by a different company than Runtime 2’s. They count as independent on your word, because which company runs each model can’t be told here.' }
+          : { level: 'error', at: 'roles.reviewer', confirm: { kind: 'independent', role: 'reviewer' },
+            text: 'Should the agent that reviews be a different kind from the agent that writes? A second opinion from the same company’s model catches less, and this app can’t see whose model Runtime 3 uses. If Runtime 3 and Runtime 2 use different companies’ models, say so; if not, choose another agent to review.' })
+      }
+      const flow: FlowPreview = { token: problems.some(one => one.level === 'error') ? null : 'synthetic-team-start', compiled: { document: { format: 'agents', flow: policy }, bindings: [], problems: [] }, seats, // hd-secrets-ok: invented preview token, never a host credential.
         commands: policy.roles.flatMap(role => role.kind === 'check' ? [{ role: role.id, run: role.check.run, cwd: TEAM_ROOT, timeout: role.check.timeout, permission: 'read' as const }] : []),
         guards: [], messaging: 'board-only', problems }
       const preview = { flow, source: input.source, vars: input.vars, sentence: policy.name, goal: input.goal ?? null,

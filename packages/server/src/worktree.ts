@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { mkdir, readdir, realpath, rm, rmdir, stat } from 'node:fs/promises'
+import { lstat, mkdir, readdir, realpath, rm, rmdir, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, parse, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
@@ -174,10 +174,22 @@ export const managedWorktreePath = async (repoPath: string, stateDir: string, na
 export const repositoryRoot = async (path: string): Promise<string | null> =>
   (await located(path, false))?.root ?? null
 
-/** Ask an admitted checkout whether it knows this path, without running Git in the candidate directory. */
-export async function hasRegisteredCheckout(root: string, path: string, signal: AbortSignal): Promise<boolean> {
+/**
+ * Ask an admitted checkout whether it knows this path, without running Git in the candidate directory.
+ *
+ * With `container`, an entry counts only when it is the path itself or lives
+ * inside that container: the worktree list is read from the repository's own
+ * metadata, so an entry outside the desk's managed folder can name any
+ * directory, and must not stand for everything beneath it.
+ */
+export async function hasRegisteredCheckout(root: string, path: string, signal: AbortSignal, container?: string): Promise<boolean> {
   const read = await readGit(root, ['worktree', 'list', '--porcelain', '-z'], { signal, killSignal: 'SIGKILL' }).catch(() => null)
-  return read?.stdout.split('\0').some(field => field.startsWith('worktree ') && pathWithin(field.slice('worktree '.length), path)) ?? false
+  return read?.stdout.split('\0').some(field => {
+    if (!field.startsWith('worktree ')) return false
+    const entry = field.slice('worktree '.length)
+    if (container === undefined) return pathWithin(entry, path)
+    return samePath(entry, path) || (pathWithin(container, entry) && pathWithin(entry, path))
+  }) ?? false
 }
 
 /**
@@ -465,9 +477,13 @@ export const create = async (
     ...tied.map((entry) => entry.branch),
     ...heads.split(/[\r\n]+/).filter((line) => line.length > 0),
   ])
+  // A folder left in the worktree home (a removed worktree git no longer
+  // lists, or a half-finished one) also takes the name: `worktree add`
+  // refuses a path that is already there.
+  const occupied = (slug: string): Promise<boolean> => lstat(join(home, slug)).then(() => true, () => false)
   let slug = slugify(options.name)
   let attempt = 1
-  while (existing.has(`${SESSION_BRANCH_PREFIX}${slug}`)) {
+  while (existing.has(`${SESSION_BRANCH_PREFIX}${slug}`) || await occupied(slug)) {
     attempt += 1
     slug = `${slugify(options.name)}-${attempt}`
   }

@@ -15,6 +15,18 @@ it('rebases Git paths to the conversation subfolder and deduplicates staged/unst
   expect(changes.get(`${root}/newdir`)?.kind).toBe('directory')
   expect(editor.explorerChanges(root, null).size).toBe(0)
 })
+it('marks files committed on the branch, under what the working tree says about the same file', () => {
+  // Blind test round 3, G4: the agent committed, the tree was clean, and Changed showed nothing.
+  const changes = editor.explorerChanges(root, git, [
+    { path: 'src/app/a.ts', status: 'added' },
+    { path: 'src/committed.ts', status: 'added' },
+    { path: 'elsewhere.ts', status: 'modified' },
+  ])
+  expect(changes.get(`${root}/app/a.ts`)?.status).toBe('modified')
+  expect(changes.get(`${root}/committed.ts`)).toEqual({ status: 'added', kind: 'file' })
+  expect(changes.has('/project/branch/elsewhere.ts')).toBe(false)
+  expect(editor.explorerChanges(root, null, [{ path: 'src/committed.ts', status: 'added' }]).size).toBe(0)
+})
 it('maps canonical Git changes through an admitted alias without escaping a conversation subfolder', () => {
   const displayed = '/tmp/project/src'
   const status = { ...git, root: '/private/tmp/project', resolvedRoot: '/private/tmp/project/src' }

@@ -52,7 +52,20 @@ interface Setup {
   pinned?: string
   /** The conversation's turn diff. */
   turnDiff?: string
+  /**
+   * What the conversation committed since it started, as the diff from its start to HEAD, by root. Every repository then
+   * reports a HEAD, and only the roots named here hold the start: git refuses it everywhere else, as for any commit a
+   * repository does not have.
+   */
+  committed?: Record<string, string>
 }
+
+const START = 'a'.repeat(40)
+const HEAD = 'b'.repeat(40)
+/** One file's part of `git diff`, which is all the committed section reads. */
+const diffOf = (path: string): string => [
+  `diff --git a/${path} b/${path}`, 'index 1111111..2222222 100644', `--- a/${path}`, `+++ b/${path}`, '@@ -1 +1 @@', '-old', '+new',
+].join('\n')
 
 const open = async (setup: Setup) => {
   const trees = new Map(Object.entries(setup.trees))
@@ -87,8 +100,15 @@ const open = async (setup: Setup) => {
         if (!files) throw new Error('This folder is not a git repository.')
         const [ahead, behind] = setup.aheadBehind?.[params.root] ?? [0, 0]
         const concluding = concludes.get(params.root)
-        return { root: params.root, branch: setup.branches?.[params.root] ?? 'main', ahead, behind, files, ...(concluding ? { concluding } : {}) }
+        return { root: params.root, branch: setup.branches?.[params.root] ?? 'main', ahead, behind, files, ...(concluding ? { concluding } : {}), ...(setup.committed ? { headSha: HEAD } : {}) }
       }
+      case 'session/reviewBase':
+        return { sha: START, source: 'recorded' }
+      case 'git/isAncestor':
+        if (!setup.committed || !(params.root in setup.committed)) throw new Error('Could not read the commit: not a valid object name')
+        return { ancestor: true }
+      case 'git/diffRange':
+        return { diff: setup.committed?.[params.root] ?? '' }
       case 'git/commitAll': {
         if (setup.hold?.includes(params.root)) await new Promise<void>(resolve => releases.set(params.root, resolve))
         const refusal = setup.refuse?.[params.root]
@@ -298,7 +318,7 @@ describe('Changes for one repository, or a folder that is not the project', () =
     const view = await open({ kind: 'repository', members: [], trees: { '/acme': changed('src/a.ts') } })
     expect(view.host.querySelector('[role="group"]')).toBeNull()
     expect(view.strip()).toBeUndefined()
-    expect(view.host.textContent).toContain('Working tree · 1')
+    expect(view.host.textContent).toContain('Not committed · 1')
     expect(view.host.textContent).toContain('a.ts')
     expect(view.calls('git/status')).toEqual([{ root: '/acme' }])
   })
@@ -307,7 +327,7 @@ describe('Changes for one repository, or a folder that is not the project', () =
     const view = await open({ kind: 'folder', members: [], trees: { '/acme': changed('src/a.ts') } })
     expect(view.host.querySelector('[role="group"]')).toBeNull()
     expect(view.strip()).toBeUndefined()
-    expect(view.host.textContent).toContain('Working tree · 1')
+    expect(view.host.textContent).toContain('Not committed · 1')
   })
 
   it('still groups when the conversation works inside one of the repositories', async () => {
@@ -331,7 +351,7 @@ describe('Changes for one repository, or a folder that is not the project', () =
     })
     expect(view.host.querySelector('[role="group"]')).toBeNull()
     expect(view.strip()).toBeUndefined()
-    expect(view.host.textContent).toContain('Working tree · 1')
+    expect(view.host.textContent).toContain('Not committed · 1')
     expect(view.calls('git/status')).toEqual([{ root: '/elsewhere/tool' }])
   })
 
@@ -344,6 +364,40 @@ describe('Changes for one repository, or a folder that is not the project', () =
     expect(view.host.querySelector('[role="group"]')).toBeNull()
     expect(view.host.textContent).toContain('a.ts')
     expect(view.host.textContent).not.toContain('b.ts')
+  })
+})
+
+describe('Changes grouped by repository, with what the conversation committed', () => {
+  const askedOf = (view: Awaited<ReturnType<typeof open>>, method: string) => view.calls(method).map(params => (params as { root: string }).root)
+
+  it('reads the committed work only in the repository the conversation works in', async () => {
+    const view = await open({
+      members: [WEB, API],
+      cwd: '/acme/web',
+      trees: { '/acme/web': changed('a.ts'), '/acme/api': changed('b.ts') },
+      committed: { '/acme/web': diffOf('src/done.ts') },
+    })
+    expect(view.group('web')!.textContent).toContain('Committed since this conversation started · 1')
+    expect(view.group('web')!.textContent).toContain('done.ts')
+    // Its start is a commit of that repository alone: asking another one about it is what would fail, and say so.
+    expect(view.group('api')!.textContent).not.toContain('Committed since')
+    expect(view.host.textContent).not.toContain('Could not read the committed changes.')
+    expect(askedOf(view, 'git/isAncestor')).toEqual(['/acme/web'])
+    expect(askedOf(view, 'git/diffRange')).toEqual(['/acme/web'])
+  })
+
+  it('reads none of it for a conversation that works in the project\'s own folder, outside every repository', async () => {
+    const view = await open({
+      members: [WEB, API],
+      cwd: '/acme',
+      trees: { '/acme/web': changed('a.ts'), '/acme/api': changed('b.ts') },
+      committed: { '/acme/web': diffOf('src/done.ts') },
+    })
+    expect(view.group('web')).toBeTruthy()
+    expect(view.calls('git/isAncestor')).toEqual([])
+    expect(view.calls('git/diffRange')).toEqual([])
+    expect(view.host.textContent).not.toContain('Committed since')
+    expect(view.host.textContent).not.toContain('Could not read the committed changes.')
   })
 })
 

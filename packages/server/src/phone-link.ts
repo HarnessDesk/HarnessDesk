@@ -4,15 +4,17 @@ import { hostname } from 'node:os'
 import { join } from 'node:path'
 import {
   leadDisplayName, parseClientMessage, wireCodeOf, type HarnessDeskAccountStatus, type HostMethodName, type HostParams, type HostResult, type LeadAutonomyView, type PhoneLinkState,
-  type PhonePairing, type PhoneRelayState, type PhoneTier, type WireNotification,
+  type PhoneAlertsReport, type PhonePairing, type PhoneRelayState, type PhoneTier, type WireNotification,
 } from '@harnessdesk/protocol'
 import { PhoneCallError, PhoneLinkService, RelayLink, type AccountOffer, type Device, type PhonePolicy } from '@harnessdesk/phone-link'
 import type { PhoneInvite, PhonePushStatus, RelayAccess, SealedPhonePush } from './harnessdesk-account.js'
 import type { Host } from './host.js'
 import type { Logger } from './log.js'
-import { PhonePushSender } from './phone-push.js'
+import { phoneReach, PhonePushSender, type PushNoticeRequest } from './phone-push.js'
 import type { PhoneScreenLink } from './phone-screen.js'
 import { phoneAutonomy, WorkspaceFeed } from './phone-work.js'
+import { phoneAlertsOf } from '@harnessdesk/protocol'
+import type { Approval } from '@harnessdesk/protocol'
 
 /** What the wire methods under `phone/` reach: the window decides, the service obeys. */
 export interface PhoneLinkControl {
@@ -23,6 +25,11 @@ export interface PhoneLinkControl {
   revoke(device: string): Promise<PhoneLinkState>
   /** A paired phone's tiers, from the window: how Use apps grants or takes back `screen`. */
   setTiers(device: string, tiers: readonly PhoneTier[]): Promise<PhoneLinkState>
+  /**
+   * Whether a notification can reach this paired phone while its app is closed, and why not (`phone/alerts/read`).
+   * `report` is what the phone says of itself; it is kept, in memory, for the phone's row in Settings › Mobile.
+   */
+  alerts(device: string, report?: PhoneAlertsReport): Promise<import('@harnessdesk/protocol').PhoneAlerts>
   onChange(listener: () => void): () => void
   /** What this computer's apps on a phone reach through the link: the phone, its media lane, the `screen` topic. */
   readonly screen: PhoneScreenLink
@@ -63,6 +70,8 @@ export const PHONE_POLICY: PhonePolicy = {
     'workspace/sessions/list': 'read',
     'workspace/session/start': 'run',
     'workspace/session/send': 'run',
+    // One of a session's permission controls, never to a risky choice: the desk keeps those (`PhoneWork.sessionOption`).
+    'workspace/session/option': 'run',
     'workspace/stop': 'run',
     'workspace/session/rename': 'run',
     'workspace/session/archive': 'run',
@@ -108,14 +117,24 @@ export const PHONE_POLICY: PhonePolicy = {
     'screen/state': 'read',
     'screen/windows': 'screen',
     'screen/apps': 'screen',
+    'screen/icons': 'screen',
     'screen/start': 'screen',
     'screen/viewport': 'screen',
     'screen/input': 'screen',
     'screen/keyframe': 'screen',
     'screen/stats': 'screen',
     'screen/stop': 'screen',
+    // Disconnect on the phone: it removes itself from this desk, and only itself (the link names the caller).
+    'phone/unpair': 'read',
+    // Whether a notification can reach this phone while its app is closed: a fact about the phone that asks.
+    'phone/alerts/read': 'read',
   },
-  topics: { lead: 'read', workspace: 'read', notices: 'read', presence: 'read', screen: 'screen' },
+  // `screenState` carries no state, only that `screen/state` may read differently now (a desk switch, a grant, a lock,
+  // or a phone's own Use apps): read-tier, so a phone not yet allowed hears the change that allows it.
+  // `thread` carries no words either, only which conversation moved (`{ v: 1, id }`), so a phone showing it reads it again.
+  // `alerts` carries nothing either (`{ v: 1 }`): whether this computer can alert a phone with its app closed may read
+  // differently now (the account, Reachable, a link, a phone's own report), so a phone asks `phone/alerts/read` again.
+  topics: { lead: 'read', workspace: 'read', notices: 'read', presence: 'read', screen: 'screen', screenState: 'read', thread: 'read', alerts: 'read' },
   // A phone the person allows can answer a card, which is what a phone is for; the window can narrow it later.
   defaultTiers: ['read', 'run', 'answer'],
 }
@@ -131,6 +150,15 @@ export interface PhoneLinkOptions {
   readonly includeLoopback?: boolean
   /** How long changes to the work are gathered before one snapshot goes to the phones that are listening. */
   readonly workspaceDelayMs?: number
+  /** The least time between two `thread` events for one conversation. */
+  readonly threadIntervalMs?: number
+  /**
+   * Whether a phone can read this conversation (one of the person's own, as `workspace/thread/read` admits). A
+   * `thread` event is published only for those; with no answer given, for none.
+   */
+  readonly threadVisible?: (runtime: string, sessionId: string) => boolean
+  /** How careful an answer to a session's request must be, for a push about it (`PhoneWork.pushRisk`). */
+  readonly approvalRisk?: (runtime: string, sessionId: string, approval: Approval) => 'low' | 'high'
   /** The desk's HarnessDesk account. With it, phones away from this network reach the desk through the relay. */
   readonly account?: PhoneRelayAccount
   /** For tests. */
@@ -148,12 +176,17 @@ export interface PhoneRelayAccount {
   unlinkPhone(deviceId: string): Promise<HarnessDeskAccountStatus>
   /** One sealed push for a phone the account linked; the account service carries it and can read none of it. */
   sendPush(push: SealedPhonePush): Promise<PhonePushStatus>
+  /** Reads the account again for the phones it links here, so a phone linked a moment ago is known at once. */
+  refreshPhones?(): Promise<unknown>
 }
 
 export interface RunningPhoneLink {
   readonly service: PhoneLinkService
   readonly control: PhoneLinkControl
-  close(): Promise<void>
+  /** The request a push's notification was about, while it waits (`PhonePushSender.noticeRequest`); null otherwise. */
+  noticeRequest(pushId: string): PushNoticeRequest | null
+  /** `mobile-off`: the person switched Mobile off here, which a phone on this network is told as it is dropped. */
+  close(reason?: import('@harnessdesk/phone-link').PhoneLinkCloseReason): Promise<void>
 }
 
 /**
@@ -164,6 +197,14 @@ const WORKSPACE_EVENTS = new Set([
   'session/started', 'session/status', 'session/title', 'session/closed', 'turn/started', 'turn/completed',
   'approval/requested', 'approval/resolved',
 ])
+/**
+ * What moves inside a conversation without moving the snapshot: a step starting or ending, a command printing, an
+ * answer being written, the plan, the turn's diff. None of these rebuilt anything for a phone, so one reading a
+ * working conversation saw it stand still between the turn's start and its end (or its next approval). They say only
+ * that the conversation moved, at most once per `threadIntervalMs` for each: the phone that has it open reads it again.
+ */
+const THREAD_EVENTS = new Set(['item/started', 'item/delta', 'item/completed', 'turn/plan', 'turn/diff'])
+const THREAD_INTERVAL_MS = 1000
 const WORKSPACE_METHODS = new Set(['goal/changed', 'team/changed', 'session/removed', 'seat/activity', 'lead/work/changed', 'lead/memory/changed', 'lead/autonomy/changed'])
 /** What may change what waits on the person, so the push sender reads the Inbox again: the workspace's own, and the Lead's. */
 const PUSH_METHODS = new Set([...WORKSPACE_METHODS, 'lead/changed', 'lead/presence/changed', 'session/indexChanged', 'lead/chats/controlChanged'])
@@ -175,7 +216,9 @@ const PUSH_METHODS = new Set([...WORKSPACE_METHODS, 'lead/changed', 'lead/presen
 const PHONE_DEVICE_METHODS = new Set([
   'lead/presence/read', 'lead/presence/dismiss', 'lead/thread/send', 'lead/settings/decide',
   // The screen session belongs to the phone that started it, so every screen call says which phone is asking.
-  'screen/state', 'screen/windows', 'screen/apps', 'screen/start', 'screen/viewport', 'screen/input', 'screen/keyframe', 'screen/stats', 'screen/stop',
+  // Disconnect names the phone that asks, so a phone can never remove another.
+  'phone/unpair', 'phone/alerts/read',
+  'screen/state', 'screen/windows', 'screen/apps', 'screen/icons', 'screen/start', 'screen/viewport', 'screen/input', 'screen/keyframe', 'screen/stats', 'screen/stop',
 ])
 const phoneDeviceRef = (device: Device) => ({
   id: `phone:${device.id.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 48)}`,
@@ -242,7 +285,8 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
     if (PHONE_DEVICE_METHODS.has(method)) {
       if (params !== undefined && params !== null && (typeof params !== 'object' || Array.isArray(params)))
         throw new PhoneCallError(method.startsWith('screen/') ? 'badInput' : 'badRequest', 'The request is not valid.')
-      params = { ...(params ?? {}), device: phoneDeviceRef(device) }
+      // Removing a phone goes by the id the desk holds, never the shown one, which is cleaned and cut to fit.
+      params = { ...(params ?? {}), device: phoneDeviceRef(device), ...(method === 'phone/unpair' || method === 'phone/alerts/read' ? { phone: device.id } : {}) }
     }
     try { parsed = parseClientMessage({ id: 0, method, params: params ?? {} }) } catch (error) {
       // The screen's contract names its own refusal, and never echoes what was sent: input can carry a password.
@@ -273,9 +317,47 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
     inbox: () => host.call('lead/inbox/read', {}),
     leadName: async () => leadDisplayName((await host.call('lead/thread/read', {})).settings?.name ?? 'dex'),
     log: (message, fields) => log.info(message, fields),
+    ...(options.approvalRisk ? { approvalRisk: options.approvalRisk } : {}),
     ...(options.pushDelayMs === undefined ? {} : { delayMs: options.pushDelayMs }),
   }) : null
+  // What a phone's `screen/state` turns on, as last heard from the window; a change to it is what `screenState` reports.
+  let screenKey: string | undefined
+  // One `thread` event at once, then at most one per interval while the conversation keeps moving; the last change
+  // of a burst is always said, so the phone's final read is never older than what happened.
+  const threadInterval = options.threadIntervalMs ?? THREAD_INTERVAL_MS
+  const threadMoves = new Map<string, { timer: ReturnType<typeof setTimeout>; again: boolean; readonly visible: boolean }>()
+  /**
+   * A conversation moved. Whether a phone can open it is asked once per interval, when its entry is made: output
+   * arrives many times a second, and every later event inside the interval only marks the entry. A conversation the
+   * phone cannot open keeps a silent entry for the interval, so it is not asked about again either.
+   */
+  const threadMoved = (runtime: string, sessionId: string): void => {
+    if (!service.listening('thread')) return
+    const id = `${runtime}:${sessionId}`
+    const held = threadMoves.get(id)
+    if (held) { held.again = true; return }
+    // Only a conversation the phone can open is named: nothing is said of a Team's seat or the desk's own helpers.
+    const visible = options.threadVisible?.(runtime, sessionId) === true
+    if (visible) service.publish('thread', { v: 1, id })
+    const arm = (): ReturnType<typeof setTimeout> => {
+      const timer = setTimeout(() => {
+        const entry = threadMoves.get(id)
+        if (!entry) return
+        if (!entry.visible || !entry.again || !service.listening('thread')) { threadMoves.delete(id); return }
+        entry.again = false
+        service.publish('thread', { v: 1, id })
+        entry.timer = arm()
+      }, threadInterval)
+      timer.unref?.()
+      return timer
+    }
+    threadMoves.set(id, { timer: arm(), again: false, visible })
+  }
   const detach = host.addBroadcaster((notification: WireNotification) => {
+    if (notification.method === 'event' && THREAD_EVENTS.has(notification.params.event.type)) {
+      const event = notification.params.event as { readonly sessionId?: unknown }
+      if (typeof event.sessionId === 'string') threadMoved(notification.params.runtime, event.sessionId)
+    }
     if (push) {
       if (notification.method === 'event') push.noteEvent(notification.params.runtime, notification.params.event)
       if (PUSH_METHODS.has(notification.method) || (notification.method === 'event' && WORKSPACE_EVENTS.has(notification.params.event.type))) push.poke()
@@ -293,6 +375,14 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
     // Session pages extend beyond the metadata snapshot's bounded session portion. Every index change invalidates
     // them, even when that snapshot is byte-for-byte identical.
     else if (notification.method === 'session/indexChanged' || notification.method === 'lead/chats/controlChanged') feed.poke(true)
+    // The window's own state carries window titles and the session; a phone is told only that what decides whether it
+    // may use the apps moved (the switch, a system grant, the lock, the macOS check), so it reads `screen/state` again.
+    // A session or window change alone says nothing new to a phone's Apps page and publishes nothing.
+    else if (notification.method === 'screen/changed') {
+      const { enabled, available, reason, permissions } = notification.params
+      const key = JSON.stringify([enabled, available, reason ?? null, permissions.screenRecording, permissions.accessibility])
+      if (key !== screenKey) { screenKey = key; service.publish('screenState', { v: 1 }) }
+    }
     else if (WORKSPACE_METHODS.has(notification.method) || (notification.method === 'event' && WORKSPACE_EVENTS.has(notification.params.event.type))) feed.poke()
   })
   const listeners = new Set<() => void>()
@@ -317,9 +407,49 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
   // The relay runs while the desk is signed in and Reachable from your phone is on. It starts on the change to that,
   // not on every status: a desk another copy replaced, or the account refused, stays stopped until the person acts.
   let reachable = false
+  // The account as last heard, for each phone's row in Settings › Mobile; null until it is first read.
+  let accountStatus: HarnessDeskAccountStatus | null = null
+  // What each paired phone last said of itself with `phone/alerts/read`, in memory only: a restart forgets it until
+  // the phone asks again, and its row says no more than the desk's own facts allow until then.
+  const reports = new Map<string, PhoneAlertsReport>()
+  /** Each paired phone's answer to `phone/alerts/read`, as last said to the phones; a change is announced to them. */
+  let alertsSaid = ''
+  const alertsOf = (id: string) => phoneAlertsOf(account ? phoneReach(accountStatus, service.devices(), id, reports.get(id)) : 'no-account')
+  const announceAlerts = () => {
+    if (closed) return
+    const now = JSON.stringify(service.devices().map(device => [device.id, alertsOf(device.id)]))
+    if (now === alertsSaid) return
+    const first = alertsSaid === ''
+    alertsSaid = now
+    // The phones read their own answer again: the topic carries no answer, since each phone's is its own.
+    if (!first) service.publish('alerts', { v: 1 })
+  }
+  // A phone the account linked a moment ago (it has just redeemed a code's invite) is not on the account's list until
+  // the account is read again: the next scheduled read was up to a minute away, and the phone was said to be unlinked
+  // meanwhile. A phone that reports, or signs in through the relay, while missing from the list has the account read
+  // again, at most once per `LINK_CHECK_MS` for each phone.
+  const linkChecks = new Map<string, number>()
+  const checkLinked = async (id: string): Promise<void> => {
+    if (!account?.refreshPhones || accountStatus?.status !== 'signedIn' || !accountStatus.desk.reachable) return
+    if (accountStatus.phones.some(phone => phone.deviceId === id) || reports.get(id)?.account === 'signedOut') return
+    if (!service.devices().some(device => device.id === id)) return
+    const now = Date.now()
+    if ((linkChecks.get(id) ?? 0) > now) return
+    linkChecks.set(id, now + LINK_CHECK_MS)
+    // The phone that asked waits for the read, briefly, so its answer is not the one the read is about to change.
+    let timer: ReturnType<typeof setTimeout> | undefined
+    await Promise.race([
+      account.refreshPhones().catch(error => log.info('account read for a phone link failed', { error: error instanceof Error ? error.name : 'error' })),
+      new Promise<void>(resolve => { timer = setTimeout(resolve, LINK_CHECK_WAIT_MS) }),
+    ]).finally(() => clearTimeout(timer))
+  }
   const follow = (status: HarnessDeskAccountStatus) => {
     if (closed) return
+    accountStatus = status
     push?.accountChanged()
+    // Whether each phone can be alerted while closed rests on the account, so the window reads the phones again.
+    changed()
+    announceAlerts()
     const next = status.status === 'signedIn' && status.desk.reachable
     if (status.status === 'signedIn') void unlinks?.flush()
     if (next === reachable) return
@@ -332,7 +462,8 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
 
   const state = (): PhoneLinkState => ({
     enabled: true, deskName: service.name, deskId: service.deskId, port: service.port, relay: relayState,
-    devices: service.devices().map(({ id, name, tiers, createdAt, lastSeenAt }) => ({ id, name, tiers, createdAt, lastSeenAt, route: service.routeOf(id) })),
+    devices: service.devices().map(({ id, name, tiers, createdAt, lastSeenAt }) => ({ id, name, tiers, createdAt, lastSeenAt, route: service.routeOf(id),
+      alerts: alertsOf(id) })),
     pending: service.pending().map(({ id, name, deviceId, requestedAt }) => ({ id, name, deviceId, requestedAt })),
     usedCodes: [...service.usedCodes()],
     replacedCodes: [...service.replacedCodes()],
@@ -359,6 +490,8 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
       // leaving an account link nothing will remove. The account link follows, now or once the account can be reached.
       // Only a phone this desk has paired can have an account link to remove.
       const recorded = service.devices().some(known => known.id === device) ? await unlinks?.record(device) : false
+      reports.delete(device)
+      linkChecks.delete(device)
       try { await service.revoke(device) } catch (error) {
         if (recorded) await unlinks?.discard(device).catch(() => {})
         throw error
@@ -367,9 +500,27 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
       return state()
     }),
     setTiers: (device, tiers) => controlWork(async () => {
+      const before = service.devices().find(known => known.id === device)?.tiers.includes('screen')
       if (!await service.setTiers(device, tiers)) throw Object.assign(new Error('That phone is not paired with this computer.'), { wireCode: 'badInput' })
+      // A phone's Use apps moves its `allowed` in `screen/state`; an open Apps page reads it again at once. Another
+      // tier's change leaves `allowed` where it was and publishes nothing.
+      if (before !== tiers.includes('screen')) service.publish('screenState', { v: 1 })
       return state()
     }),
+    // Without an account no push is ever sent: the sender does not exist.
+    alerts: async (device, report) => {
+      if (service.devices().some(known => known.id === device)) {
+        const kept: PhoneAlertsReport = { ...(report?.notifications ? { notifications: report.notifications } : {}),
+          ...(typeof report?.registered === 'boolean' ? { registered: report.registered } : {}),
+          ...(report?.account ? { account: report.account } : {}) }
+        const before = JSON.stringify(reports.get(device) ?? {})
+        if (Object.keys(kept).length > 0) reports.set(device, kept)
+        else reports.delete(device)
+        await checkLinked(device)
+        if (JSON.stringify(kept) !== before) { changed(); announceAlerts() }
+      }
+      return phoneAlertsOf(push ? await push.reach(device, reports.get(device)) : 'no-account')
+    },
     onChange: listener => {
       listeners.add(listener)
       const off = service.onChange(() => listener())
@@ -384,15 +535,23 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
       connection: device => service.connection(device),
       publish: event => service.publish('screen', event),
       onDevicesChanged: listener => service.onChange(change => { if (change === 'devices') listener() }),
+      paired: () => service.devices().length,
     },
   }
-  // A phone paired or removed changes who a push goes to.
-  const detachPush = push ? service.onChange(change => { if (change === 'devices') push.poke() }) : undefined
+  // A phone paired or removed changes who a push goes to, and what each phone is told about alerts. One that has just
+  // signed in through the relay is linked by the account, whatever the account said when it was last read.
+  const detachPush = service.onChange(change => {
+    if (change !== 'devices') return
+    push?.poke()
+    for (const device of service.devices()) if (service.routeOf(device.id) === 'account') void checkLinked(device.id)
+    announceAlerts()
+  })
   const detachControl = host.attachPhoneLink(control)
   log.info('phone link listening', { port: service.port, deskId: service.deskId })
   return {
     service, control,
-    close: async () => { closed = true; service.seal(); detach(); detachPush?.(); unfollow?.(); relay?.stop(); feed.dispose(); push?.dispose(); await Promise.allSettled([...controls]); await service.close(); await unlinks?.idle(); if (typeof detachControl === 'function') detachControl(); listeners.clear() },
+    noticeRequest: pushId => push?.noticeRequest(pushId) ?? null,
+    close: async (reason = 'desk-closed') => { closed = true; service.seal(reason); detach(); for (const held of threadMoves.values()) clearTimeout(held.timer); threadMoves.clear(); detachPush?.(); unfollow?.(); relay?.stop(); feed.dispose(); push?.dispose(); await Promise.allSettled([...controls]); await service.close(); await unlinks?.idle(); if (typeof detachControl === 'function') detachControl(); listeners.clear() },
   }
 }
 
@@ -486,6 +645,11 @@ class UnlinkOutbox {
     }
   }
 }
+
+/** The least time between two account reads made for one phone missing from the account's list. */
+const LINK_CHECK_MS = 5_000
+/** How long a phone's ask waits for that read before it is answered from what the account said last. */
+const LINK_CHECK_WAIT_MS = 3_000
 
 /** Removals one desk can hold for the account; the phones it pairs are far fewer. */
 const MAX_UNLINKS = 256

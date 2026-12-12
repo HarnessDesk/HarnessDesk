@@ -441,23 +441,39 @@ const parseTime = (value: unknown): number | null => {
  * before it was rejected, and `offset` alone said none of it had been,
  * which a shared Insight budget took at face value.
  */
-const readLines = async (
+export const readLines = async (
   path: string,
   offset: number,
   onLine: (record: unknown, bytes: number) => void,
   budget?: number,
   resumeSize?: number,
+  /** The read size; left to the stream's default except where a test splits lines across many reads. */
+  chunkBytes?: number,
 ): Promise<{ offset: number; bytesRead: number; limited?: boolean }> => {
-  const stream = nodeFs.createReadStream(path, budget === undefined ? { start: offset } : { start: offset, end: offset + budget - (resumeSize === undefined ? 0 : 1) })
+  const stream = nodeFs.createReadStream(path, {
+    start: offset,
+    ...(budget === undefined ? {} : { end: offset + budget - (resumeSize === undefined ? 0 : 1) }),
+    ...(chunkBytes === undefined ? {} : { highWaterMark: chunkBytes }),
+  })
   let consumed = offset
   let pending: Buffer = Buffer.alloc(0)
+  /* Chunks of a line still waiting for its `\n`, joined once it arrives.
+     Joining each chunk onto the last as it came copied a long line again per
+     64 KiB read: an image pasted into a transcript, one line of tens of
+     megabytes, took seconds on its own and stalled a first scan behind it. */
+  let waiting: Buffer[] = []
   const spend = (bytes: number): void => {
     if (budget !== undefined && consumed - offset + bytes > budget) throw new InsightBudgetExceededError()
   }
   try {
     for await (const chunk of stream) {
       const next = chunk as Buffer
-      pending = pending.length === 0 ? next : Buffer.concat([pending, next])
+      if (next.indexOf(NEWLINE) === -1) {
+        waiting.push(next)
+        continue
+      }
+      pending = pending.length === 0 && waiting.length === 0 ? next : Buffer.concat([pending, ...waiting, next])
+      waiting = []
       let at = pending.indexOf(NEWLINE)
       while (at !== -1) {
         // Everything through the `\n`, which is what the next pass must skip.
@@ -472,6 +488,7 @@ const readLines = async (
   } finally {
     stream.destroy()
   }
+  if (waiting.length > 0) pending = Buffer.concat([pending, ...waiting])
   /* What is left has no `\n` after it: the writer is mid-line, or the file
      simply ends without one. Told apart the way the old implementation did —
      by trying to parse it. A half-written line is not JSON and is left for

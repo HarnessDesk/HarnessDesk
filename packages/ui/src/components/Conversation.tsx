@@ -8,8 +8,8 @@ import { useWriting } from '../lib/use-writing'
 import { selectOnFocus } from '../lib/select-on-focus'
 import { sessionUnavailable } from '../lib/session-unavailable'
 import { isChatFolder } from '../lib/chats'
-import { isFirstRun, needsDeskWorkedCheck, useInstalledAgents } from '../lib/first-run'
-import { sessionKey, splitSessionKey, sessionBrowserProfile, allItems, currentTurn, isBusy, isNoticeTurn, openingOfContent, type RuntimeId, type Session } from '@harnessdesk/protocol'
+import { addInstalledTitle, isFirstRun, needsDeskWorkedCheck, useInstalledAgents } from '../lib/first-run'
+import { sessionKey, splitSessionKey, sessionBrowserProfile, allItems, currentTurn, isBusy, isNoticeTurn, openingOfContent, type RuntimeId, type Session, type UserMessageItem } from '@harnessdesk/protocol'
 
 import {
   KeyboardHereContext,
@@ -24,6 +24,7 @@ import {
   useStore,
 } from '../state/context'
 import { findPane } from '../state/layout'
+import { draftIdOf } from '../state/snapshot'
 import { shownView, sidebarPlacement } from '../state/workbench'
 import { summonable } from '../panels/views'
 import { toolOf } from '../state/frame-tools'
@@ -147,6 +148,24 @@ const STATUS_PILL_TONE: Record<PaneStatus, Tone> = {
 
 const NEAR_BOTTOM_PX = 120
 
+/**
+ * A first message on its way: the message as sent, and that the session is
+ * starting. A new conversation can take seconds before its agent takes the
+ * first prompt — a worktree cut, an agent started — and an empty pane in that
+ * time reads as a message lost.
+ */
+const FirstMessageStarting = ({ text }: { text: string }) => (
+  <Page width="reading" gutter="none" role="status" aria-label="Starting the session">
+    {text.trim() !== '' && (
+      <ItemView item={{ id: 'first-message' as UserMessageItem['id'], type: 'userMessage', content: [{ type: 'text', text }] }} />
+    )}
+    <ConversationEmptyState row height="content">
+      <Spinner size="sm" tone="brand" />
+      <Text role="prose" ink="muted">Starting the session…</Text>
+    </ConversationEmptyState>
+  </Page>
+)
+
 const ConversationEmpty = ({
   height,
   onSignIn,
@@ -158,6 +177,7 @@ const ConversationEmpty = ({
 }) => {
   const store = useStore()
   const snapshot = useSnapshot()
+  const pane = usePane()
   const runtime = useRuntime()
   // This pane's agent's own health and account. The singular slots are the
   // default agent's, and a member column on another agent read them under
@@ -169,6 +189,7 @@ const ConversationEmpty = ({
      pick one — which a room column did for a member with no turns yet — is a
      draft's sentence in the wrong pane. */
   const session = useActiveSession()
+  const key = useSessionKey()
   const sessionRuntime = session
     ? snapshot.runtimes.find((entry) => entry.id === session.runtime)
     : undefined
@@ -197,10 +218,11 @@ const ConversationEmpty = ({
   const installedOffer = installed.offers.length > 0 ? (
     <ConversationEmptyAside>
     <InlineParts role="group" aria-label="Installed on this Mac">
-      <Text as="span" role="meta">Installed on this Mac</Text>
+      <Text as="span" role="meta">Installed on this Mac, not added yet</Text>
       {installed.offers.map(template => (
         <InlineParts key={template.key}><Text as="span" role="row">{template.name}</Text><Button type="button" variant="secondary" size="sm"
           aria-label={`Add ${template.name}`} disabled={installed.busy !== null}
+          title={addInstalledTitle(template.name)}
           onClick={() => void installed.add(template.key)}>
           {installed.busy === template.key ? 'Adding…' : 'Add'}
         </Button></InlineParts>
@@ -216,6 +238,15 @@ const ConversationEmpty = ({
       </ConversationEmptyState>
     )
   }
+
+  // The draft's first message has gone and its conversation is being made —
+  // a worktree cut, an agent started, the window moved to its folder — or the
+  // conversation is made and its agent has not taken the message yet. The
+  // pitch below would read as if nothing had been sent; this shows what was.
+  const starting = session
+    ? (key ? snapshot.firstSends.get(key) : undefined)
+    : snapshot.draftsStarting.get(draftIdOf(snapshot, pane?.paneId.split(':')[0]))
+  if (starting) return <FirstMessageStarting text={starting.text} />
 
   // A new draft on a desk that has never finished a turn opens on the
   // welcome (#2346): it lists every runtime with its one next move, so it
@@ -693,8 +724,12 @@ export const Conversation = ({
   const [renaming, setRenaming] = useState(false)
   const [rename, setRename] = useState('')
   const [renameError, setRenameError] = useState<string | null>(null)
+  /* The text Rename opened with: the title, or the opening message a conversation is named by until it has one.
+     Saving it unchanged closes the dialog without calling renameSession, which would pin that message as the title. */
+  const renameOffered = useRef('')
   const renameSubject = async () => {
     if (!rename.trim() || !key) return
+    if (rename.trim() === renameOffered.current) { setRenaming(false); return }
     try { await store.renameSession(rename.trim(), key); setRenaming(false) }
     catch (cause) { setRenameError(cause instanceof Error ? cause.message : String(cause)) }
   }
@@ -708,16 +743,16 @@ export const Conversation = ({
     parent: filePlace ? { label: titleOf(session), run: () => store.setWindowMode('conversation') } : undefined,
     state: session ? <Dot tone={STATUS_PILL_TONE[status]} pulse={status === 'running'} title={STATUS_LABEL[status]} aria-label={STATUS_LABEL[status]} /> : undefined,
     placeMenu: session ? close => <>
-      <MenuItem icon={<PencilIcon />} label="Rename" onSelect={() => { setRename(session.title ?? ''); setRenameError(null); setRenaming(true); close() }} />
+      <MenuItem icon={<PencilIcon />} label="Rename" onSelect={() => { renameOffered.current = session.title?.trim() || session.preview?.trim() || ''; setRename(renameOffered.current); setRenameError(null); setRenaming(true); close() }} />
       <MenuItem icon={<ForkIcon />} label="Fork" title={sessionRuntime && !sessionRuntime.capabilities.fork ? 'This agent cannot branch a conversation, so Fork starts a new one that carries the full transcript.' : undefined} disabled={isRecordConversation(goals.values(), key) ? RECORD_REASON : sessionUnavailable({ runtimes, healthByRuntime, activeRuntime, health }, session) ?? false} onSelect={() => { void store.forkSession(key); close() }} />
-      <MenuItem icon={<ArchiveIcon />} label="Archive" disabled={lineage ? 'Linked sessions are kept together.' : false} onSelect={() => { void store.archiveSession(session.id, session.runtime, titleOf(session)); close() }} />
+      <MenuItem icon={<ArchiveIcon />} label="Archive" title="Hide it from the sidebar; restore it from Archive" disabled={lineage ? 'Linked sessions are kept together.' : false} onSelect={() => { void store.archiveSession(session.id, session.runtime, titleOf(session)); close() }} />
     </> : undefined,
     tools: <WorkTools draft={!session} />,
     terminal: true,
     more: session ? () => null : () => <MenuItem icon={<FolderOpenIcon size={16} />} label="Choose a project folder…" onSelect={onChooseProject} />,
     corner: sidebarPlacement({ narrowWindow, sidebarCollapsed, sidebarFloating, workbench }) !== 'column',
   }, header && pane !== null)
-  useWorkDetails(pane?.paneId ?? '', <ConversationDetails session={session} onChooseProject={onChooseProject}
+  useWorkDetails(pane?.paneId ?? '', <ConversationDetails session={session}
     placeAction={<GitControl onCreateBranch={setCreatingBranchRoot} onRemoveWorktree={() => setRemovingWorktree(true)} onBringHome={() => setBringingHome(true)} />} />,
     header && pane !== null)
 

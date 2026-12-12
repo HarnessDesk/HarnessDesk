@@ -1,8 +1,25 @@
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { before, test, type TestContext } from 'node:test'
 import { runtimeId, type GoalView, type SeatRecord, type Session } from '@harnessdesk/protocol'
+import { MemberWaits } from '../src/goals/member-waits.js'
 import { GoalStore } from '../src/goals/store.js'
 import { evidenceDesk } from './fixtures/evidence-desk.js'
+
+// The first desk in a process pays its one-time costs: the host's lazy modules and the first git and
+// worktree spawns. Under the full gate's load that alone took ~6s of whichever variant ran first, and
+// pushed it past its 15s budget three rounds running. Pay it here, outside every variant's budget.
+before(async () => {
+  const stops: (() => unknown)[] = []
+  const desk = await evidenceDesk({ after: (stop: () => unknown) => { stops.push(stop) } } as unknown as TestContext)
+  try {
+    const goal = (await desk.host.call('goal/create', { root: desk.repo.dir, sentence: 'Warm the desk' }) as GoalView).goal.id
+    const card = await desk.host.call('team/add', { room: goal, title: 'Warm' }) as { id: number }
+    const sessionId = (await desk.host.call('session/create', { runtime: runtimeId('fake'), options: { cwd: desk.repo.dir } }) as Session).id
+    await desk.host.call('goal/assign', { goal, card: card.id, session: { runtime: runtimeId('fake'), sessionId } })
+  } finally {
+    for (const stop of stops) await stop()
+  }
+})
 
 for (const ending of ['saved', 'retry', 'restart'] as const) {
   test(`a released Seat's held mail is durably refused before await_member answers (${ending})`, { timeout: 15_000 }, async t => {
@@ -34,6 +51,13 @@ for (const ending of ['saved', 'retry', 'restart'] as const) {
     const writing = new Promise<void>(resolve => { blockMail = resolve }), mail = new Promise<void>(resolve => { resumeMail = resolve })
     let interceptStage = true, refuse = ending !== 'saved', writes = 0
     let onRetry: (() => Promise<void>) | undefined
+    // The bounded wait below asks for the shortest deadline the wire admits (1000ms). Fire it as soon as it
+    // is armed, rather than sleeping a real second: the wait has already entered its saving state by then,
+    // and the mail write stays blocked until after it answers, so the answer is the same one a second gives.
+    const deadline = MemberWaits.prototype.deadline
+    t.mock.method(MemberWaits.prototype, 'deadline', function (this: MemberWaits, fire: () => void, ms: number) {
+      return deadline.call(this, fire, ms === 1_000 ? 0 : ms)
+    })
     const original = GoalStore.prototype.save
     t.mock.method(GoalStore.prototype, 'save', async function (this: GoalStore, doc: Parameters<typeof original>[0], revision: number | null) {
       if (doc.goal.id === room && doc.operation?.kind === 'release' && interceptStage) {
@@ -86,9 +110,11 @@ for (const ending of ['saved', 'retry', 'restart'] as const) {
     abort.abort()
     // Removal can renumber the remaining members. Their original addresses still identify distinct Seats.
     const advertisedOther = name(other.scope)
-    const otherWait = await fresh('other Seat', otherNickname)
-    const unknown = await fresh('other name', 'Nobody by that name')
-    const timeout = ending === 'saved' ? await fresh('bounded', target.seat.id, undefined, 1000) : undefined
+    const [otherWait, unknown, timeout] = await Promise.all([
+      fresh('other Seat', otherNickname),
+      fresh('other name', 'Nobody by that name'),
+      ending === 'saved' ? fresh('bounded', target.seat.id, undefined, 1000) : undefined,
+    ])
     await new Promise<void>(resolve => setImmediate(resolve))
     const early = settled, freshEarly = [namedSettled, idSettled], heldState = messages().map(entry => entry.state)
     resumeMail()

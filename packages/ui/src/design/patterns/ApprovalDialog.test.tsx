@@ -175,3 +175,22 @@ it('keeps an inline chat request in its stream and wraps all choices before they
   expect(sheet).toContain(".meta[data-kind='person'] .metaValue")
   expect(sheet).toContain('font-family: inherit')
 })
+
+// Blind test round 9, G5: a long file path wrapped inside a word ("Fi / le").
+// A wrapped value offers a break after each separator, the label never wraps,
+// and the CSS breaks inside a segment only when one is wider than the line.
+it('wraps a labelled path after its separators, never inside a word', async () => {
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  await act(async () => root.render(<ApprovalMeta label="File" wrap>/Users/jane/projects/lantern-drift/README.md</ApprovalMeta>))
+  const value = host.querySelector('[data-slot="approval-meta"] span:last-child')!
+  expect(value.textContent).toBe('/Users/jane/projects/lantern-drift/README.md')
+  expect(value.querySelectorAll('wbr')).toHaveLength(5)
+  expect(value.innerHTML).toContain('lantern-drift/<wbr>README.md')
+  const css = (await import('./ApprovalDialog.module.css?raw')).default
+  expect(css).toMatch(/\.metaLabel \{[^}]*white-space: nowrap/)
+  expect(css).toMatch(/\.meta\[data-wrap\] \.metaValue \{[^}]*overflow-wrap: break-word/)
+  await act(async () => root.unmount())
+  host.remove()
+})

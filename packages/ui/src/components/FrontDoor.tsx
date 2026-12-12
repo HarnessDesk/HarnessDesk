@@ -13,7 +13,7 @@ import { boundInputValues } from '../lib/shapes'
 import { workspaceFolderAt } from '../lib/chats'
 import { projectNeedsOpening } from '../lib/workspace-recovery'
 import { useSnapshot, useStore } from '../state/context'
-import { FlowPreviewReport, FlowStart, previewAgentName } from './FlowStart'
+import { FlowPreviewReport, FlowStart, IndependentAnswers, previewAgentName, TeamPlanPending } from './FlowStart'
 import { TriggerCreate } from './TriggerCreate'
 
 /**
@@ -399,25 +399,39 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
   const errors = (flow?.problems ?? []).filter((one) => one.level === 'error')
   /** Each unreadable role gets its own confirmation. */
   const asks = [...new Set(errors.flatMap(one => one.confirm?.kind === 'independent' ? [one.confirm.role] : []))]
+  /** Every refusal is a question the person can answer here, so it reads as one, not as a failure. */
+  const onlyAsks = errors.length > 0 && errors.every(one => one.confirm?.kind === 'independent')
   const confirmIndependent = (role: string): void => {
     store.confirmFrontDoorIndependent(role)
     void runPreview(source, vars)
   }
+  /* The catalogue already holds a saved Flow's steps, so its graph shows at
+     once; the host's preview, which reads every agent's account and models,
+     replaces it when it answers (blind test, round 10: seconds of "Reading Flow…"). */
+  const catalogPolicy = chosen?.kind === 'saved' ? entries?.find(one => one.id === chosen.id && one.origin === chosen.origin)?.policy ?? null : null
+  // A known plan, still being checked: its drawing holds the place the checked form takes.
+  const pendingPlan = !plainTeam && chosen && !flow && !problem ? catalogPolicy : null
   const sharedBriefChecked = !conversationReview || (!initializingChoice && preview?.vars['focus'] === task)
   const startable = sharedBriefChecked && preview !== null && !readingAccounts && !openingProject && !problem && flow !== null && flow.token !== null && compiled?.format === 'agents' && errors.length === 0
   const primary = inputs.find(input => !bound.has(input.id) && input.id !== 'brief')
   const sentenceValid = sentence.trim().length <= 2000 && (primary || context.kind === 'project' ? task.trim().length > 0 : true)
   const startReason = starting ? 'Starting the Team…'
     : openingProject ? 'Opening the project…'
-    : problem ? 'Resolve the shape error first.'
-    : readingAccounts ? 'Reading signed-in runtimes…'
-    : !flow ? 'Reading the shape…'
+    : problem ? 'Fix the Flow’s error first.'
+    : readingAccounts ? 'Checking which agents are signed in…'
+    : !flow ? source ? 'Checking which agents can take each step…' : 'Reading the Flow…'
     : conversationReview && compiled?.format === 'agents' && !inputs.some(input => input.id === 'focus') ? 'The Review Flow does not accept a shared brief.'
     : conversationReview && !sharedBriefChecked && !errors.length ? 'Checking the shared brief…'
     : !sentenceValid ? task.trim() ? 'Keep Done when to 2,000 characters.' : 'Add a task first.'
     : briefReading ? 'Reading the attached brief…'
-    : policyPending || !preview ? 'Checking the seats and inputs…'
-    : errors.length ? 'Resolve the dry-run errors above.'
+    : policyPending || !preview ? 'Checking the agents and inputs…'
+    // The refusal itself, not a pointer to it: the list can sit out of view
+    // under a tall plan, and a footer that says "above" sent people looking.
+    // Several refusals: the first, and a count of the rest the list holds.
+    // A question is the exception: it sits right under the Flow, and
+    // repeating its paragraph here took the dialog's height from the plan.
+    : onlyAsks ? 'Answer “One question before it starts” first.'
+    : errors.length ? `${errors[0]!.text.split('\n').join(' ')}${errors.length > 1 ? ` (and ${errors.length - 1} more above)` : ''}`
     : !startable ? 'Resolve the dry-run requirements first.' : null
   const choosePlainTeam = (): void => {
     if (created || starting) return
@@ -615,7 +629,11 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
   const budget = compiled?.format === 'agents' ? compiled.flow.budget ?? DEFAULT_FLOW_BUDGET : null
   return (
     <Dialog title={conversationReview ? 'Request independent review' : 'New Team'} titleAside={<Chip tone="neutral">{project}</Chip>}
-      size="wide" tall={pickerOpen ? 'available' : false} onClose={onClose}
+      // A chosen Flow ends in its plan: let the dialog reach the window's
+      // bound, so a short window still shows who does what (round 8). Its
+      // question, cost line and agents arrive after the check, so the bound
+      // is taken from the start and the dialog's top never moves (round 22).
+      size="wide" tall={pickerOpen ? 'available' : chosen && !plainTeam ? 'window-reserved' : chosen ? 'window' : false} onClose={onClose}
       footer={<>
         <Button variant="default" aria-describedby={reason ? 'team-start-reason' : undefined} disabled={!canStart} onClick={() => void (plainTeam ? submitPlain() : start())}>{starting ? 'Starting…' : created ? 'Retry unfinished' : conversationReview ? 'Start review' : 'Start Team'}</Button>
         <Button variant="secondary" disabled={starting} onClick={onClose}>Cancel</Button>
@@ -629,7 +647,7 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
             {preview.target.base ? `${shortSha(preview.target.base)} → ` : ''}{shortSha(preview.target.head)}
           </Chip>} />
           {preview && <Row title="Read-only reviewers" desc={preview.flow.seats.map(seat =>
-            `${previewAgentName(preview.flow, seat, roster) ?? seat.role} · ${seatTaken(seat.plan)?.label ?? 'No seat available'}`).join(' / ') || 'No seats reported'} />}
+            `${previewAgentName(preview.flow, seat, roster) ?? seat.role} · ${seatTaken(seat.plan)?.label ?? 'No agent available'}`).join(' / ') || 'No reviewers reported'} />}
           {budget && <Row title="Review limits" desc={`${budget.rounds} rounds maximum · ${budget.withoutProgress} without new evidence. You decide after the reviews. Cost estimate unavailable.`} />}
         </Rows>}
         {conversationReview && preview && <Note>{conversationReview.localFiles > 0 && `${conversationReview.localFiles} uncommitted file${conversationReview.localFiles === 1 ? '' : 's'} excluded. `}
@@ -653,9 +671,9 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
         </Field>
         {!conversationReview && !pickerOpen && (chosen || plainTeam) && <div ref={selectedRef}><SelectedFlow name={plainTeam ? 'Just a Team' : chosen!.name}
           origin={plainTeam || chosen?.origin === 'builtin' ? 'Built in' : chosen?.kind === 'draft' ? 'Draft' : chosen?.origin === 'project' ? project : 'Personal'}
-          policy={compiled?.format === 'agents' ? compiled.flow : undefined} empty={plainTeam}
-          showGraph={plainTeam || !flow}
-          loading={!plainTeam && initializingChoice && !compiled && !problem}
+          policy={compiled?.format === 'agents' ? compiled.flow : catalogPolicy ?? undefined} empty={plainTeam}
+          showGraph={plainTeam || (!flow && !pendingPlan)}
+          loading={!plainTeam && initializingChoice && !compiled && !catalogPolicy && !problem}
           disabled={locked || policyPending || readingAccounts} onChange={changeFlow} /></div>}
         {!pickerOpen && unlisted !== null && <Banner measure="container" tone="danger" title="These Flows could not be read" actions={recovery(unlisted)}>{unlisted}</Banner>}
         {pickerOpen && <section className={styles.picker} aria-label="Flow" ref={pickerRef} onPointerDownCapture={event => {
@@ -696,10 +714,13 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
           {query && cards.length === 0 && !showPlain && <Note>No matching Flows.</Note>}
         </section>}
         {chosen && <>
-          {!flow && !problem && <section aria-label="Loading Team form" aria-busy="true"><Rows>
+          {pendingPlan && <TeamPlanPending policy={pendingPlan} />}
+          {!flow && !problem && !pendingPlan && <section aria-label="Loading Team form" aria-busy="true"><Rows>
             {(chosen.id === 'comparison' ? ['Attempt A', 'Attempt B'] : ['Agents', 'Options']).map(label => <Row key={label} title={label} control={<Input aria-label={`${label} loading`} disabled placeholder="…" />} />)}
           </Rows></section>}
           {problem && failure(problem)}
+          {/* Refusals sit over the plan they are about, never under its graph. */}
+          {errors.length > 0 && <Banner measure="container" tone={onlyAsks ? 'warning' : 'danger'} title={onlyAsks ? 'One question before it starts' : 'This will not run yet'} actions={recovery(errors.map(one => one.text).join(' ')) ?? (asks.length > 0 ? <IndependentAnswers roles={asks} disabled={starting} onAnswer={confirmIndependent} /> : undefined)}><ul>{errors.map(one => <li key={`${one.at}-${one.text}`} className="whitespace-pre-line">{one.text}</li>)}</ul></Banner>}
           {compiled?.format === 'legacy' && <Banner measure="container" tone="warning">Update this Flow from its Flows page before it can start a Team here.</Banner>}
           {compiled?.format === 'agents' && flow && <FlowStart root={root} onChange={() => {}} team={{ flow: compiled.flow, template: templates.current ?? compiled.flow, preview: flow, roster, vars, primary: primary?.id, disabled: starting || policyPending, editingDisabled: starting, onVar: setVar, onReadingChange: setBriefReading, onPolicy: policy => void editPolicy(policy),
             details: <>
@@ -708,41 +729,42 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
               {!conversationReview && initialSource === undefined && <Button variant="quiet" disabled={starting} onClick={() => setEveryTime(true)}>Every time…</Button>}
             </>,
           }} />}
-          {errors.length > 0 && <Banner measure="container" tone="danger" title="This will not run yet" actions={recovery(errors.map(one => one.text).join(' ')) ?? (asks.length > 0 ? <>{asks.map(role => <Button key={role} variant="secondary" disabled={starting} onClick={() => confirmIndependent(role)}>Treat {role} as independent</Button>)}</> : undefined)}><ul>{errors.map(one => <li key={`${one.at}-${one.text}`} className="whitespace-pre-line">{one.text}</li>)}</ul></Banner>}
         </>}
         {plainTeam && <>
           <Fieldset legend="Who does what"><Rows>
             {[...seated].map(id => {
               const name = selectedAgents.get(id)?.name ?? id
-              return <Row key={id} title={name} control={<Checkbox checked disabled aria-label={`Seat ${name}`} />} />
+              return <Row key={id} title={name} control={<Checkbox checked disabled aria-label={`Include ${name}`} />} />
             })}
             {plainAgents.map(agent => {
               const choice = selectedAgents.get(agent.id)
               const checked = !!choice && !choice.changed && choice.project === root && matchesAgentDefinition(agent, choice.expected)
               return <Row key={agent.id} title={agentName(agent)} control={<Checkbox checked={checked} disabled={starting || !agent.digest}
-                aria-label={`Seat ${agentName(agent)}`} onCheckedChange={value => choosePlainAgent(agent, value === true)} />} />
+                aria-label={`Include ${agentName(agent)}`} onCheckedChange={value => choosePlainAgent(agent, value === true)} />} />
             })}
           </Rows>
           {changedAgents.length > 0 && <Note tone="warn">Choose again for {changedAgents.map(([, choice]) => choice.name).join(', ')} or remove the selection.{' '}
             <Button variant="ghost" size="sm" disabled={starting} onClick={removeChangedAgents}>Remove changed selections</Button></Note>}
           {!plainRoster && <Note>{rosterFailed ? 'Could not read this project’s Agents.' : 'Reading this project’s Agents…'}{' '}
             {rosterFailed && <Button variant="ghost" size="sm" disabled={starting} onClick={() => void refreshPlainAgents()}>Refresh Agents</Button>}</Note>}
-          {plainRoster && !plainAgents.length && !pendingAgents.length && !seated.size && <Note>Add work or seat an Agent after this Team is created.</Note>}</Fieldset>
-          <Rows><Row title="Use an isolated checkout" desc="New Seats get retained worktrees, ports and browser profiles." control={<Checkbox checked={isolated} disabled={locked} aria-label="Use an isolated checkout" onCheckedChange={next => { setIsolated(next === true); setPlainDryRun(false) }} />} /></Rows>
+          {plainRoster && !plainAgents.length && !pendingAgents.length && !seated.size && <Note>Add work or add an agent after this Team is created.</Note>}</Fieldset>
+          <Rows><Row title="Use an isolated checkout" desc="Each agent added gets its own worktree, ports and browser profile, kept after the Team ends." control={<Checkbox checked={isolated} disabled={locked} aria-label="Use an isolated checkout" onCheckedChange={next => { setIsolated(next === true); setPlainDryRun(false) }} />} /></Rows>
         </>}
         {(chosen || plainTeam) && <section className={styles.section} aria-label="Completion and dry run">
-        <div><Button variant="quiet" size="inline-link" aria-expanded={advancedOpen} aria-controls={advancedId} onClick={() => setAdvancedOpen(open => !open)}><DisclosureChevron open={advancedOpen} size="sm" />Completion and dry run</Button></div>
+        {/* What the fold holds is said on hover, not on a second line: it is
+            one click away (AGENTS.md rule 9; blind test round 23). */}
+        <div><Button variant="quiet" size="inline-link" title="Say when the Team is done, and check the agents and inputs before anything starts." aria-expanded={advancedOpen} aria-controls={advancedId} onClick={() => setAdvancedOpen(open => !open)}><DisclosureChevron open={advancedOpen} size="sm" />Completion and dry run</Button></div>
         <div id={advancedId} className={advancedOpen ? styles.section : undefined} hidden={!advancedOpen}>
         <Field label="Done when · optional" error={doneIssue ? <IssueMark message={doneIssue} tone="danger" /> : undefined}>
           {control => <Input {...control} aria-label="Done when · optional" value={sentence} disabled={locked} onChange={event => { setSentence(event.target.value); onDoneChange?.(event.target.value); setPlainDryRun(false) }} />}
         </Field>
         <div><Button variant="secondary" size="sm" disabled={starting || openingProject || policyPending || readingAccounts || (!plainTeam && !source)} onClick={dryRun}>Dry run</Button></div>
-        {!plainTeam && dryRunOpen && compiled?.format === 'agents' && flow && <section aria-label="Dry run"><SectionHead level="label" name="Dry run" />{!preview && <Note role="status">Checking the seats and inputs…</Note>}<FlowPreviewReport preview={flow} flow={compiled.flow} roster={roster} vars={vars} warnings={flow.problems.filter(one => one.level === 'warning')} includeNotices={false} /></section>}
+        {!plainTeam && dryRunOpen && compiled?.format === 'agents' && flow && <section aria-label="Dry run"><SectionHead level="label" name="Dry run" />{!preview && <Note role="status">Checking the agents and inputs…</Note>}<FlowPreviewReport preview={flow} flow={compiled.flow} roster={roster} vars={vars} warnings={flow.problems.filter(one => one.level === 'warning')} includeNotices={false} /></section>}
         {plainTeam && plainDryRun && !selectionProblem && <Note role="status">
           {created
-            ? `${seated.size} already seated · ${pendingAgents.length} left to seat.`
+            ? `${seated.size} already added · ${pendingAgents.length} left to add.`
             : `No fixed steps. The Team opens with a board and chat${selectedAgents.size ? ` and ${selectedAgents.size} selected Agent${selectedAgents.size === 1 ? '' : 's'}` : ''}.`}{' '}
-          {isolated ? 'New Seats use isolated checkouts.' : 'Seats share the project checkout.'}
+          {isolated ? 'Each agent works in its own checkout.' : 'The agents share the project checkout.'}
         </Note>}
         </div></section>}
         {plainTeam && callerProblem && !startProblem && callerProblem !== unlisted && failure(callerProblem)}

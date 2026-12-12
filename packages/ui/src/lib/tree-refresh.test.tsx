@@ -2,9 +2,10 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { TREE_DIFF_EVERY, TREE_POLL_MS, keepIfSame, useTreeRefresh, useWorkingTree, type TreeRefresh } from './tree-refresh'
+import { TREE_DIFF_EVERY, TREE_POLL_MS, keepIfSame, landedEdits, useTreeRefresh, useWorkingTree, type TreeRefresh } from './tree-refresh'
 import { StoreProvider } from '../state/context'
 import type { AppStore } from '../state/store'
+import type { AgentItem, Turn } from '@harnessdesk/protocol'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -36,6 +37,31 @@ describe('keepIfSame', () => {
     expect(keepIfSame(before, { files: [{ path: 'a.ts' }] })).toBe(before)
     const next = { files: [] }
     expect(keepIfSame(before, next)).toBe(next)
+  })
+})
+
+describe('landedEdits', () => {
+  const turn = (items: readonly unknown[]): Turn => ({ id: 't1', status: 'inProgress', items: items as AgentItem[] }) as unknown as Turn
+  const write = (status: string) => ({ id: `w-${status}`, type: 'toolCall', tool: 'Edit', status, args: { file_path: 'README.md', old_string: 'a', new_string: 'b' } })
+  const patch = (status: string) => ({ id: `p-${status}`, type: 'fileChange', status, changes: [{ path: 'README.md', kind: 'update', diff: '' }] })
+
+  it('counts edits that have landed, from either kind of agent, and not one still running', () => {
+    expect(landedEdits(undefined)).toBe(0)
+    expect(landedEdits(turn([write('inProgress'), patch('inProgress')]))).toBe(0)
+    expect(landedEdits(turn([write('completed'), patch('completed'), { id: 'm', type: 'agentMessage', text: 'done' }]))).toBe(2)
+  })
+
+  it('re-reads the diff mid-turn when an agent revises a file that was already changed (round 19, G4)', async () => {
+    let text = '+# Title \u2014 beta'
+    const request = vi.fn(async (method: string) => method === 'git/status' ? { root: '/repo', files: [{ path: 'README.md', status: 'modified' }] } : { diff: text })
+    const store = { transport: { request } } as unknown as AppStore
+    // Busy throughout: polling is off, so only the trigger can move the read.
+    const Tree = ({ edits }: { edits: number }) => <>{useWorkingTree('/repo', false, true, [true, 't1', 'inProgress', null, edits], false).treeDiff}</>
+    await act(async () => root.render(<StoreProvider store={store}><Tree edits={landedEdits(turn([write('inProgress')]))} /></StoreProvider>))
+    expect(container.textContent).toContain('\u2014')
+    text = '+# Title - beta'
+    await act(async () => root.render(<StoreProvider store={store}><Tree edits={landedEdits(turn([write('completed')]))} /></StoreProvider>))
+    expect(container.textContent).toBe('+# Title - beta')
   })
 })
 

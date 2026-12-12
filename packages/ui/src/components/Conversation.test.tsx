@@ -333,6 +333,45 @@ it('keeps one short draft pitch with a chosen project', () => {
   expect(container.textContent).not.toContain('Pick a project folder')
 })
 
+it('a draft whose first message is making its conversation says so, and holds the next send', () => {
+  const { store } = rig(null, new Map(), {
+    workspace: { path: '/work/storefront', name: 'storefront', lastOpenedAt: 1 },
+    draftsStarting: new Map([[0, { text: 'Write a haiku about rain.' }]]),
+  })
+  render(store, null)
+
+  expect(container.textContent).toContain('Starting the session…')
+  expect(container.textContent).not.toContain('What should we build?')
+  expect(container.querySelector<HTMLTextAreaElement>('textarea')!.placeholder).toBe('Starting the session — you can keep typing')
+})
+
+it('a draft starting shows the message it sent, not an empty pane', () => {
+  const { store } = rig(null, new Map(), {
+    workspace: { path: '/work/storefront', name: 'storefront', lastOpenedAt: 1 },
+    draftsStarting: new Map([[0, { text: 'Write a haiku about rain.' }]]),
+  })
+  render(store, null)
+
+  expect(container.querySelector('[data-message-actions="user"]')).not.toBeNull()
+  expect(container.textContent).toContain('Write a haiku about rain.')
+})
+
+it('a new conversation whose agent has not taken the first message shows it as sent, never the welcome', () => {
+  const { store } = rig(session(), new Map(), {
+    firstSends: new Map([[KEY, { text: 'Reply with just the word apple.' }]]),
+  })
+  render(store)
+
+  expect(container.textContent).toContain('Reply with just the word apple.')
+  expect(container.textContent).toContain('Starting the session…')
+  expect(container.textContent).not.toContain('What should we build?')
+})
+
+it('an empty conversation with nothing on its way still opens on the welcome', () => {
+  render(rig(session(), new Map(), { firstSends: new Map() }).store)
+  expect(container.textContent).not.toContain('Starting the session…')
+})
+
 it('a ready, empty pane whose folder is known offers to start with a team there', async () => {
   const { store } = rig(session())
   render(store)
@@ -883,6 +922,29 @@ it('the conversation title opens Rename, Fork and Archive without worded bar act
   expect(container.querySelector('[data-topbar="state"] [data-slot="dot"]')?.getAttribute('aria-label')).toBe('Idle')
 })
 
+it('Rename opens on the name the header shows, and saving it unchanged pins nothing', async () => {
+  const { store } = rig(session({ title: undefined, preview: 'Fix the checkout retry' }))
+  const renamed = vi.fn(async () => {})
+  ;(store as unknown as { renameSession: typeof renamed }).renameSession = renamed
+  render(store)
+  const openRename = async () => {
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-topbar-title] button')!.click())
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(one => one.textContent === 'Rename')!
+    await act(async () => item.click())
+    return document.querySelector<HTMLInputElement>('[role="dialog"] input')!
+  }
+  const box = await openRename()
+  expect(box.value).toBe('Fix the checkout retry')
+  await act(async () => box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+  expect(document.querySelector('[role="dialog"]')).toBeNull()
+  expect(renamed).not.toHaveBeenCalled()
+  // A changed name is saved.
+  const again = await openRename()
+  await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(again, 'Checkout retry'); again.dispatchEvent(new Event('input', { bubbles: true })) })
+  await act(async () => again.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+  expect(renamed).toHaveBeenCalledWith('Checkout retry', expect.anything())
+})
+
 it('Details renders the latest recorded plan states and respects an explicit clear', () => {
   const old = { id: turnId('older-plan'), status: 'completed' as const, items: [], plan: [{ step: 'Old plan', status: 'pending' as const }] }
   const latest = { id: turnId('latest-plan'), status: 'completed' as const, items: [], plan: [
@@ -1304,7 +1366,12 @@ it('keeps template offers when the registry answers after the deadline', async (
     vi.mocked(store.acpRegistry).mockReturnValue(new Promise(() => {}))
     render(store, null)
     await act(async () => { await vi.advanceTimersByTimeAsync(8_000) })
-    expect(container.querySelector('[aria-label="Installed on this Mac"]')?.textContent).toContain('Beta')
+    const offered = container.querySelector('[aria-label="Installed on this Mac"]')
+    expect(offered?.textContent).toContain('Beta')
+    // An installed agent's Add says what it adds to, and that the Mac is left alone.
+    expect(offered?.textContent).toContain('Installed on this Mac, not added yet')
+    expect(offered?.querySelector('[aria-label="Add Beta"]')?.getAttribute('title'))
+      .toBe('Add Beta to HarnessDesk. It is already installed on this Mac, so nothing is installed; it uses its own sign-in.')
   } finally { vi.useRealTimers() }
 })
 
@@ -1809,6 +1876,9 @@ describe('the first-run welcome (#2346)', () => {
     expect(rows.textContent).toContain('Runs your tasks.')
     // The offer is a row of the list, not the strip below the pane.
     expect(container.querySelector('[aria-label="Installed on this Mac"]')).toBeNull()
+    // Add read as installing (blind test round 26); its hover says it is not.
+    expect(rows.querySelector('button[aria-label="Add Beta"]')?.getAttribute('title'))
+      .toBe('Add Beta to HarnessDesk. It is already installed on this Mac, so nothing is installed; it uses its own sign-in.')
     await act(async () => rows.querySelector<HTMLButtonElement>('button[aria-label="Add Beta"]')!.click())
     expect(store.addAgent).toHaveBeenCalledWith({ template: 'beta' })
     expect(welcome()?.textContent).toContain('Working in repo')
@@ -1908,6 +1978,24 @@ describe('the first-run welcome (#2346)', () => {
     expect([...welcome()!.querySelectorAll('button')].some(button => button.textContent === 'Sign in')).toBe(true)
     // No examples and no folder until a runtime can take a task.
     expect(welcome()?.textContent).not.toContain('Or start from an example')
+  })
+
+  it('leads a ready desk with the folder and folds all but two offers behind one row', async () => {
+    const { store } = rig(null, new Map(), { historyLoaded: true, deskWorked: false, workspace: null })
+    vi.mocked(store.agentCatalog).mockResolvedValue(['beta', 'gamma', 'delta', 'epsilon'].map(key => installedTemplate(key, key[0]!.toUpperCase() + key.slice(1))))
+    render(store, null)
+    await act(async () => {})
+    const buttons = () => [...welcome()!.querySelectorAll<HTMLButtonElement>('button')]
+    const choose = buttons().find(button => button.textContent === 'Choose folder…')!
+    expect(choose.getAttribute('data-variant')).toBe('default')
+    // The folder sits above the list, so a long list never pushes it out of view.
+    expect(choose.compareDocumentPosition(welcome()!.querySelector('[aria-label="Runtimes"]')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    const adds = () => buttons().filter(button => /^Add /.test(button.getAttribute('aria-label') ?? '')).map(button => button.getAttribute('aria-label'))
+    expect(adds()).toEqual(['Add Beta', 'Add Gamma'])
+    expect(welcome()?.textContent).toContain('2 more installed on this Mac')
+    await act(async () => buttons().find(button => button.textContent === 'Show')!.click())
+    expect(adds()).toEqual(['Add Beta', 'Add Gamma', 'Add Delta', 'Add Epsilon'])
+    expect(welcome()?.textContent).not.toContain('more installed on this Mac')
   })
 
   it('a desk with no runtime and nothing installed is not ready: it offers Add a runtime, not a folder', async () => {

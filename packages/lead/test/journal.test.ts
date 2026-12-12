@@ -2352,3 +2352,71 @@ test('#2183: a trigger-opened goal keeps what opened it beside the model\'s text
   broken.records.find((record: any) => record.type === 'message').message.trigger = { ...trigger, url: 'javascript:alert(1)' }
   await assert.rejects(open(broken))
 })
+
+test('the journal dates each record by its owner\'s clock, and a record without a time stays undated', async () => {
+  let now = 1_000
+  const clock = () => now
+  const openTimed = (storage: unknown) => (lead.createLeadJournal as (...args: unknown[]) => Promise<any>)(storage, {}, clock)
+  const storage = memory(), journal = await openTimed(storage)
+  await journal.setPolicy(policy)
+  now = 2_000; await journal.offerCard(plan)
+  now = 3_000; await journal.appendMessage('send-1', 'Ship it', 'person')
+  now = 4_000; await journal.appendReply('On it.')
+  now = 5_000; await journal.setManagementPhase('waiting-for-user', 'lead-request-unsent')
+  assert.ok(storage.records.every((record: any) => Number.isSafeInteger(record.writtenAt)))
+  assert.equal(journal.state.cards.find((card: any) => card.id === plan.id).at, 2_000)
+  assert.deepEqual(journal.state.messages.map((message: any) => message.at), [3_000, 4_000])
+  assert.equal(journal.state.managementAt, 5_000)
+  // A line kept later for something earlier carries the earlier time; without one it takes its own.
+  now = 6_000; await journal.receipt('This goal was stopped.', undefined, undefined, 5_500)
+  now = 7_000; await journal.receipt('Plain note')
+  assert.deepEqual(journal.state.messages.slice(-2).map((message: any) => message.at), [5_500, 7_000])
+  // Replay reads the times back as written, and a checkpoint keeps them.
+  now = 99_000
+  const replayed = await openTimed(storage)
+  assert.deepEqual(replayed.state.messages.map((message: any) => message.at), [3_000, 4_000, 5_500, 7_000])
+  assert.equal(replayed.state.managementAt, 5_000)
+  assert.equal(lead.parseLeadCheckpoint(lead.leadCheckpoint(replayed.state, 'a'.repeat(64))).state.managementAt, 5_000)
+  // A stop is dated when it latches, on the budget and the thread.
+  const stopping = memory(), stopper = await openTimed(stopping)
+  now = 10_000; await initializeBudget(stopper)
+  now = 11_000; await stopper.stop()
+  assert.equal(stopper.state.budget.stop.at, 11_000)
+  assert.equal(stopper.state.stoppedAt, 11_000)
+  assert.equal((await openTimed(stopping)).state.budget.stop.at, 11_000)
+})
+
+test('a journal without a clock, or read back from records written before times, invents none', async () => {
+  const storage = memory(), journal = await open(storage)
+  await journal.setPolicy(policy)
+  await journal.offerCard(plan)
+  await journal.appendMessage('send-1', 'Ship it', 'person')
+  await initializeBudget(journal)
+  await journal.stop()
+  assert.ok(storage.records.every((record: any) => !Object.hasOwn(record, 'writtenAt')))
+  // Reopened by an owner that has a clock: the old records stay undated.
+  const reopened = await (lead.createLeadJournal as (...args: unknown[]) => Promise<any>)(storage, {}, () => 123_456)
+  for (const state of [journal.state, reopened.state]) {
+    assert.equal(Object.hasOwn(state.messages[0], 'at'), false)
+    assert.equal(Object.hasOwn(state.cards[0], 'at'), false)
+    assert.equal(Object.hasOwn(state.budget.stop, 'at'), false)
+    assert.equal(state.stoppedAt, null)
+    assert.equal(state.managementAt, null)
+  }
+  // A checkpoint written before the fields carries neither key and reads as unknown.
+  const checkpoint = lead.leadCheckpoint(journal.state, 'a'.repeat(64))
+  assert.equal(Object.hasOwn(checkpoint.state, 'managementAt'), false)
+  assert.equal(Object.hasOwn(checkpoint.state, 'stoppedAt'), false)
+  assert.equal(lead.parseLeadCheckpoint(checkpoint).state.stoppedAt, null)
+  assert.throws(() => lead.parseLeadCheckpoint({ ...checkpoint, state: { ...checkpoint.state, stoppedAt: -1 } }))
+})
+
+test('a record whose time is not a whole non-negative count is refused', () => {
+  const record = { version: 1, seq: 1, type: 'receipt', text: 'Plain note' }
+  assert.equal(Object.hasOwn(lead.parseLeadJournalRecord(record), 'writtenAt'), false)
+  assert.equal(lead.parseLeadJournalRecord({ ...record, writtenAt: 5 }).writtenAt, 5)
+  for (const bad of [-1, 1.5, '5', null, Number.NaN, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.throws(() => lead.parseLeadJournalRecord({ ...record, writtenAt: bad }))
+    assert.throws(() => lead.parseLeadJournalRecord({ ...record, at: bad }))
+  }
+})
