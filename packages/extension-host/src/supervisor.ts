@@ -51,6 +51,7 @@ import {
   placedBrowserEngine,
   handPageToSystem,
   pdfName,
+  admitBrowserRequests,
   browserAccess,
   browserCdpAccess,
   browserFramedRequests,
@@ -1541,11 +1542,13 @@ export class PluginHostProcess {
       return
     }
     const signal = this.#browserInvocations.signal(invocation)
-    const admitted = (async () => {
-      for (const request of typeof requests === 'function' ? await requests() : requests) {
-        await gate.admit(request, identity, signal)
-      }
-    })()
+    // Requests read from the page are read again once answered: the page
+    // can move to another site while the person is asked (`admitBrowserRequests`).
+    const admitted = typeof requests === 'function'
+      ? admitBrowserRequests(requests, (request) => gate.admit(request, identity, signal))
+      : (async () => {
+        for (const request of requests) await gate.admit(request, identity, signal)
+      })()
     // Most calls are answered already and settle at once; only one that is
     // still waiting a moment later is waiting on the person, and only that
     // one holds the call's deadline, so a busy plugin is still timed.

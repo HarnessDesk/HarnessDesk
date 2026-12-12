@@ -497,6 +497,42 @@ export const browserFramedRequests = async (
   return whole ? [...requests, { kind: 'browser', url: '' }] : requests
 }
 
+/** How many times a call asks again for a page that moved while it was asked about, before it gives up. */
+const ADMIT_ROUNDS = 3
+
+export const PAGE_KEPT_MOVING =
+  'The page kept moving to other sites while the person was asked, so nothing was done. Call the tool again once it has settled.'
+
+/** One question per kind of access and site: a page that moves within a site needs nothing new. */
+const requestKey = (request: BrowserAccessRequest): string =>
+  `${request.kind}\n${request.kind === 'browser' ? '' : browserSiteOf(request.url)?.key ?? request.url}`
+
+/**
+ * Admits what a call needs for the page as it is once the admission ends,
+ * not as it was when the call began. Waiting on the person can take minutes,
+ * and the page can go to another site meanwhile — the person using the pane,
+ * a redirect, a timer — so `read` is asked again after every round of
+ * questions, and whatever it names that was not admitted yet is asked about
+ * before the call goes on. A page that keeps moving is refused, not chased.
+ * What is left is the moment between the last read and the act
+ * (docs/browser-control.md, "What this does not cover").
+ */
+export const admitBrowserRequests = async (
+  read: () => Promise<readonly BrowserAccessRequest[]>,
+  admit: (request: BrowserAccessRequest) => Promise<void>,
+): Promise<void> => {
+  const admitted = new Set<string>()
+  for (let round = 0; ; round++) {
+    const fresh = (await read()).filter((request) => !admitted.has(requestKey(request)))
+    if (!fresh.length) return
+    if (round === ADMIT_ROUNDS) throw new Error(PAGE_KEPT_MOVING)
+    for (const request of fresh) {
+      await admit(request)
+      admitted.add(requestKey(request))
+    }
+  }
+}
+
 /** Methods that read or operate the page in front, and reach nothing past it. */
 const PAGE_USE_METHODS: ReadonlySet<string> = new Set([
   'Page.enable',
@@ -856,14 +892,21 @@ export class BrowserService extends Service {
 
   /**
    * The page, for a call that acts in it: an agent's call is admitted for the
-   * site the page is on before anything is sent to it. The whole browser is
-   * admitted without reading where the page is.
+   * site the page is on before anything is sent to it — the site it is on
+   * once the person has answered, since it can move while they are asked.
+   * The whole browser is admitted without reading where the page is.
    */
   private async acting(...kinds: readonly BrowserCallKind[]): Promise<CdpSender> {
     const cdp = await this.reach()
     if (!access || currentActor() !== 'agent') return cdp
-    const url = kinds.some((kind) => kind !== 'browser') ? await browserPageAddress(cdp) : ''
-    for (const kind of kinds) await this.admit(kind, url)
+    const site = kinds.some((kind) => kind !== 'browser')
+    await admitBrowserRequests(
+      async () => {
+        const url = site ? await browserPageAddress(cdp) : ''
+        return kinds.map((kind) => ({ kind, url }))
+      },
+      (request) => this.admit(request.kind, request.url),
+    )
     return cdp
   }
 

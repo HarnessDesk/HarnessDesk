@@ -7,6 +7,7 @@ import { test } from 'node:test'
 import {
   BROWSER_UNOWNED,
   ExtensionKernel,
+  PAGE_KEPT_MOVING,
   browserCdpAccess,
   browserFramedRequests,
   browserSiteEvents,
@@ -171,6 +172,38 @@ test('a refused call reaches nothing: the page is not read by code, nor acted in
   assert.match(errorOf(await call('run')), /The person has the browser right now/)
   // Only the browser's history was read to know which site to ask about.
   assert.deepEqual([...new Set(calls.map((entry) => entry.method))], ['Page.getNavigationHistory'])
+})
+
+test('a page that moves to another site while the person is asked is asked about again before anything acts', async (t) => {
+  // The person changes sites in the pane while the question about the first
+  // one is open; the answer for that site says nothing about the new one.
+  let moving: ((request: BrowserAccessRequest) => void) | undefined
+  const refuse = (request: BrowserAccessRequest) => {
+    moving?.(request)
+    return request.url.startsWith('https://example.com') ? 'The person did not allow developer access on example.com.' : null
+  }
+  const { call, asked, calls, go } = await desk(t, 'https://acme.dev/a', refuse)
+  moving = (request) => { if (request.url === 'https://acme.dev/a') go('https://example.com/b') }
+  assert.match(errorOf(await call('run')), /did not allow developer access on example\.com/)
+  assert.deepEqual(asked.map((entry) => [entry.kind, entry.url]), [['devtools', 'https://acme.dev/a'], ['devtools', 'https://example.com/b']])
+  assert.equal(calls.some((entry) => entry.method === 'Runtime.evaluate'), false, 'no code ran in the page it moved to')
+
+  // Within one site there is nothing new to ask: the call goes on.
+  go('https://acme.dev/a')
+  asked.length = 0
+  moving = (request) => { if (request.url === 'https://acme.dev/a') go('https://acme.dev/c') }
+  assert.equal((await call('run')).ok, true)
+  assert.deepEqual(asked.map((entry) => entry.url), ['https://acme.dev/a'])
+})
+
+test('a page that keeps moving to other sites while the person is asked is refused, not chased', async (t) => {
+  let hops = 0
+  const { call, calls, go } = await desk(t, 'https://acme.dev/', () => {
+    go(`https://site${++hops}.example.com/`)
+    return null
+  })
+  assert.equal(errorOf(await call('run')), PAGE_KEPT_MOVING)
+  assert.equal(calls.some((entry) => entry.method === 'Runtime.evaluate'), false)
 })
 
 /** A tool's answer, read back from the JSON the test tools return. */

@@ -673,11 +673,16 @@ developer access with it. Only the answers in Settings outlive it.
 ### What this does not cover
 
 - **The page can move between the read and the act.** A call reads where the
-  page is, is admitted for that site, and then acts. A navigation the page
-  starts itself in between — a redirect, a script, a timer — can land the act
-  on a site that was not asked about. Closing that would mean pausing the page
-  around every call; it is accepted, and the next call is asked about wherever
-  the page has gone.
+  page is, is admitted for that site, reads where the page is again, and then
+  acts. The second read is what keeps a question the person took minutes over
+  from authorising a site they were not asked about: a page that went to
+  another site meanwhile (the person using the pane, a redirect, a timer) is
+  asked about there before anything acts, and one that keeps moving is refused
+  (`admitBrowserRequests`, in the service and in a confined plugin's parent
+  alike). What is left is the moment between that last read and the act: a
+  navigation the page starts in it can still land the act on a site that was
+  not asked about. Closing that would mean pausing the page around every call;
+  it is accepted, and the next call is asked about wherever the page has gone.
 - **A page reaches what it reaches.** The say is over what the agent's calls
   do. An allowed page's own scripts, frames and requests go where the page
   sends them, as they would for the person.

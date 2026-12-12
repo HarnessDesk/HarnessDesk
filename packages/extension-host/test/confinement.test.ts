@@ -126,6 +126,8 @@ interface Harness {
   readonly uploaded: readonly (readonly string[])[]
   /** Every protocol method that reached the page. */
   readonly sent: readonly string[]
+  /** Moves the page, as the person using the pane would. */
+  go(address: string): void
   invoke(name: string, args?: Record<string, unknown>): Promise<unknown>
 }
 
@@ -227,6 +229,7 @@ const harness = async (
     connections: () => connections,
     uploaded,
     sent,
+    go: (address: string) => { page = address },
     async invoke(name, args = {}) {
       const tool = tools.find((one) => one.name === name)
       assert.ok(tool, `${name} is contributed; saw ${tools.map((one) => one.name).join(', ')}`)
@@ -390,6 +393,21 @@ test('a confined process that sends straight to the page, without asking first, 
   asked.length = 0
   await invoke('send', { method: 'DOM.setFileInputFiles', params: { files: ['/tmp/a'], objectId: 'input-1' } })
   assert.deepEqual(asked.map((entry) => entry.kind), ['site', 'upload'])
+})
+
+test('a confined call whose page moves to another site while the person is asked is asked about again in the parent', async (t) => {
+  let go: ((address: string) => void) | undefined
+  const asked = recordingGate(t, (request) => {
+    // The person changes sites in the pane while the first question is open.
+    if (request.url === 'https://acme.dev/start') go?.('https://example.com/b')
+    return request.url.startsWith('https://example.com/') ? 'The person did not allow developer access on example.com.' : null
+  })
+  const rig = await harness(t, true, undefined, 20_000, { page: 'https://acme.dev/start', scope: conversation })
+  go = rig.go
+  const evaluated = await rig.invoke('send', { method: 'Runtime.evaluate', params: { expression: 'document.cookie' } })
+  assert.match(JSON.stringify(evaluated), /did not allow developer access on example\.com/)
+  assert.deepEqual(asked.map((entry) => [entry.kind, entry.url]), [['devtools', 'https://acme.dev/start'], ['devtools', 'https://example.com/b']])
+  assert.equal(rig.sent.includes('Runtime.evaluate'), false, 'no code ran in the page it moved to')
 })
 
 test("a confined call that reaches the page's documents is asked about for every site framed in it", async (t) => {
