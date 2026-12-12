@@ -30,7 +30,7 @@ import type { Tint } from '../design'
 import { brandForRuntime } from '../lib/brands'
 import { elapsedSince } from '../lib/clock'
 import { goalRunOf, namedGoalRun } from '../lib/goal-run'
-import { teamSeats, hasConversation, seatDisplayName, compactTeamSeatName } from '../lib/team-seats'
+import { teamSeats, hasConversation, compactTeamSeatName } from '../lib/team-seats'
 import { isRecord, RECORD_REASON } from '../lib/team-record'
 import { teamOverviewOf } from '@harnessdesk/client/views'
 import { clientSnapshot } from '../lib/client-snapshot'
@@ -757,11 +757,6 @@ export const TeamRoomPane = ({
       ?? (runtime === snapshot.activeRuntime ? snapshot.models.find(one => one.id === model)?.displayName : undefined)
       ?? 'Model not recorded'
   }
-  const displayMembers = useMemo(() => members.map(peer => ({
-    nickname: peer.nickname,
-    record: goal?.members.find(one => sessionKey(one.session.runtime, one.session.sessionId) === sessionKey(peer.runtime, peer.sessionId)),
-    runtimeName: snapshot.runtimes.find(one => one.id === peer.runtime)?.presentation.name,
-  })), [members, goal?.members, snapshot.runtimes])
   const [reportRead, setReportRead] = useState<{ store: typeof store; value: InsightReport } | null>(null)
   // A pane survives room and connection changes. Only its current owner may supply usage to the Run.
   const report = reportRead?.store === store && reportRead.value?.goal === room ? reportRead.value : null
@@ -789,7 +784,11 @@ export const TeamRoomPane = ({
   const overview = useMemo(() => teamOverviewOf(heldClient, room, {
     runtimes: snapshot.runtimes.map(one => ({ id: one.id, name: one.presentation.name, metered: one.capabilities.metered })),
     seats: seats.map(seat => ({
-      record: seat.record, name: seatDisplayName(goal?.members.find(one => one.id === seat.record.id), members.find(one => sessionKey(one.runtime, one.sessionId) === seat.key)?.nickname ?? seat.name, snapshot.runtimes.find(one => one.id === seat.record.session.runtime)?.presentation.name, displayMembers),
+      // The compact role name with its ordinal, as the roster and inspector name it (interface: "Generated duplicate
+      // roles receive stable ordinals"). The model-first form put "Model · Effort 2" here, where the ordinal read as
+      // part of the model when two Seats share one.
+      record: seat.record, name: compactTeamSeatName(seat, allSeats, goal, one => (one.key ? team?.nicknames?.[one.key]
+        ?? members.find(peer => sessionKey(peer.runtime, peer.sessionId) === one.key)?.nickname : undefined) ?? one.name),
       runtime: snapshot.runtimes.find(one => one.id === seat.record.session.runtime) ?? null,
       session: snapshot.sessions.get(seat.key) ?? null,
       paused: snapshot.queues.get(seat.key)?.status === 'paused',
@@ -801,7 +800,7 @@ export const TeamRoomPane = ({
     findingRun: flowExecution ? snapshot.findingRuns.get(flowExecution.id) : null,
     publicationOn: goal?.goal.findingPublication !== false,
     report: report?.goal === room ? report : null,
-  }), [heldClient, room, intents, entries, seats, members, displayMembers, snapshot.runtimes, snapshot.sessions, snapshot.inbox, snapshot.approvals, snapshot.queues, snapshot.seatCarryOn, flowExecution, report, snapshot.findingRuns, goal?.goal.findingPublication])
+  }), [heldClient, room, intents, entries, seats, allSeats, members, team?.nicknames, goal?.members, goal?.pastMembers, snapshot.runtimes, snapshot.sessions, snapshot.inbox, snapshot.approvals, snapshot.queues, snapshot.seatCarryOn, flowExecution, report, snapshot.findingRuns, goal?.goal.findingPublication])
   const wrapWaits = goal?.activity === 'ready-to-wrap'
   const overviewTimeline = useMemo(() => flowExecution ? runTimelineOf(heldClient, flowExecution, { sessions: snapshot.sessions, evidence: snapshot.boardEvidence.get(room), waitingSeats, wrapWaits }) : null,
   [heldClient, flowExecution, snapshot.sessions, snapshot.boardEvidence, room, waitingSeats, wrapWaits])
@@ -937,7 +936,6 @@ export const TeamRoomPane = ({
       }),
     [
       members,
-      displayMembers,
       goal,
       seats,
       overview,
