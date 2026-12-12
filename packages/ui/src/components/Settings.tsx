@@ -1506,9 +1506,6 @@ export const Settings = ({ route, onRoute, onSignIn }: {
   const focus = route.kind === 'section' ? route.focus : null, nonce = route.kind === 'section' ? route.nonce : undefined
   const sectionRoute = (next: SettingsSection, nextFocus: string | null = null): void => onRoute({ kind: 'section', section: next, focus: nextFocus })
   const hasExtensions = runtime.capabilities.extensionStore || runtime.capabilities.mcp
-  useEffect(() => {
-    if (!destinationActive) return
- if (active && section === 'extensions' && !hasExtensions) sectionRoute('runtimes') }, [destinationActive, active, section, hasExtensions, snapshot.leadAvailable])
   const runtimeExists = (id: RuntimeId) => snapshot.runtimes.some(info => info.id === id)
   const runtimeView: RuntimeSettingsView = route.kind === 'runtime' && runtimeExists(route.runtime) ? { kind: 'agent', runtime: route.runtime }
     : route.kind === 'account' && runtimeExists(route.runtime) && snapshot.accountsByRuntime[route.runtime]?.accounts.some(account => accountKey(route.runtime, account) === route.key)
@@ -1548,7 +1545,10 @@ export const Settings = ({ route, onRoute, onSignIn }: {
       onBrowseHistory={id => sectionRoute('history', id)} />}
     {section === 'models' && <ModelsSection />}
     {section === 'hooks' && <HooksList />}
-    {section === 'extensions' && hasExtensions && <ExtensionsSection />}
+    {/* An agent with no plugins or MCP says so here, as Hooks does, rather
+        than the page jumping to Runtimes while the menu shows Extensions. */}
+    {section === 'extensions' && (hasExtensions ? <ExtensionsSection />
+      : <EmptyState title="Extensions are not available" description={`${runtime.presentation.name} does not report plugins or MCP servers.`} />)}
     {section === 'skills' && <SkillsSection name={route.kind === 'skill' ? route.name : null}
       onUse={() => store.returnToWork()} />}
     {section === 'permissions' && <PermissionsSection focus={focus} />}

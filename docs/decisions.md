@@ -4561,6 +4561,10 @@ repeating that word, are retired: the rail now names a stable route while
 its page keeps the runtime's vocabulary. The one-line row claim stays pinned
 to the updated route test.
 
+The same holds for an agent with no extensions: Extensions stays the page the
+person chose and says so, as Hooks does, instead of giving way to Runtimes.
+The old redirect was read as a menu that ignored the click (2026-12-11).
+
 New Team uses the same anchored choice menus as the composer. An automatic
 seat reads the runtime chosen by its plan, without requiring an explicit
 runtime change first. A model or effort choice pins that automatic seat.
