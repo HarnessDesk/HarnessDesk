@@ -585,6 +585,9 @@ export class LeadControls {
     // The line is written when the thread moves on, which may be long after (a message queued while the desk was away);
     // it carries the time of what it records, so a surface dates it there and not at the moment it was written.
     const at = stopped ? state.budget?.stop?.at ?? state.stoppedAt : state.managementAt
+    // Already the latest line (an earlier send or Resume wrote it, then did not go through): not written twice.
+    const last = state.messages.at(-1)
+    if (last?.role === 'system' && last.text === line && (at == null || last.at === at)) return true
     try { await this.options.journal.receipt(line, undefined, undefined, at ?? undefined); return true } catch { return false }
   }
 

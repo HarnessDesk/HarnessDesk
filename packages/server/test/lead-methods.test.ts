@@ -2579,6 +2579,28 @@ test('a stop kept once the thread moves on says what stopped and carries the sto
   assert.equal(shown.find((message: any) => message.role === 'user')?.at, 900_000)
 })
 
+test('a failure line kept by a Resume that did not go through is not written again by the next one', async () => {
+  let now = 1_000
+  const s = await rig({ configured: true, clock: () => now, controls: { readRequestInFlight: () => false, now: () => now } })
+  try {
+    now = 3_000; await s.journal.setManagementPhase('waiting-for-user', 'lead-request-failed')
+    now = 9_000
+    const resume = s.journal.resume.bind(s.journal)
+    let refuse = true
+    s.journal.resume = (async (...args: Parameters<typeof resume>) => {
+      if (refuse) { refuse = false; throw new Error('synthetic resume failure') }
+      return resume(...args)
+    }) as typeof resume
+    await assert.rejects(s.call('lead/resume', { expectedRevision: s.journal.state.seq }))
+    const kept = () => s.journal.state.messages.filter(message => message.role === 'system' && message.text === 'The request was interrupted.')
+    assert.equal(kept().length, 1, 'the first press kept the line before its resume failed')
+    await s.call('lead/resume', { expectedRevision: s.journal.state.seq })
+    assert.equal(s.journal.state.phase, 'running')
+    assert.equal(kept().length, 1, 'the second press found it already written')
+    assert.equal(kept()[0]!.at, 3_000)
+  } finally { s.controls.close() }
+})
+
 test('a failed request on the window carries the time its wait began, and none when that record had none', async () => {
   let now = 1_000
   const timed = await rig({ configured: true, clock: () => now, controls: { readRequestInFlight: () => false, now: () => now } })
