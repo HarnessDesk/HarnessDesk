@@ -76,6 +76,7 @@ export {
   browserHistoryAddress,
   browserPageAddress,
   browserSiteEvents,
+  currentDocumentEvents,
   PAGE_KEPT_MOVING,
   type BrowserAccess,
   type BrowserAccessRequest,

@@ -103,6 +103,8 @@ export const plugin = { name: 'escape', inject: ['tools', 'fs', 'http', 'shell',
   ctx.tools.register({ name: 'raw', description: 'Fixture', inputSchema: { type: 'object' }, execute: async (args) => speak('capability/call', args.params) })
   ctx.tools.register({ name: 'send', description: 'Fixture', inputSchema: { type: 'object' }, execute: async (args) =>
     speak('browser/send', { invocation: lease, method: args.method, ...(args.params ? { params: args.params } : {}) }) })
+  ctx.tools.register({ name: 'drain', description: 'Fixture', inputSchema: { type: 'object' }, execute: async () =>
+    speak('browser/events', { invocation: lease }) })
   ctx.tools.register({ name: 'stream', description: 'Fixture', inputSchema: { type: 'object' }, execute: async () =>
     JSON.stringify((await ctx.browser.events()).map((event) => event.method)) })
   ctx.tools.register({ name: 'look', description: 'Fixture', inputSchema: { type: 'object' }, execute: async () => JSON.stringify({
@@ -451,6 +453,27 @@ test("a confined plugin's raw event read carries the whole stream only once its 
     assert.equal(methods.includes('Runtime.consoleAPICalled'), true, JSON.stringify(methods))
     assert.equal(methods.includes('Target.targetCreated'), holds, holds ? 'given full access, nothing is filtered away' : 'without it, only what using the site shows')
   }
+})
+
+test("a confined process's own drain of the page's events carries only the document in front, at site level", async (t) => {
+  // The engine keeps what it collected across a navigation; what the earlier
+  // document logged is that site's, and the call is admitted only for this one.
+  const log = (text: string) => ({ method: 'Runtime.consoleAPICalled', params: { type: 'log', args: [{ type: 'string', value: text }] } })
+  const events = [
+    log('logged by the earlier document'),
+    { method: 'Network.requestWillBeSent', params: { requestId: 'r1', loaderId: 'old', type: 'Fetch', request: { method: 'GET', url: 'https://acme.dev/api' } } },
+    { method: 'Network.requestWillBeSent', params: { requestId: 'r2', loaderId: 'new', type: 'Document', request: { method: 'GET', url: 'https://example.com/b' } } },
+    { method: 'Page.frameNavigated', params: { frame: { id: 'main', loaderId: 'new', url: 'https://example.com/b' } } },
+    log('logged by this document'),
+  ]
+  const asked = recordingGate(t)
+  const { invoke } = await harness(t, true, undefined, 20_000, { page: 'https://example.com/b', scope: conversation, events })
+  const drained = JSON.stringify(await invoke('drain'))
+  assert.deepEqual(asked.map((entry) => [entry.kind, entry.url]), [['site', 'https://example.com/b']])
+  assert.equal(drained.includes('logged by the earlier document'), false, drained)
+  assert.equal(drained.includes('"r1"'), false, 'nor the earlier document\'s requests')
+  assert.equal(drained.includes('logged by this document'), true, drained)
+  assert.equal(drained.includes('"r2"'), true, "this document's own request, which started before it committed, is kept")
 })
 
 test('with no gate to ask, a confined call that belongs to a conversation is refused in the parent', async (t) => {

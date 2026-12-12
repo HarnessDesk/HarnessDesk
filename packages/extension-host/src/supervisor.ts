@@ -58,6 +58,7 @@ import {
   browserHistoryAddress,
   browserPageAddress,
   browserSiteEvents,
+  currentDocumentEvents,
   type BrowserAccessRequest,
   type BrowserIdentity,
 } from '@harnessdesk/cordis-host'
@@ -1506,7 +1507,10 @@ export class PluginHostProcess {
           // browser, which is what reading the raw stream asks for.
           const drained = (await sender.drain?.()) ?? []
           const whole = !this.#agentBrowserLeases.has(String(invocation)) || (browserAccess()?.holdsBrowser?.(identity) ?? false)
-          reply({ response: request.request, result: whole ? drained : browserSiteEvents(drained) })
+          // The engine keeps what it collected across a navigation, so a
+          // site-level read is cut to the document in front here, at the
+          // boundary, rather than trusting the process to drop the rest.
+          reply({ response: request.request, result: whole ? drained : currentDocumentEvents(browserSiteEvents(drained)) })
           return
         }
         case 'browser/close':

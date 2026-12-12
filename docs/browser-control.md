@@ -543,7 +543,7 @@ through as using a page.
 | `DOM.setFileInputFiles`, or a drag that carries files | the page's site, and an upload |
 | running code in the page (`Runtime.evaluate`, `callFunctionOn`, `compileScript`, `runScript`, `getProperties`, an isolated world, a reload with a script) or rewriting its DOM | developer access on the page's site |
 | any other method: other tabs, the browser itself, storage and cookies, the network and its headers, a response body named by id (which says nothing of the document that made it), request interception, scripts that outlive the page, the debugger, streams, where downloads go | full developer access to the browser |
-| collecting the events the page sent | the page's site; only its console and its requests come back, each request as its method, address (secrets hidden), status and type, never headers or cookies (`browserSiteEvents`) |
+| collecting the events the page sent | the page's site; only its console and its requests come back, each request as its method, address (secrets hidden), status and type, never headers or cookies (`browserSiteEvents`), and only the document in front's: a confined plugin's parent cuts what the engine kept from an earlier page before returning it (`currentDocumentEvents`) |
 | starting or closing the browser | nothing, but refused while the person has the browser |
 
 A call sent to the page is not held to its top document. An isolated world can
