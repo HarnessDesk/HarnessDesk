@@ -763,7 +763,7 @@ export class CarryOnService {
       // A Lead chat keeps the Lead's recovery. A seat no running run holds (an old room's flow) keeps its own.
       if (owner === 'lead') return false
       if (owner === 'seat' && !(this.ports.seat && await this.ports.seat.of(runtime, sessionId).catch(() => null))) return false
-      if (cause === 'throttle') { await this.#throttle(own, runtime, sessionId, turn.id, fence, owner); return true }
+      if (cause === 'throttle') { await this.#throttle(own, runtime, sessionId, turn.id, fence, owner, meter, turn.error?.resetsAt); return true }
       await this.#open(runtime, sessionId, turn.id, cause, meter, fence, owner, own?.throttle ? own : undefined, turn.error?.resetsAt)
       return true
     }).catch(error => { if (!(error instanceof CarryOnCapacityError)) throw error; this.#capacity({ runtime, sessionId }); return true })
@@ -788,6 +788,26 @@ export class CarryOnService {
       const current = this.#incidents.get(runtime, sessionId)
       if (!current || current.incidentId !== record.incidentId || !LIVE_STATES.has(current.state)) return
       await this.#settle(current, { state: 'cleared', nextAt: null, throttle: undefined })
+    })
+  }
+
+  /**
+   * The runtime's account changed — a switch of credentials, a sign-in: a card asking what to do about the old
+   * account's limit no longer applies unless a fresh meter says the account now signed in is spent too. Without a
+   * reading the card stays, because a changed account is not proof of room (#2377).
+   */
+  async accountChanged(runtime: string): Promise<void> {
+    if (this.#closed) return
+    const asked = () => this.#incidents.all().filter(record => record.runtime === runtime && record.state === 'asked' && record.owner !== 'lead')
+    if (asked().length === 0) return
+    const meter = await this.ports.meter(runtime).catch(() => null)
+    if (!meter || meter.blocked || meter.reached || this.#closed) return
+    await this.#incidents.serial(async () => {
+      for (const record of asked()) {
+        this.historyChanged(record.runtime, record.sessionId)
+        this.#cancelTimer(carryOnKey(record.runtime, record.sessionId))
+        await this.#settle(record, { state: 'cleared', nextAt: null, throttle: undefined })
+      }
     })
   }
 
@@ -866,11 +886,12 @@ export class CarryOnService {
 
   // ------------------------------------------------------------ the steps
 
-  async #throttle(own: CarryOnRecord | undefined, runtime: string, sessionId: string, turnId: string, fence: Fence, owner: CarryOnOwner): Promise<void> {
+  async #throttle(own: CarryOnRecord | undefined, runtime: string, sessionId: string, turnId: string, fence: Fence, owner: CarryOnOwner, meter?: { readonly resetsAt: number | null } | null, stated?: number): Promise<void> {
     const spent = own?.throttle ? own.backoff ?? 0 : 0
     if (spent >= RETRY_ATTEMPTS) {
-      // Backed off twice and still refused: a limit after all.
-      await this.#open(runtime, sessionId, turnId, 'rateLimit', null, fence, owner, own)
+      // Backed off twice and still refused: a limit after all. The last refusal's stated reset goes with it, so
+      // "Wait until reset" has a time to wait for (#2546).
+      await this.#open(runtime, sessionId, turnId, 'rateLimit', meter ?? null, fence, owner, own, stated)
       return
     }
     const described = this.ports.describe(runtime)
