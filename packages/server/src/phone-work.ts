@@ -142,12 +142,12 @@ const refuse = (message: string): never => { throw new PhoneWorkRefusal(message)
 export const NOTICE_REFUSAL = 'Open HarnessDesk to answer this request.'
 
 /**
- * Whether a request may be answered from a notification: not high risk, no warning mark, read whole, with an Allow
- * once to press, and not a run of the project's own checks (`runsChecks`), which the card offers but a notification
- * does not. The one reading a push's `risk` and an answer given on a notification are both held to.
+ * Whether a request may be answered from a notification: not high risk, no warning mark, read whole, and with an
+ * Allow once to press. A run of the project's own checks (`runsChecks`, `pnpm test`) qualifies, as on the card. The
+ * one reading a push's `risk` and an answer given on a notification are both held to.
  */
 const answerableAsLowRisk = (assessed: Assessment): boolean =>
-  !assessed.turn.highRisk && !assessed.turn.caution && assessed.readable && !!assessed.options.once && !assessed.runsChecks
+  !assessed.turn.highRisk && !assessed.turn.caution && assessed.readable && !!assessed.options.once
 
 type PhoneStartChoices = Pick<HostParams<'workspace/session/start'>, 'model' | 'effort' | 'permissions'>
 
@@ -740,8 +740,8 @@ export class PhoneWork {
    */
   /**
    * How careful an answer to this request must be, for a push about it: `low` only when the phone's own card for it
-   * would offer Allow once with no warning mark (`assessApproval`: not high risk, read whole, an Allow once to press)
-   * and the request reads rather than runs the project's checks (`answerableAsLowRisk`).
+   * would offer Allow once with no warning mark (`assessApproval`: not high risk, read whole, an Allow once to press;
+   * `answerableAsLowRisk`).
    * Anything else, or a session this desk cannot read, is `high`, and the notification only opens the card.
    */
   pushRisk(runtime: string, session: string, approval: Approval): 'low' | 'high' {
