@@ -8674,3 +8674,7 @@ reason; what an agent was only told is never called held, and a command that
 asks is never called approved. A conversation its limits narrow is answered for
 by the person alone, never by a rule or by the agent itself, and a helper, a
 fork and a restore carry the limits of what they came from and add none.
+
+## A notification answers a run of the project's checks too — 2026-12-12
+
+*Owner's decision.* The entry above held a run of the project's own checks (`pnpm test`, `cargo build`) to the card. The owner chose otherwise: a notification may answer what the card answers plainly, so a push about such a request says `risk: 'low'` and the desk takes an Allow once given on its notification. Everything else the entry above and the one before it require still holds: the push must have been about exactly this request, the allow is once, and the request must still read low risk (no warning mark, read whole) when the answer arrives. `runsChecks` stays on the assessed request, unused by this rule. **Rule:** a notification answers what the card would answer without a warning; there is no second, stricter reading for notifications.

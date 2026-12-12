@@ -1577,8 +1577,8 @@ test('a push names a request low only when its card on the phone would offer All
   assert.equal(broken.work.pushRisk(RT, SID, command('git status')), 'high')
 })
 
-// The card offers Allow once for a project's own checks; a notification, which shows one line, only for a reader.
-test('a project\'s own checks are low risk on the card but never answered from a notification', async () => {
+// A project's own checks are low risk on the card, and a notification answers them the same way (owner, 2026-12-12).
+test('a project\'s own checks are answered from a notification as on the card', async () => {
   for (const reader of ['git status', 'ls -la', 'rg TODO src', 'cat package.json', 'git diff --stat && git log -5 --oneline', 'node -v']) {
     const card = assessApproval(command(reader), CWD, { home: HOME, seat: 'Agent A' })!
     assert.deepEqual([card.turn.highRisk, card.runsChecks], [false, false], reader)
@@ -1588,17 +1588,18 @@ test('a project\'s own checks are low risk on the card but never answered from a
   for (const runner of ['pnpm test', 'npm run lint', 'cargo build', 'go vet ./...', 'pytest -q', 'tsc --noEmit', 'git status && pnpm test']) {
     const card = assessApproval(command(runner), CWD, { home: HOME, seat: 'Agent A' })!
     assert.deepEqual([card.turn.highRisk, card.runsChecks], [false, true], runner)
-    assert.equal(card.turn.sessionGrant !== undefined, true, `${runner}: the card still offers it`)
     assert.equal(lowRiskCommandKind(runner, CWD), 'run', runner)
-    assert.equal(rig().work.pushRisk(RT, SID, command(runner)), 'high', runner)
+    assert.equal(rig().work.pushRisk(RT, SID, command(runner)), 'low', runner)
   }
   assert.equal(lowRiskCommandKind('rm -rf build', CWD), null)
-  assert.equal(assessApproval(command('rm -rf build'), CWD, { home: HOME, seat: 'Agent A' })!.runsChecks, false)
-  // An allow given on a notification for a runner is refused; the app's own Allow once is not.
+  assert.equal(rig().work.pushRisk(RT, SID, command('rm -rf build')), 'high')
+  // An Allow once given on a notification for a project's checks is taken; one for a deletion is not.
   const r = rig({ noticeRequest: id => id === 'push-1' ? { runtime: String(RT), sessionId: String(SID), approvalId: 'ap-1' } : null })
   r.setPending([command('pnpm test')])
-  await assert.rejects(r.work.approvalDecide({ id: 'ap-1', session: key, allow: true, notice: 'push-1' }), { message: 'Open HarnessDesk to answer this request.' })
-  assert.equal(r.responded.length, 0)
-  await r.work.approvalDecide({ id: 'ap-1', session: key, allow: true })
+  await r.work.approvalDecide({ id: 'ap-1', session: key, allow: true, notice: 'push-1' })
   assert.equal(r.responded.length, 1)
+  const d = rig({ noticeRequest: id => id === 'push-2' ? { runtime: String(RT), sessionId: String(SID), approvalId: 'ap-1' } : null })
+  d.setPending([command('rm -rf build')])
+  await assert.rejects(d.work.approvalDecide({ id: 'ap-1', session: key, allow: true, notice: 'push-2' }), { message: 'Open HarnessDesk to answer this request.' })
+  assert.equal(d.responded.length, 0)
 })
