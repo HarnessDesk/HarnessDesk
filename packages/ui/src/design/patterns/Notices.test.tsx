@@ -520,7 +520,20 @@ it('a result can say where the thing went, as a link at the end of its body that
 
 it('keeps a sidebar card to its title and action in a short window, with its sentence on the title\'s hover (round 26)', () => {
   const css = noticeCss.replace(/\/\*[\s\S]*?\*\//g, '')
-  expect(css).toMatch(/@media \(max-height: 720px\)\s*\{[^@]*\.cardBody\s*\{\s*display:\s*none/s)
+  const short = css.match(/@media \(max-height: 720px\)\s*\{([\s\S]*?)\n\}/)?.[1] ?? ''
+  // Never removed outright: a plain sentence is hidden from sight only, and anything else keeps one clamped line.
+  expect(short).not.toMatch(/display:\s*none/)
+  expect(short).toMatch(/\.cardBody\[data-plain\]\s*\{[^}]*clip-path:\s*inset\(50%\)/)
+  expect(short).toMatch(/\.cardBody:not\(\[data-plain\]\)\s*\{[^}]*-webkit-line-clamp:\s*1/)
   act(() => root.render(<NoticeCard messages={[offer]} onDismiss={vi.fn()} />))
   expect(host.querySelector('[data-part="notice-title"]')?.getAttribute('title')).toBe(offer.body)
+  const plain = host.querySelector('[data-slot="notice-description"]')!
+  expect(plain.hasAttribute('data-plain')).toBe(true)
+  expect(plain.textContent).toBe(offer.body)
+  // A body with a part of its own has no hover to move to: it stays in the card, unmarked, and the title has no hover.
+  act(() => root.render(<NoticeCard messages={[{ ...offer, body: <>Read <a href="#guide">the guide</a></> }]} onDismiss={vi.fn()} />))
+  const rich = host.querySelector('[data-slot="notice-description"]')!
+  expect(rich.hasAttribute('data-plain')).toBe(false)
+  expect(rich.textContent).toBe('Read the guide')
+  expect(host.querySelector('[data-part="notice-title"]')?.hasAttribute('title')).toBe(false)
 })

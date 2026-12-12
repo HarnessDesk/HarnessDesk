@@ -315,7 +315,7 @@ export const NoticeCard = ({
         {message.title}
       </Text>
       {message.body ? (
-        <p className={styles.cardBody} data-slot="notice-description">
+        <p className={styles.cardBody} data-slot="notice-description" data-plain={typeof message.body === 'string' ? '' : undefined}>
           {message.body}
         </p>
       ) : null}
