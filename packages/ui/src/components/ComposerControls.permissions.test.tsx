@@ -29,7 +29,8 @@ const draw = (option: ConfigOption, optionNotes = false) => {
 }
 const choose = async (track: string, label: string) => {
   act(() => container.querySelector<HTMLButtonElement>(`[data-composer-track="${track}"] button`)!.click())
-  const row = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(row => row.textContent?.trim() === label)!
+  // A level that carries a line under its name reads as both in `textContent`, so the row is found by its label.
+  const row = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(row => (row.querySelector('[data-menu-label]')?.textContent ?? row.textContent)?.trim() === label)!
   expect(row).toBeDefined()
   await act(async () => row.click())
 }
