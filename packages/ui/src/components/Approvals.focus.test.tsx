@@ -260,6 +260,34 @@ it('shows extra grant facts on the person approval card', () => {
   expect([...container.querySelectorAll('[data-slot="approval-code"]')].some(node => node.textContent === 'https example.com')).toBe(true)
 })
 
+it('shows a command permission\'s line as code, line breaks kept, with the folder it runs in beneath it', () => {
+  mount('pane-1', { ...approval, type: 'permission', summary: 'Commit the change', asks: 'command', command: 'git add -A &&\n  git commit -m "Ship it"', cwd: '/tmp/sibling' } as unknown as Approval)
+  const code = card()?.querySelector('[data-slot="approval-code"]')
+  expect(code?.textContent).toBe('git add -A &&\n  git commit -m "Ship it"')
+  // A summary that says something the line does not stays above it.
+  expect(card()?.textContent).toContain('Commit the change')
+  expect(card()?.textContent).toContain('sibling')
+  expect(card()?.textContent).not.toContain('shown as escapes')
+})
+
+it('makes control and invisible characters in a command permission\'s line visible rather than dropping them', () => {
+  mount('pane-1', { ...approval, type: 'permission', summary: 'Run it', asks: 'command', command: 'echo ok\u001b]0;hidden\u0007 && rm -rf ~\u202e', cwd: '/tmp' } as unknown as Approval)
+  const code = card()?.querySelector('[data-slot="approval-code"]')
+  expect(code?.textContent).toBe('echo ok\\u001b]0;hidden\\u0007 && rm -rf ~\\u202e')
+  expect(card()?.textContent).toContain('Control and invisible characters are shown as escapes.')
+})
+
+it('does not repeat a command permission\'s line when its summary is only the line in backticks', () => {
+  mount('pane-1', { ...approval, type: 'permission', summary: '`npm test`', asks: 'command', command: 'npm test', cwd: '/tmp' } as unknown as Approval)
+  expect(card()?.textContent?.split('npm test').length).toBe(2)
+  expect(card()?.querySelector('[data-slot="approval-code"]')?.textContent).toBe('npm test')
+})
+
+it('makes control characters in a command\'s folder visible', () => {
+  mount('pane-1', { ...approval, cwd: '/tmp/a\u202eb' } as unknown as Approval)
+  expect(card()?.textContent).toContain('a\\u202eb')
+})
+
 it('titles a permission to run a shell line as a command, and keeps the grant title for a wider sandbox', () => {
   const asking = { ...approval, type: 'permission', summary: '`npm test`' }
   mount('pane-1', { ...asking, asks: 'command' } as unknown as Approval)

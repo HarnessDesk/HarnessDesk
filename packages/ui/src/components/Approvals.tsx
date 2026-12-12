@@ -72,8 +72,39 @@ const commandTitle = (approval: Extract<Approval, { type: 'command' }>): string 
  * the command itself is set as code.
  */
 const FolderMeta = ({ cwd, home, project }: { cwd: string; home: string | null; project: string | null }) => (
-  <ApprovalMeta label="in" kind="folder" title={cwd}>{folderShown(cwd, home, project)}</ApprovalMeta>
+  <ApprovalMeta label="in" kind="folder" title={escapeControls(cwd, { keepLayout: false })}>
+    {escapeControls(folderShown(cwd, home, project), { keepLayout: false })}
+  </ApprovalMeta>
 )
+
+/**
+ * Control and invisible characters as visible escapes, so a line cannot hide
+ * part of itself from the person approving it: a terminal sequence that
+ * sanitizing would drop, a bidi override that reorders what is drawn, a
+ * zero-width character. A command keeps its line breaks and tabs as layout;
+ * a folder has none.
+ */
+const escapeControls = (value: string, { keepLayout }: { keepLayout: boolean }): string =>
+  value.replace(/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/gu, (character) => {
+    if (keepLayout && (character === '\n' || character === '\t')) return character
+    const point = character.codePointAt(0)!
+    return point <= 0xffff ? `\\u${point.toString(16).padStart(4, '0')}` : `\\u{${point.toString(16)}}`
+  })
+
+/** The line a permission asks to run, as code, with anything invisible in it made visible. */
+const PermissionCommand = ({ line }: { line: string }) => {
+  const shown = escapeControls(line, { keepLayout: true })
+  return (
+    <>
+      <ApprovalCode className={styles.command}>{sanitizeText(shown)}</ApprovalCode>
+      {shown !== line && <ApprovalReason className={styles.reason}>Control and invisible characters are shown as escapes.</ApprovalReason>}
+    </>
+  )
+}
+
+/** A summary that is only the line again — Claude Code's is the line in backticks — says nothing the code does not. */
+const repeatsLine = (summary: string, line: string): boolean =>
+  summary.trim().replace(/^`([\s\S]*)`$/, '$1').trim() === line.trim()
 
 const CommandBody = ({ approval, home, project }: {
   approval: Extract<Approval, { type: 'command' }>
@@ -114,14 +145,22 @@ const FileChangeBody = ({ approval }: { approval: Extract<Approval, { type: 'fil
   </>
 )
 
-const PermissionBody = ({ approval, hideSummary = false, sentences }: {
+const PermissionBody = ({ approval, hideSummary = false, sentences, home, project }: {
   approval: Extract<Approval, { type: 'permission' }>
   hideSummary?: boolean
   /** The desk tools' own titles, so a desk tool is named the way its transcript row names it. */
   sentences: ReadonlyMap<string, string>
-}) => (
-  <>
-    {!hideSummary && !approval.facts?.length && <ApprovalReason className={styles.reason}>{permissionSummary(approval.summary, sentences)}</ApprovalReason>}
+  home: string | null
+  project: string | null
+}) => {
+  // A shell line to run is shown as one, where it runs beneath it, as a
+  // command approval shows it.
+  const line = approval.asks === 'command' ? approval.command : undefined
+  return <>
+    {!hideSummary && !approval.facts?.length && !(line !== undefined && repeatsLine(approval.summary, line)) &&
+      <ApprovalReason className={styles.reason}>{permissionSummary(approval.summary, sentences)}</ApprovalReason>}
+    {line !== undefined && <PermissionCommand line={line} />}
+    {line !== undefined && approval.cwd && <FolderMeta cwd={approval.cwd} home={home} project={project} />}
     {/* Why the agent is asking, when it said. The summary is the tool it wants
         to run; a decision needs the sentence under it — "the file is outside
         the workspace" is the part that answers allow or reject. */}
@@ -149,7 +188,7 @@ const PermissionBody = ({ approval, hideSummary = false, sentences }: {
       </>
     )}
   </>
-)
+}
 
 /**
  * The questions, each with its choices and, where the agent takes one, a
@@ -412,7 +451,13 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
           )}
           {approval.type === 'fileChange' && <FileChangeBody approval={approval} />}
           {approval.type === 'permission' && <>
-            <PermissionBody approval={approval} hideSummary={explainBoardTool} sentences={sentences} />
+            <PermissionBody
+              approval={approval}
+              hideSummary={explainBoardTool}
+              sentences={sentences}
+              home={home ?? null}
+              project={(key && sessions.get(key)?.cwd) || workspace?.path || null}
+            />
             {approvalNote && <ApprovalReason className={styles.reason} title={approvalNote.title}>{approvalNote.text}</ApprovalReason>}
           </>}
           {approval.type === 'userInput' && (

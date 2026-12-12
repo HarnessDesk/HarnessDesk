@@ -7933,3 +7933,28 @@ Rejected: opening a temporary file in the app (which file type, and a file left 
 ## A notification answers a run of the project's checks too — 2026-12-12
 
 *Owner's decision.* The entry above held a run of the project's own checks (`pnpm test`, `cargo build`) to the card. The owner chose otherwise: a notification may answer what the card answers plainly, so a push about such a request says `risk: 'low'` and the desk takes an Allow once given on its notification. Everything else the entry above and the one before it require still holds: the push must have been about exactly this request, the allow is once, and the request must still read low risk (no warning mark, read whole) when the answer arrives. `runsChecks` stays on the assessed request, unused by this rule. **Rule:** a notification answers what the card would answer without a warning; there is no second, stricter reading for notifications.
+
+## A command permission shows its line without becoming facts — 2026-12-12
+
+An ACP agent's request to run a shell line is titled **Run this command?**
+(`asks: 'command'`) and, on purpose, carries no facts: a Lead reads a
+permission with facts as something other than one whole request, and policy,
+git steering and the phone read the summary. The card still needed the line
+itself, since an agent's title is a one-line description or the command
+flattened into backticks. So the adapter adds `command`, for the dialog
+alone, beside `asks`. Nothing that decides reads it.
+
+The dialog makes control and invisible characters in the line and its folder
+visible as `\u` escapes before sanitizing, which would otherwise drop a
+terminal sequence without a trace. Line breaks and tabs stay as layout. The
+folder is OpenCode's `workdir` when the input has one, because OpenCode runs
+the command there whatever `cwd` says. A `workdir` the desk cannot place
+(under the agent's own `~`, another platform's absolute path, or one a `cwd`
+beside it contradicts) is left unsaid, not shown as the session's folder.
+Each turn also keeps what every permission request said about its call, for
+a later request on the same call that leaves its input out with no tool notice
+between them; a request that names another kind starts again.
+
+Rejected: a `Command` fact (#2278's design, from before `asks` existed), which
+would have meant a second way of telling a command apart, and patches to the
+Lead and the phone to tell such a fact from the others.

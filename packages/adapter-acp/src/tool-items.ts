@@ -1,4 +1,4 @@
-import { resolve } from 'node:path'
+import { isAbsolute, resolve } from 'node:path'
 import { PATH_KEYS, shellCommandOf, type AgentItem, type FileChange, type ToolCallItem } from '@harnessdesk/protocol'
 import type { AcpToolCallUpdate } from '@harnessdesk/transport-acp'
 
@@ -129,25 +129,84 @@ export const permissionEditPaths = (update: AcpToolCallUpdate, previous: ToolIte
 const ESCALATION = /sandbox|escalat|permission|full[\s_-]*access/i
 
 /**
- * Whether a permission request is only to run a shell command: the agent
- * called it one (`kind: "execute"`), on the request or on the pending call it
- * repeats by ID, its input carries the command itself, and nothing in its
- * title or input hints that the run escalates (a sandbox setting, an
- * escalation flag, a reason that asks for wider access). Anything that might
- * be an escalation keeps the grant title, which never understates one. It
- * names the card, never a grant.
+ * What a permission request said about its call: its kind and its input. A
+ * later request on the same call may leave the input out, with no tool
+ * notice between them to carry it, so the turn keeps this for it.
  */
-export const permissionRunsCommand = (update: AcpToolCallUpdate, previous: ToolItemState | undefined): boolean => {
+export interface PermissionInput {
+  readonly kind?: string
+  readonly rawInput?: Record<string, unknown>
+}
+
+/**
+ * The request's own word on its call, over what an earlier request said. A
+ * request that names another kind starts again; one that names none, or
+ * `other`, keeps the earlier kind and, when it sends no input, the earlier
+ * input.
+ */
+export const rememberPermissionInput = (earlier: PermissionInput | undefined, update: AcpToolCallUpdate): PermissionInput => {
+  const kind = !update.kind || update.kind === 'other' ? earlier?.kind : update.kind
+  const input = objectOf(update.rawInput) ?? (kind === earlier?.kind ? earlier?.rawInput : undefined)
+  return { ...(kind ? { kind } : {}), ...(input ? { rawInput: input } : {}) }
+}
+
+/** The line a request asks to run and the input it came from. */
+export interface PermissionCommand {
+  readonly line: string
+  readonly input: Record<string, unknown>
+}
+
+/**
+ * The shell command a permission request asks to run, when that is all it
+ * asks: the agent called it one (`kind: "execute"`), on the request, on the
+ * pending call it repeats by ID, or on an earlier request for the same call;
+ * its input carries the command itself; and nothing in its title or input
+ * hints that the run escalates (a sandbox setting, an escalation flag, a
+ * reason that asks for wider access). Anything that might be an escalation
+ * keeps the grant title, which never understates one. It names the card and
+ * shows the line, never a grant.
+ */
+export const permissionCommand = (
+  update: AcpToolCallUpdate,
+  previous: ToolItemState | undefined,
+  earlier?: PermissionInput,
+): PermissionCommand | null => {
   const pending = previous?.call.id === update.toolCallId ? previous : undefined
-  const kind = !update.kind || update.kind === 'other' ? pending?.kind : update.kind
-  if (kind !== 'execute') return false
-  const input = { ...objectOf(pending?.call.args), ...objectOf(update.rawInput) }
+  const kind = !update.kind || update.kind === 'other' ? pending?.kind ?? earlier?.kind : update.kind
+  if (kind !== 'execute') return null
+  const input = {
+    ...(earlier?.kind === kind ? earlier.rawInput : undefined),
+    ...objectOf(pending?.call.args),
+    ...objectOf(update.rawInput),
+  }
   const command = input.command ?? input.cmd
-  const carriesCommand = typeof command === 'string' ? command.trim() !== ''
-    : Array.isArray(command) && command.some(part => typeof part === 'string' && part.trim() !== '')
-  if (!carriesCommand) return false
+  const line = typeof command === 'string' ? command
+    : Array.isArray(command) ? command.filter((part): part is string => typeof part === 'string').join(' ') : ''
+  if (line.trim() === '') return null
   const said = [update.title, pending?.title, JSON.stringify(input)]
-  return !said.some(text => typeof text === 'string' && ESCALATION.test(text))
+  if (said.some(text => typeof text === 'string' && ESCALATION.test(text))) return null
+  return { line, input }
+}
+
+/**
+ * Where a command runs. OpenCode's shell tool names its folder `workdir` and
+ * runs there, whatever `cwd` says; other agents send `cwd`, or nothing, and
+ * run in the session's folder. A `workdir` this desk cannot place is left
+ * unsaid rather than shown as the session's folder: one under the agent's
+ * own `~`, another platform's absolute path, a relative path with no folder
+ * to resolve it against, or a `cwd` beside it that names somewhere else.
+ */
+export const commandFolder = (input: Record<string, unknown>, sessionCwd: string): string | undefined => {
+  if (!Object.hasOwn(input, 'workdir')) return typeof input.cwd === 'string' ? input.cwd : sessionCwd
+  const placed = (value: unknown): string | undefined => {
+    if (typeof value !== 'string' || value.trim() === '' || /^~(?:$|[\\/])/.test(value)) return undefined
+    if (/^[A-Za-z]:[\\/]|^\\\\/.test(value) && !isAbsolute(value)) return undefined
+    if (!isAbsolute(value) && !isAbsolute(sessionCwd)) return undefined
+    return resolve(sessionCwd, value)
+  }
+  const workdir = placed(input.workdir)
+  if (workdir === undefined || Object.hasOwn(input, 'cwd') && placed(input.cwd) !== workdir) return undefined
+  return workdir
 }
 
 const changesOf = (update: AcpToolCallUpdate, cwd: string): readonly FileChange[] | undefined => {

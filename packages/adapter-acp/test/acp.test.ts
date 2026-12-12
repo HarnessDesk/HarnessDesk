@@ -11,6 +11,7 @@ import {
   OptionRefusedError,
   sessionId,
   type AgentEvent,
+  type Approval,
   type AgentRuntime,
   wrapContext,
   deskContextContent,
@@ -1561,6 +1562,94 @@ for (const [label, toolCall, asks] of [
     }
   })
 }
+
+/** The permission approvals one turn's requests make, each answered Allow once in order. */
+const permissionsFor = async (toolCalls: readonly object[], cwd = '/tmp/w') => {
+  const runtime = make()
+  await runtime.start()
+  const tape = record(runtime)
+  try {
+    const session = await runtime.createSession({ cwd })
+    await session.send([{ type: 'text', text: `ceiling permissions ${JSON.stringify(toolCalls)}` }])
+    const approvals: Extract<Approval, { type: 'permission' }>[] = []
+    for (let index = 0; index < toolCalls.length; index++) {
+      const requested = await tape.until((event) => event.type === 'approval/requested' && !approvals.some((one) => one.id === event.approval.id))
+      const approval = (requested as Extract<AgentEvent, { type: 'approval/requested' }>).approval
+      assert.equal(approval.type, 'permission')
+      if (approval.type !== 'permission') throw new Error('not a permission')
+      approvals.push(approval)
+      await session.respondToApproval(approval.id, { type: 'option', optionId: 'yes' })
+    }
+    await tape.until((event) => event.type === 'turn/completed')
+    return approvals
+  } finally {
+    await runtime.dispose()
+  }
+}
+
+test('a command permission carries the line as the agent sent it, line breaks and all, beside a summary that stays the title', async () => {
+  const line = 'git add -A &&\n  git commit -m "Ship it"'
+  const [approval] = await permissionsFor([{ toolCallId: 'tc-lines', title: 'Commit the change', kind: 'execute', rawInput: { command: line } }])
+  assert.equal(approval!.asks, 'command')
+  assert.equal(approval!.command, line)
+  // Policy, a Lead and the phone still read the summary, and there are no facts.
+  assert.equal(approval!.summary, 'Commit the change')
+  assert.equal(approval!.facts, undefined)
+  assert.equal(approval!.cwd, '/tmp/w')
+})
+
+test('a permission that is not only a command carries no line', async () => {
+  const [approval] = await permissionsFor([{ toolCallId: 'tc-escalate', title: 'Escalate to run `npm publish`', kind: 'execute', rawInput: { command: 'npm publish' } }])
+  assert.equal(approval!.asks, undefined)
+  assert.equal(approval!.command, undefined)
+})
+
+for (const [label, rawInput, cwd] of [
+  ['an absolute workdir', { command: 'git status', workdir: '/tmp/sibling' }, '/tmp/sibling'],
+  ['a relative workdir, from the session folder', { command: 'git status', workdir: '../sibling' }, '/tmp/sibling'],
+  ['a workdir with the same cwd beside it', { command: 'git status', workdir: '/tmp/sibling', cwd: '/tmp/sibling' }, '/tmp/sibling'],
+  ['a workdir under the agent\'s own home', { command: 'git status', workdir: '~/elsewhere' }, undefined],
+  ['a workdir and a cwd that disagree', { command: 'git status', workdir: '/tmp/sibling', cwd: '/tmp/w' }, undefined],
+  ['a cwd and no workdir', { command: 'git status', cwd: '/tmp/other' }, '/tmp/other'],
+] as const) {
+  test(`a command permission runs where the agent says: ${label}`, async () => {
+    const [approval] = await permissionsFor([{ toolCallId: 'tc-folder', title: 'git status', kind: 'execute', rawInput }])
+    assert.equal(approval!.asks, 'command')
+    // A folder the desk cannot place is left unsaid rather than shown as the session's.
+    assert.equal(approval!.cwd, cwd)
+  })
+}
+
+test('a later permission request on the same call that leaves its input out keeps the line and folder the first one sent', async () => {
+  const [first, second] = await permissionsFor([
+    { toolCallId: 'tc-again', title: 'Check status', kind: 'execute', rawInput: { command: 'git status', workdir: '/tmp/sibling' } },
+    { toolCallId: 'tc-again', title: 'Check status' },
+  ])
+  for (const approval of [first!, second!]) {
+    assert.equal(approval.asks, 'command')
+    assert.equal(approval.command, 'git status')
+    assert.equal(approval.cwd, '/tmp/sibling')
+  }
+})
+
+test('a later permission request on the same call that names another kind does not keep the earlier line', async () => {
+  const [, second] = await permissionsFor([
+    { toolCallId: 'tc-switch', title: 'Check status', kind: 'execute', rawInput: { command: 'git status' } },
+    { toolCallId: 'tc-switch', title: 'Read the notes', kind: 'read' },
+  ])
+  assert.equal(second!.asks, undefined)
+  assert.equal(second!.command, undefined)
+  assert.equal(second!.cwd, '/tmp/w')
+})
+
+test('what one call\'s permission said is not borrowed by another call', async () => {
+  const [, second] = await permissionsFor([
+    { toolCallId: 'tc-one', title: 'Check status', kind: 'execute', rawInput: { command: 'git status' } },
+    { toolCallId: 'tc-two', title: 'Run something' },
+  ])
+  assert.equal(second!.asks, undefined)
+  assert.equal(second!.command, undefined)
+})
 
 test('a permission request with null/non-object blocks in content does not throw and becomes an approval', async () => {
   const runtime = make()

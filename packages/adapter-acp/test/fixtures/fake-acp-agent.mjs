@@ -693,6 +693,24 @@ const runPrompt = async (id, params) => {
     return reply(id, { stopReason: 'end_turn' })
   }
 
+  // Several permission requests in one turn, one after another and with no
+  // tool notice: `ceiling permissions [toolCall, ...]`.
+  if (text.startsWith('ceiling permissions ')) {
+    const outcomes = []
+    for (const toolCall of JSON.parse(text.slice('ceiling permissions '.length))) {
+      const { outcome } = await request('session/request_permission', {
+        sessionId: state.id, toolCall,
+        options: [
+          { optionId: 'yes', name: 'Allow once', kind: 'allow_once' },
+          { optionId: 'no', name: 'Reject', kind: 'reject_once' },
+        ],
+      })
+      outcomes.push(outcome.outcome === 'selected' ? outcome.optionId : outcome.outcome)
+    }
+    say(outcomes.join(' '))
+    return reply(id, { stopReason: 'end_turn' })
+  }
+
   if (text.startsWith('ceiling permission ')) {
     const input = JSON.parse(text.slice('ceiling permission '.length))
     const toolCall = input.toolCall ?? input
