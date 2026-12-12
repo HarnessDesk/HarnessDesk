@@ -1,0 +1,32 @@
+{
+  "about": "The phone transports the desk opens. A live transport names the source that opens it and the tests that pin it; node script/check-claims.mjs fails when that source or those tests are gone, and when a doc says a live transport is not open. Edit this file in the same commit as the code and the docs.",
+  "transports": [
+    {
+      "id": "lan",
+      "says": "While the phone link runs, the host listens for paired phones on the local network.",
+      "live": true,
+      "terms": ["LAN", "local network", "same network", "same-network"],
+      "source": { "path": "packages/server/src/phone-link.ts", "contains": "PhoneLinkService.start(" },
+      "pinnedBy": ["a paired phone reads and writes the Lead thread and gets its changes live"]
+    },
+    {
+      "id": "relay",
+      "says": "Signed in, with Reachable from your phone on, the host holds one outbound socket to the account relay, which carries end-to-end encrypted phone frames.",
+      "live": true,
+      "terms": ["relay"],
+      "source": { "path": "packages/server/src/phone-link.ts", "contains": "new RelayLink(" },
+      "pinnedBy": [
+        "the relay runs only while the desk is signed in and reachable, and the pairing code says whether it works away",
+        "connects with the desk token and a signed challenge, and says so once the room is ready"
+      ]
+    },
+    {
+      "id": "push",
+      "says": "Signed in, with Reachable from your phone on, the host sends each linked phone a push sealed under that phone's own push key.",
+      "live": true,
+      "terms": ["push", "pushes"],
+      "source": { "path": "packages/server/src/phone-link.ts", "contains": "new PhonePushSender(" },
+      "pinnedBy": ["the phone link pushes through the account when the Inbox changes"]
+    }
+  ]
+}

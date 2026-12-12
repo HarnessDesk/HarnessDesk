@@ -824,7 +824,9 @@ records no name. Past five lines the notice ends with "and N more" (the count st
 its ten minutes are up or a phone pairs.
 Then choose Allow or Not now on the desk, in the one **Allow this phone?**
 dialog, which appears whatever page is open; Settings › Mobile does not ask a
-second time. Phones lists the name,
+second time. While it waits, the phone shows a six-digit check, and the dialog
+shows the same digits: allow it only when the two match. Different digits mean
+another phone has this desk's code. Phones lists the name,
 Read/Run/Answer grants (and Use apps, below), and **Connected on this network**,
 **Connected through your account** or the last-seen time. Remove asks for
 confirmation, disconnects the device and requires a new pairing to return;
@@ -1689,6 +1691,22 @@ On or Off only after the host acknowledges it. Damaged or interrupted feature
 settings show Needs repair and refuse changes. **Repair feature settings** asks
 first: it stops both features, keeps history and phone pairings, preserves the
 damaged files and acknowledges both as Off only after cleanup succeeds.
+
+On macOS, **General › Keep agents running after HarnessDesk quits** is off
+until the person turns it on. With it on, Quit while a turn, a sub-agent that
+outlasted its turn, a queued message, a background task, a Flow run or a Lead
+run is under way closes the windows, hides the Dock
+icon and shows the status item even if it was hidden. The item reads
+**Finishing N agents…** with **Open HarnessDesk** and **Quit Now (stops the
+agents)**, and one notification says the same. The app quits by itself once
+nothing is under way; opening it before then brings the window back with the
+work still running. A turn waiting on an approval counts as under way, so it
+keeps the app in the menu bar until someone answers or chooses Quit Now.
+Installing an update, a shutdown or logout, and SIGTERM or SIGINT stop the
+agents as Quit always did. With it on, a quit that will finish in the menu bar
+does not ask the Quit / Cancel question, because it stops nothing; Quit Now
+does not ask either. With the switch off, or nothing under way, Quit is
+unchanged, and a quit over a working conversation asks first.
 
 Settings › General shows **Chats folder** with the host's current path, shortened
 in the middle when needed. **Change…** uses the existing folder picker and

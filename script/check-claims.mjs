@@ -27,14 +27,23 @@
  * `--adopt` takes the `<name>.claims.json` a recording writes beside its mp4,
  * so the ledger is grown from what a take actually asserted rather than typed
  * out by hand and hoped for.
+ *
+ * The same link is kept for one kind of claim no recording makes: which phone
+ * transports the desk opens. `script/transport-claims.json` names the source
+ * that opens each live lane and the tests that pin it, and a sentence in the
+ * docs that says a live lane is not open fails here with its file and line
+ * (`script/lib/transport-claims.mjs`).
  */
 
 import { readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { checkTransportClaims } from './lib/transport-claims.mjs'
+
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const LEDGER = join(root, 'script/recorded-claims.json')
+const TRANSPORTS = join(root, 'script/transport-claims.json')
 
 const read = (file) => readFileSync(file, 'utf8')
 
@@ -179,21 +188,32 @@ for (const recording of ledger.recordings) {
   }
 }
 
+const transportLedger = JSON.parse(read(TRANSPORTS))
+const transportProblems = checkTransportClaims({ root, ledger: transportLedger, testNames: names })
+problems.push(...transportProblems)
+
 const total = ledger.recordings.reduce((sum, one) => sum + one.claims.length, 0)
 if (problems.length === 0) {
   console.log(
-    `${total} recorded claim(s) across ${ledger.recordings.length} scenario(s), each still pinned.`,
+    `${total} recorded claim(s) across ${ledger.recordings.length} scenario(s), each still pinned; ` +
+      `${transportLedger.transports.length} phone transport(s) pinned, and no doc denies a live one.`,
   )
   process.exit(0)
 }
 
-console.error('Problems in the recorded-claims ledger:\n')
+console.error('Problems in the claims ledgers:\n')
 for (const problem of problems) console.error(`  - ${problem}`)
 if (problems.some((problem) => problem.includes('no test is called'))) {
   console.error(
     '\n  A recording of the real app proved these. If the behaviour is gone on purpose,' +
       '\n  drop the claim from script/recorded-claims.json in the same commit and say why.' +
       '\n  If it is not, the test was lost — put it back.',
+  )
+}
+if (transportProblems.length > 0) {
+  console.error(
+    '\n  script/transport-claims.json says which phone lanes the desk opens. Correct the doc,' +
+      '\n  or, if a lane really was removed, mark it "live": false in the same commit.',
   )
 }
 process.exit(1)

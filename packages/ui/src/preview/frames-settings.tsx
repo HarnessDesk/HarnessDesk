@@ -65,7 +65,7 @@ const PHONE_LINK_FIXTURE = {
     { id: 'd1', name: 'Jane Doe’s phone', tiers: ['read', 'run', 'answer'], createdAt: 1, lastSeenAt: 3, route: 'account', alerts: phoneAlertsOf(null) },
     { id: 'd3', name: 'Jane Doe’s iPad', tiers: ['read'], createdAt: 1, lastSeenAt: 3, route: 'nearby', alerts: phoneAlertsOf('not-linked') },
   ],
-  pending: [{ id: 'p1', name: 'Jane Doe’s tablet', deviceId: 'd2', requestedAt: 2 }],
+  pending: [{ id: 'p1', name: 'Jane Doe’s tablet', deviceId: 'd2', requestedAt: 2, check: '042917' }],
   usedCodes: [],
   replacedCodes: [],
   refusals: [],

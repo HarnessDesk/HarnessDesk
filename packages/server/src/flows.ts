@@ -427,6 +427,13 @@ export class Flows implements TeamFlows {
     return (this.#executions?.runs() ?? []).flatMap(run => { const stored = this.#executions!.stored(run.id); return stored?.lead ? [stored] : [] })
   }
   isLeadManaged(run: string): boolean { return this.#executions?.stored(run)?.lead !== undefined }
+  /**
+   * Runs still under way, for "Keep agents running after HarnessDesk quits": every running execution, Lead's or
+   * the person's (a check role runs in the execution itself, not in any conversation), and a Lead run that stalled.
+   */
+  underway(): number {
+    return (this.#executions?.runs() ?? []).filter(run => run.state === 'running' || run.state === 'stalled' && this.isLeadManaged(run.id)).length
+  }
 
   storedRun(run: string): { readonly source: string; readonly vars: Readonly<Record<string, string>>; readonly compiled: CompiledFlow } | null {
     const stored = this.#executions?.stored(run)

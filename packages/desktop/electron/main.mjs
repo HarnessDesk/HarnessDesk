@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, Notification, safeStorage, screen, session, shell, Tray, webContents } from 'electron'
+import { app, autoUpdater as nativeUpdater, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, Notification, powerMonitor, safeStorage, screen, session, shell, Tray, webContents } from 'electron'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { readdir, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
@@ -14,6 +14,7 @@ import { downloadOutcome, remember, uniqueName } from './downloads.mjs'
 import { respondToCrash } from './crash-policy.mjs'
 import { attachQuitSignals } from './quit-signals.mjs'
 import { attachQuitConfirmation } from './quit-confirm.mjs'
+import { createFinisher, createQuitController, finishingMenuTemplate, finishingSummary, keepsAgentsRunning, quitPlan } from './keep-running.mjs'
 import { attachAppUpdates, attachAppUpdateBridge } from './app-updates.mjs'
 import { repairMissingInterface } from './installation-repair.mjs'
 import { attachAppProtocol, loadMainWindow } from './main-window.mjs'
@@ -286,6 +287,7 @@ const debounce = (fn, ms) => {
 
 /** Bring the window forward, or make one if the last was closed. */
 const showMainWindow = async () => {
+  if (quitController.reopen()) leaveBackground()
   // A status-item click never activates the app, and on macOS a window cannot
   // take focus while another app is active; this is the one place stealing it
   // is right, because the user just clicked us.
@@ -423,9 +425,9 @@ const setMenuBarVisible = (visible) => {
   buildMenu()
 }
 
-const createTray = () => {
+const createTray = ({ force = false } = {}) => {
   if (process.platform !== 'darwin' || tray) return
-  if (!menuBarVisible) {
+  if (!menuBarVisible && !force) {
     logger?.debug('menu bar item hidden')
     return
   }
@@ -1017,7 +1019,7 @@ ipcMain.on('harnessdesk:tray-summary', (_event, summary) => {
     tooltip: typeof summary.tooltip === 'string' ? summary.tooltip : '',
     agents: Array.isArray(summary.agents) ? summary.agents : [],
   }
-  if (!tray) return
+  if (!tray || quitController.state === 'finishing') return
   tray.setTitle(traySummary.title)
   tray.setToolTip(traySummary.tooltip || 'HarnessDesk')
   tray.setContextMenu(buildTrayMenu())
@@ -1047,13 +1049,21 @@ const quitConfirmation = attachQuitConfirmation(app, {
   env: process.env,
   ask: showMessage,
   installing: () => appUpdates?.installing() === true,
+  // With "Keep agents running after HarnessDesk quits" on, this quit stops
+  // nothing, so there is nothing to ask (`quitPlan` below decides the same way).
+  finishesInBackground: async () => (await planQuit()) === 'finish',
 })
 
-app.on('before-quit', async (event) => {
-  if (event.defaultPrevented) return
+/**
+ * Quit. With "Keep agents running after HarnessDesk quits" on and work under
+ * way, the windows close and the app waits in the menu bar until the host
+ * has nothing left, then quits (`keep-running.mjs`). Otherwise, and for a
+ * forced quit, the host is disposed as it always was.
+ */
+const disposeAndQuit = async () => {
   repairStopping = true
-  if (!running && !host) return
-  event.preventDefault()
+  finisher?.cancel()
+  finisher = null
   const closingDoor = clientDoor
   clientDoor = null
   const closing = running
@@ -1078,7 +1088,104 @@ app.on('before-quit', async (event) => {
   tray = null
   await step('log flush', () => logger?.flush())
   app.quit()
+}
+
+/** Counts the host's work every few seconds once the windows have gone. */
+let finisher = null
+
+const showFinishing = (working) => {
+  const summary = finishingSummary(working)
+  createTray({ force: true })
+  if (!tray) return
+  tray.setTitle(summary.title)
+  tray.setToolTip(summary.tooltip)
+  tray.setContextMenu(Menu.buildFromTemplate(finishingMenuTemplate(working, {
+    open: () => void showMainWindow(),
+    quitNow: () => { quitController.force(); app.quit() },
+  })))
+}
+
+const enterBackground = () => {
+  const working = host?.workInProgress() ?? 0
+  for (const window of BrowserWindow.getAllWindows()) {
+    if (!window.isDestroyed()) window.close()
+  }
+  app.dock?.hide()
+  // That quit stopped short of disposal, so a signal from now on must still stop the agents.
+  quitSignals.rearm()
+  showFinishing(working)
+  logger?.info('finishing agents after quit', { working })
+  try {
+    const { title, body } = finishingSummary(working).notification
+    new Notification({ title, body }).on('click', () => void showMainWindow()).show()
+  } catch (error) { logger?.debug('the finishing notification was not shown', { error: String(error) }) }
+  finisher = createFinisher({
+    working: () => host?.workInProgress() ?? 0,
+    onCount: showFinishing,
+    quit: () => {
+      logger?.info('agents finished after quit')
+      void quitController.finished()
+    },
+  })
+  finisher.start()
+}
+
+/** The window came back before the work finished: an open app again. */
+const leaveBackground = () => {
+  finisher?.cancel()
+  finisher = null
+  // The app is open again, so the next quit over running work asks again.
+  quitConfirmation.reset()
+  app.dock?.show()
+  if (!menuBarVisible) { tray?.destroy(); tray = null }
+  else if (tray) {
+    tray.setTitle(traySummary.title)
+    tray.setToolTip(traySummary.tooltip || 'HarnessDesk')
+    tray.setContextMenu(buildTrayMenu())
+  }
+  logger?.info('reopened while agents were finishing')
+}
+
+/** What an unforced Quit does now: `finish` in the menu bar, or `quit` (`quitPlan`). */
+async function planQuit() {
+  if (!host || process.platform !== 'darwin') return 'quit'
+  const preferences = await host.call('app/state/get', {})
+  return quitPlan({ keepRunning: keepsAgentsRunning(preferences, process.platform), working: host.workInProgress(), forced: false })
+}
+
+const quitController = createQuitController({
+  hasHost: () => !!(running || host),
+  decide: planQuit,
+  enterBackground,
+  dispose: disposeAndQuit,
+  log: (message, error) => {
+    try { logger?.error(message, { error: String(error?.stack ?? error) }) } catch { /* Quitting goes on. */ }
+  },
 })
 
+app.on('before-quit', (event) => {
+  // Held for the person's answer to the quit question (`quit-confirm.mjs`).
+  if (event.defaultPrevented) return
+  if (!running && !host) repairStopping = true
+  quitController.beforeQuit(event)
+})
+
+// These quits stop the agents: installing an update, the Mac shutting down
+// or logging out, and a termination signal. Each marks the quit as forced
+// before asking for it; a second ask while one is being decided or carried
+// out changes nothing (`createQuitController`).
+if (process.platform === 'darwin') nativeUpdater.on('before-quit-for-update', () => quitController.force())
+app.whenReady().then(() => {
+  // powerMonitor only exists once the app is ready. The system is shutting
+  // down or logging out: nobody is there to answer the quit question either.
+  powerMonitor.on('shutdown', () => { quitController.force(); quitConfirmation.skip(); app.quit() })
+}).catch(() => { /* start() reports a failed launch. */ })
+
 // SIGTERM must run the same disposal as the menu: ACP agents own separate groups.
-attachQuitSignals(app, process, { onSignal: () => quitConfirmation.signalled(), held: () => quitConfirmation.asking() })
+// A signal is a forced quit: it neither asks nor leaves agents finishing.
+const quitSignals = attachQuitSignals(app, process, {
+  onSignal: () => { quitController.force(); quitConfirmation.signalled() },
+  // Neither a quit waiting on the person's answer nor one the controller
+  // ignores while agents finish is a quit under way.
+  held: () => quitConfirmation.asking() || quitController.ignoring,
+})

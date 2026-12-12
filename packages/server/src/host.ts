@@ -103,6 +103,7 @@ import {
   type SeatCeiling,
   flowStepOf,
   isBusy,
+  isStoppable,
   isNoticeTurn,
   isSessionBusy,
   isSessionGone,
@@ -915,6 +916,19 @@ export class Host {
     if (this.#browserProfileChecks.size >= 512) this.#browserProfileChecks.delete(this.#browserProfileChecks.keys().next().value!)
     this.#browserProfileChecks.set(key, { cwd: session.cwd, revision, until: now + 1000, profile })
     return profile
+  }
+
+  /**
+   * How many conversations and Lead runs still have work under way: a turn,
+   * a queued message, a background task, or a run that is not finished. The
+   * shell asks when the person quits with "Keep agents running" on, and quits
+   * for real once this reaches zero. A turn waiting on an approval counts.
+   */
+  workInProgress(): number {
+    // `isStoppable`, not `isBusy`: a conversation whose own turn ended while its sub-agents work is still working.
+    const conversations = this.registry.all().filter(record => record.running.size > 0 || isStoppable(record.session) ||
+      record.queue.messages.length > 0 || record.tasks.some(task => task.state === 'running')).length
+    return conversations + this.#flows.underway()
   }
 
   readonly registry = new SessionRegistry()
@@ -4605,7 +4619,8 @@ export class Host {
         this.#mobileService ??= await startPhoneLink(this, this.#logger,
           { ...this.options.phoneLink, name: () => this.#harnessDeskAccount.deskName(), home: this.#state.directory, account: this.phoneRelayAccount(), available: () => !this.#disposed && !this.#features.read().problem,
             threadVisible: (runtime, id) => this.#sessionIndex.isOwn(runtimeId(runtime), makeSessionId(id), true),
-            approvalRisk: (runtime, id, approval) => this.#phoneWorkView().pushRisk(runtime, id, approval) })
+            approvalRisk: (runtime, id, approval) => this.#phoneWorkView().pushRisk(runtime, id, approval),
+            audit: entry => this.#audit.append({ at: Date.now(), ...entry }) })
         this.#harnessDeskAccount.watchPhones(true)
       // The phone is told why it is dropped, so it can say Mobile was turned off here instead of that the computer sleeps.
       } else { this.#harnessDeskAccount.watchPhones(false); await this.#mobileService?.close('mobile-off'); this.#mobileService = null }

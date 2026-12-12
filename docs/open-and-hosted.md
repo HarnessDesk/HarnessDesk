@@ -70,8 +70,15 @@ The account service receives the public key, desk name and signed proofs used
 for registration and renewal, then the authenticated account operations listed
 in [the request inventory](data-boundaries.md#harnessdesk-account--only-after-you-choose-sign-in).
 The private desk key and browser cookies are not sent in those requests.
-Relay and push schemas describe encrypted frames; the current desktop does
-not open that transport, so those schemas do not establish a live desktop lane.
+Relay and push schemas describe encrypted frames, and both lanes are live.
+Signed in, with Reachable from your phone on and the phone link running, the
+host holds one outbound socket to the account relay (`RelayLink`, opened in
+`packages/server/src/phone-link.ts`), and sends each linked phone a push sealed
+under that phone's own key (`packages/server/src/phone-push.ts`). The relay
+and the push service see which device, when and how many bytes, never the
+content; [the request inventory](data-boundaries.md#harnessdesk-account--only-after-you-choose-sign-in)
+lists every request. `script/transport-claims.json` records which lanes are
+live, and `node script/check-claims.mjs` fails when a doc says otherwise.
 
 ## Where the code is
 
@@ -81,6 +88,7 @@ not open that transport, so those schemas do not establish a live desktop lane.
 | Account pictures | `packages/server/src/account-picture.ts` |
 | Desktop encryption and external browser | `packages/desktop/electron/main.mjs` |
 | LAN phone transport and registry | `packages/phone-link` and `packages/server/src/phone-link.ts` |
+| Account relay link and sealed push | `packages/phone-link/src/relay.ts`, `packages/server/src/phone-link.ts` and `packages/server/src/phone-push.ts` |
 | Lead child and host integration | `packages/lead` and `packages/server/src/lead` |
 | Publication gateway | `packages/server/src/git-gateway` |
 | Shared schemas and cryptography | `packages/contract` and `packages/crypto` |
