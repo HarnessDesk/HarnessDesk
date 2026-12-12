@@ -116,8 +116,10 @@ test('fits light, dark and a narrow width with no clipped row', async ({ page })
       expect(overflow, `front door at ${width}px, ${colorScheme}`).toBeLessThanOrEqual(1)
       const task = await page.getByLabel('What should they do?').boundingBox()
       const selected = await page.getByRole('region', { name: 'Selected Flow' }).boundingBox()
-      const writes = await dialog.locator('.react-flow__node').filter({ has: page.getByRole('button', { name: 'Configure Writes' }) }).boundingBox()
-      const reviews = await dialog.locator('.react-flow__node').filter({ has: page.getByRole('button', { name: 'Configure Reviews' }) }).boundingBox()
+      // The drawing's cards name each step's agent; Who does what's rows change it.
+      const card = (role: string) => dialog.locator('.react-flow__node').filter({ has: dialog.locator('[data-slot="team-role-seat"]').filter({ hasText: role }) })
+      const writes = await card('Writes').boundingBox()
+      const reviews = await card('Reviews').boundingBox()
       expect(task).not.toBeNull()
       expect(selected).not.toBeNull()
       expect(writes).not.toBeNull()
@@ -126,8 +128,8 @@ test('fits light, dark and a narrow width with no clipped row', async ({ page })
       expect(Math.abs(task!.width - selected!.width)).toBeLessThanOrEqual(1)
       expect(Math.abs(writes!.y - reviews!.y)).toBeLessThanOrEqual(1)
       expect(Math.abs(writes!.width - reviews!.width)).toBeLessThanOrEqual(1)
-      // Role cards share one graph row. Even at its readable minimum scale,
-      // every role remains keyboard reachable and opens its own configuration.
+      // Role cards share one graph row, and every role's row above the drawing
+      // remains keyboard reachable and opens its own configuration.
       for (const role of ['Writes', 'Reviews']) {
         await page.getByRole('button', { name: `Configure ${role}`, exact: true }).press('Enter')
         await expect(page.getByRole('group', { name: `${role} configuration`, exact: true })).toBeVisible()

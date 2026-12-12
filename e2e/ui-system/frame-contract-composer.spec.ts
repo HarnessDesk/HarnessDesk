@@ -61,7 +61,7 @@ for (const theme of WALL_THEMES) {
     await expect(model).toHaveAccessibleName('GPT-5.5 medium')
   })
 
-  test(`Composer fit: Mode keeps its mark and whole value while Permissions keeps its word at main 560 in ${theme}`, async ({ page }) => {
+  test(`Composer fit: Mode and Permissions keep their marks while the agent keeps its name at main 560 in ${theme}`, async ({ page }) => {
     await openFrame(page, 'frame-wall=conversation&frame-composer-values=1', theme, 1280)
     expect((await page.locator('[data-frame-region="left"]').boundingBox())!.width).toBeGreaterThan(0)
     const top = page.locator('[data-slot="top-bar"]:visible')
@@ -85,10 +85,11 @@ for (const theme of WALL_THEMES) {
     await expect.poll(async () => Math.round((await main.boundingBox())!.width)).toBe(560)
     await expect(page.locator('[data-frame-region="right"]')).toBeVisible()
     const tools = page.locator('[data-slot="composer-tools"]:visible').last()
-    // Overflow folds in stages (docs/interface.md): in a conversation Mode gives
-    // up its name with the agent, More and context, before Permissions and the
-    // model give up theirs. A folded Mode keeps its mark and its whole value
-    // for assistive technology — never a clipped word or a lone initial.
+    // Overflow folds in stages (docs/decisions.md, "A running conversation's
+    // agent chip keeps its name"): in a conversation Mode, More, context and
+    // Permissions give up their words before the agent and the model give up
+    // theirs (composer-slot-record.json, 560). A folded chip keeps its mark and
+    // its whole value for assistive technology — never a clipped word or a lone initial.
     const modeTrack = tools.locator('[data-composer-track="mode"]')
     const modeChip = modeTrack.locator('[data-slot="chip"]')
     await expect(modeTrack).toHaveAttribute('data-folded')
@@ -102,15 +103,15 @@ for (const theme of WALL_THEMES) {
     })
     expect(markOverflow, 'the Mode mark should stay inside its track').toBeLessThanOrEqual(1)
     const permission = tools.locator('[data-composer-track="permissions"]')
-    await expect(permission).not.toHaveAttribute('data-folded')
-    const permissionLabel = permission.locator('[data-slot="text"][data-role="row"]')
-    await expect(permissionLabel).toHaveText('Workspace write')
-    const geometry = await permissionLabel.evaluate(node => {
+    await expect(permission).toHaveAttribute('data-folded')
+    expect(await permission.locator('svg').count(), 'a folded Permissions keeps its shield').toBeGreaterThan(0)
+    const permissionOverflow = await permission.locator('button').first().evaluate(node => {
       const track = node.closest('[data-composer-track]')!.getBoundingClientRect()
-      return { width: node.clientWidth, scroll: node.scrollWidth, rightOverflow: node.getBoundingClientRect().right - track.right }
+      const chip = node.getBoundingClientRect()
+      return Math.max(track.left - chip.left, chip.right - track.right)
     })
-    expect(geometry.scroll, 'the permission value should fit in its track').toBeLessThanOrEqual(geometry.width)
-    expect(geometry.rightOverflow, 'the permission value should stay inside its track').toBeLessThanOrEqual(1)
+    expect(permissionOverflow, 'the folded Permissions should stay inside its track').toBeLessThanOrEqual(1)
+    await expect(tools.locator('[data-composer-track="agent"]')).not.toHaveAttribute('data-folded')
     await expect(tools.locator('[data-composer-track="model"]')).not.toHaveAttribute('data-folded')
     const usage = tools.locator('[data-composer-track="context"] button')
     await expect(usage).toHaveAccessibleName('Usage')

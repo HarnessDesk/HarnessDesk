@@ -31,7 +31,7 @@ it('opens a role through one native button and keeps purpose, runtime and issue 
   const card = host.querySelector<HTMLButtonElement>('[data-slot="agent-card"]')!
   expect(card.tagName).toBe('BUTTON')
   expect(card.querySelectorAll('button')).toHaveLength(0)
-  expect(host.querySelector('[data-slot="agent-catalogue"]')?.getAttribute('role')).toBeNull()
+  expect(host.querySelector('[data-agent-catalogue]')?.getAttribute('role')).toBeNull()
   expect(card.querySelector('[data-slot="agent-card-description"]')?.textContent).toBe('Review the work.')
   expect(card.querySelector('[data-slot="agent-card-runtime"]')?.textContent).toBe('Runtime A · Model A')
   expect(card.querySelectorAll('[data-slot="issue-mark"]')).toHaveLength(1)

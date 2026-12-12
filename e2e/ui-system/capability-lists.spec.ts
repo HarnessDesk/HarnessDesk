@@ -7,7 +7,7 @@ for (const theme of ['light', 'dark'] as const) {
     await page.getByRole('combobox', { name: 'settings page', exact: true }).selectOption('library')
     const sheet = page.locator('[data-frame-id="settings-sheet"] [data-page-destination]:visible')
     await expect(sheet.locator('[data-runtime-state]')).toHaveCount(0)
-    await expect(sheet.getByText(/^\d+ runtimes?$/).first()).toBeVisible()
+    await expect(sheet.getByText(/^\d+ agents?$/).first()).toBeVisible()
     await expect(sheet.getByText('Not read yet by Gamma', { exact: true })).toHaveCount(0)
     await expect(sheet.getByText('Off in Alpha', { exact: true })).toHaveCount(0)
     for (const width of [1440, 1024]) {
@@ -135,7 +135,7 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(cards).toHaveCount(9)
       const loaded = cards.filter({ hasText: 'Shared review' })
       await expect(loaded).toHaveAccessibleName('Shared review')
-      await expect(loaded.getByText('4 runtimes', { exact: true })).toBeVisible()
+      await expect(loaded.getByText('4 agents', { exact: true })).toBeVisible()
       await expect(loaded.locator('[data-runtime-state]')).toHaveCount(0)
       const readings = await cards.evaluateAll(nodes => nodes.map(node => {
         const box = node.getBoundingClientRect()

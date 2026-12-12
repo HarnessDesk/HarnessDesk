@@ -101,6 +101,16 @@
       "title": "Settings \u203a Phone \u2014 a device was refused"
     },
     {
+      "selector": "[data-frame-id=\"settings-phone-apps-off\"] > div",
+      "id": "settings-phone-apps-off",
+      "title": "Settings \u203a Phone \u2014 this computer's apps, off"
+    },
+    {
+      "selector": "[data-frame-id=\"settings-phone-apps-on\"] > div",
+      "id": "settings-phone-apps-on",
+      "title": "Settings \u203a Phone \u2014 this computer's apps, on"
+    },
+    {
       "selector": "[data-frame-id=\"settings-archive\"] > div",
       "id": "settings-archive",
       "title": "Settings \u203a Archive"

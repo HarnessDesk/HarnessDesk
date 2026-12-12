@@ -46,10 +46,10 @@ for (const theme of ['light', 'dark'] as const) {
       const mark = seat.locator('[data-slot="team-role-mark"]')
       const header = mark.locator('..')
       const title = header.locator('[data-slot="text"][data-role="row"]')
-      const control = seat.getByRole('button', { name: /^Configure / })
-      await expect(control).toHaveCount(1)
+      // The card names its agent; the picker is Who does what's row above the drawing.
+      const control = seat.locator(':scope > div').nth(2)
       await expect(control).toBeVisible()
-      await expect(seat.getByRole('button', { name: /^Runtime for / })).toHaveCount(0)
+      await expect(seat.getByRole('button')).toHaveCount(0)
       const seatBox = (await seat.boundingBox())!
       const headerBox = (await header.boundingBox())!
       const markBox = (await mark.boundingBox())!

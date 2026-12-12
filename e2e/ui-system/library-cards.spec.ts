@@ -23,7 +23,7 @@ for (const theme of ['light', 'dark'] as const) {
     for (const row of rowHeights) expect(rowHeights.filter(other => other.y === row.y).every(other => other.height === row.height)).toBe(true)
     const summary = cards.filter({ hasText: 'design-review' })
     await expect(summary.locator('[data-runtime-state]')).toHaveCount(0)
-    await expect(summary.getByText(/^\d+ runtimes?$/)).toBeVisible()
+    await expect(summary.getByText(/^\d+ agents?$/)).toBeVisible()
     await capture(page, 'all', theme)
     await page.getByRole('radio', { name: /^Needs attention/ }).click()
     await expect(cards).toHaveCount(3)

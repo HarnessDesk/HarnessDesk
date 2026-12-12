@@ -147,7 +147,7 @@ try {
         if (checkMode === 'declared') await expect(commands.getByText(/pnpm test/)).toBeVisible()
         else await expect(commands).toHaveCount(0)
       }
-      await dryRun.getByRole('region', { name: 'Seats this would open' }).scrollIntoViewIfNeeded()
+      await dryRun.getByRole('region', { name: 'Agents this would start' }).scrollIntoViewIfNeeded()
       await photograph('03-preview')
       assert.equal(JSON.parse(readFileSync(rig.stateFile, 'utf8')).workspaces[0].shellIdentity, undefined, 'preview does not pre-admit the legacy record')
       await newTeam.getByRole('button', { name: 'Start Team', exact: true }).click()

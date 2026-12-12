@@ -39,7 +39,8 @@ for (const theme of ['light', 'dark'] as const) {
     while (await page.getByRole('button', { name: 'Show more', exact: true }).count() > 0) {
       await page.getByRole('button', { name: 'Show more', exact: true }).first().click()
     }
-    const seatRows = page.getByRole('button', { name: 'Code reviewer', exact: true })
+    // Siblings named alike are numbered in the sidebar ("Code reviewer (2)", docs/decisions.md).
+    const seatRows = page.getByRole('button', { name: /^Code reviewer(?: \(\d\))?$/ })
     await expect(seatRows).toHaveCount(3)
     // Each row wears its runtime chip on the title's own line — the runtime's
     // mark, named in the runtime's presented words (rule 8). The fixture's

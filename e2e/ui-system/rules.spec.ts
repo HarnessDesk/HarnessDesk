@@ -162,6 +162,10 @@ const namesViolations = (page: Page) =>
       if (el.matches('[data-frame-region="rail"] [data-group-surface="tool"] [data-role="row"]')) {
         wanted = { size: 13, weight: 500 }
       }
+      // A chat sender's name stands out from its message in semibold (#2624).
+      if (el.matches('[data-slot="channel-sender"] [data-role="row"]')) {
+        wanted = { size: 13, weight: 580 }
+      }
       if (!wanted) continue
       if (!visible(el)) continue
       checked.add(el)
@@ -258,7 +262,7 @@ test.describe('rule: names', () => {
         expect(await senders.count()).toBeGreaterThan(0)
         expect(await senders.evaluateAll(nodes => nodes.map(el => ({
           size: getComputedStyle(el).fontSize, weight: getComputedStyle(el).fontWeight,
-        })))).toEqual(Array.from({ length: await senders.count() }, () => ({ size: '13px', weight: '400' })))
+        })))).toEqual(Array.from({ length: await senders.count() }, () => ({ size: '13px', weight: '580' })))
       }
     }
   })

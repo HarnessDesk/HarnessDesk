@@ -125,6 +125,9 @@ const widows = (page: Page, root: string) =>
         const out = []
         for (const el of document.querySelectorAll(root)) for (const text of el.querySelectorAll(selector)) {
           if (!visible(text) || lineTops(text) < 2) continue
+          // A block that holds its own sentence blocks (a row's description above its runtime
+          // line) is read through those blocks, not as one run of words.
+          if (text.querySelector(selector)) continue
           const last = lastLine(text)
           if (last && last.length === 1) out.push({ frame: frameOf(text), where: slotOf(text), text: words(text).slice(-60) })
         }
