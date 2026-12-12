@@ -45,6 +45,8 @@ export interface FrontDoorProps {
   /** A parent can suspend starting while its project is rechecked, retaining this draft. */
   readonly startBlocked?: string | null
   readonly onProjectOpened?: () => void
+  /** Open the project again without leaving the page: for a host the form closes with, such as Flows. */
+  readonly reopenInPlace?: boolean
   readonly onClose: () => void
   readonly onStarted: (execution: FlowExecution) => void
 }
@@ -82,7 +84,7 @@ const sortShapes = (entries: readonly FlowEntry[]): readonly FlowEntry[] =>
     return a.name.localeCompare(b.name) || a.id.localeCompare(b.id)
   })
 
-export const FrontDoor = ({ context, goal, initial, initialPlain = false, initialTask = '', conversationReview, initialSource, initialDone = '', onTaskChange, onDoneChange, projectProblem, startBlocked = null, onProjectOpened, onClose, onStarted }: FrontDoorProps) => {
+export const FrontDoor = ({ context, goal, initial, initialPlain = false, initialTask = '', conversationReview, initialSource, initialDone = '', onTaskChange, onDoneChange, projectProblem, startBlocked = null, onProjectOpened, reopenInPlace = false, onClose, onStarted }: FrontDoorProps) => {
   const store = useStore()
   const snapshot = useSnapshot()
   const root = context.root
@@ -599,7 +601,7 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
     const mine = ++sequence.current
     setOpeningProject(true)
     try {
-      if (!await store.openWorkspace(root) || mine !== sequence.current) return
+      if (!await (reopenInPlace ? store.reopenWorkspaceInPlace(root) : store.openWorkspace(root)) || mine !== sequence.current) return
       setProjectBinding({ root: projectRoot, folder: workspaceFolderAt(store.getSnapshot().workspace, projectRoot) })
       setStartProblem(null)
       setCallerProblem(null)

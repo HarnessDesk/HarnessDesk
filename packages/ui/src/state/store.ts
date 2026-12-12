@@ -10868,6 +10868,26 @@ export class AppStore {
     return await this.#selectWorkspace(path, preserveDraft) !== null
   }
 
+  /**
+   * Opens a project on the host again without changing the page, as a terminal's explicit choice does: a form open
+   * over another destination (a Flow's start in Flows) keeps what the person typed. The host's own scope goes back to
+   * the page's workspace afterwards. The page's own project is opened as `openWorkspace` opens it.
+   */
+  async reopenWorkspaceInPlace(path: string): Promise<boolean> {
+    if (path === this.#snapshot.workspace?.path) return this.openWorkspace(path)
+    this.#workspaceOpensPending += 1
+    this.#workspaceReconcileNeeded = true
+    try {
+      await this.transport.request('workspace/open', { path })
+      return true
+    } catch (error) {
+      this.resultNotice('error', describe(error))
+      return false
+    } finally {
+      await this.#settleWorkspaceOpen()
+    }
+  }
+
   /** The navigation that installed the workspace, for actions continuing in its panes. */
   #selectWorkspace(path: string, preserveDraft = false, expectedFolder?: WorkspaceFolderBinding): Promise<number | null> {
     const draft = preserveDraft ? this.#draftForWorkspaceChoice() : undefined

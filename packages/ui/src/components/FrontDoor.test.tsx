@@ -64,13 +64,13 @@ const EXECUTION: FlowExecution = {
   rounds: [], operations: [], legacyRun: null, reason: null,
 }
 
-const render = (store: AppStore, context: import('@harnessdesk/protocol').StartContext = { kind: 'project', root: '/repo' }, initial?: import('./FrontDoor').FrontDoorProps['initial'], initialTask?: string) => {
+const render = (store: AppStore, context: import('@harnessdesk/protocol').StartContext = { kind: 'project', root: '/repo' }, initial?: import('./FrontDoor').FrontDoorProps['initial'], initialTask?: string, reopenInPlace = false) => {
   const onClose = vi.fn()
   const onStarted = vi.fn()
   act(() => {
     root.render(
       <StoreProvider store={store}>
-        <FrontDoor context={context} initial={initial} initialTask={initialTask} onClose={onClose} onStarted={onStarted} />
+        <FrontDoor context={context} initial={initial} initialTask={initialTask} reopenInPlace={reopenInPlace} onClose={onClose} onStarted={onStarted} />
       </StoreProvider>,
     )
   })
@@ -1743,6 +1743,49 @@ it('can open a project before its shape catalogue can be read', async () => {
   expect(rowFor('Review')).toBeDefined()
   expect(rowFor('Review').disabled).toBe(false)
   expect(document.body.textContent).not.toContain('outside every folder and repository opened here')
+})
+
+it('a form over another page reopens a folder that became a Git project without leaving the page, and keeps the task', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  Object.assign(store.getSnapshot(), { workspace: { path: '/work/other', name: 'other', lastOpenedAt: 1 } })
+  const refusal = 'This folder became a Git project after you opened it. Open the folder again, then try again.'
+  let opened = false
+  const opens: string[] = []
+  const agents = [{ ...teamAgent('writer', 'Writer', 'd'), origin: 'builtin' as const, path: '/app/agents/writer/AGENT.md' }]
+  requestSpy(store, {
+    'flow/catalog': () => [], 'agent/list': () => agents, 'worktree/list': () => [],
+    'workspace/open': (raw: unknown) => {
+      const params = raw as { path: string }
+      opens.push(params.path)
+      if (params.path === '/work/line-tally') opened = true
+      return { path: params.path, name: params.path.split('/').at(-1), lastOpenedAt: 1 }
+    },
+    'workspace/recent': () => [], 'workspace/verifyFolder': () => true,
+  })
+  vi.spyOn(store, 'loadAgents').mockResolvedValue(undefined)
+  const start = vi.spyOn(store, 'startTeam').mockImplementation(async () => {
+    if (!opened) throw new Error(refusal)
+    return { goal: { id: 'team-1' } } as import('@harnessdesk/protocol').GoalView
+  })
+  const navigate = vi.spyOn(store, 'openWorkspace')
+  vi.spyOn(store, 'teamAdd').mockResolvedValue({ id: 1 } as never)
+  vi.spyOn(store, 'seatGoal').mockResolvedValue({} as never)
+  vi.spyOn(store, 'openGoal').mockImplementation(() => {})
+  render(store, { kind: 'project', root: '/work/line-tally' }, undefined, 'Triage the version output', true)
+  await settle()
+  await act(async () => rowFor('Just a Team').click())
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Include Writer"]')!.click())
+  await act(async () => button('Start Team').click())
+  expect(document.body.textContent).toContain(refusal)
+  await act(async () => button('Open line-tally').click())
+  await settle()
+  expect(navigate).not.toHaveBeenCalled()
+  expect(opens).toEqual(['/work/line-tally', '/work/other'])
+  expect(store.getSnapshot().workspace?.path).toBe('/work/other')
+  expect(document.body.textContent).not.toContain(refusal)
+  expect(document.querySelector<HTMLTextAreaElement>('textarea')!.value).toBe('Triage the version output')
+  await act(async () => button('Start Team').click())
+  expect(start).toHaveBeenCalledTimes(2)
 })
 
 it.each(['try', 'preview', 'folder'])('Just a Team reopens a changed checkout after the %s refusal and waits for an explicit retry', async wording => {
