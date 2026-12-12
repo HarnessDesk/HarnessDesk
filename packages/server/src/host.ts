@@ -5915,7 +5915,9 @@ export class Host {
       const result = await dispatch(context, method, params)
       if (answering) {
         const answered = params as HostParams<'approval/respond'>
-        this.#phoneWork?.answeredElsewhere(answered.runtime, answered.sessionId, answering)
+        // Bookkeeping for the phone after the answer went: a failure here never fails an answer that was given.
+        try { this.#phoneWork?.answeredElsewhere(answered.runtime, answered.sessionId, answering) }
+        catch (error) { this.#logger.warn('a phone could not be told an approval was answered', { error: error instanceof Error ? error.name : 'error' }) }
       }
       return result
     }
