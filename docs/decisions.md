@@ -971,6 +971,55 @@ replay leaves that body unstamped until the next read can capture it safely.
 
 ---
 
+## The agent's complete record wins a replay conflict — 2026-12-12
+
+A Claude Code conversation on a tester desk lost its later turns. The agent's
+replay could not be reconciled with the desk's saved copy, so the host held the
+newer history aside in memory and showed the saved copy as pending. The desk
+restarted, the held turns were gone, and reopening hit the same conflict with
+the same older copy: the desk showed fewer prompts than Claude Code's own file
+had. The owner's call on 2026-12-12: when the two disagree, restore from the
+agent's record, and never keep the newer history only where a restart loses it.
+
+A runtime that declares `completeReplay` says a full read replays every person
+message it recorded, in order, from its own durable record. It is narrower than
+`readableHistory`, which only says a body can be read at all: an ACP replay can
+be readable and still lossy, and Cursor keeps nothing readable. Today only the
+Claude Code bridge declares it (the upstream loader, or the bridge's own replay
+of the stored file, replays the whole record in order). Codex does not claim it
+yet; nobody has measured its replay against this rule.
+
+For such a runtime, a full replay (`itemsLoaded`, not `partialHistory`) that the
+prose reconciler calls ambiguous, or that conflicts with unsaved activity, is
+adopted as the body instead of quarantined: on an ordinary read, on a cold
+reopen of a retained body, on rehydrating a released one, and for a conversation
+already quarantined, which is released. The adopted body is recorded through
+the ordinary transcript write path, so a restart shows it.
+
+What only the desk knows is put back: desk context on a person message
+(`preserveDeskContext`), a notice classification (`preserveNoticeItems`), the
+host-only rows (`notice`, `publication`, `carryOn`) and a turn's measured start,
+end, duration, plan and diff where the replayed turn starts with the same ask.
+A host-only row goes after the person message it followed, at the end of the
+replayed turn that message is in; one before its turn's first ask stays before
+that ask; a host-made notice turn stays a turn of its own after the ask it
+followed; a row with no ask to place it by goes at the end of the body. Turns
+are matched by the person message's words, never by turn or item ID, which a
+replay may renumber. Saved work the replay does not carry (a command, reasoning)
+is not kept: the agent's record is the authority.
+
+Two limits keep it safe. Nothing is adopted while a turn runs; today's
+protection holds, and the next full replay after the turn ends is adopted. And
+a replay that is missing any person message the desk holds, in the held view, an
+unsaved body or the quarantine's capture, is not adopted at all; that conflict is
+quarantined as before.
+
+**The rule:** where a complete replay and the desk's copy disagree, the replay
+is the conversation and is saved; the desk keeps only what it alone knows, and
+never drops a person message to adopt.
+
+---
+
 ## Content names share one medium weight
 
 The owner's 2A decision on 2026-10-03 changes content person and agent names

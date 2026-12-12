@@ -438,6 +438,26 @@ export class TranscriptStore {
     return true
   }
 
+  /**
+   * The agent's complete replay became the held body of a quarantined
+   * conversation (decisions, 2026-12-12). Its person messages were checked to
+   * cover everything held, so the protected alternatives are released and the
+   * adopted body queued against the same CAS base, as `resumeAfterReplay` does
+   * for an agreeing replay. Refused while another write or generation owns it.
+   */
+  adoptReplay(session: Session, generation: string, epoch: number): boolean {
+    const key = keyOf(session.runtime, session.id)
+    if (this.#generationConflicts.has(key) || this.#writes.has(key) || this.#retryHeld.has(key) ||
+        this.#authorities.get(key)?.generation !== generation ||
+        !this.generationCurrent(session.runtime, session.id, generation, session, undefined, epoch)) return false
+    const pending = this.#pending.get(key)
+    if (pending && (pending.generation !== generation || pending.authorityEpoch !== epoch)) return false
+    this.#protectedWrites.delete(key)
+    this.#protectedNotified.delete(key)
+    this.record(session, { generation, authorityEpoch: epoch })
+    return true
+  }
+
   /** Unsaved turns belong to this exact record incarnation, not a later one. */
   pendingTurnIds(runtime: RuntimeId, id: SessionId, generation: string, epoch: number): ReadonlySet<string> {
     const key = keyOf(runtime, id), ids = new Set<string>()

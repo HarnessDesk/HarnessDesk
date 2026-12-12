@@ -1550,6 +1550,8 @@ export class AcpRuntime implements AgentRuntime {
             // conversation, and says so in the handshake. Nothing else can.
             deleteHistory: this.#canDelete,
             ...(this.#readableHistory === undefined ? {} : { readableHistory: this.#readableHistory }),
+            // Only an agent that says its replay is its whole record, in order.
+            ...(this.#completeReplay ? { completeReplay: true } : {}),
             sourceTranscript: (this.#initialized?._meta?.['harnessdesk'] as Record<string, unknown> | undefined)?.[ACP_SESSION_SOURCE_CAPABILITY] === true,
             // Offered in configuration, and not yet refused by the agent —
             // the refusal is observed on the first real or probe session,
@@ -1686,6 +1688,7 @@ export class AcpRuntime implements AgentRuntime {
       this.#readCeiling = declared?.['readCeiling'] === true
       if (declared?.[ACP_TASKS_CAPABILITY] === true) this.#adoptTasks()
       this.#readableHistory = typeof declared?.['readableHistory'] === 'boolean' ? declared['readableHistory'] : undefined
+      this.#completeReplay = declared?.['completeReplay'] === true
       const deletion = declared?.[ACP_SESSION_DELETE_CAPABILITY]
       this.#canDelete = deletion === 'trash' || deletion === 'erase' ? deletion : false
       this.#briefs = declared?.[ACP_INSTRUCTIONS_CAPABILITY] === true
@@ -3377,6 +3380,8 @@ export class AcpRuntime implements AgentRuntime {
   /** Whether the agent declared `ACP_SESSION_DELETE` in the handshake. */
   #canDelete: false | 'trash' | 'erase' = false
   #readableHistory: boolean | undefined
+  /** Whether the agent declared that a full load replays its whole record (`RuntimeCapabilities.completeReplay`). */
+  #completeReplay = false
 
   /**
    * What a new session would offer, before one exists — the protocol's

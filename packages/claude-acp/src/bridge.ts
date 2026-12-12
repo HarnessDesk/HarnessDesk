@@ -1399,6 +1399,9 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
           [USAGE_CAPABILITY]: true,
           [SESSION_DELETE_CAPABILITY]: 'trash',
           readableHistory: true,
+          // A load replays the stored conversation whole and in order (the
+          // upstream loader, or this bridge's own replay of the .jsonl).
+          completeReplay: true,
           [DELEGATION_CAPABILITY]: true,
           [INSTRUCTIONS_CAPABILITY]: true,
           sessionEnvironment: true,

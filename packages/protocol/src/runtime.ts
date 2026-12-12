@@ -295,6 +295,18 @@ export interface RuntimeCapabilities {
   /** False when the agent's durable history cannot serve a readable body. */
   readonly readableHistory?: boolean
   /**
+   * A full read of a conversation replays every person message the agent
+   * recorded, in order, from the agent's own durable record. Where such a
+   * replay and the desk's saved copy cannot be reconciled, the replay is
+   * adopted as the body (with the desk's own rows put back) rather than held
+   * aside in memory, where a restart loses the newer history. Narrower than
+   * `readableHistory`: a readable record can still be replayed lossily, and an
+   * agent that only reads back part of its record must leave this out. Even
+   * when set, the host adopts nothing that would drop a person message it
+   * holds, and nothing while a turn runs.
+   */
+  readonly completeReplay?: boolean
+  /**
    * A conversation's `createdAt` is when it began, as the agent recorded it. Left out where the agent lists only
    * its last activity and `createdAt` stands in for a start nobody measured, so nothing presents it as one.
    */
