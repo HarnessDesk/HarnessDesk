@@ -369,7 +369,7 @@ const Changes = ({
   // History names a checkout by its top level, so a conversation in one of
   // its subfolders is still at home there.
   const cwd = session?.cwd
-  const ownTurn = pinned === undefined || (cwd != null && (cwd === pinned || cwd.startsWith(`${pinned.replace(/\/$/, '')}/`)))
+  const ownTurn = pinned === undefined || (cwd != null && isPathInside(cwd, pinned))
   const turn = session && ownTurn ? currentTurn(session) : undefined
   const turnDiff = turn?.diff ?? null
   // The folders the conversation was given beyond its own count too: an edit in a repository its project links is the
