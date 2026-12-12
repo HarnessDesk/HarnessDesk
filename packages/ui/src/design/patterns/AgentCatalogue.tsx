@@ -16,6 +16,8 @@ export interface AgentCatalogueCardProps {
   readonly face: ReactNode
   /** The observed seat label, including its model and effort when the runtime named them. */
   readonly runtime?: string | null
+  /** Why that seat: the role's own order of runtimes, on hover. */
+  readonly runtimeTitle?: string
   readonly ceiling?: ReactNode
   readonly status?: string | null
   readonly problem?: string | null
@@ -24,7 +26,7 @@ export interface AgentCatalogueCardProps {
 }
 
 /** One role, its purpose, and its actual seating result, each with a distinct place. */
-export const AgentCatalogueCard = ({ name, description, face, runtime, ceiling, status, problem, broken = false, onOpen }: AgentCatalogueCardProps) => {
+export const AgentCatalogueCard = ({ name, description, face, runtime, runtimeTitle, ceiling, status, problem, broken = false, onOpen }: AgentCatalogueCardProps) => {
   const descriptionId = useId()
   const runtimeId = useId()
   const stateId = useId()
@@ -35,7 +37,7 @@ export const AgentCatalogueCard = ({ name, description, face, runtime, ceiling, 
     title={<span data-slot="agent-card-title">{name}</span>}
     desc={<>
       {description && <span id={descriptionId} data-slot="agent-card-description" className="block text-pretty [overflow-wrap:anywhere]"><Text role="muted">{description}</Text></span>}
-      {runtime && <span id={runtimeId} data-slot="agent-card-runtime" className="block [overflow-wrap:anywhere]"><Text role="meta">{runtime}</Text></span>}
+      {runtime && <span id={runtimeId} data-slot="agent-card-runtime" className="block [overflow-wrap:anywhere]" {...(runtimeTitle ? { title: runtimeTitle } : {})}><Text role="meta">{runtime}</Text></span>}
       {problem && <><span id={problemId} className="sr-only">{problem}</span><Text role="meta" aria-hidden="true" className="block [overflow-wrap:anywhere]">{issueSummary(problem)}</Text></>}
     </>}
     control={(status || ceiling || problem) ? <span data-slot="agent-card-state" className={styles.state}>
