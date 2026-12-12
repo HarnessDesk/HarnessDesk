@@ -124,6 +124,11 @@ test('the chats record drops only folders removed from disk, at start and with t
   const after = managedChatFolders(restarted)
   assert.ok(!after.some(path => path.endsWith(emptied.split('/').pop()!)))
   assert.ok(after.includes(created[3]!) && after.includes(kept))
+
+  // Chats started together keep each other's roots.
+  await Promise.all(Array.from({ length: 6 }, () => dispatch({ ...ctx, state: restarted }, 'session/create', { runtime: runtimeId('fake'), options: {} } as never)))
+  const together = managedChatFolders(restarted)
+  for (const folder of created.slice(4)) assert.ok(together.includes(folder), `${folder} kept its root`)
 })
 
 test('the preferences a window reads on connect carry the Approvals list with its version, which only the host writes', async () => {

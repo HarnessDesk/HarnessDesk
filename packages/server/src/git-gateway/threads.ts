@@ -191,10 +191,12 @@ export class ReviewThreadLedger {
     return this.#serial(async () => {
       const current = await this.#read()
       const pull = ReviewThreadLedger.pullRequestKey(repository, number)
-      let changed = prune(current, now)
+      // A reopen is applied before pruning, so this read's own observation keeps an open pull request's record.
+      let changed = false
+      if (state === 'open' && current.closed?.[pull] !== undefined) { delete current.closed[pull]; changed = true }
+      changed = prune(current, now) || changed
       const named = current.answered[pull] !== undefined || current.touched![pull] !== undefined
       if (named && (state === 'closed' || state === 'merged') && current.closed![pull] === undefined) { current.closed![pull] = now; changed = true }
-      if (state === 'open' && current.closed![pull] !== undefined) { delete current.closed![pull]; changed = true }
       if (changed) await this.#write(current)
     })
   }

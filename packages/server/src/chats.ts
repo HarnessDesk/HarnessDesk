@@ -45,28 +45,43 @@ const gone = async (path: string): Promise<boolean> => {
 }
 
 /**
- * The record of chat folders, without the folders that are gone from disk.
- * A folder still on disk keeps its record whether or not a conversation
- * still uses it, so every conversation that can restore keeps its chat
- * identity; nothing on disk is touched (#1752).
+ * The recorded chat folders that are gone from disk. A folder still on disk
+ * keeps its record whether or not a conversation still uses it, so every
+ * conversation that can restore keeps its chat identity; nothing on disk is
+ * touched (#1752).
  */
-const keptChatFolders = async (state: StateStore): Promise<string[]> => {
+const goneChatFolders = async (state: StateStore): Promise<Set<string>> => {
   const roots = managedChatFolders(state)
   const removed = await Promise.all(roots.map(gone))
-  return roots.filter((_, index) => !removed[index])
+  return new Set(roots.filter((_, index) => removed[index]))
+}
+
+/**
+ * Applies a change against the roots as they stand at the moment of the
+ * write, never a snapshot taken before the disk checks: two chats started
+ * together must not drop each other's root. `setPreferences` updates the
+ * record synchronously before it persists.
+ */
+const writeChatFolders = (state: StateStore, removed: ReadonlySet<string>, added: readonly string[] = []): Promise<void> | null => {
+  const current = managedChatFolders(state)
+  const next = [...new Set([...current.filter(root => !removed.has(root)), ...added])]
+  if (next.length === current.length && next.every((root, index) => root === current[index])) return null
+  return state.setPreferences({ managedChatFolders: next })
 }
 
 /** Drops the records of chat folders removed from disk; run once at start. Returns how many went. */
 export const pruneChatFolders = async (state: StateStore): Promise<number> => {
-  const before = managedChatFolders(state)
-  const kept = await keptChatFolders(state)
-  if (kept.length !== before.length) await state.setPreferences({ managedChatFolders: kept })
-  return before.length - kept.length
+  const removed = await goneChatFolders(state)
+  const before = managedChatFolders(state).length
+  await writeChatFolders(state, removed)
+  return before - managedChatFolders(state).length
 }
 
 export const rememberChatFolder = async (state: StateStore, cwd: string): Promise<void> => {
   const canonical = await realpath(cwd)
-  await state.setPreferences({ managedChatFolders: [...new Set([...await keptChatFolders(state), cwd, canonical])] })
+  const removed = await goneChatFolders(state)
+  removed.delete(cwd); removed.delete(canonical)
+  await writeChatFolders(state, removed, [cwd, canonical])
 }
 
 export const chatsPreferencePatch = async (state: StateStore, patch: Record<string, unknown>): Promise<Record<string, unknown>> => {

@@ -441,6 +441,12 @@ test('the record keeps open pull requests, cancels the grace on reopen, and drop
   assert.deepEqual(await ledger.rounds('acme/widgets', 1, 'review-bot'), [])
   assert.deepEqual(await ledger.rounds('acme/widgets', 2, 'review-bot'), ['r1', 'r2'])
 
+  // Seen closed, then reopened past the grace: the reopening read keeps the record.
+  await ledger.observe('acme/widgets', 2, 'closed', start + IDLE_RETENTION_MS)
+  await ledger.observe('acme/widgets', 2, 'open', start + IDLE_RETENTION_MS + CLOSED_GRACE_MS + 1)
+  assert.deepEqual(await ledger.rounds('acme/widgets', 2, 'review-bot'), ['r1', 'r2'])
+  assert.equal(ledgerFile(host).closed?.['acme/widgets#2'], undefined)
+
   // A pull request the record never named is not marked closed.
   await ledger.observe('acme/widgets', 9, 'merged', start + IDLE_RETENTION_MS)
   assert.equal(ledgerFile(host).closed?.['acme/widgets#9'], undefined)
