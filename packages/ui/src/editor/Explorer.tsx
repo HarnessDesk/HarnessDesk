@@ -59,13 +59,21 @@ export const ExplorerFolder = ({ subject, root, runtime, session, onOpen }: { su
   useEffect(() => {
     for (const path of state.expanded) if (!listings.has(path) && !errors.has(path)) browse(path)
   }, [state.expanded, listings, errors, browse])
+  const anchor = useRef<HTMLSpanElement>(null)
   useEffect(() => {
-    // A pane tree has its own Find file action; the Editor sidebar owns the
-    // window command so two retained trees cannot open two dialogs.
-    if (onOpen) return
-    const open = () => setFinding(true)
-    window.addEventListener('harnessdesk:go-to-file', open)
-    return () => window.removeEventListener('harnessdesk:go-to-file', open)
+    // The Editor sidebar owns the window command and claims it, so two retained trees cannot open two dialogs. A
+    // Files pane tree answers the pane form, which the window sends when no sidebar tree claimed ⌘P: its own button
+    // says ⌘P, and outside Editor mode the shortcut did nothing. Only a tree on screen answers, and only the first.
+    const event = onOpen ? 'harnessdesk:go-to-file-pane' : 'harnessdesk:go-to-file'
+    const open = (one: Event) => {
+      if (one.defaultPrevented) return
+      const here = anchor.current
+      if (onOpen && (!here?.isConnected || here.parentElement?.closest('[hidden], [data-hidden], [inert]'))) return
+      one.preventDefault()
+      setFinding(true)
+    }
+    window.addEventListener(event, open)
+    return () => window.removeEventListener(event, open)
   }, [onOpen])
   const branch = useBranchChanges(session ?? null, root, git?.headSha)
   const committed = useMemo(() => branchFiles(branch).map(file => ({ path: file.path, status: committedStatus(file.diff) })), [branch])
@@ -90,6 +98,7 @@ export const ExplorerFolder = ({ subject, root, runtime, session, onOpen }: { su
       {[...errors].map(([path, message]) => <LeftColumnEmpty key={path}>{path.split('/').pop()}: {message}{' '}
         <Button variant="muted" size="sm" onClick={() => browse(path)}>Retry</Button></LeftColumnEmpty>)}
     </LeftColumnBody>
+    <span ref={anchor} hidden />
     <LeftColumnExplorerFoot onClick={() => setFinding(true)} />
     {finding && <GoToFile root={root} runtime={runtime} onClose={() => setFinding(false)} onChoose={path => {
       if (onOpen) onOpen(path); else store.openEditorFile(subject, path, { keep: true }); setFinding(false)

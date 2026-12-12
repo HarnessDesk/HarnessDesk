@@ -247,11 +247,13 @@ export const App = () => {
           if(workbench.navigation.current.kind!=='work')store.returnToWork()
           else store.closePane(layout.focused)
           return
-        case 'go-to-file':
-          if (effectiveWindowMode(store.getSnapshot().windowMode, store.getSnapshot().workbench) === 'editor') {
-            window.dispatchEvent(new CustomEvent('harnessdesk:go-to-file'))
-          }
+        case 'go-to-file': {
+          // Editor mode's sidebar tree claims it first; otherwise a Files pane on screen answers, as its button says.
+          const editor = effectiveWindowMode(store.getSnapshot().windowMode, store.getSnapshot().workbench) === 'editor'
+          const claimed = editor && !window.dispatchEvent(new CustomEvent('harnessdesk:go-to-file', { cancelable: true }))
+          if (!claimed) window.dispatchEvent(new CustomEvent('harnessdesk:go-to-file-pane', { cancelable: true }))
           return
+        }
         case 'palette':
           setPaletteOpen((value) => !value)
           return
