@@ -62,7 +62,8 @@ it.each([
   expect(row.className).toContain('px-(--hd-table-edge)')
   expect(row.className).toContain('border-0')
   const mark = row.querySelector<HTMLElement>('[data-slot="inspector-row-mark"]')!
-  expect(mark.className).toContain('size-(--hd-table-face)')
+  expect(mark.className).toContain('w-(--hd-table-face)')
+  expect(mark.className).toContain('h-(--hd-table-face)')
   expect(mark.className).not.toContain('mt-px')
   expect(row.querySelector('[data-role="row"] [data-slot="middle-truncate"] .sr-only')?.textContent).toBe('Review')
 })
@@ -104,4 +105,24 @@ it('B7 inspector footer is a quiet content footer outside a shell, never another
   expect(markup).not.toContain('data-slot="bar"')
   expect(markup).toContain('12 recorded events')
   expect(markup).toContain('Read from this work')
+})
+
+it('centres a face on the heading and puts the prompt and readings beneath it in the below layout', () => {
+  act(() => root.render(<PanelRow layout="below" title="Reviewer" mark={<span data-shape="face" />} ask="A long delegated prompt" meta="Done · 12s" trail={<span>12s</span>} />))
+  const row = container.querySelector<HTMLElement>('[data-slot="inspector-row"]')!
+  const mark = row.querySelector<HTMLElement>('[data-slot="inspector-row-mark"]')!
+  const heading = mark.parentElement!
+  expect(heading.className).toContain('items-center')
+  expect(heading.textContent).toContain('12s')
+  expect(heading.textContent).not.toContain('A long delegated prompt')
+  expect(heading.parentElement!.textContent).toContain('A long delegated prompt')
+  expect(heading.contains(row.querySelector('[data-role="meta"][data-numeric], [data-role="meta"].mt-1'))).toBe(false)
+})
+
+it('keeps an icon lead on the first line of a wrapping sentence', () => {
+  act(() => root.render(<PanelRow title={<span>A sentence long enough to wrap onto a second line</span>} wrapTitle mark={<span />} trail={<span>4s</span>} />))
+  const row = container.querySelector<HTMLElement>('[data-slot="inspector-row"]')!
+  expect(row.className).toContain('items-start')
+  expect(row.querySelector('[data-slot="inspector-row-mark"]')?.className).toContain('h-(--hd-line-sm)')
+  expect(row.querySelector('[data-slot="inspector-row-trail"]')?.className).toContain('h-(--hd-line-sm)')
 })

@@ -1,10 +1,12 @@
 import type { DatabaseSync, StatementSync } from 'node:sqlite'
 
-import { browserProfileStorageName, sessionBrowserProfile, sessionIndexCursorOf, type HistoryImportState, type HistorySummary, type HostParams, type Page, type RepoInfo, type RuntimeId, type SessionId, type SessionSummary } from '@harnessdesk/protocol'
+import { browserProfileStorageName, sessionBrowserProfile, sessionIndexCursorOf, type HistoryImportState, type HistorySummary, type HostParams, type Page, type RepoInfo, type RuntimeId, type SessionId, type SessionSummary, type WorkspaceFolderBinding } from '@harnessdesk/protocol'
 
 import { dropSessionBody, openSessionDatabase } from './session-database.js'
 
+import { ConversationSegments } from './conversation-segments.js'
 import { seedSummaries } from './session-index-seed.js'
+import { worktreePathKey } from './path-identity.js'
 
 export interface SessionIndexChange {
   readonly resolveRepos?: boolean
@@ -40,10 +42,16 @@ interface Row {
   worktree: number | null
   origin_url: string | null
   exists: number | null
+  available_project_folder: string | null
+  unbound_alias: number
+  folder_path: string | null
+  folder_identity: string | null
   last_opened_at: number | null
   last_completed_at: number | null
   pinned_order: number | null
   usage: string | null
+  /** The main checkout a conversation's own worktree was cut from, when it has one. */
+  worktree_root?: string | null
 }
 
 export interface SessionWorktreeRecord {
@@ -51,14 +59,35 @@ export interface SessionWorktreeRecord {
   state: 'present' | 'removed' | 'kept'
 }
 
-interface RepoRow { repo_root: string | null; worktree: number; origin_url: string | null; exists: number; checked_at: number; identity: string | null }
-type RepoValue = { repo: RepoInfo | null; exists: boolean; checkedAt: number; identity?: string }
+interface StorageWorktreeOwner { runtime: RuntimeId; id: SessionId; updatedAt: number | null; pinned: number }
+export type IndexedWorktree = SessionWorktreeRecord & StorageWorktreeOwner & { title: string | null; hidden: boolean }
+const windowsPaths = process.platform === 'win32'
+
+interface RepoRow { physical_path: string | null; folder_identity: string | null; repo_root: string | null; worktree: number; origin_url: string | null; exists: number; checked_at: number; identity: string | null; available_project_folder: string | null }
+export type CachedSessionRepo = { folder?: WorkspaceFolderBinding; repo: RepoInfo | null; exists: boolean; checkedAt: number; identity?: string; availableProjectFolder?: string }
 interface PendingFacts { title?: string | null; archived?: boolean | null; teamId?: string | null }
 const pendingKey = (runtime: RuntimeId, id: SessionId): string => `pending:${JSON.stringify([runtime, id])}`
+const startCommitKey = (runtime: RuntimeId, id: SessionId): string => `start-commit:${JSON.stringify([runtime, id])}`
 const removalOriginKey = (runtime: RuntimeId, id: SessionId): string => `removed-origin:${JSON.stringify([runtime, id])}`
 export const SESSION_REMOVE_UNDO_MS = 8_000
-const SELECT = `SELECT s.*, r.repo_root AS cached_root, r.worktree, r.origin_url, r."exists", p.position AS pinned_order
-  FROM sessions s LEFT JOIN repos r ON r.cwd = s.cwd LEFT JOIN session_pins p ON p.runtime=s.runtime AND p.id=s.id`
+const worktreeRoot = `CASE WHEN w.root IS NOT NULL AND (s.cwd=s.worktree_path OR
+  substr(s.cwd,1,length(s.worktree_path)+1)=s.worktree_path||'/') THEN w.root END`
+const listingRoot = `COALESCE(r.repo_root,${worktreeRoot},CASE WHEN f.path IS NULL AND raw.cwd IS NULL THEN s.repo_root END)`
+// Bound conversations use their own physical measurement. Several conversations can share a former alias.
+const SELECT = `SELECT s.*, r.repo_root AS cached_root, r.worktree, r.origin_url,
+  CASE WHEN f.path IS NULL THEN raw."exists"
+    WHEN measured."exists"=0 THEN 0
+    WHEN measured.physical_path IS NOT NULL THEN r.cwd IS NOT NULL END AS "exists",
+  CASE WHEN f.path IS NULL THEN raw.available_project_folder WHEN r."exists" AND f.path<>s.cwd THEN f.path END AS available_project_folder,
+  (f.path IS NULL AND (raw.physical_path<>s.cwd OR raw.available_project_folder IS NOT NULL)) AS unbound_alias,
+  f.path AS folder_path, f.identity AS folder_identity, p.position AS pinned_order, w.root AS worktree_root
+  FROM sessions s LEFT JOIN session_folders f ON f.runtime=s.runtime AND f.id=s.id
+  LEFT JOIN repos raw ON raw.cwd=s.cwd
+  LEFT JOIN repos measured ON measured.cwd=f.path
+  LEFT JOIN repos r ON r.cwd=COALESCE(f.path,s.cwd) AND (f.path IS NULL OR
+    (r.physical_path=f.path AND (f.identity IS NULL OR r.folder_identity=f.identity)))
+  LEFT JOIN session_pins p ON p.runtime=s.runtime AND p.id=s.id
+  LEFT JOIN session_worktrees w ON w.runtime=s.runtime AND w.id=s.id`
 /** Dollars from the usage the desk stored with a session; null when the agent did not price it or priced it in another currency. */
 const storedDollars = (usage: string | null): number | null => {
   if (!usage) return null
@@ -72,21 +101,31 @@ const summaryOf = (row: Row): SessionSummary => ({
   runtime: row.runtime, id: row.id, title: row.title, preview: row.preview, cwd: row.cwd,
   createdAt: row.created_at, updatedAt: row.updated_at, status: JSON.parse(row.status) as SessionSummary['status'],
   ...(row.git ? { git: JSON.parse(row.git) as SessionSummary['git'] } : {}),
-  repo: row.cached_root ? { root: row.cached_root, worktree: Boolean(row.worktree), ...(row.origin_url ? { origin: row.origin_url } : {}) } : null,
+  repo: row.unbound_alias ? null : row.cached_root ? { root: row.cached_root, worktree: Boolean(row.worktree), ...(row.origin_url ? { origin: row.origin_url } : {}) }
+    // A worktree folder that is gone answers git nothing, but the conversation's
+    // own worktree record still names the repository it was cut from, so the
+    // row stays under that project rather than one named after the folder.
+    : row.worktree_root && row.worktree_path && (row.cwd === row.worktree_path || row.cwd.startsWith(`${row.worktree_path}/`))
+      ? { root: row.worktree_root, worktree: true }
+      : null,
   ...(row.worktree_path && row.worktree_state ? { worktree: { path: row.worktree_path, branch: row.worktree_branch, state: row.worktree_state } } : {}),
   ...(row.last_opened_at === null ? {} : { lastOpenedAt: row.last_opened_at }),
   ...(row.last_completed_at === null ? {} : { lastCompletedAt: row.last_completed_at }),
   pinned: row.pinned_order !== null,
   archived: Boolean(row.archived), ...(row.exists === null ? {} : { folderGone: !row.exists }),
+  ...(row.folder_path ? { folderBinding: { path: row.folder_path, ...(row.folder_identity ? { identity: row.folder_identity } : {}) } } : row.unbound_alias ? { folderBinding: null } : {}),
+  ...(row.available_project_folder ? { availableProjectFolder: row.available_project_folder } : {}),
 })
 
 /** A list-only local index. Queries never read a transcript or ask an agent or Git. */
 export class SessionIndex {
+  readonly conversations: ConversationSegments
   readonly #db: DatabaseSync
   #browserProfiles: Map<string, { runtime: RuntimeId; id: SessionId }> | undefined
   readonly #get: StatementSync
   readonly #write: StatementSync
   readonly #onChange: ((change: SessionIndexChange) => void) | undefined
+  readonly #ranUntil = new Map<string, number>()
   readonly #pending = new Map<string, { runtime: RuntimeId; id: SessionId; summary: SessionSummary | null; resolveRepos: boolean }>()
   #scheduled = false
   #closed = false
@@ -95,6 +134,8 @@ export class SessionIndex {
   constructor(file: string, onChange?: (change: SessionIndexChange) => void) {
     this.#onChange = onChange
     this.#db = openSessionDatabase(file)
+    this.conversations = new ConversationSegments(this.#db, (runtime, id) => this.#notify(runtime, id, false))
+    if (windowsPaths) this.#db.function('worktree_path_key', { deterministic: true }, path => worktreePathKey(String(path)))
     this.#get = this.#db.prepare(`${SELECT} WHERE s.runtime = ? AND s.id = ?`)
     this.#write = this.#db.prepare(`INSERT INTO sessions
       (runtime,id,origin,title,preview,cwd,repo_root,created_at,updated_at,archived,team_id,status,git)
@@ -269,6 +310,24 @@ export class SessionIndex {
     if (result.changes) this.#notify(runtime, id, false)
   }
 
+  /**
+   * A turn this host watched run ended at `at`. The conversation's own record keeps the time it was opened (`updatedAt`
+   * on the session a runtime hands back), so without this a conversation that has just worked reads as started and
+   * finished in the same instant: a phone's Dashboard drew no agent time for it. Only a turn seen running here counts;
+   * a replayed completion is history. Kept beside the row, never in `updated_at`: that column is the runtime's own
+   * time, and a kept transcript's base is checked against it. Never moves back; lasts as long as this host.
+   */
+  ranUntil(runtime: RuntimeId, id: SessionId, at: number): void {
+    if (!this.#db.prepare('SELECT 1 FROM sessions WHERE runtime=? AND id=? AND removed_at IS NULL').get(runtime, id)) return
+    const key = `${runtime}\0${id}`
+    this.#ranUntil.set(key, Math.max(this.#ranUntil.get(key) ?? 0, at))
+  }
+
+  /** When a turn last ended on this desk for a conversation, if one has since this host started. */
+  lastRanAt(runtime: RuntimeId, id: SessionId): number | undefined {
+    return this.#ranUntil.get(`${runtime}\0${id}`)
+  }
+
   list(options: { cursor?: string; pageSize?: number; archived?: 'exclude' | 'only'; runtimes?: readonly RuntimeId[] } = {}): Page<SessionSummary> {
     const pageSize = Math.min(500, Math.max(1, Math.floor(options.pageSize ?? 50)))
     const archived = options.archived === 'only' ? 1 : 0
@@ -441,6 +500,7 @@ export class SessionIndex {
         dropSessionBody(this.#db, row.runtime, row.id)
         this.#db.prepare('DELETE FROM sessions WHERE runtime=? AND id=?').run(row.runtime, row.id)
         this.#clearFacts(row.runtime, row.id)
+        this.forgetStartCommit(row.runtime, row.id)
       }
       this.#db.prepare('DELETE FROM imports WHERE runtime=?').run(runtime)
       return rows
@@ -456,7 +516,7 @@ export class SessionIndex {
       where += ` AND s.runtime IN (${options.runtimes.map(() => '?').join(',')})`
       params.push(...options.runtimes)
     }
-    if (options.repoRoot !== undefined) { where += ' AND s.repo_root=?'; params.push(options.repoRoot) }
+    if (options.repoRoot !== undefined) { where += ` AND ${listingRoot}=? AND NOT (f.path IS NULL AND raw.physical_path IS NOT NULL AND raw.physical_path<>s.cwd)`; params.push(options.repoRoot) }
     if (options.query) {
       where += " AND s.title LIKE ? ESCAPE '\\'"
       params.push(`%${options.query.replace(/[\\%_]/g, '\\$&')}%`)
@@ -483,7 +543,12 @@ export class SessionIndex {
   }
 
   isRemoved(runtime: RuntimeId, id: SessionId): boolean {
-    return this.#row(runtime, id)?.removed_at != null || !!this.#db.prepare('SELECT 1 FROM meta WHERE key=?').get(`deleted:${JSON.stringify([runtime, id])}`)
+    return this.#row(runtime, id)?.removed_at != null || this.isDeleted(runtime, id)
+  }
+
+  /** Confirmed agent deletion, independent of reversible local removal. */
+  isDeleted(runtime: RuntimeId, id: SessionId): boolean {
+    return !!this.#db.prepare('SELECT 1 FROM meta WHERE key=?').get(`deleted:${JSON.stringify([runtime, id])}`)
   }
 
   /** A successful explicit open admits a removed row even after Undo expires. */
@@ -525,7 +590,22 @@ export class SessionIndex {
   }
 
   /** The body writer deleted the row and body in one transaction. */
-  deleted(runtime: RuntimeId, id: SessionId): void { this.setPinned(runtime, id, false) }
+  deleted(runtime: RuntimeId, id: SessionId): void {
+    this.setPinned(runtime, id, false)
+    this.forgetStartCommit(runtime, id)
+  }
+
+  /** IDs the desk knew before asking an adapter to allocate a new conversation, including hidden history. */
+  knownIds(runtime: RuntimeId): Set<SessionId> {
+    return new Set(this.#db.prepare('SELECT id FROM sessions WHERE runtime=?').all(runtime).map(row => row.id as SessionId))
+  }
+
+  /** The opening of a row that has neither a title nor an opening; any other row is left as it is. */
+  fillOpening(runtime: RuntimeId, id: SessionId, opening: string): void {
+    const result = this.#db.prepare('UPDATE sessions SET preview=? WHERE runtime=? AND id=? AND title IS NULL AND preview IS NULL AND removed_at IS NULL')
+      .run(opening, runtime, id)
+    if (result.changes) this.#notify(runtime, id, false)
+  }
 
   setTitle(runtime: RuntimeId, id: SessionId, title: string | null): void {
     this.#transaction(() => {
@@ -533,6 +613,9 @@ export class SessionIndex {
       else this.#db.prepare('UPDATE sessions SET title=? WHERE runtime=? AND id=? AND removed_at IS NULL').run(title, runtime, id)
     })
     this.#notify(runtime, id)
+    const line = this.conversations.read({ runtime, sessionId: id })
+    if (line?.segments[0]?.runtime === runtime && line.segments[0].sessionId === id)
+      for (const segment of line.segments.slice(1)) this.#notify(segment.runtime, segment.sessionId, false)
   }
 
   setArchived(runtime: RuntimeId, id: SessionId, archived: boolean, resolveRepos = true): void {
@@ -586,11 +669,29 @@ export class SessionIndex {
     return row ? summaryOf(row) : null
   }
 
-  storageWorktrees(): readonly (SessionWorktreeRecord & { title: string | null; updatedAt: number | null; hidden: boolean })[] {
+  /** Keep the directory verified at creation or first use of an older conversation across index refreshes. */
+  captureFolder(runtime: RuntimeId, id: SessionId, cwd: string, folder: WorkspaceFolderBinding): void {
+    const saved = this.#db.prepare('INSERT INTO session_folders(runtime,id,cwd,path,identity) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING')
+      .run(runtime, id, cwd, folder.path, folder.identity ?? null)
+    // A new conversation publishes its folder with its first visible row.
+    if (!saved.changes) return
+    const row = this.#row(runtime, id)
+    if (row && eligible(row) && row.archived !== null) this.#notify(runtime, id)
+  }
+
+  folder(runtime: RuntimeId, id: SessionId): { cwd: string; binding: WorkspaceFolderBinding } | null {
+    const row = this.#db.prepare('SELECT cwd,path,identity FROM session_folders WHERE runtime=? AND id=?').get(runtime, id) as
+      { cwd: string; path: string; identity: string | null } | undefined
+    return row ? { cwd: row.cwd, binding: { path: row.path, ...(row.identity ? { identity: row.identity } : {}) } } : null
+  }
+
+  storageWorktrees(path?: string): readonly IndexedWorktree[] {
+    const indexedPath = windowsPaths ? 'worktree_path_key(w.path)' : 'w.path'
     return this.#db.prepare(`SELECT w.runtime,w.id,w.path,w.branch,w.root,w.state,COALESCE(s.title,w.title) AS title,
-      COALESCE(s.updated_at,w.updated_at) AS updatedAt,(s.id IS NULL OR s.removed_at IS NOT NULL) AS hidden
-      FROM session_worktrees w LEFT JOIN sessions s USING(runtime,id)`).all() as unknown as
-      (SessionWorktreeRecord & { title: string | null; updatedAt: number | null; hidden: boolean })[]
+      COALESCE(s.updated_at,w.updated_at) AS updatedAt,(s.id IS NULL OR s.removed_at IS NOT NULL) AS hidden,(p.id IS NOT NULL) AS pinned
+      FROM session_worktrees w LEFT JOIN sessions s USING(runtime,id) LEFT JOIN session_pins p ON p.runtime=w.runtime AND p.id=w.id
+      ${path === undefined ? '' : `WHERE ${indexedPath}=?`}`)
+      .all(...(path === undefined ? [] : [worktreePathKey(path)])) as unknown as IndexedWorktree[]
   }
 
   storageCache(): { count: number; bytes: number } {
@@ -598,9 +699,30 @@ export class SessionIndex {
   }
 
   /** Include conversations in subfolders even if their managed inventory is still being recorded. */
-  storageOwners(path: string): readonly { runtime: RuntimeId; id: SessionId; updatedAt: number }[] {
-    return this.#db.prepare(`SELECT runtime,id,updated_at AS updatedAt FROM sessions WHERE cwd=? OR substr(cwd,1,length(?)+1)=? || '/'`)
-      .all(path, path, path) as unknown as { runtime: RuntimeId; id: SessionId; updatedAt: number }[]
+  storageOwners(path: string): readonly StorageWorktreeOwner[] {
+    const cwd = windowsPaths ? 'worktree_path_key(s.cwd)' : 's.cwd'
+    const key = worktreePathKey(path)
+    // In SQLite's binary ordering, '0' immediately follows '/'. The range
+    // selects only this path's children and uses the cwd index on POSIX.
+    return this.#db.prepare(`SELECT s.runtime,s.id,s.updated_at AS updatedAt,(p.id IS NOT NULL) AS pinned
+      FROM sessions s LEFT JOIN session_pins p USING(runtime,id)
+      WHERE ${cwd}=? OR (${cwd}>=? AND ${cwd}<?)`)
+      .all(key, key + '/', key + '0') as unknown as StorageWorktreeOwner[]
+  }
+
+  /** The commit HEAD pointed at when the conversation's first message went out; kept once, never moved. */
+  startCommit(runtime: RuntimeId, id: SessionId): string | null {
+    const row = this.#db.prepare('SELECT value FROM meta WHERE key=?').get(startCommitKey(runtime, id))
+    return row ? String(row.value) : null
+  }
+
+  rememberStartCommit(runtime: RuntimeId, id: SessionId, sha: string): void {
+    this.#db.prepare('INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO NOTHING').run(startCommitKey(runtime, id), sha)
+  }
+
+  /** The conversation is gone for good (or its Undo window ended): so is the commit kept for it. */
+  forgetStartCommit(runtime: RuntimeId, id: SessionId): void {
+    this.#db.prepare('DELETE FROM meta WHERE key=?').run(startCommitKey(runtime, id))
   }
 
   worktree(runtime: RuntimeId, id: SessionId): SessionWorktreeRecord | null {
@@ -628,6 +750,12 @@ export class SessionIndex {
     for (const record of records) this.rememberWorktree({ ...record, state, ...(branch === undefined ? {} : { branch }) })
   }
 
+  /** A branch git no longer has: the worktree records that named it name none, so nothing offers to restore from it. */
+  forgetWorktreeBranch(root: string, branch: string): void {
+    const records = this.#db.prepare('SELECT * FROM session_worktrees WHERE root=? AND branch=?').all(root, branch) as unknown as SessionWorktreeRecord[]
+    for (const record of records) this.rememberWorktree({ ...record, branch: null })
+  }
+
   worktreeInUse(path: string): boolean {
     return !!this.#db.prepare(`SELECT 1 FROM sessions WHERE (cwd=? OR substr(cwd,1,length(?)+1)=? || '/')
       AND removed_at IS NULL AND (archived IS NULL OR archived=0) LIMIT 1`).get(path, path, path)
@@ -650,8 +778,13 @@ export class SessionIndex {
     return (this.#db.prepare(`${SELECT} WHERE s.team_id=? AND s.removed_at IS NULL`).all(team) as unknown as Row[]).map(summaryOf)
   }
 
-  setCwd(runtime: RuntimeId, id: SessionId, cwd: string): void {
-    this.#db.prepare('UPDATE sessions SET cwd=? WHERE runtime=? AND id=?').run(cwd, runtime, id)
+  setCwd(runtime: RuntimeId, id: SessionId, cwd: string, folder: WorkspaceFolderBinding): void {
+    this.#transaction(() => {
+      this.#db.prepare('UPDATE sessions SET cwd=? WHERE runtime=? AND id=?').run(cwd, runtime, id)
+      this.#db.prepare(`INSERT INTO session_folders(runtime,id,cwd,path,identity) VALUES(?,?,?,?,?)
+        ON CONFLICT(runtime,id) DO UPDATE SET cwd=excluded.cwd,path=excluded.path,identity=excluded.identity`)
+        .run(runtime, id, cwd, folder.path, folder.identity ?? null)
+    })
     this.#notify(runtime, id)
   }
 
@@ -671,23 +804,26 @@ export class SessionIndex {
     return result.changes > 0 && row.cwd !== ''
   }
 
-  repo(cwd: string): RepoValue | null {
+  repo(cwd: string): CachedSessionRepo | null {
     const row = this.#db.prepare('SELECT * FROM repos WHERE cwd=?').get(cwd) as unknown as RepoRow | undefined
     return row ? { repo: row.repo_root ? { root: row.repo_root, worktree: Boolean(row.worktree),
-      ...(row.origin_url ? { origin: row.origin_url } : {}) } : null, exists: Boolean(row.exists), checkedAt: row.checked_at, ...(row.identity ? { identity: row.identity } : {}) } : null
+      ...(row.origin_url ? { origin: row.origin_url } : {}) } : null, exists: Boolean(row.exists), checkedAt: row.checked_at, ...(row.identity ? { identity: row.identity } : {}),
+      ...(row.physical_path ? { folder: { path: row.physical_path, ...(row.folder_identity ? { identity: row.folder_identity } : {}) } } : {}),
+      ...(row.available_project_folder ? { availableProjectFolder: row.available_project_folder } : {}) } : null
   }
 
-  putRepo(cwd: string, value: RepoValue): void {
+  putRepo(cwd: string, value: CachedSessionRepo): void {
     const previous = this.repo(cwd)
     this.#transaction(() => {
-      this.#db.prepare(`INSERT INTO repos(cwd,repo_root,origin_url,worktree,"exists",checked_at,identity) VALUES (?,?,?,?,?,?,?)
+      this.#db.prepare(`INSERT INTO repos(cwd,repo_root,origin_url,worktree,"exists",checked_at,identity,available_project_folder,physical_path,folder_identity) VALUES (?,?,?,?,?,?,?,?,?,?)
         ON CONFLICT(cwd) DO UPDATE SET repo_root=excluded.repo_root,origin_url=excluded.origin_url,worktree=excluded.worktree,
-          "exists"=excluded."exists",checked_at=excluded.checked_at,identity=excluded.identity`).run(cwd, value.repo?.root ?? null, value.repo?.origin ?? null,
-        Number(value.repo?.worktree ?? false), Number(value.exists), value.checkedAt, value.identity ?? null)
+          "exists"=excluded."exists",checked_at=excluded.checked_at,identity=excluded.identity,available_project_folder=excluded.available_project_folder,
+          physical_path=excluded.physical_path,folder_identity=excluded.folder_identity`).run(cwd, value.repo?.root ?? null, value.repo?.origin ?? null,
+        Number(value.repo?.worktree ?? false), Number(value.exists), value.checkedAt, value.identity ?? null, value.availableProjectFolder ?? null, value.folder?.path ?? null, value.folder?.identity ?? null)
       this.#db.prepare('UPDATE sessions SET repo_root=? WHERE cwd=?').run(value.repo?.root ?? null, cwd)
     })
-    if (previous && previous.exists === value.exists && JSON.stringify(previous.repo) === JSON.stringify(value.repo)) return
-    for (const row of this.#db.prepare(`${SELECT} WHERE s.cwd=? AND s.origin='desk' AND s.removed_at IS NULL AND s.team_id IS NULL`).all(cwd) as unknown as Row[]) {
+    if (previous && previous.exists === value.exists && previous.folder?.path === value.folder?.path && previous.folder?.identity === value.folder?.identity && previous.availableProjectFolder === value.availableProjectFolder && JSON.stringify(previous.repo) === JSON.stringify(value.repo)) return
+    for (const row of this.#db.prepare(`${SELECT} WHERE (s.cwd=? OR f.path=?) AND s.origin='desk' AND s.removed_at IS NULL AND s.team_id IS NULL`).all(cwd, cwd) as unknown as Row[]) {
       this.#notify(row.runtime, row.id)
     }
   }

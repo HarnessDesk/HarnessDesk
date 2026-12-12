@@ -1,18 +1,21 @@
 import { Suspense, useContext, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react'
-import { WORKSPACE_BINARY_LIMIT_BYTES, type RuntimeId, type WorkspaceReadFileResult } from '@harnessdesk/protocol'
+import { WORKSPACE_BINARY_LIMIT_BYTES, type RuntimeId, type SessionKey, type WorkspaceReadFileResult } from '@harnessdesk/protocol'
 import { Banner, BannerAction, Button, SelectionAction, Segmented, ToolPane, ToolPaneBody, ToolPaneGuest, ToolPaneMessage, ToolPaneStage } from '../design'
 import { ExternalIcon } from '../components/Icons'
 import { KeyboardHereContext, usePane, useSnapshot, useStore } from '../state/context'
 import { useTheme } from '../state/theme'
 import { sanitizeText } from '../lib/sanitize'
 import { isPathInside } from '../lib/paths'
-import { CodeView, MergeView, MarkdownView, countTextChanges, editorLook, readHead } from './index'
+import { CodeView, MergeView, MarkdownView, CsvView, countTextChanges, editorLook, readHead } from './index'
 import styles from './FileView.module.css'
-import { quoteSelection, previewSelection } from './quote'
+import { linesOf, quoteChangedLines, quoteSelection, previewSelection } from './quote'
 import { askInChat, canAskInChat } from './ask'
 import type { EditorSelection } from './CodeView'
 import type { EditorLineTarget } from './state'
+
+type NoteSpan = { readonly side: 'old' | 'new'; readonly first: number; readonly last: number }
 import { sameFileDocument } from './document'
+import { LineNotes, useLineNoteTarget } from '../components/LineNotes'
 
 export type FileViewMode = 'preview' | 'source' | 'changes'
 export interface FileBase {
@@ -93,7 +96,8 @@ const withDocument = (before: FileState, document: FileLiveDocumentState): FileS
   conflict: document.comparison ? { kind: 'text', ...document.comparison } : null, comparing: !!document.comparison,
 })
 const IMAGE_TYPES: Readonly<Record<string, string>> = { avif: 'image/avif', gif: 'image/gif', jpeg: 'image/jpeg', jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp' }
-const initialMode = (path: string): FileViewMode => /\.(md|markdown|html?|pdf)$/i.test(path) ? 'preview' : 'source'
+const initialMode = (path: string, markdownView: 'preview' | 'source'): FileViewMode =>
+  /\.(md|markdown)$/i.test(path) ? markdownView : /\.(html?|pdf|csv|tsv)$/i.test(path) ? 'preview' : 'source'
 const MAX_EDITABLE = 512 * 1024
 
 const reconcileRead = (before: FileState, file: WorkspaceReadFileResult, mediaType?: string): FileState => {
@@ -126,7 +130,7 @@ export const FileView = (props: FileViewProps) => {
   const selectionId = useId()
   const keyboardHere = useContext(KeyboardHereContext)
   const surface = useRef<HTMLDivElement>(null)
-  const [selection, setSelection] = useState<{ text: string; rect: DOMRect; removedRange?: Range } | null>(null)
+  const [selection, setSelection] = useState<{ text: string; rect: DOMRect; removedRange?: Range; span?: NoteSpan; noting?: true } | null>(null)
   const selected = useRef(selection); selected.current = selection
   const ask = useRef<() => boolean>(() => false)
   const callbacks = useRef(props); callbacks.current = props
@@ -142,12 +146,22 @@ export const FileView = (props: FileViewProps) => {
     const document = liveDocumentOf(current.current)
     if (publish && document) callbacks.current.onLiveDocumentChange?.(document)
   }
-  const [chosen, setChosen] = useState<FileViewMode>(() => props.view ?? initialMode(path))
+  const [chosen, setChosen] = useState<FileViewMode>(() => props.view ?? initialMode(path, snapshot.editorPrefs.markdownView))
   const [frameSrc, setFrameSrc] = useState<string | null>(null)
   const [frameError, setFrameError] = useState<string | null>(null)
   const [frameGeneration, setFrameGeneration] = useState(0)
   const mode = props.view ?? chosen
-  const changeView = (view: FileViewMode) => { setChosen(view); callbacks.current.onViewChange?.(view) }
+  // Saved preferences can arrive after a restored pane mounts; they apply until the person picks a view here.
+  const picked = useRef(false)
+  const savedMarkdownView = snapshot.editorPrefs.markdownView
+  useEffect(() => {
+    if (!picked.current && !callbacks.current.view && /\.(md|markdown)$/i.test(path)) setChosen(savedMarkdownView)
+  }, [savedMarkdownView, path])
+  const changeView = (view: FileViewMode) => {
+    picked.current = true; setChosen(view); callbacks.current.onViewChange?.(view)
+    // The Markdown switch is remembered for every Markdown file, with the other editor preferences.
+    if (/\.(md|markdown)$/i.test(path) && (view === 'preview' || view === 'source') && view !== snapshot.editorPrefs.markdownView) store.setEditorPrefs({ markdownView: view })
+  }
   const readFailures = useRef(0), retryAt = useRef(0), builtinMissing = useRef(false)
   const retryRead = useRef<() => void>(() => {})
   const readFailed = () => {
@@ -158,7 +172,7 @@ export const FileView = (props: FileViewProps) => {
   const diskRead = useRef<WorkspaceReadFileResult | null>(null)
   const headRevision = useRef(0), headInFlight = useRef(false), headQueued = useRef(false)
   const refreshHead = useRef<() => void>(() => {})
-  const markdown = /\.(md|markdown)$/i.test(path), html = /\.html?$/i.test(path), pdf = /\.pdf$/i.test(path)
+  const markdown = /\.(md|markdown)$/i.test(path), csv = /\.(csv|tsv)$/i.test(path), html = /\.html?$/i.test(path), pdf = /\.pdf$/i.test(path)
   const native = mode === 'preview' && (html || pdf)
   const appearance = useMemo(() => editorLook(snapshot.editorPrefs), [snapshot.editorPrefs])
 
@@ -221,7 +235,7 @@ export const FileView = (props: FileViewProps) => {
     const latest = callbacks.current.readLiveDocument?.()
     const saved = latest === undefined ? callbacks.current.liveDocument === undefined ? callbacks.current.document : callbacks.current.liveDocument : latest
     update(() => saved ? withDocument(blank(), saved) : blank())
-    setChosen(callbacks.current.view ?? initialMode(path)); modifiedAt.current = null
+    picked.current = false; setChosen(callbacks.current.view ?? initialMode(path, store.getSnapshot().editorPrefs.markdownView)); modifiedAt.current = null
     if (!pdf) void load(identity)
     store.reportEditor?.({ kind: 'opened', path, at: Date.now() })
     return () => { ++epoch.current; ++headRevision.current; diskRead.current = null; headQueued.current = false; store.reportEditor?.({ kind: 'closed', path, at: Date.now() }) }
@@ -377,8 +391,26 @@ export const FileView = (props: FileViewProps) => {
     // Redraws, document sync and scroll may only refresh its geometry.
     if (selected.current?.removedRange && !selectionChanged) return
     const text = one ? quoteSelection(quotePath, one.source, one.from, one.to) : null
-    setSelection(text && one?.rect ? { text, rect: one.rect } : null)
+    const span = one ? linesOf(one.source, one.from, one.to) : null
+    setSelection(text && one?.rect ? { text, rect: one.rect, ...(span ? { span: { side: 'new' as const, ...span } } : {}) } : null)
   }
+  /** Notes on a conversation's own change go to its list, the one the Changes panel sends. */
+  const noteKey = actualMode === 'changes' && !state.comparing && subject?.startsWith('session:') ? subject.slice('session:'.length) as SessionKey : null
+  /** A note quotes its lines the way the Changes panel does, removed lines included; a selection that cannot be placed takes none. */
+  const noteQuote = (): string | null => {
+    const span = selected.current?.span
+    return span && typeof state.head === 'string' ? quoteChangedLines(quotePath, state.head, content, span.side, span.first, span.last) : null
+  }
+  const notable = noteKey !== null && selection?.span !== undefined
+  const noteTarget = useLineNoteTarget(noteKey)
+  const addNote = (note: string, send = false): void => {
+    const quoted = noteQuote()
+    if (!quoted || !noteKey) return
+    ;(send ? noteTarget.sendNote : noteTarget.addNote)?.(quoted, note)
+    setSelection(null)
+  }
+  /** The note gutter or ⌥⌘N picked the lines; the floating action opens on its note field. */
+  const openNote = (): void => setSelection(one => one ? { ...one, noting: true as const } : one)
   ask.current = () => {
     const one = selected.current
     if (!one || !pane?.paneId || !subject || !canAskInChat(store, pane.paneId, subject)) return false
@@ -386,7 +418,9 @@ export const FileView = (props: FileViewProps) => {
     setSelection(null)
     return true
   }
-  const editorProps = { onLineTargetReached: props.onLineTargetReached, lineTarget: actualMode === 'source' ? props.lineTarget : undefined, onSelection, value: content, path, readOnly: !editable, dark: theme === 'dark', look: appearance, lineNumbers: snapshot.editorPrefs.lineNumbers, wrap: snapshot.editorPrefs.wrap, minimap: snapshot.editorPrefs.minimap, tabSize: snapshot.editorPrefs.tabSize, ariaLabel: path, className: styles.editor, decorations: snapshot.editorPlane.find(one => one.path === path)?.decorations ?? [], onChange: (value: string, applyTo?: (latest: string) => string) => { update(one => ({ ...one, draft: applyTo ? applyTo(one.draft ?? one.base?.content ?? '') : value })); store.reportEditor?.({ kind: 'changed', path, at: Date.now() }) }, onSave: () => { void save() } }
+  /** A line target lands in the source, or in the whole-file Changes view, but not in source shown only while the change is still being read. */
+  const placesLineTarget = (actualMode === 'source' && !(mode === 'changes' && state.head === undefined)) || (actualMode === 'changes' && !state.comparing)
+  const editorProps = { onLineTargetReached: props.onLineTargetReached, lineTarget: placesLineTarget ? props.lineTarget : undefined, onSelection, value: content, path, readOnly: !editable, dark: theme === 'dark', look: appearance, lineNumbers: snapshot.editorPrefs.lineNumbers, wrap: snapshot.editorPrefs.wrap, minimap: snapshot.editorPrefs.minimap, tabSize: snapshot.editorPrefs.tabSize, ariaLabel: path, className: styles.editor, decorations: snapshot.editorPlane.find(one => one.path === path)?.decorations ?? [], onChange: (value: string, applyTo?: (latest: string) => string) => { update(one => ({ ...one, draft: applyTo ? applyTo(one.draft ?? one.base?.content ?? '') : value })); store.reportEditor?.({ kind: 'changed', path, at: Date.now() }) }, onSave: () => { void save() } }
   const conflict = state.conflict
   const reload = () => {
     if (conflict?.kind !== 'text') return
@@ -426,9 +460,13 @@ export const FileView = (props: FileViewProps) => {
       const deleted = (start instanceof Element ? start : start.parentElement)?.closest('.cm-deletedChunk')
       if (actualMode !== 'preview' && !deleted) return
       const source = deleted ? state.comparing && conflict?.kind === 'text' ? conflict.content : state.head ?? '' : content
-      const text = previewSelection(quotePath, source, one.toString())
+      const picked = one.toString()
+      const text = previewSelection(quotePath, source, picked)
       const rect = one.getRangeAt(0).getBoundingClientRect()
-      setSelection(text ? { text, rect, ...(deleted ? { removedRange: one.getRangeAt(0).cloneRange() } : {}) } : null)
+      // Removed lines are placed in the old text only when the pick occurs there once.
+      const at = deleted && !state.comparing ? source.indexOf(picked) : -1
+      const span = at !== -1 && source.indexOf(picked, at + 1) === -1 ? linesOf(source, at, at + picked.length) : null
+      setSelection(text ? { text, rect, ...(deleted ? { removedRange: one.getRangeAt(0).cloneRange() } : {}), ...(span ? { span: { side: 'old' as const, ...span } } : {}) } : null)
     }
     document.addEventListener('selectionchange', read)
     const host = surface.current
@@ -447,7 +485,7 @@ export const FileView = (props: FileViewProps) => {
       <span className={styles.path} title={sanitizeText(path)}>{sanitizeText(path)}</span>
       {dirty(state) && <Button size="sm" disabled={!canSave || state.saving} onClick={() => void save()}>{state.saving ? 'Saving…' : 'Unsaved · Save ⌘S'}</Button>}
       {(state.base || native || deleted) && <Segmented<FileViewMode> label="File view" value={actualMode} onChange={view => { update(one => ({ ...one, comparing: false })); changeView(view) }} options={[
-        ...((markdown || html || pdf) && !deleted ? [{ value: 'preview' as const, label: 'Preview' }] : []),
+        ...((markdown || csv || html || pdf) && !deleted ? [{ value: 'preview' as const, label: 'Preview' }] : []),
         ...(!pdf ? [{ value: 'source' as const, label: 'Source' }] : []),
         ...(counts ? [{ value: 'changes' as const, label: `Changes +${counts.added} −${counts.removed}` }] : []),
       ]} />}
@@ -458,6 +496,7 @@ export const FileView = (props: FileViewProps) => {
       <BannerAction variant="secondary" disabled={state.saving} onClick={reload}>Reload</BannerAction>
       <BannerAction disabled={state.saving} onClick={() => void save(conflict.hash)}>Keep mine</BannerAction>
     </> : undefined} />}
+    {noteKey && <LineNotes sessionKey={noteKey} />}
     {state.problem?.kind === 'unreadable' && <ToolPaneMessage as="div"><p>{sanitizeText(state.problem.message)}</p><Button variant="outline" size="sm" onClick={() => retryRead.current()}>Retry</Button></ToolPaneMessage>}
     <ToolPaneBody ref={surface} bleed className={styles.body} data-preview={actualMode === 'preview' ? '' : undefined}>
       {native ? frameError ? <ToolPaneMessage>{frameError}</ToolPaneMessage> : frameSrc === null ? <ToolPaneMessage>Loading…</ToolPaneMessage> : <ToolPaneStage><ToolPaneGuest title={path} src={frameSrc} {...(html ? { sandbox: 'allow-scripts allow-forms allow-popups' } : {})} /></ToolPaneStage>
@@ -467,11 +506,12 @@ export const FileView = (props: FileViewProps) => {
         : state.binary ? state.binary.imageSrc ? <div className={styles.imageStage}><img className={styles.image} src={state.binary.imageSrc} alt={sanitizeText(path.split('/').pop() ?? path)} onError={() => update(one => ({ ...one, binary: one.binary ? { ...one.binary, imageSrc: null } : null }))} /></div> : <ToolPaneMessage>Binary file — {(state.binary.size / 1024).toFixed(1)} KB</ToolPaneMessage>
         : !state.base ? state.problem?.kind === 'unreadable' ? null : <ToolPaneMessage>Loading…</ToolPaneMessage>
         : actualMode === 'preview' && markdown ? <div className={styles.document}><div className={styles.documentControls}><Button variant="ghost" size="sm" onClick={() => changeView('source')}>{builtinAgentId ? 'Source' : 'Edit'}</Button></div><MarkdownView text={content} /></div>
+        : actualMode === 'preview' && csv ? <CsvView text={content} delimiter={/\.tsv$/i.test(path) ? '\t' : ','} />
         : <Suspense fallback={<div className={styles.editor} />}>
-          {state.comparing && conflict?.kind === 'text' ? <MergeView {...editorProps} original={conflict.content} /> : actualMode === 'changes' ? <MergeView {...editorProps} original={state.head ?? ''} /> : <CodeView {...editorProps} />}
+          {state.comparing && conflict?.kind === 'text' ? <MergeView {...editorProps} original={conflict.content} /> : actualMode === 'changes' ? <MergeView {...editorProps} original={state.head ?? ''} {...(noteKey ? { onNoteLines: openNote } : {})} /> : <CodeView {...editorProps} />}
         </Suspense>}
       {state.base?.truncated && <ToolPaneMessage>Showing the first part of a large file.</ToolPaneMessage>}
     </ToolPaneBody>
-    {keyboardHere !== false && selection && pane?.paneId && subject && <SelectionAction id={selectionId} rect={selection.rect} onAsk={() => { ask.current() }} onDismiss={() => setSelection(null)} />}
+    {keyboardHere !== false && selection && pane?.paneId && subject && <SelectionAction key={selection.noting ? 'note' : 'actions'} id={selectionId} rect={selection.rect} onAsk={() => { ask.current() }} {...(notable ? { onNote: (note: string) => addNote(note), onSend: (note: string) => addNote(note, true), noting: selection.noting === true } : {})} onDismiss={() => setSelection(null)} />}
   </ToolPane>
 }

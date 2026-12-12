@@ -1,4 +1,4 @@
-import { act } from 'react'
+import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
@@ -12,7 +12,7 @@ const { toast } = vi.hoisted(() => {
 })
 vi.mock('../ui/toast', () => ({ toast }))
 
-import { ComposerTail, ComposerNotice, InboxList, InboxPanel, NoticeCard, NoticeStrip, showProgress, showToast, type NoticeMessage } from './Notices'
+import { ACTION_TOAST_MS, ComposerTail, ComposerNotice, FAILURE_TOAST_MS, InboxList, InboxPanel, NoticeCard, NoticeStrip, showProgress, showToast, type NoticeMessage } from './Notices'
 
 let host: HTMLDivElement
 let root: Root
@@ -32,18 +32,192 @@ afterEach(async () => {
 const update: NoticeMessage = { id: 'update', tone: 'info', title: 'Relaunch to update', body: 'HarnessDesk 0.2.5 is ready.', action: { label: 'Relaunch', onSelect: vi.fn(), shortcut: '⌘R' } }
 const offer: NoticeMessage = { id: 'offer', title: 'Skills to share', body: 'Nothing is copied until you confirm.' }
 
-it('gives one-line composer copy a control-height box and moves its lead only when copy wraps', () => {
+it('gives one-line composer copy a control-height box and keeps its lead centred when copy wraps', () => {
   expect(noticeCss).toMatch(/\.composer\s*\{[^}]*align-items:\s*center/s)
   expect(noticeCss).toMatch(/\.composer \.line\s*\{[^}]*min-height:\s*var\(--hd-btn-h-sm\)/s)
   expect(noticeCss).toMatch(/\.composer \.lineText\s*\{[^}]*overflow-wrap:\s*anywhere/s)
   expect(noticeCss).toMatch(/\.lineText\s*\{[^}]*min-width:\s*0/s)
-  expect(noticeCss).toMatch(/\.composer\[data-wrapped\] > \[data-slot='notice-lead'\]\s*\{[^}]*align-self:\s*flex-start/s)
+  // Rule C: the first-line pin is gone; a wrapped composer notice centres its
+  // tile on the copy, as a wrapped strip and a wrapped Banner do.
+  expect(noticeCss).not.toMatch(/\[data-wrapped\][^{]*notice-lead/)
 })
 
-it('lets unbreakable card copy wrap while the one-line strip stays clipped', () => {
+/** A rule's declarations, read from the stylesheet with its comments taken out. */
+const ruleOf = (selector: string): string => {
+  const css = noticeCss.replace(/\/\*[\s\S]*?\*\//g, '')
+  // From the start of a line, so `.strip` is not found inside `.composerStack .strip`.
+  const at = css.indexOf(`\n${selector} {`)
+  expect(at, `${selector} is gone from Notices.module.css`).toBeGreaterThan(-1)
+  return css.slice(css.indexOf('{', at) + 1, css.indexOf('}', at))
+}
+
+it('lets unbreakable card and strip copy wrap, and never cuts a strip sentence', () => {
   expect(noticeCss).toMatch(/\.card \[data-part='notice-title'\]\s*\{[^}]*overflow-wrap:\s*anywhere/s)
   expect(noticeCss).toMatch(/\.cardBody\s*\{[^}]*overflow-wrap:\s*anywhere/s)
-  expect(noticeCss).toMatch(/\.strip \.line\s*\{[^}]*overflow:\s*hidden[^}]*white-space:\s*nowrap[^}]*text-overflow:\s*ellipsis/s)
+  // The strip's message keeps the width it needs and wraps past the row:
+  // nowrap plus an ellipsis cut the instruction off the end of a long one.
+  const strip = ruleOf('.strip .line')
+  expect(strip).toMatch(/overflow-wrap:\s*anywhere/)
+  // The words keep their one-line width at most, so the link reads on from them.
+  const line = ruleOf('.line')
+  expect(line).toMatch(/max-width:\s*max-content/)
+  for (const rule of [strip, line]) expect(rule).not.toMatch(/white-space|text-overflow|overflow:/)
+  expect(noticeCss).not.toMatch(/\.strip[^{]*\{[^}]*(text-overflow:\s*ellipsis|white-space:\s*nowrap)/s)
+})
+
+it('gives both bar notices one wrapped rule: tile and action centred, pager and dismiss at the top', () => {
+  expect(ruleOf('.strip')).toMatch(/align-items:\s*center/)
+  expect(ruleOf('.composer')).toMatch(/align-items:\s*center/)
+  expect(ruleOf('.composer[data-wrapped] > .dismiss,\n.strip[data-wrapped] > .pager,\n.strip[data-wrapped] > .dismiss')).toMatch(/align-self:\s*flex-start/)
+})
+
+it('folds a bar notice’s action by the room its words get, never by a width', () => {
+  const message = ruleOf('.message')
+  // One row of tile, words and action that wraps on its own as the room changes.
+  expect(message).toMatch(/display:\s*flex/)
+  expect(message).toMatch(/flex-wrap:\s*wrap/)
+  expect(message).toMatch(/flex:\s*1 1 auto/)
+  expect(message).toMatch(/min-width:\s*0/)
+  // The measure the words are offered beside the action: 256px, from the scale.
+  expect(message).toMatch(/--notice-measure:\s*calc\(var\(--hd-space-16\) \* 4\)/)
+  const line = ruleOf('.line')
+  expect(line).toMatch(/flex:\s*1 1 min\(var\(--notice-measure\), 100%\)/)
+  expect(line).toMatch(/max-width:\s*max-content/)
+  expect(ruleOf('.stripAction')).toMatch(/flex:\s*none/)
+  // Folded or not, a composer notice's buttons keep its right edge.
+  const actions = ruleOf('.composerActions')
+  expect(actions).toMatch(/margin-inline-start:\s*auto/)
+  expect(actions).toMatch(/justify-content:\s*flex-end/)
+  // The tile hangs in the row's start padding: a folded action starts where
+  // the words start, and the tile stays centred on the words.
+  expect(message).toMatch(/padding-inline-start:\s*var\(--notice-lead-room\)/)
+  expect(ruleOf(".message > [data-slot='notice-lead']")).toMatch(/margin-inline-start:\s*calc\(-1 \* var\(--notice-lead-room\)\)/)
+  // Each notice's lead room is its tile and its row's column gap, so the words
+  // start where they did beside a tile.
+  expect(ruleOf('.strip .message')).toMatch(/--notice-lead-room:\s*calc\(var\(--hd-space-5\) \+ var\(--hd-space-2\)\);\s*gap:\s*var\(--hd-space-1\) var\(--hd-space-2\)/)
+  expect(ruleOf('.composer .message')).toMatch(/--notice-lead-room:\s*calc\(var\(--hd-space-6\) \+ var\(--hd-space-2-5\)\);\s*gap:\s*var\(--hd-space-2\) var\(--hd-space-2-5\)/)
+  expect(ruleOf('.tile')).toMatch(/width:\s*var\(--hd-space-6\)/)
+  expect(ruleOf(".tile[data-size='sm']")).toMatch(/width:\s*var\(--hd-space-5\)/)
+  // No width threshold and no reordering: the room decides, in reading order.
+  const css = noticeCss.replace(/\/\*[\s\S]*?\*\//g, '')
+  // (A short window's height query is not a width threshold: it only shortens the sidebar card.)
+  expect(css).not.toMatch(/@container|@media[^{]*width/)
+  expect(css).not.toMatch(/\border:/)
+  expect(ruleOf('.strip')).not.toMatch(/container|width:/)
+})
+
+it('puts a strip’s tile, words and link in one message row, ahead of the pager and dismiss', async () => {
+  await act(() => root.render(<NoticeStrip messages={[update, offer]} onDismiss={() => {}} />))
+  const strip = host.querySelector('[data-slot="notice-strip"]')!
+  const slots = (parent: Element) => [...parent.children].map(child => child.matches('[aria-label="Dismiss"]') ? 'Dismiss' : child.getAttribute('data-slot') ?? '')
+  expect(slots(strip)).toEqual(['notice-message', 'notice-pager', 'Dismiss'])
+  const message = strip.querySelector(':scope > [data-slot="notice-message"]')!
+  expect(slots(message)).toEqual(['notice-lead', 'notice-message-line', 'notice-strip-action'])
+  const action = message.querySelector(':scope > [data-slot="notice-strip-action"]')!
+  expect(action.querySelector('button')?.textContent).toBe('Relaunch')
+})
+
+/** Every text range reports these line tops, standing in for a layout jsdom does not do. */
+const layOutLines = (tops: readonly number[]) => {
+  const prototype = Range.prototype as { getClientRects?: () => DOMRectList }
+  const original = Object.getOwnPropertyDescriptor(prototype, 'getClientRects')
+  prototype.getClientRects = () => tops.map(top => ({ top, left: 0, width: 120, height: 20 })) as unknown as DOMRectList
+  return () => {
+    if (original) Object.defineProperty(prototype, 'getClientRects', original)
+    else delete prototype.getClientRects
+  }
+}
+
+it('marks a strip wrapped when its message takes more than one line', async () => {
+  const long: NoticeMessage = { id: 'version', tone: 'danger', title: 'Alpha was found at /usr/bin/false but would not report its version.', body: 'Run alpha --version in a terminal to see why, then choose Alpha again.', action: { label: 'Choose Alpha', onSelect: () => {} } }
+  let restore = layOutLines([0])
+  try {
+    await act(() => root.render(<NoticeStrip messages={[long, offer]} onDismiss={() => {}} />))
+    const strip = host.querySelector('[data-slot="notice-strip"]')!
+    expect(strip.hasAttribute('data-wrapped')).toBe(false)
+  } finally {
+    restore()
+  }
+  await act(() => root.unmount())
+  root = createRoot(host)
+  restore = layOutLines([0, 20, 40])
+  try {
+    await act(() => root.render(<NoticeStrip messages={[long, offer]} onDismiss={() => {}} />))
+    const strip = host.querySelector('[data-slot="notice-strip"]')!
+    expect(strip.hasAttribute('data-wrapped')).toBe(true)
+    // The whole message is in the line, and nothing on it asks to be cut.
+    const line = strip.querySelector<HTMLElement>('[data-slot="notice-message-line"]')!
+    expect(line.textContent).toContain('then choose Alpha again.')
+    expect(line.className).not.toMatch(/truncate|ellipsis|nowrap/)
+    expect(line.getAttribute('style')).toBeNull()
+    // The pager and the dismiss stay the strip's own children, the pair the wrapped rule pins.
+    expect(strip.querySelector(':scope > [data-slot="notice-pager"]')).not.toBeNull()
+    expect(strip.querySelector(':scope > button[aria-label="Dismiss"]')).not.toBeNull()
+  } finally {
+    restore()
+  }
+})
+
+it('marks a composer notice wrapped by the same measure, with its dismiss its own child', async () => {
+  const long: NoticeMessage = { id: 'version', tone: 'danger', title: 'Alpha was found at /usr/bin/false but would not report its version.', body: 'Run alpha --version in a terminal to see why, then choose Alpha again.', action: { label: 'Choose Alpha', onSelect: () => {} } }
+  let restore = layOutLines([0])
+  try {
+    await act(() => root.render(<ComposerNotice message={long} onDismiss={() => {}} />))
+    expect(host.querySelector('[data-slot="composer-notice"]')!.hasAttribute('data-wrapped')).toBe(false)
+  } finally {
+    restore()
+  }
+  await act(() => root.unmount())
+  root = createRoot(host)
+  restore = layOutLines([0, 20])
+  try {
+    await act(() => root.render(<ComposerNotice message={long} onDismiss={() => {}} />))
+    const notice = host.querySelector('[data-slot="composer-notice"]')!
+    expect(notice.hasAttribute('data-wrapped')).toBe(true)
+    // The message row is the strip's, and the dismiss is the notice's own child, the one the wrapped rule pins.
+    const message = notice.querySelector(':scope > [data-slot="notice-message"]')!
+    expect([...message.children].map(child => child.getAttribute('data-slot'))).toEqual(['notice-lead', 'notice-message-line', 'notice-actions'])
+    expect(message.querySelector(':scope > [data-slot="notice-message-line"]')?.textContent).toContain('then choose Alpha again.')
+    expect(notice.querySelector(':scope > button[aria-label="Dismiss"]')).not.toBeNull()
+  } finally {
+    restore()
+  }
+})
+
+/** The words' line and the action's box at these tops, standing in for the flex layout jsdom does not do. */
+const placeAction = (actionTop: number) => {
+  const original = Element.prototype.getBoundingClientRect
+  Element.prototype.getBoundingClientRect = function (this: Element) {
+    const slot = this.getAttribute('data-slot')
+    if (slot === 'notice-message-line') return DOMRect.fromRect({ x: 28, y: 0, width: 240, height: 20 })
+    if (slot === 'notice-strip-action' || slot === 'notice-actions') return DOMRect.fromRect({ x: 28, y: actionTop, width: 80, height: 20 })
+    return original.call(this)
+  }
+  return () => { Element.prototype.getBoundingClientRect = original }
+}
+
+it('marks both bar notices wrapped when the action folds under one line of words', async () => {
+  const short: NoticeMessage = { id: 'continue', tone: 'warning', title: 'Alpha can continue.', body: 'Continue when ready.', action: { label: 'Continue with Alpha', onSelect: () => {} } }
+  const render = async (actionTop: number) => {
+    const restoreLines = layOutLines([0])
+    const restoreAction = placeAction(actionTop)
+    try {
+      await act(() => root.render(<>
+        <NoticeStrip messages={[short, offer]} onDismiss={() => {}} />
+        <ComposerNotice message={short} onDismiss={() => {}} />
+      </>))
+      return ['notice-strip', 'composer-notice'].map(slot => host.querySelector(`[data-slot="${slot}"]`)!.hasAttribute('data-wrapped'))
+    } finally {
+      restoreAction()
+      restoreLines()
+    }
+  }
+  // Beside the words, centred on their line: one line, so nothing is wrapped.
+  expect(await render(0)).toEqual([false, false])
+  await act(() => root.unmount())
+  root = createRoot(host)
+  // On the line under them: the notice is two lines tall, and its controls go to the top inset.
+  expect(await render(24)).toEqual([true, true])
 })
 
 const button = (name: string) =>
@@ -292,7 +466,7 @@ it('the canonical Inbox menu retains a complete title when title-only guidance e
 it('routes a completed Library write through success with its single action and no body', () => {
   const onSelect = vi.fn()
   showToast({ tone: 'success', title: 'Saved 3 skills', action: { label: 'View changes', onSelect } })
-  expect(toast.success).toHaveBeenCalledWith('Saved 3 skills', { action: { label: 'View changes', onClick: onSelect } })
+  expect(toast.success).toHaveBeenCalledWith('Saved 3 skills', { duration: ACTION_TOAST_MS, closeButton: true, action: { label: 'View changes', onClick: onSelect } })
 })
 
 
@@ -310,4 +484,56 @@ it('offers a primary and a secondary composer action in the canonical action gro
   await act(() => button('Reset chat control').click())
   expect(retry).toHaveBeenCalledOnce()
   expect(reset).toHaveBeenCalledOnce()
+})
+
+it('a failure toast can be closed at once and leaves by itself after about a minute', () => {
+  toast.error.mockClear()
+  showToast({ tone: 'danger', title: 'Could not save' }, { persist: true })
+  expect(toast.error).toHaveBeenLastCalledWith('Could not save', { duration: FAILURE_TOAST_MS, closeButton: true })
+  expect(FAILURE_TOAST_MS).toBe(60_000)
+})
+
+it('a result with Undo stays long enough to be reached, with a ×, unless it names its own deadline', () => {
+  toast.mockClear()
+  const undo = vi.fn()
+  showToast({ tone: 'info', title: 'Archived "Greeting test".', action: { label: 'Undo', onSelect: undo } })
+  expect(toast).toHaveBeenLastCalledWith('Archived "Greeting test".', { duration: ACTION_TOAST_MS, closeButton: true, action: { label: 'Undo', onClick: undo } })
+  expect(ACTION_TOAST_MS).toBe(10_000)
+  showToast({ tone: 'info', title: 'Done' })
+  expect(toast).toHaveBeenLastCalledWith('Done', {})
+})
+
+it('a result can say where the thing went, as a link at the end of its body that closes the toast (round 19, G14)', () => {
+  toast.mockClear()
+  const open = vi.fn()
+  showToast({ id: 'archived-1', tone: 'info', title: 'Archived "Greeting test".', body: 'It is in', action: { label: 'Undo', onSelect: () => {} }, place: { label: 'Settings › Archive', onSelect: open } })
+  const options = toast.mock.lastCall![1] as { id: string; action: { label: string }; description: ReactNode }
+  expect(options.id).toBe('archived-1')
+  expect(options.action.label).toBe('Undo')
+  act(() => root.render(<>{options.description}</>))
+  expect(host.textContent).toBe('It is in Settings › Archive')
+  const link = host.querySelector<HTMLButtonElement>('[data-slot="toast-place"]')!
+  act(() => link.click())
+  expect(open).toHaveBeenCalledOnce()
+  expect(toast.dismiss).toHaveBeenCalledWith('archived-1')
+})
+
+it('keeps a sidebar card to its title and action in a short window, with its sentence on the title\'s hover (round 26)', () => {
+  const css = noticeCss.replace(/\/\*[\s\S]*?\*\//g, '')
+  const short = css.match(/@media \(max-height: 720px\)\s*\{([\s\S]*?)\n\}/)?.[1] ?? ''
+  // Never removed outright: a plain sentence is hidden from sight only, and anything else keeps one clamped line.
+  expect(short).not.toMatch(/display:\s*none/)
+  expect(short).toMatch(/\.cardBody\[data-plain\]\s*\{[^}]*clip-path:\s*inset\(50%\)/)
+  expect(short).toMatch(/\.cardBody:not\(\[data-plain\]\)\s*\{[^}]*-webkit-line-clamp:\s*1/)
+  act(() => root.render(<NoticeCard messages={[offer]} onDismiss={vi.fn()} />))
+  expect(host.querySelector('[data-part="notice-title"]')?.getAttribute('title')).toBe(offer.body)
+  const plain = host.querySelector('[data-slot="notice-description"]')!
+  expect(plain.hasAttribute('data-plain')).toBe(true)
+  expect(plain.textContent).toBe(offer.body)
+  // A body with a part of its own has no hover to move to: it stays in the card, unmarked, and the title has no hover.
+  act(() => root.render(<NoticeCard messages={[{ ...offer, body: <>Read <a href="#guide">the guide</a></> }]} onDismiss={vi.fn()} />))
+  const rich = host.querySelector('[data-slot="notice-description"]')!
+  expect(rich.hasAttribute('data-plain')).toBe(false)
+  expect(rich.textContent).toBe('Read the guide')
+  expect(host.querySelector('[data-part="notice-title"]')?.hasAttribute('title')).toBe(false)
 })

@@ -89,6 +89,7 @@ export const Agents = ({ query, onFoot }: { query: string; onFoot: ReportFoot })
           {group.rows.map((agent) => (
             <PanelRow
               key={agent.id}
+              layout="below"
               mark={
                 <IconTile size="sm" shape="face" tint={defaultTint(agent.id)} badge="↳" title={`Sub-agent of ${session?.title || 'this conversation'}`}>
                   <AgentIcon size={12} />

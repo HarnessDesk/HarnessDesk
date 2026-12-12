@@ -1,6 +1,9 @@
 import type { IosCapability } from './ios-types.js'
 import { DEVICE_RUN_TIMEOUT_MS } from './device-exec.js'
 
+/** SimulatorBridge allows five seconds for orientation and 200 ms to terminate its probe. */
+export const IOS_NATIVE_ROTATION_PROBE_MS = 5_200
+
 /** The engine's subprocess limits, also used to derive complete operation bounds. */
 export const IOS_COMMAND_TIMEOUTS = {
   device: DEVICE_RUN_TIMEOUT_MS,

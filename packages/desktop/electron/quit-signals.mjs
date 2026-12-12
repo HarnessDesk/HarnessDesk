@@ -1,12 +1,15 @@
 /** Let the shell dispose its host and detached runtimes before it exits. */
-export const attachQuitSignals = (app, signals = process) => {
+export const attachQuitSignals = (app, signals = process, { onSignal = () => {}, held = () => false } = {}) => {
   let quitting = false
-  app.on('before-quit', () => { quitting = true })
+  // A quit held for the person's answer is not a quit under way; any other is,
+  // including one disposal has already taken over with preventDefault().
+  app.on('before-quit', () => { if (!held()) quitting = true })
   const quit = () => {
     // A launcher may forward a signal the app has already received. A second
     // app.quit() must not overtake the asynchronous before-quit disposal.
     if (quitting) return
     quitting = true
+    onSignal()
     app.quit()
   }
   signals.on('SIGTERM', quit)

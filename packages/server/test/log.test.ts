@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { Logger } from '../src/log.js'
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { Logger, rotatedLogName } from '../src/log.js'
 
 /**
  * A console that has gone away must not become the caller's problem.
@@ -152,6 +156,155 @@ test('a console-only logger does not use up the note that the console went away'
       'the console-only logger used up the note, so no file ever said it')
   } finally {
     process.stderr.write = stderr
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+/**
+ * The file sink is set aside once it passes its limit, keeping two older
+ * files and nothing beyond them, so a long-running desk's log stops growing
+ * (measured 2026-11-21: one `host.ndjson` had reached 89 MB).
+ */
+const messages = async (path: string): Promise<string[]> =>
+  (await readFile(path, 'utf8').catch(() => ''))
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => (JSON.parse(line) as { message: string }).message)
+
+const keptInOrder = async (file: string): Promise<string[]> => [
+  ...(await messages(rotatedLogName(file, 2))),
+  ...(await messages(rotatedLogName(file, 1))),
+  ...(await messages(file)),
+]
+
+/** The kept lines are an unbroken run ending at the newest one: nothing split, lost or reordered. */
+const assertTail = (kept: string[], total: number): void => {
+  assert.equal(kept.at(-1), `line ${total - 1}`)
+  const first = Number(kept[0]!.split(' ')[1])
+  assert.ok(first > 0, 'the oldest lines are gone')
+  assert.deepEqual(kept, Array.from({ length: total - first }, (_, i) => `line ${first + i}`))
+}
+
+test('the log file is set aside at its limit, and only two older files are kept', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'hd-log-rotate-'))
+  try {
+    const file = join(dir, 'host.ndjson')
+    const log = new Logger('host', { file, console: false, fileLimitBytes: 400 })
+    for (let i = 0; i < 40; i += 1) log.info(`line ${i}`)
+    await log.flush()
+
+    assert.deepEqual((await readdir(dir)).sort(), ['host.1.ndjson', 'host.2.ndjson', 'host.ndjson'])
+    assertTail(await keptInOrder(file), 40)
+    for (const name of [file, rotatedLogName(file, 1), rotatedLogName(file, 2)]) {
+      assert.ok((await readFile(name)).byteLength <= 400, `${name} stays within its limit`)
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('child loggers share the file, its count and its order', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'hd-log-child-'))
+  try {
+    const file = join(dir, 'host.ndjson')
+    const root = new Logger('host', { file, console: false, fileLimitBytes: 600 })
+    const children = [root.child('a'), root.child('b'), root.child('c')]
+    for (let i = 0; i < 30; i += 1) children[i % 3]!.info(`line ${i}`)
+    // Flushing the root waits for the lines its children queued.
+    await root.flush()
+
+    assertTail(await keptInOrder(file), 30)
+    assert.ok((await readFile(file)).byteLength <= 600)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('a file already past its limit is set aside on the first write', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'hd-log-existing-'))
+  try {
+    const file = join(dir, 'host.ndjson')
+    await writeFile(file, `${JSON.stringify({ message: 'from before' })}\n`.repeat(20))
+    const log = new Logger('host', { file, console: false, fileLimitBytes: 200 })
+    log.info('after')
+    await log.flush()
+
+    assert.deepEqual(await messages(file), ['after'])
+    assert.equal((await messages(rotatedLogName(file, 1))).length, 20)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('history reaches into the set-aside files right after a rotation', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'hd-log-history-'))
+  try {
+    const file = join(dir, 'host.ndjson')
+    const log = new Logger('host', { file, console: false, fileLimitBytes: 400 })
+    for (let i = 0; i < 40; i += 1) log.info(`line ${i}`)
+    await log.flush()
+
+    const read = async (lines: number): Promise<string[]> =>
+      (await log.history(lines))
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => (JSON.parse(line) as { message: string }).message)
+    // Asking for more than the current file holds brings in older files, oldest first.
+    const recent = await read(500)
+    assert.deepEqual(recent, await keptInOrder(file))
+    // Asking for a few stops at the current file once it has enough.
+    const current = await messages(file)
+    assert.deepEqual(await read(1), current)
+    assert.equal(await new Logger('console-only', { console: false }).history(), '')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('history taken while appends are still rotating sees each line once', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'hd-log-history-race-'))
+  try {
+    const file = join(dir, 'host.ndjson')
+    const log = new Logger('host', { file, console: false, fileLimitBytes: 400 })
+    for (let i = 0; i < 40; i += 1) log.info(`line ${i}`)
+    // Asked before any append has finished: it waits its turn behind them.
+    const pending = log.history(500)
+    for (let i = 40; i < 60; i += 1) log.info(`line ${i}`)
+    const seen = (await pending)
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => (JSON.parse(line) as { message: string }).message)
+    assert.equal(new Set(seen).size, seen.length, 'no line is read twice')
+    assertTail(seen, 40)
+    await log.flush()
+    assertTail(await keptInOrder(file), 60)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('one record larger than the limit is cut down, not written whole', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'hd-log-oversized-'))
+  try {
+    const file = join(dir, 'host.ndjson')
+    const log = new Logger('host', { file, console: false, fileLimitBytes: 2000 })
+    log.info('before')
+    log.error('x'.repeat(10_000), { blob: 'y'.repeat(10_000) })
+    log.info('after')
+    await log.flush()
+
+    assert.ok((await readFile(file)).byteLength <= 2000, 'the file stays within its limit')
+    const records = (await keptInOrder(file)).length
+    assert.equal(records, 3)
+    const cut = (await readFile(file, 'utf8'))
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as { level: string; message: string; truncated?: number; details?: unknown })
+      .find((record) => record.level === 'error')!
+    assert.ok(cut.truncated! > 20_000, 'it says how large the record was')
+    assert.ok(cut.message.startsWith('xxx') && cut.message.length < 2000)
+    assert.equal(cut.details, undefined)
+  } finally {
     await rm(dir, { recursive: true, force: true })
   }
 })

@@ -26,7 +26,7 @@ const projectPreviews = async (): Promise<FlowPreviews> => {
     confine: async () => {},
     now: () => 1,
     agents: async () => roster,
-    previewAgent: async (_root, id, _seats, grant) => ({
+    previewAgent: async ({ id }, _seats, grant) => ({
       id, from: 'prefer', winner: 0, blocked: null,
       ceiling: { level: narrower(roster.find(agent => agent.id === id)!.definition!.ceiling, grant), hold: 'held' },
       candidates: [{ seat: { runtime: id }, label: 'Test Agent', runtimeName: 'Test Agent', state: 'taken', reason: null, fix: null }],
@@ -70,7 +70,7 @@ test('Write and review grants editing and reviews commits before the person appr
   assert.deepEqual(flow.roles.map(role => [role.id, role.kind]), [
     ['fixer', 'agent'], ['reviewer', 'agent'], ['referee', 'person'],
   ])
-  assert.equal(flow.rules.map(rule => rule.id).join(','), 'review-it,fix-again,hand-to-the-person')
+  assert.equal(flow.rules.map(rule => rule.id).join(','), 'review-it,fix-again,fix-open-findings,hand-to-the-person')
   const preview = await (await projectPreviews()).preview('/repo', source, { work: 'Fix the retry budget' })
   assert.deepEqual(preview.problems, [])
   assert.ok(preview.token)

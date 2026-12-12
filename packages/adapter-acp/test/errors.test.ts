@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import type { AgentError } from '@harnessdesk/protocol'
 import { AcpError } from '@harnessdesk/transport-acp'
 
-import { classifyAcpError, isAuthRefusal } from '../src/errors.js'
+import { classifyAcpError, isAuthRefusal, limitRefusalWords, statedLimitReset } from '../src/errors.js'
 
 const cases: readonly (readonly [string, unknown, AgentError['code']])[] = [
   // Structured signals first.
@@ -15,6 +15,10 @@ const cases: readonly (readonly [string, unknown, AgentError['code']])[] = [
   ['ACP auth_required with its words', new AcpError('Authentication required', -32000), 'auth'],
   ['auth words only in the details', new AcpError('Internal error', -32603, 'Not logged in · Please run /login'), 'auth'],
   ['a bridge that sends the words alone', new Error('Please log in to use the agent.'), 'auth'],
+  ['an expired sign-in', new AcpError('Internal error', -32603, 'The agent requires re-authentication.'), 'auth'],
+  ['a missing provider key', new Error('Missing API key for the selected provider.'), 'auth'],
+  ['a provider that could not find its configured key', new AcpError('Internal error', -32603, 'No API key found.'), 'auth'],
+  ['a provider that names the missing key', new AcpError('Internal error', -32603, 'Anthropic API key not found'), 'auth'],
   ['method not found', new AcpError('Method not found', -32601), 'protocol'],
   ['invalid params', new AcpError('Invalid params', -32602), 'protocol'],
   ['parse error', new AcpError('Parse error', -32700), 'protocol'],
@@ -35,6 +39,8 @@ const cases: readonly (readonly [string, unknown, AgentError['code']])[] = [
   ['a DNS failure', new AcpError('Internal error', -32603, 'getaddrinfo ENOTFOUND api.example.com'), 'network'],
   ['a fetch failure', new Error('fetch failed'), 'network'],
   ['a version gate', new Error('This model requires a newer version of the agent.'), 'versionGate'],
+  ['an unknown model', new AcpError('Internal error', -32603, 'Unknown model: gpt-9'), 'modelUnavailable'],
+  ['a model that is not found', new Error('The model `x-1` was not found'), 'modelUnavailable'],
   // Nothing certain is unknown.
   ['a bare -32000', new AcpError('Internal server error', -32000), 'unknown'],
   ['a bare internal error', new AcpError('Internal error', -32603), 'unknown'],
@@ -58,4 +64,31 @@ test('isAuthRefusal reads the details as well as the message, and nothing else',
   assert.equal(isAuthRefusal(new AcpError('Internal error', -32603, 'authRequired')), true)
   assert.equal(isAuthRefusal(new AcpError('Internal server error', -32000)), false)
   assert.equal(isAuthRefusal('Authentication required'), false, 'a thrown string is not an agent refusal')
+})
+
+test('statedLimitReset reads a spent window’s reset from the message and the details, for a limit only (#2331)', () => {
+  const now = Date.UTC(2026, 10, 21, 22, 0, 0)
+  const spent = new AcpError('Internal error', -32603, 'OpenCode Go 5 hour usage limit reached. It resets in 1h 54m.')
+  assert.equal(classifyAcpError(spent), 'credits')
+  assert.equal(statedLimitReset(spent, classifyAcpError(spent), now), now + 114 * 60_000)
+  assert.equal(statedLimitReset(new Error('Usage limit reached. Resets in 1h54m.'), 'credits', now), now + 114 * 60_000)
+  assert.equal(statedLimitReset(new Error('Usage limit reached. Resets in 1d3h.'), 'credits', now), now + 27 * 60 * 60_000)
+  const throttled = new AcpError('Internal error', -32603, '{"status":429,"retryAfterMs":45000}')
+  assert.equal(statedLimitReset(throttled, 'rateLimit', now), now + 45_000)
+  assert.equal(statedLimitReset(new Error('Usage limit reached.'), 'credits', now), undefined, 'no time said is no time')
+  assert.equal(statedLimitReset(new Error('try again in 5 minutes'), 'network', now), undefined, 'only a limit carries a reset')
+})
+
+test('limitRefusalWords says a spent window in the host’s words, and keeps a billing refusal’s own reason, cleaned (#2511)', () => {
+  const window = new AcpError('Internal error', -32603, '{"type":"GoUsageLimitError","message":"5 hour usage limit reached. It resets in 1h 54m."}')
+  assert.equal(limitRefusalWords('Alpha', 'credits', window), 'Alpha reached its usage limit.')
+  assert.equal(limitRefusalWords('Alpha', 'rateLimit', new Error('429 Too Many Requests')), 'Alpha reached a rate limit.')
+
+  const balance = new AcpError('Internal error', -32603, '{"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the API. Please go to Plans & Billing to upgrade or purchase credits."}}')
+  assert.equal(classifyAcpError(balance), 'credits')
+  assert.equal(limitRefusalWords('Alpha', 'credits', balance), 'Alpha was refused for billing: Your credit balance is too low to access the API. Please go to Plans & Billing to upgrade or purchase credits.')
+  assert.equal(limitRefusalWords('Alpha', 'credits', new Error('Billing details required')), 'Alpha was refused for billing: Billing details required.')
+  assert.equal(limitRefusalWords('Alpha', 'credits', new Error('You are out of credits: {"plan":"free"}')), 'Alpha was refused for billing: You are out of credits.')
+  // Nothing readable left after the record is cut: the host's own sentence, never the JSON.
+  assert.equal(limitRefusalWords('Alpha', 'credits', new AcpError('Internal error', -32603, '{"code":"billing"}')), 'Alpha was refused for its account’s billing or credit balance.')
 })

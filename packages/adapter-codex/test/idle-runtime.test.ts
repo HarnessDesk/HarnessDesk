@@ -353,7 +353,9 @@ test('a process that crashes while a conversation is opening never registers it 
   t.after(() => rm(hold, { force: true }))
   const d = await rig(t, 'hold', { FAKE_CODEX_HOLD_CATALOGUE: hold })
   await writeFile(hold, '')
-  const opening = d.runtime.createSession({ cwd: d.dir })
+  // A named model: with none, the served-model check reads the catalogue before
+  // the thread starts, and the hold would stop the open before there is a thread.
+  const opening = d.runtime.createSession({ cwd: d.dir, model: 'gpt-5.5' })
   const outcome = opening.then((live) => ({ live }), (error: unknown) => ({ error }))
   await until(() => d.events.some((event) => event.type === 'notice' && event.message === 'CATALOGUE_HELD'))
   const child = (await d.children())[0]!
@@ -399,7 +401,12 @@ for (const mode of ['turn', 'delegated-approval']) {
     assert.equal(resolved.length, 1, 'the other conversation keeps its pending approval')
     assert.equal(resolved[0]!.approvalId, approval.id)
     assert.equal(resolved[0]!.sessionId, approval.sessionId)
-    assert.deepEqual(resolved[0]!.resolution, { outcome: 'abandoned', reason: 'The conversation was closed.' })
+    // A close stops the turn first: the root's ask ends with its turn, the
+    // delegated child's (whose own turn is not the one stopped) with the close.
+    assert.deepEqual(resolved[0]!.resolution, {
+      outcome: 'abandoned',
+      reason: mode === 'turn' ? 'The turn ended before it was answered.' : 'The conversation was closed.',
+    })
     assert.equal(d.runtime.session(other.id), other)
     await other.close()
   })
@@ -763,8 +770,8 @@ test('idle stop retires the exact abandoned Codex resume owner and a new process
   const d = await rig(t, 'hold', { FAKE_CODEX_HOLD_THREAD_OPEN: hold })
   const old = await d.runtime.createSession({ cwd: d.dir }), sibling = await d.runtime.createSession({ cwd: d.dir })
   await old.close(); await writeFile(hold, '')
-  const owner = d.runtime.resumeOwner(old.id), deaths: object[] = []
-  d.runtime.onResumeOwnerDied(value => deaths.push(value))
+  const owner = d.runtime.resumeOwner(old.id), deaths = new Map<object, unknown>()
+  d.runtime.onResumeOwnerDied((value, release) => { deaths.set(value, release) })
   const attempt = d.runtime.beginResumeAttempt(old.id, { cwd: d.dir }, owner)
   const refused = assert.rejects(attempt.result, /given up|retired/)
   await until(() => d.events.some(event => event.type === 'notice' && event.message === 'THREAD_OPEN_HELD'))
@@ -776,7 +783,7 @@ test('idle stop retires the exact abandoned Codex resume owner and a new process
   await until(() => d.runtime.canStopForIdle())
   const [oldPid] = await d.servers()
   assert.equal(await d.runtime.stopForIdle(), true)
-  assert.ok(deaths.includes(owner), 'successful idle stop reports the exact dead owner')
+  assert.deepEqual(deaths.get(owner), { sessionId: old.id }, 'confirmed idle release names the exact retired conversation')
   await retirement
   await d.runtime.start()
   const next = d.runtime.resumeOwner(old.id)

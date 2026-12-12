@@ -11,8 +11,10 @@ import {
   type WireNotification,
 } from '@harnessdesk/protocol'
 
+import type { TransportEvents } from '../lib/transport'
 import { panes } from './layout'
 import { AppStore } from './store'
+import { rejectionFor } from '../lib/transport'
 
 /**
  * Choosing the agent new sessions run as.
@@ -242,6 +244,90 @@ describe('answers that arrive after the default has moved on', () => {
 })
 
 describe('picking the agent already picked', () => {
+  it('keeps the idle catalog and reads saved routes when discovery reports idle again', async () => {
+    await seat()
+    const idle = { state: 'idle' } as const
+    push({ method: 'runtime/healthChanged', params: { runtime: CLAUDE, health: idle } })
+    const model = { id: 'cached', displayName: 'Cached', reasoningLevels: [], supportsImages: false }
+    const option = { id: 'fast', label: 'Fast', type: 'boolean', currentValue: true }
+    const account = { accounts: [{ kind: 'apiKey', label: 'dev@example.com' }], signInMethods: [] }
+    const limits = { balance: 4 }
+    const route = { id: 'saved', name: 'Saved', endpoint: 'https://example.invalid', wireProtocol: 'openai', credentialRef: 'ref' }
+    let finish!: (models: typeof model[]) => void
+    answers['runtime/health'] = idle
+    answers['runtime/models'] = new Promise(resolve => { finish = resolve })
+    answers['runtime/options'] = [option]
+    answers['runtime/account'] = account
+    answers['runtime/limits'] = limits
+    answers['routes/list'] = [route]
+    calls.length = 0
+    const selection = store.selectRuntime(CLAUDE)
+    await vi.waitFor(() => expect(calls).toContainEqual({ method: 'runtime/models', params: { runtime: CLAUDE } }))
+    push({ method: 'runtime/healthChanged', params: { runtime: CLAUDE, health: { state: 'idle' } } })
+    finish([model])
+    await selection
+    expect(store.getSnapshot()).toMatchObject({
+      health: idle, models: [model], runtimeOptions: [option], account, limits, routes: [route],
+    })
+    expect(calls.filter(call => call.method === 'routes/list')).toEqual([{ method: 'routes/list', params: { runtime: CLAUDE } }])
+    expect(calls.some(call => call.method === 'runtime/sessionDefaults' || call.method === 'runtime/skills')).toBe(false)
+  })
+
+  it('keeps a pushed failure and lets the person reselect after a slower catalog read completes', async () => {
+    await seat()
+    let finish!: (models: never[]) => void
+    answers['runtime/health'] = { state: 'starting' }
+    answers['runtime/models'] = new Promise(resolve => { finish = resolve })
+    const selection = store.selectRuntime(CLAUDE)
+    await vi.waitFor(() => expect(calls).toContainEqual({ method: 'runtime/models', params: { runtime: CLAUDE } }))
+    const failure = { state: 'unavailable', reason: 'crashed', message: 'Startup timed out.' } as const
+    push({ method: 'runtime/healthChanged', params: { runtime: CLAUDE, health: failure } })
+    finish([])
+    await selection
+    expect(store.getSnapshot().health).toEqual(failure)
+    expect(store.getSnapshot().healthByRuntime[CLAUDE]).toEqual(failure)
+    calls.length = 0
+    await store.selectRuntime(CLAUDE)
+    expect(calls.map(call => call.method)).toEqual(['runtime/refreshCatalog'])
+  })
+
+  it('keeps a retained account unverified when its earlier read lands with the catalog', async () => {
+    await seat()
+    const slot = { agent: CLAUDE, home: null, removable: true, canAdd: true, forgetUnknown: true } as const
+    push({ method: 'runtime/infoChanged', params: { runtime: CLAUDE, info: { ...info(CLAUDE, 'Agent'), slot } } })
+    await store.selectRuntime(CLAUDE)
+    expect(store.getSnapshot().account?.accounts).toHaveLength(1)
+    let finish!: () => void
+    const model = { id: 'cached', displayName: 'Cached', reasoningLevels: [], supportsImages: false }
+    answers['runtime/models'] = new Promise(resolve => { finish = () => resolve([model]) })
+    const refresh = store.refreshRuntime()
+    push({ method: 'runtime/healthChanged', params: { runtime: CLAUDE, health: { state: 'idle' } } })
+    const unverified = { accounts: [], signInMethods: [], unchecked: true }
+    expect(store.getSnapshot().account).toEqual(unverified)
+    finish()
+    await refresh
+    expect(store.getSnapshot()).toMatchObject({
+      health: { state: 'idle' }, account: unverified, accountsByRuntime: { [CLAUDE]: unverified }, models: [model],
+    })
+  })
+
+  it('a later refresh owns the catalog and routes when an older refresh finishes last', async () => {
+    await seat()
+    let finish!: () => void
+    const stale = { id: 'older', displayName: 'Older', reasoningLevels: [], supportsImages: false }
+    const fresh = { ...stale, id: 'newer', displayName: 'Newer' }
+    answers['runtime/models'] = new Promise(resolve => { finish = () => resolve([stale]) })
+    const older = store.refreshRuntime()
+    calls.length = 0
+    answers['runtime/models'] = [fresh]
+    answers['runtime/health'] = { state: 'idle' }
+    await store.refreshRuntime()
+    finish()
+    await older
+    expect(store.getSnapshot()).toMatchObject({ models: [fresh], health: { state: 'idle' } })
+    expect(calls.filter(call => call.method === 'routes/list')).toHaveLength(1)
+  })
+
   it('is a no-op for an agent that is up', async () => {
     await seat()
     calls.length = 0
@@ -394,6 +480,74 @@ describe('what round one of the review found', () => {
     expect(store.getSnapshot().routes).toEqual([claudeRoute])
   })
 
+  it.each([
+    ['returning to an agent', 'success'],
+    ['returning to an agent', 'failure'],
+    ['staying on the same agent', 'success'],
+    ['staying on the same agent', 'failure'],
+  ])('keeps the newest route list and draft choice when %s and an older %s arrives', async (scope, outcome) => {
+    await seat()
+    const current = { id: 'current', name: 'Current endpoint', endpoint: 'https://example.com/v1', wireProtocol: 'responses', credentialRef: 'ref', usable: true }
+    const blocked = { ...current, id: 'other', name: 'Other endpoint', usable: false, reason: 'Protocol unavailable' }
+    let settle!: () => void
+    answers['routes/list'] = () => new Promise((resolve, reject) => {
+      settle = () => outcome === 'success' ? resolve([{ ...blocked, usable: true }]) : reject(new Error('Earlier read failed'))
+    })
+    const older = store.loadRoutes()
+    answers['routes/list'] = [current, blocked]
+    if (scope === 'returning to an agent') {
+      await store.selectRuntime(CLAUDE)
+      await store.selectRuntime(CODEX)
+    } else {
+      await store.saveRoute(current)
+    }
+    await vi.waitFor(() => expect(store.getSnapshot().routes).toEqual([current, blocked]))
+    store.setDraftRoute(current.id)
+    settle()
+    await older
+    expect(store.getSnapshot()).toMatchObject({ routes: [current, blocked], draftRouteId: current.id })
+
+    answers['routes/list'] = [blocked]
+    await store.deleteRoute(current.id)
+    expect(store.getSnapshot()).toMatchObject({ routes: [blocked], draftRouteId: null })
+  })
+
+  it('invalidates a route reply as soon as the agent is switched, before the next route read starts', async () => {
+    await seat()
+    let releaseRoutes!: (rows: unknown[]) => void
+    answers['routes/list'] = () => new Promise(resolve => { releaseRoutes = resolve })
+    const older = store.loadRoutes()
+    let releaseModels!: (models: unknown[]) => void
+    answers['runtime/models'] = () => new Promise(resolve => { releaseModels = resolve })
+    const b = store.selectRuntime(CLAUDE)
+    const releaseB = releaseModels
+    const a = store.selectRuntime(CODEX)
+    const releaseA = releaseModels
+
+    releaseRoutes([{ id: 'departed' }])
+    await older
+    expect(store.getSnapshot()).toMatchObject({ activeRuntime: CODEX, routes: [], draftRouteId: null })
+    answers['routes/list'] = [{ id: 'returned' }]
+    releaseB([])
+    releaseA([])
+    await Promise.all([a, b])
+    await vi.waitFor(() => expect(store.getSnapshot().routes).toEqual([{ id: 'returned' }]))
+  })
+
+  it('releases the current agent’s routes when the host removes it and preserves them when a different agent leaves', async () => {
+    await seat()
+    answers['routes/list'] = [{ id: 'current' }]
+    await store.loadRoutes()
+    store.setDraftRoute('current')
+    push({ method: 'runtime/removed', params: { runtime: CLAUDE } })
+    expect(store.getSnapshot()).toMatchObject({ activeRuntime: CODEX, routes: [{ id: 'current' }], draftRouteId: 'current' })
+    push({ method: 'runtime/added', params: { info: info(CLAUDE, 'Claude Code') } })
+    answers['routes/list'] = [{ id: 'replacement', usable: false }]
+    push({ method: 'runtime/removed', params: { runtime: CODEX } })
+    expect(store.getSnapshot()).toMatchObject({ activeRuntime: CLAUDE, routes: [], draftRouteId: null })
+    await vi.waitFor(() => expect(store.getSnapshot().routes).toEqual([{ id: 'replacement', usable: false }]))
+  })
+
   it('a refresh’s health and account land in the per-runtime maps, not only the singular slots', async () => {
     await seat()
     answers['runtime/health'] = { state: 'unavailable', reason: 'crashed', message: 'Codex exited.' }
@@ -433,5 +587,179 @@ describe('what round one of the review found', () => {
     expect(now.draftHandoff?.sessionId).toBe(ID)
     // One pane, a conversation pane with no conversation yet: the draft.
     expect(panes(now.layout.root).map((pane) => pane.view)).toEqual([{ kind: 'conversation', session: null }])
+  })
+})
+
+describe('switching the agent in an open conversation', () => {
+  const nextId = sessionId('s-2')
+  const nextKey = sessionKey(CLAUDE, nextId)
+  const lineage = { conversationId: 'chat', segments: [{ runtime: CODEX, sessionId: ID }, { runtime: CLAUDE, sessionId: nextId }] }
+  const answerSessions = () => {
+    const read = ({ runtime }: { runtime: string }) => runtime === CODEX ? conversation() : { ...conversation(), id: nextId, runtime: CLAUDE }
+    answers['session/read'] = read
+    answers['session/resume'] = read
+  }
+
+  it('keeps the pane and navigation entry, then sends to the new native session', async () => {
+    await seat()
+    answerSessions()
+    await store.openSession(ID, { runtime: CODEX })
+    const before = store.getSnapshot().workbench
+    answers['session/switchAgent'] = lineage
+    calls.length = 0
+    await store.switchConversationAgent(KEY, CLAUDE)
+    const after = store.getSnapshot()
+    expect(after.activeSessionKey).toBe(nextKey)
+    expect(after.workbench.main.focused).toBe(before.main.focused)
+    expect(after.workbench.navigation.back).toEqual(before.navigation.back)
+    expect(after.conversationLineages.get(nextKey)).toEqual(lineage)
+    expect(calls).not.toContainEqual(expect.objectContaining({ method: 'turn/send' }))
+    await store.send([{ type: 'text', text: 'Continue here' }])
+    expect(calls).toContainEqual({ method: 'turn/send', params: { runtime: CLAUDE, sessionId: nextId, input: [{ type: 'text', text: 'Continue here' }] } })
+  })
+
+  it('accepts a runtime that reports the current folder as its sole workspace root', async () => {
+    await seat()
+    answerSessions()
+    answers['session/resume'] = { ...conversation(), settings: { cwd: '/w', model: '', workspaceRoots: ['/w'] } }
+    await store.openSession(ID, { runtime: CODEX })
+    answers['session/switchAgent'] = lineage
+    await store.switchConversationAgent(KEY, CLAUDE)
+    expect(calls.some(call => call.method === 'session/switchAgent')).toBe(true)
+  })
+
+  it('renames the root entry from the active header and keeps the name across a native resume', async () => {
+    await seat()
+    answerSessions()
+    answers['session/read'] = ({ runtime }: { runtime: string }) => runtime === CODEX
+      ? { ...conversation(), conversation: lineage, title: 'One conversation' }
+      : { ...conversation(), id: nextId, runtime: CLAUDE, conversation: lineage, title: 'One conversation' }
+    answers['session/resume'] = { ...conversation(), id: nextId, runtime: CLAUDE, title: 'Native continuation name' }
+    await store.openSession(ID, { runtime: CODEX })
+    expect(store.getSnapshot().sessions.get(nextKey)?.title).toBe('One conversation')
+    await store.renameSession('Name chosen here', nextKey)
+    expect(calls).toContainEqual({ method: 'session/setTitle', params: { runtime: CODEX, sessionId: ID, title: 'Name chosen here' } })
+    expect(store.getSnapshot().sessions.get(nextKey)?.title).toBe('Name chosen here')
+    const events = (store.transport as unknown as { handlers: TransportEvents }).handlers
+    events.onEvent(CLAUDE, { type: 'session/title', sessionId: nextId, title: 'Automatic segment title' })
+    expect(store.getSnapshot().sessions.get(nextKey)?.title).toBe('Name chosen here')
+  })
+
+  it('resolves an old link even when its former agent no longer serves the transcript', async () => {
+    await seat()
+    answerSessions()
+    answers['session/read'] = ({ runtime }: { runtime: string }) => {
+      if (runtime === CODEX) throw new Error('Session no longer available')
+      return { ...conversation(), runtime: CLAUDE, id: nextId }
+    }
+    answers['session/conversation'] = lineage
+    expect(await store.openSession(ID, { runtime: CODEX })).toBe(true)
+    expect(store.getSnapshot().activeSessionKey).toBe(nextKey)
+    expect(calls.filter(call => call.method === 'session/resume')).toEqual([{ method: 'session/resume', params: { runtime: CLAUDE, sessionId: nextId } }])
+  })
+
+  it('holds sends and duplicate clicks while switching, and reuses the attempt after a lost reply', async () => {
+    await seat()
+    answerSessions()
+    await store.openSession(ID, { runtime: CODEX })
+    let loseReply!: (reason: Error) => void
+    answers['session/switchAgent'] = new Promise((_, reject) => { loseReply = reject })
+    const pending = store.switchConversationAgent(KEY, CLAUDE)
+    await store.switchConversationAgent(KEY, CLAUDE)
+    expect(await store.queue([{ type: 'text', text: 'Wait' }], KEY)).toBe(false)
+    expect(calls.filter(call => call.method === 'session/switchAgent')).toHaveLength(1)
+    loseReply(new Error('Lost reply'))
+    await pending
+    expect(store.getSnapshot().activeSessionKey).toBe(KEY)
+    answers['session/switchAgent'] = lineage
+    await store.switchConversationAgent(KEY, CLAUDE)
+    const switches = calls.filter(call => call.method === 'session/switchAgent')
+    expect(switches).toHaveLength(2)
+    expect(switches[0]?.params).toEqual(switches[1]?.params)
+    expect(await store.queue([{ type: 'text', text: 'Late send' }], KEY)).toBe(false)
+    expect(calls.map(call => call.method)).not.toContain('turn/queue')
+  })
+
+  it('delivers a palette destination only after a cold read resolves the active segment', async () => {
+    await seat()
+    answerSessions()
+    let finish!: (result: Session) => void
+    const coldRead = new Promise<Session>(resolve => { finish = resolve })
+    answers['session/read'] = ({ runtime }: { runtime: string }) => runtime === CODEX
+      ? coldRead : { ...conversation(), runtime: CLAUDE, id: nextId }
+    const onTranscriptReady = vi.fn()
+    const opening = store.openSession(ID, { runtime: CODEX, onTranscriptReady })
+    expect(store.getSnapshot().activeSessionKey).toBe(KEY)
+    expect(onTranscriptReady).not.toHaveBeenCalled()
+    finish({ ...conversation(), conversation: lineage })
+    expect(await opening).toBe(true)
+    expect(onTranscriptReady.mock.calls).toEqual([[nextKey]])
+  })
+
+  it('reopens a bookmarked former session on the active segment after restart', async () => {
+    await seat()
+    answerSessions()
+    answers['session/read'] = ({ runtime }: { runtime: string }) => runtime === CODEX
+      ? { ...conversation(), conversation: lineage }
+      : { ...conversation(), runtime: CLAUDE, id: nextId, conversation: lineage }
+    await store.openSession(ID, { runtime: CODEX })
+    expect(store.getSnapshot().activeSessionKey).toBe(nextKey)
+    expect(calls.filter(call => call.method === 'session/resume')).toEqual([{ method: 'session/resume', params: { runtime: CLAUDE, sessionId: nextId } }])
+  })
+
+  it('clears only the unconfirmed allocation the person chooses to abandon', async () => {
+    await seat()
+    answerSessions()
+    await store.openSession(ID, { runtime: CODEX })
+    const notice = vi.spyOn(store, 'resultNotice')
+    answers['session/switchAgent'] = () => { throw rejectionFor({
+      code: 'switchUnconfirmed', message: 'Unknown allocation', data: { attemptId: 'previous-allocation', targetRuntime: CLAUDE },
+    }) }
+    await store.switchConversationAgent(KEY, CLAUDE)
+    expect(calls.some(call => call.method === 'session/switchRecovery')).toBe(false)
+    notice.mock.lastCall?.[2]?.run()
+    await Promise.resolve()
+    expect(calls.filter(call => call.method === 'session/switchRecovery')).toEqual([{
+      method: 'session/switchRecovery', params: { runtime: CODEX, sessionId: ID, action: 'releaseAllocation', attemptId: 'previous-allocation' },
+    }])
+    expect(calls.filter(call => call.method === 'session/switchAgent')).toHaveLength(1)
+  })
+
+  it('starts a new attempt only when the person retries after a host refusal', async () => {
+    await seat()
+    answerSessions()
+    await store.openSession(ID, { runtime: CODEX })
+    answers['session/switchAgent'] = () => { throw rejectionFor({ code: 'methodFailed', message: 'The target session was created but was not linked.' }) }
+    await store.switchConversationAgent(KEY, CLAUDE)
+    expect(calls.filter(call => call.method === 'session/switchAgent')).toHaveLength(1)
+    expect(store.getSnapshot().activeSessionKey).toBe(KEY)
+    answers['session/switchAgent'] = lineage
+    await store.switchConversationAgent(KEY, CLAUDE)
+    const attempts = calls.filter(call => call.method === 'session/switchAgent').map(call => (call.params as { attemptId: string }).attemptId)
+    expect(attempts).toHaveLength(2)
+    expect(attempts[1]).not.toBe(attempts[0])
+    expect(store.getSnapshot().activeSessionKey).toBe(nextKey)
+  })
+})
+
+describe('a new chat with another agent', () => {
+  it('opens an empty draft on that agent and leaves the conversation it came from alone', async () => {
+    await seat()
+    answers['session/read'] = conversation()
+    answers['session/resume'] = conversation()
+    await store.openSession(ID, { runtime: CODEX })
+    expect(store.getSnapshot().activeSessionKey).toBe(KEY)
+    calls.length = 0
+
+    await store.newChatWith(CLAUDE)
+
+    const after = store.getSnapshot()
+    expect(after.activeRuntime).toBe(CLAUDE)
+    expect(after.activeSessionKey).toBeNull()
+    expect(after.draftHandoff ?? null).toBeNull()
+    // Nothing is carried and nothing is started: no hand-off, no new thread.
+    expect(calls.map((call) => call.method)).not.toContain('session/handoff')
+    expect(calls.map((call) => call.method)).not.toContain('session/new')
+    expect(after.sessions.has(KEY)).toBe(true)
   })
 })

@@ -34,7 +34,8 @@ const JOB_COLUMN_MIN_WIDTH: Readonly<Record<JobColumn, number>> = {
 }
 
 /** The same observed jobs, grouped by state only in the compact layout. */
-export const TeamBoardList = ({ intents, placed, renderRow, defaultColumns = ALL_COLUMNS, searchText, compact = false, grouped = false, unplacedTitle = 'Checking current evidence' }: {
+export const TeamBoardList = ({ intents, focusCard, placed, renderRow, defaultColumns = ALL_COLUMNS, searchText, compact = false, grouped = false, unplacedTitle = 'Checking current evidence' }: {
+  focusCard?: number
   compact?: boolean
   grouped?: boolean
   unplacedTitle?: string
@@ -47,6 +48,13 @@ export const TeamBoardList = ({ intents, placed, renderRow, defaultColumns = ALL
   const root = useRef<HTMLDivElement>(null)
   const [query, setQuery] = useState('')
   const [state, setState] = useState<FactColumn | 'all'>('all')
+  // External task navigation must also reveal a row hidden by this view's filters.
+  useEffect(() => {
+    if (focusCard !== undefined) {
+      setQuery('')
+      setState('all')
+    }
+  }, [focusCard])
   const [sort, setSort] = useState<'state' | 'recent' | 'title'>('state')
   const [choices, setChoices] = useState<ReadonlyMap<JobColumn, boolean>>(() => new Map())
   const [paneWidth, setPaneWidth] = useState<number | null>(null)

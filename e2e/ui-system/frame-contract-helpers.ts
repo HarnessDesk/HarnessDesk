@@ -18,6 +18,13 @@ export const openFrame = async (page: Page, query: string, theme: 'light' | 'dar
   await page.emulateMedia({ colorScheme: theme })
   await page.mouse.move(width - 1, 899)
   await page.goto(`/preview.html?${query}&theme=${theme}`)
+  const destination = new URLSearchParams(query).get('frame-wall')
+  if (destination === 'dashboard' || destination === 'settings' || destination === 'settings-general' || destination === 'settings-runtimes') {
+    // These destinations mount a page shell before the lazy page supplies its controls.
+    const body = page.locator('[data-page-destination]:not([hidden])')
+    await expect(body).toBeAttached()
+    await expect(body.getByText('Loading page…', { exact: true })).toHaveCount(0)
+  }
   if (theme === 'dark') await expect(page.locator('body')).toHaveAttribute('data-hd-dark-theme', '')
   await page.evaluate(async () => { await document.fonts.ready })
 }
@@ -101,7 +108,8 @@ export const expectRefusedMenuRow = async (row: Locator) => {
       reason: el.querySelector('[data-menu-hint]') ? getComputedStyle(el.querySelector('[data-menu-hint]')!).color : null,
     }
   })
-  expect(colors.tracks.length).toBe(4)
+  await expect(row.locator('[data-menu-label]')).toHaveCount(1)
+  expect(colors.tracks.length).toBe(3 + await row.locator('[data-menu-trailing]').count())
   for (const color of colors.tracks) expect(color).toBe(colors.disabled)
   if (colors.reason !== null) expect(colors.reason).toBe(colors.secondary)
   const icon = row.locator('[data-menu-icon] svg')

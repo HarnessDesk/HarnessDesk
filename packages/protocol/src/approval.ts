@@ -65,12 +65,19 @@ export interface PermissionApproval extends ApprovalBase {
   readonly gateway?: boolean
   readonly summary: string
   readonly cwd?: string
-  /** Host-supplied facts for a held gateway write. */
+  /** Display facts the dialog shows as label and value: a held gateway write's, or a skill's shell command (its skill and the command), which a bridge HarnessDesk ships claims. */
   readonly facts?: readonly { readonly label: string; readonly value: string }[]
   /** Structured provenance added by the desk's Claude bridge for its board server. */
   readonly flowBoardTool?: { readonly server: 'harnessdesk'; readonly tool: string }
   readonly filesystem?: readonly string[]
   readonly network?: readonly string[]
+  /**
+   * What the request is for when it is one thing rather than a wider
+   * sandbox: `command` when the agent asks to run a shell line (its summary
+   * says which). The dialog then asks "Run this command?" — "Grant
+   * additional access?" is for a request that widens what the agent may do.
+   */
+  readonly asks?: 'command'
   readonly options: readonly ApprovalOption[]
 }
 
@@ -97,9 +104,27 @@ export interface UserInputApproval extends ApprovalBase {
     readonly question: string
     readonly header?: string
     readonly multiSelect: boolean
+    /** The agent's choices. Empty only for a question answered by typing (`text`). */
     readonly options: readonly QuestionOption[]
+    /**
+     * The agent accepts a typed answer: instead of a choice for a single
+     * answer, beside the choices for several, or alone when there are no
+     * choices. Absent means choices only, which is what every client before
+     * this field knew how to answer.
+     */
+    readonly text?: true
   }[]
 }
+
+/** The longest typed answer the host passes to an agent, in UTF-16 code units. */
+export const TYPED_ANSWER_MAX = 10_000
+
+/**
+ * The most typed answers one decision carries, and so the most questions
+ * taking one that a single card may ask. An adapter bounds what it asks to
+ * this, so a card shown as answerable is never refused when it is sent.
+ */
+export const TYPED_ANSWERS_MAX = 64
 
 /** An MCP server requesting structured input via the elicitation protocol. */
 export interface ElicitationApproval extends ApprovalBase {
@@ -140,7 +165,13 @@ export interface ApprovalOption {
 
 export type ApprovalDecision =
   | { readonly type: 'option'; readonly optionId: string }
-  | { readonly type: 'answers'; readonly answers: Readonly<Record<string, readonly string[]>> }
+  | {
+      readonly type: 'answers'
+      /** Chosen option ids, by question id. */
+      readonly answers: Readonly<Record<string, readonly string[]>>
+      /** Typed answers, by question id, only for questions that accept one (`text`). Never an empty string. */
+      readonly text?: Readonly<Record<string, string>>
+    }
   | { readonly type: 'content'; readonly value: unknown }
   | { readonly type: 'cancel' }
 

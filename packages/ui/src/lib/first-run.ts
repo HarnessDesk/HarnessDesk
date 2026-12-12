@@ -1,28 +1,85 @@
 import { useEffect, useRef, useState } from 'react'
-import type { AgentTemplateInfo, RuntimeInfo } from '@harnessdesk/protocol'
+import { type AcpRegistryAgentInfo, type AgentTemplateInfo, type RuntimeId, type RuntimeInfo } from '@harnessdesk/protocol'
+import type { AppSnapshot } from '../state/snapshot'
 import type { AppStore } from '../state/store'
+import { isBlocking, readinessOfRuntime } from './readiness'
 
-/** One background scan per window store, including StrictMode and pane remounts. */
-const scans = new WeakMap<AppStore, { result: Promise<readonly AgentTemplateInfo[]>; added: Set<string> }>()
+/** One offer on the strip: where it came from decides how it is added. */
+export interface InstalledOffer {
+  readonly key: string
+  readonly name: string
+  readonly brand?: string
+  readonly alias?: string
+  readonly source: 'template' | 'registry'
+}
+
+interface Scan {
+  templates?: Promise<readonly AgentTemplateInfo[] | null>
+  registry?: Promise<readonly AcpRegistryAgentInfo[] | null>
+  readonly added: Set<string>
+}
+
+/** The answer, or null when the host errs or misses the deadline. */
+const within = <T,>(ask: () => Promise<T>): Promise<T | null> =>
+  new Promise<T | null>(resolve => {
+    const deadline = setTimeout(() => resolve(null), 8_000)
+    void Promise.resolve().then(ask).then(
+      value => { clearTimeout(deadline); resolve(value ?? null) },
+      () => { clearTimeout(deadline); resolve(null) },
+    )
+  })
+
+/**
+ * One background scan per window store, including StrictMode and pane
+ * remounts. Only a real answer is kept: a timeout or an unreadable registry
+ * leaves the slot empty, so the next draft asks again instead of staying
+ * blind until the window reloads.
+ */
+const scans = new WeakMap<AppStore, Scan>()
 const scan = (store: AppStore) => {
   let entry = scans.get(store)
   if (!entry) {
-    const result = new Promise<readonly AgentTemplateInfo[]>(resolve => {
-      const deadline = setTimeout(() => resolve([]), 8_000)
-      void Promise.resolve().then(() => store.agentCatalog()).then(
-        templates => { clearTimeout(deadline); resolve(templates ?? []) },
-        () => { clearTimeout(deadline); resolve([]) },
-      )
-    })
-    entry = { result, added: new Set() }
+    entry = { added: new Set() }
     scans.set(store, entry)
   }
-  return entry
+  const held = entry
+  if (!held.templates) {
+    const asked = within(() => store.agentCatalog())
+    held.templates = asked
+    void asked.then(answer => { if (answer === null && held.templates === asked) held.templates = undefined })
+  }
+  if (!held.registry) {
+    // The host judges what is on this machine; the renderer only reads the
+    // answer, so a registry agent on PATH arrives as `installed`.
+    const asked = within(async () => {
+      const catalog = await store.acpRegistry()
+      return catalog.unavailable ? null : catalog.agents
+    })
+    held.registry = asked
+    void asked.then(answer => { if (answer === null && held.registry === asked) held.registry = undefined })
+  }
+  return { templates: held.templates, registry: held.registry, added: held.added }
 }
 
-/** Uses exactly the Add a runtime page's detection and template registration. */
+/**
+ * What Add beside an agent found on this Mac does, for its hover. A bare
+ * "Add" next to an installed agent read as installing it, not as choosing it
+ * (blind test round 26). The button keeps its one word; the hover says that
+ * the agent joins HarnessDesk, that it is already installed, and whose
+ * sign-in it uses.
+ */
+export const addInstalledTitle = (name: string): string =>
+  `Add ${name} to HarnessDesk. It is already installed on this Mac, so nothing is installed; it uses its own sign-in.`
+
+/**
+ * Uses exactly the Add a runtime page's detection and registration: a
+ * template agent the host finds on this Mac, and a public-registry agent the
+ * host reports as already installed. The two answers arrive independently, so
+ * a slow registry never holds back the template agents.
+ */
 export const useInstalledAgents = (store: AppStore, runtimes: readonly RuntimeInfo[]) => {
   const [templates, setTemplates] = useState<readonly AgentTemplateInfo[]>([])
+  const [registry, setRegistry] = useState<readonly AcpRegistryAgentInfo[]>([])
   const [busy, setBusy] = useState<string | null>(null)
   const pending = useRef(false)
   const mounted = useRef(false)
@@ -30,31 +87,86 @@ export const useInstalledAgents = (store: AppStore, runtimes: readonly RuntimeIn
     mounted.current = true
     let cancelled = false
     const entry = scan(store)
-    void entry.result.then(loaded => {
-      if (!cancelled && loaded.length > 0) setTemplates(loaded.filter(template => !entry.added.has(template.key)))
+    void entry.templates.then(loaded => {
+      if (!cancelled && loaded && loaded.length > 0) setTemplates(loaded.filter(template => !entry.added.has(template.key)))
+    })
+    void entry.registry.then(loaded => {
+      if (!cancelled && loaded && loaded.length > 0) setRegistry(loaded.filter(agent => !entry.added.has(agent.id)))
     })
     return () => { cancelled = true; mounted.current = false }
   }, [store])
 
-  const add = async (key: string) => {
-    if (pending.current) return
+  const fromTemplates = templates.filter(template => template.available && template.requires?.found && !template.registered
+    && !runtimes.some(runtime => runtime.id === template.key))
+  const aliases = new Set(templates.flatMap(template => template.catalogAliases ?? []))
+  const offers: readonly InstalledOffer[] = [
+    ...fromTemplates.map(template => ({ key: template.key, name: template.name, ...(template.alias ? { alias: template.alias } : {}), ...(template.brand ? { brand: template.brand } : {}), source: 'template' as const })),
+    ...registry
+      .filter(agent => agent.installed && !agent.registered && !aliases.has(agent.id)
+        && !runtimes.some(runtime => runtime.id === agent.id)
+        && !fromTemplates.some(template => template.key === agent.id))
+      .map(agent => ({ key: agent.id, name: agent.name, ...(agent.alias ? { alias: agent.alias } : {}), ...(agent.brand ? { brand: agent.brand } : {}), source: 'registry' as const })),
+  ]
+
+  /** Adds the offer and answers the runtime it became, or null when nothing was added. */
+  const add = async (key: string): Promise<RuntimeId | null> => {
+    if (pending.current) return null
     pending.current = true
     setBusy(key)
     try {
-      const added = await store.addAgent({ template: key })
+      const source = offers.find(offer => offer.key === key)?.source
+      const added = await store.addAgent(source === 'registry' ? { registry: { id: key } } : { template: key })
       if (added) {
-        scan(store).added.add(key)
-        if (mounted.current) setTemplates(current => current.filter(template => template.key !== key))
+        // The draft's runtime cannot run (out of its window, signed out, broken), or the desk had none at all:
+        // the one just added is why the person pressed Add, so new drafts run on it (#2333). Not saved, like any
+        // pick the desk makes for them.
+        const snapshot = store.getSnapshot()
+        const current = snapshot.runtimes.find(runtime => runtime.id === snapshot.activeRuntime)
+        const hadNone = !snapshot.runtimes.some(runtime => runtime.id !== added)
+        if (hadNone || (current && isBlocking(readinessOfRuntime(current, snapshot)))) void store.selectRuntime(added, { remember: false })
+        const ids = new Set([key, ...(templates.find(template => template.key === key)?.catalogAliases ?? [])])
+        const scan = scans.get(store)
+        for (const id of ids) scan?.added.add(id)
+        if (mounted.current) {
+          setTemplates(current => current.filter(template => !ids.has(template.key)))
+          setRegistry(current => current.filter(agent => !ids.has(agent.id)))
+        }
       }
+      return added
     } finally {
       pending.current = false
       if (mounted.current) setBusy(null)
     }
   }
-  return {
-    offers: templates.filter(template => template.available && template.requires?.found && !template.registered
-      && !runtimes.some(runtime => runtime.id === template.key)),
-    busy,
-    add,
-  }
+  return { offers, busy, add }
 }
+
+/**
+ * Whether a runtime has been set up and used on this desk: a conversation here
+ * finished a turn. The index marks one the desk saw finish (`lastCompletedAt`). A conversation only
+ * read from an agent's own history, never run here, is not use of the desk.
+ *
+ * What waits on it is what asks a newcomer to act before they have done
+ * anything: the offer to share skills and servers came before a first message
+ * had been sent (#2333).
+ */
+export const hasWorkedHere = (snapshot: Pick<AppSnapshot, 'history'>): boolean =>
+  snapshot.history.some(row => row.lastCompletedAt !== undefined)
+
+const activeIndexWorked = (snapshot: Pick<AppSnapshot, 'history' | 'historyIdentity'>): boolean =>
+  hasWorkedHere(snapshot) || hasWorkedHere({ history: snapshot.historyIdentity })
+
+/**
+ * Whether a new draft opens on the welcome rather than the plain empty pane:
+ * the desk's index has answered, no conversation in it has finished a turn
+ * (in the page the sidebar shows or anywhere else it has read, so a sidebar
+ * filtered to one agent does not bring the welcome back), and none has among
+ * the archived ones either. Until all of that is known the plain pane stands,
+ * so a desk that has worked never flashes the welcome.
+ */
+export const isFirstRun = (snapshot: Pick<AppSnapshot, 'history' | 'historyIdentity' | 'historyLoaded' | 'deskWorked'>): boolean =>
+  snapshot.historyLoaded && snapshot.deskWorked === false && !activeIndexWorked(snapshot)
+
+/** The sidebar index shows no finished turn, so only the archived conversations can still say whether the desk is new. */
+export const needsDeskWorkedCheck = (snapshot: Pick<AppSnapshot, 'history' | 'historyIdentity' | 'historyLoaded' | 'deskWorked'>): boolean =>
+  snapshot.historyLoaded && snapshot.deskWorked === null && !activeIndexWorked(snapshot)

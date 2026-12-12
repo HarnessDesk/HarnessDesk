@@ -1,3 +1,6 @@
 .keys { display: inline-flex; gap: var(--hd-space-1); flex-wrap: wrap; }
+/* Inline buttons pad their hit target beyond the line box. Keep that target
+   inside the paragraph without clipping it or shrinking the control. */
+.explanation:has([data-slot='button']) { padding-block: var(--hd-space-2); }
 .preserved { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
 .qualifier { margin-inline-start: var(--hd-space-2); }

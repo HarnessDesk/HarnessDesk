@@ -186,6 +186,12 @@ newer Codex started, opened after a downgrade):
 - 0.145.0 has no `thread/revert` (0.148.0 added it). It pages a paginated
   thread but refuses to read one whole, and refuses to fork one.
 
+Codex 0.160.0 and 0.172.0 passed all 28 checks. Since 0.160.0 the server
+rejects `thread/rollback` as an unknown method. Paginated conversations still support Undo
+through `thread/revert`. Legacy conversations retain their history when the
+old verb is refused. Starting with `--history legacy` on 0.172.0 passed all
+18 checks.
+
 ## `mcp-release.mjs`
 
 Starts two threads in one app-server, each with one synthetic MCP server that
@@ -311,3 +317,41 @@ The desk reads the account the moment it resolves a seat, which just after a
 start of the process is inside that window, so the notice lands on a read in
 flight ([decision](../../docs/decisions.md#an-account-change-hands-the-reads-in-flight-to-a-fresh-read)).
 The scripted Codex plays it with `FAKE_CODEX_ACCOUNT_NOTICE`.
+
+## `vendor-plugins-off.mjs`
+
+Do a thread's `config` overrides turn the Codex app's bundled browser and
+computer-use plugins off for that thread only? The script builds a throwaway
+home whose `config.toml` enables `browser`, `chrome`, `computer-use` and
+`unified-computer-use` from the `openai-bundled` marketplace, copies the
+plugins into it from the bundled cache, and asks each thread for its own tool
+servers (`mcpServerStatus/list` with a `threadId`). It runs no turn and calls
+no model. The real agent home is only read.
+
+```bash
+node script/probe/vendor-plugins-off.mjs [--codex <binary>] [--cache <dir>]
+```
+
+It needs the Codex app's bundled plugins installed
+(`~/.codex/plugins/cache/openai-bundled` unless `--cache` names another).
+Measured on 0.172.0 and 0.160.0, 9/9 on each:
+
+```text
+overrides: plugins.<id>.enabled = false for browser@openai-bundled, chrome@openai-bundled, ...
+ok   a home without these plugins takes the overrides
+     thread/start, no overrides     cua_repl (unified-computer-use@openai-bundled; tools: js, js_reset, turn_ended)
+ok   thread/start with overrides: nothing from the four loads
+ok   the thread beside it keeps its plugins
+ok   thread/resume with overrides: nothing from the four loads
+ok   thread/fork with overrides: nothing from the four loads
+ok   config.toml was never written
+```
+
+Resume and fork read a synthetic rollout in a fresh process each, as a
+conversation reopened after a restart does. The adapter sends exactly these
+overrides on every thread it opens
+([decision](../../docs/decisions.md#one-browser-in-a-conversation-the-agents-own-are-off--2026-11-26)).
+
+### Codex adapter release compatibility
+
+After `pnpm build:node`, run `node script/probe/codex-compat.mjs /path/to/codex` once for each binary under review. The probe drives the desktop adapter with a temporary agent home and a scripted loopback model. It verifies a plugin result reaches the model, starts a second app-server, resumes the same read-only thread, and cancels an approval using an option advertised by that runtime. A separate noninteractive CLI run checks that a command requiring approval returns a refusal and leaves the project untouched.

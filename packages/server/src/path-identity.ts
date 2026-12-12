@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { realpathSync, statSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { isAbsolute, relative, resolve, sep } from 'node:path'
 
 import { errnoOf, NOTHING_HERE } from './errno.js'
 
@@ -59,6 +59,15 @@ export const canonicalPath = (path: string): string => {
 
 export const sameCanonicalPath = (left: string, right: string): boolean =>
   left === right || canonicalPath(left) === canonicalPath(right)
+
+export const pathWithin = (root: string, path: string): boolean => {
+  const fromRoot = relative(root, path)
+  return fromRoot !== '..' && !fromRoot.startsWith(`..${sep}`) && !isAbsolute(fromRoot)
+}
+
+/** Worktree metadata contains canonical paths. Git's Windows spelling can vary. */
+export const worktreePathKey = (path: string): string =>
+  process.platform === 'win32' ? path.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase() : path
 
 /** One existence check per root in a list/event, refreshed by the next read. */
 export const folderGoneAt = (root: string): boolean | undefined => {

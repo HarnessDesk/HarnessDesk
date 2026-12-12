@@ -52,7 +52,7 @@ for (const theme of WALL_THEMES) for (const destination of ['settings', 'agents'
     await openFrame(page, query, 'light', 1440)
     const offsets = await page.locator('[data-section-head] h2, [data-slot="section-head"] h2').evaluateAll(headings =>
       headings.filter(heading => heading.getClientRects().length).map(heading => {
-        const columns = heading.closest('[data-slot="dashboard-columns"]')
+        const columns = heading.closest('[data-slot="dashboard-columns"], [data-slot="page-columns"]')
         const column = columns && [...columns.children].findIndex(child => child.contains(heading))
         return { group: columns ? `column-${column}` : 'page', left: Math.round(heading.getBoundingClientRect().left * 2) / 2 }
       }),

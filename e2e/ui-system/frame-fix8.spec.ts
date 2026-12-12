@@ -119,17 +119,27 @@ test('dashboard without plan reports explains the absence once', async ({ page }
   await expect(page.getByText('No runtime here reports plan usage.', { exact: true })).toHaveCount(1)
 })
 
-test('spend keeps rowless days unknown and explicit zero known in bars and line', async ({ page }) => {
+test('spend distinguishes rowless, price-unavailable and known zero dates in bars and line', async ({ page }) => {
   await openFrame(page, 'frame-wall=dashboard&frame-view=spend&frame-fix8-ledger=1')
   const range = page.getByRole('combobox', { name: 'How far back', exact: true })
+  await page.getByRole('combobox', { name: 'Measure', exact: true }).selectOption('cost')
   await range.selectOption('7')
   const plot = page.locator('[data-slot="day-columns"]').first()
   await expect(plot.locator('li').filter({ hasText: 'No record yet' })).toHaveCount(3)
-  await expect(plot.locator('li').filter({ hasText: 'Nothing spent' })).toHaveCount(2)
+  await expect(plot.locator('li').filter({ hasText: 'Cost unavailable' })).toHaveCount(2)
   await expect(page.locator('[data-slot="chart-head"]').first()).toContainText('4 of 7 days with usage')
+  await page.getByRole('button', { name: 'Usage details', exact: true }).click()
   await page.getByRole('combobox', { name: 'Bars or line', exact: true }).selectOption('line')
   await expect(plot.locator('li').filter({ hasText: 'No record yet' })).toHaveCount(3)
-  await expect(plot.locator('li').filter({ hasText: 'Nothing spent' })).toHaveCount(2)
+  await expect(plot.locator('li').filter({ hasText: 'Cost unavailable' })).toHaveCount(2)
+  await openFrame(page, 'frame-wall=dashboard&frame-view=spend&frame-fix9-ledger=zero')
+  await page.getByRole('combobox', { name: 'Measure', exact: true }).selectOption('cost')
+  await page.getByRole('combobox', { name: 'How far back', exact: true }).selectOption('7')
+  await page.getByRole('button', { name: 'Usage details', exact: true }).click()
+  for (const mode of ['bars', 'line']) {
+    await page.getByRole('combobox', { name: 'Bars or line', exact: true }).selectOption(mode)
+    await expect(plot.locator('li').filter({ hasText: 'Nothing spent' })).toHaveCount(7)
+  }
 })
 
 test('projects empty usage has one message and headings follow the grouping', async ({ page }) => {
@@ -144,6 +154,7 @@ test('projects empty usage has one message and headings follow the grouping', as
 
 test('spend selected ranges equal their shorter figures', async ({ page }) => {
   await openFrame(page, 'frame-wall=dashboard&frame-view=spend&frame-fix8-ledger=1')
+  await page.getByRole('button', { name: 'Usage details', exact: true }).click()
   const range = page.getByRole('combobox', { name: 'How far back', exact: true })
   for (const [wide, span] of [[30, 7], [90, 30]]) {
     await range.selectOption(String(wide))
@@ -201,14 +212,15 @@ test('command strip waits for approval before saying it is running', async ({ pa
     await page.getByRole('button', { name: /Workspace write/ }).last().click()
     const menu = page.getByRole('menu')
     await expect(menu.getByText('Profiles', { exact: true })).toBeVisible()
-    const row = menu.getByRole('menuitemradio', { name: 'ci Checks files using the project configuration.', exact: true })
+    const row = menu.getByRole('menuitemradio', { name: 'ci', exact: true })
     await expect(row).toHaveAttribute('aria-checked', 'false')
+    await expect(row).toHaveAttribute('title', 'Checks files using the project configuration.')
     const box = await row.boundingBox()
     expect(box!.x).toBeGreaterThanOrEqual(0)
     expect(box!.x + box!.width).toBeLessThanOrEqual(width)
     await row.click()
-    await page.getByRole('button', { name: 'Permissions — ci' }).click()
-    await expect(page.getByRole('menuitemradio', { name: 'ci Checks files using the project configuration.', exact: true })).toHaveAttribute('aria-checked', 'true')
+    await page.getByRole('button', { name: 'Permissions: ci' }).click()
+    await expect(page.getByRole('menuitemradio', { name: 'ci', exact: true })).toHaveAttribute('aria-checked', 'true')
 
 
   })

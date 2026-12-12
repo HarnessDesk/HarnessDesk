@@ -13,10 +13,13 @@ export const phoneWorkspaceMethods = {
   'workspace/session/start': (ctx, params) => ctx.phoneWork.sessionStart(params),
   'workspace/session/opened': (ctx, params) => ctx.phoneWork.sessionOpened(params, address => sessionMethods['session/opened'](ctx, address)),
   'workspace/session/send': (ctx, params) => ctx.phoneWork.sessionSend(params),
+  // The desk's own option change, reached through the host's door so a switch, a Team seat's ceiling and the option's
+  // own refusals apply exactly as they do to the window's composer.
+  'workspace/session/option': (ctx, params) => ctx.phoneWork.sessionOption(params),
   'workspace/session/rename': (ctx, params) => ctx.phoneWork.sessionRename(params, async address => sessionMethods['session/setTitle'](ctx, address)),
-  'workspace/session/archive': (ctx, params) => ctx.phoneWork.sessionArchive(params, async address => sessionMethods['session/archive'](ctx, address)),
+  'workspace/session/archive': (ctx, params) => ctx.phoneWork.sessionArchive(params, address => ctx.sessions.archive(address)),
   'workspace/session/pin': (ctx, params) => ctx.phoneWork.sessionPin(params, async address => sessionMethods['session/pin'](ctx, address)),
-  'workspace/session/delete': (ctx, params) => ctx.phoneWork.sessionDelete(params, async address => sessionMethods['session/delete'](ctx, address)),
+  'workspace/session/delete': (ctx, params) => ctx.phoneWork.sessionDelete(params, address => ctx.sessions.delete(address)),
   // A stop from a phone is the person's. It is recorded as the effect starts, right before the interrupt is sent, and
   // never on the path that only cancels a recovery. The record never holds the stop up.
   'workspace/stop': async (ctx, params) => {
@@ -29,4 +32,4 @@ export const phoneWorkspaceMethods = {
   'workspace/thread/read': (ctx, params) => ctx.phoneWork.threadRead(params),
   'workspace/approval/decide': (ctx, params) => ctx.phoneWork.approvalDecide(params),
   'workspace/team/wrap': (ctx, params) => ctx.phoneWork.teamWrap(params),
-} satisfies Pick<HostMethodTable, 'workspace/read' | 'workspace/sessions/list' | 'workspace/session/start' | 'workspace/session/opened' | 'workspace/session/send' | 'workspace/session/rename' | 'workspace/session/archive' | 'workspace/session/pin' | 'workspace/session/delete' | 'workspace/stop' | 'workspace/thread/read' | 'workspace/approval/decide' | 'workspace/team/wrap'>
+} satisfies Pick<HostMethodTable, 'workspace/read' | 'workspace/sessions/list' | 'workspace/session/start' | 'workspace/session/opened' | 'workspace/session/send' | 'workspace/session/option' | 'workspace/session/rename' | 'workspace/session/archive' | 'workspace/session/pin' | 'workspace/session/delete' | 'workspace/stop' | 'workspace/thread/read' | 'workspace/approval/decide' | 'workspace/team/wrap'>

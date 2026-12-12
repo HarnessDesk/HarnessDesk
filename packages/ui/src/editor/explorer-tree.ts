@@ -32,7 +32,17 @@ export const explorerPath = (root: string, path: string): string | null => {
 const letterOf = (status: GitFileStatus['status']): ExplorerLetter => ({
   modified: 'M', added: 'A', deleted: 'D', renamed: 'R', untracked: 'A', conflicted: '!',
 } as const)[status]
-export const explorerChanges = (root: string, git: GitStatus | null): ReadonlyMap<string, ExplorerChange> => {
+/**
+ * Every changed path under `root`, keyed by its absolute path. `committed` are
+ * the files the conversation committed on its branch since it started, named
+ * as git names them: a worktree whose agent committed its edit is changed,
+ * not "Changed 0". A file still changing in the tree keeps the tree's letter.
+ */
+export const explorerChanges = (
+  root: string,
+  git: GitStatus | null,
+  committed: readonly { readonly path: string; readonly status: GitFileStatus['status'] }[] = [],
+): ReadonlyMap<string, ExplorerChange> => {
   const changes = new Map<string, ExplorerChange>()
   for (const file of git?.files ?? []) {
     const path = conversationPath(root, file.path, git!)
@@ -41,6 +51,13 @@ export const explorerChanges = (root: string, git: GitStatus | null): ReadonlyMa
     // Conflicts survive the second status column. Other duplicates prefer the working tree.
     if (previous?.status === 'conflicted' || (previous && file.staged)) continue
     changes.set(path, { status: file.status, kind: file.path.endsWith('/') ? 'directory' : 'file' })
+  }
+  if (git) {
+    for (const file of committed) {
+      const path = conversationPath(root, file.path, git)
+      if (!path || path === root || changes.has(path)) continue
+      changes.set(path, { status: file.status, kind: 'file' })
+    }
   }
   return changes
 }

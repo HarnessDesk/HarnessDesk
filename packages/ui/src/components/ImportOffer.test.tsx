@@ -57,6 +57,8 @@ const makeStore = (over: Partial<AppSnapshot>) => {
     activeRuntime: runtimeId('codex'),
     runtimes: [runtime('codex', 'OpenAI Codex'), runtime('cursor', 'Cursor')],
     preferencesLoaded: true,
+    // A desk where a runtime has finished a turn: the offer waits for that (#2333).
+    history: [{ runtime: 'codex', id: 'used', cwd: '/repo', status: { type: 'notLoaded' }, createdAt: 1, updatedAt: 2, lastCompletedAt: 2 }] as unknown as AppSnapshot['history'],
     ...over,
   }
   const listeners = new Set<() => void>()
@@ -119,6 +121,12 @@ it('offers what it found, once there is something to offer', async () => {
   expect(container.textContent).not.toContain('/home/u')
   // The promise the Library keeps: the banner sells a preview, not a migration.
   expect(container.textContent).toContain('Nothing is copied until you confirm it')
+})
+
+it('waits until a runtime has finished a turn here, without even looking (#2333)', async () => {
+  const store = await mount({ history: [] })
+  expect(container.textContent).not.toContain('Skills and servers to share')
+  expect(store.detections()).toBe(0)
 })
 
 it('routes to the Library and never asks again — following the signpost answers it', async () => {

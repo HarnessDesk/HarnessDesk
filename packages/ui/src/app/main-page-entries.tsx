@@ -1,20 +1,21 @@
-import type { ReactNode } from 'react'
+import { lazy, type ReactNode } from 'react'
 import type { RuntimeId } from '@harnessdesk/protocol'
 import type { PageDestination } from '../state/destinations'
 import { libraryBack } from '../state/destinations'
 import { useStore } from '../state/context'
-import { DashboardEntry } from '../components/Usage'
 import { LibraryChanges } from '../components/LibraryChanges'
 import { LibrarySection } from '../components/Library'
 import { Page } from '../design'
 import { PluginsSection } from '../components/PluginsSection'
-import { Settings } from '../components/Settings'
 import { AgentsWindow } from '../components/AgentsWindow'
 import { TeamsWindow } from '../components/TeamsWindow'
 import { ChangesReview } from '../components/ChangesReview'
-import { FlowsWindow } from '../components/FlowsWindow'
 import { LeadPage } from '../components/LeadPage'
-import { FlowPage } from '../components/FlowPage'
+
+const DashboardEntry = lazy(() => import('../components/Usage').then(({ DashboardEntry }) => ({ default: DashboardEntry })))
+const Settings = lazy(() => import('../components/Settings').then(({ Settings }) => ({ default: Settings })))
+const FlowsWindow = lazy(() => import('../components/FlowsWindow').then(({ FlowsWindow }) => ({ default: FlowsWindow })))
+const FlowPage = lazy(() => import('../components/FlowPage').then(({ FlowPage }) => ({ default: FlowPage })))
 export interface MainPageInput {
   readonly page: PageDestination
   readonly visit: (target: PageDestination) => void

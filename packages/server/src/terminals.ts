@@ -28,6 +28,19 @@ import type {
 const SCROLLBACK_CAP = 512 * 1024
 /** How much of a terminal's tail the "Last terminal output" chip carries. */
 const LAST_OUTPUT_CHARS = 6_000
+/**
+ * What a shell needs to know about the terminal drawing it.
+ *
+ * The process inherits the runtime's environment, and the runtime was started
+ * by a desktop app that has no terminal, so `TERM` arrived unset: `tput`,
+ * `clear`, `less` and many test runners printed "TERM environment variable not
+ * set." and dropped their colour. The pane is xterm.js, which is what
+ * `xterm-256color` describes, and it draws 24-bit colour.
+ */
+export const TERMINAL_ENV: Readonly<Record<string, string>> = Object.freeze({
+  TERM: 'xterm-256color',
+  COLORTERM: 'truecolor',
+})
 
 interface TerminalRecord {
   readonly id: string
@@ -53,14 +66,15 @@ export class Terminals {
     readonly cwd: string
     readonly size: TerminalSize
     readonly sessionId?: SessionId
-    readonly command?: readonly string[]
+    readonly command?: string | readonly string[]
   }): Promise<string> {
     const id = randomUUID()
     const process = await options.processes.spawn({
       cwd: options.cwd,
-      command: options.command ?? defaultShell(),
+      command: typeof options.command === 'string' ? commandShell(options.command) : options.command ?? defaultShell(),
       tty: true,
       size: options.size,
+      env: TERMINAL_ENV,
       ...(options.sessionId ? { session: options.sessionId } : {}),
     })
     const record: TerminalRecord = {
@@ -107,6 +121,12 @@ export class Terminals {
     const record = this.#require(id)
     record.size = size
     await record.process.resize(size)
+  }
+
+  /** Stop the provider-owned process, keeping its output available to attach. */
+  async stop(id: string): Promise<void> {
+    const record = this.#require(id)
+    if (record.exitCode === null) await record.process.kill()
   }
 
   /** Kills the process if it is still running and forgets the terminal. */
@@ -198,6 +218,16 @@ export const defaultShell = (
   const shell = env['SHELL']
   return shell && shell.length > 0 ? [shell, '-i'] : ['/bin/sh', '-i']
 }
+
+/** Run saved shell text using the same host shell selection as an interactive terminal. */
+export const commandShell = (
+  command: string,
+  options: { readonly env?: NodeJS.ProcessEnv; readonly platform?: NodeJS.Platform } = {},
+): string[] => [
+  defaultShell(options)[0]!,
+  ...((options.platform ?? process.platform) === 'win32' ? ['/d', '/s', '/c'] : ['-c']),
+  command,
+]
 
 /**
  * Raw TTY bytes as readable text: escape sequences out, and each line kept

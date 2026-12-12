@@ -41,7 +41,7 @@ export const toolCeiling = (tool: Pick<ToolContribution, 'name'>, plugin: Plugin
     return (placed && Object.hasOwn(placed, tool.name) ? placed[tool.name] : undefined) ?? 'merge'
   }
   const granted = plugin.permissions
-  if (granted.shell || granted.forge || granted.network.hosts.length > 0 || granted.agents.invoke) return 'merge'
+  if (granted.shell || granted.computer || granted.forge || granted.network.hosts.length > 0 || granted.agents.invoke) return 'merge'
   if (granted.workspace.write || granted.editor) return 'edit'
   return 'read'
 }

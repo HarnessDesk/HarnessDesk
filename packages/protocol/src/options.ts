@@ -31,6 +31,12 @@ export type OptionCategory =
   | 'other'
   /** What the agent may do without asking — permissions, approvals. */
   | '_permissions'
+  /**
+   * How fast the chosen model is served — a faster lane, usually billed
+   * higher. It belongs to the model, so it is shown beside the model rather
+   * than among the conversation's other settings.
+   */
+  | '_speed'
   | `_${string}`
 
 /**
@@ -73,6 +79,14 @@ export interface OptionChoice {
    * blocks every choice; this blocks one.
    */
   readonly disabled?: string
+  /**
+   * The value of another choice in the same list that this one stands for: an
+   * agent's "default" row, which runs that model and follows the agent's
+   * default when it changes. The interface lists the pair as one row and
+   * chips it "Default". Only an agent's own marker sets it; two rows that
+   * merely read the same are two models and both stay pickable.
+   */
+  readonly aliasOf?: string
 }
 
 interface OptionBase {
@@ -83,6 +97,8 @@ interface OptionBase {
   readonly label: string
   readonly description?: string
   readonly category?: OptionCategory
+  /** Read-only configuration facts supplied by an agent with `optionNotes`. */
+  readonly notes?: readonly string[]
   /** Agent-declared state shown beside the current model, on its label line. */
   readonly modelStatus?: string
   /**
@@ -106,6 +122,14 @@ export interface SelectOption extends OptionBase {
    * returns to actValue. Both controls still write this option's own id.
    */
   readonly collaboration?: { readonly planValue: string; readonly actValue: string }
+  /**
+   * The values of a permission list the adapter vouches for, from the most
+   * careful to the widest. Only these values are ranked; a choice missing
+   * here (a configured profile, a policy whose place is unclear) has none.
+   * A phone may move a session only toward the start of this list, and never
+   * touches a list without one.
+   */
+  readonly carefulOrder?: readonly string[]
 
   readonly type: 'select'
   readonly currentValue: string
@@ -196,7 +220,7 @@ export const optionsIn = (
 ): ConfigOption[] =>
   (options ?? []).filter((option) => normaliseCategory(option.category) === category)
 
-const KNOWN: ReadonlySet<string> = new Set(['mode', 'model', 'thought_level', 'other', '_permissions'])
+const KNOWN: ReadonlySet<string> = new Set(['mode', 'model', 'thought_level', 'other', '_permissions', '_speed'])
 
 export const normaliseCategory = (category: OptionCategory | undefined): OptionCategory =>
   category && KNOWN.has(category) ? category : 'other'
@@ -207,3 +231,65 @@ export const recommendedOptionValues = (options: readonly ConfigOption[]): Recor
   Object.fromEntries(options.flatMap(option => option.recommendedValue !== undefined
     && refuseOptionValue(option, option.recommendedValue) === null
     ? [[option.id, option.recommendedValue]] : []))
+
+/**
+ * HarnessDesk's own answer to an agent that asks before it acts but declares
+ * no permission control of its own.
+ *
+ * Any ACP agent may ask over `session/request_permission`, and some — those
+ * that expose no mode, no approval policy, nothing under `_permissions` — ask
+ * for every command, every edit and every tool call, with no way to say
+ * otherwise up front. The host is the one answering those requests, so the
+ * host can hold the person's standing answer: the adapter declares this
+ * option in the Permissions slot, and with `allow` it answers each request
+ * itself with the agent's allow-once choice. Nothing is remembered agent-side,
+ * a question still goes to the person, and a conversation under a seat's
+ * ceiling, at any level, is never answered for: there `allow` is greyed with
+ * `allowRefused` as its reason. It is an ordinary option, so it persists,
+ * warns and switches exactly as an agent's own permission control does;
+ * `allow` is marked high risk for the same reason "Never ask" is.
+ */
+export const HOST_APPROVALS_OPTION_ID = 'harnessdesk.approvals'
+
+/** `ask` puts each request to the person; `allow` answers it with the agent's allow-once choice. */
+export type HostApprovals = 'ask' | 'allow'
+
+export const hostApprovalsOption = (currentValue: HostApprovals, allowRefused?: string): SelectOption => ({
+  type: 'select',
+  id: HOST_APPROVALS_OPTION_ID,
+  category: '_permissions',
+  label: 'Approvals',
+  description: 'What HarnessDesk does when the agent asks before acting.',
+  recommendedValue: 'ask',
+  carefulOrder: ['ask', 'allow'],
+  currentValue,
+  choices: [
+    { value: 'ask', label: 'Ask me' },
+    {
+      value: 'allow',
+      label: 'Allow without asking',
+      description: 'Allows each request once. Questions still come to you.',
+      risk: 'high',
+      ...(allowRefused ? { disabled: allowRefused } : {}),
+    },
+  ],
+})
+
+/** Why a seat's conversation cannot be set to allow without asking. */
+export const HOST_APPROVALS_CEILING_REFUSAL = 'A seat under a ceiling asks you before each action.'
+
+/**
+ * The app preference that remembers Approvals per project folder: the saved
+ * projects (each a `WorkspaceEntry.path`) whose new conversations start on
+ * Allow without asking. A project not listed starts on Ask me. Removing a
+ * project from the list of projects removes it here too.
+ */
+export const HOST_APPROVALS_FOLDERS_PREFERENCE = 'approvalsAllowFolders'
+
+/**
+ * The same list as an `ApprovalsFoldersSnapshot` (epoch and revision), in the
+ * preferences a window reads when it connects, so a window that reconnects to
+ * a restarted host takes the host's list rather than one it saw before.
+ * Maintained by the host; a window never writes it.
+ */
+export const HOST_APPROVALS_FOLDERS_SNAPSHOT_PREFERENCE = 'approvalsAllowFoldersSnapshot'

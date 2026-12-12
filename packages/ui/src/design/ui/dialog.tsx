@@ -1,12 +1,13 @@
 import { createPortal } from 'react-dom'
 import { Dialog as DialogPrimitive } from '@base-ui/react/dialog'
-import { forwardRef, useState } from 'react'
+import { forwardRef, useCallback, useState } from 'react'
 import type * as React from 'react'
 
 import { CrossIcon } from '@/components/Icons'
 import { DialogFormContext } from '@/lib/dialog-form'
 import { cn } from '@/lib/utils'
 import { modalMotion, scrimMotion } from './motion'
+import { useModalToastLift } from './modal-toast-lift'
 
 /* Vendored from shadcn/ui (dialog). The scrim and z-order are the app's own
  * tokens, and the surface wears the app's floating shadow. Prefer the
@@ -113,6 +114,13 @@ const DialogContent = forwardRef<
   }
 >(({ className, children, showCloseButton = true, portalled = true, overlayClassName, bleed = false, viewportBounded = false, placement = 'center', width = 'default', inset, ...props }, ref) => {
   const [inlineHost, setInlineHost] = useState<HTMLDivElement | null>(null)
+  // A portalled dialog is the window's overlay: the result stack clears its footer.
+  const lift = useModalToastLift()
+  const surfaceRef = useCallback((node: HTMLDivElement | null) => {
+    if (portalled) lift(node)
+    if (typeof ref === 'function') ref(node)
+    else if (ref) ref.current = node
+  }, [lift, portalled, ref])
   const content = (
     <>
     <DialogOverlay className={overlayClassName} />
@@ -121,7 +129,7 @@ const DialogContent = forwardRef<
       placement === 'top' ? 'place-items-start justify-items-center p-6' : 'place-items-center p-4',
     )}>
       <DialogPrimitive.Popup
-        ref={ref}
+        ref={surfaceRef}
         data-slot="dialog-content"
         className={cn(
           modalMotion,

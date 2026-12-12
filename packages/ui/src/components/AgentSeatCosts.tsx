@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { AgentEntry, FlowSeat, InsightOrderPreview, InsightReport } from '@harnessdesk/protocol'
 
+import { workspaceForActions } from '../lib/chats'
 import { commonRowNote, metricWords } from '../lib/insight'
 import { useSnapshot, useStore } from '../state/context'
 import { Button, Chip, Dialog, Note, Row, RowValue, Rows, Section } from '../design'
@@ -10,9 +11,17 @@ const sameSeat = (left: FlowSeat, right: FlowSeat): boolean =>
 
 /** Historical accounting beside, never in place of, manual machine-seat controls. */
 export const AgentSeatCosts = ({ entry }: { readonly entry: AgentEntry }) => {
+  const snapshot = useSnapshot()
+  const workspace = workspaceForActions(snapshot)
+  if (snapshot.workspace?.requiresOpen) return <Section level="heading" title="Historical seat costs"><Note>Reopen the project folder to view historical seat costs.</Note></Section>
+  const root = workspace?.repo?.root ?? workspace?.path
+  const selection = JSON.stringify([root, workspace?.realPath, workspace?.folderIdentity, entry.path, entry.origin, entry.digest])
+  return <SeatHistory key={selection} root={root} entry={entry} />
+}
+
+const SeatHistory = ({ root, entry }: { readonly root: string | undefined; readonly entry: AgentEntry }) => {
   const store = useStore()
   const snapshot = useSnapshot()
-  const root = snapshot.workspace?.repo?.root ?? snapshot.workspace?.path
   const [report, setReport] = useState<InsightReport | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [preview, setPreview] = useState<InsightOrderPreview | null>(null)
@@ -50,7 +59,8 @@ export const AgentSeatCosts = ({ entry }: { readonly entry: AgentEntry }) => {
   const review = async (): Promise<void> => {
     if (!root || !comparable || ordering) return
     setOrdering(true); setOrderProblem(null)
-    try { setPreview(await store.previewInsightOrder({ root, from: Date.now() - 90 * 86_400_000, to: Date.now(), goals: comparable.goals, agent: entry.id, origin: entry.origin, current: candidates, left: { agent: entry.id, origin: entry.origin, briefDigest: comparable.digest, seat: comparable.left }, right: { agent: entry.id, origin: entry.origin, briefDigest: comparable.digest, seat: comparable.right } })) }
+    const to = Date.now()
+    try { setPreview(await store.previewInsightOrder({ root, from: to - 90 * 86_400_000, to, goals: comparable.goals, agent: entry.id, origin: entry.origin, current: entry.definition?.prefer ?? [], left: { agent: entry.id, origin: entry.origin, briefDigest: comparable.digest, seat: comparable.left }, right: { agent: entry.id, origin: entry.origin, briefDigest: comparable.digest, seat: comparable.right } })) }
     catch (error) { setOrderProblem(error instanceof Error ? error.message : 'The local order could not be reviewed.') }
     finally { setOrdering(false) }
   }

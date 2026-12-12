@@ -11,8 +11,9 @@ import { orphanedAtStart } from './lifecycle.js'
  * ACP agents accept MCP servers in `session/new`; this binary is what the
  * adapter hands them. It speaks MCP on stdio and forwards to the host's
  * tool gateway over the state-directory unix socket named in
- * `HD_TOOLS_SOCKET` — filesystem permissions are the auth, so no token
- * rides the environment. Tool results keep their images: a screenshot the
+ * `HD_TOOLS_SOCKET` — filesystem permissions protect the socket. A separate
+ * caller token identifies the conversation for discovery and invocation.
+ * Tool results keep their images: a screenshot the
  * plugin took reaches the model as MCP image content.
  *
  * Zero dependencies on purpose: the whole protocol surface used here is
@@ -190,10 +191,14 @@ const mcpToolIndex = async (): Promise<GatewayTool[]> => {
   }
 }
 
-/** MCP tool names must be unique; namespaces disambiguate only on clashes. */
+// Keep only routing names across refreshes, including aliases of withdrawn tools.
+const toolAliases = new Map<string, string>()
 const toolIndex = async (): Promise<Map<string, GatewayTool>> => {
-  const [{ tools }, mcpTools] = await Promise.all([call<{ tools: GatewayTool[] }>('tools/list'), mcpToolIndex()])
-  return buildToolIndex([...(tools ?? []), ...mcpTools])
+  const [{ tools }, mcpTools] = await Promise.all([
+    call<{ tools: GatewayTool[] }>('tools/list', CALLER ? { caller: CALLER } : {}),
+    mcpToolIndex(),
+  ])
+  return buildToolIndex([...(tools ?? []), ...mcpTools], toolAliases)
 }
 
 const respond = (id: unknown, result: object): void => {
@@ -287,6 +292,7 @@ const handleLine = async (line: string): Promise<void> => {
         const result = await call<GatewayResult>('tools/invoke', {
           namespace: tool.namespace,
           name: tool.name,
+          ...(tool.owner !== undefined ? { owner: tool.owner } : {}),
           args: params?.['arguments'] ?? {},
           ...(CALLER ? { caller: CALLER } : {}),
         })

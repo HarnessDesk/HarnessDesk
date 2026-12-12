@@ -54,6 +54,7 @@ const calls = {
   moveQueued: vi.fn(),
   updateQueued: vi.fn(),
   flushQueue: vi.fn(),
+  sendQueuedNow: vi.fn(),
   clearQueue: vi.fn(),
   notice: vi.fn(),
   addRecoverableDraft: vi.fn(),
@@ -100,9 +101,9 @@ it('keeps queued text but disables Send now in a wrapped conversation', () => {
   expect(send.disabled).toBe(true)
   expect(send.title).toBe('This Team is wrapped')
   expect(container.textContent).toContain('Keep this draft')
-  calls.flushQueue.mockClear()
+  calls.sendQueuedNow.mockClear()
   act(() => send.click())
-  expect(calls.flushQueue).not.toHaveBeenCalled()
+  expect(calls.sendQueuedNow).not.toHaveBeenCalled()
 })
 
 const rows = (): HTMLLIElement[] => [...container.querySelectorAll('li')]
@@ -154,12 +155,10 @@ describe('MessageQueue', () => {
     ])
   })
 
-  it('says when each one goes, and that none of them go while the queue is held', () => {
+  it('leaves the order to the numbers, and says when none of them will go', () => {
     mount(waiting('first', 'second', 'third'))
-    expect(rows()[0]?.textContent).toContain('next')
-    expect(rows()[1]?.textContent).toContain('then')
-    // Beyond the second the position number already carries the order.
-    expect(rows()[2]?.textContent).not.toContain('then')
+    // The position number already carries the order; no word repeats it.
+    expect(rows().map((row) => row.textContent)).not.toContainEqual(expect.stringMatching(/next|then/))
 
     mount({ ...waiting('first', 'second'), status: 'paused', reason: 'The turn failed.' })
     expect(rows().map((row) => row.textContent)).toEqual([
@@ -491,7 +490,21 @@ describe('MessageQueue', () => {
     expect(container.textContent).toContain('You have hit your usage limit.')
     expect(container.textContent).toContain('1 message waiting')
     click(button('Send now'))
-    expect(calls.flushQueue).toHaveBeenCalledWith(KEY)
+    expect(calls.sendQueuedNow).toHaveBeenCalledWith('q0', KEY)
+  })
+
+  /** Every waiting row can go now; its hover says what that does to the running turn. */
+  it('each row sends itself now, and says how', () => {
+    mount(waiting('one', 'two'))
+    const sends = [...container.querySelectorAll<HTMLButtonElement>('button')].filter(one => one.textContent === 'Send now')
+    expect(sends).toHaveLength(2)
+    // Mid-turn, on an agent that cannot take a message into a running turn.
+    expect(sends[1]!.title).toBe('Stop the running turn and send this message')
+    click(sends[1]!)
+    expect(calls.sendQueuedNow).toHaveBeenCalledWith('q1', KEY)
+
+    mount(waiting('one'), KEY, { sessions: new Map([[KEY, { ...session('s1'), status: { type: 'idle' } }]]) })
+    expect(button('Send now').title).toBe('Send this message now')
   })
 
   /**

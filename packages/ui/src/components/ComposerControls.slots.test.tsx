@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { runtimeId, sessionId, sessionKey, type ConfigOption, type RuntimeInfo, type Session } from '@harnessdesk/protocol'
 
 import { PaneProvider, StoreProvider } from '../state/context'
+import { ShellProvider } from '../panels/views'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
 import { ComposerTrack } from '../design'
 import { AgentControl, ModeControl, ModelControl, MoreControl, PermissionControl, PlaceControl } from './ComposerControls'
@@ -54,8 +55,8 @@ const snapshot = (workspace = true): AppSnapshot => ({
   sessions: new Map([[sessionKey(agent.id, liveSession.id), liveSession]]),
 })
 
-const draw = (isLive = false): void => {
-  const state = snapshot()
+const draw = (isLive = false, extra: Partial<AppSnapshot> = {}): void => {
+  const state = { ...snapshot(), ...extra }
   const store = {
     subscribe: () => () => {},
     refreshWorkspaceGit: vi.fn(async () => {}),
@@ -90,18 +91,57 @@ it('keeps moot controls greyed with their reason and omits empty Extension and M
   draw()
 
   for (const reason of [
-    'Only one runtime is available',
-    'This runtime has no permission setting',
-    'This runtime has no model setting',
+    'The runtime has not reported its settings yet',
   ]) {
     const control = container.querySelector<HTMLButtonElement>(`button[title="${reason}"]`)
     expect(control, reason).not.toBeNull()
     expect(control?.getAttribute('aria-disabled'), reason).toBe('true')
     expect(control?.disabled, reason).toBe(false)
   }
+  // Nothing reported yet is not the same as nothing there. The model is the
+  // exception: a new conversation's model control waits in the open (below).
+  expect(container.querySelectorAll('button[title="The runtime has not reported its settings yet"]')).toHaveLength(1)
+  const model = container.querySelector<HTMLButtonElement>('[data-composer-track="model"] button')
+  expect(model?.getAttribute('aria-disabled')).not.toBe('true')
+  expect(model?.title).toBe('Model and reasoning — Agent One is starting. Its models appear here when it is ready.')
+  expect(container.querySelector('[title="This runtime has no permission setting"]')).toBeNull()
   expect(container.querySelector('[data-composer-track="extension"] button')).toBeNull()
   expect(container.querySelector('[data-composer-track="more"] button')).toBeNull()
   expect(container.querySelector('button[aria-label="Usage"][data-info-source="context"]')).not.toBeNull()
+})
+
+it('offers a way to add a runtime when only one is set up, instead of a dead end', async () => {
+  const openRuntimes = vi.fn()
+  const state = snapshot()
+  const store = { subscribe: () => () => {}, getSnapshot: () => state } as unknown as AppStore
+  act(() => root.render(
+    <StoreProvider store={store}>
+      <ShellProvider actions={{ chooseProject: () => {}, signIn: () => {}, openUsage: () => {}, openRuntimes, openAgents: () => {}, reviewImports: () => {} }}>
+        <AgentControl />
+      </ShellProvider>
+    </StoreProvider>,
+  ))
+  const trigger = container.querySelector<HTMLButtonElement>('button[title$=" — Which runtime starts this conversation"]')
+  expect(trigger).not.toBeNull()
+  expect(trigger?.getAttribute('aria-disabled')).not.toBe('true')
+  expect(trigger?.textContent).toContain('Agent One')
+  await act(async () => { trigger?.click() })
+  const add = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((row) => row.textContent?.includes('Add a runtime…'))
+  expect(add).toBeDefined()
+  await act(async () => { add?.click() })
+  expect(openRuntimes).toHaveBeenCalledTimes(1)
+})
+
+it.each([false, true])('says a runtime has no permission or model setting only once it has reported its controls (live: %s)', (isLive) => {
+  const key = sessionKey(agent.id, liveSession.id)
+  const state: AppSnapshot = { ...snapshot(), draftOptions: [], sessions: new Map([[key, { ...liveSession, options: [] }]]) }
+  const store = { subscribe: () => () => {}, getSnapshot: () => state } as unknown as AppStore
+  const controls = <><PermissionControl /><ModelControl /></>
+  act(() => root.render(<StoreProvider store={store}>
+    {isLive ? <PaneProvider scope={{ paneId: 'slots', view: { kind: 'conversation', session: key }, sessionKey: key }}>{controls}</PaneProvider> : controls}
+  </StoreProvider>))
+  expect(container.querySelector('button[title="This runtime has no permission setting"]')).not.toBeNull()
+  expect(container.querySelector('button[title="This runtime has no model setting"]')).not.toBeNull()
 })
 
 const permissionMode: ConfigOption = {
@@ -136,7 +176,7 @@ it('keeps a separate permission option alongside a permission mode', () => {
   const state = { ...snapshot(), draftOptions: [permission, permissionMode] }
   const store = { subscribe: () => () => {}, getSnapshot: () => state } as unknown as AppStore
   act(() => root.render(<StoreProvider store={store}><PermissionControl /></StoreProvider>))
-  expect(container.querySelector('[title="Permissions — what the runtime may do"]')?.textContent).toContain('Ask first')
+  expect(container.querySelector('[title^="Permissions: Ask first"]')?.textContent).toContain('Ask first')
 })
 
 it('shows a single declared mode as a fact instead of opening a one-choice menu', () => {
@@ -167,7 +207,7 @@ it('keeps the ordinary Profile choice explanation in its title', () => {
   expect(none.getAttribute('title')).toBe('Use the ordinary configuration unchanged.')
 })
 
-it('keeps visible Permissions hints only on Full access and Never ask', () => {
+it('shows every Permissions description under its level and on hover, the risky ones too', () => {
   const permissions = {
     id: 'permissions', label: 'Permissions', category: '_permissions', type: 'select', currentValue: 'workspace',
     choices: [
@@ -180,20 +220,56 @@ it('keeps visible Permissions hints only on Full access and Never ask', () => {
   const state = { ...snapshot(), draftOptions: [permissions] }
   const store = { subscribe: () => () => {}, getSnapshot: () => state } as unknown as AppStore
   act(() => root.render(<StoreProvider store={store}><PermissionControl /></StoreProvider>))
-  act(() => container.querySelector<HTMLButtonElement>('[title="Permissions — what the runtime may do"]')!.click())
+  // The chip says on hover what the chosen mode does, before its menu is opened.
+  const chip = container.querySelector<HTMLButtonElement>('[title^="Permissions: Workspace — Can work in this project."]')!
+  expect(chip).not.toBeNull()
+  // A pick before the first message is the agent's default from then on.
+  expect(chip.title.split('\n')[1]).toBe('New conversations with this agent start on this choice. Settings › New conversations sets it too.')
+  act(() => chip.click())
   const menu = document.querySelector<HTMLElement>('[role="menu"]')!
   expect(menu.closest('[data-popup-kind]')?.getAttribute('data-menu-icons')).toBe('none')
   expect(menu.querySelector('[data-menu-icon]')).toBeNull()
   const item = (label: string) => [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
     .find(one => one.querySelector('[data-menu-label]')?.textContent?.trim() === label)!
-  for (const label of ['Workspace', 'Read only']) {
-    expect(item(label).querySelector('[data-menu-hint]')).toBeNull()
-    expect(item(label).title).toBeDefined()
+  // Blind test round 18: what each level lets through is a consequence its name cannot carry (rule 9).
+  for (const [label, line] of [['Workspace', 'Can work in this project.'], ['Full access', 'Can make changes anywhere.'],
+    ['Never ask', 'Runs without another question.'], ['Read only', 'Can inspect files without changing them.']]) {
+    expect(item(label!).querySelector('[data-menu-hint]')?.textContent).toBe(line)
   }
-  expect(item('Full access').querySelector('[data-menu-hint]')?.textContent).toBe('Can make changes anywhere.')
-  expect(item('Never ask').querySelector('[data-menu-hint]')?.textContent).toBe('Runs without another question.')
+  expect(item('Full access').title).toBe('Can make changes anywhere.')
+  expect(item('Never ask').title).toBe('Runs without another question.')
   expect(item('Workspace').getAttribute('aria-checked')).toBe('true')
   expect(item('Workspace').querySelector('[data-menu-trailing] svg')).not.toBeNull()
+})
+
+it('says on a running conversation’s chip which level the project’s next conversation starts on', () => {
+  const key = sessionKey(agent.id, liveSession.id)
+  const state: AppSnapshot = { ...snapshot(), sessions: new Map([[key, { ...liveSession, options: [permissionMode] }]]) }
+  const store = { subscribe: () => () => {}, getSnapshot: () => state } as unknown as AppStore
+  act(() => root.render(<StoreProvider store={store}>
+    <PaneProvider scope={{ paneId: 'slots', view: { kind: 'conversation', session: key }, sessionKey: key }}><PermissionControl /></PaneProvider>
+  </StoreProvider>))
+  const chip = container.querySelector<HTMLButtonElement>('[data-composer-track="permissions"] button')!
+  expect(chip.getAttribute('aria-label')).toBe('Permissions: Manual')
+  expect(chip.title.split('\n')[1]).toBe('A level no wider than the agent’s default is where this project’s next conversation starts too. Settings › New conversations sets a default for every project.')
+  // The menu opens on whom the setting is for, once, as a note rather than a hint on every row (round 24).
+  act(() => chip.click())
+  const notes = [...document.querySelectorAll('[role="menu"] [data-menu-note]')].map(note => note.textContent)
+  expect(notes[0]).toBe('This chat. New chats in this project start at the same level when it is a careful one.')
+})
+
+it('says in a new chat that its level comes from the project’s last chat', () => {
+  const approvals = { id: 'approvals', label: 'Approvals', category: '_permissions', type: 'select', currentValue: 'on-request',
+    recommendedValue: 'on-request', carefulOrder: ['untrusted', 'on-request', 'never'],
+    choices: [{ value: 'untrusted', label: 'Ask for everything' }, { value: 'on-request', label: 'Agent decides' }] } as unknown as ConfigOption
+  const state = { ...snapshot(), draftOptions: [approvals], draftCarried: { approvals: 'untrusted' } }
+  const store = { subscribe: () => () => {}, getSnapshot: () => state } as unknown as AppStore
+  act(() => root.render(<StoreProvider store={store}><PermissionControl /></StoreProvider>))
+  const chip = container.querySelector<HTMLButtonElement>('[data-composer-track="permissions"] button')!
+  expect(chip.getAttribute('aria-label')).toBe('Permissions: Ask for everything')
+  expect(chip.title.split('\n')[1]).toBe('From your last chat in this project. Settings › New conversations sets a default for every project.')
+  act(() => chip.click())
+  expect(document.querySelector('[role="menu"]')?.textContent).toContain('This chat. From your last chat in this project.')
 })
 
 it('draws Work in for drafts and leaves its track out of a live conversation', () => {
@@ -204,7 +280,7 @@ it('draws Work in for drafts and leaves its track out of a live conversation', (
   expect(container.querySelector('[data-composer-track="work-in"]')).toBeNull()
 })
 
-it('a named permission profile earns its description and selection state in its group', () => {
+it('a named permission profile keeps its description on hover and its selection state in its group', () => {
   const profile: ConfigOption = { id: 'permissions', label: 'Permissions', category: '_permissions', type: 'select', currentValue: 'ci',
     choices: [{ value: ':workspace', label: 'Workspace write' }, { value: 'ci', label: 'ci', group: 'Profiles', description: 'Checks files using the project configuration.' }] }
   const state = { ...snapshot(), draftOptions: [profile] }
@@ -212,6 +288,126 @@ it('a named permission profile earns its description and selection state in its 
   act(() => root.render(<StoreProvider store={store}><PermissionControl /></StoreProvider>))
   act(() => container.querySelector<HTMLButtonElement>('button')!.click())
   const row = document.querySelector('[role="menuitemradio"][aria-checked="true"]')!
-  expect(row.textContent).toContain('Checks files using the project configuration.')
+  expect(row.textContent).not.toContain('Checks files using the project configuration.')
   expect(row.getAttribute('title')).toBe('Checks files using the project configuration.')
+})
+
+it('names no guessed default while a new conversation waits for its agent, and opens on what it is waiting for', async () => {
+  // Round 17: the catalogue's default (read in another folder) showed first,
+  // then the agent's own default for this folder replaced it on its own.
+  const waiting = {
+    health: { state: 'ready' },
+    models: [
+      { id: 'small', displayName: 'Small model', reasoningLevels: [], supportsImages: false },
+      { id: 'large', displayName: 'Large model', reasoningLevels: [], supportsImages: false, isDefault: true },
+    ],
+  } as Partial<AppSnapshot>
+  draw(false, waiting)
+  const model = container.querySelector<HTMLButtonElement>('[data-composer-track="model"] button')!
+  expect(model.textContent).toContain('Model')
+  expect(model.textContent).not.toContain('Large model')
+  expect(model.title).toBe('Model and reasoning — Reading the models Agent One offers…')
+  await act(async () => { model.click() })
+  expect(document.body.textContent).toContain('Reading the models Agent One offers…')
+  expect([...document.querySelectorAll('[role="menuitem"]')].map((row) => row.textContent)).toContain('Manage models…')
+  act(() => root.unmount())
+  root = createRoot(container)
+  // Once the agent says what this folder starts on, that is the one name shown.
+  const loaded: ConfigOption = { id: 'model', label: 'Model', category: 'model', type: 'select', currentValue: 'small',
+    choices: [{ value: 'small', label: 'Small model' }, { value: 'large', label: 'Large model' }] } as unknown as ConfigOption
+  draw(false, { ...waiting, draftOptions: [loaded] })
+  const after = container.querySelector<HTMLButtonElement>('[data-composer-track="model"] button')!
+  expect(after.textContent).toContain('Small model')
+})
+
+// Blind test round 18: reading a folder's list can take seconds, so the catalogue the desk holds is
+// offered meanwhile; a pick goes through the draft setter and names itself, with no default marked.
+it('offers the known models while the folder’s list is read, and a pick does not wait for it', async () => {
+  const setOption = vi.fn(async () => {})
+  const state = { ...snapshot(), health: { state: 'ready' }, hiddenModels: { 'agent-one': ['hidden'] }, models: [
+    { id: 'small', displayName: 'Small model', reasoningLevels: [], supportsImages: false },
+    { id: 'large', displayName: 'Large model', reasoningLevels: [], supportsImages: false, isDefault: true },
+    { id: 'hidden', displayName: 'Hidden model', reasoningLevels: [], supportsImages: false },
+  ] } as AppSnapshot
+  const store = { subscribe: () => () => {}, getSnapshot: () => state, setOption } as unknown as AppStore
+  act(() => root.render(<StoreProvider store={store}><ModelControl /></StoreProvider>))
+  const trigger = container.querySelector<HTMLButtonElement>('[data-composer-track="model"] button')!
+  await act(async () => { trigger.click() })
+  const rows = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+  expect(rows.map((row) => row.textContent)).toEqual(['Small model', 'Large model', 'Manage models…'])
+  expect(document.body.textContent).not.toContain('Default')
+  await act(async () => { rows[0]!.click() })
+  expect(setOption).toHaveBeenCalledWith('model', 'small')
+  expect(container.querySelector('[data-composer-track="model"] button')!.textContent).toContain('Small model')
+})
+
+it('forgets an early pick when the folder changes, so another folder starts with nothing picked', async () => {
+  const models = [
+    { id: 'small', displayName: 'Small model', reasoningLevels: [], supportsImages: false },
+    { id: 'large', displayName: 'Large model', reasoningLevels: [], supportsImages: false },
+  ]
+  let state = { ...snapshot(), health: { state: 'ready' }, workspace: { path: '/work/one' }, models } as unknown as AppSnapshot
+  const listeners = new Set<() => void>()
+  const store = { subscribe: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener) }, getSnapshot: () => state, setOption: vi.fn(async () => {}) } as unknown as AppStore
+  act(() => root.render(<StoreProvider store={store}><ModelControl /></StoreProvider>))
+  const trigger = () => container.querySelector<HTMLButtonElement>('[data-composer-track="model"] button')!
+  await act(async () => { trigger().click() })
+  await act(async () => { [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')][0]!.click() })
+  expect(trigger().textContent).toContain('Small model')
+  state = { ...state, workspace: { path: '/work/two' } } as unknown as AppSnapshot
+  act(() => { for (const listener of listeners) listener() })
+  expect(trigger().textContent).not.toContain('Small model')
+  await act(async () => { trigger().click() })
+  expect([...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].map((row) => row.textContent)).toEqual(['Small model', 'Large model', 'Manage models…'])
+})
+
+// Blind test round 26: the waiting menu listed "Opus 5.5" twice, then the
+// folder's list arrived and re-laid the open menu out under the pointer, so a
+// click meant for one model picked another.
+it('keeps an open waiting menu as it is when the list arrives, and lists each name once', async () => {
+  const setOption = vi.fn(async () => {})
+  const models = [
+    { id: 'default', displayName: 'Large model', reasoningLevels: [], supportsImages: false, isDefault: true },
+    { id: 'large', displayName: 'Large model', reasoningLevels: [], supportsImages: false },
+    { id: 'small', displayName: 'Small model', reasoningLevels: [], supportsImages: false },
+  ]
+  let state = { ...snapshot(), health: { state: 'ready' }, models } as unknown as AppSnapshot
+  const listeners = new Set<() => void>()
+  const store = { subscribe: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener) }, getSnapshot: () => state, setOption } as unknown as AppStore
+  act(() => root.render(<StoreProvider store={store}><ModelControl /></StoreProvider>))
+  const trigger = () => container.querySelector<HTMLButtonElement>('[data-composer-track="model"] button')!
+  const rows = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemradio"]')].map((row) => row.textContent)
+  await act(async () => { trigger().click() })
+  const waiting = rows()
+  expect(waiting).toEqual(['Large model', 'Small model', 'Manage models…'])
+
+  const loaded = { id: 'model', label: 'Model', category: 'model', type: 'select', currentValue: 'large',
+    choices: [{ value: 'small', label: 'Small model' }, { value: 'large', label: 'Large model' }] } as unknown as ConfigOption
+  state = { ...state, draftOptions: [loaded] } as unknown as AppSnapshot
+  act(() => { for (const listener of listeners) listener() })
+  expect(rows()).toEqual(waiting)
+  await act(async () => { [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')][1]!.click() })
+  expect(setOption).toHaveBeenCalledWith('model', 'small')
+
+  // Closed, it opens next time on the folder's own list.
+  await act(async () => { trigger().click() })
+  expect(document.body.textContent).not.toContain('Reading the models')
+  expect(rows()).toContain('Small model')
+})
+
+it('names a saved pick over the default while waiting', () => {
+  draw(false, {
+    health: { state: 'ready' },
+    draftValues: { model: 'small' },
+    models: [
+      { id: 'small', displayName: 'Small model', reasoningLevels: [], supportsImages: false },
+      { id: 'large', displayName: 'Large model', reasoningLevels: [], supportsImages: false, isDefault: true },
+    ],
+  } as Partial<AppSnapshot>)
+  expect(container.querySelector('[data-composer-track="model"] button')?.textContent).toContain('Small model')
+})
+
+it('keeps the model control refused while its agent cannot start', () => {
+  draw(false, { health: { state: 'unavailable', reason: 'notInstalled', message: 'Not installed.' } } as Partial<AppSnapshot>)
+  expect(container.querySelectorAll('button[title="The runtime has not reported its settings yet"]')).toHaveLength(2)
 })

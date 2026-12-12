@@ -1057,7 +1057,7 @@ const EntryDetail = ({
                           : `Read by ${copy.readBy
                               .map((id) => columns.find((one) => one.id === id)?.label ?? id)
                               .join(', ')}.`}
-                      {copy.readOnly && ' Shipped by the runtime.'}
+                      {copy.readOnly && ' Read-only in the library.'}
                     </Text>
                     {entry.kind === 'mcp' && !copy.hollow && <McpConnectionTest name={entry.name} path={copy.path} cwd={cwd} readBy={copy.readBy} home={home} />}
                     </>} />

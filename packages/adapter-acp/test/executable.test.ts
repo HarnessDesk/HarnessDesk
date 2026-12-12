@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { resolveExecutable, versionAtLeast, versionIn } from '../src/executable.js'
+import { executableEnvironment, resolveExecutable, versionAtLeast, versionIn } from '../src/executable.js'
 
 /**
  * Finding the agent CLI a bridge should drive. The lookups are injected: the
@@ -111,4 +111,14 @@ test('with no lookup given, a CLI on PATH is found by walking PATH (#129)', { sk
   })
   const found = await resolveExecutable({ command: 'hd-fake-cli', env: 'HD_FAKE_CLI_EXECUTABLE' }, { versionOf: async () => '1.2.3' })
   assert.deepEqual(found, { path: cli, version: '1.2.3' })
+})
+
+test('a bridge is told the CLI path, and the version when it asks for one', () => {
+  const spec = { command: 'agent', env: 'AGENT_EXECUTABLE' }
+  const resolved = { path: '/opt/agent', version: '2.1.332' }
+  assert.deepEqual(executableEnvironment(spec, resolved), { AGENT_EXECUTABLE: '/opt/agent' })
+  const versioned = { ...spec, versionEnv: 'AGENT_VERSION' }
+  assert.deepEqual(executableEnvironment(versioned, resolved), { AGENT_EXECUTABLE: '/opt/agent', AGENT_VERSION: '2.1.332' })
+  assert.deepEqual(executableEnvironment(versioned, { path: '/opt/agent', version: null }), { AGENT_EXECUTABLE: '/opt/agent', AGENT_VERSION: '' }, 'an unread version is cleared, never left from an earlier start')
+  assert.deepEqual(executableEnvironment(versioned, null), { AGENT_VERSION: '' })
 })

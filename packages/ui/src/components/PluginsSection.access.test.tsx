@@ -225,5 +225,5 @@ it('names the read-only Access band as a page heading',()=>{
  mount([plugin('reader','Reader',{})])
  open('Reader')
  const heading=container.querySelector('[aria-label="Access"] h2')!
- expect(heading.className).toContain('text-(length:--hd-text-lg)')
+ expect(heading.className).toContain('text-(length:--hd-section-title-size)')
 })

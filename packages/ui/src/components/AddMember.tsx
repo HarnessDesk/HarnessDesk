@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import type { AgentEntry, SeatPlan } from '@harnessdesk/protocol'
 
 import { ActionError, Button, ChoiceList, Dialog, FormStack, Note, Text } from '../design'
-import { agentName, firstReason, inForce, markFor, seatTaken } from '../lib/agents'
+import { agentName, firstReason, inForce, markFor, matchesAgentDefinition, seatTaken } from '../lib/agents'
 import { isRecord, RECORD_REASON } from '../lib/team-record'
 import { useSnapshot, useStore } from '../state/context'
 import { RuntimeMark } from './BrandIcons'
@@ -11,15 +11,15 @@ import { AgentIcon } from './Icons'
 import styles from './AddMember.module.css'
 
 /** Goal membership has one door: seat an Agent and persist its Seat before its order. */
-export const AddMember = ({
-  room,
-  root,
-  onClose,
-}: {
+type AddMemberProps = {
   readonly room: string
   readonly root: string
   readonly onClose: () => void
-}) => {
+}
+
+export const AddMember = (props: AddMemberProps) => <MemberPicker key={JSON.stringify([props.room, props.root])} {...props} />
+
+const MemberPicker = ({ room, root, onClose }: AddMemberProps) => {
   const store = useStore()
   const snapshot = useSnapshot()
   const goal = snapshot.goals.get(room)
@@ -27,46 +27,60 @@ export const AddMember = ({
      Seats it had and takes no new one, and this was opened while it still did (#1317). */
   const record = isRecord(goal)
   const [roster, setRoster] = useState<readonly AgentEntry[] | null>(null)
-  const [plans, setPlans] = useState<ReadonlyMap<string, SeatPlan>>(new Map())
-  const [agentId, setAgentId] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
+  const [plans, setPlans] = useState<ReadonlyMap<string, SeatPlan> | null>(null)
+  const [picked, setPicked] = useState<AgentEntry | null>(null)
+  const [refresh, setRefresh] = useState(0)
+  const [rosterProblem, setRosterProblem] = useState<string | null>(null)
+  const [rosterAtSubmit, setRosterAtSubmit] = useState<readonly AgentEntry[] | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
 
   useEffect(() => {
     let live = true
     store.agentsIn(root).then(
       (list) => { if (live) setRoster(inForce(list)) },
-      () => { if (live) setRoster([]) },
+      error => { if (live) setRosterProblem(error instanceof Error ? error.message : 'Could not read this project’s Agents.') },
     )
     store.plansIn(root).then(
       (list) => { if (live) setPlans(new Map(list.map((plan) => [plan.id, plan]))) },
-      () => undefined,
+      () => { if (live) setPlans(new Map()) },
     )
     return () => { live = false }
-  }, [store, root])
+  }, [store, root, refresh])
 
+  const planFor = (entry: AgentEntry) => {
+    const plan = plans?.get(entry.id)
+    return plan && matchesAgentDefinition(entry, plan.identity) ? plan : undefined
+  }
   const refusal = (entry: AgentEntry): string | null => {
-    const plan = plans.get(entry.id)
+    const plan = planFor(entry)
     return plan && !seatTaken(plan) ? firstReason(plan) : null
   }
   const selectable = (entry: AgentEntry): boolean => refusal(entry) === null
-  const choice =
-    (agentId && roster?.some((one) => one.id === agentId) ? agentId : null) ??
-    roster?.find((one) => selectable(one) && seatTaken(plans.get(one.id)) !== null)?.id ??
-    roster?.find(selectable)?.id ??
-    null
-
+  const busy = rosterAtSubmit !== null
+  const displayedRoster = rosterAtSubmit ?? roster
+  const selected = picked
+    ? displayedRoster?.find(entry => entry.id === picked.id && matchesAgentDefinition(entry, picked))
+    : displayedRoster?.find(entry => selectable(entry) && seatTaken(planFor(entry)) !== null) ?? displayedRoster?.find(selectable)
+  const refreshRoster = () => {
+    setRosterProblem(null)
+    setRoster(null)
+    setPlans(null)
+    setRefresh(value => value + 1)
+  }
   const seat = async (): Promise<void> => {
-    if (!goal || !choice || busy || record) return
-    setBusy(true)
+    if (!goal || !roster || !selected?.digest || busy || record) return
+    // A late plan can offer a different default, or a new roster can reuse the submitted ID.
+    setPicked(selected)
+    setRosterAtSubmit(roster)
     setProblem(null)
     try {
-      await store.seatGoal({ goal: room, agent: choice })
+      await store.seatGoal({ goal: room, agent: selected.id, expected: { path: selected.path, origin: selected.origin, digest: selected.digest } })
       onClose()
     } catch (error) {
       setProblem(error instanceof Error ? error.message : 'The Goal would not seat that Agent.')
+      refreshRoster()
     } finally {
-      setBusy(false)
+      setRosterAtSubmit(null)
     }
   }
 
@@ -77,7 +91,7 @@ export const AddMember = ({
       onClose={onClose}
       footer={(
         <>
-          <Button variant="default" disabled={busy || !goal || record || !choice} title={record ? RECORD_REASON : undefined} onClick={() => void seat()}>
+          <Button variant="default" disabled={busy || !goal || record || !selected?.digest} title={record ? RECORD_REASON : undefined} onClick={() => void seat()}>
             {busy ? 'Seating…' : 'Seat Agent'}
           </Button>
           <Button variant="secondary" disabled={busy} onClick={onClose}>Cancel</Button>
@@ -89,13 +103,20 @@ export const AddMember = ({
         {record ? <Note>{RECORD_REASON}</Note> : null}
         <div className={styles.field}>
           <Text role="row">Its Agents, and the seat each would take here</Text>
-          {roster === null ? <Text role="muted">Reading this project’s Agents…</Text> : (
+          {!busy && rosterProblem !== null ? <div>
+            <ActionError>{rosterProblem}</ActionError>
+            <Button variant="ghost" size="sm" onClick={refreshRoster}>Refresh Agents</Button>
+          </div> : displayedRoster === null ? <Text role="muted">Reading this project’s Agents…</Text> : (
             <ChoiceList
               label="Its Agents, and the seat each would take here"
-              value={choice}
-              onChange={setAgentId}
-              options={roster.map((entry) => {
-                const plan = plans.get(entry.id)
+              value={selected?.id ?? null}
+              disabled={busy || record}
+              onChange={id => {
+                setPicked(displayedRoster.find(entry => entry.id === id) ?? null)
+                setProblem(null)
+              }}
+              options={displayedRoster.map((entry) => {
+                const plan = planFor(entry)
                 const taken = seatTaken(plan)
                 const reason = refusal(entry)
                 const name = agentName(entry)
@@ -106,7 +127,7 @@ export const AddMember = ({
                     ...(reason ? { description: <Text role="meta" tone="warning">{`Can't seat here · ${reason}`}</Text> } : {}),
                     refused: Boolean(reason),
                     icon: taken ? <RuntimeMark runtime={markFor(taken, snapshot.runtimes)} size={14} /> : <AgentIcon size={14} />,
-                    trailing: taken ? <Text role="meta">{taken.label}</Text> : reason ? undefined : <Text role="meta">Checking…</Text>,
+                    trailing: taken ? <Text role="meta">{taken.label}</Text> : reason ? undefined : <Text role="meta">{plans === null ? 'Checking…' : 'Seat unconfirmed'}</Text>,
                   }
                 )
               })}

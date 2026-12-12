@@ -114,6 +114,15 @@ test('assistant phase distinguishes commentary from the final answer', () => {
   assert.equal(final.type === 'assistantMessage' && final.phase, 'final')
 })
 
+for (const { name, item, expected } of fixtures.moderationCases) {
+  test(`assistant moderation: ${name}`, () => {
+    const mapped = map(item)
+    assert.ok(mapped.type === 'assistantMessage')
+    assert.equal(mapped.id, item.id)
+    assert.equal(mapped.text, expected)
+  })
+}
+
 test('a partial answer is shown as prose but never marked final', () => {
   const partial = map({ ...fixtures.agentFinal, phase: 'partial_answer' } as Parameters<typeof mapItem>[0])
   assert.equal(partial.type, 'assistantMessage')
@@ -323,6 +332,8 @@ test('what the desk sends Codex for a plugin tool reads back as what the tool re
      a shape Codex can't send, which is how #205 went unseen. */
   const back = (result: Parameters<typeof toCodexToolResponse>[0]) => {
     const response = toCodexToolResponse(result)
+    assert.ok('contentItems' in response)
+    if (result.ok) assert.deepEqual(toCodexToolResponse(result, 'structuredContent'), response)
     return map({ ...dynamic, status: response.success ? 'completed' : 'failed', contentItems: response.contentItems, success: response.success })
   }
   const ok = back({ ok: true, content: [{ type: 'text', text: 'Opened: Quarterly report' }, { type: 'image', url: 'data:image/png;base64,iVBORw0KGgo=' }] })

@@ -1,0 +1,114 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+
+import { EventEmitter } from 'node:events'
+
+import { attachQuitConfirmation, quitChosen, quitPrompt, shouldConfirmQuit } from './quit-confirm.mjs'
+import { attachQuitSignals } from './quit-signals.mjs'
+
+test('a quit over running work asks, and over none does not', () => {
+  assert.equal(shouldConfirmQuit({ working: 2 }), true)
+  assert.equal(shouldConfirmQuit({ working: 0 }), false)
+  assert.equal(shouldConfirmQuit({ working: Number.NaN }), false)
+})
+
+test('an answered question, a signal and the automation switch quit without asking', () => {
+  assert.equal(shouldConfirmQuit({ working: 3, answered: true }), false)
+  assert.equal(shouldConfirmQuit({ working: 3, fromSignal: true }), false)
+  assert.equal(shouldConfirmQuit({ working: 3, installing: true }), false)
+  assert.equal(shouldConfirmQuit({ working: 3, env: { HARNESSDESK_QUIT_WITHOUT_ASKING: '1' } }), false)
+  assert.equal(shouldConfirmQuit({ working: 3, env: { HARNESSDESK_QUIT_WITHOUT_ASKING: '0' } }), true)
+  assert.equal(shouldConfirmQuit({ working: 3, env: {} }), true)
+})
+
+test('the prompt counts the conversations, says quitting stops them, and defaults to staying', () => {
+  assert.match(quitPrompt(1).message, /^A conversation is still working/)
+  assert.match(quitPrompt(4).message, /^4 conversations are still working/)
+  assert.match(quitPrompt(2).detail, /Quitting stops them/)
+  assert.deepEqual(quitPrompt(2).buttons, ['Quit', 'Cancel'])
+  assert.equal(quitPrompt(2).defaultId, 1)
+  assert.equal(quitChosen(0), true)
+  assert.equal(quitChosen(1), false)
+})
+
+/** The handlers in main.mjs's order: the question, then disposal, then the signals. */
+const wire = ({ working = 2, answer = () => Promise.resolve(0), installing = () => false } = {}) => {
+  const app = new EventEmitter(), signals = new EventEmitter()
+  const log = { quits: 0, prompts: 0, disposals: 0 }
+  let busy = working
+  const confirmation = attachQuitConfirmation(app, {
+    working: () => busy, env: {}, installing,
+    ask: (prompt) => { log.prompts += 1; return answer(prompt) },
+  })
+  // Disposal, as main.mjs has it: stands down while the question is open,
+  // otherwise takes the quit over with preventDefault and finishes later.
+  let disposing = null
+  app.on('before-quit', (event) => {
+    if (event.defaultPrevented) return
+    if (disposing === 'done') return
+    event.preventDefault()
+    if (disposing) return
+    log.disposals += 1
+    busy = 0
+    disposing = new Promise((resolve) => setTimeout(resolve, 5)).then(() => { disposing = 'done'; app.quit() })
+  })
+  attachQuitSignals(app, signals, { onSignal: () => confirmation.signalled(), held: () => confirmation.asking() })
+  app.quit = () => { log.quits += 1; const event = { defaultPrevented: false, preventDefault() { this.defaultPrevented = true } }; app.emit('before-quit', event); return event }
+  return { app, signals, log, confirmation, settled: () => new Promise((resolve) => setTimeout(resolve, 30)) }
+}
+
+test('a signal during disposal does not quit a second time', async () => {
+  const { app, signals, log, settled } = wire({ working: 0 })
+  app.quit()
+  assert.equal(log.disposals, 1)
+  signals.emit('SIGTERM')
+  assert.equal(log.quits, 1, 'the signal waits for the disposal already running')
+  await settled()
+  assert.equal(log.disposals, 1)
+})
+
+test('Cancel leaves no quit under way, so a later signal still quits without asking', async () => {
+  const { app, signals, log, settled } = wire({ answer: () => Promise.resolve(1) })
+  app.quit()
+  await settled()
+  assert.equal(log.prompts, 1)
+  assert.equal(log.disposals, 0, 'disposal stood down while asking and after Cancel')
+  signals.emit('SIGTERM')
+  assert.equal(log.quits, 2)
+  assert.equal(log.prompts, 1, 'a signal never asks')
+  await settled()
+  assert.equal(log.disposals, 1)
+})
+
+test('a signal while the question is open does not wait on it', async () => {
+  let release
+  const { app, signals, log, settled } = wire({ answer: () => new Promise((resolve) => { release = resolve }) })
+  app.quit()
+  signals.emit('SIGTERM')
+  assert.equal(log.quits, 2)
+  release(1)
+  await settled()
+  assert.equal(log.disposals, 1)
+})
+
+test('Quit answers once and goes on to dispose', async () => {
+  const { app, log, settled } = wire()
+  app.quit()
+  await settled()
+  assert.deepEqual([log.prompts, log.disposals], [1, 1])
+})
+
+test('an update install under way quits without asking', async () => {
+  const { app, log, settled } = wire({ installing: () => true })
+  app.quit()
+  await settled()
+  assert.deepEqual([log.prompts, log.disposals], [0, 1])
+})
+
+test('the last window closing quits without asking', async () => {
+  const { app, log, confirmation, settled } = wire()
+  confirmation.skip()
+  app.quit()
+  await settled()
+  assert.deepEqual([log.prompts, log.disposals], [0, 1])
+})

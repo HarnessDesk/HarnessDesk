@@ -3,7 +3,11 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
-import { BOT_REVIEWER_ROUNDS, DESK_POST_MARKER, isReviewThreadId, threadAnswerProblem, type ForgeAssociatedPullRequest, type ForgeReviewThread, type ForgeReviewThreads, type ReviewTargetBinding } from '@harnessdesk/protocol'
+import {
+  BOT_REVIEWER_ROUNDS, DESK_POST_MARKER, assessLandingChecks, hasLandingCITier, isHarnessDeskRepository,
+  isReleaseLanding, isReviewThreadId, requiresFullLandingCI, threadAnswerProblem, type ForgeAssociatedPullRequest,
+  type ForgeReviewThread, type ForgeReviewThreads, type LandingCheckRun, type ReviewTargetBinding,
+} from '@harnessdesk/protocol'
 import { HARDENED_GIT_CONFIG } from '../git-hardening.js'
 import { GitRecord, canonicalRepository, validateRepository, isGitRequester, type GitApproval, type GitRecordEntry, type GitRecordQuery, type GitRequester, type SucceededPushQuery } from './record.js'
 import { GitPins } from './pins.js'
@@ -25,7 +29,7 @@ export interface GitPush extends GitTarget {
   readonly allowRewrite?: boolean
   readonly steeredFrom?: string
 }
-interface GitWrite { readonly beforeWrite?: () => Promise<void>; readonly beforeSpawn?: () => void; readonly reviewedTarget?: ReviewTargetBinding; readonly checkAuthority?: () => Promise<boolean>; readonly repository: string; readonly requester: GitRequester; readonly approval?: GitApproval; readonly steeredFrom?: string; readonly branch?: string; readonly number?: number; readonly sha?: string; readonly previousSha?: string | null; readonly lease?: string | null; readonly thread?: string }
+interface GitWrite { readonly beforeWrite?: () => Promise<void>; readonly beforeSpawn?: () => void; readonly reviewedTarget?: ReviewTargetBinding; readonly checkAuthority?: () => Promise<boolean>; readonly repository: string; readonly requester: GitRequester; readonly approval?: GitApproval; readonly steeredFrom?: string; readonly branch?: string; readonly number?: number; readonly sha?: string; readonly previousSha?: string | null; readonly lease?: string | null; readonly thread?: string; readonly method?: 'squash' | 'merge' | 'rebase' }
 /**
  * The fixed GraphQL documents for review threads. Values travel only as
  * variables (`-f`, `-F` for the validated number); nothing a seat or a
@@ -543,6 +547,43 @@ catch { try { process.stdout.write(execFileSync('gh',['auth','git-credential','g
       refused(branchTarget ?? undefined, branchTarget ? undefined : 'destination branch read')
     }
   }
+  /** The shipped repository's CI proof is required at the shared write boundary. */
+  async #checkLandingCI(target: GitWrite): Promise<void> {
+    const repository = canonicalRepository(target.repository)
+    const read = async () => {
+      const pr = JSON.parse(await this.#gh(repository, ['pr', 'view', String(target.number), '--json', 'number,state,isDraft,isCrossRepository,url,headRefOid,headRefName,baseRefName,baseRefOid'])) as {
+        number?: unknown; state?: unknown; isDraft?: unknown; isCrossRepository?: unknown; url?: unknown; headRefOid?: unknown; headRefName?: unknown; baseRefName?: unknown; baseRefOid?: unknown
+      }
+      if (pr.number !== target.number || pr.state !== 'OPEN' || pr.isDraft !== false ||
+          typeof pr.url !== 'string' || pr.url.toLowerCase() !== `https://github.com/${repository}/pull/${target.number}` ||
+          pr.headRefOid !== target.sha || typeof pr.headRefName !== 'string' || !pr.headRefName || typeof pr.isCrossRepository !== 'boolean' ||
+          typeof pr.baseRefName !== 'string' || !pr.baseRefName || typeof pr.baseRefOid !== 'string' || !pr.baseRefOid) {
+        throw new Error('The open, reviewed pull request target could not be verified.')
+      }
+      if (target.reviewedTarget && (pr.baseRefName !== target.reviewedTarget.baseRef || pr.baseRefOid !== target.reviewedTarget.baseTip)) {
+        throw new Error('The reviewed base changed. Start a fresh review.')
+      }
+      const branch = JSON.parse(await this.#gh(repository, ['api', `repos/${repository}/branches/${encodeURIComponent(pr.baseRefName)}`])) as { name?: unknown; commit?: { sha?: unknown } }
+      if (branch.name !== pr.baseRefName || branch.commit?.sha !== pr.baseRefOid) throw new Error('The pull request base moved. Recheck CI before merging.')
+      return { head: pr.headRefName, base: pr.baseRefName, tip: pr.baseRefOid, isCrossRepository: pr.isCrossRepository }
+    }
+    const targetBefore = await read()
+    if (isReleaseLanding(targetBefore.head, targetBefore.base, targetBefore.isCrossRepository) && target.method !== 'merge') {
+      throw new Error('HarnessDesk release pull requests require a merge commit.')
+    }
+    const raw = await this.#gh(repository, ['api', `repos/${repository}/commits/${target.sha}/check-runs?per_page=100`, '--paginate', '--jq', '.check_runs[]'])
+    const checks = raw.trim().split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line) as LandingCheckRun)
+    const decision = assessLandingChecks(checks, target.sha!)
+    const requireFull = requiresFullLandingCI(targetBefore.head, targetBefore.base)
+    if (!decision.green || !hasLandingCITier(decision, { requireFull })) {
+      throw new Error(`HarnessDesk requires completed ${requireFull ? 'full' : 'scoped or full'} CI proof for the reviewed head from one check suite.`)
+    }
+    const current = await read()
+    if (current.head !== targetBefore.head || current.base !== targetBefore.base || current.tip !== targetBefore.tip ||
+        current.isCrossRepository !== targetBefore.isCrossRepository) {
+      throw new Error('The pull request target changed during CI verification.')
+    }
+  }
   #forgeWrite(op: GitRecordEntry['op'], target: GitWrite, args: readonly string[]): Promise<string> {
     return this.#queue(target.repository, async () => {
       const entry = this.#entry(op, target)
@@ -557,9 +598,12 @@ catch { try { process.stdout.write(execFileSync('gh',['auth','git-credential','g
         }
         try { await target.beforeWrite?.() }
         catch (error) { await this.gitRecord.append({ ...entry, ...this.#failure(error) }); throw error }
-        if (target.reviewedTarget) {
-          try { await this.#checkReviewedTarget(target) }
-          catch (error) { await this.gitRecord.append({ ...entry, outcome: 'refused', reason: error instanceof Error ? error.message : String(error) }); throw error }
+        try {
+          if (target.reviewedTarget) await this.#checkReviewedTarget(target)
+          if (isHarnessDeskRepository(canonicalRepository(target.repository))) await this.#checkLandingCI(target)
+        } catch (error) {
+          await this.gitRecord.append({ ...entry, outcome: 'refused', reason: error instanceof Error ? error.message : String(error) })
+          throw error
         }
       }
       let submitted = false

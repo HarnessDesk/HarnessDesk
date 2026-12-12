@@ -188,6 +188,11 @@ describe('one conversation at a time', () => {
     expect(readView({ kind: 'inspector-nobody-has' })).toEqual({ kind: 'conversation', session: null })
   })
 
+  test('Changes pointed at a folder is still the one Changes, and a reload hands it back to the conversation (#2442)', () => {
+    expect(sameView({ kind: 'changes', root: '/repo/other' }, { kind: 'changes' })).toBe(true)
+    expect(readView({ kind: 'changes', root: '/repo/other' })).toEqual({ kind: 'changes' })
+  })
+
   test('a board or room saved before rooms had names comes back as nothing', () => {
     /* Those views were keyed by folder, and a project holds several rooms —
        so there is no honest way to say which of them the saved pane meant.
@@ -706,3 +711,8 @@ test.each([
    expect(readView({ kind: 'room', room: 'fixture-team', framePage: 'room', chatLayout: 'thread', chatMember: 'codex\u0000member' }))
      .toEqual({ kind: 'room', room: 'fixture-team', framePage: 'room', chatLayout: 'thread', chatMember: 'codex\u0000member' })
  })
+
+test('retains host-shell command text when a terminal view is restored', () => {
+  const view = { kind: 'terminal', terminalId: 'fixture', runtime: 'fixture', cwd: '/project', command: 'pnpm dev && echo ready' }
+  expect(readView(view)).toEqual(view)
+})

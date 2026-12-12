@@ -1,9 +1,13 @@
 import type { TriggerUnconfirmedStop } from './intake.js'
+import type { ConfigOption } from './options.js'
 import type { LeadStage } from './lead-stage.js'
 import type { UsageStandingStatus } from './usage.js'
 
-/** What a paired phone may do. `answer` is the verb that settles a decision for the person. */
-export type PhoneTier = 'read' | 'run' | 'answer'
+/**
+ * What a paired phone may do. `answer` is the verb that settles a decision for the person. `screen` uses this
+ * computer's apps from the phone; it is never a default tier, and the person grants it per phone at the desk.
+ */
+export type PhoneTier = 'read' | 'run' | 'answer' | 'screen'
 
 /** How a phone reaches the desk now: on the same network, or through the account's relay. */
 export type PhoneRoute = 'nearby' | 'account'
@@ -23,6 +27,11 @@ export interface PhoneDeviceView {
   readonly lastSeenAt: number | null
   /** Null while the phone is not connected. */
   readonly route: PhoneRoute | null
+  /**
+   * Whether a notification can reach this phone while its app is closed: the same answer the phone gets from
+   * `phone/alerts/read`, from the account as last heard and the phone's own latest report.
+   */
+  readonly alerts?: PhoneAlerts
 }
 
 /** A phone that showed a valid pairing code and is waiting for the person at the desk. */
@@ -42,9 +51,44 @@ export interface PhoneLinkState {
   readonly relay: PhoneRelayState
   readonly devices: readonly PhoneDeviceView[]
   readonly pending: readonly PhonePendingView[]
+  /**
+   * The latest pairing codes a phone has used, by `PhonePairing.id`, oldest first (at most eight). A code is used the
+   * moment a phone shows it, before "Allow this phone?" is asked, and stays used whatever the answer: it works once.
+   */
+  readonly usedCodes: readonly string[]
+  /**
+   * The latest pairing codes a newer code retired, by `PhonePairing.id`, oldest first (at most eight). Making a code
+   * ends every other live one, which pairs nothing from then on; a phone already asking to be allowed is not affected.
+   */
+  readonly replacedCodes: readonly string[]
+  /**
+   * Recent connection attempts the desk refused, newest first (a few, and none older than `PHONE_REFUSAL_TTL_MS`). They
+   * live in memory only and hold no code, key or address. Empty once a phone pairs.
+   */
+  readonly refusals: readonly PhoneRefusalView[]
+  /** How many more attempts the cap pushed off `refusals` within the same ten minutes. */
+  readonly refusalsMore: number
+}
+
+/** Why the desk turned a phone away. A closed set, so the page can word each one. */
+export type PhoneRefusalReason = 'not-paired' | 'removed' | 'code-expired' | 'code-used' | 'code-unknown' | 'unknown-key' | 'desk-full'
+
+/** `PhoneLinkState.refusalsMore` stops counting here; the page shows it as "999+". */
+export const PHONE_REFUSALS_COUNTED = 999
+/** How long a refusal stays on the list. */
+export const PHONE_REFUSAL_TTL_MS = 10 * 60_000
+
+export interface PhoneRefusalView {
+  readonly reason: PhoneRefusalReason
+  /** Epoch milliseconds of the latest attempt of this kind from this name. */
+  readonly at: number
+  /** The name the phone claimed, cleaned and cut short; null when it gave none. Untrusted text: sanitise before rendering. */
+  readonly name: string | null
 }
 
 export interface PhonePairing {
+  /** Names this code in `PhoneLinkState.usedCodes` and `replacedCodes`. It is not the code's secret and pairs nothing. */
+  readonly id: string
   /** The `harnessdesk://pair?c=…` link the code carries. */
   readonly url: string
   /** Epoch milliseconds. */
@@ -69,6 +113,8 @@ export interface PhoneSessionRow {
   readonly unread?: boolean
   /** This agent moves deleted conversations to the Trash. */
   readonly canDelete: boolean
+  /** False when archiving this native session would split a linked conversation. */
+  readonly canArchive?: false
   /** Opaque and stable: "<agent>:<session>". It carries no path. */
   readonly id: string
   readonly title: string
@@ -133,6 +179,86 @@ export interface PhoneTeamsList {
 }
 
 export type PhoneRange = 'today' | '7d' | '30d'
+
+/**
+ * Why a notification cannot reach this phone while its app is closed. `no-account`: the computer is not signed in to
+ * a HarnessDesk account, and a notification travels only through one. `not-reachable`: it is signed in, with
+ * Reachable from your phone off. `not-linked`: this phone is not signed in to the same account (it said it is signed
+ * out, or said nothing either way). `signed-in-not-linked`: the phone said it is signed in to a HarnessDesk account,
+ * but the account this computer uses does not link it to this computer, which only a pairing code made while the
+ * computer is signed in does (a phone paired on the same network, or signed in to another account). `no-push-key`: the
+ * phone holds no key from this computer to open notifications with. `not-allowed`: the phone said notifications are
+ * not allowed for the app (denied, or never asked). `not-registered`: the phone said they are allowed, but it has not
+ * handed the account service where to deliver them for this link. The last two are only ever what the phone itself
+ * reported (`PhoneAlertsReport`): the account service tells the computer nothing about a phone's registration. A
+ * phone without the read tier is sent no notification either, but it cannot ask: the method is read-tier, so that is
+ * not one of the reasons.
+ */
+export type PhoneAlertsReason = 'no-account' | 'not-reachable' | 'not-linked' | 'signed-in-not-linked' | 'no-push-key' | 'not-allowed' | 'not-registered'
+export const PHONE_ALERTS_REASONS = ['no-account', 'not-reachable', 'not-linked', 'signed-in-not-linked', 'no-push-key', 'not-allowed', 'not-registered'] as const satisfies readonly PhoneAlertsReason[]
+
+/** Whether iOS lets the app notify: allowed (including provisional), denied, or the person was never asked. */
+export type PhoneNotificationsAllowed = 'allowed' | 'denied' | 'notAsked'
+export const PHONE_NOTIFICATIONS_ALLOWED = ['allowed', 'denied', 'notAsked'] as const satisfies readonly PhoneNotificationsAllowed[]
+
+/**
+ * What a phone says of itself when it asks `phone/alerts/read`: whether the app may notify, and whether the account
+ * service took this phone's push registration for the device id it uses with this computer. Both optional: an older
+ * phone says nothing, and the computer then claims nothing about the phone's side. The computer keeps the latest
+ * report per paired phone in memory only, for the same answer in Settings › Mobile.
+ */
+export interface PhoneAlertsReport {
+  readonly notifications?: PhoneNotificationsAllowed
+  readonly registered?: boolean
+  /**
+   * Whether the phone is signed in to a HarnessDesk account at all. Signed out, the account holds no push
+   * registration for it (signing out withdraws it), whatever links remain. Left out by an older phone.
+   */
+  readonly account?: PhoneAccountState
+}
+/** Whether a phone is signed in to a HarnessDesk account, by its own word. */
+export type PhoneAccountState = 'signedIn' | 'signedOut'
+export const PHONE_ACCOUNT_STATES = ['signedIn', 'signedOut'] as const satisfies readonly PhoneAccountState[]
+
+/**
+ * `phone/alerts/read`: whether this computer can alert this phone, and by which way. While the app is open and
+ * connected the phone hears what waits on the person from the desk directly, with or without an account. While the
+ * app is closed only a notification can reach it, and the desk sends one only through the HarnessDesk account, to a
+ * phone that account links to this desk. A phone that promises "hear when something waits on you" reads this first.
+ */
+export interface PhoneAlerts {
+  /**
+   * Whether this computer sends this phone notifications while its app is closed. False with a `reason` when either
+   * side is known to be missing something. True means everything on the computer's side is in place and, unless
+   * `unconfirmed`, the phone said it allows notifications and registered for them.
+   */
+  readonly whileClosed: boolean
+  /** Why not; left out when `whileClosed` is true. */
+  readonly reason?: PhoneAlertsReason
+  /**
+   * True with `whileClosed` when the phone reported nothing about itself (an older phone): the computer sends, but
+   * cannot know whether the phone allows notifications or registered for them, and `said` claims neither.
+   */
+  readonly unconfirmed?: true
+  /** The same in one sentence, for the phone to show as given. */
+  readonly said: string
+}
+export const PHONE_ALERTS_SAID: Readonly<Record<PhoneAlertsReason | 'yes' | 'unconfirmed', string>> = {
+  yes: 'This computer can notify this phone when something waits on you, with the app open or closed.',
+  unconfirmed: 'This computer tells this phone that something waits on you while the app is open. While it is closed, it sends a notification through your account, which arrives only if notifications are allowed for the app on this phone.',
+  'no-account': 'This computer can tell this phone that something waits on you only while the app is open. For notifications while it is closed, sign in to a HarnessDesk account on the computer and on this phone.',
+  'not-reachable': 'This computer can tell this phone that something waits on you only while the app is open. For notifications while it is closed, turn on Reachable from your phone in Settings › Mobile on the computer.',
+  'not-linked': 'This computer can tell this phone that something waits on you only while the app is open. For notifications while it is closed, sign in on this phone with the account the computer uses.',
+  'signed-in-not-linked': 'This computer can tell this phone that something waits on you only while the app is open. For notifications while it is closed, show a new code in Settings › Mobile on the computer and scan it with this phone, signed in to the account the computer uses.',
+  'no-push-key': 'This computer can tell this phone that something waits on you only while the app is open. For notifications while it is closed, remove this phone on the computer and pair it again, which gives it a new notification key.',
+  'not-allowed': 'This computer can tell this phone that something waits on you only while the app is open. For notifications while it is closed, allow notifications for the app on this phone.',
+  'not-registered': 'This computer can tell this phone that something waits on you only while the app is open, because this phone has not registered for notifications with your account yet. Opening the app while it is online tries again.',
+}
+/** The answer for one reason, for none, or for none with a phone that reported nothing about itself. */
+export const phoneAlertsOf = (reason: PhoneAlertsReason | null | 'unconfirmed'): PhoneAlerts =>
+  reason === null ? { whileClosed: true, said: PHONE_ALERTS_SAID.yes }
+    : reason === 'unconfirmed' ? { whileClosed: true, unconfirmed: true, said: PHONE_ALERTS_SAID.unconfirmed }
+    : { whileClosed: false, reason, said: PHONE_ALERTS_SAID[reason] }
 
 export interface PhoneSeatUsage {
   /** The agent's presentation name, with a number when one agent is signed in more than once. Never an account. */
@@ -258,6 +384,8 @@ export interface PhoneWorkItem {
   readonly unread?: boolean
   /** Present for sessions; Teams cannot be deleted here. */
   readonly canDelete?: boolean
+  /** False when archiving this native session would split a linked conversation. */
+  readonly canArchive?: false
   /** A session is "<agent>:<session>", a Team its own id. */
   readonly id: string
   readonly kind: 'session' | 'team'
@@ -295,6 +423,32 @@ export interface PhoneWorkLane {
   readonly left?: number
   /** Epoch milliseconds, so the phone counts down to a time rather than reading a string frozen when it was sent. */
   readonly resetsAt?: number
+  /**
+   * This window refilled since the desk read it (`UsageLane.resetSinceRead`): no `left` goes out, and the phone says it
+   * has reset since rather than Unknown. Only `true` is sent; a phone older than the field shows the lane as Unknown.
+   */
+  readonly resetSinceRead?: true
+  /**
+   * This is the window that decides the agent's standing: the headline's figure and reset are this window's. Only
+   * `true` is sent, on at most one window, and never when a prepaid balance decided instead.
+   */
+  readonly deciding?: true
+  /**
+   * Extra credit on top of the plan (a cap on spend past the plan's own windows), not a window the plan runs on:
+   * empty, it stops nothing while the plan has room. A phone draws it apart from the plan's windows, never as an alarm.
+   */
+  readonly extra?: true
+  /**
+   * The desk's own sentence for under this window, where its figure alone would mislead: extra credit that is empty
+   * while the agent is still ready, or one model used up while the others work (`usageLaneNote`). A phone shows it as
+   * given and writes no explanation of its own. Left out when the figure says it all, and by a desk older than this field.
+   */
+  readonly note?: string
+  /**
+   * This window is used up and is what holds the agent now (`usageLaneBlocks`). Only `true` is sent: a used-up window
+   * without it (one model's, or extra credit while the plan has room) stops nothing.
+   */
+  readonly blocks?: true
 }
 
 export interface PhoneWorkAllowance {
@@ -319,6 +473,18 @@ export interface PhoneWorkAllowance {
    * and the desk never disagree. Left out by a desk older than this field.
    */
   readonly standing?: UsageStandingStatus
+  /**
+   * The name of the window that decides the standing, as its own row says it ("Weekly"): the headline's figure is
+   * this window's, and a phone says so beside it instead of an unnamed "left". Left out when no window decided (a
+   * prepaid balance, nothing read yet), and by a desk older than this field.
+   */
+  readonly window?: string
+  /**
+   * The standing in one sentence that names its window (`usageStandingSaid`): which window limits work now, and
+   * whether it stops it. A phone shows it as given instead of wording a conclusion from the figures. Left out when
+   * no window decided, and by a desk older than this field.
+   */
+  readonly standingSaid?: string
   /** 0–1 left of the window that decides the standing, clamped. */
   readonly left?: number
   /** When the window that decides the standing refills, in epoch milliseconds. */
@@ -359,6 +525,13 @@ export interface PhoneWorkAllowance {
    * Left out when the latest refresh worked, and by a desk older than this field.
    */
   readonly refreshFailed?: true
+  /**
+   * A window of this account has refilled since `readAt` (`UsageReport.stale` is `'reset'`): the desk sends no share
+   * left for it, the standing is `unknown`, and `stale` is set. The phone says when it was last read and that the
+   * window has reset since, never a figure. Left out otherwise, and by a desk older than this field; a phone older than
+   * it shows Unknown with the read date.
+   */
+  readonly resetSinceRead?: true
   /**
    * A tracked agent nothing has read, or an account that answered with nothing to show (no window, balance or billing
    * shape, no other sign-in's figures, no failure): `isSilentUsage(report) || answeredWithNothing(report, now)`, the
@@ -406,6 +579,11 @@ export interface PhoneWorkPeriod {
 
 export interface PhoneWorkUsage {
   readonly spentToday: PhoneMoney
+  /**
+   * What `spentToday` counts, in a sentence for beside the figure: every agent's use on this Mac today, in HarnessDesk
+   * or not, and whether it is a price or a bill. Left out by a desk older than this field.
+   */
+  readonly spentTodaySaid?: string
   /** The desk has no daily allowance; left out. The monthly cap is in `phone/dashboard/read`. */
   readonly dailyCap?: PhoneMoney
   readonly resetsAt?: string
@@ -430,6 +608,7 @@ export interface PhoneWorkCapabilities {
   readonly chooseModel: boolean
   /** More than one agent is listed in `agents`, so a new session can start on another one. */
   readonly chooseAgent: boolean
+  /** A session's permission controls can be changed (`workspace/session/option`), never to a risky choice. */
   readonly choosePermissions: boolean
   readonly attach: boolean
   readonly undo: boolean
@@ -442,6 +621,36 @@ export interface PhoneModelChoice {
   readonly hint: string
   readonly efforts: readonly ('low' | 'medium' | 'high' | 'extra')[]
   readonly fast: boolean
+}
+
+/** One choice of a permission control, in the agent's own words. Never a high-risk one: those are made at the desk. */
+export interface PhonePermissionChoice {
+  readonly value: string
+  readonly name: string
+  readonly hint?: string
+}
+
+/**
+ * One of the default agent's permission controls, as the desk's composer lists it ("Approvals": "Ask for everything",
+ * "Agent decides"…). `value` is what a new session starts on when the phone leaves it alone: the desk's own default,
+ * with a saved high-risk default already dropped, as every phone start drops it.
+ */
+export interface PhonePermissionControl {
+  readonly id: string
+  readonly name: string
+  readonly hint?: string
+  readonly value: string
+  readonly choices: readonly PhonePermissionChoice[]
+}
+
+/**
+ * What a new session on the default agent starts on when the phone picks nothing: the desk's default model, its effort
+ * (in the phone's four steps), and its permission controls. Each is left out when the desk could not read it.
+ */
+export interface PhoneStartDefaults {
+  readonly model?: string
+  readonly effort?: 'low' | 'medium' | 'high' | 'extra'
+  readonly permissions?: readonly PhonePermissionControl[]
 }
 
 /** An agent a new session can start on: its opaque runtime id (the prefix of a work item's id), the adapter's own name, and its own models. */
@@ -470,6 +679,8 @@ export interface PhoneWorkSnapshot {
   readonly models: readonly PhoneModelChoice[]
   /** Agents ready to start a session on this desk, default first, at most 8. */
   readonly agents?: readonly PhoneAgentChoice[]
+  /** What a start on the default agent uses when the phone picks nothing. Left out by a desk that could not read it. */
+  readonly startDefaults?: PhoneStartDefaults
   readonly flows: readonly never[]
   readonly commands: readonly never[]
   readonly capabilities: PhoneWorkCapabilities
@@ -564,7 +775,7 @@ export interface PhoneWorkFileChange {
   readonly hunks: readonly PhoneDiffHunk[]
 }
 
-export type PhoneApprovalState = 'pending' | 'allowed' | 'allowedForSession' | 'denied'
+export type PhoneApprovalState = 'pending' | 'allowed' | 'allowedForSession' | 'denied' | 'answered'
 
 export type PhoneWorkTurn =
   | { readonly type: 'you'; readonly id: string; readonly text: string; readonly attachments: readonly string[]; readonly lead?: { readonly name: string } }
@@ -581,6 +792,12 @@ export type PhoneWorkTurn =
       readonly seconds: number
       readonly summary: string
       readonly steps: readonly PhoneWorkStep[]
+      /**
+       * The turn this fold belongs to is still going, and this is the fold it is adding to: `seconds` is the time so
+       * far, and a reader says "Working for", never "Worked for". Left out once the turn ends, for a fold a reply
+       * already closed, and by a desk older than this field.
+       */
+      readonly running?: true
     }
   | { readonly type: 'changes'; readonly id: string; readonly files: readonly PhoneWorkFileChange[] }
   | {
@@ -591,9 +808,30 @@ export type PhoneWorkTurn =
       readonly command: string
       readonly why: string
       readonly highRisk: boolean
+      /**
+       * Whether the card carries the warning mark. `highRisk` decides what may be allowed with one tap and is true
+       * for anything that is not a known read; the mark is narrower: a command the desk cannot read word for word,
+       * one that deletes, reaches the network, changes permissions or runs what it is handed, a write outside the
+       * project or over a file that holds a secret, typed input, a change of what the agent may do. Never true
+       * where `highRisk` is false. Left out by a desk older than this field: a phone then marks by `highRisk`.
+       */
+      readonly caution?: boolean
       readonly state: PhoneApprovalState
       /** The desk's own words for allowing until the session ends; present only where the approval offers that. */
       readonly sessionGrant?: string
+      /** The desk's words for the refusal when it is not a plain deny ("Cancel turn"); absent for a plain deny. */
+      readonly denyLabel?: string
+      /**
+       * A write's files, before it is allowed: path, whole counts, and the first lines of each (at most 3 files and 8
+       * lines a file). Absent for anything but a file change.
+       */
+      readonly files?: readonly PhoneWorkFileChange[]
+      /**
+       * When the agent asked and, once answered, when the answer was given: epoch milliseconds. Optional and
+       * additive, so an older phone skips them; a desk that did not record a time leaves it out.
+       */
+      readonly requestedAt?: number
+      readonly decidedAt?: number
     }
 
 export interface PhoneWorkThread {
@@ -607,6 +845,29 @@ export interface PhoneWorkThread {
   readonly agent: PhoneAgentLabel
   readonly status: 'done' | 'running' | 'asksYou'
   readonly turns: readonly PhoneWorkTurn[]
+  /**
+   * The session's permission controls as the desk's composer shows them under its Permissions chip, with their current
+   * values; the phone changes one through `workspace/session/option`. Left out when the desk holds no option list for
+   * the session (it was never opened since the desk started), and by a desk older than this field.
+   */
+  readonly permissions?: readonly PhoneSessionPermission[]
+}
+
+/** One choice of a running session's permission control. `risky` choices are shown but only chosen at the desk. */
+export interface PhoneSessionPermissionChoice {
+  readonly value: string
+  readonly name: string
+  readonly description?: string
+  /** Lets the agent do more without asking (full access, never ask, bypass): the desk refuses it from a phone. */
+  readonly risky?: true
+}
+
+/** One permission control of a session: the agent's own words, its current value and every choice it offers. */
+export interface PhoneSessionPermission {
+  readonly id: string
+  readonly name: string
+  readonly value: string
+  readonly choices: readonly PhoneSessionPermissionChoice[]
 }
 
 /**
@@ -730,3 +991,32 @@ export type PhoneLeadSettingsProposal = import('./lead-autonomy.js').LeadSetting
  * the person's stops (and ones the desk did not see) count toward the two; the Lead's own stops do not.
  */
 export type PhoneLeadWorkStop = import('./lead-work.js').LeadWorkStop
+
+/**
+ * The values a phone may set on one of a session's permission controls: only ever as careful as now, or more.
+ *
+ * A control qualifies only when it is a select of the composer's Permissions slot (`_permissions`) whose adapter
+ * ranks its values (`carefulOrder`, most careful first), that is not disabled, asks no confirmation, is not planning
+ * (leaving Plan lets the agent act) and whose current value is ranked. Within it a phone may pick the current value
+ * or one ranked before it that is not disabled and carries no `risk`. Two more refusals keep a narrowing from
+ * widening what runs: none while another Permissions control holds a choice that answers in the person's place
+ * (`risk: 'elevated'`, such as a reviewer agent: asking more would put more to it), and none on any control with a
+ * boolean Permissions switch turned on. Null when the control offers a phone nothing.
+ */
+export const phonePermissionValues = (options: readonly ConfigOption[], option: ConfigOption): readonly string[] | null => {
+  if (option.type !== 'select' || option.category !== '_permissions' || option.disabled || option.confirm || !option.carefulOrder) return null
+  if (option.collaboration && option.currentValue === option.collaboration.planValue) return null
+  const order = option.carefulOrder
+  const at = order.indexOf(option.currentValue)
+  if (at < 0 || !option.choices.some(choice => choice.value === option.currentValue)) return null
+  const answeredElsewhere = options.some(other => other !== option && other.category === '_permissions' && (other.type === 'boolean'
+    ? other.currentValue === true
+    : other.choices.find(choice => choice.value === other.currentValue)?.risk === 'elevated'))
+  if (answeredElsewhere) return null
+  return order.slice(0, at + 1).filter(value => {
+    if (value === option.collaboration?.planValue) return false
+    if (value === option.currentValue) return true
+    const choice = option.choices.find(one => one.value === value)
+    return !!choice && !choice.disabled && !choice.risk
+  })
+}

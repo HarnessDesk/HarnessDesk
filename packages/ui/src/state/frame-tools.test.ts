@@ -144,3 +144,16 @@ test('a page rail stands open until closed, leaves the work rail alone and survi
   expect(pageRailOpen({ ...closed, frameTools: readToolIntents(JSON.parse(JSON.stringify(closed.frameTools))) }, 'lead')).toBe(false)
   expect(pageRailOpen(togglePageRail(closed, 'lead'), 'lead')).toBe(true)
 })
+
+test('Changes opened on a folder re-points the one on screen, and opening it plainly follows the conversation again (#2442)', () => {
+  const own = admitFixedTool(emptyWorkbench(), { kind: 'changes' })!
+  const elsewhere = admitFixedTool(own, { kind: 'changes', root: '/repo/other' })!
+  const changes = dockViews(elsewhere.right).filter(one => one.view.kind === 'changes')
+  // Still one Changes, still open, now on History's repository.
+  expect(changes).toHaveLength(1)
+  expect(changes[0]!.view).toEqual({ kind: 'changes', root: '/repo/other' })
+  expect(changes[0]!.id).toBe(dockViews(own.right).find(one => one.view.kind === 'changes')!.id)
+  expect(elsewhere.right.collapsed).toBe(false)
+  const back = admitFixedTool(elsewhere, { kind: 'changes' })!
+  expect(dockViews(back.right).filter(one => one.view.kind === 'changes').map(one => one.view)).toEqual([{ kind: 'changes' }])
+})

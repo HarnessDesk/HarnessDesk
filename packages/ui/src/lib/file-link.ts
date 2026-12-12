@@ -1,5 +1,35 @@
-/** Only local file references with an explicit, positive line number. */
-export interface FileLink { readonly path: string; readonly line: number }
+/**
+ * A local file reference, with the line it starts at when it names one.
+ *
+ * Agents write file links three ways: `path:12`, `path:12:4` or `path#L12`
+ * for a line, `path:12-20` or `path#L12-L20` for a range, and a bare `path`
+ * for the whole file. Only the first used to count, so a range or a bare
+ * file link was stripped of its href and did nothing when clicked. A range
+ * opens at its first line; a column is dropped, since the editor opens at a
+ * line.
+ */
+export interface FileLink { readonly path: string; readonly line?: number }
+
+const POSITION = /^(.*?)(?::([1-9]\d*)(?::[1-9]\d*)?(?:-[1-9]\d*(?::[1-9]\d*)?)?|#L([1-9]\d*)(?:C[1-9]\d*)?(?:-L?[1-9]\d*(?:C[1-9]\d*)?)?)$/
+/** Single-segment names that are files without an extension: build files and dotfiles. */
+const BARE_NAMES = /^(?:Makefile|GNUmakefile|Dockerfile|Containerfile|BUILD|WORKSPACE|Gemfile|Rakefile|Podfile|Brewfile|Procfile|Justfile|Jenkinsfile|Vagrantfile|CODEOWNERS|README|LICENSE|NOTICE|AGENTS|\.[A-Za-z0-9_][\w.-]*)$/i
+/**
+ * Extensions a bare, line-less, single-segment name must carry to count as a
+ * file. Without a line or a directory, `example.com` and `README.md` look
+ * alike, and a link to a host written without its scheme must not open as a
+ * missing file in the editor. A line (`zoom.us:3`) or a directory
+ * (`docs/zoom.us`) already says it is a path.
+ */
+const FILE_EXTENSIONS = /\.(?:md|mdx|markdown|txt|rst|adoc|json|jsonc|ya?ml|toml|ini|cfg|conf|env|lock|[cm]?[jt]sx?|py|pyi|rb|rs|go|java|kt|kts|swift|m|mm|c|cc|cpp|cxx|h|hh|hpp|cs|fs|php|lua|dart|scala|sh|bash|zsh|fish|ps1|sql|graphql|gql|proto|css|scss|sass|less|html?|vue|svelte|astro|xml|svg|csv|tsv|patch|diff|mod|sum|bazel|bzl|gradle|cmake|nix|hcl|tfvars|plist|xcconfig|gemspec|podspec|cabal)$/i
+/**
+ * Extensions that are also top-level domains: `example.rs`, `example.sh`
+ * and `example.md` are sites as often as files. A host is written in lower
+ * case, so a bare name with one of these counts as a file only when its own
+ * spelling rules a host out — an uppercase letter or an underscore, as in
+ * `README.md` or `run_tests.sh`. `./main.rs` or `main.rs:1` still opens.
+ */
+const DOMAIN_EXTENSIONS = /\.(?:md|rs|py|sh|cc|mm|fish)$/i
+
 export const fileLink = (href: string): FileLink | null => {
   let value: string
   try {
@@ -9,11 +39,19 @@ export const fileLink = (href: string): FileLink | null => {
       value = decodeURIComponent(url.pathname) + decodeURIComponent(url.hash)
     } else value = decodeURIComponent(href)
   } catch { return null }
-  const match = /^(.*?)(?::([1-9]\d*)|#L([1-9]\d*))$/.exec(value)
-  if (!match) return null
-  const path = match[1]!, line = Number(match[2] ?? match[3])
-  if (!Number.isSafeInteger(line) || !path || /[\u0000-\u001f<>\\?#:]/.test(path) || path.startsWith('//') || !(/[/.]/.test(path) || /^(?:Makefile|Dockerfile|Containerfile|GNUmakefile|README|LICENSE|NOTICE|AGENTS)$/i.test(path))) return null
-  return { path, line }
+  const match = POSITION.exec(value)
+  const path = match ? match[1]! : value
+  const line = match ? Number(match[2] ?? match[3]) : undefined
+  if (line !== undefined && !Number.isSafeInteger(line)) return null
+  if (!path || /[\u0000-\u001f<>\\?#:]/.test(path) || path.startsWith('//') || path.endsWith('/')) return null
+  const named = /[/.]/.test(path) || BARE_NAMES.test(path)
+  if (!named) return null
+  // A line-less name with no directory is a file only when its extension says so.
+  if (line === undefined && !path.includes('/') && !BARE_NAMES.test(path)) {
+    if (!FILE_EXTENSIONS.test(path)) return null
+    if (DOMAIN_EXTENSIONS.test(path) && !/[A-Z_]/.test(path)) return null
+  }
+  return line === undefined ? { path } : { path, line }
 }
 /** A relative link follows the owning checkout, never the browser URL. */
 export const filePathInRoot = (path: string, root: string): string | null => {

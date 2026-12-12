@@ -14,8 +14,25 @@ it('projects planning into a valid acting permission summary without changing th
   const slots = optionsBySlot([option])
   expect(summarise(slots.permissions)).toBe('Manual')
   expect(summarise(slots.mode)).toBe('Plan')
+  // Each half is headed by what it is, not by the agent's one word for both.
+  expect(slots.permissions[0]?.label).toBe('Permissions')
+  expect(slots.mode[0]?.label).toBe('Collaboration mode')
   expect(option.currentValue).toBe('planning')
+  expect(option.label).toBe('Mode')
   expect(option.choices).toHaveLength(2)
+})
+
+it('keeps the permission levels\' note with Permissions, and says what Act and Plan mean on their own rows', () => {
+  const note = 'Manual asks before edits and commands that change things.'
+  const option: ConfigOption = { id: 'mode', label: 'Mode', type: 'select', category: '_permissions', currentValue: 'auto',
+    collaboration: { planValue: 'plan', actValue: 'auto' }, notes: [note],
+    choices: [{ value: 'default', label: 'Manual' }, { value: 'auto', label: 'Auto', description: 'A safety check approves routine actions.' }, { value: 'plan', label: 'Plan', description: 'Plans.' }],
+  }
+  const slots = optionsBySlot([option])
+  expect(slots.permissions[0]?.notes).toEqual([note])
+  expect(slots.mode[0]?.notes).toBeUndefined()
+  const modes = slots.mode[0]?.type === 'select' ? slots.mode[0].choices : []
+  expect(modes.map(choice => [choice.label, choice.description])).toEqual([['Act', mapping.ACT_MEANS], ['Plan', mapping.PLAN_MEANS]])
 })
 
 describe('composer option slots', () => {
@@ -109,4 +126,29 @@ it('describes missing options, removed choices and agent-rejected values with th
     { id: 'mode', label: 'Mode', category: 'mode', value: 'plan', valueLabel: 'Plan', reason: 'This setting is no longer offered.' },
     { id: 'effort', label: 'Effort', category: 'thought_level', value: 'high', valueLabel: 'High', reason: 'The runtime returned a different value.' },
   ])
+})
+
+describe('a faster lane', () => {
+  it('rides with the model', () => {
+    expect(slotForCategory('_speed')).toBe('model')
+  })
+
+  it('stays in More when there is no model to sit beside', () => {
+    const lane = { id: 'fast', type: 'boolean', label: 'Fast', category: '_speed', currentValue: false } as ConfigOption
+    expect(optionsBySlot([lane]).more).toEqual([lane])
+    expect(optionsBySlot([lane]).model).toEqual([])
+    const model = { id: 'model', type: 'select', label: 'Model', category: 'model', currentValue: 'a', choices: [{ value: 'a', label: 'A' }] } as ConfigOption
+    expect(optionsBySlot([model, lane]).model).toEqual([model, lane])
+  })
+
+  it.each([
+    [{ type: 'boolean', label: 'Fast', currentValue: true }, 'Fast'],
+    [{ type: 'boolean', label: 'Fast', currentValue: false }, null],
+    [{ type: 'select', label: 'Speed', currentValue: 'std', choices: [{ value: 'std', label: 'Standard' }, { value: 'p', label: 'Priority' }] }, null],
+    [{ type: 'select', label: 'Speed', currentValue: 'p', choices: [{ value: 'std', label: 'Standard' }, { value: 'p', label: 'Priority' }] }, 'Priority'],
+    [{ type: 'select', label: 'Fast mode', currentValue: 'on', choices: [{ value: 'on', label: 'On' }, { value: 'off', label: 'Off' }] }, 'Fast mode'],
+    [{ type: 'select', label: 'Fast mode', currentValue: 'off', choices: [{ value: 'on', label: 'On' }, { value: 'off', label: 'Off' }] }, null],
+  ] as const)('is named only while in use: %j', (shape, expected) => {
+    expect(mapping.speedInUse({ id: 'speed', category: '_speed', ...shape } as unknown as ConfigOption)).toBe(expected)
+  })
 })

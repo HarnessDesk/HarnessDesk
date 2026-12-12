@@ -4,6 +4,7 @@ import { useState } from 'react'
 import type { AgentItem } from '@harnessdesk/protocol'
 
 import { describeGroup } from '../lib/group-items'
+import { useFindReveal } from '../lib/transcript-find'
 import { ToolIcon } from './Icons'
 import { ItemView } from './Items'
 import styles from './Items.module.css'
@@ -39,7 +40,9 @@ export const StepGroup = ({
   // stay open for as long as the transcript was, which left the one burst
   // that happened to be on screen when the turn ended standing while every
   // other folded.
-  const expanded = pinned ? open : running
+  // A find in the conversation opens the group that holds its match.
+  const revealed = useFindReveal(items)
+  const expanded = revealed || (pinned ? open : running)
 
   return (
     <TurnItem register={register} className={styles.item}>

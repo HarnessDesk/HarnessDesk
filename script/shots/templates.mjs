@@ -30,15 +30,13 @@ try {
     const rig = await createTemplateRig({ home: join(directory, 'home'), work: join(directory, 'person', 'work'), template })
     let server, page
     try {
-      const remembered = JSON.parse(readFileSync(rig.stateFile, 'utf8')).workspaces[0]
-      assert.deepEqual(Object.keys(remembered).sort(), ['id', 'lastOpenedAt', 'name', 'path'], 'the project starts with the old build’s record')
       server = await serve({ host: rig.host, logger: rig.logger, port: 0, uiRoot: ui })
       page = await browser.newPage({ viewport: { width: 1600, height: 1000 }, deviceScaleFactor: 1 })
       const rendererErrors = []
       page.on('pageerror', error => rendererErrors.push(error.message))
       await page.goto(`${server.url}/?token=${server.token}`)
       await page.waitForFunction(() => window.__hdStore?.getSnapshot().status === 'open')
-      await page.waitForFunction(repo => window.__hdStore.getSnapshot().workspace?.path === repo, rig.repo)
+      await page.waitForFunction(repo => window.__hdStore.getSnapshot().workspace?.realPath === repo, realpathSync(rig.repo))
       // Rig-only presentation preferences; no start, card or merge bypasses UI.
       await page.evaluate(() => window.__hdStore.dismissStanding({ key: 'import:offer', kind: 'import:offer', lifetime: 'once' }))
       const photographedRevisions = new Set()
@@ -70,18 +68,17 @@ try {
       await expect(page.locator('[data-left-column]').getByRole('button', { name: 'storefront', exact: true })).toHaveAttribute('title', /^The folder this app is working in/)
       await expect(page.getByRole('button', { name: 'More ways to start', exact: true })).toBeVisible()
       if (template === 'fix-and-review') {
-        const branch = page.locator('[aria-label="Conversation facts"] [data-slot="summary-item"]')
-          .filter({ has: page.locator('dt', { hasText: /^Branch$/ }) }).locator('[data-slot="middle-truncate"]')
+        const row = page.locator('[aria-label="Workspace facts"] [data-slot="summary-item"]')
+          .filter({ has: page.locator('dt', { hasText: /^Branch$/ }) })
+        const branch = row.locator('[data-slot="summary-value"]')
         const details = page.locator('[data-slot="top-bar"]:visible').getByRole('button', { name: 'Toggle rail', exact: true })
         const openedDetails = !(await branch.isVisible())
         if (openedDetails) await details.click()
         await expect(branch).toBeVisible()
-        await expect(branch.locator(':scope > .sr-only')).toHaveText(TEMPLATE_PUBLISH_BRANCH)
-        const parts = branch.locator('[data-part]')
-        await expect(parts).toHaveCount(2)
-        await expect(parts.nth(0)).toBeVisible()
-        await expect(parts.nth(1)).toBeVisible()
-        expect((await parts.allTextContents()).join('')).toBe(TEMPLATE_PUBLISH_BRANCH)
+        // A branch is said whole and wraps; nothing in the middle is cut out.
+        await expect(branch).toHaveText(TEMPLATE_PUBLISH_BRANCH)
+        await expect(row.locator('[data-slot="middle-truncate"]')).toHaveCount(0)
+        expect(await branch.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
         if (openedDetails) await details.click()
       }
       await photograph('00-project')
@@ -237,8 +234,10 @@ try {
         await fold.click()
         await expect(fold).toHaveAttribute('aria-expanded', 'true')
         await expect(done.first()).toBeVisible()
-        const runFacts = page.locator('[data-frame-region="rail"] [aria-label="Team Run facts"]')
-        await expect(runFacts.locator('[data-slot="summary-item"]').filter({ has: page.locator('dt', { hasText: /^State$/ }) })).toContainText('Settled')
+        // The Run card's head says the settled Run is done; no State row repeats it.
+        const runCard = page.locator('[data-frame-region="rail"] section[aria-label="Run"]').first()
+        await expect(runCard.getByRole('button', { name: 'Run', exact: true }).locator('[data-slot="tool-section-value"]')).toHaveText('Done')
+        await expect(runCard.locator('[aria-label="Team Run facts"] dt').filter({ hasText: /^State$/ })).toHaveCount(0)
         if (opened) await toggle.click()
       }
       const boardTitle = title => page.getByRole('heading', { level: 4, name: new RegExp(`^#\\d+ ${title}$`) })
@@ -471,7 +470,19 @@ try {
         await photograph('12-person-merged')
         await returnToBoard()
         await page.getByRole('button', { name: `What to do with #${referee.id}`, exact: true }).click()
-        await page.getByRole('menuitem', { name: 'Answer merged', exact: true }).click()
+        await page.getByRole('menuitem', { name: 'Pick an attempt…', exact: true }).click()
+        const reviewDialog = page.getByRole('dialog', { name: referee.title, exact: true })
+        await expect(reviewDialog).toBeVisible()
+        const attempt = reviewDialog.getByRole('radiogroup', { name: 'Attempts', exact: true }).getByRole('radio')
+        await expect(attempt).toHaveCount(1)
+        await expect(attempt).toContainText(published.headRefOid.slice(0, 7))
+        await attempt.click()
+        await expect(reviewDialog.getByRole('button', { name: 'Review again', exact: true }), 'the published head is already reviewed').toHaveCount(0)
+        await reviewDialog.getByRole('radio', { name: 'merged', exact: true }).click()
+        const confirmMerged = reviewDialog.getByRole('button', { name: 'I merged it', exact: true })
+        await expect(confirmMerged).toBeEnabled()
+        await confirmMerged.click()
+        await expect(reviewDialog).toHaveCount(0)
         const records = (await rig.host.call('evidence/board', { room: run.goal })).cards.flatMap(one => one.facts.map(fact => fact.record))
         const review = records.find(one => one.fact.kind === 'review')
         assert.equal(review?.fact.at, published.headRefOid, 'the fresh reviewer judged the actual published head')
@@ -501,7 +512,7 @@ try {
         const toggle = page.locator('[data-slot="top-bar"]:visible').getByRole('button', { name: 'Toggle rail', exact: true })
         const opened = await toggle.getAttribute('aria-pressed') !== 'true'
         if (opened) await toggle.click()
-        await expect(page.locator('[aria-label="Team Run facts"] [data-slot="summary-item"]').filter({ has: page.locator('dt', { hasText: /^Progress$/ }) })).toContainText('Round 3 of 7')
+        await expect(page.locator('[aria-label="Team Run facts"] [data-slot="summary-item"]').filter({ has: page.locator('dt', { hasText: /^Progress$/ }) })).toContainText('Round 1 of 3')
         if (opened) await toggle.click()
       }
       // The board settles before the final turn/activity event reaches the

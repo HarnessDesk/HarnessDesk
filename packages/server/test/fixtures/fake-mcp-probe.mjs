@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process'
-import { existsSync, writeFileSync } from 'node:fs'
+import { existsSync, renameSync, writeFileSync } from 'node:fs'
 
 /**
  * A scripted stdio MCP server for Test connection (`src/mcp-test.ts`).
@@ -25,7 +25,12 @@ const pages = Number(process.env['PROBE_PAGES'] ?? '1')
 
 if (process.env['PROBE_ENV_FILE']) writeFileSync(process.env['PROBE_ENV_FILE'], Object.keys(process.env).sort().join('\n'))
 if (process.env['PROBE_CWD_FILE']) writeFileSync(process.env['PROBE_CWD_FILE'], process.cwd())
-if (process.env['PROBE_SELF_PID_FILE']) writeFileSync(process.env['PROBE_SELF_PID_FILE'], String(process.pid))
+const selfPidFile = process.env['PROBE_SELF_PID_FILE']
+if (selfPidFile) {
+  // The parent starts testing disposal as soon as this file appears.
+  writeFileSync(selfPidFile + '.tmp', String(process.pid))
+  renameSync(selfPidFile + '.tmp', selfPidFile)
+}
 
 if (mode === 'crash') {
   process.stderr.write(`fatal: token ${process.env['PROBE_SECRET'] ?? ''} rejected\nargv: ${process.argv.slice(2).join(' ')}\n`, () => process.exit(3))
@@ -35,7 +40,14 @@ if (mode === 'crash') {
 let ready = Promise.resolve()
 if (mode === 'grandchild') {
   const pidFile = process.env['PROBE_PID_FILE'] ?? ''
-  const code = `process.on('SIGTERM',()=>{});require('fs').writeFileSync(${JSON.stringify(pidFile)},String(process.pid));setInterval(()=>{},1000)`
+  const code = `
+    const fs = require('fs')
+    const pidFile = ${JSON.stringify(pidFile)}
+    process.on('SIGTERM', () => {})
+    fs.writeFileSync(pidFile + '.tmp', String(process.pid))
+    fs.renameSync(pidFile + '.tmp', pidFile)
+    setInterval(() => {}, 1000)
+  `
   spawn(process.execPath, ['-e', code], { stdio: 'ignore' })
   ready = new Promise((resolve) => {
     const poll = setInterval(() => {

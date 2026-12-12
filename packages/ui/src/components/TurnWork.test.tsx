@@ -1,6 +1,6 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { runtimeId, sessionId, sessionKey, itemId, approvalId, turnId, type AgentItem, type Turn } from '@harnessdesk/protocol'
 
@@ -171,6 +171,133 @@ it('says a running turn is running in its ink, its live line, and its fold', () 
   expect(container.querySelector('[data-slot="turn-work-live"]')).toBeNull()
 })
 
+it('says Thinking through a silent stretch between steps, and how long once it is long', () => {
+  vi.useFakeTimers()
+  try {
+    const command = {
+      id: 'command-9', type: 'command', command: 'ls', cwd: '/work', origin: 'agent',
+      actions: [{ type: 'listFiles', command: 'ls', path: '.' }], status: 'completed', output: '',
+    } as unknown as AgentItem
+    // The step finished and nothing has arrived since: a model at a high
+    // effort is thinking, with no text to stream.
+    const turn: Turn = { id: turnId('turn-9'), items: [command], status: 'inProgress', startedAt: Date.now(), diff: null } as Turn
+    const snapshot = emptySnapshot()
+    const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
+    const live = () => container.querySelector('[data-slot="turn-work-live"]')?.textContent
+    const trail = () => container.querySelector('[data-mark="turn-work-live-trail"]')?.textContent ?? null
+    const draw = (shown: Turn) => act(() => {
+      root.render(<StoreProvider store={store}><TurnWork turn={shown} work={shown.items} root="/work" /></StoreProvider>)
+    })
+    draw(turn)
+    expect(live()).toBe('Thinking')
+    expect(trail()).toBeNull()
+    act(() => { vi.advanceTimersByTime(9_000) })
+    expect(trail()).toBeNull()
+    act(() => { vi.advanceTimersByTime(3_000) })
+    expect(live()).toBe('Thinking')
+    expect(trail()).toBe('· 12s')
+    // The answer starting to arrive is not thinking: its caret says so.
+    const answer = { id: 'answer-9', type: 'assistantMessage', text: 'Here', phase: 'final' } as unknown as AgentItem
+    const writing: Turn = { ...turn, items: [command, answer] }
+    act(() => {
+      root.render(<StoreProvider store={store}><TurnWork turn={writing} work={[command]} root="/work" /></StoreProvider>)
+    })
+    expect(live()).toBeUndefined()
+    // A finished sentence followed by a silent think: once the text has sat
+    // still for a few seconds, the line says Thinking again.
+    act(() => { vi.advanceTimersByTime(4_000) })
+    expect(live()).toBe('Thinking')
+    // More text is writing again.
+    const more: Turn = { ...turn, items: [command, { ...answer, text: 'Here is more' } as AgentItem] }
+    act(() => {
+      root.render(<StoreProvider store={store}><TurnWork turn={more} work={[command]} root="/work" /></StoreProvider>)
+    })
+    expect(live()).toBeUndefined()
+    // A message the runtime marked complete is not being written.
+    const ended: Turn = { ...turn, items: [command, { ...answer, text: 'Here is more', completedAt: Date.now() } as AgentItem] }
+    act(() => {
+      root.render(<StoreProvider store={store}><TurnWork turn={ended} work={[command]} root="/work" /></StoreProvider>)
+    })
+    expect(live()).toBe('Thinking')
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('counts a step from when it started, not from when the view opened', () => {
+  vi.useFakeTimers()
+  try {
+    // A conversation opened on a command already five minutes in.
+    const running = {
+      id: 'command-long', type: 'command', command: 'pnpm test', cwd: '/work', origin: 'agent',
+      actions: [{ type: 'unknown', command: 'pnpm test' }], status: 'inProgress', output: '',
+      startedAt: Date.now() - 300_000,
+    } as unknown as AgentItem
+    const turn: Turn = { id: turnId('turn-long'), items: [running], status: 'inProgress', startedAt: Date.now() - 310_000, diff: null } as Turn
+    const snapshot = emptySnapshot()
+    const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
+    act(() => {
+      root.render(<StoreProvider store={store}><TurnWork turn={turn} work={turn.items} root="/work" /></StoreProvider>)
+    })
+    expect(container.querySelector('[data-mark="turn-work-live-trail"]')?.textContent).toBe('· 5m 0s')
+    // A stamp that cannot be an instant (seconds, a sentinel) is not believed:
+    // the step counts from first sight instead of reading thousands of hours.
+    const odd: Turn = { ...turn, items: [{ ...running, id: 'command-odd', startedAt: 1 } as AgentItem] }
+    act(() => {
+      root.render(<StoreProvider store={store}><TurnWork turn={odd} work={odd.items} root="/work" /></StoreProvider>)
+    })
+    expect(container.querySelector('[data-mark="turn-work-live-trail"]')).toBeNull()
+    act(() => { vi.advanceTimersByTime(12_000) })
+    expect(container.querySelector('[data-mark="turn-work-live-trail"]')?.textContent).toBe('· 12s')
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('counts a pause after a streamed answer from the pause, not from the step before it', () => {
+  vi.useFakeTimers()
+  try {
+    // A command that ended five minutes ago, then an answer streamed since.
+    const command = {
+      id: 'command-old', type: 'command', command: 'ls', cwd: '/work', origin: 'agent',
+      actions: [{ type: 'listFiles', command: 'ls', path: '.' }], status: 'completed', output: '',
+      startedAt: Date.now() - 301_000, completedAt: Date.now() - 300_000,
+    } as unknown as AgentItem
+    const answer = { id: 'answer-old', type: 'assistantMessage', text: 'Long answer', phase: 'final' } as unknown as AgentItem
+    const turn: Turn = { id: turnId('turn-after'), items: [command, answer], status: 'inProgress', startedAt: Date.now() - 302_000, diff: null } as Turn
+    const snapshot = emptySnapshot()
+    const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
+    act(() => {
+      root.render(<StoreProvider store={store}><TurnWork turn={turn} work={[command]} root="/work" /></StoreProvider>)
+    })
+    const live = () => container.querySelector('[data-slot="turn-work-live"]')?.textContent
+    const trail = () => container.querySelector('[data-mark="turn-work-live-trail"]')?.textContent ?? null
+    // The answer stops growing; the pause that follows is new.
+    act(() => { vi.advanceTimersByTime(4_000) })
+    expect(live()).toBe('Thinking')
+    expect(trail()).toBeNull()
+    act(() => { vi.advanceTimersByTime(11_000) })
+    expect(trail()).toBe('· 11s')
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('survives a running turn that ends with nothing to show', () => {
+  const snapshot = emptySnapshot()
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
+  const empty: Turn = { id: turnId('turn-empty'), items: [], status: 'inProgress', startedAt: Date.now(), diff: null } as Turn
+  const draw = (shown: Turn) => act(() => {
+    root.render(<StoreProvider store={store}><TurnWork turn={shown} work={shown.items} root="/work" /></StoreProvider>)
+  })
+  draw(empty)
+  expect(container.querySelector('[data-testid="turn-work"]')).not.toBeNull()
+  // The section disappears; every hook still ran in the same order.
+  expect(() => draw({ ...empty, status: 'completed' })).not.toThrow()
+  expect(container.querySelector('[data-testid="turn-work"]')).toBeNull()
+  expect(() => draw(empty)).not.toThrow()
+})
+
 it("draws a turn's own ACP plan as a checklist, priority chip included", () => {
   const turn = {
     id: turnId('turn-plan'),
@@ -230,9 +357,10 @@ it('shows the plan once when a turn carries both its own ACP plan and a matching
   })
 
   const fold = container.querySelector<HTMLButtonElement>('[data-testid="turn-work"] > button')
-  // The tool call's own sentence ("Updated the plan") already makes this
-  // turn informative, so it may already be open; only click to open it.
-  if (fold?.getAttribute('aria-expanded') === 'false') act(() => fold.click())
+  // The plan call carries no `description`, so nothing here is a described
+  // step and the finished turn folds; open it to see the one list.
+  expect(fold?.getAttribute('aria-expanded')).toBe('false')
+  act(() => fold?.click())
   // The step row itself folds independently of the turn — opened the same
   // way the first test in this file opens a failed step.
   const step = [...container.querySelectorAll<HTMLButtonElement>('button')].find((entry) =>
@@ -326,4 +454,143 @@ it('keeps a successful attempt neutral when one of its commands failed', () => {
   expect(fold.querySelector('[data-tone="danger"], [data-tone="warning"]')).toBeNull()
   act(() => fold.click())
   expect(container.textContent).toContain('failed')
+})
+
+describe('a turn of described steps', () => {
+  const shell = (id: string, description: string, extra: Record<string, unknown> = {}): AgentItem =>
+    ({ id, type: 'toolCall', tool: 'Bash', source: { kind: 'builtin' }, status: 'completed', args: { command: 'npm test', description }, ...extra }) as unknown as AgentItem
+  const sentences = ['Run the tests', 'Check the cart module', 'Read the total rule', 'Run the tests again', 'Run only the cart tests', 'Run the whole suite']
+  const snapshot = emptySnapshot()
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
+  const draw = (turn: Turn) =>
+    act(() => root.render(<StoreProvider store={store}><TurnWork turn={turn} work={turn.items} root="/shop" /></StoreProvider>))
+  const fold = () => container.querySelector<HTMLButtonElement>('[data-testid="turn-work"] > button')
+  const long = (): Turn => ({ id: turnId('long'), status: 'completed', durationMs: 74_000, items: sentences.map((sentence, index) => shell(`s${index}`, sentence)) })
+
+  it('folds a long finished one to a tally, and opening it shows every sentence', () => {
+    draw(long())
+    expect(fold()?.getAttribute('aria-expanded')).toBe('false')
+    expect(fold()?.textContent).toContain('Worked for 1m 14s')
+    expect(fold()?.textContent).toContain('· ran 6 commands')
+    // Folded, no sentence is on screen: not as rows, not joined on the line.
+    for (const sentence of sentences) expect(container.textContent).not.toContain(sentence)
+
+    act(() => fold()?.click())
+    expect(fold()?.getAttribute('aria-expanded')).toBe('true')
+    for (const sentence of sentences) expect(container.textContent).toContain(sentence)
+    // Open, the rows say it; the receipt does not repeat them above.
+    expect(fold()?.textContent).not.toContain('ran 6 commands')
+
+    // The choice is remembered across a redraw of the same turn.
+    draw(long())
+    expect(fold()?.getAttribute('aria-expanded')).toBe('true')
+    act(() => fold()?.click())
+    draw(long())
+    expect(fold()?.getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('lets a short finished one stand, one line per sentence', () => {
+    const turn: Turn = { id: turnId('short'), status: 'completed', durationMs: 9_000, items: [shell('a', 'Run the cart tests'), shell('b', 'Read the failing case')] }
+    draw(turn)
+    expect(fold()?.getAttribute('aria-expanded')).toBe('true')
+    expect(container.textContent).toContain('Run the cart tests')
+    expect(container.textContent).toContain('Read the failing case')
+  })
+
+  it('shows a long running one step by step', () => {
+    const items = sentences.map((sentence, index) => shell(`s${index}`, sentence, index === sentences.length - 1 ? { status: 'inProgress' } : {}))
+    draw({ id: turnId('running'), status: 'inProgress', startedAt: Date.now() - 20_000, items } as Turn)
+    expect(fold()?.getAttribute('aria-expanded')).toBe('true')
+    for (const sentence of sentences.slice(0, -1)) expect(container.textContent).toContain(sentence)
+  })
+
+  it('keeps the failed count on a long one folded', () => {
+    const items = [
+      ...sentences.map((sentence, index) => shell(`s${index}`, sentence)),
+      shell('f', 'Run the tests once more', { result: [{ type: 'json', value: { commandLine: 'npm test', combinedOutput: '1 failing', exitCode: 1 } }] }),
+    ]
+    draw({ id: turnId('failing'), status: 'completed', durationMs: 74_000, items })
+    expect(fold()?.getAttribute('aria-expanded')).toBe('false')
+    expect(fold()?.textContent).toContain('· 1 failed')
+    expect(container.textContent).not.toContain('Run the tests once more')
+  })
+
+  it('folds a long failed one too, keeping its trouble ink and failed count on the line', () => {
+    const items = [
+      ...sentences.map((sentence, index) => shell(`s${index}`, sentence)),
+      shell('f', 'Run the tests once more', { status: 'failed', result: [{ type: 'json', value: { commandLine: 'npm test', combinedOutput: '1 failing', exitCode: 1 } }] }),
+    ]
+    draw({ id: turnId('failed-turn'), status: 'failed', durationMs: 74_000, items })
+    expect(fold()?.getAttribute('aria-expanded')).toBe('false')
+    expect(container.querySelector('[data-testid="turn-work"]')?.hasAttribute('data-trouble')).toBe(true)
+    expect(container.querySelector<HTMLElement>('[data-testid="turn-work"] [data-state]')?.dataset['state']).toBe('trouble')
+    expect(container.querySelector('[data-slot="disclosure-chevron"]')?.getAttribute('data-tone')).toBe('warning')
+    expect(fold()?.textContent).toContain('· ran 7 commands')
+    expect(fold()?.textContent).toContain('· 1 failed')
+  })
+
+  it('folds a long turn the person watched once it finishes, as a templated turn does', () => {
+    const running = (): Turn => ({
+      id: turnId('watched'), status: 'inProgress', startedAt: Date.now() - 20_000,
+      items: sentences.map((sentence, index) => shell(`s${index}`, sentence, index === sentences.length - 1 ? { status: 'inProgress' } : {})),
+    } as Turn)
+    const finished = (): Turn => ({ id: turnId('watched'), status: 'completed', durationMs: 74_000, items: sentences.map((sentence, index) => shell(`s${index}`, sentence)) })
+    draw(running())
+    expect(fold()?.getAttribute('aria-expanded')).toBe('true')
+    draw(finished())
+    // Never touched: it takes the posture its steps earn, and the answer is
+    // what the person came back for.
+    expect(fold()?.getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('keeps a long turn open after it finishes when it was opened by hand while running', () => {
+    const running: Turn = {
+      id: turnId('held'), status: 'inProgress', startedAt: Date.now() - 20_000,
+      items: sentences.map((sentence, index) => shell(`s${index}`, sentence, index === sentences.length - 1 ? { status: 'inProgress' } : {})),
+    } as Turn
+    draw(running)
+    // Open while it runs; closing and opening it again is the person's choice.
+    act(() => fold()?.click())
+    expect(fold()?.getAttribute('aria-expanded')).toBe('false')
+    act(() => fold()?.click())
+    expect(fold()?.getAttribute('aria-expanded')).toBe('true')
+    draw({ id: turnId('held'), status: 'completed', durationMs: 74_000, items: sentences.map((sentence, index) => shell(`s${index}`, sentence)) })
+    expect(fold()?.getAttribute('aria-expanded')).toBe('true')
+    for (const sentence of sentences) expect(container.textContent).toContain(sentence)
+  })
+
+  it('opened, draws described steps standing and the templated steps between them as a group', () => {
+    const read = (id: string, path: string): AgentItem =>
+      ({ id, type: 'toolCall', tool: 'Read', source: { kind: 'builtin' }, status: 'completed', args: { file_path: `/shop/${path}` } }) as unknown as AgentItem
+    const items = [
+      shell('s0', 'Run the tests'),
+      read('r1', 'src/cart.js'),
+      read('r2', 'src/prices.js'),
+      read('r3', 'test/cart.test.js'),
+      shell('s1', 'Check the total for the failing case'),
+      shell('s2', 'Run the cart tests'),
+      shell('s3', 'Run the whole suite'),
+    ]
+    draw({ id: turnId('mixed'), status: 'completed', durationMs: 74_000, items })
+    expect(fold()?.getAttribute('aria-expanded')).toBe('false')
+    expect(fold()?.textContent).toContain('· ran 4 commands, read 3 files')
+    act(() => fold()?.click())
+    for (const sentence of ['Run the tests', 'Check the total for the failing case', 'Run the cart tests', 'Run the whole suite']) {
+      expect(container.textContent).toContain(sentence)
+    }
+    // The three reads between the sentences fold into one group, closed.
+    const group = [...container.querySelectorAll<HTMLButtonElement>('button')].find((entry) => entry.textContent === 'Read 3 files')
+    expect(group?.getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('opens a long turn that carries its own plan, as any turn with a plan opens', () => {
+    const turn = {
+      id: turnId('planned'), status: 'completed', durationMs: 74_000,
+      items: sentences.slice(0, 4).map((sentence, index) => shell(`s${index}`, sentence)),
+      plan: [{ step: 'Fix the cart total', status: 'completed' }],
+    } as unknown as Turn
+    draw(turn)
+    expect(fold()?.getAttribute('aria-expanded')).toBe('true')
+    expect(container.textContent).toContain('Fix the cart total')
+  })
 })

@@ -6,6 +6,8 @@ import { CloseCode, encodePairingOffer, type PairingOffer } from '@harnessdesk/c
 import { b64u } from '@harnessdesk/crypto'
 import { WebSocketServer, type WebSocket } from 'ws'
 import { PhoneEndpoint, type EndpointTransport, type Enrollment, type PhonePolicy } from './endpoint.js'
+import { PHONE_REFUSALS_COUNTED, PHONE_REFUSAL_TTL_MS, type PhoneRefusalReason } from '@harnessdesk/protocol'
+import { PHONE_SEND_BYTES } from './send-budget.js'
 import { loadOrCreateDeskIdentity, type DeskIdentity } from './identity.js'
 import { DeviceRegistry, PHONE_TIERS, type Device, type PhoneTier } from './registry.js'
 import type { RelayAttachment } from './relay.js'
@@ -51,12 +53,38 @@ export interface AccountOffer {
 }
 
 export interface PairingCode {
+  /** Names the code to the window, as `usedCodes()` lists it; not its secret. */
+  readonly id: string
   readonly url: string
   readonly offer: PairingOffer
   readonly expiresAt: number
 }
 
-export type PhoneLinkChange = 'devices' | 'pending'
+/** `codes`: a phone used a pairing code, or a new code replaced a live one. */
+export type PhoneLinkChange = 'devices' | 'pending' | 'codes' | 'refusals'
+/** Why the desk closed a phone's connection: the desk itself went away, or the person switched Mobile off on it. */
+export type PhoneLinkCloseReason = 'desk-closed' | 'mobile-off'
+
+/** A turned-away connection, as the desk keeps it for a few minutes. It holds no code, key or address. */
+export interface PhoneRefusal {
+  readonly reason: PhoneRefusalReason
+  readonly at: number
+  readonly name: string | null
+}
+/** How many refusals are kept, and for how long. */
+export const REFUSALS_KEPT = 5
+const REFUSAL_NAME_CHARS = 40
+/**
+ * Untrusted text from a phone: composed to NFC first (decomposed Vietnamese and the like come out whole), then control,
+ * format (this also splits ZWJ emoji, which is accepted) and surrogate characters out, any run of more than two combining
+ * marks cut to two (real scripts keep theirs; stacked-mark noise does not), double-quote marks turned into apostrophes so the name cannot close the quotes it is shown in, runs
+ * of space folded, cut short.
+ */
+const cleanName = (name: string | null): string | null => {
+  if (name === null) return null
+  const text = [...name.normalize('NFC').replace(/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/gu, ' ').replace(/(\p{Mn}{2})\p{Mn}+/gu, '$1').replace(/["“”„‟«»]/gu, "'").replace(/\s+/g, ' ').trim()].slice(0, REFUSAL_NAME_CHARS).join('').trim()
+  return text === '' ? null : text
+}
 
 const PATH = '/phone'
 const FAILURES_PER_MINUTE = 10
@@ -70,13 +98,22 @@ const MAX_FAILURE_REMOTES = 1024
  */
 export class PhoneLinkService {
   #closed = false
+  #closeReason: PhoneLinkCloseReason | null = null
   readonly #draining = new Set<Promise<void>>()
   readonly #endpoints = new Set<PhoneEndpoint>()
   readonly #sockets = new Map<PhoneEndpoint, WebSocket>()
   readonly #routes = new Map<PhoneEndpoint, PhoneRoute>()
+  readonly #pressure = new Map<PhoneEndpoint, () => number>()
+  /** When each endpoint signed in, in order, so the latest connection of a phone is the one it is reached on. */
+  readonly #signedIn = new Map<PhoneEndpoint, number>()
+  #signIns = 0
   readonly #pending = new Map<string, PendingEnrollment & { settle(tiers: readonly PhoneTier[] | null): void }>()
   readonly #listeners = new Set<(change: PhoneLinkChange) => void>()
   readonly #failures = new Map<string, { count: number; resetAt: number }>()
+  #refusals: PhoneRefusal[] = []
+  /** When each refusal the cap pushed off the list was made. */
+  #dropped: number[] = []
+  #refusalTimer: ReturnType<typeof setTimeout> | null = null
 
   private constructor(
     readonly identity: DeskIdentity,
@@ -130,6 +167,48 @@ export class PhoneLinkService {
 
   devices(): readonly Device[] { return this.registry.list() }
   pending(): readonly PendingEnrollment[] { return [...this.#pending.values()].map(({ settle: _settle, ...request }) => request) }
+  /** Connections the desk turned away in the last ten minutes, newest first (at most five). Gone once a phone pairs. */
+  refusals(): readonly PhoneRefusal[] {
+    const now = this.#now()
+    return this.#refusals.filter(entry => now - entry.at < PHONE_REFUSAL_TTL_MS)
+  }
+  /** How many refusals the cap pushed off the list within the last ten minutes. */
+  refusalsMore(): number {
+    const now = this.#now()
+    return this.#dropped.filter(at => now - at < PHONE_REFUSAL_TTL_MS).length
+  }
+  /** Records one turned-away attempt: for the endpoints, and for tests that cannot make a thousand sockets. */
+  recordRefusal(reason: PhoneRefusalReason, name: string | null): void {
+    // A sealed service records and announces nothing.
+    if (this.#closed) return
+    const now = this.#now(), clean = cleanName(name)
+    // One line per kind and name: a phone that retries moves its line up rather than filling the list.
+    const next = [{ reason, at: now, name: clean }, ...this.refusals().filter(entry => entry.reason !== reason || entry.name !== clean)]
+    this.#dropped = [...this.#dropped.filter(at => now - at < PHONE_REFUSAL_TTL_MS), ...next.slice(REFUSALS_KEPT).map(entry => entry.at)].slice(-PHONE_REFUSALS_COUNTED)
+    this.#refusals = next.slice(0, REFUSALS_KEPT)
+    this.#armRefusals()
+    this.#changed('refusals')
+  }
+  #armRefusals(): void {
+    if (this.#refusalTimer) clearTimeout(this.#refusalTimer)
+    this.#refusalTimer = null
+    // Whichever is due first: the oldest line kept or the oldest attempt only counted.
+    const dues = [this.#refusals[this.#refusals.length - 1]?.at, ...this.#dropped].filter((at): at is number => at !== undefined)
+    if (dues.length === 0 || this.#closed) return
+    const oldest = { at: dues.reduce((least, at) => Math.min(least, at)) }
+    this.#refusalTimer = setTimeout(() => {
+      this.#refusalTimer = null
+      this.#refusals = [...this.refusals()]
+      this.#dropped = this.#dropped.filter(at => this.#now() - at < PHONE_REFUSAL_TTL_MS)
+      this.#armRefusals()
+      this.#changed('refusals')
+    }, Math.max(1, oldest.at + PHONE_REFUSAL_TTL_MS - this.#now()) + 50)
+    this.#refusalTimer.unref?.()
+  }
+  /** The latest pairing codes a phone has used, by id, oldest first. A code is used once a phone shows it, before "Allow this phone?". */
+  usedCodes(): readonly string[] { return this.registry.usedOffers }
+  /** The latest pairing codes a newer code retired, by id, oldest first. Such a code pairs nothing from then on. */
+  replacedCodes(): readonly string[] { return this.registry.replacedOffers }
 
   /** The addresses a phone on the same network can reach this desk at. */
   lanAddresses(): { host: string; port: number }[] {
@@ -152,12 +231,47 @@ export class PhoneLinkService {
     const deadline = account ? Math.min(now + ttlSeconds * 1000, account.expiresAt) : now + ttlSeconds * 1000
     const issued = this.registry.issueOffer(Math.max(0, Math.floor(deadline / 1000) * 1000 - now), now)
     const expiresAt = issued.expiresAt
+    if (issued.replaced > 0) this.#changed('codes')
     const offer: PairingOffer = {
       v: 1, deskPub: this.identity.pub, name: this.name.slice(0, 80) || 'Desk', enroll: b64u(issued.secret),
       ...(account ? { invite: account.invite, api: account.api, relay: account.relay } : {}),
       lan: this.lanAddresses(), exp: Math.floor(expiresAt / 1000),
     }
-    return { url: encodePairingOffer(offer), offer, expiresAt }
+    return { id: issued.id, url: encodePairingOffer(offer), offer, expiresAt }
+  }
+
+  /**
+   * The connection a phone has now: the open session it signed in on last. A phone that came back on a new connection
+   * is reached there, never on one that has not noticed yet that it is gone.
+   */
+  #current(deviceId: string): PhoneEndpoint | null {
+    let found: PhoneEndpoint | null = null
+    let order = -1
+    for (const endpoint of this.#endpoints) {
+      if (!endpoint.open || endpoint.device?.id !== deviceId) continue
+      const at = this.#signedIn.get(endpoint) ?? -1
+      if (at > order) { found = endpoint; order = at }
+    }
+    return found
+  }
+
+  /**
+   * One media frame for a phone, on the connection it has now. False when it was not taken (no connection, or that
+   * connection is behind): the frame is dropped, and the session stays as it was.
+   */
+  sendMedia(deviceId: string, body: Uint8Array): boolean {
+    if (this.#closed) return false
+    return this.#current(deviceId)?.sendMedia(body) ?? false
+  }
+
+  /** What the phone's current connection holds that has not gone out yet, and how it is connected; null without one. */
+  connection(deviceId: string): { readonly route: PhoneRoute; readonly pressure: number } | null {
+    const endpoint = this.#current(deviceId)
+    if (!endpoint) return null
+    const route = this.#routes.get(endpoint)
+    const pressure = this.#pressure.get(endpoint)
+    if (!route || !pressure) return null
+    return { route, pressure: pressure() }
   }
 
   /** How a paired phone is connected now, or null when it is not. The same network wins over the relay. */
@@ -177,7 +291,7 @@ export class PhoneLinkService {
    */
   attachRelay(conn: number, dev: string, transport: EndpointTransport): RelayAttachment {
     if (this.#closed) {
-      transport.close(1001, 'desk-closed')
+      transport.close(1001, this.#closeReason ?? 'desk-closed')
       return { receive: () => {}, gone: () => {} }
     }
     const remote = `relay:${dev}`
@@ -230,16 +344,24 @@ export class PhoneLinkService {
     return [...this.#endpoints].some(endpoint => endpoint.device !== null && endpoint.open && (this.registry.get(endpoint.device.id)?.tiers.includes(tier) ?? false))
   }
 
-  /** Stop admission immediately, even while already-admitted controls still drain. */
-  seal(): void {
+  /**
+   * Stop admission immediately, even while already-admitted controls still drain. `reason` is the close reason a
+   * phone on this network receives: `mobile-off` when the person switched Mobile off on the computer, so the phone
+   * can say so instead of taking the computer for asleep; `desk-closed` for everything else. A phone that does not
+   * read the reason behaves as it always did.
+   */
+  seal(reason: PhoneLinkCloseReason = 'desk-closed'): void {
+    // The first reason given stands: a close that follows a seal does not rename it.
+    this.#closeReason ??= reason
     this.#closed = true
+    if (this.#refusalTimer) { clearTimeout(this.#refusalTimer); this.#refusalTimer = null }
     for (const id of [...this.#pending.keys()]) this.#settle(id, null)
-    for (const socket of this.wss.clients) socket.close(1001, 'desk-closed')
+    for (const socket of this.wss.clients) socket.close(1001, this.#closeReason)
     for (const endpoint of [...this.#endpoints]) this.#gone(endpoint)
   }
 
-  async close(): Promise<void> {
-    this.seal()
+  async close(reason: PhoneLinkCloseReason = 'desk-closed'): Promise<void> {
+    this.seal(reason)
     await new Promise<void>((resolve, reject) => this.wss.close(error => {
       if (error && (error as NodeJS.ErrnoException).code !== 'ERR_SERVER_NOT_RUNNING' && error.message !== 'The server is not running') reject(error)
       else resolve()
@@ -249,14 +371,18 @@ export class PhoneLinkService {
   }
 
   #accept(socket: WebSocket, remote: string): void {
-    if (this.#closed) return void socket.close(1001, 'desk-closed')
+    if (this.#closed) return void socket.close(1001, this.#closeReason ?? 'desk-closed')
     const limit = this.options.maxSockets ?? 16
     if (this.#sockets.size >= limit) return void socket.close(CloseCode.RATE_LIMITED, 'busy')
     const failures = this.#failures.get(remote)
     if (failures && failures.resetAt > this.#now() && failures.count >= FAILURES_PER_MINUTE) return void socket.close(CloseCode.RATE_LIMITED, 'too many attempts')
     const endpoint = this.#endpoint(remote, {
-      send: bytes => { if (socket.readyState === socket.OPEN) socket.send(bytes) },
+      send: bytes => {
+        if (socket.readyState !== socket.OPEN || socket.bufferedAmount + bytes.byteLength > PHONE_SEND_BYTES) return false
+        socket.send(bytes)
+      },
       close: (code, reason) => { try { socket.close(code, reason) } catch { socket.terminate() } },
+      pressure: () => socket.bufferedAmount,
     }, 'nearby')
     this.#sockets.set(endpoint, socket)
     socket.on('message', (data, isBinary) => {
@@ -274,11 +400,19 @@ export class PhoneLinkService {
       identity: this.identity, registry: this.registry, ring: this.ring, policy: this.options.policy,
       call: this.options.call, now: () => this.#now(), ...(expectDevice === undefined ? {} : { expectDevice }),
       confirm: enrollment => this.#ask(enrollment),
+      onCodeUsed: () => this.#changed('codes'),
+      onPaired: () => { if (this.#refusals.length > 0) { this.#refusals = []; this.#dropped = []; this.#armRefusals(); this.#changed('refusals') } },
+      onRefused: ({ reason, name }) => this.recordRefusal(reason, name),
       onFailure: reason => { this.#noteFailure(remote); this.options.log?.('phone link refused', { reason, route }) },
-      onAuthenticated: device => { this.options.log?.('phone signed in', { device: device.id, route }); this.#changed('devices') },
+      onAuthenticated: device => {
+        this.#signedIn.set(endpoint, ++this.#signIns)
+        this.options.log?.('phone signed in', { device: device.id, route })
+        this.#changed('devices')
+      },
     }, transport)
     this.#endpoints.add(endpoint)
     this.#routes.set(endpoint, route)
+    if (transport.pressure) this.#pressure.set(endpoint, () => transport.pressure!())
     return endpoint
   }
 
@@ -291,8 +425,18 @@ export class PhoneLinkService {
     void draining.finally(() => this.#draining.delete(draining)).catch(() => {})
     this.#sockets.delete(endpoint)
     this.#routes.delete(endpoint)
+    this.#pressure.delete(endpoint)
+    this.#signedIn.delete(endpoint)
     // The window shows how each phone is connected, so a phone leaving is a change too.
-    if (signedIn) this.#changed('devices')
+    if (!signedIn) return
+    this.#changed('devices')
+    // "Last seen" is when the phone left, not when it signed in: a phone connected for an hour was seen an hour later.
+    // Another connection of the same phone that is still open says it is connected, whatever this one writes.
+    const id = endpoint.device!.id
+    if (this.#closed || !this.registry.get(id)) return
+    void this.registry.touch(id, this.#now()).then(() => this.#changed('devices'), error => {
+      this.options.log?.('phone last seen not saved', { error: error instanceof Error ? error.name : 'error' })
+    })
   }
 
   #noteFailure(remote: string): void {

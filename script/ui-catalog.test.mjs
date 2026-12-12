@@ -542,6 +542,23 @@ test('an anchored example is walked from that one export (#762)', () => {
   assert.equal(isReachable(graph, 'app/surfaces.tsx#Missing', 'app/Sidebar.tsx'), false)
 })
 
+test('anchored examples reach lazy routes through a registry without reaching unused bindings', () => {
+  const graph = importGraph([
+    ...surfaceModule,
+    { path: 'app/pages.tsx', source: [
+      "const Conversation = lazy(() => import('./surfaces').then(({ ConversationSurface }) => ({ default: ConversationSurface })))",
+      "const Rail = lazy(() => import('./surfaces').then((m) => ({ default: m.RailSurface })))",
+      'const Route = () => <Conversation />',
+      'export const pages = { conversation: Route }',
+      'export const rail = () => <Rail />',
+    ].join('\n') },
+    { path: 'app/Dashboard.tsx', source: "import { pages } from './pages'\nexport const Dashboard = () => pages.conversation()" },
+  ])
+  assert.equal(isReachable(graph, 'app/Dashboard.tsx#Dashboard', 'app/Conversation.tsx'), true)
+  assert.equal(isReachable(graph, 'app/Dashboard.tsx#Dashboard', 'app/Sidebar.tsx'), false)
+  assert.equal(isReachable(graph, 'app/pages.tsx#rail', 'app/Sidebar.tsx'), true)
+})
+
 test('each explorer tab is bound to the export its handle renders, and a swap is flagged (#762)', () => {
   const explorer = [
     "const RailSurface = lazy(() => import('./surfaces').then((m) => ({ default: m.RailSurface })))",

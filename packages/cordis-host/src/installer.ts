@@ -178,6 +178,7 @@ export const redactCredentials = (text: string): string =>
     .replace(/(^|[\s"'])[^/@:\s]+(?::[^/@\s]*)?@([^/:\s]+):/g, '$1[redacted]@$2:')
     .replace(/([?&](?:password|passwd|pwd|pass|secret|token|access_token|id_token|refresh_token|auth|authorization|apikey|api_key|key|sig|signature)=)[^&#\s]+/gi, '$1[redacted]')
     .replace(/(^|[^a-zA-Z0-9])(sk|ghp|gho|ghu|ghs|ghr|xoxb|xoxp|github_pat)[-_][A-Za-z0-9_-]{8,}\b/g, '$1[redacted]')
+    .replace(/\b(?:sk-ant-oat0[12]-|oat02-)[A-Za-z0-9_-]{20,}\b/g, '[redacted]')
 
 /**
  * Fetches an npm package into a directory.

@@ -20,11 +20,35 @@ export const slotForCategory = (category?: string): ComposerOptionSlot => {
       return 'mode'
     case 'model':
     case 'thought_level':
+    // A faster lane belongs to the model it speeds up.
+    case '_speed':
       return 'model'
     default:
       return 'more'
   }
 }
+
+/**
+ * What a speed control says when it is not on the plain lane — "Fast",
+ * "Priority", "Max mode" — or null at rest, so the model's trigger names a
+ * dearer lane only while it is in use. A select's first choice is its plain
+ * lane; a select that only says On and Off reads like a switch.
+ */
+export const speedInUse = (option: ConfigOption): string | null => {
+  if (option.category !== '_speed') return null
+  if (option.type === 'boolean') return option.currentValue ? option.label : null
+  const current = option.choices.find((choice) => choice.value === option.currentValue)
+  if (!current) return null
+  const plain = option.choices.map((choice) => choice.label.toLowerCase())
+  if (plain.length === 2 && plain.includes('on') && plain.includes('off')) {
+    return current.label.toLowerCase() === 'on' ? option.label : null
+  }
+  return current === option.choices[0] ? null : current.label
+}
+
+/** What Act and Plan mean, on hover: one says how the work goes, the other chip what it may do. */
+export const ACT_MEANS = 'Works on the task directly; Permissions sets what it may do without asking.'
+export const PLAN_MEANS = 'Reads and plans; changes nothing until you approve the plan.'
 
 /** Groups one option list for the composer and the matching Settings view. */
 export const optionsBySlot = (options: readonly ConfigOption[] | undefined): ComposerOptionsBySlot => {
@@ -41,18 +65,39 @@ export const optionsBySlot = (options: readonly ConfigOption[] | undefined): Com
       const act = option.choices.find(choice => choice.value === actValue)
       if (plan && act) {
         slots.permissions.push({ ...option,
+          // The agent calls the whole setting "Mode", but once Plan and Act
+          // leave it for the Collaboration mode chip beside it, what is left
+          // is permissions — and two menus both headed Mode sent a person to
+          // the wrong one first (blind test round 16, G5).
+          label: 'Permissions',
           // While planning, show the permission level Act will return to.
           currentValue: option.currentValue === planValue ? actValue : option.currentValue,
           choices: option.choices.filter(choice => choice.value !== planValue),
         })
-        slots.mode.push({ ...option, category: 'mode', label: 'Collaboration mode',
+        // The notes are about permission levels ("Manual asks before…"), so
+        // they stay with Permissions: printed under Act and Plan they sent a
+        // person looking for Manual into this menu (blind test round 20, G5).
+        const { notes: _permissionNotes, ...modeOption } = option
+        slots.mode.push({ ...modeOption, category: 'mode', label: 'Collaboration mode',
           currentValue: option.currentValue === planValue ? planValue : actValue,
-          choices: [{ ...act, label: 'Act' }, { ...plan, label: 'Plan' }],
+          // Act's description belonged to the permission level it came from,
+          // so each row says on hover what it means here instead.
+          choices: [
+            { ...act, label: 'Act', description: ACT_MEANS },
+            { ...plan, label: 'Plan', description: PLAN_MEANS },
+          ],
         })
         continue
       }
     }
     slots[slotForCategory(option.category)].push(option)
+  }
+  // A faster lane with no model to sit beside — the list not loaded yet, or
+  // a runtime with no model setting — stays reachable in More.
+  if (!slots.model.some((option) => option.category === 'model')) {
+    const lanes = slots.model.filter((option) => option.category === '_speed')
+    slots.model = slots.model.filter((option) => option.category !== '_speed')
+    slots.more.push(...lanes)
   }
   return slots
 }

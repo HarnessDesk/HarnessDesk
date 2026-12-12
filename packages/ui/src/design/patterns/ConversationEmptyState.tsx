@@ -33,4 +33,40 @@ const ConversationEmptyState = ({
   />
 )
 
-export { ConversationEmptyState }
+/**
+ * A line that may arrive after the empty state is drawn. It takes no height
+ * of its own — it hangs in the pane's bottom padding — so the words above it
+ * stay where they were drawn. Place it as the empty state's last child.
+ */
+const ConversationEmptyAside = ({ className, ...props }: React.ComponentProps<'div'>) => (
+  <div data-slot="conversation-empty-aside" className="relative -mt-2.5 h-0 w-full">
+    <div className={cn('absolute inset-x-0 top-2.5 flex justify-center', className)} {...props} />
+  </div>
+)
+
+/**
+ * One block of a longer empty state — a welcome's title over its pitch, its
+ * list of runtimes, its examples — held at the copy measure so a list and the
+ * sentences around it share one edge. `tight` keeps a title with its sentence;
+ * `loose` separates the blocks themselves. `align="start"` is for a list:
+ * rows read from the left even in a centred pane.
+ */
+const ConversationEmptySection = ({
+  className,
+  spacing = 'tight',
+  align = 'center',
+  ...props
+}: React.ComponentProps<'div'> & { spacing?: 'tight' | 'loose'; align?: 'center' | 'start' }) => (
+  <div
+    data-slot="conversation-empty-section"
+    className={cn(
+      'flex w-full max-w-md flex-col [&>p]:m-0',
+      spacing === 'tight' ? 'gap-2' : 'gap-4',
+      align === 'center' ? 'items-center text-center [&>[data-slot=inline-parts]]:justify-center' : 'items-stretch text-left',
+      className,
+    )}
+    {...props}
+  />
+)
+
+export { ConversationEmptyState, ConversationEmptyAside, ConversationEmptySection }

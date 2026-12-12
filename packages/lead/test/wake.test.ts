@@ -1,3 +1,4 @@
+import { claimLeadCompletions, leadCompletionSeen } from '../src/worker-completions.js'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import * as lead from '../src/index.js'
@@ -158,4 +159,21 @@ test('quiet Team stage updates preserve unrelated changed desk facts', () => {
   gate.quietTeam('team-1', 'working')
   assert.equal(gate.look(snapshot('working'), owned, [], 100).wake, false)
   assert.equal(gate.look(snapshot('working', 'settled'), owned, [], 200).wake, true)
+})
+
+
+test('completion receipts retain the latest round of each run across thousands of repeated completions', () => {
+  const notice = (run: string, round: number, card: number, id: string) => ({ run, round, card, id })
+  const other = notice('other', 1, 1, 'another-run')
+  const first = notice('run', 1, 1, 'first')
+  let claimed = claimLeadCompletions([], [other, first])
+  for (let generation = 1; generation <= 10_000; generation++)
+    claimed = claimLeadCompletions(claimed, [notice('run', 1, 1, String(generation))])
+  assert.equal(claimed.length, 2)
+  const next = notice('run', 2, 5, 'next-round')
+  claimed = claimLeadCompletions(claimed, [next])
+  assert.deepEqual(claimed, [other, next])
+  assert.ok(leadCompletionSeen(claimed, first))
+  assert.throws(() => claimLeadCompletions(claimed, [first]))
+  assert.throws(() => claimLeadCompletions(claimed, [next]))
 })

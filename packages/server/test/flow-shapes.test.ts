@@ -3,7 +3,7 @@ import { readFile, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-import type { AgentEntry } from '@harnessdesk/protocol'
+import { parseClientMessage, type AgentEntry } from '@harnessdesk/protocol'
 
 import { Agents } from '../src/agents.js'
 import { builtinAgentRoot, builtinFlowRoot } from '../src/host.js'
@@ -39,13 +39,22 @@ test('Write and review has one independent reviewer and enough rounds for three 
   assert.equal(flow.budget?.rounds, 7)
 })
 
+test('every shipped starting point crosses the Shape Editor wire as it compiles', async () => {
+  const agents = await agentsOf()
+  for (const name of SHIPPED) {
+    const compiled = compileShape(await readFile(join(builtinFlowRoot(), `${name}.yml`), 'utf8'), agents)
+    assert.ok(compiled.document.format === 'agents')
+    assert.doesNotThrow(() => parseClientMessage({ id: 1, method: 'authoring/shape/render', params: { policy: compiled.document.flow } }), name)
+  }
+})
+
 test('Write and review previews against shipped Agents, including its reviewed merge option', async () => {
   const agents = await agentsOf()
   const source = await readFile(join(builtinFlowRoot(), 'fix-and-review.yml'), 'utf8')
   const previews = new FlowPreviews({
     confine: async () => {}, agents: async () => agents, now: () => 1,
     providerOf: async runtime => runtime,
-    previewAgent: async (_root, id, seats, grant) => {
+    previewAgent: async ({ id }, seats, grant) => {
       const seat = seats[0] ?? { runtime: id === 'code-reviewer' ? 'beta' : 'alpha' }
       return { id, from: 'prefer', winner: 0, blocked: null, ceiling: { level: grant, hold: 'held' }, candidates: [{ seat, label: seat.runtime, runtimeName: seat.runtime, state: 'taken', reason: null, fix: null }] }
     },

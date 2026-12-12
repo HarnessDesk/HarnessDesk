@@ -1,3 +1,4 @@
+import type { ComputerCapability } from '@harnessdesk/protocol'
 import type { IosCapability } from './ios-types.js'
 import type {
   CommandSpec,
@@ -34,6 +35,8 @@ import type { ForgeIdentity, ForgeSeat } from './forge.js'
 import type { ShellResult } from './capabilities.js'
 
 export interface HarnessContext {
+  /** See and operate native Mac apps. Requires the `computer` permission. */
+  readonly computer: ComputerCapability
   /** Tools any agent can call. */
   readonly tools: { register(spec: ToolSpec): () => void }
   /** Observe or veto points in the agent's loop. */

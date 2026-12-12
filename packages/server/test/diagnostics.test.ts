@@ -29,6 +29,11 @@ test('credential-shaped strings are struck whole', () => {
   ) // hd-secrets-ok
   assert.equal(redact('token ghp_abcdefghijklmnopqrstuvwxyz123456'), 'token [redacted]') // hd-secrets-ok
   assert.equal(redact('token gho_abcdefghijklmnopqrstuvwxyz123456'), 'token [redacted]') // hd-secrets-ok
+  const runnerToken = 'oat02-' + 'EXAMPLE'.repeat(3)
+  assert.equal(redact(`runner ${runnerToken}`), 'runner [redacted]')
+  assert.equal(redact(`runner ${'sk-ant-oat01-' + 'EXAMPLE'.repeat(3)}`), 'runner [redacted]')
+  assert.equal(redact(`runner ${'sk-ant-oat02-' + 'EXAMPLE'.repeat(3)}`), 'runner [redacted]')
+  assert.equal(redact('runner oat02-mode'), 'runner oat02-mode')
   assert.equal(
     redact('bearer eyJabcdefghijklmnop.eyJqrstuvwxyz012345.sig12345 rejected'),
     'bearer [redacted-jwt] rejected',

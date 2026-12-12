@@ -289,12 +289,22 @@ describe('an approval, as a second door to the same answer', () => {
     ] }
     const multi: Approval = { ...base, type: 'userInput', tool: 'ask', questions: [{ id: 'a', question: 'Which?', multiSelect: true, options: [{ id: 'x', label: 'X' }, { id: 'y', label: 'Y' }] }] }
     const free: Approval = { ...base, type: 'userInput', tool: 'ask', questions: [{ id: 'a', question: 'Why?', multiSelect: false, options: [] }] }
-    for (const approval of [many, multi, free]) {
+    const typedOnly: Approval = { ...base, type: 'userInput', tool: 'ask', questions: [{ id: 'a', question: 'Why?', multiSelect: false, text: true, options: [] }] }
+    for (const approval of [many, multi, free, typedOnly]) {
       const door = approvalDoor(approval)
       expect(choiceLabels(door)).toEqual(['Cancel'])
       expect(door.choices[0]?.decision).toEqual({ type: 'cancel' })
       expect(door.elsewhere).toBe(true)
     }
+  })
+
+  it('offers the choices of a question that also takes a typed answer, and points to its conversation for the typing', () => {
+    const question: Approval = { ...base, type: 'userInput', tool: 'ask', questions: [{ id: 'target', question: 'Which target?', multiSelect: false, text: true, options: [
+      { id: 'web', label: 'Web' }, { id: 'api', label: 'API' },
+    ] }] }
+    const door = approvalDoor(question)
+    expect(choiceLabels(door)).toEqual(['Web', 'API', 'Cancel'])
+    expect(door.elsewhere).toBe(true)
   })
 
   it('leaves an approval that offers no choice to its conversation, where its card does', () => {

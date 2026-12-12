@@ -26,6 +26,12 @@ export interface FlowStep {
   readonly line: string
   /** The full command or ceiling meaning, kept on hover. */
   readonly title?: string
+  /**
+   * What the step is, on hover of its name, where the name alone does not say:
+   * a person's step is named for its role ("Referee"), which read as jargon
+   * until it said that the person decides there (blind test round 24).
+   */
+  readonly about?: string
   /** How many seats the step opens at once; more than one is drawn as a fanned stack. */
   readonly count: number
   /** The Agents the step names, for the list; a check or a person names none. */
@@ -70,6 +76,18 @@ export const stepName = (id: string): string => {
   return words === '' ? '' : `${words[0]!.toUpperCase()}${words.slice(1)}`
 }
 
+/**
+ * Where a dry-run problem is, for a person starting the flow: a role's path
+ * (`roles.reviewer`, `roles.reviewer.seat[0]`) reads as the role's name, and
+ * a seat as its number. Anything else is the file's own path, which an author
+ * needs and a starter rarely sees. Null when there is no role to name.
+ */
+export const flowProblemRole = (at: string): string | null => {
+  const role = /^roles\.([^.[\]]+)(?:\.seats?(?:\[(\d+)\])?)?/.exec(at)
+  if (!role) return null
+  return role[2] === undefined ? stepName(role[1]!) : `${stepName(role[1]!)} · Seat ${Number(role[2]) + 1}`
+}
+
 /** A round as wide as the list that sets it, else as many as it counts: the host's own reading. */
 const widthOf = (listed: number, count: number | undefined): number => (listed > 1 ? listed : Math.max(1, count ?? 1))
 
@@ -79,7 +97,11 @@ const stepOf = (role: DrawnFlow['roles'][number], options: FlowModelOptions): Fl
     const command = role.check?.run ?? ''
     return { id: role.id, kind: 'check', name, line: commandShown(command.trim(), options.home) || 'No command yet', title: command, count: 1, agents: [] }
   }
-  if (role.kind === 'person') return { id: role.id, kind: 'person', name, line: role.outcomes.join(' · ') || 'No answers yet', count: 1, agents: [] }
+  if (role.kind === 'person') {
+    const choices = role.outcomes.length > 1 ? `${role.outcomes.slice(0, -1).join(', ')} or ${role.outcomes.at(-1)}` : role.outcomes[0]
+    const about = `You take this step, not an agent: the Team waits for you to ${choices ? `choose ${choices}` : 'decide'}.`
+    return { id: role.id, kind: 'person', name, line: role.outcomes.join(' · ') || 'No answers yet', about, count: 1, agents: [] }
+  }
   const ran = options.ceilings?.get(role.id)
   // The current format spells a ceiling and names Agents; the older one spells
   // a permission (whose `read` always allowed edits) and lists seats.
@@ -104,6 +126,7 @@ interface Guard {
   readonly every?: readonly string[]
   readonly any?: readonly string[]
   readonly evidence?: readonly FlowEvidenceGuard[]
+  readonly findings?: 'open'
 }
 
 const unique = (words: readonly string[]): string[] => [...new Set(words)]
@@ -130,7 +153,7 @@ const naturalList = (parts: readonly string[]): string =>
 const wordOf = (when: Guard): string | null => {
   const outcomes = unique([...(when.every ?? []), ...(when.any ?? [])])
   if (outcomes.length > 0) return outcomes.join(' / ')
-  const seen = (when.evidence ?? []).map(evidenceWord)
+  const seen = [...(when.evidence ?? []).map(evidenceWord), ...(when.findings ? ['findings left open'] : [])]
   return seen.length > 0 ? seen.join(' + ') : null
 }
 
@@ -139,6 +162,7 @@ const sentenceOf = (when: Guard): string => {
     ...(when.every?.length ? [`every answer says ${when.every.join(' or ')}`] : []),
     ...(when.any?.length ? [`any answer says ${when.any.join(' or ')}`] : []),
     ...(when.evidence ?? []).map(evidenceClause),
+    ...(when.findings ? ['the review left findings open'] : []),
   ]
   return parts.length === 0 ? 'Whatever the outcome' : `When ${naturalList(parts)}`
 }

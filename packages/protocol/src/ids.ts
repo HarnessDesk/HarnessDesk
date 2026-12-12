@@ -23,7 +23,7 @@ export const approvalId = (value: string): ApprovalId => value as ApprovalId
 export const runtimeId = (value: string): RuntimeId => value as RuntimeId
 
 /**
- * A conversation's identity across the whole app: which runtime, and which
+ * A native session's identity across the whole app: which runtime, and which
  * session in it. Session ids are the runtime's own, and two runtimes may well
  * issue the same one — an ACP agent numbering from 1, say — so nothing above
  * the adapter keys a conversation by id alone.

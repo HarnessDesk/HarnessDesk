@@ -6,7 +6,7 @@ import { join } from 'node:path'
 
 import type { AgentEntry, AttachmentDeclaration, CeilingLevel, FlowSeat, SeatPlan, SeatReason } from '@harnessdesk/protocol'
 
-import { CHANGED_PREVIEW, FlowPreviews, LEGACY_START, type FlowPreviewPort } from '../src/flow-preview.js'
+import { CHANGED_PREVIEW, FlowPreviews, LEGACY_START, agentOnSteps, independenceQuestion, stepNamesOf, stepsPhrase, type FlowPreviewPort } from '../src/flow-preview.js'
 import { rig as consentRig } from './fixtures/intake-consent.js'
 import { AttachmentsPlane } from '../src/attachments/plane.js'
 import { bundleDigest } from '../src/attachments/catalog.js'
@@ -50,7 +50,7 @@ const rig = (): Rig => {
     port: {
       confine: async () => { counts.confine += 1 },
       agents: async () => { counts.agents += 1; return state.agentsRoster },
-      previewAgent: async (_root, agent, _seats, _grant) => {
+      previewAgent: async ({ id: agent }, _seats, _grant) => {
         counts.previewAgent += 1
         const plan: SeatPlan = {
           id: agent, from: 'prefer', winner: 0, blocked: null, ceiling: { level: 'edit' as CeilingLevel, hold: 'asked' },
@@ -181,6 +181,62 @@ test('preview has no execution side effects, however many times it is asked', as
   assert.equal(state.counts.confine, 3)
   assert.equal(state.counts.agents, 3)
   assert.equal(state.counts.previewAgent, 3)
+})
+
+test('every Seat plan is read at once and kept in role order', async () => {
+  const state = rig()
+  state.agentsRoster = [AGENT('writer'), AGENT('reviewer')]
+  const base = state.port.previewAgent
+  let open = 0, widest = 0
+  state.port.previewAgent = async (entry, seats, grant, options) => {
+    open += 1; widest = Math.max(widest, open)
+    // The writer answers last: the order must still be the roles' own.
+    await new Promise(resolve => setTimeout(resolve, entry.id === 'writer' ? 20 : 1))
+    open -= 1
+    return base(entry, seats, grant, options)
+  }
+  const result = await new FlowPreviews(state.port).preview('/repo', `
+version: 2
+name: Write and review
+roles:
+  author: { kind: agent, uses: writer }
+  critic: { kind: agent, uses: reviewer }
+seed: { role: author, title: Write it }
+rules:
+  - { id: review, on: author, when: { every: [done] }, then: { role: critic, title: Review } }
+`, {})
+  // Read one after another, a two-role Flow waited twice for the same agents (blind test, round 10).
+  assert.equal(widest, 2)
+  assert.deepEqual(result.seats.map(seat => seat.role), ['author', 'critic'])
+})
+
+test('a wide Flow reads at most four Seat plans at once and the same question once', async () => {
+  const state = rig()
+  const ids = ['a', 'b', 'c', 'd', 'e', 'f']
+  state.agentsRoster = ids.map(id => AGENT(id))
+  const base = state.port.previewAgent
+  let open = 0, widest = 0, reads = 0
+  state.port.previewAgent = async (entry, seats, grant, options) => {
+    reads += 1; open += 1; widest = Math.max(widest, open)
+    await new Promise(resolve => setTimeout(resolve, 5))
+    open -= 1
+    return base(entry, seats, grant, options)
+  }
+  // Six agents, and a seventh role that asks exactly what the first one asked.
+  const roles = [...ids.map(id => `  r${id}: { kind: agent, uses: ${id} }`), '  again: { kind: agent, uses: a }'].join('\n')
+  const result = await new FlowPreviews(state.port).preview('/repo', `
+version: 2
+name: Wide
+roles:
+${roles}
+seed: { role: ra, title: Go }
+rules:
+${ids.slice(1).map(id => `  - { id: to-${id}, on: ra, when: { every: [done] }, then: { role: r${id}, title: Go } }`).join('\n')}
+  - { id: to-again, on: ra, when: { every: [done] }, then: { role: again, title: Go } }
+`, {})
+  assert.equal(widest, 4)
+  assert.equal(reads, 6)
+  assert.deepEqual(result.seats.map(seat => seat.role), [...ids.map(id => `r${id}`), 'again'])
 })
 
 test('preview keeps onRequest in its compiled and frozen Flow document', async () => {
@@ -398,7 +454,7 @@ rules:
   })
   const port = {
     ...state.port,
-    previewAgent: async (_root, agent, _seats, grant) => {
+    previewAgent: async ({ id: agent }, _seats, grant) => {
       if (agent === 'reviewer') {
         const base = plan(agent, [{ runtime: 'codex' }, { runtime: 'claude-code' }], grant)
         return {
@@ -435,7 +491,7 @@ test('a refused seat explains account and runtime availability in the blocking p
   ]
   const port: FlowPreviewPort = {
     ...state.port,
-    previewAgent: async (_root, agent) => ({
+    previewAgent: async ({ id: agent }) => ({
       id: agent, from: 'prefer', winner: null, blocked: null, ceiling: null,
       candidates: reasons.map((reason, index) => ({
         seat: { runtime: `candidate-${index}` }, label: `Candidate ${index}`, runtimeName: `Candidate ${index}`,
@@ -473,7 +529,7 @@ rules:
   }
   const port: FlowPreviewPort = {
     ...state.port,
-    previewAgent: async (_root, agent, _seats, grant) => {
+    previewAgent: async ({ id: agent }, _seats, grant) => {
       const list = candidates[agent]!
       return {
         id: agent, from: 'prefer', winner: 0, blocked: null,
@@ -576,9 +632,9 @@ test('strict token cannot downgrade', async () => {
   const seen: { requireHeld?: boolean; unattended?: boolean }[] = []
   const port: FlowPreviewPort = {
     ...state.port,
-    previewAgent: async (root, agent, seats, grant, options) => {
+    previewAgent: async (entry, seats, grant, options) => {
       seen.push({ ...(options?.requireHeld ? { requireHeld: true } : {}), ...(options?.unattended ? { unattended: true } : {}) })
-      return state.port.previewAgent(root, agent, seats, grant, options)
+      return state.port.previewAgent(entry, seats, grant, options)
     },
     resolveTarget: async () => 'facts-1',
   }
@@ -698,7 +754,7 @@ rules:
   const checked: string[] = []
   const port: FlowPreviewPort = {
     ...state.port,
-    previewAgent: async (_root, agent, _seats, grant) => ({
+    previewAgent: async ({ id: agent }, _seats, grant) => ({
       id: agent, from: 'prefer', winner: 0, blocked: null,
       ceiling: { level: grant, hold: 'asked' },
       candidates: [{ seat: { runtime: agent === 'writer' ? 'alpha' : agent === 'reviewer' ? 'beta' : 'gamma' }, label: agent, runtimeName: agent, state: 'taken', reason: null, fix: null }],
@@ -741,7 +797,7 @@ test('retrying one finished check uses its frozen policy even if its earlier Age
 test('seat overrides compile per card without rewriting the file, and bind the token with attendance', async () => {
   const state = rig()
   const seen: { seats: readonly FlowSeat[]; unattended: boolean }[] = []
-  state.port.previewAgent = async (_root, agent, seats, _grant, options) => {
+  state.port.previewAgent = async ({ id: agent }, seats, _grant, options) => {
     seen.push({ seats, unattended: options?.unattended === true })
     return { id: agent, from: 'prefer', winner: 0, blocked: null, ceiling: { level: 'read', hold: 'held' }, candidates: [{ seat: seats[0] ?? { runtime: 'alpha' }, label: 'Demo', runtimeName: 'Demo', state: 'taken', reason: null, fix: null }] }
   }
@@ -782,7 +838,7 @@ test('overrides refuse unknown and non-agent roles and malformed seats as previe
 
 test('unattended preview uses the same seating policy as a trigger freeze, and snapshots caller options', async () => {
   const state = rig()
-  state.port.previewAgent = async (_root, agent, _seats, _grant, options) => ({ id: agent, from: 'prefer', winner: null, blocked: options?.unattended ? 'This ceiling can only be asked.' : null, ceiling: null, candidates: [] })
+  state.port.previewAgent = async ({ id: agent }, _seats, _grant, options) => ({ id: agent, from: 'prefer', winner: null, blocked: options?.unattended ? 'This ceiling can only be asked.' : null, ceiling: null, candidates: [] })
   const previews = new FlowPreviews(state.port)
   const unattended = await previews.preview('/repo', FLOW, {}, undefined, undefined, { attended: false })
   const trigger = await previews.freeze('/repo', FLOW, { unattended: true })
@@ -797,7 +853,7 @@ test('unattended preview uses the same seating policy as a trigger freeze, and s
 
 test('a read role with no held ceiling names the missing ceiling in its dry-run problem', async () => {
   const state = rig()
-  state.port.previewAgent = async (_root, id) => ({
+  state.port.previewAgent = async ({ id }) => ({
     id, from: 'prefer', winner: null, blocked: null, ceiling: null,
     candidates: [{ seat: { runtime: 'alpha' }, label: 'Alpha', runtimeName: 'Alpha', state: 'passed',
       reason: { kind: 'unheld', level: 'read', detail: null, required: true }, fix: { kind: 'seats' } }],
@@ -807,4 +863,117 @@ test('a read role with no held ceiling names the missing ceiling in its dry-run 
   const problem = preview.problems.find(one => one.level === 'error')!
   assert.equal(problem.at, 'roles.author.seat[0]')
   assert.match(problem.text, /Alpha cannot enforce read-only access\. Choose another agent that supports this access\./)
+})
+
+/*
+ * #2316: a person's dry run asks once, rather than refusing or deferring,
+ * when a reviewer's independence cannot be read; the answer rides the token
+ * to the run. Nothing a person was not asked in (a Lead plan, a trigger)
+ * changes: that still warns, and the step decides.
+ */
+const UNREADABLE_WRITER = `
+version: 2
+name: Write and review
+roles:
+  writer: { kind: agent, uses: writer, grant: edit }
+  reviewer: { kind: agent, uses: reviewer, grant: read, independentOf: [writer] }
+seed: { role: writer, title: Write }
+rules:
+  - { id: review, on: writer, when: { every: [done] }, then: { role: reviewer, title: Review } }
+`
+
+const unreadableWriterPort = (): FlowPreviewPort => {
+  const state = rig()
+  state.agentsRoster = [AGENT('writer'), AGENT('reviewer')]
+  return {
+    ...state.port,
+    previewAgent: async ({ id: agent }, _seats, grant) => ({
+      id: agent, from: 'prefer', winner: 0, blocked: null, ceiling: { level: grant, hold: 'asked' },
+      candidates: [{ seat: { runtime: agent === 'writer' ? 'alpha' : 'beta' }, label: agent === 'writer' ? 'Alpha' : 'Beta', runtimeName: agent, state: 'taken', reason: null, fix: null }],
+    }),
+    // The writer's provider cannot be read; the reviewer's can.
+    providerOf: async (runtime) => runtime === 'beta' ? 'anthropic' : null,
+  }
+}
+
+test('the independence question reads as a sentence for every step name, whichever agent is unreadable', () => {
+  // Round 17: "the agent doing fixer" — a step id is a noun or a verb, never a phrase.
+  for (const [role, writers] of [['reviewer', ['writer']], ['reviewer', ['fixer']], ['referee', ['writer']], ['judge', ['competitor']], ['verify', ['implement']]] as const) {
+    const known = independenceQuestion(role, writers, 'Runtime 2')
+    assert.equal(known, `Should the agent on the ${role} step be a different kind from the agent on the ${writers[0]} step? `
+      + 'A second opinion from the same company’s model catches less, and this app can’t see whose model Runtime 2 uses. '
+      + `If you know their models differ, say so; if not, choose another agent for the ${role} step.`)
+    const unknownWriter = independenceQuestion(role, writers, agentOnSteps(writers), true)
+    assert.match(unknownWriter, new RegExp(`^Should the agent on the ${role} step be a different kind from the agent on the ${writers[0]} step\\? `))
+    assert.match(unknownWriter, new RegExp(`can’t see whose model the agent on the ${writers[0]} step uses`))
+    for (const text of [known, unknownWriter]) assert.doesNotMatch(text, /doing|for \w+\. The Team|than \w+\?/, text)
+  }
+  assert.equal(stepsPhrase(['writer', 'fixer']), 'the writer and fixer steps')
+  assert.equal(stepsPhrase(['a', 'b', 'c']), 'the a, b and c steps')
+  assert.equal(agentOnSteps(['writer', 'fixer']), 'the agents on the writer and fixer steps')
+  assert.match(independenceQuestion('reviewer', ['writer', 'fixer'], 'Runtime 2'), /a different kind from the agents on the writer and fixer steps\? A second opinion from the same company’s model catches less/)
+})
+
+test('the independence question opens on what it decides and names both agents where the person answers (rounds 19 and 23)', () => {
+  // Round 23: "Is Claude’s model made by a different company than Codex’s?" read as a quiz, not a choice.
+  for (const text of [
+    independenceQuestion('reviewer', ['fixer'], 'Claude', false, { checker: 'Claude', checked: 'Codex' }),
+    independenceQuestion('reviewer', ['fixer'], 'Codex', true, { checker: 'Claude', checked: 'Codex' }),
+  ]) {
+    assert.match(text, /^Should the agent on the reviewer step be a different kind from the agent on the fixer step\? A second opinion from the same company’s model catches less/)
+    assert.match(text, /If Claude and Codex use different companies’ models, say so; if not, choose another agent for the reviewer step\./)
+    assert.doesNotMatch(text, /made by a different company than/)
+  }
+  // The same agent on both steps is not named as a pair.
+  assert.match(independenceQuestion('reviewer', ['fixer'], 'Claude', false, { checker: 'Claude', checked: 'Claude' }),
+    /If you know their models differ, say so/)
+})
+
+test('in a review loop the question names the steps as the cards do, Writes and Reviews (round 23)', () => {
+  const named = stepNamesOf({ seed: { role: 'fixer' }, rules: [{ on: 'reviewer', then: { role: 'fixer' } }] })
+  const text = independenceQuestion('reviewer', ['fixer'], 'Claude', false, { checker: 'Claude', checked: 'Codex' }, named)
+  assert.match(text, /^Should the agent that reviews be a different kind from the agent that writes\? /)
+  assert.match(text, /; if not, choose another agent to review\.$/)
+  assert.doesNotMatch(text, /fixer|reviewer step/)
+  // A flow without the loop keeps the step ids its cards show.
+  assert.equal(stepNamesOf({ seed: { role: 'writer' }, rules: [] }).size, 0)
+})
+
+test('a person’s dry run asks once whether to treat an unreadable reviewer as independent, and nothing starts until they say so', async () => {
+  const previews = new FlowPreviews(unreadableWriterPort())
+  const asked = await previews.preview('/repo', UNREADABLE_WRITER, {}, undefined, undefined, { independent: [] })
+  const question = asked.problems.filter((problem) => problem.confirm)
+  assert.equal(question.length, 1, 'one question for the role, however many candidates read unknown')
+  assert.equal(question[0]!.level, 'error')
+  assert.deepEqual(question[0]!.confirm, { kind: 'independent', role: 'reviewer' })
+  assert.match(question[0]!.text, /If reviewer and writer use different companies’ models, say so; if not, choose another agent for the reviewer step\./, 'the question says what the person can do')
+  // It says why the question matters before what cannot be read, and never opens on a fault.
+  assert.match(question[0]!.text, /^Should the agent on the reviewer step be a different kind from the agent on the writer step\? A second opinion from the same company’s model catches less/, 'it asks what the person decides, then what the choice is for')
+  assert.doesNotMatch(question[0]!.text, /^Can’t/, 'it does not open on what cannot be done')
+  // An unreadable provider is not a sign-in problem: the agent may be working.
+  assert.doesNotMatch(question[0]!.text, /sign/i, 'the question does not suggest signing in')
+  assert.equal(asked.token, null, 'without an answer nothing starts')
+
+  const confirmed = await previews.preview('/repo', UNREADABLE_WRITER, {}, undefined, undefined, { independent: ['reviewer'] })
+  assert.ok(confirmed.token, 'the answer lets the start go ahead')
+  assert.ok(!confirmed.problems.some((problem) => problem.level === 'error'))
+  assert.ok(confirmed.problems.some((problem) => problem.level === 'warning' && /You said reviewer’s model is made by a different company than writer’s\./.test(problem.text)), 'the choice stays visible')
+  const redeemed = await previews.redeem(confirmed.token!, '/repo', UNREADABLE_WRITER, {})
+  assert.deepEqual(redeemed?.independent, ['reviewer'], 'the token carries the answer to the run')
+})
+
+test('a dry run nobody is asked in still only warns, and its token carries no answer', async () => {
+  const previews = new FlowPreviews(unreadableWriterPort())
+  const unasked = await previews.preview('/repo', UNREADABLE_WRITER, {})
+  assert.ok(unasked.token)
+  assert.ok(!unasked.problems.some((problem) => problem.confirm))
+  assert.ok(unasked.problems.some((problem) => problem.level === 'warning' && /checked when this step is reached/.test(problem.text)))
+  assert.deepEqual((await previews.redeem(unasked.token!, '/repo', UNREADABLE_WRITER, {}))?.independent, [])
+})
+
+test('a confirmation never lets a known shared provider through', () => {
+  assert.deepEqual(independentProviderReason('openai', new Set(['openai']), true), { kind: 'sameProvider' })
+  assert.deepEqual(independentProviderReason('openai', new Set(['openai', null]), true), { kind: 'sameProvider' })
+  assert.equal(independentProviderReason('anthropic', new Set([null]), true), null)
+  assert.equal(independentProviderReason(null, new Set(['openai']), true), null)
 })

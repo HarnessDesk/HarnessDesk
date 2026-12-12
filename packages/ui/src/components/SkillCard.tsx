@@ -21,8 +21,9 @@ export const SkillCard = ({ entry, columns, onOpen, view = 'cards' }: {
   const readers = loaded.map(one => columns.find(column => column.id === one.runtime)?.label ?? one.runtime).join(', ')
   const scope = [...new Set(entry.copies.map(copy => copy.scope === 'user' ? 'Personal' : 'Project'))].join(' · ')
   const unread = entry.reach.some(one => one.state === 'unscanned' || one.state === 'stale')
-  const reachLabel = loaded.length === 0 ? (unread ? 'Not read yet' : 'Not loaded') : `${loaded.length} ${loaded.length === 1 ? 'runtime' : 'runtimes'}`
-  const reachTitle = readers || (unread ? 'Runtime availability has not been read' : 'No runtime loads this skill')
+  /* "Agent", not "runtime": the left column calls them Agents, and a count of runtimes meant nothing to a newcomer. */
+  const reachLabel = loaded.length === 0 ? (unread ? 'Not read yet' : 'Not loaded') : `${loaded.length} ${loaded.length === 1 ? 'agent' : 'agents'}`
+  const reachTitle = readers ? `Loaded by ${readers}: these agents can use this skill.` : unread ? 'No agent’s skill folders have been read yet, so it is not known who can use this skill.' : 'Not loaded: none of the agents can use this skill yet. Open it to see where it lives.'
   if (view === 'list') return <RowButton kind="record" title={entry.title ?? entry.name} onClick={onOpen}
     desc={<Text role="muted" lines={2}><span dangerouslySetInnerHTML={{ __html: inlineMarkdown(entry.description ?? 'No description in its frontmatter') }} /></Text>}
     control={problem ? <Chip tone={warning ? 'warning' : 'neutral'} size="sm">{problem}</Chip> : <Text role="meta" title={reachTitle}>{reachLabel}</Text>} />

@@ -5,6 +5,8 @@ import { dirname, join } from 'node:path'
 
 import type { Goal, GoalBoard, GoalCitation, GoalId, GoalMemoryIndex, GoalReceipt, Lane, Plan, SeatId } from '@harnessdesk/protocol'
 
+import { changedClaims, checkoutRetirements, checkoutWorkKey, retainedWorkExpired, validCheckoutRetirements, type CheckoutRetirements } from '../card-claims.js'
+import { compareClaimCheckouts } from '../claim-checkouts.js'
 import { evidenceRecordOf } from '../evidence/records.js'
 import type { RememberedMember } from './migration.js'
 import type { GoalOperation } from './operations.js'
@@ -16,6 +18,8 @@ export interface GoalDocument {
   readonly restored?: { readonly at: number }
   readonly goal: Goal
   readonly board: GoalBoard
+  /** Former ownership superseded by claims this Goal durably saved. Host-only. */
+  readonly retiredWork?: CheckoutRetirements
   readonly legacy?: {
     readonly source: string
     readonly plans: readonly Plan[]
@@ -44,7 +48,8 @@ export interface GoalDocument {
 
 /** A restored Goal is inert history: its bytes survive, its executable journal does not. */
 export function restoredGoal(document: GoalDocument, at: number): GoalDocument {
-  return { ...structuredClone(document), restored: { at }, operation: null }
+  const { retiredWork: _local, ...history } = structuredClone(document)
+  return { ...history, restored: { at }, operation: null }
 }
 
 /** Imported lanes describe retained history but confer no local port, Seat or profile authority. */
@@ -123,6 +128,7 @@ export const receiptOf = (value: unknown, goal: string, id: unknown): value is G
     !Array.isArray(value.revisions) || !Array.isArray(value.citations) || !strings(value.gaps)) return false
   if (!value.cards.every((card) => object(card) && Number.isSafeInteger(card.id) && Number(card.id) > 0 &&
     ['finished', 'dropped'].includes(String(card.resolution)) && (card.reason === null || typeof card.reason === 'string') &&
+    (card.notKept === undefined || (card.notKept === true && card.resolution === 'dropped')) &&
     (card.title === undefined || typeof card.title === 'string') && (card.seat === undefined || typeof card.seat === 'string'))) return false
   if (!value.answers.every((answer) => object(answer) && typeof answer.seat === 'string' &&
     object(answer.session) && typeof answer.session.runtime === 'string' && typeof answer.session.sessionId === 'string' &&
@@ -189,6 +195,7 @@ export function documentOf(value: unknown): GoalDocument {
     !(goal.findingPublication === undefined || typeof goal.findingPublication === 'boolean') ||
     !(goal.at === undefined || (typeof goal.at === 'string' && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(goal.at))) ||
     'members' in goal || 'members' in board || 'roles' in board || 'plans' in board ||
+    (value.retiredWork !== undefined && !validCheckoutRetirements(value.retiredWork)) ||
     !Number.isSafeInteger(board.nextIntent) || Number(board.nextIntent) < 1 ||
     typeof board.messaging !== 'boolean' || !Array.isArray(board.intents) || !Array.isArray(board.channel) ||
     !Array.isArray(value.citations) || !value.citations.every(citationOf) ||
@@ -310,6 +317,11 @@ export class GoalStore {
     this.#problem = null
   }
 
+  checkoutRetirements(id: string): CheckoutRetirements {
+    const held = this.#documents.get(id)
+    return held && !held.restored ? held.retiredWork ?? [] : []
+  }
+
   list(): readonly GoalDocument[] { return [...this.#documents.values()].map((one) => structuredClone(one)) }
 
   /** Enumerate identities without copying boards, channels or receipts. */
@@ -346,6 +358,39 @@ export class GoalStore {
     return [...(this.#kept.get(String(sessionKey(runtime, sessionId))) ?? [])]
   }
 
+  /** Co-commit retirement with its winning claim, including during startup before Team projections exist. */
+  #retiredWork(current: GoalDocument | undefined, proposed: GoalDocument): CheckoutRetirements {
+    const prior = current?.board.intents ?? [], cards = proposed.board.intents
+    const claimed = changedClaims(prior, cards)
+    const held = new Set(prior.filter(card => card.claim).map(card => card.id))
+    const released = cards.filter(card => card.previousClaim?.cwd && held.has(card.id))
+    const added: [string, number][] = []
+    if ((claimed.length || released.length) && !proposed.restored) {
+      const sameCheckout = compareClaimCheckouts(), at = Date.now()
+      for (const source of this.#documents.values()) {
+        if (source.restored || source.goal.state !== 'open' || source.operation?.kind === 'wrap') continue
+        const sameGoal = source.goal.id === proposed.goal.id
+        for (const card of source.board.intents) {
+          const previous = card.previousClaim
+          if (previous?.cwd && !retainedWorkExpired(previous) && claimed.some(winner =>
+            (!sameGoal || card.id !== winner.id) && winner.claim?.cwd && sameCheckout(winner.claim.cwd, previous.cwd!))) {
+            added.push([checkoutWorkKey(source.goal.id, card.id, previous), at])
+          }
+        }
+        // This release can have been prepared while a different claim still waited for storage.
+        // The serialized write sees exactly which other holders actually landed.
+        const others = sameGoal ? cards : source.board.intents
+        for (const card of released) {
+          const previous = card.previousClaim!
+          if (others.some(other => (!sameGoal || other.id !== card.id) && other.claim?.cwd && sameCheckout(previous.cwd!, other.claim.cwd))) {
+            added.push([checkoutWorkKey(proposed.goal.id, card.id, previous), at])
+          }
+        }
+      }
+    }
+    return checkoutRetirements(current?.retiredWork ?? [], [...(proposed.retiredWork ?? []), ...added])
+  }
+
   save(document: GoalDocument, expectedRevision: number | null): Promise<void> {
     const copy = structuredClone(document)
     return this.#enqueue(async () => {
@@ -363,7 +408,12 @@ export class GoalStore {
       if (current?.goal.state === 'wrapped') throw new Error('A wrapped Goal is read-only. Start another Goal for new work.')
       // Read/news metadata has its own serialized writes, without advancing
       // a Goal revision. A concurrent board save must preserve those marks.
-      const retained = { ...copy, ...(current?.lastSeenAt === undefined ? {} : { lastSeenAt: current.lastSeenAt }),
+      const retiredWork = this.#retiredWork(current, copy)
+      const discarded = new Set(retiredWork.map(([key]) => key))
+      const board = discarded.size ? { ...copy.board, intents: copy.board.intents.map(card =>
+        card.previousClaim && discarded.has(checkoutWorkKey(copy.goal.id, card.id, card.previousClaim))
+          ? { ...card, previousClaim: null } : card) } : copy.board
+      const retained = { ...copy, board, ...(retiredWork.length || copy.retiredWork ? { retiredWork } : {}), ...(current?.lastSeenAt === undefined ? {} : { lastSeenAt: current.lastSeenAt }),
         ...(current?.readyAt === undefined ? {} : { readyAt: current.readyAt }) }
       await this.#persist(join(this.#directory, goalFile(copy.goal.id)), retained)
       if (!current) {
@@ -399,7 +449,7 @@ export class GoalStore {
   restore(document: GoalDocument, at: number): Promise<'restored' | 'duplicate' | 'conflict'> {
     const imported = restoredGoal(documentOf(structuredClone(document)), at)
     documentOf(imported)
-    const canonical = (value: GoalDocument): string => JSON.stringify({ ...value, restored: undefined, operation: null, lastSeenAt: undefined, readyAt: undefined })
+    const canonical = (value: GoalDocument): string => JSON.stringify({ ...value, restored: undefined, retiredWork: undefined, operation: null, lastSeenAt: undefined, readyAt: undefined })
     return this.#enqueue(async () => {
       const current = this.#documents.get(imported.goal.id)
       if (current) return canonical(current) === canonical(imported) ? 'duplicate' : 'conflict'

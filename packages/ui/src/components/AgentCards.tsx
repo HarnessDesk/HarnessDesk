@@ -1,3 +1,4 @@
+import { missingSessionFolder, sessionFolderRecord } from '../lib/session-folders'
 import { AgentCardModeContext } from '../design'
 import { ceilingTitle } from '../lib/ceilings'
 import { useMenusOpen } from '../design'
@@ -1061,7 +1062,7 @@ const SessionCardBody = ({
     const live = snapshot.sessions.get(key)
     const busy = busyNow(live)
     const agentName = info?.presentation.name ?? session.runtime
-    const gone = snapshot.foldersGone.get(session.cwd) ?? null
+    const gone = missingSessionFolder(sessionFolderRecord(snapshot, session), snapshot)
     const { agent, cautions: agentCautions } = seatedOf(live, seated)
 
     return {

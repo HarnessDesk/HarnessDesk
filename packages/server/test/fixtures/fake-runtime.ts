@@ -1,5 +1,7 @@
 import {
   findOption,
+  HOST_APPROVALS_OPTION_ID,
+  hostApprovalsOption,
   localSessionClose,
   itemId,
   refuseOptionValue,
@@ -76,7 +78,10 @@ const defaultValues = (): Record<string, OptionValue> => ({
   uppercase: false,
 })
 
-const optionsFor = (values: Readonly<Record<string, OptionValue>>): ConfigOption[] => [
+const optionsFor = (values: Readonly<Record<string, OptionValue>>, hostApprovals = false): ConfigOption[] => [
+  // The host's own Approvals control, as an adapter whose agent has no
+  // permission control of its own offers it (`hostApprovalsOffered`).
+  ...(hostApprovals ? [hostApprovalsOption(values[HOST_APPROVALS_OPTION_ID] === 'allow' ? 'allow' : 'ask')] : []),
   {
     type: 'select',
     id: 'model',
@@ -449,13 +454,13 @@ export class FakeRuntime implements AgentRuntime {
   ): Promise<readonly ConfigOption[]> {
     const merged = defaultValues()
     for (const [key, value] of Object.entries(values ?? {})) {
-      const option = findOption(optionsFor(merged), key)
+      const option = findOption(optionsFor(merged, this.hostApprovalsOffered), key)
       if (!option) throw new Error(`fake runtime has no session option ${key}`)
       const refusal = refuseOptionValue(option, value)
       if (refusal) throw new Error(refusal)
       merged[key] = value
     }
-    return optionsFor(merged)
+    return optionsFor(merged, this.hostApprovalsOffered)
   }
 
   async setOption(id: string, value: OptionValue): Promise<void> {
@@ -584,8 +589,16 @@ export class FakeRuntime implements AgentRuntime {
   /** What `readSession` throws instead of answering, for failure plumbing. */
   readFailure: Error | null = null
 
+  /**
+   * What the host handed the last `readSession`, for the tests that say what a read of a conversation tells its agent: a
+   * runtime that loads a conversation to read it (ACP has no other way) is told the folders the conversation holds by it.
+   * `null` where a read was handed nothing, as a thread's is.
+   */
+  lastReadOptions: Pick<SessionOptions, 'workspaceRoots'> | null = null
+
   /** A transcript read carries no controls, as a runtime's history read does not. */
-  async readSession(id: SessionId): Promise<Session> {
+  async readSession(id: SessionId, options?: Pick<SessionOptions, 'workspaceRoots'>): Promise<Session> {
+    this.lastReadOptions = options ?? null
     if (this.readFailure) throw this.readFailure
     const live = this.sessions.get(id)
     if (live) {
@@ -685,6 +698,38 @@ export class FakeRuntime implements AgentRuntime {
    */
   echoesAtCreate = false
 
+  /**
+   * Keeps the folders a conversation was opened with when the agent itself restarts, as an agent that stores them with
+   * the conversation does: a reopen or a branch that is handed none finds the ones the conversation held, and one that
+   * is handed some replaces them. Off, the agent keeps none, as one that is told its folders on every open does, and
+   * as every suite but the ones that ask for this expects: what it reports after a reopen is then what the reopen sent.
+   * What it keeps is reported only where `echoesAtCreate` has it report what it holds.
+   */
+  keepsFolders = false
+  readonly #folders = new Map<string, readonly string[]>()
+
+  /** The folders this agent holds for a conversation, as `keepsFolders` keeps them. */
+  foldersOf(id: SessionId): readonly string[] | undefined {
+    return this.#folders.get(String(id))
+  }
+
+  /**
+   * A person adds a folder to an open conversation from outside the desk, as one can to a thread in another client: the
+   * agent holds it with the rest (`keepsFolders` keeps it across the agent's restart) and reports what it holds, as it
+   * does for any change of its settings.
+   */
+  async addFolder(id: SessionId, folder: string): Promise<void> {
+    const session = this.sessions.get(id)
+    if (!session) throw new Error(`fake runtime has no open conversation ${id} to add a folder to`)
+    const held = session.settings().workspaceRoots ?? [session.settings().cwd]
+    const next = [...held, folder]
+    if (this.keepsFolders) this.#folders.set(String(id), next)
+    await session.updateSettings({ workspaceRoots: next })
+  }
+
+  /** Whether its conversations offer the host's Approvals control (Ask me / Allow without asking). */
+  hostApprovalsOffered = false
+
   async createSession(options: SessionOptions): Promise<AgentSession> {
     this.lastCreateOptions = options
     this.#counter += 1
@@ -692,7 +737,7 @@ export class FakeRuntime implements AgentRuntime {
     const values = defaultValues()
     if (options.model) values['model'] = options.model
     for (const [key, value] of Object.entries(options.options ?? {})) {
-      const option = findOption(optionsFor(values), key)
+      const option = findOption(optionsFor(values, this.hostApprovalsOffered), key)
       if (!option) throw new Error(`fake runtime has no option ${key}`)
       const refusal = refuseOptionValue(option, value)
       if (refusal) throw new Error(refusal)
@@ -704,6 +749,7 @@ export class FakeRuntime implements AgentRuntime {
     const session = new FakeSession(this, id, settings, values)
     this.sessions.set(id, session)
     this.minted.set(String(id), options.cwd)
+    if (this.keepsFolders && options.workspaceRoots) this.#folders.set(String(id), [...options.workspaceRoots])
     this.attachmentsGiven.set(String(id), options.attachments)
     this.emit({ type: 'session/started', session: session.snapshot() })
     return session
@@ -802,7 +848,15 @@ export class FakeRuntime implements AgentRuntime {
     // What a real adapter does with a reopen's filter: remembers it as what
     // this session was given, so its receipt answers for the reopen.
     if (options?.attachments) this.attachmentsGiven.set(String(id), options.attachments)
-    const session = new FakeSession(this, id, SETTINGS, defaultValues())
+    // An agent that reports the folders it was opened with (`echoesAtCreate`) reports the ones a reopen hands it too, in
+    // the folder it was minted in. It keeps no folders of its own across its restart, which is what a reopen is handed
+    // them for; one handed none reports none, as it always has. One that keeps them (`keepsFolders`) finds them again
+    // where it is handed none, and holds the ones it is handed instead.
+    const roots = options?.workspaceRoots ?? (this.keepsFolders ? this.#folders.get(String(id)) : undefined)
+    if (this.keepsFolders && options?.workspaceRoots) this.#folders.set(String(id), [...options.workspaceRoots])
+    const handed = this.echoesAtCreate && roots
+      ? { cwd: options?.cwd ?? this.minted.get(String(id)) ?? SETTINGS.cwd, workspaceRoots: roots } : {}
+    const session = new FakeSession(this, id, { ...SETTINGS, ...handed }, defaultValues())
     this.sessions.set(id, session)
     if (!this.minted.has(String(id))) this.minted.set(String(id), SETTINGS.cwd)
     this.emit({ type: 'session/started', session: session.snapshot() })
@@ -811,10 +865,17 @@ export class FakeRuntime implements AgentRuntime {
 
   lastForkOptions: Partial<SessionOptions> | null = null
 
-  async forkSession(id: SessionId, options: Partial<SessionOptions> = {}): Promise<AgentSession> {
+  /** What the host handed the last `forkSession` as the folders its source holds, which a runtime that loads the source names. */
+  lastForkSource: Pick<SessionOptions, 'workspaceRoots'> | null = null
+
+  async forkSession(id: SessionId, options: Partial<SessionOptions> = {}, source?: Pick<SessionOptions, 'workspaceRoots'>): Promise<AgentSession> {
     this.lastForkOptions = options
+    this.lastForkSource = source ?? null
+    // An agent that keeps its conversations' folders (`keepsFolders`) gives a branch the folders its source held, where it is handed none.
+    const roots = options.workspaceRoots ?? (this.keepsFolders ? this.#folders.get(String(id)) : undefined)
     return this.createSession({
-      cwd: options.cwd ?? this.sessions.get(id)?.settings().cwd ?? '/w',
+      cwd: options.cwd ?? this.sessions.get(id)?.settings().cwd ?? this.minted.get(String(id)) ?? '/w',
+      ...(roots ? { workspaceRoots: roots } : {}),
       ...(options.model ? { model: options.model } : {}),
       ...(options.route ? { route: options.route } : {}),
       ...(options.options ? { options: options.options } : {}),
@@ -829,6 +890,8 @@ export class FakeSession implements AgentSession {
   #pendingApproval: { id: ApprovalId; resolve: (decision: ApprovalDecision) => void } | null = null
   title: string | null = null
   readonly decisions: ApprovalDecision[] = []
+  /** Every steer, with whether the host said it was relayed rather than the person's own. */
+  readonly steers: { readonly input: readonly UserContent[]; readonly relayed: boolean }[] = []
 
   #values: Record<string, OptionValue>
 
@@ -843,7 +906,7 @@ export class FakeSession implements AgentSession {
   }
 
   options(): readonly ConfigOption[] {
-    return optionsFor(this.#values)
+    return optionsFor(this.#values, this.host.hostApprovalsOffered)
   }
 
   async setOption(id: string, value: OptionValue): Promise<void> {
@@ -1045,8 +1108,9 @@ export class FakeSession implements AgentSession {
     })
   }
 
-  async steer(input: readonly UserContent[]): Promise<void> {
+  async steer(input: readonly UserContent[], opts?: { readonly relayed?: boolean }): Promise<void> {
     if (!this.#activeTurn) throw new Error('no turn is currently running')
+    this.steers.push({ input, relayed: opts?.relayed === true })
     const first = input[0]
     this.host.emit({
       type: 'item/delta',

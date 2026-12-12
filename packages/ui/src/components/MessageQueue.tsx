@@ -1,8 +1,8 @@
 import { isRecordConversation, RECORD_REASON } from '../lib/team-record'
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
-import type { UserContent } from '@harnessdesk/protocol'
+import { isBusy, type UserContent } from '@harnessdesk/protocol'
 
-import { useQueue, useSessionKey, useStore, useSnapshot } from '../state/context'
+import { useActiveSession, useQueue, useRuntime, useSessionKey, useStore, useSnapshot } from '../state/context'
 import { noteKey, wrapContext } from '../lib/context-envelope'
 import { describeQueued, queuedLabel } from '../lib/queue'
 import {
@@ -42,6 +42,14 @@ export const MessageQueue = () => {
   const record = isRecordConversation(snapshot.goals.values(), key)
   const queue = useQueue()
   const messages = queue?.messages ?? []
+  const session = useActiveSession()
+  const runtime = useRuntime()
+  const busy = session ? isBusy(session) : false
+  // What "Send now" does depends on the turn and the agent, so its hover says which.
+  const sendNowTitle = record ? RECORD_REASON
+    : !busy ? 'Send this message now'
+      : runtime.capabilities.steer ? 'Add this message to the running turn'
+        : 'Stop the running turn and send this message'
   const [editing, setEditing] = useState<{
     readonly id: string
     readonly text: string
@@ -195,16 +203,6 @@ export const MessageQueue = () => {
             : `${count} message${count === 1 ? '' : 's'} waiting — sent when this turn ends`}
         </Text>
         <ToolbarGap />
-        {paused && (
-          <Button
-            variant="quiet" size="sm" className={styles.action}
-            onClick={() => void store.flushQueue(key ?? undefined)}
-            disabled={record}
-            title={record ? RECORD_REASON : "Send the first waiting message now"}
-          >
-            Send now
-          </Button>
-        )}
         <Button
           variant="quiet" size="sm" className={styles.action}
           onClick={() => void store.clearQueue(key ?? undefined)}
@@ -221,7 +219,7 @@ export const MessageQueue = () => {
             data-queue-id={message.id}
             {...(message.state === 'sending' ? { 'data-sending': '' } : {})}
             {...sortable.row(message.id, index)}
-            className={`${sortableItemClass()} flex items-start gap-2`}
+            className={`${sortableItemClass()} flex items-center gap-2`}
           >
             <SortableHandle {...sortable.handle(message.id)} />
             <Text role="meta" className={styles.position} aria-hidden>
@@ -244,7 +242,18 @@ export const MessageQueue = () => {
                 <Carried message={message} />
               </>
             )}
-            <When paused={paused} index={index} state={message.state} />
+            <When paused={paused} state={message.state} />
+            {message.state === 'queued' && editing?.id !== message.id && (
+              <Button
+                type="button"
+                variant="quiet" size="sm" className={styles.action}
+                title={sendNowTitle}
+                disabled={record || Boolean(editing) || saving}
+                onClick={() => void store.sendQueuedNow(message.id, key ?? undefined)}
+              >
+                Send now
+              </Button>
+            )}
             {message.state === 'queued' && editing?.id !== message.id && (
               <span data-slot="sortable-actions" className="flex shrink-0 items-center gap-px">
                 <Button
@@ -360,25 +369,19 @@ const withEditedText = (input: readonly UserContent[], text: string): readonly U
 }
 
 /**
- * When this one goes, not merely that it is waiting.
- *
- * Three messages in a list are an order; the question a person actually has is
- * which one runs next and whether any of them will run at all. A held queue
- * that still counts 1, 2, 3 reads as imminent when nothing is moving.
+ * Whether any of them will run at all. The position number already says the
+ * order, so a moving queue adds nothing beside it; a held queue that still
+ * counts 1, 2, 3 would read as imminent when nothing is moving.
  */
 const When = ({
   paused,
-  index,
   state,
 }: {
   paused: boolean
-  index: number
   state: string
 }) => {
   if (state === 'sending') return null
   if (paused) return <Text role="meta">held</Text>
-  if (index === 0) return <Text role="meta" tone="brand">next</Text>
-  if (index === 1) return <Text role="meta">then</Text>
   return null
 }
 

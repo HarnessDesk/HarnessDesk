@@ -7,11 +7,14 @@ import {
   bindingLane,
   isBlocked,
   isLaneKnown,
+  LOW_PERCENT,
   pacingAdvice,
   reachedLaneOf,
   type RuntimeId,
   remainingOf,
+  usageLaneNote,
   type SpendSummary,
+  todaySpendSaid,
   type UsageLane,
   type UsagePreference,
   type UsageReport,
@@ -22,7 +25,7 @@ import {
 } from '@harnessdesk/protocol'
 
 import { burn, MARGIN_BAND, type BurnView } from './burn'
-import { formatReset, type Tone } from './limits'
+import { clockFormat, formatReset, type Tone } from './limits'
 
 /**
  * The arithmetic behind the Usage screen. Design: `docs/usage-dashboard.md`.
@@ -108,6 +111,15 @@ export interface LaneView {
   readonly scope: string | null
   /** Null when the source reported a window but no figure for it. */
   readonly remainingPercent: number | null
+  /** The host marked this window as refilled since the reading (`UsageLane.resetSinceRead`): its figure is gone. */
+  readonly resetSinceRead?: true
+  /** Extra credit on top of the plan (`UsageLane.beyondPlan`), not a window the plan runs on. */
+  readonly extra?: true
+  /**
+   * The one sentence for this window where its figure alone would mislead (`usageLaneNote`): an empty credit cap
+   * under an account that is Ready, a model used up while others work. Null when the figure says it all.
+   */
+  readonly note: string | null
   readonly usedPercent: number | null
   readonly tone: Tone
   readonly resetsAt: number | null
@@ -242,6 +254,9 @@ export const describeLane = (
     title: lane.scope ? `${lane.label} · ${lane.scope}` : lane.label,
     scope: lane.scope ?? null,
     remainingPercent: remaining === null ? null : Math.round(remaining),
+    ...(lane.resetSinceRead ? { resetSinceRead: true as const } : {}),
+    ...(lane.beyondPlan === true ? { extra: true as const } : {}),
+    note: known ? usageLaneNote(lane, siblings.length > 0 ? siblings : [lane]) : null,
     usedPercent: known ? clamp(lane.usedPercent, 0, 100) : null,
     tone: severityTone(lane) ?? toneForRemaining(remaining),
     resetsAt: lane.resetsAt,
@@ -600,8 +615,29 @@ export const STANDING_LABEL: Readonly<Record<UsageStandingStatus, string>> = {
   unknown: 'Unknown',
 }
 
+/**
+ * What each standing word means, for its chip's hover: the word is the same
+ * on every card, so its explanation is a title, never a second line.
+ */
+export const STANDING_TITLE: Readonly<Record<UsageStandingStatus, string>> = {
+  ready: 'Every limit has room, and lasts until it resets at the rate it is going.',
+  low: `A limit is under ${LOW_PERCENT}% left, or the agent flagged one, but at this rate it lasts until it resets.`,
+  short: 'At the rate it is going, a limit runs out before it resets. Slow down, or move work to another account, to keep going until then.',
+  out: 'A limit is used up. The agent works again when it resets.',
+  overdrawn: 'The balance is below zero.',
+  unknown: 'The agent answered, but not with figures that say how much is left.',
+}
+
+/** A reading too old, or read at a time the clock cannot confirm, to say where an account stands now. */
+export const NOT_CURRENT_LABEL = 'Not current'
+export const NOT_CURRENT_TITLE = 'These are the last figures the agent reported, read too long ago to say where it stands now; it may have used more since. Refresh asks again.'
+
 /** The word for a tracked agent nothing answered for (`isSilentUsage`): the same on every surface, the phone's included. */
 export const NOT_REPORTING_LABEL = 'Not reporting'
+export const NOT_REPORTING_TITLE = 'The agent has not said how much is left. Nothing is wrong; there is just no figure to show.'
+/** An account whose figures need a sign-in: what the chip means and where to fix it. */
+export const UNAVAILABLE_LABEL = 'Unavailable'
+export const UNAVAILABLE_TITLE = 'The agent is not signed in, so it cannot say how much is left. Sign in from Agents.'
 
 /**
  * Whether a usage read has finished for this agent, from the snapshot's `usageAsked`: only such an agent with no
@@ -626,10 +662,10 @@ export const STANDING_TONE: Readonly<Record<UsageStandingStatus, 'success' | 'wa
  */
 export const formatWhen = (at: number, now: number): string => {
   const date = new Date(at)
-  const time = date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+  const time = clockFormat('time', date)
   if (new Date(now).toDateString() === date.toDateString()) return time
-  if (at - now < 6 * DAY) return `${date.toLocaleDateString(undefined, { weekday: 'short' })} ${time}`
-  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+  if (at - now < 6 * DAY) return `${clockFormat('weekday', date)} ${time}`
+  return clockFormat('day', date)
 }
 
 /**
@@ -985,6 +1021,9 @@ export const pricedNote = (
   }
 }
 
+/** What an agent's "$… today" counts, said where the figure stands. */
+export const todaySpendTitle = todaySpendSaid
+
 export const provenanceLabel = (spend: Pick<SpendSummary, 'provenance'>): string => {
   switch (spend.provenance) {
     case 'listPrice':
@@ -1009,4 +1048,57 @@ export const coverageLabel = (spend: Pick<SpendSummary, 'coverage'>): string | n
   const coverage = spend.coverage
   if (!coverage) return null
   return `${coverage.daysCovered} of ${coverage.daysRequested} days with usage`
+}
+
+/** Describe only time claims that hold at both ends of the Host interval. */
+export const describeHostReport = (
+  report: UsageReport,
+  interval: import('./host-clock').HostTimeInterval | null,
+  options: { maxLanes?: number; preference?: UsagePreference } = {},
+): ReportView => {
+  const lower = describeReport(report, { ...options, now: interval?.lowerMs ?? report.fetchedAt })
+  const upper = interval ? describeReport(report, { ...options, now: interval.upperMs }) : null
+  const rounded = (value: number, scale: number) => Math.round(value * scale) / scale
+  const stableBurn = (a: BurnView | null, b: BurnView | null): BurnView | null => {
+    if (!interval || lower.stale || !upper || upper.stale || !a || !b) return null
+    const sameGeometry = rounded(a.elapsed, 1000) === rounded(b.elapsed, 1000) &&
+      rounded(a.projectedAt, 1000) === rounded(b.projectedAt, 1000) &&
+      rounded(a.projectedLeft, 10) === rounded(b.projectedLeft, 10)
+    const sameWords = a.status === b.status && a.forecast === b.forecast && a.runsOut === b.runsOut &&
+      Math.round(a.margin) === Math.round(b.margin) &&
+      formatCountdown(a.resetsAt - interval.lowerMs) === formatCountdown(b.resetsAt - interval.upperMs) &&
+      formatCountdown(a.etaMs ?? 0) === formatCountdown(b.etaMs ?? 0) &&
+      formatWhen(interval.lowerMs + (a.etaMs ?? 0), interval.lowerMs) === formatWhen(interval.upperMs + (b.etaMs ?? 0), interval.upperMs)
+    if (!sameGeometry || !sameWords) return null
+    return { ...a, elapsed: rounded(a.elapsed, 1000), projectedAt: rounded(a.projectedAt, 1000), projectedLeft: rounded(a.projectedLeft, 10) }
+  }
+  const lane = (first: LaneView | null): LaneView | null => {
+    if (!first) return null
+    const second = upper?.all.find(item => item.id === first.id) ?? (upper?.reachedLane && upper.reachedLane.id === first.id ? upper.reachedLane : null)
+    const current = Boolean(second && upper && !lower.stale && !upper.stale)
+    return {
+      ...first,
+      countdown: current && second && first.countdown === second.countdown ? first.countdown : null,
+      shortCountdown: current && second && first.shortCountdown === second.shortCountdown ? first.shortCountdown : null,
+      resetCountdown: current && second && first.resetCountdown === second.resetCountdown ? first.resetCountdown : '—',
+      resetClock: current && second && first.resetClock === second.resetClock ? first.resetClock : null,
+      gatedUntil: second && !lower.stale && !upper?.stale && first.gatedUntil === second.gatedUntil ? first.gatedUntil : null,
+      gatedFor: second && !lower.stale && !upper?.stale && first.gatedFor === second.gatedFor ? first.gatedFor : null,
+      gatedClock: second && !lower.stale && !upper?.stale && first.gatedClock === second.gatedClock ? first.gatedClock : null,
+      burn: stableBurn(first.burn, second?.burn ?? null),
+    }
+  }
+  const stablePace = upper && !lower.stale && !upper.stale && lower.pace && upper.pace &&
+    lower.pace.stage === upper.pace.stage && lower.pace.tone === upper.pace.tone &&
+    lower.pace.willLastToReset === upper.pace.willLastToReset && lower.pace.text === upper.pace.text ? lower.pace : null
+  return {
+    ...lower,
+    hero: lane(lower.hero),
+    lanes: lower.lanes.map(item => lane(item)!),
+    all: lower.all.map(item => lane(item)!),
+    reachedLane: lane(lower.reachedLane),
+    pace: stablePace,
+    stale: !upper || lower.stale || upper.stale,
+    age: upper && lower.age === upper.age ? lower.age : 'read time unverified',
+  }
 }

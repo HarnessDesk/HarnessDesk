@@ -55,7 +55,7 @@ export interface BridgeTask {
   readonly endedAt?: number
   readonly summary?: string
   readonly outputFile?: string
-  /** What the task printed, read off `outputFile` once it ended. */
+  /** What the task printed, read off `outputFile` while it runs and once more when it ends. */
   readonly output?: string
   readonly outputTruncated?: boolean
   /** The file was looked for, for as long as the bridge was willing, and never appeared. */
@@ -77,6 +77,8 @@ interface Entry {
   output?: string
   outputTruncated?: boolean
   outputMissing?: boolean
+  /** A successful read (or exhausted retries) after the task ended. */
+  outputFinal?: boolean
   toolUseId?: string
 }
 
@@ -230,18 +232,16 @@ export class TaskRegistry {
   }
 
   /**
-   * The finished tasks whose output has not been read yet: Claude Code names
-   * the file in `task_notification` and never sends the text, so the bridge
-   * goes and gets it. Read once a task has ended — it has stopped writing —
-   * and retried by the caller for a few seconds when the file is not there
-   * yet. A fresh list each call; a session holds a handful of tasks, never
-   * a thousand, so the allocation is not worth a cursor.
+   * Running logs stay eligible after every snapshot; finished logs need one
+   * final read, even if a running snapshot was already attached. Only paths
+   * the agent actually named are read. A fresh list each call; sessions hold
+   * a handful of tasks.
    */
   awaitingOutput(): readonly { readonly id: string; readonly outputFile: string }[] {
     return [...this.#entries.values()]
       .filter(
         (entry) =>
-          entry.state !== 'running' && entry.outputFile && entry.output === undefined && !entry.outputMissing,
+          entry.outputFile && (entry.state === 'running' || !entry.outputFinal),
       )
       .map((entry) => ({ id: entry.id, outputFile: entry.outputFile! }))
   }
@@ -253,7 +253,10 @@ export class TaskRegistry {
    */
   markOutputMissing(taskId: string): boolean {
     const entry = this.#entries.get(taskId)
-    if (!entry || entry.output !== undefined || entry.outputMissing) return false
+    if (!entry || entry.state === 'running' || entry.outputFinal) return false
+    entry.outputFinal = true
+    // Keep any running snapshot if the file went away after it was read.
+    if (entry.output !== undefined) return false
     entry.outputMissing = true
     return true
   }
@@ -261,7 +264,9 @@ export class TaskRegistry {
   /** Hands a task what it printed. False when nothing changed. */
   attachOutput(taskId: string, output: string, truncated = false): boolean {
     const entry = this.#entries.get(taskId)
-    if (!entry || entry.output === output) return false
+    if (!entry) return false
+    if (entry.state !== 'running') entry.outputFinal = true
+    if (entry.output === output && Boolean(entry.outputTruncated) === truncated) return false
     entry.output = output
     entry.outputTruncated = truncated
     // Output that arrived is output that was found, whatever was said before.
@@ -541,6 +546,10 @@ export class TaskRegistry {
     settle('kind', patch.kind === 'other' ? undefined : patch.kind)
     settle('command', patch.command)
     settle('summary', patch.summary)
+    if (patch.outputFile && patch.outputFile !== existing.outputFile) {
+      existing.outputFinal = false
+      existing.outputMissing = false
+    }
     settle('outputFile', patch.outputFile)
     settle('toolUseId', patch.toolUseId)
     // The first end stands. On the newer wire a `TaskOutput` read says a

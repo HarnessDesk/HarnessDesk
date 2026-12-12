@@ -7,7 +7,7 @@ import type { MethodsUnder } from './context.js'
  * be routed with one set of guards.
  */
 export const teamMethods = {
-  'team/state': (ctx, params) => ctx.team.stateFor(params.room),
+  'team/state': (ctx, params) => ctx.team.stateFor(params.room, 'committed'),
 
   'team/add': async (ctx, params) => {
     const intent = ctx.team.addIntentAsUser(params.room, {
@@ -29,6 +29,7 @@ export const teamMethods = {
       params.reason,
       params.outcome,
       params.context,
+      { surface: 'window' },
     )
     await ctx.team.flush()
     return null

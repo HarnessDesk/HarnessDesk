@@ -1,7 +1,7 @@
 import { readStored } from './fixtures/stored-transcripts.js'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { readFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -10,7 +10,7 @@ import { AcpRuntime } from '@harnessdesk/adapter-acp'
 import type { Session } from '@harnessdesk/protocol'
 
 import type { FakeRuntime } from './fixtures/fake-runtime.js'
-import { Client, halt, start, stop } from './fixtures/harness.js'
+import { Client, halt, start, stop, until } from './fixtures/harness.js'
 import { tempDir } from './scratch.js'
 
 /**
@@ -26,9 +26,11 @@ import { tempDir } from './scratch.js'
 
 const PEER = fileURLToPath(new URL('../../../adapter-acp/dist/test/fixtures/fake-acp-agent.mjs', import.meta.url))
 
-for (const [how, resumeOnly] of [
+for (const [how, resumeOnly, renamed, midTurn] of [
   ['an agent that resumes without replaying', true],
   ['an agent that replays on load', false],
+  ['an agent that resumes without replaying and saves a turn before it completes', true, false, true],
+  ['an agent that renamed the conversation while closed and resumes without replaying', true, true],
 ] as const) {
   test(`after a restart, reopening and replying keeps every earlier turn — ${how}`, async (t) => {
     const store = join(tempDir('hd-resume-history-store-'), 'sessions.json')
@@ -40,13 +42,16 @@ for (const [how, resumeOnly] of [
         name: 'Rig Agent',
         command: process.execPath,
         args: [PEER],
-        env: { FAKE_ACP_STORE: store, ...(resumeOnly ? { FAKE_ACP_RESUME_ONLY: '1' } : {}) },
+        env: { FAKE_ACP_STORE: store, ...(midTurn ? { FAKE_ACP_STEER: '1' } : {}), ...(resumeOnly ? { FAKE_ACP_RESUME_ONLY: '1' } : {}) },
       })
-    const settle = async (client: Client, sessionId: string, turns: number): Promise<Session> => {
+    const renamedTitle = 'Renamed while closed'
+    const settle = async (client: Client, sessionId: string, turns: number, title?: string): Promise<Session> => {
       let read: Session | null = null
       for (let tries = 0; tries < 200; tries += 1) {
         read = (await client.call('session/read', { runtime: 'rig-agent', sessionId })) as Session
-        if (read.turns.length >= turns && !read.turns.some((turn) => turn.status === 'inProgress')) return read
+        // The agent's title lookup can finish after the turn completes.
+        if (read.turns.length >= turns && !read.turns.some((turn) => turn.status === 'inProgress')
+          && (title === undefined || read.title === title)) return read
         await new Promise((resolve) => setTimeout(resolve, 25))
       }
       return read!
@@ -62,28 +67,45 @@ for (const [how, resumeOnly] of [
     client.close()
     await halt(first)
 
+    if (renamed) {
+      const saved = JSON.parse(await readFile(store, 'utf8'))
+      saved[sessionId].title = renamedTitle
+      await writeFile(store, JSON.stringify(saved))
+    }
+
     const again = await start({}, first.stateDir, peer() as unknown as FakeRuntime)
     t.after(() => stop(again))
     const reopened = await Client.connect(again.server)
     t.after(() => reopened.close())
     await reopened.call('workspace/open', { path: work })
     await reopened.call('session/resume', { runtime: 'rig-agent', sessionId })
-    await reopened.call('turn/send', { runtime: 'rig-agent', sessionId, input: [{ type: 'text', text: 'second words' }] })
-    const read = await settle(reopened, sessionId, 2)
+    await reopened.call('turn/send', { runtime: 'rig-agent', sessionId, input: [{ type: 'text', text: midTurn ? 'wait for steer' : 'second words' }] })
+    if (midTurn) {
+      // Make a slow runner's ordering deterministic: the settle window expires
+      // while the prompt is still running, before its remaining events arrive.
+      await until(() => readStored(again.stateDir, 'rig-agent', sessionId)?.turns.length === 2, 5_000, 'the in-progress turn to be saved')
+      await reopened.call('turn/steer', { runtime: 'rig-agent', sessionId, input: [{ type: 'text', text: 'finish now' }] })
+    }
+    const read = await settle(reopened, sessionId, 2, renamed ? renamedTitle : undefined)
     const said = (session: { turns: readonly { items: readonly { type: string; content?: unknown }[] }[] }) =>
       session.turns.map((turn) => JSON.stringify(turn.items.find((item) => item.type === 'userMessage')?.content ?? null))
     assert.equal(read.turns.length, 2, `both turns in the read: ${said(read).join(' | ')}`)
     assert.match(said(read)[0] ?? '', /first words/)
-    assert.match(said(read)[1] ?? '', /second words/)
+    assert.match(said(read)[1] ?? '', midTurn ? /wait for steer/ : /second words/)
+    assert.ok(!read.turns.some(turn => turn.status === 'inProgress'), 'the reply finished')
 
     // And on disk: the transcript is written from the held session.
-    let stored = null as { turns: { items: { type: string; content?: unknown }[] }[] } | null
+    let stored: ReturnType<typeof readStored> = null
     for (let tries = 0; tries < 100; tries += 1) {
-      stored = readStored(again.stateDir, 'rig-agent', sessionId) as typeof stored
-      if (stored && stored.turns.length >= 2) break
+      stored = readStored(again.stateDir, 'rig-agent', sessionId)
+      if (stored && stored.turns.length >= 2 && (!renamed || stored.title === renamedTitle)) break
       await new Promise((resolve) => setTimeout(resolve, 25))
     }
     assert.equal(stored?.turns.length, 2, 'the transcript kept the earlier turn')
     assert.match(said(stored!)[0] ?? '', /first words/)
+    if (renamed) {
+      assert.equal(read.title, renamedTitle)
+      assert.equal(stored?.title, renamedTitle)
+    }
   })
 }

@@ -175,8 +175,8 @@ export const desk = async (t: TestContext, second: Second = { id: 'fake-b', prov
 export const shipped = async (d: Desk, id: string): Promise<string> =>
   await d.host.call('flow/source', { root: d.root, id }) as string
 
-export const start = async (d: Desk, source: string, vars: Readonly<Record<string, string>>): Promise<FlowExecution> => {
-  const preview = await d.host.call('flow/preview', { root: d.root, source, vars }) as FlowPreview
+export const start = async (d: Desk, source: string, vars: Readonly<Record<string, string>>, independent?: readonly string[]): Promise<FlowExecution> => {
+  const preview = await d.host.call('flow/preview', { root: d.root, source, vars, ...(independent ? { independent } : {}) }) as FlowPreview
   assert.ok(preview.token, `the flow previews clean: ${JSON.stringify(preview.problems)}`)
   const run = await d.host.call('flow/start-goal', { root: d.root, source, token: preview.token!, sentence: 'Finish the change', vars }) as FlowExecution
   d.runs.push(run.id)

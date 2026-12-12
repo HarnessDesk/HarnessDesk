@@ -62,10 +62,19 @@ export class LeadPlanner {
     this.#writes = next.catch(() => {})
     return next
   }
-  readSchedule(): Promise<LeadSchedule> { return this.#read(SCHEDULE_FILE, value => parseLeadSchedule(value), EMPTY_SCHEDULE) }
+  async readSchedule(): Promise<LeadSchedule> {
+    try { return parseLeadSchedule(JSON.parse(await readFile(this.#file(SCHEDULE_FILE), 'utf8'))) }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return EMPTY_SCHEDULE
+      throw new Error('The Lead schedule could not be read. Restore the schedule file and try again.', { cause: error })
+    }
+  }
   #mutate(change: (schedule: LeadSchedule) => LeadSchedule): Promise<LeadSchedule> {
     const next = this.#writes.then(async () => {
-      const value = parseLeadSchedule(change(await this.readSchedule()))
+      const previous = await this.readSchedule()
+      const changed = change(previous)
+      if (changed === previous) return previous
+      const value = parseLeadSchedule(changed)
       await mkdir(join(this.home, 'lead'), { recursive: true, mode: 0o700 })
       const file = this.#file(SCHEDULE_FILE), temporary = `${file}.${process.pid}.tmp`
       await writeFile(temporary, JSON.stringify(value), { mode: 0o600 }); await rename(temporary, file)
@@ -105,8 +114,11 @@ export class LeadPlanner {
       runs: [...(task.runs ?? []).filter(old => old.slot !== run.slot), run].slice(-12) } : task) }))
   }
   settleRun(logicalGoalId: string, outcome: 'accepted' | 'declined' | 'stopped', usdMicros: number | undefined, rounds: number): Promise<LeadSchedule> {
-    return this.#mutate(schedule => ({ ...schedule, tasks: schedule.tasks.map(task => ({ ...task, ...(task.runs ? { runs: task.runs.map(run =>
-      run.logicalGoalId === logicalGoalId ? { ...run, outcome, ...(usdMicros === undefined ? {} : { usdMicros: Math.max(run.usdMicros ?? 0, usdMicros) }), rounds } : run) } : {}) })) }))
+    return this.#mutate(schedule => {
+      if (!schedule.tasks.some(task => task.runs?.some(run => run.logicalGoalId === logicalGoalId))) return schedule
+      return { ...schedule, tasks: schedule.tasks.map(task => ({ ...task, ...(task.runs ? { runs: task.runs.map(run =>
+        run.logicalGoalId === logicalGoalId ? { ...run, outcome, ...(usdMicros === undefined ? {} : { usdMicros: Math.max(run.usdMicros ?? 0, usdMicros) }), rounds } : run) } : {}) })) }
+    })
   }
   control(id: string, action: 'pause' | 'resume' | 'stop'): Promise<LeadSchedule> {
     return this.#mutate(schedule => {

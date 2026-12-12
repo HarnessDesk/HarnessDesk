@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
-import { gitWritePreferences, lanePreferences } from '@harnessdesk/protocol'
+import { basename, dirname, isAbsolute, join, relative } from 'node:path'
+import { gitWritePreferences, HOST_APPROVALS_FOLDERS_PREFERENCE, lanePreferences, type ApprovalsFoldersSnapshot } from '@harnessdesk/protocol'
 import { isManagedChatFolder } from './chats.js'
 
 /**
@@ -21,6 +21,20 @@ import { isManagedChatFolder } from './chats.js'
  * proceeding would rewrite tomorrow's schema as today's, which is a quiet way
  * to destroy exactly the state a downgrade was supposed to keep.
  */
+
+/**
+ * The preferences with the folders remembered as Allow without asking held to
+ * the saved projects. A project removed from the list (or dropped off its end)
+ * forgets the choice, so adding it again starts asking; a write naming a
+ * folder that is not a saved project keeps nothing for it.
+ */
+const keptApprovalsFolders = (preferences: Record<string, unknown>, workspaces: readonly { readonly path: string }[]): Record<string, unknown> => {
+  const raw = preferences[HOST_APPROVALS_FOLDERS_PREFERENCE]
+  if (raw === undefined) return preferences
+  const listed = new Set(workspaces.map((entry) => entry.path))
+  const kept = Array.isArray(raw) ? [...new Set(raw.filter((one): one is string => typeof one === 'string' && listed.has(one)))] : []
+  return Array.isArray(raw) && kept.length === raw.length ? preferences : { ...preferences, [HOST_APPROVALS_FOLDERS_PREFERENCE]: kept }
+}
 
 /** A shell grant captured at workspace open; live Git metadata may only invalidate it. */
 export interface ShellProjectIdentity {
@@ -41,10 +55,12 @@ export interface WorkspaceRecord {
    * and the opened location bound to `shellIdentity`. Recorded here, rather than
    * resolved again whenever the recent list is read, so `workspace/recent`
    * never has to make a filesystem call per remembered entry: absent on a
-   * record from before this field existed, in which case that one entry
-   * simply carries no comparison key until it is opened again.
+   * record from before this field existed. Recovery can fill it for the most
+   * recent directly spelled directory; an old alias requires an explicit open.
    */
   readonly realPath?: string
+  /** Filesystem object identity observed at the same open or direct-directory recovery. */
+  readonly folderIdentity?: string
   /** Host-owned identity; old records need an explicit workspace open or Team start before granting shell access. */
   readonly shellIdentity?: ShellProjectIdentity
 }
@@ -52,6 +68,17 @@ export interface WorkspaceRecord {
 export interface AppState {
   workspaces: WorkspaceRecord[]
   preferences: Record<string, unknown>
+}
+
+/** The physical folder captured by a successful open, if this record has one. */
+export const savedWorkspaceFolder = (entry: WorkspaceRecord): string | undefined =>
+  typeof entry.realPath === 'string' && isAbsolute(entry.realPath) ? entry.realPath : undefined
+
+/** A saved physical pathname can locate a directory. Its filesystem identity distinguishes a replacement. */
+export const savedWorkspaceBinding = (entry: WorkspaceRecord) => {
+  const path = savedWorkspaceFolder(entry)
+  return path && typeof entry.folderIdentity === 'string' && entry.folderIdentity
+    ? { path, identity: entry.folderIdentity } : undefined
 }
 
 /** Bumped only when an older build could no longer read the file truthfully. */
@@ -81,6 +108,54 @@ export class StateStore {
   onChatRootsChanged(listener: (snapshot: { epoch: string; revision: number; roots: string[] }) => void): () => void {
     this.#chatRootsListeners.add(listener)
     return () => { this.#chatRootsListeners.delete(listener) }
+  }
+
+  readonly #approvalsEpoch = randomUUID()
+  #approvalsRevision = 0
+  readonly #approvalsListeners = new Set<(snapshot: ApprovalsFoldersSnapshot) => void>()
+
+  /**
+   * The saved projects whose next conversation from the composer starts on
+   * Allow without asking, ordered within one store lifetime so a window can
+   * tell a newer answer from an older one.
+   */
+  approvalsSnapshot(): ApprovalsFoldersSnapshot {
+    const raw = this.#state.preferences[HOST_APPROVALS_FOLDERS_PREFERENCE]
+    return { epoch: this.#approvalsEpoch, revision: this.#approvalsRevision,
+      folders: Array.isArray(raw) ? raw.filter((one): one is string => typeof one === 'string') : [] }
+  }
+
+  onApprovalsChanged(listener: (snapshot: ApprovalsFoldersSnapshot) => void): () => void {
+    this.#approvalsListeners.add(listener)
+    return () => { this.#approvalsListeners.delete(listener) }
+  }
+
+  /** Tells every window when a change of any kind moved the list. */
+  #announceApprovals(before: readonly string[]): void {
+    const after = this.approvalsSnapshot().folders
+    if (before.length === after.length && before.every((one, index) => one === after[index])) return
+    this.#approvalsRevision += 1
+    const snapshot = this.approvalsSnapshot()
+    for (const listener of this.#approvalsListeners) {
+      try { listener(snapshot) } catch { /* Observers cannot refuse the change. */ }
+    }
+  }
+
+  /**
+   * Adds or removes one saved project, read and changed in one step so two
+   * windows changing different projects (or the same one) never write over
+   * each other. A folder that is not a saved project is not kept.
+   */
+  async rememberApprovalsFolder(path: string, allow: boolean): Promise<ApprovalsFoldersSnapshot> {
+    const before = this.approvalsSnapshot().folders
+    const others = before.filter((one) => one !== path)
+    const next = allow && this.#state.workspaces.some((entry) => entry.path === path) ? [...others, path] : others
+    this.#state = { ...this.#state, preferences: keptApprovalsFolders({ ...this.#state.preferences, [HOST_APPROVALS_FOLDERS_PREFERENCE]: next }, this.#state.workspaces) }
+    this.#announceApprovals(before)
+    // The answer is this change's own list; a later one is told separately.
+    const changed = this.approvalsSnapshot()
+    await this.#persist()
+    return changed
   }
 
   constructor(private readonly file: string = join(defaultStateDir(), 'state.json')) {}
@@ -161,6 +236,25 @@ export class StateStore {
     return this.#state
   }
 
+  /** Add the first measured directory identity without reopening a recent project or changing its recency. */
+  async rememberWorkspaceFolder(entry: WorkspaceRecord, path: string, identity: string): Promise<WorkspaceRecord | undefined> {
+    let saved: WorkspaceRecord | undefined
+    await this.#enqueue(async () => {
+      if (this.#state.workspaces[0] !== entry || entry.folderIdentity) return
+      const restored = { ...entry, realPath: path, folderIdentity: identity }
+      const withFolder = (): AppState => ({
+        ...this.#state, workspaces: this.#state.workspaces.map(row => row === entry ? restored : row),
+      })
+      await this.#write(withFolder())
+      // A different window may have explicitly reopened or forgotten this exact row during the write.
+      if (this.#state.workspaces[0] === entry) {
+        this.#state = withFolder()
+        saved = restored
+      }
+    })
+    return saved
+  }
+
   async setPreferences(patch: Record<string, unknown>): Promise<void> {
     const checked = Object.hasOwn(patch, 'lanes') ? { ...patch, lanes: lanePreferences(patch['lanes']) } : patch
     if (Object.hasOwn(checked, 'gitWrites')) {
@@ -170,7 +264,10 @@ export class StateStore {
       checked['gitWrites'] = { ...gitWritePreferences(raw), projects }
     }
     const before = this.chatRootsSnapshot().roots
-    this.#state = { ...this.#state, preferences: { ...this.#state.preferences, ...checked } }
+    const approvals = this.approvalsSnapshot().folders
+    const merged = { ...this.#state.preferences, ...checked }
+    this.#state = { ...this.#state, preferences: Object.hasOwn(checked, HOST_APPROVALS_FOLDERS_PREFERENCE) ? keptApprovalsFolders(merged, this.#state.workspaces) : merged }
+    this.#announceApprovals(approvals)
     const after = this.chatRootsSnapshot().roots
     if (before.length !== after.length || before.some((root, index) => root !== after[index])) {
       this.#chatRootsRevision += 1
@@ -189,8 +286,22 @@ export class StateStore {
    */
   async touchWorkspace(record: WorkspaceRecord): Promise<WorkspaceRecord[]> {
     const existing = this.#state.workspaces.find((entry) => entry.path === record.path)
-    const id = record.id ?? existing?.id ?? randomUUID()
-    const others = this.#state.workspaces.filter((entry) => entry.path !== record.path)
+    const previous = existing && savedWorkspaceFolder(existing)
+    const destination = savedWorkspaceFolder(record)
+    const rebound = previous !== undefined && destination !== undefined && relative(previous, destination) !== ''
+    const replaced = existing?.folderIdentity && record.folderIdentity && existing.folderIdentity !== record.folderIdentity
+    const id = record.id ?? (rebound || replaced ? undefined : existing?.id) ?? randomUUID()
+    // Other windows may still have the old target open. Keep its original admission, id and recency.
+    const retain = rebound && previous !== existing?.path && !this.#state.workspaces.some(entry => entry.path === previous)
+    const others = this.#state.workspaces.flatMap(entry => {
+      if (entry.path !== record.path) return [entry]
+      return entry === existing && retain ? [{ ...entry, path: previous, name: basename(previous) || previous }] : []
+    })
+    // A different folder at this path (another clone, or the path now leading
+    // elsewhere) is given a new id, and is not the one the person chose Allow
+    // for: the Approvals choice goes with the old id. An entry saved before ids
+    // existed is given its first one without being a different folder.
+    const replacedFolder = existing !== undefined && (Boolean(rebound || replaced) || (existing.id !== undefined && id !== existing.id))
     let keptChat = false, projects = 0
     const workspaces = [{ ...record, id }, ...others].filter(entry => {
       if (!isManagedChatFolder(this, entry.path)) return ++projects <= 50
@@ -198,38 +309,50 @@ export class StateStore {
       keptChat = true
       return true
     })
-    this.#state = { ...this.#state, workspaces }
+    const approvals = this.approvalsSnapshot().folders
+    const kept = replacedFolder ? workspaces.filter((entry) => entry.path !== record.path) : workspaces
+    this.#state = { ...this.#state, workspaces, preferences: keptApprovalsFolders(this.#state.preferences, kept) }
+    this.#announceApprovals(approvals)
     await this.#persist()
     return this.#state.workspaces
   }
 
   /** Drops a folder from the opened list. The folder itself is untouched. */
   async forgetWorkspace(path: string): Promise<WorkspaceRecord[]> {
+    const workspaces = this.#state.workspaces.filter((entry) => entry.path !== path)
+    const approvals = this.approvalsSnapshot().folders
     this.#state = {
       ...this.#state,
-      workspaces: this.#state.workspaces.filter((entry) => entry.path !== path),
+      workspaces,
+      // Removing the project forgets its Approvals choice.
+      preferences: keptApprovalsFolders(this.#state.preferences, workspaces),
     }
+    this.#announceApprovals(approvals)
     await this.#persist()
     return this.#state.workspaces
   }
 
-  async #persist(): Promise<void> {
+  #enqueue(write: () => Promise<void>): Promise<void> {
+    const next = this.#writes.then(write)
+    this.#writes = next.catch(() => {})
+    return next
+  }
+
+  #persist(): Promise<void> {
+    return this.#enqueue(() => this.#write(this.#state))
+  }
+
+  async #write(state: AppState): Promise<void> {
     if (this.#refused) throw new Error('The state file was refused at load and will not be written.')
     const snapshot = JSON.stringify(
-      { version: FORMAT, installId: this.#installId, ...this.#state },
+      { version: FORMAT, installId: this.#installId, ...state },
       null,
       2,
     )
-    const previous = this.#writes
-    const current = (async () => {
-      await previous.catch(() => {})
-      await mkdir(dirname(this.file), { recursive: true })
-      // Write-then-rename so a crash mid-write cannot truncate the file.
-      const temp = `${this.file}.${process.pid}.tmp`
-      await writeFile(temp, `${snapshot}\n`)
-      await rename(temp, this.file)
-    })()
-    this.#writes = current.catch(() => {})
-    await current
+    await mkdir(dirname(this.file), { recursive: true })
+    // Write-then-rename so a crash mid-write cannot truncate the file.
+    const temp = `${this.file}.${process.pid}.tmp`
+    await writeFile(temp, `${snapshot}\n`)
+    await rename(temp, this.file)
   }
 }

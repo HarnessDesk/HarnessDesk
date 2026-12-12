@@ -28,12 +28,17 @@ export const DESK_TOOL_CEILINGS: Readonly<Record<string, Readonly<Record<string,
     browser_pointer: 'edit', browser_key: 'edit', browser_type: 'edit', browser_fill: 'edit', browser_page: 'edit',
     browser_console: 'read', browser_network: 'read', browser_evaluate: 'edit', browser_cdp: 'edit', browser_close: 'edit',
   },
+  computer: {
+    computer_apps: 'read', computer_screenshot: 'read', computer_read: 'read',
+    computer_open: 'edit', computer_click: 'edit', computer_type: 'edit', computer_key: 'edit',
+    computer_scroll: 'edit', computer_drag: 'edit',
+  },
   simulator: {
     ios_diagnose: 'read', ios_get_appearance: 'read', ios_set_appearance: 'edit',
     ios_devices: 'read', ios_boot: 'edit', ios_install: 'edit', ios_launch: 'edit', ios_screenshot: 'read',
     ios_long_press: 'edit', ios_swipe: 'edit', ios_drag: 'edit', ios_pinch: 'edit', ios_rotate_gesture: 'edit',
     ios_text: 'edit', ios_key: 'edit', ios_button: 'edit', ios_rotate: 'edit', ios_keyboard: 'edit',
-    ios_tap: 'edit', ios_open_url: 'edit', ios_terminate: 'edit',
+    ios_tap: 'edit', ios_tap_sequence: 'edit', ios_open_url: 'edit', ios_terminate: 'edit',
   },
   android: {
     android_devices: 'read', android_install: 'edit', android_launch: 'edit', android_screenshot: 'read',

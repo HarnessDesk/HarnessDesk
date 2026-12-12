@@ -69,6 +69,10 @@ export const browserPlugin: HarnessPlugin = {
     name: 'Browser',
     description:
       'Open, see, click and type in a real browser — read its page, console and network, and drive it in the DevTools protocol.',
+    // Said to the agent above these tools. It claims the job outright, because
+    // an agent that knows of another browser would otherwise have to guess.
+    toolsDescription:
+      "This conversation's browser. Use these tools for any task that opens, reads, tests or operates a web page, including localhost.",
     permissions: { browser: true },
   },
   plugin: {
@@ -123,7 +127,7 @@ export const browserPlugin: HarnessPlugin = {
         name: 'browser_open',
         title: 'Open a page',
         description:
-          'Open a URL in the browser and return a screenshot. A screenshot\'s pixels are the coordinates a click takes.',
+          'Open a URL in HarnessDesk’s visible Browser pane, shared by the person and agent, and return a screenshot. Use this for a local dev server so you can inspect its page and console together. The person’s Pages open setting may choose a separate window or default browser. A screenshot\'s pixels are the coordinates a click takes.',
         inputSchema: {
           type: 'object',
           properties: {

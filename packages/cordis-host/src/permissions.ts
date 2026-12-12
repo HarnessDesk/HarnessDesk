@@ -289,6 +289,10 @@ export class PermissionGate {
     }
   }
 
+  assertComputer(): void {
+    if (!this.permissions.computer) throw new PermissionDenied('computer', 'this plugin cannot see or operate apps on this Mac')
+  }
+
   assertIos(): void {
     if (!this.permissions.ios) {
       throw new PermissionDenied('ios', 'this plugin cannot control the iOS Simulator')

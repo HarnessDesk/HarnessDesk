@@ -1,8 +1,8 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import type { AgentEntry, CeilingLevel } from '@harnessdesk/protocol'
 
-import { agentName, bySection, ceilingWords } from '../lib/agents'
+import { agentName, bySection, ceilingWords, sameAgentsWorkspace } from '../lib/agents'
 import { Banner, Button, Card, Dialog, Field, FormStack, Input, NativeSelect, Note, RowChoice, Rows, Textarea } from '../design'
 import { useSnapshot, useStore } from '../state/context'
 
@@ -58,6 +58,12 @@ export const AgentNew = ({ root, from, onCreated, onClose }: AgentNewProps) => {
 
   const effectiveId = idTouched ? id : slugify(name)
   const validId = AGENT_ID.test(effectiveId)
+  const mounted = useRef(false)
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
+  const current = (): boolean => mounted.current && sameAgentsWorkspace(snapshot.workspace, store.getSnapshot().workspace)
   const canCreate = name.trim().length > 0 && brief.trim().length > 0 && validId
 
   const copyTemplate = async (): Promise<void> => {
@@ -65,7 +71,8 @@ export const AgentNew = ({ root, from, onCreated, onClose }: AgentNewProps) => {
     setBusy(true)
     setProblem(null)
     try {
-      onCreated(await store.customizeAgent(templateId, 'builtin', to))
+      const copy = await store.customizeAgent(templateId, 'builtin', to, root ?? null)
+      if (current()) onCreated(copy)
     } catch (error) {
       setBusy(false)
       setProblem(error instanceof Error ? error.message : 'The host did not copy it.')
@@ -83,12 +90,14 @@ export const AgentNew = ({ root, from, onCreated, onClose }: AgentNewProps) => {
         expected: null,
         source,
       })
+      if (!current()) return
       if (!preview.token) {
         setBusy(false)
         setProblem(preview.issues[0]?.text ?? 'This Agent could not be saved.')
         return
       }
       const result = await store.applyAuthoringSave(preview.token)
+      if (!current()) return
       if (result.state !== 'applied') {
         setBusy(false)
         setProblem(result.message)
@@ -98,6 +107,7 @@ export const AgentNew = ({ root, from, onCreated, onClose }: AgentNewProps) => {
         store.readAgent(effectiveId, to === 'project' ? root : undefined),
         store.loadAgents(),
       ])
+      if (!current()) return
       if (entry) {
         onCreated(entry)
       } else {

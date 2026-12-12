@@ -2,7 +2,9 @@ import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
-const SCHEMA_VERSION = 9
+import { splitContext } from '@harnessdesk/protocol'
+
+const SCHEMA_VERSION = 15
 
 /** The index and transcript bodies share this schema and one database file. */
 export const transaction = <T>(db: DatabaseSync, write: () => T): T => {
@@ -139,6 +141,54 @@ export function openSessionDatabase(file: string): DatabaseSync {
     })
     if (version < 9) migrate(9, () => {
       db.exec('ALTER TABLE sessions ADD COLUMN last_completed_at REAL; ALTER TABLE sessions ADD COLUMN last_completed_turn TEXT; PRAGMA user_version = 9;')
+    })
+    if (version < 10) migrate(10, () => {
+      db.exec('ALTER TABLE repos ADD COLUMN available_project_folder TEXT; PRAGMA user_version = 10;')
+    })
+    if (version < 11) migrate(11, () => {
+      db.exec(`CREATE TABLE session_folders(runtime TEXT NOT NULL,id TEXT NOT NULL,cwd TEXT NOT NULL,
+          path TEXT NOT NULL,identity TEXT,PRIMARY KEY(runtime,id));
+        CREATE INDEX session_folders_path ON session_folders(path);
+        CREATE TRIGGER forget_session_folder AFTER DELETE ON sessions BEGIN
+          DELETE FROM session_folders WHERE runtime=old.runtime AND id=old.id; END;
+        ALTER TABLE repos ADD COLUMN physical_path TEXT;
+        ALTER TABLE repos ADD COLUMN folder_identity TEXT;
+        PRAGMA user_version = 11;`)
+    })
+    if (version < 12) migrate(12, () => {
+      db.exec(`CREATE TABLE conversation_segments (
+          runtime TEXT NOT NULL, id TEXT NOT NULL, conversation_id TEXT NOT NULL,
+          position INTEGER NOT NULL, attempt_id TEXT UNIQUE, packet TEXT, scope TEXT, sending INTEGER NOT NULL DEFAULT 0,
+          PRIMARY KEY(runtime,id), UNIQUE(conversation_id,position));
+        CREATE TABLE conversation_restrictions (runtime TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY(runtime,id));
+        CREATE TABLE conversation_switches (
+          attempt_id TEXT PRIMARY KEY, runtime TEXT NOT NULL, id TEXT NOT NULL, target TEXT NOT NULL, allocated_id TEXT);
+        PRAGMA user_version = 12;`)
+    })
+    if (version < 13) migrate(13, () => {
+      db.exec(`ALTER TABLE conversation_segments ADD COLUMN handoff_state TEXT;
+        ALTER TABLE conversation_segments ADD COLUMN characters INTEGER;
+        ALTER TABLE conversation_segments ADD COLUMN recent_turns INTEGER;`)
+      // A v12 packet still on disk is pending or in flight. Cleared packets have no receipt.
+      const update = db.prepare('UPDATE conversation_segments SET handoff_state=?,characters=? WHERE runtime=? AND id=?')
+      for (const row of db.prepare('SELECT runtime,id,packet,sending FROM conversation_segments WHERE packet IS NOT NULL').iterate()) {
+        const body = splitContext(String(row.packet)).injections[0]?.text
+        if (body !== undefined) update.run(row.sending ? 'unconfirmed' : 'ready', [...body].length, row.runtime!, row.id!)
+      }
+      db.exec('PRAGMA user_version = 13')
+    })
+    if (version < 14) migrate(14, () => {
+      db.exec(`ALTER TABLE conversation_switches ADD COLUMN abandoned INTEGER NOT NULL DEFAULT 0;
+        PRAGMA user_version = 14`)
+    })
+    if (version < 15) migrate(15, () => {
+      // Whether a caller asked for a conversation's folders is a fact of its own: a restriction is also written for a route, a
+      // ceiling, attachments, runtime servers, an environment and an ephemeral run, none of which says whose the folders are.
+      // A restriction saved before this table cannot say which of those wrote it, so each is carried over as a caller's ask:
+      // a conversation is then held to the folders it holds, fewer and never more, until a caller names them again.
+      db.exec(`CREATE TABLE conversation_asked_folders (runtime TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY(runtime,id));
+        INSERT INTO conversation_asked_folders(runtime,id) SELECT runtime,id FROM conversation_restrictions;
+        PRAGMA user_version = 15`)
     })
     return db
   } catch (error) { db.close(); throw error }

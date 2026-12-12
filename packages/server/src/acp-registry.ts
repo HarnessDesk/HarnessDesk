@@ -6,12 +6,14 @@ import {
   createWriteStream,
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
   realpathSync,
   renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
+import { open } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
@@ -20,7 +22,7 @@ import { promisify } from 'node:util'
 
 import { whichOnPath } from './installs/which.js'
 
-import type { AcpAgentConfig } from '@harnessdesk/adapter-acp'
+import type { AcpAgentConfig, AcpLaunchDecision } from '@harnessdesk/adapter-acp'
 import type { AcpRegistryAgentInfo, AcpRegistryCatalogInfo } from '@harnessdesk/protocol'
 
 /**
@@ -44,6 +46,29 @@ import type { AcpRegistryAgentInfo, AcpRegistryCatalogInfo } from '@harnessdesk/
 
 const run = promisify(execFile)
 
+// Mach-O images, including universal binaries, in either byte order.
+const MACH_O = new Set([0xfeedface, 0xcefaedfe, 0xfeedfacf, 0xcffaedfe, 0xcafebabe, 0xbebafeca, 0xcafebabf, 0xbfbafeca])
+
+/** Registry download URLs can end in a query or redirect. Inspect the payload itself. */
+const distributionFormat = async (path: string, platform: string): Promise<'binary' | 'zip' | 'archive'> => {
+  const file = await open(path, 'r')
+  try {
+    const header = Buffer.alloc(64)
+    const { bytesRead } = await file.read(header, 0, header.length, 0)
+    const magic = header.readUInt32BE()
+    if (platform.startsWith('linux-') && magic === 0x7f454c46) return 'binary'
+    if (platform.startsWith('darwin-') && MACH_O.has(magic)) return 'binary'
+    if (platform.startsWith('windows-') && bytesRead === header.length && header.readUInt16BE() === 0x4d5a) {
+      const signature = Buffer.alloc(4)
+      await file.read(signature, 0, signature.length, header.readUInt32LE(60))
+      if (signature.readUInt32BE() === 0x50450000) return 'binary'
+    }
+    return [0x504b0304, 0x504b0506, 0x504b0708].includes(magic) ? 'zip' : 'archive'
+  } finally {
+    await file.close()
+  }
+}
+
 /** Where the document lives. See `custom_registry` in the ACP repository. */
 export const ACP_REGISTRY_URL = 'https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json'
 
@@ -56,6 +81,10 @@ const FRESH_MS = 6 * 60 * 60 * 1000
  * the leading letter rules out `.`, `..` and hidden names.
  */
 const SAFE_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,128}$/
+
+// These Minion releases import different generations of the pre-1.0 Python
+// SDK. Their open upper bounds select 1.x, which removed text_block.
+const MINION_ACP_SDK = new Map([['0.1.44', '0.8.1'], ['0.1.45', '0.12.1']])
 
 /** Whether a file path is strictly a descendant of `parentDir`, resolving symlinks. */
 const isConfined = (candidate: string, parentDir: string): boolean => {
@@ -106,6 +135,59 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const isStringArray = (value: unknown): value is readonly string[] =>
   Array.isArray(value) && value.every((entry) => typeof entry === 'string')
 
+/** Version-specific launch fixes also apply to stock registry rows saved by older builds. */
+export function compatibleRegistryArgs(
+  entry: Readonly<Record<string, unknown>>,
+  installDir: string,
+  registryUrl: string,
+): readonly string[] | undefined {
+  const { registry, command, args } = entry
+  if (
+    registryUrl !== ACP_REGISTRY_URL || !isRecord(registry) || registry['custom'] || registry['deferred'] ||
+    registry['id'] !== entry['id'] || typeof registry['version'] !== 'string' || !isStringArray(args)
+  ) return undefined
+  const version = registry['version']
+  // The stock 0.1.7 CLI selects an Anthropic model but omits the provider package.
+  if (entry['id'] === 'deepagents' && version === '0.1.7' && command === 'npx' &&
+    args.length === 2 && args[0] === '-y' && args[1] === 'deepagents-acp@0.1.7') {
+    return ['-y', '--package', args[1], '--package', '@langchain/anthropic@1.6.6', 'deepagents-acp']
+  }
+  if (
+    entry['id'] === 'minion-code' && command === 'uvx' && args.length === 2 &&
+    args[0] === `minion-code@${version}` && args[1] === 'acp'
+  ) {
+    const sdk = MINION_ACP_SDK.get(version)
+    if (sdk) return ['--with', `agent-client-protocol==${sdk}`, ...args]
+  }
+  // Harn's launcher can admit standard ACP clients with only non-secret runtime essentials.
+  if (entry['id'] === 'harn' && version === '0.10.204' && args.length === 2 && args[0] === 'serve' && args[1] === 'acp') {
+    const binary = resolve(installDir, 'harn', version, 'harn')
+    if (command === binary || command === `${binary}.exe`) return [...args, '--session-environment', 'isolated']
+  }
+  return undefined
+}
+
+/** The executable the registry installed, or the package runner it saved for this version. */
+export function managedRegistryLaunch(
+  entry: Readonly<Record<string, unknown>>,
+  installDir: string,
+  registryUrl: string,
+): Extract<AcpLaunchDecision, { command: string }> | null {
+  const { registry, command, cwd, env } = entry
+  if (
+    typeof command !== 'string' || !isRecord(registry) || registry['deferred'] ||
+    typeof registry['id'] !== 'string' || !SAFE_SEGMENT.test(registry['id']) ||
+    typeof registry['version'] !== 'string' || !SAFE_SEGMENT.test(registry['version'])
+  ) return null
+  const version = registry['version']
+  const managedDir = resolve(installDir, registry['id'], version)
+  const installedBinary = command === resolve(command) && command.startsWith(managedDir + sep)
+  if (command !== 'npx' && command !== 'uvx' && !installedBinary) return null
+  const args = compatibleRegistryArgs(entry, installDir, registryUrl) ?? entry['args'] ?? []
+  if (!isStringArray(args)) return null
+  return { command, args, version, ...(typeof cwd === 'string' ? { cwd } : {}), ...(isEnv(env) ? { env } : {}) }
+}
+
 const packageRunOf = (value: unknown): RegistryPackageRun | undefined => {
   if (!isRecord(value) || typeof value['package'] !== 'string') return undefined
   return {
@@ -127,7 +209,7 @@ const binaryRunOf = (value: unknown): RegistryBinaryRun | undefined => {
   }
 }
 
-const isEnv = (value: unknown): value is Readonly<Record<string, string>> =>
+export const isEnv = (value: unknown): value is Readonly<Record<string, string>> =>
   isRecord(value) && Object.values(value).every((entry) => typeof entry === 'string')
 
 /**
@@ -461,9 +543,11 @@ export class AcpRegistry {
       ...(started.cwd ? { cwd: started.cwd } : {}),
       // Where the row came from, for anyone reading the file — and for a
       // future update story, which needs to know the version it replaced.
-      registry: { id: agent.id, version: agent.version },
+      registry: { id: agent.id, version: agent.version, ...(this.#url !== ACP_REGISTRY_URL ? { custom: true } : {}) },
     }
-    return { entry, config: entry as AcpAgentConfig }
+    const args = compatibleRegistryArgs(entry, this.#installDir, this.#url)
+    const launch = args ? { ...entry, args } : entry
+    return { entry: launch, config: launch as AcpAgentConfig }
   }
 
   async #launchOf(
@@ -530,19 +614,17 @@ export class AcpRegistry {
     const dir = join(this.#installDir, agent.id, agent.version)
     // The registry writes Windows commands with backslashes; the path is
     // relative either way — and must stay inside the install folder.
-    const relative = build.cmd.replaceAll('\\', '/').replace(/^\.\//, '')
-    const cmd = resolve(dir, relative)
+    const cmd = resolve(dir, build.cmd.replaceAll('\\', '/'))
     if (!cmd.startsWith(dir + sep)) {
       throw new Error(
         `The registry entry's command ${JSON.stringify(build.cmd)} points outside its own folder — refused.`,
       )
     }
     if (existsSync(cmd) && isConfined(cmd, dir)) return cmd
-    const staging = join(this.#installDir, agent.id, `.staging-${agent.version}-${process.pid}`)
-    rmSync(staging, { recursive: true, force: true })
-    mkdirSync(staging, { recursive: true })
+    mkdirSync(dirname(dir), { recursive: true })
+    const staging = mkdtempSync(join(dirname(dir), `.staging-${agent.version}-`))
     try {
-      const archive = join(staging, `archive-${basenameOf(build.archive)}`)
+      const archive = join(staging, `.download-${randomUUID()}`)
       await this.#download(build.archive, archive)
       if (build.sha256) {
         const hash = createHash('sha256')
@@ -554,8 +636,8 @@ export class AcpRegistry {
           )
         }
       }
-      await this.#extract(archive, staging)
-      const staged = join(staging, relative)
+      const staged = join(staging, relative(dir, cmd))
+      await this.#extract(archive, staging, staged)
       if (!existsSync(staged)) {
         throw new Error(`The ${agent.name} archive unpacked, but ${build.cmd} was not inside it.`)
       }
@@ -568,6 +650,7 @@ export class AcpRegistry {
       // megabytes, and leaving one beside its unpacked twin doubles the bill.
       rmSync(archive, { force: true })
       if (process.platform !== 'win32') chmodSync(staged, 0o755)
+      if (existsSync(cmd) && isConfined(cmd, dir)) return cmd
       // A folder that exists here is a previous install the reuse check
       // above did not accept — a broken unpack; the fresh one replaces it.
       rmSync(dir, { recursive: true, force: true })
@@ -597,19 +680,18 @@ export class AcpRegistry {
    * is bsdtar and reads zips too; `unzip` as the fallback for a zip on the
    * one platform whose tar does not.
    */
-  async #extract(archive: string, dir: string): Promise<void> {
+  async #extract(archive: string, dir: string, command: string): Promise<void> {
+    const format = await distributionFormat(archive, this.#platform)
+    if (format === 'binary') {
+      mkdirSync(dirname(command), { recursive: true })
+      renameSync(archive, command)
+      return
+    }
     try {
       await run('tar', ['-xf', archive, '-C', dir], { timeout: 5 * 60_000 })
     } catch (error) {
-      if (!archive.toLowerCase().includes('.zip')) throw error
+      if (format !== 'zip') throw error
       await run('unzip', ['-o', archive, '-d', dir], { timeout: 5 * 60_000 })
     }
   }
-}
-
-/** The archive's on-disk name: the URL's last segment, reduced to plain filename characters. */
-const basenameOf = (url: string): string => {
-  const clean = url.split(/[?#]/, 1)[0] ?? url
-  const name = clean.slice(clean.lastIndexOf('/') + 1).replace(/[^A-Za-z0-9._-]/g, '-')
-  return name.replace(/^\.+/, '') || 'download'
 }

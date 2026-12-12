@@ -228,6 +228,7 @@ export class ApprovalRouter {
         return toUserInputResponse(
           entry.approval as Extract<Approval, { type: 'userInput' }>,
           decision.answers,
+          decision.text,
         )
       }
 
@@ -238,6 +239,49 @@ export class ApprovalRouter {
         return { action: decision.type === 'cancel' ? 'cancel' : 'decline', content: null, _meta: null }
       }
     }
+  }
+
+  /**
+   * Codex settled a request itself (`serverRequest/resolved`): another client
+   * answered it, or the turn it belonged to ended. Nothing waits on it any
+   * more, so it is dropped without a reply and every card for it closes.
+   */
+  settledByServer(requestId: string | number): void {
+    const key = String(requestId)
+    const entry = this.#pending.get(key)
+    if (entry) this.#drop(key, entry, 'The request was settled before it was answered here.')
+  }
+
+  /**
+   * A turn ended (finished or stopped) with permission requests still open
+   * (a command, a file change, a permission). Codex no longer waits on them,
+   * so they close rather than staying on the desk and the phone looking as if
+   * an answer would still do something. Questions (`userInput`,
+   * `elicitation`) stay the desk's, as every stopped turn's question does
+   * (docs/decisions.md), and close only when Codex says it settled them.
+   * Only the ended turn's own asks close; one that names no turn is left to
+   * `serverRequest/resolved`.
+   */
+  endTurn(threadId: string, turn: string): void {
+    const session = makeSessionId(threadId)
+    for (const [key, entry] of [...this.#pending.entries()]) {
+      const asked = entry.approval.turnId
+      const question = entry.approval.type === 'userInput' || entry.approval.type === 'elicitation'
+      if (!question && entry.approval.sessionId === session && asked !== undefined && String(asked) === turn) {
+        this.#drop(key, entry, 'The turn ended before it was answered.')
+      }
+    }
+  }
+
+  #drop(key: string, entry: Entry, reason: string): void {
+    this.#pending.delete(key)
+    entry.answered = true
+    this.emit({
+      type: 'approval/resolved',
+      sessionId: entry.approval.sessionId,
+      approvalId: makeApprovalId(String(entry.approval.id)),
+      resolution: { outcome: 'abandoned', reason },
+    })
   }
 
   /**

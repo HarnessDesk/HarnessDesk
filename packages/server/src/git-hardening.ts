@@ -78,6 +78,31 @@ export const gitFiltersOff = async (cwd: string, options: ReadOptions = {}): Pro
   )
 }
 
+/**
+ * Every merge driver the configuration defines, pointed at `false`: a merge
+ * the host tries on its own (merging a worktree back, before anything is
+ * written) then starts no program the repository names, and a file such a
+ * driver would have merged counts as conflicting — the cautious answer.
+ */
+export const gitMergeDriversOff = async (cwd: string, options: ReadOptions = {}): Promise<string[]> => {
+  let listed: string
+  try {
+    listed = (await run('git', ['-C', cwd, ...HARDENED_GIT_CONFIG,
+      'config', '--null', '--name-only', '--get-regexp', '^merge\\..*\\.driver$',
+    ], { ...options, timeout: 20_000, maxBuffer: 1024 * 1024 })).stdout
+  } catch (error) {
+    if ((error as { code?: unknown }).code === 1) return [] // no matching settings
+    throw error
+  }
+  const drivers = new Set<string>()
+  for (const key of listed.split('\0').filter(Boolean)) {
+    const name = key.slice('merge.'.length, key.length - '.driver'.length)
+    if (name.includes('=')) throw new Error('This git merge driver name cannot be disabled for an automatic merge.')
+    drivers.add(name)
+  }
+  return [...drivers].flatMap((name) => ['-c', `merge.${name}.driver=false`])
+}
+
 /** Automatic mutations keep their existing runner and configured-filter refusals. */
 export const automaticMutationConfig = async (cwd: string, args: readonly string[], options: ReadOptions = {}): Promise<readonly string[]> =>
   args.includes('worktree') && args.includes('remove')

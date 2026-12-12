@@ -204,7 +204,12 @@ for (const height of [520, 900]) for (const theme of ['light', 'dark'] as const)
   expect(held.reasonScroll).toBeGreaterThan(0)
   expect(held.reasonHeight).toBe(Math.max(held.lineHeight, Math.min(Math.floor(height * .08 / held.lineHeight) * held.lineHeight, held.lineHeight * 4)))
   await expect(description).toHaveAttribute('tabindex', '0')
-  await page.keyboard.press('Tab')
+  // The folder filter is the dialog's first field, so it takes focus; the
+  // refusal above it is three keys back: the root crumb, Close, the reason.
+  await expect(dialog.getByRole('textbox', { name: 'Filter folders' })).toBeFocused()
+  await page.keyboard.press('Shift+Tab')
+  await page.keyboard.press('Shift+Tab')
+  await page.keyboard.press('Shift+Tab')
   await expect(description).toBeFocused()
   await page.keyboard.press('PageDown')
   await expect.poll(() => description.evaluate(node => node.scrollTop)).toBeGreaterThan(0)

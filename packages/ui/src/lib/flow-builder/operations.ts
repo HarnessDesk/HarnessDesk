@@ -33,7 +33,7 @@ const requireFlowAnswers = (when: FlowPolicyRule['when']): void => {
 }
 
 const isUnconditional = (rule: FlowPolicyRule): boolean => (
-  !rule.when?.every?.length && !rule.when?.any?.length && !rule.when?.evidence?.length
+  !rule.when?.every?.length && !rule.when?.any?.length && !rule.when?.evidence?.length && !rule.when?.findings
 )
 
 const withCheckedNotes = (document: BuilderDocument, notes: BuilderDocument['notes']): BuilderDocument => {

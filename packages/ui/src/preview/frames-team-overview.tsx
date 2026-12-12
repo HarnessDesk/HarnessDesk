@@ -66,7 +66,7 @@ export const TeamOverviewFrames = () => {
    const rows=sidebarTeamAttention(source.goals.get('overview-team')!)
    return previewStore({...source,goals:new Map(rows.map(view=>[view.goal.id,view])),teams:new Map(rows.map(view=>[view.board.id,view.board])),flowExecutions:new Map(),sessions:new Map(),history:[],inbox:[]})
  },[])
- const liveStores=useMemo(() => (['running','needs-you','stalled','waiting-evidence','unreadable-ledger','findings-and-posting','stopped-unknown','unrouted','unchecked'] as const).map(scene=>({scene,store:overviewTeamStore(scene)})),[])
+ const liveStores=useMemo(() => (['running','needs-you','seat-stuck','stalled','waiting-evidence','unreadable-ledger','findings-and-posting','stopped-unknown','unrouted','unchecked'] as const).map(scene=>({scene,store:overviewTeamStore(scene)})),[])
  return <div className="flex flex-col gap-4 p-4">{OVERVIEW_STATES.map(scene=><OverviewFrame key={scene} scene={scene} />)}
  {NEEDS_YOU_STATES.map(scene=><section key={scene} id={`team-overview-answer-${scene}`} className={scene==='narrow'?'max-w-sm':''}><h2>answer {scene}</h2><NeedsYouExample scene={scene} /></section>)}
  {liveStores.map(({scene,store})=><section key={scene} id={`team-overview-live-${scene}`} className="h-144"><StoreProvider store={store}><TeamFramePreview room="overview-team" /></StoreProvider></section>)}

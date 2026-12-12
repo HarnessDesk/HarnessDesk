@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { availableParallelism } from 'node:os'
 import { join, relative } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-import { GROUPS, JOBS, groupOf, grouped, plan, readSeconds, refresh, testFiles } from './node-tests.mjs'
+import { GROUPS, JOBS, groupOf, grouped, invocation, plan, readSeconds, refresh, testFiles } from './node-tests.mjs'
 import { TEST_GLOB, globToRegExp } from './prune-dist.mjs'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
@@ -26,6 +27,20 @@ test('the manifest names the compiled tests the build writes, by the glob prune-
   }
   // A test the build wrote that the manifest does not name would run nowhere.
   assert.deepEqual(built.filter(file => !files.includes(file)), [])
+})
+
+test('a local worker limit preserves the selected tests, deadlines and serial groups', () => {
+  const files = ['one.test.js', 'two.test.js']
+  const unit = GROUPS.find(group => group.name === 'unit')
+  const serial = GROUPS.find(group => group.name === 'lead-e2e')
+  const original = invocation(unit, files, null)
+  assert.ok(!original.some(arg => arg.startsWith('--test-concurrency')))
+  const limited = invocation(unit, files, null, '4')
+  const expected = `--test-concurrency=${Math.min(4, Math.max(1, availableParallelism() - 1))}`
+  assert.deepEqual(limited.filter(arg => arg !== expected), original)
+  assert.ok(limited.includes(expected))
+  assert.deepEqual(invocation(serial, files, null, '4'), invocation(serial, files, null))
+  for (const invalid of ['0', '2.5', 'no']) assert.throws(() => invocation(unit, files, null, invalid), /positive integer/)
 })
 
 test('every test file is dealt to exactly one job, in its own group, on its group’s runtime', () => {

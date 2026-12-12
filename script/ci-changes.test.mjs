@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 
 import { browserPlan, ciTier, planChange, planCIChange, themeDiff, themeInputs } from './ci-changes.mjs'
 import { specFiles } from './ci-browser-shards.mjs'
-import { mergeRecords, readMap } from './ui-impact.mjs'
+import { environmentAt, filesAtBase, mergeRecords, readMap } from './ui-impact.mjs'
 
 const script = fileURLToPath(new URL('./ci-changes.mjs', import.meta.url))
 const cliPlan = (paths, event = 'pull_request', env = {}) => {
@@ -27,12 +27,17 @@ const cliPlan = (paths, event = 'pull_request', env = {}) => {
   }
 }
 
+const serverSpecs = [
+  'conversation-switch', 'front-door-edit', 'lead-hidden', 'lead', 'notices-inbox',
+  'project-composer-terminal', 'run-ending', 'template-contest-journey', 'template-journeys',
+].map(name => `e2e/ui-system/${name}.spec.ts`)
+
 // check-push consumes the shared planner, independently of CI's tier policy.
 const check = (paths, expected, event = 'pull_request', env = {}) => {
   const output = plan(paths, env, event)
   assert.equal(output.browser, expected[0])
   assert.equal(output.native, String(expected[1]))
-  assert.deepEqual(JSON.parse(output.server_specs), ['e2e/ui-system/front-door-edit.spec.ts', 'e2e/ui-system/lead-hidden.spec.ts', 'e2e/ui-system/lead.spec.ts', 'e2e/ui-system/notices-inbox.spec.ts', 'e2e/ui-system/project-composer-terminal.spec.ts', 'e2e/ui-system/run-ending.spec.ts', 'e2e/ui-system/template-contest-journey.spec.ts', 'e2e/ui-system/template-journeys.spec.ts'])
+  assert.deepEqual(JSON.parse(output.server_specs), serverSpecs)
   return output
 }
 
@@ -326,10 +331,7 @@ test('deleting a spec runs nothing', () =>
 
 test('a spec edit beside a host change also runs the server-facing specs', () => {
   const run = plan(['e2e/ui-system/row-box.spec.ts', 'packages/server/src/host.ts'])
-  assert.deepEqual(JSON.parse(run.browser_specs), [
-    'e2e/ui-system/front-door-edit.spec.ts', 'e2e/ui-system/lead-hidden.spec.ts', 'e2e/ui-system/lead.spec.ts', 'e2e/ui-system/notices-inbox.spec.ts', 'e2e/ui-system/project-composer-terminal.spec.ts', 'e2e/ui-system/row-box.spec.ts', 'e2e/ui-system/run-ending.spec.ts',
-    'e2e/ui-system/template-contest-journey.spec.ts', 'e2e/ui-system/template-journeys.spec.ts',
-  ])
+  assert.deepEqual(JSON.parse(run.browser_specs), [...serverSpecs, 'e2e/ui-system/row-box.spec.ts'].sort())
 })
 
 test('the outputs are well formed on a run that skips the browser job', () => {
@@ -638,12 +640,19 @@ test('a development push runs reached UI specs against the before revision', () 
   const directory = mkdtempSync(join(tmpdir(), 'ci-development-map-'))
   try {
     const map = join(directory, 'map.json')
-    writeFileSync(map, JSON.stringify(impactMap()))
+    const recorded = impactMap()
+    // The map was recorded at the before revision. Keep the synthetic hits,
+    // and source the recorded files and versions from that same revision.
+    recorded.environment = environmentAt(real, 'HEAD')
+    recorded.files = Object.fromEntries(Object.entries(filesAtBase(real, 'HEAD')).map(([path, blob]) => [path, {
+      loaded: recorded.files[path]?.loaded ?? [], ran: recorded.files[path]?.ran ?? [], blob,
+    }]))
+    writeFileSync(map, JSON.stringify(recorded))
     const run = cliPlan(['packages/ui/src/components/BringHome.tsx'], 'push', {
       CI_REF_NAME: 'development', CI_BEFORE: 'HEAD', UI_IMPACT_MAP: map,
     })
     assert.deepEqual([run.tier, run.browser, run.native, run.matrix, run.record], ['bounded', 'all', 'false', 'pr', 'false'])
-    assert.deepEqual(JSON.parse(run.browser_specs), ['e2e/ui-system/row-box.spec.ts'])
+    assert.deepEqual(JSON.parse(run.browser_specs), ['e2e/ui-system/row-box.spec.ts'], run.summary)
     assert.match(run.summary, /Development push/)
     assert.match(run.summary, /Selected by the specs that ran the changed UI source/)
     assert.match(run.summary, /Native smoke.*full tier/)

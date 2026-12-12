@@ -3,9 +3,9 @@ import { registerView, views } from '../panels/views'
 import { FRAME } from '../design/frame'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { wrapContext, reduceSession, runtimeId, sessionId, sessionKey, turnId, itemId, type AgentEntry, type GoalView, type Session } from '@harnessdesk/protocol'
+import { sessionBrowserProfile, wrapContext, reduceSession, runtimeId, sessionId, sessionKey, turnId, itemId, type AgentEntry, type GoalView, type Session } from '@harnessdesk/protocol'
 
 import { seatAgentKey } from '../lib/agents'
 import { KeyboardHereContext, PaneProvider, StoreProvider } from '../state/context'
@@ -117,6 +117,7 @@ const rig = (
     subscribe: () => () => {},
     refreshWorkspaceGit: vi.fn(async () => {}),
     getSnapshot: () => snapshot,
+    transport: { request: vi.fn(async () => ({ run: null })) },
     workSubject: () => one ? `session:${KEY}` : 'draft:p1',
     send: vi.fn(),
     setOption: vi.fn(),
@@ -133,6 +134,7 @@ const rig = (
     readSeatAttachments: vi.fn(async () => null),
     loadAccounts: vi.fn(),
     agentCatalog: vi.fn(async () => []),
+    acpRegistry: vi.fn(async () => ({ agents: [], fetchedAt: null })),
     addAgent: vi.fn(async () => null),
     // The front door the ready empty pane opens, once its own project (this
     // session's folder) is known — an empty catalogue is enough to mount it.
@@ -329,6 +331,45 @@ it('keeps one short draft pitch with a chosen project', () => {
   expect(container.textContent).not.toContain('Pick a project folder')
 })
 
+it('a draft whose first message is making its conversation says so, and holds the next send', () => {
+  const { store } = rig(null, new Map(), {
+    workspace: { path: '/work/storefront', name: 'storefront', lastOpenedAt: 1 },
+    draftsStarting: new Map([[0, { text: 'Write a haiku about rain.' }]]),
+  })
+  render(store, null)
+
+  expect(container.textContent).toContain('Starting the session…')
+  expect(container.textContent).not.toContain('What should we build?')
+  expect(container.querySelector<HTMLTextAreaElement>('textarea')!.placeholder).toBe('Starting the session — you can keep typing')
+})
+
+it('a draft starting shows the message it sent, not an empty pane', () => {
+  const { store } = rig(null, new Map(), {
+    workspace: { path: '/work/storefront', name: 'storefront', lastOpenedAt: 1 },
+    draftsStarting: new Map([[0, { text: 'Write a haiku about rain.' }]]),
+  })
+  render(store, null)
+
+  expect(container.querySelector('[data-message-actions="user"]')).not.toBeNull()
+  expect(container.textContent).toContain('Write a haiku about rain.')
+})
+
+it('a new conversation whose agent has not taken the first message shows it as sent, never the welcome', () => {
+  const { store } = rig(session(), new Map(), {
+    firstSends: new Map([[KEY, { text: 'Reply with just the word apple.' }]]),
+  })
+  render(store)
+
+  expect(container.textContent).toContain('Reply with just the word apple.')
+  expect(container.textContent).toContain('Starting the session…')
+  expect(container.textContent).not.toContain('What should we build?')
+})
+
+it('an empty conversation with nothing on its way still opens on the welcome', () => {
+  render(rig(session(), new Map(), { firstSends: new Map() }).store)
+  expect(container.textContent).not.toContain('Starting the session…')
+})
+
 it('a ready, empty pane whose folder is known offers to start with a team there', async () => {
   const { store } = rig(session())
   render(store)
@@ -403,13 +444,10 @@ it('draft and conversation keep the fixed browser door and More in the shell', (
 
 it('folder facts remain readable in Details when the shell title folds', () => {
   render(rig(session()).store)
-  const facts = container.querySelector('[aria-label="Conversation facts"]')!
+  const facts = container.querySelector('[aria-label="Workspace facts"]')!
   const folder = [...facts.querySelectorAll('[data-slot="summary-item"]')].find(one => one.querySelector('dt')?.textContent === 'Folder')!
-  const path = folder.querySelector('[data-slot="middle-truncate"]')!
-  expect(path.querySelector('.sr-only')?.textContent).toBe('/repo')
-  expect(path.querySelector('[data-part="tail"]')?.textContent).toBe('/repo')
-  expect(path.className).toContain('whitespace-nowrap')
-  expect(path.className).toContain('overflow-hidden')
+  expect(folder.querySelector('[data-slot="summary-value"]')?.textContent).toBe('repo')
+  expect(folder.getAttribute('title')).toBe('/repo')
   expect(container.querySelector('header [aria-label="Conversation status"]')).toBeNull()
 })
 
@@ -472,7 +510,8 @@ it('puts the reason where the composer would be, in the agent’s own words', ()
   expect(refusal.textContent).not.toContain('/repo')
   expect(refusal.querySelector('[title="/repo"] .sr-only')?.textContent).toBe('repo')
   const folderFact = [...container.querySelectorAll('[data-slot="summary-item"]')].find(one => one.querySelector('dt')?.textContent === 'Folder')!
-  expect(folderFact.querySelector('dd .sr-only')?.textContent).toBe('/repo')
+  expect(folderFact.querySelector('[data-slot="summary-value"]')?.textContent).toBe('repo')
+  expect(folderFact.getAttribute('title')).toBe('/repo')
   expect(container.textContent).toContain('Open a copy in another folder')
   expect(container.textContent).toContain('Archive')
   // Nothing to type into: there is nowhere for it to go.
@@ -484,6 +523,26 @@ it('leaves the composer alone when the folder is where it always was', () => {
 
   expect(container.textContent).not.toContain('folder is gone')
   expect(container.querySelector('textarea')).not.toBeNull()
+})
+
+it('keeps the captured folder editable while the old spelling is missing, including a resume without its binding', () => {
+  const raw = '/saved/project', physical = '/physical/beta'
+  const one = session({ cwd: raw })
+  const row = { ...one, folderBinding: { path: physical, identity: 'beta' }, folderGone: false }
+  render(rig(one, new Map([[raw, 'The old alias disappeared.']]), { history: [row], historyIdentity: [row] }).store)
+  expect(container.querySelector('textarea')).not.toBeNull()
+  expect(container.textContent).not.toContain('folder is gone')
+})
+
+it('makes only the chat in the missing directory read-only when its pathname has been reused', () => {
+  const path = '/selected/project'
+  const original = session({ cwd: path, folderBinding: { path, identity: 'old' } })
+  const replacement = { ...original, id: sessionId('new'), folderBinding: { path, identity: 'new' }, folderGone: false }
+  const rows = [{ ...original, folderGone: true }, replacement]
+  render(rig(original, new Map(), { history: rows, historyIdentity: rows }).store)
+  expect(container.textContent).toContain('folder is gone')
+  expect(container.textContent).not.toContain('other conversation')
+  expect(container.querySelector('textarea')).toBeNull()
 })
 
 it('a conversation seated as an Agent is headed by it — once, while its title is the Agent’s name', () => {
@@ -509,27 +568,25 @@ it('a plain conversation’s header is unchanged, and asks nothing about an Agen
 
 it('Details reports the recorded held or asked ceiling, and leaves unknown facts unknown', () => {
   render(rig(session({ settings: { cwd: '/repo', model: 'gpt-5.6', agent: 'reviewer', ceiling: { level: 'read', hold: 'held' }, ceilingNote: 'Read-only sandbox; anything past it asks you' } })).store)
-  const facts = () => container.querySelector('[aria-label="Conversation facts"]')!
-  const ceiling = () => [...facts().querySelectorAll('[data-slot="summary-item"]')].find(one => one.querySelector('dt')?.textContent === 'Ceiling')
-  const details = () => [...container.querySelectorAll<HTMLButtonElement>('[aria-label="Conversation"] button')].find(one => one.textContent?.trim() === 'Details')!
+  const ceiling = () => [...container.querySelectorAll<HTMLButtonElement>('section[aria-label="Conversation"] [data-slot="tool-fold"] button')].find(one => /Held/i.test(one.textContent ?? ''))
   expect(ceiling()?.textContent).toContain('Read')
   expect(ceiling()?.textContent).toContain('Held')
   expect(ceiling()?.textContent).not.toContain('Asked')
-  expect(ceiling()?.querySelector('[title*="Read-only sandbox"]')).not.toBeNull()
-  expect(details().getAttribute('aria-expanded')).toBe('false')
+  expect(ceiling()?.title).toContain('Read-only sandbox')
+  expect(ceiling()!.getAttribute('aria-expanded')).toBe('false')
   expect(container.textContent).not.toContain('Read-only sandbox')
-  act(() => details().click())
+  act(() => ceiling()!.click())
   expect(container.textContent).toContain('Held: Read-only sandbox')
   expect(container.querySelector('header [data-ceiling]')).toBeNull()
   render(rig(session({ settings: { cwd: '/repo', model: 'gpt-5.6', agent: 'writer', ceiling: { level: 'edit', hold: 'asked' } } })).store)
   expect(ceiling()?.textContent).toContain('Edit')
   expect(ceiling()?.textContent).toContain('Asked, not held')
-  expect(ceiling()?.querySelector('[title*="Asked, not held"]')).not.toBeNull()
-  if (details().getAttribute('aria-expanded') === 'false') act(() => details().click())
+  expect(ceiling()?.title).toContain('Asked, not held')
+  if (ceiling()!.getAttribute('aria-expanded') === 'false') act(() => ceiling()!.click())
   expect(container.textContent).toContain("The desk's own tools still refuse anything above it.")
   render(rig(session({ settings: { cwd: '/repo', model: 'gpt-5.6' } })).store)
   expect(ceiling()).toBeUndefined()
-  expect(container.textContent).not.toContain('not reported')
+  expect(container.textContent).not.toContain('Permission ceiling not reported')
 })
 
 it('the conversation’s menu offers Save as an Agent…', () => {
@@ -842,7 +899,7 @@ it('heads a recorded typed lookalike with its pasted first line', () => {
 
 it('Details names the conversation facts and keeps the fresh checkout branch', () => {
   render(rig(session({ git: { branch: 'main' } as Session['git'] })).store)
-  const facts = container.querySelector('[aria-label="Conversation facts"]')!
+  const facts = container.querySelector('[aria-label="Workspace facts"]')!
   expect(facts).not.toBeNull()
   expect(facts.textContent).toContain('Branchmain')
   expect(container.querySelector('header [data-slot="dot"]')?.getAttribute('aria-label')).toBe('Idle')
@@ -863,6 +920,29 @@ it('the conversation title opens Rename, Fork and Archive without worded bar act
   expect(container.querySelector('[data-topbar="state"] [data-slot="dot"]')?.getAttribute('aria-label')).toBe('Idle')
 })
 
+it('Rename opens on the name the header shows, and saving it unchanged pins nothing', async () => {
+  const { store } = rig(session({ title: undefined, preview: 'Fix the checkout retry' }))
+  const renamed = vi.fn(async () => {})
+  ;(store as unknown as { renameSession: typeof renamed }).renameSession = renamed
+  render(store)
+  const openRename = async () => {
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-topbar-title] button')!.click())
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(one => one.textContent === 'Rename')!
+    await act(async () => item.click())
+    return document.querySelector<HTMLInputElement>('[role="dialog"] input')!
+  }
+  const box = await openRename()
+  expect(box.value).toBe('Fix the checkout retry')
+  await act(async () => box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+  expect(document.querySelector('[role="dialog"]')).toBeNull()
+  expect(renamed).not.toHaveBeenCalled()
+  // A changed name is saved.
+  const again = await openRename()
+  await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(again, 'Checkout retry'); again.dispatchEvent(new Event('input', { bubbles: true })) })
+  await act(async () => again.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+  expect(renamed).toHaveBeenCalledWith('Checkout retry', expect.anything())
+})
+
 it('Details renders the latest recorded plan states and respects an explicit clear', () => {
   const old = { id: turnId('older-plan'), status: 'completed' as const, items: [], plan: [{ step: 'Old plan', status: 'pending' as const }] }
   const latest = { id: turnId('latest-plan'), status: 'completed' as const, items: [], plan: [
@@ -872,6 +952,9 @@ it('Details renders the latest recorded plan states and respects an explicit cle
   ] }
   render(rig(session({ turns: [old, latest] })).store)
   const plan = container.querySelector('[data-slot="tool-body"] [aria-label="Plan"]')!
+  const reveal = plan.querySelector('button')!
+  expect(reveal.textContent).toBe('Review <script>unsafe()</script> changes')
+  act(() => reveal.click())
   expect([...plan.querySelectorAll('[data-slot="checklist-item"]')].map(one => one.getAttribute('data-state'))).toEqual(['done', 'active', 'pending'])
   expect(plan.textContent).not.toContain('Old plan')
   expect(plan.querySelector('script')).toBeNull()
@@ -891,9 +974,9 @@ it('leaves no ceiling wrapper on the plain conversation path', () => {
   expect(container.querySelector('header [data-slot="ceiling-wrap"]')).toBeNull()
 })
 
-it('a draft with no folder has a truthful Details fact and no folder action', () => {
+it('a draft with no folder offers to open one and omits repository actions', () => {
   render(rig(null, new Map(), { workspace: null }).store, null)
-  expect(container.querySelector('[aria-label="Conversation facts"]')?.textContent).toContain('Not chosen')
+  expect(container.querySelector('[aria-label="Workspace facts"]')?.textContent).toContain('Not chosen')
   expect(container.querySelector('button[aria-label="Folder actions"]')).toBeNull()
   expect(container.textContent).not.toContain('reported for this draft')
   expect(container.querySelector('[aria-label="Plan"]')).toBeNull()
@@ -908,11 +991,74 @@ it('shows one quiet copy notice using the agent presentation name', () => {
   expect(container.querySelector('[data-live-transcript]')?.textContent).toContain('Kept answer')
 })
 
+it('continues a refused chat with its retained transcript on the same runtime', async () => {
+  const one = session({ deskCopy: true, continueFromCopy: true, turns: [{ id: turnId('old-turn'), status: 'completed',
+    items: [{ id: itemId('old-answer'), type: 'assistantMessage', text: 'Saved work' }] }] })
+  const { store } = rig(one)
+  store.handOff = vi.fn(async () => {})
+  render(store)
+  const action = [...container.querySelectorAll('button')].find(button => button.textContent === 'Continue in a new chat')
+  expect(container.textContent).toContain('Saved work')
+  expect(action).toBeDefined()
+  await act(async () => action!.click())
+  expect(store.handOff).toHaveBeenCalledWith(one.runtime, 'transcript', KEY)
+})
+
 it('shows pending history with its retained answer and one quiet saving note', () => {
   const one = session({ turns: [{ id: turnId('pending-turn'), status: 'completed', items: [{ id: itemId('pending-answer'), type: 'assistantMessage', text: 'Retained answer' }] }], ...({ historyPending: true } as Partial<Session>) })
   render(rig(one).store)
   expect(container.textContent?.split('Recent activity is still being saved.').length).toBe(2)
   expect(container.querySelector('[data-live-transcript]')?.textContent).toContain('Retained answer')
+})
+
+it('uses the source header’s title for a review when only the first typed request names the chat', async () => {
+  const one = session({ title: null, preview: null, git: { sha: 'a'.repeat(40) }, turns: [{ id: turnId('source'), status: 'completed', items: [
+    { id: itemId('asked'), type: 'userMessage', content: [{ type: 'text', text: 'Avoid duplicate orders' }] },
+  ] }] })
+  const { store } = rig(one)
+  vi.mocked(store.transport.request).mockImplementation(async method => (method === 'session/reviewBase'
+    ? { sha: 'a'.repeat(40), source: 'recorded' } : { headSha: 'b'.repeat(40), branch: 'feature', files: [] }) as never)
+  store.readAuthoring = vi.fn(async () => ({ source: 'review' })) as unknown as AppStore['readAuthoring']
+  render(store)
+  await act(async () => container.querySelector<HTMLButtonElement>('header button[aria-label="More"]')!.click())
+  await act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(node => node.textContent === 'Request independent review…')!.click())
+  expect(document.querySelector('[role="dialog"] [data-slot="row-title"]')?.textContent).toBe('Avoid duplicate orders')
+})
+
+it.each([
+  [null, 'No starting point'],
+  ['HEAD', 'No starting point'],
+  ['b'.repeat(40), 'No new commits'],
+])('refuses a guessed review range when the host answers %s as the starting revision', async (base, reason) => {
+  const one = session({ turns: [{
+    id: turnId('source'), status: 'completed', items: [{ id: itemId('asked'), type: 'userMessage', content: [{ type: 'text', text: 'Review the checkout' }] }],
+  }] })
+  const { store } = rig(one)
+  vi.mocked(store.transport.request).mockImplementation(async method => (method === 'session/reviewBase'
+    ? { sha: base, source: base ? 'recorded' : 'none' } : { headSha: 'b'.repeat(40), branch: 'feature', files: [] }) as never)
+  store.readAuthoring = vi.fn(async () => ({ source: 'review' })) as unknown as AppStore['readAuthoring']
+  render(store)
+  await act(async () => container.querySelector<HTMLButtonElement>('header button[aria-label="More"]')!.click())
+  await act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(node => node.textContent === 'Request independent review…')!.click())
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain(reason)
+  expect(store.readAuthoring).not.toHaveBeenCalled()
+  expect(store.openFrontDoor).not.toHaveBeenCalled()
+})
+
+it('opens a separate review from this pane and explains when its checkout has no commit', async () => {
+  const one = session({ cwd: '/review/source', turns: [{ id: turnId('source'), status: 'completed', items: [
+    { id: itemId('asked'), type: 'userMessage', content: [{ type: 'text', text: 'Fix the retry' }] },
+  ] }] })
+  const { store } = rig(one, new Map(), { activeSessionKey: null })
+  vi.mocked(store.transport.request).mockResolvedValue(null as never)
+  render(store)
+  await act(async () => container.querySelector<HTMLButtonElement>('header button[aria-label="More"]')!.click())
+  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(node => node.textContent === 'Request independent review…')
+  expect(item).toBeDefined()
+  await act(async () => item!.click())
+  expect(store.transport.request).toHaveBeenCalledWith('git/status', { root: '/review/source' })
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('A committed change is needed')
+  expect(store.openFrontDoor).not.toHaveBeenCalled()
 })
 
 it('Undo leaves the menu before asking, and Keep never rolls back', async () => {
@@ -1087,7 +1233,7 @@ it('reattaches transcript follow after returning from editor main', async () => 
 })
 
 it('a transcript path:line targets its own conversation, while external and modified links retain navigation', async () => {
-  const { store } = rig(session({ turns: [{ id: turnId('links'), status: 'completed', items: [{ id: itemId('links-message'), type: 'assistantMessage', text: '[notes](src/file.ts:2) [website](https://example.com)' }] }] }))
+  const { store } = rig(session({ turns: [{ id: turnId('links'), status: 'completed', items: [{ id: itemId('links-message'), type: 'assistantMessage', text: '[notes](src/file.ts:2) [website](https://example.com) [whole](src/file.ts) [ignore](.gitignore)' }] }] }))
   const enter = vi.fn(() => true); store.enterEditorFile = enter
   render(store); await act(async () => {})
   const notes = [...container.querySelectorAll('a')].find(a => a.textContent === 'notes')!
@@ -1102,6 +1248,12 @@ it('a transcript path:line targets its own conversation, while external and modi
   const website = [...container.querySelectorAll('a')].find(a => a.textContent === 'website')!
   act(() => website.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })))
   expect(enter).toHaveBeenCalledTimes(1)
+  // A whole-file link asks for the top, so a file already open and scrolled moves there too.
+  for (const [text, path] of [['whole', '/repo/src/file.ts'], ['ignore', '/repo/.gitignore']] as const) {
+    const link = [...container.querySelectorAll('a')].find(a => a.textContent === text)!
+    act(() => link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })))
+    expect(enter).toHaveBeenLastCalledWith(KEY, path, { view: 'source', line: 1 })
+  }
 })
 
 it('a refused local file entry consumes the link instead of falling through to browser navigation', () => {
@@ -1140,6 +1292,125 @@ it('offers two installed runtimes and registers each through the Add page path',
   await act(async () => offer().querySelector<HTMLButtonElement>('button[aria-label="Add Gamma"]')!.click())
   expect(store.addAgent).toHaveBeenCalledWith({ template: 'gamma' })
   expect(offer()).toBeNull()
+})
+
+it('Add, while the draft\u2019s runtime is out of its window, makes the added runtime the draft\u2019s (#2333)', async () => {
+  const spent = {
+    runtime: 'codex', account: null, plan: null, credits: null, spend: null, reached: 'session', error: null,
+    lanes: [{ id: 'session', label: 'Session', usedPercent: 100, windowMinutes: 300, resetsAt: null }],
+    source: { kind: 'api', label: 'from the account' }, fetchedAt: Date.now(), staleAfterMs: 600_000,
+  }
+  const outOfQuota = { id: 'codex', name: 'OpenAI Codex', presentation: { name: 'Codex' }, capabilities: { account: false } }
+  const { store } = rig(null, new Map(), { runtimes: [outOfQuota] as never, activeRuntime: runtimeId('codex'), usage: [spent] as never })
+  store.selectRuntime = vi.fn(async () => {})
+  vi.mocked(store.agentCatalog).mockResolvedValue([installedTemplate('beta', 'Beta')])
+  vi.mocked(store.addAgent).mockImplementation(async ({ template }) => runtimeId(template!))
+  render(store, null)
+  await act(async () => {})
+  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Add Beta"]')!.click())
+  expect(store.selectRuntime).toHaveBeenCalledWith('beta', { remember: false })
+})
+
+it('Add leaves a draft whose runtime can run where it is', async () => {
+  const ready = { id: 'codex', name: 'OpenAI Codex', presentation: { name: 'Codex' }, capabilities: { account: false } }
+  const { store } = rig(null, new Map(), { runtimes: [ready] as never, activeRuntime: runtimeId('codex') })
+  store.selectRuntime = vi.fn(async () => {})
+  vi.mocked(store.agentCatalog).mockResolvedValue([installedTemplate('beta', 'Beta')])
+  vi.mocked(store.addAgent).mockImplementation(async ({ template }) => runtimeId(template!))
+  render(store, null)
+  await act(async () => {})
+  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Add Beta"]')!.click())
+  expect(store.addAgent).toHaveBeenCalledWith({ template: 'beta' })
+  expect(store.selectRuntime).not.toHaveBeenCalled()
+})
+
+const registryAgent = (id: string, name: string, over: Record<string, unknown> = {}) => ({
+  id, name, version: '1.0.0', run: 'npx' as const, available: true, registered: false,
+  installed: { path: `/usr/local/bin/${id}`, version: '1.0.0', channelLabel: 'your PATH' },
+  ...over,
+})
+
+it('offers an installed registry agent beside the template agents and adds it by registry id', async () => {
+  const { store } = rig(null)
+  vi.mocked(store.agentCatalog).mockResolvedValue([installedTemplate('beta', 'Beta')])
+  vi.mocked(store.acpRegistry).mockResolvedValue({
+    fetchedAt: 1,
+    agents: [
+      registryAgent('delta', 'Delta'),
+      registryAgent('beta', 'Beta'),
+      registryAgent('epsilon', 'Epsilon', { installed: undefined }),
+      registryAgent('zeta', 'Zeta', { registered: true }),
+    ],
+  })
+  vi.mocked(store.addAgent).mockImplementation(async (request) => runtimeId(request.registry?.id ?? request.template!))
+  render(store, null)
+  await act(async () => {})
+  const offer = () => container.querySelector('[aria-label="Installed on this Mac"]')!
+  expect(offer().textContent).toContain('Delta')
+  expect(offer().textContent).toContain('Beta')
+  expect(offer().querySelectorAll('button[aria-label="Add Beta"]')).toHaveLength(1)
+  expect(offer().textContent).not.toContain('Epsilon')
+  expect(offer().textContent).not.toContain('Zeta')
+  await act(async () => offer().querySelector<HTMLButtonElement>('button[aria-label="Add Delta"]')!.click())
+  expect(store.addAgent).toHaveBeenCalledWith({ registry: { id: 'delta' } })
+  expect(offer().textContent).not.toContain('Delta')
+})
+
+it('keeps template offers when the registry answers after the deadline', async () => {
+  vi.useFakeTimers()
+  try {
+    const { store } = rig(null)
+    vi.mocked(store.agentCatalog).mockResolvedValue([installedTemplate('beta', 'Beta')])
+    vi.mocked(store.acpRegistry).mockReturnValue(new Promise(() => {}))
+    render(store, null)
+    await act(async () => { await vi.advanceTimersByTimeAsync(8_000) })
+    const offered = container.querySelector('[aria-label="Installed on this Mac"]')
+    expect(offered?.textContent).toContain('Beta')
+    // An installed agent's Add says what it adds to, and that the Mac is left alone.
+    expect(offered?.textContent).toContain('Installed on this Mac, not added yet')
+    expect(offered?.querySelector('[aria-label="Add Beta"]')?.getAttribute('title'))
+      .toBe('Add Beta to HarnessDesk. It is already installed on this Mac, so nothing is installed; it uses its own sign-in.')
+  } finally { vi.useRealTimers() }
+})
+
+it('hides a registry offer once the runtime list contains its id', async () => {
+  const { store } = rig(null, new Map(), { runtimes: [harness.runtime('delta', 'Delta')], activeRuntime: runtimeId('delta') })
+  vi.mocked(store.acpRegistry).mockResolvedValue({ fetchedAt: 1, agents: [registryAgent('delta', 'Delta')] })
+  render(store, null)
+  await act(async () => {})
+  expect(container.querySelector('[aria-label="Installed on this Mac"]')).toBeNull()
+})
+
+it('offers a registry agent whose same-key template is not itself offered', async () => {
+  const { store } = rig(null)
+  vi.mocked(store.agentCatalog).mockResolvedValue([{ ...installedTemplate('delta', 'Delta'), requires: { command: 'delta', found: false } }])
+  vi.mocked(store.acpRegistry).mockResolvedValue({ fetchedAt: 1, agents: [registryAgent('delta', 'Delta')] })
+  render(store, null)
+  await act(async () => {})
+  expect(container.querySelector('button[aria-label="Add Delta"]')).not.toBeNull()
+})
+
+it('does not keep a timed-out or unreadable registry answer for the next draft', async () => {
+  const { store } = rig(null)
+  vi.mocked(store.acpRegistry).mockResolvedValueOnce({ agents: [], fetchedAt: null, unavailable: 'offline' })
+  render(store, null)
+  await act(async () => {})
+  expect(store.acpRegistry).toHaveBeenCalledTimes(1)
+  act(() => root.render(null))
+  vi.mocked(store.acpRegistry).mockResolvedValue({ fetchedAt: 1, agents: [registryAgent('delta', 'Delta')] })
+  render(store, null)
+  await act(async () => {})
+  expect(store.acpRegistry).toHaveBeenCalledTimes(2)
+  expect(container.querySelector('button[aria-label="Add Delta"]')).not.toBeNull()
+})
+
+it('does not let a failed registry read hide the template offers', async () => {
+  const { store } = rig(null)
+  vi.mocked(store.agentCatalog).mockResolvedValue([installedTemplate('beta', 'Beta')])
+  vi.mocked(store.acpRegistry).mockRejectedValue(new Error('offline'))
+  render(store, null)
+  await act(async () => {})
+  expect(container.querySelector('[aria-label="Installed on this Mac"]')?.textContent).toContain('Beta')
 })
 
 it.each(['nothing installed', 'already added', 'bridge only'])('offers nothing when detection finds %s', async (kind) => {
@@ -1242,19 +1513,13 @@ it('omits legacy history-source copy for multiple accounts', () => {
     .not.toContain('Sessions you start in')
 })
 
-it('draft Details names the folder with its full path on hover (#1720)', () => {
+it('draft Details names the folder by its last part, with its full path on hover (#1720)', () => {
   render(rig(null, new Map(), { workspace: { path: '/work/long/project/first-run-1720', name: 'first-run-1720' } as AppSnapshot['workspace'] }).store, null)
-  const facts = container.querySelector('[aria-label="Conversation facts"]')!
+  const facts = container.querySelector('[aria-label="Workspace facts"]')!
   const folder = [...facts.querySelectorAll('[data-slot="summary-item"]')].find(one => one.querySelector('dt')?.textContent === 'Folder')!
-  const path = folder.querySelector<HTMLElement>('[data-slot="middle-truncate"]')!
-  expect(path.querySelector('.sr-only')?.textContent).toBe('/work/long/project/first-run-1720')
-  expect(path.querySelector('[data-part="tail"]')?.textContent).toBe('/first-run-1720')
-  expect(path.querySelector('[data-part="head"]')?.className).toContain('truncate')
-  expect(path.className).toContain('whitespace-nowrap')
-  const head = path.querySelector('[data-part="head"]')!
-  Object.defineProperties(head, { scrollWidth: { configurable: true, value: 300 }, clientWidth: { configurable: true, value: 120 } })
-  act(() => path.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })))
-  expect(path.title).toBe('/work/long/project/first-run-1720')
+  expect(folder.querySelector('[data-slot="summary-value"]')?.textContent).toBe('first-run-1720')
+  expect(folder.querySelector('[data-slot="middle-truncate"]')).toBeNull()
+  expect(folder.getAttribute('title')).toBe('/work/long/project/first-run-1720')
   expect(container.textContent).not.toContain('reported for this draft')
   expect(container.querySelector('[aria-label="Plan"]')).toBeNull()
 })
@@ -1571,4 +1836,344 @@ it('keeps a menu view live while its conversation is open', () => {
     act(() => viewRow()!.click())
     expect(showView).toHaveBeenCalledWith('board')
   } finally { registerView(original) }
+})
+
+
+it('opens loopback transcript links in the owning conversation browser', async () => {
+  const urls = ['http://localhost:5733/', 'http://127.0.0.2:5733/page', 'http://[::1]:5733/']
+  const { store } = rig(session({ turns: [{ id: turnId('local-links'), status: 'completed', items: [{ id: itemId('local-message'), type: 'assistantMessage', text: urls.map((url, at) => `[Local ${at}](${url})`).join(' ') }] }] }))
+  const open = vi.fn(); store.openBrowser = open
+  render(store); await act(async () => {})
+  for (const [at, url] of urls.entries()) {
+    const link = [...container.querySelectorAll('a')].find(a => a.textContent === `Local ${at}`)!
+    const click = new MouseEvent('click', { bubbles: true, cancelable: true })
+    act(() => link.dispatchEvent(click))
+    expect(click.defaultPrevented, url).toBe(true)
+    expect(open).toHaveBeenLastCalledWith(url, { profile: sessionBrowserProfile('codex', 's-1') })
+    const modified = new MouseEvent('click', { bubbles: true, cancelable: true, metaKey: true })
+    act(() => link.dispatchEvent(modified))
+    expect(modified.defaultPrevented).toBe(false)
+  }
+  expect(open).toHaveBeenCalledTimes(urls.length)
+})
+
+describe('the first-run welcome (#2346)', () => {
+  const welcome = () => container.querySelector('[data-first-run="welcome"]')
+  const worked = { id: sessionId('done'), runtime: runtimeId('codex'), cwd: '/repo', status: { type: 'idle' }, createdAt: 1, updatedAt: 2, lastCompletedAt: 2 }
+
+  it('opens a new draft on a desk that has not finished a turn', async () => {
+    const { store } = rig(null, new Map(), { historyLoaded: true, deskWorked: false })
+    vi.mocked(store.agentCatalog).mockResolvedValue([installedTemplate('beta', 'Beta')])
+    vi.mocked(store.addAgent).mockImplementation(async ({ template }) => runtimeId(template!))
+    render(store, null)
+    await act(async () => {})
+    expect(welcome()?.textContent).toContain('Welcome to HarnessDesk')
+    expect(container.textContent).not.toContain('What should we build?')
+    const rows = container.querySelector('[aria-label="Runtimes"]')!
+    expect(rows.textContent).toContain('Codex')
+    expect(rows.textContent).toContain('Runs your tasks.')
+    // The offer is a row of the list, not the strip below the pane.
+    expect(container.querySelector('[aria-label="Installed on this Mac"]')).toBeNull()
+    // Add read as installing (blind test round 26); its hover says it is not.
+    expect(rows.querySelector('button[aria-label="Add Beta"]')?.getAttribute('title'))
+      .toBe('Add Beta to HarnessDesk. It is already installed on this Mac, so nothing is installed; it uses its own sign-in.')
+    await act(async () => rows.querySelector<HTMLButtonElement>('button[aria-label="Add Beta"]')!.click())
+    expect(store.addAgent).toHaveBeenCalledWith({ template: 'beta' })
+    expect(welcome()?.textContent).toContain('Working in repo')
+  })
+
+  it('uses the installed template’s brand on a first-run offer', async () => {
+    const { store } = rig(null, new Map(), { historyLoaded: true, deskWorked: false })
+    vi.mocked(store.agentCatalog).mockResolvedValue([{ ...installedTemplate('grok-build', 'Grok Build'), brand: 'cursor' }])
+    render(store, null)
+    await act(async () => {})
+    expect(welcome()?.querySelector('button[aria-label="Add Grok Build"]')).not.toBeNull()
+    expect(welcome()?.querySelector('.brand-cursor')).not.toBeNull()
+  })
+
+  it('keeps each row where it was while the card is open, so a second click lands where aimed', async () => {
+    const runtimes = [{ id: 'codex', name: 'OpenAI Codex', presentation: { name: 'Codex' }, capabilities: {} }]
+    const { store } = rig(null, new Map(), { historyLoaded: true, deskWorked: false, runtimes: runtimes as never })
+    vi.mocked(store.agentCatalog).mockResolvedValue([installedTemplate('beta', 'Beta'), installedTemplate('gamma', 'Gamma')])
+    vi.mocked(store.addAgent).mockImplementation(async ({ template }) => {
+      runtimes.push({ id: template!, name: template!, presentation: { name: template === 'gamma' ? 'Gamma' : 'Beta' }, capabilities: {} })
+      return runtimeId(template!)
+    })
+    render(store, null)
+    await act(async () => {})
+    const names = () => [...container.querySelectorAll('[aria-label="Runtimes"] [data-slot="row"]')].map(row => /Codex|Beta|Gamma/.exec(row.textContent!)![0])
+    const before = names()
+    expect(before).toEqual(['Codex', 'Beta', 'Gamma'])
+    // Adding the later one would, in natural order, hoist it above Beta.
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Add Gamma"]')!.click())
+    expect(names()).toEqual(['Codex', 'Beta', 'Gamma'])
+  })
+
+  it('shows the name a person knows the program by beside its own', async () => {
+    const { store } = rig(null, new Map(), { historyLoaded: true, deskWorked: false })
+    vi.mocked(store.agentCatalog).mockResolvedValue([{ ...installedTemplate('grok-build', 'Grok Build'), brand: 'cursor', alias: 'Cursor' }])
+    render(store, null)
+    await act(async () => {})
+    expect(welcome()?.textContent).toContain('Grok Build')
+    expect(welcome()?.querySelector('[title="Also known as Cursor"]')?.textContent).toBe('Cursor')
+  })
+
+  it('an example fills the composer and sends nothing', async () => {
+    const { store } = rig(null, new Map(), { historyLoaded: true, deskWorked: false })
+    render(store, null)
+    await act(async () => {})
+    const heard: unknown[] = []
+    const listen = (event: Event) => heard.push((event as CustomEvent).detail)
+    window.addEventListener('harnessdesk:compose', listen)
+    try {
+      const example = [...welcome()!.querySelectorAll('button')].find(button => button.textContent === 'Explain this project')!
+      await act(async () => example.click())
+    } finally {
+      window.removeEventListener('harnessdesk:compose', listen)
+    }
+    expect(heard[0]).toMatchObject({ text: 'Explain this project', replace: true })
+    expect(store.send).not.toHaveBeenCalled()
+  })
+
+  it('asks about archived work before opening the welcome, and keeps the plain pane meanwhile', async () => {
+    const { store } = rig(null, new Map(), { historyLoaded: true })
+    store.checkDeskWorked = vi.fn(async () => {})
+    render(store, null)
+    await act(async () => {})
+    expect(store.checkDeskWorked).toHaveBeenCalled()
+    expect(welcome()).toBeNull()
+    expect(container.textContent).toContain('What should we build?')
+  })
+
+  it('keeps the plain pane until the index answers, and once the desk has worked', async () => {
+    const { store } = rig(null)
+    render(store, null)
+    await act(async () => {})
+    expect(welcome()).toBeNull()
+    expect(container.textContent).toContain('What should we build?')
+    const done = rig(null, new Map(), { historyLoaded: true, deskWorked: false, history: [worked] as never })
+    render(done.store, null)
+    await act(async () => {})
+    expect(welcome()).toBeNull()
+    // A sidebar filtered to another agent still knows the desk has worked.
+    const filtered = rig(null, new Map(), { historyLoaded: true, deskWorked: false, history: [], historyIdentity: [worked] as never })
+    render(filtered.store, null)
+    await act(async () => {})
+    expect(welcome()).toBeNull()
+  })
+
+  it('names the moves that make the desk ready while nothing is', async () => {
+    const signedOut = { id: 'codex', name: 'OpenAI Codex', presentation: { name: 'Codex' }, capabilities: { account: true } }
+    const { store } = rig(null, new Map(), {
+      historyLoaded: true, deskWorked: false, runtimes: [signedOut] as never, activeRuntime: runtimeId('codex'),
+      accountsByRuntime: { codex: { accounts: [], signInMethods: [{ id: 'browser', label: 'Sign in', flow: 'browser' }] } } as never,
+    })
+    vi.mocked(store.agentCatalog).mockResolvedValue([installedTemplate('beta', 'Beta')])
+    render(store, null)
+    await act(async () => {})
+    expect(welcome()?.textContent).toContain('Sign in to Codex, or add Beta, and the desk is ready.')
+    expect(container.querySelector('button[aria-label="Add Beta"]')?.textContent).toBe('Add and use')
+    expect([...welcome()!.querySelectorAll('button')].some(button => button.textContent === 'Sign in')).toBe(true)
+    // No examples and no folder until a runtime can take a task.
+    expect(welcome()?.textContent).not.toContain('Or start from an example')
+  })
+
+  it('leads a ready desk with the folder and folds all but two offers behind one row', async () => {
+    const { store } = rig(null, new Map(), { historyLoaded: true, deskWorked: false, workspace: null })
+    vi.mocked(store.agentCatalog).mockResolvedValue(['beta', 'gamma', 'delta', 'epsilon'].map(key => installedTemplate(key, key[0]!.toUpperCase() + key.slice(1))))
+    render(store, null)
+    await act(async () => {})
+    const buttons = () => [...welcome()!.querySelectorAll<HTMLButtonElement>('button')]
+    const choose = buttons().find(button => button.textContent === 'Choose folder…')!
+    expect(choose.getAttribute('data-variant')).toBe('default')
+    // The folder sits above the list, so a long list never pushes it out of view.
+    expect(choose.compareDocumentPosition(welcome()!.querySelector('[aria-label="Runtimes"]')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    const adds = () => buttons().filter(button => /^Add /.test(button.getAttribute('aria-label') ?? '')).map(button => button.getAttribute('aria-label'))
+    expect(adds()).toEqual(['Add Beta', 'Add Gamma'])
+    expect(welcome()?.textContent).toContain('2 more installed on this Mac')
+    await act(async () => buttons().find(button => button.textContent === 'Show')!.click())
+    expect(adds()).toEqual(['Add Beta', 'Add Gamma', 'Add Delta', 'Add Epsilon'])
+    expect(welcome()?.textContent).not.toContain('more installed on this Mac')
+  })
+
+  it('a desk with no runtime and nothing installed is not ready: it offers Add a runtime, not a folder', async () => {
+    const { store } = rig(null, new Map(), { historyLoaded: true, deskWorked: false, runtimes: [], activeRuntime: null })
+    render(store, null)
+    await act(async () => {})
+    expect(welcome()).not.toBeNull()
+    expect(welcome()?.textContent).not.toContain('Or start from an example')
+    expect(welcome()?.textContent).not.toContain('Choose folder…')
+    expect([...welcome()!.querySelectorAll('button')].some(button => button.textContent === 'Add a runtime…')).toBe(true)
+  })
+
+  it('Add and use on a desk with no runtime makes the added one the draft runtime', async () => {
+    const { store } = rig(null, new Map(), { historyLoaded: true, deskWorked: false, runtimes: [], activeRuntime: null })
+    vi.mocked(store.agentCatalog).mockResolvedValue([installedTemplate('beta', 'Beta')])
+    vi.mocked(store.addAgent).mockImplementation(async ({ template }) => runtimeId(template!))
+    store.selectRuntime = vi.fn(async () => {})
+    render(store, null)
+    await act(async () => {})
+    const add = container.querySelector<HTMLButtonElement>('button[aria-label="Add Beta"]')!
+    expect(add.textContent).toBe('Add and use')
+    await act(async () => add.click())
+    expect(store.selectRuntime).toHaveBeenCalledWith(runtimeId('beta'), { remember: false })
+  })
+
+  it('says who runs the tasks while another runtime is out of quota', async () => {
+    const spent = {
+      runtime: 'codex', account: null, plan: null, credits: null, spend: null, reached: 'session', error: null,
+      lanes: [{ id: 'session', label: 'Session', usedPercent: 100, windowMinutes: 300, resetsAt: null }],
+      source: { kind: 'api', label: 'from the account' }, fetchedAt: Date.now(), staleAfterMs: 600_000,
+    }
+    const runtimes = [
+      { id: 'codex', name: 'OpenAI Codex', presentation: { name: 'Codex' }, capabilities: { account: false } },
+      { id: 'beta', name: 'Beta', presentation: { name: 'Beta' }, capabilities: { account: false } },
+    ]
+    const { store } = rig(null, new Map(), { historyLoaded: true, deskWorked: false, runtimes: runtimes as never, activeRuntime: runtimeId('beta'), usage: [spent] as never })
+    store.selectRuntime = vi.fn(async () => {})
+    render(store, null)
+    await act(async () => {})
+    expect(welcome()?.textContent).toContain('Runs your tasks while Codex is out of quota.')
+    expect(welcome()?.textContent).toContain('Limit reached')
+  })
+})
+
+describe('agent switch history', () => {
+  const old = { runtime: runtimeId('first'), sessionId: sessionId('s-1') }
+  const middle = { runtime: runtimeId('second'), sessionId: sessionId('s-1') }
+  const current = { runtime: runtimeId('codex'), sessionId: sessionId('s-1') }
+  const transcript = (owner: typeof old, words: string) => session({
+    runtime: owner.runtime, id: owner.sessionId,
+    turns: [{ id: turnId('shared'), status: 'completed', items: [
+      { id: itemId('prompt'), type: 'userMessage', content: [{ type: 'text', text: words }] },
+      { id: itemId('answer'), type: 'assistantMessage', text: '[Source](src/file.ts:12)' },
+    ] }],
+  })
+  const switched = (active: Session, segments: (typeof old)[]) => {
+    const runtimes = [old, middle, current].map((segment, i) => ({
+      id: segment.runtime, name: 'Registry name', presentation: { name: ['First agent', 'Second agent', 'Current agent'][i] }, capabilities: {},
+    })) as unknown as AppSnapshot['runtimes']
+    const store = rig(active, new Map(), {
+      runtimes, conversationLineages: new Map([[KEY, { conversationId: 'chat', segments }]]),
+    }).store
+    const read = vi.fn<AppStore['readConversationSegment']>()
+    store.readConversationSegment = read
+    store.enterEditorFile = vi.fn()
+    return { store, read }
+  }
+
+  it('shows the amount before sending and lets the person inspect the handoff text', async () => {
+    const target = { ...current, handoff: { state: 'ready' as const, characters: 320, recentTurns: 1 } }
+    const { store, read } = switched(session(), [old, target])
+    read.mockResolvedValue(transcript(old, 'Prior request'))
+    store.readHandoffText = vi.fn().mockResolvedValue('The request: inspect <script>demo</script>')
+    render(store)
+    await act(async () => {})
+    expect(container.textContent).toContain('With your next message')
+    expect([...container.querySelectorAll('[aria-live="polite"]')].some(one => one.textContent?.includes('With your next message'))).toBe(true)
+    expect(container.textContent).toContain('1 recent turn · 320 characters')
+    expect(store.readHandoffText).not.toHaveBeenCalled()
+    const preview = [...container.querySelectorAll('button')].find(b => b.textContent === 'View context')!
+    await act(async () => preview.click())
+    expect(store.readHandoffText).toHaveBeenCalledWith(target.runtime, target.sessionId)
+    expect(document.body.textContent).toContain('The request: inspect <script>demo</script>')
+    expect(document.querySelector('[role="dialog"] script')).toBeNull()
+  })
+
+  it('allows continuing without resending an unconfirmed active handoff from its preview', async () => {
+    const target = { ...current, handoff: { state: 'unconfirmed' as const, characters: 32 } }
+    const { store, read } = switched(session(), [old, target])
+    read.mockResolvedValue(transcript(old, 'Prior request'))
+    store.readHandoffText = vi.fn().mockResolvedValue('Earlier work')
+    store.recoverAgentSwitch = vi.fn().mockResolvedValue(undefined)
+    render(store)
+    await act(async () => {})
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-haspopup="dialog"][aria-label="View context for Current agent"]')!.click())
+    const dismiss = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(button => button.textContent === 'Continue without resending')
+    expect(store.recoverAgentSwitch).not.toHaveBeenCalled()
+    await act(async () => dismiss!.click())
+    expect(store.recoverAgentSwitch).toHaveBeenCalledWith({ ...current, action: 'skipHandoff' })
+  })
+
+  it('attributes segments in order, loads earlier segments on request, and isolates colliding native IDs', async () => {
+    const { store, read } = switched(transcript(current, 'Current question'), [old, middle, current])
+    read.mockImplementation(async (runtime) => runtime === old.runtime ? transcript(old, 'Original question') : transcript(middle, 'Middle question'))
+    render(store)
+    await act(async () => {})
+    const thread = container.querySelector<HTMLElement>('[data-live-transcript]')!
+    expect(thread.textContent).toContain('Middle question')
+    expect(thread.textContent).not.toContain('Original question')
+    expect(read.mock.calls.map(([runtime]) => runtime)).toEqual([middle.runtime])
+    const earlier = [...thread.querySelectorAll('button')].find(button => button.textContent === 'Show earlier messages')!
+    await act(async () => earlier.click())
+    expect(document.activeElement?.textContent).toBe('Started with First agent')
+    const words = thread.textContent!
+    const positions = ['Started with First agent', 'Original question', 'Switched from First agent to Second agent', 'Middle question',
+      'Switched from Second agent to Current agent', 'Current question'].map(text => words.indexOf(text))
+    expect(positions.every((position, i) => position >= 0 && (i === 0 || position > positions[i - 1]!))).toBe(true)
+    expect(read.mock.calls.map(([runtime]) => runtime)).toEqual([middle.runtime, old.runtime])
+    expect(thread.querySelectorAll('[aria-label="Edit this message"]')).toHaveLength(1)
+    expect(thread.querySelector('[data-turn="shared"]')!.textContent).toContain('Current question')
+    const link = thread.querySelector<HTMLAnchorElement>('a[href="src/file.ts:12"]')!
+    act(() => link.click())
+    expect(store.enterEditorFile).not.toHaveBeenCalled()
+  })
+
+  it('clears a marked answer when the new agent reuses the previous turn and item IDs', async () => {
+    const previous = transcript(old, 'Previous question')
+    const previousKey = sessionKey(old.runtime, old.sessionId)
+    const { store, read } = switched(transcript(current, 'Different question'), [old, current])
+    read.mockResolvedValue(previous)
+    render(rig(previous, new Map(), {
+      runtimes: store.getSnapshot().runtimes, sessions: new Map([[previousKey, previous]]), activeSessionKey: previousKey,
+    }).store, previousKey)
+    const vote = container.querySelector<HTMLButtonElement>('[aria-label="Mark this response as poor"]')!
+    act(() => vote.click())
+    expect(container.textContent).toContain('Marked for review')
+    render(store)
+    await act(async () => {})
+    expect(container.textContent).toContain('Different question')
+    expect(container.textContent).not.toContain('Marked for review')
+  })
+
+  it('keeps history and the switch visible while the destination has no turns and retries a failed read', async () => {
+    const { store, read } = switched(session(), [old, current])
+    read.mockRejectedValueOnce(new Error('Saved history is offline')).mockResolvedValue(transcript(old, 'Restored question'))
+    render(store)
+    await act(async () => {})
+    expect(container.textContent).toContain('Switched from First agent to Current agent')
+    expect(container.textContent).toContain('Saved history is offline')
+    const retry = [...container.querySelectorAll('button')].find(button => button.textContent === 'Retry')!
+    await act(async () => retry.click())
+    expect(container.textContent).toContain('Restored question')
+    expect(container.textContent).not.toContain('Saved history is offline')
+    expect(container.querySelector('[data-slot="conversation-empty-state"]')).toBeNull()
+  })
+
+  it('explains an unavailable destination while keeping the previous messages readable', async () => {
+    const { store, read } = switched(session(), [old, current])
+    const before = store.getSnapshot()
+    const unavailable = { ...before, runtimes: before.runtimes.filter(one => one.id !== current.runtime) }
+    store.getSnapshot = () => unavailable
+    read.mockResolvedValue(transcript(old, 'Earlier reply'))
+    render(store)
+    await act(async () => {})
+    expect(container.textContent).toContain('Earlier reply')
+    expect(container.textContent).toContain('The current agent isn’t installed')
+    expect(container.textContent).toContain('Switched from First agent to an unavailable agent')
+  })
+
+  it('discards an outstanding history read after moving to an unrelated chat', async () => {
+    const { store, read } = switched(session(), [old, current])
+    let finish!: (value: Session) => void
+    read.mockImplementation(() => new Promise(resolve => { finish = resolve }))
+    render(store)
+    expect(container.textContent).toContain('Loading earlier messages')
+    const other = transcript({ runtime: current.runtime, sessionId: sessionId('unrelated') }, 'Unrelated question')
+    const key = sessionKey(other.runtime, other.id)
+    render(rig(other, new Map(), { sessions: new Map([[key, other]]), activeSessionKey: key }).store, key)
+    await act(async () => finish(transcript(old, 'Leaked question')))
+    expect(container.textContent).toContain('Unrelated question')
+    expect(container.textContent).not.toContain('Leaked question')
+  })
 })

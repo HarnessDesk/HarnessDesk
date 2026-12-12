@@ -21,10 +21,14 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { sessionKey, type FileMatch, type SessionSummary, type TranscriptHit } from '@harnessdesk/protocol'
 
 import { runtimeLabel } from '../lib/accounts'
+import { workspaceForActions } from '../lib/chats'
+import { projectGroupRootOf } from '../lib/projects'
 import { brandOf } from '../lib/identity'
 import { firstReason, inForce, markFor, seatTaken } from '../lib/agents'
 import { extractHit, highlightAll, type HighlightSpan } from '../lib/search-highlight'
+import { askFindIn } from '../lib/transcript-find'
 import { firstAsk, indexedSessionLabel } from '../lib/sessions'
+import { projectNamer, seatProjectsOf } from '../lib/projects'
 import { handOverToComposer } from '../lib/compose'
 import { availableCommands } from '../state/commands'
 import { useSnapshot, useStore } from '../state/context'
@@ -43,6 +47,7 @@ import {
   FilterIcon,
   FolderOpenIcon,
   LibraryIcon,
+  ModelIcon,
   PluginIcon,
   PlusIcon,
   SessionIcon,
@@ -57,6 +62,8 @@ import {
 import { RuntimeMark } from './BrandIcons'
 import { summonable } from '../panels/views'
 import type { Section } from './Settings'
+import { useProjectList } from './SessionTree'
+import { hasEveryWord, meaningfulWords } from '../lib/search-words'
 
 /**
  * Every settings page ⌘K can open, by the name on its nav row, except the
@@ -71,7 +78,7 @@ import type { Section } from './Settings'
  */
 const SETTINGS_PAGE: Record<Exclude<Section, 'archive'>, { label: string; icon: React.ReactNode; keywords: string }> = {
   lead: { label: 'Lead', icon: <LeadIcon size={14} />, keywords: 'lead dex lex provider key allowances' },
-  phone: { label: 'Mobile', icon: <MobileIcon size={14} />, keywords: 'phone pair qr code mobile devices remove' },
+  phone: { label: 'Mobile', icon: <MobileIcon size={14} />, keywords: 'phone iphone pair qr code mobile devices remove use apps' },
   runtimes: { label: 'Runtimes', icon: <ServerIcon size={14} />, keywords: 'runtimes installed agents accounts sign in' },
   profile: { label: 'Account', icon: <UserIcon size={14} />, keywords: 'profile account nickname display name account name picture photo identity' },
   general: { label: 'General', icon: <SlidersIcon size={14} />, keywords: 'general desk name rename this desk backup restore diagnostics data' },
@@ -79,7 +86,7 @@ const SETTINGS_PAGE: Record<Exclude<Section, 'archive'>, { label: string; icon: 
   notifications: { label: 'Notifications', icon: <SlidersIcon size={14} />, keywords: 'notifications banners alerts mute' },
   shortcuts: { label: 'Keyboard shortcuts', icon: <SlidersIcon size={14} />, keywords: 'keyboard shortcuts keys bindings' },
   storage: { label: 'Storage', icon: <FolderIcon size={14} />, keywords: 'storage disk space clean up worktrees cache' },
-  history: { label: 'History', icon: <ArchiveIcon size={14} />, keywords: 'history import other agents past conversations' },
+  history: { label: 'Imported', icon: <ArchiveIcon size={14} />, keywords: 'history imported import other agents past conversations' },
   workspaces: { label: 'Workspaces', icon: <SlidersIcon size={14} />, keywords: 'workspaces folders projects worktrees' },
   models: { label: 'Models', icon: <SlidersIcon size={14} />, keywords: 'models endpoints presets routes' },
   skills: { label: 'Skills', icon: <SlidersIcon size={14} />, keywords: 'skills commands hooks' },
@@ -88,6 +95,8 @@ const SETTINGS_PAGE: Record<Exclude<Section, 'archive'>, { label: string; icon: 
   library: { label: 'Customize', icon: <LibraryIcon size={14} />, keywords: 'library skills mcp servers import capabilities across agents' },
   plugins: { label: 'Customize · Plugins', icon: <PluginIcon size={14} />, keywords: 'plugins tools capabilities' },
   permissions: { label: 'Permissions', icon: <SlidersIcon size={14} />, keywords: 'permissions approvals sandbox rules deny allow' },
+  computer: { label: 'Computer use', icon: <SlidersIcon size={14} />, keywords: 'computer native mac apps accessibility screen recording allow deny' },
+  simulator: { label: 'Simulator', icon: <ModelIcon size={14} />, keywords: 'simulator ios iphone ipad xcode runtime devices default boot' },
   browser: { label: 'Browser', icon: <SlidersIcon size={14} />, keywords: 'browser pane window profile cookies' },
 }
 const SETTINGS_PAGES = (Object.keys(SETTINGS_PAGE) as Exclude<Section, 'archive'>[]).filter(section => section !== 'skills').map((section) => ({ section, ...SETTINGS_PAGE[section] }))
@@ -115,19 +124,21 @@ export interface PaletteHost {
   readonly close: () => void
 }
 
-type PaletteFilter = 'All' | 'Sessions' | 'Teams' | 'Agents' | 'Files' | 'Commands'
+type PaletteFilter = 'All' | 'Sessions' | 'Projects' | 'Teams' | 'Agents' | 'Files' | 'Commands'
 type EntryFilter = Exclude<PaletteFilter, 'All'>
-const PALETTE_FILTERS: readonly PaletteFilter[] = ['All', 'Sessions', 'Teams', 'Agents', 'Commands']
-const FILES_PALETTE_FILTERS: readonly PaletteFilter[] = ['All', 'Sessions', 'Teams', 'Agents', 'Files', 'Commands']
+const PALETTE_FILTERS: readonly PaletteFilter[] = ['All', 'Sessions', 'Projects', 'Teams', 'Agents', 'Commands']
+const FILES_PALETTE_FILTERS: readonly PaletteFilter[] = ['All', 'Sessions', 'Projects', 'Teams', 'Agents', 'Files', 'Commands']
 
 interface Entry {
   readonly id: string
-  readonly group: 'Actions' | 'Agents' | 'Runtimes' | 'Sessions' | 'Recents' | 'Teams' | 'Files' | 'Commands'
+  readonly group: 'Actions' | 'Agents' | 'Runtimes' | 'Sessions' | 'Recents' | 'Projects' | 'Teams' | 'Files' | 'Commands'
   readonly filter?: EntryFilter
   readonly label: string
   /** Query matches in the visible label, rather than a secondary transcript line. */
   readonly labelMatches?: readonly HighlightSpan[]
   readonly title?: string
+  /** Shown on hover like `title`, but never matched: a full path would match nearly any query. */
+  readonly where?: string
   readonly disabled?: string
   readonly hint?: string
   /** Transcript match ranking remains useful when a title hit suppresses its duplicate snippet. */
@@ -149,6 +160,7 @@ const GROUP_FILTER: Record<Entry['group'], EntryFilter | null> = {
   Runtimes: 'Agents',
   Sessions: 'Sessions',
   Recents: 'Sessions',
+  Projects: 'Projects',
   Teams: 'Teams',
   Files: 'Files',
   Commands: 'Commands',
@@ -158,8 +170,11 @@ const filterOf = (entry: Entry): EntryFilter | null => entry.filter ?? GROUP_FIL
 
 /**
  * How well an entry answers the query. A substring anywhere in the label,
- * keywords or hint counts, earliest best; a scattered subsequence counts
- * only in the label, and only when at least two letters sit together —
+ * keywords or hint counts, earliest best. A query of several words — a
+ * sentence describing what the person wants, such as "have another agent
+ * review the work" — also counts when each word that means something appears
+ * somewhere in them, below any whole-phrase match. A scattered subsequence
+ * counts only in the label, and only when at least two letters sit together —
  * "pong" must not surface "Start with OPeNAI" by letters alone.
  */
 const score = (query: string, label: string, extra: string): number => {
@@ -170,6 +185,8 @@ const score = (query: string, label: string, extra: string): number => {
   if (inLabel > 0) return 80 - Math.min(inLabel, 40)
   const inExtra = extra.toLowerCase().indexOf(needle)
   if (inExtra >= 0) return 30
+  const words = meaningfulWords(needle)
+  if (words.length > 1 && hasEveryWord(`${label} ${extra}`, words)) return 25
   const haystack = label.toLowerCase()
   let at = 0
   let last = -2
@@ -198,6 +215,14 @@ const compose = (store: AppStore, snapshot: AppSnapshot, text: string): void => 
   })
 }
 
+/** An asynchronous search result and the search it answers. */
+type Answer<T> = { readonly search: string; readonly value: T }
+const NO_FILES: Answer<readonly FileMatch[]> = { search: '', value: [] }
+const NO_SESSIONS: Answer<readonly SessionSummary[]> = { search: '', value: [] }
+const NO_CONTENT: Answer<ReadonlyMap<string, TranscriptHit>> = { search: '', value: new Map() }
+/** Content search also answers to whether tool output was included. */
+const contentSearch = (needle: string, includeTools: boolean): string => `${includeTools ? 'tools' : 'text'}:${needle}`
+
 export const CommandPalette = ({ host }: { host: PaletteHost }) => {
   const store = useStore()
   const snapshot = useSnapshot()
@@ -210,14 +235,25 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
   // composer. Keyed by id, the highlight follows the entry through every
   // reshuffle, and Enter runs the row that is actually highlighted.
   const [activeId, setActiveId] = useState<string | null>(null)
-  const [files, setFiles] = useState<readonly FileMatch[]>([])
-  const [searchResults, setSearchResults] = useState<readonly SessionSummary[]>([])
+  // Each asynchronous answer carries the search it answers. Typing moves the
+  // query at once while its answers are still a debounce and a round trip
+  // away; an answer to an earlier search is not shown, or the palette ranks
+  // rows that matched words no longer typed above the ones that match now.
+  const [foundFiles, setFiles] = useState<Answer<readonly FileMatch[]>>(NO_FILES)
+  const [foundSessions, setSearchResults] = useState<Answer<readonly SessionSummary[]>>(NO_SESSIONS)
   // Transcript-content matches keyed by `${runtime}-${id}`: the backend's own
   // matching line, which beats re-deriving one from title and preview.
-  const [contentHits, setContentHits] = useState<ReadonlyMap<string, TranscriptHit>>(new Map())
+  const [foundContent, setContentHits] = useState<Answer<ReadonlyMap<string, TranscriptHit>>>(NO_CONTENT)
   const [includeTools, setIncludeTools] = useState(() => {
     try { return localStorage.getItem('hd-palette-tools-v1') === 'true' } catch { return false }
   })
+  const searched = query.trim()
+  // The projects the sidebar lists, in the sidebar's order: the palette finds
+  // a project by the same name the sidebar draws it under.
+  const projects = useProjectList().groups
+  const files = foundFiles.search === searched ? foundFiles.value : NO_FILES.value
+  const searchResults = foundSessions.search === searched ? foundSessions.value : NO_SESSIONS.value
+  const contentHits = foundContent.search === contentSearch(searched, includeTools) ? foundContent.value : NO_CONTENT.value
   const input = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
 
@@ -237,8 +273,8 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
   useEffect(() => {
     const needle = query.trim()
     if (needle.length < 2) {
-      setSearchResults([])
-      setContentHits(new Map())
+      setSearchResults(NO_SESSIONS)
+      setContentHits(NO_CONTENT)
       return
     }
     let cancelled = false
@@ -253,7 +289,7 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
         ),
       ).then((pages) => {
         if (!cancelled) {
-          setSearchResults(pages.flat().sort((a, b) => b.updatedAt - a.updatedAt))
+          setSearchResults({ search: needle, value: pages.flat().sort((a, b) => b.updatedAt - a.updatedAt) })
         }
       })
       void store.transport
@@ -261,10 +297,13 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
         .then((hits) => {
           if (cancelled) return
           const matches = Array.isArray(hits) ? hits : []
-          setContentHits(new Map(matches.map((hit) => [`${hit.summary.runtime}-${hit.summary.id}`, hit])))
+          setContentHits({
+            search: contentSearch(needle, includeTools),
+            value: new Map(matches.map((hit) => [`${hit.summary.runtime}-${hit.summary.id}`, hit])),
+          })
         })
         .catch(() => {
-          if (!cancelled) setContentHits(new Map())
+          if (!cancelled) setContentHits(NO_CONTENT)
         })
     }, 120)
     return () => {
@@ -279,7 +318,7 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
     const root = snapshot.workspace?.path
     const needle = query.trim()
     if (!root || needle.length < 2) {
-      setFiles([])
+      setFiles(NO_FILES)
       return
     }
     let cancelled = false
@@ -292,10 +331,10 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
           ...(snapshot.activeRuntime ? { runtime: snapshot.activeRuntime } : {}),
         })
         .then((found) => {
-          if (!cancelled) setFiles(Array.isArray(found) ? found : [])
+          if (!cancelled) setFiles({ search: needle, value: Array.isArray(found) ? found : [] })
         })
         .catch(() => {
-          if (!cancelled) setFiles([])
+          if (!cancelled) setFiles(NO_FILES)
         })
     }, 80)
     return () => {
@@ -310,6 +349,7 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
        under the fixed word alone, typing what the nav says found nothing (#219). */
     const skillsLabel = snapshot.runtimes.find((one) => one.id === snapshot.activeRuntime)?.presentation.skillsLabel ?? null
     const close = host.close
+    const workspace = workspaceForActions(snapshot)
     const actions: Entry[] = [
       {
         id: 'new',
@@ -319,7 +359,7 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
         icon: <PlusIcon size={14} />,
         run: () => {
           close()
-          store.newDraft()
+          store.newProjectDraft()
         },
       },
       {
@@ -330,8 +370,8 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
         icon: <BranchIcon size={14} />,
         run: () => {
           close()
-          if (snapshot.workspace?.git?.sha === null) store.askCommit(snapshot.workspace.path)
-          else store.askNewWorktree(snapshot.workspace?.path ?? null)
+          if (workspace?.git?.sha === null) store.askCommit(workspace.path)
+          else store.askNewWorktree(workspace?.path ?? null)
         },
       },
       /*
@@ -340,17 +380,19 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
        * shown to refuse, since typing "team" with no project open should
        * find nothing rather than a row this dispatch cannot honour.
        */
-      ...(snapshot.workspace?.path
+      ...(workspace
         ? [
             {
               id: 'start-team',
               group: 'Actions' as const,
               label: 'Start with a team',
               title: 'Choose a shape this project ships',
+              // What a Team is for, in the words of someone who does not know the noun yet.
+              keywords: 'flow flows another agent second agent reviewer review the work review my changes second opinion write and review several agents',
               icon: <TeamIcon size={14} />,
               run: () => {
                 close()
-                host.openFrontDoor(snapshot.workspace!.path)
+                host.openFrontDoor(workspace.path)
               },
             },
           ]
@@ -451,11 +493,24 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
         id: 'archive',
         group: 'Actions',
         label: 'Archive',
+        title: 'Archived conversations; restore one from here',
         icon: <ArchiveIcon size={14} />,
         keywords: 'archived sessions old deleted restore settings',
         run: () => {
           close()
           host.openSettings('archive')
+        },
+      },
+      {
+        // Under the words someone holding a phone types; Settings › Mobile is where it is filed.
+        id: 'connect-phone',
+        group: 'Actions',
+        label: 'Connect a phone',
+        icon: <MobileIcon size={14} />,
+        keywords: 'connect add pair phone iphone mobile qr code link settings',
+        run: () => {
+          close()
+          host.openSettings('phone')
         },
       },
       ...SETTINGS_PAGES.map(
@@ -499,23 +554,26 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
     }))
 
     /* Open is the default door to each Agent; starting one is an explicit query. */
+    const offerAgentStarts = /\bstart\b/i.test(query) && !snapshot.agentsStale &&
+      snapshot.agentsProject === (snapshot.workspace?.path ?? null)
     const roster: Entry[] = inForce(snapshot.agents ?? []).flatMap((entry) => {
       const definition = entry.definition
       if (!definition) return []
       const plan = snapshot.agentPlans.get(entry.id)
       const seat = seatTaken(plan)
       return [
-        ...(/\bstart\b/i.test(query) ? [{
+        ...(offerAgentStarts ? [{
           id: `start-as-${entry.id}`,
           group: 'Agents' as const,
           label: `Start as ${definition.name}`,
           hint: seat?.label,
-          disabled: !plan ? 'Reading where this Agent can start' : !seat ? firstReason(plan) ?? 'No available seat here' : undefined,
+          disabled: !plan ? (snapshot.agentPlansFailed ? 'Seats could not be checked' : 'Reading where this Agent can start')
+            : !seat ? firstReason(plan) ?? 'No available seat here' : undefined,
           icon: seat ? <RuntimeMark runtime={markFor(seat, snapshot.runtimes)} /> : <AgentIcon size={14} />,
           keywords: `agent new conversation ${definition.description ?? ''}`,
           run: () => {
             close()
-            void store.startAsAgent(entry.id)
+            void store.startAsAgent(entry)
           },
         }] : []),
         {
@@ -548,10 +606,51 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
         },
       }))
 
+    const projectEntries: Entry[] = projects.map((project) => ({
+      id: `project-${project.root}`,
+      group: 'Projects',
+      filter: 'Projects',
+      label: project.name,
+      hint: project.sessions.length === 0 ? 'No conversations' : `${project.sessions.length} ${project.sessions.length === 1 ? 'conversation' : 'conversations'}`,
+      icon: <FolderIcon size={14} />,
+      keywords: `${project.folders.join(' ')} project folder`,
+      run: () => {
+        close()
+        const openEntry = snapshot.workspaces.find(workspace => projectGroupRootOf(workspace) === project.root)
+        void store.openWorkspace(openEntry?.path ?? project.root)
+      },
+    }))
+
     const needle = query.trim()
+    // Merge local history and both content searches, deduplicating by id.
+    // History rows come last so a transcript hit for a listed session keeps
+    // the listing's fresher summary — the map above still supplies its line.
+    const seen = new Set<string>()
+    const combined: SessionSummary[] = []
+    for (const summary of [
+      ...searchResults,
+      ...snapshot.history.slice(0, 400),
+      ...[...contentHits.values()].map((hit) => hit.summary),
+    ]) {
+      const key = `${summary.runtime}-${summary.id}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      combined.push(summary)
+    }
+    // Name each by the project the sidebar groups it under. A hit from the
+    // transcript store alone has a folder and no repository; the grouping
+    // places it through the folder, or the indexed row of the same
+    // conversation, rather than naming the worktree's own folder.
+    const indexedBy = new Map(snapshot.historyIdentity.map((row) => [`${row.runtime}-${row.id}`, row]))
+    const enriched = combined.map((summary) => {
+      const indexed = summary.repo ? undefined : indexedBy.get(`${summary.runtime}-${summary.id}`)
+      return indexed?.repo ? { ...summary, repo: indexed.repo } : summary
+    })
+    const projectOf = projectNamer(enriched, snapshot.workspaces, snapshot.workspace, { identityHistory: snapshot.historyIdentity, goneFolders: new Set(snapshot.foldersGone.keys()), seatProjects: seatProjectsOf(snapshot.goals) })
+
     const sessionEntryFrom = (summary: SessionSummary): Entry => {
       const agent = snapshot.runtimes.find((entry) => entry.id === summary.runtime)?.presentation.name ?? summary.runtime
-      const folder = summary.cwd.split('/').filter(Boolean).at(-1) ?? summary.cwd
+      const folder = projectOf(summary)
       const live = snapshot.sessions.get(sessionKey(summary.runtime, summary.id))
       // Share the sidebar's indexed title authority, with a live title or
       // first ask filling in metadata the index has not received yet.
@@ -571,8 +670,9 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
         ...(labelMatches.length > 0 ? { labelMatches } : {}),
         ...(content ? { contentMatch: true } : {}),
         hint: `${brandOf(agent)} · ${folder}`,
+        where: `Folder: ${summary.cwd}`,
         icon: <SessionIcon size={14} />,
-        keywords: `${folder} ${agent} ${summary.preview ?? ''}`,
+        keywords: `${folder} ${summary.cwd.split('/').filter(Boolean).at(-1) ?? ''} ${agent} ${summary.preview ?? ''}`,
         ...(content && labelMatches.length === 0
           ? { matchLine: content.line, matchStart: content.start, matchEnd: content.end }
           : hit
@@ -580,27 +680,18 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
             : {}),
         run: () => {
           close()
-          void store.openSession(summary.id, { runtime: summary.runtime })
+          // A hit found by the words typed opens on those words.
+          void store.openSession(summary.id, {
+            runtime: summary.runtime,
+            onTranscriptReady: content || hit
+              ? pane => askFindIn(sessionKey(summary.runtime, summary.id), needle, pane)
+              : undefined,
+          })
         },
       }
     }
 
-    // Merge local history and both content searches, deduplicating by id.
-    // History rows come last so a transcript hit for a listed session keeps
-    // the listing's fresher summary — the map above still supplies its line.
-    const seen = new Set<string>()
-    const combined: SessionSummary[] = []
-    for (const summary of [
-      ...searchResults,
-      ...snapshot.history.slice(0, 400),
-      ...[...contentHits.values()].map((hit) => hit.summary),
-    ]) {
-      const key = `${summary.runtime}-${summary.id}`
-      if (seen.has(key)) continue
-      seen.add(key)
-      combined.push(summary)
-    }
-    const sessions: Entry[] = combined.sort((a, b) => b.updatedAt - a.updatedAt).map(sessionEntryFrom)
+    const sessions: Entry[] = enriched.sort((a, b) => b.updatedAt - a.updatedAt).map(sessionEntryFrom)
 
     const fileEntries: Entry[] = files.map((file) => ({
       id: `file-${file.path}`,
@@ -627,8 +718,8 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
       },
     }))
 
-    return [...actions, ...teams, ...roster, ...runtimeEntries, ...sessions, ...fileEntries, ...commands]
-  }, [contentHits, files, host, query, searchResults, snapshot, store])
+    return [...actions, ...projectEntries, ...teams, ...roster, ...runtimeEntries, ...sessions, ...fileEntries, ...commands]
+  }, [contentHits, files, host, projects, query, searchResults, snapshot, store])
 
   const shown = useMemo(() => {
     const needle = query.trim()
@@ -770,12 +861,13 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
             size="sm"
             aria-label="Include tool output"
             aria-pressed={includeTools}
-            title="Include tool output"
+            title="Also search what commands and tools printed inside conversations, not only the messages"
             {...(includeTools ? { 'data-active': '' } : {})}
             onClick={() => {
               const checked = !includeTools
+              // Content answers carry whether tool output was included, so the
+              // old answer stops showing as soon as the choice changes.
               setIncludeTools(checked)
-              setContentHits(new Map())
               try { localStorage.setItem('hd-palette-tools-v1', String(checked)) } catch { /* Viewer storage can be unavailable. */ }
             }}
           >
@@ -800,7 +892,7 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
                   onMouseEnter={() => setActiveId(entry.id)}
                   onClick={() => run(index)}
                   icon={entry.icon}
-                  title={entry.disabled ?? entry.title}
+                  title={entry.disabled ?? entry.title ?? entry.where}
                   disabled={Boolean(entry.disabled)}
                   aria-disabled={entry.disabled ? true : undefined}
                   label={entry.labelMatches?.length ? (

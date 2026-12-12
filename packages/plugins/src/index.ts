@@ -23,6 +23,7 @@ import { teamPlugin } from './team.js'
 import { consultPlugin } from './consult.js'
 import { todoPlugin } from './todo.js'
 import { webPlugin } from './web.js'
+import { computerPlugin } from './computer.js'
 import { simulatorPlugin } from './simulator.js'
 import { androidPlugin } from './android.js'
 import { browserPlugin } from './browser.js'
@@ -37,6 +38,7 @@ export { renderTodos, todoPlugin, type TodoItem, type TodoStatus } from './todo.
 export { teamPlugin } from './team.js'
 export { consultPlugin } from './consult.js'
 export { htmlToText, webPlugin } from './web.js'
+export { computerPlugin } from './computer.js'
 export { simulatorPlugin } from './simulator.js'
 export { androidPlugin } from './android.js'
 export { browserPlugin } from './browser.js'
@@ -53,6 +55,7 @@ export const builtinPlugins: readonly HarnessPlugin[] = [
   guardrailsPlugin,
   webPlugin,
   browserPlugin,
+  computerPlugin,
   simulatorPlugin,
   androidPlugin,
   testsPlugin,

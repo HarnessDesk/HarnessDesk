@@ -1,4 +1,4 @@
-import type { AgentError } from '@harnessdesk/protocol'
+import { statedResetOf, type AgentError } from '@harnessdesk/protocol'
 import { AcpError } from '@harnessdesk/transport-acp'
 
 /**
@@ -23,13 +23,25 @@ import { AcpError } from '@harnessdesk/transport-acp'
  * and a bare -32000 is a failure of some other kind.
  */
 const AUTH_REQUIRED_WORDS =
-  /api key is missing(?: or not configured)?|authentication required|not authenticated|unauthenticated|auth(?:Required|[_ -]required)|login required|sign[- ]?in required|not (?:signed|logged) in|please (?:log|sign) in|(?:log|sign) in to (?:use|continue|access)|authenticate again/i
+  /authentication required|requires re-authentication|not authenticated|unauthenticated|auth(?:Required|[_ -]required)|login required|sign[- ]?in required|not (?:signed|logged) in|please (?:log|sign) in|(?:log|sign) in to (?:use|continue|access)|authenticate again/i
+
+const MISSING_API_KEY = /\b(?:api key is missing|api key not found|missing api key|no api key found)\b/i
+const INVALID_API_KEY = /\b(?:api[_ ]key[_ ](?:invalid|not valid)|invalid api key)\b/i
 
 const said = (error: Error): string => `${error.message}\n${(error as AcpError).details ?? ''}`
 
+/** Providers can wrap an invalid-key response in more than one JSON error envelope. */
+export const isRejectedApiKey = (error: unknown): boolean =>
+  error instanceof Error && INVALID_API_KEY.test(said(error))
+
 /** Whether an agent refused for want of a sign-in, in its own words. */
-export const isAuthRefusal = (error: unknown): boolean =>
-  error instanceof Error && AUTH_REQUIRED_WORDS.test(said(error))
+export const isAuthRefusal = (error: unknown): boolean => {
+  if (!(error instanceof Error)) return false
+  return authRefusalWords(said(error))
+}
+
+const authRefusalWords = (text: string): boolean =>
+  AUTH_REQUIRED_WORDS.test(text) || MISSING_API_KEY.test(text) || INVALID_API_KEY.test(text)
 
 /** JSON-RPC's codes for a request the agent could not read or does not serve. */
 const PROTOCOL_CODES = new Set([-32700, -32600, -32601, -32602])
@@ -39,6 +51,36 @@ const REQUEST_CANCELLED = -32800
 /** What the transport says when the agent's process is gone or never started. */
 const PROCESS_GONE = /^(?:the agent is not running|agent failed to start|the agent exited)/i
 
+const AUTH_FAILURE = /\b401\b|unauthori[sz]ed|invalid api key|not logged in/i
+const NETWORK_FAILURE = /econnrefused|econnreset|enotfound|etimedout|eai_again|network (?:error|is unreachable)|fetch failed|socket hang up/i
+
+const ACCESS_REFUSAL = /\b(?:403|forbidden|EACCES|EPERM|(?:access|permission) denied)\b/i
+const FOLDER_REFUSAL = /\b(?:ENOTDIR|chdir)\b|\b(?:invalid|missing|inaccessible|unavailable|unknown|no such) (?:working )?(?:directory|cwd|folder|workspace)\b|\b(?:directory|cwd|folder|workspace)\b[^,:{}\n]{0,200}\b(?:not found|does not exist|no longer exists|not (?:absolute|accessible|available)|must be absolute|is (?:missing|invalid)|was (?:removed|deleted))\b/i
+const TRANSPORT_REFUSAL = /\b(?:disconnect(?:ed)?|timed?\s*out|cancelled|canceled|broken pipe|EPIPE)\b|\b(?:connection|transport|socket|stream|pipe) (?:was |is )?(?:lost|closed|reset|refused|terminated|error|failure)\b/i
+
+// RPC data can put a diagnostic code beside its display message or inside a cause.
+// Inspect only diagnostic fields. Request metadata such as the cwd can contain any words.
+const LOAD_DIAGNOSTIC_FIELDS = ['message', 'details', 'reason', 'code', 'errno', 'type', 'kind', 'name', 'syscall',
+  'status', 'statusCode', 'status_code', 'httpStatus', 'error', 'cause', 'data', 'response'] as const
+const loadDiagnostic = (data: unknown, depth = 0): string => {
+  if (typeof data === 'string' || typeof data === 'number') return String(data).slice(0, 2_000)
+  if (!data || typeof data !== 'object' || depth >= 4) return ''
+  const record = data as Record<string, unknown>
+  return LOAD_DIAGNOSTIC_FIELDS.filter(key => Object.hasOwn(record, key))
+    .map(key => loadDiagnostic(record[key], depth + 1)).join('\n')
+}
+
+/** Unified peers do not promise an error code or message for a saved chat they cannot open. */
+export const refusedUnifiedLoad = (error: unknown): boolean => {
+  if (!(error instanceof AcpError) || typeof error.code !== 'number' || error.code === REQUEST_CANCELLED || error.exitCode !== undefined) return false
+  const data = error.data === undefined ? error.details : loadDiagnostic(error.data)
+  // Structured codes often spell the same diagnostic with underscores or dashes.
+  const words = `${error.code}\n${error.message}\n${data ?? ''}`
+  const diagnostic = `${words}\n${words.replace(/[_-]/g, ' ')}`
+  return !authRefusalWords(diagnostic) && !AUTH_FAILURE.test(diagnostic) && !ACCESS_REFUSAL.test(diagnostic) &&
+    !FOLDER_REFUSAL.test(diagnostic) && !NETWORK_FAILURE.test(diagnostic) && !TRANSPORT_REFUSAL.test(diagnostic)
+}
+
 /**
  * Words that name one kind of failure and nothing else. Read in this order:
  * words that can only mean a spent allowance come first, because a provider
@@ -47,13 +89,17 @@ const PROCESS_GONE = /^(?:the agent is not running|agent failed to start|the age
  * then an explicit 429 or rate limit wins over the bare word "quota", because
  * a per-minute request quota is a throttle that clears by waiting.
  */
+/** Words that say the named model is the problem, not the account or the connection. */
+const MODEL_FAILURE = /(?:unknown|invalid|unsupported|unavailable|retired) model|model\b[^\n.]{0,60}(?:not found|not available|unavailable|not supported|unsupported|does not exist|not exist)|model_not_found/i
+
 const SNIFFED: readonly (readonly [RegExp, AgentError['code']])[] = [
   [/requires a newer version/i, 'versionGate'],
-  [/\b401\b|unauthori[sz]ed|invalid api key|not logged in/i, 'auth'],
+  [AUTH_FAILURE, 'auth'],
   [/insufficient[_ ]quota|exceeded your current quota|out of credits|insufficient (?:credits?|balance|funds)|credit balance|billing/i, 'credits'],
   [/\b429\b|rate[- ]?limit|too many requests/i, 'rateLimit'],
   [/quota|usage limit|spend cap/i, 'credits'],
-  [/econnrefused|econnreset|enotfound|etimedout|eai_again|network (?:error|is unreachable)|fetch failed|socket hang up/i, 'network'],
+  [MODEL_FAILURE, 'modelUnavailable'],
+  [NETWORK_FAILURE, 'network'],
 ]
 
 /**
@@ -71,4 +117,57 @@ export const classifyAcpError = (error: unknown): AgentError['code'] => {
   const text = error instanceof Error ? said(error) : String(error)
   for (const [words, code] of SNIFFED) if (words.test(text)) return code
   return 'unknown'
+}
+
+/**
+ * When a usage limit the turn failed on resets, as the failure's own words
+ * state it — for `credits` and `rateLimit` only, and never shown: the text is
+ * the agent's, read for one timestamp (`statedResetOf`). OpenCode's spent
+ * window, for one, says when it comes back and has no meter to ask (#2331).
+ */
+export const statedLimitReset = (error: unknown, code: AgentError['code'], now = Date.now()): number | undefined => {
+  if (code !== 'credits' && code !== 'rateLimit') return undefined
+  const text = error instanceof Error ? said(error) : String(error)
+  // The transport's readable details may omit sibling reset fields. Read only
+  // the scalar reset fields from the original data, without displaying them.
+  const data = error instanceof AcpError ? error.data : null
+  const fields = data && typeof data === 'object' ? Object.entries(data).filter(([key, value]) =>
+    /^(?:retry[-_]?after(?:_?ms)?|resets?_?at)$/i.test(key) && (typeof value === 'string' || typeof value === 'number'))
+    .map(([key, value]) => [key, typeof value === 'string' ? value.slice(0, 200) : value]) : []
+  return statedResetOf(text, now) ?? statedResetOf(JSON.stringify(Object.fromEntries(fields)), now)
+}
+
+/**
+ * What a turn that failed on a usage limit says, in the host's own words. The
+ * agent's refusal is untrusted and, for an ACP agent, often a provider's raw
+ * JSON under a bare "Internal error" (#2317): it is read for its reset
+ * (`statedLimitReset`) and its kind, and never shown. When the limit resets
+ * travels on the turn beside this sentence, for the transcript to say.
+ */
+export const limitRefusalWords = (agent: string, code: 'credits' | 'rateLimit', error?: unknown): string => {
+  const text = error === undefined ? '' : error instanceof Error ? said(error) : String(error)
+  // A billing or balance refusal is not a window that comes back: its own reason says what to do (#2511).
+  if (code === 'credits' && BILLING.test(text) && !SPENT_WINDOW.test(text)) return billingWords(agent, text)
+  return code === 'credits' ? `${agent} reached its usage limit.` : `${agent} reached a rate limit.`
+}
+
+/** A `credits` failure that is about the account's money, not a usage window. */
+const BILLING = /billing|credit balance|out of credits|insufficient[_ ](?:quota|credits?|balance|funds)|exceeded your current quota/i
+/** Words that make it a usage window after all, however the provider names its billing. */
+const SPENT_WINDOW = /usage limit|rate[- ]?limit|too many requests|resets?\s+(?:in|at)|try\s+again\s+in|\bwindow\b/i
+
+/**
+ * A billing refusal in the agent's own reason, cleaned: the provider's `"message"` when the refusal is its JSON,
+ * else the first line that names the billing problem, with any record after it cut, control characters gone and at
+ * most 200 characters. With no such sentence it is the host's own, never the raw refusal.
+ */
+const billingWords = (agent: string, text: string): string => {
+  const quoted = [...text.matchAll(/"message"\s*:\s*"((?:[^"\\]|\\.){1,400})"/g)]
+    .map((match) => match[1]!.replace(/\\[nrt]/g, ' ').replace(/\\(.)/g, '$1'))
+  for (const raw of [...quoted, ...text.split('\n')]) {
+    const plain = raw.replace(/^\s*(?:internal\s+)?error\s*:\s*/i, '').replace(/\s*:?\s*[{[][\s\S]*$/, '')
+      .replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 200)
+    if (plain && BILLING.test(plain)) return `${agent} was refused for billing: ${/[.!?]$/.test(plain) ? plain : `${plain}.`}`
+  }
+  return `${agent} was refused for its account’s billing or credit balance.`
 }

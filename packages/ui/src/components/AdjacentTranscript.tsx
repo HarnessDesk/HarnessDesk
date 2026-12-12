@@ -1,8 +1,10 @@
-import { sessionKey, type Session } from '@harnessdesk/protocol'
+import { sessionBrowserProfile, sessionKey, type Session } from '@harnessdesk/protocol'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react'
 import { ConversationShell, ConversationThread, ReadingMeasure, Separator, Text } from '../design'
+import { loopbackUrl } from '../lib/loopback-url'
 import { fileLink } from '../lib/file-link'
-import { useStore } from '../state/context'
+import { useSnapshot, useStore } from '../state/context'
+import { activeLineage, ConversationHistory } from './ConversationHistory'
 import { ItemView, ReadOnlyTranscript } from './Items'
 
 /** The shared transcript items, without the conversation's composer or controls. */
@@ -11,6 +13,7 @@ export const AdjacentTranscript = ({ session }: { session: Session }) => {
   const scroll = useRef<HTMLDivElement>(null), content = useRef<HTMLDivElement>(null)
   const [pinned, setPinned] = useState(true)
   const identity = sessionKey(session.runtime, session.id)
+  const lineage = activeLineage(useSnapshot().conversationLineages?.get(identity), session)
   const previousIdentity = useRef(identity)
   const onScroll = useCallback(() => {
     const element = scroll.current
@@ -50,13 +53,21 @@ export const AdjacentTranscript = ({ session }: { session: Session }) => {
     const link = event.target instanceof Element ? event.target.closest('a[href]') : null
     if (!link || !event.currentTarget.contains(link)) return
     setPinned(false)
-    if (!fileLink(link.getAttribute('href') ?? '')) return
+    const href = link.getAttribute('href') ?? ''
+    const localUrl = loopbackUrl(href)
+    if (localUrl && !event.defaultPrevented && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
+      event.preventDefault()
+      store.openBrowser(localUrl, { profile: sessionBrowserProfile(session.runtime, session.id) })
+      return
+    }
+    if (!fileLink(href)) return
     event.preventDefault()
     store.notice('warning', 'File links are unavailable in the adjacent conversation.')
   }
   return <ReadOnlyTranscript>
     <ConversationShell><ConversationThread ref={scroll} data-transcript="" aria-label="Read-only transcript" onScroll={onScroll} onClick={fileClick} onAuxClick={fileClick}>
-      <div ref={content}>
+      <div key={identity} ref={content}>
+      {lineage && <ConversationHistory lineage={lineage} onRevealEarlier={() => setPinned(false)} />}
       {session.historyPending && <ReadingMeasure><Text as="div" role="prose" ink="secondary">Recent activity is still being saved.</Text></ReadingMeasure>}
       {session.turns.map((turn, index) => <div key={turn.id}>
         {index > 0 && <Separator />}

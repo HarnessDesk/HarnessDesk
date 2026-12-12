@@ -140,6 +140,15 @@ export const CommitDialog = ({ root, onDone }: { root: string; onDone: (done: bo
         if (!cancelled) {
           setPlan({ rows: onePerPath(status?.files ?? []), concluding: status?.concluding ?? null })
         }
+        /* The commit that concludes a merge starts from the message git left
+           for it — "Merge branch 'feature' into main" — as `git commit` would
+           offer it, rather than an empty box (#2340). Never over what the
+           person has already typed. */
+        if (cancelled || !status?.concluding) return
+        void store.transport.request('git/concludingMessage', { root }).then((waiting) => {
+          const text = typeof waiting?.message === 'string' ? waiting.message : ''
+          if (!cancelled && text) setMessage((typed) => (typed === '' ? text : typed))
+        }, () => {})
       })
       .catch(() => {
         if (!cancelled) setPlan({ rows: [], concluding: null })

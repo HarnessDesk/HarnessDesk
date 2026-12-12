@@ -46,6 +46,16 @@ export interface UsageLane {
    */
   readonly usageKnown?: boolean
   /**
+   * Set by the host (`markResetSinceRead`), never by a source: this lane's window has refilled since the reading, so
+   * its figure is last cycle's and `usageKnown` is false. The other lanes of the report keep theirs.
+   */
+  readonly resetSinceRead?: true
+  /**
+   * Set by the host beside `resetSinceRead` when the source itself had said `usageKnown: false`, so taking the mark
+   * off leaves the source's own word in place rather than removing it.
+   */
+  readonly unknownBeforeReset?: true
+  /**
    * True when this lane was synthesized to stand in for one the source did not
    * actually report — a zeroed session window for an account with no live
    * session. A real lane freshly reset to zero is not a placeholder.
@@ -69,6 +79,14 @@ export interface UsageLane {
    * summed into one bar.
    */
   readonly layer?: 'plan' | 'overage'
+  /**
+   * A cap on what may be spent once the plan's own windows are used up — a
+   * workspace's monthly credit cap on one member. It is not a window the plan
+   * runs on: spent on its own it stops nothing, because the plan's windows
+   * still carry turns (#2564). It binds only when one of those windows is
+   * spent too, or when the account reports no plan window at all (`idleCap`).
+   */
+  readonly beyondPlan?: boolean
 }
 
 /**
@@ -285,6 +303,13 @@ export interface UsageReport {
   /** A dated earlier observation for an unverified account, for display only. */
   readonly historical?: { readonly lanes: readonly UsageLane[]; readonly credits: UsageCredits | null; readonly fetchedAt: number }
   /**
+   * Set by the host, never derived by a surface: `'reset'` when no window of this reading is still inside the cycle
+   * it was read in (`markResetSinceRead`), so nothing it says is current and the standing is Unknown. A reading where
+   * only some windows refilled is not marked as a whole: those lanes alone carry `resetSinceRead` and
+   * `usageKnown: false`. Absent on a current reading, and from a desk older than this field.
+   */
+  readonly stale?: 'reset'
+  /**
    * A stand-in, not a reading: the agent is tracked, it has been asked since the desk started, and nothing answered for
    * it. Every surface says "Not reporting" for it and shows no figures. Set only by `trackedUsage`.
    */
@@ -420,6 +445,12 @@ export interface LedgerReport {
   /** When the scan behind these figures last completed. */
   readonly scannedAt: number | null
   /**
+   * A first scan still running has already read every transcript that could
+   * hold a row in this window (it reads newest first), so these figures are
+   * this window's whole total, not a sum so far. Absent otherwise.
+   */
+  readonly windowRead?: true
+  /**
    * The token split for the whole window — `LedgerRow`'s six fields, summed
    * across every row rather than one group. Optional for the same reason as
    * theirs: an old report with only `totalTokens` is still valid, and this is
@@ -484,6 +515,93 @@ export const isLaneKnown = (lane: UsageLane): boolean => lane.usageKnown !== fal
 export const remainingOf = (lane: UsageLane): number | null =>
   isLaneKnown(lane) ? 100 - clamp(lane.usedPercent, 0, 100) : null
 
+type CapReading = Pick<UsageLane, 'usedPercent'> & Partial<Pick<UsageLane, 'scope' | 'placeholder' | 'beyondPlan' | 'usageKnown'>>
+
+/**
+ * Whether this lane is a `beyondPlan` cap that cannot stop anything yet: the
+ * account has a plan window beside it, and none of them is spent. Such a cap
+ * is not the binding lane, not a block and not a reason to call the account
+ * low, however much of it is used — the plan's windows carry the next turn.
+ * Once a plan window is spent the cap counts again, and a spent one holds the
+ * account until it resets. With no plan window at all, the cap is the whole
+ * allowance and always counts.
+ */
+export const idleCap = (lane: CapReading, lanes: readonly CapReading[]): boolean => {
+  if (lane.beyondPlan !== true) return false
+  const plan = lanes.filter((each) => each.placeholder !== true && !each.scope && each.beyondPlan !== true)
+  return plan.length > 0 && !plan.some((each) => each.usageKnown !== false && clamp(each.usedPercent, 0, 100) >= 100)
+}
+
+/**
+ * What a window is, where its figure alone would mislead: one plain sentence for under its row, or null when the
+ * figure says it all. An account reads Ready on the window that decides its standing, and a list of every window
+ * under it shows any other at whatever it holds: "0% left" under "Ready" with no word why reads as a fault, or as
+ * work about to stop. The two cases that do this are named here, once, for every surface.
+ *
+ * A cap on spend past the plan (`beyondPlan`) is extra credit, not a window the plan runs on: empty, it stops
+ * nothing while a plan window has room (`idleCap`). A window scoped to one model limits that model alone.
+ */
+export const usageLaneNote = (lane: UsageLane, lanes: readonly UsageLane[]): string | null => {
+  if (lane.placeholder === true) return null
+  const left = remainingOf(lane)
+  if (lane.beyondPlan === true) {
+    // With no plan window beside it the cap is the whole allowance, and its figure says so by itself.
+    if (!lanes.some((each) => each.placeholder !== true && !each.scope && each.beyondPlan !== true)) return null
+    if (!idleCap(lane, lanes)) return left !== null && left <= 0
+      ? 'Extra credit on top of the plan. None is left, and the plan is used up too, so work waits until one of them refills.'
+      : 'Extra credit on top of the plan. The plan is used up, so work draws on this now.'
+    return left !== null && left <= 0
+      ? 'Extra credit on top of the plan. None is left, which stops nothing while the plan still has room.'
+      : 'Extra credit on top of the plan. It is used only after the plan runs out.'
+  }
+  if (lane.scope && left !== null && left <= 0 && lanes.some((other) => other !== lane && other.placeholder !== true && (remainingOf(other) ?? 1) > 0))
+    return `Only ${lane.scope} is used up. Other models still work.`
+  return null
+}
+
+/**
+ * Whether a used-up window is what holds the account now: it is spent, it is not a cap the plan still pays ahead of
+ * (`idleCap`), and it is account-wide or the one window that decided. A spent window that is none of these is a fact
+ * about one model or about extra credit, and stops nothing.
+ */
+export const usageLaneBlocks = (lane: UsageLane, lanes: readonly UsageLane[], deciding: UsageLane | null): boolean => {
+  const left = remainingOf(lane)
+  return lane.placeholder !== true && left !== null && left <= 0 && !idleCap(lane, lanes) && (!lane.scope || lane === deciding)
+}
+
+/**
+ * The standing in one sentence, naming the window it rests on: which window limits work now, and whether it stops it.
+ * Null when no window decided (a prepaid balance, nothing read), where the standing's own word is the whole story.
+ */
+export const usageStandingSaid = (status: string, lane: UsageLane | null, left: number | null): string | null => {
+  if (lane === null || left === null) return null
+  const name = lane.scope ? `${lane.label} · ${lane.scope}` : lane.label
+  if (status === 'out') return `${name} is used up, and work waits until it refills.`
+  if (status === 'ready' || status === 'low' || status === 'short') return `${name} is the window that limits work now, with ${Math.round(left)}% left.`
+  return null
+}
+
+/**
+ * The metered overage that carries the work once this allowance lane is spent:
+ * a `layer: 'overage'` lane of the same scope with room left, or null.
+ *
+ * An allowance with on-demand spend on top of it is not out when the allowance
+ * is: the next turn is billed to the overage. Cursor's request quota with an
+ * on-demand budget is the case — 503 of 500 requests is the included part spent
+ * while turns still run on the budget beside it (#2319). An overage lane whose
+ * usage is unknown carries nothing, because unknown is not room. A Codex
+ * workspace's credit cap (`beyondPlan`) with room covers a spent 5-hour or
+ * weekly window the same way: credits pay for use past the plan (#2564).
+ */
+export const overageCovering = (lane: UsageLane, lanes: readonly UsageLane[]): UsageLane | null => {
+  // A `beyondPlan` cap with room pays for use past an account-wide plan window the same way (#2564).
+  const coveredBy = (other: UsageLane): boolean =>
+    lane.layer === 'plan' && other.layer === 'overage' && (other.scope ?? null) === (lane.scope ?? null) ||
+    lane.beyondPlan !== true && lane.layer !== 'overage' && !lane.scope && other.beyondPlan === true && !other.scope
+  return lanes.find((other) =>
+    other !== lane && other.placeholder !== true && coveredBy(other) && (remainingOf(other) ?? 0) > 0) ?? null
+}
+
 /**
  * The binding lane: spent account-wide limits lead; otherwise an account pin
  * wins, then the shortest measurable account-wide window. Ties keep the
@@ -510,12 +628,16 @@ export const remainingOf = (lane: UsageLane): number | null =>
  * other is not known to be spent. When every scope is spent, the account waits
  * for the one with the earliest reported reset; scopes with no reported reset
  * sort last, with source order breaking ties.
+ *
+ * **A spent allowance with overage room on top is not spent.** The overage
+ * lane (`overageCovering`) is what the next turn draws on, so it leads.
  */
 export const bindingLane = (
   lanes: readonly UsageLane[],
   preference: UsagePreference = {},
 ): UsageLane | null => {
-  const real = lanes.filter((lane) => lane.placeholder !== true)
+  // A cap on spend past the plan, while the plan still has room, binds nothing (#2564).
+  const real = lanes.filter((lane) => lane.placeholder !== true && !idleCap(lane, lanes))
   if (real.length === 0) return null
   const isSpent = (lane: UsageLane): boolean => {
     const remaining = remainingOf(lane)
@@ -535,11 +657,17 @@ export const bindingLane = (
   }
   // A spent account-wide limit is a hard block. It wins over a shorter live
   // window and over a pin because the shorter window cannot bypass it. When
-  // several are spent, the longest one is the most useful explanation of the
-  // hold; ties keep the provider's order.
-  const spent = wide.filter(isSpent)
+  // several are spent, the hold lasts until the last of them refills, so the
+  // latest reset explains it; where a reset is unknown, the longest window
+  // stands in for it. Ties keep the provider's order. A monthly credit cap
+  // has a reset and no window length, and must not lose to a 5-hour window
+  // that refills weeks before it does.
+  const spentWide = wide.filter(isSpent)
+  const spent = spentWide.filter((lane) => overageCovering(lane, real) === null)
+  if (spent.length === 0 && spentWide.length > 0) return overageCovering(spentWide[0]!, real)!
   if (spent.length > 0) {
     return spent.reduce((best, lane) => {
+      if (best.resetsAt !== null && lane.resetsAt !== null) return lane.resetsAt > best.resetsAt ? lane : best
       const bestMinutes = best.windowMinutes ?? -1
       const laneMinutes = lane.windowMinutes ?? -1
       return laneMinutes > bestMinutes ? lane : best
@@ -587,10 +715,13 @@ export const reachedLaneOf = (report: Pick<UsageReport, 'lanes' | 'reached'>): U
  * because until then there is a model to switch to. `bindingLane` keeps that
  * rule and this reads it, so the chip, the headline and the host's seating
  * cannot disagree.
+ *
+ * A reached allowance that overage with room covers (`overageCovering`) is not
+ * a block either: the turn is billed to the overage.
  */
 export const isBlocked = (report: Pick<UsageReport, 'lanes' | 'reached'>): boolean => {
   const reached = reachedLaneOf(report)
-  if (reached && !reached.scope) return true
+  if (reached && !reached.scope && overageCovering(reached, report.lanes) === null) return true
   // A `reached` we cannot resolve is trusted as the source meant it.
   if (report.reached !== null && reached === null) return true
   const lane = bindingLane(report.lanes)
@@ -701,7 +832,78 @@ export const usageIsFresh = (report: Pick<UsageReport, 'fetchedAt' | 'staleAfter
   now - report.fetchedAt < report.staleAfterMs &&
   !report.lanes.some(lane => lane.placeholder !== true && lane.resetsAt !== null && lane.resetsAt <= now)
 
+/**
+ * Whether a window this reading covers has refilled since it was read: its figure describes the previous cycle, not
+ * what is left now. A reading taken after its window's reset (the source said a reset that had already passed) is not
+ * one; a reading with no read time is.
+ */
+export const resetSinceRead = (report: Pick<UsageReport, 'fetchedAt' | 'lanes'>, now: number): boolean =>
+  report.lanes.some((lane) => lanePassedSinceRead(lane, report.fetchedAt, now))
+
+// A read time ahead of the clock (the clock was moved back) says nothing about when it was read: its age is unknown,
+// so a reset that has passed counts as passed since.
+const lanePassedSinceRead = (lane: UsageLane, fetchedAt: number, now: number): boolean =>
+  lane.placeholder !== true && lane.resetsAt !== null && lane.resetsAt <= now &&
+  (!Number.isFinite(fetchedAt) || fetchedAt <= 0 || fetchedAt > now || lane.resetsAt > fetchedAt)
+
+/**
+ * Each lane read at `fetchedAt` whose window has refilled since, marked (`resetSinceRead`, `usageKnown: false`, no
+ * severity); a mark the clock no longer supports is taken off. The same array back when nothing changes. For a report,
+ * `markResetSinceRead`; this is the lane half, which a dated earlier observation (`UsageReport.historical`) shares.
+ */
+export const markLanesResetSinceRead = (lanes: readonly UsageLane[], fetchedAt: number, now: number): readonly UsageLane[] => {
+  let changed = false
+  const marked = lanes.map((lane): UsageLane => {
+    if (lanePassedSinceRead(lane, fetchedAt, now)) {
+      if (lane.resetSinceRead) return lane
+      changed = true
+      return { ...lane, usageKnown: false, resetSinceRead: true, severity: null, ...(lane.usageKnown === false ? { unknownBeforeReset: true as const } : {}) }
+    }
+    if (!lane.resetSinceRead) return lane
+    changed = true
+    // Only what the mark added comes off: a source that said it had no figure keeps saying so.
+    const { resetSinceRead: _mark, usageKnown: _known, unknownBeforeReset, ...unmarked } = lane
+    return unknownBeforeReset ? { ...unmarked, usageKnown: false } : unmarked
+  })
+  return changed ? marked : lanes
+}
+
+/**
+ * The host's one decision about a reading whose windows have refilled since it was read, made per lane: each lane
+ * that refilled is marked `resetSinceRead` with `usageKnown: false` (and loses its severity, and a `reached` naming
+ * it), so nothing draws last cycle's share as what is left; lanes still inside their window keep their figures and
+ * decide the standing. Only when no lane still has a figure is the report itself marked (`stale: 'reset'`), and its
+ * standing is Unknown. Idempotent, and a mark the clock no longer supports is taken off.
+ */
+export const markResetSinceRead = (report: UsageReport, now: number): UsageReport => {
+  const passed = (lane: UsageLane) => lanePassedSinceRead(lane, report.fetchedAt, now)
+  const historical = report.historical && markLanesResetSinceRead(report.historical.lanes, report.historical.fetchedAt, now)
+  const withHistorical = historical && historical !== report.historical!.lanes ? { historical: { ...report.historical!, lanes: historical } } : {}
+  if (!report.lanes.some(passed)) {
+    if (report.stale === undefined && !report.lanes.some((lane) => lane.resetSinceRead)) {
+      return 'historical' in withHistorical ? { ...report, ...withHistorical } : report
+    }
+    const { stale: _stale, ...current } = report
+    return { ...current, ...withHistorical, lanes: markLanesResetSinceRead(report.lanes, report.fetchedAt, now) }
+  }
+  const lanes = markLanesResetSinceRead(report.lanes, report.fetchedAt, now)
+  const refilled = new Set(lanes.filter((lane) => lane.resetSinceRead).map((lane) => lane.id))
+  const current = lanes.some((lane) => lane.placeholder !== true && isLaneKnown(lane))
+  const { stale: _stale, ...rest } = report
+  return {
+    ...rest,
+    ...withHistorical,
+    ...(current ? {} : { stale: 'reset' as const }),
+    // A limit hit in a window that has since refilled is not hit now.
+    reached: report.reached !== null && refilled.has(report.reached) ? null : report.reached,
+    lanes,
+  }
+}
+
 export const usageStandingOf = (report: UsageReport, now: number): UsageStanding => {
+  // A window has refilled since this was read: the figures are last cycle's, so nothing is known about now. Never
+  // Ready (which would say there is room) and never Out (a spent window has since come back).
+  if (report.stale === 'reset') return { status: 'unknown', lane: null, left: null, runsOutAt: null, backAt: null, scopedOut: null }
   const lane = bindingLane(report.lanes)
   const left = lane ? remainingOf(lane) : null
   const reached = reachedLaneOf(report)
@@ -763,7 +965,7 @@ export const usageStandingOf = (report: UsageReport, now: number): UsageStanding
   // Every account-wide limit counts, not only the headline: a healthy session
   // hiding a weekly that is low, or that runs out before its reset, is not
   // Ready. A scoped one counts only as the headline.
-  const wide = report.lanes.filter((each) => each.placeholder !== true && (!each.scope || each === lane))
+  const wide = report.lanes.filter((each) => each.placeholder !== true && (!each.scope || each === lane) && overageCovering(each, report.lanes) === null && !idleCap(each, report.lanes))
 
   // Short is the lane that runs dry first — whichever window would stop the account soonest. A kept reading has no
   // current rate: its figures were read before the refresh failed, so nothing is forecast from them.

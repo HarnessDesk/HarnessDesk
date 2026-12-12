@@ -89,10 +89,20 @@ for (const theme of ['light', 'dark'] as const) {
         const style = getComputedStyle(row)
         const mark = row.querySelector('[data-slot="inspector-row-mark"]')
         const title = row.querySelector(patch ? 'button[aria-expanded]' : '[data-role="row"]')
-        const trailing = row.lastElementChild
+        // A face, and the readings beside it, centre on the line they head:
+        // the row itself, or, where the prompt runs beneath (a sub-agent),
+        // the heading line above it.
+        const heading = mark?.parentElement && mark.parentElement !== row ? mark.parentElement : row
+        const below = heading !== row
+        const trailing = heading.lastElementChild
         const middle = (node: Element) => { const rect = node.getBoundingClientRect(); return rect.y + rect.height / 2 }
+        // A sentence that wraps (a trajectory message) tops the row instead,
+        // and its glyph and readings centre on the sentence's first line.
+        const firstLine = style.alignItems === 'flex-start' && !!title && title.getClientRects().length > 0
+        const lineMiddle = firstLine ? title!.getBoundingClientRect().top + parseFloat(getComputedStyle(title!).lineHeight) / 2 : null
+        const anchor = (node: Element) => lineMiddle ?? middle(node)
         return {
-          align: style.alignItems, inset: parseFloat(style.paddingLeft), height: box.height,
+          align: style.alignItems, firstLine, inset: parseFloat(style.paddingLeft), height: box.height,
           minimum: title?.parentElement?.querySelector('[data-role=meta]') ? 40 : 32,
           markSize: mark?.getBoundingClientRect().width,
           face: !!mark?.querySelector('[data-shape="face"]'),
@@ -100,13 +110,17 @@ for (const theme of ['light', 'dark'] as const) {
           markRadius: mark ? getComputedStyle(mark).borderRadius : undefined,
           nameSize: title ? getComputedStyle(title).fontSize : null,
           nameWeight: title ? getComputedStyle(title).fontWeight : null,
-          markOffset: mark ? Math.abs(middle(mark) - middle(row)) : 0,
-          trailingOffset: trailing && trailing !== title?.parentElement ? Math.abs(middle(trailing) - middle(row)) : 0,
+          markOffset: mark ? Math.abs(middle(mark) - anchor(heading)) : 0,
+          trailingOffset: trailing && trailing !== title?.parentElement ? Math.abs(middle(trailing) - anchor(heading)) : 0,
+          below,
+          // Beneath the heading means wholly beneath it, never beside the face.
+          askBelow: !below || [...heading.parentElement!.children].filter(node => node !== heading).every(node => node.getBoundingClientRect().top >= heading.getBoundingClientRect().bottom - 0.5),
         }
       }))
       expect(readings.length, id).toBeGreaterThan(0)
       for (const row of readings) {
-        expect(row.align, id).toBe('center')
+        // Only the trajectory's wrapping sentences top their row; every other row centres.
+        expect(row.align, id).toBe(row.firstLine && id === 'panel-trajectory' ? 'flex-start' : 'center')
         expect(row.inset, id).toBe(12)
         expect(row.height, id).toBeGreaterThanOrEqual(row.minimum)
         if (row.markSize !== undefined) {
@@ -118,7 +132,10 @@ for (const theme of ['light', 'dark'] as const) {
         expect(row.nameWeight, id).toBe('400')
         expect(row.markOffset, id).toBeLessThanOrEqual(1)
         expect(row.trailingOffset, id).toBeLessThanOrEqual(1)
+        expect(row.askBelow, id).toBe(true)
       }
+      // Sub-agents put their prompt beneath the heading; every other inspector keeps its row whole.
+      expect(readings.every(row => row.below === (id === 'panel-agents')), id).toBe(true)
     }
     const bare = page.locator('[data-frame-id=panel-seat-attachments] [data-slot=inspector-row]').first()
     expect(await bare.evaluate(row => row.getBoundingClientRect().height)).toBe(32)

@@ -9,6 +9,7 @@ import { StoreProvider } from '../state/context'
 import { destinationOf } from '../state/destinations'
 import { useTheme } from '../state/theme'
 import { emptyWorkbench } from '../state/workbench'
+import { teamChatFixture } from './team-chat-fixture'
 import { overviewTeamStore } from './team-overview-fixture'
 import { mcpRunsStore, triggerRunsStore } from './team-runs-fixture'
 import { TeamFramePreview } from './TeamFramePreview'
@@ -27,9 +28,22 @@ export const TeamFrame = () => {
   const store = useMemo(() => {
   const scene = new URLSearchParams(location.search).get('team-frame')
   const emptyFindings = scene === 'empty-findings'
-  const own = scene === 'trigger-runs' ? triggerRunsStore() : scene === 'mcp-runs' ? mcpRunsStore() : overviewTeamStore(scene === 'ready' ? 'done' : scene === 'running' || scene === 'member-chat' || scene === 'board' || emptyFindings ? 'running' : scene === 'no-run' ? 'no-run' : 'needs-you')
-  const main = {root:{kind:'pane' as const,id:'frame-team',view:{kind:'room' as const,room:'overview-team',...(scene === 'board' ? {framePage:'board' as const} : scene === 'mcp-runs' ? {framePage:'runs' as const} : emptyFindings ? {framePage:'findings' as const} : {})}},focused:'frame-team',expanded:null}
+  const own = scene === 'trigger-runs' ? triggerRunsStore() : scene === 'mcp-runs' ? mcpRunsStore() : overviewTeamStore(scene === 'ready' ? 'done' : scene === 'running' || scene === 'member-chat' || scene === 'chat' || scene === 'board' || emptyFindings ? 'running' : scene === 'no-run' ? 'no-run' : 'needs-you')
+  const main = {root:{kind:'pane' as const,id:'frame-team',view:{kind:'room' as const,room:'overview-team',...(scene === 'chat' ? {framePage:'room' as const} : scene === 'board' ? {framePage:'board' as const} : scene === 'mcp-runs' ? {framePage:'runs' as const} : emptyFindings ? {framePage:'findings' as const} : {})}},focused:'frame-team',expanded:null}
   const snapshot = own.getSnapshot()
+  if (scene === 'chat') {
+    const team = snapshot.teams.get('overview-team')!
+    const goal = snapshot.goals.get(team.id)!
+    const history = new URLSearchParams(location.search).get('history')
+    const length = history === '5000' ? 5000 : history === '1000' ? 1000 : 6
+    const board = { ...team, channel: teamChatFixture(length, Date.now()) }
+    const names = ['Implementer', 'Code reviewer']
+    const members = goal.members.map((seat, index) => ({ ...seat, agent: {
+      id: index === 0 ? 'implementer' : 'code-reviewer', name: names[index] ?? 'Reviewer', origin: 'builtin' as const,
+    } }))
+    Object.assign(snapshot, { teams: new Map(snapshot.teams).set(team.id, board),
+      goals: new Map(snapshot.goals).set(team.id, { ...goal, board, members }) })
+  }
   if (scene === 'member-chat') {
    const sessions = new Map(snapshot.sessions)
    const member = [...sessions.entries()].find(([, session]) => session.id === 'overview-1')

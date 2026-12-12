@@ -81,7 +81,7 @@ export const flowMethods = {
    * makes, and the token this mints authorizes only the exact text and
    * inputs it was taken of.
    */
-  'flow/preview': (ctx, params) => ctx.flowPreviews.preview(params.root, params.source, params.vars, params.retry, undefined, { seats: params.seats, attended: params.attended, continues: params.continues }),
+  'flow/preview': (ctx, params) => ctx.flowPreviews.preview(params.root, params.source, params.vars, params.retry, undefined, { seats: params.seats, attended: params.attended, continues: params.continues, ...(params.independent ? { independent: params.independent } : {}) }),
 
   /** The only v2 call that spends anything: `startGoal`, below. */
   'flow/start-goal': (ctx, params) => startGoal(ctx, params),
@@ -144,6 +144,8 @@ export const flowMethods = {
   'flow/review/candidates': (ctx, params) => ctx.flows.personReviewCandidates(params.run, params.card),
 
   'flow/review/decide': (ctx, params) => ctx.flows.decidePersonReview(params.run, params.card, params.candidate, params.verdict, params.expectedBranch, params.merge),
+
+  'flow/review/again': (ctx, params) => ctx.flows.reviewAgain(params.run, params.card),
 
   'flow/update/preview': (ctx, params) => ctx.flowUpdates.preview(params.root, params.id),
 
@@ -301,9 +303,13 @@ export async function startGoal(ctx: HostContext, params: HostParams<'flow/start
     if (!ctx.leadStarts) throw new Error('lead-guard-unavailable')
     await ctx.leadStarts.validateStart(redeemed.lead)
   }
-  await ctx.workspaces.admitTeamProject(params.root)
+  await ctx.workspaces.admitTeamProject(params.root, params.expectedFolder)
+  const root = params.expectedFolder?.path ?? params.root
+  const contextRoot = bound?.target.context.root
+  const cwd = contextRoot === params.root ? root : contextRoot ?? redeemed.continuation?.cwd
   return ctx.flows.startGoal({
-    root: params.root,
+    root,
+    ...(params.expectedFolder ? { expectedFolder: params.expectedFolder } : {}),
     sentence: params.sentence,
     source: params.source,
     sourcePath: null,
@@ -311,6 +317,7 @@ export async function startGoal(ctx: HostContext, params: HostParams<'flow/start
     ...(redeemed.lead ? { lead: redeemed.lead } : {}),
     attended: redeemed.attended,
     overrides: redeemed.overrides,
+    ...(redeemed.independent.length ? { independent: redeemed.independent } : {}),
     ...(params.vars ? { vars: params.vars } : {}),
     ...(params.continues !== undefined ? { continues: params.continues } : {}),
     ...(bound || redeemed.lead ? { requireHeld: true as const } : {}),
@@ -318,7 +325,7 @@ export async function startGoal(ctx: HostContext, params: HostParams<'flow/start
     /* Where the run works and what it works on, as the host resolved them
        for the token — the folder its context named, and the commit every
        Seat is pinned to — never re-read from the request. */
-    ...(bound ? { cwd: bound.target.context.root } : redeemed.continuation ? { cwd: redeemed.continuation.cwd } : {}),
+    ...(cwd !== undefined ? { cwd } : {}),
     ...(bound?.target.resolved ? { target: bound.target.resolved } : {}),
     authorization: {
       sourceDigest: sourceDigest(params.source),

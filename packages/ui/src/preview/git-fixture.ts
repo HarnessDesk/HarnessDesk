@@ -85,6 +85,28 @@ export const gitWorktrees = (): readonly GitWorktree[] => [
   { path: '~/code/storefront-retry', head: sha(9), branch: 'feature/inventory.reconciliation.retry', isCurrent: false, isMain: false, locked: { reason: 'Review in progress' }, prunable: null, managed: true, bare: false, detached: false, dirty: 2 },
 ]
 
+/**
+ * A session's own worktree, for the Worktrees dialog opened from inside it.
+ * Removing it is the case the dialog has to survive: the folder it was reading
+ * the repository through is gone, so it reads on through the main checkout.
+ */
+export const GIT_SESSION_WORKTREE = '~/.harnessdesk/worktrees/storefront-1a/session-coffee-price'
+const removedWorktrees = new Set<string>()
+
+export const gitWorktreesFrom = (root: string | undefined): readonly GitWorktree[] => {
+  if (root !== GIT_SESSION_WORKTREE) return gitWorktrees()
+  if (removedWorktrees.has(root)) throw new Error(`Command failed: git -C ${root} worktree list`)
+  return [
+    ...gitWorktrees().map((entry) => ({ ...entry, isCurrent: false })),
+    { path: GIT_SESSION_WORKTREE, head: sha(10), branch: 'harnessdesk/coffee-price', isCurrent: true, isMain: false, locked: null, prunable: null, managed: true, bare: false, detached: false, dirty: 0 },
+  ].filter((entry) => !removedWorktrees.has(entry.path))
+}
+
+export const gitWorktreeRemove = (path: string): { readonly branch: string | null } => {
+  removedWorktrees.add(path)
+  return { branch: path === GIT_SESSION_WORKTREE ? 'harnessdesk/coffee-price' : null }
+}
+
 export const gitCommit = (wanted: string): GitCommitDetail | null => {
   const commit = GIT_COMMITS.find((one) => one.sha === wanted)
   if (!commit) return null

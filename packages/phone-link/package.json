@@ -23,6 +23,7 @@
   "dependencies": {
     "@harnessdesk/contract": "workspace:*",
     "@harnessdesk/crypto": "workspace:*",
+    "@harnessdesk/protocol": "workspace:*",
     "ws": "^8.22.0"
   },
   "devDependencies": {

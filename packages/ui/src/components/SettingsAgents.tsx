@@ -7,7 +7,7 @@ import { AgentHistory } from './History'
 import { RuntimeResources } from './RuntimeResources'
 import { RuntimeFace } from './RuntimeFace'
 import { AccountNameDialog } from './AccountNameDialog'
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
 import type {
   Account,
@@ -45,9 +45,10 @@ import {
   registryOrder,
   registrySentence,
 } from '../lib/acp-registry'
-import { describeLimits, formatReset } from '../lib/limits'
-import { formatResetCountdown, pacingNote, usageAskedOf } from '../lib/usage'
-import { isBlocking, READINESS_LABEL, readinessOf, worstReadiness, type Readiness } from '../lib/readiness'
+import { describeLimits, hostLimits, retainedLimits, formatReset } from '../lib/limits'
+import { describeHostReport, formatResetCountdown, pacingNote, usageAskedOf, workingAccount } from '../lib/usage'
+import { accountHasCompletedTurn } from '../lib/account-turn-proof'
+import { isBlocking, READINESS_LABEL, readinessOf, staleReading, statedLimitUntil, worstReadiness, type Readiness } from '../lib/readiness'
 import { splitHealth, type Unavailable } from '../lib/health'
 import { shortPath } from '../lib/paths'
 import { withCount } from '../lib/with-count'
@@ -60,6 +61,8 @@ import { firstInPool, inPoolOrder, isPaced, movedInPool, WHEN_OUT, WHEN_OUT_LABE
 import { describeUpdate, describeVersion } from '../lib/versions'
 import { copyReason, describeCopy, describeFallback, installSummary, standingChip, pinHolds } from '../lib/installs'
 import { useSnapshot, useStore } from '../state/context'
+import { HostTimeProvider, useHostTime } from '../state/host-time-context'
+import type { HostTimeInterval } from '../lib/host-clock'
 import type { AppSnapshot } from '../state/store'
 import { RuntimeMark } from './BrandIcons'
 import {
@@ -125,7 +128,7 @@ type View =
 type AgentsView = Pick<
   AppSnapshot,
   'accountsByRuntime' | 'accountPrefs' | 'healthByRuntime' | 'usage'
->
+> & Partial<Pick<AppSnapshot, 'sessions'>>
 
 /**
  * Whether a turn sent to this agent right now would start — over every
@@ -141,6 +144,20 @@ type AgentsView = Pick<
 export const agentReadiness = (
   siblings: readonly RuntimeInfo[],
   view: AgentsView,
+  interval?: HostTimeInterval | null,
+  now: number = Date.now(),
+): Readiness => {
+  const reading = signedInReadiness(siblings, view, interval)
+  // A limit a failed turn stated, on a sibling with no usage reading, holds until its reset (#2317). It ranks
+  // as `limit` does in `worstReadiness`: below a broken agent or a sign-in, above everything else.
+  const stated = siblings.some((entry) => statedLimitUntil(view.sessions, entry.id, view.usage, now) !== null)
+  return stated ? worstReadiness([reading, 'limit']) : reading
+}
+
+const signedInReadiness = (
+  siblings: readonly RuntimeInfo[],
+  view: AgentsView,
+  interval?: HostTimeInterval | null,
 ): Readiness => {
   const answered = siblings
     .map((entry): Readiness | null => {
@@ -149,22 +166,29 @@ export const agentReadiness = (
       if (entry.slot?.gateway) return 'ready'
       const status = view.accountsByRuntime[entry.id] ?? null
       if ((status?.accounts.length ?? 0) === 0) return null
-      return readinessOf({
-        registered: true,
-        health,
-        account: status,
-        usage: view.usage.filter((report) => report.runtime === entry.id),
-      })
+      const usage = view.usage.filter((report) => report.runtime === entry.id)
+      const completedTurn = accountHasCompletedTurn(view, entry.id)
+      const readiness = readinessOf({ registered: true, health, account: status, usage, completedTurn })
+      const selected = workingAccount(usage)
+      return interval !== undefined && selected
+        ? staleReading(readiness, describeHostReport(selected, interval).stale, completedTurn)
+        : readiness
     })
     .filter((state): state is Readiness => state !== null)
-  if (answered.length > 0) return worstReadiness(answered)
+  if (answered.length > 0) {
+    const worst = worstReadiness(answered)
+    return interval !== undefined && worst === 'ready' && answered.includes('unknown') ? 'unknown' : worst
+  }
   // Nothing signed in anywhere — or not yet known which. An agent that runs
   // without an account is ready like that; one still waiting on any sibling's
   // `runtime/account` has not said it needs a credential, only that it has
   // not answered; every other one is waiting on one.
   const relevant = siblings.filter((entry) => entry.capabilities.account)
   if (relevant.length === 0) return 'ready'
-  if (!relevant.every((entry) => view.accountsByRuntime[entry.id] !== undefined)) return 'unknown'
+  // A reply that came back says what an unanswered account read cannot.
+  if (!relevant.every((entry) => view.accountsByRuntime[entry.id] !== undefined)) {
+    return relevant.some((entry) => accountHasCompletedTurn(view, entry.id)) ? 'ready' : 'unknown'
+  }
   // An agent nobody has asked yet has not said it is signed out, and only a
   // session can ask it — so it reads as `readinessOf` reads it (#1759).
   return relevant.some((entry) => view.accountsByRuntime[entry.id]?.unchecked) ? 'ready' : 'signin'
@@ -186,9 +210,9 @@ export const agentReadiness = (
  * account the agent holds. `siblings` is looked up rather than passed because
  * the detail pages are reached by id and hold one runtime, not the group.
  */
-export const defaultChipState = (info: RuntimeInfo, snapshot: AppSnapshot): Readiness => {
+export const defaultChipState = (info: RuntimeInfo, snapshot: AppSnapshot, interval?: HostTimeInterval | null): Readiness => {
   const group = agentGroups(snapshot.runtimes).find((entry) => agentKey(entry.info) === agentKey(info))
-  return agentReadiness(group?.siblings ?? [info], snapshot)
+  return agentReadiness(group?.siblings ?? [info], snapshot, interval)
 }
 
 /**
@@ -207,7 +231,7 @@ export const agentMatches = (
   if (!needle) return true
   const words: (string | null | undefined)[] = []
   for (const entry of siblings) {
-    words.push(entry.presentation.name, entry.presentation.tagline, entry.name)
+    words.push(entry.presentation.name, entry.presentation.alias, entry.presentation.tagline, entry.name)
     words.push(entry.slot?.gateway?.name, entry.slot?.gateway?.endpoint)
     for (const account of view.accountsByRuntime[entry.id]?.accounts ?? []) {
       words.push(account.label, account.email, account.planType)
@@ -224,13 +248,18 @@ export const agentMatches = (
  * reading #85 was about, was visible in one place only (#182).
  */
 export const UsageSection = ({ limits, name }: { limits: RateLimits | null; name: string }) => {
-  const view = describeLimits(limits)
+  const hostTime = useHostTime()
+  const qualified = hostTime === undefined ? describeLimits(limits) : hostLimits(limits, hostTime)
+  const view = hostTime === undefined ? qualified : qualified ?? retainedLimits(limits, limits?.fetchedAt ?? 0)
+  const upper = hostTime ? describeLimits(limits, hostTime.upperMs) : null
+  const blocked = hostTime === undefined ? qualified?.blocked : qualified && JSON.stringify(qualified.blocked) === JSON.stringify(upper?.blocked) ? qualified.blocked : null
   return (
     <>
       <SectionHead level="label" name="Usage" />
-      {view?.blocked && (
+      {hostTime !== undefined && !qualified && view && <Text role="meta">Usage not current</Text>}
+      {blocked && (
         <Text role="muted" as="p" tone="danger" >
-          {view.blocked.title} — {view.blocked.detail}
+          {blocked.title} — {blocked.detail}
         </Text>
       )}
       {/* One card: the windows and the balance are one section's rows. Two
@@ -241,7 +270,7 @@ export const UsageSection = ({ limits, name }: { limits: RateLimits | null; name
       {view && (view.windows.length > 0 || view.credits) ? (
         <Rows>
           {view.windows.map((window) => (
-            <UsageMeter key={window.label} window={window} />
+            <UsageMeter key={window.label} window={window} verified={hostTime === undefined || Boolean(qualified)} />
           ))}
           {view.credits && (
             <Row
@@ -277,9 +306,16 @@ export const UsageSection = ({ limits, name }: { limits: RateLimits | null; name
  * under a fifth, red when spent. The figure is said, not implied: a bare
  * "48%" reads as spent to half the people who see it.
  */
-export const UsageMeter = ({ window }: { window: UsageWindow }) => {
+export const UsageMeter = ({ window, verified = true }: { window: UsageWindow; verified?: boolean }) => {
   const remaining = Math.max(0, Math.round(100 - window.usedPercent))
-  return <Row title={<UsageMeterRow name={window.label} percent={remaining} countdown={formatResetCountdown(window.resetsAt === null ? null : window.resetsAt - Date.now())} countdownTitle={window.resetsAt === null ? undefined : `resets ${formatReset(window.resetsAt)}`} label={`${window.label} remaining`} standalone />} />
+  const hostTime = useHostTime()
+  const now = hostTime?.lowerMs ?? Date.now()
+  const lower = window.resetsAt === null ? '—' : formatResetCountdown(window.resetsAt - now)
+  const upper = window.resetsAt === null || !hostTime ? null : formatResetCountdown(window.resetsAt - hostTime.upperMs)
+  const valid = verified && (hostTime === undefined || (hostTime !== null && window.resetsAt !== null && window.resetsAt > hostTime.upperMs && lower === upper))
+  const title = valid && window.resetsAt !== null && (hostTime === undefined || (hostTime && formatReset(window.resetsAt, hostTime.lowerMs) === formatReset(window.resetsAt, hostTime.upperMs)))
+    ? `resets ${formatReset(window.resetsAt, now)}` : undefined
+  return <Row title={<UsageMeterRow name={window.label} percent={remaining} countdown={valid ? lower : '—'} countdownTitle={title} label={`${window.label} remaining`} standalone />} />
 }
 
 /**
@@ -443,7 +479,7 @@ const HealthBlock = ({ health }: { health: Unavailable }) => {
  * lane and is not the account's figure. Rounded the way `describeLane`
  * rounds, so this and the Dashboard cannot disagree about the same account.
  */
-const accountStanding = (entry: RuntimeInfo, account: Account, snapshot: AppSnapshot, now: number) => {
+const accountStanding = (entry: RuntimeInfo, account: Account, snapshot: AppSnapshot, interval: HostTimeInterval | null) => {
   const key = accountKey(entry.id, account)
   const own = snapshot.usage.filter((report) => report.runtime === entry.id)
   // A report that names no matching account is this account's only when the
@@ -453,13 +489,32 @@ const accountStanding = (entry: RuntimeInfo, account: Account, snapshot: AppSnap
   const report = own.find((item) => usageAccount(item) === account.label.trim()) ?? (single ? own[0] : undefined)
   const binding = report ? bindingLane(report.lanes, snapshot.accountPrefs[key]) : null
   const remaining = binding === null ? null : remainingOf(binding)
+  const view = report ? describeHostReport(report, interval, { maxLanes: report.lanes.length, preference: snapshot.accountPrefs[key] }) : null
+  // An old reading is never drawn as current, whatever the account has done.
+  // What it says about the account is another matter: one that has completed
+  // a turn here signed a request and was answered, so it is not "Unverified".
+  const stale = view?.stale === true
+  const unverified = stale && !accountHasCompletedTurn(snapshot, entry.id)
+  const lane = binding ? view?.all.find(item => item.id === binding.id) : null
   return {
     key,
     report,
-    blocked: report ? isBlocked(report) : false,
+    unverified,
+    /* Said in its own words for an account that is known to work: it is the
+       usage figures that are old, not the account that is in doubt. */
+    usageOld: stale && !unverified,
+    blocked: report && !stale ? isBlocked(report) : false,
     left: remaining === null ? null : Math.round(remaining),
-    reset: binding && report ? describeLaneReset(describeLane(binding, now, report.lanes)) : '',
+    reset: lane && !stale ? describeLaneReset(lane) : '',
   }
+}
+
+const hostUseFirst = (report: UsageReport, interval: HostTimeInterval | null) => {
+  if (!interval || describeHostReport(report, interval).stale) return null
+  const lower = useFirstNote(report, interval.lowerMs)
+  const upper = useFirstNote(report, interval.upperMs)
+  return lower && JSON.stringify(lower) === JSON.stringify(upper) &&
+    formatReset(lower.resetsAt, interval.lowerMs) === formatReset(lower.resetsAt, interval.upperMs) ? lower : null
 }
 
 /**
@@ -491,6 +546,7 @@ const AgentRow = ({
 }) => {
   const store = useStore()
   const snapshot = useSnapshot()
+  const hostTime = store.hostTime?.() ?? null
   const status = snapshot.accountsByRuntime[info.id]
   const build = describeVersion(info)?.replace(`${info.presentation.name} `, '') ?? null
   const ordered = inPoolOrder(siblings, snapshot.accountPools[agentKey(info)], { reports: snapshot.usage, now: Date.now() })
@@ -530,7 +586,7 @@ const AgentRow = ({
             </DescLine>
           )
         }
-        const { key, blocked, left, reset } = accountStanding(entry, account, snapshot, now)
+        const { key, blocked, left, reset, unverified, usageOld } = accountStanding(entry, account, snapshot, hostTime)
         const name = accountName(account, snapshot.accountPrefs[key], entry.presentation.name, snapshot.hideAccountAddresses)
         const identity = shownIdentity(account, snapshot)
         const hit = query !== '' && `${name} ${identity ?? ''}`.toLowerCase().includes(query)
@@ -548,6 +604,8 @@ const AgentRow = ({
             ) : left !== null ? (
               <Text role="meta" ink="muted" numeric>{left}% left</Text>
             ) : null}
+            {unverified && <Text role="meta" ink="muted">Unverified</Text>}
+            {usageOld && <Text role="meta" ink="muted">Usage not current</Text>}
             {reset && <Text role="meta" ink="muted">{reset}</Text>}
           </DescLine>
         )
@@ -573,6 +631,7 @@ const AgentRow = ({
       title={
         <InlineParts title={info.presentation.tagline}>
           <span data-slot="runtime-name">{info.presentation.name}</span>
+          {info.presentation.alias && <Chip tone="neutral" size="sm" title={`Also known as ${info.presentation.alias}`}>{info.presentation.alias}</Chip>}
           {build && <Text role="muted" ink="muted" numeric data-runtime-version="">{build}</Text>}
           {siblings.some((entry) => entry.id === snapshot.activeRuntime) && <Chip tone="neutral" size="sm">Default</Chip>}
         </InlineParts>
@@ -633,6 +692,7 @@ const AgentAccounts = ({
 
   const store = useStore()
   const snapshot = useSnapshot()
+  const hostTime = store.hostTime?.() ?? null
   const [namingAccount, setNamingAccount] = useState(false)
   const [addingGateway, setAddingGateway] = useState(false)
   const [adding, setAdding] = useState(false)
@@ -829,8 +889,8 @@ const AgentAccounts = ({
               />
             )
           }
-          const { key, blocked, left, report, reset } = accountStanding(entry, account, snapshot, now)
-          const useFirst = report ? useFirstNote(report, Date.now()) : null
+          const { key, blocked, left, report, reset, unverified, usageOld } = accountStanding(entry, account, snapshot, hostTime)
+          const useFirst = report ? hostUseFirst(report, hostTime) : null
           const name = accountName(account, snapshot.accountPrefs[key], entry.presentation.name, snapshot.hideAccountAddresses)
           const identity = shownIdentity(account, snapshot)
           return (
@@ -862,10 +922,12 @@ const AgentAccounts = ({
               control={
                 <>
                   {blocked && <Chip state="limit" />}
+                  {unverified && <Text role="meta" ink="muted">Unverified</Text>}
+                  {usageOld && <Text role="meta" ink="muted">Usage not current</Text>}
                   {/* Allowance that expires unspent: more than half is left and
                       the window is about to refill. The reset is the title. */}
                   {useFirst && (
-                    <Chip tone="neutral" size="sm" title={`${Math.round(useFirst.remainingPercent)}% left, resets ${formatReset(useFirst.resetsAt)}`}>
+                    <Chip tone="neutral" size="sm" title={`${Math.round(useFirst.remainingPercent)}% left, resets ${formatReset(useFirst.resetsAt, hostTime?.lowerMs)}`}>
                       Use it first
                     </Chip>
                   )}
@@ -945,6 +1007,10 @@ const AgentAccounts = ({
              a true sentence about the wrong subject. The page's own "Why it
              will not start" says why, above; here it is only named. */
           <EmptyState variant="row" title={READINESS_LABEL.broken} description="Its accounts show once it starts." />
+        ) : rows.length === 0 && gateways.length === 0 && (status === undefined || status.unchecked) && accountHasCompletedTurn(snapshot, info.id) ? (
+          /* It has answered a turn, which is what asking would have told us:
+             the credential works. Which plan it is on is not known yet. */
+          <EmptyState variant="row" title={READINESS_LABEL.ready} description="It has completed a turn. Its plan shows once it answers." />
         ) : rows.length === 0 && gateways.length === 0 && info.capabilities.account && status === undefined ? (
           /* Not checked yet (#986): the agent has not said who is signed in,
              so "Signed out" would be a guess. */
@@ -1321,6 +1387,15 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: () =
     }
   }, [destinationActive, store])
 
+  /* A failed read is asked again in place: the sheet goes back to its reading
+     state and the row that said why is replaced by the answer. */
+  const retryRegistry = async (): Promise<void> => {
+    const owns = capture()
+    setRegistry(null)
+    const next = await store.acpRegistry()
+    if (owns()) setRegistry(next)
+  }
+
   const add = async (key: string): Promise<void> => {
     const owns=capture()
     setBusy(key)
@@ -1343,9 +1418,14 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: () =
     }
   }
 
-  const registryListed = registryOrder(registry?.agents ?? []).filter((agent) =>
-    registryMatches(agent, registryQuery),
+  const aliases = new Set(templates?.flatMap(template => template.catalogAliases ?? []))
+  const matchingTemplates = (templates ?? []).filter(template =>
+    registryMatches({ id: template.key, name: template.name, ...(template.alias ? { alias: template.alias } : {}), description: template.tagline ?? '', catalogAliases: template.catalogAliases ?? [] }, registryQuery),
   )
+  const registryListed = registryOrder(registry?.agents ?? []).filter(agent =>
+    !aliases.has(agent.id) && registryMatches(agent, registryQuery),
+  )
+  const searchVisible = aliases.size > 0 || (browsing && (registry?.agents.length ?? 0) > 8) || !!registryQuery
   useEffect(() => { if (!destinationActive) { setCustomOpen(false) } }, [destinationActive])
 
   return (
@@ -1353,8 +1433,9 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: () =
       <DestinationBar place="Add a runtime" />
       <Toolbar><SettingsBack onClick={onBack}>Back to Runtimes</SettingsBack></Toolbar>
       <PageExplanation>A runtime keeps its own account, configuration and history; adding it here only tells HarnessDesk how to start it.</PageExplanation>
+      {searchVisible && <PageControls search={{label:"Search runtimes",placeholder:"Search runtimes",value:registryQuery,change:setRegistryQuery}}/>}
       <Rows>
-        {(templates ?? []).map((template) => (
+        {matchingTemplates.map((template) => (
           <Row
             key={template.key}
             /* A runtime wears the face shape, here and on the list it comes
@@ -1376,6 +1457,7 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: () =
               </IconTile>
             }
             title={template.name}
+            titleChip={template.alias ? <Chip tone="neutral" size="sm" title={`Also known as ${template.alias}`}>{template.alias}</Chip> : undefined}
             desc={
               template.registered ? (
                 template.tagline
@@ -1438,9 +1520,6 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: () =
       {browsing && <>
       <SectionHead level="label" name="From the ACP registry" />
       <MenuNote>Third-party entries from the ACP registry. HarnessDesk has not reviewed them.</MenuNote>
-      {(registry?.agents.length ?? 0) > 8 && (
-        <PageControls search={{label:"Search the ACP registry",placeholder:"Search the registry",value:registryQuery,change:setRegistryQuery}}/>
-      )}
       {/* A catalogue of forty is a grid of compact cells, not forty rows —
           each carries its sentence in full, and a blocked entry's sentence is
           the reason, so nothing is grey without saying why. A binary entry's
@@ -1448,9 +1527,9 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: () =
       {registryListed.length > 0 && (
         <Rows>
           {registryListed.map(agent => <Row key={agent.id} kind="record"
-            mark={<IconTile shape="face" tint={runtimeTint({ id: agent.id as RuntimeId, presentation: { name: agent.name } })}><RuntimeMark runtime={{id:agent.id,presentation:{name:agent.name}}} size={16}/></IconTile>}
+            mark={<IconTile shape="face" tint={runtimeTint({ id: agent.id as RuntimeId, presentation: agent })}><RuntimeMark runtime={{id:agent.id,presentation:agent}} size={16}/></IconTile>}
             title={agent.name} desc={registrySentence(agent)}
-            titleChip={agent.run==='binary' && agent.integrity==='none' && !agent.installed
+            titleChip={agent.alias ? <Chip tone="neutral" size="sm" title={`Also known as ${agent.alias}`}>{agent.alias}</Chip> : agent.run==='binary' && agent.integrity==='none' && !agent.installed
               ? <Chip tone="neutral" size="sm" title="The registry publishes no checksum for this build, so the download cannot be verified.">Unverified</Chip>:undefined}
             control={agent.registered?<RowValue>Added</RowValue>:agent.available?<Button size="sm" variant="outline" disabled={busy!==null}
               onClick={()=>void addFromRegistry(agent.id)}><PlusIcon size={13}/>{registryAddLabel(agent,busy===agent.id)}</Button>:undefined}/>) }
@@ -1470,6 +1549,9 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: () =
                 ? 'Nothing in the registry matches'
                 : 'The registry lists nothing to add')
             }
+            control={registry.unavailable
+              ? <Button size="sm" variant="secondary" onClick={() => void retryRegistry()}>Try again</Button>
+              : undefined}
           />
         </Rows>
       )}
@@ -1529,7 +1611,7 @@ const AccountDetail = ({
   // runtime the same single report (BLOCKING 3). The Plan card below never
   // reads `report.billing` at all; it reads its own stored entry.
   const report = snapshot.usage.find((entry) => entry.runtime === info.id && usageAccount(entry) === account.label.trim())
-  const state: Readiness = report && isBlocked(report) ? 'limit' : 'ready'
+  const state: Readiness = staleReading(report && isBlocked(report) ? 'limit' : 'ready', !!report && describeHostReport(report, store.hostTime?.() ?? null).stale, accountHasCompletedTurn(snapshot, info.id))
   const accountWide = report?.lanes.some((lane) => lane.placeholder !== true && !lane.scope) ?? false
   const usageOptions = [
     { value: '', label: 'Automatic' },
@@ -1625,7 +1707,7 @@ const AccountDetail = ({
                  reading the list and the agent's page give (#131). */
               <Text as="span" role="row">
                 Start on this account
-                <Chip state={defaultChipState(info, snapshot)} label="Default" />
+                <Chip state={defaultChipState(info, snapshot, store.hostTime?.() ?? null)} label="Default" />
               </Text>
             ) : (
               'Start on another account'
@@ -1681,7 +1763,7 @@ const AccountDetail = ({
         </Rows>
       </Section>
 
-      <UsageSection limits={limits} name={info.presentation.name} />
+      <HostTimeProvider interval={store.hostTime?.() ?? null}><UsageSection limits={limits} name={info.presentation.name} /></HostTimeProvider>
 
       <PlanSection runtime={info.id} account={account.label.trim()} report={report} isKey={isKey} />
 
@@ -1715,12 +1797,20 @@ const AccountDetail = ({
 /* --- one agent ----------------------------------------------------------- */
 
 /** One list of declared options as rows — the same rendering wherever a page has some. */
+/** A row's description, with each adapter note on a line of its own rather than run into the sentence. */
+const optionDesc = (text: string, notes: readonly string[] | undefined): ReactNode => {
+  if (!notes?.length) return text || undefined
+  return <>{text}{notes.map((note, index) => <Fragment key={index}>{text || index > 0 ? <br /> : null}{note}</Fragment>)}</>
+}
+
 const OptionRows = ({
   options,
   onSet,
+  showNotes,
 }: {
   options: readonly ConfigOption[]
   onSet: (id: string, value: OptionValue) => void
+  showNotes?: boolean
 }) => {
   const { ask, dialog } = useOptionConfirm()
   return (
@@ -1734,7 +1824,7 @@ const OptionRows = ({
           <Row
             key={option.id}
             title={option.label}
-            desc={[...new Set([option.description, option.disabled].filter(Boolean))].join(' ') || undefined}
+            desc={optionDesc([...new Set([option.description, option.disabled].filter(Boolean))].join(' '), showNotes ? option.notes : undefined)}
             control={
               option.type === 'boolean' ? (
                 <Switch
@@ -1844,7 +1934,7 @@ export const NewSessionDefaults = ({
           />
         </Rows>
       ) : (
-        <OptionRows options={listed} onSet={pick} />
+        <OptionRows options={listed} onSet={pick} showNotes={info.capabilities?.optionNotes} />
       )}
     </>
   )
@@ -2063,15 +2153,16 @@ const AgentUsage = ({ siblings }: { siblings: readonly RuntimeInfo[] }) => {
   const snapshot = useSnapshot()
   const ids = new Set(siblings.map((entry) => entry.id))
   const now = Date.now()
+  const hostTime = store.hostTime?.() ?? null
   // The Dashboard's own list, narrowed to this runtime's accounts: the same accounts, the same readings, and "not
   // reporting" for one nothing has read. An account whose usage the person stopped tracking is left out on both.
-  const reports = trackedUsage(snapshot.runtimes, snapshot.usage, snapshot.usageOff, now, usageAskedOf(snapshot.usageAsked)).filter((report) => ids.has(report.runtime))
+  const reports = trackedUsage(snapshot.runtimes, snapshot.usage, snapshot.usageOff, hostTime?.lowerMs ?? now, usageAskedOf(snapshot.usageAsked)).filter((report) => ids.has(report.runtime))
   if (reports.length === 0) return null
   return (
     <>
       <SectionHead level="label" name="Usage" />
       <div aria-label="Usage by account">
-        <DashboardAccounts accounts={reports.map((report) => (
+        <HostTimeProvider interval={hostTime}><DashboardAccounts accounts={reports.map((report) => (
           <UsageCard
             contentInset="row"
             key={`${report.runtime}:${report.account ?? ''}`}
@@ -2082,7 +2173,7 @@ const AgentUsage = ({ siblings }: { siblings: readonly RuntimeInfo[] }) => {
             onRefresh={() => void store.refreshUsage(report.runtime)}
             onStopTracking={() => store.setUsageTracked(report.runtime, false)}
           />
-        ))} />
+        ))} /></HostTimeProvider>
       </div>
     </>
   )
@@ -2168,7 +2259,7 @@ const AgentDetail = ({
           // Default when new sessions run as any of its accounts: which one
           // is the Accounts section's to say, and the pool's to move.
           control={snapshot.runtimes.some((entry) => entry.id === snapshot.activeRuntime && agentKey(entry) === agentKey(info))
-            ? <Chip state={defaultChipState(info, snapshot)} label="Default" />
+            ? <Chip state={defaultChipState(info, snapshot, store.hostTime?.() ?? null)} label="Default" />
             : <Button variant="outline" size="sm" onClick={() => void store.selectRuntime(firstInPool(
                 inPoolOrder(snapshot.runtimes.filter((entry) => agentKey(entry) === agentKey(info)), snapshot.accountPools[agentKey(info)], { reports: snapshot.usage, now: Date.now() }),
                 snapshot,
@@ -2193,7 +2284,7 @@ const AgentDetail = ({
       <AgentAccounts
         info={siblings[0] ?? info}
         siblings={siblings}
-        state={agentReadiness(siblings, snapshot)}
+        state={agentReadiness(siblings, snapshot, store.hostTime?.() ?? null)}
         now={now}
         onOpenAccount={onOpenAccount}
         onSignIn={onSignIn}
@@ -2212,7 +2303,7 @@ const AgentDetail = ({
       {options.length > 0 && (
         <>
           <SectionHead level="label" name="Settings" />
-          <OptionRows options={options} onSet={setOption} />
+          <OptionRows options={options} onSet={setOption} showNotes={info.capabilities?.optionNotes} />
         </>
       )}
 
@@ -2322,18 +2413,23 @@ export const RuntimesSection = ({
   const openAccount = (runtime: RuntimeId, key: string): void => setView({ kind: 'account', runtime, key })
 
   const groups = useMemo(() => agentGroups(snapshot.runtimes), [snapshot.runtimes])
-  const pacing = useMemo(
-    () => pacingNote(snapshot.usage, (report) => snapshot.runtimes.find((entry) => entry.id === report.runtime)?.presentation.name ?? 'Runtime', Date.now()),
-    [snapshot.usage, snapshot.runtimes],
-  )
+  const hostTime = store.hostTime?.() ?? null
+  const pacing = useMemo(() => {
+    if (!hostTime || snapshot.usage.some(report => describeHostReport(report, hostTime).stale)) return null
+    const nameFor = (report: UsageReport) => snapshot.runtimes.find(entry => entry.id === report.runtime)?.presentation.name ?? 'Runtime'
+    const lower = pacingNote(snapshot.usage, nameFor, hostTime.lowerMs)
+    const upper = pacingNote(snapshot.usage, nameFor, hostTime.upperMs)
+    return lower === upper ? lower : null
+  }, [snapshot.usage, snapshot.runtimes, hostTime?.lowerMs, hostTime?.upperMs])
   const needle = query.trim().toLowerCase()
 
   const listed = useMemo(
     () =>
       groups
-        .map((group) => ({ ...group, state: agentReadiness(group.siblings, snapshot) }))
+        .map((group) => ({ ...group, state: agentReadiness(group.siblings, snapshot, hostTime, now) }))
         .filter((group) => agentMatches(group.siblings, snapshot, needle)),
-    [groups, snapshot, needle],
+    // `now`: a limit a failed turn stated clears at its reset, on this page's own clock.
+    [groups, snapshot, needle, hostTime?.lowerMs, hostTime?.upperMs, now],
   )
   /* Split by what each agent needs from you. The reason anyone opens this
      page is usually one agent of many that will not take a turn, and sorting

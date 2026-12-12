@@ -1,8 +1,11 @@
-import { sessionKey, splitSessionKey } from '@harnessdesk/protocol'
+import { sessionKey, splitSessionKey, type WorkspaceFolderBinding } from '@harnessdesk/protocol'
 
+import { sameSessionFolder, sessionFolderRecord } from '../lib/session-folders'
 import { indexedSessionLabel } from '../lib/sessions'
+import { recreatableWorktree } from '../lib/session-worktree'
 import { useSessionKey, useSnapshot, useStore } from '../state/context'
 import { Banner, BannerAction, MiddleTruncate } from '../design'
+import { WorktreeGone } from './WorktreeGone'
 
 /**
  * What a conversation says when the folder it ran in is gone.
@@ -18,7 +21,7 @@ import { Banner, BannerAction, MiddleTruncate } from '../design'
  * Keep the agent's refusal, shortening only the folder path to its name. The
  * full path stays on hover; a refusal that omits it gets the name as a prefix.
  */
-export const FolderGone = ({ folder, said }: { readonly folder: string; readonly said: string }) => {
+export const FolderGone = ({ folder, said, binding }: { readonly folder: string; readonly said: string; readonly binding?: WorkspaceFolderBinding | null }) => {
   const store = useStore()
   const snapshot = useSnapshot()
   const key = useSessionKey()
@@ -31,18 +34,27 @@ export const FolderGone = ({ folder, said }: { readonly folder: string; readonly
      the whole of it — a review room's three members are the case that made
      this an issue.
      We check both active sessions and history, deduplicated by session key. */
-  const inFolder = new Set<string>()
-  for (const session of snapshot.sessions.values()) {
-    if (session.cwd === folder) {
-      inFolder.add(String(sessionKey(session.runtime, session.id)))
-    }
+  const conversations = new Map([...snapshot.historyIdentity, ...snapshot.history, ...snapshot.sessions.values()]
+    .map(row => [sessionKey(row.runtime, row.id), sessionFolderRecord(snapshot, row)] as const))
+  const target = { cwd: folder, folderBinding: binding }
+  const also = [...conversations].filter(([other, row]) => other !== key && sameSessionFolder(row, target)).length
+  const archive = (): void => {
+    if (!key) return
+    const { runtime, id } = splitSessionKey(key)
+    const live = snapshot.sessions.get(key)
+    const indexed = snapshot.history.find(summary => summary.id === id && summary.runtime === runtime)
+    void store.archiveSession(id, runtime, indexedSessionLabel(indexed ?? live ?? {}, live))
   }
-  for (const summary of snapshot.history) {
-    if (summary.cwd === folder) {
-      inFolder.add(String(sessionKey(summary.runtime, summary.id)))
-    }
+
+  /* The conversation's own worktree, removed while it stayed, with its branch
+     still recorded: the folder can be put back, so that is the answer offered
+     first rather than a copy somewhere else (#2443). */
+  const own = key ? snapshot.history.find(summary => String(sessionKey(summary.runtime, summary.id)) === key) : undefined
+  const recreatable = recreatableWorktree(own && sameSessionFolder(own, target) ? own : undefined)
+  if (key && recreatable) {
+    return <WorktreeGone branch={recreatable.branch} onRecreate={() => store.recreateWorktree(key)}
+      onCopy={() => void store.openCopyElsewhere(key)} onArchive={archive} />
   }
-  const also = Math.max(0, inFolder.size - 1)
 
   return (
     <Banner
@@ -54,13 +66,7 @@ export const FolderGone = ({ folder, said }: { readonly folder: string; readonly
           title="Starts a new conversation with this one's summary; you choose the folder."
           onClick={() => { if (key) void store.openCopyElsewhere(key) }}
         >Open a copy in another folder</BannerAction>
-        <BannerAction variant="secondary" onClick={() => {
-          if (!key) return
-          const { runtime, id } = splitSessionKey(key)
-          const live = snapshot.sessions.get(key)
-          const indexed = snapshot.history.find(summary => summary.id === id && summary.runtime === runtime)
-          void store.archiveSession(id, runtime, indexedSessionLabel(indexed ?? live ?? {}, live))
-        }}>Archive</BannerAction>
+        <BannerAction variant="secondary" onClick={archive}>Archive</BannerAction>
       </>}
     >
       {parts.length > 1

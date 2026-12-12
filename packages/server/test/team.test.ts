@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
-import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -4681,6 +4681,29 @@ const secondBoard = async (proof: Awaited<ReturnType<typeof releasedWork>>) => {
   await proof.team.addIntent({ title: 'Other work' }, other)
   return { otherRoom, other }
 }
+
+test('a failed legacy board claim leaves the released checkout resumable after a restart', async t => {
+  const proof = await releasedWork(t)
+  await proof.release()
+  const { other, otherRoom } = await secondBoard(proof)
+  await proof.team.flush()
+  const winner = join(proof.dir, `${encodeURIComponent(otherRoom)}.json`)
+  await rename(winner, `${winner}.saved`)
+  await mkdir(winner)
+  try {
+    assert.match(await proof.team.claim(1, other), /^Refused:/)
+  } finally {
+    await rm(winner, { recursive: true })
+    await rename(`${winner}.saved`, winner)
+  }
+  const restarted = new Team(proof.dir, proof.teamPort)
+  await restarted.load()
+  try {
+    assert.equal(restarted.stateFor(otherRoom).intents[0]?.state, 'open')
+    assert.match(await restarted.claim(1, codex), /predates this claim/)
+    assert.deepEqual(restarted.dirtyPathsOf(proof.room, 1), ['local.md'])
+  } finally { await restarted.flush() }
+})
 
 test('read-only boards keep their retained ownership untouched (#1403)', async (t) => {
   const proof = await releasedWork(t)

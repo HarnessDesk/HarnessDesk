@@ -58,8 +58,11 @@ async function firstRound(d: Awaited<ReturnType<typeof desk>>, id: string) {
 
 test('the selected old-record project previews without authority and starts both isolated attempts', async t => {
   const d = await desk(t)
+  assert.equal(d.state.state.workspaces[0]?.folderIdentity, undefined)
   const preview = await d.host.call('flow/preview', { root: d.root, source: SOURCE }) as FlowPreview
   assert.ok(preview.token)
+  assert.equal(d.state.state.workspaces[0]?.realPath, d.root)
+  assert.ok(d.state.state.workspaces[0]?.folderIdentity, 'first use records the direct project before a window reads its recents')
   assert.equal(d.state.state.workspaces[0]?.shellIdentity, undefined, 'preview grants no authority')
   assert.deepEqual(await d.host.call('lane/list', {}), [], 'preview allocates nothing')
   const run = await firstRound(d, (await start(d)).id)

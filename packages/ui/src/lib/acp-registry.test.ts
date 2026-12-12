@@ -38,6 +38,14 @@ describe('registryOrder', () => {
   })
 })
 
+describe('registrySentence', () => {
+  it('says which copy runs when the host has a note, ahead of the description', () => {
+    const entry = agent({ id: 'antigravity-acp', description: 'An agent.', runNote: 'agy is installed here.' })
+    expect(registrySentence(entry)).toBe('agy is installed here.')
+    expect(registrySentence(agent({ id: 'x', description: 'An agent.' }))).toBe('An agent.')
+  })
+})
+
 describe('registryMatches', () => {
   const goose = agent({ id: 'goose', name: 'goose', description: 'An extensible AI agent from Block' })
 
@@ -45,6 +53,12 @@ describe('registryMatches', () => {
     expect(registryMatches(goose, 'GOOSE')).toBe(true)
     expect(registryMatches(goose, 'block')).toBe(true)
     expect(registryMatches(goose, 'cursor')).toBe(false)
+  })
+
+  it('finds an entry by the name its user knows it by', () => {
+    const renamed = agent({ id: 'grok-build', name: 'Grok Build', alias: 'Cursor' })
+    expect(registryMatches(renamed, 'cursor')).toBe(true)
+    expect(registryMatches(agent({ id: 'grok-build', name: 'Grok Build' }), 'cursor')).toBe(false)
   })
 
   it('matches everything on empty text', () => {

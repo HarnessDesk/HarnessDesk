@@ -259,3 +259,14 @@ it('shows extra grant facts on the person approval card', () => {
   expect(container.textContent).toContain('https example.com')
   expect([...container.querySelectorAll('[data-slot="approval-code"]')].some(node => node.textContent === 'https example.com')).toBe(true)
 })
+
+it('titles a permission to run a shell line as a command, and keeps the grant title for a wider sandbox', () => {
+  const asking = { ...approval, type: 'permission', summary: '`npm test`' }
+  mount('pane-1', { ...asking, asks: 'command' } as unknown as Approval)
+  expect(card()?.textContent).toContain('Run this command?')
+  expect(card()?.textContent).not.toContain('Grant additional access?')
+  expect(card()?.textContent).toContain('npm test')
+  mount('pane-1', { ...asking, summary: 'Write outside the workspace' } as unknown as Approval)
+  expect(card()?.textContent).toContain('Grant additional access?')
+  expect(card()?.textContent).not.toContain('Run this command?')
+})

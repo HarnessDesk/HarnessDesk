@@ -1,10 +1,15 @@
 import { readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { isDeepStrictEqual } from 'node:util'
+import { Worker } from 'node:worker_threads'
+
+import type { AcpAccountRecord } from '@harnessdesk/adapter-acp'
+import { packagedPath } from '@harnessdesk/client/node'
 
 import type { Account } from '@harnessdesk/protocol'
 
-import { readForeignDatabase } from '../ledger/foreign-db.js'
 import type { KnownAgent } from './known-agents.js'
 
 /**
@@ -34,15 +39,15 @@ export interface IdentityContext {
   readonly home?: string
 }
 
-export type IdentityReader = () => Account | null
+export type IdentityReader = () => Account | null | Promise<Account | null>
 
-/** Undefined is an unreadable record, distinct from a verified empty one. */
-export type IdentityStatusReader = () => Account | null | undefined
+/** Logout needs a complete record. Account reads may report a provider from either readable source. */
+export type IdentityStatusReader = (purpose?: 'account' | 'logout', background?: boolean) => AcpAccountRecord | null | undefined | Promise<AcpAccountRecord | null | undefined>
 
 export const identityStatusReaderFor = (
   known: Pick<KnownAgent, 'id'> | undefined,
   context: IdentityContext = {},
-): IdentityStatusReader | undefined => known?.id === 'opencode' ? () => openCodeIdentity(context, true) : undefined
+): IdentityStatusReader | undefined => known?.id === 'opencode' ? (purpose = 'logout', background) => openCodeIdentity(context, purpose, background) : undefined
 
 /** The reader for the agent a row drives, when the desk knows where that agent writes it down. */
 export const identityReaderFor = (
@@ -55,7 +60,7 @@ export const identityReaderFor = (
     case 'antigravity-acp':
       return () => antigravityIdentity(context)
     case 'opencode':
-      return () => openCodeIdentity(context) ?? null
+      return async () => (await openCodeIdentity(context)) ?? null
     case 'cline':
       return () => clineIdentity(context)
     case 'devin':
@@ -172,35 +177,38 @@ const antigravityIdentity = (context: IdentityContext): Account | null => {
  * the whole folder (checked by pointing it at an empty one, which listed
  * zero credentials).
  */
-const openCodeIdentity = (context: IdentityContext, status = false): Account | null | undefined => {
+const openCodeIdentity = async (context: IdentityContext, purpose: 'display' | 'account' | 'logout' = 'display', background = false): Promise<AcpAccountRecord | null | undefined> => {
   const env = context.env ?? process.env
   const data = nonEmpty(env['XDG_DATA_HOME']) ?? join(context.home ?? homedir(), '.local', 'share')
   const path = join(data, 'opencode', 'auth.json')
-  let auth: unknown
-  if (status) {
-    try {
-      auth = JSON.parse(readFileSync(path, 'utf8')) as unknown
-      if (typeof auth !== 'object' || auth === null || Array.isArray(auth)) return undefined
-    } catch (error) {
-      if (!isMissing(error)) return undefined
-      auth = {}
-    }
-  } else {
-    auth = readJson(path)
-  }
-  // Only the keys. The values are the credentials themselves, and nothing
-  // here reads one — see the note at the top of this file.
-  const files = typeof auth === 'object' && auth !== null && !Array.isArray(auth) ? Object.keys(auth) : []
-  const database = openCodeSignIns(join(data, 'opencode', 'opencode.db'), status)
-  if (database === null && status) return undefined
-  const providers = [...new Set([...files, ...(database ?? [])])]
+  const files = openCodeFileProviders(path)
+  if (files === null && purpose === 'logout') return undefined
+  const fileNames = files === null ? null : JSON.stringify([...files].sort())
+  const database = await openCodeSignIns(join(data, 'opencode', 'opencode.db'), purpose, background, fileNames)
+  if (database === null && purpose === 'logout') return undefined
+  // The provider can move between stores while the SQLite worker is reading.
+  // An older file observation and a newer database result cannot prove sign-out.
+  if (purpose !== 'display' && !isDeepStrictEqual(files, openCodeFileProviders(path))) return undefined
+  const providers = [...new Set([...(files ?? []), ...(database ?? [])])]
     .filter((name) => name.trim() !== '')
-  if (providers.length === 0) return null
-  return signedInWith(
+  if (providers.length === 0) return purpose === 'account' && (files === null || database === null) ? undefined : null
+  const account = signedInWith(
     providers.length > 3
       ? `${providers.slice(0, 3).join(', ')} +${providers.length - 3} more`
       : providers.join(', '),
   )
+  // Sign-out follows the complete set, including providers omitted from the display label.
+  return purpose === 'logout' ? { ...account, recordKey: JSON.stringify(providers.sort()) } : account
+}
+
+/** Only provider names leave this read. A missing file is empty, an unreadable file is inconclusive. */
+const openCodeFileProviders = (path: string): string[] | null => {
+  try {
+    const auth: unknown = JSON.parse(readFileSync(path, 'utf8'))
+    return typeof auth === 'object' && auth !== null && !Array.isArray(auth) ? Object.keys(auth) : null
+  } catch (error) {
+    return isMissing(error) ? [] : null
+  }
 }
 
 /**
@@ -217,33 +225,52 @@ const openCodeIdentity = (context: IdentityContext, status = false): Account | n
  * row, so an answer is kept until the database changes size or time, or its
  * side files do and `LOG_INTERVAL_MS` has passed, so a live OpenCode's
  * database is not copied each time. A display read names nobody if the
- * database cannot be read. A status read instead distinguishes a missing
- * database from an unreadable one and reads a changed log without the delay:
- * only a complete answer from both sources can establish absence.
+ * database cannot be read. Explicit account reads and logout bypass the
+ * delay. A periodic logout check must wait for a fresh answer before it can
+ * use a changed log as proof that the outgoing account disappeared.
  */
-const openCodeSignIns = (path: string, status = false): readonly string[] | null => {
+const openCodeSignIns = async (path: string, purpose: 'display' | 'account' | 'logout', background: boolean, fileNames: string | null): Promise<readonly string[] | null> => {
+  const status = purpose !== 'display'
   let stamp: OpenCodeStamp | null
   try { stamp = openCodeStamp(path, status) } catch { return status ? null : [] }
   if (stamp === null) return []
   const kept = openCodeRead.get(path)
-  if (kept && (kept.stamp === stamp.stamp || (!status && kept.database === stamp.database && Date.now() - kept.at < LOG_INTERVAL_MS))) {
+  if (kept?.stamp === stamp.stamp) {
+    kept.fileNames = fileNames
     return kept.providers
   }
-  try {
-    const providers = readForeignDatabase(path, (db) =>
-      db.prepare('SELECT DISTINCT integration_id AS provider FROM credential WHERE active = 1').all()
-        .flatMap((row) => typeof row['provider'] === 'string' ? [row['provider']] : []))
-    // Null is not a database, or not one that could be opened — found from
-    // its first bytes, so it is cheap to ask again and is not kept.
-    if (providers === null) return status ? null : []
-    openCodeRead.set(path, { ...stamp, at: Date.now(), providers })
-    return providers
-  } catch {
-    // Too large, changing under the read, or shaped otherwise: unknown for
-    // status, and asked again next time rather than kept.
-    return status ? null : []
+  const active = openCodePending.get(path)
+  if (active?.stamp === stamp.stamp) {
+    const providers = await active.read
+    const measured = openCodeRead.get(path)
+    if (measured?.stamp === stamp.stamp) measured.fileNames = fileNames
+    return providers ?? (status ? null : [])
   }
+  // A provider disappearing from JSON may just have moved into this WAL.
+  // Credential-value changes with the same provider names keep the budget.
+  if (kept && (!status || background) && kept.database === stamp.database && kept.fileNames === fileNames && Date.now() - kept.at < LOG_INTERVAL_MS) {
+    return purpose === 'logout' ? null : kept.providers
+  }
+  if (active) {
+    await active.read
+    return openCodeSignIns(path, purpose, background, fileNames)
+  }
+  const read = readOpenCodeProviders(path).then(providers => {
+    if (providers !== null) openCodeRead.set(path, { ...stamp, fileNames, at: Date.now(), providers })
+    return providers
+  }).finally(() => openCodePending.delete(path))
+  openCodePending.set(path, { stamp: stamp.stamp, read })
+  return (await read) ?? (status ? null : [])
 }
+
+/** A live store can take seconds to copy. Only the database path and provider names cross this boundary. */
+const readOpenCodeProviders = (path: string): Promise<readonly string[] | null> => new Promise<readonly string[] | null>(resolve => {
+  const entry = packagedPath(fileURLToPath(new URL('./opencode-identity-worker.js', import.meta.url)))
+  const worker = new Worker(entry, { workerData: path, execArgv: [] })
+  worker.once('message', resolve)
+  worker.once('error', () => resolve(null))
+  worker.once('exit', () => resolve(null))
+}).catch(() => null)
 
 /**
  * A running OpenCode writes its log on every turn, so the log changing alone
@@ -260,7 +287,8 @@ interface OpenCodeStamp {
   readonly database: string
 }
 
-const openCodeRead = new Map<string, OpenCodeStamp & { readonly at: number; readonly providers: readonly string[] }>()
+const openCodePending = new Map<string, { stamp: string; read: Promise<readonly string[] | null> }>()
+const openCodeRead = new Map<string, OpenCodeStamp & { fileNames: string | null; readonly at: number; readonly providers: readonly string[] }>()
 
 /** Sizes and times of the database and its side files; null when there is no database. */
 const openCodeStamp = (path: string, status = false): OpenCodeStamp | null => {

@@ -15,7 +15,7 @@ import {
   tokenSplitCaption,
 } from '../../lib/overview-strip'
 import { cycleStartFromLanes, paidSummary, periodBounds } from '../../lib/paid'
-import { previousPeriod, stackDailyMetric, type ChartMetric } from '../../lib/ledger'
+import { comparableReports, ledgerCountedSoFar, previousPeriod, stackDailyMetric, countingProgress, type ChartMetric } from '../../lib/ledger'
 import { formatTokens } from '../../lib/context-usage'
 import { formatMoney, provenanceLabel } from '../../lib/usage'
 import { Button, DashboardOverviewStats, Chip, Delta, Text } from '../../design'
@@ -65,6 +65,8 @@ export const OverviewStrip = ({
   metric,
   onMetricChange,
   onOpenPlan,
+  reading = false,
+  progress = null,
 }: {
   /** Every account in scope — already filtered by the header's account scope. */
   reports: readonly UsageReport[]
@@ -76,6 +78,10 @@ export const OverviewStrip = ({
   metric: StripMetric
   onMetricChange: (metric: StripMetric) => void
   onOpenPlan: (runtime: RuntimeId) => void
+  /** Transcripts are still being read for the first time (`ledgerStillReading`): no figure from them is a reading yet. */
+  reading?: boolean
+  /** How far that first read has got, for the partial figures it has already counted. */
+  progress?: { readonly filesDone: number; readonly filesTotal: number } | null
 }) => {
   const { start, end } = useMemo(() => periodBounds(range, now), [range, now])
 
@@ -93,7 +99,8 @@ export const OverviewStrip = ({
     () => previousPeriod(stackDailyMetric(wideLedger, now, 'cost'), range, currentCost ?? 0),
     [wideLedger, now, range, currentCost],
   )
-  const valueChange = currentCost !== null && costPrevious.complete ? costPrevious.change : null
+  const valueChange = comparableReports(ledger, wideLedger, 'cost') && (ledger?.coverage.daysCovered ?? 0) >= range
+    ? costPrevious.change : null
 
   const currentTurns = ledger?.totals?.turns ?? null
   const turnsPrevious = useMemo(
@@ -167,10 +174,28 @@ export const OverviewStrip = ({
     )
   }
 
-  return <DashboardOverviewStats paid={{
-    value:currentPaid.amount === null ? '—' : formatMoney(currentPaid.amount, currentPaid.currency ?? 'USD'),
-    caption:currentPaid.amount === null ? <CaptionLink onClick={linkFor(reports[0]?.runtime)}>Set plan prices</CaptionLink> : paidCaption,
-  }} measures={[
+  // Some transcripts are read already, but a sum of some of them is not the
+  // total: shown as a figure it read as one, and jumped from $168 to $6,669
+  // while the read went on. Each figure says it is counting, with how far the
+  // read has got, until the scan behind it finishes.
+  const counting = reading && ledgerCountedSoFar(ledger, { running: true })
+  if (reading && !counting) {
+    // A desk that has never finished a read is on its first, the long one: it
+    // says so, because a count of thousands of files that moves slowly looked
+    // stalled, and nobody could tell it would not happen every time. With no
+    // report yet nothing says which read this is, so it claims nothing.
+    const first = ledger !== null && ledger.scannedAt === null
+    const pending = (id: 'value' | 'tokens', label: string) => ({ id, label, value: '—',
+      caption: <Text role="meta">{first ? 'Reading transcripts for the first time…' : 'Reading transcripts…'}{progress && progress.filesTotal > 0 ? ` ${progress.filesDone.toLocaleString()} of ${progress.filesTotal.toLocaleString()} files` : ''}</Text>,
+      title: `${label} — still reading the transcripts; the last ${range} days show as soon as they are read, newest first${first ? '. Only this first read takes long: after it, only what is new is read' : ''}`,
+      selected: metric === id, run: () => onMetricChange(id) })
+    return <DashboardOverviewStats paid={{
+      value:currentPaid.amount === null ? '—' : formatMoney(currentPaid.amount, currentPaid.currency ?? 'USD'),
+      caption:currentPaid.amount === null ? <CaptionLink onClick={linkFor(reports[0]?.runtime)}>Set plan prices</CaptionLink> : paidCaption,
+    }} measures={[pending('value', 'Usage cost'), pending('tokens', 'Tokens')]} />
+  }
+
+  const measures = [
     {id:'value',label:'Usage cost',value:ledger === null ? '—' : ledger.totalCost === null ? '—' : formatMoney(ledger.totalCost,ledger.currency),
       caption:<Text role="meta" tone={ratio === null ? undefined : ratio >= 1 ? 'neutral' : 'warning'}>{ratio !== null ? paidRatioCaption(ratio) : currentCost !== null ? `${formatMoney(perDay(currentCost,range) ?? 0,ledger?.currency ?? 'USD')} a day` : ''}</Text>,
       trend:valueChange !== null ? <Delta value={Math.round(valueChange)} better="down" tone="neutral" /> : undefined,
@@ -184,15 +209,19 @@ export const OverviewStrip = ({
       caption:tokensCoverage.partial ? `known for ${tokensCoverage.known} of ${tokensCoverage.total} runtimes` : tokenSplitCaption(ledger?.totals) ?? '',
       trend:<>{cacheHit !== null && <Chip size="sm" tone="neutral">{Math.round(cacheHit)}% cached</Chip>}{tokensChange !== null && <Delta value={Math.round(tokensChange)} better="down" tone="neutral" />}</>,
       title:'Tokens — switch the chart below to tokens per day',selected:metric === 'tokens',run:()=>onMetricChange('tokens')},
-  ]} />
+  ]
+  return <DashboardOverviewStats paid={{
+    value:currentPaid.amount === null ? '—' : formatMoney(currentPaid.amount, currentPaid.currency ?? 'USD'),
+    caption:currentPaid.amount === null ? <CaptionLink onClick={linkFor(reports[0]?.runtime)}>Set plan prices</CaptionLink> : paidCaption,
+  }} measures={counting ? measures.map(measure => ({ ...measure, value: 'Counting…', trend: undefined,
+    caption: countingProgress(progress) ? <Text role="meta">{countingProgress(progress)}</Text> : '',
+    title: `${measure.label} — still reading the transcripts; the total shows once the last ${range} days are read, newest first` })) : measures} />
 }
 
 /** A caption's own actionable half — plain text everywhere else, an inline link only where it does something. */
 const CaptionLink = ({ onClick, children }: { onClick?: () => void; children: ReactNode }) =>
   onClick ? (
-    // `content` keeps its text on the stat column edge; the inline-link
-    // compound gives its target the required floor without moving that text.
-    <Button variant="link" size="content" onClick={onClick}>
+    <Button variant="link" size="content-min" onClick={onClick}>
       {children}
     </Button>
   ) : (

@@ -196,8 +196,9 @@ test('R2: after a failed write, a later write never reverts what the Goal plane 
   await r.team.claim(1, scope('worker'))
   await r.team.flush()
   r.failNextWrite(new Error('EIO'))
-  await r.team.release(1, {}, scope('worker'))
-  await r.team.flush()
+  assert.match(await r.team.release(1, {}, scope('worker')), /^Refused:/)
+  assert.equal(card(r.stored(), 1)?.claim?.sessionId, 'worker')
+  assert.match(await r.team.release(1, {}, scope('worker')), /^Released #1/)
   await r.goalPlane(room, assignTo('other'))
   r.team.addIntentForFlow(room, { title: 'Y', role: 'build', dispatch: 'run:1:1' }, { kind: 'user' })
   await r.team.flush()
@@ -393,6 +394,24 @@ test('R4: a completion refused because its write failed is never saved by a late
   assert.equal(card(r.team.stateFor(room).intents, 1)?.state, 'claimed')
   assert.equal(card(r.stored(), 1)?.state, 'claimed', 'what is durable is what the agent was told')
   assert.ok(card(r.stored(), 2), 'the later change is saved')
+})
+
+test('a window completing the same card as an agent waits for the agent’s save', async t => {
+  const r = await rig(t)
+  const room = await setup(r)
+  await r.team.claim(1, scope('worker'))
+  await r.team.flush()
+  const started = r.held()
+  const release = r.hold()
+  r.failNextWrite(new Error('EIO'))
+  const agent = r.team.complete(1, {}, scope('worker'))
+  await started
+  const window = r.team.intentAction(room, 1, 'done', undefined, undefined, undefined, { surface: 'window' })
+  release()
+  assert.match(await agent, /^Refused: #1 could not be saved/)
+  await window
+  await r.team.flush()
+  assert.equal(card(r.stored(), 1)?.state, 'done', 'the window saved its own completion after the agent’s rollback')
 })
 
 test('a burst of changes is saved in one write, of the board as it is when the write runs', async (t) => {

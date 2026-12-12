@@ -37,6 +37,15 @@ const baseReceipt = {
   cards: [], seats: [], evidence: [], answers: [], lanes: [], revisions: [], citations: [], gaps: [],
 } as unknown as Receipt
 
+it('keeps the recorded comparison disposition distinct from ordinary and historical dropped cards', () => {
+  const receipt: Receipt = { ...baseReceipt, cards: [
+    { id: 1, title: 'Same title', resolution: 'dropped', reason: 'My edited reason', notKept: true },
+    { id: 2, title: 'Same title', resolution: 'dropped', reason: 'Not kept after comparing the attempts.' },
+  ] }
+  act(() => root.render(<GoalReceipt receipt={receipt} root="/repo" />))
+  expect([...container.querySelectorAll('[data-slot="chip"]')].map(chip => chip.textContent)).toEqual(['Not kept', 'Dropped'])
+})
+
 it('a trigger Goal’s receipt keeps its origin and exact stop reason; an ordinary receipt names neither', () => {
   const receipt = {
     ...baseReceipt,

@@ -6,6 +6,7 @@ import {
   type Approval,
   type ApprovalOption,
   type QuestionOption,
+  TYPED_ANSWERS_MAX,
 } from '@harnessdesk/protocol'
 import type { CodexProtocol } from '@harnessdesk/codex'
 
@@ -41,9 +42,16 @@ const DEFAULT_COMMAND_DECISIONS: readonly CommandDecision[] = [
   'decline',
 ]
 
+/**
+ * A decision as a card reads it. `grant` types only Codex's session choices (`session-tool`), which a phone may offer;
+ * the lasting ones (an exec-policy prefix Codex chooses, a host allow) stay untyped, as the desk's card has always read
+ * them, and a phone never offers them.
+ */
+type Described = { label: string; description?: string; intent: ApprovalOption['intent']; grant?: ApprovalOption['grant'] }
+
 const describeCommandDecision = (
   decision: CommandDecision,
-): { label: string; description?: string; intent: ApprovalOption['intent'] } => {
+): Described => {
   if (typeof decision === 'object') {
     if ('acceptWithExecpolicyAmendment' in decision) {
       return {
@@ -66,6 +74,7 @@ const describeCommandDecision = (
         label: 'Allow for this session',
         description: 'Runs without asking again until this session ends.',
         intent: 'approveAlways',
+        grant: 'session-tool',
       }
     case 'decline':
       return { label: 'Deny', intent: 'deny' }
@@ -76,7 +85,7 @@ const describeCommandDecision = (
 
 const describeFileDecision = (
   decision: FileDecision,
-): { label: string; description?: string; intent: ApprovalOption['intent'] } => {
+): Described => {
   switch (decision) {
     case 'accept':
       return { label: 'Apply', intent: 'approve' }
@@ -84,6 +93,7 @@ const describeFileDecision = (
       return {
         label: 'Apply and allow for this session',
         intent: 'approveAlways',
+        grant: 'session-tool',
       }
     case 'decline':
       return { label: 'Reject', intent: 'deny' }
@@ -94,7 +104,7 @@ const describeFileDecision = (
 
 const buildOptions = <T>(
   decisions: readonly T[],
-  describe: (decision: T) => { label: string; description?: string; intent: ApprovalOption['intent'] },
+  describe: (decision: T) => Described,
 ): { options: ApprovalOption[]; raw: Map<string, unknown> } => {
   const options: ApprovalOption[] = []
   const raw = new Map<string, unknown>()
@@ -106,6 +116,7 @@ const buildOptions = <T>(
       label: described.label,
       ...(described.description ? { description: described.description } : {}),
       intent: described.intent,
+      ...(described.grant ? { grant: described.grant } : {}),
     })
     raw.set(id, decision)
   })
@@ -349,29 +360,39 @@ export const mapPermissionApproval = (
 export const mapUserInputApproval = (
   requestId: string,
   params: CodexProtocol.v2.ToolRequestUserInputParams,
-): { approval: Approval; raw: Map<string, unknown> } => ({
-  approval: {
-    ...base(params, requestId),
-    type: 'userInput',
-    tool: 'request_user_input',
-    questions: params.questions.map((question) => ({
-      id: question.id,
-      question: question.question,
-      header: question.header,
-      // Codex's question shape has no multi-select flag today; a free-text
-      // question is signalled by `isOther` with no options.
-      multiSelect: false,
-      options: (question.options ?? []).map(
-        (option, index): QuestionOption => ({
-          id: `${question.id}:${index}`,
-          label: option.label,
-          description: option.description,
-        }),
-      ),
-    })),
-  },
-  raw: new Map(),
-})
+): { approval: Approval; raw: Map<string, unknown> } => {
+  // One decision carries at most `TYPED_ANSWERS_MAX` typed answers, so past
+  // that many a question is answered by its choices only: a card offering
+  // more fields than it can send would be refused after it was filled in.
+  let typed = 0
+  return {
+    approval: {
+      ...base(params, requestId),
+      type: 'userInput',
+      tool: 'request_user_input',
+      questions: params.questions.map((question) => ({
+        id: question.id,
+        question: question.question,
+        header: question.header,
+        // Codex's question shape has no multi-select flag today.
+        multiSelect: false,
+        options: (question.options ?? []).map(
+          (option, index): QuestionOption => ({
+            id: `${question.id}:${index}`,
+            label: option.label,
+            description: option.description,
+          }),
+        ),
+        // `isOther` accepts a typed answer: beside the choices, or alone when
+        // there are none. A secret is never typed into the card, where it would
+        // be shown and kept like any other answer, so a secret question stays
+        // choices only.
+        ...(question.isOther && !question.isSecret && typed++ < TYPED_ANSWERS_MAX ? { text: true as const } : {}),
+      })),
+    },
+    raw: new Map(),
+  }
+}
 
 /**
  * The elicitations a person can answer: a form to fill in, or a page to
@@ -408,6 +429,7 @@ export const mapElicitationApproval = (
 export const toUserInputResponse = (
   approval: Extract<Approval, { type: 'userInput' }>,
   answers: Readonly<Record<string, readonly string[]>>,
+  text: Readonly<Record<string, string>> = {},
 ): CodexProtocol.v2.ToolRequestUserInputResponse => {
   const out: Record<string, unknown> = {}
   for (const question of approval.questions) {
@@ -417,7 +439,10 @@ export const toUserInputResponse = (
       const option = question.options.find((candidate) => candidate.id === optionId)
       return option?.label ?? optionId
     })
-    out[question.id] = { answers: labels }
+    // A typed answer is one more answer, after any chosen: Codex reads the
+    // list as the person's answers, in order. Only a question that takes one.
+    const typed = question.text ? text[question.id]?.trim() : undefined
+    out[question.id] = { answers: typed ? [...labels, typed] : labels }
   }
   return { answers: out } as CodexProtocol.v2.ToolRequestUserInputResponse
 }

@@ -82,6 +82,8 @@ export const findingsRig = async (
     readonly reviewers?: readonly string[]
     /** The reviewer role says `blind: false` (phase 10): siblings may read each other's finished work. */
     readonly sighted?: boolean
+    /** A flow of this test's own, in place of the fix-and-review one. */
+    readonly flow?: string
   } = {},
 ): Promise<FindingsRig> => {
   const rig = await goalRig(t)
@@ -155,7 +157,7 @@ export const findingsRig = async (
   }
   attach(options.dropCloses === true)
   const reviewers = options.reviewers ?? ['code-reviewer', 'security-reviewer']
-  const flow = FIX_AND_REVIEW.replace('messaging: board-only', `messaging: ${options.messaging ?? 'board-only'}`)
+  const flow = (options.flow ?? FIX_AND_REVIEW).replace('messaging: board-only', `messaging: ${options.messaging ?? 'board-only'}`)
     .replace('uses: [code-reviewer, security-reviewer]', `uses: [${reviewers.join(', ')}]${options.sighted ? ', blind: false' : ''}`)
   const agents = [...AGENTS(), ...reviewers.filter((id) => id !== 'code-reviewer' && id !== 'security-reviewer').map((id) => REVIEWER(id))]
   const execution = await rig.start(flow, agents)

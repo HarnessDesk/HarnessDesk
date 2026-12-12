@@ -1,12 +1,12 @@
 import { useMemo } from 'react'
 
-import { sessionKey, type Session, type Turn } from '@harnessdesk/protocol'
+import { continueStoppedTurnContent, sessionKey, stoppedTurnLine, type Session, type Turn } from '@harnessdesk/protocol'
 
 import { cacheHealthOf } from '../lib/cache-health'
 import { instant } from '../lib/clock'
 import { formatTokens } from '../lib/context-usage'
 import { delegatedIn } from '../lib/turn-summary'
-import { promptOf, turnErrorAction } from '../lib/turn-error'
+import { promptOf, turnErrorAction, turnErrorResetLine } from '../lib/turn-error'
 import { sessionUnavailable } from '../lib/session-unavailable'
 import { isRecordConversation } from '../lib/team-record'
 import { useSnapshot, useStore } from '../state/context'
@@ -97,12 +97,19 @@ export const TurnTail = ({
   const store = useStore()
   const snapshot = useSnapshot()
   const failure = turn.status === 'failed' && turn.error ? turn.error : null
+  // A turn that was stopped, not one that went wrong: the person's Stop, a
+  // quit or a dead process ended it. It says so in a neutral tone and offers
+  // no retry — the Continue beside it, or the next message, is the way on.
+  // The words come from the host's record of the turn, as the phone's do.
+  const latest = session.turns[session.turns.length - 1]?.id === turn.id
+  const stoppedLine = stoppedTurnLine(turn, latest)
+  const stopped = stoppedLine !== null
   // Another try is the turn's own prompt queued again — only for the last
   // turn, which is the one a second try would follow, and only where the
   // conversation can still take a message (the answer row's retry refuses
   // the same two cases).
   const remedy = useMemo(() => {
-    if (!failure) return null
+    if (!failure || stopped) return null
     const key = sessionKey(session.runtime, session.id)
     const prompt = promptOf(turn)
     const last = session.turns[session.turns.length - 1]?.id === turn.id
@@ -117,8 +124,23 @@ export const TurnTail = ({
         ? () => store.askSeatFix(action.fix)
         : () => void store.queue(prompt, key),
     }
-  }, [failure, turn, session, snapshot, store])
+  }, [failure, stopped, turn, session, snapshot, store])
 
+  // A stopped turn offers the way on it already names: the conversation sent
+  // on, as the next message would. Only the last turn has a way on, and only
+  // where the conversation can still take a message. What it sends says the
+  // reply was cut off and quotes where it ended — a bare "Continue" read as a
+  // new request, and an agent that had lost the cut-off reply started over.
+  // That request rides in a context block, so the bubble reads "Continue".
+  const carryOn = useMemo(() => {
+    if (!stopped) return null
+    const key = sessionKey(session.runtime, session.id)
+    const last = session.turns[session.turns.length - 1]?.id === turn.id
+    if (!last || isRecordConversation(snapshot.goals.values(), key) || sessionUnavailable(snapshot, session) !== null) return null
+    return () => void store.queue(continueStoppedTurnContent(answer), key)
+  }, [stopped, turn, session, snapshot, store, answer])
+
+  const resetLine = failure && !stopped ? turnErrorResetLine(failure) : null
   const actions = answer.trim().length > 0 && turn.status === 'completed'
   const stamp = instant(turn.completedAt ?? turn.startedAt)
   const when = stamp === null
@@ -126,7 +148,7 @@ export const TurnTail = ({
     : new Date(stamp).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
   const figures = parts.map((part) => part.text).join(' · ')
   const details = parts.flatMap((part) => part.title ? [part.title] : [])
-  if (!silent && !actions && when === null && !failure) return null
+  if (!silent && !actions && when === null && !failure && !stopped) return null
 
   return (
     <>
@@ -142,9 +164,16 @@ export const TurnTail = ({
       )}
       {/* A failed turn says why, in the transcript, where the reader is —
           not only as a toast that has already faded by the time they look. */}
-      {failure && (
+      {stopped && (
+        <ActionError tone="neutral" className={styles.turnError} data-turn-stopped
+          {...(carryOn ? { action: { label: 'Continue', onSelect: carryOn } } : {})}>
+          {stoppedLine}
+        </ActionError>
+      )}
+      {failure && !stopped && (
         <ActionError className={styles.turnError} {...(remedy ? { action: remedy } : {})}>
           {failure.message}
+          {resetLine ? ` ${resetLine}` : ''}
           {failure.retrying ? ' Retrying…' : ''}
         </ActionError>
       )}

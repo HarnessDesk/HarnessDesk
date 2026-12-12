@@ -109,6 +109,7 @@ export class ToolsService extends Service {
         owner: owner.instanceId,
         scope: spec.scope ?? GLOBAL_SCOPE,
         namespace: spec.namespace ?? String(owner.instanceId),
+        ...(owner.toolsDescription ? { namespaceDescription: owner.toolsDescription } : {}),
         name: spec.name,
         ...(spec.title ? { title: spec.title } : {}),
         description: spec.description,

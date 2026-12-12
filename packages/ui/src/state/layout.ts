@@ -29,7 +29,7 @@ export interface TerminalView {
   readonly cwd: string
   /** The conversation whose permissions it runs under, if any. */
   readonly session?: SessionKey
-  readonly command?: readonly string[]
+  readonly command?: string | readonly string[]
 }
 
 /**
@@ -101,7 +101,16 @@ export interface BrowserView {
    * happened to be reading — `docs/browser-control.md`.
    */
   readonly driven: string
+  /**
+   * The person has used this browser — opened it, added or moved a tab, typed
+   * an address. An agent closing its own browser then leaves the pane as they
+   * had it; without the mark the pane was the agent's and goes with it.
+   */
+  readonly person?: true
 }
+
+/** Marks a browser as the person's. The same object when it already is. */
+export const claimBrowser = (view: BrowserView): BrowserView => (view.person ? view : { ...view, person: true })
 
 export const BLANK = 'about:blank'
 
@@ -121,6 +130,7 @@ export type PaneView =
    * comes back on the same pages.
    */
   | BrowserView
+  | { readonly kind: 'simulator' }
   /**
    * A repository's history — log, graph, refs, commits — keyed by its root,
    * because the repository is the subject: the same pane serves whichever
@@ -187,8 +197,14 @@ export type PaneView =
    * `activity`, which is about the repository; a view that reads its subject
    * from the app rather than from its own identity has nothing to key on, and
    * `sameView` says so below.
+   *
+   * `changes` may be pointed at a folder instead (`root`): History opens it
+   * on the repository it is showing, which need not be the conversation's
+   * (#2442). Still one Changes per subject — `sameView` ignores the folder,
+   * and opening it again re-points the one on screen — and the folder is not
+   * restored: after a reload Changes follows the conversation again.
    */
-  | { readonly kind: 'changes' }
+  | { readonly kind: 'changes'; readonly root?: string }
   | { readonly kind: 'trajectory' }
   | { readonly kind: 'agents' }
   | { readonly kind: 'activity' }
@@ -232,6 +248,10 @@ export interface Pane {
   readonly view: PaneView
 }
 
+/** The folder a Changes view was pointed at, if it was (#2442). */
+export const changesRoot = (view: PaneView | undefined): string | undefined =>
+  view?.kind === 'changes' ? view.root : undefined
+
 /** The conversation a pane shows, if it shows one. */
 export const sessionOf = (pane: Pane): SessionKey | null =>
   pane.view.kind === 'conversation' ? pane.view.session : null
@@ -260,6 +280,7 @@ export const sameView = (a: PaneView, b: PaneView): boolean => {
       return a.room === (b as typeof a).room
     case 'changes':
     case 'trajectory':
+    case 'simulator':
     case 'agents':
     case 'activity':
     case 'tasks':
@@ -858,6 +879,7 @@ const readBrowser = (record: Record<string, unknown>): BrowserView => {
     tabs,
     active: has(record['active']) ? record['active'] : tabs[0]!.id,
     driven: has(record['driven']) ? record['driven'] : tabs[0]!.id,
+    ...(record['person'] === true ? { person: true as const } : {}),
   }
 }
 
@@ -881,7 +903,7 @@ export const readView = (raw: unknown): PaneView => {
       const cwd = str('cwd')
       if (!terminalId || !runtime || !cwd) return EMPTY
       const session = str('session')
-      const command = Array.isArray(record['command']) ? record['command'].filter((e): e is string => typeof e === 'string') : null
+      const command = str('command') ?? (Array.isArray(record['command']) ? record['command'].filter((e): e is string => typeof e === 'string') : null)
       return {
         kind: 'terminal',
         terminalId,
@@ -946,6 +968,7 @@ export const readView = (raw: unknown): PaneView => {
     }
     case 'changes':
     case 'trajectory':
+    case 'simulator':
     case 'agents':
     case 'activity':
     case 'tasks':

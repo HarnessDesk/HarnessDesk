@@ -39,3 +39,9 @@ it('uses MCP verbs and never calls MCP additions skills', () => {
   libraryWriteToasts([server, { ...server, id: 'two' }], [done(), done('two')], vi.fn())
   expect(showToast).toHaveBeenLastCalledWith(expect.objectContaining({ title: 'Made 2 changes to the Library' }))
 })
+
+it('keeps a failure in the inbox so it can leave the screen', () => {
+  const keep = vi.fn()
+  libraryWriteToasts([op('remove')], [{ id: 'one', outcome: 'failed', detail: 'Permission denied' }], vi.fn(), keep)
+  expect(keep).toHaveBeenCalledWith(expect.objectContaining({ tone: 'danger', title: "Couldn't remove a copy of changelog", body: 'Permission denied' }))
+})

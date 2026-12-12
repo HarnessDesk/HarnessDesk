@@ -29,6 +29,19 @@ test('a terminal person review step keeps its revision choice through the wire',
   assert.throws(() => request('authoring/shape/render', { policy: { ...checkPolicy({}), roles: [{ id: 'referee', kind: 'person', outcomes: ['merged'], review: 'yes' }] } }), ValidationError)
 })
 
+test('a rule may guard on open findings through the wire, and on nothing else under that name', () => {
+  const rule = (findings: unknown) => ({ ...checkPolicy({}), rules: [{ id: 'repair', on: 'verify', when: { every: ['pass'], findings }, then: { role: 'verify', title: 'Repair' } }] })
+  const parsed = request('authoring/shape/render', { policy: rule('open') }).params as HostParams<'authoring/shape/render'>
+  assert.equal(parsed.policy.rules[0]?.when?.findings, 'open')
+  for (const findings of ['closed', '', true, 1, ['open']]) {
+    assert.throws(() => request('authoring/shape/render', { policy: rule(findings) }), (error: unknown) => {
+      assert.ok(error instanceof ValidationError)
+      assert.equal(error.path, 'message.params.policy.rules[0].when.findings')
+      return true
+    })
+  }
+})
+
 test('shape summaries are optional short single lines, with refusals at their field', () => {
   const policy = checkPolicy({})
   assert.doesNotThrow(() => request('authoring/shape/render', { policy }))
@@ -103,6 +116,16 @@ test('flow/preview and flow/start-goal reject a caller-supplied authority field 
   assert.doesNotThrow(() => request('flow/start-goal', { root: '/work/repo', source: 'version: 2', token: 't1', sentence: 'Go' }))
 })
 
+// #2316: the roles a person confirmed as independent ride the dry run; the start request never carries them.
+test('flow/preview and the front door dry run take a bounded list of confirmed roles, and flow/start-goal refuses one', () => {
+  assert.doesNotThrow(() => request('flow/preview', { root: '/work/repo', source: 'version: 2', independent: ['reviewer'] }))
+  assert.doesNotThrow(() => request('authoring/start/preview', { context: { kind: 'project', root: '/work/repo' }, source: 'version: 2', vars: {}, independent: [] }))
+  for (const independent of ['reviewer', [''], ['x'.repeat(201)], Array.from({ length: 65 }, (_, n) => `role-${n}`), [1]]) {
+    assert.throws(() => request('flow/preview', { root: '/work/repo', source: 'version: 2', independent }), ValidationError, JSON.stringify(independent).slice(0, 40))
+  }
+  assert.throws(() => request('flow/start-goal', { root: '/work/repo', source: 'version: 2', token: 't1', sentence: 'Go', independent: ['reviewer'] }), ValidationError)
+})
+
 test('flow/check/retry rejects unknown fields, and its ids and card are bounded', () => {
   assert.throws(() => request('flow/check/retry', { run: 'flow-1', card: 1, token: 't1', origin: 'user' }), ValidationError)
   for (const card of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
@@ -168,6 +191,19 @@ test('person review candidate methods validate their complete request shapes', (
   ]) assert.throws(() => request('flow/review/decide', params), ValidationError)
   assert.doesNotThrow(() => request('flow/review/decide', { run: 'run-1', card: 1, candidate: 'candidate-1', verdict: 'picked' }))
   assert.doesNotThrow(() => request('flow/review/decide', { run: 'run-1', card: 1, candidate: 'candidate-1', verdict: 'merged', expectedBranch: 'main', merge: true }))
+})
+
+test('review again names exactly a run and its person card', () => {
+  for (const params of [
+    { run: '', card: 1 },
+    { run: 'run-1', card: 0 },
+    { run: 'run-1', card: 1.5 },
+    { run: 'run-1', card: '1' },
+    { run: 'run-1' },
+    { card: 1 },
+    { run: 'run-1', card: 1, candidate: 'candidate-1' },
+  ]) assert.throws(() => request('flow/review/again', params), ValidationError)
+  assert.doesNotThrow(() => request('flow/review/again', { run: 'run-1', card: 1 }))
 })
 
 test('person review policy is one shared predicate over the role and its review-guarded rules', () => {

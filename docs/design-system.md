@@ -74,6 +74,9 @@ Geist carries the interface, bundled at packages/ui/src/assets/fonts and never f
 | token | value |
 | --- | --- |
 | `--hd-font-family` | `'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'PingFang TC', 'Microsoft JhengHei', 'Noto Sans CJK TC', 'Hiragino Sans', 'Yu Gothic', 'Meiryo', 'Noto Sans CJK JP', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans CJK KR', 'Helvetica Neue', Helvetica, Arial, sans-serif` |
+| `--hd-font-activity` | `-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'PingFang TC', 'Microsoft JhengHei', 'Noto Sans CJK TC', 'Hiragino Sans', 'Yu Gothic', 'Meiryo', 'Noto Sans CJK JP', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans CJK KR', sans-serif` |
+| `--hd-activity-label-weight` | `500` |
+| `--hd-activity-label-ink` | `color-mix(in srgb, rgb(27, 27, 27) 68%, rgb(255, 255, 255))` |
 | `--hd-font-code` | `ui-monospace, 'SFMono-Regular', 'SF Mono', Menlo, Consolas, 'Liberation Mono', 'PingFang SC', 'Microsoft YaHei'` |
 | `--hdp-font-family` | `'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'PingFang TC', 'Microsoft JhengHei', 'Noto Sans CJK TC', 'Hiragino Sans', 'Yu Gothic', 'Meiryo', 'Noto Sans CJK JP', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans CJK KR', 'Helvetica Neue', Helvetica, Arial, sans-serif` |
 | `--hdp-font-family-code` | `ui-monospace, 'SFMono-Regular', 'SF Mono', Menlo, Consolas, 'Liberation Mono', 'PingFang SC', 'Microsoft YaHei'` |
@@ -87,15 +90,15 @@ Geist carries the interface, bundled at packages/ui/src/assets/fonts and never f
 
 ### The heatmap
 
-"When it ran"'s calendar grid — `design/ui/heat-grid.tsx` — reads a quantity, not a state, so it takes the brand rather than a judgement: the palette's identity hues are spoken for (which agent) and the state colours would make a busy day look like a warning. Five steps, level 0 through 4, each a deeper wash of the same accent so the ramp still reads as "more of this" against either theme's own card. The empty step is a muted fill, not the card itself: `--hd-card` is what `ChartCard` is drawn on, so a scanned zero in that colour was invisible — indistinguishable from a slot with no cell at all, which undid the whole point of drawing three kinds of nothing differently (review #990, item 1). The ramp mixes up from that same step, so 1 through 3 are still read against the fill a zero actually uses, not the card underneath it.
+"When it ran"'s calendar grid — `design/ui/heat-grid.tsx` — reads a quantity on a green contribution scale adapted to each theme. Runtime identity and status colours retain their own meanings. The empty step is a muted fill, not the card itself: `--hd-card` is what `ChartCard` is drawn on, so a scanned zero in that colour was invisible — indistinguishable from a slot with no cell at all, which undid the whole point of drawing three kinds of nothing differently (review #990, item 1). The ramp mixes up from that same step, so 1 through 3 are still read against the fill a zero actually uses, not the card underneath it.
 
 | token | value |
 | --- | --- |
 | `--hd-chart-heat-0` | `rgb(245, 245, 245)` |
-| `--hd-chart-heat-1` | `color-mix(in srgb, rgb(52, 88, 240) 22%, rgb(245, 245, 245))` |
-| `--hd-chart-heat-2` | `color-mix(in srgb, rgb(52, 88, 240) 46%, rgb(245, 245, 245))` |
-| `--hd-chart-heat-3` | `color-mix(in srgb, rgb(52, 88, 240) 70%, rgb(245, 245, 245))` |
-| `--hd-chart-heat-4` | `rgb(52, 88, 240)` |
+| `--hd-chart-heat-1` | `color-mix(in srgb, rgb(0, 126, 63) 26%, rgb(245, 245, 245))` |
+| `--hd-chart-heat-2` | `color-mix(in srgb, rgb(0, 126, 63) 50%, rgb(245, 245, 245))` |
+| `--hd-chart-heat-3` | `color-mix(in srgb, rgb(0, 126, 63) 76%, rgb(245, 245, 245))` |
+| `--hd-chart-heat-4` | `rgb(0, 126, 63)` |
 | `--hd-chart-heat-not-scanned` | `repeating-linear-gradient( 135deg, rgb(255, 255, 255) 0 2px, color-mix(in srgb, rgb(107, 107, 107) 45%, rgb(255, 255, 255)) 2px 3px )` |
 | `--hd-danger` | `rgb(228, 68, 62)` |
 | `--hd-danger-dim` | `rgba(228, 68, 62, 0.12)` |
@@ -218,6 +221,16 @@ Two default running sizes: 13px for chrome and 14px for reading. 12px carries me
 | `--hd-line-heading` | `28px` |
 | `--hd-line-title` | `30px` |
 | `--hd-line-display` | `40px` |
+| `--hd-page-title-size` | `20px` |
+| `--hd-page-title-line` | `28px` |
+| `--hd-section-title-size` | `16px` |
+| `--hd-section-title-line` | `24px` |
+| `--hd-figure-size` | `36px` |
+| `--hd-figure-line` | `40px` |
+| `--hd-metric-line` | `1` |
+| `--hd-stat-size` | `20px` |
+| `--hd-settings-nav-size` | `14px` |
+| `--hd-settings-nav-line` | `20px` |
 | `--hd-leading-reading` | `1.625` |
 | `--hd-weight-normal` | `400` |
 | `--hd-weight-medium` | `400` |
@@ -274,8 +287,6 @@ Controls are one height so a row of them lines up without anyone counting pixels
 | `--hd-bar-pad` | `12px` |
 | `--hd-bar-tool-gap` | `4px` |
 | `--hd-rail-inset` | `8px` |
-| `--hd-rail-sheet-fill` | `color-mix(in srgb, rgb(255, 255, 255) 88%, transparent)` |
-| `--hd-rail-sheet-filter` | `blur(12px)` |
 | `--hd-bar-ink` | `calc(8px + 8px + 1px)` |
 | `--hd-column` | `736px` |
 | `--hd-composer-notices-max-height` | `60dvh` |
@@ -319,7 +330,7 @@ Controls are one height so a row of them lines up without anyone counting pixels
 | `--hd-composer-track-more-folded` | `48px` |
 | `--hd-composer-track-more-tight` | `24px` |
 | `--hd-composer-track-context` | `32px` |
-| `--hd-composer-track-model` | `160px` |
+| `--hd-composer-track-model` | `176px` |
 | `--hd-composer-track-model-folded` | `48px` |
 | `--hd-composer-track-model-tight` | `24px` |
 | `--hd-composer-track-send` | `32px` |
@@ -551,6 +562,8 @@ A block of related settings on a page. The reference's account-settings cards ar
 | `--hd-accent-dim` | `rgba(52, 88, 240, 0.12)` |
 | `--hd-accent-foreground` | `rgb(255, 255, 255)` |
 | `--hd-primary-foreground` | `rgb(255, 255, 255)` |
+| `--hd-font-family` | `'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'PingFang TC', 'Microsoft JhengHei', 'Noto Sans CJK TC', 'Hiragino Sans', 'Yu Gothic', 'Meiryo', 'Noto Sans CJK JP', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans CJK KR', 'Helvetica Neue', Helvetica, Arial, sans-serif` |
+| `--hd-font-display` | `'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'PingFang TC', 'Microsoft JhengHei', 'Noto Sans CJK TC', 'Hiragino Sans', 'Yu Gothic', 'Meiryo', 'Noto Sans CJK JP', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans CJK KR', 'Helvetica Neue', Helvetica, Arial, sans-serif` |
 | `--hd-sidebar-selected` | `color-mix(in srgb, rgb(27, 27, 27) 12%, transparent)` |
 | `--hd-sidebar-selected-foreground` | `` |
 | `--hd-sidebar-selected-muted-foreground` | `` |
@@ -631,6 +644,7 @@ App-frame row leading and height are independent of navigation density. The fact
 | --- | --- |
 | `--hd-menu-row-h` | `30px` |
 | `--hd-menu-label-line` | `18px` |
+| `--hd-menu-value-max` | `60%` |
 | `--hd-menu-search-h` | `28px` |
 | `--hd-info-card-key` | `96px` |
 
@@ -1297,11 +1311,15 @@ the safety policy explicit and keeps the portal inside its conversation.
 The warning mark hangs in a gutter; title and body share one text column
 in both placements.
 
+The overlay leaves the conversation readable: its scrim tints without a
+blur and takes no pointer, only the surface does, and its layer sits under
+the menus so the Inbox and other popovers open above a waiting request.
+
 `placement="docked"` is the same question as a card in the chat stream:
 no scrim, no blur, no portal, not a dialog. The conversation scrolls the
-whole request while the composer remains available below it. It has
-exactly one filled act, the plain approve, like any
-footer in the app; every other answer is quiet, and its number still works.
+whole request while the composer remains available below it. One filled
+button identifies the primary action. A reviewed result leads with the
+inspection action. Each visible choice retains its keyboard binding.
 
 ### `BoardCard`
 
@@ -1347,13 +1365,15 @@ because the difference between "still reading" and "ran out of its window
 forty minutes ago" is the whole reason the row exists, and a grey sentence
 in a busy channel is not that difference.
 
-When the stop waits on the person, the same row carries the decision:
-`choices` as a line of buttons under the sentence, the first one the
-filled act the composer's own decision card draws, `always` as the box that
-turns the answer into the rule from now on (its label states its scope, and
-it is unticked each time the question is shown), and `note` for the one
-fact that varies (a candidate that was skipped and why). A Team never gets a second card for it — the notice is where the
-room already says the member stopped.
+It is the record of the stop, never the question: when the stop waits on
+the person (a seat out of its usage limit that could go on elsewhere), the
+Team's Work page asks it, with the same decision card a conversation uses.
+
+### `ChannelDayDivider`
+
+`packages/ui/src/design/patterns/ChannelMessage.tsx`
+
+The day said once, between the last of one day and the first of the next.
 
 ### `Checklist`
 
@@ -1373,6 +1393,14 @@ Exact command text and its output, drawn as one readable plate.
 `packages/ui/src/design/patterns/CommandPalette.tsx`
 
 The fixed, viewport-bounded surface shared by the search palette.
+
+A palette is mounted only while it is open and its field takes focus as it
+mounts, before the dialog records what had focus — so the dialog's own
+return would hand focus back to that removed field, which lands on the
+page. The panel therefore owns focus return: it reads the opener on its
+first render and, once the panel is gone, gives focus back to it only if
+focus fell to the page. A command that closed the palette by opening a
+surface of its own (a dialog whose field took focus) keeps that focus.
 
 ### `CommandPaletteSearch`
 
@@ -1508,7 +1536,7 @@ Assistant prose has one rendering frame, shared with Items.
 
 `packages/ui/src/design/patterns/ConversationShell.tsx`
 
-One composer frame; notices and attachments keep their existing DOM positions.
+A read-only conversation puts its recovery action on the same rails as its editable composer.
 
 ### `CopyButton`
 
@@ -1523,6 +1551,10 @@ A failure is the caller's to announce — the app does it with a notice, and
 this layer has no store — so it is handed back rather than dropped. A row
 that stays shown while the tick is up hears about it through
 `onCopiedChange`.
+
+Where the copy is the row's main action rather than a convenience beside
+some text, `caption` gives it words ("Copy link"), drawn as an outline
+button that reads "Copied" for the same moment.
 
 ### `CustomizeTabs`
 
@@ -1584,6 +1616,12 @@ A single quantitative fact; groups keep the same key column.
 
 Tables carry their shared account/reading/action column geometry in the system.
 
+### `DashboardProjectName`
+
+`packages/ui/src/design/patterns/DashboardBands.tsx`
+
+Project names keep both ends. An ambiguous checkout earns a parent on a second line.
+
 ### `DashboardStats`
 
 `packages/ui/src/design/patterns/DashboardBands.tsx`
@@ -1601,6 +1639,19 @@ A borrowed reading's activity summary belongs to that account, in one band.
 `packages/ui/src/design/patterns/DashboardBands.tsx`
 
 Paid plus named chart measures such as Usage cost; the shared quiet button's pressed fill shows selection without a repeated chip.
+
+### `DecisionCardContent`
+
+`packages/ui/src/design/patterns/DecisionCard.tsx`
+
+Shared reading order for inline decisions and the pane-local approval dialog.
+
+### `DecisionCard`
+
+`packages/ui/src/design/patterns/DecisionCard.tsx`
+
+An inline decision keeps the question, its evidence and the actions together.
+The card foundation supplies the surface, edge, corners and inset.
 
 ### `DialogFormScope`
 
@@ -1677,6 +1728,12 @@ Compact rows, a radio beside each title and every description under its
 title in the hint step, so nothing moves when the answer changes. For two to
 four answers a word each, use `Segmented` or a `NativeSelect`; for several
 members at once, checkboxes.
+
+### `DisclosureDivider`
+
+`packages/ui/src/design/patterns/DisclosureDivider.tsx`
+
+A full-width disclosure between persistent actions and the list below.
 
 ### `WorkbenchCanvas`
 
@@ -1851,6 +1908,22 @@ The retained frame's containing block, shared by standing and floating modes.
 `packages/ui/src/design/patterns/DockPanel.tsx`
 
 Plugin sections join Details' flow; hidden native layers keep their existing boxes.
+
+### `FindBar`
+
+`packages/ui/src/design/patterns/FindBar.tsx`
+
+The find bar: a query, a count, the way between matches and the way out.
+
+It sits in the flow under whatever heads the thing being searched, never
+floating over it, because a floating bar covers the very text it just found.
+Enter walks forward, ⇧Enter back and Escape closes — the three keys every
+find bar has taught people — so the pattern answers them and the screen only
+says what each one does to its own content. The browser pane and a
+conversation wear the same bar; what they look for is theirs.
+
+The count reads `n/total`, "No results" for a query nothing matches, and
+nothing at all before there is a query. It is a polite live region.
 
 ### `FixedShell`
 
@@ -2092,6 +2165,12 @@ Its compact cells use the shared switcher appearance.
 A quiet account row closes the column beneath a full-width hairline.
 An optional notice above it uses the column's shared inset.
 
+### `LeftColumnSectionHead`
+
+`packages/ui/src/design/patterns/LeftColumn.tsx`
+
+Navigation sections share their label line whether or not it carries tools.
+
 ### `LeftColumnExplorerHead`
 
 `packages/ui/src/design/patterns/LeftColumn.tsx`
@@ -2148,6 +2227,12 @@ Page scroll owners end above the measured floating result stack.
 
 Each visited page owns one scroll element for the current project.
 
+### `issueSummary`
+
+`packages/ui/src/design/patterns/Menu.tsx`
+
+A complete short explanation for a record. Longer diagnostics stay available on the issue mark.
+
 ### `IssueMark`
 
 `packages/ui/src/design/patterns/Menu.tsx`
@@ -2203,7 +2288,7 @@ remove the body's inset. `reading` is an inset document or facts column.
 
 `packages/ui/src/design/patterns/ModalDialog.tsx`
 
-One same-height footer band, with an optional quiet link at the left and actions at the right.
+One footer band, with an optional quiet link at the left and actions that wrap within the dialog at the right.
 
 ### `modalSurfaceClass`
 
@@ -2228,9 +2313,12 @@ shows one, so the column never grows a stack; the pager says how many.
 A message about the conversation it sits over, fastened to the top of that
 conversation's composer — the control it is about. A calm bar the
 composer's own width: the tone is in the tile, the words wrap, and the
-action sits at the right as a small button, moving below the copy in a
-narrow container. An optional secondary action keeps the primary choice
-prominent while retaining a distinct alternative in the same action group.
+action sits at the right as a small button, moving below the copy, still at
+the right, rather than leave the words narrower than a readable line — the
+strip's rule. Wrapped copy follows the strip's rule too (rule C): the tile
+and the action stay centred on it, the dismiss keeps the top inset. An
+optional secondary action keeps the primary choice prominent while
+retaining a distinct alternative in the same action group.
 
 ### `DecisionNotice`
 
@@ -2272,7 +2360,15 @@ it, and two or more join: no gap, only the outer corners round.
 
 `packages/ui/src/design/patterns/Notices.tsx`
 
-One slim line above a pane, one message at a time.
+A slim bar above a pane, one message at a time. It is one line while the
+message fits and as many as the message needs when it does not: a sentence
+wraps, never ends in an ellipsis. Wrapped (`data-wrapped`), the tile and the
+inline action stay centred on the copy, and the pager and dismiss keep the
+top inset, where a wrapped `Banner` puts its dismiss — the rule
+`ComposerNotice` follows too. The link never sits beside words left
+narrower than a readable line: when the room beside it is less, which a
+long link and a pager shrink as much as a narrow pane does, it moves onto
+its own line under the message, starting where the message starts.
 
 ### `InboxList`
 
@@ -2290,12 +2386,35 @@ last time; actions name their destination.
 The bell and the inbox behind it. The bell carries the unread count in its
 own tint; the wide menu keeps complete message facts and their actions.
 
+### `FAILURE_TOAST_MS`
+
+`packages/ui/src/design/patterns/Notices.tsx`
+
+How long a failure toast stays up before it leaves on its own. Long enough
+to be read after a glance away, short enough that it is never still there
+an hour later on another page; the inbox keeps what it said.
+
+### `ACTION_TOAST_MS`
+
+`packages/ui/src/design/patterns/Notices.tsx`
+
+How long a result toast that offers something — **Undo**, **Open** — stays
+when it names no deadline of its own. Sonner's four seconds were gone
+before a person looked up from the row they archived, so an Archive
+looked like it did nothing and its Undo was never seen. It also gets a ×.
+
 ### `showToast`
 
 `packages/ui/src/design/patterns/Notices.tsx`
 
 A result, said as a toast: the same message shape, through the registry's
 Sonner so every toast in the app looks the same.
+
+`persist` marks a failure: it gets a × and stays for `FAILURE_TOAST_MS`;
+with `stay` too it waits for an answer and stays until closed. A result
+with an action and no `expiresAt` stays for `ACTION_TOAST_MS`.
+Whoever raises one also keeps it in the inbox (`store.keep`), so a failure
+that left unread is still there to read.
 
 ### `showProgress`
 
@@ -2347,6 +2466,8 @@ Content blocks share a page's stack; fact cards and captions use the smaller nam
 `packages/ui/src/design/patterns/Page.tsx`
 
 A detail's reading body and its fact column (`--hd-page-aside`) become one column below the large breakpoint.
+`stuck` is for an aside the reader navigates by — a file list beside a long diff: it stays in view while the
+body scrolls (taller than the scrolling box under the bar, it scrolls on its own), and when the columns fold it leads rather than trails.
 
 ### `PageControls`
 
@@ -2530,7 +2651,9 @@ A pull request's state in a word, toned as the judgement it is: merged is good n
 
 `packages/ui/src/design/patterns/SelectionAction.tsx`
 
-A selection keeps focus while its one action floats above the selected text.
+A selection keeps focus while its actions float above the selected text:
+ask about it in the conversation and, on a change, write a note on it that
+waits with the others until they are sent to the agent.
 
 ### `Dot`
 
@@ -2929,6 +3052,14 @@ last), and destructive removal. A move that cannot happen — the first row
 moving up — is drawn and refused rather than missing, so the menu keeps its
 shape from row to row.
 
+### `ROW_STATE_TITLE`
+
+`packages/ui/src/design/patterns/SidebarMenuState.tsx`
+
+What each sidebar state mark means, said on hover. The marks are a dot, a
+spinner or a red dot with no word beside them, so the hover is the only
+place a newcomer learns the colours; a state the person acts on says what to do.
+
 ### `SidebarMenuState`
 
 `packages/ui/src/design/patterns/SidebarMenuState.tsx`
@@ -3031,6 +3162,10 @@ Prose and a missing-fact note stand on the card's row edge; a note takes second-
 
 A card's buttons, on the card's row edge: "Review update…". Never a bare `Button` in a card.
 
+A strip of tabs takes the last line of its own. Beside a filter it would
+squeeze the field to a glyph in a 248px card (the trajectory's All, Timed,
+Events); on its own line the filter keeps the first line with its button.
+
 ### `TopBarToolButton`
 
 `packages/ui/src/design/patterns/TopBar.tsx`
@@ -3050,12 +3185,19 @@ A row with nothing to read — no usage reported, a sign-in needed — passes
 and the reset's columns, so it starts where the bars do in the rows above
 rather than straight after its name, and the name column stays one width.
 
+### `WorkToolTabBar`
+
+`packages/ui/src/design/patterns/WorkToolTabBar.tsx`
+
+The fixed tool pane's primary tabs. The terminal shells, browser pages and
+other tool-specific choices stay in a second row owned by the active tool.
+
 ### `LeadContract`
 
 `packages/ui/src/design/patterns/lead-contract.tsx`
 
-A decision's details are ordinary assistant prose; its controls live in the dock.
-Explicit navigation scrolls these details and focuses the dock. An absent plan
+A decision's evidence uses the shared assistant transcript. An active result keeps its controls beside it.
+Explicit navigation scrolls these details and focuses the decision. An absent plan
 offers only a needed-decision sentence, with no action that cannot reach it.
 
 ## Known drift
@@ -3092,7 +3234,7 @@ list only goes down, except when the audit learns to see something it was blind 
 | `arbitraryUtility` | 0 | Will not follow a foundation, a type scale or a density change — and the CSS rules cannot see them. |
 | `retiredComponent` | 4 | The app frame retires these components: the shell draws the top bar, the panel frame and the page, and a screen that still renders one is a page outside the frame. |
 | `pageMeasureInScreen` | 16 | A screen that names the column or page width or its gutter decides its own page, which is how four left edges came to sit on one Findings page. |
-| `screenLayout` | 1997 | Layout belongs to the frame, the page template and the blocks; a screen that positions its own content is assembling a page the system cannot reach. |
+| `screenLayout` | 1981 | Layout belongs to the frame, the page template and the blocks; a screen that positions its own content is assembling a page the system cannot reach. |
 
 ## Screens against the standard
 
@@ -3125,14 +3267,14 @@ before anyone edits the source.
 | `conversation-file` | 9 | 3 | 1 |
 | `conversation-terminal` | 9 | 3 | 0 |
 | `conversation-tasks` | 9 | 3 | 0 |
-| `changes-review` | 5 | 1 | 0 |
+| `changes-review` | 9 | 1 | 0 |
 | `conversation-update` | 8 | 3 | 0 |
 | `conversation-disconnected` | 8 | 3 | 0 |
 | `conversation-status-tasks` | 8 | 3 | 0 |
 | `team-reconnecting` | 15 | 1 | 0 |
 | `plugin-unavailable` | 9 | 3 | 0 |
 | `width-1100` | 9 | 3 | 0 |
-| `width-720` | 11 | 2 | 0 |
+| `width-720` | 12 | 2 | 0 |
 | `team-overview` | 15 | 1 | 0 |
 | `team-run` | 16 | 1 | 0 |
 | `team-run-flow` | 11 | 7 | 0 |
@@ -3199,4 +3341,4 @@ before anyone edits the source.
 | `menu-suggestions` | 8 | 3 | 0 |
 | `menu-inbox` | 8 | 3 | 0 |
 | `menu-palette` | 8 | 3 | 0 |
-| **total** | 704 | 162 | 10 |
+| **total** | 709 | 162 | 10 |

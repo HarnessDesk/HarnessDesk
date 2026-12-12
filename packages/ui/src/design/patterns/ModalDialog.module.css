@@ -113,7 +113,9 @@
 .footerActions {
   display: flex;
   flex: none;
+  max-width: 100%;
   flex-direction: row-reverse;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--hd-space-2);
   margin-left: auto;

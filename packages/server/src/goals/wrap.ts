@@ -10,7 +10,7 @@ import { Serial } from './assignments.js'
 
 export interface WrapInput {
   goal: Goal
-  cards: readonly { id: number; state: string; title?: string; seat?: string }[]
+  cards: readonly { id: number; state: string; title?: string; seat?: string; notKept?: true }[]
   dependencies: readonly { id: string; state: string }[]
   busy: boolean
   flow: boolean
@@ -91,7 +91,8 @@ export function previewWrap(input: WrapInput, choices: WrapChoices): WrapPreview
       summary: choices.summary.trim(),
       cards: choices.cards.map(({ id, resolution, reason }) => {
         const card = input.cards.find((one) => one.id === id)!
-        return { id, resolution, reason, ...(card.title !== undefined ? { title: card.title } : {}), ...(card.seat !== undefined ? { seat: card.seat } : {}) }
+        return { id, resolution, reason, ...(card.title !== undefined ? { title: card.title } : {}), ...(card.seat !== undefined ? { seat: card.seat } : {}),
+          ...(resolution === 'dropped' && card.notKept ? { notKept: true as const } : {}) }
       }),
       seats: input.seats,
       members: input.members,

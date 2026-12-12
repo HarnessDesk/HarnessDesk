@@ -19,6 +19,9 @@ The first-run offer composes `InlineParts`, meta `Text` and small outline
 second line or explanatory paragraph. The group wraps with the system's chip
 gap when needed. The preview specimen is `packages/ui/src/preview/first-run.tsx`, exercised
 through `preview.html` by `e2e/ui-system/first-run.spec.ts` in both themes.
+On a desk that has not finished a turn yet the offers are rows of the
+first-run welcome instead (First-run composition), each with the runtime's
+face and one small Add button.
 
 ## The typographic scale
 
@@ -29,10 +32,23 @@ re-vendored by [`script/vendor-fonts.mjs`](../script/vendor-fonts.mjs). One
 variable file per unicode range covers weights 400–600, so a weight change costs
 nothing in network requests.
 
-Every size in this document is drawn against Geist's metrics, so a row set in
-it occupies the space the layout was drawn for. Substituting a face that sets
-narrower or shorter makes the same nominal size arrive visibly smaller, and the
-whole scale reads denser than it was designed to.
+The activity rail and the work-tool tab strip use `--hd-font-activity`, the
+platform UI face with the same language fallbacks. An activity section heading
+uses secondary ink at 13px and weight 500. Its main reading, such as a folder
+name or the current plan step, uses 14px regular type on a 20px line. Sheet uses one inset divider between groups. Cards gives each
+group a border and follows the chosen corner radius. This keeps the reading prominent even in
+a narrow floating rail.
+
+Settings › Appearance › Typography extends the system face to the whole
+interface. Body text uses the regular 14px step. Headings and labels keep
+their roles, and the code editor uses its own font preference.
+
+Settings › Appearance › Text size makes the whole window larger or smaller
+(80% to 150%), and ⌘=, ⌘− and ⌘0 step it. It is a zoom of the window, not a
+larger type scale: the four sizes, the row heights and the composer's fold
+widths are measured in the same pixels, so they grow together and a word never
+outgrows its row. A focused page in the browser pane keeps its own zoom on the
+same keys. `lib/text-size.ts` holds the steps.
 
 `--hd-font-code` is `ui-monospace` first, then the platform's monospace. It
 never prefers a downloaded face: code should look the same on every machine,
@@ -193,9 +209,16 @@ including padding and borders, so a spacing change keeps the last message clear.
 The observer follows the mounted dock, releasing a detached element and measuring
 its replacement when returning to a conversation.
 
-An approval's outer edge uses the dialog tier in an overlay and the card
-tier when docked beside a composer. Its warning mark hangs before the text
-column; title and body keep that same column in both placements.
+Lead, session and Team decisions share `DecisionCard`. Put the facts that
+change the answer directly above the choices. A plan shows its goal and spending
+limit, a command shows its requester, command and folder, and a result shows
+the checks that ran. Explain a disabled choice beside the action. Optional
+publication actions can expand after the main choices.
+
+`DecisionCardContent` also supplies the reading order inside a pane-local approval
+dialog. Its outer edge uses the dialog inset in an overlay and the card inset
+when docked. A leading mark occupies its own gutter. Title, evidence and
+actions share a text edge, and long action labels wrap within the card.
 
 A prose inspector chooses `PanelFrame inset="reading"`: its tool bar and body
 share one `PaneColumn` gutter, rather than adding dense body padding before it.
@@ -549,6 +572,10 @@ design system usually gives it.
 output: Markdown code spans and blocks, diffs, the terminal, log lines, tokens
 counted in a monospace column.
 
+A background task’s running and finished output use the same `CodeBlock`
+plate. Log snapshots refresh its text without adding a second surface or
+changing the task’s state.
+
 It is **not** for names that merely came from a machine. A branch, a folder, a
 file in a list of files is a name, and names are set in the interface's own font.
 A menu that mixes the two faces reads as two menus.
@@ -595,14 +622,24 @@ mode, permissions, work-in, and sort/show menus. Agent and account lists show
 each entry's mark or avatar. A group label never gets an icon. A menu has no
 duplicate labels at one level.
 
+In a project or session menu, the trigger supplies the object: **New session**
+and **Open terminal** act on that project. Name the object when it distinguishes
+actions (**Copy title**, **Copy path**). The trailing column carries the current
+value, shortcut or selection mark on the label line, even above a wrapped hint.
+Rows without metadata give the space back to the label.
+
 The top bar's **More** button appears only when its current page, view or folded
 controls provide at least one row. A page with no applicable action has no
 button to open an empty menu. The shell derives this from the current slots, so
 navigating to a page with actions restores the button.
 
 Second lines still have to earn their height under [The second line](#the-second-line):
-in Permissions, only **Full access** and **Never ask** keep the
-risky-choice explanation visible; other choice descriptions go in `title`.
+in Permissions, a choice marked high risk (**Full access**, **Never ask**,
+**Bypass permissions**) keeps its explanation visible, and so does every level
+of a mode-shaped list (one the adapter splits into Permissions and Collaboration
+mode) whose levels each carry a distinct sentence, because names such as **Auto**
+and **Accept edits** do not say what they let the agent do. Other choice
+descriptions go in `title`.
 An identical sentence belongs once in a `MenuNote`. A menu holds rows, not
 panels: the model's update advisory is one **Update <agent> to <version>** row,
 with the install command in its title or a copy action, rather than prose and
@@ -715,11 +752,15 @@ field: one row two lines tall and two rows one, which reads as a rendering fault
 rather than a distinction. A fact that half the rows lack is not a column; it is
 a ragged edge, and it belongs on hover until every row can fill it.
 
-These two requirements are captured by one predicate, `describesEveryChoice` in
-`packages/ui/src/lib/options.ts`: a select shows its descriptions when every
-choice has one **and** no two are the same. It is judged on the runtime's
-complete list, not on what a filter box is showing, so typing three letters
-cannot change how the remaining rows look.
+**The composer's menus carry no second line at all.** Model, effort, mode,
+permissions, More, the agent menu and the worktree row are lists of names, the
+way a model picker on a phone is: what a choice means, what a switch does, which
+build the list came from and what a hand-off starts all ride on the row's or the
+submenu's `title`. A runtime that describes every choice well still gets one
+line per row, because the person opening the menu already knows what they came
+to pick, and a menu that explains itself on every row has explained nothing. The
+lines that stay are not explanations: a refusal (the reason a row is greyed),
+"Nothing matches" in a filter, and a model the agent can no longer serve.
 
 ### An earned line has to arrive whole
 
@@ -727,7 +768,9 @@ A line that passes the test still fails if it cannot be read. Two of them were
 set to `white-space: nowrap` with an ellipsis inside a fixed-width surface, so
 the sentence was cut every time: the account menu's *"Local only — nothing syncs
 betwe…"* and an agent card's tagline. A consequence delivered as an ellipsis is
-not delivered — it costs the height and pays nothing back.
+not delivered — it costs the height and pays nothing back. The notice strip
+above a pane was a third: a broken agent's message was cut before the
+instruction that said what to do. The strip now wraps.
 
 So the ellipsis is a fork in the road, not a layout detail, and it has three
 ways out rather than two:
@@ -802,15 +845,24 @@ Two of this app's row vocabularies are involved:
   shape by hand: a `title` on the `<button>`, and an `optionHint` element under
   the label only when one is earned.
 
+### The pass of 2026-11-25
+
+Every composer menu, in every runtime, became names only. Choice descriptions,
+switch descriptions, preset descriptions, the note over the model list, the
+build line at its foot, the route consequence and endpoint, the agent row's
+attachments, the hand-off sentence and the armed worktree's origin all went to
+hover. "Manage models…" moved down beside "Refresh models", so the foot of the
+model menu is its upkeep and the top is the models.
+
 ### The pass of 2026-08-29
 
 Fifteen visible lines went to hover, one became a chip, one became a count, and
 one group of three collapsed to a single note. Nothing was deleted — every
 sentence remains either as an earned visible hint or on the row's `title`.
 
-The last five rows below were not edited one at a time. They are what the rule
-does once it is written down as a predicate (`describesEveryChoice`) that the
-renderer applies to every select, in every runtime, on its own.
+The last five rows below were not edited one at a time. They were what the rule
+did once it was written down as a predicate that the renderer applied to every
+select; the pass of 2026-11-25 below retired that predicate.
 
 | Row | Was | Now |
 | --- | --- | --- |
@@ -820,8 +872,9 @@ renderer applies to every select, in every runtime, on its own.
 | History | hint | hover — a destination |
 | Refresh models | hint | hover — the label is the sentence |
 | Attach images… | hint | hover — a shortcut, not a consequence |
-| Reply here with X | hint | hover — the check mark already says it |
-| Hand off to X… (×N) | N identical hints | one `MenuNote` over the group |
+| This chat: X (was Reply here with X) | hint | hover — the check mark already says it |
+| Bring this chat’s work to X… (×N, was Continue in a new chat with) | N identical hints | one `MenuNote` over the group |
+| Add (×N, Installed on this Mac) | what Add changes, nowhere | a draft: one `MenuNote` over the group, nothing installed. A conversation: no Add rows — the installed agents sit under their own `MenuLabel` inside **Start fresh with** and **Bring this chat’s work to**, and choosing one adds it on the way (hover says so) |
 | Agent taglines (Start with) | hint on the one agent that had one | hover — a line only some rows have is a ragged edge, not a column |
 | Runtime tagline (Settings › Runtimes card) | truncated line | hover — a definition of a runtime you already installed; still shown in full in Add a runtime, first run and sign-in |
 | HarnessDesk, in the account menu | truncated line | a **Local** chip — earned, but a word, not a sentence; the clause is on `title` and on Settings › Account |
@@ -844,6 +897,7 @@ What stayed, and why:
 | Copy path · route endpoints · branch ages | Data, not prose. |
 | Move down (at the end) | Drops the project back into automatic order. |
 | Model descriptions (Codex) | The labels are codenames, and the six sentences are six. |
+| Manual note under the permission modes (Claude Code) | A consequence the label cannot carry: *Manual* reads as "asks for everything", and read-only commands still run without asking. One `MenuNote` for the group, from the adapter. |
 | Ask the agent to revert / cherry-pick | Drafts a message; does not do the thing. |
 | Open links in Browser pane · Persist sessions | Each says what the *off* state does. |
 | Clear browsing data | Names its blast radius: this pane, not your browser. |
@@ -1014,10 +1068,13 @@ file, ceiling, skills, servers and brief.
 **A rail's facts can be icon rows.** `SummaryList keys="icon"` draws each key
 as its `SummaryItem icon` in a 16px column, the name kept for a screen reader
 and on hover, so a rail reads as a column of values: the session rail's agent,
-ceiling, folder, branch and context, and a Team's Run. A value that cannot be
-read without its name says what it is missing ("Time not recorded", not "Not
-recorded"), and a fact that needs its name at all ("Requested ceiling", "No
-progress") stays in a keyed list — the Run's record details keep their keys.
+ceiling, folder and branch, and a Team's Run. A fact the card's head already
+says (a conversation's context fill, a Run's state) is no row, and a fact
+nothing measured (a Run's elapsed time, its seat cost) is no row either —
+never a guess and never "Not recorded" in a value column; a Run's timeline
+still says "Time not recorded" for a step it did not time. A fact that needs
+its name at all ("Requested ceiling", "No progress") stays in a keyed list —
+the Run's record details keep their keys.
 
 **A page earns the rail by registering one.** A destination page has no work
 subject, so the shell draws a rail column for it only when the page registers
@@ -1114,6 +1171,13 @@ parameter show either.
 
 A rail section head puts its chevron after the label, in fact ink. Open has no
 fill; only hover fills the head.
+The hover plate of a rail head, a card's own fold ("Details") and a small
+list row in a card (`ListRows surface="panel"`) spans the whole row and
+stands 4px inside the card's border, so the words keep 8px of air on both
+sides and stay on the 12px row edge: lighting a row never moves it, never
+paints the card's edge, and is never shorter than the row. A trailing icon
+button there (`edge="end"`, `triggerEdge="end"`) pulls its glyph onto the
+same edge as the words, so the plate's air is even at both ends.
 
 ## The rules
 
@@ -1433,6 +1497,33 @@ tile. Other tones colour the tile only. Success uses `--hd-success-dim` and
 or moving something to the Trash. A default state or a limit working as
 designed stays neutral. Empty content draws no shell.
 
+The strip above a pane (`NoticeStrip`) is the slim member of the family: a
+20px tile, one message, an inline link for its action, then the pager and the
+dismiss pushed to the far edge. It stays one line while the message fits, and
+the message takes the width it needs before the row gives any away. A longer
+message wraps onto as many lines as it needs and is never cut with an ellipsis.
+Wrapped (`data-wrapped`), it follows the table: the tile and the link stay
+centred on the copy, and the pager and the dismiss keep the strip's top inset,
+together, because they are the strip's own controls rather than the message's.
+Over a composer, the strip keeps the same layout in the stack's rounded shape,
+and the composer notice beside it (`ComposerNotice`) follows the same rule:
+wrapped, its tile and buttons centre on the copy and its dismiss keeps the top
+inset, so two bars in one stack never disagree.
+
+An action never sits beside a message narrower than a readable line. Both bar
+notices hold the tile, the words and the action in one wrapping row
+(`notice-message`), and the words are offered 256px beside the action
+(`calc(var(--hd-space-16) * 4)`, about forty characters at 13px). Where the
+room beside the action is less, the action takes the line under the words: a
+strip's link starting where the words start, because a link reads on from the
+sentence; a composer notice's buttons at the right. The room decides, not the
+notice's width, because a long action and a strip's pager take that room as
+surely as a narrow pane does: a long message with a link and a pager folds in
+a 414px pane, while a short one keeps its link beside it at the same width.
+The tile hangs in the row's start padding, so it stays centred on the words,
+and a notice whose action has folded counts as wrapped: its dismiss and pager
+go to the top inset.
+
 ## Adding to the app
 
 When adding a control, row or surface to HarnessDesk:
@@ -1460,8 +1551,11 @@ When adding a control, row or surface to HarnessDesk:
   and dismiss share one vertical centre. When copy wraps, the tile stays centred
   on the whole text block, actions sit beside it, and the dismiss follows the
   card's top inset. Three or more actions, or a container below about 400px,
-  move the actions below the copy, at the right. This is rule C, replacing
-  the first-line rule from #1222. Measure text by its cap-height glyph box;
+  move the actions below the copy, at the right; a bar notice moves its action
+  below whenever the room beside it would leave the words under 256px, a
+  strip's inline link at the words' edge. This is rule C, for the card, the
+  strip and the composer notice alike, replacing the first-line rule from #1222.
+  Measure text by its cap-height glyph box;
   the font's ascent/descent asymmetry is a separate correction.
   Trailing notice buttons use `edge="end"` so the glyph lands on the surface edge.
   Above a composer that edge is the toolbar's trailing inset, shared with Send.
@@ -2304,7 +2398,7 @@ The search palette is a window-level surface, fixed at the top centre so its
 position does not change when results arrive or the query changes. Its content
 uses one 24px inset: query text, group labels and result icons share a left
 edge. The search field is borderless inside the header. Type tabs are **All**,
-**Sessions**, **Teams**, **Agents** and **Commands**; **Include tool output**
+**Sessions**, **Projects**, **Teams**, **Agents** and **Commands**; **Include tool output**
 remains a separate filter. With an empty query, **Recents** comes before
 **Actions**. A session result leads with its title in primary ink and puts its
 agent and project at the right edge in secondary ink. The footer shows the
@@ -2346,10 +2440,23 @@ what was typed.
 The empty pane has one heading and one line of task guidance. Installed
 agents follow in a compact, vertically centred row of names and small
 secondary Add buttons beside **Installed on this Mac**. Neither the pane nor
-the sidebar explains other clients' history. The sidebar has no global empty-state text. Projects retains its heading and
+the sidebar explains other clients' history.
+
+Until the desk has finished a turn, a new draft's empty pane is the
+**welcome** instead (`FirstRunWelcome`): a page-role title, one prose line
+of pitch, then `ConversationEmptySection` blocks — a `Rows` list at the copy
+measure with one `Row` per runtime (face, readiness `Chip` beside the name,
+one small secondary control: Sign in, Use or Add), the folder as a meta line
+with a **Change** link or one outline **Choose folder…** button, and three
+small secondary example buttons under a meta label. Only the draft's runtime
+earns a second line (**Runs your tasks.**, naming any runtime out of quota),
+as do a broken runtime's error and an offer's **Installed on this Mac.** While
+nothing can run, the folder and examples give way to one meta line naming the
+moves (**Sign in to Alpha, or add Beta, and the desk is ready.**), and Add
+reads **Add and use**. The sidebar has no global empty-state text. Projects retains its heading and
 controls with zero or more projects; a project earns its own empty row. Draft Details shows facts: **Not chosen** or the folder name
-with a full-path title, **No usage yet**, a known branch, and a plan only when
-one exists. Unknown permission and branch prose earns no row in a draft.
+with a full-path title, a known branch, and a plan only when one exists; no
+context row stands there before usage is known. Unknown permission and branch prose earns no row in a draft.
 
 ## Composer selected values
 
@@ -2366,7 +2473,8 @@ Selected model and effort labels take their natural width while space remains.
 The Mode fact never leaves a lone initial on screen: a new-session composer uses
 the mode mark with the value available to assistive technology, or hides it at
 the tightest width; a conversation composer keeps the whole value in a
-content-sized track while it fits. Usage shows only its ring; its accessible
+content-sized track while it fits, then the mark with the value available to
+assistive technology — never nothing, since it describes turns already sent. Usage shows only its ring; its accessible
 name and title say Usage. The `Composer fit:` frame contracts check the
 selected values, folder name, ring and fold order at wide, narrow and folded
 widths in both themes.
@@ -2583,3 +2691,8 @@ is a small linked From line on the goal. Settings Triggers has independent
 Checks failed and Review comment switches under Follow my pull requests, on by
 default. Open a goal when lists only project Lead targets using their preview
 summary; a row opens the returned project trigger file. It cannot edit or arm.
+
+
+## Local server links in a conversation
+
+A transcript's localhost or loopback URL uses the existing link presentation and opens that conversation's Browser pane on an ordinary click. There is no extra row or control: the destination is the design call. The frame-wall conversation's `frame-local-server` specimen exercises the link and pane in both themes.

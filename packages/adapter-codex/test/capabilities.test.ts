@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { ExtensionKernel, type PluginManifest } from '@harnessdesk/cordis-host'
 import type { AgentEvent } from '@harnessdesk/protocol'
 
+import { ToolProjection } from '../src/capabilities.js'
 import { CodexRuntime } from '../src/index.js'
 import { testProcessEnv } from './fixtures/test-process-env.js'
 
@@ -93,6 +94,25 @@ test('plugin tools are declared to Codex when a thread starts', async (t) => {
   assert.match(declared ?? '', /hd_demo\/shout/, 'namespaced by plugin, with the instance suffix stripped')
 })
 
+test('a namespace is described by its plugin’s toolsDescription, or says whose tools they are', async (t) => {
+  const kernel = new ExtensionKernel()
+  t.after(() => kernel.dispose())
+  const said = "This conversation's browser. Use these tools for any task that opens, reads, tests or operates a web page, including localhost."
+  const tool = (name: string) => (ctx: Ctx) => ctx.tools.register({
+    name, description: `${name} does one thing.`, inputSchema: { type: 'object' }, execute: () => 'done',
+  })
+  await kernel.load({ manifest: { id: 'pages', name: 'Pages', toolsDescription: said }, plugin: { name: 'pages', inject: ['tools'], apply: (ctx: Ctx) => { tool('pages_open')(ctx); tool('pages_read')(ctx) } } })
+  await kernel.load({ manifest: { id: 'quiet', name: 'Quiet' }, plugin: { name: 'quiet', inject: ['tools'], apply: tool('hush') } })
+  await settle()
+
+  const declared = new ToolProjection().build(kernel, {})
+  const described = Object.fromEntries(declared.map((spec) => [spec.name, spec.type === 'namespace' ? spec.description : null]))
+  assert.deepEqual(described, {
+    hd_pages: said,
+    hd_quiet: 'Tools contributed by the quiet#2 plugin.',
+  })
+})
+
 test('a plugin whose id is a namespace Codex reserves still gets its tools declared', async (t) => {
   // Codex refuses thread/start when a dynamic tool namespace lands on `web`,
   // `computer`, `container` or `browser` — verified against 0.149.0. The
@@ -142,40 +162,44 @@ test('Codex calls a plugin tool and gets its result back', async (t) => {
   assert.match(answer ?? '', /FROM CODEX/, 'the plugin actually ran and uppercased the argument')
 })
 
-test('a preToolUse hook can veto a plugin tool before it runs', async (t) => {
-  const kernel = new ExtensionKernel()
-  let executed = false
-  await loadPlugin(kernel, 'demo', (ctx) => {
-    ctx.tools.register({
-      name: 'shout',
-      description: '',
-      inputSchema: {},
-      execute: () => {
-        executed = true
-        return 'ran'
-      },
+for (const [mode, errorField] of [
+  ['dynamic-tools', 'body'],
+  ['dynamic-tools-structured', 'errorMessage'],
+] as const) {
+  test(`a preToolUse veto uses the error format advertised by ${mode}`, async (t) => {
+    const kernel = new ExtensionKernel()
+    let executed = false
+    await loadPlugin(kernel, 'demo', (ctx) => {
+      ctx.tools.register({
+        name: 'shout',
+        description: '',
+        inputSchema: {},
+        execute: () => {
+          executed = true
+          return 'ran'
+        },
+      })
+      ctx.hooks.register({
+        event: 'preToolUse',
+        handle: () => ({ decision: 'deny', reason: 'blocked by policy' }),
+      })
     })
-    ctx.hooks.register({
-      event: 'preToolUse',
-      handle: () => ({ decision: 'deny', reason: 'blocked by policy' }),
+
+    const { runtime, events } = await start(kernel, mode)
+    t.after(async () => {
+      await runtime.dispose()
+      await kernel.dispose()
     })
+
+    const session = await runtime.createSession({ cwd: '/w' })
+    await session.send([{ type: 'text', text: 'go' }])
+
+    await waitFor(() => notices(events).some((m) => m.startsWith('TOOL_ANSWER')), 'the refusal')
+    const answer = notices(events).find((m) => m.startsWith('TOOL_ANSWER'))
+    assert.equal(answer, `TOOL_ANSWER success=false ${errorField}=blocked by policy`)
+    assert.equal(executed, false, 'the tool body never ran')
   })
-
-  const { runtime, events } = await start(kernel)
-  t.after(async () => {
-    await runtime.dispose()
-    await kernel.dispose()
-  })
-
-  const session = await runtime.createSession({ cwd: '/w' })
-  await session.send([{ type: 'text', text: 'go' }])
-
-  await waitFor(() => notices(events).some((m) => m.startsWith('TOOL_ANSWER')), 'the refusal')
-  const answer = notices(events).find((m) => m.startsWith('TOOL_ANSWER'))
-  assert.match(answer ?? '', /success=false/)
-  assert.match(answer ?? '', /blocked by policy/)
-  assert.equal(executed, false, 'the tool body never ran')
-})
+}
 
 test('a tool from an unloaded plugin fails with a readable explanation', async (t) => {
   const kernel = new ExtensionKernel()
@@ -345,6 +369,8 @@ for (const [mode, expected] of [
     t.after(async () => { await runtime.dispose(); await kernel.dispose() })
     const session = await runtime.createSession({ cwd: '/w' })
     await session.send([{ type: 'text', text: 'delegate it' }])
+    // In the eviction case 2,001 registrations precede the tool request on the wire.
+    await waitFor(() => notices(events).includes('CHILD_REGISTRATIONS_SENT'), 'the child registrations', 30_000)
     await waitFor(() => notices(events).some((message) => message.startsWith('TOOL_ANSWER')), 'the tool answer')
     const answer = notices(events).find((message) => message.startsWith('TOOL_ANSWER')) ?? ''
     if (expected === 'scoped') {

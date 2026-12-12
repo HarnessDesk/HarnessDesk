@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { promisify } from 'node:util'
 
@@ -17,6 +17,7 @@ import {
   parseWorktreeList,
   putBack,
   repositoryOf,
+  restore,
   samePath,
   shellCheckoutIdentity,
   slugify,
@@ -51,6 +52,18 @@ const fixture = async (t: { after(fn: () => Promise<void>): void }): Promise<Fix
   await git(repo, 'commit', '-q', '-m', 'init')
   return { repo, stateDir, worktrees: new Worktrees(stateDir) }
 }
+
+test('restores a missing checkout through a saved alias of its managed parent', async t => {
+  const { repo, stateDir, worktrees } = await fixture(t)
+  const tree = await worktrees.create(repo, { name: 'alias-return' })
+  assert.ok(tree.branch)
+  await worktrees.remove(tree.path)
+  const alias = join(dirname(stateDir), 'saved-parent')
+  await symlink(dirname(tree.path), alias, 'junction')
+  await restore(repo, join(alias, basename(tree.path)), tree.branch, stateDir)
+  assert.equal((await git(tree.path, 'branch', '--show-current')).trim(), tree.branch)
+  await assert.rejects(restore(repo, join(dirname(stateDir), 'outside'), tree.branch, stateDir), /not a managed worktree/)
+})
 
 test('a predicted isolated lane path matches flow checkout creation from a repository subfolder', async (t) => {
   const { repo, stateDir, worktrees } = await fixture(t)
@@ -286,6 +299,17 @@ test('a branch left behind by a removed worktree still counts as taken', async (
   await git(repo, 'branch', 'harnessdesk/left-behind')
   const wt = await worktrees.create(repo, { name: 'Left behind' })
   assert.equal(wt.branch, 'harnessdesk/left-behind-2', 'the bare branch was stepped around, not tripped over')
+})
+
+test('a folder left in the worktree home also counts as taken', async (t) => {
+  // `worktree add` refuses a path that already exists, even with no branch
+  // or worktree entry behind it.
+  const { repo, stateDir, worktrees } = await fixture(t)
+  const home = await worktreeHome(repo, stateDir)
+  await mkdir(join(home, 'leftover'), { recursive: true })
+  const wt = await worktrees.create(repo, { name: 'Leftover' })
+  assert.equal(wt.branch, 'harnessdesk/leftover-2', 'the leftover folder was stepped around, not tripped over')
+  assert.equal(basename(wt.path), 'leftover-2')
 })
 
 test('removing a worktree with uncommitted work is refused, naming what would be lost', async (t) => {

@@ -41,14 +41,15 @@ export class CodexCatalog {
 
   constructor(private readonly server: CodexAppServer) {}
 
-  async load(cwd: string): Promise<Catalog> {
-    const [models, modes, profiles, requirements] = await Promise.all([
+  async load(cwd: string, config?: Promise<CodexProtocol.v2.Config>): Promise<Catalog> {
+    const [models, modes, profiles, requirements, effective] = await Promise.all([
       this.models(),
       this.modes(),
       this.profiles(cwd),
       this.requirements(),
+      config ?? this.server.request('config/read', { cwd }).then(response => response.config),
     ])
-    return { models, modes, profiles, requirements, warning: this.#warning }
+    return { models, modes, profiles, requirements, apps: effective.apps, warning: this.#warning }
   }
 
   /**

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
-import { PathUnresolvableError, confine } from '../src/workspace.js'
+import { PathUnresolvableError, confine, readWorkspaceFolder } from '../src/workspace.js'
 import { Client, start, stop } from './fixtures/harness.js'
 
 /**
@@ -27,6 +27,22 @@ const scratch = async (t: TestContext): Promise<string> => {
 
 /** Whether this user is refused a folder with no mode, which root is not. */
 const cannotSearch = async (folder: string): Promise<boolean> => readdir(folder).then(() => false, () => true)
+
+test('an opened spelling belongs to the roots admitted for this request', async (t) => {
+  const dir = await scratch(t)
+  const root = join(dir, 'project')
+  const selected = join(dir, 'selected')
+  await mkdir(root)
+  await symlink(root, selected)
+  const folder = await readWorkspaceFolder(root)
+  const options = { openedAlias: () => ({ path: selected + '/.', folder }) }
+  await assert.rejects(confine(selected, [], options), /outside every open workspace/)
+  assert.equal(await confine(selected, [folder.path], options), selected)
+  const nested = join(selected, 'nested')
+  await mkdir(nested)
+  assert.equal(await confine(nested, [nested], options), nested)
+  await assert.rejects(confine(join(selected, 'sibling'), [nested], options), /outside every open workspace/)
+})
 
 test('a path that loops through links is neither admitted nor refused as outside, but raised as unresolvable', async (t) => {
   const dir = await scratch(t)

@@ -51,7 +51,7 @@ const fakeCtx = (overrides: Partial<{
       },
       redeem: async (token: string, root: string, source: string, vars: unknown) => {
         redeemCalls.push({ token, root, source, vars })
-        return { compiled: emptyCompiled, commands: [] }
+        return { compiled: emptyCompiled, commands: [], independent: [] }
       },
       retryCheck: () => undefined,
       retryTarget: (token: string) => (token === 'retry-tok' ? { run: 'flow-1', card: 3 } : null),

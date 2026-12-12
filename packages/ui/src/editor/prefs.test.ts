@@ -9,6 +9,11 @@ import {
 } from './prefs'
 
 describe('readEditorPrefs', () => {
+  it('validates the remembered Markdown view', () => {
+    expect(readEditorPrefs({}).markdownView).toBe('preview')
+    expect(readEditorPrefs({ markdownView: 'source' }).markdownView).toBe('source')
+    expect(readEditorPrefs({ markdownView: 'edit' }).markdownView).toBe('preview')
+  })
   it('keeps the optional minimap off for older preferences and validates its persisted choice', () => {
     expect(DEFAULT_EDITOR_PREFS.minimap).toBe(false)
     expect(readEditorPrefs({ wrap: true }).minimap).toBe(false)

@@ -4,6 +4,7 @@ import { stepName } from './flow-model'
 import { runReasonWords } from './run-reason'
 import { goalName } from './goals'
 import type { SeatRow, teamOverview } from './team-overview'
+import { reviewRound } from './team-run-facts'
 
 export interface TeamListInput {
  readonly team: TeamState
@@ -80,7 +81,7 @@ export const teamListRow = ({team,goal,execution,overview,total,stopping}: TeamL
  const round = overview.run
  const after = goal?.waitingOn?.length ? `After ${goal.waitingOn.map(one => one.sentence).join(' · ')}` : null
  const rawDetail = wrapped ? null : waiting?.summary ?? blocked?.reason ?? (overview.run?.needsYou ? overview.run.findingRun?.reason : null) ?? execution?.pendingReleaseNote ?? after ?? (execution?.reason ? runReasonWords(execution.reason, execution.document.flow.rules) : null) ?? (!settled && round?.round !== null && round?.round !== undefined
-  ? `Round ${round.round}${round.role ? ` · ${stepName(round.role)}` : ''} · ${workingSeats.length} of ${seats.length} seats working` : null)
+  ? `Round ${(execution ? reviewRound(execution, null, round.round)?.now : null) ?? round.round}${round.role ? ` · ${stepName(round.role)}` : ''} · ${workingSeats.length} of ${seats.length} seats working` : null)
  const detail = rawDetail
  // Usage refreshes and clock ticks do not unhide work. Identity, lifecycle and
  // observed attention do; these marks contain no transcript or command text.

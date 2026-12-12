@@ -6,6 +6,9 @@ import { Section } from '../ui/section'
 import { Card, CardContent } from '../ui/card'
 import { SummaryList, SummaryItem } from '../ui/key-value'
 import { Table } from '../ui/table'
+import { MiddleTruncate } from '../ui/key-value'
+import { DisclosureChevron } from '../ui/disclosure-chevron'
+import { Progress } from '../ui/progress'
 import { Stat, StatRow } from '../ui/stat'
 import styles from './DashboardBands.module.css'
 
@@ -27,7 +30,7 @@ export const DashboardBands = ({ bands }: { readonly bands: readonly DashboardBa
 export const DashboardColumns = ({ primary, secondary }: { readonly primary: ReactNode; readonly secondary: ReactNode }) =>
   <div data-slot="dashboard-columns" className={styles.columns}><div>{primary}</div><div>{secondary}</div></div>
 /** Plan readings share a responsive card grid. */
-export const DashboardAccounts = ({ accounts }: { readonly accounts: readonly ReactNode[] }) => <div className={styles.accounts}>{accounts}</div>
+export const DashboardAccounts = ({ accounts, summary = false }: { readonly accounts: readonly ReactNode[]; readonly summary?: boolean }) => <div className={styles.accounts} data-summary={summary || undefined}>{accounts}</div>
 export const DashboardAccountHead = ({ mark, name, agent, states }: { readonly mark?: ReactNode; readonly name: ReactNode; readonly agent?: ReactNode; readonly states: ReactNode }) =>
   <CardContent><div data-slot="account-head" className={styles.accountHead}>{mark && <span data-slot="account-mark" className={styles.mark}>{mark}</span>}<Text role="subject" truncate>{name}</Text>{agent && <Text role="meta" truncate>{agent}</Text>}<span className={styles.states}><ChipLook.Provider value="quiet">{states}</ChipLook.Provider></span></div></CardContent>
 export const DashboardAccountBody = ({ children }: { readonly children: ReactNode }) => <CardContent><div className={styles.accountBody}>{children}</div></CardContent>
@@ -45,9 +48,24 @@ export const DashboardFact = ({ label, value }: { readonly label: ReactNode; rea
   <SummaryList><SummaryItem label={label}>{value}</SummaryItem></SummaryList>
 export const DashboardMoney = ({ children }: { readonly children: ReactNode }) => <CardContent><div className={styles.money}>{children}</div></CardContent>
 /** Tables carry their shared account/reading/action column geometry in the system. */
-export const DashboardTable = ({ kind, compact = false, children }: { readonly kind: 'plans' | 'ranked' | 'insight'; readonly compact?: boolean; readonly children: ReactNode }) =>
+export const DashboardTable = ({ kind, compact = false, children }: { readonly kind: 'plans' | 'ranked' | 'insight' | 'projects'; readonly compact?: boolean; readonly children: ReactNode }) =>
   <div data-slot={kind === 'plans' ? 'plans-table' : undefined} data-dashboard-table={kind} data-compact={compact || undefined} className={styles.table}>
-    <Table variant="framed" density={compact ? 'compact' : 'comfortable'}>{children}</Table>
+    <Table variant="framed" inset="row" density={compact ? 'compact' : 'comfortable'}>{children}</Table>
+  </div>
+/** Project names keep both ends. An ambiguous checkout earns a parent on a second line. */
+export const DashboardProjectName = ({ name, parent, path, open, controls, toggle }: {
+  name: string; parent?: string; path: string; open: boolean; controls?: string; toggle: () => void
+}) => <Button variant="ghost" size="content-min" bordered={false} className="w-full min-w-0 justify-start gap-(--hd-space-2) text-start"
+  title={path} aria-label={parent ? `${parent}/${name}` : name} aria-expanded={open} aria-controls={controls} onClick={toggle}>
+  <DisclosureChevron open={open} size="sm" />
+  <span className={styles.projectIdentity}><MiddleTruncate>{name}</MiddleTruncate>
+    {parent && <Text role="meta"><MiddleTruncate>{parent}</MiddleTruncate></Text>}
+  </span>
+</Button>
+export const DashboardProjectTokens = ({ tokens, peak, value }: { tokens: number | null; peak: number | null; value: string }) =>
+  <div className={styles.projectTokens}><Text role="value" numeric>{value}</Text>
+    {tokens !== null && peak !== null && peak > 0 && <Progress value={tokens} max={peak} size="xs" label={false}
+      aria-label="Tokens compared with the highest-usage project" aria-valuetext={`${Math.round(tokens / peak * 100)}%`} />}
   </div>
 export const DashboardPlanName = ({ name, meta }: { readonly name: ReactNode; readonly meta: ReactNode }) => <span className={styles.planName}><Text role="subject" truncate>{name}</Text><Text role="meta" truncate>{meta}</Text></span>
 export const DashboardPlanReading = ({ meter, value, estimate }: { readonly meter?: ReactNode; readonly value: ReactNode; readonly estimate?: ReactNode }) => meter
@@ -57,7 +75,7 @@ export const DashboardAgentReading = ({ mark, name, value }: { readonly mark?: R
 /** Periods and heatmap facts compose the canonical numeric tiles. */
 export const DashboardStats = ({ facts }: { readonly facts: readonly { readonly id: string; readonly label: ReactNode; readonly value: ReactNode; readonly qualifier?: ReactNode; readonly caption?: ReactNode; readonly trend?: ReactNode }[] }) =>
   <StatRow>{facts.map(fact => <Stat key={fact.id} variant="plain" label={fact.label} value={fact.qualifier == null
-    ? <Text role="metric">{fact.value}</Text>
+    ? <Text as="div" role="metric">{fact.value}</Text>
     : <span className={styles.inlineFigure}><Text role="metric">{fact.value}</Text><Text role="meta">{fact.qualifier}</Text></span>}
     caption={fact.caption} trend={fact.trend} />)}</StatRow>
 export const DashboardBurn = ({ readings, plot }: { readonly readings: ReactNode; readonly plot: ReactNode }) => <div className={styles.burn}><div>{readings}</div><div>{plot}</div></div>

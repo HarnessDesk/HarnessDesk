@@ -213,6 +213,8 @@ export interface Intent {
    * flow rule naming this card's role in `split` gives card n the n-th list.
    */
   readonly split?: readonly (readonly string[])[] | null
+  /** Identity of the worker completion saved with this card. A person finishing a card issues none. */
+  readonly workerCompletion?: string
   /** The one-line completion note the next agent will read. */
   readonly note?: string | null
   /** The goal this belongs to, when it came from one. */
@@ -398,7 +400,15 @@ export type TeamInbound = 'accept' | 'hold' | 'refuse'
  * change — the `session/options` convention, because one claim moving
  * changes what every other row means.
  */
+/** The order in which one running host captured Team data, independent of its wall clock. */
+export interface TeamSnapshotOrder {
+  readonly epoch: string
+  readonly sequence: number
+}
+
 export interface TeamState {
+  /** Orders the board against other board reads and pushes from this host. Absent on older hosts. */
+  readonly captured?: TeamSnapshotOrder
   /** The room's own id — what every verb addresses it by. */
   readonly id: string
   /** What a person calls it, chosen when the room was made. */

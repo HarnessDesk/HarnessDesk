@@ -50,8 +50,7 @@ let sessionId = flag('--session-id') ?? resumed ?? 'fake-session'
 let model = flag('--model') ?? 'default'
 let permissionMode = flag('--permission-mode') ?? 'default'
 let lastUserUuid = null
-// Output styles have no flag of their own; the real CLI reads them from the
-// `--settings` JSON, so the fake does too.
+// The SDK can deliver settings at launch or in its initialize request.
 const settings = (() => {
   try {
     return JSON.parse(flag('--settings') ?? '{}')
@@ -59,7 +58,9 @@ const settings = (() => {
     return {}
   }
 })()
-const outputStyle = typeof settings.outputStyle === 'string' ? settings.outputStyle : 'default'
+let disallowedTools = flag('--disallowedTools')
+let mcpServers = []
+let outputStyle = typeof settings.outputStyle === 'string' ? settings.outputStyle : 'default'
 
 const log = (line) => {
   const file = process.env.FAKE_CLAUDE_LOG
@@ -101,7 +102,9 @@ const send = (value) => process.stdout.write(`${JSON.stringify(value)}\n`)
 const MODELS = [
   {
     value: 'default',
-    resolvedModel: 'claude-opus-5[1m]',
+    // FAKE_CLAUDE_DEFAULT_RESOLVES points the default at a listed model, the
+    // way a plan whose default is Sonnet lists it beside its own row.
+    resolvedModel: process.env.FAKE_CLAUDE_DEFAULT_RESOLVES ?? 'claude-opus-5[1m]',
     displayName: 'Default (recommended)',
     description: 'Opus 5 with 1M context',
     supportsEffort: true,
@@ -235,7 +238,7 @@ const announce = () =>
   })
 
 /** Where a finished task's output is written, the way the real CLI keeps one per task. */
-const OUTPUT_DIR = `${tmpdir()}/fake-claude-${process.pid}`
+const OUTPUT_DIR = process.env.FAKE_CLAUDE_TASK_OUTPUT_DIR ?? `${tmpdir()}/fake-claude-${process.pid}`
 
 /* Best effort: this stand-in is stopped by a signal, and an exit handler is
    the only hook a signal leaves room for. A SIGKILL still skips it, so the
@@ -542,6 +545,27 @@ const permissionTurn = async ({ tool, input }) => {
   })
   reply(result.response?.behavior === 'allow' ? 'permission allowed.' : 'permission denied.')
 }
+// A skill's `!` shell lines, as Claude Code decides them while the skill
+// loads: each PreSkillShellCommand hook is asked, and the command runs unless
+// one says deny, ask or defer, or hands back any updatedInput.
+let skillShellHooks = []
+const skillShellTurn = async ({ skill, command, invokedBy = 'user', tool = 'Bash' }) => {
+  const toolId = `skill-shell-${++controlId}`
+  for (const hook of skillShellHooks) {
+    const result = await requestControl({
+      subtype: 'hook_callback', callback_id: hook, tool_use_id: toolId,
+      input: { hook_event_name: 'PreSkillShellCommand', session_id: sessionId, cwd: process.cwd(),
+        transcript_path: '/tmp/fake-transcript', tool_name: tool, tool_input: { command }, tool_use_id: toolId,
+        command_name: skill, invoked_by: invokedBy },
+    })
+    const decision = result.response?.hookSpecificOutput
+    if (['deny', 'ask', 'defer'].includes(decision?.permissionDecision) || decision?.updatedInput !== undefined) {
+      reply(`skill command blocked: ${decision?.permissionDecisionReason ?? decision?.permissionDecision}`)
+      return
+    }
+  }
+  reply(`skill command ran: ${command}`)
+}
 const rl = readline.createInterface({ input: process.stdin })
 rl.on('line', (line) => {
   if (!line.trim()) return
@@ -576,8 +600,21 @@ rl.on('line', (line) => {
         respond(JSON.parse(process.env.FAKE_CLAUDE_CONTEXT ?? '{}'))
         return
       case 'initialize':
+        if (request.settings) {
+          Object.assign(settings, request.settings)
+          outputStyle = settings.outputStyle ?? outputStyle
+        }
+        if (request.mcpServers) {
+          mcpServers = Object.keys(request.mcpServers).map(name => ({ name, status: 'connected', source: 'dynamic' }))
+        }
+        if (request.disallowedTools) disallowedTools = request.disallowedTools.join(',')
         preToolHooks = (request.hooks?.PreToolUse ?? []).flatMap(hook => hook.hookCallbackIds)
+        skillShellHooks = (request.hooks?.PreSkillShellCommand ?? []).flatMap(hook => hook.hookCallbackIds)
+        log(`skill-shell-hooks ${JSON.stringify((request.hooks?.PreSkillShellCommand ?? []).map(hook => ({ count: hook.hookCallbackIds.length, timeout: hook.timeout ?? null })))}`)
         respond({
+          ...(request.mcpServers && { mcp_servers_applied: true }),
+          ...(request.settings && { settings_applied: true }),
+          ...(request.disallowedTools && { disallowed_tools_applied: true }),
           commands: [
             { name: 'effort', description: 'Set effort level for model usage', argumentHint: '<low|medium|high|xhigh|max>' },
             { name: 'autocompact', description: 'Set the auto-compact window', argumentHint: '<auto|tokens>' },
@@ -601,7 +638,7 @@ rl.on('line', (line) => {
         setTimeout(() => endTask(request.task_id, 'stopped'), 5)
         return
       case 'mcp_status':
-        respond({ mcpServers: JSON.parse(process.env.FAKE_CLAUDE_MCP_STATUS ?? '[]') })
+        respond({ mcpServers: process.env.FAKE_CLAUDE_MCP_STATUS ? JSON.parse(process.env.FAKE_CLAUDE_MCP_STATUS) : mcpServers })
         return
       case 'set_permission_mode': {
         const failureFile = process.env.FAKE_CLAUDE_PERMISSION_MODE_FAILURE_FILE
@@ -638,10 +675,21 @@ rl.on('line', (line) => {
     send(message)
     log('echoed user')
     const text = textOf(message.message).trim()
+    log(`user ${JSON.stringify({ text, isSynthetic: message.isSynthetic === true, origin: message.origin?.kind ?? null, priority: message.priority ?? null })}`)
     if (text === 'bridge shell head start') {
       reply(`shell-head-start=${process.env.CLAUDE_CODE_DISABLE_SHELL_HEAD_START ?? 'unset'}`)
       return
     }
+    // What this process was told about Claude's own browser and computer use:
+    // the environment it was started in, the `--settings` env that Claude
+    // applies over it, and the tools it was told to refuse.
+    if (text === 'bridge vendor browser') {
+      const envOf = (key) => `${process.env[key] ?? 'unset'}/${settings.env?.[key] ?? 'unset'}`
+      reply(`cfc=${envOf('CLAUDE_CODE_ENABLE_CFC')} cfc-prompt=${envOf('CLAUDE_CODE_DISABLE_CFC_PROMPT')} disallowed=${disallowedTools ?? 'none'}`)
+      return
+    }
+    // The CLI process is killed from outside while a turn runs.
+    if (text === 'bridge die mid turn') { setTimeout(() => process.kill(process.pid, 'SIGKILL'), 50); return }
     if (text === 'bridge wait for steer') { narrate('waiting for direction'); return }
     if (text.startsWith('git-steer-run ')) {
       const request = JSON.parse(text.slice('git-steer-run '.length)), quote = value => "'" + value.replaceAll("'", "'\\''") + "'"
@@ -649,6 +697,10 @@ rl.on('line', (line) => {
       let output = ''
       child.stdout.on('data', data => { output += data }); child.stderr.on('data', data => { output += data })
       child.on('close', () => reply(output))
+      return
+    }
+    if (text.startsWith('skill-shell ')) {
+      void skillShellTurn(JSON.parse(text.slice('skill-shell '.length)))
       return
     }
     if (text.startsWith('permission ')) {

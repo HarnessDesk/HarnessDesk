@@ -1,6 +1,6 @@
 import { decodePairingOffer, type PairingOffer } from '@harnessdesk/contract'
 import {
-  b64u, fromB64u, generateSigningIdentity, handshakeDeviceMessage, handshakeEnrollMessage, idFromPub, startPhoneHandshake, utf8,
+  E2eeError, KIND_JSON, KIND_MEDIA, b64u, fromB64u, generateSigningIdentity, handshakeDeviceMessage, handshakeEnrollMessage, idFromPub, startPhoneHandshake, utf8,
   type Session, type SigningIdentity,
 } from '@harnessdesk/crypto'
 import WebSocket from 'ws'
@@ -10,6 +10,8 @@ export class PhoneSim {
   session: Session | null = null
   closed: { code: number; reason: string } | null = null
   readonly inbox: any[] = []
+  /** Media frames (plaintext kind 0x02), their bodies in the order they arrived. */
+  readonly media: Uint8Array[] = []
   #waiters: (() => void)[] = []
   #frames: Uint8Array<ArrayBuffer>[] = []
   #frameWaiters: (() => void)[] = []
@@ -40,8 +42,11 @@ export class PhoneSim {
       const frame = new Uint8Array(data as Buffer) as Uint8Array<ArrayBuffer>
       if (this.session === null) { this.#frames.push(frame); this.#frameWaiters.splice(0).forEach(f => f()); return }
       this.#receiving = this.#receiving.then(async () => {
-        const message = await this.session!.openJson(frame as Uint8Array<ArrayBuffer>)
-        this.inbox.push(message); this.#waiters.splice(0).forEach(f => f())
+        const { kind, body } = await this.session!.open(frame as Uint8Array<ArrayBuffer>)
+        if (kind === KIND_MEDIA) this.media.push(body)
+        else if (kind === KIND_JSON) this.inbox.push(JSON.parse(new TextDecoder().decode(body)))
+        else throw new E2eeError('format', 'unexpected plaintext kind')
+        this.#waiters.splice(0).forEach(f => f())
       })
     })
     socket.on('close', (code, reason) => {
@@ -86,6 +91,17 @@ export class PhoneSim {
       if (Date.now() > deadline) throw new Error(`timed out; inbox ${JSON.stringify(this.inbox)}`)
       await new Promise<void>(resolve => { this.#waiters.push(resolve); setTimeout(resolve, 25) })
     }
+  }
+
+  /** Waits for the nth media frame (from one) to have arrived. */
+  async mediaCount(count: number, ms = 3000): Promise<Uint8Array[]> {
+    const deadline = Date.now() + ms
+    while (this.media.length < count) {
+      if (this.closed) throw new Error(`closed ${this.closed.code} ${this.closed.reason}`)
+      if (Date.now() > deadline) throw new Error(`timed out with ${this.media.length} media frames`)
+      await new Promise<void>(resolve => { this.#waiters.push(resolve); setTimeout(resolve, 25) })
+    }
+    return this.media
   }
 
   async request(method: string, params?: unknown): Promise<any> {

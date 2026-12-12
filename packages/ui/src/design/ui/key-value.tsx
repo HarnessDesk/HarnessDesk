@@ -151,7 +151,8 @@ const KeyValue = ({
     className={cn(
       'group/kv grid min-w-0',
       variant === 'default' && 'gap-x-6 gap-y-2 text-base',
-      variant === 'panel' && 'gap-x-2.5 gap-y-0.5 text-sm',
+      /* The panel gutter is SummaryList's, so a card's summary and its Details put their values on one line. */
+      variant === 'panel' && 'gap-x-(--hd-bar-gap) gap-y-0.5 text-sm',
       inset === 'row' && 'px-(--hd-inset-row)',
       /* `minmax(0, 1fr)` says outright that the value column may be narrower
          than its content — the value's own `min-w-0` already let it. That is
@@ -218,8 +219,10 @@ const KeyValueRow = ({
       {label}
     </dt>
     <dd
+      /* No preflight here: a bare dd keeps the browser's 40px indent, which pushed
+         every panel value a column's width away from its key. */
       className={cn(
-        'min-w-0 break-words',
+        'm-0 min-w-0 break-words',
         numeric ? 'text-right tabular-nums' : 'text-left',
         variant === 'panel' && 'text-sm',
         emphasis && 'font-semibold',
@@ -289,6 +292,13 @@ const SummaryList = ({ className, children, surface = 'card', keys = 'label', st
    button stands above a line of text, so the line sits on the button's centre. */
 const ON_ACTION_LINE =
   'group-has-[[data-slot=summary-action]]/summary:py-[calc((var(--hd-btn-h-sm)_-_var(--hd-line-sm))_/_2)]'
+/* A panel row with an action pads its own key and value the same way, and
+   gives that padding back from the row's, so the row keeps its height, the
+   line keeps its place, and the action's box holds the whole button. A fixed
+   line-tall slot centred the button on the line but left a 28px control
+   sticking 4px out of a 20px box above and below. */
+const PANEL_ACTION_LINE = 'py-[calc((var(--hd-btn-h-sm)_-_var(--hd-line-sm))_/_2)]'
+const PANEL_ACTION_ROW = 'py-[max(0px,calc(var(--hd-space-2)_-_(var(--hd-btn-h-sm)_-_var(--hd-line-sm))_/_2))]'
 
 const SummaryItem = ({ className, label, icon, children, note, noteKind = 'text', action, numeric = false, kind = 'text', ...props }:
   Omit<React.ComponentProps<'div'>, 'children'> & {
@@ -301,25 +311,29 @@ const SummaryItem = ({ className, label, icon, children, note, noteKind = 'text'
   }) => {
   const panel = useContext(SummarySurface) === 'panel'
   const iconKey = useContext(SummaryKeys) === 'icon' && icon != null
+  const onLine = panel && action != null
   return <div data-slot="summary-item" {...(numeric ? { 'data-numeric': '' } : {})}
     {...(kind === 'path' ? { 'data-kind': 'path' } : {})}
     className={cn('col-span-full grid grid-cols-subgrid gap-y-(--hd-space-0-5)',
-      panel ? 'py-(--hd-space-2) border-b-(length:--hd-border-width) border-(--hd-border) last:border-b-0' : 'p-(--hd-inset-row) gap-x-(--hd-space-6) border-b-(length:--hd-border-width) border-[color:var(--hd-card-divider,var(--hd-border))] last:border-b-0', className)} {...props}>
+      panel ? cn(onLine ? PANEL_ACTION_ROW : 'py-(--hd-space-2)', 'border-b-(length:--hd-border-width) border-(--hd-border) last:border-b-0') : 'p-(--hd-inset-row) gap-x-(--hd-space-6) border-b-(length:--hd-border-width) border-[color:var(--hd-card-divider,var(--hd-border))] last:border-b-0', className)} {...props}>
     {iconKey
       /* The glyph sits on the value's first line: one line box tall, centred in it. */
       ? <dt data-slot="summary-icon" title={typeof label === 'string' ? label : undefined}
-          className={cn(KEY_CLASS, 'box-content flex h-(--hd-line-sm) items-center [&_svg]:size-4 [&_svg]:shrink-0', !panel && '@max-md/summary:col-span-full @max-md/summary:pb-0!', !panel && ON_ACTION_LINE)}>
+          className={cn(KEY_CLASS, 'box-content flex h-(--hd-line-sm) items-center [&_svg]:size-4 [&_svg]:shrink-0', !panel && '@max-md/summary:col-span-full @max-md/summary:pb-0!', !panel && ON_ACTION_LINE, onLine && PANEL_ACTION_LINE)}>
           <span aria-hidden="true" className="contents">{icon}</span><span className="sr-only">{label}</span>
         </dt>
-      : <dt className={cn(KEY_CLASS, !panel && 'min-w-20 @max-md/summary:col-span-full @max-md/summary:pb-0!', !panel && ON_ACTION_LINE)}>{label}</dt>}
+      : <dt className={cn(KEY_CLASS, !panel && 'min-w-20 @max-md/summary:col-span-full @max-md/summary:pb-0!', !panel && ON_ACTION_LINE, onLine && PANEL_ACTION_LINE)}>{label}</dt>}
     <dd className="col-span-2 m-0 grid min-w-0 grid-cols-subgrid">
       <div data-slot="summary-value" className={cn('min-w-0 break-words text-(--hd-foreground)',
         numeric ? panel ? 'text-left tabular-nums' : 'text-right tabular-nums' : 'text-left',
-        action == null && 'col-span-2', !panel && ON_ACTION_LINE)}>
+        action == null && 'col-span-2', !panel && ON_ACTION_LINE, onLine && PANEL_ACTION_LINE)}>
         <ChipLook.Provider value="quiet">{valueOf(children, kind)}</ChipLook.Provider>
         {note != null && <p data-slot="summary-note" className="m-0 mt-(--hd-space-0-5) text-left text-(--hd-secondary-foreground)">{valueOf(note, noteKind)}</p>}
       </div>
-      {action != null && <div data-slot="summary-action" className="col-start-2 flex min-w-0 items-start justify-end gap-(--hd-space-2)">{action}</div>}
+      {/* An unpainted slot, so a trailing icon button may pull its glyph onto
+          the row edge. On a panel it is a small button tall and stands at the
+          row's top, which centres the action on the value's first line. */}
+      {action != null && <div data-slot="summary-action" data-edge-pull-slot="" className={cn('col-start-2 flex min-w-0 justify-end gap-(--hd-space-2)', panel ? 'min-h-(--hd-btn-h-sm) self-start items-center' : 'items-start')}>{action}</div>}
     </dd>
   </div>
 }

@@ -2,6 +2,9 @@ import { constants, lstat, open, rename, unlink } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 
+import type { WorkspaceFolderBinding } from '@harnessdesk/protocol'
+import { verifyWorkspaceSelection } from '../workspace.js'
+
 /**
  * `NOTES.md`, beside the winning Agent definition — decisions 17/18. Private
  * to that Agent's configuration scope, never secret: project notes are
@@ -91,7 +94,7 @@ export async function readAgentNotes(folder: string, writable: boolean): Promise
  * changed since it was read, or if anything on the path is not what a
  * notes file is expected to be.
  */
-export async function clearAgentNotes(folder: string, digest: string): Promise<AgentNotesView> {
+export async function clearAgentNotes(folder: string, digest: string, expectedFolder?: WorkspaceFolderBinding): Promise<AgentNotesView> {
   const path = join(folder, FILE_NAME)
   await confinedFolder(folder)
   const before = await readAgentNotes(folder, true)
@@ -117,6 +120,7 @@ export async function clearAgentNotes(folder: string, digest: string): Promise<A
     if (fileNow.isSymbolicLink() || fileNow.ino !== fileBefore.ino || fileNow.dev !== fileBefore.dev) {
       throw new Error(`${path} was replaced while it was being cleared, so nothing was written.`)
     }
+    await verifyWorkspaceSelection(expectedFolder)
     await rename(temp, path)
   } catch (error) {
     await unlink(temp).catch(() => {})

@@ -2,6 +2,7 @@ import {
   effortWord,
   isCeilingLevel,
   type AgentEntry,
+  type AgentEntryIdentity,
   type AgentOrigin,
   type CeilingLevel,
   type FlowSeat,
@@ -72,8 +73,20 @@ export const projectName = (workspace: WorkspaceEntry | null): string | null => 
   return root.split('/').filter(Boolean).at(-1) ?? workspace.name
 }
 
+/** Authoring addresses files at the checkout top. A selected alias can move after the folder is opened. */
+export const agentCheckoutRoot = (workspace: WorkspaceEntry | null): string | null =>
+  !workspace || workspace.requiresOpen ? null : workspace.checkoutRoot ?? workspace.realPath ?? workspace.path
+
+export const sameAgentsWorkspace = (a: WorkspaceEntry | null, b: WorkspaceEntry | null): boolean =>
+  a?.path === b?.path && a?.realPath === b?.realPath && a?.folderIdentity === b?.folderIdentity &&
+  a?.requiresOpen === b?.requiresOpen && (a?.checkoutRoot ?? null) === (b?.checkoutRoot ?? null)
+
 /** An Agent's name, or its folder's when its file names none or will not parse. */
 export const agentName = (entry: AgentEntry): string => entry.definition?.name ?? entry.id
+
+/** A readable file's source and contents must match the definition chosen. */
+export const matchesAgentDefinition = (entry: AgentEntry, identity: AgentEntryIdentity | null | undefined): boolean =>
+  Boolean(entry.digest && identity && entry.digest === identity.digest && entry.path === identity.path && entry.origin === identity.origin)
 
 /** The Agents a surface can start: listed, and parsed. */
 export const inForce = (entries: readonly AgentEntry[]): AgentEntry[] => entries.filter((one) => one.definition !== null)
@@ -542,15 +555,16 @@ export const seatCautions = (entry: AgentEntry | null | undefined, briefDigest: 
  * A seat passed over on the way to the one taken, with why — built from
  * `reasonWords` and `leftWords` rather than repeating either.
  */
-export const passedWords = (candidate: SeatCandidate): string => {
+/** Why a candidate was passed over, when the record says why; null when it only says that it was. */
+export const passedReason = (candidate: SeatCandidate): string | null => {
   const why = [
-    candidate.reason ? reasonWords(candidate.reason, candidate.runtimeName) : 'passed over',
+    candidate.reason ? reasonWords(candidate.reason, candidate.runtimeName) : null,
     candidate.left ? leftWords(candidate.left, candidate.runtimeName) : null,
-  ]
-    .filter((part): part is string => part !== null)
-    .join('. ')
-  return `${candidate.label} — ${why}`
+  ].filter((part): part is string => part !== null)
+  return why.length ? why.join('. ') : null
 }
+
+export const passedWords = (candidate: SeatCandidate): string => `${candidate.label} — ${passedReason(candidate) ?? 'passed over'}`
 
 /* --- an Agent's page ------------------------------------------------------- */
 

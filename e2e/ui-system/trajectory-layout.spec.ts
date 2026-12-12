@@ -63,7 +63,10 @@ test('trajectory rows wrap, fold reasoning, avoid text collisions, and reconcile
   }, longThinking)
 
   const panel = page.locator('[data-frame-id="panel-trajectory"]')
-  await expect(panel.locator('[data-slot="inspector-group"]').filter({ hasText: 'Where the time went' })).toContainText('60m · 36m in commands')
+  // The card's head says the wall time; the overview says only what was measured within it.
+  const overview = panel.locator('[data-slot="inspector-group"]').filter({ hasText: 'Where the time went' })
+  await expect(overview).toContainText('36m in commands')
+  await expect(overview).not.toContainText('60m')
   const rows = panel.locator('[data-slot="inspector-row"]')
   const folded = rows.filter({ hasText: '3 steps, no summary given' })
   await expect(folded).toHaveCount(2)
@@ -95,10 +98,11 @@ test('trajectory rows wrap, fold reasoning, avoid text collisions, and reconcile
     }
   })
   expect(wrap.whiteSpace).toBe('normal')
-  expect(wrap.clamp).toBe('3')
+  // Two lines: the role glyph replaced the word column, and the whole label is the row's title.
+  expect(wrap.clamp).toBe('2')
   expect(wrap.scrollWidth).toBeLessThanOrEqual(wrap.clientWidth)
   expect(wrap.lines).toBeGreaterThan(1)
-  expect(wrap.height).toBeLessThanOrEqual(wrap.lineHeight * 3 + 1)
+  expect(wrap.height).toBeLessThanOrEqual(wrap.lineHeight * 2 + 1)
 
   const geometry = await panel.evaluate((root) => {
     const boxes = [...root.querySelectorAll<HTMLElement>(
@@ -145,15 +149,18 @@ test('trajectory rows wrap, fold reasoning, avoid text collisions, and reconcile
         scrollWidth: element.scrollWidth,
         clientWidth: element.clientWidth,
         lines: new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size,
+        height: element.getBoundingClientRect().height,
+        lineHeight: Number.parseFloat(style.lineHeight),
         fullText: (element.closest('[data-slot="inspector-row"]') as HTMLElement).title,
       }
     })
     expect(layout.whiteSpace, state.name).toBe('normal')
-    expect(layout.clamp, state.name).toBe('3')
+    expect(layout.clamp, state.name).toBe('2')
     expect(layout.textOverflow, state.name).toBe('clip')
     expect(layout.scrollWidth, state.name).toBeLessThanOrEqual(layout.clientWidth)
     expect(layout.lines, state.name).toBeGreaterThan(1)
-    expect(layout.lines, state.name).toBeLessThanOrEqual(3)
+    // The range still counts a line the clamp hides, so what is shown is measured by height.
+    expect(layout.height, state.name).toBeLessThanOrEqual(layout.lineHeight * 2 + 1)
     expect(layout.fullText, state.name).toBe(longThinking)
   }
 })

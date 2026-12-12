@@ -129,7 +129,7 @@ if (check) {
   const installed = codexVersion()
   if (vendoredVersion && olderThan(installed, vendoredVersion)) {
     console.log(
-      `Vendored Codex protocol is from ${vendoredVersion}; the installed codex is ${installed}, which is older and cannot check it. ` +
+      `Skipping Codex protocol drift: vendored Codex protocol is from ${vendoredVersion}; the installed codex is ${installed}, which is older and cannot check it. ` +
         `Point HARNESSDESK_CODEX_BINARY at a ${vendoredVersion} binary to check drift.`,
     )
     process.exit(0)

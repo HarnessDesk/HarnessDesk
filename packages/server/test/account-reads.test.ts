@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
-import { rm } from 'node:fs/promises'
+import { readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { fileURLToPath } from 'node:url'
 
-import type { AccountStatus, Session } from '@harnessdesk/protocol'
+import { AcpRuntime } from '@harnessdesk/adapter-acp'
+import type { AccountStatus, AgentRuntime, RuntimeObservations, Session } from '@harnessdesk/protocol'
 
 import { Host, Logger, StateStore } from '../src/index.js'
 import { FakeRuntime } from './fixtures/fake-runtime.js'
@@ -12,7 +14,7 @@ import { tempDir } from './scratch.js'
 const flush = () => new Promise<void>((resolve) => setImmediate(resolve))
 const status: AccountStatus = { accounts: [{ kind: 'apiKey', label: 'Demo account' }], signInMethods: [] }
 
-const makeHost = (t: TestContext, runtime: FakeRuntime, logger = new Logger('test', { level: 'error', console: false })) => {
+const makeHost = (t: TestContext, runtime: AgentRuntime, logger = new Logger('test', { level: 'error', console: false })) => {
   const directory = tempDir('hd-account-reads-')
   const host = new Host({
     state: new StateStore(join(directory, 'state.json')),
@@ -27,6 +29,60 @@ const makeHost = (t: TestContext, runtime: FakeRuntime, logger = new Logger('tes
   })
   return host
 }
+
+test('an explicit account request upgrades a pending polling read for all its callers', async t => {
+  let finishPoll!: (status: AccountStatus) => void
+  let polling = 0, explicit = 0
+  const runtime = Object.assign(new FakeRuntime(), {
+    getAccountForPolling: () => { polling++; return new Promise<AccountStatus>(resolve => { finishPoll = resolve }) },
+    getAccount: async () => { explicit++; return status },
+  })
+  runtime.setHealth({ state: 'ready' })
+  const host = makeHost(t, runtime)
+  const params = { runtime: runtime.info.id }
+  const pending = host.call('runtime/account', { ...params, background: true })
+  await flush()
+  assert.equal(polling, 1)
+  const selected = host.call('runtime/account', params)
+  const joined = host.call('runtime/account', { ...params, background: true })
+  assert.deepEqual(await Promise.all([pending, selected, joined]), [status, status, status])
+  finishPoll({ accounts: [], signInMethods: [] })
+  await flush()
+  assert.equal(explicit, 1)
+  await host.unregister(runtime.info.id)
+  let restored: RuntimeObservations = {}
+  host.register(Object.assign(new FakeRuntime(), { restoreObservations: (seen: RuntimeObservations) => { restored = seen } }))
+  assert.deepEqual(restored.account?.accounts, status.accounts)
+})
+
+test('runtime/account returns the CLI probe that recovered a refused account', async t => {
+  const directory = tempDir('hd-recovered-status-')
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const calls = join(directory, 'calls')
+  const probe = `
+    const fs = require('node:fs')
+    const file = process.argv[1]
+    const first = !fs.existsSync(file)
+    fs.appendFileSync(file, 'probe\\n')
+    console.log(JSON.stringify(first ? { loggedIn: true, email: 'dev@example.com' } : { loggedIn: false }))
+  `
+  const runtime = new AcpRuntime({
+    id: 'fixture-cli', name: 'Fixture CLI', command: process.execPath,
+    args: [fileURLToPath(new URL('../../../adapter-acp/dist/test/fixtures/fake-acp-agent.mjs', import.meta.url))],
+    env: { FAKE_ACP_STORE: join(directory, 'peer.json') },
+    account: { status: { command: process.execPath, args: ['-e', probe, calls] } },
+  })
+  const host = makeHost(t, runtime)
+  await runtime.start()
+  await runtime.knownModels()
+  runtime.refusedForSignIn(new Error('Authentication required.'))
+  const read = () => host.call('runtime/account', { runtime: runtime.info.id })
+  assert.equal((await read()).refusal, 'Authentication required.')
+  const recovered = await read()
+  assert.equal((await readFile(calls, 'utf8')).trim(), 'probe')
+  assert.equal(recovered.accounts[0]?.email, 'dev@example.com')
+  assert.deepEqual((await read()).accounts, [], 'an independent refresh still probes the CLI')
+})
 
 test('client deadlines and retries keep one adapter account read, with a ten-second host deadline', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })

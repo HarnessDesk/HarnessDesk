@@ -1,0 +1,259 @@
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+
+import type { GitWorktree } from '@harnessdesk/protocol'
+
+import { StoreProvider } from '../state/context'
+import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
+import { AddWorktreeDialog, WorktreeDialog } from './GitWorktrees'
+
+/**
+ * The Worktrees dialog reads the repository through the folder it was opened
+ * from. Removing that very folder must not leave it asking git about a
+ * directory that is gone: it reads on through the main checkout instead, or,
+ * when the host will not read through that, keeps what it knows for Open and Reveal.
+ */
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+let container: HTMLDivElement
+let root: Root
+
+beforeEach(() => {
+  container = document.createElement('div')
+  document.body.appendChild(container)
+  root = createRoot(container)
+})
+
+afterEach(() => {
+  act(() => root.unmount())
+  container.remove()
+})
+
+const MAIN = '/work/storefront'
+const SESSION = '/state/worktrees/storefront-1a/session-1'
+const OTHER = '/work/storefront-other'
+
+const tree = (path: string, extra: Partial<GitWorktree>): GitWorktree => ({
+  path,
+  branch: null,
+  head: 'a'.repeat(40),
+  isMain: false,
+  isCurrent: false,
+  bare: false,
+  detached: false,
+  locked: null,
+  prunable: null,
+  managed: false,
+  dirty: 0,
+  ...extra,
+})
+
+const button = (text: string): HTMLButtonElement | undefined =>
+  [...document.querySelectorAll<HTMLButtonElement>('button')].find((entry) => entry.textContent?.trim() === text)
+
+/** A host whose `git/worktrees` fails from inside the removed folder, and from the main checkout when `refuseMain`. */
+const mount = async (refuseMain: boolean, opened: string = SESSION, admitted: readonly string[] = refuseMain ? [] : [MAIN], link?: { readonly cwd: string; readonly hostOpen: string }) => {
+  let removed = false
+  const calls: { method: string; root: unknown }[] = []
+  const request = vi.fn(async (method: string, params: { root?: unknown }) => {
+    calls.push({ method, root: params.root })
+    if (method === 'git/worktrees') {
+      // git run from a deleted folder is a raw failure, the bug this guards.
+      if (String(params.root).startsWith(SESSION) && removed) throw new Error(`Command failed: git -C ${SESSION} worktree list`)
+      // The host admits only open folders; the main checkout need not be one.
+      if (params.root === MAIN && refuseMain) throw new Error('That folder is not open.')
+      const listed = [
+        tree(MAIN, { branch: 'main', isMain: true, isCurrent: params.root === MAIN }),
+        tree(OTHER, { branch: 'feature/other' }),
+        ...(removed ? [] : [tree(SESSION, { branch: 'harnessdesk/session-1', managed: true, isCurrent: params.root === SESSION })]),
+      ]
+      // The host answers which checkouts something open stands on, by real path.
+      return link ? listed.map((entry) => ({ ...entry, open: entry.path === link.hostOpen })) : listed
+    }
+    if (method === 'git/worktreeInventory') return { changes: [], ignored: [], changeCount: 0, ignoredCount: 0, stateId: 's1' }
+    if (method === 'git/worktreeRemove') {
+      removed = true
+      return { branch: 'harnessdesk/session-1' }
+    }
+    throw new Error(`unexpected ${method}`)
+  })
+  const notice = vi.fn()
+  const snapshot = {
+    ...emptySnapshot(),
+    status: 'open',
+    workspaces: admitted.map(path => ({ path })),
+    sessions: new Map(link ? [['s', { cwd: link.cwd }]] : []),
+  } as unknown as AppSnapshot
+  const store = {
+    subscribe: () => () => {},
+    getSnapshot: () => snapshot,
+    transport: { request },
+    notice,
+  } as unknown as AppStore
+  const onDone = vi.fn()
+  const onAdd = vi.fn()
+
+  await act(async () => {
+    root.render(
+      <StoreProvider store={store}>
+        <WorktreeDialog root={opened} onAdd={onAdd} onDone={onDone} />
+      </StoreProvider>,
+    )
+  })
+  // The host calls a checkout current only when opened on that very folder.
+  if (opened === SESSION) expect(document.body.textContent).toContain('Here')
+
+  // The session row is last; its Remove… is the last one.
+  await act(async () => buttons('Remove…').at(-1)!.click())
+  await act(async () => button('Remove')!.click())
+  return { calls, notice, onDone, onAdd }
+}
+
+const buttons = (text: string): HTMLButtonElement[] =>
+  [...document.querySelectorAll<HTMLButtonElement>('button')].filter((entry) => entry.textContent?.trim() === text)
+
+it('reads on through the main checkout after removing the folder it was opened from', async () => {
+  const { calls, notice, onDone } = await mount(false)
+
+  const text = document.body.textContent ?? ''
+  expect(text).not.toContain('Command failed')
+  expect(text).not.toContain('harnessdesk/session-1')
+  // The main checkout is listed, and is not called Here: the workspace was the folder removed.
+  expect(text).toContain('Main checkout')
+  expect(text).not.toContain('Here')
+  expect(calls.at(-1)).toEqual({ method: 'git/worktrees', root: MAIN })
+  expect(notice).toHaveBeenCalledWith('info', 'Removed session-1. The branch harnessdesk/session-1 is still here.')
+  // Reading through the main checkout, the other worktree can still be changed.
+  expect(buttons('Remove…')).toHaveLength(1)
+
+  await act(async () => button('Done')!.click())
+  expect(onDone).toHaveBeenCalledWith(true)
+})
+
+it('keeps the list for Open and Reveal when the host will not read through another checkout', async () => {
+  const { calls, notice, onDone } = await mount(true)
+
+  const text = document.body.textContent ?? ''
+  // The removal happened and is said; the refused re-read is not an error.
+  expect(notice).toHaveBeenCalledWith('info', 'Removed session-1. The branch harnessdesk/session-1 is still here.')
+  expect(text).not.toContain('Command failed')
+  expect(text).not.toContain('not open')
+  expect(text).not.toContain('harnessdesk/session-1')
+  expect(text).not.toContain('Here')
+  expect(text).toContain('The folder this list was read from is gone')
+  // Nothing is sent through the folder that is gone.
+  expect(calls.filter((call) => call.root === SESSION && call.method === 'git/worktrees')).toHaveLength(1)
+  expect(calls.filter((call) => call.root === MAIN && call.method === 'git/worktrees')).toHaveLength(0)
+  // Open and Reveal stay; nothing that would ask git through a refused folder.
+  expect(buttons('Open')).toHaveLength(2)
+  expect(buttons('Remove…')).toHaveLength(0)
+  expect(buttons('Lock…')).toHaveLength(0)
+  expect(button('Add worktree…')!.disabled).toBe(true)
+
+  await act(async () => button('Done')!.click())
+  expect(onDone).toHaveBeenCalledWith(true)
+})
+
+it('hands the admitted surviving root to Add worktree (#2492)', async () => {
+  const { onAdd } = await mount(false)
+  await act(async () => button('Add worktree…')!.click())
+  expect(onAdd).toHaveBeenCalledWith(MAIN)
+})
+
+it('continues through an open linked checkout when the main checkout is unopened (#2492)', async () => {
+  const { calls, onAdd } = await mount(true, SESSION, [OTHER])
+  expect(calls.at(-1)).toEqual({ method: 'git/worktrees', root: OTHER })
+  expect(calls.some(call => call.root === MAIN)).toBe(false)
+  await act(async () => button('Add worktree…')!.click())
+  expect(onAdd).toHaveBeenCalledWith(OTHER)
+})
+
+it('notices the removal took its folder when it was opened on a folder inside that checkout', async () => {
+  // A conversation can open the dialog on its own working folder, below the
+  // checkout's top: the paths differ, and the removal still deletes it.
+  const { calls, notice } = await mount(false, `${SESSION}/src`)
+
+  const text = document.body.textContent ?? ''
+  expect(notice).toHaveBeenCalledWith('info', 'Removed session-1. The branch harnessdesk/session-1 is still here.')
+  expect(text).not.toContain('Command failed')
+  expect(text).not.toContain('harnessdesk/session-1')
+  expect(text).toContain('Main checkout')
+  expect(calls.at(-1)).toEqual({ method: 'git/worktrees', root: MAIN })
+  expect(buttons('Remove…')).toHaveLength(1)
+})
+
+it('continues through a surviving checkout a conversation holds under a symlinked spelling (#2571)', async () => {
+  // The conversation was opened at the link; git lists the real folder. The
+  // host says that folder is open, and the dialog believes it.
+  const { calls, onAdd } = await mount(false, SESSION, [], { cwd: '/tmp/storefront', hostOpen: MAIN })
+  expect(calls.at(-1)).toEqual({ method: 'git/worktrees', root: MAIN })
+  expect(document.body.textContent).not.toContain('The folder this list was read from is gone')
+  await act(async () => button('Add worktree…')!.click())
+  expect(onAdd).toHaveBeenCalledWith(MAIN)
+})
+
+it('Add worktree opens what it made through openCheckout, so a conversation does not stay in front (#2342)', async () => {
+  const request = vi.fn(async (method: string) => {
+    if (method === 'git/worktrees') return []
+    if (method === 'git/worktreeAdd') return { path: '/work/storefront-new', branch: 'feature/new' }
+    throw new Error(`unexpected ${method}`)
+  })
+  const openCheckout = vi.fn(async () => true)
+  const openWorkspace = vi.fn(async () => true)
+  const store = {
+    subscribe: () => () => {},
+    getSnapshot: () => ({ ...emptySnapshot(), status: 'open' }) as unknown as AppSnapshot,
+    transport: { request },
+    notice: vi.fn(),
+    openCheckout,
+    openWorkspace,
+  } as unknown as AppStore
+  const onDone = vi.fn()
+  await act(async () => {
+    root.render(
+      <StoreProvider store={store}>
+        <AddWorktreeDialog root={MAIN} refs={null} onDone={onDone} />
+      </StoreProvider>,
+    )
+  })
+  const field = document.querySelector('input')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'feature/new')
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(async () => {
+    ;[...document.querySelectorAll<HTMLButtonElement>('button')].find((entry) => /^(Add|Make|Create)/.test(entry.textContent?.trim() ?? ''))!.click()
+  })
+  expect(openCheckout).toHaveBeenCalledWith('/work/storefront-new')
+  expect(openWorkspace).not.toHaveBeenCalled()
+  expect(onDone).toHaveBeenCalledWith(true)
+})
+
+it('lists a session worktree by its conversation, with the branch as the hover (#2444)', async () => {
+  const request = vi.fn(async (method: string) => {
+    if (method === 'git/worktrees') return [
+      tree(MAIN, { branch: 'main', isMain: true, isCurrent: true }),
+      tree(SESSION, { branch: 'harnessdesk/session-1', managed: true }),
+    ]
+    throw new Error(`unexpected ${method}`)
+  })
+  const snapshot = {
+    ...emptySnapshot(),
+    status: 'open',
+    history: [{
+      id: 's1', runtime: 'sample-agent', title: 'Fix the parser', preview: null, cwd: SESSION,
+      status: { type: 'idle' }, createdAt: 1, updatedAt: 1,
+      worktree: { path: SESSION, branch: 'harnessdesk/session-1', state: 'present' },
+    }],
+  } as unknown as AppSnapshot
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, transport: { request }, notice: vi.fn() } as unknown as AppStore
+  await act(async () => {
+    root.render(<StoreProvider store={store}><WorktreeDialog root={MAIN} onAdd={vi.fn()} onDone={vi.fn()} /></StoreProvider>)
+  })
+  const text = document.body.textContent ?? ''
+  expect(text).toContain('Fix the parser')
+  expect(text).not.toContain('harnessdesk/session-1')
+  expect(document.querySelector('[title="harnessdesk/session-1"]')).not.toBeNull()
+})

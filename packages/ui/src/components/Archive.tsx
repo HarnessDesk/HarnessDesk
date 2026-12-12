@@ -2,15 +2,16 @@ import { useDestinationActive } from '../panels/destination-page'
 import { PageExplanation, PageControls } from '../design'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import type { RuntimeId, RuntimeInfo, SessionId, SessionSummary, WorktreeChanges } from '@harnessdesk/protocol'
+import { sessionKey, type RuntimeId, type RuntimeInfo, type SessionId, type SessionSummary, type WorktreeChanges } from '@harnessdesk/protocol'
 
-import { folderName } from '../lib/projects'
+import { groupByProject, projectNamer, seatProjectsOf } from '../lib/projects'
 import { sessionLabel } from '../lib/sessions'
 import { useSnapshot, useStore } from '../state/context'
 import { DeleteSession } from './DeleteSession'
 import { ArchiveIcon, FolderIcon, SearchIcon, UndoIcon } from './Icons'
 import { BoardMenuButton, DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, Button, EmptyState, Note, Row, Rows, Search, Section, Chip } from '../design'
 import { DiscardWorktree } from './DiscardWorktree'
+import { ArchiveWorktreeSection } from './SettingsArchiveWorktree'
 
 /**
  * The archive: everything taken out of the session list, and the two things
@@ -89,6 +90,21 @@ export const ArchiveSection = () => {
     return () => { generation.current++ }
   }, [destinationActive, load, snapshot.historyIdentity])
 
+  // Live indexed projects keep the sidebar's home. An archive-only project's
+  // full history elects its oldest checkout, regardless of archive page order.
+  const projectOf = useMemo(() => {
+    const options = { goneFolders: new Set(snapshot.foldersGone.keys()), seatProjects: seatProjectsOf(snapshot.goals) }
+    const live = new Set(snapshot.historyIdentity.map(row => sessionKey(row.runtime, row.id)))
+    const identityHistory = [...snapshot.historyIdentity]
+    // Group with the same aliases and Seat ownership as naming; an unrelated
+    // live project must not prevent another project's archive from supplying facts.
+    const groups = groupByProject([...snapshot.historyIdentity, ...sessions], snapshot.workspaces, snapshot.workspace,
+      { ...options, identityHistory: snapshot.historyIdentity })
+    for (const group of groups) {
+      if (!group.sessions.some(row => live.has(sessionKey(row.runtime, row.id)))) identityHistory.push(...group.sessions)
+    }
+    return projectNamer(sessions, snapshot.workspaces, snapshot.workspace, { ...options, identityHistory })
+  }, [sessions, snapshot.foldersGone, snapshot.goals, snapshot.historyIdentity, snapshot.workspace, snapshot.workspaces])
   const needle = query.trim().toLowerCase()
   const shown = useMemo(() => {
     if (needle === '') return sessions
@@ -96,9 +112,10 @@ export const ArchiveSection = () => {
       (summary) =>
         sessionLabel(summary.title, summary.preview).toLowerCase().includes(needle) ||
         (summary.preview ?? '').toLowerCase().includes(needle) ||
-        summary.cwd.toLowerCase().includes(needle),
+        summary.cwd.toLowerCase().includes(needle) ||
+        projectOf(summary).toLowerCase().includes(needle),
     )
-  }, [needle, sessions])
+  }, [needle, projectOf, sessions])
 
   // One card per agent that has something, in the order the agents are listed
   // everywhere else. An agent with an empty archive is simply absent: a
@@ -120,6 +137,8 @@ export const ArchiveSection = () => {
   return (
     <>
       <PageExplanation>Conversations taken out of the list. Nothing here has been deleted; restore one and it goes back where it was.</PageExplanation>
+
+      <ArchiveWorktreeSection />
 
       {unreachable.length > 0 && (
         <Note>
@@ -149,13 +168,13 @@ export const ArchiveSection = () => {
                     mark={<FolderIcon size={16} />}
                     title={sessionLabel(summary.title, summary.preview)}
                     titleChip={summary.worktree?.state === 'kept' ? <KeptChip summary={summary} /> : undefined}
-                    desc={`${folderName(summary.cwd)} · last active ${new Date(
+                    desc={<><span title={`Folder: ${summary.cwd}`}>{projectOf(summary)}</span>{` · last active ${new Date(
                       summary.updatedAt,
                     ).toLocaleDateString(undefined, {
                       month: 'short',
                       day: 'numeric',
                       year: 'numeric',
-                    })}`}
+                    })}`}</>}
                     truncateDesc
                     control={
                       <>
@@ -167,7 +186,7 @@ export const ArchiveSection = () => {
                           <DropdownMenuTrigger render={<BoardMenuButton aria-label={`${sessionLabel(summary.title, summary.preview)} actions`} />} />
                           <DropdownMenuContent align="end">
                             {summary.worktree?.state === 'kept' && <DropdownMenuItem onClick={() => setDiscarding(summary)} label={"Discard worktree…"} />}
-                            <DropdownMenuItem variant="destructive" disabled={!deletable} title={deletable ? undefined : runtime.capabilities.deleteHistory === 'erase' ? `${runtime.presentation.name} erases it for good, so delete it there` : `${runtime.presentation.name} keeps no way to delete one.`} closeOnClick={deletable} onClick={() => { if (deletable) setDeleting(summary) }} label={"Delete everywhere…"} />
+                            <DropdownMenuItem variant="destructive" disabled={!deletable} title={deletable ? undefined : runtime.capabilities.deleteHistory === 'erase' ? `${runtime.presentation.name} erases it for good, so delete it there` : `${runtime.presentation.name} doesn’t support deletion.`} closeOnClick={deletable} onClick={() => { if (deletable) setDeleting(summary) }} label={"Delete everywhere…"} />
                           </DropdownMenuContent>
                         </DropdownMenu>
                       </>

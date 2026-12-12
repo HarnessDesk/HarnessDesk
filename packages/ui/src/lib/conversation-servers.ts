@@ -1,0 +1,67 @@
+import type { BackgroundTask } from '@harnessdesk/protocol'
+import { sanitizeText } from './sanitize'
+
+const isLoopback = (url: URL): boolean =>
+  !url.username && !url.password && (url.hostname === 'localhost' || url.hostname === '[::1]' || /^127\.\d+\.\d+\.\d+$/.test(url.hostname))
+
+/**
+ * The first loopback address a dev server printed, from raw terminal output:
+ * colour codes stripped first (Vite bolds the port), a bare
+ * `localhost:5173` read as http. Null until one has been printed whole —
+ * up to the whitespace after it, so a port split across two chunks is
+ * never read short.
+ */
+export const firstLocalUrl = (output: string): string | null => {
+  // An address starts a word: `https://evil.com/localhost:80` has a
+  // loopback-looking path, not a loopback host, and is never read as one.
+  for (const match of sanitizeText(output).matchAll(/(?<![^\s<>"'(])(?:https?:\/\/)?(?:localhost|127\.\d+\.\d+\.\d+|\[::1\]):\d{2,5}[^\s<>"']*(?=\s)/gi)) {
+    try {
+      const text = match[0].replace(/[.,;)]+$/, '')
+      const url = new URL(/^https?:\/\//i.test(text) ? text : `http://${text}`)
+      if (isLoopback(url)) return url.href
+    } catch { /* A partial printed URL is not an address yet. */ }
+  }
+  return null
+}
+
+/**
+ * One base64 chunk of terminal output as text, through a decoder kept for
+ * that terminal: a character of several bytes split between two chunks comes
+ * out whole, where `atob` alone reads every byte as a Latin-1 character.
+ */
+export const decodeTerminalChunk = (decoder: TextDecoder, data: string): string => {
+  const binary = atob(data)
+  const bytes = new Uint8Array(binary.length)
+  for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index)
+  return decoder.decode(bytes, { stream: true })
+}
+
+/** Long enough for `sh: vite: command not found` and most of a stack trace's first line. */
+const LAST_LINE_CHARS = 240
+
+/**
+ * The last thing a process printed, as one line: colour codes and control
+ * characters gone, carriage-return redraws reduced to what was left on
+ * screen, cut to a line's length. Empty when it printed nothing.
+ */
+export const lastPrintedLine = (output: string): string => {
+  const lines = sanitizeText(output).split('\n').map(line => line.split('\r').filter(part => part.trim()).at(-1)?.trim() ?? '')
+  const last = lines.filter(Boolean).at(-1) ?? ''
+  return last.length > LAST_LINE_CHARS ? `${last.slice(0, LAST_LINE_CHARS - 1)}…` : last
+}
+
+/** A projection of the agent's registry only; never an OS process or port scan. */
+export const conversationServers = (tasks: readonly BackgroundTask[]): readonly { task: BackgroundTask; urls: readonly string[] }[] => tasks.flatMap(task => {
+  if (task.state !== 'running' || task.kind !== 'command' || !task.command) return []
+  const urls = new Set<string>()
+  for (const match of sanitizeText(task.output ?? '').matchAll(/https?:\/\/[^\s<>"']+/gi)) {
+    try {
+      const url = new URL(match[0].replace(/[.,;)]+$/, ''))
+      if (isLoopback(url)) urls.add(url.href)
+    } catch { /* A partial printed URL is not an address yet. */ }
+  }
+  // A known serve command can be shown before its first ready message. The
+  // registry's live state is the only liveness evidence; no port is invented.
+  const serving = /(?:^|\s)(?:(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:dev|serve|start)(?:\s|$)|vite(?:\s|$)|(?:next|nuxt)\s+dev(?:\s|$)|python[\d.]*\s+-m\s+http\.server(?:\s|$))/.test(task.command)
+  return urls.size || serving ? [{ task, urls: [...urls] }] : []
+})

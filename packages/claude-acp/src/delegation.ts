@@ -140,6 +140,19 @@ export class DelegationRegistry {
     return false
   }
 
+  /** The owning process died; only children still running need an ending. */
+  stopRunning(): boolean {
+    let changed = false
+    for (const entry of this.#entries.values()) {
+      if (entry.state !== 'running') continue
+      entry.state = 'stopped'
+      entry.endedAt = this.now()
+      this.#forgetTasks(entry.id)
+      changed = true
+    }
+    return changed
+  }
+
   /** Every delegation this session made, oldest first. */
   list(): readonly BridgeDelegation[] {
     return [...this.#entries.values()]

@@ -422,12 +422,14 @@ const McpServers = () => {
               key={server.name}
               mark={<ServerIcon size={15} />}
               title={server.name}
-              desc={`${server.tools.length} ${server.tools.length === 1 ? 'tool' : 'tools'} · ${server.resources} ${server.resources === 1 ? 'resource' : 'resources'}`}
+              desc={`${server.tools.length} ${server.tools.length === 1 ? 'tool' : 'tools'} · ${server.resources} ${server.resources === 1 ? 'resource' : 'resources'}${server.status?.description ? ` · ${server.status.description}` : ''}`}
               control={
                 server.auth === 'needsLogin' ? (
                   <Button size="sm" variant="default" onClick={() => void store.mcpLogin(server.name)}>
                     Sign in
                   </Button>
+                ) : server.status ? (
+                  <Chip tone="neutral" label={server.status.label} />
                 ) : (
                   <Chip
                     state={server.auth === 'none' ? 'available' : 'ready'}

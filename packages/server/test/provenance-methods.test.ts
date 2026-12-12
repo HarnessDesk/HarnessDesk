@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, open, stat } from 'node:fs/promises'
+import { mkdir, open, rename, stat } from 'node:fs/promises'
 import { join, relative } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -55,7 +55,7 @@ const waitForProject = async (host: Host, root: string, project: string): Promis
 test('every named-root handler confines before reaching its narrow provenance port', async () => {
   const calls: unknown[] = []
   const ctx = {
-    workspaces: { confineProvenanceRoot: async (root: string) => { calls.push(['confine', root]); return '/work/project' } },
+    workspaces: { confineProjectRoot: async (root: string) => { calls.push(['confine', root]); return '/work/project' } },
     provenance: {
       read: async (root: string, shas: readonly string[]) => {
         calls.push(['read', root, shas])
@@ -89,7 +89,7 @@ test('every named-root handler confines before reaching its narrow provenance po
 test('a confinement refusal never reaches the provenance service', async () => {
   let reads = 0
   const ctx = {
-    workspaces: { confineProvenanceRoot: async () => { throw new Error('outside workspace') } },
+    workspaces: { confineProjectRoot: async () => { throw new Error('outside workspace') } },
     provenance: { read: async () => { reads += 1 } },
   } as unknown as HostContext
   await assert.rejects(provenanceMethods['provenance/commits'](ctx, { root: '/outside', shas: [] }), /outside workspace/)
@@ -283,6 +283,33 @@ test('relative provenance roots are refused by the wire and direct host calls', 
   await assert.equal((await host.call('provenance/status', { root: linked }))[0]?.enabled, true)
 })
 
+
+test('capture distinguishes a plain project from a missing folder and recovers when Git is initialized', async (t) => {
+  const repo = await makeRepo()
+  const marker = join(repo.dir, '.git')
+  const staged = join(repo.stateDir, 'saved-git')
+  await rename(marker, staged)
+  const absent = join(repo.stateDir, 'absent')
+  const store = new EvidenceStore(join(repo.stateDir, 'evidence'))
+  const plane = new ProvenancePlane({
+    evidence: { store, seats: { byId: () => null } } as unknown as EvidencePlane,
+    stateDir: repo.stateDir, projects: () => [repo.dir, absent], push: () => {}, log: () => {},
+  })
+  t.after(() => plane.close())
+  await plane.start()
+  const deadline = Date.now() + 10000
+  while ((await plane.status()).length < 2) {
+    assert.ok(Date.now() < deadline, 'capture registered both project paths')
+    await delay(10)
+  }
+  const plain = (await plane.status(repo.dir))[0]!
+  assert.match(plain.reason, /Git repository/)
+  assert.match((await plane.status(absent))[0]!.reason, /folder is unavailable/)
+  await assert.rejects(plane.retry(repo.dir), /Git repository/)
+  assert.equal((await plane.status(repo.dir))[0]!.reason, plain.reason)
+  await rename(staged, marker)
+  assert.notEqual((await plane.retry(repo.dir)).state, 'stopped')
+})
 
 test('restore reloads healthy projects after a size-refused project', async (t) => {
   const first = await makeRepo()

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { sessionKey } from '@harnessdesk/protocol'
 import type { RepoInfo, SessionSummary, TeamState, WorkspaceEntry } from '@harnessdesk/protocol'
 
-import { commandShown, folderShown, groupByProject, groupHolding, isWorktreeSession, migratedRoots, projectGroupRootOf, projectRootOf, repoKey, roomGroupRootOf } from './projects'
+import { commandShown, folderShown, groupByProject, groupHolding, isWorktreeSession, migratedRoots, newSessionRootOf, projectGroupRootOf, projectNamer, projectRootOf, repoKey, roomGroupRootOf, seatProjectsOf } from './projects'
 
 const session = (
   id: string,
@@ -267,6 +267,67 @@ describe('groupByProject', () => {
     // correct the alias with, so it answered the raw spelling instead.
     expect(projectGroupRootOf(openWithoutRealPath)).not.toBe(groups[0]?.root)
     expect(projectGroupRootOf(openWithRealPath)).toBe(groups[0]?.root)
+  })
+
+  it.each(['open', 'recent'] as const)('groups both spellings of the same non-git folder from its %s workspace record', source => {
+    const link = '/shortcuts/notes'
+    const real = '/projects/notes'
+    const described = { ...workspace(link, null), realPath: real }
+    const linked = session('new', link, null, 2)
+    const canonical = session('saved', real, null, 1)
+    const different = session('other', '/archive/notes', null)
+    const child = session('child', `${link}/drafts`, null)
+    // A search-only hit at the resolved spelling must agree with ordinary live/history rows.
+    const groups = groupByProject([linked, canonical, different, child], source === 'open' ? [] : [described],
+      source === 'open' ? described : null, { identityHistory: [linked, different, child] })
+    expect(groups.map(group => group.root).sort()).toEqual([real, different.cwd, child.cwd].sort())
+    const group = groups.find(one => one.root === real)!
+    expect(group.sessions).toEqual([linked, canonical])
+    expect(group.folders).toEqual([real, link])
+    expect(groupHolding(groups, described)).toBe(group)
+    expect(migratedRoots([link], described, groups)).toEqual([real])
+  })
+
+  it.each(['folder', 'package'] as const)('keeps an indexed conversation with its recorded %s after the alias now reports a different repository', kind => {
+    const alias = '/shortcuts/chosen', alpha = '/projects/alpha', beta = '/projects/beta'
+    const savedRepo = kind === 'package' ? at(alpha) : null
+    const saved = { ...workspace(alias, savedRepo), realPath: kind === 'package' ? `${alpha}/pkg` : alpha }
+    const gamma = workspace('/projects/gamma')
+    const moved = session('original', alias, 'https://example.com/acme/beta', 1, at(beta))
+    const other = session('other', beta, 'https://example.com/acme/beta', 2, at(beta))
+    for (const identityHistory of [[moved, other], [other]]) {
+      const groups = groupByProject([moved, other], [saved, gamma], gamma, { identityHistory })
+      expect(Object.fromEntries(groups.map(group => [group.root, group.sessions.map(row => row.id)]))).toEqual({
+        [alpha]: ['original'], [beta]: ['other'],
+      })
+    }
+  })
+
+  it('keeps the verified physical folder after recent eviction when the alias now reports another repository', () => {
+    const alias = '/shortcuts/chosen', physical = '/projects/alpha/pkg'
+    const group = (root: string) => groupByProject([{
+      ...session('original', alias, null, 1, at(root)), availableProjectFolder: physical,
+    }], [])[0]?.root
+    expect(group('/projects/alpha')).toBe('/projects/alpha')
+    expect(group('/projects/beta')).toBe(physical)
+  })
+
+  it('uses an older alias record’s exact folder when its indexed repository cannot be tied to that folder', () => {
+    const alias = '/shortcuts/chosen', folder = '/projects/alpha/pkg', gamma = workspace('/projects/gamma')
+    const saved = { ...workspace(alias), realPath: folder }
+    const group = (repo: RepoInfo) => groupByProject([session('original', alias, null, 1, repo)], [saved], gamma)[0]?.root
+    expect(group(at('/projects/beta'))).toBe(folder)
+    expect(group(at('/projects/alpha'))).toBe('/projects/alpha')
+  })
+
+  it('uses the newly opened target for an alias while leaving a conversation in the original folder there', () => {
+    const alias = '/shortcuts/chosen', alpha = '/projects/alpha', beta = '/projects/beta'
+    const opened = { ...workspace(alias, at(beta)), realPath: beta, checkoutRoot: beta }
+    const groups = groupByProject([session('new', alias, null, 2, at(alpha)), session('original', alpha, null, 1, at(alpha))],
+      [opened, workspace(alpha, at(alpha))], opened)
+    expect(Object.fromEntries(groups.map(group => [group.root, group.sessions.map(row => row.id)]))).toEqual({
+      [beta]: ['new'], [alpha]: ['original'],
+    })
   })
 
   it('will not invent a project from a path nothing else vouches for', () => {
@@ -576,6 +637,11 @@ describe('projectRootOf', () => {
     expect(projectRootOf(open)).toBe(openedPackage)
   })
 
+  it('keeps the exact physical package captured when its alias was opened', () => {
+    const open = { ...workspace('/selected', { root: '/project', worktree: false }), realPath: '/project/packages/api' }
+    expect(projectRootOf(open)).toBe('/project/packages/api')
+  })
+
   it('still leaves a genuine subfolder alone when the workspace also carries a checkoutRoot', () => {
     const sub = '/w/main/packages/ui'
     const open: WorkspaceEntry = { ...workspace(sub, { root: '/w/main', worktree: false }), checkoutRoot: '/w/main' }
@@ -686,4 +752,79 @@ it('groups a managed Seat under its recorded project even before repository meta
   const projects = groupByProject([row], [workspace('/repo/storefront')], null, { seatProjects: new Map([[sessionKey('codex', 'attempt'), '/repo/storefront']]) })
   expect(projects.map(one => one.root)).toEqual(['/repo/storefront'])
   expect(projects[0]?.sessions[0]?.cwd).toBe(row.cwd)
+})
+
+describe('projectNamer', () => {
+  const origin = 'github.com/acme/widgets'
+  const home = '/Users/a/code/widgets'
+  const clone = '/Users/a/code/widgets-team-plan-pr18'
+  const worktree = '/state/worktrees/widgets-1a2b/session-0f9e8d7c'
+  const repoAt = (root: string, isWorktree = false) => ({ root, worktree: isWorktree, origin })
+  const row = (id: string, cwd: string, repo: RepoInfo | null, createdAt: number): SessionSummary =>
+    ({ id, runtime: 'codex', title: id, preview: '', cwd, status: 'idle', createdAt, updatedAt: createdAt, git: null, ...(repo ? { repo } : {}) }) as unknown as SessionSummary
+
+  it('names a worktree of a same-origin clone after the project the sidebar shows', () => {
+    const inTree = row('tree', worktree, repoAt(clone, true), 30)
+    const history = [row('home', home, repoAt(home), 10), row('clone', clone, repoAt(clone), 20), inTree]
+    const name = projectNamer(history, [home], null)
+    expect(name(inTree)).toBe('widgets')
+  })
+
+  it('names a content-only hit, which carries no repository, from the folder an indexed row knows', () => {
+    const indexed = row('tree', worktree, repoAt(clone, true), 30)
+    const hit = row('hit', worktree, null, 5)
+    const name = projectNamer([row('home', home, repoAt(home), 10), row('clone', clone, repoAt(clone), 20), hit], [home], null,
+      { identityHistory: [row('home', home, repoAt(home), 10), row('clone', clone, repoAt(clone), 20), indexed] })
+    expect(name(hit)).toBe('widgets')
+  })
+})
+
+describe('seatProjectsOf', () => {
+  const seat = (sessionId: string, project: string | null) =>
+    ({ session: { runtime: 'codex', sessionId }, checkout: project ? { project } : null })
+
+  it('keeps the recorded project of a Seat the Goal has released or wrapped', () => {
+    const goals = new Map([['g', { members: [seat('live', '/repo/storefront')], pastMembers: [seat('gone', '/repo/storefront')] }]])
+    const map = seatProjectsOf(goals)
+    expect(map.get(sessionKey('codex', 'live'))).toBe('/repo/storefront')
+    expect(map.get(sessionKey('codex', 'gone'))).toBe('/repo/storefront')
+  })
+})
+
+it('files conversations by the folder each one opened when an alias was reused', () => {
+  const alias = '/desk/chosen', alpha = '/desk/alpha', beta = '/desk/beta'
+  for (const git of [false, true]) {
+    const make = (id: string, root: string) => ({
+      ...session(id, alias, null, 1, git ? { root, worktree: false } : null),
+      folderBinding: { path: git ? root + '/packages/app' : root },
+    })
+    const older = make('old', alpha), later = make('new', beta)
+    const recent = { ...workspace(alias, later.repo), realPath: later.folderBinding.path }
+    const groups = groupByProject([older, later], [recent])
+    expect(groups.map(group => [group.root, group.sessions.map(row => row.id)]).sort()).toEqual([
+      [alpha, ['old']], [beta, ['new']],
+    ])
+  }
+})
+
+it('keeps an older conversation with an unproven alias separate from the newly opened target', () => {
+  const alias = '/desk/selected', beta = '/desk/beta'
+  const recent = { ...workspace(alias, { root: beta, worktree: false }), realPath: beta }
+  const old = { ...session('old', alias, null), folderBinding: null, availableProjectFolder: beta }
+  const current = { ...session('new', alias, null), folderBinding: { path: beta } }
+  expect(groupByProject([old, current], [recent]).map(group => [group.root, group.sessions[0]?.id]).sort()).toEqual([
+    [beta, 'new'], [alias, 'old'],
+  ])
+})
+
+describe('newSessionRootOf', () => {
+  it('starts a project’s new session in the project, not in the worktree the window is in', () => {
+    const worktree = { path: '/wt/session-1', name: 'session-1', lastOpenedAt: 1, repo: { root: '/repo', worktree: true } } as unknown as WorkspaceEntry
+    expect(newSessionRootOf(worktree, '/wt/session-1')).toBe('/repo')
+  })
+  it('keeps the folder when it is the project itself', () => {
+    const project = { path: '/repo', name: 'repo', lastOpenedAt: 1, repo: { root: '/repo', worktree: false } } as unknown as WorkspaceEntry
+    expect(newSessionRootOf(project, '/repo')).toBe('/repo')
+    expect(newSessionRootOf(null, '/repo')).toBe('/repo')
+  })
 })

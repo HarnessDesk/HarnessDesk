@@ -149,8 +149,9 @@ and pushes to `main` also run the full suite. The script checks
 that both the head and base branch tip stayed put
 before it asks GitHub to merge that exact head. `--method merge` is allowed
 only for a `development` head; the default `--method squash` keeps the existing
-behavior for other changes. This avoids the stale result `gh pr checks` can show immediately after a push. Use it for every
-landing, whether the merge is initiated by a human or an agent seat; use
+behavior for other changes. This avoids the stale result `gh pr checks` can show immediately after a push. Use it for merges
+from the command line. The app's `pr_merge` uses the same CI proof rules for
+this repository and selects a merge commit for a release. With the script, use
 `--dry-run` to print the decision without merging. Exit 4 means the merge was
 requested but is not yet confirmed. Read the PR's state and merge commit
 separately before continuing; rerunning land-safe refuses an already merged

@@ -12,7 +12,7 @@ import type { LeadPermissionCall } from './permissions.js'
 import type { LeadResolvedTool } from './tools.js'
 import type { LeadAcceptanceEvidence } from './acceptance.js'
 import type { LeadWithheldPiece } from './credential-screen.js'
-import type { LeadMessagesRequest, LeadMessagesResult, MessagesPrice, MessagesHttpResponse, MessagesText, MessagesTurn } from './messages-types.js'
+import { LEAD_PROVIDER_REPLIES, type LeadMessagesRequest, type LeadMessagesResult, type MessagesPrice, type MessagesHttpResponse, type MessagesText, type MessagesTurn } from './messages-types.js'
 import { parseLeadContextTurns } from './messages.js'
 import type { LeadContextRecordInput } from './loop.js'
 import { LEAD_FRAME_BYTES, LEAD_PROBE_PREFIX, LeadFrameDecoder, encodeLeadFrame, ipcObject, ipcText, LEAD_CHILD_FAILURE_STAGES, LEAD_RPC_OPERATIONS, leadFailureCode, leadFailureCodeValid, leadRpcArgsFit, type LeadIpcMessage, type LeadRpcOperation } from './child-ipc.js'
@@ -448,9 +448,12 @@ export class LeadSupervisor {
             if (!this.options.providerSend) throw error('provider-unavailable')
             value = await this.options.providerSend(args[0], args[1], running.providerAbort.signal, withheld)
           } catch (refusal) {
-            // A request the host refused by name before sending is told apart, so the child settles it at zero.
+            // A request the host did not send, by name, is told apart, so the child settles it at zero; so is one that
+            // timed out, so the wait names its cause. The name is one of a fixed list or nothing: never the error's words.
             const guard = (refusal as { leadRequestRefused?: unknown })?.leadRequestRefused
-            const value = guard === 'credential' ? 'lead-provider-withheld' : typeof guard === 'string' ? 'lead-provider-refused' : null
+            const named = (refusal as { leadProviderReply?: unknown })?.leadProviderReply
+            const value = guard === 'credential' ? 'lead-provider-withheld' : guard === 'worker-completion' ? 'lead-completion-stale' : typeof guard === 'string' ? 'lead-provider-refused'
+              : typeof named === 'string' && LEAD_PROVIDER_REPLIES.includes(named) ? named : null
             if (!running.exited) write(running, { type: 'reply', id, ok: false, value, state: journal.state })
             return
           }
@@ -475,9 +478,15 @@ export class LeadSupervisor {
         }
         case 'updateBudget': {
           const event = parseLeadBudgetEvent(args[0])
-          this.options.admitBudgetEvent?.(event)
-          try { value = await durable(journal.updateBudget(event)) }
+          try {
+            this.options.admitBudgetEvent?.(event)
+            value = await durable(journal.updateBudget(event))
+          }
           catch (failure) {
+            if (event.type === 'reserve' && (failure as { leadRequestGuard?: unknown })?.leadRequestGuard === 'worker-completion') {
+              if (!running.exited) write(running, { type: 'reply', id, ok: false, value: 'lead-completion-stale', state: journal.state })
+              return
+            }
             if (event.type !== 'reserve' || !(failure instanceof LeadBudgetAdmissionRefused)) throw failure
             if (!running.exited) write(running, { type: 'reply', id, ok: false, value: 'lead-budget-admission', state: journal.state })
             return

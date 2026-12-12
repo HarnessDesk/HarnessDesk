@@ -28,6 +28,13 @@ export interface GatewayAcquisition {
 interface Entry {
   readonly child: ChildProcess
   readonly gateway: RunningGateway
+  readonly release: () => Promise<void>
+}
+
+interface GatewayOptions {
+  readonly upstream: string
+  readonly model?: string
+  readonly resolveKey: () => Promise<string>
 }
 
 export interface GatewayLogger {
@@ -37,7 +44,10 @@ export interface GatewayLogger {
 
 export class GatewaySupervisor {
   readonly #running = new Map<string, Entry>()
+  readonly #starting = new Map<string, { cancel: AbortController; result: Promise<GatewayAcquisition> }>()
+  readonly #retiring = new Set<Promise<void>>()
   readonly #logger: GatewayLogger
+  #disposed = false
 
   constructor(logger: GatewayLogger = {}) {
     this.#logger = logger
@@ -48,110 +58,139 @@ export class GatewaySupervisor {
    * when a fresh process must be configured — the single place a credential
    * value is ever read.
    */
-  async ensure(
-    routeId: string,
-    options: {
-      readonly upstream: string
-      readonly model?: string
-      readonly resolveKey: () => Promise<string>
-    },
-  ): Promise<RunningGateway> {
+  async ensure(routeId: string, options: GatewayOptions): Promise<RunningGateway> {
     return (await this.acquire(routeId, options)).gateway
   }
 
-  async acquire(
-    routeId: string,
-    options: {
-      readonly upstream: string
-      readonly model?: string
-      readonly resolveKey: () => Promise<string>
-    },
-  ): Promise<GatewayAcquisition> {
+  async acquire(routeId: string, options: GatewayOptions): Promise<GatewayAcquisition> {
+    if (this.#disposed) throw new Error('The model gateway supervisor has been closed.')
     const existing = this.#running.get(routeId)
-    if (existing && existing.child.exitCode === null) return { gateway: existing.gateway, release: async () => {} }
+    if (existing && existing.child.exitCode === null && existing.child.signalCode === null) {
+      return { gateway: existing.gateway, release: async () => {} }
+    }
+    const starting = this.#starting.get(routeId)
+    if (starting) return { gateway: (await starting.result).gateway, release: async () => {} }
 
+    const cancel = new AbortController()
+    const result = Promise.resolve().then(() => this.#start(routeId, options, cancel.signal)).finally(() => {
+      if (this.#starting.get(routeId)?.cancel === cancel) this.#starting.delete(routeId)
+    })
+    this.#starting.set(routeId, { cancel, result })
+    return result
+  }
+
+  async #start(routeId: string, options: GatewayOptions, signal: AbortSignal): Promise<GatewayAcquisition> {
+    signal.throwIfAborted()
+    let onAbort: () => void
+    const cancelled = new Promise<never>((_, reject) => {
+      onAbort = () => reject(signal.reason)
+      signal.addEventListener('abort', onAbort, { once: true })
+    })
+    try {
+      // A failed or cancelled credential read has no process to clean up.
+      const apiKey = await Promise.race([Promise.resolve().then(() => options.resolveKey()), cancelled])
+      signal.throwIfAborted()
+      return await this.#spawn(routeId, options, apiKey, signal, cancelled)
+    } finally {
+      signal.removeEventListener('abort', onAbort!)
+    }
+  }
+
+  async #spawn(
+    routeId: string,
+    options: GatewayOptions,
+    apiKey: string,
+    signal: AbortSignal,
+    cancelled: Promise<never>,
+  ): Promise<GatewayAcquisition> {
     const token = randomBytes(24).toString('hex')
     const child = spawn(process.execPath, [CHILD_ENTRY], {
       stdio: ['pipe', 'pipe', 'pipe'],
       env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
     })
-    // Install the receipt before any await, including a failed spawn.
     const closed = new Promise<void>((resolve) => child.once('close', () => resolve()))
-    // The gateway takes its configuration on stdin and nothing after; if it
-    // has already died, the pipe says EPIPE, which must not take the host —
-    // and must not vanish either, because a gateway that never got its key
-    // is the next thing somebody debugs.
     child.stdin!.on('error', (error) => this.#logger.warn?.('model gateway stdin', { routeId, error: error.message }))
-    const apiKey = await options.resolveKey()
-    child.stdin!.write(
-      `${JSON.stringify({ upstream: options.upstream, apiKey, token, ...(options.model ? { model: options.model } : {}) })}\n`,
-    )
-
-    const port = await new Promise<number>((resolve, reject) => {
-      const timer = setTimeout(
-        () => reject(new Error('The model gateway did not start within 10s.')),
-        10_000,
-      )
-      timer.unref?.()
-      const lines = createInterface({ input: child.stdout! })
-      lines.once('line', (line) => {
-        clearTimeout(timer)
-        try {
-          const parsed = JSON.parse(line) as { port?: number }
-          if (typeof parsed.port === 'number' && parsed.port > 0) resolve(parsed.port)
-          else reject(new Error(`gateway announced no port: ${line}`))
-        } catch {
-          reject(new Error(`gateway spoke something other than its port: ${line.slice(0, 120)}`))
-        }
-      })
-      child.once('exit', (code) => {
-        clearTimeout(timer)
-        reject(new Error(`The model gateway exited immediately (code ${code ?? 'signal'}).`))
-      })
-      child.once('error', (error) => {
-        clearTimeout(timer)
-        reject(error)
-      })
-    })
-
+    child.stderr!.resume()
+    child.on('error', (error) => this.#logger.warn?.('model gateway process', { routeId, error: error.message }))
     child.on('exit', (code, signal) => {
       if (this.#running.get(routeId)?.child === child) this.#running.delete(routeId)
       this.#logger.warn?.('model gateway exited', { routeId, code, signal })
     })
 
-    // The endpoint embeds the token as a path prefix so a keyless provider
-    // configuration still authenticates; header auth works against it too.
-    // No `/v1` here: the upstream base already carries whatever prefix the
-    // provider uses, and callers append only the method path (`/responses`).
-    const gateway: RunningGateway = { endpoint: `http://127.0.0.1:${port}/t/${token}`, token }
-    const entry = { child, gateway }
-    this.#running.set(routeId, entry)
-    this.#logger.info?.('model gateway ready', { routeId, endpoint: gateway.endpoint })
     let releaseReceipt: Promise<void> | undefined
-    return { gateway, release: () => {
+    const release = () => {
       if (releaseReceipt) return releaseReceipt
-      if (this.#running.get(routeId) === entry) this.#running.delete(routeId)
+      if (this.#running.get(routeId)?.child === child) this.#running.delete(routeId)
       child.stdin?.end()
-      // The child normally exits after draining its server, with its own 1.5s
-      // fallback. Bound the wait if it cannot process EOF at all.
       const deadline = setTimeout(() => {
         if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
       }, 2_500)
       deadline.unref?.()
       releaseReceipt = closed.finally(() => clearTimeout(deadline))
+      this.#trackRetiring(releaseReceipt)
       return releaseReceipt
-    } }
+    }
+    const lines = createInterface({ input: child.stdout! })
+    let timer: NodeJS.Timeout | undefined
+    let rejectPort: (error: Error) => void
+    const onStartupExit = (code: number | null) =>
+      rejectPort(new Error(`The model gateway exited immediately (code ${code ?? 'signal'}).`))
+    const portReady = new Promise<number>((resolve, reject) => {
+      rejectPort = reject
+      timer = setTimeout(() => reject(new Error('The model gateway did not start within 10s.')), 10_000)
+      timer.unref?.()
+      lines.once('line', (line) => {
+        try {
+          const { port } = JSON.parse(line) as { port?: number }
+          if (typeof port === 'number' && Number.isInteger(port) && port > 0 && port <= 65_535) { resolve(port); return }
+        } catch { /* This was not the port announcement. */ }
+        reject(new Error('The model gateway announced no valid port.'))
+      })
+    })
+    child.once('exit', onStartupExit)
+    child.once('error', rejectPort!)
+    try {
+      const ready = Promise.race([portReady, cancelled])
+      child.stdin!.write(`${JSON.stringify({ upstream: options.upstream, apiKey, token, ...(options.model ? { model: options.model } : {}) })}\n`)
+      const port = await ready
+      signal.throwIfAborted()
+      if (child.exitCode !== null || child.signalCode !== null) throw new Error('The model gateway exited while starting.')
+      // The upstream base carries its own prefix. The path token also works
+      // for an agent configured without a provider key.
+      const gateway = { endpoint: `http://127.0.0.1:${port}/t/${token}`, token }
+      this.#running.set(routeId, { child, gateway, release })
+      this.#logger.info?.('model gateway ready', { routeId, port })
+      return { gateway, release }
+    } catch (error) {
+      await release()
+      throw error
+    } finally {
+      clearTimeout(timer)
+      lines.close()
+      child.removeListener('exit', onStartupExit)
+      child.removeListener('error', rejectPort!)
+    }
+  }
+
+  #trackRetiring(retiring: Promise<void>): void {
+    this.#retiring.add(retiring)
+    void retiring.then(() => this.#retiring.delete(retiring))
   }
 
   /** Stops the gateway for a route (after the route is edited or deleted). */
   stop(routeId: string): void {
-    const entry = this.#running.get(routeId)
-    if (!entry) return
-    this.#running.delete(routeId)
-    entry.child.stdin?.end()
+    const starting = this.#starting.get(routeId)
+    if (starting) {
+      this.#starting.delete(routeId)
+      starting.cancel.abort(new Error('The model gateway was stopped while starting.'))
+      this.#trackRetiring(starting.result.then(() => undefined, () => undefined))
+    }
+    void this.#running.get(routeId)?.release()
   }
 
   async dispose(): Promise<void> {
-    for (const [routeId] of this.#running) this.stop(routeId)
+    this.#disposed = true
+    for (const routeId of new Set([...this.#starting.keys(), ...this.#running.keys()])) this.stop(routeId)
+    await Promise.all(this.#retiring)
   }
 }

@@ -7,8 +7,8 @@ import { join } from 'node:path'
  * `dock-icon.test.mjs` holds it to the renderer's table so the two lists cannot
  * drift into a face that draws on the seat and does nothing on the Dock.
  *
- * Two families, two folders: the house mark's colourways are rendered from the
- * brand vectors by `pnpm run icons`, the whales are cut from generated sheets
+ * Two families, two folders: the house mark's colourways are rendered with
+ * `pnpm run icons`, and portraits are cut from generated sheets
  * by `pnpm run avatars`.
  */
 export const MARK_IDS = Object.freeze([
@@ -20,8 +20,10 @@ export const MARK_IDS = Object.freeze([
   'mark-plain',
 ])
 
-export const WHALE_IDS = Object.freeze([
+export const PORTRAIT_IDS = Object.freeze([
   'blue',
+  'black',
+  'white',
   'violet',
   'reviewer',
   'guardian',
@@ -44,23 +46,65 @@ export const WHALE_IDS = Object.freeze([
   'alien',
   'knight',
   'beach',
+  'code-reviewer',
+  'release-checker',
+  'implementer',
+  'security-reviewer',
+  'red-panda',
+  'hedgehog',
+  'rabbit',
+  'corgi',
+  'badger',
+  'koala',
+  'fox',
+  'capybara',
+  'frog',
+  'octopus',
+  'manta-ray',
+  'anglerfish',
+  'seal',
+  'boxfish',
+  'axolotl',
+  'penguin',
+  'narwhal',
+  'hermit-crab',
+  'desk-lamp',
+  'keycap',
+  'radio',
+  'camera',
+  'spool',
+  'espresso',
+  'clock',
+  'sharpener',
+  'toolbox',
+  'mushroom',
+  'cactus',
+  'acorn',
+  'pea',
+  'sunflower',
+  'snowdrop',
+  'saturn',
+  'moon',
+  'raincloud',
 ])
 
 /** Every face, in the order the picker reads them. */
-export const AVATAR_IDS = Object.freeze([...MARK_IDS, ...WHALE_IDS])
+export const AVATAR_IDS = Object.freeze([...MARK_IDS, ...PORTRAIT_IDS])
 
 const MARKS = new Set(MARK_IDS)
 
 const AVATARS = new Set(AVATAR_IDS)
+const PLATED_WHALES = new Set(['blue', 'black', 'white'])
 
 /**
  * Resolves a shipped avatar id to a resource, or refuses it as an IPC value.
- * `roots` is one directory per family: `{ marks, whales }`.
+ * `roots` is one directory per family: `{ marks, portraits }`.
  */
-export const avatarResourcePath = (avatar, roots) =>
-  typeof avatar === 'string' && AVATARS.has(avatar)
-    ? join(MARKS.has(avatar) ? roots.marks : roots.whales, `${avatar}.png`)
-    : null
+export const avatarResourcePath = (avatar, roots) => {
+  if (typeof avatar !== 'string' || !AVATARS.has(avatar)) return null
+  if (PLATED_WHALES.has(avatar)) return join(roots.marks, 'whales', `${avatar}.png`)
+  return join(MARKS.has(avatar) ? roots.marks : roots.portraits, `${avatar}.png`)
+}
 
 /**
  * The file the app's own face is read back from — what goes on the Dock when a
@@ -69,7 +113,7 @@ export const avatarResourcePath = (avatar, roots) =>
  * It cannot be the bundle's `icon.icns`, which is the same artwork and the
  * obvious candidate: `nativeImage` has no .icns decoder and hands back an empty
  * image, so a reset would be dropped by the guard below and the Dock would keep
- * the avatar. `pnpm run icons` renders the same vector to this PNG, beside the
+ * the avatar. `pnpm run icons` renders the same artwork to this PNG, beside the
  * shell's other assets so the path is one thing in development and packaged —
  * cut in the container macOS draws an app icon in, because an icon set here is
  * drawn as given rather than masked (`assets/brand/README.md`).

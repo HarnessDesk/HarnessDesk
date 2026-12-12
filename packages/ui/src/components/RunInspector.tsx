@@ -1,3 +1,4 @@
+import { RunComparison } from './RunComparison'
 import { CommittedDocumentBlock } from './RunRoundCards'
 import { mayBeDocument } from '../state/committed-document'
 import { ToolProse, ToolSection, ToolFold, SectionHead, ListRows, ListRow } from '../design'
@@ -303,6 +304,7 @@ const RunSummary = ({ input, seats, faces, faceTints, pullRequest, flowFile }: R
           </SummaryList></ToolSection>}
         <ToolSection label="Run" fold value={{ running: 'Running', settled: 'Settled', stopped: 'Stopped', stalled: 'Needs you' }[execution.state]} action={flowFile}><SummaryList surface="panel" aria-label="Team Run facts">
             <SummaryItem label="Flow">{sanitizeText(execution.document.flow.name)}{execution.revision ? ` · ${sanitizeText(execution.revision)}` : ''}</SummaryItem>
+            {execution.continues && <SummaryItem label="Continues" action={<RunComparison key={execution.id} execution={execution} />}>Earlier Run</SummaryItem>}
             {execution.base && <SummaryItem label="Base" kind="path">{sanitizeText(`${execution.base.remote} · ${execution.base.branch ?? 'Default branch'} · ${execution.base.at}`)}</SummaryItem>}
             {input.origin && <SummaryItem label="Started by">{sanitizeText(input.origin)}</SummaryItem>}
             {budget && <SummaryItem label="Budget"><Progress size="sm" value={closed} max={limit!} label={`${closed} of ${limit} rounds`} aria-label="Budget" /></SummaryItem>}

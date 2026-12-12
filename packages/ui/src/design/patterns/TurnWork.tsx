@@ -64,16 +64,17 @@ const TurnWorkHeaderLabel = ({
 /**
  * One transcript item's vertical rhythm. The ordinary register gives each
  * item 4px above and below; the light register — steps inside a turn's work
- * fold, where every step is a line rather than a card — gives it one.
+ * fold, where every step is a line rather than a card — gives it one. The
+ * spacious register separates speakers in a shared channel.
  */
 const TurnItem = ({
   register,
   className,
   ...props
-}: React.ComponentProps<'div'> & { register?: 'light' }) => (
+}: React.ComponentProps<'div'> & { register?: 'light' | 'spacious' }) => (
   <div
     data-slot="turn-item"
-    className={cn(register === 'light' ? 'py-(--hd-space-px)' : 'py-(--hd-space-1)', className)}
+    className={cn(register === 'spacious' ? 'py-(--hd-space-2-5)' : register === 'light' ? 'py-(--hd-space-px)' : 'py-(--hd-space-1)', className)}
     {...props}
   />
 )

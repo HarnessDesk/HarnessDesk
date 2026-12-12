@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { sessionKey, type CarryOnDecisionChoice, type CarryOnIncidentView, type RuntimeId, type SessionId } from '@harnessdesk/protocol'
+import { sessionKey, type CarryOnDecision, type CarryOnDecisionChoice, type CarryOnIncidentView, type RuntimeId, type SessionId } from '@harnessdesk/protocol'
 
 import { ActionError, DecisionNotice, type DecisionChoice } from '../design'
 import { carryOnCanTake, carryOnName, carryOnOthersGroup, carryOnOthersLabel, carryOnResetLine, carryOnSwitchLabel, CARRY_ON_TARGET_CHIP } from '../lib/carry-on'
@@ -11,18 +11,31 @@ import { RuntimeMark } from './BrandIcons'
  * for the person: Switch now, Wait until reset or Stop, once or always.
  *
  * Only an ordinary chat's asked incident shows here — a seat's question is
- * its Team's notice and a Lead chat's is the Lead's inbox. Every name is the
+ * on its Team's Work (`SeatCarryOnNotices`) and a Lead chat's is the Lead's
+ * inbox; both ask it with the same card. Every name is the
  * one the host put in the incident, which it took from the runtime's
  * presentation (rule 8); nothing here asks which backend is running.
  * It fills in `DecisionNotice` and adds nothing of its own to draw.
  */
 export const CarryOnNotice = ({ runtime, sessionId }: { runtime: RuntimeId; sessionId: SessionId }) => {
+  const store = useStore()
   const incident = useSnapshot().carryOnIncidents.get(sessionKey(runtime, sessionId))
-  return incident && incident.owner === 'chat' && incident.state === 'asked' ? <CarryOnCard key={incident.incidentId} incident={incident} /> : null
+  return incident && incident.owner === 'chat' && incident.state === 'asked'
+    ? <CarryOnDecisionCard key={incident.incidentId} incident={incident} decide={decision => store.decideCarryOn(decision)} />
+    : null
 }
 
-const CarryOnCard = ({ incident }: { incident: CarryOnIncidentView }) => {
-  const store = useStore()
+/**
+ * The question itself, for any owner: the top candidate as the primary
+ * answer, Wait until reset, Stop, the other candidates behind one link,
+ * once or always. `message` is the sentence over it — a chat's own agent,
+ * or a seat's name before it — and `decide` is the owner's way to the host.
+ */
+export const CarryOnDecisionCard = ({ incident, decide: send, message }: {
+  incident: CarryOnIncidentView
+  decide: (decision: CarryOnDecision) => Promise<unknown>
+  message?: string
+}) => {
   const snapshot = useSnapshot()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -33,7 +46,7 @@ const CarryOnCard = ({ incident }: { incident: CarryOnIncidentView }) => {
     setBusy(true)
     setError(null)
     try {
-      await store.decideCarryOn({ incidentId: incident.incidentId, choice, always, ...(target ? { target } : {}) })
+      await send({ incidentId: incident.incidentId, choice, always, ...(target ? { target } : {}) })
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure))
     } finally {
@@ -58,7 +71,7 @@ const CarryOnCard = ({ incident }: { incident: CarryOnIncidentView }) => {
   const detail = [carryOnResetLine(incident), incident.note].filter(Boolean).join(' · ')
   return (
     <DecisionNotice
-      message={`${carryOnName(incident.from)} reached its usage limit.`}
+      message={message ?? `${carryOnName(incident.from)} reached its usage limit.`}
       detail={detail}
       {...(info ? { mark: <RuntimeMark runtime={info} size={14} /> } : {})}
       choices={choices}

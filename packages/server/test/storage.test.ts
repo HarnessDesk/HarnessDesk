@@ -293,6 +293,29 @@ test('a live registry owner keeps a shared checkout even before its index row is
   assert.equal((await preview()).candidates.some(row => row.path === owner.tree.path), false)
 })
 
+test('cleanup checks current pins for the target at the point of removal', async t => {
+  const { create, home } = await fixture(t)
+  const { SessionWorktrees } = await import('../src/session-worktrees.js')
+  const { remove } = await import('../src/worktree.js')
+  const index = new SessionIndex(join(home, 'sessions.sqlite'))
+  t.after(() => index.close())
+  const inventory = t.mock.method(index, 'storageWorktrees')
+  const candidate = await create('Pinned while removal was preparing')
+  const manager = new SessionWorktrees(index, home, () => false, () => false, (path, options) => {
+    index.setPinned(candidate.pointer.runtime, candidate.pointer.sessionId, true)
+    return remove(path, options)
+  })
+  const params = { olderThanDays: 30 as const, exclude: [] }
+  const shown = await manager.cleanupPreview(params)
+  assert.equal(shown.candidates.length, 1)
+  assert.equal(inventory.mock.callCount(), 1)
+  const result = await manager.cleanupInactive({ ...params, includeDirty: false, inventoryToken: shown.inventoryToken })
+  assert.equal(result.removed, 0)
+  assert.match(result.refused[0]?.reason ?? '', /conversation now uses/)
+  assert.equal(await exists(candidate.tree.path), true)
+  assert.deepEqual(inventory.mock.calls.map(call => call.arguments[0]), [undefined, undefined, candidate.tree.path])
+})
+
 test('usage sums all database sidecars and snapshots, caches the walk and never follows a symlink', async t => {
   const { SessionIndex } = await import('../src/session-index.js')
   const { Storage } = await import('../src/storage.js')

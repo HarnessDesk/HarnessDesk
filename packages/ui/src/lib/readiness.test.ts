@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
-import { runtimeId, type AccountStatus, type UsageLane, type UsageReport } from '@harnessdesk/protocol'
+import { runtimeId, type AccountStatus, type RuntimeHealth, type RuntimeId, type RuntimeInfo, type UsageLane, type UsageReport } from '@harnessdesk/protocol'
 
-import { isBlocking, readinessOf, worstReadiness, type Readiness } from './readiness'
+import { accountsOnRuntime, hasCompletedTurn, isBlocking, readinessOf, readyInsteadOf, staleReading, statedLimitUntil, worstReadiness, type Readiness } from './readiness'
 
 // Keys of a full record, so a state added later is a compile error here.
 const STATES = Object.keys({
@@ -209,5 +209,150 @@ describe('an agent that keeps its own credential', () => {
   it('reads as before when the flag is absent or true', () => {
     expect(readinessOf({ registered: true, health: { state: 'ready' }, account: noAccount })).toBe('signin')
     expect(readinessOf({ registered: true, health: { state: 'ready' }, account: noAccount, accounts: true })).toBe('signin')
+  })
+})
+
+describe('an agent that has completed a turn', () => {
+  it('is ready before its account has answered, which is what "Not checked yet" cannot say of it', () => {
+    expect(readinessOf({ registered: true, health: { state: 'ready' }, account: null })).toBe('unknown')
+    expect(readinessOf({ registered: true, health: { state: 'ready' }, account: null, completedTurn: true })).toBe('ready')
+  })
+
+  it('still says what the agent reports now: dead, signed out or out of credit', () => {
+    const dead = { state: 'unavailable', reason: 'notInstalled', message: 'no binary' } as const
+    expect(readinessOf({ registered: true, health: dead, account: null, completedTurn: true })).toBe('broken')
+    expect(readinessOf({ registered: true, health: { state: 'ready' }, account: noAccount, completedTurn: true })).toBe('signin')
+    expect(readinessOf({ registered: true, health: { state: 'ready' }, account, completedTurn: true, usage: [report('weekly', { lanes: [lane({ id: 'weekly', usedPercent: 100 })] })] })).toBe('limit')
+  })
+
+  it('is not taken back to unknown by an old plan reading', () => {
+    expect(staleReading('ready', true, false)).toBe('unknown')
+    expect(staleReading('limit', true, false)).toBe('unknown')
+    expect(staleReading('limit', true, true)).toBe('unknown')
+    expect(staleReading('ready', true, true)).toBe('ready')
+    expect(staleReading('ready', false, false)).toBe('ready')
+    expect(staleReading('signin', true, false)).toBe('signin')
+  })
+
+  it('is read from a finished turn only', () => {
+    const turn = (id: string, status: string) => ({ id, items: [], status })
+    const held = (turns: unknown[], runtime = 'claude') => new Map([['k', { runtime, turns }]]) as never
+    expect(hasCompletedTurn(held([turn('t1', 'completed')]), runtimeId('claude'), 1)).toBe(true)
+    expect(hasCompletedTurn(held([turn('t1', 'failed'), turn('t2', 'interrupted')]), runtimeId('claude'), 1)).toBe(false)
+    expect(hasCompletedTurn(held([turn('notice:1', 'completed')]), runtimeId('claude'), 1)).toBe(false)
+    expect(hasCompletedTurn(held([turn('t1', 'completed')], 'codex'), runtimeId('claude'), 1)).toBe(false)
+    expect(hasCompletedTurn(undefined, runtimeId('claude'), 1)).toBe(false)
+  })
+
+  it('proves only a runtime with one account, since no turn records which account answered', () => {
+    const turn = { id: 't1', items: [], status: 'completed' }
+    const held = new Map([['k', { runtime: 'claude', turns: [turn] }]]) as never
+    expect(hasCompletedTurn(held, runtimeId('claude'), 0)).toBe(true)
+    expect(hasCompletedTurn(held, runtimeId('claude'), 1)).toBe(true)
+    expect(hasCompletedTurn(held, runtimeId('claude'), 2)).toBe(false)
+    expect(hasCompletedTurn(held, runtimeId('claude'), 3)).toBe(false)
+  })
+
+  it('counts an identity a runtime only reports as an account of it', () => {
+    const rep = (runtime: string, account: string | null) => ({ runtime: runtimeId(runtime), account }) as never
+    const one = { accounts: [{ kind: 'oauth', label: 'a@example.com' }] } as never
+    expect(accountsOnRuntime(one, [rep('claude', 'a@example.com')], runtimeId('claude'))).toBe(1)
+    expect(accountsOnRuntime(one, [rep('claude', 'a@example.com'), rep('claude', 'b@example.com')], runtimeId('claude'))).toBe(2)
+    expect(accountsOnRuntime(undefined, [rep('claude', 'a@example.com'), rep('codex', 'b@example.com')], runtimeId('claude'))).toBe(1)
+    expect(accountsOnRuntime(undefined, [], runtimeId('claude'))).toBe(0)
+  })
+})
+
+
+describe('readyInsteadOf (#2333)', () => {
+  const now = Date.now()
+  const runtime = (id: string) => ({ id: id as RuntimeId, capabilities: { account: false } as RuntimeInfo['capabilities'] })
+  const out = (id: string) => ({ runtime: id, account: null, reached: 'session',
+    fetchedAt: now, staleAfterMs: 60_000,
+    lanes: [{ id: 'session', label: 'Session', usedPercent: 100, windowMinutes: 300, resetsAt: null }] }) as unknown as UsageReport
+  const view = (usage: readonly UsageReport[], healthByRuntime: Record<string, RuntimeHealth> = {}) =>
+    ({ healthByRuntime, accountsByRuntime: {}, usage })
+  const roster = [runtime('alpha'), runtime('beta'), runtime('gamma')]
+
+  it('steps off a runtime that cannot run onto the first that reads ready', () => {
+    expect(readyInsteadOf('alpha' as RuntimeId, roster, view([out('alpha')]))).toBe('beta')
+    expect(readyInsteadOf('alpha' as RuntimeId, roster, view([out('alpha'), out('beta')]))).toBe('gamma')
+  })
+
+  it('keeps a runtime that can run, and one nothing ready can replace', () => {
+    expect(readyInsteadOf('alpha' as RuntimeId, roster, view([]))).toBeNull()
+    expect(readyInsteadOf('alpha' as RuntimeId, roster, view([out('alpha'), out('beta'), out('gamma')]))).toBeNull()
+  })
+
+  it('never takes a runtime that is still starting', () => {
+    const starting = { state: 'starting' } as RuntimeHealth
+    expect(readyInsteadOf('alpha' as RuntimeId, roster.slice(0, 2), view([out('alpha')], { beta: starting }))).toBeNull()
+  })
+
+  it('does not leave a runtime because of an expired usage limit', () => {
+    const stale = { ...out('alpha'), fetchedAt: now - 60_000 }
+    expect(readyInsteadOf('alpha' as RuntimeId, roster, view([stale]), now)).toBeNull()
+  })
+
+  it('does not choose an alternative using an expired healthy reading', () => {
+    const stale = { ...out('beta'), reached: null, fetchedAt: now - 60_000,
+      lanes: [{ ...out('beta').lanes[0]!, usedPercent: 10 }] }
+    expect(readyInsteadOf('alpha' as RuntimeId, roster, view([out('alpha'), stale]), now)).toBe('gamma')
+  })
+})
+
+describe('a limit a failed turn stated (#2317)', () => {
+  const NOW = Date.parse('2026-11-21T14:00:00Z')
+  const RESET = Date.parse('2026-11-21T16:19:00Z')
+  const failed = (id: string, at: number, error: Record<string, unknown>) => ({ id, items: [], status: 'failed', startedAt: at, completedAt: at, error })
+  const done = (id: string, at: number) => ({ id, items: [], status: 'completed', startedAt: at, completedAt: at })
+  const held = (...sessions: { runtime: string; turns: unknown[] }[]) => new Map(sessions.map((one, index) => [`k${index}`, one])) as never
+  const spent = failed('t2', NOW - 60_000, { message: 'OpenCode reached its usage limit.', code: 'credits', resetsAt: RESET })
+  const opencode = runtimeId('opencode')
+
+  it('holds until the stated reset, on a runtime with no usage reading', () => {
+    expect(statedLimitUntil(held({ runtime: 'opencode', turns: [done('t1', NOW - 120_000), spent] }), opencode, [], NOW)).toBe(RESET)
+    expect(statedLimitUntil(held({ runtime: 'opencode', turns: [{ ...spent, error: { ...spent.error, code: 'rateLimit' } }] }), opencode, [], NOW)).toBe(RESET)
+  })
+
+  it('clears at the reset, and says nothing without a stated time', () => {
+    expect(statedLimitUntil(held({ runtime: 'opencode', turns: [spent] }), opencode, [], RESET)).toBeNull()
+    expect(statedLimitUntil(held({ runtime: 'opencode', turns: [failed('t2', NOW - 60_000, { message: 'x', code: 'credits' })] }), opencode, [], NOW)).toBeNull()
+    expect(statedLimitUntil(held({ runtime: 'opencode', turns: [failed('t2', NOW - 60_000, { message: 'x', code: 'network', resetsAt: RESET })] }), opencode, [], NOW)).toBeNull()
+  })
+
+  it('is over once a later turn on the runtime finished, in any conversation', () => {
+    expect(statedLimitUntil(held({ runtime: 'opencode', turns: [spent, done('t3', NOW - 30_000)] }), opencode, [], NOW)).toBeNull()
+    expect(statedLimitUntil(held({ runtime: 'opencode', turns: [spent] }, { runtime: 'opencode', turns: [done('t9', NOW - 30_000)] }), opencode, [], NOW)).toBeNull()
+    expect(statedLimitUntil(held({ runtime: 'opencode', turns: [spent] }, { runtime: 'codex', turns: [done('t9', NOW - 30_000)] }), opencode, [], NOW)).toBe(RESET)
+  })
+
+  it('keeps the stated limit when a failed refresh has no actual reading', () => {
+    const sessions = held({ runtime: 'opencode', turns: [spent] })
+    for (const lanes of [[], [lane({ id: 'unknown', usedPercent: 0, usageKnown: false })], [lane({ id: 'placeholder', usedPercent: 0, placeholder: true })]]) {
+      const usage = [report(null, { runtime: opencode, error: { message: 'Meter unavailable' }, lanes })]
+      const until = statedLimitUntil(sessions, opencode, usage, NOW)
+      expect(until).toBe(RESET)
+      expect(readinessOf({ registered: true, health: { state: 'ready' }, account: null, accounts: false, usage, statedLimitUntil: until })).toBe('limit')
+      expect(statedLimitUntil(sessions, opencode, usage, RESET)).toBeNull()
+    }
+  })
+
+  it('still gives actual readings precedence, including kept figures and prepaid balances', () => {
+    const sessions = held({ runtime: 'opencode', turns: [spent] })
+    const kept = report(null, { runtime: opencode, error: { message: 'Refresh failed' }, lanes: [lane({ id: 'weekly', usedPercent: 40 })] })
+    const balance = report(null, { runtime: opencode, credits: { remaining: 10 } as UsageReport['credits'] })
+    for (const reading of [kept, balance]) expect(statedLimitUntil(sessions, opencode, [reading], NOW)).toBeNull()
+  })
+
+  it('leaves a runtime that reports its usage to that reading', () => {
+    const metered = [report(null, { runtime: opencode, lanes: [lane({ id: 'weekly', usedPercent: 40 })] })]
+    expect(statedLimitUntil(held({ runtime: 'opencode', turns: [spent] }), opencode, metered, NOW)).toBeNull()
+  })
+
+  it('reads as a limit reached, below what the agent says of itself now', () => {
+    expect(readinessOf({ registered: true, health: { state: 'ready' }, account: null, accounts: false, statedLimitUntil: RESET })).toBe('limit')
+    expect(readinessOf({ registered: true, health: { state: 'ready' }, account: null, accounts: false, statedLimitUntil: null })).toBe('ready')
+    expect(readinessOf({ registered: true, health: { state: 'ready' }, account: noAccount, statedLimitUntil: RESET })).toBe('signin')
   })
 })

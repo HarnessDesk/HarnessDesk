@@ -13,6 +13,8 @@ import {
   renderCardTemplate,
   renderEvidence,
   readyGuard,
+  reviewGap,
+  PERSON_REVIEWER_ID,
   WAITING_LEDGER,
   type FactChoice,
   type FlowEvidenceContext,
@@ -258,10 +260,50 @@ test('evidence values are only the fields every fact agrees on', () => {
   const b = view({ kind: 'review', card: 6, round: 3, at: 'sha-b', by: 'seat-2' }).record
   const check = view({ kind: 'check', card: 3, round: 2, at: 'sha-a' }).record
   assert.deepEqual(evidenceValues([a, check]), {
-    'review.at': 'sha-a', 'review.verdict': 'picked', 'review.by': 'seat-judge', 'check.at': 'sha-a', 'check.name': 'gate', 'check.exit': '0',
+    'review.at': 'sha-a', 'review.short': 'sha-a', 'review.branch': 'work', 'review.verdict': 'picked', 'review.by': 'seat-judge',
+    'check.at': 'sha-a', 'check.name': 'gate', 'check.exit': '0',
   })
   assert.equal(evidenceValues([a, b])['review.at'], undefined, 'two revisions give no single one')
   assert.equal(evidenceValues([a, b])['review.verdict'], 'picked')
+})
+
+test('a review names its short revision and the branch it was read on', () => {
+  const sha = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678'
+  const review = view({ kind: 'review', card: 5, round: 3, at: sha }).record
+  const values = evidenceValues([review])
+  assert.equal(values['review.short'], 'a1b2c3d')
+  assert.equal(values['review.branch'], 'work')
+  assert.equal(renderEvidence('revision {{evidence.review.short}} on {{evidence.review.branch}}', values), 'revision a1b2c3d on work')
+  const detached = evidenceValues([{ ...review, checkout: { cwd: '/repo', branch: null } }])
+  assert.equal(detached['review.branch'], 'a detached HEAD', 'a detached checkout is said, never a missing field that stalls the run')
+  const elsewhere = evidenceValues([review, { ...review, id: 'fact-other', checkout: { cwd: '/repo', branch: 'other' } }])
+  assert.equal(elsewhere['review.branch'], undefined, 'two branches give no single one')
+  assert.equal(elsewhere['review.short'], 'a1b2c3d')
+})
+
+test('a review gap compares agent reviews, ignoring restored facts and person answers', () => {
+  const subject = { ...A, checkout: { cwd: '/repo', branch: 'work' } }
+  const approved = view({ kind: 'review', card: 5, at: 'old', verdict: 'approve' })
+  const current = view({ kind: 'review', card: 6, at: A.at, verdict: 'approve' })
+  const person = view({ kind: 'review', card: 7, at: 'old', verdict: 'approve', by: PERSON_REVIEWER_ID })
+  assert.equal(reviewGap(subject, [person.record], []), null, 'a person answer is not an approving agent review')
+  assert.deepEqual(reviewGap(subject, [approved.record], []), { approved: 'old' })
+  assert.equal(reviewGap(subject, [approved.record], [current]), null, 'an agent has read the current head')
+  assert.deepEqual(reviewGap(subject, [approved.record], [{ ...current, record: { ...current.record, restored: { at: 1 } } }]), { approved: 'old' })
+  const personCurrent = view({ kind: 'review', card: 7, at: A.at, by: PERSON_REVIEWER_ID })
+  assert.deepEqual(reviewGap(subject, [approved.record], [personCurrent]), { approved: 'old' }, 'a person answer does not replace an agent review')
+  assert.equal(reviewGap(subject, [current.record], []), null, 'the approved revision is still current')
+})
+
+test('a historical review of the current head cannot close a later approval gap', () => {
+  const subject = { ...A, checkout: { cwd: '/repo', branch: 'work' } }
+  const historical = view({ kind: 'review', card: 3, round: 2, at: A.at, verdict: 'request-changes' })
+  const approved = view({ kind: 'review', card: 5, round: 4, at: 'approved', verdict: 'approve' })
+  assert.deepEqual(reviewGap(subject, [approved.record], [historical, approved]), { approved: 'approved' })
+  const sameTime = { ...historical, record: { ...historical.record, observedAt: approved.record.observedAt } }
+  assert.deepEqual(reviewGap(subject, [approved.record], [sameTime]), { approved: 'approved' })
+  const later = view({ kind: 'review', card: 7, round: 6, at: A.at, verdict: 'approve' })
+  assert.equal(reviewGap(subject, [approved.record], [historical, approved, later]), null)
 })
 
 // ------------------------------------------------------------- findings (phase 7)

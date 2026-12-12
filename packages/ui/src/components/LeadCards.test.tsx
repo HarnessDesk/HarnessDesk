@@ -34,6 +34,13 @@ it('shows a repeating plan with its timetable and allowance per run', () => {
   expect(box.textContent).toContain('Runs once when the desk wakes, if it was asleep')
   expect(box.textContent).toContain('Up to $3.00 a run · 2 rounds')
 })
+it('keeps the goal and allowance together at the point of approval', () => {
+  const { box } = mount([leadPlan])
+  const decision = box.querySelector('[data-lead-decision-type="plan"]')
+  expect(decision?.querySelector('[data-part="decision-evidence"]')?.textContent).toContain(leadPlan.contract.goal)
+  expect(decision?.textContent).toContain('Publishing, merging and deleting still need your separate approval.')
+  expect(box.textContent?.match(/Publishing, merging and deleting/g)).toHaveLength(1)
+})
 it('describes a daily repeat without internal scheduling words', () => {
   const { box } = mount([{ ...leadPlan, contract: { ...leadContract, repeat: { every: 'day', at: '09:00' } } } as LeadCard])
   expect(box.textContent).toContain('Skips a run while the last one waits for you')
@@ -155,7 +162,7 @@ it('shows only contracted result kinds in one compact line with complete fixture
   expect(box.textContent).not.toContain('Changes unknown')
   expect([...box.querySelectorAll('p')].some(node => /^Changes /.test(node.textContent ?? ''))).toBe(false)
   expect(box.textContent).not.toContain('unknown')
-  expect([...box.querySelectorAll('p')].some(node => node.textContent === 'Checks passed · Review passed · No blocking findings')).toBe(true)
+  expect([...box.querySelectorAll('p')].some(node => node.textContent?.trim() === 'Checks passed · Review passed · No blocking findings')).toBe(true)
   expect(leadResult.assertions).toHaveLength(leadContract.assertions.length)
   for (const assertion of leadContract.assertions) expect(leadResult.assertions.find(result => result.assertionId === assertion.id)).toMatchObject({ status: 'passed', contractRevision: leadContract.revision, evidence: expect.any(Array) })
 })
@@ -211,13 +218,13 @@ it('keeps a settled result judged against its own plan once a later goal has its
   const next = { ...leadContract, revision: 2, digest: 'b'.repeat(64), goal: 'Add the missing test' }
   act(() => root.render(<StoreProvider store={previewStore()}><LeadCards cards={[]} contract={next} decisions={[{ card: leadPlan, choice: 'approve', position: 1 }, { card: leadResult, choice: 'decline', position: 2 }]} onDecide={vi.fn(async () => {})} onChanges={() => {}} onApprovals={() => {}} /></StoreProvider>))
   clean.push(() => { act(() => root.unmount()); box.remove() })
-  expect([...box.querySelectorAll('p')].some(node => node.textContent === 'Checks passed · Review passed · No blocking findings')).toBe(true)
+  expect([...box.querySelectorAll('p')].some(node => node.textContent?.trim() === 'Checks passed · Review passed · No blocking findings')).toBe(true)
   expect(box.textContent).not.toContain('not confirmed')
 })
 it('reads a findings gate passed with nothing to cite as no blocking findings, not as unconfirmed', () => {
   const none = { ...leadResult, assertions: leadResult.assertions.map(result => leadContract.assertions.find(assertion => assertion.id === result.assertionId)?.kind === 'blocking-findings' ? { ...result, evidence: [] } : result) }
   const { box } = mount([none])
-  expect([...box.querySelectorAll('p')].some(node => node.textContent === 'Checks passed · Review passed · No blocking findings')).toBe(true)
+  expect([...box.querySelectorAll('p')].some(node => node.textContent?.trim() === 'Checks passed · Review passed · No blocking findings')).toBe(true)
   expect(box.textContent).not.toContain('Findings not confirmed')
 })
 
@@ -252,7 +259,8 @@ it('offers four result actions and binds publication to the reviewed revision un
   let done!: () => void
   const decide = vi.fn(() => new Promise<void>(resolve => { done = resolve }))
   const { box } = mount([leadResult], decide)
-  expect([...box.querySelectorAll('[data-lead-decision] button')].map(node => node.textContent?.replace(/\d/g, '').trim())).toEqual(['Open changes', 'Decline', 'Accept', 'Accept and open PR'])
+  expect([...box.querySelectorAll('[data-lead-decision] button')].map(node => node.textContent?.replace(/\d/g, '').trim())).toEqual(['Open changes', 'Accept', 'Decline', 'Publication options'])
+  await act(async () => button(box, 'Publication options').click())
   await act(async () => button(box, 'Accept and open PR').click())
   expect(decide).toHaveBeenCalledWith(expect.objectContaining({ choice: 'accept-open-pr', expectedRevision: leadResult.revision, contractDigest: leadResult.contractDigest }))
   await act(async () => button(box, 'Accept').click())
@@ -263,6 +271,7 @@ it('offers four result actions and binds publication to the reviewed revision un
 it('renders the explicit push card through its reviewed-result decision and describes the effect', async () => {
   const { box, decide } = mount([{ ...leadResult, publication: 'push' }])
   expect(box.textContent).toContain('Push the reviewed changes and open a pull request.')
+  await act(async () => button(box, 'Publication options').click())
   await act(async () => button(box, 'Accept and open PR').click())
   expect(decide).toHaveBeenCalledWith(expect.objectContaining({ choice: 'accept-open-pr' }))
 })

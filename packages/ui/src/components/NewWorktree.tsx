@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 
 import { Button, Chip, CodeText, Dialog, EmptyState, Field, Input, Note, Rows, Search, Text } from '../design'
 import { useSnapshot, useStore } from '../state/context'
+import { projectActionFolder, workspaceFolderAt } from '../lib/chats'
 import { slugify } from '../lib/worktree-branch'
 import { BranchIcon, CheckIcon } from './Icons'
 import styles from './NewWorktree.module.css'
@@ -24,8 +25,8 @@ import styles from './NewWorktree.module.css'
  *
  * It points the draft; it does not cut the checkout. The composer's Work in
  * control then says "New worktree" over the message being written, and the
- * host makes the worktree when that message goes — so a draft abandoned
- * after this dialog leaves no branch and no folder behind, the same bargain
+ * host makes the worktree when that message goes, or on Run setup in Details — so a draft abandoned
+ * before either action leaves no branch and no folder behind, the same bargain
  * a draft already keeps with the agent's history. A checkout wanted for its
  * own sake, with no conversation in it, is the history pane's to make.
  *
@@ -56,11 +57,12 @@ export const NewWorktree = ({
 }) => {
   const store = useStore()
   const snapshot = useSnapshot()
+  const folder = useMemo(() => projectActionFolder(store.getSnapshot(), root), [store, root])
   // Open *here*, not merely in the recent list: a draft belongs to the folder
   // the window is in, so pointing one at a worktree of any other project
   // switches the window first — and the header description says so before it
   // does.
-  const opened = snapshot.workspace?.path === root
+  const opened = snapshot.workspace?.path === root || Boolean(workspaceFolderAt(snapshot.workspace, root))
   const taken = useMemo(
     () => new Set(snapshot.worktrees.map((entry) => entry.branch ?? '')),
     [snapshot.worktrees],
@@ -75,23 +77,30 @@ export const NewWorktree = ({
   const [branches, setBranches] = useState<
     readonly { name: string; current: boolean; committedAt: number }[] | null
   >(null)
-  const [base, setBase] = useState<string | null>(null)
+  const [picked, setBase] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [busy, setBusy] = useState(false)
 
+  // The branch the project's own checkout is on. Asked from inside a worktree,
+  // "where you are" is the last conversation's branch, and a new worktree cut
+  // from someone else's unfinished work is not what "new" means.
+  const mainBranch = opened ? snapshot.worktrees.find((entry) => entry.isMain)?.branch ?? null : null
   useEffect(() => {
     let cancelled = false
-    void store.listBranches(root).then((list) => {
+    void store.listBranches(root, folder).then((list) => {
       if (cancelled) return
       setBranches(list)
-      // "Where you are" is the answer nine times out of ten, so it is the one
-      // already chosen — the list is here to disagree with, not to fill in.
-      setBase((chosen) => chosen ?? list.find((branch) => branch.current)?.name ?? null)
     })
     return () => {
       cancelled = true
     }
-  }, [root, store])
+  }, [root, store, folder])
+  // The project's branch is the answer nine times out of ten, so it is the
+  // one already chosen — the list is here to disagree with, not to fill in.
+  const base = picked
+    ?? branches?.find((branch) => branch.name === mainBranch)?.name
+    ?? branches?.find((branch) => branch.current)?.name
+    ?? null
 
   const shown = useMemo(() => {
     if (!branches) return []
@@ -117,7 +126,7 @@ export const NewWorktree = ({
       // header description beforehand is the difference between this and being
       // refused
       // after filling the whole dialog in.
-      if (await store.armWorktree(root, name, base ?? undefined)) onClose()
+      if (await store.armWorktree(root, name, base ?? undefined, folder)) onClose()
     } finally {
       setBusy(false)
     }
@@ -132,8 +141,12 @@ export const NewWorktree = ({
       description={!opened ? 'Switches to this folder first' : undefined}
       footer={
         <>
-          <Button variant="default" disabled={busy || problem !== null} onClick={() => void create()}>
-            {busy ? 'Opening…' : 'Open new session'}
+          {/* Says what pressing it does: it chooses where the draft runs and
+              opens nothing — the conversation starts when its message is sent
+              (blind test round 21: "Open new session" read as opening one). */}
+          <Button variant="default" disabled={busy || problem !== null} onClick={() => void create()}
+            title="The worktree is made when you send the first message">
+            {busy ? 'Choosing…' : 'Use a new worktree'}
           </Button>
           <Button variant="secondary" disabled={busy} onClick={onClose}>
             Cancel
@@ -143,7 +156,7 @@ export const NewWorktree = ({
     >
       <Note>
         A separate checkout on a branch of its own, for the conversation you are starting. It is
-        made when you send the first message, and the working tree you have now is left alone.
+        made when you send the first message or choose Run setup in Details. The working tree you have now is left alone.
       </Note>
 
       <div className={styles.field}>

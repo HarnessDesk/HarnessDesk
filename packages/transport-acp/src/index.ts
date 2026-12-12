@@ -45,6 +45,15 @@ export interface AcpAgentCapabilities {
     readonly list?: object | null
     readonly resume?: object | null
     readonly fork?: object | null
+    /**
+     * The agent takes folders beyond a session's working folder, as
+     * `additionalDirectories` on the request that opens one (`session/new`,
+     * `session/load`, `session/resume`). An object is a yes. Unlike its
+     * neighbours this one is read as `typeof … === 'object' && … !== null`
+     * rather than `Boolean(…)`, so that nothing but an object, neither a bare
+     * `true` nor a `null`, sends an agent folders.
+     */
+    readonly additionalDirectories?: object | null
   }
   /**
    * Sign-out, the protocol's own. Read off Google Antigravity's ACP server
@@ -635,6 +644,28 @@ export type AcpPermissionOutcome =
   | { readonly outcome: 'selected'; readonly optionId: string }
   | { readonly outcome: 'cancelled' }
 
+/**
+ * `elicitation/create`, ACP's question to the person. The client advertises
+ * `elicitation.form` only, so a request in any other mode is refused. The
+ * schema is a flat object of primitive fields, the subset ACP allows; it is
+ * read defensively all the same.
+ */
+export interface AcpElicitationRequest {
+  readonly mode?: string
+  readonly sessionId?: string
+  /** A request-scoped form names the client request it belongs to instead of a session. */
+  readonly requestId?: string | number
+  readonly toolCallId?: string
+  readonly message?: string
+  readonly requestedSchema?: unknown
+  readonly _meta?: Readonly<Record<string, unknown>>
+}
+
+export type AcpElicitationResponse =
+  | { readonly action: 'accept'; readonly content: Readonly<Record<string, string | number | boolean | readonly string[]>> }
+  | { readonly action: 'decline' }
+  | { readonly action: 'cancel' }
+
 // ---------------------------------------------------------------- transport
 
 interface Pending {
@@ -657,6 +688,8 @@ export class AcpError extends Error {
     readonly details?: string,
     /** The child process exit code, when the failure came from process exit. */
     readonly exitCode?: number,
+    /** Structured error data for adapter interpretation; never appended to displayed details. */
+    readonly data?: unknown,
   ) {
     super(message)
     this.name = 'AcpError'
@@ -923,7 +956,7 @@ export class AcpConnection {
   #nextId = 0
   readonly #pending = new Map<number, Pending>()
   readonly #options: AcpConnectionOptions
-  #launch: { readonly command: string; readonly args: readonly string[] } | null = null
+  #launch: { readonly command: string; readonly args: readonly string[]; readonly cwd?: string } | null = null
   /**
    * Shutdowns still in flight — the deliberate one and the one the exit
    * handler starts when the bridge falls over on its own.
@@ -967,8 +1000,11 @@ export class AcpConnection {
    * installs, or the one the person pinned. Takes effect on the next
    * `start()`, exactly like `withEnv`.
    */
-  withCommand(command: string, args: readonly string[]): void {
-    this.#launch = { command, args }
+  withCommand(command: string, args: readonly string[], ...directory: [] | [cwd: string | undefined]): void {
+    // A two-argument caller keeps its configured directory. A complete
+    // launch decision can explicitly clear the directory of a retired install.
+    const cwd = directory.length ? directory[0] : this.#options.cwd
+    this.#launch = { command, args, ...(cwd ? { cwd } : {}) }
   }
 
   /**
@@ -1014,8 +1050,8 @@ export class AcpConnection {
     }
     // And that wait yields, so another `start()` may have got there first.
     if (this.alive) return true
-    const launch = this.#launch ?? { command: this.#options.command, args: this.#options.args ?? [] }
-    const child = spawn(launch.command, [...launch.args], {
+    const launch = this.#launch ?? this.#options
+    const child = spawn(launch.command, [...(launch.args ?? [])], {
       stdio: ['pipe', 'pipe', 'pipe'],
       /* Its own process group, so it can be ended as a family.
          A bridge is rarely a leaf: it spawns the vendor's CLI, which spawns
@@ -1024,7 +1060,7 @@ export class AcpConnection {
          quitting the app freed the window and none of the processes behind it.
          With a group of its own, one signal reaches all of them. */
       detached: process.platform !== 'win32',
-      ...(this.#options.cwd ? { cwd: this.#options.cwd } : {}),
+      ...(launch.cwd ? { cwd: launch.cwd } : {}),
       env: {
         ...process.env,
         ...(typeof this.#options.env === 'function' ? this.#options.env() : this.#options.env),
@@ -1228,7 +1264,7 @@ export class AcpConnection {
       if ('error' in message && message['error']) {
         const error = message['error'] as { message?: string; code?: number; data?: unknown }
         const said = error.message ?? 'agent error'
-        pending.reject(new AcpError(said, error.code, detailOf(error['data'], said)))
+        pending.reject(new AcpError(said, error.code, detailOf(error['data'], said), undefined, error['data']))
       } else {
         pending.resolve(message['result'])
       }

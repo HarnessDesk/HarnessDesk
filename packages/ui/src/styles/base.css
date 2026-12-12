@@ -42,3 +42,15 @@
 @keyframes hd-blink {
   to { visibility: hidden; }
 }
+
+/* Find in a conversation paints through the CSS Custom Highlight API, so the
+   transcript's own markup is never touched. The current match is the one the
+   Enter key is on. */
+::highlight(hd-find) {
+  background-color: var(--hd-warning-dim);
+}
+
+::highlight(hd-find-active) {
+  background-color: var(--hd-warning);
+  color: var(--hd-warning-foreground);
+}

@@ -2,6 +2,8 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { runtimeId, sessionId, sessionKey, type Session } from '@harnessdesk/protocol'
+
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
 import { ChangesReview } from './ChangesReview'
@@ -67,10 +69,12 @@ const answer = async (method: string): Promise<unknown> => {
 }
 const request = vi.fn(answer)
 
-const mount = (selectWork: () => boolean, active = true, reviewRoot = "/w"): void => {
+const mount = (selectWork: () => boolean, active = true, reviewRoot = "/w", sessionCwd?: string): void => {
+  const key = sessionKey(runtimeId('agent'), sessionId('chat'))
   const snapshot: AppSnapshot = {
     ...emptySnapshot(),
     workspace: { path: '/w', name: 'w' } as AppSnapshot['workspace'],
+    ...(sessionCwd ? { activeSessionKey: key, sessions: new Map([[key, { id: sessionId('chat'), runtime: runtimeId('agent'), cwd: sessionCwd, turns: [] } as unknown as Session]]) } : {}),
   }
   const store = {
     subscribe: () => () => {},
@@ -79,6 +83,7 @@ const mount = (selectWork: () => boolean, active = true, reviewRoot = "/w"): voi
     openFile: vi.fn(),
     notice: vi.fn(),
     selectWork,
+    focusView: vi.fn(),
   } as unknown as AppStore
   mountedStore = store
   act(() => {
@@ -103,6 +108,20 @@ const flush = async (): Promise<void> => {
 }
 
 describe('the review workspace', () => {
+  it('offers line notes only for a diff of the conversation\u2019s own checkout', async () => {
+    const offered = async (cwd: string, reviewRoot: string): Promise<boolean> => {
+      mount(() => true, true, reviewRoot, cwd)
+      await flush()
+      act(() => { container.querySelector<HTMLButtonElement>('button[aria-label^="Quote"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+      const found = [...container.querySelectorAll('button')].some(button => button.textContent === 'Add note…')
+      act(() => root.render(null))
+      return found
+    }
+    expect(await offered('/w', '/w')).toBe(true)
+    expect(await offered('/w/sub', '/w')).toBe(true)
+    expect(await offered('/elsewhere', '/w')).toBe(false)
+  })
+
   it('replaces the filter, view tabs and file index when the tree has no changes', async () => {
     request.mockImplementation(async (method: string) => method === 'git/status'
       ? { ...STATUS, files: [] }
@@ -116,6 +135,45 @@ describe('the review workspace', () => {
       expect(container.querySelector('[role="tab"]')).toBeNull()
       expect(container.querySelector('[data-slot="summary-list"]')).toBeNull()
       expect(container.querySelector('[data-slot="review-index"]')).toBeNull()
+    } finally { request.mockImplementation(answer) }
+  })
+
+  it('shows what the conversation committed on its branch when the tree is clean', async () => {
+    // Blind test round 3, G4: the agent committed its edit and the review page said "No changes yet".
+    const base = 'a'.repeat(40)
+    const head = 'b'.repeat(40)
+    request.mockImplementation(async (method: string) => {
+      if (method === 'git/status') return { ...STATUS, headSha: head, files: [] }
+      if (method === 'session/reviewBase') return { sha: base, source: 'recorded' }
+      if (method === 'git/isAncestor') return { ancestor: true }
+      if (method === 'git/diffRange') return { diff: 'diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -1 +1 @@\n-# Old\n+# New' }
+      return { diff: '' }
+    })
+    try {
+      mount(() => true, true, '/w', '/w')
+      await flush()
+      await flush()
+      expect(container.textContent).not.toContain('No changes yet')
+      expect(container.textContent).toContain('Committed since this conversation started')
+      expect(container.textContent).toContain('README.md')
+      expect(request).toHaveBeenCalledWith('git/diffRange', { root: '/w', from: base, to: head })
+    } finally { request.mockImplementation(answer) }
+  })
+
+  it('says it could not read the committed changes instead of "No changes yet" when the diff fails', async () => {
+    request.mockImplementation(async (method: string) => {
+      if (method === 'git/status') return { ...STATUS, headSha: 'b'.repeat(40), files: [] }
+      if (method === 'session/reviewBase') return { sha: 'a'.repeat(40), source: 'recorded' }
+      if (method === 'git/isAncestor') return { ancestor: true }
+      if (method === 'git/diffRange') throw new Error('Could not diff: object not found')
+      return { diff: '' }
+    })
+    try {
+      mount(() => true, true, '/w', '/w')
+      await flush()
+      await flush()
+      expect(container.textContent).toContain('Could not read the committed changes.')
+      expect(container.textContent).not.toContain('No changes yet')
     } finally { request.mockImplementation(answer) }
   })
 
@@ -220,7 +278,8 @@ describe('the review workspace', () => {
     try {
       await act(async () => root.render(render(false, '/w')))
       await act(async () => root.render(render(true, '/w')))
-      expect(rejects).toHaveLength(2)
+      // Status is read first; the diff follows only when it changed.
+      expect(rejects).toHaveLength(1)
       await act(async () => root.render(render(false, '/w')))
       await act(async () => rejects.forEach(reject => reject(new Error('Synthetic late read'))))
       expect(container.textContent).toContain('2 files · +3 −1')
@@ -313,4 +372,212 @@ describe('which view a file is in (#180)', () => {
       request.mockImplementation(answer)
     }
   })
+
+  it('folds a file with more changed lines than the diff view shows, and unfolds on request', async () => {
+    const lines = Array.from({ length: 450 }, (_, i) => `+line ${i}`)
+    const big = ['diff --git a/package-lock.json b/package-lock.json', '--- a/package-lock.json', '+++ b/package-lock.json',
+      '@@ -1,0 +1,225 @@', ...lines.slice(0, 225), '@@ -300,0 +301,225 @@', ...lines.slice(225)].join('\n')
+    request.mockImplementation(async (method: string) => method === 'git/status'
+      ? { ...STATUS, files: [{ path: 'package-lock.json', status: 'modified', staged: false }] }
+      : { diff: big })
+    try {
+      mount(() => true)
+      await flush()
+      expect(container.textContent).toContain('450 changed lines, folded')
+      expect(container.textContent).toContain('+450')
+      expect(container.querySelector('table')).toBeNull()
+      // The sentence stands in for the hunks inside the patch card, at the
+      // file header's text edge, with Show all as the note's one action.
+      const note = container.querySelector('[data-review-file="package-lock.json"] [data-slot="note"]')!
+      expect(note.getAttribute('data-inset')).toBe('patch')
+      // A folded file has no diff to set options for.
+      expect(container.querySelector('[aria-label="Diff view options"]')).toBeNull()
+      const show = note.querySelector('[data-slot="note-action"] button')!
+      expect(show.textContent).toBe('Show all')
+      act(() => (show as HTMLButtonElement).click())
+      expect(container.querySelector('table')).not.toBeNull()
+    } finally { request.mockImplementation(answer) }
+  })
+
+  it('sets the diff view options once in each file header, not in a bar above every hunk', async () => {
+    mount(() => true)
+    await flush()
+    // src/a.ts has two hunks and docs/guide.md one: three diffs, two files.
+    expect(container.querySelectorAll('table')).toHaveLength(3)
+    const headers = [...container.querySelectorAll('[data-slot="patch-header"][data-level="file"]')]
+    expect(headers).toHaveLength(2)
+    for (const header of headers) expect(header.querySelectorAll('[aria-label="Diff view options"]')).toHaveLength(1)
+    expect(container.querySelectorAll('[aria-label="Diff view options"]')).toHaveLength(2)
+  })
+
+  it('insets a file\'s sentence in place of its hunks to the file header\'s text edge', async () => {
+    request.mockImplementation(async (method: string) => method === 'git/status'
+      ? { ...STATUS, files: [{ path: 'notes.bin', status: 'modified', staged: false }] }
+      : { diff: '' })
+    try {
+      mount(() => true)
+      await flush()
+      const note = container.querySelector('[data-review-file="notes.bin"] [data-slot="note"]')!
+      expect(note.textContent).toBe('No diff to show.')
+      expect(note.getAttribute('data-inset')).toBe('patch')
+    } finally { request.mockImplementation(answer) }
+  })
+
+  describe('moving between files', () => {
+    const scrolled: string[] = []
+    const restore = Element.prototype.scrollIntoView
+    beforeEach(() => {
+      scrolled.length = 0
+      Element.prototype.scrollIntoView = function (this: Element) { scrolled.push(this.getAttribute('data-review-file') ?? '?') }
+    })
+    afterEach(() => { Element.prototype.scrollIntoView = restore })
+
+    /** Lays the files out one screen apart and puts the viewport's top at the named one. */
+    const viewAt = (path: string): void => {
+      const sections = [...container.querySelectorAll<HTMLElement>('[data-review-file]')]
+      const at = sections.findIndex((section) => section.getAttribute('data-review-file') === path)
+      sections.forEach((section, index) => {
+        section.getBoundingClientRect = () => ({ top: (index - at) * 800, bottom: (index - at) * 800 + 800, left: 0, right: 0, width: 0, height: 800, x: 0, y: 0, toJSON: () => ({}) })
+      })
+    }
+    const press = (key: string, init: KeyboardEventInit = {}, target: EventTarget = document.body): KeyboardEvent => {
+      const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init })
+      act(() => { target.dispatchEvent(event) })
+      return event
+    }
+
+    it('keeps the file list in a stuck column beside the diffs', async () => {
+      mount(() => true)
+      await flush()
+      const aside = container.querySelector('[data-slot="page-aside"]')
+      expect(aside).not.toBeNull()
+      expect(aside!.querySelector('[aria-label="Filter files"]')).not.toBeNull()
+      expect(aside!.querySelector('[data-slot="summary-list"]')).not.toBeNull()
+      expect(aside!.textContent).toContain('guide.md')
+      expect(aside!.querySelector('[data-review-file]')).toBeNull()
+      expect(container.querySelectorAll('[data-slot="page-columns"] > [data-review-file], [data-slot="page-columns"] [data-review-file]')).toHaveLength(2)
+    })
+
+    it('J goes to the next file and K to the previous one, and neither runs off the ends', async () => {
+      mount(() => true)
+      await flush()
+      // Files read in folder order: docs/guide.md, then src/a.ts.
+      viewAt('docs/guide.md')
+      expect(press('j').defaultPrevented).toBe(true)
+      expect(scrolled).toEqual(['src/a.ts'])
+      viewAt('src/a.ts')
+      press('j')
+      expect(scrolled).toEqual(['src/a.ts'])
+      press('k')
+      expect(scrolled).toEqual(['src/a.ts', 'docs/guide.md'])
+      viewAt('docs/guide.md')
+      expect(press('k').defaultPrevented).toBe(false)
+      expect(scrolled).toHaveLength(2)
+    })
+
+    /** Puts each file's top at the given offset, and the scroll box (the test's container) at the bottom or not. */
+    const layout = (tops: readonly number[], atBottom = false): void => {
+      const sections = [...container.querySelectorAll<HTMLElement>('[data-review-file]')]
+      sections.forEach((section, index) => {
+        section.getBoundingClientRect = () => ({ top: tops[index]!, bottom: tops[index]! + 800, left: 0, right: 0, width: 0, height: 800, x: 0, y: 0, toJSON: () => ({}) })
+      })
+      container.style.overflowY = 'auto'
+      Object.defineProperty(container, 'clientHeight', { configurable: true, value: 600 })
+      Object.defineProperty(container, 'scrollHeight', { configurable: true, value: 2000 })
+      Object.defineProperty(container, 'scrollTop', { configurable: true, writable: true, value: atBottom ? 1400 : 0 })
+    }
+
+    it('J from above the first file goes to the first, and K there goes nowhere', async () => {
+      mount(() => true)
+      await flush()
+      layout([300, 1100])
+      expect(press('k').defaultPrevented).toBe(false)
+      expect(scrolled).toEqual([])
+      expect(press('j').defaultPrevented).toBe(true)
+      expect(scrolled).toEqual(['docs/guide.md'])
+    })
+
+    it('at the bottom of a short last file, K goes to the file before it and J stays', async () => {
+      mount(() => true)
+      await flush()
+      // The last file is shorter than the box, so its top never reaches the box's top edge.
+      layout([-500, 300], true)
+      expect(press('j').defaultPrevented).toBe(false)
+      expect(scrolled).toEqual([])
+      expect(press('k').defaultPrevented).toBe(true)
+      expect(scrolled).toEqual(['docs/guide.md'])
+    })
+
+    it('leaves the key alone while typing, with a modifier, or when the page is not the one in view', async () => {
+      mount(() => true)
+      await flush()
+      viewAt('docs/guide.md')
+      const filter = container.querySelector<HTMLInputElement>('[aria-label="Filter files"]')!
+      press('j', {}, filter)
+      press('j', { metaKey: true })
+      press('j', { ctrlKey: true })
+      press('j', { altKey: true })
+      const prevented = new KeyboardEvent('keydown', { key: 'j', bubbles: true, cancelable: true })
+      prevented.preventDefault()
+      act(() => { document.body.dispatchEvent(prevented) })
+      expect(scrolled).toEqual([])
+      act(() => root.unmount())
+      root = createRoot(container)
+      mount(() => true, false)
+      await flush()
+      press('j')
+      expect(scrolled).toEqual([])
+    })
+  })
+})
+
+// Blind test round 9, G4: the agent amended its commit, and the review went on
+// showing the first commit's line. An amend moves HEAD and nothing else, and a
+// window that is not in front never polls, so the end of the conversation's
+// turn is what has to read the tree again.
+it('follows an amended commit when the conversation’s turn ends', async () => {
+  const key = sessionKey(runtimeId('agent'), sessionId('chat'))
+  const base = 'a'.repeat(40), first = 'b'.repeat(40), amended = 'c'.repeat(40)
+  const diffTo = (title: string) => `diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -1 +1 @@\n-# Old\n+# ${title}`
+  let head = first
+  const turn = (id: string, status: string) => ({ id, status, items: [] })
+  let session = { id: sessionId('chat'), runtime: runtimeId('agent'), cwd: '/w', status: { type: 'idle' }, turns: [turn('t1', 'completed')] } as unknown as Session
+  let snapshot: AppSnapshot = { ...emptySnapshot(), workspace: { path: '/w', name: 'w' } as AppSnapshot['workspace'], activeSessionKey: key, sessions: new Map([[key, session]]) }
+  const listeners = new Set<() => void>()
+  const publish = (next: Partial<Session>): void => {
+    session = { ...session, ...next } as Session
+    snapshot = { ...snapshot, sessions: new Map([[key, session]]) }
+    listeners.forEach(one => one())
+  }
+  const ask = vi.fn(async (method: string, params: Record<string, unknown>) => {
+    if (method === 'git/status') return { ...STATUS, headSha: head, files: [] }
+    if (method === 'session/reviewBase') return { sha: base, source: 'recorded' }
+    if (method === 'git/isAncestor') return { ancestor: true }
+    if (method === 'git/diffRange') return { diff: diffTo(params.to === amended ? 'New - beta' : 'New — beta') }
+    return { diff: '' }
+  })
+  const store = {
+    subscribe: (fn: () => void) => { listeners.add(fn); return () => listeners.delete(fn) },
+    getSnapshot: () => snapshot, transport: { request: ask }, openFile: vi.fn(), notice: vi.fn(), selectWork: () => true, focusView: vi.fn(),
+  } as unknown as AppStore
+  await act(async () => {
+    root.render(
+      <StoreProvider store={store}>
+        <TopBarProvider>
+          <DestinationPageScope owner="destination:changes-review" active>
+            <ChangesReview root="/w" returnTo={{ kind: 'conversation', session: key }} />
+          </DestinationPageScope>
+        </TopBarProvider>
+      </StoreProvider>,
+    )
+  })
+  await flush(); await flush()
+  expect(container.textContent).toContain('New — beta')
+  await act(async () => publish({ status: { type: 'active' }, turns: [turn('t1', 'completed'), turn('t2', 'inProgress')] } as unknown as Partial<Session>))
+  await flush()
+  head = amended
+  await act(async () => publish({ status: { type: 'idle' }, turns: [turn('t1', 'completed'), turn('t2', 'completed')] } as unknown as Partial<Session>))
+  await flush(); await flush()
+  expect(container.textContent).toContain('New - beta')
+  expect(container.textContent).not.toContain('New — beta')
 })

@@ -9,10 +9,12 @@ import type {
   AttachmentIdentity,
   AttachmentReview,
   CeilingLevel,
+  WorkspaceFolderBinding,
 } from '@harnessdesk/protocol'
 
 import type { McpServerSpec } from '@harnessdesk/agent-inventory'
 
+import { verifyWorkspaceSelection } from '../workspace.js'
 import { plainCipher, type CredentialCipher } from '../credentials.js'
 import { errnoOf, NOTHING_YET } from '../errno.js'
 import type { AttachmentSubject, ResolvedAttachment } from './catalog.js'
@@ -78,6 +80,7 @@ const isGrant = (value: unknown): value is Grant => {
 
 /** One name still waiting on a person's answer: what `preview` showed, kept only until it expires or is used once. */
 interface PendingReview {
+  readonly expectedFolder?: WorkspaceFolderBinding
   readonly subject: AttachmentSubject
   readonly identities: readonly AttachmentIdentity[]
   readonly expiresAt: number
@@ -167,13 +170,13 @@ export class AttachmentTrust {
   async preview(
     subject: AttachmentSubject,
     entries: readonly ResolvedAttachment[],
-    options: { readonly runtimeName?: string } = {},
+    options: { readonly runtimeName?: string; readonly expectedFolder?: WorkspaceFolderBinding } = {},
   ): Promise<AttachmentReview> {
     const token = randomUUID()
     const expiresAt = this.#now() + REVIEW_TTL_MS
     this.#prune()
     const hidden = entries.flatMap((one) => (one.identity.kind === 'mcp' && one.server ? hiddenValues(one.server) : []))
-    this.#pending.set(token, { subject, identities: entries.map((one) => one.identity), expiresAt, hidden: hidden.length })
+    this.#pending.set(token, { expectedFolder: options.expectedFolder, subject, identities: entries.map((one) => one.identity), expiresAt, hidden: hidden.length })
     const declarations: AttachmentDeclaration[] = entries.map((one) => ({
       kind: one.identity.kind,
       name: one.identity.name,
@@ -244,7 +247,7 @@ export class AttachmentTrust {
         a.name === b.name
       const kept = file.grants.filter((existing) => !fresh.some((one) => same(existing, one)))
       return { grants: [...kept, ...fresh].slice(-GRANT_LIMIT) }
-    })
+    }, pending.expectedFolder)
   }
 
   /**
@@ -371,11 +374,13 @@ export class AttachmentTrust {
     return given.length === expected.length && timingSafeEqual(given, expected)
   }
 
-  async #change(next: (file: GrantFile, key: Buffer) => GrantFile): Promise<void> {
+  async #change(next: (file: GrantFile, key: Buffer) => GrantFile, expectedFolder?: WorkspaceFolderBinding): Promise<void> {
     const write = this.#writes.then(async () => {
+      await verifyWorkspaceSelection(expectedFolder)
       const read = await this.#read()
       const key = read.key ?? (await this.#mintKey())
       const changed = next(read.file, key)
+      await verifyWorkspaceSelection(expectedFolder)
       await mkdir(dirname(this.#file), { recursive: true })
       const temp = `${this.#file}.${process.pid}.tmp`
       await writeFile(temp, `${JSON.stringify({ version: FORMAT, ...changed }, null, 2)}\n`, { mode: 0o600 })

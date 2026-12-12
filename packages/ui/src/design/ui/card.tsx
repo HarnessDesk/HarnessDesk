@@ -28,7 +28,7 @@ type CardProps<T extends React.ElementType = 'div'> = {
   spacing?: 'default' | 'compact' | 'flush'
   /** Horizontal inset for this card's content; nested cards choose their own. */
   contentInset?: 'card' | 'row'
-} & Omit<React.ComponentPropsWithoutRef<T>, 'as' | 'variant' | 'radius' | 'spacing' | 'contentInset'>
+} & Omit<React.ComponentPropsWithRef<T>, 'as' | 'variant' | 'radius' | 'spacing' | 'contentInset'>
 
 const Card = <T extends React.ElementType = 'div'>({
   as,

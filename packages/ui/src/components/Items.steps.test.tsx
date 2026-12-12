@@ -47,6 +47,12 @@ const titles = (): HTMLSpanElement[] => [
 ]
 
 describe('step sentences', () => {
+  it('identifies a background launch in a finished command row', () => {
+    render([{ id: itemId('server'), type: 'command', command: 'node serve.mjs', cwd: '/project',
+      actions: [], origin: 'agent', status: 'completed', startedInBackground: true }])
+    expect(titles().map(title => title.textContent)).toEqual(['Started node serve.mjs in the background'])
+  })
+
   it('renders reads, searches, edits, failures, and unknown tools as interface sentences', () => {
     const items = [
       {

@@ -143,6 +143,8 @@ test('the review shape reads its target: three read-only specialists, seeded wit
   assert.ok(seed?.kind === 'agent')
   assert.deepEqual(seed.uses, ['security-reviewer', 'performance-reviewer', 'api-reviewer'])
   for (const role of flow.roles) if (role.kind === 'agent') assert.equal(role.grant, 'read')
+  assert.ok(flow.inputs.find(input => input.id === 'focus')?.default)
+  assert.match(flow.seed.detail ?? '', /\{\{focus\}\}/)
   assert.match(flow.seed.title, /\{\{head\}\}/)
   assert.match(`${flow.seed.title} ${flow.seed.detail ?? ''}`, /\{\{base\}\}/)
   assert.match(`${flow.seed.title} ${flow.seed.detail ?? ''}`, /\{\{pr\}\}/)

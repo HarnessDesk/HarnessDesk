@@ -6,6 +6,8 @@ export type { CodeViewProps } from './CodeView'
 export const MergeView = lazy(async () => ({ default: (await import('./MergeView')).MergeView }))
 export type { MergeViewProps } from './MergeView'
 export { MarkdownView, type MarkdownViewProps } from './MarkdownView'
+export { CsvView, type CsvViewProps } from './CsvView'
+export { parseDelimited, type ParsedTable } from './delimited'
 export { countTextChanges, type ChangeCounts } from './counts'
 export { readHead, reverseTextPatch, type HeadFile, type HeadRequest, type ReadHeadOptions } from './head'
 export type { EditorLook } from './languages'
@@ -21,16 +23,19 @@ export {
   type EditorPrefs,
 } from './prefs'
 
-export { DiffView, type DiffViewProps } from './DiffView'
+export { COLLAPSE_AFTER, DiffView, type DiffViewProps } from './DiffView'
+export { DiffOptions, useDiffPreferences } from './DiffOptions'
 export {
   asAdditions,
   asRemovals,
   countChanges,
   countDrawn,
   countFileChange,
+  changeLines,
   drawnWhole,
   linesIn,
   parseDiff,
+  firstChangedLine,
   splitByFile,
   splitHunks,
   wholeFileOf,

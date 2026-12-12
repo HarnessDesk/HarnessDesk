@@ -206,7 +206,8 @@ export const approvalDoor = (approval: Approval, boardTool?: BoardToolWords | nu
     const simple = approval.questions.length === 1 && only !== undefined && !only.multiSelect && only.options.length > 0
     return {
       detail: {},
-      elsewhere: !simple,
+      // A typed answer is typed in the conversation's card; the choices still answer here.
+      elsewhere: !simple || only.text === true,
       choices: simple
         ? [...only.options.map((option): ApprovalChoice => ({
           id: `answer-${option.id}`, label: option.label, primary: false,

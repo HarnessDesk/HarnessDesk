@@ -677,3 +677,21 @@ test('an Agent must declare every successful end word when the Flow compiles (#1
  const compiled=compileFlowPolicy(parsed.document!,[agent('writer')])
  assert.ok(compiled.problems.some(one=>one.at==='complete.worker' && one.text.includes('never answers')))
 })
+
+test('a rule may ask whether the finished round left findings open, and the word round-trips', () => {
+  const text = source('    kind: agent\n    uses: writer').replace('when: { every: done }', 'when: { every: done, findings: open }')
+  const parsed = parseFlowPolicy(text)
+  assert.equal(parsed.document?.format, 'agents', JSON.stringify(parsed.problems))
+  if (parsed.document?.format !== 'agents') return
+  assert.deepEqual(parsed.document.flow.rules[0]!.when, { every: ['done'], findings: 'open' })
+  const again = parseFlowPolicy(serializeFlowPolicy(parsed.document.flow))
+  assert.equal(again.document?.format, 'agents')
+  if (again.document?.format === 'agents') assert.deepEqual(again.document.flow.rules[0]!.when, { every: ['done'], findings: 'open' })
+  const alone = parseFlowPolicy(source('    kind: agent\n    uses: writer').replace('when: { every: done }', 'when: { findings: open }'))
+  assert.equal(alone.document?.format === 'agents' && alone.document.flow.rules[0]!.when?.findings, 'open', 'it can stand without an answer word')
+})
+
+test('the findings condition names only open', () => {
+  assert.ok(errors(source('    kind: agent\n    uses: writer').replace('when: { every: done }', 'when: { every: done, findings: closed }'))
+    .some((one) => /when\.findings: findings is "open"/.test(one)))
+})

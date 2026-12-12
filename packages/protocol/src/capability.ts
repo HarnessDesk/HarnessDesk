@@ -91,6 +91,12 @@ export interface ToolContribution extends ContributionBase {
   readonly kind: 'tool'
   /** Namespaced so two plugins can both offer `search` without colliding. */
   readonly namespace: string
+  /**
+   * What the namespace is for, said to the agent once for all its tools: the
+   * owning plugin's `toolsDescription`. Absent, a runtime says whose tools
+   * they are.
+   */
+  readonly namespaceDescription?: string
   readonly name: string
   /** Short human label for screens that show the description as a second line. */
   readonly title?: string
@@ -461,6 +467,8 @@ export interface PluginPermissions {
   readonly ui: { readonly contribute: boolean }
   /** Open and drive a visible browser on this machine, via `ctx.browser`. */
   readonly browser: boolean
+  /** See and operate native Mac apps on this machine, via `ctx.computer`. */
+  readonly computer: boolean
   /** Control the iOS Simulator on this machine, via `ctx.ios`. */
   readonly ios: boolean
   /** Control Android devices and emulators through adb, via `ctx.android`. */
@@ -497,6 +505,7 @@ export const NO_PERMISSIONS: PluginPermissions = {
   agents: { invoke: false },
   ui: { contribute: false },
   browser: false,
+  computer: false,
   ios: false,
   android: false,
   editor: false,

@@ -1,4 +1,5 @@
 import { createLeadState } from '../state/lead'
+import { sessionBranchesFixture } from './session-branches-fixture'
 import { GITHUB_SOURCE, githubFile, githubPlan } from './library-github-fixture'
 import { createPhoneState } from '../state/phone'
 import { FRAME } from '../design/frame'
@@ -6,7 +7,7 @@ import { DOCUMENT_DIFF } from './run-shapes-fixture'
 import { panes, type TeamChatLayout, type TeamFramePage } from '../state/layout'
 import { replaceTeamPayload } from '../state/workbench'
 import { toStored, type SideBySideState } from '../lib/side-by-side'
-import { fixedToolRefusal, supportsFixedTool, admitFixedTool, chooseTool, toolOf, revealFixedTool, type WorkTool } from '../state/frame-tools'
+import { fixedToolRefusal, supportsFixedTool, admitFixedTool, chooseSubjectTool, closeWorkToolTab as closeToolTab, selectWorkToolTab as selectToolTab, toolOf, revealFixedTool, type WorkTool } from '../state/frame-tools'
 import { toggleWorkRail as toggleWorkRailIn, togglePageRail as togglePageRailIn, swapWorkPane as swapWorkPaneIn, activeView, fixedSubject, dockViews } from '../state/workbench'
 import { browserView, drivenBrowserTab, findPane, show as showPane, type PaneView } from '../state/layout'
 import { BrowserTileRegistry, type BrowserTileMount } from '../lib/browser-tiles'
@@ -44,6 +45,7 @@ import {
   type FlowUpdateResult,
   type FrontDoorPreview,
   type FrontDoorPreviewInput,
+  type GitStatus,
   type GoalView,
   type MachineSeating,
   type ProjectChecks,
@@ -53,6 +55,7 @@ import {
   type PlanFeeEntry,
   type PlanRead,
   type PlanSuggestion,
+  type ProjectRepositories,
   type RuntimeId,
   type RuntimeInfo,
   type SeatRecord,
@@ -110,7 +113,7 @@ import {
   previewWorkspace,
   previewWorkspaces,
 } from './sidebar-fixture'
-import { gitCommit, gitLog, gitRefs, gitStatus, gitWorktrees } from './git-fixture'
+import { gitCommit, gitLog, gitRefs, gitStatus, gitWorktreeRemove, gitWorktreesFrom } from './git-fixture'
 import { EVIDENCE_BOARD, EVIDENCE_ROOM, EVIDENCE_TEAM, PREVIEW_CHECKS, PREVIEW_SEAT, PREVIEW_UNSEEN } from './evidence-fixture'
 import { terminalAttach } from './terminal-fixture'
 import { PREVIEW_GOAL, PREVIEW_GOALS, PREVIEW_TRIGGER_GOAL } from './goal-fixture'
@@ -863,6 +866,11 @@ export const insightReportFor = (goal: string): import('@harnessdesk/protocol').
   }
 }
 
+const previewAgentIdentity = (id: string) => {
+  const { path, origin, digest } = PREVIEW_AGENTS.find(entry => entry.id === id)!
+  return { path, origin, digest }
+}
+
 const takenOn = (
   id: string,
   runtime: string,
@@ -870,6 +878,7 @@ const takenOn = (
   ceiling: SeatCeiling = { level: 'read', hold: 'asked' },
 ): SeatPlan => ({
   id,
+  identity: previewAgentIdentity(id),
   from: 'prefer',
   winner: 0,
   blocked: null,
@@ -882,6 +891,7 @@ export const PREVIEW_PLANS: ReadonlyMap<string, SeatPlan> = new Map([
     'code-reviewer',
     {
       id: 'code-reviewer',
+      identity: previewAgentIdentity('code-reviewer'),
       from: 'machine',
       winner: 0,
       blocked: null,
@@ -919,6 +929,7 @@ export const PREVIEW_PLANS: ReadonlyMap<string, SeatPlan> = new Map([
     'security-reviewer',
     {
       id: 'security-reviewer',
+      identity: previewAgentIdentity('security-reviewer'),
       from: 'machine',
       winner: null,
       blocked: null,
@@ -936,20 +947,88 @@ export const PREVIEW_PLANS: ReadonlyMap<string, SeatPlan> = new Map([
       ],
     },
   ],
-  ['draft', { id: 'draft', from: 'prefer', winner: null, blocked: 'its file will not parse', ceiling: null, candidates: [] }],
+  ['draft', { id: 'draft', identity: previewAgentIdentity('draft'), from: 'prefer', winner: null, blocked: 'its file will not parse', ceiling: null, candidates: [] }],
 ])
+
+/**
+ * The demo folder is a project of two repositories, `web` and `api`, so the Changes view, the sidebar's count and the
+ * project page show the several-repository layout; every other folder is one repository on its own. Placeholder names
+ * only. The saved choice is `decided`, so the first-open question does not cover every frame.
+ */
+const PREVIEW_REPOSITORIES = [
+  { path: `${PREVIEW_ROOT}/web`, folder: 'web', branch: 'main' },
+  { path: `${PREVIEW_ROOT}/api`, folder: 'api', branch: 'develop' },
+] as const
+
+const previewRepositories = (root: string, paths: readonly string[] | null, discover: boolean): ProjectRepositories => {
+  if (root !== PREVIEW_ROOT) return { anchor: root, kind: 'repository', members: [], found: [], decided: true }
+  const members = (paths ?? PREVIEW_REPOSITORIES.map((repository) => repository.path)).map((path) => ({ path, folder: path.split('/').at(-1) ?? path }))
+  return { anchor: root, kind: 'folder', members, found: discover ? PREVIEW_REPOSITORIES : [], decided: true }
+}
+
+/** What each of the demo folder's repositories holds, so both groups of Changes have something to commit. */
+const previewRepositoryStatus = (root: string): GitStatus | null => {
+  const repository = PREVIEW_REPOSITORIES.find((one) => one.path === root)
+  if (!repository) return null
+  return {
+    root,
+    branch: repository.branch,
+    ahead: 0,
+    behind: 0,
+    files: repository.folder === 'web'
+      ? [{ path: 'src/checkout.ts', status: 'modified', staged: false }, { path: 'src/cart.ts', status: 'modified', staged: false }]
+      : [{ path: 'src/orders.ts', status: 'modified', staged: false }],
+    concluding: null,
+  }
+}
 
 /** The smallest store the mounted screens call. */
 class PreviewStore {
+  /** No page was closed in a fixture, so a blank pane offers an address, not a reopen. */
+  readonly hasClosedBrowserTabs = false
+  hasClosedBrowserTabsFor(_profile: string | null): boolean { return false }
+
+  /** Preview fixtures share the renderer's explicit synthetic clock. */
+  hostTime(): { lowerMs: number; upperMs: number } {
+    const now = Date.now()
+    return { lowerMs: now, upperMs: now }
+  }
+
   /** The same unavailable facade as a flag-off real desk; opt-in fixtures replace it. */
   readonly lead = createLeadState({ request: (method, params) => this.transport.request(method, params) as never }, () => this.getSnapshot().leadAvailable)
 
+  /**
+   * Use this computer's apps from a phone, as a frame sets it: off, with both
+   * grants, until then. The switch, Use apps and Stop answer from here.
+   */
+  screenState: import('@harnessdesk/protocol').ScreenState = { enabled: false, available: false, reason: 'off', permissions: { screenRecording: true, accessibility: true }, session: null }
+  #screen(enabled: boolean): import('@harnessdesk/protocol').ScreenState {
+    const { permissions, session } = this.screenState
+    const reason = !enabled ? 'off' : this.screenState.reason === 'macos' ? 'macos' : !permissions.screenRecording || !permissions.accessibility ? 'permissions' : undefined
+    return { enabled, available: reason === undefined, ...(reason ? { reason } : {}), permissions, session: enabled ? session : null }
+  }
+
+  /** The desk's answer to a phone-link or screen method, from what a frame put there; undefined for any other method. */
+  answerPhone(method: string, params?: unknown): unknown {
+    if (method === 'phone/state') return this.phone.state
+    if (method === 'phone/pairing') return { id: `preview-${++this.#pairingSerial}`, url: 'harnessdesk://pair?c=preview', expiresAt: Date.now() + 600_000, addresses: [], away: false }
+    if (method === 'screen/state') return this.screenState
+    if (method === 'screen/settings/update') { this.screenState = this.#screen((params as { enabled: boolean }).enabled); return this.screenState }
+    if (method === 'screen/stop') { this.screenState = { ...this.screenState, session: null }; return { restored: true } }
+    if (method === 'phone/device/update') {
+      const { device, tiers } = params as { device: string; tiers: import('@harnessdesk/protocol').PhoneTier[] }
+      return { ...this.phone.state, devices: this.phone.state.devices.map(phone => phone.id === device ? { ...phone, tiers } : phone) }
+    }
+    return undefined
+  }
+
   /** The phone link, answered from what a frame puts there with `phone.changed`. */
   readonly phone: ReturnType<typeof createPhoneState> = createPhoneState({
-    request: async (method: string) => { if (method === 'phone/pairing') return { url: 'harnessdesk://pair?c=preview', expiresAt: Date.now() + 600_000, addresses: [] } as never; return this.phone.state as never },
+    request: async (method: string, params?: unknown) => (this.answerPhone(method, params) ?? this.phone.state) as never,
   })
   #snapshot: AppSnapshot
   #teamFrameSerial = 0
+  #pairingSerial = 0
   #listeners = new Set<() => void>()
 
   constructor(seed: Partial<AppSnapshot> = {}) {
@@ -957,6 +1036,10 @@ class PreviewStore {
       ...emptySnapshot(),
       status: 'open',
       preferencesLoaded: true,
+      goalList: { status: 'ready' },
+      // The fixture desk has worked: its drafts open on the plain pane, and
+      // only the first-run entry (`first-run.tsx`) shows a new desk's welcome.
+      deskWorked: true,
       // The sidebar wants a real project open; the team room wants its board,
       // and the board is keyed on the folder — so the fixture folder is the
       // sidebar's own root and the board moves to it.
@@ -1244,6 +1327,44 @@ class PreviewStore {
 
   getSnapshot = (): AppSnapshot => this.#snapshot
 
+  private computerState: import('@harnessdesk/protocol').ComputerState = {
+    available: true, settings: { enabled: false, alwaysAllow: ['com.apple.TextEdit'], alwaysDeny: ['com.acme.Private'] },
+    permissions: { accessibility: true, screenRecording: false },
+  }
+  async readComputer() { return this.computerState }
+  async configureComputer(settings: import('@harnessdesk/protocol').ComputerSettings) { this.computerState = { ...this.computerState, settings }; return this.computerState }
+  async requestComputerPermissions() { return this.computerState }
+  async openComputerPermissionSettings(_permission: import('@harnessdesk/protocol').ComputerPermission): Promise<void> {}
+
+  private simulatorState: import('@harnessdesk/protocol').SimulatorState = {
+    setup: { available: true, code: 'ready', message: 'iOS Simulator is ready.', developerDirectory: '/Applications/Xcode.app/Contents/Developer' },
+    defaultDevice: '11111111-1111-1111-1111-111111111111',
+    devices: [
+      { udid: '11111111-1111-1111-1111-111111111111', name: 'iPhone 18 Pro Max', runtime: 'iOS-27-0', state: 'Booted' },
+      { udid: '22222222-2222-2222-2222-222222222222', name: 'iPhone 17 Pro', runtime: 'iOS-26-5', state: 'Shutdown' },
+    ],
+  }
+  async readSimulator() { return this.simulatorState }
+  async setDefaultSimulator(defaultDevice: string | null) {
+    this.simulatorState = { ...this.simulatorState, defaultDevice }
+    return defaultDevice
+  }
+  async bootSimulator(udid: string): Promise<void> {
+    this.simulatorState = { ...this.simulatorState, devices: this.simulatorState.devices.map(device => device.udid === udid ? { ...device, state: 'Booted' } : device) }
+  }
+
+  // A one-pixel frame that changes id on every capture, as the host's does; a tap on an older id is stale.
+  private simulatorFrameCount = 0
+  private simulatorFrame(udid: string): import('@harnessdesk/protocol').IosFrame {
+    const frameId = `preview-frame-${++this.simulatorFrameCount}`
+    return { udid, frameId, width: 1320, height: 2868, mimeType: 'image/png', url: 'data:image/png;base64,iVBORw0KGgo=' }
+  }
+  async readSimulatorFrame(udid: string) { return this.simulatorFrame(udid) }
+  async tapSimulator(udid: string, _x: number, _y: number, frameId: string) {
+    const current = `preview-frame-${this.simulatorFrameCount}`
+    return { outcome: frameId === current ? 'tapped' as const : 'stale' as const, frame: this.simulatorFrame(udid) }
+  }
+
   async loadFeatures(): Promise<void> {}
   async setFeature(feature: 'lead' | 'mobile', enabled: boolean): Promise<void> {
     const features = this.#snapshot.features ?? { lead: false, mobile: false }
@@ -1375,8 +1496,8 @@ class PreviewStore {
     if (!subject) { this.resultNotice('warning', 'Open a conversation or Team before opening this tool.'); return }
     const before = this.#snapshot.workbench
     if (tool === 'terminal' && !dockViews(before.bottom).some(one => before.toolOwners[one.id] === subject && one.view.kind === 'terminal')) { void this.openTerminal(); return }
-    const intent = chooseTool(before.frameTools[subject], tool, mode, toggle)
-    if (intent.open && mode === tool && (tool === 'changes' || tool === 'activity')
+    const intent = chooseSubjectTool(before, subject, tool, mode, toggle)
+    if (intent.open && mode === tool && (tool === 'changes' || tool === 'activity' || tool === 'simulator')
       && !dockViews(before.right).some(one => before.toolOwners[one.id] === subject && one.view.kind === tool)) {
       this.showViewIn('right', { kind: tool }); return
     }
@@ -1395,10 +1516,24 @@ class PreviewStore {
   toggleWorkRail(): void { this.#workbench(toggleWorkRailIn(this.#snapshot.workbench)) }
   togglePageRail(page: string): void { this.#workbench(togglePageRailIn(this.#snapshot.workbench, page)) }
   swapWorkPane(): void { this.#workbench(swapWorkPaneIn(this.#snapshot.workbench)) }
+  selectWorkToolTab(tool: WorkTool): void {
+    const subject = this.workSubject()
+    if (subject) this.#workbench(selectToolTab(this.#snapshot.workbench, subject, tool, this.#snapshot.contributions))
+  }
+  closeWorkToolTab(): void {
+    const subject = this.workSubject()
+    if (subject) this.#workbench(closeToolTab(this.#snapshot.workbench, subject, this.#snapshot.contributions))
+  }
   toggleWorkPanel(): void {
     const subject = this.workSubject()
     if (!subject) return
     const current = this.#snapshot.workbench.frameTools[subject] ?? { tool: 'details', mode: 'details', open: false }
+    if (current.tabs?.length === 0) {
+      const before = this.#snapshot.workbench
+      this.#workbench({ ...before, right: { ...before.right, collapsed: current.open },
+        frameTools: { ...before.frameTools, [subject]: { ...current, open: !current.open } } })
+      return
+    }
     this.chooseWorkTool(current.tool, current.mode, true)
   }
   showViewIn(area: AreaId, view: PaneView): void {
@@ -1422,12 +1557,13 @@ class PreviewStore {
     if (next) this.#workbench(next)
   }
   openDetailsTab(kind: 'changes' | 'activity' | 'trajectory' | 'agents' | 'tasks'): void { this.showViewIn('right', { kind }) }
+  openChangesFor(root: string): void { this.showViewIn('right', { kind: 'changes', root }) }
   showView(kind: PaneView['kind']): void {
     if (kind === 'changes' || kind === 'activity' || kind === 'trajectory' || kind === 'agents' || kind === 'tasks') this.setDetailsTab(kind)
     else if (kind === 'browser') this.openBrowser()
     else if (kind === 'terminal') void this.openTerminal()
     else if (kind === 'git') this.openGitHistory()
-    else if (kind === 'run-steps') this.showViewIn('right', { kind })
+    else if (kind === 'run-steps' || kind === 'simulator') this.showViewIn('right', { kind })
     else if (kind === 'board') this.openTeamBoard()
   }
   openBrowser(url?: string, options: { readonly split?: 'row' | 'column' | null; profile?: string | null } = {}): void {
@@ -1448,7 +1584,7 @@ class PreviewStore {
   openGitHistory(): void { this.showViewIn('right', { kind: 'git', root: PREVIEW_ROOT }) }
   openFile(path: string): void { if (this.#snapshot.activeRuntime) this.showViewIn('right', { kind: 'file', path, runtime: this.#snapshot.activeRuntime }) }
   openPreview(path: string): void { if (this.#snapshot.activeRuntime) this.showViewIn('right', { kind: 'preview', path, runtime: this.#snapshot.activeRuntime }) }
-  async openTerminal(): Promise<void> {
+  async openTerminal(options: { cwd?: string; command?: readonly string[] } = {}): Promise<void> {
     if (this.#snapshot.windowHeight < FRAME.bottomPanel.min * 2) {
       this.resultNotice('warning', 'The terminal needs a window at least 240px tall.')
       return
@@ -1456,7 +1592,7 @@ class PreviewStore {
     if (!this.#snapshot.activeRuntime) return
     const subject = this.workSubject()
     const before = this.#snapshot.workbench
-    const next = dock(before, 'bottom', { kind: 'terminal', terminalId: 'frame-pty', runtime: this.#snapshot.activeRuntime, cwd: PREVIEW_ROOT }, subject ?? undefined)
+    const next = dock(before, 'bottom', { kind: 'terminal', terminalId: 'frame-pty', runtime: this.#snapshot.activeRuntime, cwd: options.cwd ?? PREVIEW_ROOT, ...(options.command ? { command: options.command } : {}) }, subject ?? undefined)
     const entry = dockViews(next.bottom).find(one => one.view.kind === 'terminal' && !before.toolOwners[one.id])
     this.#workbench({ ...next, toolOwners: entry && subject ? { ...next.toolOwners, [entry.id]: subject } : next.toolOwners })
     this.chooseWorkTool('terminal')
@@ -1725,6 +1861,10 @@ class PreviewStore {
   openFrontDoor = (context: StartContext, goal?: { readonly id: string; readonly revision: number }): void =>
     this.patch({ frontDoor: { context, goal: goal ?? null, preview: null } })
   closeFrontDoor = (): void => this.patch({ frontDoor: null })
+  confirmFrontDoorIndependent = (role: string): void => {
+    const front = this.#snapshot.frontDoor
+    if (front && !front.independent?.includes(role)) this.patch({ frontDoor: { ...front, independent: [...(front.independent ?? []), role] } })
+  }
   previewFrontDoor = async (input: FrontDoorPreviewInput, options: { readonly publish?: boolean } = {}): Promise<FrontDoorPreview> => {
     const preview = frontDoorPreviewFor(input)
     if (options.publish !== false && this.#snapshot.frontDoor) this.patch({ frontDoor: { ...this.#snapshot.frontDoor, preview } })
@@ -1758,6 +1898,7 @@ class PreviewStore {
   setAccent = (accent: AppSnapshot['accent']): void => this.patch({ accent })
   setCorners = (corners: AppSnapshot['corners']): void => this.patch({ corners })
   setSurface = (surface: AppSnapshot['surface']): void => this.patch({ surface })
+  setTypography = (typography: AppSnapshot['typography']): void => this.patch({ typography })
   setFaces = (faces: AppSnapshot['faces']): void => this.patch({ faces })
   setLook = (next: AppSnapshot['look']): void => this.patch({ look: next })
   setAppIcon = (appIcon: import('../lib/avatars').AvatarId | null): void => this.patch({ appIcon })
@@ -1986,10 +2127,10 @@ class PreviewStore {
   ]
   loadWorktrees = async () => {}
   /** `BranchSwitcher`'s own list — a few ordinary branches, one of them checked out, so the switcher has something to filter and pick from. */
-  listBranches = async (): Promise<readonly { name: string; current: boolean; committedAt: number }[]> => [
-    { name: 'main', current: true, committedAt: now },
-    { name: 'feat/checkout-retry', current: false, committedAt: now - 3_600_000 },
-    { name: 'fix/worktree-listing', current: false, committedAt: now - 86_400_000 },
+  listBranches = async (): Promise<readonly { name: string; current: boolean; committedAt: number; aheadOfBase?: number | null }[]> => [
+    { name: 'main', current: true, committedAt: now, aheadOfBase: 0 },
+    { name: 'feat/checkout-retry', current: false, committedAt: now - 3_600_000, aheadOfBase: 3 },
+    { name: 'fix/worktree-listing', current: false, committedAt: now - 86_400_000, aheadOfBase: 1 },
   ]
   agentCatalog = async () => []
   agentsIn = async (): Promise<readonly AgentEntry[]> => this.#snapshot.agents ?? PREVIEW_AGENTS
@@ -2096,12 +2237,12 @@ class PreviewStore {
             id: 'approvalsReviewer',
             type: 'select',
             label: 'Reviewed by',
-            description: 'Who decides on approval requests.',
+            description: 'Who answers when the agent asks for approval.',
             currentValue: 'user',
             choices: [
-              { value: 'user', label: 'You' },
-              { value: 'auto_review', label: 'Automatic review' },
-              { value: 'guardian_subagent', label: 'Guardian sub-agent' },
+              { value: 'user', label: 'You', description: 'Every approval request comes to you, in this window.' },
+              { value: 'auto_review', label: 'Automatic review', description: 'A review step gathers context and decides by risk before asking you.' },
+              { value: 'guardian_subagent', label: 'Guardian sub-agent', description: 'A second agent reads each approval request and answers it in your place.' },
             ],
           },
           {
@@ -2262,6 +2403,8 @@ class PreviewStore {
 
   // --- the wire, method-aware ----------------------------------------------
   #previewTicket = 0
+  #projectCommands = { run: new URLSearchParams(location.search).has('frame-run-command') ? 'pnpm dev' : null as string | null, setup: new URLSearchParams(location.search).get('frame-setup-command') === '1' ? 'pnpm install --frozen-lockfile' : null as string | null }
+
   transport = {
     request: async (method: string, params?: unknown): Promise<unknown> => {
       if (method === 'app/features/read') return this.#snapshot.features
@@ -2271,8 +2414,8 @@ class PreviewStore {
         return this.#snapshot.features
       }
       if (method === 'app/features/repair') { await this.repairFeatures(); return this.#snapshot.features }
-      if (method === 'phone/state') return this.phone.state
-      if (method === 'phone/pairing') return { url: 'harnessdesk://pair?c=preview', expiresAt: Date.now() + 600_000, addresses: [], away: false }
+      const phone = this.answerPhone(method, params)
+      if (phone !== undefined) return phone
       if (method.startsWith('account/')) {
         if (method === 'account/signIn') await this.signInToHarnessDesk()
         if (method === 'account/cancel' || method === 'account/signOut') await this.cancelHarnessDeskSignIn()
@@ -2351,7 +2494,29 @@ class PreviewStore {
       /* A terminal redraws from its scrollback before anything else; see
          `terminal-fixture.ts`. Writes and resizes answer `null`, as the host
          does — there is no shell here to receive them. */
-      if (method === 'terminal/attach') return terminalAttach()
+      // Like the host: while no setup is saved, the command the project's lockfile implies.
+      if (method === 'workspace/commands/read') return { ...this.#projectCommands, ...(this.#projectCommands.setup ? {} : { suggestedSetup: 'pnpm install' }), ...(this.#projectCommands.run ? {} : { suggestedRun: 'pnpm dev' }) }
+      if (method === 'workspace/commands/set') { this.#projectCommands = { ...this.#projectCommands, ...Object.fromEntries(Object.entries(params as { run?: string | null; setup?: string | null }).filter(([key, value]) => key !== 'root' && value !== undefined)) }; return this.#projectCommands }
+      /* A project folder's repositories. A save is echoed, as the commands are, and the folder dialog opens nothing: no
+         native dialog here, so it answers that it was cancelled. */
+      if (method === 'workspace/repositories/read') {
+        const read = params as { root: string; discover?: boolean }
+        return previewRepositories(read.root, null, read.discover !== false)
+      }
+      if (method === 'workspace/repositories/set') {
+        const save = params as { root: string; paths: readonly string[] }
+        return previewRepositories(save.root, save.paths, true)
+      }
+      if (method === 'workspace/repositories/pick') return null
+      if (method === 'terminal/stop') {
+        for (const listener of this.#terminalListeners.get('frame-pty') ?? []) listener({ method: 'terminal/exited', params: { terminalId: 'frame-pty', exitCode: 0 } })
+        return null
+      }
+      if (method === 'terminal/attach') {
+        const query = new URLSearchParams(location.search)
+        const command = query.get('frame-setup-command') === '1' ? this.#projectCommands.setup : query.has('frame-run-command') ? this.#projectCommands.run : null
+        return command ? { ...terminalAttach(), scrollback: btoa(`$ ${command}\r\n${query.get('frame-setup-command') === '1' ? 'Installing project dependencies...' : 'Local: http://localhost:5733/'}\r\n`) } : terminalAttach()
+      }
       if (method === 'tasks/list') {
         const address = params as { runtime: string; sessionId: string }
         return this.#snapshot.tasks.get(sessionKey(address.runtime, address.sessionId)) ?? []
@@ -2361,6 +2526,8 @@ class PreviewStore {
         const path = (params as { path?: string } | undefined)?.path ?? ''
         if (path.endsWith('README.md')) return { kind: 'text', content: '# Storefront\n\nRecorded checkout work.', truncated: false, hash: 'fixture-readme' }
         if (path.endsWith('preview.html')) return { kind: 'text', content: '<!doctype html><html><body><h1>Storefront preview</h1><p>Synthetic checkout recovery · 長い記録</p></body></html>', truncated: false, hash: 'fixture-preview' }
+        if (path.endsWith('orders.csv')) return { kind: 'text', content: 'order,customer,note,total\r\n1001,Jane Doe,"Gift wrap, please",42.50\r\n1002,Sam Roe,"Two lines\nsecond line",18.00\r\n1003,Alex Poe,"Says ""hello""",7.25\r\n1004,<b>Tag</b> Test,,0.00\r\n', truncated: false, hash: 'fixture-orders' }
+        if (path.endsWith('release-notes.md')) return { kind: 'text', content: '# Release notes\n\nA short **Markdown** file for the Source / Preview switch.\n\n- Faster checkout\n- Fewer retries\n', truncated: false, hash: 'fixture-notes' }
         if (path.endsWith('lib/brands.ts'))
           return { kind: 'text', content: editorSource, truncated: false, hash: `len-${editorSource.length}` }
         return { kind: 'missing' }
@@ -2381,8 +2548,14 @@ class PreviewStore {
       }
       if (method === 'git/log') return gitLog()
       if (method === 'git/refs') return gitRefs()
-      if (method === 'git/status') return gitStatus()
-      if (method === 'git/worktrees') return gitWorktrees()
+      if (method === 'git/status') return previewRepositoryStatus((params as { root?: string } | undefined)?.root ?? '') ?? gitStatus()
+      // A forge remote, so the branch menu's Create pull request… is live; a
+      // remote that is not one answers `{ url: null }` and greys the row.
+      if (method === 'git/pullRequestUrl') return { url: `https://github.com/acme/app/compare/${(params as { branch: string }).branch}?expand=1` }
+      if (method === 'git/worktrees') return gitWorktreesFrom((params as { root?: string } | undefined)?.root)
+      if (method === 'git/worktreeInventory') return { changes: [], ignored: [], changeCount: 0, ignoredCount: 0, stateId: 'preview' }
+      if (method === 'worktree/sessionBranches') return sessionBranchesFixture((params as { root: string }).root)
+      if (method === 'git/worktreeRemove') return gitWorktreeRemove((params as { path: string }).path)
       if (method === 'git/commit') return gitCommit((params as { sha?: string } | undefined)?.sha ?? '')
       if (method === 'audit/query') {
         return [{
@@ -2429,7 +2602,7 @@ class PreviewStore {
  * empty — takes one of these instead, so its state cannot leak into a screen
  * or a spec that did not ask for it.
  */
-export const previewStore = (seed: Partial<AppSnapshot> = {}): AppStore & Pick<PreviewStore, 'patch'> => new Proxy(new PreviewStore(seed), {
+export const previewStore = (seed: Partial<AppSnapshot> = {}): AppStore & Pick<PreviewStore, 'patch' | 'screenState'> => new Proxy(new PreviewStore(seed), {
   get(target, property, receiver) {
     if (Reflect.has(target, property)) {
       const value = Reflect.get(target, property, target)
@@ -2454,7 +2627,7 @@ export const previewStore = (seed: Partial<AppSnapshot> = {}): AppStore & Pick<P
       console.warn(`[preview] store.${String(property)} is not implemented here`, ...args)
     }
   },
-}) as unknown as AppStore & Pick<PreviewStore, 'patch'>
+}) as unknown as AppStore & Pick<PreviewStore, 'patch' | 'screenState'>
 
 export const store = previewStore()
 

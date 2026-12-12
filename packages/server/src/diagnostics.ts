@@ -35,6 +35,7 @@ export const redactorFor = ({
   return (text) => {
     let out = text
       .replace(/\b(sk|ghp|gho|ghu|ghs|ghr|xoxb|xoxp|github_pat)[-_][A-Za-z0-9_-]{8,}\b/g, '[redacted]')
+      .replace(/\b(?:sk-ant-oat0[12]-|oat02-)[A-Za-z0-9_-]{20,}\b/g, '[redacted]')
       .replace(/\beyJ[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{8,}\b/g, '[redacted-jwt]')
       .replace(/(Authorization\s*:\s*Bearer\s+)\S+/gi, '$1[redacted]')
       .replace(/("(?:password|token|secret|apiKey|api_key)"\s*:\s*")[^"]+(")/gi, '$1[redacted]$2')

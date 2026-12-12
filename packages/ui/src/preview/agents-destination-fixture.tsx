@@ -39,6 +39,8 @@ export const agentsDestinationStore = (query: URLSearchParams): AppStore => {
     agents: snapshot.agents?.map(entry => entry.origin === 'project'
       ? { ...entry, path: entry.path.replace(PREVIEW_ROOT, storefront) }
       : entry),
+    agentPlans: new Map([...snapshot.agentPlans].map(([id, plan]) => [id, plan.identity?.origin === 'project'
+      ? { ...plan, identity: { ...plan.identity, path: plan.identity.path.replace(PREVIEW_ROOT, storefront) } } : plan])),
   })
   if (query.get('frame-agent-path') === 'long') {
     Object.assign(snapshot, {
@@ -144,7 +146,10 @@ export const agentsDestinationStore = (query: URLSearchParams): AppStore => {
     }
     if (method === 'attachment/agent') return fixture.readAgentAttachments(target.id, target.origin)
     if (method === 'attachment/notes') return fixture.readAgentNotes(target.id, target.origin)
-    if (method === 'agent/seat/dry') return target.ids.map(id => fixture.getSnapshot().agentPlans.get(id)).filter(Boolean)
+    if (method === 'agent/seat/dry') {
+      const plans = fixture.getSnapshot().agentPlans
+      return target.ids ? target.ids.map(id => plans.get(id)).filter(Boolean) : [...plans.values()]
+    }
     if (method === 'agent/seating/read') return fixture.getSnapshot().seating
     return request(method, params as never)
   }) as typeof store.transport.request

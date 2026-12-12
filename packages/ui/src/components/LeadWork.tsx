@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore, type MouseEvent } from 'react'
+import { useEffect, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react'
 import { LEAD_WORK_GROUPS, LEAD_WORK_GROUP_LABELS, leadTeamKey, leadWorkOpenCount, leadWorkWaiting, runtimeId, sessionId, sessionKey, type LeadReminder, type LeadWorkBoard, type LeadWorkCard, type LeadWorkGroup, type LeadWorkOutcome, type LeadWorkWaiting } from '@harnessdesk/protocol'
 import { Button, Chip, ListRow, ListRows, Menu, MenuItem, MenuNote, MenuSeparator, Popover, ToolGroup, ToolProse, ToolSection } from '../design'
 import { formatLeadRunTime } from '../lib/lead-time'
@@ -8,7 +8,7 @@ import { useRailLeave } from '../panels/top-bar'
 import { openExternal } from '../lib/desktop'
 import { sanitizeText } from '../lib/sanitize'
 import { leadRefusalText } from './lead-refusals'
-import { CheckIcon, CommentIcon, CrossIcon, MoreIcon, PullRequestIcon, StopIcon, TeamIcon } from './Icons'
+import { AlertIcon, BellIcon, CheckIcon, ClockIcon, ReviewIcon, CommentIcon, CrossIcon, MoreIcon, PullRequestIcon, StopIcon, TeamIcon } from './Icons'
 
 /**
  * The board in its four groups, Needs you first; the phone draws the same groups from the same board. Needs you also
@@ -78,7 +78,7 @@ export const leadVisibleReminders = (board: LeadWorkBoard | null | undefined): r
  * The Lead's work, as the host derives it from the desk: every piece of work the person asked for, grouped by who it
  * waits on. Stages are read, never set here; the only change this card makes is the person's own Done or Drop.
  */
-export const LeadWork = () => {
+export const LeadWork = ({ empty }: { readonly empty?: ReactNode }) => {
   const store = useStore(), state = useSyncExternalStore(store.lead.subscribe, () => store.lead.state)
   const [error, setError] = useState<string | null>(null), leave = useRailLeave()
   useEffect(() => { void store.lead.readWork().catch(() => {}) }, [store, state.revision])
@@ -87,7 +87,7 @@ export const LeadWork = () => {
   // A Team is one Team whichever of its names the board and the inbox hold: its goal id or the room its board is.
   const waiting = board ? leadWorkWaiting(board, inbox, leadTeamKey([...goals.values()].map(view => ({ goal: view.goal.id, room: view.board?.id ?? null })))) : []
   // Nothing tracked yet is not a card: the rail stays as it was until the Lead starts work or sets a reminder.
-  if (!board || board.items.length === 0 && reminders.length === 0 && waiting.length === 0) return null
+  if (!board || board.items.length === 0 && reminders.length === 0 && waiting.length === 0) return empty ?? null
   const groups = leadWorkGroups(board, waiting), open = leadWorkOpenCount(board, waiting)
   // Opening what a row stands for takes the person there, so a floating rail goes with them (#2175).
   const openWaiting = (entry: LeadWorkWaiting) => {
@@ -114,26 +114,28 @@ export const LeadWork = () => {
     setError(null)
     try { await store.lead.clearReminder(entry.id) } catch (failure) { setError(leadRefusalText(failure)) }
   }
-  return <ToolSection label="Work" fold value={open || undefined}>
-    {groups.map(({ group, label, items, waiting: others }) => <ToolGroup key={group} label={label} heading={`${label} · ${items.length + others.length}`} data-work-group={group}>
+  const marks = { 'needs-you': <AlertIcon />, working: <ClockIcon />, 'in-review': <ReviewIcon />, done: <CheckIcon /> }
+  const workGroup = ({ group, label, items, waiting: others }: (typeof groups)[number]) => <ToolGroup key={group} label={label} heading={`${label} · ${items.length + others.length}`} data-work-group={group}>
       <ListRows surface="panel">{others.map(entry => <ListRow key={`${entry.kind}:${entry.id}`} size="sm" data-work-waiting={entry.id}
-        interactive onClick={event => { if (fromRow(event)) openWaiting(entry) }}
+        lead={marks[group]} interactive onClick={event => { if (fromRow(event)) openWaiting(entry) }}
         // Where it lives is on hover: the row says what waits, and its own page says why.
         title={<span title={entry.project ? sanitizeText(entry.project) : undefined}>{sanitizeText(entry.title)}</span>} wrapTitle
         trail={<Button variant="ghost" size="icon-sm" aria-label={`Open ${sanitizeText(entry.title)}`} title={entry.kind === 'team' ? 'Open Team' : 'Open chat'}
           onClick={() => openWaiting(entry)}>{entry.kind === 'team' ? <TeamIcon size={16} /> : <CommentIcon size={16} />}</Button>} />)}
       {items.map(card => { const door = itemDoor(card); return <ListRow key={card.id} size="sm" data-work-item={card.id}
-        interactive={!!door} onClick={door && (event => { if (fromRow(event)) door() })}
+        lead={marks[group]} interactive={!!door} onClick={door && (event => { if (fromRow(event)) door() })}
         title={<span title={card.fact ? sanitizeText(card.fact) : undefined}>{sanitizeText(card.title)}</span>} wrapTitle
         // A reason someone waits is a fact that varies, so it earns the line; everything else stays on hover.
         subtitle={group === 'needs-you' && card.blocker ? sanitizeText(card.blocker) : undefined} wrapSubtitle
         // A chat the person stopped is not finished: its state is a word on the label's line, not a second line. Who
         // stopped it is the host's record, said in the reader's words, as the digest and the phone say it.
         trail={<>{card.outcome === 'dropped' ? <Chip tone="neutral">Dropped</Chip> : card.stage === 'stopped' && <Chip tone="neutral" title={stopsTitle(card)}>{card.stoppedBy === 'person' ? 'You stopped it' : 'Stopped'}</Chip>}<WorkActions card={card} onClose={outcome => { void close(card, outcome) }} /></>} /> })}</ListRows>
-    </ToolGroup>)}
+    </ToolGroup>
+  return <ToolSection label="Work" fold value={open || undefined}>
+    {groups.filter(entry => entry.group !== 'done').map(workGroup)}
     {reminders.length > 0 && <ToolGroup label="Reminders" heading={`Reminders · ${reminders.length}`} data-work-group="reminders">
       <ListRows surface="panel">{reminders.map(entry => <ListRow key={entry.id} size="sm" data-work-reminder={entry.id} tabIndex={-1}
-        title={sanitizeText(entry.text)} wrapTitle
+        lead={<BellIcon />} title={sanitizeText(entry.text)} wrapTitle
         // When it is due, or what became of it, is the fact that varies, so it earns the line. A person's reminder says
         // Said only once the Lead's message was written; one the Lead never wrote says Missed, never Fired as if said.
         subtitle={reminderLine(entry)}
@@ -143,6 +145,7 @@ export const LeadWork = () => {
           <Button variant="ghost" size="icon-sm" aria-label={`Cancel reminder: ${sanitizeText(entry.text)}`} title="Cancel reminder" onClick={() => { void cancel(entry) }}><CrossIcon size={16} /></Button></>
           : <Button variant="ghost" size="icon-sm" aria-label={`Clear reminder: ${sanitizeText(entry.text)}`} title="Clear reminder" onClick={() => { void clear(entry) }}><CrossIcon size={16} /></Button>} />)}</ListRows>
     </ToolGroup>}
+    {groups.filter(entry => entry.group === 'done').map(workGroup)}
     {board.more > 0 && <ToolProse variant="note">{board.more} older closed {board.more === 1 ? 'item' : 'items'} not shown</ToolProse>}
     {error && <ToolProse variant="note">{error}</ToolProse>}
   </ToolSection>

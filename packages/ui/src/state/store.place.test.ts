@@ -11,6 +11,7 @@ import {
 } from '@harnessdesk/protocol'
 
 import { panes, sessionOf, browserView, type PaneView } from './layout'
+import { draftIdOf } from './snapshot'
 import { toolOf } from './frame-tools'
 import { mountedViews, dockViews, emptyWorkbench, navigationFor } from './workbench'
 import { AppStore } from './store'
@@ -149,6 +150,46 @@ describe.each(['panel toggle', 'lit tool'] as const)('right panel closure throug
 })
 
 describe('where a draft starts', () => {
+  it('remembers, per project, that the person chose the folder itself over a new worktree', async () => {
+    let saved: Record<string, unknown> = {}
+    answers['app/state/set'] = (params: { patch: Record<string, unknown> }) => { saved = { ...saved, ...params.patch }; return {} }
+    answers['app/state/get'] = () => saved
+    store.newDraft()
+    expect(store.getSnapshot().draftPlace).toBeNull()
+    store.startDraftIn(null)
+    await vi.waitFor(() => expect(saved['localDraftFolders']).toEqual([REPO.path]))
+    // The next session, and the same project reached again, open the same way.
+    store.newDraft()
+    expect(store.getSnapshot().draftPlace).toMatchObject({ kind: 'existing', path: REPO.path })
+    await store.openWorkspace(OTHER.path)
+    expect(store.getSnapshot().draftPlace).toBeNull()
+    await store.openWorkspace(REPO.path)
+    expect(store.getSnapshot().draftPlace).toMatchObject({ kind: 'existing', path: REPO.path })
+    // Choosing a new worktree again forgets it.
+    await store.armWorktree(REPO.path, 'session-x')
+    await vi.waitFor(() => expect(saved['localDraftFolders']).toEqual([]))
+    store.newDraft()
+    expect(store.getSnapshot().draftPlace).toBeNull()
+  })
+
+  it('writes one project at a time over what the host holds, and never from a caller that did not choose', async () => {
+    let saved: Record<string, unknown> = { localDraftFolders: [OTHER.path] }
+    answers['app/state/set'] = (params: { patch: Record<string, unknown> }) => { saved = { ...saved, ...params.patch }; return {} }
+    answers['app/state/get'] = () => saved
+    store.newDraft()
+    store.startDraftIn(null, { remember: false })
+    await new Promise(done => setTimeout(done, 20))
+    expect(saved['localDraftFolders']).toEqual([OTHER.path])
+    store.startDraftIn(null)
+    await vi.waitFor(() => expect(saved['localDraftFolders']).toEqual([OTHER.path, REPO.path]))
+  })
+
+  it('reads the remembered choice back after a restart', async () => {
+    answers['app/state/get'] = { localDraftFolders: [REPO.path] }
+    await store.loadPreferences()
+    expect(store.getSnapshot().draftPlace).toMatchObject({ kind: 'existing', path: REPO.path })
+  })
+
   it('retries a suggested task in the checkout already allocated before a runtime refusal', async () => {
     Object.assign(store.getSnapshot(), { history: [conversation('sender', REPO.path)],
       inbox: [{ id: 'suggested', task: 'Fix another bug', from: { runtime: AGENT, sessionId: 'sender', name: 'Source' } }] })
@@ -266,6 +307,59 @@ describe('where a draft starts', () => {
     expect(sessions.every(one => one.options.cwd !== REPO.path)).toBe(true)
   })
 
+  it('opens every conversation a New session send starts, the second as well as the first', async () => {
+    // Round 21: the first Send from New session opened its conversation; the
+    // second left the person on the empty composer with only a toast.
+    answers['worktree/create'] = ({ name }: { name: string }) => ({ path: `/state/${name}`, branch: `harnessdesk/${name}`, head: 'abc', isMain: false, managed: true })
+    answers['workspace/open'] = (params: { path: string }) => params.path.startsWith('/state/')
+      ? { path: params.path, name: params.path.split('/').at(-1), lastOpenedAt: 4, git: { branch: 'x' } }
+      : params.path === OTHER.path ? OTHER : REPO
+    answers['session/create'] = ({ options }: { options: { cwd: string } }) => conversation(options.cwd.split('/').at(-1)!, options.cwd)
+    for (const text of ['Fix the first bug', 'Fix the second bug', 'Fix the third bug']) {
+      store.newDraft()
+      expect(await store.queue([{ type: 'text', text }])).toBe(true)
+      const snapshot = store.getSnapshot()
+      expect(snapshot.activeSessionKey, text).not.toBeNull()
+      expect(snapshot.notices.filter(one => one.message.endsWith('started')), text).toEqual([])
+    }
+  })
+
+  it('names the default worktree after the message that starts it, and keeps a name the person gave', async () => {
+    answers['worktree/create'] = ({ name }: { name: string }) => ({ path: `/state/${name}`, branch: `harnessdesk/${name}`, head: 'abc', isMain: false, managed: true })
+    answers['session/create'] = ({ options }: { options: { cwd: string } }) => conversation(options.cwd, options.cwd)
+    store.newDraft()
+    await store.send([{ type: 'text', text: 'Add a README to the project, with install steps' }])
+    store.newDraft()
+    await store.send([{ type: 'text', text: '修复这个错误' }])
+    await store.armWorktree(REPO.path, 'my-own-name')
+    await store.send([{ type: 'text', text: 'Fix the third bug' }])
+    const names = (calls('worktree/create') as { name: string }[]).map(one => one.name)
+    expect(names[0]).toBe('add-a-readme-to-the-project-with')
+    // Nothing the slug can spell keeps the id name.
+    expect(names[1]).toMatch(/^session-[0-9a-f-]{36}$/)
+    expect(names[2]).toBe('my-own-name')
+  })
+
+  it('keeps one named worktree when the agent fails to start and the message is sent again', async () => {
+    answers['worktree/create'] = ({ name }: { name: string }) => ({ path: `/state/${name}`, branch: `harnessdesk/${name}`, head: 'abc', isMain: false, managed: true })
+    refused['session/create'] = 'Runtime unavailable'
+    store.newDraft()
+    await store.send([{ type: 'text', text: 'Add a README' }])
+    delete refused['session/create']
+    answers['session/create'] = ({ options }: { options: { cwd: string } }) => conversation('named-retry', options.cwd)
+    await store.send([{ type: 'text', text: 'Something else entirely' }])
+    expect((calls('worktree/create') as { name: string }[]).map(one => one.name)).toEqual(['add-a-readme'])
+    expect(calls('session/create').at(-1)).toMatchObject({ options: { cwd: '/state/add-a-readme' } })
+  })
+
+  it('keeps the id name for a message too short to name a worktree', async () => {
+    answers['worktree/create'] = ({ name }: { name: string }) => ({ path: `/state/${name}`, branch: `harnessdesk/${name}`, head: 'abc', isMain: false, managed: true })
+    answers['session/create'] = ({ options }: { options: { cwd: string } }) => conversation(options.cwd, options.cwd)
+    store.newDraft()
+    await store.send([{ type: 'text', text: 'ok' }])
+    expect((calls('worktree/create') as { name: string }[])[0]?.name).toMatch(/^session-[0-9a-f-]{36}$/)
+  })
+
   it('retains an explicit Local choice without allocating a checkout', async () => {
     answers['session/create'] = conversation('local', REPO.path)
     store.newDraft()
@@ -336,6 +430,202 @@ describe('where a draft starts', () => {
     expect(calls('session/create')[0]).toMatchObject({ runtime: AGENT, options: { cwd: TREE } })
     // The session holds the fact now, and the header says it.
     expect(store.getSnapshot().draftPlace).toBeNull()
+  })
+
+  it('shows the first message as starting until its conversation exists, and holds a second send', async () => {
+    answers['worktree/create'] = { path: TREE, branch: 'harnessdesk/parser-fix', head: 'abc', isMain: false, managed: true }
+    let started!: () => void
+    const gate = new Promise<void>(resolve => { started = resolve })
+    answers['session/create'] = async () => { await gate; return conversation('s-3', TREE) }
+    expect(await store.armWorktree(REPO.path, 'parser fix', 'main')).toBe(true)
+
+    const first = store.queue([{ type: 'text', text: 'Fix the parser' }])
+    await vi.waitFor(() => expect(calls('session/create')).toHaveLength(1))
+    expect([...store.getSnapshot().draftsStarting.values()]).toEqual([{ text: 'Fix the parser' }])
+    // Pressed again while the first is still making its conversation: nothing new is made.
+    expect(await store.queue([{ type: 'text', text: 'Fix the parser' }])).toBe(false)
+    expect(calls('worktree/create')).toHaveLength(1)
+
+    started()
+    expect(await first).toBe(true)
+    expect(store.getSnapshot().draftsStarting.size).toBe(0)
+    expect(calls('session/create')).toHaveLength(1)
+  })
+
+  it('keeps the first message shown as sent until its conversation has a turn', async () => {
+    answers['session/create'] = conversation('first', REPO.path)
+    store.startDraftIn(null)
+    let taken!: () => void
+    answers['turn/queue'] = () => new Promise(resolve => { taken = () => resolve({ queuedId: null, sent: true }) })
+    const key = sessionKey(AGENT, sessionId('first'))
+
+    const sent = store.queue([{ type: 'text', text: 'Say hello' }])
+    await vi.waitFor(() => expect(calls('turn/queue')).toHaveLength(1))
+    // The conversation exists and its agent has not taken the message yet.
+    expect(store.getSnapshot().draftsStarting.size).toBe(0)
+    expect(store.getSnapshot().firstSends.get(key)).toEqual({ text: 'Say hello' })
+    taken()
+    expect(await sent).toBe(true)
+
+    const handlers = (store.transport as unknown as { handlers: TransportEvents }).handlers
+    handlers.onEvent(AGENT, { type: 'turn/started', sessionId: sessionId('first'), turn: { id: 'turn-1', status: 'inProgress', items: [] } } as never)
+    expect(store.getSnapshot().firstSends.has(key)).toBe(false)
+  })
+
+  it('a first message is no longer shown as on its way once its conversation closes, fails or goes quiet with nothing', async () => {
+    const handlers = (store.transport as unknown as { handlers: TransportEvents }).handlers
+    const pending = async (name: string): Promise<ReturnType<typeof sessionKey>> => {
+      answers['session/create'] = conversation(name, REPO.path)
+      answers['turn/queue'] = { queuedId: null, sent: true }
+      store.startDraftIn(null)
+      expect(await store.queue([{ type: 'text', text: 'Say hello' }])).toBe(true)
+      const key = sessionKey(AGENT, sessionId(name))
+      expect(store.getSnapshot().firstSends.has(key)).toBe(true)
+      return key
+    }
+    const closed = await pending('closed')
+    handlers.onEvent(AGENT, { type: 'session/closed', sessionId: sessionId('closed') } as never)
+    expect(store.getSnapshot().firstSends.has(closed)).toBe(false)
+
+    const failed = await pending('failed')
+    handlers.onEvent(AGENT, { type: 'session/status', sessionId: sessionId('failed'), status: { type: 'error', message: 'Stopped' } } as never)
+    expect(store.getSnapshot().firstSends.has(failed)).toBe(false)
+
+    const quiet = await pending('quiet')
+    handlers.onEvent(AGENT, { type: 'session/status', sessionId: sessionId('quiet'), status: { type: 'idle' } } as never)
+    // Still idle from its start: the agent has not taken the message yet.
+    expect(store.getSnapshot().firstSends.has(quiet)).toBe(true)
+    handlers.onEvent(AGENT, { type: 'session/status', sessionId: sessionId('quiet'), status: { type: 'active' } } as never)
+    expect(store.getSnapshot().firstSends.has(quiet)).toBe(true)
+    handlers.onEvent(AGENT, { type: 'session/status', sessionId: sessionId('quiet'), status: { type: 'idle' } } as never)
+    expect(store.getSnapshot().firstSends.has(quiet)).toBe(false)
+  })
+
+  it('a first message the agent refused is no longer shown as on its way', async () => {
+    answers['session/create'] = conversation('refused', REPO.path)
+    store.startDraftIn(null)
+    refused['turn/queue'] = 'The agent is not signed in.'
+
+    expect(await store.queue([{ type: 'text', text: 'Say hello' }])).toBe(false)
+    expect(store.getSnapshot().firstSends.size).toBe(0)
+  })
+
+  it('lets a new draft opened while the last one is still starting send its own first message', async () => {
+    let started!: () => void
+    const gate = new Promise<void>(resolve => { started = resolve })
+    let made = 0
+    answers['session/create'] = async () => {
+      made += 1
+      if (made === 1) { await gate; return conversation('hello', REPO.path) }
+      return conversation('goodbye', REPO.path)
+    }
+    store.newDraft()
+    store.startDraftIn(null)
+    const first = store.queue([{ type: 'text', text: 'Say hello' }])
+    await vi.waitFor(() => expect(calls('session/create')).toHaveLength(1))
+
+    // "New session" while the first is still making its conversation: a
+    // second draft, which is not the one starting.
+    store.newDraft()
+    store.startDraftIn(null)
+    expect(store.getSnapshot().draftsStarting.has(draftIdOf(store.getSnapshot()))).toBe(false)
+
+    // Its first message is taken, not refused and not lost.
+    expect(await store.queue([{ type: 'text', text: 'Say goodbye' }])).toBe(true)
+    const goodbye = sessionKey(AGENT, sessionId('goodbye'))
+    expect(store.getSnapshot().activeSessionKey).toBe(goodbye)
+
+    // The first one finishes in the background and does not take the pane,
+    // but says where it went.
+    started()
+    expect(await first).toBe(true)
+    expect(store.getSnapshot().activeSessionKey).toBe(goodbye)
+    const notice = store.getSnapshot().notices.at(-1)
+    expect(notice).toMatchObject({ level: 'info', message: '“Say hello” started', action: { label: 'Open' } })
+    expect(calls('turn/queue')).toEqual([
+      expect.objectContaining({ sessionId: 'goodbye', input: [{ type: 'text', text: 'Say goodbye' }] }),
+      expect.objectContaining({ sessionId: 'hello', input: [{ type: 'text', text: 'Say hello' }] }),
+    ])
+  })
+
+  it('keeps a new draft opened while the last one moves the window to its worktree', async () => {
+    // Round 8: the conversation existed and the window was still moving to
+    // its worktree when New session was pressed; the move then put the
+    // conversation over the new draft, so the press looked ignored and the
+    // next message queued behind a busy turn.
+    answers['worktree/create'] = { path: TREE, branch: 'harnessdesk/parser-fix', head: 'abc', isMain: false, managed: true }
+    answers['session/create'] = conversation('hello', TREE)
+    let moved!: () => void
+    const gate = new Promise<void>(resolve => { moved = resolve })
+    answers['workspace/open'] = async (params: { path: string }) => {
+      if (params.path === TREE) { await gate; return TREE_WORKSPACE }
+      return params.path === OTHER.path ? OTHER : REPO
+    }
+    expect(await store.armWorktree(REPO.path, 'parser fix', 'main')).toBe(true)
+    const first = store.queue([{ type: 'text', text: 'Say hello' }])
+    await vi.waitFor(() => expect(calls('workspace/open').some(one => (one as { path: string }).path === TREE)).toBe(true))
+
+    store.newDraft()
+    const fresh = draftIdOf(store.getSnapshot())
+    moved()
+    expect(await first).toBe(true)
+
+    const snapshot = store.getSnapshot()
+    expect(snapshot.activeSessionKey).toBeNull()
+    expect(draftIdOf(snapshot)).toBe(fresh)
+    expect(snapshot.workspace?.path).toBe(REPO.path)
+    expect(snapshot.notices.at(-1)).toMatchObject({ level: 'info', message: '“Say hello” started', action: { label: 'Open' } })
+  })
+
+  it('says where a first send went when another page took the screen while its folder opened', async () => {
+    // Round 21: a start whose window move was overtaken by a newer navigation
+    // neither opened its conversation nor said it had started.
+    answers['worktree/create'] = { path: TREE, branch: 'harnessdesk/parser-fix', head: 'abc', isMain: false, managed: true }
+    answers['session/create'] = conversation('hello', TREE)
+    answers['workspace/open'] = (params: { path: string }) => params.path === TREE ? TREE_WORKSPACE : params.path === OTHER.path ? OTHER : REPO
+    let listed!: () => void
+    const gate = new Promise<void>(resolve => { listed = resolve })
+    let moving = false
+    answers['workspace/recent'] = async () => { if (moving) await gate; return [REPO, OTHER] }
+    expect(await store.armWorktree(REPO.path, 'parser fix', 'main')).toBe(true)
+    moving = true
+    const first = store.queue([{ type: 'text', text: 'Say hello' }])
+    await vi.waitFor(() => expect(calls('workspace/open').some(one => (one as { path: string }).path === TREE)).toBe(true))
+    await Promise.resolve()
+    store.openDestination({ kind: 'dashboard', view: 'overview', scope: null })
+    listed()
+    expect(await first).toBe(true)
+    expect(store.getSnapshot().notices.at(-1)).toMatchObject({ level: 'info', message: '“Say hello” started', action: { label: 'Open' } })
+  })
+
+  it('treats the draft left after closing a conversation as a fresh draft', async () => {
+    answers['session/create'] = conversation('hello', REPO.path)
+    store.newDraft()
+    store.startDraftIn(null)
+    const pane = store.getSnapshot().layout.focused
+    const sent = store.getSnapshot().draftIds.get(pane)
+    expect(await store.queue([{ type: 'text', text: 'Say hello' }])).toBe(true)
+    expect(store.getSnapshot().activeSessionKey).toBe(sessionKey(AGENT, sessionId('hello')))
+
+    // Closing it leaves a draft in the pane: a new one, not the one that was sent.
+    store.closePane(pane)
+    const fresh = store.getSnapshot().draftIds.get(store.getSnapshot().layout.focused)
+    expect(fresh).toBeDefined()
+    expect(fresh).not.toBe(sent)
+  })
+
+  it('reports a first send whose conversation could not be made, and lets the next one try again', async () => {
+    answers['session/create'] = async () => { throw new Error('The agent could not start a conversation.') }
+    store.startDraftIn({ kind: 'existing', path: TREE, branch: null })
+
+    // A refused send returns false, which is what puts the typed text back in the composer's hands.
+    expect(await store.queue([{ type: 'text', text: 'Fix the parser' }])).toBe(false)
+    expect(store.getSnapshot().draftsStarting.size).toBe(0)
+    expect(store.getSnapshot().notices.at(-1)).toMatchObject({ level: 'error', message: expect.stringContaining('could not start a conversation') })
+
+    answers['session/create'] = conversation('s-4', TREE)
+    expect(await store.queue([{ type: 'text', text: 'Fix the parser' }])).toBe(true)
+    expect(calls('session/create')).toHaveLength(2)
   })
 
   it('leaves nothing behind when the draft is abandoned', async () => {
@@ -1112,4 +1402,153 @@ it('first-send promotion moves the draft browser into the new session partition 
   const browsers = dockViews(store.getSnapshot().workbench.right).filter(one => one.view.kind === 'browser')
   expect(browsers).toHaveLength(2)
   expect(browsers.find(one => one.id === held.id)?.view).toEqual(promoted.view)
+})
+
+it('moves a promoted draft browser out of the source saved layout and keeps other conversations’ panes (#2518)', async () => {
+  answers['workspace/open'] = (params: { path: string }) => params.path === TREE ? TREE_WORKSPACE : REPO
+  answers['session/read'] = (params: { sessionId: string }) => conversation(params.sessionId, REPO.path)
+  answers['session/resume'] = answers['session/read']
+  await store.openSession(sessionId('source-work'), { runtime: AGENT })
+  store.openBrowser('https://example.com/source')
+  const retained = dockViews(store.getSnapshot().workbench.right).find(one => one.view.kind === 'browser')!
+  store.newDraft()
+  store.openBrowser('https://example.com/promoted')
+  const moved = dockViews(store.getSnapshot().workbench.right).find(one => one.id !== retained.id && one.view.kind === 'browser')!
+  const draftSubject = store.getSnapshot().workbench.toolOwners[moved.id]!
+  answers['git/status'] = { branch: 'main', headSha: 'abc', files: [] }
+  answers['worktree/create'] = LISTED.tree
+  answers['session/create'] = conversation('promoted', TREE)
+  await store.send([{ type: 'text', text: 'Start task' }])
+  expect(store.getSnapshot().workspace?.path).toBe(TREE)
+  expect(dockViews(store.getSnapshot().workbench.right).find(one => one.id === moved.id)?.view)
+    .toMatchObject({ profile: sessionBrowserProfile(AGENT, 'promoted') })
+
+  await store.openSession(sessionId('source-work'), { runtime: AGENT })
+  const source = store.getSnapshot().workbench
+  expect(dockViews(source.right).map(one => one.id)).toContain(retained.id)
+  expect(dockViews(source.right).map(one => one.id)).not.toContain(moved.id)
+  expect(source.toolOwners).not.toHaveProperty(moved.id)
+  expect(source.frameTools).not.toHaveProperty(draftSubject)
+  await vi.waitFor(() => {
+    const saved = (calls('app/state/set') as { patch: { layouts?: Record<string, unknown> } }[])
+      .filter(call => call.patch.layouts).at(-1)?.patch.layouts
+    expect(saved).toBeDefined()
+    expect(JSON.stringify(saved?.[REPO.path])).not.toContain('https://example.com/promoted')
+    expect(JSON.stringify(saved?.[TREE])).toContain('https://example.com/promoted')
+  })
+})
+
+it('promotes only the draft’s browsers and terminals into the new worktree (#2566)', async () => {
+  answers['workspace/open'] = (params: { path: string }) => params.path === TREE ? TREE_WORKSPACE : REPO
+  answers['session/read'] = (params: { sessionId: string }) => conversation(params.sessionId, params.sessionId === 'promoted-tools' ? TREE : REPO.path)
+  answers['session/resume'] = answers['session/read']
+  await store.openSession(sessionId('source-tools'), { runtime: AGENT })
+  store.openBrowser('https://example.com/source-only')
+  answers['terminal/open'] = { terminalId: 'source-shell', runtime: AGENT }
+  await store.openTerminal()
+  const source = store.getSnapshot().workbench
+  const sourceSubject = store.workSubject()!
+  const sourceResources = mountedViews(source).filter(one => source.toolOwners[one.mounted.id] === sourceSubject)
+  expect(sourceResources.map(one => one.mounted.view.kind).sort()).toEqual(['browser', 'terminal'])
+
+  store.newDraft()
+  store.openBrowser('https://example.com/draft-only')
+  answers['terminal/open'] = { terminalId: 'draft-shell', runtime: AGENT }
+  await store.openTerminal()
+  const draft = store.getSnapshot().workbench
+  const draftSubject = store.workSubject()!
+  const draftResources = mountedViews(draft).filter(one => draft.toolOwners[one.mounted.id] === draftSubject)
+  expect(draftResources.map(one => one.mounted.view.kind).sort()).toEqual(['browser', 'terminal'])
+
+  answers['git/status'] = { branch: 'main', headSha: 'abc', files: [] }
+  answers['worktree/create'] = LISTED.tree
+  answers['session/create'] = conversation('promoted-tools', TREE)
+  await store.send([{ type: 'text', text: 'Start with my tools' }])
+  const promoted = store.getSnapshot().workbench
+  expect(store.getSnapshot().workspace?.path).toBe(TREE)
+  expect(mountedViews(promoted).map(one => one.mounted.id).sort()).toEqual(draftResources.map(one => one.mounted.id).sort())
+  expect(promoted.frameSubjects).not.toHaveProperty(sourceSubject)
+  expect(promoted.frameTools).not.toHaveProperty(sourceSubject)
+  for (const one of sourceResources) expect(promoted.toolOwners).not.toHaveProperty(one.mounted.id)
+  for (const one of draftResources) expect(promoted.toolOwners[one.mounted.id]).toBe(`session:${sessionKey(AGENT, 'promoted-tools')}`)
+
+  await store.openSession(sessionId('source-tools'), { runtime: AGENT })
+  expect(mountedViews(store.getSnapshot().workbench).map(one => one.mounted.id).sort())
+    .toEqual(sourceResources.map(one => one.mounted.id).sort())
+  await store.openSession(sessionId('promoted-tools'), { runtime: AGENT })
+  expect(mountedViews(store.getSnapshot().workbench).map(one => one.mounted.id).sort())
+    .toEqual(draftResources.map(one => one.mounted.id).sort())
+  expect(calls('terminal/close')).toEqual([])
+  await vi.waitFor(() => {
+    const saved = (calls('app/state/set') as { patch: { layouts?: Record<string, unknown> } }[])
+      .filter(call => call.patch.layouts).at(-1)?.patch.layouts
+    expect(JSON.stringify(saved?.[TREE])).toContain('draft-shell')
+    expect(JSON.stringify(saved?.[TREE])).not.toContain('source-shell')
+    expect(JSON.stringify(saved?.[TREE])).not.toContain('https://example.com/source-only')
+    expect(JSON.stringify(saved?.[REPO.path])).toContain('source-shell')
+    expect(JSON.stringify(saved?.[REPO.path])).not.toContain('draft-shell')
+    expect(JSON.stringify(saved?.[REPO.path])).not.toContain('https://example.com/draft-only')
+  })
+})
+
+describe('the Browser pane of a conversation started in its own worktree (#2328)', () => {
+  it('comes back with the conversation after switching away and back', async () => {
+    const A = sessionId('worktree-work'), B = sessionId('other-work')
+    answers['workspace/open'] = (params: { path: string }) =>
+      params.path === TREE ? TREE_WORKSPACE : params.path === OTHER.path ? OTHER : REPO
+    answers['git/status'] = { branch: 'main', headSha: 'abc', files: [] }
+    answers['worktree/create'] = { path: TREE, branch: 'harnessdesk/parser-fix', head: 'abc', isMain: false, managed: true }
+    answers['session/create'] = conversation(String(A), TREE)
+    answers['session/read'] = (params: { sessionId: string }) => conversation(params.sessionId, params.sessionId === String(A) ? TREE : OTHER.path)
+    answers['session/resume'] = answers['session/read']
+    store.newDraft()
+    expect(await store.newSession({ isolated: true })).toBe(sessionKey(AGENT, A))
+    store.openBrowser('http://localhost:5173/cart', { driven: true, profile: sessionBrowserProfile(AGENT, A) })
+    const subject = `session:${sessionKey(AGENT, A)}`
+    const opened = dockViews(store.getSnapshot().workbench.right).find(one => one.view.kind === 'browser')!
+    expect(opened).toBeDefined()
+
+    await store.openSession(B, { runtime: AGENT })
+    await store.openSession(A, { runtime: AGENT })
+
+    const back = dockViews(store.getSnapshot().workbench.right).filter(one => one.view.kind === 'browser')
+    expect(back.map(one => one.id)).toEqual([opened.id])
+    expect(JSON.stringify(back[0]!.view)).toContain('http://localhost:5173/cart')
+    expect(store.getSnapshot().workbench.frameTools[subject]).toMatchObject({ tool: 'browser', open: true })
+  })
+
+  it('keeps the saved panes of a worktree that already has a layout, not the draft\'s', async () => {
+    const A = sessionId('worktree-second')
+    const saved = { kind: 'browser', tabs: [{ id: 'saved-tab', url: 'http://localhost:5173/saved' }], active: 'saved-tab', driven: 'saved-tab' }
+    const draftPane = { kind: 'pane', id: 'saved-draft', view: { kind: 'conversation', session: null } }
+    answers['app/state/get'] = { layouts: { [TREE]: { main: { root: draftPane, focused: 'saved-draft' },
+      right: { views: [{ id: 'saved-browser', view: saved }], active: 'saved-browser' } } } }
+    await store.loadPreferences()
+    answers['workspace/open'] = (params: { path: string }) => params.path === TREE ? TREE_WORKSPACE : REPO
+    answers['git/status'] = { branch: 'main', headSha: 'abc', files: [] }
+    answers['worktree/create'] = { path: TREE, branch: 'harnessdesk/parser-fix', head: 'abc', isMain: false, managed: true }
+    answers['session/create'] = conversation(String(A), TREE)
+    answers['session/read'] = conversation(String(A), TREE)
+    store.newDraft()
+    store.openBrowser('http://localhost:5173/draft')
+    expect(await store.newSession({ isolated: true })).toBe(sessionKey(AGENT, A))
+    const urls = dockViews(store.getSnapshot().workbench.right).filter(one => one.view.kind === 'browser').map(one => JSON.stringify(one.view))
+    expect(urls.some(one => one.includes('/saved'))).toBe(true)
+    expect(urls.some(one => one.includes('/draft'))).toBe(false)
+  })
+
+  it('gives a folder with no saved layout the default one when no draft is being promoted', async () => {
+    const A = sessionId('worktree-third'), B = sessionId('on-screen')
+    answers['app/state/get'] = { layouts: { [REPO.path]: {} } }
+    await store.loadPreferences()
+    answers['workspace/open'] = (params: { path: string }) => params.path === TREE ? TREE_WORKSPACE : REPO
+    answers['session/read'] = (params: { sessionId: string }) => conversation(params.sessionId, REPO.path)
+    answers['session/resume'] = answers['session/read']
+    await store.openSession(B, { runtime: AGENT })
+    store.openBrowser('http://localhost:5173/onscreen')
+    answers['session/create'] = conversation(String(A), TREE)
+    expect(await store.newSession({ cwd: TREE })).toBe(sessionKey(AGENT, A))
+    const urls = dockViews(store.getSnapshot().workbench.right).filter(one => one.view.kind === 'browser').map(one => JSON.stringify(one.view))
+    expect(urls.some(one => one.includes('/onscreen'))).toBe(false)
+  })
 })

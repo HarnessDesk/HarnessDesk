@@ -24,7 +24,7 @@ import '../panels/builtins'
  * registry itself now, which is what both surfaces actually read.
  */
 
-const INSPECTORS = ['changes', 'trajectory', 'agents', 'activity', 'tasks'] as const
+const INSPECTORS = ['changes', 'trajectory', 'agents', 'activity', 'tasks', 'simulator'] as const
 const RUN_SCOPED = ['run-details'] as const
 const RETIRED = ['activity'] as const
 

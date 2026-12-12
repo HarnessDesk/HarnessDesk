@@ -3696,6 +3696,14 @@ test('a detected secret on a source line does not leak line content or secret va
   assert.doesNotMatch(offenders[0], /sk-abcdef/)
 })
 
+test('the tracked-secrets scan detects Claude OAuth and runner credentials without matching ordinary words', () => {
+  for (const token of ['sk-ant-oat01-' + 'EXAMPLE'.repeat(3), 'sk-ant-oat02-' + 'EXAMPLE'.repeat(3), 'oat02-' + 'EXAMPLE'.repeat(3)]) {
+    const offenders = offendersIn('runner.ts', `const runnerToken = '${token}'`)
+    assert.equal(offenders[0], 'runner.ts:1  [Claude Code OAuth token]')
+  }
+  assert.deepEqual(offendersIn('runner.ts', "const mode = 'oat02-runner-mode'"), [])
+})
+
 test('installedLicence finds installed package licenses without find binary (#397)', () => {
   // Test with real installed package
   const cordisLicence = installedLicence('@deepseek-ai/cordis', repoRoot)

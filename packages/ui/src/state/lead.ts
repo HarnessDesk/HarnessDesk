@@ -33,6 +33,8 @@ export interface LeadState {
   readonly canStop?: LeadWindowProjection['canStop']
   readonly wayOut: 'resume' | 'decide-plan' | null
   readonly waitReason: LeadWindowProjection['waitReason']
+  /** Why the Lead's last request did not complete, in the host's own sentence, and what must be fixed first, if anything. */
+  readonly failure?: LeadWindowProjection['failure']
   readonly planConsentExpiresAt: number | null
   /** Where a running goal stands; null whenever the host reports none. */
   readonly progress: LeadProgress | null
@@ -89,7 +91,7 @@ export const createLeadState = (source: LeadTransport, available: () => boolean)
     state = 'error' in projection
       ? { ...state, revision: projection.revision, canStop: undefined, wayOut: null, error: projection.error }
       : structuredClone({ chats: state.chats, chatControlProblem: state.chatControlProblem, wakes: state.wakes ?? [], work: state.work ?? null, memory: state.memory ?? null, autonomy: state.autonomy ?? null, savedApprovals: projection.savedApprovals ?? [], revokedApprovals: projection.revokedApprovals ?? [], personActions: projection.personActions ?? [], stage: projection.stage, stageReason: projection.stageReason, revision: projection.revision, thread: projection.thread, settings: projection.settings, wayOut: projection.wayOut,
-        requestInFlight: projection.requestInFlight, recordedStepInFlight: projection.recordedStepInFlight, activity: projection.activity, canStop: projection.canStop, waitReason: projection.waitReason, planConsentExpiresAt: projection.planConsentExpiresAt, progress: projection.progress ?? null, team: projection.team ?? null, presence: projection.presence ?? null, steers: projection.steers ?? null, error: null })
+        requestInFlight: projection.requestInFlight, recordedStepInFlight: projection.recordedStepInFlight, activity: projection.activity, canStop: projection.canStop, waitReason: projection.waitReason, failure: projection.failure, planConsentExpiresAt: projection.planConsentExpiresAt, progress: projection.progress ?? null, team: projection.team ?? null, presence: projection.presence ?? null, steers: projection.steers ?? null, error: null })
     for (const listener of listeners) listener()
   }
   // Every board the host sends is whole, so the latest one simply replaces the last.

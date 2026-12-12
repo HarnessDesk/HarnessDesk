@@ -26,6 +26,12 @@ export interface TrayInput {
   readonly now: number
   /** Settings › General › Hide account addresses: accounts by name only. */
   readonly hideAddresses?: boolean
+  /**
+   * The agents a conversation has completed a turn on: a reply that came
+   * back, which proves the agent ready where its account read has not
+   * answered — the same proof every other readiness surface takes.
+   */
+  readonly provenRuntimes?: readonly RuntimeId[]
 }
 
 /** Own the complete timer lifetime without retaining the App render snapshot. */
@@ -77,6 +83,7 @@ const describeAgent = (info: RuntimeInfo, input: TrayInput, names: ReadonlyMap<s
     account: input.accountsByRuntime[info.id],
     accounts: info.capabilities.account,
     usage: reports,
+    completedTurn: input.provenRuntimes?.includes(info.id) ?? false,
   })
   // The account that decides, by the strip's own rule, so the status item and
   // the header cannot disagree about an agent: signed in to two, the one with

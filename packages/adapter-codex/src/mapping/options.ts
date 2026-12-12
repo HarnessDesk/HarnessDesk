@@ -39,6 +39,8 @@ export interface Catalog {
   readonly models: readonly Model[]
   readonly modes: readonly ModeMask[]
   readonly profiles: readonly Profile[]
+  /** Tool-specific reviewer configuration, resolved by Codex for this folder. */
+  readonly apps?: CodexProtocol.v2.Config['apps']
   /**
    * A managed configuration's limits on what a user may choose, or null when
    * nothing is managed. When present, a choice outside the allowed set is
@@ -332,14 +334,14 @@ const BUILTIN_PROFILES: Readonly<Record<string, Omit<OptionChoice, 'value'>>> = 
 }
 
 const APPROVALS: readonly OptionChoice[] = [
-  { value: 'untrusted', label: 'Ask for everything', description: 'Approve every command and edit.' },
-  { value: 'on-failure', label: 'Ask on failure', description: 'Escalate only when sandboxed work fails.' },
-  { value: 'on-request', label: 'Agent decides', description: 'It escalates when it judges it needs to.' },
-  { value: 'never', label: 'Never ask', description: 'Runs unattended. Use with care.', risk: 'high' },
+  { value: 'untrusted', label: 'Ask for everything', description: 'Asks you before every command and edit, except known-safe reads such as ls or cat.' },
+  { value: 'on-failure', label: 'Ask on failure', description: 'Runs each command in the sandbox first, and asks you only when one fails there and needs more access.' },
+  { value: 'on-request', label: 'Agent decides', description: 'Works inside the sandbox, and asks you when it judges it needs more, such as the network or files outside the project.' },
+  { value: 'never', label: 'Never ask', description: 'Never asks: what the sandbox refuses simply fails. Use with care.', risk: 'high' },
 ]
 
 const REVIEWERS: readonly OptionChoice[] = [
-  { value: 'user', label: 'You', description: 'Every approval request comes to this window.' },
+  { value: 'user', label: 'You', description: 'Every approval request comes to you, in this window.' },
   {
     value: 'auto_review',
     label: 'Automatic review',
@@ -349,7 +351,7 @@ const REVIEWERS: readonly OptionChoice[] = [
   {
     value: 'guardian_subagent',
     label: 'Guardian sub-agent',
-    description: 'A separate agent reviews requests on your behalf.',
+    description: 'A second agent reads each approval request and answers it in your place.',
     risk: 'elevated',
   },
 ]
@@ -479,6 +481,8 @@ export const sessionOptions = (state: ThreadState, catalog: Catalog): ConfigOpti
     category: '_permissions',
     label: 'Permissions',
     description: 'What the agent may touch without asking.',
+    // Configured profiles have no place in this order: their reach is their own.
+    carefulOrder: [':read-only', ':workspace', ':danger-full-access'],
     currentValue: state.permissions,
     choices: gate(
       withCurrent(
@@ -511,6 +515,8 @@ export const sessionOptions = (state: ThreadState, catalog: Catalog): ConfigOpti
     category: '_permissions',
     label: 'Approvals',
     description: 'How much the agent asks before acting.',
+    // Ask on failure and Custom are left unranked: neither is plainly more or less careful than Agent decides.
+    carefulOrder: ['untrusted', 'on-request', 'never'],
     currentValue: approvalValue,
     choices: gate(
       approvalValue === 'granular'
@@ -531,7 +537,9 @@ export const sessionOptions = (state: ThreadState, catalog: Catalog): ConfigOpti
     recommendedValue: 'user',
     category: '_permissions',
     label: 'Reviewed by',
-    description: 'Who decides on approval requests.',
+    description: 'Who answers when the agent asks for approval.',
+    carefulOrder: ['user', 'auto_review', 'guardian_subagent'],
+    ...toolReviewerNotes(catalog.apps),
     currentValue: state.approvalsReviewer,
     choices: gate(withCurrent(REVIEWERS, state.approvalsReviewer), req?.allowedApprovalsReviewers),
   })
@@ -543,7 +551,7 @@ export const sessionOptions = (state: ThreadState, catalog: Catalog): ConfigOpti
     options.push({
       type: 'select',
       id: 'serviceTier',
-      category: 'other',
+      category: '_speed',
       label: 'Speed',
       description: 'Service tier for this model.',
       currentValue: current,
@@ -562,6 +570,21 @@ export const sessionOptions = (state: ThreadState, catalog: Catalog): ConfigOpti
   }
 
   return options
+}
+
+/** Only explicit tool settings: inherited account/app defaults are not tool overrides. */
+const toolReviewerNotes = (apps: Catalog['apps']): { notes?: readonly string[] } => {
+  const tools = Object.entries(apps ?? {}).flatMap(([app, config]) => {
+    if (app === '_default' || !config || !('tools' in config)) return []
+    return Object.entries(config?.tools ?? {}).flatMap(([tool, settings]) => {
+      const reviewer = settings?.approvals_reviewer
+      return reviewer == null ? [] : [`${app} / ${tool}: ${REVIEWERS.find(choice => choice.value === reviewer)?.label ?? reviewer}`]
+    })
+  }).sort()
+  return tools.length ? { notes: [
+    'Tool reviewers override the session, app and account defaults. Managed policy still applies.',
+    ...tools,
+  ] } : {}
 }
 
 /**

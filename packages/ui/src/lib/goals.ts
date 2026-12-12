@@ -1,5 +1,6 @@
 import type { Goal, GoalActivity } from '@harnessdesk/protocol'
 
+import { formatLeadRunTime } from './lead-time'
 import { systemNotificationOn } from './system-notifications'
 
 export interface GoalRow {
@@ -45,7 +46,21 @@ export const goalWords = (row: GoalRow): {
 export const goalName = (goal: Pick<Goal, 'sentence' | 'origin'>): string => {
   if (goal.origin.kind !== 'trigger') return goal.sentence
   const suffix = `, from trigger ${goal.origin.trigger}`
-  return goal.sentence.endsWith(suffix) ? goal.sentence.slice(0, -suffix.length) : goal.sentence
+  const subject = goal.sentence.endsWith(suffix) ? goal.sentence.slice(0, -suffix.length) : goal.sentence
+  return scheduledName(subject) ?? subject
+}
+
+/**
+ * A schedule's subject is the slot's instant, which the host writes in UTC
+ * ("Scheduled run at 2026-11-22T00:36:00.000Z") because it cannot know the
+ * reader's zone. The name reads it as this machine's short local time, the
+ * way the Lead names its scheduled runs.
+ */
+const SCHEDULED = /^Scheduled run at (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)$/
+const scheduledName = (subject: string): string | null => {
+  const at = SCHEDULED.exec(subject)?.[1]
+  const date = at === undefined ? null : new Date(at)
+  return date !== null && Number.isFinite(date.getTime()) ? `Scheduled run, ${formatLeadRunTime(date)}` : null
 }
 
 export const goalActions = (goal: Goal): { disabled: boolean; reason: string | null } => {
@@ -74,10 +89,10 @@ export const goalNotification = (
     previous.activity === next.activity || next.goal.state !== 'open'
   ) return null
   if (next.activity === 'needs-you' && systemNotificationOn(prefs, 'goalNeedsYou')) {
-    return { kind: 'goalNeedsYou', goal: next.goal.id, title: 'A Goal needs you', body: next.goal.sentence }
+    return { kind: 'goalNeedsYou', goal: next.goal.id, title: 'A Goal needs you', body: goalName(next.goal) }
   }
   if (next.activity === 'ready-to-wrap' && systemNotificationOn(prefs, 'goalReadyToWrap')) {
-    return { kind: 'goalReadyToWrap', goal: next.goal.id, title: 'A Goal is ready to wrap', body: next.goal.sentence }
+    return { kind: 'goalReadyToWrap', goal: next.goal.id, title: 'A Goal is ready to wrap', body: goalName(next.goal) }
   }
   return null
 }

@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto'
 
-import type { TriggerAction, TriggerCheck, TriggerFact, TriggerReview, TriggerSource } from '@harnessdesk/protocol'
+import { FAILED_CHECK_NAMES_LIMIT, validFailedCheckNames, type ObservedPullCheck, type TriggerAction, type TriggerCheck, type TriggerFact, type TriggerReview, type TriggerSource } from '@harnessdesk/protocol'
 
 import { spawnGh, type GhApiRunner } from '../findings/forge.js'
 import { isDeskPost, summonsOf } from '../findings/publication.js'
 import { labelName } from './definition.js'
+import { checkDisplayName } from './check-names.js'
 import { eventKey } from './keys.js'
 import { factOf } from './store.js'
 
@@ -152,7 +153,13 @@ export interface PullWatch {
   readonly since?: number
 }
 
-interface CheckCounts { readonly total: number; readonly failed: number; readonly pending: number; readonly failureAt?: number }
+interface CheckCounts {
+  readonly total: number
+  readonly failed: number
+  readonly pending: number
+  readonly failureAt?: number
+  readonly failedCheckNames?: readonly string[]
+}
 interface PendingReview {
   readonly id: number
   readonly account: number
@@ -198,6 +205,7 @@ export const pullStatesOf = (value: unknown): Record<string, PullWatchState> | n
       if (!Number.isSafeInteger(counts[field]) || (counts[field] as number) < 0 || (counts[field] as number) > 2000) return null
     }
     if (counts['failureAt'] !== undefined && (!Number.isSafeInteger(counts['failureAt']) || (counts['failureAt'] as number) < 0)) return null
+    if (counts['failedCheckNames'] !== undefined && !validFailedCheckNames(counts['failedCheckNames'], counts['failed'] as number)) return null
     if ((counts['failed'] as number) + (counts['pending'] as number) > (counts['total'] as number)) return null
     const pending: PendingReview[] = []
     for (const raw of entry['pending']) {
@@ -223,7 +231,7 @@ export interface PullObservation {
   readonly number: number
   readonly head: string
   readonly state: 'open' | 'merged' | 'closed'
-  readonly check: TriggerCheck | null
+  readonly check: ObservedPullCheck | null
   readonly at: number
 }
 
@@ -941,7 +949,7 @@ export class ForgeSource {
         }
         if (state.idle && (state.idle.updated !== row.updated || state.idle.interest !== interest)) state = { ...state, idle: undefined }
         if (!reviews && (state.phase === 'authors' || state.phase === 'body')) state = { ...state, phase: 'checks', pending: [], page: 1, more: false, counts: { total: 0, failed: 0, pending: 0 } }
-        let check: TriggerCheck | null = null
+        let check: ObservedPullCheck | null = null
         const writers = new Map<string, boolean | null>()
         const fact = (action: 'checks-failed' | 'review-commented', at: number): TriggerFact => ({
           source: 'pull-request', project, repository, subject: String(number),
@@ -979,6 +987,11 @@ export class ForgeSource {
               if (runs ? status !== 'completed' || conclusion === null : status === 'pending') counts.pending += 1
               else if (runs ? !['success', 'neutral', 'skipped'].includes(String(conclusion)) : status !== 'success') {
                 counts.failed += 1
+                const names = counts.failedCheckNames ?? []
+                if (names.length < FAILED_CHECK_NAMES_LIMIT) {
+                  const display = checkDisplayName(name)
+                  if (display && !names.includes(display)) counts.failedCheckNames = [...names, display]
+                }
                 const stamp = raw[runs ? 'completed_at' : 'updated_at']
                 // Missing failure time cannot establish an event after arming.
                 counts.failureAt = Math.max(counts.failureAt ?? 0, stamp == null ? 0 : time(stamp))
@@ -989,9 +1002,11 @@ export class ForgeSource {
             state = { ...state, counts, page: more ? state.page + 1 : 1, phase: more ? state.phase : runs ? 'statuses' : 'reviews' }
             if (!runs && !more) {
               state = { ...state, aggregate: `${counts.total}:${counts.failed}:${counts.pending}:${counts.failureAt ?? 0}` }
-              check = { head: row.head, state: counts.failed > 0 ? 'failed' : counts.pending > 0 ? 'pending' : counts.total > 0 ? 'passed' : 'absent', total: counts.total }
-              if (check.state === 'failed' && !state.failed) {
-                if ((counts.failureAt ?? 0) > checkFloor) facts.push({ ...fact('checks-failed', counts.failureAt!), body: row.body, check })
+              const aggregate: TriggerCheck = { head: row.head, state: counts.failed > 0 ? 'failed' : counts.pending > 0 ? 'pending' : counts.total > 0 ? 'passed' : 'absent', total: counts.total }
+              const sample = counts.failedCheckNames ? { failedCheckNames: counts.failedCheckNames } : {}
+              check = { ...aggregate, ...sample }
+              if (aggregate.state === 'failed' && !state.failed) {
+                if ((counts.failureAt ?? 0) > checkFloor) facts.push({ ...fact('checks-failed', counts.failureAt!), body: row.body, check: aggregate, ...sample })
                 state = { ...state, failed: true }
               }
             }

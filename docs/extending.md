@@ -217,9 +217,9 @@ because the two calls the window can make on one (`command/run`,
 
 ### Tools
 
-Tools registered with `ctx.tools.register` are projected to every connected
-agent. Pass a name, description, JSON Schema for inputs, optional approval
-requirement, and an execute function:
+Tools registered with `ctx.tools.register` are offered where their contribution
+scope applies. Pass a name, description, JSON Schema for inputs, optional
+approval requirement, and an execute function:
 
 ```ts
 ctx.tools.register({
@@ -235,6 +235,14 @@ ctx.tools.register({
 })
 ```
 
+A plugin can also say what its tools are for, once for all of them, with
+`toolsDescription` in its manifest. `description` is for the person choosing
+plugins; `toolsDescription` is for the model choosing tools. Codex shows it as
+the namespace description, and the MCP bridge adds it to the server's
+instructions, naming the tools it covers. Without one, an agent is told whose
+tools they are. The built-in browser's says it is the conversation's browser,
+for any task on a web page ([browser-control.md](browser-control.md#one-browser-the-agents-own-are-turned-off)).
+
 A plugin registers a tool once. Getting it to an agent is the projection
 layer's job, and each agent has its own dialect:
 
@@ -244,9 +252,15 @@ Codex, the socket for everyone else — is drawn in
 
 The gateway's auth is filesystem permissions: a 0600 socket in a 0700
 directory the user owns. That is what lets an out-of-process projection serve
-tools without the wire token or the window's transport. Claude Code therefore
-sees `browser_open`, `ios_screenshot` and every other plugin tool with zero
-Claude-specific code, and the same bridge serves any MCP-speaking agent.
+tools without the wire token or the window's transport. The MCP bridge uses
+its live conversation for both the list and each call. A present caller token
+gets tools only after its conversation attaches. Closing the conversation or
+replacing its bridge revokes that token. Legacy tokenless bridges keep the
+global catalog.
+
+Within one bridge, an advertised tool name stays bound to its provider.
+If that tool is withdrawn, a call to the old name fails. A different provider
+with the same tool name receives a distinct alias.
 
 **Identity is by name, never by position.** A live Codex run proved positional
 contribution ids are a trap: the in-process kernel and the supervised child
@@ -291,6 +305,18 @@ radii are original screenshot pixels; optional `frameId` rejects a changed boot
 or display geometry. Captures by other callers do not invalidate it.
 Durations are 1–10000ms; drag paths contain 2–600 points, start at zero and have
 strictly increasing times. Key counts are 1–100. All input tools require edit.
+
+When a tool omits its device, the host uses the default from Settings ›
+Simulator. It requires that device to be booted. An explicit device takes
+precedence, and without a saved default the host requires one booted simulator.
+
+`ios_tap_sequence` accepts 2–12 points on one stable layout and the frame ID
+they came from. Taps use one native connection and return one PNG after the
+sequence. The requested interval from release to the next tap is 100–500 ms,
+with a 160 ms default. Orientation is checked between taps and can extend that
+interval if Xcode responds slowly. The host validates every point up front.
+Native dispatch stops on cancellation or a rotation change. Inspect the resulting screen
+after a failure before retrying because the earlier taps may have landed.
 
 The repository-built `hd-ios-control` helper uses versioned NDJSON and Xcode 27's
 DTUHID service with a liveness round trip. Native input does not move the macOS pointer or
@@ -858,6 +884,7 @@ plus where the code starts:
   "id": "browser",
   "name": "Browser",
   "description": "Read pages from the web.",
+  "toolsDescription": "Pages from the web, read as text. Use these tools to read a page a task names.",
   "version": "1.0.0",
   "main": "./index.js",
   "permissions": { "network": { "hosts": ["*"] }, "ui": { "contribute": true } },

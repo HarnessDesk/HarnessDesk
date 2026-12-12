@@ -1,5 +1,5 @@
-import { appendFile, mkdir } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { appendFile, mkdir, readFile, rename, stat } from 'node:fs/promises'
+import { basename, dirname, extname, join } from 'node:path'
 
 /**
  * Structured logging.
@@ -25,6 +25,8 @@ export interface LoggerOptions {
   readonly level?: LogLevel
   /** NDJSON destination. Omit to log only to the console. */
   readonly file?: string | null
+  /** Bytes before the file is set aside; `LOG_FILE_LIMIT_BYTES` by default. Tests make it small. */
+  readonly fileLimitBytes?: number
   readonly console?: boolean
 }
 
@@ -58,11 +60,111 @@ const watch = (stream: NodeJS.WritableStream): void => {
   })
 }
 
+/**
+ * How large the NDJSON file grows before it is set aside, and how many set-aside
+ * files are kept beside it. Without a limit the file only ever grew: measured
+ * 2026-11-21, one desk's `host.ndjson` had reached 89 MB, and the
+ * diagnostics bundle read all of it to keep its last 500 lines. Now the newest
+ * lines are in `host.ndjson`, the ones before in `host.1.ndjson`, then
+ * `host.2.ndjson`, and nothing older: at most about 30 MB in all.
+ */
+export const LOG_FILE_LIMIT_BYTES = 10 * 1024 * 1024
+export const LOG_FILES_KEPT = 2
+/**
+ * The most one record may take in the file. A caller that hands the logger a
+ * huge message or details would otherwise write one line larger than the whole
+ * file is meant to be; such a record keeps its time, level, scope and the
+ * start of its message, and says how large it was.
+ */
+export const LOG_RECORD_LIMIT_BYTES = 64 * 1024
+
+/** One record as an NDJSON line, cut down to `limit` bytes when it is larger. */
+const recordLine = (record: LogRecord, limit: number): string => {
+  const line = safeJson(record)
+  const bytes = Buffer.byteLength(line)
+  if (bytes <= limit) return line
+  // At most four bytes a character in UTF-8, with room for the fields around it.
+  const keep = Math.max(0, Math.floor((limit - 256) / 4))
+  return safeJson({
+    time: record.time,
+    level: record.level,
+    scope: record.scope,
+    message: record.message.slice(0, keep),
+    truncated: bytes,
+  })
+}
+
+/** `host.ndjson` → `host.<n>.ndjson`: the name a set-aside file goes by. */
+export const rotatedLogName = (file: string, n: number): string => {
+  const ext = extname(file)
+  return join(dirname(file), `${basename(file, ext)}.${n}${ext}`)
+}
+
+/**
+ * One queue per file, shared by every logger that writes to it — the root and
+ * all its children — so a line is never split by another, and the size that
+ * decides a rotation counts every line, not one logger's share.
+ */
+interface Sink {
+  queue: Promise<void>
+  /** Bytes in the file now; null until the first write looks. */
+  bytes: number | null
+}
+const sinks = new Map<string, Sink>()
+const sinkFor = (path: string): Sink => {
+  let sink = sinks.get(path)
+  if (!sink) {
+    sink = { queue: Promise.resolve(), bytes: null }
+    sinks.set(path, sink)
+  }
+  return sink
+}
+
+const missing = (error: unknown): boolean => (error as NodeJS.ErrnoException | null)?.code === 'ENOENT'
+
+const appendRotating = async (sink: Sink, path: string, text: string, limit: number, kept: number): Promise<void> => {
+  await mkdir(dirname(path), { recursive: true })
+  if (sink.bytes === null) {
+    sink.bytes = await stat(path).then((info) => info.size, (error: unknown) => {
+      if (missing(error)) return 0
+      throw error
+    })
+  }
+  const size = Buffer.byteLength(text)
+  if (sink.bytes > 0 && sink.bytes + size > limit) {
+    // Oldest first, so each rename lands on a name that has just been freed.
+    for (let n = kept; n >= 1; n -= 1) {
+      const from = n === 1 ? path : rotatedLogName(path, n - 1)
+      await rename(from, rotatedLogName(path, n)).catch((error: unknown) => {
+        if (!missing(error)) throw error
+      })
+    }
+    sink.bytes = 0
+  }
+  await appendFile(path, text)
+  sink.bytes += size
+}
+
+/** The newest `lines` or more lines of `file` and its set-aside files, oldest first. */
+const readHistory = async (file: string, lines: number): Promise<string> => {
+  const parts: string[] = []
+  let count = 0
+  for (let n = 0; n <= LOG_FILES_KEPT && count < lines; n += 1) {
+    const text = await readFile(n === 0 ? file : rotatedLogName(file, n), 'utf8').catch((error: unknown) => {
+      if (missing(error)) return null
+      throw error
+    })
+    if (text === null) continue
+    parts.unshift(text.endsWith('\n') || text === '' ? text : `${text}\n`)
+    count += text.split('\n').filter(Boolean).length
+  }
+  return parts.join('')
+}
+
 export class Logger {
   readonly #level: number
   readonly #file: string | null
   readonly #console: boolean
-  #writes: Promise<void> = Promise.resolve()
 
   constructor(
     private readonly scope: string,
@@ -95,9 +197,30 @@ export class Logger {
     this.#write('error', message, details)
   }
 
+  /**
+   * The newest part of the NDJSON log as text, oldest line first, reaching into
+   * the set-aside files until it holds at least `lines` lines or they run out.
+   * Right after a rotation `host.ndjson` holds a line or two, so a reader that
+   * wants the recent past — the diagnostics bundle — reads through this rather
+   * than the one file. Empty when console-only or nothing was written.
+   */
+  async history(lines = 500): Promise<string> {
+    const file = this.#file
+    if (!file) return ''
+    // In the file's own queue, so no rotation can move a file between two reads
+    // and hand the same lines back twice.
+    const sink = sinkFor(file)
+    const read = sink.queue.then(() => readHistory(file, lines))
+    sink.queue = read.then(
+      () => undefined,
+      () => undefined,
+    )
+    return read
+  }
+
   /** Resolves once every queued line has hit disk. Used before exit. */
   async flush(): Promise<void> {
-    await this.#writes
+    if (this.#file) await sinkFor(this.#file).queue
   }
 
   #write(level: LogLevel, message: string, details?: unknown): void {
@@ -143,14 +266,16 @@ export class Logger {
 
     if (this.#file) {
       const path = this.#file
+      const sink = sinkFor(path)
+      const limit = this.options.fileLimitBytes ?? LOG_FILE_LIMIT_BYTES
+      const text = `${lost === null ? '' : `${safeJson(lost)}\n`}${recordLine(record, Math.min(limit, LOG_RECORD_LIMIT_BYTES))}\n`
       // Serialise appends so interleaved writes cannot split a line.
-      this.#writes = this.#writes
-        .then(async () => {
-          await mkdir(dirname(path), { recursive: true })
-          await appendFile(path, `${lost === null ? '' : `${safeJson(lost)}\n`}${safeJson(record)}\n`)
-        })
+      sink.queue = sink.queue
+        .then(() => appendRotating(sink, path, text, limit, LOG_FILES_KEPT))
         .catch(() => {
-          // A failing log sink must never take the host down with it.
+          // A failing log sink must never take the host down with it. The next
+          // write looks at the file again rather than trust a count it may have missed.
+          sink.bytes = null
         })
     }
   }

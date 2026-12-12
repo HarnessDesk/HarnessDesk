@@ -68,6 +68,7 @@ import {
   ApprovalDialog,
   ApprovalMeta,
   ApprovalReason,
+  ChannelDayDivider,
   ChannelMessage,
   ChannelNotice,
   ChannelSignal,
@@ -201,6 +202,7 @@ const TOGGLE_GROUP_CATALOG_VARIANTS = ['default', 'outline', 'chips'] as const
 const TOGGLE_GROUP_CATALOG_SIZES = ['default', 'sm', 'lg'] as const
 const TOGGLE_GROUP_CATALOG_STATES = ['unselected', 'selected', 'focus-visible', 'disabled'] as const
 const BUBBLE_CATALOG_VARIANTS = ['secondary', 'ghost'] as const
+const BUBBLE_CATALOG_COMPACT = ['true', 'false'] as const
 const BUBBLE_CATALOG_SIZES = ['default'] as const
 const BUBBLE_CATALOG_STATES = ['default', 'expanded', 'collapsed'] as const
 const MESSAGE_CATALOG_ALIGN = ['start', 'end'] as const
@@ -813,6 +815,15 @@ const NOTICE_STRIP_MANY: NoticeMessage[] = [
   { id: 'strip-limit', tone: 'warning', title: 'Runtime B has reached its weekly limit.' },
   { id: 'strip-signin', tone: 'danger', title: 'Runtime C is not signed in.' },
 ]
+/* Longer than any row it is shown in: the strip wraps it rather than cutting
+   off the instruction at its end. */
+const NOTICE_STRIP_LONG: NoticeMessage = {
+  id: 'strip-version',
+  tone: 'danger',
+  title: 'Alpha was found at /usr/bin/false but would not report its version: it exited with code 1.',
+  body: 'Run alpha --version in a terminal to see why, then choose Alpha again.',
+  action: { label: 'Choose Alpha', onSelect: () => {} },
+}
 const NOTICE_INBOX: InboxMessage[] = [
   { id: 'i0', tone: 'info', from: 'Reviewer', title: 'Keep the old retry count, or raise it to five?', body: 'Five covers the documented flaps; three matches the other clients.', action: { label: 'Start as a task', onSelect: () => {} }, at: NOTICE_NOW - 60_000 },
   { id: 'i1', tone: 'warning', title: 'On course to run out', body: 'Claude Code will run out in 51m, before the window resets.', action: { label: 'Switch runtime', onSelect: () => {} }, at: NOTICE_NOW - 4 * 60_000 },
@@ -989,6 +1000,30 @@ const LegacyNoticeHosts = () => {
       <Case label="strip: several, paged">
         <NoticeStrip messages={NOTICE_STRIP_MANY} onDismiss={() => {}} />
       </Case>
+      <Case label="strip: a long message wraps whole; the tile and link centre on it, the pager and dismiss keep the top">
+        <div style={{ width: 'min(var(--hd-column), 100%)' }} data-notice-case="strip-wrapped">
+          <NoticeStrip messages={[NOTICE_STRIP_LONG, NOTICE_STRIP_MANY[0]!]} onDismiss={() => {}} />
+        </div>
+      </Case>
+      <Case label="composer: a long strip message wraps in the stack">
+        <div style={{ width: 'min(var(--hd-column), 100%)' }} data-notice-case="strip-wrapped-composer">
+          <ComposerNoticeStack>
+            <NoticeStrip messages={[NOTICE_STRIP_LONG]} onDismiss={() => {}} />
+          </ComposerNoticeStack>
+        </div>
+      </Case>
+      <Case label="composer: the same long message as a composer notice follows the strip's rule">
+        <div style={{ width: 'min(var(--hd-column), 100%)' }} data-notice-case="composer-wrapped">
+          <ComposerNoticeStack>
+            <ComposerNotice message={NOTICE_STRIP_LONG} onDismiss={() => {}} />
+          </ComposerNoticeStack>
+        </div>
+      </Case>
+      <Case label="strip: in a narrow pane the link moves under the message; the pager and dismiss stay">
+        <div style={{ width: 'calc(var(--hd-space-16) * 5)' }} data-notice-case="strip-narrow">
+          <NoticeStrip messages={NOTICE_STRIP} onDismiss={() => {}} />
+        </div>
+      </Case>
       <Case label="inbox: the bell and its panel; unread tints the bell">
         <div className="flex items-start gap-(--hd-space-4)">
           <InboxPanel messages={inbox} now={NOTICE_NOW} onOpen={read} />
@@ -1014,7 +1049,7 @@ const LegacyNoticeHosts = () => {
           </div>
         </div>
       </Case>
-      <Case label="toast: a result, a failure that stays until closed, and work under way">
+      <Case label="toast: a result, a failure that closes and leaves after a minute, and work under way">
         <div className="flex flex-wrap gap-(--hd-space-2)">
           <Button variant="secondary" type="button" onClick={() => showToast({ title: 'Backup saved to your Desktop.', action: { label: 'Show', onSelect: () => {} } })}>
             Result
@@ -1198,7 +1233,7 @@ const QUEUE_BOARD_QUEUE: SessionQueue = {
 } as unknown as SessionQueue
 type QueueBoardStore = Pick<AppStore,
   'subscribe' | 'getSnapshot' | 'moveQueued' | 'updateQueued' | 'unqueue' | 'clearQueue' |
-  'flushQueue' | 'addRecoverableDraft'
+  'flushQueue' | 'sendQueuedNow' | 'addRecoverableDraft'
 >
 
 /** An isolated MessageQueue store for one explorer board mount. */
@@ -1258,6 +1293,12 @@ export const createQueueBoardStore = (): QueueBoardStore => {
     // These actions have no catalogue-side effect; the real app records the
     // recovery draft and asks the host to flush the queue.
     flushQueue: async () => {},
+    // Sending one now takes it off the board, as the host's answer would.
+    sendQueuedNow: async (id, key) => {
+      const queue = matchingQueue(key)
+      if (!queue) return
+      publish({ ...queue, messages: queue.messages.filter((message) => message.id !== id) })
+    },
     addRecoverableDraft: () => {},
   }
 }
@@ -1366,6 +1407,7 @@ const catalogueRefusedSnapshot = {
 const catalogueRefusedTurnFilesStore = {
   ...catalogueTurnFilesStore,
   getSnapshot: () => catalogueRefusedSnapshot,
+  keep: () => {},
   revertTurn: async () => ({ done: false, unrecoverable: true, partial: false }),
 } as unknown as AppStore
 const CATALOGUE_TURN: Turn = { id: turnId('catalogue-turn'), items: [], status: 'completed', diff: null }
@@ -1829,6 +1871,13 @@ const MessageBoard = () => (
           </Bubble>
         </Case>
       ))}
+      {BUBBLE_CATALOG_COMPACT.map((value) => (
+        <Case key={value} label={value === 'true' ? 'Short channel reply' : 'Full channel reply'}>
+          <Bubble variant="ghost" compact={value === 'true'} data-catalog-compact={value}>
+            <BubbleContent>Ready for review.</BubbleContent>
+          </Bubble>
+        </Case>
+      ))}
       {MESSAGE_CATALOG_ALIGN.map((align) => (
         <Case key={align} label={`message align: ${align}`}>
           <Message align={align} data-catalog-align={align}>
@@ -2167,6 +2216,7 @@ const ChannelBoard = () => (
   <div className={styles.stack}>
     <Case label="the story of a piece of work">
       <div className={styles.channel}>
+        <ChannelDayDivider label="Today" />
         <ChannelSignal by="You" said="added #1 — verify never builds the renderer · script/verify.mjs" at="03:29 PM" />
         <ChannelSignal by="Reviewer" said="claimed #1 — verify never builds the renderer" at="03:30 PM" />
         <ChannelSignal by="Reviewer" said="completed #1 — Committed 86e1bdb: verify now runs the root build." at="03:31 PM" />
@@ -2221,19 +2271,6 @@ const ChannelBoard = () => (
           cause="limit"
           text="You've hit your usage limit. It resets at 3:20 PM."
           at="03:36 PM"
-        />
-        <ChannelNotice
-          about="Reviewer"
-          cause="limit"
-          text="You've hit your usage limit. It resets at 5:10 PM."
-          at="03:36 PM"
-          note="Skipped Builder · account 2: it shares a provider with the work this seat must be independent of."
-          always={{ label: 'Always do this' }}
-          choices={[
-            { label: 'Continue in Checker', title: 'Continue this seat in Checker, with a handoff of the work so far', onSelect: () => {} },
-            { label: 'Wait until reset', onSelect: () => {} },
-            { label: 'Stop', onSelect: () => {} },
-          ]}
         />
         <ChannelMessage
           from="Builder"

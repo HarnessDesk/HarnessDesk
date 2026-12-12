@@ -1,4 +1,4 @@
-import type { RuntimeLoadout } from './loadout.js'
+import type { RuntimeItemStatus, RuntimeLoadout } from './loadout.js'
 import type { ApprovalDecision } from './approval.js'
 import type { AttachmentSupport, SessionAttachmentReceipt } from './attachments.js'
 import type { AgentEvent } from './events.js'
@@ -225,6 +225,19 @@ export interface RuntimeCapabilities {
   readonly sessionEnvironment: boolean
   readonly resume: boolean
   readonly fork: boolean
+  /** Accepts extra folders the agent may read and write beyond its working folder (`SessionSettings.workspaceRoots`). */
+  readonly workspaceRoots?: boolean
+  /**
+   * Of `workspaceRoots`: a load or resume without the list activates none. The agent holds exactly the folders the latest
+   * open of a conversation named, and no others, whatever the conversation held before it: ACP says of `session/load` and
+   * `session/resume` that "When omitted or empty, no additional roots are activated. When non-empty, this is the complete
+   * resulting additional-root list for the loaded session", and of `session/fork` the same. So every open of a
+   * conversation, a read of it included (`AgentRuntime.readSession`), carries the complete list, which is `[]` for none,
+   * and the host always supplies it (`Host#withProjectRoots`). Unset, an open that names no list leaves the agent with the
+   * folders it holds, as a thread does the ones a person added in its settings, and the host takes back only what it heard
+   * the agent hold.
+   */
+  readonly workspaceRootsOnlyTold?: boolean
   readonly steer: boolean
   readonly interrupt: boolean
   readonly listHistory: boolean
@@ -238,6 +251,8 @@ export interface RuntimeCapabilities {
   readonly skills: boolean
   readonly plans: boolean
   readonly reasoning: boolean
+  /** Reports read-only facts alongside its declared session options. */
+  readonly optionNotes?: boolean
   /** Reports quota or credit balance. Runtimes on a local model do not. */
   readonly metered: boolean
   /** Has an account to sign in to at all. */
@@ -366,6 +381,12 @@ export interface RuntimePresentation {
   readonly coAuthor?: { readonly name: string; readonly email: string } | null
   /** What to call it in the interface. */
   readonly name: string
+  /**
+   * The name its user knows the same program by, when that is not `name` — a
+   * vendor's rebrand leaves people looking for the old name. Shown beside the
+   * name and searched, never a second runtime.
+   */
+  readonly alias?: string
   /** The runtime's own explanation when it will withhold the desk's tool server in a folder. */
   readonly pluginToolsUnavailable?: string
   /** Adapter-authored wording for MCP tool approvals that the host cannot attribute. */
@@ -892,6 +913,13 @@ export interface RuntimeProcesses {
     readonly tty: boolean
     readonly size?: TerminalSize
     readonly session?: SessionId
+    /**
+     * Variables set on top of the environment the runtime would give the
+     * process anyway. A terminal names the emulator that draws it here
+     * (`TERM`), because the runtime's own environment comes from a desktop
+     * app with no terminal of its own and carries none.
+     */
+    readonly env?: Readonly<Record<string, string>>
   }): Promise<RuntimeProcess>
 }
 
@@ -953,6 +981,8 @@ export interface McpServer {
   readonly tools: readonly string[]
   readonly resources: number
   readonly auth: McpAuth
+  /** Absent when the backend cannot report the connection state. */
+  readonly status?: RuntimeItemStatus
 }
 
 /**
@@ -1059,6 +1089,13 @@ export const localSessionClose = <T extends AgentEvent>(event: T, handle: AgentS
 }
 export const localSessionCloseOrigin = (event: AgentEvent): AgentSession | undefined => localCloseOrigins.get(event)
 
+/** A process that finished a deliberate idle or handle release for this conversation. */
+export interface RuntimeResumeRelease {
+  readonly sessionId: SessionId
+  /** The handle that initiated the release. A shared process can also retire owners for other sessions. */
+  readonly handle?: AgentSession
+}
+
 /** Internal ownership of one resume attempt; never sent over the renderer wire. */
 export interface RuntimeResumeAttempt {
   readonly result: Promise<AgentSession>
@@ -1068,7 +1105,23 @@ export interface RuntimeResumeAttempt {
   readonly retire: (state: { readonly published: boolean }) => Promise<void>
 }
 
+/** A locally captured conversation folder. Verify it again before a provider opens a process there. */
+export interface SessionReopenFolder {
+  /** The working directory as first recorded in this conversation's history. */
+  readonly historyCwd: string
+  readonly path: string
+  verify(): Promise<void>
+}
+
+/** Filesystem layout of the selected CLI when it differs from its display brand. */
+export interface RuntimeInventoryProfile {
+  readonly brand: string
+  /** Absolute vendor data directory, when overridden by the launch environment. */
+  readonly home?: string
+}
+
 export interface AgentRuntime {
+  readonly inventoryProfile?: RuntimeInventoryProfile | undefined
   /** Restore last live observations before starting a process. */
   restoreObservations?(observations: RuntimeObservations): void
   /** Answers already learned; taking this snapshot never opens a probe. */
@@ -1257,6 +1310,8 @@ export interface AgentRuntime {
     request?: { readonly fresh: boolean },
   ): Promise<readonly ConfigOption[]>
   getAccount(): Promise<AccountStatus>
+  /** A passive read may reuse a recent account observation when refreshing the live source is costly. */
+  getAccountForPolling?(): Promise<AccountStatus>
   /** Internal, ephemeral account identity. Never starts an idle runtime. */
   accountIdentitySnapshot?(): Promise<{ readonly key: string; readonly generation: number } | null>
   /** Changes whenever an identity snapshot can no longer be trusted. */
@@ -1267,6 +1322,8 @@ export interface AgentRuntime {
    * finishes in another application, and polling for it is what this avoids.
    */
   login?(method: string): Promise<LoginStart>
+  /** A method delivered to the running agent requires the host to wake it first. */
+  loginRequiresStart?(method: string): boolean
   /** Abandons a sign-in in progress. Unknown ids are not an error. */
   cancelLogin?(loginId: string): Promise<void>
   /**
@@ -1278,14 +1335,30 @@ export interface AgentRuntime {
    */
   submitLoginCode?(loginId: string, code: string): Promise<void>
   logout?(): Promise<void>
-  getRateLimits(): Promise<RateLimits | null>
+  /**
+   * The account's quota windows. `refresh` is the desk asking for a current reading because the one it holds is out of
+   * date: an agent that answers only from an open conversation may open its silent draft to answer (never a model
+   * turn). Without it, a read uses only what is already open.
+   */
+  getRateLimits(options?: { readonly refresh?: boolean }): Promise<RateLimits | null>
   /** Account-wide usage across machines; unavailable runtimes omit this advisory source. */
   getAccountActivity?(): Promise<AccountActivity | null>
 
   listSessions(query?: ListSessionsQuery): Promise<Page<SessionSummary>>
   searchSessions(query: string): Promise<Page<SessionSummary>>
-  /** Load a transcript without making the session live. */
-  readSession(id: SessionId): Promise<Session>
+  /** For runtimes that reopen a conversation to read it, including history previews. */
+  setReopenFolderResolver?(
+    resolve: (id: SessionId) => SessionReopenFolder | undefined,
+    /** A pre-binding conversation's checkout, from the Seat or the durable transcript. */
+    recordedCwd?: (id: SessionId) => Promise<string | undefined>,
+  ): void
+  /**
+   * Load a transcript without making the session live. Where the runtime loads the conversation to read it, and what it
+   * loads holds only the folders it is told (`capabilities.workspaceRootsOnlyTold`), `options.workspaceRoots` is the
+   * complete list that load carries: a load that names none leaves the agent with none, so a read that is then opened has
+   * to be told them by the read itself. The host supplies it; a runtime that reads without loading ignores it.
+   */
+  readSession(id: SessionId, options?: Pick<SessionOptions, 'workspaceRoots'>): Promise<Session>
   /** Metadata only; null when no source can be named. Never reads the body. */
   sourceOf?(id: SessionId): Promise<SessionSource | null>
   /**
@@ -1328,9 +1401,14 @@ export interface AgentRuntime {
   resumeOwner?(id: SessionId): object
   /** Start an attempt under that same owner only after the host has installed its coordinator. */
   beginResumeAttempt?(id: SessionId, options: Partial<SessionOptions>, owner: object): RuntimeResumeAttempt
-  /** Report only confirmed owner death, never a mere timeout or host-side detach. */
-  onResumeOwnerDied?(listener: (owner: object) => void): Unsubscribe
-  forkSession(id: SessionId, options?: Partial<SessionOptions>): Promise<AgentSession>
+  /** Report confirmed owner death and, for a deliberate release, its exact initiating handle. */
+  onResumeOwnerDied?(listener: (owner: object, release?: RuntimeResumeRelease) => void): Unsubscribe
+  /**
+   * A branch of a conversation. `options.workspaceRoots` is the complete list the branch is told. Where the source has to
+   * be loaded to be branched, `source.workspaceRoots` is the complete list that load carries (`readSession`): the source
+   * holds its own folders, which are not the branch's when the branch is made elsewhere.
+   */
+  forkSession(id: SessionId, options?: Partial<SessionOptions>, source?: Pick<SessionOptions, 'workspaceRoots'>): Promise<AgentSession>
 
   /**
    * What this session actually loaded, in answer to the `attachments` this
@@ -1372,8 +1450,17 @@ export interface AgentSession {
    * already accepted when it aborts is interrupted.
    */
   send(input: readonly UserContent[], opts?: { readonly recordAs?: 'user' | 'notice'; readonly noticeKind?: 'agentBrief'; readonly signal?: AbortSignal }): Promise<TurnId>
-  /** Add to the turn already in flight without interrupting it. */
-  steer(input: readonly UserContent[]): Promise<void>
+  /**
+   * Add to the turn already in flight without interrupting it.
+   *
+   * `relayed: true` says no person typed these words into this conversation:
+   * another agent's message, the Lead passing something on, or text the desk
+   * wrote itself. A runtime whose agent tells the two apart (Claude Code
+   * reads a mid-turn message as the person's own unless it is marked
+   * synthetic) passes it on; one that cannot ignores it. Omitted is the
+   * person's own text.
+   */
+  steer(input: readonly UserContent[], opts?: { readonly relayed?: boolean }): Promise<void>
   interrupt(): Promise<void>
 
   respondToApproval(id: ApprovalId, decision: ApprovalDecision): Promise<void>

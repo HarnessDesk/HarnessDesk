@@ -1,11 +1,11 @@
 import { execFile } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { mkdir, readdir, realpath, rm, stat } from 'node:fs/promises'
+import { lstat, mkdir, readdir, realpath, rm, rmdir, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { basename, isAbsolute, join, parse, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, parse, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 
-import { repoKey, type RepoInfo, type Worktree, type WorktreeChanges } from '@harnessdesk/protocol'
+import { repoKey, type RepoInfo, type Worktree, type WorktreeChanges, type WorktreeMergeBack, type WorktreeMergeState } from '@harnessdesk/protocol'
 
 import { defaultStateDir } from './state.js'
 import { assertAbsolute } from './workspace.js'
@@ -15,6 +15,8 @@ import { HARDENED_GIT_CONFIG } from './git-hardening.js'
 import { automaticCheckout, readGit } from './git-read.js'
 import { commonDir } from './git-ops.js'
 import { withGitMutation } from './git-mutation.js'
+import { mergeBack, mergeState } from './merge-back.js'
+import { pathWithin, worktreePathKey } from './path-identity.js'
 
 /**
  * Git worktrees, one per conversation that asks for one.
@@ -140,6 +142,9 @@ const canonical = async (path: string): Promise<string> => {
   }
 }
 
+/** Resolve aliases in a checkout's parent while keeping the worktree entry itself distinct. */
+export const worktreeEntryPath = async (path: string): Promise<string> => join(await canonical(dirname(path)), basename(path))
+
 /** Where a repository's worktrees go: outside it, under HarnessDesk's own directory. */
 export const worktreeHome = async (repoRoot: string, stateDir: string): Promise<string> => {
   // The container exists before its path is canonicalised, or a first run
@@ -168,6 +173,24 @@ export const managedWorktreePath = async (repoPath: string, stateDir: string, na
  */
 export const repositoryRoot = async (path: string): Promise<string | null> =>
   (await located(path, false))?.root ?? null
+
+/**
+ * Ask an admitted checkout whether it knows this path, without running Git in the candidate directory.
+ *
+ * With `container`, an entry counts only when it is the path itself or lives
+ * inside that container: the worktree list is read from the repository's own
+ * metadata, so an entry outside the desk's managed folder can name any
+ * directory, and must not stand for everything beneath it.
+ */
+export async function hasRegisteredCheckout(root: string, path: string, signal: AbortSignal, container?: string): Promise<boolean> {
+  const read = await readGit(root, ['worktree', 'list', '--porcelain', '-z'], { signal, killSignal: 'SIGKILL' }).catch(() => null)
+  return read?.stdout.split('\0').some(field => {
+    if (!field.startsWith('worktree ')) return false
+    const entry = field.slice('worktree '.length)
+    if (container === undefined) return pathWithin(entry, path)
+    return samePath(entry, path) || (pathWithin(container, entry) && pathWithin(entry, path))
+  }) ?? false
+}
 
 /**
  * Which repository a folder belongs to, and whether it is a linked worktree
@@ -321,12 +344,20 @@ export class Worktrees {
     return changes(path)
   }
 
-  remove(path: string, options: { readonly force?: boolean } = {}): Promise<{ readonly branch: string | null }> {
+  remove(path: string, options: { readonly force?: boolean; readonly assertUnused?: (target: string) => void } = {}): Promise<{ readonly branch: string | null }> {
     return remove(path, { ...options, stateDir: this.stateDir })
   }
 
   bringHome(path: string): Promise<{ readonly branch: string; readonly from: string | null; readonly root: string; readonly warning?: string }> {
     return bringHome(path, { stateDir: this.stateDir })
+  }
+
+  mergeState(path: string): Promise<WorktreeMergeState> {
+    return mergeState(path, { stateDir: this.stateDir })
+  }
+
+  mergeBack(path: string, base?: string): Promise<WorktreeMergeBack> {
+    return mergeBack(path, { stateDir: this.stateDir, ...(base === undefined ? {} : { base }) })
   }
 }
 
@@ -349,11 +380,7 @@ export const isManagedWorktree = (worktreePath: string, home: string): boolean =
 }
 
 /** Canonical POSIX paths are exact; only Windows folds separators and casing. */
-export const samePath = (a: string, b: string): boolean => {
-  if (process.platform !== 'win32') return a === b
-  const normalize = (path: string): string => path.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
-  return normalize(a) === normalize(b)
-}
+export const samePath = (a: string, b: string): boolean => worktreePathKey(a) === worktreePathKey(b)
 
 export const parseWorktreeList = (porcelain: string, home: string, nul = false): Worktree[] => {
   const worktrees: Worktree[] = []
@@ -450,14 +477,18 @@ export const create = async (
     ...tied.map((entry) => entry.branch),
     ...heads.split(/[\r\n]+/).filter((line) => line.length > 0),
   ])
+  // A folder left in the worktree home (a removed worktree git no longer
+  // lists, or a half-finished one) also takes the name: `worktree add`
+  // refuses a path that is already there.
+  const occupied = (slug: string): Promise<boolean> => lstat(join(home, slug)).then(() => true, () => false)
   let slug = slugify(options.name)
   let attempt = 1
-  while (existing.has(`harnessdesk/${slug}`)) {
+  while (existing.has(`${SESSION_BRANCH_PREFIX}${slug}`) || await occupied(slug)) {
     attempt += 1
     slug = `${slugify(options.name)}-${attempt}`
   }
   const path = join(home, slug)
-  const branch = `harnessdesk/${slug}`
+  const branch = `${SESSION_BRANCH_PREFIX}${slug}`
   let base = options.base
   if (!base && options.fromDefault) {
     const remote = await git(main, ['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD']).then(out => out.trim(), () => '')
@@ -798,7 +829,7 @@ export const confineToOpenRepository = async (path: string, roots: readonly stri
 export const remove = async (
   path: string,
   options: { readonly force?: boolean; readonly keepIgnored?: boolean; readonly keepDetached?: boolean;
-    readonly expectedInventory?: string; readonly assertUnused?: () => void; readonly stateDir: string },
+    readonly expectedInventory?: string; readonly assertUnused?: (target: string) => void; readonly stateDir: string },
 ): Promise<{ readonly branch: string | null }> => {
   const main = await repositoryRoot(path)
   if (!main) throw new Error(`${path} is not a git worktree.`)
@@ -820,13 +851,13 @@ export const remove = async (
   }
   // Admission can change during the asynchronous Git reads above. Check the
   // live owner at the mutation boundary, with no await before spawning Git.
-  options.assertUnused?.()
+  options.assertUnused?.(target)
   await git(main, ['worktree', 'remove', ...(options.force ? ['--force'] : []), target]).catch((error: unknown) => {
     throw new Error(`Git would not remove the worktree at ${target}. ${gitSaid(error)}`)
   })
-  // `git worktree remove --force` leaves an empty directory behind on some
-  // versions; nothing of value is in it by now.
-  await rm(target, { recursive: true, force: true })
+  // Some Git versions leave an empty directory. If the path has already
+  // been reused, leave it alone: Git only removed the worktree it checked.
+  await rmdir(target).catch(() => {})
   return { branch: entry.branch }
 }
 
@@ -928,12 +959,103 @@ export const branchExists = async (root: string, branch: string): Promise<boolea
     throw error
   })
 
+/** The namespace every branch a conversation's worktree is cut on lives in (`create`). */
+export const SESSION_BRANCH_PREFIX = 'harnessdesk/'
+
+/** Every local branch's tip, by short name. */
+const branchTips = async (main: string): Promise<Map<string, string>> => {
+  const listed = await git(main, ['for-each-ref', '--format=%(objectname) %(refname)', 'refs/heads/'])
+  const tips = new Map<string, string>()
+  for (const line of listed.split(/\r?\n/)) {
+    const at = line.indexOf(' ')
+    if (at > 0 && line.slice(at + 1).startsWith('refs/heads/')) tips.set(line.slice(at + 1 + 'refs/heads/'.length), line.slice(0, at))
+  }
+  return tips
+}
+
+/** Whether the branch `base` already has the commit `tip`, as `git branch -d` asks before deleting. */
+const containedIn = async (main: string, tip: string, base: string): Promise<boolean> =>
+  git(main, ['merge-base', '--is-ancestor', tip, `refs/heads/${base}`]).then(() => true, (error: unknown) => {
+    if ((error as { code?: number }).code === 1) return false
+    throw error
+  })
+
+/**
+ * The session branches among `names` that no worktree has checked out, with
+ * whether the main checkout's branch already has them. A name outside
+ * `SESSION_BRANCH_PREFIX`, or one git no longer has, is left out.
+ */
+export const sessionBranchFacts = async (root: string, names: readonly string[], stateDir: string): Promise<{
+  readonly main: string
+  readonly base: string | null
+  readonly branches: readonly { readonly name: string; readonly tip: string; readonly merged: boolean }[]
+}> => {
+  const main = await repositoryRoot(root)
+  if (!main) throw new Error(`${root} is not a git repository.`)
+  const listed = await list(main, stateDir)
+  const base = await currentBranchOf(listed.find((entry) => entry.isMain)?.path ?? main)
+  const checkedOut = new Set(listed.map((entry) => entry.branch).filter((branch): branch is string => branch !== null))
+  const tips = await branchTips(main)
+  const branches: { name: string; tip: string; merged: boolean }[] = []
+  for (const name of [...new Set(names)].sort()) {
+    const tip = tips.get(name)
+    if (!name.startsWith(SESSION_BRANCH_PREFIX) || tip === undefined || checkedOut.has(name)) continue
+    branches.push({ name, tip, merged: base !== null && await containedIn(main, tip, base) })
+  }
+  return { main, base, branches }
+}
+
+/**
+ * Deletes one session branch, with `git branch -d`'s care and none of its
+ * reach: only a branch under `SESSION_BRANCH_PREFIX` that `isSession` vouches
+ * for, never one a worktree has checked out (a folder deleted by hand still
+ * counts until git prunes it), only while it still points at `tip` (the
+ * commit the person was shown; omitted, whatever it points at now), and
+ * without `force` only when the main checkout's branch already has that
+ * commit. `-d` measures against the branch's upstream when it has one; a
+ * session branch pushed for review has one, and "merged" here means merged
+ * where the work goes, so the check is this one. The ref goes in one
+ * compare-and-delete (`update-ref -d <ref> <old>`), then its configuration.
+ */
+export const deleteSessionBranch = async (
+  root: string,
+  branch: { readonly name: string; readonly tip?: string },
+  options: { readonly force?: boolean; readonly stateDir: string; readonly isSession: (name: string) => boolean },
+): Promise<void> => {
+  const main = await repositoryRoot(root)
+  if (!main) throw new Error(`${root} is not a git repository.`)
+  const { name } = branch
+  if (!name.startsWith(SESSION_BRANCH_PREFIX) || !options.isSession(name)) {
+    throw new Error(`${name} is not a branch a conversation's worktree was cut on, so it is not deleted from here.`)
+  }
+  await withGitMutation(main, async () => {
+    const listed = await list(main, options.stateDir)
+    const holder = listed.find((entry) => entry.branch === name)
+    if (holder) throw new Error(`${name} is checked out in ${holder.path}, so it stays.`)
+    const tip = (await branchTips(main)).get(name)
+    if (tip === undefined) throw new Error(`${name} is already gone.`)
+    if (branch.tip !== undefined && tip !== branch.tip) throw new Error(`${name} has moved since the list was read. Look again before deleting it.`)
+    if (!options.force) {
+      const base = await currentBranchOf(listed.find((entry) => entry.isMain)?.path ?? main)
+      if (base === null) throw new Error(`The main checkout is not on a branch, so whether ${name} is merged cannot be told. It stays.`)
+      if (!await containedIn(main, tip, base)) throw new Error(`${name} has commits ${base} does not have, so it stays unless you delete it anyway.`)
+    }
+    await git(main, ['update-ref', '-d', `refs/heads/${name}`, tip]).catch((error: unknown) => {
+      throw new Error(`Git would not delete ${name}. ${gitSaid(error)}`)
+    })
+    // What `git branch -d` also drops: the branch's upstream and merge settings.
+    await git(main, ['config', '--remove-section', `branch.${name}`]).catch(() => {})
+  })
+}
+
 /** Recreate the same managed path from its retained branch; no new branch. */
 export const restore = async (root: string, path: string, branch: string, stateDir: string): Promise<void> => {
   const home = await worktreeHomePath(root, stateDir)
-  if (!isManagedWorktree(path, home)) throw new Error('That path is not a managed worktree.')
+  // The checkout is absent, but a saved alias can still resolve through its parent.
+  const target = await worktreeEntryPath(path)
+  if (!isManagedWorktree(target, home)) throw new Error('That path is not a managed worktree.')
   await mkdir(home, { recursive: true })
-  await personGit(root, ['worktree', 'add', path, branch])
+  await personGit(root, ['worktree', 'add', target, branch])
 }
 
 /** Full inventory, including entries beyond the display cap. */

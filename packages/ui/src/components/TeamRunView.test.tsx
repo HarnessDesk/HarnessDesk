@@ -600,3 +600,81 @@ it('opens the exact recorded person card when choosing its Flow step', async () 
     expect(select).toHaveBeenCalledWith('person-4-4')
   } finally { view.close() }
 })
+
+it('compares only the linked Runs, their recorded sources, settings and card-scoped checks from Run details', async () => {
+  const fixture = runFixture('complete')
+  const original = { ...fixture.execution, id: 'first', base: { remote: 'origin', branch: 'main', at: 'aaa1111' },
+    overrides: { writer: [{ runtime: 'alpha', model: 'Quick' }] } }
+  const execution = { ...original, id: 'second', continues: original.id, state: 'stopped' as const,
+    base: { ...original.base, at: 'bbb2222' }, overrides: { writer: [{ runtime: 'alpha', model: 'Thorough' }] },
+    rounds: [{ ...original.rounds[1]!, cards: [20] }] }
+  const earlierCheck = fixture.evidence.cards[0]!
+  const evidence = { ...fixture.evidence, cards: [earlierCheck, { ...earlierCheck, card: 20, facts: [{ ...earlierCheck.facts[0]!,
+    record: { ...earlierCheck.facts[0]!.record, id: 'second-check', fact: { kind: 'check' as const, name: 'verify', run: 'pnpm verify', exit: 1, timedOut: false, dirty: true, at: 'bbb2222', tail: 'Retry failed' } } }] },
+    { ...earlierCheck, card: 300, facts: [{ ...earlierCheck.facts[0]!, record: { ...earlierCheck.facts[0]!.record,
+      fact: { kind: 'check' as const, name: 'unrelated check', run: 'another test', exit: 0, timedOut: false, dirty: false, at: 'xyz', tail: '' } } }] }] }
+  const source = vi.fn(async (id: string) => ({ source: 'same source', vars: { task: id === 'first' ? 'Original input' : 'Revised input' } }))
+  const store = storeWith(() => ({ flowExecutions: new Map([[original.id, original], [execution.id, execution]]),
+    boardEvidence: new Map([[execution.goal, evidence]]) }), { flowExecutionSource: source })
+  const view = await mount(store, { execution, model: runTimeline({ ...fixture, execution }), selectedRow: 'run' })
+  try {
+    expect(source).not.toHaveBeenCalled()
+    const compare = [...view.container.querySelectorAll('button')].find(one => one.textContent === 'Compare runs')
+    expect(compare).toBeDefined()
+    await act(async () => compare!.click())
+    const dialog = document.querySelector('[role="dialog"]')!
+    expect(dialog.textContent).toContain('Original input')
+    expect(dialog.textContent).toContain('Revised input')
+    const changed = [...dialog.querySelectorAll('th[scope="row"]')].filter(one => one.textContent?.includes('Changed'))
+    expect(changed.map(one => one.textContent?.toLowerCase())).toEqual(expect.arrayContaining(['taskchanged', 'writer seatschanged']))
+    expect(dialog.textContent).toContain('Quick')
+    expect(dialog.textContent).toContain('Thorough')
+    expect(dialog.textContent).toContain('aaa1111')
+    expect(dialog.textContent).toContain('bbb2222')
+    expect(dialog.textContent).toContain('Passed')
+    expect(dialog.textContent).toContain('Failed')
+    expect(dialog.textContent).toContain('Exit 0')
+    expect(dialog.textContent).toContain('Exit 1')
+    expect(dialog.textContent).toContain('Uncommitted changes')
+    expect(dialog.textContent).not.toContain('unrelated check')
+    expect(source.mock.calls.map(([id]) => id).sort()).toEqual(['first', 'second'])
+  } finally { view.close() }
+})
+
+it('keeps available evidence when the earlier saved inputs or check records are unavailable', async () => {
+  const fixture = runFixture('complete')
+  const original = { ...fixture.execution, id: 'first' }
+  const execution = { ...original, id: 'second', continues: original.id }
+  const store = storeWith(() => ({ flowExecutions: new Map([[original.id, original]]), boardEvidence: new Map(),
+    boardEvidenceFailed: new Set([execution.goal]) }), {
+    flowExecutionSource: async (id: string) => { if (id === original.id) throw new Error('Missing original source')
+      return { source: 'new source', vars: { task: 'Available successor input' } } },
+  })
+  const view = await mount(store, { execution, model: runTimeline({ ...fixture, execution }), selectedRow: 'run' })
+  try {
+    const compare = [...view.container.querySelectorAll('button')].find(one => one.textContent === 'Compare runs')
+    expect(compare).toBeDefined()
+    await act(async () => compare!.click())
+    const dialog = document.querySelector('[role="dialog"]')!
+    expect(dialog.textContent).toContain('Saved inputs unavailable')
+    expect(dialog.textContent).toContain('Available successor input')
+    expect(dialog.textContent).toContain('Check evidence unavailable')
+    expect(dialog.textContent).not.toContain('No checks recorded')
+  } finally { view.close() }
+})
+
+it('requests uncached board evidence on opening a standalone comparison and settles an unavailable read', async () => {
+  const fixture = runFixture('complete')
+  const original = { ...fixture.execution, id: 'original' }
+  const execution = { ...original, id: 'successor', continues: original.id }
+  const loadBoardEvidence = vi.fn(async () => {})
+  const store = storeWith(() => ({ flowExecutions: new Map([[original.id, original]]), boardEvidence: new Map() }),
+    { loadBoardEvidence, flowExecutionSource: async () => ({ source: 'saved', vars: {} }) })
+  const view = await mount(store, { execution, model: runTimeline({ ...fixture, execution }), selectedRow: 'run' })
+  try {
+    expect(loadBoardEvidence).not.toHaveBeenCalled()
+    await act(async () => [...view.container.querySelectorAll('button')].find(one => one.textContent === 'Compare runs')!.click())
+    expect(loadBoardEvidence).toHaveBeenCalledExactlyOnceWith(execution.goal)
+    expect(document.querySelector('[role="dialog"]')!.textContent).toContain('Check evidence unavailable')
+  } finally { view.close() }
+})

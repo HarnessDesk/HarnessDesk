@@ -68,6 +68,19 @@ export const PushPlaintext = z.object({
   body: z.string().max(240),
   card: z.string().max(64).optional(),
   deep: z.string().max(200).optional(),
+  /**
+   * How many things wait on the person at this desk as the push is sent, this one included: the number the app's
+   * icon shows. A phone can only count for itself while it runs, so a push that arrives while it is closed carries
+   * the count. Optional: a desk older than the field sends none, and a phone older than it ignores it.
+   */
+  waiting: z.number().int().min(0).max(9999).optional(),
+  /**
+   * For a request a session waits on (`card` names it): `low` when the phone may offer Allow once and Deny on the
+   * notification itself, `high` when it must open the card. The desk sends `low` only for a request its own card on
+   * the phone would show with nothing to look at twice. Optional: a desk older than the field sends none, and a phone
+   * then offers only Open.
+   */
+  risk: z.enum(['low', 'high']).optional(),
 }).refine((p) => new TextEncoder().encode(JSON.stringify(p)).length <= PUSH_PLAINTEXT_MAX_BYTES, {
   // Field lengths count characters, but the cap is bytes: a control character is six bytes once escaped.
   message: 'push body is larger than it can be sealed',

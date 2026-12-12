@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { appendFileSync, chmodSync, createReadStream, mkdirSync, readdirSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, createReadStream, mkdirSync, readdirSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
@@ -8,7 +8,7 @@ import { tempDir } from './scratch.js'
 
 import { Ledger } from '../src/ledger/index.js'
 import { Pricing } from '../src/ledger/pricing.js'
-import { scanClaudeTranscript, scanCodexRollout } from '../src/ledger/scan.js'
+import { readLines, scanClaudeTranscript, scanCodexRollout } from '../src/ledger/scan.js'
 import { LedgerStore } from '../src/ledger/store.js'
 
 /**
@@ -202,6 +202,41 @@ test('the report exposes local weekday-hour buckets for a scanned file corpus', 
     const report = ledger.query({ days: 1, groupBy: 'runtime' })
     assert.deepEqual(report.coverage.hoursKnownFor, ['claude-code'])
     assert.deepEqual(report.hourly?.map(({ weekday, hour, requests, tokens }) => [weekday, hour, requests, tokens]), [[new Date(2026, 8, 22).getDay(), 9, 2, 24], [new Date(2026, 8, 22).getDay(), 10, 1, 12]])
+  } finally { ledger.close() }
+})
+
+test('a scan says it is running the moment it begins, before discovery answers', async () => {
+  const dir = scratch()
+  const seen: { running: boolean; finishedAt: number | null }[] = []
+  const ledger = new Ledger({ stateDir: dir, databasePath: join(dir, 'usage.sqlite'), corpora: [], now: () => NOON,
+    onProgress: ({ running, finishedAt }) => { seen.push({ running, finishedAt }) } })
+  try {
+    // What the first `usage/ledger` answers with: the window must already know a read is under way.
+    assert.equal(ledger.begin().running, true)
+    assert.deepEqual(seen[0], { running: true, finishedAt: null })
+    assert.equal(ledger.query({ days: 1, groupBy: 'runtime' }).scannedAt, null)
+    await ledger.scan()
+    assert.deepEqual(seen.at(-1), { running: false, finishedAt: NOON })
+  } finally { ledger.close() }
+})
+
+test('a scan that throws after it began still reports that it stopped', async () => {
+  const dir = scratch()
+  const seen: { running: boolean; error: string | null }[] = []
+  // The clock throws once, at the scan's own end, where it records when it read.
+  let calls = 0, armed = false
+  const now = () => {
+    if (armed && ++calls === 2) throw new Error('clock failed')
+    return NOON
+  }
+  const ledger = new Ledger({ stateDir: dir, databasePath: join(dir, 'usage.sqlite'), corpora: [], now,
+    onProgress: ({ running, error }) => { seen.push({ running, error }) } })
+  try {
+    armed = true
+    await assert.rejects(() => ledger.scan(), /clock failed/)
+    assert.equal(seen[0]?.running, true)
+    assert.equal(seen.at(-1)?.running, false, 'the window must not go on reading transcripts')
+    assert.equal(typeof seen.at(-1)?.error, 'string')
   } finally { ledger.close() }
 })
 
@@ -1299,4 +1334,156 @@ test('a ledger keeps daily tokens whose records carry no time of day beside its 
     assert.equal(store.since(day).reduce((sum, row) => sum + row.input + row.output + row.cacheRead + row.cacheWrite, 0), 300)
     assert.equal(store.hourly(day, day + 86_400_000).reduce((sum, row) => sum + row.tokens, 0), 100)
   } finally { store.close() }
+})
+
+/** Every record a file holds, read a few bytes at a time, and where the read stopped. */
+const readSplit = async (text: string | Buffer, chunkBytes: number) => {
+  const path = join(scratch(), 'split.jsonl')
+  writeFileSync(path, text)
+  const records: unknown[] = []
+  const { offset } = await readLines(path, 0, (record) => { records.push(record) }, undefined, undefined, chunkBytes)
+  return { records, offset, size: statSync(path).size }
+}
+
+test('a character of several bytes split between two reads is read whole', async () => {
+  // "é" is two bytes and the emoji four; three-byte reads cut through both.
+  const { records, offset, size } = await readSplit('{"t":"héllo 🙂"}\n{"t":"ok"}\n', 3)
+  assert.deepEqual(records, [{ t: 'héllo 🙂' }, { t: 'ok' }])
+  assert.equal(offset, size)
+})
+
+test('CRLF lines are read as lines, their bytes all counted', async () => {
+  const { records, offset, size } = await readSplit('{"a":1}\r\n{"a":2}\r\n', 4)
+  assert.deepEqual(records, [{ a: 1 }, { a: 2 }])
+  assert.equal(offset, size)
+})
+
+test('a final record with no newline, spread over several reads, is taken', async () => {
+  const { records, offset, size } = await readSplit('{"a":1}\n{"a":2,"b":"xxxxxxxxxxxxxxxx"}', 4)
+  assert.deepEqual(records, [{ a: 1 }, { a: 2, b: 'xxxxxxxxxxxxxxxx' }])
+  assert.equal(offset, size)
+})
+
+test('a long line that starts in the leftover of an earlier read is joined whole', async () => {
+  // The first read ends `{"a":1}\n{"`: what follows waits through many
+  // newline-free reads before its end arrives.
+  const long = 'x'.repeat(100)
+  const { records, offset, size } = await readSplit(`{"a":1}\n{"b":"${long}"}\n{"c":3}\n`, 10)
+  assert.deepEqual(records, [{ a: 1 }, { b: long }, { c: 3 }])
+  assert.equal(offset, size)
+})
+
+test('a pasted image of megabytes is read whole, beside the turns around it', async () => {
+  const dir = scratch()
+  const path = join(dir, 'pasted-image.jsonl')
+  const image = `${JSON.stringify({ type: 'user', timestamp: new Date(NOON).toISOString(), message: { content: [{ type: 'image', source: { data: 'A'.repeat(4 * 1024 * 1024) } }] } })}\n`
+  writeFileSync(path, claudeLine('before', { input_tokens: 10, output_tokens: 2 }) + image + claudeLine('after', { input_tokens: 5, output_tokens: 1 }))
+  const size = statSync(path).size
+  const result = await scanClaudeTranscript({ runtime: 'c', kind: 'claude', path, size, mtime: 0 }, 0, [])
+  assert.equal(result.offset, size)
+  assert.equal(result.rows.reduce((sum, row) => sum + row.input + row.output, 0), 18)
+})
+
+test('a first scan reads the newest transcripts first, so recent days are counted before old ones', async () => {
+  const dir = scratch()
+  const root = join(dir, 'projects', 'p')
+  mkdirSync(root, { recursive: true })
+  const now = new Date(2026, 8, 22, 12).getTime()
+  const old = new Date(now - 200 * DAY_MS)
+  const line = (id: string, at: Date) => `${JSON.stringify({ type: 'assistant', timestamp: at.toISOString(), cwd: '/tmp/project', message: { id, model: 'm', usage: { input_tokens: 10, output_tokens: 2 } } })}\n`
+  // Twenty old sessions that list first, and today's, which lists last.
+  for (let index = 0; index < 20; index++) {
+    const path = join(root, `a${String(index).padStart(2, '0')}.jsonl`)
+    writeFileSync(path, line(`old-${index}`, old))
+    utimesSync(path, old, old)
+  }
+  writeFileSync(join(root, 'z.jsonl'), line('today', new Date(2026, 8, 22, 9)))
+  let todayAtFirstReport: number | null | undefined
+  const ledger: Ledger = new Ledger({ stateDir: dir, databasePath: join(dir, 'usage.sqlite'), corpora: [{ runtime: 'claude-code', kind: 'claude', root: join(dir, 'projects') }], now: () => now,
+    onProgress: ({ running, filesDone }) => {
+      if (running && filesDone > 0 && todayAtFirstReport === undefined) todayAtFirstReport = ledger.query({ days: 1, groupBy: 'runtime' }).totalTokens
+    } })
+  try {
+    await ledger.scan()
+    assert.equal(todayAtFirstReport, 12, 'today was counted before the history behind it')
+  } finally { ledger.close() }
+})
+
+test('a scan reports each of its first files, so the count moves off 0 at once', async () => {
+  const dir = scratch()
+  const root = join(dir, 'projects', 'p')
+  mkdirSync(root, { recursive: true })
+  const now = new Date(2026, 8, 22, 12).getTime()
+  const line = (id: string) => `${JSON.stringify({ type: 'assistant', timestamp: new Date(2026, 8, 22, 9).toISOString(), cwd: '/tmp/project', message: { id, model: 'm', usage: { input_tokens: 10, output_tokens: 2 } } })}\n`
+  for (let index = 0; index < 25; index++) writeFileSync(join(root, `s${String(index).padStart(2, '0')}.jsonl`), line(`m-${index}`))
+  const reported: number[] = []
+  const ledger: Ledger = new Ledger({ stateDir: dir, databasePath: join(dir, 'usage.sqlite'), corpora: [{ runtime: 'claude-code', kind: 'claude', root: join(dir, 'projects') }], now: () => now,
+    onProgress: ({ running, filesDone }) => { if (running) reported.push(filesDone) } })
+  try {
+    await ledger.scan()
+    assert.deepEqual([...new Set(reported)].slice(0, 21), Array.from({ length: 21 }, (_, n) => n), 'the opening 0, then every one of the first twenty files')
+    assert.equal(reported.at(-1), 25, 'and the last')
+  } finally { ledger.close() }
+})
+
+test('a first scan says a window is whole once it has read back past the window’s start', async () => {
+  const dir = scratch()
+  const root = join(dir, 'projects', 'p')
+  mkdirSync(root, { recursive: true })
+  const now = new Date(2026, 8, 22, 12).getTime()
+  const old = new Date(now - 200 * DAY_MS)
+  const line = (id: string, at: Date) => `${JSON.stringify({ type: 'assistant', timestamp: at.toISOString(), cwd: '/tmp/project', message: { id, model: 'm', usage: { input_tokens: 10, output_tokens: 2 } } })}\n`
+  for (let index = 0; index < 30; index++) {
+    const path = join(root, `a${String(index).padStart(2, '0')}.jsonl`)
+    writeFileSync(path, line(`old-${index}`, old))
+    utimesSync(path, old, old)
+  }
+  writeFileSync(join(root, 'z.jsonl'), line('today', new Date(2026, 8, 22, 9)))
+  let firstReport: { readonly month: boolean; readonly year: boolean; readonly monthTokens: number | null } | undefined
+  const ledger: Ledger = new Ledger({ stateDir: dir, databasePath: join(dir, 'usage.sqlite'), corpora: [{ runtime: 'claude-code', kind: 'claude', root: join(dir, 'projects') }], now: () => now,
+    onProgress: ({ running, filesDone }) => {
+      if (!running || filesDone === 0 || firstReport !== undefined) return
+      const month = ledger.query({ days: 30, groupBy: 'runtime' })
+      const year = ledger.query({ days: 365, groupBy: 'runtime' })
+      firstReport = { month: month.windowRead === true, year: year.windowRead === true, monthTokens: month.totalTokens }
+    } })
+  try {
+    await ledger.scan()
+    assert.deepEqual(firstReport, { month: true, year: false, monthTokens: 12 }, 'the last thirty days are whole while last year is still being read')
+    assert.equal(ledger.query({ days: 30, groupBy: 'runtime' }).windowRead, undefined, 'a finished scan says so with scannedAt instead')
+  } finally { ledger.close() }
+})
+
+test('a window holding a transcript the scan could not read is never said to be whole', async (t) => {
+  if (process.getuid?.() === 0) return t.skip('root reads an unreadable file')
+  const dir = scratch()
+  const root = join(dir, 'projects', 'p')
+  mkdirSync(root, { recursive: true })
+  const now = new Date(2026, 8, 22, 12).getTime()
+  const old = new Date(now - 200 * DAY_MS)
+  const line = (id: string, at: Date) => `${JSON.stringify({ type: 'assistant', timestamp: at.toISOString(), cwd: '/tmp/project', message: { id, model: 'm', usage: { input_tokens: 10, output_tokens: 2 } } })}\n`
+  for (let index = 0; index < 30; index++) {
+    const path = join(root, `a${String(index).padStart(2, '0')}.jsonl`)
+    writeFileSync(path, line(`old-${index}`, old))
+    utimesSync(path, old, old)
+  }
+  writeFileSync(join(root, 'z.jsonl'), line('today', new Date(2026, 8, 22, 9)))
+  const unread = join(root, 'y.jsonl')
+  const yesterday = new Date(now - DAY_MS)
+  writeFileSync(unread, line('yesterday', yesterday))
+  utimesSync(unread, yesterday, yesterday)
+  chmodSync(unread, 0o000)
+  const whole: boolean[] = []
+  const ledger: Ledger = new Ledger({ stateDir: dir, databasePath: join(dir, 'usage.sqlite'), corpora: [{ runtime: 'claude-code', kind: 'claude', root: join(dir, 'projects') }], now: () => now,
+    onProgress: ({ running, filesDone }) => {
+      if (running && filesDone > 0) whole.push(ledger.query({ days: 30, groupBy: 'runtime' }).windowRead === true)
+    } })
+  try {
+    await ledger.scan()
+    assert.ok(whole.length > 0)
+    assert.deepEqual(whole.filter(Boolean), [], 'yesterday could not be read, so the last thirty days are never final')
+  } finally {
+    chmodSync(unread, 0o644)
+    ledger.close()
+  }
 })

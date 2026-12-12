@@ -5,8 +5,10 @@ export type PixelPoint = { x: number; y: number }
 export type TimedPoint = PixelPoint & { tMs: number }
 export type IosKey = 'return' | 'delete' | 'left' | 'right' | 'up' | 'down' | 'selectAll' | 'undo'
 export type IosOrientation = 'portrait' | 'portraitUpsideDown' | 'landscapeLeft' | 'landscapeRight'
+export const IOS_TAP_SEQUENCE = { minPoints: 2, maxPoints: 12, minIntervalMs: 100, maxIntervalMs: 500, defaultIntervalMs: 160, holdMs: 80 } as const
 export type IosAction =
   | { kind: 'tap'; x: number; y: number; frameId?: string }
+  | { kind: 'tapSequence'; points: readonly PixelPoint[]; intervalMs: number; frameId: string }
   | { kind: 'longPress'; x: number; y: number; durationMs: number; frameId?: string }
   | { kind: 'swipe'; from: PixelPoint; to: PixelPoint; durationMs: number; frameId?: string }
   | { kind: 'drag'; path: readonly TimedPoint[]; frameId?: string }
@@ -37,6 +39,13 @@ export interface IosSetup {
   readonly xcodeVersion?: string
 }
 export interface SimDevice { readonly udid: string; readonly name: string; readonly state: string; readonly runtime: string }
+export const SIMULATOR_UDID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+export interface SimulatorState {
+  readonly setup: IosSetup
+  readonly devices: readonly SimDevice[]
+  readonly defaultDevice: string | null
+  readonly inventoryError?: string
+}
 export interface IosCapability {
   devices(): Promise<readonly SimDevice[]>
   diagnose(): Promise<IosSetup>

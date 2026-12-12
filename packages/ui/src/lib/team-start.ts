@@ -1,4 +1,5 @@
 import type { FlowEntry, FlowPolicy, FlowSeat } from '@harnessdesk/protocol'
+import { hasEveryWord, meaningfulWords } from './search-words'
 
 export const supportsComparisonJudge = (flow: FlowPolicy): boolean =>
   flow.roles.some(role => role.id === 'competitor' && role.kind === 'agent') &&
@@ -91,6 +92,25 @@ export const recordShapeStart = (id: string): void => {
   } catch { /* An unavailable preference store never refuses a Team start. */ }
 }
 
+/**
+ * What a shape can be found by beyond its name: its whole description, the
+ * Agents its roles use, and — in the words of someone who does not know the
+ * catalogue's nouns — what its roles add up to. A shape with two Agent roles
+ * brings another agent; one whose role must be independent of another, or
+ * uses a reviewer, has that agent review the work.
+ */
+const searchText = (one: FlowEntry): string => {
+  const roles = one.policy?.roles ?? []
+  const agents = roles.filter(role => role.kind === 'agent')
+  const reviews = agents.some(role => role.independentOf.length > 0 || role.uses.some(use => /review/i.test(use)))
+  return [
+    one.name, one.summary ?? '', one.description ?? '',
+    ...agents.flatMap(role => [role.id, ...role.uses]),
+    agents.length > 1 ? 'another agent second agent several agents' : '',
+    reviews ? 'review reviewer reviews the work second opinion check' : '',
+  ].join(' ').toLocaleLowerCase()
+}
+
 export const pickerSections = (entries: readonly FlowEntry[], starts: Readonly<Record<string, number>>, query: string) => {
   const rank = (id: string): number => FRESH.indexOf(id) < 0 ? FRESH.length : FRESH.indexOf(id)
   const ordered = [...entries].sort((a, b) => (a.frontDoor?.order ?? Infinity) - (b.frontDoor?.order ?? Infinity) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
@@ -98,7 +118,12 @@ export const pickerSections = (entries: readonly FlowEntry[], starts: Readonly<R
   const other = ordered.filter(one => one.origin !== 'project')
   const most = other.filter(one => (starts[one.id] ?? 0) > 0).sort((a, b) => (starts[b.id] ?? 0) - (starts[a.id] ?? 0) || rank(a.id) - rank(b.id) || ordered.indexOf(a) - ordered.indexOf(b)).slice(0, 4)
   const needle = query.trim().toLocaleLowerCase()
-  const matches = (one: FlowEntry): boolean => !needle || `${one.name} ${shapeSummary(one)}`.toLocaleLowerCase().includes(needle)
+  const words = meaningfulWords(needle)
+  const matches = (one: FlowEntry): boolean => {
+    if (!needle || `${one.name} ${shapeSummary(one)}`.toLocaleLowerCase().includes(needle)) return true
+    // A sentence of what the person wants: each word that means something is somewhere in what the shape does.
+    return hasEveryWord(searchText(one), words)
+  }
   return { project: project.filter(matches), most: most.filter(matches), more: other.filter(one => !most.includes(one)).filter(matches) }
 }
 
@@ -121,14 +146,14 @@ export const withReviewHandoff = (flow: FlowPolicy, value: string): FlowPolicy =
   return { ...flow,
     roles: flow.roles.map(one => one.id !== 'referee' ? one : value === 'merge'
       ? { id: 'referee', kind: 'agent', uses: ['merger'], seats: [], isolate: false, grant: 'merge', independentOf: [] }
-      : { id: 'referee', kind: 'person', outcomes: ['merged', 'dropped'] }),
+      : { id: 'referee', kind: 'person', outcomes: ['merged', 'dropped'], review: true }),
     rules: flow.rules.map(rule => rule.then.role !== 'referee' ? rule : {
       ...rule,
       when: value === 'merge' ? { evidence: [{ review: 'approve' }, { pr: 'open' }] } : { every: ['approve'], evidence: [{ review: 'approve' }] },
       then: { ...rule.then,
         title: value === 'merge' ? 'Merge the reviewed pull request' : publish ? 'Approve publishing the reviewed change' : 'Merge it — the reviewer approved',
         detail: value === 'merge' ? 'Merge only the approved revision after its required checks pass.' : publish
-          ? 'Review and approve publishing revision {{evidence.review.at}} from the branch named in the writer’s context package. You decide whether to push that branch and open a pull request, then merge after its checks pass, or drop the change. No agent in this Team may push or merge.'
+          ? 'Review and approve publishing revision {{evidence.review.short}} on {{evidence.review.branch}}. You decide whether to push that branch and open a pull request, then merge after its checks pass, or drop the change. Findings still open: {{findings.open}}. No agent in this Team may push or merge.'
           : 'Merging is yours; no agent in this Team may do it.',
       },
     }),

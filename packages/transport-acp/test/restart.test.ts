@@ -1,12 +1,48 @@
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { AcpConnection } from '../src/index.js'
 import { lifeline, type Checkin, type Lifeline } from './lifeline.js'
+
+test('a registry update launches the new binary in its own installation directory', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'acp-updated-cwd-'))
+  const peer = `process.stdin.once('data', (line) => {
+    const { id } = JSON.parse(line)
+    console.log(JSON.stringify({ jsonrpc: '2.0', id, result: { cwd: process.cwd() } }))
+  })`
+  const connection = new AcpConnection({ command: process.execPath, cwd: join(dir, 'retired-version') })
+  t.after(async () => {
+    await connection.stop()
+    await rm(dir, { recursive: true, force: true })
+  })
+  connection.withCommand(process.execPath, ['-e', peer], dir)
+  await connection.start()
+  assert.deepEqual(await connection.request('working-directory', {}), { cwd: await realpath(dir) })
+})
+
+test('a package runner can clear a collected archive cwd while a command-only override keeps it', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'acp-archive-cwd-'))
+  const archive = join(dir, '1.0.0')
+  await mkdir(archive)
+  const peer = `process.stdin.once('data', line => {
+    const { id } = JSON.parse(line)
+    console.log(JSON.stringify({ jsonrpc: '2.0', id, result: process.cwd() }))
+  })`
+  const connection = new AcpConnection({ command: process.execPath, cwd: archive })
+  t.after(async () => { await connection.stop(); await rm(dir, { recursive: true, force: true }) })
+  connection.withCommand(process.execPath, ['-e', peer])
+  await connection.start()
+  assert.equal(await connection.request('cwd', {}), await realpath(archive))
+  await connection.stop()
+  await rm(archive, { recursive: true })
+  connection.withCommand(process.execPath, ['-e', peer], undefined)
+  await connection.start()
+  assert.equal(await connection.request('cwd', {}), await realpath(process.cwd()))
+})
 
 /**
  * One generation at a time.

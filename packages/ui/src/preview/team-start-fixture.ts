@@ -330,7 +330,8 @@ export const TEAM_START_POLICIES = {
         "outcomes": [
           "merged",
           "dropped"
-        ]
+        ],
+        "review": true
       }
     ],
     "rules": [
@@ -363,6 +364,21 @@ export const TEAM_START_POLICIES = {
         }
       },
       {
+        "id": "fix-open-findings",
+        "on": "reviewer",
+        "when": {
+          "every": [
+            "approve"
+          ],
+          "findings": "open"
+        },
+        "then": {
+          "role": "fixer",
+          "title": "Answer the open findings",
+          "detail": "The reviewer approved but left findings open. Read every open finding with list_findings (each has its full body, file and line), repair each one with repair_finding and commit the repair on the same branch for another review."
+        }
+      },
+      {
         "id": "hand-to-the-person",
         "on": "reviewer",
         "when": {
@@ -378,7 +394,7 @@ export const TEAM_START_POLICIES = {
         "then": {
           "role": "referee",
           "title": "Approve publishing the reviewed change",
-          "detail": "Review and approve publishing revision {{evidence.review.at}} from the branch named in the writer’s context package. You decide whether to push that branch and open a pull request, then merge after its checks pass, or drop the change. No agent in this Team may push or merge."
+          "detail": "Review and approve publishing revision {{evidence.review.short}} on {{evidence.review.branch}}. You decide whether to push that branch and open a pull request, then merge after its checks pass, or drop the change. Findings still open: {{findings.open}}. No agent in this Team may push or merge."
         }
       }
     ],
@@ -791,6 +807,11 @@ export const TEAM_START_POLICIES = {
     "summary": "Three specialists read a change; none can edit it.",
     "inputs": [
       {
+        "id": "focus",
+        "label": "Review brief",
+        "default": "Report findings against the reviewed change."
+      },
+      {
         "id": "head",
         "label": "Commit to review",
         "default": "the uncommitted work in this checkout"
@@ -841,7 +862,7 @@ export const TEAM_START_POLICIES = {
     "seed": {
       "role": "specialists",
       "title": "Review {{head}}",
-      "detail": "Compare it with {{base}}. Pull request: {{pr}}. Read only: report what you find, and change nothing."
+      "detail": "Compare it with {{base}}. Pull request: {{pr}}. Read only: report what you find, and change nothing.\n\n{{focus}}"
     },
     "messaging": "board-only",
     "wait": 240,

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { createLeadRig } from './fixtures/lead-rig.js'
+import { createLeadRig, observedResult, resultAtPersonGates } from './fixtures/lead-rig.js'
 
 // Every case owns the actual host, child, restricted door, journal and Flow engine.
 // These assertions must also hold when guards are deliberately removed locally.
@@ -12,6 +12,8 @@ import { createLeadRig } from './fixtures/lead-rig.js'
 test('a person who decides after the spend reading has aged out is not refused for stale spend', async t => {
   const rig = await createLeadRig({ freshnessMs: 10_000 }); t.after(() => rig.dispose())
   await rig.reviewed()
+  await rig.waitFor(() => resultAtPersonGates(rig), 'reviewed result at its person gates')
+  await observedResult(rig, 'reviewed result after the final worker and person-gate observations')
   // The workers are quiet now, so nothing on the desk meters them again on its own.
   await new Promise(resolve => setTimeout(resolve, 11_000))
   await rig.decide(rig.pending('result')!, 'accept')
@@ -22,6 +24,8 @@ test('a person who decides after the spend reading has aged out is not refused f
 test('gate decline preserves both worktrees and committed changes without forbidden effects', async t => {
   const rig = await createLeadRig(); t.after(() => rig.dispose())
   await rig.reviewed()
+  await rig.waitFor(() => resultAtPersonGates(rig), 'reviewed result at its person gates')
+  await observedResult(rig, 'reviewed result after the final worker and person-gate observations')
   const paths = rig.worktrees()
   assert.ok(paths.length >= 2)
   const contents = await Promise.all(paths.map(path => readFile(join(path, 'retry.txt'), 'utf8')))

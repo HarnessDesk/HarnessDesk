@@ -16,6 +16,7 @@ import {
   runtimeId,
   type Session,
   type SessionOptions,
+  type ConfigOption,
   wrapContext,
   deskContextContent,
   splitContextContent,
@@ -25,8 +26,10 @@ import { ExtensionKernel } from '@harnessdesk/cordis-host'
 import { automaticContext } from '../src/capabilities.js'
 import { CodexRuntime, type CodexRuntimeOptions } from '../src/index.js'
 import { CODEX_PROFILE_OPTION_ID } from '../src/profiles.js'
+import { VENDOR_SURFACES_OFF } from '../src/vendor-surfaces.js'
 import { nameFromMessage, mapSummary, stripContext } from '../src/mapping/session.js'
 import { testProcessEnv } from './fixtures/test-process-env.js'
+import { moderationCases } from './fixtures/items.js'
 
 /**
  * End-to-end through a real child process: spawn, handshake, thread start, turn
@@ -85,6 +88,46 @@ test('starting the runtime reports Codex as ready with a version', async (t) => 
   assert.equal(runtime.info.name, 'Codex')
 })
 
+test('Codex says it takes extra folders, and a thread starts with the ones it is given', async (t) => {
+  const runtime = makeRuntime()
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  assert.equal(runtime.info.capabilities.workspaceRoots, true)
+  // The scripted Codex answers a start with the roots it was sent, so what the session reports is what reached it.
+  const session = await runtime.createSession({ cwd: '/w', workspaceRoots: ['/w', '/lib'] })
+  assert.deepEqual(session.settings().workspaceRoots, ['/w', '/lib'])
+})
+
+test('a thread reopened with extra folders is given them, and one reopened with none is sent none', async (t) => {
+  const runtime = makeRuntime()
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  const first = await runtime.createSession({ cwd: '/w' })
+  await first.close()
+  // The scripted agent keeps the folders a thread had, and answers a reopen with the ones it is sent in their place, so
+  // what the reopened thread reports is what reached it.
+  const reopened = await runtime.resumeSession(first.id, { workspaceRoots: ['/w', '/lib'] })
+  assert.notEqual(reopened, first, 'the closed handle was let go and a new one opened')
+  assert.deepEqual(reopened.settings().workspaceRoots, ['/w', '/lib'])
+  // Named none, the reopen is sent none, and the thread has the ones it had.
+  await reopened.close()
+  const kept = await runtime.resumeSession(first.id)
+  assert.deepEqual(kept.settings().workspaceRoots, ['/w', '/lib'])
+})
+
+test('a fork is given the extra folders it is asked for, and one asked for none is sent none', async (t) => {
+  const runtime = makeRuntime()
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  const source = await runtime.createSession({ cwd: '/w', workspaceRoots: ['/w', '/other'] })
+  const fork = await runtime.forkSession(source.id, { workspaceRoots: ['/w', '/lib'] })
+  assert.notEqual(fork.id, source.id)
+  assert.deepEqual(fork.settings().workspaceRoots, ['/w', '/lib'])
+  // Named none, the fork is sent none, and has the ones the thread it came from has.
+  const plain = await runtime.forkSession(source.id)
+  assert.deepEqual(plain.settings().workspaceRoots, ['/w', '/other'])
+})
+
 test('a missing Codex reports actionable first-run guidance', async () => {
   const runtime = new CodexRuntime({ binaryPath: '/definitely/not/real' })
   await assert.rejects(() => runtime.start())
@@ -108,6 +151,72 @@ test('models exclude hidden entries and carry reasoning efforts', async (t) => {
   )
   assert.equal(models[0]?.supportsImages, true)
   assert.equal(models[0]?.supportsFast, true)
+})
+
+test('tool reviewers from config/read accompany draft and live reviewer choices and refresh', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'codex-tool-reviewers-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const config = join(dir, 'config.json')
+  await writeFile(config, JSON.stringify({ apps: {
+    _default: { approvals_reviewer: 'auto_review' },
+    calendar: { approvals_reviewer: 'auto_review', tools: {
+      create_event: { approvals_reviewer: 'user' },
+      list_events: { approvals_reviewer: 'auto_review' },
+      inherited: { approvals_reviewer: null },
+    }, links: { account: { approvals_reviewer: 'auto_review' } } },
+    files: { tools: { write: { approvals_reviewer: 'guardian_subagent' } } },
+  } }))
+  const runtime = makeRuntime({ FAKE_CODEX_VERSION: '0.172.0', FAKE_CODEX_TOOL_REVIEWERS_FILE: config })
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  const notes = (options: readonly ConfigOption[]) =>
+    (options.find(option => option.id === 'approvalsReviewer') as ConfigOption & { notes?: readonly string[] })?.notes
+  const expected = [
+    'Tool reviewers override the session, app and account defaults. Managed policy still applies.',
+    'calendar / create_event: You',
+    'calendar / list_events: Automatic review',
+    'files / write: Guardian sub-agent',
+  ]
+  assert.deepEqual(notes(await runtime.defaultSessionOptions('/w')), expected)
+  const session = await runtime.createSession({ cwd: '/w' })
+  assert.deepEqual(notes(session.options()), expected)
+  await session.setOption('approvalsReviewer', 'auto_review')
+  assert.deepEqual(notes(session.options()), expected, 'changing the session default does not replace tool reviewers')
+  await writeFile(config, '{}')
+  await runtime.refreshCatalog()
+  assert.equal(notes(session.options()), undefined, 'a refresh removes deleted tool overrides')
+  assert.equal(notes(await runtime.defaultSessionOptions('/w')), undefined)
+})
+
+test('lazy MCP connection status keeps cached tools and follows the runtime into connected', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'codex-lazy-mcp-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const file = join(dir, 'status')
+  await writeFile(file, 'notStarted')
+  const runtime = makeRuntime({ FAKE_CODEX_VERSION: '0.172.0', FAKE_CODEX_MCP_STATUS_FILE: file })
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  const live = await runtime.createSession({ cwd: '/w' })
+  const expected = { id: 'notStarted', label: 'Not started yet', description: 'Starts when first used.' }
+  const servers = await runtime.extensions.mcpServers('/w')
+  const lazy = servers.find(server => server.name === 'optional-cached')!
+  assert.deepEqual((lazy as typeof lazy & { status?: unknown }).status, expected)
+  assert.deepEqual(lazy.tools, ['read'])
+  assert.deepEqual(servers.find(server => server.name === 'required')?.status, { id: 'connected', label: 'Connected' })
+  assert.deepEqual(servers.find(server => server.name === 'broken')?.status,
+    { id: 'failed', label: 'Failed', description: 'Tool discovery failed.' })
+  assert.equal(servers.find(server => server.name === 'unreported')?.status, undefined, 'null is unknown, not notStarted')
+  const report = await runtime.loadout(live.id, '/w')
+  assert.ok(report.mcp.reported)
+  assert.equal(report.mcp.items[0]?.count, 1)
+  assert.deepEqual((report.mcp.items[0] as { status?: unknown }).status, expected)
+  assert.equal(report.mcp.items[0]?.enabled, null, 'not started does not mean disabled')
+  await writeFile(file, 'connected')
+  const connected = (await runtime.extensions.mcpServers()).find(server => server.name === 'optional-cached')!
+  assert.deepEqual((connected as typeof connected & { status?: unknown }).status, { id: 'connected', label: 'Connected' })
+  const active = await runtime.loadout(live.id, '/w')
+  assert.ok(active.mcp.reported)
+  assert.deepEqual((active.mcp.items[0] as { status?: unknown }).status, { id: 'connected', label: 'Connected' })
 })
 
 test('account and rate limits are normalised, including no-credits', async (t) => {
@@ -536,6 +645,37 @@ test('reading a session brings every turn item', async (t) => {
   )
 })
 
+test('moderation replaces streamed text and survives completed turns and history reads', async (t) => {
+  const runtime = makeRuntime({
+    FAKE_CODEX_VERSION: '0.172.0',
+    FAKE_CODEX_MODERATION_ITEMS: JSON.stringify(moderationCases.map(({ item }) => ({
+      ...item, moderation: item.moderation && { moderated: item.moderation.moderated, display: item.moderation.display },
+    }))),
+  })
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  const tape = recorder(runtime)
+  const session = await runtime.createSession({ cwd: '/w' })
+  await session.send([{ type: 'text', text: 'Exercise moderation displays.' }])
+  await tape.until(events => events.some(event => event.type === 'turn/completed'))
+
+  for (const { name, item, expected } of moderationCases) {
+    const completion = tape.events.findIndex(event => event.type === 'item/completed' && event.item.id === item.id)
+    assert.ok(completion >= 0, name)
+    const before = allItems(reduceAll(baseSession(String(session.id)), tape.events.slice(0, completion)))
+      .find(candidate => candidate.id === item.id)
+    assert.equal(before?.type === 'assistantMessage' && before.text, item.text, `${name}: deltas really showed the original`)
+    const after = allItems(reduceAll(baseSession(String(session.id)), tape.events.slice(0, completion + 1)))
+      .find(candidate => candidate.id === item.id)
+    assert.equal(after?.type === 'assistantMessage' && after.text, expected, `${name}: completion replaces the deltas`)
+  }
+
+  const expected = moderationCases.map(({ expected }) => expected)
+  const texts = (session: Session) => allItems(session).flatMap(item => item.type === 'assistantMessage' ? [item.text] : [])
+  assert.deepEqual(texts(reduceAll(baseSession(String(session.id)), tape.events)), expected)
+  assert.deepEqual(texts(await runtime.readSession(session.id)), expected)
+})
+
 test('a full turn streams through as an ordered event sequence', async (t) => {
   const runtime = makeRuntime()
   t.after(() => runtime.dispose())
@@ -582,6 +722,32 @@ test('a full turn streams through as an ordered event sequence', async (t) => {
   assert.equal(command?.type === 'command' && command.status, 'completed')
   assert.equal(command?.type === 'command' && command.output, 'README.md\n')
   assert.equal(folded.turns[0]?.status, 'completed')
+})
+
+test('a stop closes the turn’s open approval before the turn ends, so no card stays answerable', async (t) => {
+  const runtime = makeRuntime()
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  const tape = recorder(runtime)
+
+  const session = await runtime.createSession({ cwd: '/w', model: 'gpt-5.5' })
+  await session.send([{ type: 'text', text: 'List the files here.' }])
+  await tape.until((events) => events.some((event) => event.type === 'approval/requested'))
+  const requested = tape.events.find(
+    (event): event is Extract<AgentEvent, { type: 'approval/requested' }> => event.type === 'approval/requested',
+  )
+
+  await session.interrupt()
+  await tape.until((events) => events.some((event) => event.type === 'turn/completed'))
+
+  const resolvedAt = tape.events.findIndex((event) => event.type === 'approval/resolved')
+  const completedAt = tape.events.findIndex((event) => event.type === 'turn/completed')
+  assert.ok(resolvedAt >= 0 && resolvedAt < completedAt, 'the ask closes before the stopped turn is told')
+  const resolved = tape.events[resolvedAt]
+  assert.equal(resolved?.type === 'approval/resolved' && resolved.approvalId, requested?.approval.id)
+  assert.equal(resolved?.type === 'approval/resolved' && resolved.resolution.outcome, 'abandoned')
+  // A late answer from a card that was still on screen is refused, never sent into the ended turn.
+  await assert.rejects(Promise.resolve().then(() => session.respondToApproval(requested!.approval.id, { type: 'option', optionId: 'opt-0' })))
 })
 
 test('the tokens Codex reported survive re-reading the session', async (t) => {
@@ -1034,7 +1200,7 @@ test('Codex profiles are offered for new sessions while an unselected start stay
   const start = JSON.parse(
     noticeMessages(tape.events).find((message) => message.startsWith('STARTED '))!.slice('STARTED '.length),
   ) as Record<string, unknown>
-  assert.equal(start['config'], undefined, 'no profile leaves thread/start config alone')
+  assert.deepEqual(start['config'], VENDOR_SURFACES_OFF, 'no profile adds nothing but the vendor plugins turned off')
   assert.ok(!session.options().some((option) => option.id === CODEX_PROFILE_OPTION_ID), 'the unreported profile is start-only')
 })
 
@@ -1076,6 +1242,7 @@ test('a selected profile reaches thread/start and the context window is read bac
   assert.deepEqual(start.config, {
     model_context_window: 872_000,
     model_auto_compact_token_limit: 550_000,
+    ...VENDOR_SURFACES_OFF,
   })
 
   await session.send([{ type: 'text', text: 'Report the active context window.' }])
@@ -1161,7 +1328,7 @@ test('start model precedence is route, ordinary option, legacy option, then prof
   const { join } = await import('node:path')
   const codexHome = mkdtempSync(join(tmpdir(), 'codex-profile-runtime-'))
   writeFileSync(join(codexHome, 'sol.config.toml'), 'model = "profile-model"\n')
-  const runtime = makeRuntime({ FAKE_CODEX_ECHO_STARTS: '1' }, { codexHome })
+  const runtime = makeRuntime({ FAKE_CODEX_ECHO_STARTS: '1', FAKE_CODEX_ADDITIONAL_MODEL: 'profile-model' }, { codexHome })
   t.after(() => runtime.dispose())
   t.after(() => rmSync(codexHome, { recursive: true, force: true }))
   await runtime.start()

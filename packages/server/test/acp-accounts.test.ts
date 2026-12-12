@@ -86,6 +86,26 @@ test('a new account is a row of its own with a folder of its own', async (t) => 
   assert.equal((await stat(folder)).mode & 0o777, 0o700)
 })
 
+test('a registry-managed additional account borrows the current release and keeps its own environment', async t => {
+  const { store, accounts } = await rig(t, [{ ...AGY_ROW, command: 'npx', args: ['-y', 'fixture@1'], cwd: '/tmp/fixture-install', env: { OLD_RELEASE: '1' } }])
+  const account = accounts.add(AGY_ROW.id)
+  assert.equal(account.cwd, '/tmp/fixture-install')
+  store.patch(account.id, { cwd: undefined })
+  const before = store.managedLaunch(account.id)
+  assert.equal(before?.version, '1.1.1')
+  assert.equal(before?.cwd, '/tmp/fixture-install')
+  const home = before?.env?.['GEMINI_HOME']
+  assert.ok(home)
+  store.patch(AGY_ROW.id, { args: ['-y', 'fixture@2'], cwd: undefined, env: { NEW_RELEASE: '2' }, registry: { id: AGY_ROW.id, version: '2.0.0' } })
+  store.patch(account.id, { args: ['-y', 'fixture@2'], env: { NEW_RELEASE: '2', GEMINI_HOME: home, AGY_ACP_FORCE_FILE_STORAGE: '1' } })
+  assert.deepEqual(store.managedLaunch(account.id), {
+    command: 'npx', args: ['-y', 'fixture@2'], version: '2.0.0', env: { NEW_RELEASE: '2', GEMINI_HOME: home, AGY_ACP_FORCE_FILE_STORAGE: '1' },
+  })
+  assert.equal(store.entry(account.id)?.['registry'], undefined)
+  store.patch(account.id, { args: ['-y', 'custom-runner'] })
+  assert.equal(store.managedLaunch(account.id), null)
+})
+
 test('accounts are numbered, and a name a person gives is used as it was typed', async (t) => {
   const { accounts } = await rig(t, [AGY_ROW])
 

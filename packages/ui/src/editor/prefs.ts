@@ -21,6 +21,8 @@ export interface EditorPrefs {
   readonly wrap: boolean
   readonly minimap: boolean
   readonly tabSize: number
+  /** Which side a Markdown file opens on; the Source / Preview switch writes it. */
+  readonly markdownView: 'preview' | 'source'
 }
 
 export const DEFAULT_EDITOR_PREFS: EditorPrefs = {
@@ -31,6 +33,7 @@ export const DEFAULT_EDITOR_PREFS: EditorPrefs = {
   wrap: false,
   minimap: false,
   tabSize: 2,
+  markdownView: 'preview',
 }
 
 /** The token the empty `fontFamily` resolves to, so the palette keeps reaching it. */
@@ -96,6 +99,7 @@ export const readEditorPrefs = (raw: unknown): EditorPrefs => {
     tabSize: TAB_SIZES.includes(source.tabSize as (typeof TAB_SIZES)[number])
       ? (source.tabSize as number)
       : DEFAULT_EDITOR_PREFS.tabSize,
+    markdownView: source.markdownView === 'source' || source.markdownView === 'preview' ? source.markdownView : DEFAULT_EDITOR_PREFS.markdownView,
   }
 }
 

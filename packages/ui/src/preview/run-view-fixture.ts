@@ -136,20 +136,36 @@ export const runTeamStore = (scene: RunScene = 'complete') => {
   const next = { ...snapshot, ...(scene === 'live-polish' ? { home: '/home/dev', sessions: new Map([...snapshot.sessions].map(([key, session], n) => [key, { ...session, settings: { ...(session.settings ?? { cwd: session.cwd, model: snapshot.models.find(one => one.isDefault)?.id ?? '' }), ceiling: goal.members[n]!.ceiling ?? undefined } }])) } : {}), teams: new Map([[board.id, board]]), goals: new Map([[board.id, goal]]), flowExecutions: new Map([[fixture.execution.id, fixture.execution]]),
     boardEvidence: new Map([[board.id, fixture.evidence]]) }
   const store = previewStore(next)
+  const sources = new Map<string, { source: string; vars: Readonly<Record<string, string>> }>([
+    [fixture.execution.id, { source: RUN_FLOW_SOURCE, vars: { task: 'Retry the checkout call', brief: fixture.execution.brief ?? '' } }],
+  ])
   return new Proxy(store, { get(target, key) {
     if (key === 'readGoalInsight' || key === 'teamPeers') return Reflect.get(base, key)
     if (key === 'loadFindings' || key === 'loadBoardEvidence' || key === 'loadTeamRuns') return async () => {}
-    if (key === 'flowExecutionSource') return async () => ({ source: RUN_FLOW_SOURCE, vars: { task: 'Retry the checkout call', brief: fixture.execution.brief ?? '' } })
+    if (key === 'flowExecutionSource') return async (id: string) => {
+      const saved = sources.get(id)
+      if (!saved) throw new Error('The saved Flow is unavailable.')
+      return saved
+    }
     if (key === 'previewFlow') return async (_root: string, _source: string, _vars: unknown, options?: FlowRunOptions): Promise<FlowPreview> => ({
       token: 'preview-start', compiled: { document: fixture.execution.document, bindings: [], problems: [] },
       seats: [{ role: 'writer', index: 0, agent: 'writer', isolate: false, reviews: false, plan: { id: 'writer', from: 'machine', winner: options?.seats?.writer?.[0]?.effort === 'high' ? 1 : 0, blocked: null, ceiling: { level: 'edit', hold: 'held' },
         candidates: [{ seat: { runtime: 'codex' }, label: 'Alpha · Standard', runtimeName: 'Alpha', state: options?.seats?.writer?.[0]?.effort === 'high' ? 'untried' : 'taken', reason: null, fix: null }, { seat: { runtime: 'codex', effort: 'high' }, label: 'Alpha · High', runtimeName: 'Alpha', state: options?.seats?.writer?.[0]?.effort === 'high' ? 'taken' : 'untried', reason: null, fix: null }] } }],
       commands: [{ role: 'verify', run: 'pnpm verify', cwd: '/repo', timeout: 600 }], guards: [], messaging: 'board-only', problems: [],
     })
-    if (key === 'startFlowGoal') return async (input: { continues: string; vars: Record<string, string> }) => {
-      const execution = { ...runFixture('running').execution, id: 'continued-run', continues: input.continues, brief: input.vars.brief, startedAt: Date.now() }
+    if (key === 'startFlowGoal') return async (input: { continues: string; source: string; vars: Record<string, string> } & FlowRunOptions) => {
       const current = store.getSnapshot()
-      store.patch({ flowExecutions: new Map(current.flowExecutions).set(execution.id, execution), goals: new Map(current.goals).set(board.id, { ...goal, reservation: { run: execution.id } }) })
+      const priorBoard = current.teams.get(board.id)!
+      const now = Date.now()
+      const seed = { ...fixture.cards[0]!, id: Math.max(...priorBoard.intents.map(card => card.id)) + 1, createdAt: now, updatedAt: now,
+        state: 'open' as const, claim: null, outcome: null }
+      const nextBoard = { ...priorBoard, intents: [...priorBoard.intents, seed] }
+      const execution: FlowExecution = { ...runFixture('running').execution, id: `continued-run-${sources.size}`, continues: input.continues,
+        brief: input.vars.brief ?? null, startedAt: now, overrides: input.seats, attended: input.attended,
+        rounds: [{ ...fixture.execution.rounds[0]!, cards: [seed.id], state: 'running' }], operations: [] }
+      sources.set(execution.id, { source: input.source, vars: input.vars })
+      store.patch({ flowExecutions: new Map(current.flowExecutions).set(execution.id, execution), teams: new Map(current.teams).set(board.id, nextBoard),
+        goals: new Map(current.goals).set(board.id, { ...goal, board: nextBoard, reservation: { run: execution.id } }) })
       return execution
     }
     if (key === 'flowCatalog') return async () => [RUN_FLOW_ENTRY]

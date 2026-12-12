@@ -94,6 +94,8 @@ export const leadInstructions = (facts: LeadInstructionFacts): string => {
       JSON.stringify({ version: 1, type: 'lead-output', text: 'One short sentence for the person.', plan: example }),
     )
   }
+  // The seat list is part of these instructions, which are fixed for the child's life: an agent added later is not in it.
+  lines.push('The agents a plan may name are read when the desk app starts. An agent the person adds or removes later reaches you only after they restart the desk app, so when a plan needs an agent that is not listed, tell them to add it and then restart the app.')
   lines.push(`The only Flow you may start is this private one (seats are supplied through Flow seating):\n${leadReviewedResultSource}`)
   return lines.join('\n')
 }

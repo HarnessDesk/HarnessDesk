@@ -6,8 +6,8 @@ import {
   activityOf, checkedDependencies, flowStepOf, evidenceForCard, placeCard,
   type BoardEvidence, type CarryFindingsInput, type EvidenceRecord, type FindingReceipt, type FlowExecution, type FlowPermission, type FlowRun, type FlowSeat,
   type Goal, type GoalCitation, type GoalCreateInput, type GoalMemoryIndex, type GoalOrigin, type GoalReceiptEvidenceSeat, type GoalReceipt, type GoalSeatRequest, type GoalView,
-  type Intent, type SeatId, type SeatRecord, type SessionPointer, type TeamState,
-  type WrapChoices, type WrapPreview,
+  type Intent, type SeatId, type SeatRecord, type SessionPointer, type TeamSnapshotOrder, type TeamState,
+  type WorkspaceFolderBinding, type WrapChoices, type WrapPreview,
 } from '@harnessdesk/protocol'
 
 import type { SeatOpening } from '../evidence/records.js'
@@ -17,10 +17,11 @@ import { MemoryPlane, type GoalMemoryPort } from '../memory/plane.js'
 import { STOP_HEAD_TIMEOUT_MS } from '../team.js'
 import { Assignments, Serial } from './assignments.js'
 import type { LaneAllocator } from './lanes.js'
-import { goalMembers, memberProjection, teamNewsSessions } from './members.js'
-import { recoverOperation, reserveEmpty, type CarryPort, type GoalOperation, type GoalOperationPort } from './operations.js'
+import { goalMembers, memberProjection, strandedRelease, teamNewsSessions } from './members.js'
+import { recoverOperation, releaseSeat, reserveEmpty, type CarryPort, type GoalOperation, type GoalOperationPort } from './operations.js'
 import { GoalStore, type GoalDocument } from './store.js'
 import { citationBlob, previewWrap, Wraps, type WrapInput } from './wrap.js'
+import { comparisonResults, currentGoalRun } from '@harnessdesk/client/views'
 
 /**
  * What `GoalPlane` needs from memory beyond the citation/resolution pair
@@ -56,7 +57,7 @@ export interface GoalPlanePort extends GoalOperationPort {
     all(): readonly SeatRecord[]
     byId(id: SeatId): SeatRecord | null
   }
-  confine(input: GoalCreateInput): Promise<{ root: string; cwd: string }>
+  confine(input: GoalCreateInput, expectedFolder?: WorkspaceFolderBinding): Promise<{ root: string; cwd: string }>
   known(runtime: string, session: string): Promise<{ project: string; busy: boolean } | null>
   /**
    * The live cwd of a session's checkout, straight off the registry rather
@@ -77,7 +78,11 @@ export interface GoalPlanePort extends GoalOperationPort {
    */
   attachmentsObserved?(session: SessionPointer): Promise<boolean>
   opening(goal: string, session: SessionPointer, id: SeatId): Promise<SeatOpening>
-  board(goal: string): TeamState
+  board(goal: string, document: GoalDocument): TeamState
+  capture?(): TeamSnapshotOrder
+  /** Add Team presentation and session policies to the committed cards and channel. */
+  presentBoard?(board: TeamState): TeamState
+  installProjection?(goal: string): void
   evidence(goal: string): Promise<BoardEvidence>
   /** Every fact attributable to this Goal, by id — and the Seat that produced each, for `GoalReceipt['evidenceSeats']`. */
   evidenceIds(goal: string, project: string): Promise<readonly GoalReceiptEvidenceSeat[]>
@@ -86,8 +91,8 @@ export interface GoalPlanePort extends GoalOperationPort {
   /** Newest unread Seat notice retained in the desk preferences. */
   unreadAt?(sessions: readonly SessionPointer[]): number
   waits(session: SessionPointer): boolean
-  stranded(goal: string, card: number): boolean
-  held(goal: string): boolean
+  stranded(intent: Intent): boolean
+  held(board: TeamState): boolean
   settledFor(goal: string): Promise<void>
   answer(seat: SeatRecord): Promise<{
     readonly answer: GoalReceipt['answers'][number] | null
@@ -201,7 +206,7 @@ export class GoalPlane {
    * tried again on the next successful board write (`retryStuck`), not only
    * at the next launch.
    */
-  readonly #stuck = new Map<string, { readonly operation: Exclude<GoalOperation, { kind: 'wrap' | 'carry' }>; readonly reason: string }>()
+  readonly #stuck = new Map<string, { readonly operation: Exclude<GoalOperation, { kind: 'wrap' | 'carry' }>; readonly error: unknown }>()
   /** How a carry's events reach the findings ledger: its one writer's append. */
   #appendCarry: ((records: readonly EvidenceRecord[]) => Promise<void>) | null = null
   /** Goals a wrap has begun on, decided under this plane's queue: no trigger firing joins one. */
@@ -272,21 +277,22 @@ export class GoalPlane {
   }
 
   /**
-   * Raw, deliberately: `board.intents` here still carries every claim's
-   * `dirtyPaths`. This method is not only how a `goal/*` wire method answers
-   * — `changed` (host.ts) reads this same `view.board` to re-sync `Team`'s
-   * own copy of the board (`installProjection`), and `Team`'s copy is what a
-   * restart reloads from and what `FlowExecutions.refuseDirty` compares
-   * against (`Team.dirtyPathsOf`). Stripping it here once cost a Goal-backed
-   * card its snapshot on every restart, the same way an unstripped
-   * `Team#stateOf` once cost every board a save. The strip for an actual
-   * client belongs one layer up, in `methods/goals.ts`, on the value a
-   * `goal/*` method actually returns — never here.
+   * Capture the committed Goal, its seats and presentation before evidence can wait.
+   * Placements and the returned board share that capture. Claims keep their
+   * raw dirty paths here, and the wire projection strips them for clients.
    */
   async view(id: string): Promise<GoalView> {
+    const captured = this.port.capture?.()
     const document = this.store.read(id)
-    const members = goalMembers(document, this.port.seats.all())
-    const board = { ...this.port.board(id), ...memberProjection(document, this.port.seats.all()) }
+    const seats = this.port.seats.all()
+    const members = goalMembers(document, seats)
+    const operation = document.operation
+    const retrySeat = !document.restored && document.goal.state === 'open' && operation?.kind === 'release' &&
+      this.#stuck.get(id)?.operation.id === operation.id
+      ? seats.find(seat => seat.id === operation.seat && seat.board === id && seat.closed && !seat.restored)
+      : strandedRelease(document, seats)
+    const committed = { ...this.port.board(id, document), ...memberProjection(document, seats), ...(captured ? { captured } : {}) }
+    const board = this.port.presentBoard?.(committed) ?? committed
     let evidence: BoardEvidence | null = null
     let problem = this.#recoveryProblems.get(id) ?? this.store.problem
     try {
@@ -298,12 +304,7 @@ export class GoalPlane {
     const executions = this.port.executions?.(id) ?? []
     // The reservation names a fresh start on this Team; earlier endings remain
     // history. Follow the same default Run as the room's header.
-    const origin = document.goal.origin.kind === 'flow' ? document.goal.origin.run : null
-    const named = document.flowReservation?.run ?? origin
-    const current = executions.find((one) => one.id === document.flowReservation?.run)
-      ?? executions.find((one) => one.state === 'running' || one.state === 'stalled')
-      ?? executions.find((one) => one.id === origin)
-      ?? (named === null ? executions.at(-1) : undefined)
+    const current = currentGoalRun(executions, document.goal.origin, document.flowReservation?.run)
     const currentSeats = new Set(current?.rounds.flatMap(round => round.seats) ?? [])
     // An ending the desk chose (a cap, a stall, a stop for unconfirmed spend) leaves the Team to its person;
     // without one the Team read as working on a run nothing was running.
@@ -315,7 +316,7 @@ export class GoalPlane {
         intent,
         evidence: evidenceForCard(intent, board.intents, evidence, run, executions),
         flowStep: step,
-        stranded: this.port.stranded(id, intent.id),
+        stranded: this.port.stranded(intent),
         holderWaits: intent.claim ? this.port.waits(intent.claim) : false,
         forPerson: step?.kind === 'person',
         live: step?.live ?? false,
@@ -323,7 +324,7 @@ export class GoalPlane {
       })
     })
     const dependencies = document.goal.dependsOn.flatMap((id) => this.store.standing(id) ? [this.store.read(id).goal] : [])
-    const personNeedsYou = this.port.held(id) || members.some((seat) => this.port.waits(seat.session)) ||
+    const personNeedsYou = this.port.held(board) || members.some((seat) => this.port.waits(seat.session)) ||
       placements.some((one) => one.column === 'needs' && one.why !== 'nothing checked')
     const activity = document.restored ? null : activityOf(document.goal, {
       needsYou: endingNeedsYou || personNeedsYou,
@@ -341,16 +342,17 @@ export class GoalPlane {
     const { stage, reason: stageReason } = teamLeadStage({ goal: document.goal, activity: stageActivity,
       ...(document.flowReservation ? { reservation: { run: document.flowReservation.run } } : {}) }, stageRun)
     return {
-      stage, stageReason, goal: document.goal,
+      ...(captured ? { captured } : {}), stage, stageReason, goal: document.goal,
       lastSeenAt: document.lastSeenAt ?? 0,
       readyAt: document.readyAt ?? Math.max(document.goal.updatedAt, ...board.intents.map(card => card.updatedAt)),
       uncheckedDone: placements.filter((one, index) => board.intents[index]?.state === 'done' && one.column === 'needs' && one.why === 'nothing checked').length,
       activity,
+      ...(retrySeat ? { retryRelease: { seat: retrySeat.id, label: retrySeat.seatLabel } } : {}),
       waitingOn: document.goal.dependsOn.flatMap((dependency) => {
         const found = dependencies.find((one) => one.id === dependency)
         return found?.state === 'wrapped' ? [] : [{ id: dependency, sentence: found?.sentence ?? 'A missing Goal' }]
       }),
-      members, pastMembers: this.port.seats.all().filter(seat => seat.board === id && seat.closed !== null && !seat.restored && currentSeats.has(seat.id)), board, receipt: document.receipt,
+      members, pastMembers: seats.filter(seat => seat.board === id && seat.closed !== null && !seat.restored && currentSeats.has(seat.id)), board, receipt: document.receipt,
       problem: document.restored ? 'This Goal came from a backup. Start a new Goal to continue its work.' : problem,
       ...(document.flowReservation ? { reservation: { run: document.flowReservation.run } } : {}),
     }
@@ -375,6 +377,7 @@ export class GoalPlane {
   }
 
   async refresh(id: string, options: { readonly install: boolean } = { install: true }): Promise<void> {
+    if (options.install) this.port.installProjection?.(id)
     let view = await this.view(id)
     const previous = this.#activity.get(id)
     if (view.activity === 'ready-to-wrap' && (this.store.read(id).readyAt === undefined || (previous !== undefined && previous !== 'ready-to-wrap'))) {
@@ -427,14 +430,14 @@ export class GoalPlane {
    * a wire field: every Seat of a pinned Goal is given a checkout of its own
    * cut from exactly that commit, whatever the project has checked out.
    */
-  async create(input: GoalCreateInput, pin: { readonly at?: string } = {}): Promise<GoalView> {
+  async create(input: GoalCreateInput, pin: { readonly at?: string; readonly expectedFolder?: WorkspaceFolderBinding } = {}): Promise<GoalView> {
     return this.serial.run(async () => {
       const ready = this.port.ready()
       if (!ready.ok) throw new Error(ready.reason)
       const sentence = input.sentence.trim()
       if (!sentence || sentence.length > 2000) throw new Error('Write a Goal in 1 to 2000 characters.')
       if (pin.at !== undefined && !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(pin.at)) throw new Error('A Goal is pinned to one complete commit id.')
-      const { root, cwd } = await this.port.confine(input)
+      const { root, cwd } = await this.port.confine(input, pin.expectedFolder)
       const at = this.now()
       const goal: Goal = {
         id: `goal-${randomUUID()}`, root, cwd, sentence,
@@ -449,9 +452,7 @@ export class GoalPlane {
         board: { nextIntent: 1, messaging: true, intents: [], channel: [] },
         citations: [], receipt: null, operation: null,
       }, null)
-      const view = await this.view(goal.id)
-      this.#rememberAndPublish(view)
-      return view
+      return this.#publish(goal.id)
     })
   }
 
@@ -496,9 +497,7 @@ export class GoalPlane {
         board: { nextIntent: 1, messaging: true, intents: [], channel: [] },
         citations: [], receipt: null, operation: null,
       }, null)
-      const view = await this.view(request.id)
-      this.#rememberAndPublish(view)
-      return view
+      return this.#publish(request.id)
     })
   }
 
@@ -561,9 +560,7 @@ export class GoalPlane {
         ...document.goal, sentence, dependsOn, revision: revision + 1, updatedAt: this.now(),
         ...(patch.findingPublication !== undefined ? { findingPublication: patch.findingPublication } : {}),
       } }, revision)
-      const view = await this.view(id)
-      this.#rememberAndPublish(view)
-      return view
+      return this.#publish(id)
     })
   }
 
@@ -619,16 +616,23 @@ export class GoalPlane {
   release(goal: string, id: SeatId): Promise<void> {
     return this.serial.run(async () => {
       const document = this.store.read(goal)
-      this.#editable(document)
       const record = this.port.seats.byId(id)
+      const pending = document.operation
+      if (record?.closed && record.board === goal && !record.restored && pending?.kind === 'release' && pending.seat === id) {
+        this.#editable(document, pending.id)
+        await this.#complete(pending)
+        await this.refresh(goal)
+        return
+      }
+      this.#editable(document)
       if (!record || record.board !== goal || record.restored) throw new Error('That Seat is not kept on this Goal.')
-      if (record.closed) return
-      if (this.port.busy(record.session)) throw new SeatBusyRefusal()
+      if (record.closed && !strandedRelease(document, this.port.seats.all(), id)) return
+      if (!record.closed && this.port.busy(record.session)) throw new SeatBusyRefusal()
       /* Read before `#complete` ever closes this Seat: once it does, its
          session may no longer be live, and there is nothing left to ask
          (review round 2 on #1042). Bounded the same way every other stop
          capture is, so a stuck checkout still lets this release through. */
-      const until = await this.#readStop(record.session)
+      const until = record.closed ? null : await this.#readStop(record.session)
       const operation = { kind: 'release', id: randomUUID(), goal, seat: id, reason: 'released', until } as const
       await this.#stage(document, operation)
       await this.#complete(operation)
@@ -1012,9 +1016,7 @@ export class GoalPlane {
         }, revision)
       },
     }, { run: input.run, operation: input.operation, revision: input.revision })
-    const view = await this.view(input.goal)
-    this.#rememberAndPublish(view)
-    return view
+    return this.#publish(input.goal)
   }
 
   /** A continuation keeps the board and Seats, but owns a new, journaled start. */
@@ -1031,7 +1033,7 @@ export class GoalPlane {
       await this.store.save({ ...document, flowReservation: { run: input.run, operation: 'start' },
         goal: { ...document.goal, revision: document.goal.revision + 1, updatedAt: this.now() } }, document.goal.revision)
     })
-    this.#rememberAndPublish(await this.view(input.goal))
+    await this.#publish(input.goal)
   }
 
   /**
@@ -1050,8 +1052,7 @@ export class GoalPlane {
       return true
     })
     if (!released) return
-    const view = await this.view(input.goal)
-    this.#rememberAndPublish(view)
+    await this.#publish(input.goal)
   }
 
   openLegacySeat(input: Parameters<GoalPlanePort['openLegacySeat']>[0]): Promise<SeatRecord> {
@@ -1081,39 +1082,42 @@ export class GoalPlane {
             this.#recoveryProblems.set(document.goal.id, `Wrapping could not finish: ${reason}. Restart to retry recovery.`)
             continue
           }
-          /* An assignment or a release that cannot finish is set aside rather
-             than retried on every launch, where a refusal that will never
-             change — a card the Goal does not hold — failed the desk's start
-             each time. Either way the Goal says what happened. */
-          const aside = await this.#setAside(document.operation, reason)
-          this.#recoveryProblems.set(document.goal.id, aside.sentence)
-          if (!aside.settled) this.#stuck.set(document.goal.id, { operation: document.operation, reason })
+          await this.#failedOperation(document.operation, error, true)
         }
       }
       if (this.#lanes) await this.#lanes.recover(this.port.seats.all())
     })
   }
 
-  /**
-   * Runs a staged assignment or release to its end, or sets it aside: an
-   * operation left staged refuses every later save of its Goal, so a refusal
-   * must never leave one behind. Rethrows the refusal once set aside.
-   */
+  /** A durable close cannot be rolled back, even if a later release step failed. */
+  #closedRelease(operation: GoalOperation): boolean {
+    if (operation.kind !== 'release') return false
+    const seat = this.port.seats.byId(operation.seat)
+    return Boolean(seat?.closed && !seat.restored && seat.board === operation.goal)
+  }
+
+  async #failedOperation(operation: Exclude<GoalOperation, { kind: 'wrap' | 'carry' }>, error: unknown, reportAside: boolean): Promise<void> {
+    const reason = (error instanceof Error ? error.message : String(error)).trimEnd()
+    const detail = /[.!?…]$/.test(reason) ? reason : `${reason}.`
+    const outcome = this.#closedRelease(operation)
+      ? { settled: false, sentence: `Releasing the Seat could not finish: ${detail} Retry the release to finish.` }
+      : await this.#setAside(operation, error)
+    if (outcome.settled) this.#stuck.delete(operation.goal)
+    else this.#stuck.set(operation.goal, { operation, error })
+    if (!outcome.settled || reportAside) this.#recoveryProblems.set(operation.goal, outcome.sentence)
+  }
+
+  /** Run the staged effects. A failed release after closure keeps the original Seat and checkout stop for replay. */
   async #complete(operation: Exclude<GoalOperation, { kind: 'wrap' | 'carry' }>): Promise<void> {
+    // This retry already owns the queue. Its own partial writes must not enqueue another attempt.
+    this.#stuck.delete(operation.goal)
     try {
       await recoverOperation(operation, this.port)
     } catch (error) {
-      const reason = error instanceof Error ? error.message : String(error)
-      const aside = await this.#setAside(operation, reason)
-      // Set aside, the refusal says it all; stuck, the Goal says so until a retry or a launch clears it.
-      if (!aside.settled) {
-        this.#recoveryProblems.set(operation.goal, aside.sentence)
-        this.#stuck.set(operation.goal, { operation, reason })
-      }
+      await this.#failedOperation(operation, error, false)
       await this.refresh(operation.goal).catch(() => {})
       throw error
     }
-    // The Goal took an assignment or a release: a note about an earlier one set aside no longer applies.
     this.#recoveryProblems.delete(operation.goal)
   }
 
@@ -1138,7 +1142,7 @@ export class GoalPlane {
        next attempt from inside the last, for ever. */
     if (this.#retrying) return this.#retrying
     const retry = this.serial.run(async () => {
-      for (const [goal, { operation, reason }] of [...this.#stuck]) {
+      for (const [goal, { operation, error }] of [...this.#stuck]) {
         let staged: GoalOperation | null
         try {
           const document = this.store.read(goal)
@@ -1150,9 +1154,11 @@ export class GoalPlane {
           this.#stuck.delete(goal)
           continue
         }
-        const aside = await this.#setAside(operation, reason)
-        this.#recoveryProblems.set(goal, aside.sentence)
-        if (aside.settled) this.#stuck.delete(goal)
+        if (this.#closedRelease(operation)) {
+          try { await this.#complete(operation) } catch { continue }
+        } else {
+          await this.#failedOperation(operation, error, true)
+        }
         await this.refresh(goal).catch(() => {})
       }
     }).finally(() => { if (this.#retrying === retry) this.#retrying = null })
@@ -1170,7 +1176,8 @@ export class GoalPlane {
    * that fail, the operation stays (`settled: false`), the Goal refuses new
    * work saying so, and the next launch tries again — the desk still starts.
    */
-  async #setAside(operation: Exclude<GoalOperation, { kind: 'wrap' | 'carry' }>, reason: string): Promise<{ settled: boolean; sentence: string }> {
+  async #setAside(operation: Exclude<GoalOperation, { kind: 'wrap' | 'carry' }>, error: unknown): Promise<{ settled: boolean; sentence: string }> {
+    const reason = error instanceof Error ? error.message : String(error)
     const what = operation.kind === 'assignment'
       ? `Assigning ${operation.card === null ? 'a Seat' : `card ${operation.card}`}`
       : 'Releasing a Seat'
@@ -1199,6 +1206,10 @@ export class GoalPlane {
     const document = this.store.read(id)
     const evidence = await this.port.evidence(id)
     if (evidence.unreadable) throw new Error(`This Goal's evidence cannot be read: ${evidence.unreadable}`)
+    const cards = this.port.cards?.(id) ?? document.board.intents
+    const runs = this.port.executions?.(id)
+    const current = currentGoalRun(runs ?? [], document.goal.origin, document.flowReservation?.run)
+    const notKept = current?.rounds.some(round => round.cards.length > 1) ? comparisonResults(current, cards, evidence).notKept : null
     const seats = this.port.seats.all()
       .filter((seat) => seat.board === id && !seat.restored)
       .sort((left, right) => left.openedAt - right.openedAt || String(left.id).localeCompare(String(right.id)))
@@ -1221,7 +1232,7 @@ export class GoalPlane {
     ]
     return structuredClone({
       goal: document.goal,
-      cards: (this.port.cards?.(id) ?? document.board.intents).map((card) => {
+      cards: cards.map((card) => {
         // Completion clears the claim. Read the latest disposition boundary,
         // including a release/reopen or a person's completion: walking past
         // one would credit an earlier holder for work they did not finish.
@@ -1232,7 +1243,8 @@ export class GoalPlane {
         const at = card.claim?.at ?? signal?.at
         const matches = holder && at !== undefined ? seats.filter((seat) => seat.session.runtime === holder.runtime &&
           seat.session.sessionId === holder.sessionId && seat.openedAt <= at && (seat.closed === null || seat.closed.at >= at)) : []
-        return { id: card.id, state: card.state, title: card.title, ...(matches.length === 1 ? { seat: matches[0]!.id } : {}) }
+        return { id: card.id, state: card.state, title: card.title, ...(matches.length === 1 ? { seat: matches[0]!.id } : {}),
+          ...(notKept?.has(card.id) ? { notKept: true as const } : {}) }
       }),
       dependencies: this.store.list().map((one) => ({ id: one.goal.id, state: one.goal.state })),
       busy: goalMembers(document, this.port.seats.all()).some((seat) => this.port.busy(seat.session)) ||
@@ -1258,7 +1270,7 @@ export class GoalPlane {
       citations: [...document.citations].sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right))),
       gaps: [...new Set(gaps)].sort(),
       revisions,
-      ...(this.port.executions ? { runs: this.port.executions(id).map(run => ({ run: run.id, attended: run.attended ?? !run.intake, ...(run.overrides ? { overrides: run.overrides } : {}) })) } : {}),
+      ...(runs ? { runs: runs.map(run => ({ run: run.id, attended: run.attended ?? !run.intake, ...(run.overrides ? { overrides: run.overrides } : {}) })) } : {}),
       ...(findings ? { findings: findings.receipt } : {}),
       ...(findings?.publication && findings.publication.length > 0 ? { publication: [...findings.publication].sort() } : {}),
       ...(intake ? { intake } : {}),
@@ -1301,10 +1313,8 @@ export class GoalPlane {
     for (const id of ids) {
       const seat = this.port.seats.byId(id)
       if (!seat || seat.board !== goal || seat.restored) throw new Error('A reviewed Seat no longer belongs to this Goal. Finish recovery before wrapping again.')
-      if (!seat.closed) await this.port.closeId(id, 'wrapped')
       // What `#stageWrap` already read, before this Seat or any other closed.
-      await this.port.releaseClaim(goal, id, stops?.[id] ?? null)
-      await this.port.refuseMail(goal, id)
+      await releaseSeat(this.port, goal, id, 'wrapped', stops?.[id] ?? null, Boolean(seat.closed))
       await this.port.retainLane(id)
     }
   }
@@ -1348,10 +1358,10 @@ export class GoalPlane {
     } }, document.goal.revision)
   }
 
-  #editable(document: GoalDocument): void {
+  #editable(document: GoalDocument, resuming?: string): void {
     const ready = this.port.ready()
     if (!ready.ok) throw new Error(ready.reason)
-    if (document.restored || document.goal.state !== 'open' || document.operation) {
+    if (document.restored || document.goal.state !== 'open' || (document.operation && document.operation.id !== resuming)) {
       throw new Error('This Goal is read-only or is finishing an operation. Start another Goal for new work.')
     }
   }
@@ -1361,9 +1371,12 @@ export class GoalPlane {
     if (!ready.ok) throw new Error(ready.reason)
   }
 
-  #rememberAndPublish(view: GoalView): void {
+  async #publish(id: string): Promise<GoalView> {
+    this.port.installProjection?.(id)
+    const view = await this.view(id)
     if (view.activity === null) this.#activity.delete(view.goal.id)
     else this.#activity.set(view.goal.id, view.activity)
     this.port.changed(view)
+    return view
   }
 }

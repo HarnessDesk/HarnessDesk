@@ -8,20 +8,18 @@
 
 .scope {
   --approval-edge-inset: var(--hd-inset-dialog);
-  --approval-text-inset: calc(var(--hd-space-4) + var(--hd-space-2));
-  z-index: var(--hd-z-dialog);
+  /* Under the menus, so the Inbox and every other popover opened while a
+     request waits is drawn over it and takes a pointer, not behind it. */
+  z-index: var(--hd-z-drawer); /* desk: dialog layer → drawer layer, under the menus so the Inbox opens above a waiting request (#2358) */
   pointer-events: none;
 }
 
-.portal,
-.backdrop,
-.viewport {
-  pointer-events: auto;
-}
-
+/* The conversation behind a request stays readable and scrolls: the scrim
+   only tints it, takes no blur and no pointer, and the surface alone is
+   solid to the pointer. */
 .backdrop {
   background: var(--hd-scrim);
-  backdrop-filter: blur(2px);
+  pointer-events: none;
 }
 
 /* On the backdrop's layer, and after it in the tree. `DialogOverlay` carries
@@ -32,16 +30,23 @@
    and viewport this same layer for the same reason, and the one written
    second wins the tie. */
 .viewport {
-  /* Keep the scrim full-pane while the decision clears a shared floating dock. */
+  /* The dock sets the viewport's lower edge. Its remaining height supplies
+     the two gutters, which shrink before a full answer and its footer do. */
+  --answer-row-height: calc(var(--hd-btn-h) + 2 * var(--approval-edge-inset));
+  --approval-block-inset: clamp(0px, (100% - var(--answer-row-height)) / 2, var(--hd-space-6));
   bottom: var(--shared-composer-h, 0px);
   z-index: var(--hd-z-dialog);
   display: grid;
-  place-items: center;
+  grid-template-rows: var(--approval-block-inset) minmax(0, 1fr) var(--approval-block-inset);
+  place-items: end center; /* desk: center → end center, the request sits at the pane's bottom edge and leaves the transcript readable (#2358) */
   padding-inline: var(--hd-space-6);
+  pointer-events: none;
   container: hd-approval / inline-size;
 }
 
 .dialog {
+  grid-row: 2;
+  padding: var(--approval-edge-inset);
   width: min(620px, 100%);
   /* A bottom grid tile is shorter than the window: scroll the request body
      within that pane and keep the footer above the shared composer. */
@@ -53,72 +58,36 @@
   box-shadow: var(--hd-surface-shadow);
   overflow-y: auto;
   outline: none;
+  pointer-events: auto;
 }
 
 /* An inline request belongs to the chat's scrolling column. Its full footer
    stays in normal flow rather than competing with the composer for height. */
 .docked {
-  --approval-edge-inset: var(--hd-inset-card);
-  --approval-text-inset: calc(var(--hd-space-4) + var(--hd-space-2));
-  display: flex;
-  flex-direction: column;
   width: 100%;
-  border-radius: var(--hd-radius-lg);
-  background: var(--hd-card);
-  box-shadow: var(--hd-shadow-xs), inset 0 0 0 var(--hd-border-width) var(--hd-border-emphasis);
-  overflow: hidden;
   outline: none;
   container: hd-approval / inline-size;
-}
-
-.header {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: var(--hd-space-2);
-  padding: var(--approval-edge-inset) var(--approval-edge-inset) var(--hd-space-2); /* desk: overlay edge 16 → 24; docked 16 stays, internal header gap stays 8 (#1363) */
 }
 
 .icon {
   display: flex;
   flex: none;
+  align-items: center;
   width: var(--hd-space-4);
+  height: var(--hd-line-lg);
   color: var(--hd-warning);
 }
 
-.title {
-  flex: 1;
-  font-size: var(--hd-text);
-  font-weight: var(--hd-weight-medium); /* desk: var(--hd-weight-semibold) → var(--hd-weight-medium) */
-}
+.dialog .action { min-height: var(--hd-btn-h); }
+
+.docked [data-part='decision-evidence'] svg { display: inline-block; vertical-align: middle; }
+.docked:not(:focus-within) .shortcut { display: none; }
 
 .queue {
   flex: none;
   font-size: var(--hd-text-xs);
   color: var(--hd-muted-foreground);
   font-variant-numeric: tabular-nums;
-}
-
-.body {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 0 var(--approval-edge-inset) var(--hd-inset-row); /* desk: overlay inline 16 → 24; docked inline 16 stays, internal bottom stays 12 (#1363) */
-  padding-left: calc(var(--approval-edge-inset) + var(--approval-text-inset)); /* desk: overlay hanging text 40 → 48; docked stays 40 (#1363) */
-}
-
-/* A pane can be shorter than the question's header and footer together.
-   Scroll the entire overlay surface then, rather than squeezing its request
-   to zero or leaving its answers outside the tile. Docked cards retain their
-   existing body scroll and footer. */
-.dialog .body {
-  flex-shrink: 0;
-  overflow: visible;
-}
-
-.docked .body {
-  flex: none;
-  overflow: visible;
 }
 
 .reason {
@@ -148,6 +117,8 @@
 }
 
 .metaLabel {
+  flex: none;
+  white-space: nowrap;
   font-weight: var(--hd-weight-medium);
 }
 
@@ -161,6 +132,15 @@
 
 .meta[data-kind='folder'] .metaValue {
   font-family: inherit;
+}
+
+.meta[data-wrap] .metaValue {
+  white-space: pre-wrap;
+  /* Breaks at the separators the value offers (<wbr> after each "/"), and
+     inside a segment only when one is wider than the line. */
+  overflow-wrap: break-word;
+  overflow: visible;
+  text-overflow: clip;
 }
 
 .meta[data-kind='person'] {
@@ -203,33 +183,11 @@
   color: var(--hd-muted-foreground);
 }
 
-.footer {
-  flex: none;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--hd-space-2);
-  padding: var(--approval-edge-inset); /* desk: footer 12/16 → overlay 24 or docked 16 all sides (#1363) */
-  border-top: var(--hd-border-width) solid var(--hd-border);
-}
-
-.spacer {
-  flex: 1;
-}
-
 .shortcut {
   margin-inline-start: var(--hd-space-1);
 }
 
 @container hd-approval (max-width: 560px) {
-  .footer {
-    flex-wrap: wrap;
-  }
-
-  .spacer {
-    display: none;
-  }
-
   .action {
     flex: 1 1 auto;
     justify-content: center;
@@ -239,3 +197,5 @@
     display: none;
   }
 }
+
+.disclosure { display: flex; flex-wrap: wrap; align-items: center; gap: var(--hd-space-2); }

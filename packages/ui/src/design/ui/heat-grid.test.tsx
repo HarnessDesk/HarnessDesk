@@ -156,7 +156,7 @@ describe('HeatLegend', () => {
     }
   })
 
-  it('omits the not-scanned hatch for grids that have no unknown cells', () => {
+  it('omits the outlined missing-day swatch for grids that have no unknown cells', () => {
     mount(<HeatLegend levelTitle={(level) => `Level ${level}`} showNotScanned={false} />)
     expect(container.querySelectorAll('[data-level]')).toHaveLength(5)
     expect(container.querySelector('[data-state="not-scanned"]')).toBeNull()
@@ -169,4 +169,21 @@ it('keeps a final month label inside the last grid column', () => {
   const label = [...container.querySelectorAll('span')].find(node => node.textContent === 'Oct' && node.hasAttribute('style'))!
   expect(label.style.gridColumn).toBe('53 / -1')
   expect(label.style.justifySelf).toBe('end')
+})
+
+it('keeps a tapped reading visible after touch leaves and reads the next cell from the keyboard', () => {
+  const cells = [0, 1].map(index => ({
+    ...cell(index), reading: { label: `Date ${index}`, value: `${index} tokens`, order: index },
+  }))
+  mount(<HeatGrid label="Daily activity" rows={[{ key: 'week', cells }]} columns={2} inspectLabel="Inspect day" />)
+  const target = grid().querySelectorAll<HTMLElement>('[data-level]')[1]!
+  act(() => {
+    target.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'touch' }))
+    target.click()
+    grid().dispatchEvent(new PointerEvent('pointerout', { bubbles: true, pointerType: 'touch' }))
+  })
+  expect(container.querySelector('output')?.textContent).toBe('1 tokens')
+  expect(container.querySelector<HTMLSelectElement>('select')?.value).toBe('1')
+  press('ArrowLeft')
+  expect(container.querySelector('output')?.textContent).toBe('0 tokens')
 })

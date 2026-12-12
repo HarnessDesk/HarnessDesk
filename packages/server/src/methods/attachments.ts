@@ -88,7 +88,7 @@ const requireAttachments = (ctx: HostContext): NonNullable<HostContext['attachme
 
 export const attachmentMethods = {
   'attachment/agent': async (ctx, params) => {
-    const project = await projectOf(ctx, params.project)
+    const project = await projectOf(ctx, params.project, params.expectedFolder)
     const at = await definitionAt(ctx, params.id, params.origin, project)
     if (!at.definition || at.digest === null) {
       throw new Error(`${at.path} cannot be read as an Agent, so its attachments cannot be shown.`)
@@ -131,21 +131,21 @@ export const attachmentMethods = {
       const brokenBy = parsed.problems.find((one) => one.level === 'error')
       if (brokenBy) throw new Error(`This change would leave ${path} unreadable: ${brokenBy.at} — ${brokenBy.text}.`)
       return edit.next
-    }, staleUpdate(path))
+    }, staleUpdate(path), params.expectedFolder)
     ctx.push({ method: 'agent/changed', params: { project: params.origin === 'project' ? (project ?? null) : null } })
     return found(await ctx.agents.read(params.id, project), { id: params.id, origin: params.origin, path })
   },
 
   'attachment/notes': async (ctx, params) => {
-    const project = await projectOf(ctx, params.project)
+    const project = await projectOf(ctx, params.project, params.expectedFolder)
     const at = await definitionAt(ctx, params.id, params.origin, project)
     return readAgentNotes(at.folder, params.origin !== 'builtin')
   },
 
   'attachment/notes/clear': async (ctx, params) => {
-    const project = await projectOf(ctx, params.project)
+    const project = await projectOf(ctx, params.project, params.expectedFolder)
     const at = await definitionAt(ctx, params.id, params.origin, project)
-    return clearAgentNotes(at.folder, params.digest)
+    return clearAgentNotes(at.folder, params.digest, params.expectedFolder)
   },
 
   'attachment/review': async (ctx, params) => {
@@ -156,7 +156,7 @@ export const attachmentMethods = {
     // `incarnationOf(project ?? params.cwd)`, i.e. exactly this same
     // project; reviewing against any other root would freeze an approval
     // the real Seat could never actually match.
-    const root = await projectOf(ctx, params.root)
+    const root = await projectOf(ctx, params.root, params.expectedFolder)
     if (!root) throw new Error('Choose the project this Agent would be seated in.')
     const at = await definitionAt(ctx, params.id, params.origin, root)
     if (!at.definition || at.digest === null) {
@@ -192,7 +192,7 @@ export const attachmentMethods = {
         ceiling: at.definition.ceiling,
       },
       resolved,
-      { runtimeName: ctx.runtimes.infoOf(runtime).presentation.name },
+      { runtimeName: ctx.runtimes.infoOf(runtime).presentation.name, expectedFolder: params.expectedFolder },
     )
   },
 

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { sessionId, type AgentEvent, type SubagentItem } from '@harnessdesk/protocol'
-import { AcpRuntime } from '../src/index.js'
+import { AcpRuntime, type AcpAgentConfig } from '../src/index.js'
 
 const FAKE = fileURLToPath(new URL('./fixtures/tool-items-acp.mjs', import.meta.url))
 const delegationTools = {
@@ -16,12 +16,13 @@ const finish = (text = 'started subagent helper') => ({
   content: [{ type: 'content', content: { type: 'text', text } }],
 })
 
-async function run(t: TestContext, updates: readonly unknown[], reason = 'end_turn', declared = true, replay = false, env: Record<string, string> = {}) {
+async function run(t: TestContext, updates: readonly unknown[], reason = 'end_turn', declared = true, replay = false, env: Record<string, string> = {}, extra: Partial<AcpAgentConfig> = {}) {
   // Deliberately unrelated to DSH's runtime id: the declaration is the switch.
   const runtime = new AcpRuntime({
     id: 'tool-peer', name: 'Tool Peer', command: process.execPath, args: [FAKE],
     env: { TOOL_UPDATES: JSON.stringify(updates), TOOL_STOP_REASON: reason, TOOL_CWD: '/tmp', ...env },
     cancelLeavesSubagents: true,
+    ...extra,
     ...(declared ? { delegationTools } : {}),
   })
   t.after(() => runtime.dispose())
@@ -240,4 +241,14 @@ test('without delegationTools, the same calls keep ordinary item events and unfl
     ...['spawn-1', 'send_message', 'wait_agent', 'interrupt_agent'].flatMap(id => [['item/started', id, 'toolCall'], ['item/completed', id, 'toolCall']]),
   ])
   assert.deepEqual(idleStatuses(events), [{ type: 'idle' }])
+})
+
+test('a replay that ends on a running subagent is a cut-off turn, where the agent vouches for its replay', async t => {
+  const { runtime, session } = await run(t, [spawn(), finish()], 'end_turn', true, true, {}, { replayShowsCutOff: true })
+  const turn = (await runtime.readSession(session.id)).turns.at(-1)
+  assert.equal(turn?.status, 'failed')
+  assert.equal(turn?.error?.code, 'interrupted')
+  const call = turn?.items.find(item => item.type === 'subagent')
+  assert.equal(call?.status, 'failed', 'the cut-off subagent is not left running or called completed')
+  assert.deepEqual(turn?.interruptedItems, [call?.id], 'replay identifies the pending step without erasing earlier failures')
 })

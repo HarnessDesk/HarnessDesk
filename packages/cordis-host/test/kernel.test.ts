@@ -6,7 +6,7 @@ import { test } from 'node:test'
 
 import { runtimeId, sessionId, type ExtensionEvent, type ScopeQuery } from '@harnessdesk/protocol'
 
-import { ExtensionKernel, setBrowserEngine, type HarnessContext, type HarnessPlugin } from '../src/index.js'
+import { ExtensionKernel, parseManifest, setBrowserEngine, type HarnessContext, type HarnessPlugin } from '../src/index.js'
 
 /**
  * The extension kernel, exercised through the real Cordis runtime.
@@ -159,6 +159,25 @@ test('a plugin loads, registers a tool, and the registry exposes it', async (t) 
   const plugins = kernel.plugins()
   assert.equal(plugins[0]?.state.type, 'active')
   assert.deepEqual(plugins[0]?.injects, ['tools'])
+})
+
+test('a manifest’s toolsDescription reaches every tool it registers as the namespace description', async (t) => {
+  const kernel = new ExtensionKernel()
+  t.after(() => kernel.dispose())
+  const said = 'Echoes for this conversation. Use these tools to hear text back.'
+  await kernel.load({ ...echoTool, manifest: { id: 'said', name: 'Said', toolsDescription: said } })
+  await kernel.load(echoTool)
+  await settle()
+
+  const byPlugin = new Map(kernel.list('tool').map((tool) => [tool.owner.split('#')[0], tool]))
+  assert.equal(byPlugin.get('said')?.namespaceDescription, said)
+  assert.equal(byPlugin.get('echo')?.namespaceDescription, undefined, 'a plugin that says nothing leaves the runtime its own fallback')
+
+  // An installed plugin says it in its manifest file; a blank one says nothing.
+  const at = { path: '/p/harnessdesk.plugin.json', directory: '/p', source: { kind: 'local' as const, path: '/p' } }
+  assert.equal(parseManifest({ id: 'demo', name: 'Demo', toolsDescription: `  ${said}  ` }, at).manifest.toolsDescription, said)
+  assert.equal(parseManifest({ id: 'demo', name: 'Demo', toolsDescription: '   ' }, at).manifest.toolsDescription, undefined)
+  assert.equal(parseManifest({ id: 'demo', name: 'Demo', toolsDescription: 42 }, at).manifest.toolsDescription, undefined)
 })
 
 test('disposing the kernel stops the host services too, so the browser is closed', async (t) => {

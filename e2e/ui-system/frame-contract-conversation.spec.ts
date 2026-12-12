@@ -18,6 +18,26 @@ for (const theme of WALL_THEMES) for (const width of [1440, 720]) {
   })
 }
 
+for (const recovery of ['folder', 'worktree'] as const) {
+  test(`a missing ${recovery} replaces the composer on its exact edges`, async ({ page }) => {
+    for (const width of [1440, 760]) {
+      await openFrame(page, 'frame-wall=conversation', 'light', width)
+      const dock = page.locator('[data-slot="conversation-dock"]:visible')
+      const composer = dock.locator('[data-slot="composer"]')
+      await expect(composer).toBeVisible()
+      const input = (await composer.boundingBox())!
+      await openFrame(page, `frame-wall=conversation&frame-recovery=${recovery}`, 'light', width)
+      const card = recovery === 'folder' ? dock.getByRole('status') : dock.locator('[data-slot="decision-notice"]')
+      await expect(card).toBeVisible()
+      await expect(composer).toHaveCount(0)
+      const notice = (await card.boundingBox())!
+      expect(notice.x).toBeCloseTo(input.x, 0)
+      expect(notice.width).toBeCloseTo(input.width, 0)
+      expect(notice.y + notice.height).toBeCloseTo(input.y + input.height, 0)
+    }
+  })
+}
+
 // Frame fix: transcript, composer and right-panel owner findings.
 for (const theme of WALL_THEMES) {
   test(`Frame fix 2 project view uses one submenu chevron size and ink in ${theme}`, async ({ page }) => {
@@ -27,7 +47,7 @@ for (const theme of WALL_THEMES) {
     const submenus = menu.locator('[data-slot="dropdown-menu-sub-trigger"]')
     await expect(submenus).toHaveCount(2)
     await expect(submenus.nth(0)).toContainText('Recency')
-    await expect(submenus.nth(1)).toContainText('All runtimes')
+    await expect(submenus.nth(1)).toContainText('All')
     await expectSubmenuChevrons(page, menu)
   })
 
@@ -55,8 +75,8 @@ for (const theme of WALL_THEMES) {
       if (trackName === 'mode') {
         // A chosen draft Mode keeps its whole label while the toolbar has room.
         await expect(track).not.toHaveAttribute('data-folded')
-        await expect(trigger).toHaveAccessibleName('Collaboration mode — Default')
-        await expect(trigger).toHaveAttribute('title', 'Collaboration mode — Default')
+        await expect(trigger).toHaveAccessibleName('Collaboration mode: Default')
+        await expect(trigger).toHaveAttribute('title', 'Collaboration mode: Default')
         await expect(trigger.locator('svg').first()).toBeVisible()
         const label = trigger.locator('[data-slot="text"][data-role="row"]')
         await expect(label).toHaveText(value)
@@ -163,7 +183,11 @@ for (const theme of WALL_THEMES) {
     await expect(panel).not.toContainText('reported for this draft')
     await expect(panel.getByText('No plan yet.', { exact: true })).toHaveCount(0)
     await expect(panel.locator('[aria-label="Plan"]')).toHaveCount(0)
-    await expect(panel.getByText('No usage yet', { exact: true })).toBeVisible()
+    // Before any usage is known the card head says nothing about context and
+    // no Context row stands in for it.
+    await expect(panel.getByText('No usage yet', { exact: true })).toHaveCount(0)
+    await expect(panel.locator('[aria-label="Conversation facts"] dt').filter({ hasText: /^Context$/ })).toHaveCount(0)
+    await expect(panel.getByRole('region', { name: 'Starts in', exact: true }).locator('[data-slot="tool-section-value"]')).toHaveCount(0)
   })
 
   {

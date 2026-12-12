@@ -43,43 +43,69 @@ export const summarise = (options: readonly ConfigOption[]): string =>
     .join(' · ')
 
 /**
- * Whether a select's descriptions are a column or a ragged edge.
+ * A model list with the provider every row repeats said once.
  *
- * Two things have to be true before a list of choices explains itself on
- * screen, and both come from the one job a description has in a picker:
- * helping you choose between these rows.
- *
- * **Every row has one.** A fact that varies earns its line when it varies
- * across *all* of them — a column the eye can compare down the list. A field
- * the data merely happens to carry sometimes is not that: Claude Code's
- * auto-compact describes "Default" and "Automatic" and says nothing about
- * 100k, 200k, 500k or 1M, so two rows stand two lines tall beside four that
- * stand one, which reads as a rendering fault rather than a distinction.
- *
- * **No two rows say the same thing.** A sentence printed twice cannot tell
- * the two rows apart, which is the whole reason it was on screen. Claude
- * Code's list gives "Default (recommended)" and "Opus (1M context)" the
- * byte-identical "Opus 5 with 1M context · Best for everyday, complex tasks";
- * the reader has to compare two grey lines to learn they are the same model,
- * which is a poor way to say so. This is docs/design.md's "same sentence
- * N times" — the hand-off list collapsed three identical lines into one note
- * over the group — read down to the pair.
- *
- * Both hold for Codex, whose six codenames carry six distinct sentences, and
- * for the permission tiers, where being wrong is expensive. Neither holds for
- * Claude Code's models, so its list reads as six names. Nothing is thrown
- * away: `ChoiceRows` still hangs every description on the row's `title`.
- *
- * Judged from the runtime's complete list rather than whatever a filter box
- * is currently showing — otherwise typing three letters would change how the
- * remaining rows look.
+ * Some agents name each model by its route — `provider/Model Name` — and
+ * when every choice names the same provider the prefix tells no row from
+ * another: it is docs/design.md's "same sentence N times", on every row and
+ * on the trigger, and it is what pushed long names onto a second line. When
+ * all of them share one, the rows keep the name and the provider is returned
+ * once, for the list to carry as its heading. A list that mixes providers is
+ * left as it is, because there the prefix is what tells two "Kimi"s apart.
+ * Only labels change; values are the agent's identifiers and stay whole.
  */
-export const describesEveryChoice = (option: SelectOption): boolean => {
-  const seen = new Set<string>()
+export const withoutSharedProvider = (option: SelectOption): { option: SelectOption; provider: string | null } => {
+  const routed = /^([^/\s]+)\/(\S.*)$/
+  let provider: string | null = null
   for (const choice of option.choices) {
-    const description = (choice.description ?? '').trim()
-    if (description === '' || seen.has(description)) return false
-    seen.add(description)
+    const match = routed.exec(choice.label)
+    if (!match || (provider !== null && match[1] !== provider)) return { option, provider: null }
+    provider = match[1] ?? null
   }
-  return true
+  // One row under a heading says nothing the row did not.
+  if (provider === null || option.choices.length < 2) return { option, provider: null }
+  const prefix = `${provider}/`
+  return {
+    option: { ...option, choices: option.choices.map((choice) => ({ ...choice, label: choice.label.slice(prefix.length) })) },
+    provider,
+  }
 }
+
+/**
+ * An agent's default row and the row it runs, listed once. An agent can offer
+ * one model under two values — its default row and the concrete row both read
+ * "Sonnet 5.5" — and two identical rows tell a person nothing apart. Only a
+ * pair the agent marks (`aliasOf`) under the same name and group folds: two
+ * rows that merely read the same are two models, and both stay pickable.
+ * The row kept is the one the session is on; when it is on neither, the
+ * alias, so a pick follows the agent's default. The other stays a valid
+ * value for the runtime; it is only not listed.
+ */
+export const withoutRepeatedNames = (option: SelectOption): SelectOption => {
+  // Each choice of a folded pair maps to what is listed in its place: the
+  // kept row at the first of the two, nothing at the second.
+  const listed = new Map<OptionChoice, OptionChoice | null>()
+  for (const alias of option.choices) {
+    if (alias.aliasOf === undefined) continue
+    const target = option.choices.find((one) => one.value === alias.aliasOf)
+    if (!target || listed.has(target) || target.label !== alias.label || (target.group ?? '') !== (alias.group ?? '')) continue
+    const kept = target.value === option.currentValue ? target : alias
+    const [earlier, later] = option.choices.indexOf(alias) < option.choices.indexOf(target) ? [alias, target] : [target, alias]
+    listed.set(earlier, kept).set(later, null)
+  }
+  if (listed.size === 0) return option
+  return { ...option, choices: option.choices.flatMap((choice) => { const shown = listed.has(choice) ? listed.get(choice) : choice; return shown ? [shown] : [] }) }
+}
+
+/** The values an agent marks as its default: each alias row and the row it stands for. */
+export const defaultValues = (option: SelectOption): ReadonlySet<string> =>
+  new Set(option.choices.flatMap((choice) => choice.aliasOf !== undefined ? [choice.value, choice.aliasOf] : []))
+
+/**
+ * Whether a level's current label says anything on a trigger. "Default" is
+ * the absence of a choice, so beside a model name it reads as a second
+ * "default" rather than a qualifier — "Default (recommended) Default". The
+ * menu still names it; the trigger says nothing until something is chosen.
+ */
+export const levelWorthNaming = (label: string | null): label is string =>
+  label !== null && label.trim().toLowerCase() !== 'default'

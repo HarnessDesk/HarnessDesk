@@ -58,7 +58,7 @@ export const PlanFrame = ({
       {/* The canonical card inset holds the recorded heading and its state. */}
       <DashboardAccountHead mark={info ? <RuntimeMark runtime={info} size={15} /> : undefined}
         name={account ?? agent} agent={account ? agent : undefined}
-        states={<>{shapeChip}{plan && <Chip label={plan} title={report.plan ?? undefined} tone="neutral" />}<Chip tone={statusPresentation(status).tone} label={statusPresentation(status).label} stale={keptReading(report)} /></>} />
+        states={<>{shapeChip}{plan && <Chip label={plan} title={report.plan ?? undefined} tone="neutral" />}<Chip tone={statusPresentation(status).tone} label={statusPresentation(status).label} title={statusPresentation(status).title} stale={keptReading(report)} /></>} />
 
       <MoneyRowView money={money} onOpenPlanSettings={onOpenPlanSettings} />
 

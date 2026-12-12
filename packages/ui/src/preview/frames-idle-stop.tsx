@@ -24,6 +24,7 @@ const CODEX = runtimeId('codex')
 export const IDLE_STOP_KEYS = {
   empty: sessionKey(CODEX, 'idle-stop-empty' as SessionId),
   typed: sessionKey(CODEX, 'idle-stop-typed' as SessionId),
+  thinking: sessionKey(CODEX, 'idle-stop-thinking' as SessionId),
 } as const
 
 const ASK = 'Check the checkout retry against both payment providers.'
@@ -58,12 +59,37 @@ const conversation = (base: Session, key: SessionKey): Session => {
   }
 }
 
+/**
+ * A turn still running, quiet after its first step: the model is thinking and
+ * streams nothing. The live line says so, and once the step has run past ten
+ * seconds, how long — the frame is taken with the clock moved on.
+ */
+const thinking = (base: Session, key: SessionKey): Session => {
+  const id = key.split('\u0000')[1] as SessionId
+  return {
+    ...conversation(base, key),
+    status: { type: 'active' },
+    turns: [{
+      id: `${id}-1` as never,
+      status: 'inProgress',
+      // Started before the quiet step, so the turn's clock reads past the step's.
+      startedAt: Date.now() - 27_000,
+      items: [
+        user(`${id}-1u`, ASK),
+        { id: `${id}-1c` as never, type: 'command', command: 'pnpm test checkout', cwd: '/workspace/storefront', origin: 'agent', status: 'completed', actions: [], exitCode: 0 },
+        { id: `${id}-1r` as never, type: 'reasoning', summary: [], content: [] },
+      ],
+    }],
+  }
+}
+
 /** Both conversations, and the typed one's draft, which the composer reads as it mounts. */
 export const idleStopStore = (theme: 'light' | 'dark' = 'light') => {
   const base = previewSession as unknown as Session
   const sessions = new Map(previewStore().getSnapshot().sessions)
   sessions.set(IDLE_STOP_KEYS.empty, conversation(base, IDLE_STOP_KEYS.empty))
   sessions.set(IDLE_STOP_KEYS.typed, conversation(base, IDLE_STOP_KEYS.typed))
+  sessions.set(IDLE_STOP_KEYS.thinking, thinking(base, IDLE_STOP_KEYS.thinking))
   const store = previewStore({ sessions: sessions as never, theme })
   draftsOf(store).setLive(IDLE_STOP_KEYS.typed, { text: 'Also try a timeout instead of a 502.', attachments: [] })
   return store
@@ -84,6 +110,7 @@ const IdleStopPanes = () => {
   return <main className="grid gap-4 p-4">
     <ConversationPane id="idle-stop-subagents" title="Composer — the turn is over, its sub-agents are not" sessionKey={IDLE_STOP_KEYS.empty} />
     <ConversationPane id="idle-stop-typed" title="Composer — a message typed while sub-agents work" sessionKey={IDLE_STOP_KEYS.typed} />
+    <ConversationPane id="idle-stop-thinking" title="A running turn thinking silently between steps" sessionKey={IDLE_STOP_KEYS.thinking} />
   </main>
 }
 

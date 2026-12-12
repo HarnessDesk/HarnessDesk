@@ -18,6 +18,13 @@ import { planOf } from './todos'
  * is what a transcript does to labels that carry nothing — "Ran a command"
  * seven times is noise — and a sentence is not that. It stands in the flow,
  * and only the templated steps around it fold into a count.
+ *
+ * That is the rule inside a turn's work. Whether the work shows at all once
+ * the turn is over is the turn's fold (`describeTurnWork` in `turn-view.ts`),
+ * and it uses the same number: a finished turn of more than
+ * `GROUP_THRESHOLD` described steps folds to its count, because past a few a
+ * list of sentences stops being read. Opened, its sentences stand exactly as
+ * they do here.
  */
 
 /**
@@ -36,6 +43,18 @@ export const describedTitle = (item: AgentItem): string | null => {
 
 export const isDescribed = (item: AgentItem): boolean => describedTitle(item) !== null
 
+/** A tool call that wrote the turn's task list, by the reading the Tasks panel uses. */
+export const isPlanCall = (item: AgentItem): boolean => item.type === 'toolCall' && planOf(item.args) !== null
+
+/**
+ * A step the person refused. It never started, so no count of what the turn
+ * did includes it — "ran 3 commands" over two that ran and one refused
+ * overstates the work — and it is said by its own "declined" count instead.
+ * Read off the raw status: declining is only ever reported, never inferred
+ * from a result the way a failure is.
+ */
+export const isDeclined = (item: AgentItem): boolean => 'status' in item && item.status === 'declined'
+
 const STEP_TYPES = new Set<AgentItem['type']>([
   'command',
   'fileChange',
@@ -44,7 +63,12 @@ const STEP_TYPES = new Set<AgentItem['type']>([
   'image',
 ])
 
-/** Below this, a group costs more than it saves. */
+/**
+ * Below this, a group costs more than it saves. Also how many described
+ * steps a finished turn may have and still stand open (`STANDING_SENTENCES`
+ * in `turn-view.ts`): one number for where a list starts to cost more than a
+ * count.
+ */
 export const GROUP_THRESHOLD = 3
 
 /**
@@ -301,8 +325,15 @@ export const describeGroup = (items: readonly AgentItem[]): string => {
      "Edited 2 files", and one native change carrying three paths read
      "edited 3 files" above "Edited 1 file". */
   const paths = new Set<string>()
+  let declined = 0
   for (const item of items) {
     if (isSilentReasoning(item)) continue
+    // A refused step never ran, so it is not counted as what the group did —
+    // the turn's own receipt does not count it either — but said apart.
+    if (isDeclined(item)) {
+      declined += 1
+      continue
+    }
     if (item.type === 'fileChange') {
       // A change that names no path is still a change; counting its paths
       // would drop it to nothing.
@@ -351,10 +382,14 @@ export const describeGroup = (items: readonly AgentItem[]): string => {
     }
   }
 
-  const sentence = [...counts.entries()]
-    // Most first; the plan changing is said last, as the turn's receipt says it.
-    .sort((a, b) => Number(a[0] === 'plan') - Number(b[0] === 'plan') || b[1] - a[1])
-    .map(([type, count]) => label(type, count))
-    .join(', ')
+  const sentence = [
+    ...[...counts.entries()]
+      // Most first; the plan changing is said last, as the turn's receipt says it.
+      .sort((a, b) => Number(a[0] === 'plan') - Number(b[0] === 'plan') || b[1] - a[1])
+      .map(([type, count]) => label(type, count)),
+    // The refusals, said as such: the group has no count of its own beside
+    // this line, and leaving them out would hide that anything was refused.
+    ...(declined > 0 ? [`${declined} declined`] : []),
+  ].join(', ')
   return sentence.charAt(0).toUpperCase() + sentence.slice(1)
 }

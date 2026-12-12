@@ -5,7 +5,7 @@ import { deskContextContent, HANDOFF_PREFIX, itemId, splitContext, wrapContext, 
 
 import { CONTINUE_SOURCE, CONTINUE_TEXT } from '../src/carry-on/decide.js'
 
-import { carryOnPacket } from '../src/carry-on/handoff.js'
+import { buildCarryOnPacket, carryOnPacket } from '../src/carry-on/handoff.js'
 import { MOVE_TEXT_CHARS } from '../src/lead/chats.js'
 
 /** The handoff packet of the design's §4: what another agent is given, capped and never refused. */
@@ -47,7 +47,9 @@ test('an agent’s words cannot close the envelope early', () => {
 
 test('a long history is trimmed from the bottom up, and a huge request is cut rather than refused', () => {
   const turns = Array.from({ length: 10 }, (_, at) => turn(user(`step ${at}`), agent('x'.repeat(5_000)), command(`run ${at}`, 'y\n'.repeat(5_000))))
-  const trimmed = carryOnPacket(turns, META, 8_000)
+  const { text: trimmed, recentTurns } = buildCarryOnPacket(turns, META, 8_000)
+  assert.equal(recentTurns, [...trimmed.matchAll(/^Turn \d+ of \d+:$/gm)].length)
+  assert.ok(recentTurns! > 0 && recentTurns! < 6)
   assert.ok(trimmed.length <= 8_000)
   assert.match(trimmed, /The request:\n> step 0/)
   assert.match(trimmed, /Full history:/)

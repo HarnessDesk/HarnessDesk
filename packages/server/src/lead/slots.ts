@@ -8,7 +8,7 @@ export interface LeadSlotsPorts {
   /** Remembers that a run was started automatically, so it keeps counting until it ends, across a restart. */
   readonly mark: (id: string) => Promise<void>
   /** The share of its window the account a start would run on has left, 0 to 100; null when nobody can say. */
-  readonly headroom?: () => Promise<number | null>
+  readonly headroom?: (runtime?: string) => Promise<number | null>
   /** Whether what the count is made of (the remembered ids and the chats on watch) has been read since the host started. */
   readonly ready?: () => boolean
   readonly limit?: number
@@ -42,12 +42,16 @@ export class LeadSlots {
     return `The Lead already has ${this.limits.runs} runs it started on its own working; a new one waits for one to finish, so your next message keeps its room.`
   }
   /** Whether a start may go now. It reserves nothing: take a hold right before the run is made. */
-  async admit(cause: LeadStartCause = 'automatic'): Promise<LeadSlotsVerdict> {
+  async admit(cause: LeadStartCause = 'automatic', runtime?: string): Promise<LeadSlotsVerdict> {
     if (cause === 'person') return { ok: true }
     // Until what the count is made of has been read it would say 0, which is not an answer.
     if (this.ports.ready && !this.ports.ready()) return { ok: false, reason: LEAD_SLOTS_LOADING }
     if (this.#atCap) return { ok: false, reason: this.#capReason() }
-    const left = await this.ports.headroom?.().catch(() => null) ?? null
+    return this.checkHeadroom(runtime)
+  }
+  /** May be rechecked while holding a slot without counting the caller's own hold against it. */
+  async checkHeadroom(runtime?: string): Promise<LeadSlotsVerdict> {
+    const left = await this.ports.headroom?.(runtime).catch(() => null) ?? null
     if (left !== null && left < this.limits.reserve)
       return { ok: false, reason: 'The account a new run would use is close to its limit, so automatic work waits and your next message keeps its room.' }
     // No report is not a reason to stop: the cap above still holds. Headroom alone fails open.

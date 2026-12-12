@@ -1,7 +1,7 @@
 import { sessionId as makeSessionId } from '@harnessdesk/protocol'
 
 import { within } from '../seat-reads.js'
-import { confine } from '../workspace.js'
+import { confine, workspaceActionPath } from '../workspace.js'
 import type { MethodsUnder } from './context.js'
 
 export const TERMINAL_ACCOUNT_READ_DEADLINE_MS = 2_000
@@ -58,14 +58,23 @@ export const terminalMethods = {
           'and no other runtime is available to host a terminal.',
       )
     }
-    const cwd = await confine(params.cwd, ctx.workspaces.openRoots())
+    const expectedFolder = params.sessionId
+      ? await ctx.sessions.terminalFolder(requested.info.id, makeSessionId(params.sessionId), params.cwd, params.expectedFolder)
+      : params.expectedFolder
+    const target = params.sessionId && expectedFolder ? expectedFolder.path : params.cwd
+    // A replaced directory has already fallen out of openRoots. Explain the
+    // lost selection and still confine the spelling the caller actually named.
+    if (expectedFolder) await workspaceActionPath(target, expectedFolder)
+    const admitted = await confine(target, await ctx.workspaces.openRoots(target), { openedAlias: ctx.workspaces.openedAlias, physical: true })
+    const cwd = await workspaceActionPath(admitted, expectedFolder)
     const terminalId = await ctx.terminals.open({
       runtime: provider.info.id,
       processes: provider.processes,
       cwd,
       size: params.size,
       ...(params.sessionId && provider === requested ? { sessionId: makeSessionId(params.sessionId) } : {}),
-      ...(params.command ? { command: params.command } : {}),
+      // Shell text stays text until the terminal host selects its platform's shell.
+      ...(params.command !== undefined ? { command: params.command } : {}),
     })
     return { terminalId, runtime: provider.info.id }
   },
@@ -79,6 +88,11 @@ export const terminalMethods = {
 
   'terminal/resize': async (ctx, params) => {
     await ctx.terminals.resize(params.terminalId, params.size)
+    return null
+  },
+
+  'terminal/stop': async (ctx, params) => {
+    await ctx.terminals.stop(params.terminalId)
     return null
   },
 

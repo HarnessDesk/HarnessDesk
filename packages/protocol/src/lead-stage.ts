@@ -25,7 +25,7 @@ export type LeadStageFacts =
 /** Deliberately explicit: a new management reason must make a classification choice. */
 export const LEAD_WAIT_STAGES = {
   'lead-predecessor-unavailable': 'you-blocked', 'lead-predecessor-unverifiable': 'you-blocked', 'lead-renewal-blocked': 'you-blocked',
-  'lead-disabled': 'you-blocked', 'lead-key-changed': 'you-blocked', 'lead-host-shutdown': 'you-blocked', 'lead-child-exited': 'you-blocked', 'lead-child-exited-again': 'you-blocked', 'lead-ownership-withdrawn': 'you-blocked',
+  'lead-disabled': 'you-blocked', 'lead-key-changed': 'you-blocked', 'lead-host-shutdown': 'you-blocked', 'lead-worker-completion-unconfirmed': 'you-blocked', 'lead-child-exited': 'you-blocked', 'lead-child-exited-again': 'you-blocked', 'lead-ownership-withdrawn': 'you-blocked',
   'lead-result-awaiting-person': 'you-answer', 'lead-handback-limit': 'you-blocked', 'lead-handback-pending': 'you-answer', 'lead-publication-needs-you': 'you-blocked',
   'lead-pr-head-changed': 'you-answer', 'lead-pr-branch-rewritten': 'you-blocked', 'lead-result-revisions-exhausted': 'you-blocked', 'lead-start-binding-failed': 'you-blocked',
   'lead-plan-refused': 'you-blocked', 'lead-activity-failed': 'you-blocked', 'lead-subscription-failed': 'you-blocked', 'lead-tools-refused': 'you-blocked',
@@ -36,6 +36,9 @@ export const LEAD_WAIT_STAGES = {
   'lead-plan-unseatable': 'you-blocked', 'lead-plan-not-independent': 'you-blocked',
   // The desk did not send the request: nothing waits on the person's answer, and the person is told why instead.
   'lead-request-unsent': 'idle', 'lead-request-unsent-again': 'idle', 'lead-request-withheld': 'idle', 'lead-request-held': 'idle', 'lead-request-held-again': 'idle',
+  // A cause the person can act on: a key to enter, a connection to check, or another try.
+  'lead-request-key-missing': 'you-blocked', 'lead-request-key-unreadable': 'you-blocked', 'lead-request-key-locked': 'you-blocked', 'lead-request-key-refused': 'you-blocked', 'lead-request-rejected': 'you-blocked', 'lead-request-too-long': 'you-blocked',
+  'lead-request-provider-error': 'you-blocked', 'lead-request-unreachable': 'you-blocked', 'lead-request-timed-out': 'you-blocked',
 } as const satisfies Record<typeof LEAD_MANAGEMENT_REASONS[number], 'you-answer' | 'you-blocked' | 'idle'>
 
 type Row = { readonly kind: LeadStageFacts['kind']; readonly when: (facts: LeadStageFacts) => boolean; readonly stage: LeadStage; readonly reason: string }

@@ -1,11 +1,13 @@
-import { FirstPhoneMessage, PhoneToDesk, CloseCode } from '@harnessdesk/contract'
+import type { PhoneRefusalReason } from '@harnessdesk/protocol'
+import { FirstPhoneMessage, PhoneToDesk, CloseCode, type RefusalReason } from '@harnessdesk/contract'
 import {
-  E2eeError, HELLO_LENGTH, FRAME_HELLO, acceptHandshake, b64u, fromB64u, generatePushKey, handshakeDeviceMessage, handshakeEnrollMessage,
-  idFromPub, verifyEd25519, type Session,
+  E2eeError, HELLO_LENGTH, FRAME_HELLO, KIND_MEDIA, acceptHandshake, b64u, fromB64u, generatePushKey, handshakeDeviceMessage, handshakeEnrollMessage,
+  idFromPub, utf8, verifyEd25519, type Session,
 } from '@harnessdesk/crypto'
 import type { DeskIdentity } from './identity.js'
 import { PHONE_TIERS, type Device, type DeviceRegistry, type PhoneTier } from './registry.js'
 import type { EventRing, RingEvent } from './ring.js'
+import { PHONE_SEND_BYTES, PHONE_SEND_FRAMES, SendBudget } from './send-budget.js'
 
 /** What a phone may ask for and hear, each with the tier it takes. The desk decides this, never the cloud. */
 export interface PhonePolicy {
@@ -40,13 +42,36 @@ export interface EndpointDeps {
    */
   readonly expectDevice?: string
   onFailure?(reason: string): void
+  /** A phone was turned away at sign-in for a reason the person at the desk can be told. `name` is what it claimed. */
+  onRefused?(refusal: { readonly reason: PhoneRefusalReason; readonly name: string | null }): void
   onAuthenticated?(device: Device): void
+  /** A phone was allowed and added to the list. */
+  onPaired?(device: Device): void
+  /** A phone showed a valid pairing code, which is now spent. */
+  onCodeUsed?(): void
 }
 
 export interface EndpointTransport {
-  send(bytes: Uint8Array): void
+  /** False when this transport cannot retain another frame. */
+  send(bytes: Uint8Array): void | false
   close(code: number, reason: string): void
+  /**
+   * Bytes this transport holds that have not gone out yet, ahead of the next frame. The media lane reads it before
+   * sealing a frame; a transport without it never carries media.
+   */
+  pressure?(): number
+  /** The largest sealed frame this transport carries without closing; 1 MiB when absent. */
+  maxFrameBytes?(): number
 }
+
+/** The media lane's own budget, apart from the JSON lane's: frames being sealed, and what the transport may hold. */
+export const MEDIA_IN_FLIGHT_FRAMES = 8
+export const MEDIA_IN_FLIGHT_BYTES = 4 * 1024 * 1024
+/** A media frame is sealed only while the transport holds less than this, so the transport can always take it. */
+export const MEDIA_PRESSURE_LIMIT = 4 * 1024 * 1024
+/** A sealed frame is its body plus the kind byte, the frame header and the tag. */
+export const SEALED_OVERHEAD = 1 + 9 + 16
+const DEFAULT_MAX_FRAME = 1_048_576
 
 /** A refusal the phone should read: a short stable code and a sentence. */
 export class PhoneCallError extends Error {
@@ -65,6 +90,7 @@ export class PhoneEndpoint {
   #session: Session | null = null
   #device: Device | null = null
   #queue: Promise<void> = Promise.resolve()
+  #outbound: Promise<void> = Promise.resolve()
   #timer: ReturnType<typeof setTimeout> | null = null
   #liveFrom = 0
   readonly #requests = new Set<Promise<void>>()
@@ -72,6 +98,8 @@ export class PhoneEndpoint {
   #queuedFrames = 0
   #queuedBytes = 0
   #confirming = false
+  readonly #sendBudget = new SendBudget(PHONE_SEND_BYTES, PHONE_SEND_FRAMES)
+  readonly #mediaBudget = new SendBudget(MEDIA_IN_FLIGHT_BYTES, MEDIA_IN_FLIGHT_FRAMES)
 
   constructor(private readonly deps: EndpointDeps, private readonly transport: EndpointTransport) {
     this.#arm(deps.handshakeMs ?? 10_000, 'no handshake')
@@ -101,10 +129,39 @@ export class PhoneEndpoint {
     this.#sendEvent(event)
   }
 
+  /**
+   * One media frame (plaintext kind 0x02), outside the JSON lane's budget. False when it was not taken: the session is
+   * not open, the lane is full, the frame is too large for the transport, or the transport is behind. A frame that is
+   * not taken is dropped, never queued, and never a reason to close the session. Media shares the session's counter
+   * with JSON, so a frame is sealed only once the transport is known to take it: a sealed frame that went missing would
+   * leave the phone unable to open the next.
+   */
+  sendMedia(body: Uint8Array): boolean {
+    const session = this.#session
+    const pressure = this.transport.pressure
+    if (this.#stage !== 'open' || !session || !pressure) return false
+    const limit = Math.min(this.transport.maxFrameBytes?.() ?? DEFAULT_MAX_FRAME, DEFAULT_MAX_FRAME)
+    if (body.byteLength + SEALED_OVERHEAD > limit) return false
+    if (pressure.call(this.transport) + body.byteLength + SEALED_OVERHEAD > MEDIA_PRESSURE_LIMIT) return false
+    if (!this.#mediaBudget.take(body.byteLength)) return false
+    // Copied now: the caller may reuse its buffer before this frame's turn.
+    const plain = new Uint8Array(body)
+    this.#outbound = this.#outbound.then(async () => {
+      if (this.closed) return
+      // Checked again in the frame's turn, before it takes a counter: what went ahead of it may still be waiting.
+      if (pressure.call(this.transport) + plain.byteLength + SEALED_OVERHEAD > MEDIA_PRESSURE_LIMIT) return
+      const frame = await session.seal(plain, KIND_MEDIA)
+      // Below the pressure limit, a transport takes the frame. If one ever refuses a sealed frame, the counter has a gap
+      // the phone cannot open past, so the session is ended the way a refused JSON frame ends it.
+      if (!this.closed && this.transport.send(frame) === false) this.#close(CloseCode.RATE_LIMITED, 'too much to send')
+    }).catch(error => this.#fail(error)).finally(() => this.#mediaBudget.release(plain.byteLength))
+    return true
+  }
+
   /** End the session with a code the phone understands (4423: this phone was removed). */
   kick(code: number, reason: string): void { this.#close(code, reason) }
 
-  async idle(): Promise<void> { await this.#queue; await Promise.allSettled([...this.#requests]) }
+  async idle(): Promise<void> { await this.#queue; await Promise.allSettled([...this.#requests]); await this.#outbound }
 
   dispose(): void {
     this.#stage = 'closed'
@@ -127,7 +184,7 @@ export class PhoneEndpoint {
     if (this.closed) return
     this.#session = session
     this.#stage = 'auth'
-    this.transport.send(ready)
+    if (this.transport.send(ready) === false) return this.#close(CloseCode.RATE_LIMITED, 'too much to send')
     this.#arm(this.deps.authMs ?? 10_000, 'no sign-in')
   }
 
@@ -139,11 +196,11 @@ export class PhoneEndpoint {
     if (parsed.data.t === 'auth') {
       const id = parsed.data.dev
       if (!this.#expected(id)) return this.#refuse(CloseCode.UNAUTHORIZED, 'not the phone this account linked')
-      if (registry.isRevoked(id)) return this.#refuse(CloseCode.REVOKED, 'this phone was removed')
+      if (registry.isRevoked(id)) return this.#refuse(CloseCode.REVOKED, 'this phone was removed', 'removed')
       const device = registry.get(id)
-      if (!device) return this.#refuse(CloseCode.UNAUTHORIZED, 'unknown phone')
+      if (!device) return this.#refuse(CloseCode.UNAUTHORIZED, 'unknown phone', 'not-paired')
       const proven = await verifyEd25519(fromB64u(device.pub), fromB64u(parsed.data.sig), handshakeDeviceMessage(th))
-      if (!proven) return this.#refuse(CloseCode.UNAUTHORIZED, 'bad signature')
+      if (!proven) return this.#refuse(CloseCode.UNAUTHORIZED, 'bad signature', 'unknown-key')
       await registry.touch(id, this.deps.now())
       if (this.closed) return
       this.#device = registry.get(id)
@@ -160,8 +217,14 @@ export class PhoneEndpoint {
     if (this.closed) return
     // Checked before the code is spent, so a wrong key on the relay leaves the code for the right phone.
     if (!this.#expected(deviceId)) return this.#refuse(CloseCode.UNAUTHORIZED, 'not the phone this account linked')
-    if (!registry.takeOffer(parsed.data.secret, this.deps.now())) return this.#refuse(CloseCode.UNAUTHORIZED, 'pairing code not accepted')
-    if (registry.full) return this.#refuse(CloseCode.UNAUTHORIZED, 'this desk has the most phones it allows')
+    if (!registry.takeOffer(parsed.data.secret, this.deps.now())) {
+      // Used, expired, replaced and never-issued codes read alike to the phone; the desk's own notice tells them apart.
+      // A code the desk never issued records no name: the caller chose it and has shown nothing the desk can vouch for.
+      const why = registry.whyNotOffered(parsed.data.secret)
+      return this.#refuse(CloseCode.UNAUTHORIZED, 'pairing code not accepted', why === 'used' ? 'code-used' : why === 'unknown' ? 'code-unknown' : 'code-expired', why === 'unknown' ? null : parsed.data.name)
+    }
+    this.deps.onCodeUsed?.()
+    if (registry.full) return this.#refuse(CloseCode.UNAUTHORIZED, 'this desk has the most phones it allows', 'desk-full', parsed.data.name)
     // Waiting here is the point: the phone has shown a valid code, and a person decides whether it is theirs.
     this.#disarm()
     this.#confirming = true
@@ -177,6 +240,7 @@ export class PhoneEndpoint {
     }
     await registry.add(device)
     if (this.closed) return
+    this.deps.onPaired?.(device)
     this.#device = device
     this.#signedIn()
     await this.#send({ t: 'enroll.ok', deviceId, pushKey: device.pushKey, kid: device.kid, epoch: ring.epoch, seq: ring.seq })
@@ -230,8 +294,9 @@ export class PhoneEndpoint {
     const { ring } = this.deps
     const read = ring.read(epoch, after, this.#liveFrom)
     if (!read.ok) return this.#send({ t: 'resume.reset', epoch: ring.epoch })
-    await this.#send({ t: 'resume.ok', epoch: ring.epoch, from: after + 1, to: this.#liveFrom })
+    const receipt = this.#send({ t: 'resume.ok', epoch: ring.epoch, from: after + 1, to: this.#liveFrom })
     for (const event of read.events) this.#sendEvent(event)
+    await receipt
   }
 
   #sendEvent(event: RingEvent): void {
@@ -243,13 +308,26 @@ export class PhoneEndpoint {
   }
 
   async #send(message: unknown): Promise<void> {
-    if (this.#stage === 'closed' || !this.#session) return
-    try { this.transport.send(await this.#session.sealJson(message)) } catch (error) { this.#fail(error) }
+    const session = this.#session
+    if (this.closed || !session) return
+    try {
+      const plain = utf8(JSON.stringify(message))
+      if (!this.#sendBudget.take(plain.byteLength)) return this.#close(CloseCode.RATE_LIMITED, 'too much to send')
+      const send = this.#outbound.then(async () => {
+        if (this.closed) return
+        const frame = await session.seal(plain)
+        if (!this.closed && this.transport.send(frame) === false) this.#close(CloseCode.RATE_LIMITED, 'too much to send')
+      }).catch(error => this.#fail(error)).finally(() => this.#sendBudget.release(plain.byteLength))
+      this.#outbound = send
+      await send
+    } catch (error) { this.#fail(error) }
   }
 
-  async #refuse(code: number, reason: string): Promise<void> {
+  async #refuse(code: number, reason: string, why?: PhoneRefusalReason, name: string | null = null): Promise<void> {
     this.deps.onFailure?.(reason)
-    await this.#send({ t: 'error', code, message: reason })
+    if (why) this.deps.onRefused?.({ reason: why, name })
+    const toPhone: RefusalReason | undefined = why === 'not-paired' || why === 'removed' ? why : why === 'code-used' || why === 'code-expired' || why === 'code-unknown' ? 'code-rejected' : undefined
+    await this.#send({ t: 'error', code, message: reason, ...(toPhone ? { reason: toPhone } : {}) })
     this.#close(code, reason)
   }
 

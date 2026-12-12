@@ -24,10 +24,12 @@ const words = (value: string): string => {
 export type RunViewTab = 'timeline' | 'flow'
 
 /** Read-only story. Selection belongs to the caller for the later inspector. */
-export const RunView = ({ home, model, execution, stepsInput, attemptsRead, faceTints, timelineDetail, selectedRow, selectedRows, onSelect, faces, seatNames, doing, pending = false, problem, onRetry, flow, view, onRunAgain, onWrap, onBoard, onReviewCheck, onDetails, unified = false, introduction, recordRequest }: {
+export const RunView = ({ home, model, execution, stepsInput, attemptsRead, faceTints, timelineDetail, selectedRow, selectedRows, onSelect, faces, seatNames, doing, pending = false, problem, onRetry, flow, view, onRunAgain, onWrap, onBoard, onReviewCheck, onDetails, unified = false, lead, introduction, recordRequest }: {
   /** A Team reads its recorded path and recent events together. Other Run surfaces retain their view choice. */
   unified?: boolean
   recordRequest?: number
+  /** What must be answered before the Run is read — a stopped seat's question — first, above the Flow. */
+  lead?: ReactNode
   introduction?: ReactNode
   home?: string | null
   stepsInput?: RunTimelineInput
@@ -107,7 +109,7 @@ export const RunView = ({ home, model, execution, stepsInput, attemptsRead, face
   const endActions = (primary = false) => header.end ? <>
     {header.end.kind === 'complete' && onWrap && <Button size="sm" variant={primary ? "default" : "outline"} onClick={onWrap}>Wrap</Button>}
     {header.interruptedCheck !== null && onReviewCheck ? <Button size="sm" variant={primary ? "default" : "outline"} onClick={onReviewCheck}>Review and run again…</Button>
-      : header.end.kind !== 'complete' && onRunAgain ? <Button size="sm" variant={primary ? "default" : "outline"} onClick={onRunAgain}>Run again…</Button> : null}
+      : onRunAgain ? <Button size="sm" variant={primary && header.end.kind !== 'complete' ? "default" : "outline"} onClick={onRunAgain}>Run again…</Button> : null}
     {header.end.kind === 'unrouted' && onBoard && <Button size="sm" variant="outline" onClick={onBoard}>Board</Button>}
   </> : null
   const needActions = header.end ? endActions(true) : waiting ? <Button onClick={() => onSelect(waiting.id)}>Answer…</Button>
@@ -206,6 +208,7 @@ export const RunView = ({ home, model, execution, stepsInput, attemptsRead, face
     <div className="flex min-h-0 min-w-0 flex-1">
     <div data-slot="run-scroll" className="min-h-0 min-w-0 flex-1 overflow-y-auto">
       <PaneColumn inset="reading">
+        {lead}
         {unified && flow && <Section title="Flow" level="heading">{flow}</Section>}
         {introduction}
         {needsYou && (!introduction || Boolean(header.end)) && <div data-slot="run-need" className={styles.need}>

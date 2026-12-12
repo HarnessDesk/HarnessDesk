@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 
 import { itemId, sessionId, type AgentEvent } from '@harnessdesk/protocol'
 import { AcpRuntime } from '../src/index.js'
-import { projectToolItem } from '../src/tool-items.js'
+import { permissionEditPaths, projectToolItem } from '../src/tool-items.js'
 
 const FAKE = fileURLToPath(new URL('./fixtures/tool-items-acp.mjs', import.meta.url))
 const cwd = '/tmp/acp-edit-1670/workspace'
@@ -18,6 +18,16 @@ const finish = (extra: Record<string, unknown> = {}) => ({
   sessionUpdate: 'tool_call_update', toolCallId: 'edit', status: 'completed', ...extra,
 })
 const diff = (path = 'app.js') => ({ type: 'diff', path, oldText: 'return a - b\n', newText: 'return a + b\n' })
+
+test('permission targets follow file-change evidence across tool kinds and file operations', () => {
+  const call = { id: itemId('item'), type: 'toolCall', tool: 'edit', source: { kind: 'builtin' }, status: 'inProgress', args: {} } as const
+  const prior = projectToolItem(call, { toolCallId: 'item', kind: 'edit', content: [diff('old.js')] }, undefined, cwd)
+  const done = projectToolItem({ ...call, status: 'completed' }, { toolCallId: 'item' }, prior, cwd)
+  assert.deepEqual(permissionEditPaths({ toolCallId: 'item', kind: 'delete' }, prior, cwd), [join(cwd, 'old.js')])
+  assert.deepEqual(permissionEditPaths({ toolCallId: 'item', kind: 'execute', content: [diff('new.js')] }, undefined, cwd), [join(cwd, 'new.js')])
+  assert.deepEqual(permissionEditPaths({ toolCallId: 'item', kind: 'move', locations: [{ path: 'old.js' }, { path: 'new.js' }] }, undefined, cwd), [join(cwd, 'old.js'), join(cwd, 'new.js')])
+  assert.deepEqual(permissionEditPaths({ toolCallId: 'item', kind: 'read', locations: [{ path: 'read.js' }] }, done, cwd), [])
+})
 
 test('input patches keep header-shaped hunk content but omit subsequent file headers', () => {
   const patch = '--- a/one\n+++ b/one\n@@ -1,2 +1,2 @@\n--- old text\n+++ new text\n keep\n--- a/two\n+++ b/two\n@@ -1 +1 @@\n-before\n+after\n'
@@ -53,6 +63,9 @@ async function run(t: TestContext, updates: readonly unknown[], replay = false) 
     ? await runtime.resumeSession(sessionId('tool-items'), { cwd })
     : await runtime.createSession({ cwd })
   if (!replay) {
+    runtime.subscribe(event => {
+      if (event.type === 'approval/requested') void session.respondToApproval(event.approval.id, { type: 'option', optionId: 'yes' })
+    })
     const closed = new Promise<void>(resolve => runtime.subscribe(event => {
       if (event.type === 'turn/completed') resolve()
     }))
@@ -62,6 +75,30 @@ async function run(t: TestContext, updates: readonly unknown[], replay = false) 
   const snapshot = await runtime.readSession(session.id)
   return { items: snapshot.turns.flatMap(turn => turn.items).filter(item => item.type !== 'userMessage'), events }
 }
+
+test('sparse file permissions name only the matching pending move or delete proposal', async t => {
+  const { events, items } = await run(t, [
+    start({ toolCallId: 'move', kind: 'move', locations: [{ path: 'original.js' }, { path: 'renamed.js' }] }),
+    start({ toolCallId: 'delete', kind: 'delete', rawInput: { description: 'remove a file' } }),
+    { sessionUpdate: 'tool_call_update', toolCallId: 'delete', rawInput: { file_path: 'retired.js' } },
+    start({ toolCallId: 'read', kind: 'read', locations: [{ path: 'reference.js' }] }),
+    { permissionRequest: { toolCallId: 'move', kind: 'move' } },
+    { permissionRequest: { toolCallId: 'delete' } },
+    { permissionRequest: { toolCallId: 'move', kind: 'other', locations: [{ path: 'corrected.js' }] } },
+    { permissionRequest: { toolCallId: 'delete', rawInput: { file_path: 'corrected.js' } } },
+    { permissionRequest: { toolCallId: 'read' } },
+    { permissionRequest: { toolCallId: 'unknown', kind: 'delete', title: 'Delete example.js', rawInput: { description: 'example.js' } } },
+    finish({ toolCallId: 'delete' }),
+    { permissionRequest: { toolCallId: 'delete', kind: 'delete' } },
+  ])
+  const files = events.flatMap(event => event.type === 'approval/requested' && event.approval.type === 'permission'
+    ? [event.approval.facts?.map(fact => fact.value) ?? []] : [])
+  assert.deepEqual(files, [
+    [join(cwd, 'original.js'), join(cwd, 'renamed.js')], [join(cwd, 'retired.js')],
+    [join(cwd, 'corrected.js')], [join(cwd, 'corrected.js')], [], [], [],
+  ])
+  assert.equal(items.find(item => item.id === 'move')?.type, 'toolCall')
+})
 
 for (const replay of [false, true]) {
   test(`an ACP edit keeps its diff through a text-only completion (${replay ? 'replay' : 'live'})`, async t => {
@@ -284,6 +321,51 @@ for (const rawOutput of ['ok\n', [{ type: 'text', text: 'ok\n' }], { stdout: 'ou
     if (typeof rawOutput !== 'string' && !Array.isArray(rawOutput)) assert.equal(command.exitCode, 2)
   })
 }
+
+test('a successful background launch does not report that its process exited', async t => {
+  const { items } = await run(t, [
+    start({ kind: 'execute', title: 'Terminal', rawInput: { command: 'node serve.mjs' } }),
+    finish({ rawOutput: { isBackground: true, success: { pid: 12, exitCode: 0, stdout: 'Listening' } } }),
+  ])
+  const command = items[0]
+  assert.ok(command?.type === 'command')
+  assert.equal(command.startedInBackground, true)
+  assert.equal(command.exitCode, undefined)
+  assert.equal(command.output, 'Listening')
+})
+
+test('a refused background launch keeps the command failure', async t => {
+  const { items } = await run(t, [
+    start({ kind: 'execute', title: 'Terminal', rawInput: { command: 'node serve.mjs' } }),
+    finish({ status: 'failed', rawOutput: { isBackground: true, exitCode: 2, stderr: 'Could not start' } }),
+  ])
+  const command = items[0]
+  assert.ok(command?.type === 'command')
+  assert.equal(command.startedInBackground, undefined)
+  assert.equal(command.exitCode, 2)
+})
+
+test('flat background results distinguish a confirmed launch from errors and incomplete results', async t => {
+  const cases = [
+    [{ isBackground: true, stdout: 'Listening', exitCode: 0 }, [true, undefined]],
+    [{ isBackground: true, success: true, stdout: 'Listening', exitCode: 0 }, [true, undefined]],
+    [{ isBackground: true, success: true }, [true, undefined]],
+    [{ isBackground: true, exitCode: 0, error: 'spawn failed' }, [undefined, 0]],
+    [{ isBackground: true, success: true, exitCode: 0, error: 'spawn failed' }, [undefined, 0]],
+    [{ isBackground: true, success: true, exitCode: 7 }, [undefined, 7]],
+    [{ isBackground: true, success: false, exit_code: 0 }, [undefined, 0]],
+    [{ isBackground: true, success: null, exit_code: 0 }, [undefined, 0]],
+    [{ isBackground: true }, [undefined, undefined]],
+  ] as const
+  const { items } = await run(t, cases.flatMap(([rawOutput], index) => {
+    const toolCallId = String(index)
+    return [start({ toolCallId, kind: 'execute', title: 'Terminal', rawInput: { command: 'node serve.mjs' } }), finish({ toolCallId, rawOutput })]
+  }))
+  const commands = items.filter(item => item.type === 'command')
+  assert.deepEqual(commands.map(command => [command.startedInBackground, command.exitCode]), cases.map(([, expected]) => expected))
+  assert.equal(commands[0]?.output, 'Listening')
+  assert.equal(commands[1]?.output, 'Listening')
+})
 
 test('a partially streamed shell input gains the complete command', async t => {
   const { items, events } = await run(t, [

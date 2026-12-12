@@ -521,6 +521,12 @@ export class Flows implements TeamFlows {
     return this.#executions.retryCheck(run, card, approved)
   }
 
+  /** Sends a person review card whose branch moved after its approving review back for another agent review. */
+  reviewAgain(run: string, card: number): Promise<FlowExecution> {
+    if (!this.#executions) throw new Error(`There is no flow run ${run}.`)
+    return this.#executions.reviewAgain(run, card)
+  }
+
   /** Resends a question answer kept after its already-closed hand-back failed. */
   continueAnswer(run: string): Promise<FlowExecution> {
     if (!this.#executions) throw new Error(`There is no flow run ${run}.`)

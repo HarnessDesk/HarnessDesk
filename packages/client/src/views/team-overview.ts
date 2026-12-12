@@ -2,7 +2,8 @@
  * Portable Overview contract (also the contract for the later client selector):
  * SeatState = 'needs-you' | 'unread' | 'working' | 'idle'.
  * SeatRow = { seat, name, role, card: { id, title } | null, round, state, done,
- *             reason, doing, since, durationMs, cost: { unit: 'money' | 'turns', value, estimated } | null }.
+ *             reason, doing, since, durationMs, cost: { unit: 'money' | 'turns', value, estimated } | null,
+ *             moved?: true when a replacement took this seat's card }.
  * NeedsYouItem = { kind: 'card' | 'question' | 'approval', seat, card, summary, since,
  *                  approval?: the open request's id, on a question or an approval }.
  * RunStrip = { run, state: 'running' | 'settled' | 'stopped' | 'stalled', round,
@@ -59,6 +60,11 @@ export interface SeatRow {
   /** Fixed first-claim (or first turn) to last completed-turn duration; unknown stays null. */
   durationMs?: number | null
   cost: { unit: 'money' | 'turns'; value: number; estimated: boolean } | null
+  /**
+   * A replacement took this seat's card after it stopped (carry-on closes the
+   * old seat with `limit`): it is finished here, and its conversation stays readable.
+   */
+  moved?: true
 }
 
 export interface NeedsYouItem {
@@ -91,7 +97,7 @@ export interface RunStrip {
 
 /** One seat's already-held facts, grouped by its full runtime/session identity. */
 export interface TeamOverviewSeat {
-  readonly record: Pick<SeatRecord, 'id' | 'session' | 'role' | 'openedAt'>
+  readonly record: Pick<SeatRecord, 'id' | 'session' | 'role' | 'openedAt'> & { readonly closed?: SeatRecord['closed'] }
   readonly name: string
   readonly runtime: { readonly capabilities: Pick<RuntimeCapabilities, 'metered'> } | null
   readonly session: Session | null
@@ -99,6 +105,11 @@ export interface TeamOverviewSeat {
   readonly unreadSince: number | null
   /** A paused delivery queue needs the person in this Seat’s conversation. */
   readonly paused?: boolean
+  /**
+   * The seat stopped and the desk asks the person where its work goes next
+   * (an asked carry-on incident): why, in the words the window shows, and since when.
+   */
+  readonly stuck?: { readonly reason: string; readonly since: number } | null
   readonly approvals: readonly Approval[]
 }
 
@@ -248,7 +259,9 @@ export function teamOverview(input: TeamOverviewInput): { run: RunStrip | null; 
     const waiting = waits[0]
     const blocked = card?.state === 'blocked' && card.blockedBy === 'hand' && card.blockedReason?.trim() ? card : null
     const busy = session ? isBusy(session) : activity?.state === 'working'
-    const state: SeatState = waiting || blocked || seat.paused ? 'needs-you'
+    const moved = seat.record.closed?.why === 'limit'
+    const stuck = moved ? null : seat.stuck ?? null
+    const state: SeatState = moved ? 'idle' : waiting || blocked || seat.paused || stuck ? 'needs-you'
       : seat.unreadSince !== null ? 'unread'
         : busy || card?.state === 'claimed' ? 'working' : 'idle'
     const round = [...rounds].reverse().find((one) => card ? one.cards.includes(card.id) : one.seats.includes(seat.record.id))
@@ -260,7 +273,7 @@ export function teamOverview(input: TeamOverviewInput): { run: RunStrip | null; 
     }) : []
     const latest = session ? inFlightItem(session) : undefined
     const held = input.cards.filter(one => ownerOf(one)?.record.id === seat.record.id)
-    const done = state === 'idle' && held.length > 0 && held.every(one => one.state === 'done')
+    const done = moved || (state === 'idle' && held.length > 0 && held.every(one => one.state === 'done'))
     const turns = session?.turns.filter(one => typeof one.startedAt === 'number'
       ? one.startedAt >= seat.record.openedAt
       : typeof one.completedAt !== 'number' || one.completedAt >= seat.record.openedAt) ?? []
@@ -270,12 +283,12 @@ export function teamOverview(input: TeamOverviewInput): { run: RunStrip | null; 
       ? turns.reduce((sum, one) => sum + Math.max(0, one.completedAt! - one.startedAt!), 0) : null
 
     return {
-      done, durationMs,
+      done, durationMs, ...(moved ? { moved: true as const } : {}),
       seat: seat.record.id, name: seat.name, role: card?.role ?? round?.role ?? seat.record.role,
       card: card ? { id: card.id, title: card.title + (dependencies.length ? ` · after ${dependencies.map((id) => `#${id}`).join(', ')}` : '') } : null,
-      round: round?.n ?? null, state, reason: blocked?.blockedReason ?? waiting?.summary ?? (seat.paused ? 'Queued work is paused' : null),
+      round: round?.n ?? null, state, reason: blocked?.blockedReason ?? waiting?.summary ?? (seat.paused ? 'Queued work is paused' : stuck?.reason ?? null),
       doing: latest ? toolLine(latest, sentences) : activity?.doing?.kind === 'tool' ? doingSentence(activity.doing, sentences) : null,
-      since: state === 'needs-you' ? waiting?.since ?? blocked?.updatedAt ?? null
+      since: state === 'needs-you' ? waiting?.since ?? blocked?.updatedAt ?? stuck?.since ?? null
         : state === 'unread' ? seat.unreadSince
           : state === 'working' ? busy ? turn?.startedAt ?? activity?.since ?? card?.claim?.at ?? null : card?.claim?.at ?? null
             : card?.state === 'blocked' ? card.updatedAt : turn?.completedAt ?? seat.record.openedAt,

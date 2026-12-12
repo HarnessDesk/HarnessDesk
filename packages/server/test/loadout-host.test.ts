@@ -19,6 +19,29 @@ async function recorded(client: Client, id: string, count = 1): Promise<Readback
   throw new Error('loadout was not recorded')
 }
 
+test('MCP connection status survives host capture and a later connected observation appends', async t => {
+  let status = { id: 'notStarted', label: 'Not started yet', description: 'Starts when first used.' }
+  const runtime = Object.assign(new FakeRuntime(), { loadout: async () => ({
+    ...answer(), mcp: { reported: true, items: [{ name: 'optional-cached', group: null, origin: null,
+      path: null, tokens: null, count: 1, enabled: null, status,
+    }], more: 0 },
+  } as RuntimeLoadout) })
+  const harness = await start({}, undefined, runtime)
+  t.after(() => stop(harness))
+  const client = await Client.connect(harness.server)
+  t.after(() => client.close())
+  const session = await client.call('session/create', { runtime: 'fake', options: { cwd: '/home/jane/project' } }) as Session
+  const part = (await recorded(client, session.id)).epochs[0]!.mcp
+  assert.ok(part.reported)
+  assert.deepEqual((part.items[0] as { status?: unknown }).status, status)
+  status = { id: 'connected', label: 'Connected', description: '' }
+  await client.call('session/close', { runtime: 'fake', sessionId: session.id })
+  await client.call('session/resume', { runtime: 'fake', sessionId: session.id })
+  const changed = (await recorded(client, session.id, 2)).epochs[1]!.mcp
+  assert.ok(changed.reported)
+  assert.deepEqual((changed.items[0] as { status?: unknown }).status, status)
+})
+
 test('asked and answered: create records skills without inventing memory; equal resume dedupes, changed resume appends', async t => {
   let result = answer()
   const runtime = Object.assign(new FakeRuntime(), { loadout: async () => result })

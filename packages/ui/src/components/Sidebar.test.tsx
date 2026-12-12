@@ -89,10 +89,12 @@ const mount = (overrides: Partial<AppSnapshot> = {}, activeDestination: 'teams' 
     lead: { state: { revision: 0, settings: { name: 'dex' } }, subscribe: () => () => {} },
     subscribe: () => () => {},
     refreshWorkspaceGit: vi.fn(async () => {}),
+    hostTime: () => ({ lowerMs: Date.now(), upperMs: Date.now() }),
     getSnapshot: () => snapshot,
     loadHistory,
     searchHistory: vi.fn(async () => {}),
     newDraft,
+    newProjectDraft: newDraft,
     askCommit,
     setWindowMode,
     loadWorktrees: vi.fn(async () => {}),
@@ -156,7 +158,7 @@ describe('Sidebar readiness with active runtime (#382)', () => {
     act(() => container.querySelector<HTMLButtonElement>('button[title="More ways to start"]')!.click())
     const row = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((one) => one.textContent?.startsWith('New worktree…'))!
     expect(row.hasAttribute('disabled') || row.getAttribute('aria-disabled') === 'true' || row.hasAttribute('data-disabled')).toBe(true)
-    expect(row.textContent).toContain('Worktrees need a git repository.')
+    expect(row.textContent).toContain('Requires a Git repository.')
     expect(row.textContent).not.toContain('Its own checkout')
   })
 
@@ -218,11 +220,13 @@ describe('Sidebar readiness with active runtime (#382)', () => {
         return () => listeners.delete(listener)
       },
       refreshWorkspaceGit: vi.fn(async () => {}),
+    hostTime: () => ({ lowerMs: Date.now(), upperMs: Date.now() }),
     getSnapshot: () => snapshot,
       loadHistory: vi.fn(),
       searchHistory,
       setListPrefs: vi.fn(),
       newDraft,
+      newProjectDraft: newDraft,
     setWindowMode,
       loadWorktrees: vi.fn(async () => {}),
       loadAgents: vi.fn(async () => {}),
@@ -327,6 +331,27 @@ it('keeps the workbench-owned header, one content scroller, and footer as plain 
   expect(footer.childElementCount).toBeGreaterThan(0)
 })
 
+it('keeps one keyboard-accessible Back button as Settings navigation loads', async () => {
+  const onBack = vi.fn()
+  mount({}, null, {}, { section: 'general', onSection: () => {}, onBack })
+  const backButtons = () => container.querySelectorAll<HTMLButtonElement>('[data-left-settings] button[aria-label="Back"]')
+  expect(backButtons()).toHaveLength(1)
+  const back = backButtons()[0]!
+  expect(container.querySelector('[data-left-settings] button[aria-label="General"]')).toBeNull()
+  const navigationStatus = () => container.querySelector('[data-left-settings] [role="status"]')
+  expect(navigationStatus()?.textContent).toBe('Loading settings sections…')
+  back.focus()
+  act(() => back.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
+  expect(onBack).toHaveBeenCalledOnce()
+
+  await act(async () => { await vi.dynamicImportSettled() })
+  expect(container.querySelector('[data-left-settings] button[aria-label="General"]')).not.toBeNull()
+  expect(navigationStatus()).toBeNull()
+  expect(backButtons()).toHaveLength(1)
+  expect(backButtons()[0]).toBe(back)
+  expect(document.activeElement).toBe(back)
+})
+
 it('keeps the brand row between the top row and navigation in both column modes', () => {
   mount()
   const header = container.querySelector('[data-region="sidebar-header"]')!
@@ -346,8 +371,9 @@ it('keeps the brand row between the top row and navigation in both column modes'
   expect(settingsBrand.compareDocumentPosition(back) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 })
 
-it('leaves sidebar notice cards out of Settings navigation so the last group stays reachable', () => {
+it('leaves sidebar notice cards out of Settings navigation so the last group stays reachable', async () => {
   mount({ goalMigrationPending: true }, null, {}, { section: 'general', onSection: () => {}, onBack: () => {} })
+  await act(async () => { await vi.dynamicImportSettled() })
   expect(container.querySelector('[data-slot="notice-card"]')).toBeNull()
   expect(container.querySelector('[data-left-settings] button[aria-label="Browser"]')).not.toBeNull()
 })
@@ -385,7 +411,7 @@ describe('sidebar destinations', () => {
         { instanceId: 'one', identity: { id: 'one', name: 'One', source: { kind: 'builtin' } } },
         { instanceId: 'two', identity: { id: 'two', name: 'Two', source: { kind: 'builtin' } } },
       ],
-      usage: [{ runtime: CLAUDE, account: null, plan: null, lanes: [{ id: 'weekly', label: 'Weekly', usedPercent: 100, windowMinutes: 10080, resetsAt: null }], credits: null, spend: null, reached: null, source: { kind: 'runtime', label: 'API' }, fetchedAt: 1, staleAfterMs: 1, error: null }],
+      usage: [{ runtime: CLAUDE, account: null, plan: null, lanes: [{ id: 'weekly', label: 'Weekly', usedPercent: 100, windowMinutes: 10080, resetsAt: null }], credits: null, spend: null, reached: null, source: { kind: 'runtime', label: 'API' }, fetchedAt: Date.now(), staleAfterMs: 300_000, error: null }],
     } as unknown as Partial<AppSnapshot>)
     const group = container.querySelector('[aria-label="Main sections"]')!
     const rows = [...group.querySelectorAll<HTMLButtonElement>('[data-slot="sidebar-menu-button"]')]
@@ -410,7 +436,7 @@ describe('sidebar destinations', () => {
     mount()
     const dashboard = container.querySelector<HTMLButtonElement>('button[aria-label="Dashboard"]')!
     expect(dashboard.parentElement?.querySelector('[data-left-mark]')).toBeNull()
-    const report = (usedPercent: number, error: unknown = null) => ({ runtime: CLAUDE, account: null, plan: null, lanes: [{ id: 'weekly', label: 'Weekly', usedPercent, windowMinutes: 10080, resetsAt: null }], credits: null, spend: null, reached: null, source: { kind: 'runtime', label: 'API' }, fetchedAt: 1, staleAfterMs: 1, error })
+    const report = (usedPercent: number, error: unknown = null) => ({ runtime: CLAUDE, account: null, plan: null, lanes: [{ id: 'weekly', label: 'Weekly', usedPercent, windowMinutes: 10080, resetsAt: null }], credits: null, spend: null, reached: null, source: { kind: 'runtime', label: 'API' }, fetchedAt: Date.now(), staleAfterMs: 300_000, error })
     const badge = () => container.querySelector<HTMLButtonElement>('button[aria-label="Dashboard"]')!.parentElement?.querySelector('[data-left-mark]')?.textContent?.trim()
 
     // Low, or a read that failed for a reason signing in would not fix, is a note on the Dashboard, not a need.

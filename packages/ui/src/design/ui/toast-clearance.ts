@@ -1,4 +1,5 @@
-import { refreshComposerToastOffset } from './composer-toast-offset'
+import { modalToastLifted, refreshComposerToastOffset } from './composer-toast-offset'
+import { publishModalToastLift } from './modal-toast-lift'
 
 /**
  * A floating result must not take a page's pointer targets. Reserve the visible
@@ -19,6 +20,9 @@ let resize: ResizeObserver | undefined
 let mutation: MutationObserver | undefined
 
 const publish = (): void => {
+  // An open dialog holds the stack up over its footer; the page lane under
+  // the scrim keeps what it had rather than grow behind the dialog.
+  if (modalToastLifted()) return
   let clearance = 0
   for (const region of composerShowing() ? [] : regions) {
     for (const stack of region.querySelectorAll<HTMLElement>('[data-sonner-toaster][data-y-position="bottom"]')) {
@@ -56,7 +60,10 @@ export const registerToastRegion = (region: HTMLElement): (() => void) => {
     mutation = new MutationObserver(records => {
       const addedToast = records.some(record => Array.from(record.addedNodes).some(node =>
         node instanceof Element && (node.matches('[data-sonner-toast]') || node.querySelector('[data-sonner-toast]'))))
-      if (addedToast) refreshComposerToastOffset()
+      if (addedToast) {
+        refreshComposerToastOffset()
+        publishModalToastLift()
+      }
       observe()
       publish()
     })

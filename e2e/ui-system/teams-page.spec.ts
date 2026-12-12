@@ -57,7 +57,7 @@ for (const theme of ['light','dark'] as const) {
   const reason=board.locator('[data-team-row="team-0"] [data-slot="team-detail"]')
   await expect(reason.locator('[data-slot="issue-mark"]')).toHaveAccessibleName(/choose whether to keep the original payment method/)
   await expect(reason.locator('[data-slot="issue-mark"]')).toHaveAttribute('title', /choose whether to keep the original payment method/)
-  await expect(reason).not.toContainText('choose whether to keep the original payment method')
+  await expect(reason).toContainText('edit the checkout file before retrying the payment')
   await expect(reason).toHaveCSS('white-space','normal')
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
  })

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { runtimeId, type BoardEvidence, type Evidence, type EvidenceView, type FindingView, type FlowExecution, type FlowPolicy, type FlowPolicyRole, type FlowRoundState, type Intent } from '@harnessdesk/protocol'
 import { runTimeline, type RunTimelineInput } from '../../src/views/run-timeline.js'
+import { comparisonResults, encodeComparisonMerge } from '../../src/views/comparison-results.js'
 
 /**
  * The shipped shapes (`packages/server/flows/`), as a Run leaves them: what a round of several cards, a pick, a blind
@@ -53,6 +54,15 @@ const comparison = (over: { facts?: EvidenceView[]; judge?: Partial<Intent>; sta
 }
 
 describe('runTimeline · a round of several cards', () => {
+  it('freezes the observed comparison pick, with the completed person merge taking precedence', () => {
+    const { execution, cards, evidence } = comparison()
+    assert.deepEqual([...comparisonResults(execution, cards, evidence).notKept], [2])
+    assert.deepEqual([...comparisonResults(execution, cards).notKept], [])
+    const merged = cards.map(card => card.id === 6 ? { ...card, state: 'done' as const, outcome: 'merged',
+      handoff: encodeComparisonMerge({ version: 1, run: execution.id, card: 2, revision: REV.b, commit: REV.c, branch: 'main', at: 1 }) } : card)
+    assert.deepEqual([...comparisonResults(execution, merged, evidence).notKept], [1])
+  })
+
   it('says how many cards a round asked and how many are answered', () => {
     const rows = rowsOf(comparison())
     assert.partialDeepStrictEqual(find(rows, 'round-1'), { asked: 2, answered: 2 })

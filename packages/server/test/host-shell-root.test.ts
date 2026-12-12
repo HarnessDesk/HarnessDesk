@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url'
 
 import { AcpRuntime } from '@harnessdesk/adapter-acp'
 import { ExtensionKernel, type HarnessContext, type HarnessPlugin } from '@harnessdesk/cordis-host'
-import { gitPlugin } from '@harnessdesk/plugins'
+import { filesPlugin, gitPlugin } from '@harnessdesk/plugins'
 import { browserProfileStorageName, sessionBrowserProfile, sessionId, type AgentRuntime, type Session } from '@harnessdesk/protocol'
 
 import { bridgeCallerFor } from '../src/bootstrap.js'
@@ -364,15 +364,18 @@ test('an ACP resume listing cannot replace a Seat’s host-authorized shell chec
   }
   await d.host.unregister(acp.info.id)
   const stored = JSON.parse(await readFile(store, 'utf8'))
-  stored[String(id)].cwd = homedir()
+  stored[String(id)].cwd = d.other
   await writeFile(store, JSON.stringify(stored))
   const resumed = new AcpRuntime({ id: 'fake-acp', name: 'Fake ACP Agent', command: process.execPath,
     args: [fileURLToPath(new URL('../../../adapter-acp/test/fixtures/fake-acp-agent.mjs', import.meta.url))], env: { FAKE_ACP_STORE: store } })
   d.host.register(resumed)
   await resumed.start()
-  await d.host.call('session/resume', { runtime: acp.info.id, sessionId: id })
+  const listing = await resumed.listSessions()
+  assert.equal(listing.data.find(one => one.id === id)?.cwd, d.other, 'the ACP peer claims an unrelated checkout')
+  const reopened = await d.host.call('session/resume', { runtime: acp.info.id, sessionId: id })
+  assert.equal(reopened.settings?.cwd, d.lane.path, 'ACP loads in the verified managed worktree')
   const record = d.host.registry.get(acp.info.id, id)!
-  assert.equal(record.session.cwd, homedir(), 'the real ACP peer listing and replay substituted home')
+  assert.equal(record.session.cwd, d.lane.path, 'replay keeps the host-confirmed working directory')
   const caller = bridgeCallerFor(d.host, String(acp.info.id), String(id))
   assert.equal(caller.workspaceRoot, d.lane.path, 'the actual bootstrap getter retains host placement after ACP replay')
   const result = await invokeForBridge(d.kernel, new Map([['seat-token', caller]]), { namespace: d.tool.namespace, name: d.tool.name, args: {}, caller: 'seat-token' })
@@ -390,6 +393,39 @@ test('a replaced project root cannot widen the shell’s project fallback', asyn
   await rename(d.project, join(d.base, 'original-project'))
   await symlink(d.other, d.project)
   await assert.rejects(d.host.call('context/resolve', { id: d.where.id, workspaceRoot: d.other }), /project checkout changed/i)
+})
+
+test('a historical shell pathname cannot seat an agent in a different directory moved into its place', async t => {
+  const d = await rig(t)
+  const definition = join(d.base, 'agents', 'probe')
+  await mkdir(definition, { recursive: true })
+  await writeFile(join(definition, 'AGENT.md'), '---\nname: Probe\npermission: read\nprefer: [fake]\n---\nInspect the selected checkout.\n')
+  const current = join(d.base, 'current')
+  await mkdir(current)
+  await d.host.call('workspace/open', { path: current })
+  await d.dispose()
+  const file = join(d.stateDir, 'state.json')
+  const state = JSON.parse(await readFile(file, 'utf8'))
+  const historical = state.workspaces.find((entry: { path: string }) => entry.path === d.project)
+  delete historical.folderIdentity
+  await writeFile(file, JSON.stringify(state))
+  await rename(d.project, join(d.base, 'retained'))
+  await rename(d.other, d.project)
+  const host = new Host({ logger: silent, state: new StateStore(file), builtinAgents: join(d.base, 'agents'), libraryHome: join(d.base, 'library') })
+  host.register(new FakeRuntime())
+  t.after(() => host.dispose())
+  await host.start()
+  const seat = () => host.call('agent/seat', { id: 'probe', cwd: d.project, project: d.project })
+  await assert.rejects(seat(), /open.*first|open.*again|outside every/i)
+  await host.call('workspace/open', { path: d.project })
+  assert.ok((await seat()).id)
+})
+
+test('a shell grant keeps its physical directory identity when the checkout paths match a replacement', async t => {
+  const d = await rig(t)
+  await rename(d.project, join(d.base, 'retained'))
+  await rename(d.other, d.project)
+  await assert.rejects(d.host.call('context/resolve', { id: d.where.id }), /project checkout changed/i)
 })
 
 for (const kind of ['home', 'other repository', 'symlink into another repository', 'unopened linked checkout'] as const) {
@@ -822,6 +858,42 @@ test('browser admission reuses path checks and immediately invalidates on lane w
   assert.equal(host.browserProfileAllowed(profile), false, 'revocation invalidates a warm cache immediately')
 })
 
+
+// A phone (or any surface) can start a conversation in the project's main checkout while the desk has a linked
+// worktree open. The main checkout is admitted as the project's fallback, which ran the call in the open worktree:
+// the files tool then read `hello` from a different checkout and reported a failure for a file the agent had just made.
+test('an ordinary conversation in the main checkout reads its own files while a linked worktree is open', async t => {
+  const d = await rig(t)
+  await d.kernel.load(filesPlugin)
+  await new Promise((resolve) => setTimeout(resolve, 60))
+  const read = d.kernel.list('tool').find((entry) => entry.name === 'read_file')!
+  await writeFile(join(d.project, 'hello'), 'hi\n')
+  await d.host.call('workspace/open', { path: d.lane.path })
+  const scope = d.conversation(d.project, 'main-checkout')
+  assert.deepEqual(await d.kernel.invokeTool(read.id, { path: 'hello' }, scope), { ok: true, content: [{ type: 'text', text: 'hi\n' }] })
+  assert.deepEqual(await d.kernel.invokeTool(d.tool.id, {}, scope), { ok: true, content: [{ type: 'text', text: d.project }] })
+  // A conversation in the open worktree still runs there, and one in a foreign folder still falls back as before.
+  const lane = d.conversation(d.lane.path, 'lane')
+  assert.equal((await d.kernel.invokeTool(read.id, { path: 'hello' }, lane)).ok, false)
+})
+
+test('a main-checkout conversation reads its own files when the project is reached through a symlink', async t => {
+  const d = await rig(t)
+  await d.kernel.load(filesPlugin)
+  await new Promise((resolve) => setTimeout(resolve, 60))
+  const read = d.kernel.list('tool').find((entry) => entry.name === 'read_file')!
+  await writeFile(join(d.project, 'hello'), 'hi\n')
+  // The same folders under another spelling, as /tmp is for /private/tmp.
+  const alias = join(d.base, '..', `${d.base.split('/').pop()}-alias`)
+  await symlink(d.base, alias)
+  t.after(() => rm(alias, { force: true }))
+  const aliased = (path: string) => join(alias, path.slice(d.base.length))
+  await d.host.call('workspace/open', { path: aliased(d.project) })
+  await d.host.call('workspace/open', { path: aliased(d.lane.path) })
+  const scope = d.conversation(aliased(d.project), 'aliased-main-checkout')
+  assert.deepEqual(await d.kernel.invokeTool(read.id, { path: 'hello' }, scope), { ok: true, content: [{ type: 'text', text: 'hi\n' }] })
+  assert.equal(realpathSync((await d.kernel.invokeTool(d.tool.id, {}, scope) as unknown as { content: { text: string }[] }).content[0]!.text), d.project)
+})
 
 test('forge reads the same admitted fallback checkout as plugin shell', async t => {
   const d = await rig(t)

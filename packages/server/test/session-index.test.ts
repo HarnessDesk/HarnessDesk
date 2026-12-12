@@ -183,6 +183,21 @@ test('renames survive imported pages and ordinary metadata refreshes without cha
   })
 })
 
+test('an unmeasured bound folder cannot inherit availability from its original alias', () => {
+  const index = new SessionIndex(':memory:'), alias = '/demo/chosen', folder = { path: '/demo/first', identity: 'first' }
+  const session = row('bound', 1, alias)
+  try {
+    index.captureFolder(runtime, session.id, alias, folder)
+    index.upsert(session)
+    for (const exists of [true, false]) {
+      index.putRepo(alias, { repo: null, exists, checkedAt: 1 })
+      assert.equal(index.get(runtime, session.id)?.folderGone, undefined)
+    }
+    index.putRepo(folder.path, { repo: null, exists: true, folder, checkedAt: 2 })
+    assert.equal(index.get(runtime, session.id)?.folderGone, false)
+  } finally { index.close() }
+})
+
 test('repository answers persist, enrich rows and notify only eligible rows', async () => {
   const home = await mkdtemp(join(tmpdir(), 'hd-session-index-'))
   const file = join(home, 'sessions.sqlite')
@@ -211,7 +226,7 @@ test('repository answers persist, enrich rows and notify only eligible rows', as
   } finally { reopened.close() }
   const db = new DatabaseSync(file)
   try {
-    assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 9)
+    assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 15)
     assert.equal(db.prepare('SELECT repo_root FROM sessions WHERE id = ?').get('one')?.repo_root, '/demo')
   } finally { db.close() }
 })
@@ -492,6 +507,24 @@ test('opening and completing a session publish unread facts without changing act
   } finally { index.close() }
 })
 
+test('a turn that ran here is kept beside the row, moves forward only, and skips removed rows', () => {
+  const index = new SessionIndex(':memory:')
+  try {
+    index.upsert(row('one', 10))
+    assert.equal(index.lastRanAt(runtime, idOf('one')), undefined)
+    index.ranUntil(runtime, idOf('one'), 50)
+    assert.equal(index.lastRanAt(runtime, idOf('one')), 50)
+    assert.equal(index.get(runtime, idOf('one'))?.updatedAt, 10, 'the runtime\'s own time is left alone')
+    index.ranUntil(runtime, idOf('one'), 30)
+    assert.equal(index.lastRanAt(runtime, idOf('one')), 50, 'an earlier time never moves it back')
+    index.ranUntil(runtime, idOf('missing'), 70)
+    assert.equal(index.lastRanAt(runtime, idOf('missing')), undefined)
+    index.remove(runtime, idOf('one'))
+    index.ranUntil(runtime, idOf('one'), 90)
+    assert.equal(index.lastRanAt(runtime, idOf('one')), 50)
+  } finally { index.close() }
+})
+
 test('pin migration accepts the window\'s NUL-separated legacy keys as well as runtime:id', () => {
   const index = new SessionIndex(':memory:')
   try {
@@ -611,4 +644,20 @@ test('cold stopped counts use only the latest retained status of own touched cha
     assert.equal(index.coldStoppedSince(101, []), 0)
     assert.equal(index.coldStoppedSince(0, []), 3, 'an older stop is included only in a wider window')
   } finally { db.close(); index.close() }
+})
+
+
+test('history filters include a removed managed worktree and a direct recorded root before a cache refresh', async () => {
+  const file = join(tempDir('hd-history-folders-'), 'history.sqlite')
+  const index = new SessionIndex(file)
+  try {
+    const direct = row('direct'), tree = row('tree', 5, '/work/widgets/.worktrees/pr/package')
+    index.upsert(direct, { origin: 'imported' }); index.upsert(tree, { origin: 'imported' })
+    index.rememberWorktree({ runtime, id: tree.id, state: 'removed', root: '/work/widgets', path: '/work/widgets/.worktrees/pr', branch: 'feature/pr' })
+    const persistent = new DatabaseSync(file)
+    try { persistent.prepare('UPDATE sessions SET repo_root=? WHERE runtime=? AND id=?').run('/recorded', runtime, direct.id) }
+    finally { persistent.close() }
+    assert.deepEqual(index.history({ repoRoot: '/work/widgets' }).data.map(entry => entry.id), [tree.id])
+    assert.deepEqual(index.history({ repoRoot: '/recorded' }).data.map(entry => entry.id), [direct.id])
+  } finally { index.close() }
 })

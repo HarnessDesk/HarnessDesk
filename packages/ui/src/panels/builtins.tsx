@@ -8,6 +8,7 @@ import { AgentsView, TrajectoryView } from '../components/Details'
 import { FilePane } from '../components/FilePane'
 import { GitPane } from '../components/GitPane'
 import { PreviewPane } from '../components/PreviewPane'
+import { SimulatorPane } from '../components/SimulatorPane'
 import { TeamBoardPane } from '../components/TeamBoardPane'
 import { TeamRoomPane } from '../components/TeamRoomPane'
 import { TerminalSurface, terminalName } from '../components/TerminalPane'
@@ -19,6 +20,7 @@ import {
   GlobeIcon,
   HistoryIcon,
   ImageIcon,
+  MobileIcon,
   PlanIcon,
   RepositoryIcon,
   PluginIcon,
@@ -263,6 +265,18 @@ registerView({
   defaultMount: 'right',
   component: BrowserPane,
   bare: true,
+})
+
+registerView({
+  kind: 'simulator',
+  label: 'Simulator',
+  icon: MobileIcon,
+  hint: 'Watch the latest iOS Simulator capture in this conversation.',
+  menu: true,
+  command: 'simulator',
+  mounts: ['right'],
+  defaultMount: 'right',
+  component: SimulatorPane,
 })
 
 registerView({

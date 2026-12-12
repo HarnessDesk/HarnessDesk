@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, safeStorage, screen, session, shell, Tray, webContents } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, Notification, safeStorage, screen, session, shell, Tray, webContents } from 'electron'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { readdir, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
@@ -13,6 +13,7 @@ import { createInlineBrowserEngine } from './browser-engine.mjs'
 import { downloadOutcome, remember, uniqueName } from './downloads.mjs'
 import { respondToCrash } from './crash-policy.mjs'
 import { attachQuitSignals } from './quit-signals.mjs'
+import { attachQuitConfirmation } from './quit-confirm.mjs'
 import { attachAppUpdates, attachAppUpdateBridge } from './app-updates.mjs'
 import { repairMissingInterface } from './installation-repair.mjs'
 import { attachAppProtocol, loadMainWindow } from './main-window.mjs'
@@ -25,10 +26,13 @@ import { menuBarItemDecision, readMenuBarPreference, writeMenuBarPreference } fr
 import { trayMenuTemplate } from './tray-menu.mjs'
 import { systemDeskName } from './desk-name.mjs'
 import { leadEnabled } from './lead-feature.mjs'
+import { syntheticScreen } from './synthetic-screen.mjs'
 import { leadRuntimes } from './lead-runtime.mjs'
+import { createComputerControl } from './computer-control.mjs'
 
 import { readWindowState, writeWindowState } from './window-state.mjs'
 import { isAppNavigation } from './navigation.mjs'
+import { helpLinks } from './help-links.mjs'
 
 /**
  * The macOS shell.
@@ -94,8 +98,8 @@ const assetsDir = join(here, 'assets')
 // renderer bundles for a 44px tile. The mark's colourways come from the brand
 // folder, the whales from theirs (`packages/ui/src/lib/avatars.ts`).
 const avatarRoots = app.isPackaged
-  ? { marks: join(process.resourcesPath, 'faces', '384'), whales: join(process.resourcesPath, 'avatars', '384') }
-  : { marks: resolve(here, '../../../assets/brand/faces/384'), whales: resolve(here, '../../../assets/avatars/384') }
+  ? { marks: join(process.resourcesPath, 'faces', '384'), portraits: join(process.resourcesPath, 'avatars', '384') }
+  : { marks: resolve(here, '../../../assets/brand/faces/384'), portraits: resolve(here, '../../../assets/avatars/384') }
 const setDockIcon = createDockIconSetter({
   platform: process.platform,
   app,
@@ -111,6 +115,10 @@ let tray = null
 let running = null
 let clientDoor = null
 let host = null
+const computerIndicator = createComputerControl({ BrowserWindow, globalShortcut, screen,
+  stop: conversationId => { void host?.stopComputerUse(conversationId) },
+})
+app.once('will-quit', () => computerIndicator.dispose())
 let logger = null
 let extensions = null
 /** The app menu's update item — `app-updates.mjs` decides what it says. */
@@ -129,11 +137,13 @@ const primaryInstance = attachAppProtocol({ app, currentWindow: () => mainWindow
 // Draft text only: the renderer puts it in a new chat's composer, unsent.
 ipcMain.handle('harnessdesk:prompt-link-take', event => promptLinks.take(event.sender))
 
-const pickDirectory = async () => {
+/** The native folder dialog. Asked for nothing, it is the one that opens a project; the options re-word it for another choice. */
+const pickDirectory = async ({ start, title = 'Choose a project folder', buttonLabel = 'Open' } = {}) => {
   const result = await dialog.showOpenDialog(mainWindow ?? undefined, {
-    title: 'Choose a project folder',
+    ...(start ? { defaultPath: start } : {}),
+    title,
     properties: ['openDirectory', 'createDirectory'],
-    buttonLabel: 'Open',
+    buttonLabel,
   })
   return result.canceled ? null : (result.filePaths[0] ?? null)
 }
@@ -548,9 +558,13 @@ const buildMenu = () => {
         { role: 'reload' },
         { role: 'toggleDevTools' },
         { type: 'separator' },
-        { role: 'resetZoom' },
-        { role: 'zoomIn' },
-        { role: 'zoomOut' },
+        /* Zoom is Settings › Appearance › Text size, so it is remembered and
+           the setting and the keys agree. Electron's zoomIn role answers only
+           to ⌘+ (Shift held), so ⌘= did nothing; both are bound here. */
+        { label: 'Actual Size', accelerator: 'Cmd+0', click: () => zoomShortcut('zoom-reset', 0) },
+        { label: 'Zoom In', accelerator: 'Cmd+=', click: () => zoomShortcut('zoom-in', 0.5) },
+        { label: 'Zoom In', accelerator: 'Cmd+Plus', visible: false, acceleratorWorksWhenHidden: true, click: () => zoomShortcut('zoom-in', 0.5) },
+        { label: 'Zoom Out', accelerator: 'Cmd+-', click: () => zoomShortcut('zoom-out', -0.5) },
         { type: 'separator' },
         { role: 'togglefullscreen' },
       ],
@@ -559,6 +573,20 @@ const buildMenu = () => {
     {
       role: 'help',
       submenu: [
+        {
+          label: 'Documentation',
+          click: () => void shell.openExternal(helpLinks({ version: app.getVersion(), packaged: app.isPackaged }).documentation),
+        },
+        { label: 'Keyboard Shortcuts', click: () => void showMainWindow().then(() => sendShortcut('shortcuts')) },
+        {
+          label: "What's New",
+          click: () => void shell.openExternal(helpLinks({ version: app.getVersion(), packaged: app.isPackaged }).whatsNew),
+        },
+        {
+          label: 'Report an Issue…',
+          click: () => void shell.openExternal(helpLinks({ version: app.getVersion(), packaged: app.isPackaged }).reportIssue),
+        },
+        { type: 'separator' },
         {
           label: 'Open Diagnostics Folder',
           click: () => void shell.openPath(join(stateDir, 'logs')),
@@ -575,6 +603,20 @@ const buildMenu = () => {
  */
 const sendShortcut = (name) => {
   mainWindow?.webContents.send('harnessdesk:shortcut', name)
+}
+
+/**
+ * A zoom key. A page in the browser pane that has focus zooms itself, by the
+ * step Electron's own zoom roles take; anywhere else it is the app's Text
+ * size, which the renderer remembers.
+ */
+const zoomShortcut = (name, guestStep) => {
+  const focused = webContents.getFocusedWebContents()
+  if (focused && focused.getType() === 'webview') {
+    focused.setZoomLevel(guestStep === 0 ? 0 : focused.getZoomLevel() + guestStep)
+    return
+  }
+  sendShortcut(name)
 }
 
 /**
@@ -729,6 +771,13 @@ const start = async () => {
     version: app.getVersion(),
     browserEngine,
     ...(app.isPackaged ? { iosHelperPath: join(process.resourcesPath, 'native/ios/hd-ios-control') } : {}),
+    ...(app.isPackaged ? { macHelperPath: join(process.resourcesPath, 'native/mac/hd-mac-control') } : {}),
+    // The phone screen's drawn test desk, for a build run out of a checkout; the packaged app never takes it.
+    syntheticScreen: syntheticScreen({ packaged: app.isPackaged, env: process.env }),
+    // Control is granted once every display shows the indicator.
+    onComputerControl: control => computerIndicator.show(control),
+    // The indicator takes no clicks: a phone using an app may click what is under it, and under nothing else of ours.
+    computerIndicatorWindows: () => computerIndicator.windowNumbers(),
     // The host pins the service origin and sign-in path before calling this.
     // Cloud sign-in always leaves the embedded pane for the system browser.
     accountOpenExternal: url => shell.openExternal(url),
@@ -980,15 +1029,28 @@ if (primaryInstance) app.whenReady().then(start).catch((error) => {
 })
 
 app.on('activate', () => {
-  if (BrowserWindow.getAllWindows().length === 0 && running) void showMainWindow()
+  if ((!mainWindow || mainWindow.isDestroyed()) && running) void showMainWindow()
 })
 
 // macOS convention: the app stays running with no windows. Quitting is explicit.
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') app.quit()
+  // The windows are gone, so there is nothing to ask in front of.
+  if (process.platform !== 'darwin') { quitConfirmation.skip(); app.quit() }
+})
+
+// Quitting stops every agent turn in flight, so a quit over running work asks
+// first. Registered ahead of the disposal below, which stands down while the
+// question is open (its `asking()` is also what the signal listener reads)
+// and runs when the answer is Quit.
+const quitConfirmation = attachQuitConfirmation(app, {
+  working: () => host?.workingConversations() ?? 0,
+  env: process.env,
+  ask: showMessage,
+  installing: () => appUpdates?.installing() === true,
 })
 
 app.on('before-quit', async (event) => {
+  if (event.defaultPrevented) return
   repairStopping = true
   if (!running && !host) return
   event.preventDefault()
@@ -1019,4 +1081,4 @@ app.on('before-quit', async (event) => {
 })
 
 // SIGTERM must run the same disposal as the menu: ACP agents own separate groups.
-attachQuitSignals(app)
+attachQuitSignals(app, process, { onSignal: () => quitConfirmation.signalled(), held: () => quitConfirmation.asking() })

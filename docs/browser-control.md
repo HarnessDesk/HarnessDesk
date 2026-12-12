@@ -481,6 +481,73 @@ given, and the only symptom was an agent saying it could not open a browser;
 then it refused honestly; now it delivers. DSH's story ends the same way by a
 different door: every agent in the table reaches the plugin tools.
 
+### One browser: the agents' own are turned off
+
+Two agents bring a browser of their own. With two browsers in reach, the
+model has to guess which one the person meant, and each vendor's prompt tells
+it to prefer the vendor's. So in a HarnessDesk conversation the vendors' own
+browser and computer-use surfaces are off, and HarnessDesk's browser says
+what it is for.
+
+**Codex.** The Codex app bundles four plugins in the `openai-bundled`
+marketplace: `browser`, `chrome`, `computer-use` and `unified-computer-use`.
+A person who has the app has them enabled in their own `config.toml`. Under
+HarnessDesk they cannot work: their browser commands need a signed reply from
+the app that launched Codex, and `codex app-server` has none. Their
+instructions still point the model at them.
+
+Every thread HarnessDesk starts, resumes or forks passes four `config`
+overrides, one per plugin:
+
+```text
+plugins.<id>.enabled = false
+```
+
+The ids are `browser@openai-bundled`, `chrome@openai-bundled`,
+`computer-use@openai-bundled` and `unified-computer-use@openai-bundled`.
+
+They last as long as the thread. Nothing is written to `config.toml`, and a
+thread the Codex app opens itself still has the plugins. They go in after a
+profile's and a route's overrides, so neither can turn them back on
+(`packages/adapter-codex/src/vendor-surfaces.ts`).
+
+`script/probe/vendor-plugins-off.mjs` proves this against a real Codex,
+with no turn and no model call. It builds a throwaway home that enables the
+four plugins and asks each thread for its own tool servers. Without the
+overrides, a thread loads the `cua_repl` server; with them, nothing from the
+four loads. The thread beside it keeps its plugins. `thread/resume` and
+`thread/fork` behave the same, and `config.toml` is unchanged at the end.
+9/9 checks passed on 0.172.0 and on 0.160.0. A home without the plugins
+takes the overrides too, as far back as 0.145.0, the oldest Codex
+HarnessDesk supports. The probe reads tool servers, not the prompt, so a
+plugin's own prompt text is not read directly.
+
+**Claude Code.** Claude in Chrome and computer use. Every Claude Code the
+bridge starts gets `CLAUDE_CODE_ENABLE_CFC=0` and
+`CLAUDE_CODE_DISABLE_CFC_PROMPT=1`, both in its environment and in the
+settings env Claude applies last. The first keeps Chrome from connecting,
+even when a person turned it on by default. The second drops Chrome's
+prompt section and skill; Claude Code keeps it for hosts that bring their own
+browser. Every session also refuses `mcp__claude-in-chrome__*` and
+`mcp__computer-use__*` through `disallowedTools`, which holds in every
+permission mode (`packages/claude-acp/src/bridge.ts`). Both names were
+checked in the Claude Code 2.1.332 bundle the bridge runs. A caller that
+passes its own `--settings` file keeps Claude's normal precedence, so an env
+that file sets wins over the two switches; HarnessDesk never passes one, and
+the refusal by name still holds.
+
+**What the browser says about itself.** A plugin manifest may carry a
+`toolsDescription`: what its tools are for, said to the agent once. The
+browser's reads: "This conversation's browser. Use these tools for any task
+that opens, reads, tests or operates a web page, including localhost." Codex
+gets it as the namespace description. An agent on the MCP bridge gets it in
+the server's instructions, after the standing instruction. A plugin without
+one keeps the old fallback.
+
+Not turned off: an MCP server a person configured for their agent themselves,
+such as a Playwright server. It is theirs, and HarnessDesk does not shadow an
+agent's own setup.
+
 ## How this was built, and what each step measured
 
 Parity here is measured, not claimed, so the sittings are recorded rather than

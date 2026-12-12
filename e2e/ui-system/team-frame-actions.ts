@@ -62,6 +62,20 @@ export const teamDetails = async (frame: Locator): Promise<Locator> => {
   return body
 }
 
+/**
+ * The Team Run card's head is where the Run's state is said; no row in the
+ * facts beneath repeats it. Its value reads Running, Needs you, Done, Stopped
+ * or No Run.
+ */
+export const teamRunState = (body: Locator): Locator => body.locator('section[aria-label="Run"]').first()
+  .getByRole('button', { name: 'Run', exact: true }).locator('[data-slot="tool-section-value"]')
+
+/** Assert the Run card says `state` in its head and that no State row says it again. */
+export const expectTeamRunState = async (body: Locator, state: string): Promise<void> => {
+  await expect(teamRunState(body)).toHaveText(state)
+  await expect(body.locator('[aria-label="Team Run facts"] dt').filter({ hasText: /^State$/ })).toHaveCount(0)
+}
+
 export const teamSeats = async (frame: Locator): Promise<Locator> => {
   const body = await teamDetails(frame)
   const seats = body.locator('[data-slot="tool-section"]').filter({ has: frame.page().getByText('Seats', { exact: true }) })

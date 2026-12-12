@@ -49,6 +49,8 @@ const gotoPreview = async (page: Page) => {
   await page.setViewportSize({ width: 1440, height: 1000 })
   await page.goto('/preview.html')
   await page.waitForSelector('[data-frame-id="sidebar-column"] [data-left-column] [data-left-row] [data-slot="sidebar-menu-button"]')
+  await page.locator('[data-frame-id="settings-sheet"]').getByRole('navigation', { name: 'Settings navigation' })
+    .locator('[aria-current="page"]').waitFor()
   await page.evaluate(async () => { await document.fonts.ready })
 }
 
@@ -153,10 +155,13 @@ const namesViolations = (page: Page) =>
       const role = el.hasAttribute('data-slot') && el.getAttribute('data-slot') === 'page-title'
         ? 'page'
         : (el.getAttribute('data-role') ?? '')
-      const basePair = (pairs as Record<string, { size: number; weight: number }>)[role]
-      const wanted = el.matches('[data-slot="list-row-title"][data-role="subject"]') && el.closest('[data-hd-table]')?.getAttribute('data-hd-table') === 'compact'
-        ? { size: 13, weight: 400 }
-        : basePair
+      let wanted = (pairs as Record<string, { size: number; weight: number }>)[role]
+      if (el.matches('[data-slot="list-row-title"][data-role="subject"]') && el.closest('[data-hd-table]')?.getAttribute('data-hd-table') === 'compact') {
+        wanted = { size: 13, weight: 400 }
+      }
+      if (el.matches('[data-frame-region="rail"] [data-group-surface="tool"] [data-role="row"]')) {
+        wanted = { size: 13, weight: 500 }
+      }
       if (!wanted) continue
       if (!visible(el)) continue
       checked.add(el)
@@ -175,6 +180,9 @@ const namesViolations = (page: Page) =>
     }
     for (const el of document.querySelectorAll('h1, h2, h3, h4, [data-slot$="-title"]')) {
       if (checked.has(el) || el.closest('[data-slot="text"]') || el.closest('[data-preview-caption]')) continue
+      // A rendered document's own headings are its content, sized by the prose
+      // ladder in Markdown.module.css, not names the interface draws.
+      if (el.closest('[data-slot="markdown"]')) continue
       // A heading whose whole name is drawn by a Text inside it (SectionHead's
       // band heading keeps its h2 and draws `section` inside) is measured
       // through that Text's own role above, not by the box around it.

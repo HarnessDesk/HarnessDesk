@@ -42,12 +42,13 @@ const flowScene = async (page: Page, name: string): Promise<void> => {
 
 const runFact = (details: Locator, label: string): Locator => details.locator('[aria-label="Team Run facts"] [data-slot="summary-item"]')
   .filter({ has: details.page().locator('dt', { hasText: new RegExp(`^${label}$`) }) })
-/** A path has one accessible full value and two painted truncation pieces.
- * Check both representations; their combined textContent repeats the value. */
+/** A Run target is not a path: it is said whole, uncut, and wraps; the row's
+ * title says it whole too. Only a folder path is named by its last part. */
 const expectAt = async (frame: Locator, expected: string): Promise<void> => {
-  const value = runFact(await teamDetails(frame), 'At').locator('[data-slot="middle-truncate"]')
-  await expect(value.locator(':scope > .sr-only')).toHaveText(expected)
-  expect((await value.locator('[data-part]').allTextContents()).join('').replace(/\u00a0/g, ' ')).toBe(expected)
+  const row = runFact(await teamDetails(frame), 'At')
+  await expect(row.locator('[data-slot="summary-value"]')).toHaveText(expected)
+  await expect(row).toHaveAttribute('title', expected)
+  await expect(row.locator('[data-slot="middle-truncate"]')).toHaveCount(0)
 }
 
 test('a front-door start pins its revision in Details, names a diff or working tree by its label alone, and a person’s own stop shows as its live line', async ({ page }) => {
@@ -100,7 +101,7 @@ test('a Goal a trigger opened names its source in Details, with no Intake data f
   const origin = runFact(await teamDetails(frame), 'Trigger')
   await expect(origin).toBeVisible()
   await expect(origin).toContainText('Pull request #12')
-  await expect(origin).toContainText(/started this Goal/i)
+  await expect(origin.getByTitle(/started this Goal/i)).toBeVisible()
   await expect(origin.getByRole('button', { name: 'Open', exact: true })).toBeVisible()
   // The title never repeats the trigger's own id or source facts.
   await expect(frame.locator('[data-slot="top-bar"]')).not.toContainText('from trigger')

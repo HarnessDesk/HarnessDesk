@@ -47,6 +47,7 @@ const agent = (id: string, name: string): AgentEntry => ({
 const plans: readonly SeatPlan[] = [
   {
     id: 'reviewer',
+    identity: { path: '/app/agents/reviewer/AGENT.md', origin: 'builtin', digest: 'd' },
     from: 'prefer',
     winner: 0,
     blocked: null,
@@ -62,6 +63,7 @@ const plans: readonly SeatPlan[] = [
   },
   {
     id: 'judge',
+    identity: { path: '/app/agents/judge/AGENT.md', origin: 'builtin', digest: 'd' },
     from: 'prefer',
     winner: null,
     blocked: null,
@@ -121,7 +123,7 @@ it('lists project Agents with their seat result and seats the selected Agent dur
   expect(document.querySelector('[data-slot="choice-list"]')).not.toBeNull()
 
   await press('Seat Agent')
-  expect(store.seatGoal).toHaveBeenCalledWith({ goal: 'goal-1', agent: 'reviewer' })
+  expect(store.seatGoal).toHaveBeenCalledWith({ goal: 'goal-1', agent: 'reviewer', expected: plans[0]!.identity })
   expect(onClose).toHaveBeenCalled()
 })
 
@@ -160,12 +162,15 @@ it('shows a refused Agent as selectable with its reason and partial fade', async
 
 it('keeps the dialog open and shows the host refusal', async () => {
   const store = rig()
-  ;(store.seatGoal as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('That Agent became unavailable.'))
+  vi.mocked(store.seatGoal).mockRejectedValueOnce(new Error('That Agent became unavailable.'))
   const onClose = await render(store)
 
   await press('Seat Agent')
   expect(onClose).not.toHaveBeenCalled()
   expect(document.body.textContent).toContain('became unavailable')
+  expect(document.querySelector('[role="radio"][aria-checked="true"]')?.textContent).toContain('Reviewer')
+  await press('Seat Agent')
+  expect(onClose).toHaveBeenCalledOnce()
 })
 
 it('offers a refused candidate and lets the host decide when seating is pressed', async () => {
@@ -177,7 +182,7 @@ it('offers a refused candidate and lets the host decide when seating is pressed'
   await act(async () => judge?.click())
   expect(judge?.getAttribute('aria-checked')).toBe('true')
   await press('Seat Agent')
-  expect(store.seatGoal).toHaveBeenCalledWith({ goal: 'goal-1', agent: 'judge' })
+  expect(store.seatGoal).toHaveBeenCalledWith({ goal: 'goal-1', agent: 'judge', expected: plans[1]!.identity })
   expect(onClose).toHaveBeenCalled()
 })
 
@@ -215,4 +220,121 @@ it('stops seating when the Team wraps while an Agent is chosen', async () => {
   await act(async () => seat().click())
   expect(store.seatGoal).not.toHaveBeenCalled()
   expect(onClose).not.toHaveBeenCalled()
+})
+
+it('seats the displayed Team member by its identity and omits another definition’s plan', async () => {
+  const store = rig()
+  const otherPlan = { ...plans[0]!, identity: { ...plans[0]!.identity!, digest: 'replacement' } }
+  vi.mocked(store.plansIn).mockResolvedValue([otherPlan])
+  await render(store)
+  expect(document.body.textContent).not.toContain('Primary seat')
+  expect(document.body.textContent).toContain('Seat unconfirmed')
+  await press('Seat Agent')
+  expect(store.seatGoal).toHaveBeenCalledWith({ goal: 'goal-1', agent: 'reviewer', expected: plans[0]!.identity })
+})
+
+it('refreshes the open picker after a refusal and requires a new selection for a changed definition', async () => {
+  const store = rig()
+  const onClose = await render(store)
+  const replacement = { ...agent('reviewer', 'Revised reviewer'), digest: 'new' }
+  vi.mocked(store.agentsIn).mockResolvedValue([replacement])
+  vi.mocked(store.seatGoal).mockRejectedValueOnce(new Error('The selected Agent definition changed.'))
+  await press('Seat Agent')
+  expect(document.body.textContent).toContain('Revised reviewer')
+  const button = [...document.querySelectorAll('button')].find(one => one.textContent === 'Seat Agent')!
+  expect(button.disabled).toBe(true)
+  expect(document.querySelector('[role="radio"][aria-checked="true"]')).toBeNull()
+  await press('Revised reviewer')
+  expect(button.disabled).toBe(false)
+  await press('Seat Agent')
+  expect(store.seatGoal).toHaveBeenLastCalledWith({ goal: 'goal-1', agent: replacement.id,
+    expected: { path: replacement.path, origin: replacement.origin, digest: replacement.digest } })
+  expect(onClose).toHaveBeenCalledOnce()
+})
+
+it('lets a person retry a failed roster read in the same picker after a refused seat', async () => {
+  const store = rig()
+  const onClose = await render(store)
+  vi.mocked(store.seatGoal).mockRejectedValueOnce(new Error('Seat unavailable.'))
+  vi.mocked(store.agentsIn).mockRejectedValueOnce(new Error('The project folder is unavailable.'))
+  await press('Seat Agent')
+  expect(document.body.textContent).toContain('The project folder is unavailable.')
+  await press('Refresh Agents')
+  expect(document.body.textContent).not.toContain('The project folder is unavailable.')
+  expect(document.querySelector('[role="radio"][aria-checked="true"]')?.textContent).toContain('Reviewer')
+  await press('Seat Agent')
+  expect(onClose).toHaveBeenCalledOnce()
+})
+
+it('keeps the selected Agent fixed while the host is seating it', async () => {
+  const store = rig()
+  let refuse!: (error: Error) => void
+  vi.mocked(store.seatGoal).mockImplementationOnce(() => new Promise((_, reject) => { refuse = reject }))
+  await render(store)
+  await press('Seat Agent')
+  const rows = [...document.querySelectorAll<HTMLButtonElement>('[role="radio"]')]
+  const judge = rows.find(row => row.textContent?.includes('Judge'))!
+  expect(judge.disabled || judge.getAttribute('aria-disabled') === 'true').toBe(true)
+  await act(async () => judge.click())
+  expect(judge.getAttribute('aria-checked')).toBe('false')
+  await act(async () => refuse(new Error('The seat could not open.')))
+  const current = document.querySelector('[role="radio"][aria-checked="true"]')
+  expect(current?.textContent).toContain('Reviewer')
+})
+
+const checkedAgentName = () => document.querySelector('[role="radio"][aria-checked="true"] [data-slot="choice-title"]')?.textContent ?? null
+
+it('keeps the submitted default checked when a different Agent’s plan arrives, including a retry', async () => {
+  const store = rig()
+  const judgePlan = { ...plans[0]!, id: 'judge', identity: plans[1]!.identity }
+  let finishPlans!: (value: readonly SeatPlan[]) => void
+  vi.mocked(store.plansIn).mockImplementationOnce(() => new Promise(resolve => { finishPlans = resolve })).mockResolvedValue([judgePlan])
+  let refuse!: (error: Error) => void
+  vi.mocked(store.seatGoal).mockImplementationOnce(() => new Promise((_, reject) => { refuse = reject }))
+  const onClose = await render(store)
+  expect(checkedAgentName()).toBe('Reviewer')
+  await press('Seat Agent')
+  const submitted = { goal: 'goal-1', agent: 'reviewer', expected: plans[0]!.identity }
+  expect(store.seatGoal).toHaveBeenCalledExactlyOnceWith(submitted)
+
+  await act(async () => finishPlans([judgePlan]))
+  const judge = [...document.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(row => row.textContent?.includes('Judge'))!
+  expect(judge.textContent).toContain('Primary seat')
+  expect(judge.disabled || judge.getAttribute('aria-disabled') === 'true').toBe(true)
+  expect(checkedAgentName()).toBe('Reviewer')
+  expect(onClose).not.toHaveBeenCalled()
+
+  await act(async () => refuse(new Error('The seat is busy.')))
+  expect(store.agentsIn).toHaveBeenCalledTimes(2)
+  expect(checkedAgentName()).toBe('Reviewer')
+  await press('Seat Agent')
+  expect(vi.mocked(store.seatGoal).mock.calls).toEqual([[submitted], [submitted]])
+  expect(onClose).toHaveBeenCalledOnce()
+})
+
+it('shows the submitted definition through a roster change and requires reselection when it is refused', async () => {
+  const store = rig()
+  let refuse!: (error: Error) => void
+  vi.mocked(store.seatGoal).mockImplementationOnce(() => new Promise((_, reject) => { refuse = reject }))
+  const onClose = await render(store)
+  await press('Seat Agent')
+  expect(store.seatGoal).toHaveBeenCalledExactlyOnceWith({ goal: 'goal-1', agent: 'reviewer', expected: plans[0]!.identity })
+
+  const refreshed = rig()
+  const replacement = { ...agent('reviewer', 'Revised reviewer'), digest: 'revised' }
+  vi.mocked(refreshed.agentsIn).mockResolvedValue([replacement, agent('judge', 'Judge')])
+  await render(refreshed, onClose)
+  expect(refreshed.agentsIn).toHaveBeenCalledWith('/repo')
+  expect(checkedAgentName()).toBe('Reviewer')
+  await act(async () => refuse(new Error('That definition changed.')))
+  expect(checkedAgentName()).toBeNull()
+  expect(onClose).not.toHaveBeenCalled()
+  await press('Seat Agent')
+  expect(refreshed.seatGoal).not.toHaveBeenCalled()
+
+  await press('Revised reviewer')
+  await press('Seat Agent')
+  expect(refreshed.seatGoal).toHaveBeenCalledExactlyOnceWith({ goal: 'goal-1', agent: replacement.id,
+    expected: { path: replacement.path, origin: replacement.origin, digest: replacement.digest } })
+  expect(onClose).toHaveBeenCalledOnce()
 })

@@ -6,6 +6,7 @@ import { useRuntime, useSnapshot, useStore } from '../state/context'
 import type { NoticeMessage } from '../design'
 import { useShell } from '../panels/views'
 import { isSilenced, type NoticeIdentity } from '../lib/notice-policy'
+import { hasWorkedHere } from '../lib/first-run'
 
 /**
  * The first-run pointer to the Library.
@@ -26,6 +27,10 @@ import { isSilenced, type NoticeIdentity } from '../lib/notice-policy'
  * one question. It is a `once` notice now, which is the lifetime that
  * answers a question for good and puts the way back on the Notifications
  * page rather than in a `localStorage` key nobody can see.
+ *
+ * It waits until a runtime has been set up and used here (`hasWorkedHere`):
+ * a pointer to more setup is not what a person who has not sent a first
+ * message needs first.
  *
  * What it found goes under the title rather than inside it, and by *kind*,
  * never by the detector's own label — those labels carry full absolute paths
@@ -113,7 +118,9 @@ export const useImportOffer = (): { readonly message: NoticeMessage; readonly di
   const shell = useShell()
   const snapshot = useSnapshot()
   const runtime = useRuntime()
-  const answered = !snapshot.preferencesLoaded || isSilenced(snapshot.noticePolicy, OFFER)
+  // Not before a runtime has been used here: a newcomer's first card asked them to import skills before they had sent
+  // anything (#2333). It is not answered, only not yet asked.
+  const answered = !snapshot.preferencesLoaded || isSilenced(snapshot.noticePolicy, OFFER) || !hasWorkedHere(snapshot)
   const cacheKey = `${runtime.id}:${snapshot.workspace?.path ?? ''}`
 
   useEffect(() => {

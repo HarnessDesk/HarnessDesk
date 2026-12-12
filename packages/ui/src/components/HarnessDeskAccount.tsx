@@ -10,21 +10,18 @@ import { MobileIcon } from './Icons'
 export const useHarnessDeskAccountAction = () => {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [errorCode, setErrorCode] = useState<string | null>(null)
   const run = async (action: () => Promise<void>): Promise<boolean> => {
     if (busy) return false
     setBusy(true)
     setError(null)
-    setErrorCode(null)
     try { await action(); return true }
     catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure))
-      setErrorCode(typeof failure === 'object' && failure !== null && 'code' in failure && typeof failure.code === 'string' ? failure.code : null)
       return false
     }
     finally { setBusy(false) }
   }
-  return { busy, error, errorCode, run }
+  return { busy, error, run }
 }
 
 const signInLocation = (verifyUrl: string): string => {
@@ -50,15 +47,15 @@ export const HarnessDeskSignInPending = () => {
 
 export const HarnessDeskSignOut = ({ onClose }: { onClose: () => void }) => {
   const store = useStore()
-  const { busy, error, errorCode, run } = useHarnessDeskAccountAction()
-  const signOut = (localOnly?: boolean) => void run(() => localOnly ? store.signOutOfHarnessDesk(true) : store.signOutOfHarnessDesk()).then(done => { if (done) onClose() })
-  const localOnlyAvailable = errorCode === 'accountCloudUnreachable'
+  const { harnessDeskAccount: status } = useSnapshot()
+  const { busy, error, run } = useHarnessDeskAccountAction()
+  // Sign-out always finishes here; when the account cannot be reached, the desk stays listed on it.
+  const unreachable = !!status?.error
   return <ConfirmDialog title="Sign out of HarnessDesk?" confirmLabel="Sign out" cancelLabel="Keep signed in" tone="destructive"
-    busy={busy} onCancel={onClose} onConfirm={() => signOut()}
-    alternative={localOnlyAvailable ? { label: 'Sign out on this desk only', onClick: () => signOut(true) } : undefined}>
+    busy={busy} onCancel={onClose} onConfirm={() => void run(() => store.signOutOfHarnessDesk()).then(done => { if (done) onClose() })}>
     This desk will no longer be reachable through your HarnessDesk account. Your agent accounts stay signed in.
+    {unreachable && <Note>Your account is unavailable right now. If HarnessDesk can’t reach it, this desk still signs out and stays listed on your account until you remove it from another device.</Note>}
     {error && <ActionError>{error}</ActionError>}
-    {localOnlyAvailable && <Note>Signing out on this desk only removes its local sign-in. This desk stays linked to your account until you unlink it from another device.</Note>}
   </ConfirmDialog>
 }
 
@@ -98,14 +95,18 @@ export const HarnessDeskAccountSection = () => {
   if (editing !== null && editing !== owner) setEditing(null)
   const signedIn = status?.status === 'signedIn'
   const account = status?.account
+  // An account with no name is shown by its address, once: the address is the title, not the title and its line too,
+  // and Display name says no name is set rather than repeating the address as one.
+  const shown = shownDeskName(account, hide)
+  const unnamed = !shown || (!!account?.email && shown === account.email)
   return <>
-    <Rows><Row kind="record" face={<PersonFace pictureDataUrl={signedIn ? account?.pictureDataUrl : null} />} title={signedIn ? shownDeskName(account, hide) || 'HarnessDesk account' : 'Sign in to HarnessDesk'}
-      desc={signedIn ? (hide ? undefined : account?.email) : 'Open this desk from your phone.'} control={signedIn
+    <Rows><Row kind="record" face={<PersonFace pictureDataUrl={signedIn ? account?.pictureDataUrl : null} />} title={signedIn ? shown || 'HarnessDesk account' : 'Sign in to HarnessDesk'}
+      desc={signedIn ? (hide || shown === account?.email ? undefined : account?.email) : 'Open this desk from your phone.'} control={signedIn
         ? <Button variant="outline" onClick={() => setSignOut(true)}>Sign out…</Button>
         : <Button disabled={busy || status?.status === 'pending'} onClick={() => void run(() => store.signInToHarnessDesk())}>Sign in…</Button>} /></Rows>
     {sidebarCollapsed && <HarnessDeskSignInPending />}
     {(error || (status?.status !== 'pending' && status?.error)) && <ActionError>{error || status?.error}</ActionError>}
-    {signedIn && <Rows><Row title="Display name" control={<><RowValue>{shownDeskName(account, hide)}</RowValue><Button variant="outline" onClick={() => setEditing(owner)}>Edit</Button></>} /></Rows>}
+    {signedIn && <Rows><Row title="Display name" control={<><RowValue>{unnamed ? 'Not set' : shown}</RowValue><Button variant="outline" onClick={() => setEditing(owner)}>Edit</Button></>} /></Rows>}
     <Section title="Mobile"><Rows><Row mark={<MobileIcon size={16} />} title="Connect your phone" control={<Button variant="outline"
       onClick={() => store.openDestination({ kind: 'settings', route: { kind: 'section', section: 'phone', focus: null } })}>Mobile settings</Button>} /></Rows></Section>
     {signedIn && <><SectionHead level="label" name="HarnessDesk account" />

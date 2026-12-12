@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { readFile, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 
-import { INDEPENDENT } from '../src/flow-execution.js'
+import type { FlowPreview } from '@harnessdesk/protocol'
 import {
   board, claimed, comparison, cwdOf, desk, E2E, execution, git, person, review, scopeOf, settled, shipped, start, TASK, UNKNOWN, whenChanged, write,
 } from './fixtures/flow-host-evidence.js'
@@ -86,22 +86,24 @@ test('a judge granted edit is judged on the competitor it picked, never on its o
  * Independence is read from what each runtime's adapter reports about the
  * vendor behind it. A runtime that cannot rule out an override reports
  * none, and one that says nothing is unknown too — even one whose id names
- * a vendor. Either way the judge is refused a seat, never assumed
- * independent.
+ * a vendor. Either way the judge is never assumed independent: the start
+ * asks the person once and starts nothing until they answer (#2316), and
+ * the run records the answer, so the judge is seated when its step comes.
  */
 for (const second of UNKNOWN) {
-  test(`a judge on a runtime ${second.why} is never taken for independent`, E2E, async (t) => {
+  test(`a judge on a runtime ${second.why} is never taken for independent unless the person says so at start`, E2E, async (t) => {
     const d = await desk(t, second)
     const source = (await comparison(d, 1)).replace('    grant: read\n    independentOf: []', '    grant: read\n    independentOf: [competitor]')
-    const run = await start(d, source, TASK)
+    const asked = await d.host.call('flow/preview', { root: d.root, source, vars: TASK, independent: [] }) as FlowPreview
+    assert.equal(asked.token, null, 'nothing starts without an answer')
+    assert.deepEqual(asked.problems.flatMap((problem) => problem.confirm ? [problem.confirm] : []), [{ kind: 'independent', role: 'judge' }])
+
+    const run = await start(d, source, TASK, ['judge'])
+    assert.deepEqual(run.independent, ['judge'], 'the run records the answer')
     const [competitor] = await claimed(d, run.goal, 'competitor', 1)
     await write(d, competitor!, 'attempt 1')
-    const stalled = await whenChanged(d, async () => {
-      const now = await execution(d, run.id)
-      return now.state === 'stalled' ? now : null
-    }, 'the run to stall at the judge')
-    assert.equal(stalled.reason, INDEPENDENT)
-    assert.equal((await board(d, run.goal)).find((one) => one.role === 'judge')?.state, 'open', 'no Seat took the judge’s card')
+    const [judge] = await claimed(d, run.goal, 'judge', 1)
+    assert.ok(judge, 'the judge the person confirmed is seated')
   })
 }
 

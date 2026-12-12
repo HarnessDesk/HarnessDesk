@@ -122,3 +122,18 @@ export const taskTooltip = (task: BackgroundTask): string =>
   ]
     .filter((line): line is string => Boolean(line))
     .join('\n')
+
+/**
+ * What a "1 failed" summary is about, for its hover: each task that failed or
+ * was stopped, by name, with how it ended where the runtime said. A count
+ * alone sent a person hunting for the task it meant (blind test round 26).
+ */
+export const attentionTitle = (tasks: readonly BackgroundTask[]): string =>
+  tasks
+    .filter((task) => task.state === 'failed' || task.state === 'stopped')
+    .map((task) => {
+      const how = task.state === 'stopped' ? 'stopped'
+        : typeof task.exitCode === 'number' ? `failed, exit ${task.exitCode}` : 'failed'
+      return `${task.label} — ${how}`
+    })
+    .join('\n')

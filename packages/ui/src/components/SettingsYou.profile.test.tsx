@@ -44,7 +44,7 @@ it.each(['future-icon', { kind: 'image', src: 'a.png' }])('retains unknown app a
  expect(value()).toBe('wizard'); expect(group.hasAttribute('aria-describedby')).toBe(false)
 })
 it('does not choose with Right/Down at the last tile or Left/Up at the first', () => {
- const { setAppIcon } = mount('beach')
+ const { setAppIcon } = mount('raincloud')
  expect(press(selected(), 'ArrowRight')).toBe(true); expect(press(selected(), 'ArrowDown')).toBe(true)
  expect(setAppIcon).not.toHaveBeenCalled()
 })

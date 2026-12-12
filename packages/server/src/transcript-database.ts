@@ -18,6 +18,10 @@ const textOf = (item: AgentItem): string => item.type === 'assistantMessage' ? i
   : item.type === 'userMessage' ? Array.isArray(item.content) ? typedUserText(item.content) : '' : toolOutput(item)
 interface TurnRow { turn_id: string; seq: number; payload: string; insight: string | null; fingerprint: string }
 interface ItemRow { seq: number; item_id: string; position: number; kind: string; payload: string }
+// Sort row references after the read. SQLite's temporary ORDER BY tree would
+// copy the entire payload of every tool result just to compare two integers.
+const itemOrder = (a: Pick<ItemRow, 'position' | 'seq'>, b: Pick<ItemRow, 'position' | 'seq'>): number =>
+  a.position - b.position || a.seq - b.seq
 type Facts = Omit<Stored, 'turns' | 'insight'> & { insightOrder?: readonly string[]; orphanInsight?: readonly TurnInsightContext[] }
 
 /** Private semantic identity of the durable body and facts; savedAt is bookkeeping. */
@@ -73,14 +77,14 @@ export class TranscriptDatabase {
     const parsed = readTranscriptFacts(String(row.payload))
     if (!parsed) return null
     const rows = this.db.prepare('SELECT * FROM turns WHERE runtime=? AND id=? ORDER BY seq').all(runtime, id) as unknown as TurnRow[]
-    const itemRows = this.db.prepare(`SELECT turn_id,payload FROM items WHERE runtime=? AND id=?${messagesOnly ? " AND kind='userMessage'" : ''} ORDER BY position,seq`)
-      .all(runtime, id) as unknown as { turn_id: string; payload: string }[]
+    const itemRows = this.db.prepare(`SELECT turn_id,position,seq,payload FROM items WHERE runtime=? AND id=?${messagesOnly ? " AND kind='userMessage'" : ''}`)
+      .all(runtime, id) as unknown as { turn_id: string; position: number; seq: number; payload: string }[]
     // Keep all SQL reads outside this boundary: only this conversation's
     // decoding can be ignored when a later live record is available.
     return decodeBody(() => {
       const { insightOrder, orphanInsight, ...facts } = parsed
       const itemsByTurn = new Map<string, AgentItem[]>()
-      for (const row of itemRows) {
+      for (const row of itemRows.sort(itemOrder)) {
         const items = itemsByTurn.get(row.turn_id) ?? []
         items.push(JSON.parse(row.payload) as AgentItem)
         itemsByTurn.set(row.turn_id, items)
@@ -126,6 +130,8 @@ export class TranscriptDatabase {
 
   /** Whether the latest turn kept for a conversation was interrupted, read without decoding the body. */
   lastTurnInterrupted(runtime: string, id: string): boolean {
+    // A turn cut by quitting (failed, code interrupted) is not a stop: nobody stopped the work, and the Lead's work
+    // ledger would otherwise count the quit as a stop and drop an answer the person gave before it.
     const row = this.db.prepare("SELECT json_extract(payload,'$.turn.status') AS status FROM turns WHERE runtime=? AND id=? ORDER BY seq DESC LIMIT 1").get(runtime, id)
     return row?.status === 'interrupted'
   }
@@ -210,8 +216,9 @@ export class TranscriptDatabase {
         const fingerprint = createHash('sha256').update(JSON.stringify([seq, turn, context ?? null])).digest('hex')
         next.set(String(turn.id), fingerprint)
         const { items, ...metadata } = turn
-        const existing = this.db.prepare('SELECT seq,item_id,position,kind,payload FROM items WHERE runtime=? AND id=? AND turn_id=? ORDER BY position,seq')
+        const existing = this.db.prepare('SELECT seq,item_id,position,kind,payload FROM items WHERE runtime=? AND id=? AND turn_id=?')
           .all(runtime, id, turn.id) as unknown as ItemRow[]
+        existing.sort(itemOrder)
         // A fingerprint describes the live turn, not the retained rows' integrity.
         // Matching the live JSON validates every payload and its claimed identity
         // under the write lock, without decoding large tool or reasoning objects.
@@ -252,11 +259,12 @@ export class TranscriptDatabase {
     this.#fingerprints.set(key, next)
   }
 
-  forget(runtime: RuntimeId, id: SessionId, options: { deleteIndex?: boolean; removedBefore?: number } = {}): void {
-    transaction(this.db, () => {
+  /** Drops the body, unless a timed sweep finds it no longer removed early enough; says whether it dropped (#2292). */
+  forget(runtime: RuntimeId, id: SessionId, options: { deleteIndex?: boolean; removedBefore?: number } = {}): boolean {
+    const dropped = transaction(this.db, () => {
       if (options.removedBefore !== undefined) {
         const at = this.db.prepare('SELECT removed_at FROM sessions WHERE runtime=? AND id=?').get(runtime, id)?.removed_at
-        if (at == null || Number(at) > options.removedBefore) return
+        if (at == null || Number(at) > options.removedBefore) return false
       }
       dropSessionBody(this.db, runtime, id)
       if (options.deleteIndex) {
@@ -264,8 +272,10 @@ export class TranscriptDatabase {
         this.db.prepare('INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT DO NOTHING').run(`deleted:${JSON.stringify([runtime, id])}`, '1')
         for (const prefix of ['pending', 'removed-origin']) this.db.prepare('DELETE FROM meta WHERE key=?').run(`${prefix}:${JSON.stringify([runtime, id])}`)
       }
+      return true
     })
-    this.#fingerprints.delete(JSON.stringify([runtime, id]))
+    if (dropped) this.#fingerprints.delete(JSON.stringify([runtime, id]))
+    return dropped
   }
 
   /** Sizing reads counters, never payloads. Full and live bodies are retained. */

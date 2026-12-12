@@ -9,6 +9,18 @@ import { SEAT_PREFERENCE_LIMIT, type MachineSeating } from '@harnessdesk/protoco
 import { MachineSeatingFile, parseSeating } from '../src/agent-seating-file.js'
 import { tempDir } from './scratch.js'
 
+test('a reviewed seat order checks the project in its write queue before publishing the replacement', async () => {
+  const path = join(tempDir('hd-seating-'), 'seating.json')
+  const file = new MachineSeatingFile(path)
+  await file.set('reader', [{ runtime: 'first' }])
+  const before = await readFile(path, 'utf8')
+  await assert.rejects(file.set('reader', [{ runtime: 'second' }], {
+    beforeWrite: async () => { throw new Error('The selected folder changed.') },
+  }), /selected folder changed/)
+  assert.equal(await readFile(path, 'utf8'), before)
+  assert.deepEqual((await file.read()).entries[0]?.seats, [{ runtime: 'first' }])
+})
+
 /**
  * This machine's seats. An entry that does not read is reported by its Agent,
  * never dropped — dropped, the Agent would be seated on the list the person
@@ -72,7 +84,7 @@ test('no file is no entries and nothing wrong', async () => {
 test('expected text hash compares inside the queued write', async () => {
   const path = join(tempDir('hd-seating-'), 'seating.json')
   const file = new MachineSeatingFile(path)
-  const fingerprint = await file.fingerprint()
+  const { fingerprint } = await file.readForReview()
   await file.set('first', [{ runtime: 'codex' }])
   await assert.rejects(
     () => file.set('second', [{ runtime: 'cursor' }], { expectedTextHash: fingerprint }),
@@ -81,13 +93,40 @@ test('expected text hash compares inside the queued write', async () => {
   assert.deepEqual((await file.read()).entries.map((entry) => entry.id), ['first'])
 })
 
+test('a manual edit made during the reviewed order’s last project check stays on disk', async () => {
+  const file = new MachineSeatingFile(join(tempDir('hd-seating-'), 'seating.json'))
+  await file.set('reader', [{ runtime: 'first' }, { runtime: 'second' }])
+  const { fingerprint: expectedTextHash } = await file.readForReview()
+  const manual = '{\n  "reader": ["first", "second"],\n  "helper": ["third"]\n}\n'
+  await assert.rejects(file.set('reader', [{ runtime: 'second' }, { runtime: 'first' }], {
+    expectedTextHash, beforeWrite: () => writeFile(file.path, manual),
+  }), /Seats changed/)
+  assert.equal(await readFile(file.path, 'utf8'), manual)
+  assert.deepEqual((await file.read()).entries.map(one => one.id), ['reader', 'helper'])
+})
+
+for (const change of ['created', 'removed'] as const) {
+  test(`a settings file ${change} during a reviewed write stays ${change}`, async () => {
+    const file = new MachineSeatingFile(join(tempDir('hd-seating-review-'), 'seating.json'))
+    if (change === 'removed') await file.set('reader', [{ runtime: 'first' }])
+    const { fingerprint } = await file.readForReview()
+    const manual = '{"helper":["third"]}'
+    await assert.rejects(file.set('reader', [{ runtime: 'second' }], {
+      expectedTextHash: fingerprint,
+      beforeWrite: () => change === 'created' ? writeFile(file.path, manual) : rm(file.path),
+    }), /Seats changed/)
+    if (change === 'created') assert.equal(await readFile(file.path, 'utf8'), manual)
+    else await assert.rejects(readFile(file.path), { code: 'ENOENT' })
+  })
+}
+
 test('setting one Agent leaves every other entry as it was written, in its place', async () => {
   const path = join(tempDir('hd-seating-'), 'seating.json')
   await writeFile(path, JSON.stringify({ judge: ['codex', 'claude-code+fast'], researcher: ['cursor'] }), 'utf8')
   const file = new MachineSeatingFile(path)
   const { seating: after, wrote } = await file.set('code-reviewer', [
     { runtime: 'claude-code', model: 'opus-5', effort: 'high' },
-    { runtime: 'cursor', model: 'vendor/model-1' },
+    { runtime: 'cursor', model: 'vendor/high' },
   ])
   assert.equal(wrote, true)
   assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), {
@@ -95,8 +134,8 @@ test('setting one Agent leaves every other entry as it was written, in its place
     // Broken, and kept exactly as written: it is the person's, and they will fix it.
     judge: ['codex', 'claude-code+fast'],
     researcher: ['cursor'],
-    // A model whose name the compact form cannot carry is written the long way.
-    'code-reviewer': ['claude-code=opus-5/high', { runtime: 'cursor', model: 'vendor/model-1' }],
+    // A model whose name ends like an effort level would read back as one, so it is written the long way.
+    'code-reviewer': ['claude-code=opus-5/high', { runtime: 'cursor', model: 'vendor/high' }],
   })
   assert.deepEqual(
     after.entries.map((one) => one.id),
@@ -557,18 +596,18 @@ test('thinking survives a write and a read, in both the compact and the long for
   const file = new MachineSeatingFile(path)
   const { seating: after } = await file.set('judge', [
     { runtime: 'codex', thinking: true },
-    { runtime: 'cursor', model: 'vendor/model-1', thinking: true },
+    { runtime: 'cursor', model: 'vendor/high', thinking: true },
   ])
   assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), {
     $revision: 1,
-    judge: ['codex+thinking', { runtime: 'cursor', model: 'vendor/model-1', thinking: true }],
+    judge: ['codex+thinking', { runtime: 'cursor', model: 'vendor/high', thinking: true }],
   })
   assert.deepEqual(after.entries, [
     {
       id: 'judge',
       seats: [
         { runtime: 'codex', thinking: true },
-        { runtime: 'cursor', model: 'vendor/model-1', thinking: true },
+        { runtime: 'cursor', model: 'vendor/high', thinking: true },
       ],
     },
   ])

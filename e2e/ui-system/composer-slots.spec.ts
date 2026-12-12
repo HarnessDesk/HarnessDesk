@@ -13,10 +13,31 @@ test('permission modes keep their chosen label in draft and live composers', asy
     await expect(composer.getByText('This runtime has no permission setting', { exact: true })).toHaveCount(0)
     await expect(composer.locator('[title="This runtime has no permission setting"]')).toHaveCount(0)
     await expect(composer.locator('[data-composer-track="permissions"]')).toHaveCount(1)
-    const label = composer.locator('[data-composer-track="permissions"] [data-slot="text"]')
+    // The value, not the quieter kind word that leads it while there is room.
+    const label = composer.locator('[data-composer-track="permissions"] [data-slot="text"][data-role="row"]')
     await expect(label).toHaveText('Accept edits')
     await expect(label).toBeVisible()
-    await expect(composer.getByRole('button', { name: 'Collaboration mode — Act' })).toBeVisible()
+    await expect(composer.getByRole('button', { name: 'Collaboration mode: Act' })).toBeVisible()
+  }
+})
+
+// A new conversation at the composer width of a 1280px window with its side
+// panel open showed the permission chip's shield alone, though the row had
+// room for its words (blind test round 23). A short level reads its kind word
+// and value there; a long one keeps its value. The agent keeps its name.
+test('a new conversation in a 1280px window names its permission and its agent', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1600 })
+  await page.goto('/preview.html?composer-slots&isolate')
+  const rows = page.locator('[data-window-1280-case] [data-slot="composer-tools"]')
+  await expect(rows).toHaveCount(2)
+  const [short, long] = [rows.nth(0), rows.nth(1)]
+  await expect(short.locator('[data-composer-kind]')).toBeVisible()
+  await expect(short.locator('[data-composer-track="permissions"] [data-slot="text"][data-role="row"]')).toHaveText('Auto')
+  await expect(long.locator('[data-composer-kind]')).toHaveCount(0)
+  await expect(long.locator('[data-composer-track="permissions"] [data-slot="text"][data-role="row"]')).toHaveText('Workspace write')
+  for (const row of [short, long]) {
+    await expect(row.locator('[data-composer-track="agent"] [data-slot="text"]')).toHaveText('Agent')
+    expect(await row.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
   }
 })
 
@@ -59,10 +80,23 @@ const aligned = (page: Page, width: string, layout: 'draft' | 'live') => page.ev
   }
 }, { width, layout, shapes, slots })
 
+// Values and facts never shorten. The agent's name is a name, and names
+// truncate (AGENTS.md rule 9): its fixed track is sized for the real column,
+// where widening it even 8px costs a longer agent its permission word
+// (composer-permissions at --hd-column). So the agent label is held to a
+// different promise — its whole name stays in the trigger's title.
 const labelsUntruncated = (page: Page, width: string, layout: 'draft' | 'live') => page.evaluate(({ width, layout }) => {
-  const labels = document.querySelectorAll<HTMLElement>(`[data-composer-width="${width}"] [data-composer-layout="${layout}"] [data-slot="text"]`)
-  return [...labels].every((label) => label.scrollWidth <= label.clientWidth)
+  const labels = document.querySelectorAll<HTMLElement>(`[data-composer-width="${width}"] [data-composer-layout="${layout}"] [data-composer-track]:not([data-composer-track="agent"]) [data-slot="text"]`)
+  return labels.length > 0 && [...labels].every((label) => label.scrollWidth <= label.clientWidth)
 }, { width, layout })
+
+const liveAgentNamesInTitle = (page: Page, width: string) => page.evaluate((width) => {
+  const triggers = document.querySelectorAll<HTMLElement>(`[data-composer-width="${width}"] [data-composer-layout="live"] [data-composer-track="agent"] button`)
+  return triggers.length > 0 && [...triggers].every((trigger) => {
+    const name = trigger.querySelector('[data-slot="text"]')?.textContent?.trim()
+    return !!name && (trigger.getAttribute('title') ?? '').includes(name)
+  })
+}, width)
 
 const boxGeometry = (page: Page) => page.evaluate(() => {
   const column = Number.parseFloat(getComputedStyle(document.body).getPropertyValue('--hd-column'))
@@ -79,7 +113,10 @@ const boxGeometry = (page: Page) => page.evaluate(() => {
 })
 
 type ComposerWidth = keyof typeof expectedFolds
-type FoldState = { folded: readonly string[]; tight: readonly string[] }
+// `fitted` is the stage before a fold: the permission chip's kind word or the
+// spare room a name keeps has gone, and the value still shows (round 23: the
+// draft's kind word was never drawn, and folds alone could not say so).
+type FoldState = { folded: readonly string[]; tight: readonly string[]; fitted?: readonly string[] }
 type FoldLayouts = Record<'draft' | 'live', FoldState>
 
 const foldsMatch = (page: Page, width: ComposerWidth) => page.evaluate(({ width, shapes, slots, expected }) => {
@@ -96,7 +133,9 @@ const foldsMatch = (page: Page, width: ComposerWidth) => page.evaluate(({ width,
       if (!track) return slot === 'mode' && shape === 'Assistant C'
       const shouldFold = expectedFolded.includes(slot as never)
       const shouldTight = shapeFolds.tight.includes(slot as never)
+      const shouldFit = shapeFolds.fitted?.includes(slot as never) ?? track.hasAttribute('data-fitted')
       return track.hasAttribute('data-folded') === shouldFold && track.hasAttribute('data-tight') === shouldTight
+        && track.hasAttribute('data-fitted') === shouldFit
     })
   }))
 }, { width, shapes, slots, expected: expectedFolds })
@@ -180,12 +219,25 @@ test('composer slots keep their order and fit across agent shapes', async ({ pag
   await page.goto('/preview.html?composer-slots&isolate')
   await page.waitForSelector('[data-composer-width="composer"] [data-composer-layout="live"] [data-composer-track="model"]')
 
+  // A new conversation's extra folder chip used to fold the model to a glyph
+  // that came back once the conversation started, so the model moved under
+  // the pointer between the two (blind test round 8). The folder's name
+  // yields instead: the model keeps its words and its place across the switch.
   const switchCase = page.locator('[data-layout-switch-case]')
-  await expect.poll(() => switchCaseModelFolded(page)).toBe(true)
+  // Where the model's picker is drawn: its track may give up spare room in a
+  // new conversation, but the picker itself stays at the track's end.
+  const modelPlace = () => switchCase.locator('[data-composer-track="model"] button').first().evaluate(node => Math.round(node.getBoundingClientRect().left))
+  const switchOverflows = () => switchCase.locator('[data-slot="composer-tools"]').evaluate(node => node.scrollWidth > node.clientWidth)
+  await expect.poll(() => switchCaseModelFolded(page)).toBe(false)
+  expect(await switchOverflows()).toBe(false)
+  const draftModel = await modelPlace()
   await switchCase.locator('[data-layout-switch]').click()
   await expect.poll(() => switchCaseModelFolded(page)).toBe(false)
+  expect(await modelPlace()).toBe(draftModel)
   await switchCase.locator('[data-layout-switch]').click()
-  await expect.poll(() => switchCaseModelFolded(page)).toBe(true)
+  await expect.poll(() => switchCaseModelFolded(page)).toBe(false)
+  expect(await modelPlace()).toBe(draftModel)
+  expect(await switchOverflows()).toBe(false)
 
   // Pin this mutation fixture between its trailing padding and total padding below the real More fold boundary.
   // The frame foundation changed the track measures; the production fold
@@ -194,7 +246,11 @@ test('composer slots keep their order and fit across agent shapes', async ({ pag
   const contentCase = page.locator('[data-composer-width-extension-case]')
   // The full fixture choices fill the supported content-sized tracks.
   // Pin this fixture's folder so an incorrect fold cannot hide in a shortened name.
-  await contentCase.locator('[data-composer-track="work-in"]').evaluate(node => { (node as HTMLElement).style.flexShrink = '0' })
+  // Its name is pinned whole, so the fold counts it whole too.
+  await contentCase.locator('[data-composer-track="work-in"]').evaluate(node => {
+    (node as HTMLElement).style.flexShrink = '0'
+    for (const word of node.querySelectorAll('[data-composer-yields]')) word.removeAttribute('data-composer-yields')
+  })
   // Exercise the nominal wide floors as well as content-sized labels. Short
   // values can otherwise conceal an incorrect fold in spare track width.
   const wideTracks = { add:'add', 'work-in':'work-in', agent:'agent', permissions:'permissions-wide', mode:'mode-wide', extension:'extension', more:'more', context:'context-wide', model:'model', send:'send' }
@@ -335,6 +391,7 @@ test('composer slots keep their order and fit across agent shapes', async ({ pag
   await expect(emptyUsage.locator('[data-slot="progress-ring"]')).toHaveAttribute('aria-label', 'No usage yet')
   await expect(page.locator('[data-extension-width-case] h3')).toContainText('Extension — empty and populated')
   expect(await labelsUntruncated(page, 'composer', 'live'), 'live labels at the real composer width').toBe(true)
+  expect(await liveAgentNamesInTitle(page, 'composer'), 'a live agent name stays whole in its title').toBe(true)
   expect(await contextRingsUnclipped(page), 'context ring must fit its track at every width').toBe(true)
 
   const contextMutation = page.locator('[data-composer-width="360"] [data-composer-shape="Assistant A"] [data-composer-layout="draft"] [data-composer-track="context"]')
@@ -354,4 +411,46 @@ test('composer slots keep their order and fit across agent shapes', async ({ pag
   expect(await labelsUntruncated(page, 'composer', 'live'), 'narrow mode mutation must be caught by the truncation assertion').toBe(false)
   await truncationMutation.evaluate((node) => { (node as HTMLElement).style.removeProperty('width') })
   expect(await labelsUntruncated(page, 'composer', 'live')).toBe(true)
+})
+
+// A new conversation with no folder, at the composer widths a 1024, 900 and
+// 800px window gives it (125% text on a 1280px window is 1024). "No folder"
+// is the word that yields: it used to keep its button whole while the track
+// around it shrank, so the agent beside it was drawn over its last letter
+// (blind test round 9). Every control keeps to its own box, at every width
+// down to the narrowest toolbar, draft and live.
+const controlsKeepTheirBoxes = (page: Page, width: number) => page.locator(`[data-no-folder-width="${width}"]`).evaluate(box =>
+  [...box.querySelectorAll<HTMLElement>('[data-slot="composer-tools"]')].flatMap((tools) => {
+    const problems: string[] = []
+    const buttons = [...tools.querySelectorAll<HTMLElement>('button')].filter(button => button.getBoundingClientRect().width > 0)
+    buttons.slice(1).forEach((button, index) => {
+      const before = buttons[index]!.getBoundingClientRect()
+      if (before.right > button.getBoundingClientRect().left + 0.5) problems.push(`${tools.dataset.composerLayout}: "${buttons[index]!.textContent}" runs under "${button.textContent}"`)
+    })
+    for (const word of tools.querySelectorAll<HTMLElement>('[data-slot="text"]')) {
+      const button = word.closest('button')
+      if (button && word.getBoundingClientRect().right > button.getBoundingClientRect().right + 0.5) problems.push(`${tools.dataset.composerLayout}: "${word.textContent}" spills its button`)
+    }
+    if (tools.scrollWidth > tools.clientWidth) problems.push(`${tools.dataset.composerLayout}: toolbar overflows`)
+    return problems
+  }))
+
+test('a folder-less composer keeps each word inside its own control as it narrows', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1600 })
+  await page.goto('/preview.html?composer-slots&isolate')
+  await page.waitForSelector('[data-no-folder-case] [data-composer-track="model"]')
+  await page.evaluate(() => document.fonts.ready)
+  const folder = page.locator('[data-no-folder-width="704"] [data-composer-layout="draft"] [data-composer-track="work-in"] button')
+  await expect(folder).toContainText('No folder')
+  for (const width of [704, 600, 500]) expect(await controlsKeepTheirBoxes(page, width), `${width}px`).toEqual([])
+
+  const box = page.locator('[data-no-folder-width="704"]')
+  let shortened = false
+  for (let width = 704; width >= 320; width -= 8) {
+    await box.evaluate((node, value) => { (node as HTMLElement).style.width = `${value}px` }, width)
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    expect(await controlsKeepTheirBoxes(page, 704), `${width}px`).toEqual([])
+    shortened ||= await folder.locator('[data-slot="text"]').evaluate(word => word.scrollWidth > word.clientWidth)
+  }
+  expect(shortened, 'the folder word must have shortened with an ellipsis somewhere in the sweep').toBe(true)
 })

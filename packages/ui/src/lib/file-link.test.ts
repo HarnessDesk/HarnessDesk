@@ -43,3 +43,19 @@ it('normalizes every bare file href into a relative URL, including dotted filena
     expect(new URL(href, 'http://127.0.0.1:5273/').protocol).toBe('http:')
   }
 })
+
+it('opens a range at its first line, drops a column, and opens a bare file link at the top', async () => {
+  const { fileLink } = await import('./file-link')
+  for (const href of ['src/cart.js:9-12', 'src/cart.js:9:4', 'src/cart.js:9:4-12:2', 'src/cart.js#L9-L12', 'src/cart.js#L9-12', 'src/cart.js#L9C4']) expect(fileLink(href)).toEqual({ path: 'src/cart.js', line: 9 })
+  for (const [href, path] of [['src/cart.js', 'src/cart.js'], ['/work/src/cart.js', '/work/src/cart.js'], ['README.md', 'README.md'], ['Makefile', 'Makefile'], ['.gitignore', '.gitignore'], ['.env.local', '.env.local'], ['run_tests.sh', 'run_tests.sh'], ['CHANGELOG.md', 'CHANGELOG.md'], ['go.mod', 'go.mod'], ['go.sum', 'go.sum'], ['BUILD.bazel', 'BUILD.bazel'], ['BUILD', 'BUILD'], ['Gemfile', 'Gemfile'], ['./main.rs', './main.rs'], ['docs/zoom.us', 'docs/zoom.us'], ['file:///work/my%20file.ts', '/work/my file.ts']] as const) expect(fileLink(href)).toEqual({ path })
+  expect(sanitizeHtml('<a href="src/cart.js">cart</a>')).toContain('href="src/cart.js"')
+  expect(sanitizeHtml('<a href="README.md">notes</a>')).toContain('href="./README.md"')
+})
+
+it('leaves a host written without its scheme, a directory and an anchor unlinked', async () => {
+  const { fileLink } = await import('./file-link')
+  for (const href of ['example.com', 'zoom.us', 'acme.dev', 'src/', '#usage', '#L12', 'src/cart.js:0-3', 'src/cart.js:abc', 'example.rs', 'example.cc', 'example.sh', 'example.md', 'main.rs', '..', '.', 'https://example.com/src/cart.js']) expect(fileLink(href)).toBeNull()
+  expect(sanitizeHtml('<a href="example.com">site</a>')).not.toContain('href=')
+  expect(sanitizeHtml('<a href="example.rs">site</a>')).not.toContain('href=')
+  expect(fileLink('main.rs:1')).toEqual({ path: 'main.rs', line: 1 })
+})

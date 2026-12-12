@@ -5,13 +5,9 @@ import { realpathSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-// Required jobs from .github/workflows/ci.yml.
-export const REQUIRED_CHECKS = Object.freeze([
-  'Build, typecheck, test',
-  'UI system browser integration',
-  'UI system native integration',
-])
-const REQUIRED_CHECK_APP = 'github-actions'
+import { assessCheckRuns, hasLandingCITier, isHarnessDeskRepository, isReleaseLanding, requiresFullLandingCI } from '../packages/protocol/src/landing-ci.ts'
+
+export { assessCheckRuns, hasLandingCITier, hasFullCITier, REQUIRED_CHECKS } from '../packages/protocol/src/landing-ci.ts'
 
 const usage = 'Usage: node script/land-safe.mjs <pr> (--head <sha> | --any-head) [--repo owner/name] [--dry-run] [--method squash|merge]'
 const headRequired = 'name the reviewed head with --head <sha>, or pass --any-head to land whatever head is green now'
@@ -30,64 +26,10 @@ const readJsonLines = (raw) => {
   }
 }
 
-// A run that has not started has no `started_at`, and it is the latest attempt
-// there is: a rerun still queued must hide the older success it is about to
-// replace, never sit behind it (it used to sort as the oldest, so a queued
-// rerun next to an older success read as green). A run without a start time is
-// newer than any run with one, and the id settles runs that tie.
-// Only a non-empty string is a start time: null, undefined and '' all mean the
-// run has not started, and an empty string must not be compared as if it were
-// a very old timestamp.
-const startedAt = (run) => (typeof run.started_at === 'string' && run.started_at !== '' ? run.started_at : null)
-
-const newestFirst = (a, b) => {
-  const aStarted = startedAt(a)
-  const bStarted = startedAt(b)
-  if (aStarted === null && bStarted !== null) return -1
-  if (aStarted !== null && bStarted === null) return 1
-  if (aStarted !== null && bStarted !== null) {
-    const time = bStarted.localeCompare(aStarted)
-    if (time !== 0) return time
-  }
-  return Number(b.id ?? 0) - Number(a.id ?? 0)
-}
-
-/** Pure check-run decision. Only the newest run of each name is considered. */
-export const assessCheckRuns = (checkRuns, headSha, requiredNames = REQUIRED_CHECKS) => {
-  const relevant = checkRuns.filter(check => check.head_sha === headSha && check.app?.slug === REQUIRED_CHECK_APP)
-  const newest = new Map()
-  for (const check of relevant) {
-    const current = newest.get(check.name)
-    if (!current || newestFirst(check, current) < 0) newest.set(check.name, check)
-  }
-  const required = requiredNames.map((name) => {
-    const check = newest.get(name)
-    const green = check?.status === 'completed' && check?.conclusion === 'success'
-    return { name, check, green }
-  })
-  return { green: required.every(({ green }) => green), required, newest }
-}
-
-// The tier is a check name, so gh pr checks shows it too. Require the newest
-// marker, from the same workflow check suite as every required aggregate. An
-// older full run (or a full marker from another workflow) cannot bless a PR run.
-export const hasLandingCITier = (decision, { requireFull = false } = {}) => {
-  const proof = [...decision.newest.values()].filter(check => check.name.startsWith('CI tier: ')).sort(newestFirst)[0]
-  const inputs = decision.newest.get('UI integration inputs')
-  return (proof?.name === 'CI tier: full' || (!requireFull && proof?.name === 'CI tier: scoped'))
-    && proof.status === 'completed' && proof.conclusion === 'success'
-    && proof.check_suite?.id != null
-    && inputs?.status === 'completed' && inputs.conclusion === 'success'
-    && inputs.check_suite?.id === proof.check_suite.id
-    && decision.required.every(({ check }) => check?.check_suite?.id === proof.check_suite.id)
-}
-
-export const hasFullCITier = decision => hasLandingCITier(decision, { requireFull: true })
-
 const run = (runner, args) => String(runner(args) ?? '').trim()
 
 const readPr = (runner, pr, repo) => {
-  const args = ['pr', 'view', String(pr), '--json', 'headRefOid,headRefName,baseRefName,state,isDraft,mergeCommit']
+  const args = ['pr', 'view', String(pr), '--json', 'headRefOid,headRefName,baseRefName,state,isDraft,isCrossRepository,mergeCommit']
   if (repo) args.push('--repo', repo)
   return JSON.parse(run(runner, args))
 }
@@ -150,6 +92,10 @@ export const landSafe = async (
     if (initial.isDraft) throw new Error(`PR ${pr} is a draft; refusing to land`)
     if (initial.state !== 'OPEN') throw new Error(`PR ${pr} is ${String(initial.state).toLowerCase()}, not open`)
     if (method === 'merge' && initial.headRefName !== 'development') throw new Error('--method merge requires the development head branch')
+    if (isHarnessDeskRepository(repo) && typeof initial.isCrossRepository !== 'boolean') throw new Error('GitHub did not confirm whether the head belongs to this repository')
+    if (isHarnessDeskRepository(repo) && isReleaseLanding(initial.headRefName, initial.baseRefName, initial.isCrossRepository) && method !== 'merge') {
+      throw new Error('HarnessDesk release pull requests require --method merge')
+    }
     const sha = initial.headRefOid
     if (!sha || !initial.baseRefName) throw new Error('GitHub did not return the PR head SHA and base branch')
     if (anyHead) {
@@ -167,7 +113,7 @@ export const landSafe = async (
       return 2
     }
 
-    const requireFull = initial.baseRefName !== 'development' || initial.headRefName === 'development' || initial.headRefName.startsWith('batch/')
+    const requireFull = requiresFullLandingCI(initial.headRefName ?? '', initial.baseRefName)
     if (!hasLandingCITier(decision, { requireFull })) {
       write(io.stdout, `DECISION: ${requireFull ? 'full CI tier' : 'completed scoped or full CI tier'} required; use the full-ci label if scoped selection is unavailable. PR ${pr} was not merged.`)
       return 2
@@ -182,6 +128,10 @@ export const landSafe = async (
     }
     if (method === 'merge' && current.headRefName !== 'development') {
       write(io.stdout, `DECISION: head branch moved from development to ${current.headRefName}; re-run.`)
+      return 3
+    }
+    if (current.headRefName !== initial.headRefName || current.isCrossRepository !== initial.isCrossRepository) {
+      write(io.stdout, 'DECISION: head branch identity changed; re-run.')
       return 3
     }
     if (current.baseRefName !== initial.baseRefName) {

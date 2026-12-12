@@ -101,6 +101,7 @@ const mount = async (over: Partial<AppSnapshot> = {}): Promise<{
     transport: { request: vi.fn(async () => ({ data: [], nextCursor: null })) },
     selectRuntime,
     newDraft,
+    askNewWorktree: vi.fn(),
     loadAgents: vi.fn(async () => {}),
     startAsAgent: vi.fn(async () => null),
   } as unknown as AppStore
@@ -165,7 +166,27 @@ it('Start as <Agent> starts a conversation as it, and says where it would sit', 
   const start = row('Start as Code reviewer')
   expect(start.textContent).toContain('Claude')
   act(() => start.click())
-  expect(store.startAsAgent).toHaveBeenCalledWith('code-reviewer')
+  expect(store.startAsAgent).toHaveBeenCalledWith(expect.objectContaining({ id: 'code-reviewer' }))
+})
+
+it('offers no Start as command for a retained definition', async () => {
+  await mount({ agentsStale: true })
+  type('start as code reviewer')
+  expect([...document.querySelectorAll('[role="option"]')].some(option => option.textContent?.includes('Start as Code reviewer'))).toBe(false)
+})
+
+it.each([null, { path: '/work/second', name: 'second', lastOpenedAt: 1 }])('hides Start as when the active folder differs from the catalogue even before the stale flag is set (%s)', async (workspace) => {
+  await mount({ agentsProject: '/work/first', workspace, agentsStale: false })
+  type('start as code reviewer')
+  expect([...document.querySelectorAll('[role="option"]')].some(option => option.textContent?.includes('Start as Code reviewer'))).toBe(false)
+})
+
+it.each([[false, 'Reading where this Agent can start'], [true, 'Seats could not be checked']] as const)('explains unavailable seat plans in the Start command (failed %s)', async (failed, reason) => {
+  await mount({ agentPlans: new Map(), agentPlansFailed: failed })
+  type('start as code reviewer')
+  const start = row('Start as Code reviewer')
+  expect(start.disabled).toBe(true)
+  expect(start.title).toBe(reason)
 })
 
 it('Open <Agent> opens the Agents window on it, never Settings', async () => {
@@ -180,6 +201,17 @@ it('Start with a team opens one front door through the host, closing the palette
   type('start with a team')
   act(() => row('Start with a team').click())
   expect(openFrontDoor).toHaveBeenCalledWith('/repo')
+})
+
+it('uses the exact folder opened in this window for global Team and worktree actions', async () => {
+  const workspace = { path: '/selected', realPath: '/alpha/package', folderIdentity: 'alpha', name: 'Selected', lastOpenedAt: 1 }
+  const { openFrontDoor, store } = await mount({ workspace })
+  type('start with a team')
+  act(() => row('Start with a team').click())
+  expect(openFrontDoor).toHaveBeenCalledWith('/alpha/package')
+  type('new worktree')
+  act(() => row('New worktree').click())
+  expect(store.askNewWorktree).toHaveBeenCalledWith('/alpha/package')
 })
 
 it('offers no team command with no project open — a context the front door has nothing to read', async () => {

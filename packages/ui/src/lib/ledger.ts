@@ -43,6 +43,52 @@ export interface StackedSeries {
 export type ChartMetric = 'cost' | 'tokens' | 'turns'
 
 /**
+ * Whether the figures in `report` are still being read: a scan is running and
+ * no scan behind this report has finished yet. On a desk that has never
+ * scanned, the store is empty and the report says 0 tokens; that zero means
+ * "not read yet", and the Dashboard shows a read in progress instead. A
+ * report from an earlier finished scan stays on screen while a later one
+ * tops it up. A first scan reads newest first, so once it has read back past
+ * the start of the report's window (`windowRead`) its figures are that
+ * window's total, and they show while the older history is still read.
+ */
+export const ledgerStillReading = (report: LedgerReport | null, scan: { readonly running: boolean } | null | undefined): boolean =>
+  scan?.running === true && (report === null || (report.scannedAt === null && report.windowRead !== true))
+
+/**
+ * A first read in progress that has already counted something. The scan
+ * commits each transcript as it goes, so the chart can draw what it has, but
+ * a sum of it is not the total: headline figures read as counting until the
+ * scan finishes.
+ */
+export const ledgerCountedSoFar = (report: LedgerReport | null, scan: { readonly running: boolean } | null | undefined): boolean =>
+  ledgerStillReading(report, scan) && report !== null && (report.daily.length > 0 || (report.totalTokens ?? 0) > 0)
+
+/**
+ * How far the first read has got, under a figure that already reads
+ * "Counting…". It said "Still counting · 460 of 7,473 files" there, the same
+ * fact twice (blind test round 24), so it is only the progress, and nothing
+ * when the read has not counted its files yet.
+ */
+export const countingProgress = (scan: { readonly filesDone: number; readonly filesTotal: number } | null | undefined): string | null =>
+  scan && scan.filesTotal > 0
+    ? `${scan.filesDone.toLocaleString()} of ${scan.filesTotal.toLocaleString()} files read`
+    : null
+
+/** A comparison needs amounts measured on the same basis in both reports. */
+export const comparableReports = (report: LedgerReport | null, wide: LedgerReport | null, metric: ChartMetric): boolean => {
+  if (!report || !wide) return false
+  // A window a first scan has finished reading is whole; the wider one it is
+  // compared with may still be a sum so far.
+  if (report.windowRead === true && wide.scannedAt === null && wide.windowRead !== true) return false
+  if (metric === 'cost') return report.totalCost !== null && wide.totalCost !== null
+    && !report.coverage.unpriced && !wide.coverage.unpriced && report.currency === wide.currency
+    && report.provenance !== 'unknown' && report.provenance === wide.provenance
+  if (metric === 'turns') return report.totals?.turns !== undefined && wide.totals?.turns !== undefined
+  return report.totalTokens !== null && wide.totalTokens !== null
+}
+
+/**
  * The window as a column per day, oldest first, split by agent.
  *
  * Every day in the window is present even when nothing was spent, because a

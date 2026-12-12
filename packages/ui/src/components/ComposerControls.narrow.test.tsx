@@ -34,21 +34,47 @@ const tokenValue = (name: string): number => {
   return reference ? tokenValue(reference[1]!) : Number.parseFloat(value)
 }
 const wideTracks = ['add', 'work-in', 'agent', 'permissions', 'mode', 'extension', 'more', 'context', 'model', 'send']
-const foldOrder = ['agent', 'more', 'context', 'mode', 'permissions', 'model']
+/**
+ * The stages the toolbar folds in: words first, then chevrons, Model last.
+ * In both the agent's name outlasts the mode's word: in a new conversation it
+ * is the choice being made, and in a running one it is the way to another
+ * agent (blind test round 25).
+ */
+const foldStages = {
+  live: [
+    ['more', 'folded'], ['permissions', 'fitted'],
+    ['context', 'folded'], ['more', 'tight'], ['context', 'tight'],
+    ['agent', 'fitted'], ['mode', 'folded'], ['mode', 'tight'],
+    ['permissions', 'folded'], ['agent', 'folded'],
+    ['model', 'folded'], ['permissions', 'tight'], ['agent', 'tight'], ['model', 'tight'],
+  ],
+  draft: [
+    ['more', 'folded'], ['context', 'folded'],
+    ['more', 'tight'], ['context', 'tight'],
+    ['mode', 'folded'], ['mode', 'tight'],
+    ['model', 'fitted'], ['agent', 'fitted'], ['permissions', 'fitted'],
+    ['permissions', 'folded'], ['agent', 'folded'],
+    ['permissions', 'tight'], ['agent', 'tight'], ['model', 'folded'], ['model', 'tight'],
+  ],
+} as const
 const toolbarGap = tokenValue('--hd-space-1-5')
 const wideToken = (track: string): string =>
   `--hd-composer-track-${track}${['permissions', 'mode', 'context'].includes(track) ? '-wide' : ''}`
-const foldThreshold = (target: string): number => {
-  const widths = new Map(wideTracks.map((track) => [
+/** The narrowest width at which `target` still keeps its `size` stage unapplied. */
+const foldThreshold = (target: string, size: 'folded' | 'tight' = 'folded', without: readonly string[] = [], layout: 'draft' | 'live' = 'draft'): number => {
+  const tracks = wideTracks.filter((track) => !without.includes(track))
+  const widths = new Map(tracks.map((track) => [
     track,
     tokenValue(wideToken(track)),
   ]))
   widths.set('extension', tokenValue('--hd-composer-track-extension-empty'))
-  const gaps = wideTracks.length * toolbarGap
-  for (const track of foldOrder) {
+  const gaps = tracks.length * toolbarGap
+  for (const [track, stage] of foldStages[layout]) {
     const threshold = [...widths.values()].reduce((sum, one) => sum + one, gaps)
-    if (track === target) return threshold
-    widths.set(track, tokenValue(`--hd-composer-track-${track}-folded`))
+    if (track === target && stage === size) return threshold
+    // jsdom draws no words, so a fitted model keeps the place it had.
+    if (stage === 'fitted') continue
+    if (widths.has(track)) widths.set(track, tokenValue(`--hd-composer-track-${track}-${stage}`))
   }
   throw new Error(`No fold step for ${target}`)
 }
@@ -265,14 +291,28 @@ it('folds Permissions and then Model at the sums of their preceding tracks', () 
 })
 
 it('recomputes fold steps when one toolbar switches between draft and live at a fixed width', () => {
-  draw(560, 'draft')
+  // The draft carries the work-in track; live does not, so the same width
+  // folds the model in one and keeps its name in the other.
+  const at = foldThreshold('model') - 1
+  draw(at, 'draft')
   expect(model().textContent?.trim()).toBe('')
 
-  draw(560, 'live')
+  draw(at, 'live')
   expect(model().textContent).toContain('Small')
 
-  draw(560, 'draft')
+  draw(at, 'draft')
   expect(model().textContent?.trim()).toBe('')
+})
+
+it('drops the other chips’ chevrons before the model gives up its name', () => {
+  const at = foldThreshold('model') + 1
+  draw(at)
+  const mode = container.querySelector<HTMLElement>('[data-composer-track="mode"]')!
+  expect(mode.hasAttribute('data-tight')).toBe(true)
+  expect(model().textContent).toContain('Small')
+  resize(foldThreshold('mode', 'tight') + 1)
+  expect(mode.hasAttribute('data-folded')).toBe(true)
+  expect(mode.hasAttribute('data-tight')).toBe(false)
 })
 
 it('keeps a chosen permission label in the draft at a width with no collaboration track', async () => {
@@ -289,22 +329,29 @@ it('keeps a chosen permission label in the draft at a width with no collaboratio
   expect(track().querySelector('button')?.textContent).toContain('Accept edits')
   expect(track().hasAttribute('data-folded')).toBe(false)
   expect(container.querySelector('[data-composer-track="mode"]')).toBeNull()
-  const modelAt = foldThreshold('model') - tokenValue('--hd-composer-track-mode-folded') - toolbarGap
+  const modelAt = foldThreshold('model', 'folded', ['mode'])
   resize(modelAt)
   expect(model().textContent).toContain('Small')
   resize(modelAt - 1)
   expect(model().textContent?.trim()).toBe('')
-  const allFoldedAt = modelAt - tokenValue('--hd-composer-track-model') + tokenValue('--hd-composer-track-model-folded')
+  const allFoldedAt = foldThreshold('model', 'tight', ['mode'])
   resize(allFoldedAt)
   expect(container.querySelector('[data-composer-track="model"]')?.hasAttribute('data-tight')).toBe(false)
   resize(allFoldedAt - 1)
   expect(container.querySelector('[data-composer-track="model"]')?.hasAttribute('data-tight')).toBe(true)
 })
 
-it('keeps the selected Mode fact whole at a 560px live toolbar width', () => {
-  draw(560, 'live')
-  const track = container.querySelector<HTMLElement>('[data-composer-track="mode"]')
-  expect(track?.querySelector('[data-slot="chip-words"] > span:not(.sr-only)')?.textContent).toBe('Default')
+// In a running conversation the agent's name outlasts the mode's word (blind
+// test round 25): the mode keeps its fact whole until that step, then keeps
+// its mark with the fact on hover.
+it('keeps the selected Mode fact whole in a live toolbar until the mode is the chip that folds', () => {
+  const at = foldThreshold('mode', 'folded', ['work-in'], 'live')
+  draw(at, 'live')
+  const track = (): HTMLElement => container.querySelector<HTMLElement>('[data-composer-track="mode"]')!
+  expect(track().querySelector('[data-slot="chip-words"] > span:not(.sr-only)')?.textContent).toBe('Default')
+  resize(at - 1)
+  expect(track().hasAttribute('data-folded')).toBe(true)
+  expect(track().querySelector<HTMLElement>('[data-slot="chip"]')?.title).toBe('Collaboration mode: Default')
 })
 
 it('uses the Mode mark instead of a clipped initial after the fact folds', () => {
@@ -313,16 +360,34 @@ it('uses the Mode mark instead of a clipped initial after the fact folds', () =>
   const chip = track?.querySelector<HTMLElement>('[data-slot="chip"]')
   expect(track?.hasAttribute('data-folded')).toBe(true)
   if (chip) {
-    expect(chip.title).toBe('Collaboration mode — Default')
+    expect(chip.title).toBe('Collaboration mode: Default')
     expect(chip.querySelector('svg')).not.toBeNull()
     expect(chip.querySelector('.sr-only')?.textContent).toBe('Default')
   }
 })
 
+it('keeps a conversation’s single Mode as its mark once the chip is tight, never nothing', () => {
+  draw(160, 'live')
+  const track = container.querySelector<HTMLElement>('[data-composer-track="mode"]')
+  expect(track?.hasAttribute('data-tight')).toBe(true)
+  const chip = track?.querySelector<HTMLElement>('[data-slot="chip"]')
+  expect(chip?.title).toBe('Collaboration mode: Default')
+  expect(chip?.querySelector('svg')).not.toBeNull()
+  expect(chip?.querySelector('.sr-only')?.textContent).toBe('Default')
+  expect(chip?.querySelector('[data-slot="chip-words"] > span:not(.sr-only)')).toBeNull()
+})
+
+it('leaves a new conversation’s single Mode out at the tightest width', () => {
+  draw(160)
+  const track = container.querySelector<HTMLElement>('[data-composer-track="mode"]')
+  expect(track?.hasAttribute('data-tight')).toBe(true)
+  expect(track?.querySelector('[data-slot="chip"]')).toBeNull()
+})
+
 it('reserves the populated Extension track width even when the track is empty', () => {
-  // Draft Model folds at 588px with the reserved Extension track, but at
-  // 556px if the empty track is incorrectly counted as zero.
-  const at = 570
+  // A text-only extension has no element child, so both read as the empty
+  // track and fold the model at the same width.
+  const at = foldThreshold('model') - 1
   draw(at, 'draft', false)
   const emptyFolded = container.querySelector('[data-composer-track="model"]')?.hasAttribute('data-folded')
   draw(at, 'draft', true)
@@ -360,7 +425,8 @@ it('puts boolean auto-approval in the permission control', () => {
 })
 
 it('keeps the chevrons while there is room for them, and folds them at a phone’s width', () => {
-  draw(500)
+  // The first chevron to go is the permission level's, before the model's words.
+  draw(foldThreshold('permissions', 'tight'))
   expect(triggers()).toHaveLength(2)
   const glyphs = (): number[] => triggers().map((trigger) => trigger.querySelectorAll('svg').length)
   // A mark and a chevron each.
@@ -407,4 +473,32 @@ it('uses the measured width of a content-sized model before folding draft labels
   resize(1000)
   resize(foldThreshold('mode') - 1)
   expect(container.querySelector('[data-composer-track="mode"]')?.hasAttribute('data-folded')).toBe(false)
+})
+
+it('in a new conversation, gives up the model\'s spare place before any name folds', () => {
+  draw(1000)
+  const modelTrack = container.querySelector<HTMLElement>('[data-composer-track="model"]')!
+  modelTrack.getBoundingClientRect = () => ({ width: 160 } as DOMRect)
+  const words = vi.spyOn(Range.prototype, 'getBoundingClientRect').mockReturnValue({ width: 60 } as DOMRect)
+  try {
+    resize(1000)
+    const firstWidth = (attribute: string): number => {
+      for (let at = 1000; at > 200; at -= 1) {
+        resize(at)
+        if (modelTrack.hasAttribute(attribute)) return at
+      }
+      throw new Error(`the model never took ${attribute}`)
+    }
+    const fitted = firstWidth('data-fitted')
+    resize(1000)
+    const folded = firstWidth('data-folded')
+    // The agent's name (112 to 48) folds between the two, so the model keeps
+    // its words for its own 100 spare pixels plus the agent's 64.
+    expect(fitted - folded).toBeGreaterThanOrEqual(100)
+    resize(fitted)
+    expect(modelTrack.hasAttribute('data-folded')).toBe(false)
+    expect(modelTrack.textContent).toMatch(/\w/)
+  } finally {
+    words.mockRestore()
+  }
 })

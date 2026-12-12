@@ -9,6 +9,7 @@
  *   - contains "write"   → an editToolCall pair that REALLY writes fake.txt
  *   - contains "slow"    → hangs 30s before the result (for cancellation)
  *   - contains "explode" → a result with is_error: true
+ *   - contains "mcp-call" → two MCP calls (one refused) and a file read
  *   - anything else      → thinking + assistant deltas + final repeat
  * The assistant text echoes the prompt, model, and mode, so a test can prove
  * the flags were plumbed rather than assumed.
@@ -19,9 +20,21 @@ import { spawn } from 'node:child_process'
 
 const argv = process.argv.slice(2)
 const out = (line) => process.stdout.write(`${JSON.stringify(line)}\n`)
+// FAKE_CURSOR_ARGS_LOG=<file> records the argument list of every process this
+// is started as, one JSON array per line, so a test reads what a turn was
+// really given instead of inferring it from what the reply echoes back.
+if (process.env.FAKE_CURSOR_ARGS_LOG) appendFileSync(process.env.FAKE_CURSOR_ARGS_LOG, `${JSON.stringify(argv)}\n`)
 
 if (argv[0] === 'create-chat') {
+  if (process.env.FAKE_CURSOR_AUTH_STATUS) {
+    process.stderr.write('chat unavailable\n')
+    process.exit(1)
+  }
   process.stdout.write(`fake-chat-${Date.now()}-${Math.floor(Math.random() * 1e6)}\n`)
+  process.exit(0)
+}
+if (argv[0] === 'status') {
+  process.stdout.write(`${process.env.FAKE_CURSOR_AUTH_STATUS ?? ''}\n`)
   process.exit(0)
 }
 const extraModels = () => {
@@ -235,6 +248,50 @@ if (prompt.startsWith('git-steer-run ')) {
       },
       session_id: sessionId,
       timestamp_ms: Date.now(),
+    })
+  }
+  if (prompt.includes('mcp-call')) {
+    // Shapes observed from cursor-agent 2026.11.19: an MCP call's input is
+    // Cursor's envelope with the tool's own input under `args`; its reply is
+    // `success.content` blocks; a file read replies with the file as a string.
+    const envelope = (callId, toolName, args) => ({
+      name: `plugin-browser-${toolName}`,
+      args,
+      toolCallId: callId,
+      providerIdentifier: 'plugin-browser',
+      toolName,
+      smartModeApprovalOnly: false,
+      skipApproval: false,
+      serverIdentifier: 'plugin-browser',
+      symbolicPathArguments: [],
+      argumentsRepaired: false,
+    })
+    const pair = (callId, key, args, result) => {
+      out({ type: 'tool_call', subtype: 'started', call_id: callId, tool_call: { [key]: { args, toolCallId: callId } }, session_id: sessionId, timestamp_ms: Date.now() })
+      out({ type: 'tool_call', subtype: 'completed', call_id: callId, tool_call: { [key]: { args, result, toolCallId: callId } }, session_id: sessionId, timestamp_ms: Date.now() })
+    }
+    pair('mcp-open', 'mcpToolCall', envelope('mcp-open', 'browser_open', { url: 'http://localhost:5173/' }), {
+      success: {
+        content: [{ text: { text: 'Opened — Corner Shop — http://localhost:5173/' } }, { image: { data: 'iVBORw0KGgo=', mimeType: 'image/png' } }],
+        isError: false,
+        systemReminders: [],
+      },
+    })
+    pair('mcp-refused', 'mcpToolCall', envelope('mcp-refused', 'browser_evaluate', { expression: '1 + 1' }), {
+      success: { content: [{ text: { text: 'The page did not answer in time.' } }], isError: true, systemReminders: [] },
+    })
+    pair('read-file', 'readToolCall', { path: join(process.cwd(), 'notes.txt') }, {
+      success: { content: 'line one\nline two\n', isEmpty: false, exceededLimit: false, totalLines: 2 },
+    })
+    // A reply holding a block that is neither text nor a picture, and a read cut short.
+    pair('mcp-audio', 'mcpToolCall', envelope('mcp-audio', 'speak', { text: 'hi' }), {
+      success: { content: [{ text: { text: 'Spoken.' } }, { audio: { data: 'UklGRg==', mimeType: 'audio/wav' } }], isError: false },
+    })
+    pair('mcp-audio-refused', 'mcpToolCall', envelope('mcp-audio-refused', 'speak_loud', { text: 'hi' }), {
+      success: { content: [{ audio: { data: 'UklGRg==', mimeType: 'audio/wav' } }], isError: true },
+    })
+    pair('read-long','readToolCall', { path: join(process.cwd(), 'long.txt') }, {
+      success: { content: 'line one\n', isEmpty: false, exceededLimit: true, totalLines: 5000 },
     })
   }
   if (prompt.includes('tool-null-result')) {

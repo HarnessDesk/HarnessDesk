@@ -32,3 +32,25 @@ it('keeps only seat incidents, by session, and drops one the host says is over',
   expect(seats.state.get(sessionKey('codex', 'a'))?.state).toBe('sending')
   expect(heard).toHaveBeenCalled()
 })
+
+it('keeps a finished move, under the seat that asked, after the host re-keys it and lets it go', () => {
+  const seats = createSeatCarryOnState({ request: vi.fn() } as never)
+  const at = (runtime: string, sessionId: string, incident: CarryOnIncidentView | null): WireNotification =>
+    ({ method: 'carryOn/changed', params: { incident, key: { runtime: runtimeId(runtime), sessionId } } }) as WireNotification
+  seats.changed(at('codex', 'a', view('a', 'seat')))
+  // A same-thread move: the incident follows the conversation to the other
+  // account's runtime, the asking key is let go, then the marker is written
+  // and the host lets the incident go too.
+  const moved = { ...view('a', 'seat', 'moved'), runtime: runtimeId('codex-2'), mode: 'sameThread' } as CarryOnIncidentView
+  seats.changed(at('codex-2', 'a', moved))
+  seats.changed(at('codex', 'a', null))
+  seats.changed(at('codex-2', 'a', null))
+  expect(seats.state.size).toBe(0)
+  expect([...seats.moves.values()]).toEqual([{ seat: sessionKey('codex', 'a'), incident: moved }])
+
+  seats.dismissMove('i-a')
+  expect(seats.moves.size).toBe(0)
+  // A late copy of the same move does not bring a put-away notice back.
+  seats.changed(at('codex-2', 'a', moved))
+  expect(seats.moves.size).toBe(0)
+})

@@ -7,12 +7,17 @@ import { test, type TestContext } from 'node:test'
 import { localSessionClose, membersOf, type GoalView, type IdleRuntimeRead, type RuntimeHealth, type SeatRecord, type WireNotification } from '@harnessdesk/protocol'
 
 import { Host, Logger, StateStore } from '../src/index.js'
+import { UsageHistory } from '../src/usage/history.js'
 import { FakeRuntime } from './fixtures/fake-runtime.js'
 import { makeRepo } from './fixtures/evidence-desk.js'
 
 const silent = new Logger('test', { level: 'error', console: false })
 
 class IdleRuntime extends FakeRuntime {
+  /** Conversations that took a turn. */
+  readonly prompted = new Set<string>()
+  /** Like an agent that stores no unprompted conversation: an idle stop forgets one, and reopening it is refused. */
+  forgetsUnprompted = false
   starts = 0
   stops = 0
   nextFailure: string | null = null
@@ -53,7 +58,18 @@ class IdleRuntime extends FakeRuntime {
     this.releaseStop = null
   }
 
+  override emit(event: Parameters<FakeRuntime['emit']>[0]): void {
+    if (event.type === 'turn/started') this.prompted.add(String(event.sessionId))
+    super.emit(event)
+  }
+
+  override async resumeSession(id: Parameters<FakeRuntime['resumeSession']>[0], options?: Parameters<FakeRuntime['resumeSession']>[1]): ReturnType<FakeRuntime['resumeSession']> {
+    if (this.forgetsUnprompted && !this.sessions.has(id) && !this.prompted.has(String(id))) throw new Error(`No conversation ${String(id)} is listed.`)
+    return super.resumeSession(id, options)
+  }
+
   async stopForIdle(): Promise<boolean> {
+    if (this.forgetsUnprompted) for (const id of [...this.sessions.keys()]) if (!this.prompted.has(String(id))) this.sessions.delete(id)
     this.stops += 1
     const barrier = this.stopBarrier
     if (barrier) await barrier
@@ -69,7 +85,7 @@ const makeHost = async (runtime: FakeRuntime, idleStopMs = 25, seatRestMs = 25) 
     state: new StateStore(join(stateDir, 'state.json')),
     catalogRefreshMs: 0,
     idleStopMs,
-    ...{ seatRestMs },
+    ...{ seatRestMs, sessionRestMs: seatRestMs },
   })
   host.register(runtime)
   return { host, stateDir }
@@ -328,6 +344,31 @@ test('account activity waits for a held restart before usage refresh reads it', 
   assert.equal(runtime.starts, 2)
 })
 
+test('an in-flight usage refresh keeps its live reading through a slow history check', async (t) => {
+  const runtime = new IdleRuntime()
+  runtime.getAccountActivity = async () => runtime.health().state === 'ready'
+    ? { days: [], lifetimeTokens: 4200, peakDailyTokens: null, currentStreakDays: null, longestStreakDays: null }
+    : null
+  const { host, stateDir } = await makeHost(runtime)
+  let releaseHistory!: () => void
+  const history = new Promise<void>(resolve => { releaseHistory = resolve })
+  const begin = t.mock.method(UsageHistory.prototype, 'begin', async () => { await history; return null })
+  t.after(async () => { releaseHistory(); await host.dispose(); await rm(stateDir, { recursive: true, force: true }) })
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: Date.now() })
+  await host.start()
+  const refresh = host.call('usage/refresh', { runtime: runtime.info.id })
+  await until(() => begin.mock.callCount() > 0)
+  for (let sweep = 0; sweep < 3; sweep++) {
+    t.mock.timers.tick(1_000)
+    await new Promise<void>(resolve => setImmediate(resolve))
+  }
+  releaseHistory()
+  assert.equal((await refresh)[0]?.accountActivity?.lifetimeTokens, 4200)
+  t.mock.timers.tick(1_000)
+  await until(() => runtime.health().state === 'idle')
+  assert.equal(runtime.starts, 1)
+})
+
 test('Dashboard usage polling every two minutes permits idle release and never wakes the runtime', async (t) => {
   const runtime = new IdleRuntime({ capabilities: { metered: true } })
   Object.assign(runtime, {
@@ -342,7 +383,8 @@ test('Dashboard usage polling every two minutes permits idle release and never w
   let observedAt = 0
   for (let n = 0; n < 6; n++) {
     const idle = runtime.health().state === 'idle'
-    const reports = await host.call('usage/refresh', { runtime: runtime.info.id })
+    // The Dashboard's own poll (`Usage.tsx`, every two minutes) asks `usage/reports`.
+    const reports = await host.call('usage/reports', {})
     assert.equal(reports[0]?.accountActivity?.lifetimeTokens, 4200)
     if (idle) assert.equal(reports[0]?.fetchedAt, observedAt, 'an idle snapshot retains its observation time')
     else observedAt = reports[0]!.fetchedAt
@@ -353,8 +395,11 @@ test('Dashboard usage polling every two minutes permits idle release and never w
   }
   assert.equal(runtime.stops, 1, 'scheduled observation does not restart the ten-minute quiet interval')
   assert.equal(runtime.health().state, 'idle')
-  await host.call('usage/refresh', { runtime: runtime.info.id })
+  await host.call('usage/reports', {})
   assert.equal(runtime.starts, 1, 'usage polls do not wake a resting runtime')
+  // The person's own Refresh is the one read that may start a resting agent to ask it (decisions, 2026-12-09).
+  await host.call('usage/refresh', { runtime: runtime.info.id })
+  assert.equal(runtime.starts, 2, 'the person\'s Refresh asks the agent itself')
 })
 
 test('an in-flight account activity read delays idle release without resetting the quiet interval', async (t) => {
@@ -1095,14 +1140,19 @@ test('a terminal beside another runtime wakes its idle process provider exactly 
   await host.call('workspace/open', { path: stateDir })
   await host.start()
   await until(() => provider.health().state === 'idle')
+  const conversation = await host.call('session/create', { runtime: requested.info.id, options: { cwd: stateDir } }) as { id: string }
   const starts = provider.starts
   provider.holdNextStart()
   const opened = host.call('terminal/open', {
-    runtime: requested.info.id, cwd: stateDir, size: { rows: 24, cols: 80 }, sessionId: 'conversation' as never,
+    runtime: requested.info.id, cwd: stateDir, size: { rows: 24, cols: 80 }, sessionId: conversation.id as never,
   })
   // Observe rejections immediately so the pre-fix refusal fails this assertion.
   const result = Promise.allSettled([opened])
-  await pause(10)
+  let answered = false
+  void result.then(() => { answered = true })
+  // The host reaches the restart when it gets to it, which a busy machine does late. An open that is answered by then
+  // was refused, and the assertion below says so.
+  await until(() => provider.starts === starts + 1 || answered)
   assert.equal(provider.starts, starts + 1, 'the fallback reaches the managed restart')
   assert.equal(provider.spawned.length, 0, 'spawn waits for startup to finish')
   provider.continueStart()
@@ -1310,39 +1360,61 @@ test('an owner-death callback from a removed runtime cannot cancel its replaceme
   } finally { release(); await outcome }
 })
 
-test('a revoked resume waiting for an idle stop cannot restart the runtime', async t => {
-  const { SessionWorktrees } = await import('../src/session-worktrees.js')
+for (const revoke of ['detach', 'owner death'] as const) test(`a resume revoked by ${revoke} during an idle stop cannot restart the runtime`, async t => {
   const runtime = new IdleRuntime({ id: 'revoked-stop' as never })
   const { host, stateDir } = await makeHost(runtime, 50, 60_000)
-  let releasePrepare!: () => void, entered!: () => void
-  const gate = new Promise<void>(resolve => { releasePrepare = resolve }), began = new Promise<void>(resolve => { entered = resolve })
-  t.after(async () => { releasePrepare(); runtime.continueStop(); await host.dispose(); await rm(stateDir, { recursive: true, force: true }) })
+  t.after(async () => { runtime.continueStop(); await host.dispose(); await rm(stateDir, { recursive: true, force: true }) })
   await host.start()
   const created = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: '/w' } })
   const params = { runtime: runtime.info.id, sessionId: created.id }
-  await host.call('session/close', params)
+  const stops = runtime.stops
   runtime.holdNextStop()
-  const original = SessionWorktrees.prototype.prepare
-  let first = true
-  t.mock.method(SessionWorktrees.prototype, 'prepare', async function (this: InstanceType<typeof SessionWorktrees>, ...args: Parameters<typeof original>) {
-    if (first) { first = false; entered(); await gate }
-    return original.apply(this, args)
-  })
+  await host.call('session/close', params)
+  await until(() => runtime.stops > stops)
   const startCount = runtime.starts
   const opening = host.call('session/resume', params)
   const refused = assert.rejects(opening, /earlier open/)
   try {
-    await began
-    await until(() => runtime.stops > 0)
-    releasePrepare()
-    await new Promise(resolve => setImmediate(resolve))
-    await new Promise(resolve => setImmediate(resolve))
-    host.registry.detachAll(params.runtime, params.sessionId)
+    await until(() => host.registry.opens(params.runtime, params.sessionId).pending === 1)
+    if (revoke === 'detach') host.registry.detachAll(params.runtime, params.sessionId)
+    else runtime.dieResumeOwner(params.sessionId)
     await refused
     runtime.continueStop()
     await until(() => runtime.health().state === 'idle')
     await new Promise(resolve => setImmediate(resolve))
-    await new Promise(resolve => setImmediate(resolve))
     assert.equal(runtime.starts, startCount, 'revoked work cannot restart after the pending stop')
-  } finally { releasePrepare(); runtime.continueStop(); await refused }
+  } finally { runtime.continueStop(); await refused }
+})
+
+test('a released Seat lets go of its conversation and its runtime idle-stops (#2321)', async (t) => {
+  const d = await seated(t)
+  await d.host.call('turn/send', { runtime: d.runtime.info.id, sessionId: d.record.session.id, input: [{ type: 'text', text: 'Read your brief' }] })
+  d.runtime.sessions.get(d.record.session.id)!.finish()
+  await until(() => d.record.running.size === 0)
+  assert.ok(d.record.live)
+  await d.host.call('goal/release', { goal: d.goal.id, seat: d.seat.id })
+  assert.ok((await d.host.call('goal/read', { goal: d.goal.id }) as GoalView).members.every(one => one.closed !== null))
+  await until(() => d.record.live === null && d.runtime.health().state === 'idle')
+})
+
+test('a Seat whose held card was abandoned rests like a finished one (#2321)', async (t) => {
+  const d = await seated(t)
+  await d.host.call('turn/send', { runtime: d.runtime.info.id, sessionId: d.record.session.id, input: [{ type: 'text', text: 'Read your brief' }] })
+  d.runtime.sessions.get(d.record.session.id)!.finish()
+  await until(() => d.record.running.size === 0)
+  assert.ok(d.record.live)
+  await d.host.call('team/intent', { room: d.goal.id, id: d.card.id, action: 'abandon' })
+  await until(() => d.record.live === null && d.runtime.health().state === 'idle')
+  assert.equal((await d.host.call('goal/read', { goal: d.goal.id }) as GoalView).members[0]?.closed, null)
+})
+
+test('an abandoned-card Seat that never took a prompt keeps its conversation, which an agent may not have stored (#2321)', async (t) => {
+  const runtime = new IdleRuntime()
+  runtime.forgetsUnprompted = true
+  const d = await seated(t, runtime)
+  await d.host.call('team/intent', { room: d.goal.id, id: d.card.id, action: 'abandon' })
+  await pause(200)
+  assert.ok(d.record.live, 'an unprompted conversation is not let go')
+  await d.host.call('turn/send', { runtime: d.runtime.info.id, sessionId: d.record.session.id, input: [{ type: 'text', text: 'Carry on' }] })
+  assert.ok(d.runtime.prompted.has(String(d.record.session.id)), 'a send after the abandon still reaches the conversation')
 })

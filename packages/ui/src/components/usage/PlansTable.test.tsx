@@ -508,7 +508,7 @@ describe('PlansTable', () => {
       const cells = rowFor(account).closest('tr')?.querySelectorAll('td') ?? []
       const leftCell = cells[2]
       expect(leftCell?.querySelector('[data-slot="segment-meter"]')).toBeNull()
-      expect(leftCell?.textContent).toBe('No limit')
+      expect(leftCell?.textContent).toBe(account === 'free@example.com' ? 'No limit' : 'No budget set')
     }
   })
 
@@ -695,6 +695,18 @@ describe('PlansTable', () => {
       />,
     )
     expect(host.textContent ?? '').toContain('No account matches this filter')
+  })
+
+  it('keeps a named plan source login failure separate from the runtime sign-in action', () => {
+    const agent = info('meter', 'Meter')
+    const unavailable = report({ runtime: agent.id, account: 'dev@example.com', error: { message: 'The usage source needs authorization.', needsSignIn: true } })
+    mount(<PlansTable rows={rowsFor([unavailable])} byId={byIdOf(agent)} now={NOW} filter="all"
+      signInRuntimes={new Set([agent.id])} onSignIn={vi.fn()} preferenceFor={() => ({})}
+      onRefreshAccount={() => {}} onStopTracking={() => {}} onOpenPlanSettings={() => {}} />)
+    expect(rowFor('dev@example.com').closest('tr')?.textContent).toContain('Unavailable')
+    act(() => rowFor('dev@example.com').click())
+    expect(host.textContent).toContain('The usage source needs authorization.')
+    expect(host.textContent).not.toContain('Sign in to Meter')
   })
 
   it('shows the not-reporting body for a row with no shape at all', () => {

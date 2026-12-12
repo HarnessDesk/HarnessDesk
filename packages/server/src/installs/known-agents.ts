@@ -47,13 +47,23 @@ export interface KnownAgent {
   readonly cli: {
     /** Names it answers to on PATH; the first is the canonical one. */
     readonly commands: readonly string[]
+    /** A second command name that is compatible only when it reports the unified build. */
+    readonly unifiedAlias?: string
     /** Where installers put it when PATH does not say; `~` is the home. */
     readonly paths?: readonly string[]
+    /** Vendor release folders, each holding the canonical command. */
+    readonly versionDirectory?: string
     /** What makes it print its version; `--version` unless said otherwise. */
     readonly versionArgs?: readonly string[]
     /** The oldest release that speaks ACP the way `acp` below starts it. */
     readonly minVersion?: string
     readonly minVersionReason?: string
+    /**
+     * A different program from the same vendor that people have installed and
+     * may expect this row to use. The desk does not run it; it says so, so a
+     * person who finds it on PATH is told which copy answers and why.
+     */
+    readonly sibling?: { readonly command: string; readonly why: string }
   }
   /**
    * How the CLI becomes an ACP agent. `args` are appended to the CLI's own
@@ -70,6 +80,8 @@ export interface KnownAgent {
       readonly args: readonly string[]
       /** The variable the bridge reads the CLI's path from. */
       readonly executableEnv: string
+      /** The variable the bridge reads the CLI's version from, when it gates a feature on it. */
+      readonly executableVersionEnv?: string
       readonly minVersion?: string
     }
   }
@@ -460,7 +472,7 @@ export const KNOWN_AGENTS: readonly KnownAgent[] = [
       args: [],
       bridge: {
         command: 'npx',
-        args: ['-y', 'pi-acp@0.0.33'],
+        args: ['-y', 'pi-acp@0.0.35'],
         executableEnv: 'PI_ACP_PI_COMMAND',
       },
     },
@@ -489,7 +501,8 @@ export const KNOWN_AGENTS: readonly KnownAgent[] = [
     tagline: "xAI's Grok Build, speaking ACP over its stdio agent.",
     cli: {
       commands: ['grok'],
-      paths: ['~/.grok/bin/grok'],
+      unifiedAlias: 'cursor-agent',
+      paths: ['~/.grok/bin/grok', '~/.local/bin/grok', '~/.local/bin/cursor-agent'],
       versionArgs: ['version'],
     },
     acp: { args: ['agent', 'stdio'] },
@@ -587,6 +600,10 @@ export const KNOWN_AGENTS: readonly KnownAgent[] = [
     cli: {
       commands: ['agy_acp_server'],
       paths: ['~/.antigravity/antigravity/bin/agy_acp_server', '~/.antigravity-ide/antigravity-ide/bin/agy_acp_server'],
+      // `agy` is the IDE's command line, a separate download with its own
+      // sign-in; only `agy_acp_server` is measured to speak ACP and to
+      // answer sign-out (#749), so HarnessDesk runs that and never `agy`.
+      sibling: { command: 'agy', why: 'agy is Antigravity\u2019s own command line, a separate program with its own sign-in; HarnessDesk runs the ACP server, which is a download of its own.' },
     },
     acp: { args: [] },
     publish: {
@@ -662,7 +679,7 @@ export const KNOWN_AGENTS: readonly KnownAgent[] = [
       commands: ['claude'],
       paths: ['~/.local/bin/claude', '~/.claude/local/claude'],
     },
-    acp: { args: [], bridge: { command: 'claude-acp', args: [], executableEnv: 'CLAUDE_CODE_EXECUTABLE' } },
+    acp: { args: [], bridge: { command: 'claude-acp', args: [], executableEnv: 'CLAUDE_CODE_EXECUTABLE', executableVersionEnv: 'CLAUDE_ACP_CLI_VERSION' } },
     publish: {
       npm: '@anthropic-ai/claude-code',
       selfUpdate: 'claude update',
@@ -692,7 +709,12 @@ export const KNOWN_AGENTS: readonly KnownAgent[] = [
     coAuthor: { name: 'Cursor Agent', email: 'cursoragent@cursor.com' }, // hd-secrets-ok: Cursor's public bot address.
     brand: 'cursor',
     tagline: "Cursor's CLI agent, through HarnessDesk's cursor-acp bridge.",
-    cli: { commands: ['cursor-agent'], paths: ['~/.local/bin/cursor-agent'] },
+    cli: {
+      commands: ['cursor-agent'],
+      unifiedAlias: 'grok',
+      paths: ['~/.local/bin/cursor-agent', '~/.grok/bin/grok', '~/.local/bin/grok'],
+      versionDirectory: '~/.local/share/cursor-agent/versions',
+    },
     acp: { args: [], bridge: { command: 'cursor-acp', args: [], executableEnv: 'CURSOR_ACP_COMMAND' } },
     publish: {
       selfUpdate: 'cursor-agent update',
@@ -783,6 +805,11 @@ export const KNOWN_AGENTS: readonly KnownAgent[] = [
     },
   },
 ]
+
+export const isUnifiedGrokVersion = (version: string | null | undefined): boolean =>
+  /(?:^|\s)\[unified\](?:\s|$)/i.test(version ?? '')
+
+export const unifiedGrokSignIn = 'Use the sign-in method offered by the agent, a device code, or an API key.'
 
 export const knownAgent = (id: string): KnownAgent | undefined =>
   KNOWN_AGENTS.find((agent) => agent.id === id)

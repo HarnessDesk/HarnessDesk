@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react'
 import type { RuntimeId } from '@harnessdesk/protocol'
 
 import { describeStrip, type StripMeter, type StripRest } from '../lib/plan-strip'
-import { describeLane, formatAge, formatMoney, formatWhen } from '../lib/usage'
+import { describeLane, formatAge, formatMoney, formatWhen, todaySpendTitle } from '../lib/usage'
 import { useAccountLabel, useActiveSession, useSnapshot } from '../state/context'
 import { RuntimeMark } from './BrandIcons'
 import { RosterIcon, SignInIcon } from './Icons'
@@ -180,7 +180,8 @@ const Meter = ({
           const lane = describeLane(raw, now, view.report.lanes)
           return { id: lane.id, name: lane.title, percent: lane.remainingPercent, countdown: lane.gatedUntil === null ? lane.resetCountdown : `blocked ${lane.gatedFor ?? '—'}`, countdownTitle: lane.gatedUntil !== null ? `blocked until ${lane.gatedClock}` : lane.resetClock ? `resets ${lane.resetClock}` : undefined, tone: toneOf(lane.tone) }
         })}
-        footer={[view.report.spend?.todayCost != null ? `${formatMoney(view.report.spend.todayCost, view.report.spend.currency)} today` : null, view.report.source.label, formatAge(view.report.fetchedAt, now)].filter(Boolean).join(' · ')}
+        footer={<>{view.report.spend?.todayCost != null && <><span title={todaySpendTitle(view.report.spend.provenance)}>{`${formatMoney(view.report.spend.todayCost, view.report.spend.currency)} today`}</span>{' · '}</>}
+          {[view.report.source.label, formatAge(view.report.fetchedAt, now)].filter(Boolean).join(' · ')}</>}
       />}
     </Popover>
   )

@@ -427,6 +427,7 @@ it('lists a pinned conversation whose folder is gone in Pinned, because somebody
   // The folder is still said to be gone, on the row.
   expect(container.querySelector('[data-sidebar-band="pinned"] [data-left-mark]')).not.toBeNull()
   expect(container.querySelector('[data-sidebar-band="pinned"] [data-slot="sidebar-menu-button"]')?.getAttribute('title')).toContain('The transcript can be read; nothing more can be sent.')
+  expect(container.querySelector('[data-sidebar-band="pinned"] [data-left-mark]')?.getAttribute('title')).toContain('Start a new conversation')
 })
 
 it('lists them again while the list is being searched, because a search is asking for them', () => {
@@ -563,4 +564,70 @@ it('never takes a conversation’s name from a summary an agent wrote of its own
   expect(names.filter((name) => name === 'Untitled session')).toHaveLength(2)
   expect(names.some((name) => name.includes('Primary Request'))).toBe(false)
   expect(names.some((name) => name.includes('being continued'))).toBe(false)
+})
+
+it('keeps a conversation whose own worktree was removed under its project, while its branch is recorded (#2443)', () => {
+  const tree = '/Users/a/.harnessdesk/worktrees/widgets-0a1b2c3d4e/synthetic-task'
+  const gone = new Map([[tree, 'This folder no longer exists.']])
+  mount([
+    row('live', WIDGETS),
+    // The host names the repository from the conversation's worktree record once the folder is gone.
+    row('removed by hand', tree, { repo: { root: WIDGETS, worktree: true }, folderGone: true,
+      worktree: { path: tree, branch: 'harnessdesk/synthetic-task', state: 'present' } }),
+    // Its branch is not recorded: nothing to put back, so it goes with the gone folders.
+    row('branch forgotten', '/Users/a/.harnessdesk/worktrees/widgets-0a1b2c3d4e/old', { repo: null, folderGone: true,
+      worktree: { path: '/Users/a/.harnessdesk/worktrees/widgets-0a1b2c3d4e/old', branch: null, state: 'removed' } }),
+  ], { foldersGone: new Map([...gone, ['/Users/a/.harnessdesk/worktrees/widgets-0a1b2c3d4e/old', 'gone']]) })
+  expect(projects()).toEqual(['widgets'])
+  expect(titles()).toEqual(expect.arrayContaining(['live', 'removed by hand']))
+  expect(titles()).not.toContain('branch forgotten')
+  expect(goneLine()?.textContent).toContain('1 folder is gone')
+})
+
+// ------------------------------------------------------------ linked repositories
+
+const repositories = (anchor: string, members: readonly string[]) => ({
+  anchor, kind: 'folder', decided: members.length > 0, found: [],
+  members: members.map(path => ({ path, folder: path.split('/').at(-1)! })),
+})
+const heading = (project: string): HTMLElement =>
+  container.querySelector<HTMLElement>(`[data-project-root="${project}"] [data-left-row]`)!
+
+it('says how many repositories a project links on its own heading, and says nothing for a project that links one or none', async () => {
+  const OTHER = '/acme/other', SOLO = '/acme/solo'
+  const request = vi.fn(async (method: string, params: { root: string }) => {
+    if (method !== 'workspace/repositories/read') throw new Error(`unexpected ${method}`)
+    return params.root === WIDGETS ? repositories(WIDGETS, ['/acme/web', '/acme/api'])
+      : params.root === SOLO ? repositories(SOLO, ['/acme/solo']) : repositories(OTHER, [])
+  })
+  mount([
+    row('a', WIDGETS),
+    row('b', OTHER, { repo: at(OTHER, 'github.com/acme/other') }),
+    row('c', SOLO, { repo: at(SOLO, 'github.com/acme/solo') }),
+  ], { listPrefs: { ...emptySnapshot().listPrefs, othersOpen: true } }, {}, { transport: { request } } as unknown as Partial<AppStore>)
+  await act(async () => {})
+  // The heading counts the linked ones; it has no use for a search of the folder, which is the host's walk of every child.
+  expect(request).toHaveBeenCalledWith('workspace/repositories/read', { root: WIDGETS, discover: false })
+  expect(request).toHaveBeenCalledWith('workspace/repositories/read', { root: OTHER, discover: false })
+  expect(request.mock.calls.every(([, params]) => (params as { discover?: boolean }).discover === false)).toBe(true)
+  const chip = heading(WIDGETS).querySelector('[data-slot="chip"]')
+  expect(chip?.textContent).toBe('2 repos')
+  // A sidebar state is a word in fact ink, not a pill beside the name.
+  expect(chip?.getAttribute('data-variant')).toBe('quiet')
+  // On the name's own line, inside the button, not a line beneath it and not the trailing slot.
+  expect(chip?.closest('[data-slot="sidebar-menu-label"]')).not.toBeNull()
+  expect(heading(WIDGETS).querySelector('[data-left-trailing]')?.contains(chip!)).toBe(false)
+  expect(heading(OTHER).querySelector('[data-slot="chip"]')).toBeNull()
+  expect(heading(SOLO).querySelector('[data-slot="chip"]')).toBeNull()
+  expect(heading(WIDGETS).querySelector('button')!.getAttribute('aria-label')).toBe('widgets')
+  expect(projects()).toContain('widgets')
+})
+
+it('draws the same heading when the host cannot say which repositories a project links', async () => {
+  const request = vi.fn(async () => { throw new Error('This folder is not open.') })
+  mount([row('a', WIDGETS)], {}, {}, { transport: { request } } as unknown as Partial<AppStore>)
+  await act(async () => {})
+  expect(request).toHaveBeenCalledWith('workspace/repositories/read', { root: WIDGETS, discover: false })
+  expect(heading(WIDGETS).querySelector('[data-slot="chip"]')).toBeNull()
+  expect(projects()).toEqual(['widgets'])
 })

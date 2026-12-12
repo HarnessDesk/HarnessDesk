@@ -1,7 +1,7 @@
 import { LeadAvatarSpecimen, LeadContractSpecimen, LeadPlanFlowSpecimen, LeadTurnSpecimen } from '../../preview/frames-lead'
 import { flowModel } from '../../lib/flow-model'
 import { PagePreview } from '../../preview/page-preview'
-import { InfoCardBody, SubjectActionsMenu } from '..'
+import { CopyButton, FindBar, InfoCardBody, SubjectActionsMenu } from '..'
 import { PlanMetersSpecimen, TerminalToggleSpecimen, MainWorkActionsSpecimen } from '../../preview/frames-supported-controls'
 import { FRAME, FixedShell, SeatList, ToolBody, ToolBodySections, ToolBodyControls, ToolSection, ToolProse, ToolFooterProvider, ToolFooterScope, ToolFooterPublisher, ToolFooterOutlet, SummaryList, SummaryItem, Checklist, ChecklistItem } from '../index'
 import { Timeline, TimelineItem, type TimelineState } from '../ui/timeline'
@@ -188,6 +188,7 @@ import {
   TableHead,
   TableHeader,
   TableRow,
+  TableRowActions,
   Textarea,
   ToolPane,
   ToolPaneBar,
@@ -207,7 +208,7 @@ import {
   ToolbarGap,
   toast,
 } from '../ui'
-import { ConversationEmptyState } from '../patterns/ConversationEmptyState'
+import { ConversationEmptyAside, ConversationEmptyState } from '../patterns/ConversationEmptyState'
 import { entriesFromSilent, NotReportingList } from '../../components/usage/NotReporting'
 import { PlansTable, ShapeFilters } from '../../components/usage/PlansTable'
 import type { SilentAgent } from '../../components/usage/shared'
@@ -259,6 +260,7 @@ import styles from './explorer.module.css'
 import { PlanCard } from '../patterns/PlanCard'
 import { UsageMeterRow } from '../patterns/UsageMeterRow'
 import { ComparisonNotice } from '../patterns/ComparisonNotice'
+import { DecisionCard } from '../patterns/DecisionCard'
 import { ComparisonDecision } from '../patterns/ComparisonDecision'
 import { ComparisonSummary } from '../patterns/ComparisonSummary'
 import { ArrowLeftIcon, ArrowRightIcon, RetryIcon } from '../../components/Icons'
@@ -974,6 +976,13 @@ const ToolPaneBoard = () => {
             <ToolPaneBody bleed><ToolPaneMessage>Pages the runtime opens appear here.</ToolPaneMessage></ToolPaneBody>
           </ToolPane>
         </Case>
+        <Case label="find bar — a query, a count, no results">
+          <div className="flex w-full flex-col" data-catalog-case="find-bar">
+            <FindBar label="Find in page" query="zebra" onQueryChange={() => {}} position={2} total={5} onStep={() => {}} onClose={() => {}} />
+            <FindBar label="Find in page" query="" onQueryChange={() => {}} position={0} total={0} onStep={() => {}} onClose={() => {}} />
+            <FindBar label="Find in page" query="giraffe" onQueryChange={() => {}} position={0} total={0} onStep={() => {}} onClose={() => {}} />
+          </div>
+        </Case>
         <Case label="integrated tool — page failed to load">
           <ToolPane variant="integrated" className="@container/browser h-56 w-full" data-catalog-case="tool-pane-failure">
             <ToolPaneBar variant="address">http://127.0.0.1:9/</ToolPaneBar>
@@ -1298,6 +1307,7 @@ const EmptyBoard = () => (
             <Text as="p" role="prose" className="m-0">
               Describe a task.
             </Text>
+            <ConversationEmptyAside><Text as="span" role="meta">A line that arrives late hangs below</Text></ConversationEmptyAside>
           </ConversationEmptyState>
         </div>
         <div className="flex h-64 flex-col rounded-(--hd-radius-lg) border border-(--hd-border)">
@@ -1498,7 +1508,7 @@ const heatLedger = ({ days, notScanned = 0, unpricedDay = false }: { days: numbe
     const wobble = 0.5 + ((index * 37) % 100) / 100
     const swell = index === 4 ? 3 : 1
     daily.push({ day, runtime: HEAT_CLAUDE, cost: unpricedDay && index === 2 ? 0 : 6 * wobble * swell, tokens: 520_000 * wobble * swell })
-    if (index % 2 === 0) daily.push({ day, runtime: HEAT_CODEX, cost: 1.6 * wobble, tokens: 140_000 * wobble })
+    if (index % 2 === 0 && !(unpricedDay && index === 2)) daily.push({ day, runtime: HEAT_CODEX, cost: 1.6 * wobble, tokens: 140_000 * wobble })
   }
   return {
     days,
@@ -1536,7 +1546,7 @@ const heatAgentRows = (ledger: LedgerReport | null, metric: HeatMetric, byId: Re
     header: <Text role="meta">{byId[String(row.runtime)] ?? String(row.runtime)}</Text>,
     cells: row.cells.map((cell) => toGridCell(cell, metric, levelOf, { rowKey: String(row.runtime) })),
   }))
-  return { rows, columns: cells.length / 7 }
+  return { rows, columns: cells.length }
 }
 
 const heatHourRows = (ledger: LedgerReport): { rows: HeatGridRow[]; columns: number; columnLabels: { index: number; label: string }[] } => {
@@ -1787,9 +1797,7 @@ const ChartKitBoard = () => {
       &ldquo;When it ran&rdquo; band (<code>components/UsageActivity.tsx</code>, live on the Dashboard
       surface board) — levels its cells from the data's own quartiles rather than a fixed scale, so
       one outlier day cannot wash out the rest of the grid. Not-scanned and zero are drawn
-      differently on purpose: a day before the ledger's earliest row is unknown, not empty, and with
-      Cost selected a day whose tokens carry no public price reads the same honest way rather than as
-      $0.
+      separately. A hatch marks a date with no record. An outlined cell marks activity with an unavailable price.
     </Rule>
   </>
   )
@@ -2369,12 +2377,16 @@ const AdoptedBoard = () => {
                 <TableRow variant="panel">
                   <TableHead variant="panel">Name</TableHead>
                   <TableHead variant="panel" align="end">Runs</TableHead>
+                  <TableHead variant="panel" align="end">Action</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 <TableRow variant="panel">
                   <TableCell variant="panel">Review</TableCell>
                   <TableCell variant="panel" align="end">12</TableCell>
+                  <TableCell variant="panel" align="end">
+                    <TableRowActions><CopyButton text="Review" label="Copy name" /></TableRowActions>
+                  </TableCell>
                 </TableRow>
               </TableBody>
             </Table>
@@ -3002,6 +3014,20 @@ const GitComparisonDialogsBoard = () => {
   </StoreProvider>
 }
 
+const DECISIONCARD_CATALOG_VARIANTS = ['default'] as const
+const DECISIONCARD_CATALOG_SIZES = ['default'] as const
+const DECISIONCARD_CATALOG_STATES = ['default'] as const
+const DecisionCardBoard = () => <Specimen measure="wide" caption="Review a completed change">
+  {DECISIONCARD_CATALOG_VARIANTS.map(variant => <div key={variant} data-catalog-variant={variant}>
+    {DECISIONCARD_CATALOG_SIZES.map(size => <div key={size} data-catalog-size={size}>
+      {DECISIONCARD_CATALOG_STATES.map(state => <div key={state} data-catalog-state={state}>
+        <DecisionCard heading="Accept these changes?" actions={<><Button size="sm">Open changes</Button><Button size="sm" variant="outline">Accept</Button><Button size="sm" variant="quiet">Decline</Button></>}>
+          <Text role="muted">Checks passed · Review passed</Text>
+        </DecisionCard>
+      </div>)}
+    </div>)}
+  </div>)}
+</Specimen>
 const COMPARISONDECISION_CATALOG_VARIANTS = ['default'] as const
 const COMPARISONDECISION_CATALOG_SIZES = ['default'] as const
 const COMPARISONDECISION_CATALOG_STATES = ['default', 'disabled'] as const
@@ -3284,6 +3310,7 @@ export const COMPOSITION_BOARDS: BoardSpec[] = [
   { id: 'main-destination', title: 'Retained main destinations', about: 'Work and page inputs survive switching the active main region.', render: MainDestinationBoard },
   { id: 'top-bar', title: 'The top bar', about: 'Subject and page bars keep one shape, with body choices, long names and CJK.', render: TopBarBoard },
   { id:'git-comparison-dialogs', title:'Git comparison questions', about:'Merge or compare recorded revisions through the shared Git dialogs.', render:GitComparisonDialogsBoard },
+  { id: 'decision-card', title: 'Decision card', about: 'The question, its evidence and the next action.', render: DecisionCardBoard },
   { id: 'comparison-decision', title:'Comparison decision', about:'A recommendation and the person decision above the composer.', render:ComparisonDecisionBoard },
   { id: 'comparison-summary', title:'Comparison summary', about:'The merged receipt in the same Side by side body.', render:ComparisonSummaryBoard },
   { id: 'comparison-notice', title: 'Comparison notice', about: 'The real comparison shelf, with a recorded pick, a waiting person and text that scrolls without moving the tiles.', render: ComparisonNoticeBoard },
@@ -3604,8 +3631,12 @@ export const COMPOSITION_BOARDS: BoardSpec[] = [
   { id: 'left-column', title: 'Left column', about: 'Aligned rows with one trailing slot and long titles.', render: LeftColumnBoard },
 ]
 
-import { LeftColumnBulkBar, LeftColumnSeats, LeftColumn, LeftColumnTop, LeftColumnBody, LeftColumnRow, LeftColumnGroup, LeftColumnSeat, LeftColumnExplorerHead, LeftColumnExplorerFoot } from ".."
+import { DisclosureDivider, LeftColumnBulkBar, LeftColumnSeats, LeftColumn, LeftColumnTop, LeftColumnBody, LeftColumnRow, LeftColumnGroup, LeftColumnSeat, LeftColumnExplorerHead, LeftColumnExplorerFoot } from ".."
 import { BellIcon, UserIcon, FileIcon } from '../../components/Icons'
+
+export const DISCLOSUREDIVIDER_CATALOG_VARIANTS = ['default'] as const
+export const DISCLOSUREDIVIDER_CATALOG_SIZES = ['default'] as const
+export const DISCLOSUREDIVIDER_CATALOG_STATES = ['collapsed', 'expanded'] as const
 
 export const LEFTCOLUMN_CATALOG_VARIANTS = ['light', 'dark'] as const
 export const LEFTCOLUMN_CATALOG_SIZES = ['default'] as const
@@ -3620,7 +3651,7 @@ export function LeftColumnBoard() {
     modeSwitch={{ value: mode, onChange: setMode, disabled: false, disabledTitle: "Editor mode opens a conversation's files" }} />}
   head={mode === 'editor' ? <LeftColumnExplorerHead name="storefront" path="/work/storefront" filter="changed" changes={4} onFilter={() => {}} /> : null} body={<LeftColumnBody>
   {mode === 'editor' && <><LeftColumnRow label="src" icon={<FolderIcon size={16} />} tree={{ depth: 0, expanded: true }} onClick={() => {}} /><LeftColumnRow label="checkout.ts" icon={<FileIcon size={16} />} tree={{ depth: 1, letter: 'M' }} trailing={{ kind: 'mark', icon: 'M', label: 'Modified' }} selected onClick={() => {}} /></>}
-  {mode === 'conversation' && <LeftColumnGroup label="Conversations" heading={false}><LeftColumnRow label="Teams" icon={<TeamIcon size={16} />} onClick={() => {}} />
+  {mode === 'conversation' && <LeftColumnGroup label="Conversations" heading={false}><DisclosureDivider label="Page navigation" defaultOpen><LeftColumnRow label="Teams" icon={<TeamIcon size={16} />} onClick={() => {}} /></DisclosureDivider>
   <LeftColumnGroup label="Projects">
     <LeftColumnRow label="Release notes for checkout retry · 長い会話名" icon={<FolderIcon size={16} />}
       title={'Release notes for checkout retry\nThe folder is gone; the transcript remains readable.'}

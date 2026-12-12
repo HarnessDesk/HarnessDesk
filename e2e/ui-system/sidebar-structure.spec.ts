@@ -69,7 +69,7 @@ for (const theme of ['light', 'dark'] as const) test(`folderless conversations h
   await group.locator('[data-slot="sidebar-menu-button"]').filter({ hasText: 'Restore the project picker' }).hover()
   await group.locator('[aria-label="Actions for Restore the project picker"]').click()
   await expect(page.getByRole('menuitem', { name: 'Archive', exact: true })).toBeVisible()
-  await expect(page.getByRole('menuitem', { name: 'Remove from HarnessDesk', exact: true })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: /^Remove from HarnessDesk(?:\s|$)/ })).toBeVisible()
 })
 
 for (const theme of ['light', 'dark'] as const) {

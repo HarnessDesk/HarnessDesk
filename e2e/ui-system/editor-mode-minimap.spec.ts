@@ -5,9 +5,9 @@ for (const theme of ['light', 'dark'] as const) test(`Minimap toggles live in Ap
   const errors: string[] = []
   page.on('pageerror', error => errors.push(error.message))
   await openFrame(page, 'frame-wall=conversation&frame-editor=entry', theme, 1440)
-  await page.getByRole('button', { name: 'Review', exact: true }).click()
+  await page.getByRole('link', { name: 'README.md:3', exact: true }).click()
   const main = page.locator('[data-slot="editor-main"]')
-  await main.getByRole('radio', { name: 'Source', exact: true }).click()
+  await expect(main.getByRole('radio', { name: 'Source', exact: true })).toBeChecked()
   const content = main.locator('.cm-content')
   await expect(content).toBeVisible()
   await expect(main.locator('.cm-minimap-gutter')).toHaveCount(0)

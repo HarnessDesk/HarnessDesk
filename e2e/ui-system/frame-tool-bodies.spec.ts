@@ -114,19 +114,31 @@ for (const theme of ['light', 'dark'] as const) {
       }
     })
   }
-  test(`B7a actual Details disclosures and facts share the card inset in ${theme}`, async ({ page }) => {
+  test(`B7a activity labels and facts share the sheet inset and type hierarchy in ${theme}`, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 })
     await page.emulateMedia({ colorScheme: theme })
-    await page.goto(`/preview.html?frame-wall=conversation&theme=${theme}`)
+    await page.goto(`/preview.html?frame-wall=conversation&surface=sheet&theme=${theme}`)
     const panel = page.locator('[data-frame-region="rail"]')
     await expect(panel).toBeVisible()
     const edges = await panel.evaluate(element => {
-      // The whole disclosure target starts at the row edge; its chevron follows the label text.
-      const label = element.querySelector('[data-slot="tool-section"] [data-slot="tool-section-fold"]')!
+      // The label's words stand on the row edge with the facts; its chevron follows them.
+      const fold = element.querySelector('[data-slot="tool-section"] [data-slot="tool-section-fold"]')!
+      const label = fold.querySelector('[data-slot="text"]')!
       const fact = element.querySelector('[data-slot="summary-item"] dt')!
-      return [label, fact].map(node => node.getBoundingClientRect().left - element.getBoundingClientRect().left)
+      return [label, fact, fold].map(node => node.getBoundingClientRect().left - element.getBoundingClientRect().left)
     })
-    expect(edges).toEqual(Array(2).fill(FRAME.panel.pad + 1 + FRAME.panel.cardPadX))
+    // One dock seam, the 4px outer gutter, then the standard row inset.
+    const rowEdge = 1 + 4 + FRAME.panel.cardPadX
+    const section = panel.locator('[data-slot="tool-section"]').first()
+    await expect(section).toHaveCSS('border-top-width', '0px')
+    const facts = panel.locator('[data-slot="summary-value"]').first()
+    await expect(facts).toHaveCSS('font-size', '14px')
+    await expect(facts).toHaveCSS('font-weight', '400')
+    const label = panel.locator('[data-group-surface="tool"] [data-role="row"]').first()
+    await expect(label).toHaveCSS('font-size', '13px')
+    await expect(label).toHaveCSS('font-weight', '500')
+    expect(await facts.evaluate(el => getComputedStyle(el).fontFamily)).toMatch(/^-apple-system/)
+    expect(edges).toEqual([rowEdge, rowEdge, rowEdge - 8])
   })
   test(`B7a terminal carries its actual resource id and synthetic scrollback in ${theme}`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: theme })
@@ -136,5 +148,51 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(terminal).toHaveAttribute('data-terminal-id', /.+/)
     await expect(terminal.locator('.xterm')).toBeVisible()
     await expect.poll(() => terminal.innerText()).toContain('storefront')
+  })
+}
+
+test('a hidden tool can regain keyboard focus and its shell survives closing the tab', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/preview.html?frame-wall=conversation&frame-tool=changes')
+  const strip = page.getByRole('tablist', { name: 'Open tools' })
+  const others = ['Terminal', 'Files', 'Browser', 'Simulator', 'Trajectory', 'Details']
+  let shell = ''
+  for (const name of others) {
+    await page.getByRole('button', { name: 'Add tool', exact: true }).click()
+    await page.getByRole('menuitem', { name, exact: true }).click()
+    await expect(strip.getByRole('tab', { name, exact: true, selected: true })).toBeVisible()
+    if (name === 'Terminal') shell = await page.getByRole('tablist', { name: 'Terminal shells' }).getByRole('tab', { selected: true }).innerText()
+  }
+  await page.getByRole('button', { name: 'More tabs' }).click()
+  await page.getByRole('menuitem', { name: 'Trajectory', exact: true }).click()
+  await expect(strip.getByRole('tab', { name: 'Trajectory', selected: true })).toBeFocused()
+  await page.keyboard.press('ArrowRight')
+  await expect(strip.getByRole('tab', { name: 'Details', selected: true })).toBeFocused()
+  for (let i = 0; i < others.length + 1; i++) await page.getByRole('button', { name: 'Close selected tab' }).click()
+  await expect(page.getByText('No open tabs', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Open Terminal' }).click()
+  await expect(page.getByRole('tablist', { name: 'Terminal shells' }).getByRole('tab', { selected: true })).toHaveText(shell)
+})
+
+for (const surface of ['cards', 'sheet'] as const) {
+  test(`system typography respects the ${surface} surface and round corners`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto('/preview.html?frame-wall=settings&frame-section=appearance&theme=light')
+    const choose = async (control: string, answer: string) => {
+      await page.locator(`button[title="${control}"]`).click()
+      await page.getByRole('menuitemradio', { name: answer, exact: true }).click()
+    }
+    await choose('Typography theme', 'System')
+    await choose('Surface', surface === 'cards' ? 'Cards' : 'Sheet')
+    await choose('Corners', 'Round')
+    await page.getByRole('navigation', { name: 'Settings navigation' }).getByRole('button', { name: 'Back' }).click()
+    const section = page.locator('[data-frame-region="rail"]:visible [data-slot="tool-section"]').nth(1)
+    await expect(section).toBeVisible()
+    await expect(page.locator('body')).toHaveAttribute('data-hd-typography', 'system')
+    await expect(page.locator('body')).toHaveAttribute('data-hd-corners', 'round')
+    await expect(section).toHaveCSS('border-top-width', surface === 'cards' ? '1px' : '0px')
+    await expect(section).toHaveCSS('border-top-left-radius', surface === 'cards' ? '12px' : '0px')
+    const divider = await section.evaluate(el => getComputedStyle(el, '::before').borderTopWidth)
+    expect(divider).toBe(surface === 'cards' ? '0px' : '1px')
   })
 }

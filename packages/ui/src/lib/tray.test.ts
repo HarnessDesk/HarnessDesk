@@ -218,6 +218,20 @@ describe('describeTray', () => {
     expect(summary.agents[1]).toMatchObject({ id: 'codex', needsSignIn: false, detail: 'Not checked yet' })
   })
 
+  it('reads an agent ready once a conversation has completed a turn on it, though its account read has not answered', () => {
+    // The same proof Settings, Setup, Sign in and the account menu take: a
+    // reply that came back is an answer the missing account read cannot give.
+    const summary = tray({
+      runtimes: [runtime('codex', 'OpenAI Codex')],
+      activeRuntime: runtimeId('codex'),
+      provenRuntimes: [runtimeId('codex')],
+    })
+    expect(summary.agents[0]).toMatchObject({ id: 'codex', needsSignIn: false, detail: 'Ready' })
+    expect(summary.tooltip).toBe('OpenAI Codex — Ready')
+    // Without the proof, the same agent is still waiting on its account read.
+    expect(tray({ runtimes: [runtime('codex', 'OpenAI Codex')] }).agents[0]?.detail).toBe('Not checked yet')
+  })
+
   it('names the account when two agents share a display name, as the strip does', () => {
     // The symlink farm: one Codex account per runtime, so the roster holds two
     // agents of the same name and a row of its own cannot tell.

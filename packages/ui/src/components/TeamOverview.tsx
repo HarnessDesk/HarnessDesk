@@ -29,7 +29,7 @@ const words = (value: string): string => {
 }
 const stateWords = { 'needs-you': 'Needs you', unread: 'Unread', working: 'Working', idle: 'Idle' } as const
 const SeatState = ({ row }: { row: SeatRow }) => row.state === 'idle' || row.state === 'unread'
-  ? <span data-slot="seat-state" data-resting><Text role="meta">{row.done ? 'Done' : stateWords[row.state]}</Text></span>
+  ? <span data-slot="seat-state" data-resting><Text role="meta">{row.moved ? 'Moved' : row.done ? 'Done' : stateWords[row.state]}</Text></span>
   : <span data-slot="seat-state"><Chip variant="quiet" tone={row.state === 'needs-you' ? 'warning' : 'info'}>{stateWords[row.state]}</Chip></span>
 const costTitle = (row: SeatRow, metered?: boolean): string => row.cost === null
   ? 'Recorded usage is unavailable'
@@ -47,8 +47,10 @@ const Cost = ({ row, metered }: { row: SeatRow; metered?: boolean }) => (
 )
 const runWords = { running: 'Running', settled: 'Settled', stopped: 'Stopped', stalled: 'Needs you' } as const
 
-export const TeamOverview = ({ attention, uncheckedDone = 0, onBoard, onTask, model, timeline, faces, metered, unavailable, onOpen, answers, onRun, runName = 'Run', runReason, runRules, statusLine, defaultExpanded = false, onStop, onWrap, runNeedsYou = false, onFindings, faceTints, runtimeNames, compact = false, pendingInChat = false, onChat }: {
+export const TeamOverview = ({ attention, uncheckedDone = 0, onBoard, onTask, model, timeline, faces, metered, unavailable, onOpen, answers, onRun, runName = 'Run', runReason, runRules, statusLine, defaultExpanded = false, onStop, onWrap, runNeedsYou = false, onFindings, faceTints, runtimeNames, compact = false, pendingInChat = false, onChat, notices }: {
   compact?: boolean
+  /** Questions and news about the seats themselves (a stopped seat's move), first in the body. */
+  notices?: ReactNode
   pendingInChat?: boolean
   onChat?: () => void
   attention?: readonly OverviewAttention[]
@@ -165,6 +167,7 @@ export const TeamOverview = ({ attention, uncheckedDone = 0, onBoard, onTask, mo
             </section>
           </Card>
         )}
+        {notices}
         {pendingRequests > 0 && <ListRow title={`${pendingRequests} ${pendingRequests === 1 ? 'request needs' : 'requests need'} your reply`}
           trail={<Button variant="outline" size="sm" onClick={onChat}>Open Chat</Button>} />}
         {visibleAttention.length > 0 && (

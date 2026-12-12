@@ -22,6 +22,12 @@ export interface AcpExecutableSpec {
   readonly command: string
   /** The variable the bridge reads the resolved path from. */
   readonly env: string
+  /**
+   * The variable the bridge reads the resolved CLI's version from, when it
+   * gates a feature on it. Empty when the version could not be read, so a
+   * stale value from an earlier start never outlives the copy it described.
+   */
+  readonly versionEnv?: string
   /** What makes the CLI print its version; `--version` unless said otherwise. */
   readonly versionArgs?: readonly string[]
 }
@@ -153,6 +159,12 @@ export const versionAtLeast = (printed: string | null | undefined, floor: string
   if (b[4] === undefined) return false
   return comparePrerelease(a[4].split('.'), b[4].split('.')) >= 0
 }
+
+/** What a bridge is told about the CLI it drives: its path and, when asked for, its version. */
+export const executableEnvironment = (spec: AcpExecutableSpec, resolved: ResolvedExecutable | null): Record<string, string> => ({
+  ...(resolved ? { [spec.env]: resolved.path } : {}),
+  ...(spec.versionEnv ? { [spec.versionEnv]: resolved?.version ?? '' } : {}),
+})
 
 export const resolveExecutable = async (
   spec: AcpExecutableSpec,

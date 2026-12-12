@@ -4,7 +4,7 @@ import { basename, dirname, join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 
 import { isSafePathSegment, MAX_BUNDLE_FILES } from '@harnessdesk/agent-inventory'
-import type { CeilingLevel, FlowSeat } from '@harnessdesk/protocol'
+import type { CeilingLevel, FlowSeat, WorkspaceFolderBinding } from '@harnessdesk/protocol'
 
 import { openAgentFile as openNoFollow } from './agent-file-open.js'
 import {
@@ -16,6 +16,7 @@ import {
   idsIn,
   readAtMost,
 } from './agents.js'
+import { verifyWorkspaceSelection } from './workspace.js'
 import { seatSpec, seatWritesCompactly } from './flow.js'
 
 /**
@@ -234,6 +235,7 @@ export const writeAgentFolder = async (
   root: string,
   id: string,
   write: (temporary: string) => Promise<void>,
+  expectedFolder?: WorkspaceFolderBinding,
 ): Promise<CreatedAgentFolder> => {
   await mkdir(root, { recursive: true })
   const canonicalRoot = await realpath(root)
@@ -260,6 +262,7 @@ export const writeAgentFolder = async (
     }
     if (await exists(canonicalFolder)) throw alreadyThere(root, id)
     try {
+      await verifyWorkspaceSelection(expectedFolder)
       await rename(temporary, canonicalFolder)
     } catch (error) {
       if (['EEXIST', 'ENOTEMPTY'].includes(errnoOf(error))) throw alreadyThere(root, id)
@@ -287,10 +290,10 @@ export const writeAgentFolder = async (
 }
 
 /** Writes a new Agent's folder and file, or refuses if an Agent by that name is there. */
-export const createAgentFolder = (root: string, id: string, source: string): Promise<CreatedAgentFolder> =>
+export const createAgentFolder = (root: string, id: string, source: string, expectedFolder?: WorkspaceFolderBinding): Promise<CreatedAgentFolder> =>
   writeAgentFolder(root, id, async (temporary) => {
     await writeNewFile(join(temporary, 'AGENT.md'), source)
-  })
+  }, expectedFolder)
 
 /** A regular file or folder found directly inside a directory — a link, of any kind, to anything, is not one. */
 interface RegularEntry {
@@ -458,7 +461,7 @@ const copyTree = async (from: string, to: string, expected?: Identity): Promise<
  * made is removed and the copy is refused — never left as an Agent with no
  * brief, and never left to fail later in a stranger's sentence than this one.
  */
-export const copyAgentFolder = async (from: string, to: string): Promise<void> => {
+export const copyAgentFolder = async (from: string, to: string, expectedFolder?: WorkspaceFolderBinding): Promise<void> => {
   const id = basename(to)
   const real = await realpath(from)
   const topIdentity = identityOf(await lstat(real))
@@ -471,7 +474,7 @@ export const copyAgentFolder = async (from: string, to: string): Promise<void> =
     if (!hasBrief) {
       throw new Error(`${from} has no AGENT.md to copy — nothing but links, which are left behind rather than followed.`)
     }
-  })
+  }, expectedFolder)
 }
 
 /** What a backup carries of one Agent: its folder's regular text files. */

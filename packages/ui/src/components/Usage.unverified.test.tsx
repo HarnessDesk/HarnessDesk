@@ -78,6 +78,7 @@ const storeWith = (report: UsageReport, extra: Partial<AppSnapshot> = {}): AppSt
   } as AppSnapshot
   return {
     subscribe: () => () => {},
+    hostTime: () => ({ lowerMs: Date.now(), upperMs: Date.now() }),
     getSnapshot: () => snapshot,
     transport: { request: vi.fn(async () => null) },
     loadAccounts: vi.fn(async () => {}),
@@ -141,7 +142,7 @@ const card = async (report: UsageReport, extra: Partial<AppSnapshot> = {}): Prom
 /** The header's account scope menu: its row for the agent, opened. */
 const scopeMenuRow = async (report: UsageReport): Promise<string> => {
   await render(report)
-  const trigger = document.querySelector<HTMLButtonElement>('[title="Scope the dashboard to one account"]')!
+  const trigger = document.querySelector<HTMLButtonElement>('[title="Scope the dashboard to one runtime"]')!
   await act(async () => trigger.click())
   const row = [...document.querySelectorAll('[role="menuitemradio"]')].find((node) =>
     node.textContent?.includes('Antigravity'),

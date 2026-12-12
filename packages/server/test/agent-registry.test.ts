@@ -7,6 +7,7 @@ import { test } from 'node:test'
 import type { AgentRuntime, InstallationCheck, RuntimeId, WireNotification } from '@harnessdesk/protocol'
 
 import { AgentDirectory, AgentRegistryStore, slugOf } from '../src/agent-registry.js'
+import { InstallService } from '../src/installs/service.js'
 import { currentNameOf, knownAgent } from '../src/installs/known-agents.js'
 import { Host, Logger, StateStore } from '../src/index.js'
 import { FakeRuntime } from './fixtures/fake-runtime.js'
@@ -34,6 +35,41 @@ test('a custom entry round-trips through the store', async (t) => {
   assert.equal(configs[0]?.id, 'my-agent')
   assert.equal(configs[0]?.command, 'my-agent')
   assert.deepEqual(configs[0]?.args, ['--acp'])
+})
+
+test('loading saved stock registry rows repairs their arguments without changing the stored commands', async (t) => {
+  const dir = await tempDir()
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const path = join(dir, 'agents.json')
+  const store = new AgentRegistryStore(path)
+  const harn = {
+    id: 'harn', name: 'Harn', command: join(dir, 'acp-agents', 'harn', '0.10.204', 'harn'),
+    args: ['serve', 'acp'], registry: { id: 'harn', version: '0.10.204' },
+  }
+  const minion = {
+    id: 'minion-code', name: 'Minion', command: 'uvx',
+    args: ['minion-code@0.1.44', 'acp'], registry: { id: 'minion-code', version: '0.1.44' },
+  }
+  store.add(harn)
+  store.add(minion)
+  const original = await readFile(path, 'utf8')
+  const [h, m] = store.configs()
+  assert.deepEqual(h?.args, ['serve', 'acp', '--session-environment', 'isolated'])
+  assert.deepEqual(m?.args, ['--with', 'agent-client-protocol==0.8.1', ...minion.args])
+  assert.equal(await readFile(path, 'utf8'), original)
+  const customRegistry = new AgentRegistryStore(path, undefined, 'https://example.test/registry.json')
+  assert.deepEqual(customRegistry.configs().map(c => c.args), [harn.args, minion.args])
+  store.patch(harn.id, { command: '/opt/bin/harn' })
+  store.patch(minion.id, { command: '/opt/bin/uvx' })
+  assert.deepEqual(store.configs().map(c => c.args), [harn.args, minion.args])
+  store.patch(harn.id, { command: harn.command, args: ['serve', 'acp', '--session-environment', 'inherited'] })
+  store.patch(minion.id, { command: minion.command, args: ['--with', 'custom', ...minion.args] })
+  assert.deepEqual(store.configs().map(c => c.args), [
+    ['serve', 'acp', '--session-environment', 'inherited'], ['--with', 'custom', ...minion.args],
+  ])
+  store.patch(harn.id, { args: harn.args, registry: { ...harn.registry, custom: true } })
+  store.patch(minion.id, { args: minion.args, registry: undefined })
+  assert.deepEqual(store.configs().map(c => c.args), [harn.args, minion.args])
 })
 
 test('a template entry expands to the bridge this build carries', async (t) => {
@@ -242,6 +278,88 @@ test("DeepSeek Harness is a template: its own ACP server, the key it keeps in it
     ['0.2.1-alpha.3', null],
   )
   assert.deepEqual(knownAgent('dsh')?.auth.secrets?.[0]?.alsoAt, secret?.alsoAt)
+})
+
+test('one unified install offers native Grok Build while preserving a saved Cursor seat', async t => {
+  const dir = await tempDir()
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const store = new AgentRegistryStore(join(dir, 'agents.json'))
+  store.add({ id: 'cursor', template: 'cursor' })
+  const cursor = join(dir, 'cursor-agent')
+  const grok = join(dir, 'grok')
+  const unifiedVersion = 'grok 2.0.6 (example, public 1.0.97) [unified]'
+  let grokVersion = unifiedVersion
+  let sameFile = true
+  const installs = new InstallService({ stateDir: dir, store, locate: {
+    home: dir, env: { PATH: dir }, exists: path => path === cursor || path === grok,
+    realpath: path => sameFile ? grok : path,
+    probe: async path => path === grok ? grokVersion : unifiedVersion,
+  } })
+  const directory = new AgentDirectory({
+    store, installs, which: async () => null, usageFor: () => null,
+    registry: {
+      ...stubRegistry(),
+      catalog: async registered => ({
+        fetchedAt: 1,
+        agents: ['cursor', 'grok-build'].map(id => ({
+          id, name: id, available: true, version: '1', run: 'binary', registered: registered(id),
+        })),
+      }),
+    },
+    build: config => new FakeRuntime({ id: config.id as RuntimeId, name: config.name }),
+  })
+  const catalog = await directory.templates(new Set(['cursor']))
+  assert.equal(catalog.some(row => row.key === 'cursor'), false)
+  const offer = catalog.find(row => row.key === 'grok-build')
+  assert.equal(offer?.brand, 'cursor')
+  assert.equal(offer?.name, 'Grok Build')
+  assert.equal(offer?.alias, 'Cursor')
+  assert.match(offer?.tagline ?? '', /cursor-agent/)
+  assert.deepEqual(offer?.catalogAliases, ['cursor', 'grok-build'])
+  assert.equal(offer?.registered, false)
+  const registry = await directory.registryCatalog(new Set(['cursor']))
+  assert.deepEqual(registry.agents.map(agent => [agent.id, agent.name, agent.brand, agent.catalogAliases]), [
+    ['grok-build', 'Grok Build', 'cursor', ['cursor', 'grok-build']],
+  ])
+  assert.equal(registry.agents[0]?.alias, 'Cursor')
+  await directory.register({ template: 'grok-build' }, new Set(['cursor']))
+  assert.equal(store.configs().find(row => row.id === 'grok-build')?.command, 'grok')
+  assert.deepEqual(store.entry('cursor'), { id: 'cursor', template: 'cursor' })
+  sameFile = false
+  const separate = await directory.templates(new Set())
+  assert.equal(separate.find(row => row.key === 'cursor')?.catalogAliases, undefined)
+  assert.equal(separate.find(row => row.key === 'cursor')?.alias, undefined)
+  assert.ok(separate.some(row => row.key === 'cursor'))
+  assert.deepEqual((await directory.registryCatalog(new Set())).agents.map(agent => agent.id), ['cursor', 'grok-build'])
+  grokVersion = 'grok 1.0.46'
+  const mixed = await directory.templates(new Set())
+  assert.deepEqual(mixed.filter(row => row.key === 'cursor' || row.key === 'grok-build').map(row => row.key), ['grok-build'])
+  const mixedRegistry = await directory.registryCatalog(new Set())
+  assert.deepEqual(mixedRegistry.agents.map(agent => [agent.id, agent.installed?.path]), [['grok-build', cursor]])
+})
+
+test('an Antigravity row says which program answers when agy is on PATH, and says nothing when it is not', async t => {
+  const dir = await tempDir()
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const store = new AgentRegistryStore(join(dir, 'agents.json'))
+  const installs = new InstallService({ stateDir: dir, store, locate: {
+    home: dir, env: { PATH: dir }, exists: () => false, realpath: path => path, probe: async () => null,
+  } })
+  const build = (which: (command: string) => Promise<string | null>) => new AgentDirectory({
+    store, installs, which, usageFor: () => null,
+    registry: {
+      ...stubRegistry(),
+      catalog: async registered => ({
+        fetchedAt: 1,
+        agents: [{ id: 'antigravity-acp', name: 'Antigravity', available: true, version: '1.5.2', run: 'binary', registered: registered('antigravity-acp') }],
+      }),
+    },
+    build: config => new FakeRuntime({ id: config.id as RuntimeId, name: config.name }),
+  })
+  const withAgy = await build(async command => command === 'agy' ? '/opt/agy/bin/agy' : null).registryCatalog(new Set())
+  assert.match(withAgy.agents[0]?.runNote ?? '', /agy is installed here\..*separate program.*version 1\.5\.2/)
+  const without = await build(async () => null).registryCatalog(new Set())
+  assert.equal(without.agents[0]?.runNote, undefined)
 })
 
 test('the template set is a decision', async (t) => {

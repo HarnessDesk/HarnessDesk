@@ -19,6 +19,8 @@ import {
   sortRows,
   statusOf,
   statusPresentation,
+  STATUS_LABEL,
+  type RowStatus,
   type PlanRow,
 } from './plans-table'
 import { describeReport } from './usage'
@@ -515,6 +517,12 @@ describe('statusOf', () => {
     expect(statusPresentation(statusOf(silent, 'none', describeReport(silent, { now: NOON }), NOON)).label).toBe('Not reporting')
   })
 
+  // Every status word in the Plans table says on hover what it means (blind test, round 10: "Short" read as unexplained).
+  it('gives every status word a hover explanation', () => {
+    for (const status of Object.keys(STATUS_LABEL) as RowStatus[]) expect(statusPresentation(status).title.length).toBeGreaterThan(20)
+    expect(statusPresentation('short').title).toContain('runs out before it resets')
+  })
+
   // The phone says Not reporting for exactly `isSilentUsage || answeredWithNothing`; the Plans row says it for the same
   // accounts and no others, whatever else the report carries (#2150).
   it('says Not reporting for exactly the accounts the phone does', () => {
@@ -821,6 +829,14 @@ describe('moneyRowOf', () => {
 })
 
 describe('describeRow', () => {
+  it('retains a failed reading as unverified when renderer time is past its reset', () => {
+    const reading = report({ lanes: [lane({ id: 'weekly', usedPercent: 100, resetsAt: NOON + 10 * MINUTE })], reached: 'weekly', error: { message: 'offline' } })
+    const row = describeRow(reading, NOON + 30 * MINUTE, undefined, null)
+    expect(row.status).toBe('unverified')
+    expect(row.left.percent).toBe(0)
+    expect(row.raw.fetchedAt).toBe(NOON)
+  })
+
   it('assembles one row from a report and a clock', () => {
     const subject = report({ billing: billing(['windows']), lanes: [lane({ id: 'weekly', label: 'Weekly', usedPercent: 71 })] })
     const row = describeRow(subject, NOON)

@@ -49,3 +49,15 @@ describe('agentReadiness', () => {
     expect(agentReadiness([cline], view({}))).toBe('ready')
   })
 })
+
+describe('a limit a failed turn stated (#2317)', () => {
+  it('reads Limit reached for an agent with no usage reading until the stated reset, then clears', () => {
+    const reset = Date.now() + 2 * 60 * 60_000
+    const opencode = runtime('opencode', 'OpenCode', { capabilities: { account: false } } as Partial<RuntimeInfo>)
+    const turns = [{ id: 't1', items: [], status: 'failed', startedAt: Date.now() - 60_000, error: { message: 'OpenCode reached its usage limit.', code: 'credits', resetsAt: reset } }]
+    const sessions = new Map([['k', { runtime: 'opencode', turns }]]) as never
+    expect(agentReadiness([opencode], { ...view({}), sessions })).toBe('limit')
+    const past = new Map([['k', { runtime: 'opencode', turns: [{ ...turns[0], error: { ...turns[0]!.error, resetsAt: Date.now() - 1 } }] }]]) as never
+    expect(agentReadiness([opencode], { ...view({}), sessions: past })).toBe('ready')
+  })
+})

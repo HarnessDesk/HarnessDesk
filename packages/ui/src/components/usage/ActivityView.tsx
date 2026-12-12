@@ -10,6 +10,7 @@ export const ActivityView = ({
   now,
   scanFinishedAt,
   yearLedger,
+  showHighlights,
   heatView,
   onHeatViewChange,
   heatDayMetric,
@@ -21,8 +22,9 @@ export const ActivityView = ({
   scope: RuntimeId | null
   now: number
   scanFinishedAt: number | null | undefined
-  /** Shared with Overview so switching between the two views keeps the toggles and issues no new request — see `Usage.tsx`. */
+  /** The scoped year report supplies all four views without further reads. */
   yearLedger: LedgerReport | null
+  showHighlights?: boolean
   heatView: HeatView
   onHeatViewChange: (view: HeatView) => void
   heatDayMetric: HeatMetric
@@ -36,6 +38,7 @@ export const ActivityView = ({
     now={now}
     scanFinishedAt={scanFinishedAt}
     report={yearLedger}
+    showHighlights={showHighlights}
     view={heatView}
     onViewChange={onHeatViewChange}
     dayMetric={heatDayMetric}

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { quoteSelection, previewSelection } from './quote'
+import { quoteDiffLines, quoteSelection, previewSelection } from './quote'
 
 it('quotes a one-based inclusive line range and the file language', () => {
   expect(quoteSelection('src/auth.ts', 'one\ntwo\nthree', 4, 8)).toBe('src/auth.ts:2\n```typescript\ntwo\n```\n')
@@ -21,4 +21,22 @@ it('does not quote an empty selection or invent a language for unknown extension
 it('quotes a supported 300 KB selection with many short backtick runs', () => {
   const selected = '`x'.repeat(150_000)
   expect(quoteSelection('large.ts', selected, 0, selected.length)).toBe(`large.ts:1\n\`\`\`typescript\n${selected}\n\`\`\`\n`)
+})
+
+it('quotes diff lines as a diff, numbered on the new side, and notes a removal-only quote as before the change', () => {
+  const lines = [
+    { kind: 'context' as const, text: 'const a = 1', oldNumber: 1, newNumber: 1 },
+    { kind: 'remove' as const, text: 'const b = 2', oldNumber: 2, newNumber: null },
+    { kind: 'add' as const, text: 'const b = 3', oldNumber: null, newNumber: 2 },
+  ]
+  expect(quoteDiffLines('src/cart.js', lines.slice(2))).toBe('src/cart.js:2\n```diff\n+const b = 3\n```\n')
+  expect(quoteDiffLines('src/cart.js', lines)).toBe('src/cart.js:1–2\n```diff\n const a = 1\n-const b = 2\n+const b = 3\n```\n')
+  expect(quoteDiffLines('src/cart.js', lines.slice(1, 2))).toBe('src/cart.js:2 (before the change)\n```diff\n-const b = 2\n```\n')
+})
+it('caps a long diff quote rather than pasting it whole', () => {
+  const many = Array.from({ length: 400 }, (_, index) => ({ kind: 'add' as const, text: `line number ${index}`, oldNumber: null, newNumber: index + 1 }))
+  const text = quoteDiffLines('a.ts', many)!
+  expect(text.length).toBeLessThan(2_200)
+  expect(text).toContain('\n…\n')
+  expect(quoteDiffLines('a.ts', [])).toBeNull()
 })

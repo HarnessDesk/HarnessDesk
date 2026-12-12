@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+
+import { HOST_APPROVALS_FOLDERS_PREFERENCE } from '@harnessdesk/protocol'
 
 import { StateStore } from '../src/state.js'
 
@@ -55,6 +57,68 @@ test('a workspace keeps its id through touches, renames and restarts', async (t)
   const reloaded = new StateStore(file)
   const state = await reloaded.load()
   assert.equal(state.workspaces[0]?.id, entry?.id)
+})
+
+test('rebinding an alias retains the previously opened physical folder in its original recent position', async t => {
+  const dir = await dirFor()
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const file = join(dir, 'state.json'), store = new StateStore(file)
+  await store.load()
+  const alias = join(dir, 'chosen'), alpha = join(dir, 'alpha'), beta = join(dir, 'beta')
+  const folder = (path: string, realPath: string, at: number) => ({
+    path, realPath, name: 'chosen', lastOpenedAt: at,
+    shellIdentity: { project: realPath, checkoutRoot: realPath, gitCommonDir: null },
+  })
+  const [original] = await store.touchWorkspace(folder(alias, alpha, 1))
+  await store.touchWorkspace(folder(join(dir, 'other'), join(dir, 'other'), 2))
+  const [fresh, other, kept] = await store.touchWorkspace(folder(alias, beta, 3))
+  assert.deepEqual(kept, { ...original, path: alpha, name: 'alpha' })
+  assert.equal(other?.name, 'chosen')
+  assert.notEqual(fresh?.id, original?.id)
+  assert.equal(fresh?.realPath, beta)
+  assert.deepEqual((await new StateStore(file).load()).workspaces, [fresh, other, kept])
+  await store.touchWorkspace(folder(alias, alpha, 4))
+  const rows = await store.touchWorkspace(folder(alias, beta, 5))
+  assert.equal(rows.filter(row => row.path === alpha).length, 1)
+  assert.equal(new Set(rows.map(row => row.id)).size, rows.length)
+})
+
+test('recovering a directory identity preserves concurrent preferences, newer opens and forgotten projects', async t => {
+  const dir = await dirFor()
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const file = join(dir, 'state.json'), store = new StateStore(file)
+  await store.load()
+  const latest = { path: '/project', name: 'project', lastOpenedAt: 2 }
+  const [old] = await store.touchWorkspace(latest)
+  await Promise.all([store.rememberWorkspaceFolder(old!, latest.path, 'original'), store.setPreferences({ theme: 'dark' })])
+  assert.deepEqual((await new StateStore(file).load()).workspaces[0], { ...old, realPath: latest.path, folderIdentity: 'original' })
+  assert.equal((await new StateStore(file).load()).preferences['theme'], 'dark')
+
+  const [reopened] = await store.touchWorkspace({ ...latest, lastOpenedAt: 3 })
+  const replacement = store.touchWorkspace({ ...latest, lastOpenedAt: 4, realPath: latest.path, folderIdentity: 'replacement' })
+  assert.equal(await store.rememberWorkspaceFolder(reopened!, latest.path, 'original'), undefined)
+  await replacement
+  assert.equal((await new StateStore(file).load()).workspaces[0]?.folderIdentity, 'replacement')
+  const [forgotten] = await store.touchWorkspace({ ...latest, lastOpenedAt: 5 })
+  const removed = store.forgetWorkspace(latest.path)
+  assert.equal(await store.rememberWorkspaceFolder(forgotten!, latest.path, 'original'), undefined)
+  await removed
+  assert.deepEqual((await new StateStore(file).load()).workspaces, [])
+})
+
+test('a refused directory identity write stays unobserved and can be retried', async t => {
+  const dir = await dirFor()
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const file = join(dir, 'state.json'), store = new StateStore(file)
+  await store.load()
+  const [old] = await store.touchWorkspace({ path: '/project', name: 'project', lastOpenedAt: 1 })
+  await rm(file)
+  await mkdir(file)
+  await assert.rejects(store.rememberWorkspaceFolder(old!, old!.path, 'original'))
+  assert.equal(store.state.workspaces[0], old)
+  await rm(file, { recursive: true })
+  await store.rememberWorkspaceFolder(old!, old!.path, 'original')
+  assert.equal((await new StateStore(file).load()).workspaces[0]?.folderIdentity, 'original')
 })
 
 test('entries from before ids existed get theirs on first load, durably', async (t) => {
@@ -187,4 +251,89 @@ test('app icon choices and explicit reset survive disk reload without rewriting 
   assert.equal(reset.state.preferences['appIcon'], null)
   assert.deepEqual(reset.state.preferences['profile'], profile)
   assert.deepEqual(reset.state.preferences['futurePreference'], { retain: true })
+})
+
+test('the folders remembered as Allow without asking are held to the saved projects: removing one, or dropping it off the list, forgets it', async (t) => {
+  const dir = await dirFor()
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const file = join(dir, 'state.json')
+  const key = HOST_APPROVALS_FOLDERS_PREFERENCE
+
+  const store = new StateStore(file)
+  await store.load()
+  await store.touchWorkspace({ path: '/repo/app', name: 'app', lastOpenedAt: 1 })
+  await store.touchWorkspace({ path: '/repo/site', name: 'site', lastOpenedAt: 2 })
+
+  // A write naming a folder that is not a saved project keeps nothing for it.
+  await store.setPreferences({ [key]: ['/repo/app', '/repo/site', '/elsewhere', '/repo/app'] })
+  assert.deepEqual(store.state.preferences[key], ['/repo/app', '/repo/site'])
+
+  // Removing the project forgets its choice, and the forgetting is durable.
+  await store.forgetWorkspace('/repo/app')
+  assert.deepEqual(store.state.preferences[key], ['/repo/site'])
+  const reloaded = new StateStore(file)
+  assert.deepEqual((await reloaded.load()).preferences[key], ['/repo/site'])
+
+  // Adding it again starts asking: nothing came back with it.
+  await store.touchWorkspace({ path: '/repo/app', name: 'app', lastOpenedAt: 3 })
+  assert.deepEqual(store.state.preferences[key], ['/repo/site'])
+
+  // A project that falls off the end of the list forgets it too.
+  for (let index = 0; index < 50; index += 1) await store.touchWorkspace({ path: `/repo/more-${index}`, name: `more-${index}`, lastOpenedAt: 10 + index })
+  assert.equal(store.state.workspaces.some(entry => entry.path === '/repo/site'), false)
+  assert.deepEqual(store.state.preferences[key], [])
+})
+
+test('a different folder put at a remembered path starts asking again: the Allow belonged to the folder that was there', async (t) => {
+  const dir = await dirFor()
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const key = HOST_APPROVALS_FOLDERS_PREFERENCE
+  const store = new StateStore(join(dir, 'state.json'))
+  await store.load()
+  await store.touchWorkspace({ path: '/repo/app', name: 'app', lastOpenedAt: 1, realPath: '/repo/app', folderIdentity: 'disk:1' })
+  await store.rememberApprovalsFolder('/repo/app', true)
+
+  // Opening the same folder again keeps its choice.
+  await store.touchWorkspace({ path: '/repo/app', name: 'app', lastOpenedAt: 2, realPath: '/repo/app', folderIdentity: 'disk:1' })
+  assert.deepEqual(store.state.preferences[key], ['/repo/app'])
+
+  // Another repository cloned into the path is another folder: it gets a new id and asks.
+  const before = store.state.workspaces.find((entry) => entry.path === '/repo/app')?.id
+  await store.touchWorkspace({ path: '/repo/app', name: 'app', lastOpenedAt: 3, realPath: '/repo/app', folderIdentity: 'disk:2' })
+  assert.notEqual(store.state.workspaces.find((entry) => entry.path === '/repo/app')?.id, before)
+  assert.deepEqual(store.state.preferences[key], [])
+})
+
+test('remembering one project is one step on the host: a removal in one window and an addition in another both land, and every listener hears each change in order', async (t) => {
+  const dir = await dirFor()
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const file = join(dir, 'state.json')
+  const key = HOST_APPROVALS_FOLDERS_PREFERENCE
+  const store = new StateStore(file)
+  await store.load()
+  await store.touchWorkspace({ path: '/repo/app', name: 'app', lastOpenedAt: 1 })
+  await store.touchWorkspace({ path: '/repo/site', name: 'site', lastOpenedAt: 2 })
+  await store.rememberApprovalsFolder('/repo/app', true)
+
+  const heard: Array<{ revision: number; folders: readonly string[] }> = []
+  const stop = store.onApprovalsChanged((snapshot) => heard.push({ revision: snapshot.revision, folders: snapshot.folders }))
+  const start = store.approvalsSnapshot().revision
+
+  // Both windows act at once, each having read the list before the other wrote.
+  const [removed, added] = await Promise.all([
+    store.rememberApprovalsFolder('/repo/app', false),
+    store.rememberApprovalsFolder('/repo/site', true),
+  ])
+  assert.deepEqual(store.state.preferences[key], ['/repo/site'])
+  assert.deepEqual(removed.folders, [])
+  assert.deepEqual(added.folders, ['/repo/site'])
+  assert.deepEqual(heard, [{ revision: start + 1, folders: [] }, { revision: start + 2, folders: ['/repo/site'] }])
+  assert.deepEqual((await new StateStore(file).load()).preferences[key], ['/repo/site'])
+
+  // A folder that is not a saved project is never kept, and an unchanged list is not announced.
+  await store.rememberApprovalsFolder('/elsewhere', true)
+  await store.rememberApprovalsFolder('/repo/site', true)
+  assert.deepEqual(store.state.preferences[key], ['/repo/site'])
+  assert.equal(heard.length, 2)
+  stop()
 })

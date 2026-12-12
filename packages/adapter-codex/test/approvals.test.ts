@@ -2,10 +2,10 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import type { CodexProtocol, ServerRequestResponder } from '@harnessdesk/codex'
-import { sessionId, type AgentEvent } from '@harnessdesk/protocol'
+import { sessionId, TYPED_ANSWERS_MAX, type AgentEvent } from '@harnessdesk/protocol'
 
 import { ApprovalRouter } from '../src/approvals.js'
-import { mapCommandApproval, mapPermissionApproval, stdinInputOf } from '../src/mapping/approvals.js'
+import { mapCommandApproval, mapPermissionApproval, mapUserInputApproval, stdinInputOf } from '../src/mapping/approvals.js'
 
 const params = (
   extra: Partial<CodexProtocol.v2.CommandExecutionRequestApprovalParams>,
@@ -26,6 +26,41 @@ test('an ordinary command approval reads as the command to run', () => {
   assert.equal(approval.kind, undefined)
   assert.equal(approval.command, 'npm test')
   assert.equal(approval.cwd, '/w')
+})
+
+test('a command approval types only its session choice, so the desk card reads the lasting ones as it always has', () => {
+  const { approval } = mapCommandApproval('r-grants', params({
+    command: 'npm test',
+    cwd: '/w',
+    availableDecisions: ['accept', 'acceptForSession', { acceptWithExecpolicyAmendment: { execpolicy_amendment: ['npm', 'test'] } }, 'decline', 'cancel'],
+  }))
+  assert.equal(approval.type, 'command')
+  if (approval.type !== 'command') return
+  assert.deepEqual(approval.options.map((option) => [option.label, option.intent, option.grant]), [
+    ['Allow', 'approve', undefined],
+    ['Allow for this session', 'approveAlways', 'session-tool'],
+    // Untyped on purpose: the rule's prefix is Codex's to choose and can reach wider than this command, so no phone
+    // offers it, and the desk's Approvals card keeps reading it exactly as before (no `permanent` grant on Codex).
+    ['Always allow commands like this', 'approveAlways', undefined],
+    ['Deny', 'deny', undefined],
+    ['Cancel turn', 'cancel', undefined],
+  ])
+})
+
+test('no Codex approval carries a permanent grant: the desk card’s board-tool hint and labels read as before', () => {
+  const { approval } = mapCommandApproval('r-host', params({
+    command: 'curl https://example.com',
+    cwd: '/w',
+    availableDecisions: ['accept', { applyNetworkPolicyAmendment: { network_policy_amendment: { host: 'example.com', action: 'allow' } } }, 'decline'],
+  }))
+  assert.equal(approval.type, 'command')
+  if (approval.type !== 'command') return
+  assert.deepEqual(approval.options.map((option) => [option.label, option.grant]), [['Allow', undefined], ['Allow this host', undefined], ['Deny', undefined]])
+  // A permission request (the only kind the board-tool card explains) keeps its options untyped, as before.
+  const permission = mapPermissionApproval('r-perm', { threadId: 't', turnId: 'u', itemId: 'i', reason: null, permissions: {} } as never).approval
+  assert.equal(permission.type, 'permission')
+  if (permission.type !== 'permission') return
+  assert.equal(permission.options.some((option) => option.grant !== undefined), false)
 })
 
 test('a stdin approval (0.153.0) is input to the running command, never a command to run', () => {
@@ -244,7 +279,7 @@ test('a user-verification elicitation (0.155.0) is cancelled and said, never dra
     respond: (result) => answers.push(result),
     fail: () => assert.fail('a verification is answered, not refused'),
   }
-  const from = { threadId: 't1', turnId: 'turn-1', serverName: 'payments' }
+  const from = { threadId: 't1', turnId: 'turn-1', serverName: 'payments', environmentId: null }
   const handled = router.handle(
     {
       id: 7,
@@ -310,4 +345,158 @@ for (const extra of [
   assert.ok(grants?.length, 'extra grants must reach the person and the reusable-key guard')
   assert.ok(JSON.stringify(grants).includes('example.com') || JSON.stringify(grants).includes('write'))
   assert.equal(JSON.stringify(grants).includes(Object.keys(extra)[0]!), false, 'the adapter supplies display labels, not vendor type names')
+})
+
+const userInputParams = (questions: CodexProtocol.v2.ToolRequestUserInputQuestion[]): CodexProtocol.v2.ToolRequestUserInputParams => ({
+  threadId: 't1',
+  turnId: 'turn-1',
+  itemId: 'item-1',
+  questions,
+  isBlocking: true,
+  autoResolutionMs: null,
+})
+
+const answered = (params: CodexProtocol.v2.ToolRequestUserInputParams, decision: Parameters<ApprovalRouter['respond']>[1]): unknown => {
+  const events: AgentEvent[] = []
+  const router = new ApprovalRouter((event) => events.push(event))
+  let result: unknown = null
+  router.handle(
+    { id: 9, method: 'item/tool/requestUserInput', params } satisfies CodexProtocol.ServerRequest,
+    { respond: (value) => { result = value }, fail: () => {} },
+    () => undefined,
+  )
+  const requested = events.find((e): e is Extract<AgentEvent, { type: 'approval/requested' }> => e.type === 'approval/requested')
+  assert.ok(requested)
+  router.respond(requested.approval.id, decision)
+  return result
+}
+
+test('a question that takes a typed answer says so on the card; a secret one does not', () => {
+  const { approval } = mapUserInputApproval('r-ask', userInputParams([
+    { id: 'env', header: 'Env', question: 'Which environment?', isOther: true, isSecret: false, options: [{ label: 'Staging', description: 'Safe.' }] },
+    { id: 'name', header: 'Name', question: 'What should the branch be called?', isOther: true, isSecret: false, options: null },
+    { id: 'token', header: 'Token', question: 'Paste the token', isOther: true, isSecret: true, options: null },
+    { id: 'plain', header: 'Plain', question: 'Proceed?', isOther: false, isSecret: false, options: [{ label: 'Yes', description: '' }] },
+  ]))
+  assert.equal(approval.type, 'userInput')
+  if (approval.type !== 'userInput') return
+  assert.deepEqual(approval.questions.map((question) => [question.id, question.text, question.options.length]), [
+    ['env', true, 1],
+    ['name', true, 0],
+    ['token', undefined, 0],
+    ['plain', undefined, 1],
+  ])
+})
+
+test('no more questions take a typed answer than one decision carries; past that, a question keeps its choices only', () => {
+  const asked = Array.from({ length: TYPED_ANSWERS_MAX + 1 }, (_, at) => (
+    { id: `q${at}`, header: `Q${at}`, question: `Question ${at}?`, isOther: true, isSecret: false, options: [{ label: 'Yes', description: '' }] }
+  ))
+  const { approval } = mapUserInputApproval('r-many', userInputParams(asked))
+  assert.equal(approval.type, 'userInput')
+  if (approval.type !== 'userInput') return
+  assert.equal(approval.questions.filter((question) => question.text).length, TYPED_ANSWERS_MAX)
+  assert.equal(approval.questions.at(-1)?.text, undefined, 'the one past the cap is answered by its choices')
+  assert.equal(approval.questions.length, TYPED_ANSWERS_MAX + 1)
+})
+
+test('a typed answer goes back as the question’s answer: alone with no choices, after the chosen ones beside them', () => {
+  const params = userInputParams([
+    { id: 'env', header: 'Env', question: 'Which environment?', isOther: true, isSecret: false, options: [{ label: 'Staging', description: '' }, { label: 'Production', description: '' }] },
+    { id: 'name', header: 'Name', question: 'What should the branch be called?', isOther: true, isSecret: false, options: null },
+  ])
+  assert.deepEqual(
+    answered(params, { type: 'answers', answers: { env: ['env:0'] }, text: { env: 'and the preview stack', name: 'jane/typed-answers' } }),
+    { answers: { env: { answers: ['Staging', 'and the preview stack'] }, name: { answers: ['jane/typed-answers'] } } },
+  )
+  // Typed instead of a choice: the typed answer is the answer.
+  assert.deepEqual(
+    answered(params, { type: 'answers', answers: {}, text: { env: 'A fresh sandbox' } }),
+    { answers: { env: { answers: ['A fresh sandbox'] }, name: { answers: [] } } },
+  )
+})
+
+test('typed text for a question that does not take it is never passed on', () => {
+  const params = userInputParams([
+    { id: 'plain', header: 'Plain', question: 'Proceed?', isOther: false, isSecret: false, options: [{ label: 'Yes', description: '' }] },
+    { id: 'token', header: 'Token', question: 'Paste the token', isOther: true, isSecret: true, options: null },
+  ])
+  assert.deepEqual(
+    answered(params, { type: 'answers', answers: { plain: ['plain:0'] }, text: { plain: 'typed anyway', token: 'typed anyway' } }),
+    { answers: { plain: { answers: ['Yes'] }, token: { answers: [] } } },
+  )
+})
+
+test('a stopped turn closes its open approvals, so no card stays answerable on the desk or a phone', () => {
+  const events: AgentEvent[] = []
+  const router = new ApprovalRouter((event) => events.push(event))
+  const replies: unknown[] = []
+  const responder: ServerRequestResponder = { respond: (value) => replies.push(value), fail: (code) => replies.push(code) }
+  const ask = (id: number, extra: Partial<CodexProtocol.v2.CommandExecutionRequestApprovalParams>) => router.handle(
+    { id, method: 'item/commandExecution/requestApproval', params: params({ command: 'ls', cwd: '/w', ...extra }) } as unknown as CodexProtocol.ServerRequest,
+    responder,
+    () => undefined,
+  )
+  ask(1, { threadId: 't1', turnId: 'turn-1' })
+  ask(2, { threadId: 't1', turnId: 'turn-2' })
+  ask(3, { threadId: 't2', turnId: 'turn-1' })
+
+  router.endTurn('t1', 'turn-1')
+
+  assert.equal(router.size, 2)
+  assert.equal(router.has('1' as never), false)
+  // Codex no longer waits on a stopped turn's request: nothing is sent back to it.
+  assert.deepEqual(replies, [])
+  const resolved = events.filter((e): e is Extract<AgentEvent, { type: 'approval/resolved' }> => e.type === 'approval/resolved')
+  assert.equal(resolved.length, 1)
+  assert.equal(resolved[0]?.approvalId, '1')
+  assert.equal(resolved[0]?.sessionId, 't1')
+  assert.equal(resolved[0]?.resolution.outcome, 'abandoned')
+  // A late answer to the closed card is refused rather than sent to a turn that is over.
+  assert.throws(() => router.respond('1' as never, { type: 'option', optionId: 'x' }))
+})
+
+test('a stopped turn’s question stays on the desk; only its permission requests close', () => {
+  const events: AgentEvent[] = []
+  const router = new ApprovalRouter((event) => events.push(event))
+  const replies: unknown[] = []
+  const responder: ServerRequestResponder = { respond: (value) => replies.push(value), fail: (code) => replies.push(code) }
+  router.handle(
+    { id: 1, method: 'item/commandExecution/requestApproval', params: params({ command: 'ls', cwd: '/w', threadId: 't1', turnId: 'turn-1' }) } as unknown as CodexProtocol.ServerRequest,
+    responder,
+    () => undefined,
+  )
+  router.handle(
+    { id: 9, method: 'item/tool/requestUserInput', params: userInputParams([
+      { id: 'env', header: 'Env', question: 'Which environment?', isOther: false, isSecret: false, options: [{ label: 'Staging', description: '' }] },
+    ]) } satisfies CodexProtocol.ServerRequest,
+    responder,
+    () => undefined,
+  )
+
+  router.endTurn('t1', 'turn-1')
+
+  const resolved = events.filter((e): e is Extract<AgentEvent, { type: 'approval/resolved' }> => e.type === 'approval/resolved')
+  assert.deepEqual(resolved.map(e => e.approvalId), ['1'])
+  assert.equal(router.has('9' as never), true, 'the question is still the desk’s')
+  // A late answer to the question is still heard.
+  router.respond('9' as never, { type: 'answers', answers: { env: ['env:0'] } })
+  assert.deepEqual(replies, [{ answers: { env: { answers: ['Staging'] } } }])
+})
+
+test('a request Codex settled itself closes here too, without a reply', () => {
+  const events: AgentEvent[] = []
+  const router = new ApprovalRouter((event) => events.push(event))
+  const replies: unknown[] = []
+  const responder: ServerRequestResponder = { respond: (value) => replies.push(value), fail: (code) => replies.push(code) }
+  router.handle(
+    { id: 7, method: 'item/commandExecution/requestApproval', params: params({ command: 'ls', cwd: '/w' }) } as unknown as CodexProtocol.ServerRequest,
+    responder,
+    () => undefined,
+  )
+  router.settledByServer(7)
+  router.settledByServer(8)
+  assert.equal(router.size, 0)
+  assert.deepEqual(replies, [])
+  assert.deepEqual(events.filter(e => e.type === 'approval/resolved').map(e => e.type === 'approval/resolved' && e.approvalId), ['7'])
 })

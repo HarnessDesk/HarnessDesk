@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { Goal, GoalActivity } from '@harnessdesk/protocol'
 
 import { goalActions, goalName, goalNotification, goalWords, projectGoals, type GoalRow } from './goals'
+import { formatLeadRunTime } from './lead-time'
 
 const goal = (id: string, patch: Partial<Goal> = {}): Goal => ({
   id,
@@ -96,6 +97,23 @@ describe('goalName', () => {
     const origin = { kind: 'trigger' as const, trigger: 'triage-issue', event: 'e1' }
     expect(goalName(goal('g', { sentence: 'Issue #42, from trigger triage-issue', origin }))).toBe('Issue #42')
     expect(goalName(goal('g', { sentence: 'Pull request #7, from trigger triage-issue', origin }))).toBe('Pull request #7')
+  })
+
+  it('names a scheduled run by its local time, never the host’s UTC instant', () => {
+    const origin = { kind: 'trigger' as const, trigger: 'nightly', event: 'tick' }
+    const at = new Date(2026, 10, 21, 16, 36)
+    const scheduled = goal('g', { sentence: `Scheduled run at ${at.toISOString()}, from trigger nightly`, origin })
+    expect(goalName(scheduled)).toBe(`Scheduled run, ${formatLeadRunTime(at)}`)
+    expect(goalName(scheduled)).not.toMatch(/\d{4}-\d{2}-\d{2}T|\.000Z|from trigger/)
+    expect(goalName(goal('g', { sentence: 'Scheduled run at soon, from trigger nightly', origin }))).toBe('Scheduled run at soon')
+  })
+
+  it('words a scheduled run’s notification by the same name', () => {
+    const origin = { kind: 'trigger' as const, trigger: 'nightly', event: 'tick' }
+    const at = new Date(2026, 10, 21, 16, 36)
+    const sentence = `Scheduled run at ${at.toISOString()}, from trigger nightly`
+    expect(goalNotification(row('g', 'working', { sentence, origin }), row('g', 'needs-you', { sentence, origin }), { enabled: true, goalNeedsYou: true }, false)?.body)
+      .toBe(`Scheduled run, ${formatLeadRunTime(at)}`)
   })
 
   it('leaves a person’s sentence whole, even one that happens to end the same way', () => {

@@ -100,6 +100,14 @@ const open = async () => {
 const row = (name: string): HTMLElement =>
   [...document.querySelectorAll<HTMLElement>('[role^="menuitem"]')].find((one) => one.textContent?.includes(name))!
 
+const searchFor = (field: HTMLInputElement, value: string) => {
+  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+  act(() => {
+    setValue.call(field, value)
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+}
+
 it('names the model in the row role and its effort in the muted ink', async () => {
   await mount()
   const words = [...trigger().querySelectorAll<HTMLElement>('[data-slot="text"]')]
@@ -109,15 +117,9 @@ it('names the model in the row role and its effort in the muted ink', async () =
   expect(effort?.getAttribute('data-ink')).toBe('muted')
 })
 
-it('filters the long tail with the shared MenuSearch, and a letter typed there is the field’s', async () => {
+it('searches every offered model from the first menu and Enter picks the match', async () => {
   const store = await mount()
   await open()
-  const more = row('More models')
-  act(() => more.focus())
-  act(() => more.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })))
-  await frame()
-  await frame()
-
   const search = document.querySelector<HTMLElement>('[data-slot="search"]')
   expect(search?.closest('[data-menu-search]')).not.toBeNull()
   expect(search?.getAttribute('data-size')).toBe('compact')
@@ -128,11 +130,7 @@ it('filters the long tail with the shared MenuSearch, and a letter typed there i
   act(() => { field.dispatchEvent(letter) })
   expect(letter.defaultPrevented).toBe(false)
 
-  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
-  act(() => {
-    setValue.call(field, 'codex')
-    field.dispatchEvent(new Event('input', { bubbles: true }))
-  })
+  searchFor(field, 'codex')
   const shown = [...document.querySelectorAll('[role="menuitemradio"]')].map((one) => one.textContent?.trim())
   expect(shown).toContain('Codex One')
   expect(shown).not.toContain('Polaris')
@@ -143,11 +141,6 @@ it('filters the long tail with the shared MenuSearch, and a letter typed there i
 
 const openFilter = async () => {
   await open()
-  const more = row('More models')
-  act(() => more.focus())
-  act(() => more.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })))
-  await frame()
-  await frame()
   return document.querySelector<HTMLElement>('[data-slot="search"] input') as HTMLInputElement
 }
 
@@ -165,7 +158,7 @@ it.each(['Backspace', 'Delete', 'ArrowLeft', 'ArrowRight', 'Home', 'End'])('keep
   await frame()
   expect(press.defaultPrevented).toBe(false)
   expect(past).not.toHaveBeenCalled()
-  expect(row('More models').getAttribute('aria-expanded')).toBe('true')
+  expect(trigger().getAttribute('aria-expanded')).toBe('true')
   expect(document.activeElement).toBe(field)
 })
 
@@ -191,25 +184,52 @@ it('keeps an available update as one row, with the install command in its title'
   expect(document.querySelector('[data-testid="runtime-update"]')).toBeNull()
   expect(document.querySelector('[data-slot="code-text"]')).toBeNull()
 })
-
-
-it.each([5, 6])('shows search at six tail choices and Enter skips a refused first match (%s)', async count => {
-  const choices = NAMES.slice(0, count + 4).map((label, at) => ({
-    label, value: label.toLowerCase(), ...(at === 4 ? { disabled: 'Unavailable here.' } : {}),
+it.each([5, 6])('offers a direct search once the model list folds (%s choices)', async count => {
+  const choices = NAMES.slice(0, count).map((label, at) => ({
+    label, value: label.toLowerCase(), ...(at === 0 ? { disabled: 'Unavailable here.' } : {}),
   }))
   const store = await mount([{ ...options[0], choices } as ConfigOption, options[1]!])
   await open()
-  const more = row('More models')
-  act(() => more.focus())
-  act(() => more.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })))
-  await frame()
   const field = document.querySelector<HTMLInputElement>('[data-menu-search] input')
   if (count === 5) { expect(field).toBeNull(); return }
   expect(field).not.toBeNull()
+  searchFor(field!, 'e')
   act(() => field!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
-  expect(store.setOption).toHaveBeenCalledWith('model', 'rigel')
+  expect(store.setOption).toHaveBeenCalledWith('model', 'vega')
 })
 
+it.each(['', '   '])('preserves the current model when confirming an empty search (%j)', async query => {
+  const store = await mount([{ ...options[0], currentValue: 'luna' } as ConfigOption])
+  const field = await openFilter()
+  searchFor(field, query)
+  act(() => field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
+  await frame()
+  expect(store.setOption).not.toHaveBeenCalled()
+  expect(trigger().getAttribute('aria-expanded')).toBe('false')
+})
+
+it('lets the input method finish composing a model search before Enter selects a match', async () => {
+  const store = await mount()
+  const field = await openFilter()
+  searchFor(field, 'sol')
+  act(() => field.dispatchEvent(new KeyboardEvent('keydown', {
+    key: 'Enter', isComposing: true, bubbles: true, cancelable: true,
+  })))
+  await frame()
+  expect(store.setOption).not.toHaveBeenCalled()
+  expect(trigger().getAttribute('aria-expanded')).toBe('true')
+  expect(document.activeElement).toBe(field)
+})
+
+it('keeps the selection when the model setting is disabled', async () => {
+  const store = await mount([{ ...options[0], disabled: 'Locked for this turn.' } as ConfigOption])
+  await open()
+  const field = document.querySelector<HTMLInputElement>('[data-menu-search] input')
+  expect(field).not.toBeNull()
+  searchFor(field!, 'sol')
+  act(() => field!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
+  expect(store.setOption).not.toHaveBeenCalled()
+})
 
 it('keeps named effort choices compact while preserving their explanation and selection', async () => {
   const store = await mount([options[0]!, {

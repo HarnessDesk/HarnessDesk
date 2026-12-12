@@ -5,7 +5,7 @@ import type { MessagesTurn } from './messages-types.js'
 // The outbound-only short-key rule participates in the shared traversal. Scanning
 // the complete subtree again at every child made nested tool results quadratic.
 export const leadContainsSecret = (value: unknown, key?: string): boolean =>
-  leadDataContainsCredential(value, key ? [key] : [], text => /sk-ant-[A-Za-z0-9_-]+/.test(text))
+  leadDataContainsCredential(value, key ? [key] : [], text => /(?:sk-ant-[A-Za-z0-9_-]+|\boat02-[A-Za-z0-9_-]{20,}\b)/.test(text))
 
 /** Check each JSON document, including encoded strings, before allowing a preview token field. */
 const hasDuplicateJsonFields = (value: unknown): boolean => {

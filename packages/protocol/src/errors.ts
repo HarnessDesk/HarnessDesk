@@ -18,6 +18,20 @@ export const wireCodeOf = (error: unknown): string | null => {
   return typeof code === 'string' && code.trim() ? code : null
 }
 
+/** A switch's durable outcome, so a surface can offer recovery without parsing a sentence. */
+export class SwitchAgentError extends Error {
+  constructor(
+    readonly wireCode: 'switchUnconfirmed' | 'switchFailed' | 'handoffUnconfirmed',
+    message: string,
+    readonly wireData: {
+      readonly attemptId?: string
+      readonly targetRuntime?: import('./ids.js').RuntimeId
+      /** A created, unlinked chat. Open it for inspection; never delete it automatically. */
+      readonly sessionId?: import('./ids.js').SessionId
+    } = {},
+  ) { super(message); this.name = 'SwitchAgentError' }
+}
+
 /**
  * The conversation is open somewhere else, and that somewhere else is the only
  * thing that can continue it.
@@ -94,6 +108,11 @@ export class SessionFolderGoneError extends SessionGoneError {
     super(message)
     this.name = 'SessionFolderGoneError'
   }
+}
+
+/** The agent refused this id, but the saved transcript can start a fresh conversation. */
+export class SessionContinuationAvailableError extends Error {
+  readonly wireCode = 'sessionContinuationAvailable'
 }
 
 export const isSessionGone = (error: unknown): boolean => {

@@ -308,13 +308,16 @@ for (const theme of ['light', 'dark'] as const) {
 }
 
 for (const theme of ['light', 'dark'] as const) {
-  test(`Work keeps unknown stopped timing explicit in its Run facts and record in ${theme}`, async ({ page }) => {
+  test(`Work says no unmeasured time in its Run facts and keeps unknown stopped timing explicit in its record in ${theme}`, async ({ page }) => {
     await page.goto(`/preview.html?team-overview&isolate&theme=${theme}`)
     const frame = page.locator('#team-overview-live-stopped-unknown')
     await teamSeats(frame)
-    const facts = frame.locator('[aria-label="Team Run facts"] [data-slot="summary-item"]').filter({ has: page.locator('dt', { hasText: /^Elapsed$/ }) })
-    // Elapsed is drawn as its icon, so the value names what is missing.
-    await expect(facts).toContainText('Time not recorded')
+    // Only a measured time is said in the Run facts: an unknown one is no row,
+    // never an invented duration.
+    const facts = frame.locator('[aria-label="Team Run facts"]')
+    await expect(facts).toBeVisible()
+    await expect(facts.locator('dt').filter({ hasText: /^Elapsed$/ })).toHaveCount(0)
+    await expect(facts.locator('dt').filter({ hasText: /^Progress$/ })).toHaveCount(1)
     await closeTeamDetails(frame)
     await frame.getByRole('button', { name: 'Full record', exact: true }).click()
     const record = frame.getByRole('list', { name: 'Run timeline', exact: true })

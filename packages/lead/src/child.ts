@@ -14,7 +14,7 @@ import { createLeadLoop, type LeadContextPort, type LeadLoop } from './loop.js'
 import { leadBudgetProjection } from './budget.js'
 import { parseLeadSeatChoices } from './instructions.js'
 import { createLeadTools, type LeadResolvedTool } from './tools.js'
-import type { LeadMessagesRequest, MessagesTransport } from './messages-types.js'
+import { LEAD_PROVIDER_REPLIES, type LeadMessagesRequest, type MessagesTransport } from './messages-types.js'
 import { parseLeadContextTurns } from './messages.js'
 import { leadEpochAddendum, leadEpochState } from './context.js'
 import { LEAD_PROBE_PREFIX, LeadFrameDecoder, encodeLeadFrame, ipcObject, ipcText, leadFailureCode, type LeadIpcMessage, type LeadJournalPort, type LeadRpcOperation } from './child-ipc.js'
@@ -222,7 +222,7 @@ export const runLeadChild = (options: ChildOptions = {}) => {
         if (!entry) throw denied()
         pending.delete(message.id as number); sync(message.state)
         if (message.ok) entry.resolve(message.value)
-        else entry.reject(['lead-card-too-large', 'lead-card-stale', 'lead-plan-unseatable', 'lead-plan-not-independent', 'lead-budget-admission', 'lead-provider-refused', 'lead-provider-withheld', 'lead-chat-unknown'].includes(message.value as string)
+        else entry.reject(['lead-card-too-large', 'lead-card-stale', 'lead-plan-unseatable', 'lead-plan-not-independent', 'lead-budget-admission', 'lead-chat-unknown', ...LEAD_PROVIDER_REPLIES].includes(message.value as string)
           ? Object.assign(new Error(String(message.value)), { wireCode: message.value }) : denied())
         return
       }

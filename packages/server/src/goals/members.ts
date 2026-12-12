@@ -1,4 +1,4 @@
-import { membersOf, sessionKey, splitSessionKey, type GoalView, type SeatRecord, type SessionPointer, type TeamState } from '@harnessdesk/protocol'
+import { membersOf, sessionKey, splitSessionKey, type GoalView, type SeatId, type SeatRecord, type SessionPointer, type TeamState } from '@harnessdesk/protocol'
 
 import type { GoalDocument } from './store.js'
 
@@ -22,6 +22,29 @@ export function goalMembers(document: GoalDocument, seats: readonly SeatRecord[]
   if (document.restored) return []
   const pending = document.operation?.kind === 'assignment' ? document.operation.opening.id : null
   return membersOf(document.goal, seats).filter((seat) => seat.id !== pending)
+}
+
+/**
+ * Older desks could discard a release operation after closing its Seat but before
+ * releasing its card. The claim must fall inside that exact Seat's lifetime.
+ * A later Seat in the conversation can own its work or mail.
+ */
+export function strandedRelease(document: GoalDocument, seats: readonly SeatRecord[], requested?: SeatId): SeatRecord | undefined {
+  if (document.operation || document.restored || document.goal.state !== 'open') return
+  const local = seats.filter(seat => seat.board === document.goal.id && !seat.restored)
+  if (!local.some(seat => seat.closed?.why === 'released')) return
+  for (const card of document.board.intents) {
+    const claim = card.claim
+    if (card.state !== 'claimed' || !claim) continue
+    const history = local.filter(seat => seat.session.runtime === claim.runtime && seat.session.sessionId === claim.sessionId)
+    const owner = history.find(seat => seat.closed?.why === 'released' && seat.openedAt <= claim.at && claim.at <= seat.closed.at)
+    if (!owner || (requested && owner.id !== requested) || history.some(seat =>
+      seat.id !== owner.id && (!seat.closed || seat.closed.at >= owner.openedAt))) continue
+    // The release port operates on one card by conversation. Ambiguous historical ownership stays untouched.
+    const otherClaim = document.board.intents.some(other => other !== card && other.state === 'claimed' &&
+      other.claim?.runtime === claim.runtime && other.claim.sessionId === claim.sessionId)
+    if (!otherClaim) return owner
+  }
 }
 
 /**

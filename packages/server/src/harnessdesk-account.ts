@@ -110,6 +110,9 @@ export class HarnessDeskAccount {
   #pending: Pending | undefined
   #snapshot: HarnessDeskAccountStatus
   #timer: unknown
+  #watchPhones = false
+  /** A restored sign-in whose first refresh failed keeps retrying until it reaches the account, whatever Mobile is. */
+  #retryUntilConnected = false
   #generation = 0
   #closed = false
   #writes: Promise<void> = Promise.resolve()
@@ -223,6 +226,7 @@ export class HarnessDeskAccount {
         catch {
           if (this.#current(generation) && this.#secrets?.session) {
             this.#emit({ ...this.#snapshot, error: 'Your account is unavailable. Retrying when connected.' })
+            this.#retryUntilConnected = true
             this.#schedule(() => this.#refreshQuietly(generation), 30)
           }
         }
@@ -251,6 +255,15 @@ export class HarnessDeskAccount {
     this.#emit(this.#signedOut(this.#storageBlocked))
   }
   async status(): Promise<HarnessDeskAccountStatus> { await this.#load(); return this.#snapshot }
+  /** Keeps an open desk's phone list current, once a minute, while Mobile is on. Turning it off lets the next check be the last. */
+  watchPhones(on: boolean) {
+    if (this.#watchPhones === on) return
+    this.#watchPhones = on
+    if (on && !this.#closed && this.#secrets?.session && this.#timer === undefined) {
+      const generation = this.#generation
+      this.#schedule(() => this.#refreshQuietly(generation), 1)
+    }
+  }
   #serialize<T>(fn: () => Promise<T>, remote = true): Promise<T> {
     const next = this.#mutations.catch(() => {}).then(async () => {
       if (this.#closed) throw new Error('This desk is closing.')
@@ -370,6 +383,7 @@ export class HarnessDeskAccount {
       await this.#options.state.setPreferences({ accountDeskName: response.desk.name })
       if (!this.#current(generation)) return
       this.#secrets = { ...this.#secrets!, session, cached: response }
+      this.#retryUntilConnected = false
       delete this.#secrets.pending
       if (this.#secrets.picture?.source !== response.account.pictureUrl) delete this.#secrets.picture
       if (this.#pictureSource !== response.account.pictureUrl) this.#pictureSource = undefined
@@ -377,11 +391,13 @@ export class HarnessDeskAccount {
       if (!this.#current(generation)) return
       this.#emit({ status: 'signedIn', account: this.#withPicture(response.account), desk: this.#desk(), phones: response.phones })
       if (response.account.pictureUrl) void this.#loadPicture(response.account.pictureUrl, generation)
-      // Poll account metadata as well as token expiry, so a phone-side revocation reaches an open desk.
-      this.#schedule(async () => {
+      // While Mobile is on, poll account metadata as well as token expiry, so a phone-side revocation reaches an open desk.
+      // Each poll reads the account database, so with Mobile off the desk reads it only at start and sign-in, and renews its
+      // session when something uses it.
+      if (this.#watchPhones) this.#schedule(async () => {
         if (!this.#current(generation)) return
         try { await this.#refresh(generation) }
-        catch { if (this.#current(generation) && this.#secrets?.session) this.#schedule(() => this.#refreshQuietly(generation), 30) }
+        catch { if (this.#retrying(generation)) this.#schedule(() => this.#refreshQuietly(generation), 30) }
       }, Math.max(1, Math.min(60, session.expiresAt - this.#now() - 60)))
     } catch (error) {
       if (this.#current(generation) && error instanceof CloudError && error.status === 401) {
@@ -412,9 +428,11 @@ export class HarnessDeskAccount {
       if (this.#current(generation) && this.#snapshot.account?.pictureUrl === source) this.#emit({ ...this.#snapshot, account: this.#withPicture(this.#snapshot.account) })
     }).catch(() => {})
   }
+  /** Whether a failed background refresh tries again: while Mobile is on, or until a restored sign-in first connects. */
+  #retrying(generation: number) { return this.#current(generation) && !!this.#secrets?.session && (this.#watchPhones || this.#retryUntilConnected) }
   async #refreshQuietly(generation: number) {
     try { await this.#refresh(generation) }
-    catch { if (this.#current(generation) && this.#secrets?.session) this.#schedule(() => this.#refreshQuietly(generation), 30) }
+    catch { if (this.#retrying(generation)) this.#schedule(() => this.#refreshQuietly(generation), 30) }
   }
   async #poll(generation: number) {
     const pending = this.#pending
@@ -558,6 +576,16 @@ export class HarnessDeskAccount {
     }
   }, false) }
 
+  /**
+   * Reads the account again, for the phones it links to this desk: a phone that has just been linked (or unlinked)
+   * is known here at once rather than at the next scheduled read. Nothing while signed out.
+   */
+  refreshPhones(): Promise<HarnessDeskAccountStatus> { return this.#serialize(async () => {
+    if (this.#snapshot.status !== 'signedIn' || !this.#secrets?.session) return this.#snapshot
+    await this.#refresh(this.#generation)
+    return this.#snapshot
+  }, false) }
+
   /** A one-time invite for the next pairing code. The phone redeems it with its own account, and the code still has to be allowed. */
   createPhoneInvite(): Promise<PhoneInvite> { return this.#serialize(async () => {
     if (!this.#desk().reachable) throw new Error('Reachable from your phone is off.')
@@ -646,10 +674,10 @@ export class HarnessDeskAccount {
         const session = await this.#session(this.#generation)
         if (session) this.#parse(Ok, await this.#request('/desks/revoke', { deskId: await idFromPub(this.#identity.pub) }, session.token))
       } catch (error) {
-        if (!(error instanceof CloudError && [401, 404].includes(error.status))) {
-          if (error instanceof CloudError && error.status >= 500) throw new CloudUnreachableError()
-          throw error
-        }
+        // A service that is down or unreachable cannot keep this desk signed in: it signs out here and stays
+        // listed on the account until it is removed from another device.
+        const unreachable = error instanceof CloudUnreachableError || (error instanceof CloudError && error.status >= 500)
+        if (!unreachable && !(error instanceof CloudError && [401, 404].includes(error.status))) throw error
       }
     }
     return this.#clearLocal()

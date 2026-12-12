@@ -22,13 +22,8 @@ const id = (value: string): RuntimeId => value as RuntimeId
 const nameFor = (runtime: RuntimeId, account: string | null = null): string =>
   `${String(runtime).startsWith('codex') ? 'OpenAI Codex' : 'Claude Code'}${account ? ` (${account})` : ''}`
 
-/*
- * Two accounts of one agent are two runtimes, which is the shape the host
- * emits: `accounts.add` returns a runtime of its own and the host caches one
- * report per runtime id. A fixture giving two reports the *same* id is a shape
- * nothing can produce, and it was the only shape the account tests had (round
- * 2 of #216).
- */
+/* Separate runtime slots are the usual account shape. The Store can also
+ * retain reports for different account identities on the same runtime. */
 const runtime = (runtimeId: string, agent: string): RuntimeInfo =>
   ({ id: id(runtimeId), name: 'OpenAI Codex', slot: { agent: id(agent) } }) as unknown as RuntimeInfo
 const RUNTIMES: readonly RuntimeInfo[] = [
@@ -172,6 +167,15 @@ describe('crossings for an agent with more than one account (#179)', () => {
 })
 
 describe('conditionFor', () => {
+  it('raises no out-of-quota banner for a spent credit cap while the plan has room (#2564)', () => {
+    const cap = lane({ id: 'monthly-credits', label: 'Monthly credits', usedPercent: 100, windowMinutes: null, resetsAt: NOON + 7 * DAY, beyondPlan: true })
+    const room = conditionFor(id('codex'), [report('codex', [lane({ usedPercent: 46 }), cap])], nameFor, NOON)
+    expect(room?.kind).not.toBe('usage:spent')
+    const spent = conditionFor(id('codex'), [report('codex', [lane({ usedPercent: 100 }), cap])], nameFor, NOON)
+    expect(spent?.kind).toBe('usage:spent')
+    expect(spent?.detail).toMatch(/^Monthly credits resets in/)
+  })
+
   it('names the way out when this agent is spent and another has room', () => {
     const condition = conditionFor(
       id('claude'),
@@ -184,7 +188,7 @@ describe('conditionFor', () => {
     )
     expect(condition?.tone).toBe('danger')
     expect(condition?.title).toBe('Claude Code is out of quota')
-    expect(condition?.detail).toBe('Weekly is back in 2d — past sessions are still readable')
+    expect(condition?.detail).toBe('Weekly resets in 2d — past sessions are still readable')
     expect(condition?.handoff).toEqual({ runtime: id('codex'), name: 'OpenAI Codex' })
   })
 

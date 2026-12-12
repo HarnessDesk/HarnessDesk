@@ -1,32 +1,38 @@
 import { openCustomizeSkills } from '../state/library-views'
 import { MainPages, isMainPage } from './MainPages'
-import { destinationForSettings } from './settings-destination'
+import { destinationForSettings, resolveSection, type Section } from './settings-destination'
 import type { PageDestination } from '../state/destinations'
 import { toggleTerminal } from '../components/TerminalToggle'
 import { TopBarProvider } from '../panels/top-bar'
 import { ShellHostsProvider, ShellOutlets } from '../panels/shell-hosts'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import type { RuntimeId } from '@harnessdesk/protocol'
+import { splitSessionKey, type RuntimeId, type SessionKey } from '@harnessdesk/protocol'
 
 import { useLeadName } from '../components/use-lead-name'
 import { useLeadPresence } from '../components/LeadAway'
+import { afterPaint } from '../lib/after-paint'
 import { desktop, isDesktop, onOpenGoal, onOpenSession, onPromptLink, onShortcut, setWindowTitle } from '../lib/desktop'
 import { windowTitleOf } from '../lib/window-title'
 import { startTrayUpdates } from '../lib/tray'
+import { accountsOnRuntime, hasCompletedTurn } from '../lib/readiness'
+import { conversationAt, stepConversation } from '../lib/conversation-order'
 import { shortcutFor } from '../lib/shortcuts'
+import { FIND_EVENT } from '../lib/transcript-find'
 import { effectiveWindowMode, requestAskInChat } from '../editor'
 import { fixedSubject } from '../state/workbench'
 import { Workbench } from '../panels/Workbench'
 import { ShellProvider } from '../panels/views'
 import { Toaster } from '../design'
 import { Notices } from '../components/Notices'
+import { useConversationOrder } from '../components/SessionTree'
 import { PhoneAsk } from '../components/PhoneSettings'
 import { CommandPalette } from '../components/CommandPalette'
 import { FolderPicker } from '../components/FolderPicker'
+import { chooseFolderWith } from '../lib/choose-folder'
 import { FrontDoor } from '../components/FrontDoor'
-import { resolveSection, type Section } from '../components/Settings'
 import { CommitDialog } from '../components/GitDialogs'
+import { RepositoriesFound } from '../components/RepositoriesFound'
 import { NewWorktree } from '../components/NewWorktree'
 import { SeatSheet } from '../components/SeatSheet'
 import { RaceStart } from '../components/RaceStart'
@@ -34,7 +40,7 @@ import { projectRootOf } from '../lib/projects'
 import { routeFor } from './seat-fixes'
 import { Sidebar } from '../components/Sidebar'
 import { SignIn } from '../components/SignIn'
-import { type DashboardView } from '../components/Usage'
+import type { DashboardView } from '../components/Usage'
 import { useActiveSession, useSnapshot, useStore } from '../state/context'
 import { useTheme } from '../state/theme'
 
@@ -71,6 +77,13 @@ export const App = () => {
   const { workspace, workbench, layout, settingsFor, settingsFocus, leadAvailable, seatFix,
     status, preferencesLoaded, runtimes, usage, accountsByRuntime, accountPrefs, health,
     activeRuntime, hideAccountAddresses, commitFor, newWorktreeFor, raceStart, seatRefusal } = snapshot
+  // Joined to a string, so the menu bar is re-sent when an agent first proves
+  // itself, not on every streamed token that changes the session map.
+  const provenKey = runtimes.filter(info => hasCompletedTurn(snapshot.sessions, info.id, accountsOnRuntime(accountsByRuntime[info.id], usage, info.id))).map(info => info.id).join('\n')
+  const provenRuntimes = useMemo(() => (provenKey ? provenKey.split('\n') as RuntimeId[] : []), [provenKey])
+  // The sidebar's order, for the keys that walk it. Read from the model rather
+  // than the drawn list, so the keys work with the sidebar folded away.
+  const order = useConversationOrder()
   const titleSession = session ? { title: session.title, preview: session.preview } : null
   const leadName = useLeadName()
   // The window's presence follows the person on every page, not only while the Lead is showing.
@@ -121,20 +134,20 @@ export const App = () => {
   // The resolved face, for anything that needs telling rather than styling —
   // Sonner paints its own surface and takes the theme as a value.
   const theme = useTheme()
-  // One way to choose a folder per build: the desktop app uses the system
-  // dialog, as Claude Code and Codex do; the browser build, which has none,
-  // gets the in-app picker. The picker is also the fallback should the
-  // native dialog be unavailable, so no entry point can dead-end.
-  const chooseFolder = useCallback(async (options: { readonly preserveDraft?: boolean } = {}): Promise<boolean> => {
-    if (isDesktop()) {
-      try { return await (options.preserveDraft ? store.pickWorkspace({ preserveDraft: true }) : store.pickWorkspace()) } catch { /* Use the in-app picker below. */ }
-    }
-    return new Promise<boolean>(resolve => {
+  // The system dialog on the desktop, the in-app picker in the browser build
+  // and wherever the system dialog is missing (`chooseFolderWith`). Every way
+  // in — the empty page, the composer, ⌘O, the File menu, the palette — comes
+  // through here, so the desktop never shows the in-app listing beside it.
+  const chooseFolder = useCallback((options: { readonly preserveDraft?: boolean } = {}): Promise<boolean> => chooseFolderWith({
+    desktop: isDesktop(),
+    pick: () => options.preserveDraft ? store.pickWorkspace({ preserveDraft: true }) : store.pickWorkspace(),
+    browse: () => new Promise<boolean>(resolve => {
       folderChoice.current?.resolve(false)
       folderChoice.current = { resolve, preserveDraft: options.preserveDraft === true }
       setFoldersOpen(true)
-    })
-  }, [store])
+    }),
+    refuse: message => store.resultNotice('error', message),
+  }), [store])
 
   // Menu commands and in-page shortcuts run the same handlers, so there is one
   // implementation of each action rather than two that can drift.
@@ -147,7 +160,23 @@ export const App = () => {
         window.dispatchEvent(new CustomEvent('hd-side-by-side', { detail: name }))
         return
       }
+      const openConversation = (key: string | null): void => {
+        if (!key) return
+        const { runtime, id } = splitSessionKey(key as SessionKey)
+        void store.openSession(id, { runtime })
+      }
+      const jump = /^conversation-(\d)$/.exec(name ?? '')
+      if (jump) {
+        openConversation(conversationAt(order, Number(jump[1])))
+        return
+      }
       switch (name) {
+        case 'conversation-previous':
+          openConversation(stepConversation(order, store.getSnapshot().activeSessionKey, -1))
+          return
+        case 'conversation-next':
+          openConversation(stepConversation(order, store.getSnapshot().activeSessionKey, 1))
+          return
         case 'new-team': {
           const root = projectRootOf(workspace)
           if (root) openFrontDoor(root)
@@ -155,10 +184,10 @@ export const App = () => {
           return
         }
         case 'new-session':
-          store.newDraft()
+          store.newProjectDraft()
           return
         case 'open-folder':
-          setFoldersOpen(true)
+          void chooseFolder()
           return
         case 'toggle-terminal':
           toggleTerminal(store)
@@ -189,6 +218,19 @@ export const App = () => {
         case 'settings':
           openSettingsAt('general', null)
           return
+        case 'zoom-in':
+          store.stepTextSize(1)
+          return
+        case 'zoom-out':
+          store.stepTextSize(-1)
+          return
+        case 'zoom-reset':
+          store.stepTextSize(0)
+          return
+        case 'shortcuts':
+          // Help › Keyboard Shortcuts: the page that prints the table above.
+          openSettingsAt('shortcuts', null)
+          return
         case 'sign-in':
           setSignInOpen((subject as RuntimeId | undefined) ?? true)
           return
@@ -213,9 +255,14 @@ export const App = () => {
         case 'palette':
           setPaletteOpen((value) => !value)
           return
+        case 'find':
+          // The conversation the keyboard is in opens its own bar; where there
+          // is none, nothing answers and the key is spent harmlessly.
+          window.dispatchEvent(new CustomEvent(FIND_EVENT))
+          return
       }
     },
-    [store, layout.focused, workspace, workbench.navigation.current, openFrontDoor, openSettingsAt, openUsage],
+    [store, layout.focused, workspace, workbench.navigation.current, order, openFrontDoor, openSettingsAt, openUsage, chooseFolder],
   )
 
   useEffect(() => onShortcut(run), [run])
@@ -300,6 +347,7 @@ export const App = () => {
     health: health,
     activeRuntime: activeRuntime,
     hideAddresses: hideAccountAddresses,
+    provenRuntimes,
   }), [
     runtimes,
     usage,
@@ -308,13 +356,14 @@ export const App = () => {
     health,
     activeRuntime,
     hideAccountAddresses,
+    provenRuntimes,
   ])
 
   useEffect(() => {
-    const open = (): void => setFoldersOpen(true)
+    const open = (): void => { void chooseFolder() }
     window.addEventListener('harnessdesk:browse-folders', open)
     return () => window.removeEventListener('harnessdesk:browse-folders', open)
-  }, [])
+  }, [chooseFolder])
 
   // The desktop shell asks for the browser pane when an agent's browser tool
   // needs a page and none is open, for it to go when the tool closes it, and
@@ -324,10 +373,10 @@ export const App = () => {
     const bridge = desktop()
     const offShow = bridge?.onBrowserShow?.(({ url, profile }) =>
       store.openBrowser(url === 'about:blank' ? undefined : url, { profile, driven: true })) ?? (() => {})
-    const offClose = bridge?.onBrowserClose?.(({ profile }) => store.closeBrowser(profile)) ?? (() => {})
+    const offClose = bridge?.onBrowserClose?.(({ profile }) => store.closeBrowser(profile, { agent: true })) ?? (() => {})
     const offFocus = bridge?.onBrowserFocus?.(({ profile, request }) => {
       store.focusDrivenBrowserTab(profile)
-      requestAnimationFrame(() => requestAnimationFrame(() => bridge.browserFocused?.(request)))
+      afterPaint(() => bridge.browserFocused?.(request))
     }) ?? (() => {})
     // A download a page started lands in the Downloads folder; the notice
     // says so, and offers the file. Listened for here rather than in the
@@ -452,6 +501,9 @@ export const App = () => {
         store.askCommit(null)
         if (done) void store.loadWorkspaces()
       }} />}
+      {/* The first time a folder that holds several repositories opens: which of them make up the project. It asks about
+          the folder that was opened, not about a repository found inside it. */}
+      <RepositoriesFound root={projectRootOf(workspace)} />
       {newWorktreeFor && (
         <NewWorktree
           root={newWorktreeFor}

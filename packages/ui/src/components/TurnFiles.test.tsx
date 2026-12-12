@@ -26,8 +26,10 @@ import { TurnFiles } from './TurnFiles'
 
 let container: HTMLDivElement
 let root: Root
+let gitStatus: unknown = null
 
 beforeEach(() => {
+  gitStatus = null
   container = document.createElement('div')
   document.body.appendChild(container)
   root = createRoot(container)
@@ -59,7 +61,7 @@ const rig = async (
     subscribe: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener) },
     getSnapshot: () => snapshot,
     revertTurn,
-    transport: { request: vi.fn(async () => ({ sha: committed })) },
+    transport: { request: vi.fn(async (method: string) => method === 'git/status' ? gitStatus : { sha: committed }) },
     redoTurn: vi.fn(async () => redoAnswers.shift() ?? { done: true, unrecoverable: false, partial: false }),
     setDetailsTab: vi.fn(),
     openFile: vi.fn(),
@@ -285,12 +287,24 @@ it('uses the partial reason for a stopped Redo and clears it after Redo succeeds
   expect(close().title).toBe('Hide this card. The changes stay in the Changes panel.')
 })
 
-it('Review explicitly opens the first file in the owning conversation editor', async () => {
+it('Review opens Changes beside the conversation on the files the turn edited, never Editor mode', async () => {
   const { store } = await rig([])
   ;(store as any).reviewEditorFiles = vi.fn()
+  ;(store as any).reviewTurnChanges = vi.fn()
   await act(async () => button('Review')!.click())
-  expect((store as any).reviewEditorFiles).toHaveBeenCalledWith(KEY, CHANGES[0]!.path)
-  expect(store.setDetailsTab).not.toHaveBeenCalled()
+  // Named as git names them, so Changes finds them in the tree or among the branch's commits.
+  expect((store as any).reviewTurnChanges).toHaveBeenCalledWith(KEY, ['src/retry.ts'])
+  // Editor mode would move the conversation to the other side of the window (blind test round 3, G4).
+  expect((store as any).reviewEditorFiles).not.toHaveBeenCalled()
+})
+
+it('Review of a committed turn still opens Changes on its files', async () => {
+  const diff = 'diff --git a/src/retry.ts b/src/retry.ts\n--- a/src/retry.ts\n+++ b/src/retry.ts\n@@ -4,4 +4,4 @@\n a\n b\n-c\n+C\n d\n'
+  const { store } = await rig([], CHANGES, { ...TURN, diff }, undefined, [], 'abcd1234567890')
+  ;(store as any).reviewTurnChanges = vi.fn()
+  expect(container.textContent).toContain('Committed abcd123')
+  await act(async () => button('Review')!.click())
+  expect((store as any).reviewTurnChanges).toHaveBeenCalledWith(KEY, ['src/retry.ts'])
 })
 
 it('retires Undo for a committed turn while retaining Review', async () => {
@@ -349,6 +363,29 @@ it('labels outside edits without changing the turn total or undo request and fol
   expect(container.textContent).not.toContain('1 outside')
 })
 
+it('does not label an edit in a folder the conversation was given as outside, and still does for one it was not', async () => {
+  const changes: FileChange[] = [
+    ...CHANGES,
+    // A repository the project links from beside its own folder: the host gave it to the conversation.
+    { path: '/work/lib/src/x.ts', kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-a\n+b' },
+    { path: '/tmp/check.js', kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-a\n+b' },
+  ]
+  const { refresh } = await rig([], changes)
+  const holding = (workspaceRoots: readonly string[]) => ({
+    sessions: new Map([[KEY, { cwd: '/work/storefront', status: { type: 'idle' }, settings: { cwd: '/work/storefront', workspaceRoots } }]]),
+  }) as unknown as Partial<AppSnapshot>
+  // The host has not said what the conversation holds: both are outside, as they always were.
+  expect(container.textContent).toContain('2 outside')
+  await act(async () => refresh(holding(['/work/storefront', '/work/lib'])))
+  expect(container.textContent).toContain('1 outside')
+  expect(container.textContent).not.toContain('2 outside')
+  expect([...container.querySelectorAll('[data-slot="chip"]')].filter(el => el.textContent === 'Outside')).toHaveLength(1)
+  expect(container.querySelector('button[title="Open /tmp/check.js"]')?.textContent).toContain('Outside')
+  expect(container.querySelector('button[title="Open /work/lib/src/x.ts"]')?.textContent).not.toContain('Outside')
+  await act(async () => refresh(holding(['/work/storefront'])))
+  expect(container.textContent).toContain('2 outside')
+})
+
 it('labels a single outside edit in its heading', async () => {
   await rig([], [{ path: '/tmp/check.js', kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-a\n+b' }])
   expect(container.textContent).toContain('Edited check.js')
@@ -383,4 +420,70 @@ it('marks an ambiguous reported name unknown without counting it as outside', as
   expect(container.textContent).toContain('Edited 2 files')
   expect(container.textContent).toContain('Location unknown')
   expect(container.textContent).not.toContain('outside')
+})
+
+const THREE_EDITS: readonly FileChange[] = [
+  { path: '/work/storefront/src/cart.ts', kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-const a = 1\n+const a = 2\n' },
+  { path: '/work/storefront/src/cart.ts', kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-const a = 2\n+const a = 3\n' },
+  { path: '/work/storefront/src/cart.ts', kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-const a = 3\n+const a = 4\n' },
+]
+const SHELL_TURN: Turn = {
+  id: turnId('t2'), status: 'completed', diff: null,
+  items: [{ id: 'c1' as never, type: 'command', command: "cat > scripts/seed.sh <<'EOF'\necho a\nEOF", cwd: '/work/storefront', origin: 'agent', status: 'completed', actions: [], output: '', exitCode: 0, durationMs: 10 }],
+}
+
+it('shows the net change of a file edited three times, not the sum (#2297)', async () => {
+  await rig([], THREE_EDITS)
+  expect(container.querySelector('[data-slot="card"] [data-slot="change-stats"]')?.textContent).toBe('+1−1')
+})
+
+it('says so when a shell command changed files the card does not list, and what Undo covers (#2298)', async () => {
+  gitStatus = { root: '/work/storefront', ahead: 0, behind: 0, files: [
+    { path: 'src/cart.ts', status: 'modified', staged: false },
+    { path: 'scripts/seed.sh', status: 'untracked', staged: false },
+  ] }
+  await rig([], THREE_EDITS, SHELL_TURN)
+  expect(container.textContent).toContain('1 more file changed by shell commands in this turn')
+  expect(container.textContent).toContain('Undo puts back only the edits listed here')
+})
+
+it('counts a file once when it is both staged and unstaged (#2298)', async () => {
+  gitStatus = { root: '/work/storefront', ahead: 0, behind: 0, files: [
+    { path: 'scripts/seed.sh', status: 'added', staged: true },
+    { path: 'scripts/seed.sh', status: 'modified', staged: false },
+  ] }
+  await rig([], THREE_EDITS, SHELL_TURN)
+  expect(container.textContent).toContain('1 more file changed by shell commands in this turn')
+})
+
+it('does not charge earlier dirty files to a turn whose command wrote elsewhere (#2298)', async () => {
+  gitStatus = { root: '/work/storefront', ahead: 0, behind: 0, files: ['a.ts', 'b.ts', 'c.ts', 'd.ts', 'e.ts'].map((path) => ({ path, status: 'modified', staged: false })) }
+  const turn: Turn = { ...SHELL_TURN, items: [{ ...(SHELL_TURN.items[0] as object), command: 'rm tmp.log' } as never] }
+  await rig([], THREE_EDITS, turn)
+  expect(container.textContent).not.toContain('shell commands')
+})
+
+it('stays quiet when the tree is dirty but no command in the turn could have written it', async () => {
+  gitStatus = { root: '/work/storefront', ahead: 0, behind: 0, files: [{ path: 'notes.md', status: 'modified', staged: false }] }
+  await rig([], THREE_EDITS)
+  expect(container.textContent).not.toContain('shell commands')
+})
+
+it('lists a file a shell command wrote when the turn carries its own diff, and needs no note', async () => {
+  const diff = 'diff --git a/scripts/seed.sh b/scripts/seed.sh\nnew file mode 100644\n--- /dev/null\n+++ b/scripts/seed.sh\n@@ -0,0 +1,2 @@\n+echo a\n+echo b\n'
+  await rig([], THREE_EDITS, { ...SHELL_TURN, diff })
+  expect(container.textContent).toContain('Edited 2 files')
+  expect(container.textContent).not.toContain('shell commands')
+})
+
+it('names a file a shell command wrote from the repository root when the conversation runs below it', async () => {
+  gitStatus = { root: '/work', resolvedRoot: '/work/storefront', ahead: 0, behind: 0, files: [] }
+  const diff = 'diff --git a/storefront/gen.ts b/storefront/gen.ts\nnew file mode 100644\n--- /dev/null\n+++ b/storefront/gen.ts\n@@ -0,0 +1,2 @@\n+a\n+b\n'
+  const { store } = await rig([], [], { ...SHELL_TURN, diff })
+  expect(container.querySelector('[data-slot="card"] [data-slot="change-stats"]')?.textContent).toBe('+2−0')
+  const review = vi.fn()
+  ;(store as unknown as { reviewTurnChanges: typeof review }).reviewTurnChanges = review
+  await act(async () => button('Review')!.click())
+  // Relative to the repository's top, which is above the conversation's folder.
+  expect(review).toHaveBeenCalledWith(KEY, ['storefront/gen.ts'])
 })

@@ -33,6 +33,28 @@ describe('Teams list', () => {
   expect(list.ready.flatMap(group => group.rows.map(row => row.id))).toEqual(['done'])
   expect(list.settled.flatMap(group => group.rows.map(row => row.id))).toEqual(['done'])
  })
+ it('names the write-and-review round a working Team is on, not the engine round (#2322)', () => {
+  const working = input('working'); working.overview.seats = [{ ...working.overview.seats[0]!, state: 'working', since: 40 }]
+  const document = working.execution!.document
+  if (document.format !== 'agents') throw new Error('an agents Flow')
+  working.execution = { ...working.execution!, document: { ...document, flow: { ...document.flow,
+    rules: [{ id: 'review-it', on: 'writer', then: { role: 'reviewer', title: 'Review the change' } }, ...document.flow.rules] } } }
+  // Its writer wrote in engine round 1 and its review runs in engine round 2: both are the first round.
+  expect(teamListRow(working).detail).toMatch(/^Round 1 · Reviewer · /)
+ })
+ it('keeps the final repair in the third review round in the Teams list', () => {
+  const working = input('working'); working.overview.seats = [{ ...working.overview.seats[0]!, state: 'working', since: 40 }]
+  const document = working.execution!.document
+  if (document.format !== 'agents') throw new Error('an agents Flow')
+  working.execution = { ...working.execution!, document: { ...document, flow: { ...document.flow,
+    rules: [{ id: 'review-it', on: 'writer', then: { role: 'reviewer', title: 'Review the change' } }, ...document.flow.rules] } },
+    findings: { version: 1, budget: { rounds: 7, withoutProgress: 2 }, closedRounds: [], idleRounds: 0, progress: [], series: [], stopped: null, extraRound: null, overrides: [], lastDecision: null },
+    rounds: ['writer','reviewer','writer','reviewer','writer','reviewer','writer'].map((role, i) => ({
+      n: i + 1, role, cards: [i + 1], seats: [], evidence: [], cause: 'rule', state: i === 6 ? 'running' : 'closed',
+    })) }
+  working.overview.run = { ...working.overview.run!, round: 7, role: 'writer' }
+  expect(teamListRow(working).detail).toMatch(/^Round 3 · Writer · /)
+ })
  it('a stalled or unrouted Run needs the person without making its seats blocked', () => {
   const stalled = input('stalled'); stalled.execution = {...stalled.execution!,state:'stalled',reason:'Choose a target'}
   const unrouted = input('unrouted','done'); unrouted.execution = {...unrouted.execution!,end:{kind:'unrouted',card:1,outcome:'revise'},reason:'No rule continues'}

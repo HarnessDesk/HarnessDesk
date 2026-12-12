@@ -3,7 +3,7 @@ import type { DispatchAdmission } from '../dispatch-admission.js'
 import type { HarnessDeskAccount } from '../harnessdesk-account.js'
 import type { GitGateway } from '../git-gateway/index.js'
 import type { McpStarts } from '../mcp-starts.js'
-import type { ConversationLoadouts } from '@harnessdesk/protocol'
+import type { ConfigOption, ConversationLoadouts } from '@harnessdesk/protocol'
 import type { GatewaySupervisor } from '@harnessdesk/responses-gateway'
 import type {
   AgentEntry,
@@ -49,6 +49,7 @@ import type {
   SessionBusyError,
   SessionId,
   SessionSummary,
+  WorkspaceFolderBinding,
   TurnId,
   UserContent,
   WireNotification,
@@ -73,6 +74,7 @@ import type { LibraryUpdates } from '../library-updates.js'
 import type { LibraryUsageReader } from '../library-usage.js'
 import type { Logger } from '../log.js'
 import type { SessionNames } from '../names.js'
+import type { ProjectRoot } from '../project-repositories.js'
 import type { SeatedAs, SessionRecord, SessionRegistry } from '../registry.js'
 import type { StateStore } from '../state.js'
 import type { AuthoringPlane } from '../authoring/plane.js'
@@ -109,7 +111,31 @@ import type { AttachmentResolution, ResolvedAttachment } from '../attachments/ca
  * is a handler nobody can test alone.
  */
 export interface HostContext {
+  /** Revoke native input synchronously before an adapter is asked to stop or close. */
+  readonly computerStop?: (runtime: RuntimeId, sessionId: SessionId) => void
+  readonly computer?: {
+    state(): Promise<import('@harnessdesk/protocol').ComputerState>
+    configure(settings: import('@harnessdesk/protocol').ComputerSettings): Promise<import('@harnessdesk/protocol').ComputerState>
+    requestPermissions(): Promise<import('@harnessdesk/protocol').ComputerState>
+    openPermissionSettings(permission: import('@harnessdesk/protocol').ComputerPermission): Promise<void>
+  }
+  /** This computer's apps on a paired phone: the switch, the session and its flow; absent where no stream helper is wired in. */
+  readonly screen?: Pick<import('../phone-screen.js').PhoneScreen, 'state' | 'windows' | 'apps' | 'icons' | 'start' | 'viewport' | 'input' | 'keyframe' | 'stats' | 'stop' | 'setEnabled'>
+  readonly simulator?: Pick<import('@harnessdesk/protocol').IosCapability, 'diagnose' | 'devices' | 'boot'> & {
+    defaultDevice(): string | null
+    /** A frame for the person's Simulator pane, from the same engine the agent's screenshots use. */
+    showFrame(udid: string): Promise<import('@harnessdesk/protocol').IosFrame>
+    /**
+     * The person's own tap from the pane, through the engine's frame-id and geometry guards. A frame that no longer
+     * matches the screen is answered with a fresh frame and no tap, never an error.
+     */
+    tapFrame(udid: string, x: number, y: number, frameId: string): Promise<{ readonly outcome: 'tapped' | 'stale'; readonly frame: import('@harnessdesk/protocol').IosFrame }>
+  }
+
+  readonly hostClock: () => { readonly hostNowMs: number; readonly clockEpoch: string }
   readonly gitGateway: GitGateway
+  /** The commit a conversation started on, for the review that diffs from it. */
+  readonly reviewBase: import('../review-base.js').ReviewBase
   readonly options: HostOptions
   readonly registry: SessionRegistry
   readonly state: StateStore
@@ -127,11 +153,21 @@ export interface HostContext {
   readonly transcripts: TranscriptStore
   readonly archive: SessionArchive
   /** Metadata only: the sidebar never consults an agent on this port. */
+  readonly conversations: {
+    handoffText(params: HostParams<'session/handoffText'>): HostResult<'session/handoffText'>
+    read(params: HostParams<'session/conversation'>): HostResult<'session/conversation'>
+    project<T extends Session>(session: T): T
+    switchAgent(params: HostParams<'session/switchAgent'>): Promise<HostResult<'session/switchAgent'>>
+    recover(params: HostParams<'session/switchRecovery'>): HostResult<'session/switchRecovery'>
+    assertOptionChange(params: HostParams<'session/options/set'>, options: readonly ConfigOption[]): void
+    /** Keeps an option change the conversation should come back to after a restart (its Approvals choice). */
+    rememberOptionChange(params: HostParams<'session/options/set'>): void
+  }
   readonly sessionIndex: {
     list(params: HostParams<'session/index'>): Page<SessionSummary>
     record(session: Session): void
     reopen(session: Session): void
-    refreshMissingFolder(cwd: string): Promise<void>
+    refreshMissingFolder(cwd: string, runtime: RuntimeId, id: SessionId): Promise<boolean | undefined>
     opened(runtime: RuntimeId, id: SessionId): void
     pins(): readonly string[]
     setPinned(runtime: RuntimeId, id: SessionId, pinned: boolean): void
@@ -150,6 +186,8 @@ export interface HostContext {
     clearCached(): Promise<HostResult<'history/clearCached'>>
   }
   readonly names: SessionNames
+  /** The model and effort each conversation last ran a turn on, read back after a restart. */
+  readonly lastPicks: import('../session-picks.js').SessionPicks
   readonly terminals: Terminals
   readonly storage: import('../storage.js').Storage
   readonly sessionWorktrees: import('../session-worktrees.js').SessionWorktrees
@@ -157,11 +195,11 @@ export interface HostContext {
   readonly team: Team
   /** The phone link's controls; refuses with `phone-link-unavailable` where the link is not running. */
   readonly features: Pick<import('../features.js').DeskFeatures, 'read' | 'set' | 'repair'>
-  readonly phone: Omit<import('../phone-link.js').PhoneLinkControl, 'onChange'>
+  readonly phone: Omit<import('../phone-link.js').PhoneLinkControl, 'onChange' | 'screen'>
   /** Redacted, phone-sized projections of sessions, Teams and spend; what a paired phone may read of the desk's work. */
   readonly phoneWorkspace: Pick<import('../phone-workspace.js').PhoneWorkspace, 'sessionsList' | 'teamsList' | 'dashboardRead'>
   /** The phone's projected work, ordinary session controls and approval answers. */
-  readonly phoneWork: Pick<import('../phone-work.js').PhoneWork, 'snapshot' | 'sessionsList' | 'sessionOpened' | 'sessionRename' | 'sessionArchive' | 'sessionPin' | 'sessionDelete' | 'sessionStart' | 'sessionSend' | 'stop' | 'threadRead' | 'approvalDecide' | 'teamWrap'>
+  readonly phoneWork: Pick<import('../phone-work.js').PhoneWork, 'snapshot' | 'sessionsList' | 'sessionOpened' | 'sessionRename' | 'sessionArchive' | 'sessionPin' | 'sessionDelete' | 'sessionStart' | 'sessionSend' | 'sessionOption' | 'stop' | 'threadRead' | 'approvalDecide' | 'teamWrap'>
   /** Person-owned controls, reachable from the window only. */
   readonly leadChatControl: {
     reset(): Promise<import('@harnessdesk/protocol').LeadChatControlList>
@@ -288,7 +326,7 @@ export interface HostContext {
     record(seat: SeatRecord, prepared: PreparedAttachments, receipt: SessionAttachmentReceipt): Promise<SeatAttachmentsRecord>
     /** Task 5's own two person-facing verbs on Task 1's trust store — a preview names exact bytes, an approval names exactly the token that preview minted. */
     readonly trust: {
-      preview(subject: AttachmentSubject, entries: readonly ResolvedAttachment[], options?: { readonly runtimeName?: string }): Promise<AttachmentReview>
+      preview(subject: AttachmentSubject, entries: readonly ResolvedAttachment[], options?: { readonly runtimeName?: string; readonly expectedFolder?: WorkspaceFolderBinding }): Promise<AttachmentReview>
       approve(token: string, options?: { readonly acknowledgeHidden?: boolean }): Promise<void>
     }
     /** A Seat's frozen attachment history, by immutable Seat id — Task 3's own durable receipts, read back for the Agent page and the Library. */
@@ -392,7 +430,7 @@ export interface HostContext {
     /** The runtime's filesystem view, or the host's own when it has none. */
     files(runtime: RuntimeId | undefined): RuntimeFiles
     /** Brand-deduped, for the library engine. */
-    inventory(): InventoryAgent[]
+    inventory(): Promise<InventoryAgent[]>
     register(runtime: AgentRuntime): void
     unregister(id: RuntimeId): Promise<void>
     resources(): Promise<readonly import('@harnessdesk/protocol').RuntimeResources[]>
@@ -405,6 +443,9 @@ export interface HostContext {
   }
 
   readonly sessions: {
+    archive(params: HostParams<'session/archive'>): Promise<HostResult<'session/archive'>>
+    delete(params: HostParams<'session/delete'>): Promise<HostResult<'session/delete'>>
+    terminalFolder(runtime: RuntimeId, id: SessionId, cwd: string, expected?: WorkspaceFolderBinding): Promise<WorkspaceFolderBinding>
     coordinatedResume<U>(runtime: AgentRuntime, id: SessionId, options: (check: () => void) => Promise<Partial<import('@harnessdesk/protocol').SessionOptions>>,
       complete: (live: AgentSession, authority: OpenAuthority) => Promise<U>): Promise<U>
     /** Refuse new work in a conversation retained by a wrapped Team. */
@@ -429,6 +470,13 @@ export interface HostContext {
     read(runtime: AgentRuntime, id: SessionId): Promise<Session>
     /** Joins a live handle to the registry and announces it. */
     attach(runtime: AgentRuntime, id: SessionId, live: AgentSession): Session
+    /**
+     * Notes which of the extra folders in `request`, the options about to be handed an agent to create a conversation,
+     * the host derived from its project's links (`project`), as against those a caller asked for. The creation is then
+     * judged by what was read when they were derived, and the disk is not read a second time to tell the two apart:
+     * a moment's silence from it would count the project's own folders against the conversation for good.
+     */
+    noteProjectRoots(request: object, project: readonly ProjectRoot[]): void
     withRepos(page: Page<SessionSummary>): Promise<Page<SessionSummary>>
     routeToHolders(runtime: AgentRuntime, page: Page<SessionSummary>): Page<SessionSummary>
     applyArchive(runtime: AgentRuntime, page: Page<SessionSummary>, filter: ArchiveFilter): Promise<Page<SessionSummary>>
@@ -438,8 +486,8 @@ export interface HostContext {
     cannotReopen(runtime: AgentRuntime, error: unknown): string
     /** Lets go of a conversation's handle once nothing is happening in it, keeping its picks for the reopen. */
     releaseQuiet(params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }): Promise<void>
-    /** Keeps the picks made in a conversation's live handle for the reopen, before a closed pane lets it go. */
-    holdPicks(params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }): void
+    /** Closes a pane's current handle and lets later opens wait for its release. */
+    closePane(params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }): Promise<void>
     /** Persist and unload a closed conversation's body, keeping its metadata and reopen state. */
     releaseBody(params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }): Promise<void>
   }
@@ -474,6 +522,7 @@ export interface HostContext {
       where: {
         readonly cwd: string
         readonly project?: string
+        readonly expectedFolder?: WorkspaceFolderBinding
         readonly title: string
         readonly environment?: Readonly<Record<string, string>>
         /** The role's frozen ceiling, applied before the runtime opens the conversation. */
@@ -558,6 +607,11 @@ export interface HostContext {
      */
     sendNow(record: SessionRecord, input: readonly UserContent[], held?: AgentSession, effectStarted?: () => void,
       admitLive?: DispatchAdmission<AgentSession>, personSeat?: string | null): Promise<TurnId>
+    /**
+     * Sends one waiting message now. Idle, it goes first. Mid-turn it is added to the running turn when `steer`
+     * says the runtime can take that; otherwise `stop` ends the turn and the message opens the next one.
+     */
+    sendQueuedNow(record: SessionRecord, id: string, how: { readonly steer: boolean; readonly stop: () => Promise<void> }): Promise<void>
   }
 
   readonly accounts: {
@@ -592,17 +646,19 @@ export interface HostContext {
   }
 
   readonly workspaces: {
-    /** Every folder a path may be confined to: open workspaces and live conversations' cwds. Absolute paths only. */
-    openRoots(): string[]
+    /** Open roots for a folder or repository. A caller that already resolved its target can retain the requested spelling. */
+    openRoots(target?: string, scope?: 'repository', spelling?: string): Promise<string[]> | string[]
+    /** Finds the recorded destination for a request using an opened folder's original alias. */
+    openedAlias(path: string): { path: string; folder: WorkspaceFolderBinding } | undefined
     /**
      * Where a file may be read or written by path: the open roots and the roster's own folders (`#fileRoots`).
      * Asked of the disk without waiting on it here, and answered from what the roster looked like a moment ago.
      */
-    fileRoots(mode: 'read' | 'write'): Promise<string[]>
-    /** A repository root the renderer named, confined and made real. A relative one is refused. */
-    confineGitRoot(root: string): Promise<string>
-    /** The canonical project of an open linked checkout, confined for provenance controls. */
-    confineProvenanceRoot(root: string): Promise<string>
+    fileRoots(mode: 'read' | 'write' | 'search', path: string, runtime?: RuntimeId): Promise<string[]>
+    /** A confined repository root. Starting a conversation can wait longer for the folder it is opening. */
+    confineGitRoot(root: string, startFolder?: string): Promise<string>
+    /** The canonical project of an open linked checkout, confined for project preferences and provenance controls. */
+    confineProjectRoot(root: string): Promise<string>
     /**
      * The top of the checkout a folder is in — a linked worktree's own — or
      * null outside git. `signal`, when given, kills the underlying `git`
@@ -617,14 +673,14 @@ export interface HostContext {
      * on the persisted `WorkspaceRecord` it stores (#943, `state.ts`) so a
      * non-git folder opened through an alias still has something to compare
      * its own sessions against once the open workspace it was opened with is
-     * replaced by a remembered entry — after a reload or a relaunch. A
-     * comparison key only: never a launch path, never an input to anything
-     * that reads or writes. `workspace/recent` calls this live only for the
-     * one entry that also carries fresh git facts; every other entry reads
-     * the key it was given when it was last opened, never resolving it again
-     * here.
+     * replaced by a remembered entry after a reload or relaunch. A workspace
+     * action verifies the captured directory at use. Older recent entries
+     * receive their last known physical spellings without resolving them again.
      */
     realPath(path: string): Promise<string>
+    /** Measure the physical directory and its filesystem identity. */
+    readFolder(path: string): Promise<WorkspaceFolderBinding>
+    recordedFolder(path: string): Promise<WorkspaceFolderBinding | undefined>
     /**
      * Refuses a folder for a room, where it works and where its flows are read
      * from, unless it is in a folder or a repository opened here, links
@@ -632,9 +688,9 @@ export interface HostContext {
      */
     confineRoom(folder: string): Promise<void>
     /** Captures shell authority only for the project explicitly selected by the person's Team start. */
-    admitTeamProject(folder: string): Promise<void>
+    admitTeamProject(folder: string, expected?: WorkspaceFolderBinding): Promise<void>
     /** Opens a folder, which becomes one of the open roots. A relative path is refused. */
-    open(path: string): Promise<HostResult<'workspace/open'>>
+    open(path: string, expected?: HostParams<'workspace/open'>['expectedFolder']): Promise<HostResult<'workspace/open'>>
     /**
      * A folder's git status, shelling out to `git` itself. `signal`, when
      * given, kills that process the moment it fires, rather than leaving it
@@ -646,6 +702,8 @@ export interface HostContext {
     boardRootOf(cwd: string): Promise<string | null>
     /** Drops the folder→board cache and re-points the Agent roster's watch; call when the set of workspaces changed. */
     forgetBoardRoots(): void
+    /** Drop cached open roots after the set of linked repositories changed. */
+    refreshRoots(): void
     /** Mints a short-lived ticket the preview route redeems for one file. */
     issuePreviewTicket(path: string, runtime: RuntimeId | undefined): string
   }

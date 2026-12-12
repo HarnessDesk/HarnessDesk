@@ -2,7 +2,7 @@ import { cataloguePageCases, PAGE_ITEMS } from './catalogue-sweep'
 import { installFramePreviewFixture } from './frame-preview-fixture'
 import { teamDetails, selectTeamPage, closeTeamDetails } from './team-frame-actions'
 import { selectRunView } from './run-frame-actions'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page, type Route } from '@playwright/test'
 
 /**
  * Every shipped component renders somewhere the design system can see it.
@@ -764,10 +764,10 @@ test.describe('preview coverage', () => {
     test('coverage carry-on card over the composer', async () => {
       test.setTimeout(120_000)
       // The scene owns a store and its pushes, so it gets a page of its own,
-      // as the Lead scenes below do, rather than the inventory's long-lived one.
-      const page = await getPage().context().browser()!.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' })
+      // as the Lead scenes below do.
+      const page = await getPage().context().browser()!.newPage({ baseURL: String(test.info().project.use.baseURL), viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' })
       try {
-        await page.goto(new URL('/preview.html?notices=carry-on', getPage().url()).href)
+        await page.goto('/preview.html?notices=carry-on')
         // The card mounts only once the scene's carryOn/changed push lands.
         await expect(page.locator('[data-slot="decision-notice"]')).toBeVisible({ timeout: 30_000 })
         const result = await collectCoverage(page)
@@ -776,18 +776,36 @@ test.describe('preview coverage', () => {
       } finally { await page.context().close() }
     })
 
-    for (const query of ['lead-synthetic=app-shell', 'lead-synthetic=result-person-gate', 'lead-synthetic=memory-proposal', 'lead-synthetic=autonomy-proposal', 'lead-synthetic=settings-configured', 'lead-synthetic=work-ledger', 'lead-synthetic=first-name', 'lead-synthetic=opening-jobs', 'lead-synthetic=wake-ledger', 'lead-chat=lead', 'desk-account=pending', 'desk-account=settings']) test(`coverage Lead and account scene: ${query}`, async () => {
+    test('coverage merge-back card over a worktree conversation', async () => {
+      test.setTimeout(120_000)
+      // The notice reads the worktree's state from the scene's own store, so it gets a page of its own.
+      const page = await getPage().context().browser()!.newPage({ baseURL: String(test.info().project.use.baseURL), viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' })
+      try {
+        await page.goto('/preview.html?notices=merge-back')
+        await expect(page.getByRole('button', { name: 'Merge into main', exact: true })).toBeVisible({ timeout: 30_000 })
+        const result = await collectCoverage(page)
+        expect(result.covered).toEqual(expect.arrayContaining([
+          'components/MergeBackNotice.tsx#MergeBackNotice',
+          'components/MergeBackNotice.tsx#MergeBackCard',
+        ]))
+        for (const file of result.covered) covered.add(file)
+      } finally { await page.context().close() }
+    })
+
+    for (const query of ['lead-synthetic=handback-running', 'lead-synthetic=app-shell', 'lead-synthetic=result-person-gate', 'lead-synthetic=memory-proposal', 'lead-synthetic=autonomy-proposal', 'lead-synthetic=settings-configured', 'lead-synthetic=work-ledger', 'lead-synthetic=first-name', 'lead-synthetic=opening-jobs', 'lead-synthetic=wake-ledger', 'lead-chat=lead', 'desk-account=pending', 'desk-account=settings']) test(`coverage Lead and account scene: ${query}`, async () => {
       test.setTimeout(360_000)
-      // These app scenes own timers and subscriptions. Give each its own context
-      // rather than retaining them on the inventory's long-lived page: every
-      // Lead scene loaded there makes a later visit of that page likelier to
-      // stall with its module graph aborted and a blank document.
-      // The configured base URL, not the shared page's: a worker that restarts
-      // after a failure starts that page on about:blank.
+      // These app scenes own timers and subscriptions, so each gets its own context.
+      // Use the configured base URL: the inventory page starts on about:blank.
       const page = await getPage().context().browser()!.newPage({ baseURL: String(test.info().project.use.baseURL), viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' })
       try {
         await page.goto(`/preview.html?${query}`)
         if (['lead-synthetic=app-shell', 'lead-synthetic=result-person-gate', 'lead-synthetic=memory-proposal', 'lead-synthetic=autonomy-proposal', 'lead-synthetic=work-ledger'].includes(query)) await expect(page.getByRole('region', { name: / thread$/ })).toBeVisible()
+        if (query === 'lead-synthetic=handback-running') {
+          const status = page.getByRole('region', { name: 'Tracked pull request' })
+          await expect(status).toContainText('Browser tests')
+          await status.scrollIntoViewIfNeeded()
+          expect((await collectCoverage(page)).covered).toContain('components/LeadPullRequestStatus.tsx#LeadPullRequestStatus')
+        }
         if (query === 'lead-synthetic=settings-configured') await expect(page.getByRole('combobox', { name: 'Permission mode', exact: true })).toBeVisible()
         // The Lead's offered note sits under the reply it came with, with Keep, Edit and No.
         if (query === 'lead-synthetic=memory-proposal') await expect(page.getByRole('button', { name: 'Keep', exact: true })).toBeVisible()
@@ -805,6 +823,38 @@ test.describe('preview coverage', () => {
           await page.getByRole('button', { name: 'Keep signed in', exact: true }).click()
         }
       } finally { await page.context().close() }
+    })
+
+    test('coverage Run comparison from a continued Team Run', async () => {
+      const page = getPage()
+      await page.goto('/preview.html?run-view')
+      const team = page.locator('#run-view-team')
+      await selectTeamPage(team, 'run')
+      await team.getByRole('button', { name: 'Run again…', exact: true }).click()
+      const start = page.getByRole('dialog', { name: 'Run again', exact: true })
+      await start.getByRole('button', { name: 'Start', exact: true }).click()
+      await expect(start).toHaveCount(0)
+      const details = await teamDetails(team)
+      await details.getByRole('button', { name: 'Compare runs' }).click()
+      await expect(page.getByRole('table', { name: 'Recorded Run comparison' })).toBeVisible()
+      const result = await collectCoverage(page)
+      expect(result.covered).toContain('components/RunComparison.tsx#RunComparison')
+      for (const component of result.covered) covered.add(component)
+    })
+
+    test('coverage review handoff from an ordinary conversation', async () => {
+      const page = getPage()
+      await page.goto('/preview.html?frame-wall=conversation&frame-chat-review=1')
+      await page.locator('header').getByRole('button', { name: 'More', exact: true }).click()
+      await page.getByRole('menuitem', { name: 'Request independent review…' }).click()
+      const dialog = page.getByRole('dialog', { name: 'Request independent review' })
+      await expect(dialog.getByRole('textbox', { name: 'Shared review brief' })).toHaveValue(/pnpm test — exit 0/)
+      await expect(dialog.getByRole('button', { name: 'Start review' })).toBeEnabled()
+      const result = await collectCoverage(page)
+      expect(result.covered).toContain('components/ConversationReview.tsx#ConversationReview')
+      for (const component of result.covered) covered.add(component)
+      await dialog.getByRole('button', { name: 'Cancel' }).click()
+      await expect(dialog).toHaveCount(0)
     })
 
     test(`coverage page 2`, async () => {
@@ -884,6 +934,35 @@ test.describe('preview coverage', () => {
       expect(conversationDetailsCoverage.covered).toContain('panels/work-details.tsx#ConversationDetails')
       expect(conversationDetailsCoverage.covered).toContain('components/Conversation.tsx#GitControl')
       for (const component of conversationDetailsCoverage.covered) covered.add(component)
+      await page.goto('/preview.html?frame-wall=conversation&frame-servers=1')
+      await expect(page.getByRole('button', { name: 'Stop pnpm dev', exact: true }).first()).toBeVisible()
+      const serversCoverage = await collectCoverage(page)
+      expect(serversCoverage.covered).toContain('components/ConversationServers.tsx#ConversationServers')
+      for (const component of serversCoverage.covered) covered.add(component)
+      await page.goto('/preview.html?frame-wall=conversation&frame-run-command=1')
+      await expect(page.getByRole('button', { name: 'Run', exact: true })).toBeVisible()
+      const runCommandCoverage = await collectCoverage(page)
+      expect(runCommandCoverage.covered).toContain('components/ProjectCommands.tsx#ConversationRunCommand')
+      for (const component of runCommandCoverage.covered) covered.add(component)
+      await page.goto('/preview.html?frame-wall=settings&frame-detail=project&frame-run-command=1')
+      const runCommand = page.getByRole('textbox', { name: 'Run command', exact: true })
+      await expect(runCommand).toHaveValue('pnpm dev')
+      await runCommand.scrollIntoViewIfNeeded()
+      const projectCommandsCoverage = await collectCoverage(page)
+      expect(projectCommandsCoverage.covered).toContain('components/ProjectCommands.tsx#ProjectCommands')
+      for (const component of projectCommandsCoverage.covered) covered.add(component)
+      // A new desk's welcome has its own entry, so the shared frame never shows it (first-run.spec.ts).
+      const firstRun = async (route: Route) => {
+        const response = await route.fetch()
+        await route.fulfill({ response, body: (await response.text()).replace('/src/preview/main.tsx', '/src/preview/first-run.tsx') })
+      }
+      await page.route('**/preview.html?first-run*', firstRun)
+      await page.goto('/preview.html?first-run')
+      await expect(page.locator('[data-first-run="welcome"]')).toBeVisible()
+      const firstRunCoverage = await collectCoverage(page)
+      expect(firstRunCoverage.covered).toContain('components/FirstRunWelcome.tsx#FirstRunWelcome')
+      for (const component of firstRunCoverage.covered) covered.add(component)
+      await page.unroute('**/preview.html?first-run*', firstRun)
     })
 
     test(`coverage page 10`, async () => {
@@ -993,6 +1072,32 @@ test.describe('preview coverage', () => {
       await expect(boardFrame.getByRole('table', { name: 'Jobs', exact: true })).toBeVisible()
       for (const component of (await collectCoverage(page)).covered) covered.add(component)
     })
+    test('coverage page: simulator pane and settings', async () => {
+      const page = getPage()
+      await page.setViewportSize({ width: 420, height: 900 })
+      await page.goto('/preview.html?frame-wall=conversation')
+      await page.locator('[data-slot="top-bar"]:visible').getByRole('button', { name: 'More', exact: true }).click()
+      await page.getByRole('menuitemradio', { name: 'Simulator', exact: true }).click()
+      await expect(page.getByText('Waiting for the first capture', { exact: true })).toBeVisible()
+      const pane = await collectCoverage(page)
+      expect(pane.covered).toContain('components/SimulatorPane.tsx#SimulatorPane')
+      for (const component of pane.covered) covered.add(component)
+
+      await page.getByRole('button', { name: 'Simulator settings', exact: true }).click()
+      await expect(page.getByRole('combobox', { name: 'Default simulator' })).toBeVisible()
+      const settings = await collectCoverage(page)
+      expect(settings.covered).toContain('components/SimulatorSettings.tsx#SimulatorSettingsSection')
+      for (const component of settings.covered) covered.add(component)
+    })
+
+    test(`coverage page: conflict view`, async () => {
+      const page = getPage(); test.setTimeout(360_000);
+      await page.goto('/preview.html?conflict-view=pane')
+      await expect(page.locator('[data-frame-id="conflict-view-pane"]').getByRole('button', { name: 'Keep current' }).first()).toBeVisible()
+      const conflictCoverage = await collectCoverage(page)
+      expect(conflictCoverage.covered).toContain('components/ConflictView.tsx#ConflictView')
+      for (const component of conflictCoverage.covered) covered.add(component)
+    })
 
     for (const [item, query] of (['', '?composer']).entries()) test(`coverage page 16: query ${item}`, async () => {
       const page = getPage(); test.setTimeout(360_000);
@@ -1042,7 +1147,7 @@ test.describe('preview coverage', () => {
       if (label === 'Library') expect(result.covered).toEqual(expect.arrayContaining(['components/SkillRow.tsx#SkillList', 'components/SkillRow.tsx#SkillRow']))
       if (label === 'Panels') expect(result.covered).toContain('panels/Workbench.tsx#Workbench')
     })
-  })
+  }, {}, { pageLifetime: 'case' })
 
   test('preview shows a counted host approval notice as desk data', async ({ page }) => {
     await page.goto('/preview.html?lead-chat=lead')

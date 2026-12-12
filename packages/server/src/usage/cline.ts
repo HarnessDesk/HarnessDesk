@@ -75,6 +75,8 @@ export const clineSession = (text: string): ClineSession | null => {
 export interface ClineMeterOptions {
   /** `providers.json`; defaults to Cline's own data folder, which `CLINE_DATA_DIR` or `CLINE_DIR` moves. */
   readonly settingsPath?: string
+  /** Cline's data folder, when a row moves it with `--data-dir`; `providers.json` is read from its `settings`. */
+  readonly dataDir?: string
   /** The environment the agent runs with, for those two and `CLINE_API_BASE_URL`. */
   readonly env?: NodeJS.ProcessEnv
   readonly apiBase?: string
@@ -93,7 +95,7 @@ export class ClineMeter implements UsageMeter {
 
   constructor(options: ClineMeterOptions = {}) {
     const env = options.env ?? process.env
-    this.#path = options.settingsPath ?? join(clineDataDir(env), SETTINGS)
+    this.#path = options.settingsPath ?? join(options.dataDir ?? clineDataDir(env), SETTINGS)
     this.#api = (options.apiBase ?? env['CLINE_API_BASE_URL']?.trim() ?? API).replace(/\/+$/, '') || API
     this.#fetch = options.fetch ?? globalThis.fetch
     this.#now = options.now ?? Date.now

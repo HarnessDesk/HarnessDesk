@@ -187,7 +187,26 @@ it('a template copies through agent/copy once, before any edit — no synthesize
   await settle()
 
   expect(store.customizeAgent).toHaveBeenCalledTimes(1)
-  expect(store.customizeAgent).toHaveBeenCalledWith('code-reviewer', 'builtin', expect.any(String))
+  expect(store.customizeAgent).toHaveBeenCalledWith('code-reviewer', 'builtin', 'project', '/repo')
   expect(store.previewAuthoringSave).not.toHaveBeenCalled()
   expect(onCreated).toHaveBeenCalledWith(COPY)
+})
+
+it('retires a project draft whose preview returns after another folder takes the same selected spelling', async () => {
+  let workspace = { path: '/w/selected', realPath: '/w/alpha', folderIdentity: 'first', name: 'selected', lastOpenedAt: 1 }
+  let finish!: (preview: AuthoringSavePreview) => void
+  const pending = new Promise<AuthoringSavePreview>(resolve => { finish = resolve })
+  let snapshot: AppSnapshot = { ...emptySnapshot(), agents: [BUILTIN], workspace }
+  const store = storeFor({ getSnapshot: () => snapshot, previewAuthoringSave: vi.fn(() => pending) })
+  const { onCreated } = mount(store, workspace.realPath)
+  await act(async () => choice('A blank Agent').click())
+  await type(input('Name'), 'New helper')
+  await type(input('Brief'), 'Help out.')
+  await act(async () => button('Create').click())
+  expect(store.previewAuthoringSave).toHaveBeenCalledOnce()
+  workspace = { ...workspace, folderIdentity: 'second' }
+  snapshot = { ...snapshot, workspace }
+  await act(async () => finish({ token: 'previous-draft', edits: [], issues: [], resuming: false }))
+  expect(store.applyAuthoringSave).not.toHaveBeenCalled()
+  expect(onCreated).not.toHaveBeenCalled()
 })

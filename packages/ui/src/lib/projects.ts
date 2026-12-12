@@ -44,6 +44,8 @@ export interface ProjectGroup {
   readonly root: string
   readonly name: string
   readonly sessions: SessionSummary[]
+  /** Missing-alias conversations kept with this project for archive and removal. */
+  readonly hiddenSessions?: readonly SessionSummary[]
   readonly updatedAt: number
   /**
    * Every folder this project answers to: its home first, then each checkout
@@ -88,6 +90,36 @@ export const isWorktreeSession = (summary: SessionSummary): boolean =>
   summary.repo ? summary.repo.worktree : isWorktreePath(summary.cwd)
 
 export const folderName = (path: string): string => path.split('/').filter(Boolean).at(-1) ?? path
+
+/**
+ * The project a conversation belongs to, named the way a row beside other
+ * projects needs it: the checkout git named (a worktree's main checkout), or
+ * the checkout a worktree kept inside its repository hangs off, and only then
+ * the folder it ran in. A worktree's own folder (`session-…`) names nothing a
+ * person chose (#2357); it belongs on the row's hover.
+ */
+export const projectNameOf = (summary: Pick<SessionSummary, 'cwd' | 'repo'>): string =>
+  folderName(summary.repo?.root ?? checkoutOf(summary.cwd) ?? summary.cwd)
+
+/**
+ * `projectNameOf` for a list of conversations: each is named after the project
+ * the sidebar groups it under, so a worktree of a same-origin clone, or a
+ * search hit that carries no repository of its own but ran in a folder another
+ * row has placed, shows the project's name, not the clone's or the worktree's.
+ * Anything the grouping cannot place falls back to `projectNameOf`.
+ */
+export const projectNamer = (
+  history: readonly SessionSummary[],
+  workspaces: readonly (string | WorkspaceEntry)[],
+  current: WorkspaceEntry | null = null,
+  options: Parameters<typeof groupByProject>[3] = {},
+): ((summary: Pick<SessionSummary, 'cwd' | 'repo'> & Partial<Pick<SessionSummary, 'runtime' | 'id'>>) => string) => {
+  const names = new Map<string, string>()
+  for (const group of groupByProject(history, workspaces, current, options)) {
+    for (const summary of group.sessions) names.set(String(sessionKey(summary.runtime, summary.id)), group.name)
+  }
+  return (summary) => (summary.runtime && summary.id ? names.get(String(sessionKey(summary.runtime, summary.id))) : undefined) ?? projectNameOf(summary)
+}
 
 /**
  * A folder, the way a person reads one beside the work it holds: the project's
@@ -193,6 +225,19 @@ const homeOf = (
   return best(plain.length > 0 ? plain : candidates) ?? ''
 }
 
+/**
+ * The project each managed Team Seat belongs to, by conversation: a seat's
+ * generated checkout names nothing a person chose, so every list that names a
+ * project passes this to `groupByProject`, the sidebar and the search alike.
+ */
+export const seatProjectsOf = (
+  goals: ReadonlyMap<unknown, { readonly members: readonly { readonly session: { readonly runtime: string; readonly sessionId: string }; readonly checkout?: { readonly project?: string | null } | null }[]; readonly pastMembers?: readonly { readonly session: { readonly runtime: string; readonly sessionId: string }; readonly checkout?: { readonly project?: string | null } | null }[] }>,
+): ReadonlyMap<SessionKey, string> =>
+  // A released or wrapped Seat moves to `pastMembers`; its conversation stays
+  // searchable, so its recorded project must stay known too.
+  new Map([...goals.values()].flatMap((goal) => [...goal.members, ...(goal.pastMembers ?? [])].flatMap((seat) =>
+    seat.checkout?.project ? [[sessionKey(seat.session.runtime, seat.session.sessionId), seat.checkout.project] as const] : [])))
+
 export const groupByProject = (
   history: readonly SessionSummary[],
   workspaces: readonly (string | WorkspaceEntry)[],
@@ -200,9 +245,26 @@ export const groupByProject = (
   current: WorkspaceEntry | null = null,
   options: { identityHistory?: readonly SessionSummary[]; goneFolders?: ReadonlySet<string>; seatProjects?: ReadonlyMap<SessionKey, string> } = {},
 ): ProjectGroup[] => {
+  const knownWorkspaces = workspaces.filter((workspace): workspace is WorkspaceEntry => typeof workspace !== 'string')
+  if (current && !knownWorkspaces.includes(current)) knownWorkspaces.push(current)
+  const workspacesByPath = new Map(knownWorkspaces.map(workspace => [workspace.path, workspace]))
+  const folderOf = (summary: SessionSummary) => summary.folderBinding?.path ?? summary.cwd
   const ownerOf = (summary: SessionSummary): SessionSummary => {
     const root = options.seatProjects?.get(sessionKey(summary.runtime, summary.id))
-    return root ? { ...summary, repo: { ...summary.repo, root, worktree: summary.cwd !== root } } : summary
+    if (root) return { ...summary, repo: { ...summary.repo, root, worktree: summary.cwd !== root } }
+    if (summary.folderBinding === null) return { ...summary, repo: null, git: null }
+    if (summary.folderBinding) return summary
+    // The index reads the repository at the session's cwd today. For an
+    // explicitly opened alias, a different root belongs to the new target.
+    const workspace = workspacesByPath.get(summary.cwd)
+    const physical = workspace?.realPath ?? summary.availableProjectFolder
+    if (!physical || physical === summary.cwd) return summary
+    const saved = workspace?.repo
+    if (saved?.root === summary.repo?.root) return summary
+    // Older records know the physical folder alone. Only a repository
+    // containing that folder can be associated with it here.
+    if (saved === undefined && summary.repo && isPathInside(physical, summary.repo.root)) return summary
+    return { ...summary, repo: saved ?? null, ...(summary.repo ? { git: null } : {}) }
   }
   history = history.map(ownerOf)
   // Visibility never decides repository identity, aliases or the home. Opened
@@ -214,7 +276,6 @@ export const groupByProject = (
   const gone = options.goneFolders ?? new Set<string>()
   const paths = workspaces.map((workspace) => typeof workspace === 'string' ? workspace : workspace.path)
   const opened = new Set(paths.filter((path) => !gone.has(path)))
-  const knownWorkspaces = workspaces.filter((workspace): workspace is WorkspaceEntry => typeof workspace !== 'string')
   // What each signal resolves to, learned from the rows that carry two of
   // them. A repository root is the strongest — it is one path per project,
   // whether or not the project has a remote at all — so a remote and a
@@ -224,22 +285,27 @@ export const groupByProject = (
   const originByFolder = new Map<string, string>()
   const originByRoot = new Map<string, string>()
   for (const workspace of knownWorkspaces) {
-    const root = workspace.repo?.root
+    // A new conversation can keep the opened spelling while history reports the resolved one.
+    const resolved = workspace.realPath !== workspace.path ? workspace.realPath : undefined
+    const root = workspace.repo?.root ?? (resolved ? projectGroupRootOf(workspace) : null)
     const origin = normalizedRepoKey(workspace.repo?.origin)
-    if (root !== undefined) rootByFolder.set(workspace.path, root)
+    if (root !== null) {
+      rootByFolder.set(workspace.path, root)
+      if (resolved) rootByFolder.set(resolved, root)
+    }
     if (origin !== null) {
       originByFolder.set(workspace.path, origin)
-      if (root !== undefined) originByRoot.set(root, origin)
+      if (root !== null) originByRoot.set(root, origin)
     }
   }
   for (const summary of facts) {
     const origin = originOf(summary)
     const root = summary.repo?.root
     if (origin !== null) {
-      if (!originByFolder.has(summary.cwd)) originByFolder.set(summary.cwd, origin)
+      if (!originByFolder.has(folderOf(summary))) originByFolder.set(folderOf(summary), origin)
       if (root !== undefined && !originByRoot.has(root)) originByRoot.set(root, origin)
     }
-    if (root !== undefined) rootByFolder.set(summary.cwd, root)
+    if (root !== undefined) rootByFolder.set(folderOf(summary), root)
   }
 
   // Search may return uncached rows outside full-history identity. Let their
@@ -249,7 +315,7 @@ export const groupByProject = (
     const origin = originOf(summary)
     if (origin === null) continue
     const root = summary.repo?.root
-    if (!originByFolder.has(summary.cwd)) originByFolder.set(summary.cwd, origin)
+    if (!originByFolder.has(folderOf(summary))) originByFolder.set(folderOf(summary), origin)
     if (root !== undefined && !originByRoot.has(root)) originByRoot.set(root, origin)
   }
 
@@ -258,12 +324,13 @@ export const groupByProject = (
   const vouched = new Set([...rootByFolder.values(), ...paths])
 
   const rootOfRow = (summary: SessionSummary): string | undefined => {
-    const root = summary.repo?.root ?? rootByFolder.get(summary.cwd)
+    if (summary.folderBinding === null) return undefined
+    const root = summary.repo?.root ?? rootByFolder.get(folderOf(summary)) ?? summary.folderBinding?.path ?? summary.availableProjectFolder
     if (root !== undefined) return root
     // A worktree whose folder has since been removed: git has nothing left to
     // answer with, but a checkout kept inside its repository still says in its
     // path which repository that was.
-    const checkout = checkoutOf(summary.cwd)
+    const checkout = checkoutOf(folderOf(summary))
     return checkout !== null && vouched.has(checkout) ? checkout : undefined
   }
 
@@ -275,8 +342,10 @@ export const groupByProject = (
     const root = rootOfRow(summary)
     // Not every agent reports git; a session that knows only its folder joins
     // whatever another session placed that folder, or its checkout, in.
-    const origin = originOf(summary) ?? (root !== undefined ? originByRoot.get(root) : undefined) ?? originByFolder.get(summary.cwd) ?? null
-    const key = origin !== null ? `${ORIGIN}${origin}` : root !== undefined ? `${ROOT}${root}` : `path:${summary.cwd}`
+    const origin = summary.folderBinding === null ? null :
+      originOf(summary) ?? (root !== undefined ? originByRoot.get(root) : undefined) ?? originByFolder.get(folderOf(summary)) ?? null
+    const key = summary.folderBinding === null ? `unverified:${summary.cwd}` :
+      origin !== null ? `${ORIGIN}${origin}` : root !== undefined ? `${ROOT}${root}` : `path:${folderOf(summary)}`
     let entry = byKey.get(key)
     if (!entry) {
       entry = { sessions: [], cwds: new Map(), visibleFolders: new Set(), roots: new Map(), rootOf: new Map(), origin }
@@ -284,9 +353,9 @@ export const groupByProject = (
     }
     const shown = visible.get(String(sessionKey(summary.runtime, summary.id)))
     if (shown) entry.sessions.push(shown)
-    entry.cwds.set(summary.cwd, (entry.cwds.get(summary.cwd) ?? 0) + 1)
+    entry.cwds.set(folderOf(summary), (entry.cwds.get(folderOf(summary)) ?? 0) + 1)
     if (root !== undefined) {
-      entry.rootOf.set(summary.cwd, root)
+      entry.rootOf.set(folderOf(summary), root)
       // A conversation with no date says nothing about when a folder was first worked in.
       const began = Number.isFinite(summary.createdAt) && summary.createdAt > 0 ? summary.createdAt : Number.POSITIVE_INFINITY
       entry.roots.set(root, Math.min(entry.roots.get(root) ?? Number.POSITIVE_INFINITY, began))
@@ -299,20 +368,22 @@ export const groupByProject = (
   for (const summary of history) {
     if (identityKeys.has(String(sessionKey(summary.runtime, summary.id)))) continue
     const root = rootOfRow(summary)
-    const origin = originOf(summary) ?? (root !== undefined ? originByRoot.get(root) : undefined) ?? originByFolder.get(summary.cwd) ?? null
-    const key = origin !== null ? `${ORIGIN}${origin}` : root !== undefined ? `${ROOT}${root}` : `path:${summary.cwd}`
+    const origin = summary.folderBinding === null ? null :
+      originOf(summary) ?? (root !== undefined ? originByRoot.get(root) : undefined) ?? originByFolder.get(folderOf(summary)) ?? null
+    const key = summary.folderBinding === null ? `unverified:${summary.cwd}` :
+      origin !== null ? `${ORIGIN}${origin}` : root !== undefined ? `${ROOT}${root}` : `path:${folderOf(summary)}`
     let entry = byKey.get(key)
     if (!entry) {
       entry = { sessions: [], cwds: new Map(), visibleFolders: new Set(), roots: new Map(), rootOf: new Map(), origin }
       byKey.set(key, entry)
-      entry.cwds.set(summary.cwd, 1)
+      entry.cwds.set(folderOf(summary), 1)
       if (root !== undefined) {
-        entry.rootOf.set(summary.cwd, root)
+        entry.rootOf.set(folderOf(summary), root)
         const began = Number.isFinite(summary.createdAt) && summary.createdAt > 0 ? summary.createdAt : Number.POSITIVE_INFINITY
         entry.roots.set(root, began)
       }
     } else {
-      entry.visibleFolders.add(summary.cwd)
+      entry.visibleFolders.add(folderOf(summary))
       if (root !== undefined) entry.visibleFolders.add(root)
     }
     entry.sessions.push(summary)
@@ -378,34 +449,36 @@ const currentIsWorktree = (workspace: WorkspaceEntry): boolean =>
  * started at a link answers `getcwd` resolved, same as git does). `path`
  * itself is not the answer there either, so this reads `workspace.realPath`
  * — the host's own resolution of the same folder, kept separate from `path`
- * for exactly this reason — with the identical lexical test: only a link
- * fails it, an ordinary folder passes and is left alone (#907).
+ * for exactly this reason. It identifies the exact folder even when a link
+ * inside that folder points back to it (#907).
  */
 const ownPathOf = (workspace: WorkspaceEntry): string => {
   const checkout = workspace.checkoutRoot ?? workspace.repo?.root ?? null
   if (checkout) return isPathInside(workspace.path, checkout) ? workspace.path : checkout
-  const real = workspace.realPath ?? null
-  return real && !isPathInside(workspace.path, real) ? real : workspace.path
+  return workspace.realPath ?? workspace.path
 }
 
 /**
  * The folder a Goal, a flow or a race actually starts in.
  *
- * Never the canonical form: a Seat's checkout, a flow's `cwd` and a race's
- * worktree are all cut from the folder that was genuinely opened, and
- * `ownPathOf`'s corrected root is a *different folder on disk* the moment a
- * subfolder — or a link into a monorepo package — is what got opened. A
- * review of #905 caught this reading `ownPathOf` for exactly that reason:
- * creation started at the repository's own top instead of the subfolder
- * standing open in front of the person who asked for it. Only a worktree is
- * special here, and it already was before that fix — a worktree is a
- * checkout to work in, not a project to be homed at, so this defers to the
- * checkout it was cut from.
+ * The physical directory captured at open keeps a redirected alias from
+ * changing the project. A package keeps its exact subfolder (#905). A linked
+ * worktree takes its Team home from the main checkout.
  */
 export const projectRootOf = (workspace: WorkspaceEntry | null | undefined): string | null => {
-  if (!workspace) return null
-  return currentIsWorktree(workspace) ? (workspace.repo?.root ?? workspace.path) : workspace.path
+  if (!workspace || workspace.requiresOpen) return null
+  const folder = workspace.realPath ?? workspace.path
+  return currentIsWorktree(workspace) ? (workspace.repo?.root ?? folder) : folder
 }
+
+/**
+ * Where a project's "New session" starts when `workspace` is the folder open
+ * in its row: the project itself. Opening a conversation that ran in a
+ * worktree leaves the window in that worktree, and a new session from the
+ * project inheriting it was a choice nobody made.
+ */
+export const newSessionRootOf = (workspace: WorkspaceEntry | null | undefined, folder: string): string =>
+  workspace && !workspace.requiresOpen && workspace.repo?.worktree ? workspace.repo.root : folder
 
 /**
  * The row the folder you have open belongs to.
@@ -427,7 +500,20 @@ export const projectRootOf = (workspace: WorkspaceEntry | null | undefined): str
  */
 export const projectGroupRootOf = (workspace: WorkspaceEntry | null | undefined): string | null => {
   if (!workspace) return null
-  return currentIsWorktree(workspace) ? (workspace.repo?.root ?? workspace.path) : ownPathOf(workspace)
+  return currentIsWorktree(workspace) ? (workspace.repo?.root ?? workspace.realPath ?? workspace.path) : ownPathOf(workspace)
+}
+
+/** Reopen the exact remembered folder when all entries for this checkout agree. */
+export const workspaceToReopen = (root: string, workspaces: readonly WorkspaceEntry[]): string => {
+  let folder: string | undefined
+  for (const workspace of workspaces) {
+    if (workspace.repo?.root !== root && projectGroupRootOf(workspace) !== root) continue
+    // An opened spelling can now lead elsewhere. Only the saved physical folder
+    // distinguishes a package or linked worktree from the repository's home.
+    if (!workspace.realPath || (folder !== undefined && folder !== workspace.realPath)) return root
+    folder = workspace.realPath
+  }
+  return folder ?? root
 }
 
 /**

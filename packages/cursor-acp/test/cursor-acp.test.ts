@@ -1,17 +1,17 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import { wrapContext } from '@harnessdesk/protocol'
 import { AcpRuntime } from '@harnessdesk/adapter-acp'
 import { describeAdapterConformance } from '@harnessdesk/adapter-testkit'
-import type { AgentEvent, AgentItem } from '@harnessdesk/protocol'
+import type { AgentEvent, AgentItem, AgentSession } from '@harnessdesk/protocol'
 
 import { DatabaseSync } from 'node:sqlite'
 
@@ -62,6 +62,22 @@ const make = (): AcpRuntime =>
 describeAdapterConformance('cursor-acp', {
   create: make,
   sessionOptions: { cwd: WORKDIR },
+})
+
+test('a failed create-chat reports authentication only when Cursor confirms it is signed out', async (t) => {
+  for (const [status, code, message] of [
+    ['Not logged in', -32000, /cursor-agent login/],
+    ['Logged in', -32603, /chat unavailable/],
+    ['Status unavailable', -32603, /chat unavailable/],
+  ] as const) {
+    const runtime = isolatedRuntime({
+      id: 'cursor', name: 'Cursor', command: process.execPath, args: [BRIDGE],
+      env: { CURSOR_ACP_COMMAND: FAKE, CURSOR_ACP_STATE_DIR: STATE, FAKE_CURSOR_AUTH_STATUS: status },
+    })
+    t.after(() => runtime.dispose())
+    await runtime.start()
+    await assert.rejects(runtime.createSession({ cwd: WORKDIR }), { code, message })
+  }
 })
 
 /**
@@ -239,6 +255,61 @@ test('a turn streams thinking, a real edit as a file change, and deduplicated te
         'heard: please write a file [model=auto mode=default sandbox=default plugin-dir=none approve-mcps=false]',
       ],
     )
+  } finally {
+    await runtime.dispose()
+  }
+})
+
+test('an MCP call shows its own input and its reply as text and picture, not Cursor\'s envelope', async () => {
+  const runtime = make()
+  await runtime.start()
+  const tape = record(runtime)
+  try {
+    const session = await runtime.createSession({ cwd: WORKDIR })
+    await session.send([{ type: 'text', text: 'mcp-call please' }])
+    const turn = completedTurn(await tape.until((event) => event.type === 'turn/completed'))
+    const calls = turn.items.filter(
+      (item): item is Extract<AgentItem, { type: 'toolCall' }> => item.type === 'toolCall',
+    )
+
+    const open = calls.find((call) => call.tool === 'browser_open')
+    assert.ok(open, 'the call is named by its tool, not "Mcp"')
+    assert.equal(open.status, 'completed')
+    assert.deepEqual(open.args, { url: 'http://localhost:5173/' }, 'the input is the tool\'s own, without the envelope')
+    assert.deepEqual(open.result, [
+      { type: 'text', text: 'Opened — Corner Shop — http://localhost:5173/' },
+      { type: 'image', url: 'data:image/png;base64,iVBORw0KGgo=', mimeType: 'image/png' },
+    ])
+
+    const refused = calls.find((call) => call.tool === 'browser_evaluate')
+    assert.ok(refused)
+    assert.equal(refused.status, 'failed', 'an MCP reply marked isError is a failed call')
+    assert.deepEqual(refused.result, [{ type: 'text', text: 'The page did not answer in time.' }])
+
+    const read = calls.find((call) => call.tool === 'Read notes.txt')
+    assert.ok(read)
+    assert.deepEqual(read.result, [{ type: 'text', text: 'line one\nline two\n' }], 'a file read shows the file')
+
+    const long = calls.find((call) => call.tool === 'Read long.txt')
+    assert.ok(long)
+    assert.deepEqual(long.result, [
+      { type: 'text', text: 'line one\n' },
+      { type: 'text', text: 'Only part of the file was read: it has 5000 lines.' },
+    ], 'a read cut short says so, rather than pass for the whole file')
+
+    const audio = calls.find((call) => call.tool === 'speak')
+    assert.ok(audio)
+    assert.ok(JSON.stringify(audio.result).includes('UklGRg=='), 'a block that is neither text nor a picture is kept, as the raw reply')
+
+    assert.equal(audio.status, 'completed')
+    const audioRefused = calls.find((call) => call.tool === 'speak_loud')
+    assert.ok(audioRefused)
+    assert.equal(audioRefused.status, 'failed', 'a reply kept raw is still a failed call when it is marked isError')
+
+    const dump = JSON.stringify(calls.filter((call) => call !== audio && call !== audioRefused))
+    for (const noise of ['providerIdentifier', 'systemReminders', 'isError']) {
+      assert.ok(!dump.includes(noise), `${noise} stays out of the transcript`)
+    }
   } finally {
     await runtime.dispose()
   }
@@ -1175,6 +1246,8 @@ test('Max mode is offered once Cursor has named the model\'s windows', async () 
     await again.setOption('model', 'brain-9')
     const offered = again.options().find((option) => option.id === 'max-mode')
     assert.equal(offered?.disabled, undefined, 'a model with a context window can be widened')
+    assert.equal(offered?.category, '_speed', 'Max mode is a lane of the model, shown beside it')
+    assert.equal(again.options().find((option) => option.id === 'fast')?.category, '_speed')
     await again.setOption('max-mode', true)
     assert.equal(again.options().find((option) => option.id === 'max-mode')?.currentValue, true)
 
@@ -1380,6 +1453,43 @@ test('only a few cursor-agents boot at once; the rest wait for a seat', async ()
     const ended = new Set<string>()
     await tape.until((event) => event.type === 'turn/completed' && ended.add(String(event.sessionId)).size === 2, 15_000)
     assert.equal(spawnsIn(log).length, 2, 'the seat was handed on once the first spoke')
+  } finally {
+    await runtime.dispose()
+  }
+})
+
+test('a queued turn does not teach Max mode about a model selected afterward', async () => {
+  const state = tempDir('cursor-acp-model-gate-')
+  const hold = join(state, 'go')
+  const patch = join(state, 'result.json')
+  writeFileSync(patch, JSON.stringify({
+    selectedModel: { modelId: 'brain-9', parameters: [{ id: 'context', value: '200k' }] },
+  }))
+  const runtime = isolatedRuntime({
+    id: 'cursor', name: 'Cursor Agent', command: process.execPath, args: [BRIDGE],
+    env: {
+      CURSOR_ACP_COMMAND: FAKE,
+      CURSOR_ACP_STATE_DIR: state,
+      CURSOR_CONFIG_DIR: tempDir('cursor-acp-model-home-'),
+      CURSOR_ACP_START_LIMIT: '1',
+      FAKE_CURSOR_HOLD_FILE: hold,
+      FAKE_CURSOR_CONFIG_RESULT: patch,
+    },
+  })
+  await runtime.start()
+  try {
+    const first = await runtime.createSession({ cwd: WORKDIR })
+    const second = await runtime.createSession({ cwd: WORKDIR })
+    await second.setOption('model', 'brain-9')
+    const tape = record(runtime)
+    await first.send([{ type: 'text', text: 'hold-start' }])
+    await second.send([{ type: 'text', text: 'pong' }])
+    await second.setOption('model', 'fast-1')
+    assert.match(second.options().find(option => option.id === 'max-mode')?.disabled ?? '', /Send one message/)
+    writeFileSync(hold, 'go')
+    await tape.until(event => event.type === 'turn/completed' && event.sessionId === second.id, 15_000)
+    assert.equal(second.settings().model, 'fast-1')
+    assert.match(second.options().find(option => option.id === 'max-mode')?.disabled ?? '', /Send one message/)
   } finally {
     await runtime.dispose()
   }
@@ -1673,6 +1783,22 @@ test('writeToolPlugin refuses invalid sessionId with directory traversal (#413)'
   )
 })
 
+test('writeToolPlugin keeps the tool file private to this user, even over an older readable copy', { skip: process.platform === 'win32' }, () => {
+  const root = tempDir('hd-cursor-plugin-mode-')
+  try {
+    const old = join(root, 'chat-1', 'plugin')
+    mkdirSync(old, { recursive: true, mode: 0o755 })
+    writeFileSync(join(old, '.mcp.json'), '{}', { mode: 0o644 })
+    const dir = writeToolPlugin('chat-1', [{ name: 'harnessdesk', command: 'node', args: [], env: { HD_TOOLS_CALLER: 'caller-token' } }], root)
+    const mode = (path: string) => statSync(path).mode & 0o777
+    assert.equal(mode(join(dir, '.mcp.json')), 0o600)
+    assert.equal(mode(join(root, 'chat-1')), 0o700)
+    assert.equal(mode(root), 0o700)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test('session close releases its bridge state, keeps a sibling, and reloads the same chat', async (t) => {
   const runtime = make()
   t.after(() => runtime.dispose())
@@ -1859,4 +1985,289 @@ test('turn completion reports options without refreshing an expired catalogue (#
     rmSync(gate, { force: true })
     await runtime.dispose()
   }
+})
+
+/**
+ * A project's other repositories reach a conversation as `additionalDirectories` on the request that opens it, and the
+ * CLI takes each as `--add-dir <path>`, among its flags and before the `--` after which only the prompt comes. ACP says
+ * what the list of a load is: "When omitted or empty, no additional roots are activated. When non-empty, this is the
+ * complete resulting additional-root list for the loaded session." So the folders of a conversation are the ones its
+ * latest open named and no others, and the bridge keeps nothing of an earlier open: a load that names none leaves the
+ * conversation with none. The fake CLI records the argument list of every process it is started as, so what these read
+ * is what a turn was really given, not what its reply says it was.
+ */
+
+/** Every argument list the fake CLI was started with to run a turn, oldest first. */
+const turnArguments = (log: string): string[][] =>
+  (existsSync(log) ? readFileSync(log, 'utf8') : '')
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as string[])
+    .filter((args) => args.includes('--print'))
+
+/** The folders a turn was given: each `--add-dir` among its flags, before the `--` where the prompt begins. */
+const foldersOf = (args: readonly string[]): string[] => {
+  const end = args.indexOf('--')
+  const flags = end === -1 ? args : args.slice(0, end)
+  return flags.flatMap((arg, index) => (arg === '--add-dir' ? [flags[index + 1] as string] : []))
+}
+
+/** The bridge's own record of a chat, as it stands on disk; nothing where it has none. It names no folders: ACP gives the list at each open. */
+const indexRow = (state: string, chatId: string): { sessionId: string; additionalDirectories?: unknown } | undefined => {
+  const file = join(state, 'sessions.json')
+  if (!existsSync(file)) return undefined
+  const rows = (JSON.parse(readFileSync(file, 'utf8')) as { sessions: { sessionId: string; additionalDirectories?: unknown }[] }).sessions
+  return rows.find((row) => row.sessionId === chatId)
+}
+
+/**
+ * A bridge of its own, behind the real adapter, with the fake CLI's record of what it was started with. Given what an
+ * earlier rig left, it is the host started again over the same state: an adapter and a bridge that have never heard of
+ * the conversations the ones before them held.
+ */
+const foldersRig = async (t: TestContext, before?: { readonly state: string; readonly cwd: string; readonly log: string }) => {
+  const state = before?.state ?? tempDir('cursor-dirs-state-')
+  const cwd = before?.cwd ?? tempDir('cursor-dirs-cwd-')
+  const log = before?.log ?? join(state, 'cli-args.jsonl')
+  const runtime = isolatedRuntime({
+    id: 'cursor', name: 'Cursor Agent', command: process.execPath, args: [BRIDGE],
+    env: { CURSOR_ACP_COMMAND: FAKE, CURSOR_ACP_STATE_DIR: state, FAKE_CURSOR_ARGS_LOG: log },
+  })
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  /** One turn, waited for, and the folders the CLI was given for it. */
+  const turn = async (session: AgentSession, text = 'pong'): Promise<string[]> => {
+    const tape = record(runtime)
+    await session.send([{ type: 'text', text }])
+    await tape.until((event) => event.type === 'turn/completed')
+    return foldersOf(turnArguments(log).at(-1) as string[])
+  }
+  return { runtime, state, cwd, log, turn }
+}
+
+/**
+ * The bridge spoken to by hand. The adapter drops the working folder and repeats from what it sends; a client that
+ * does not is what the bridge has to be safe against, and a load that names nothing may be, on the wire, no field at all.
+ */
+const bridgePeer = async (t: TestContext, state: string, log: string) => {
+  const child = spawn(process.execPath, [BRIDGE], {
+    stdio: ['pipe', 'pipe', 'pipe'],
+    env: {
+      ...process.env,
+      HOME: CURSOR_HOME,
+      CURSOR_CONFIG_DIR: CURSOR_HOME,
+      CURSOR_ACP_COMMAND: FAKE,
+      CURSOR_ACP_STATE_DIR: state,
+      FAKE_CURSOR_ARGS_LOG: log,
+    },
+  })
+  t.after(() => {
+    child.stdin.end()
+    child.kill('SIGTERM')
+  })
+  child.stderr.resume()
+  const answers = new Map<number, (message: Record<string, unknown>) => void>()
+  createInterface({ input: child.stdout }).on('line', (line) => {
+    if (!line.trim()) return
+    const message = JSON.parse(line) as Record<string, unknown>
+    if (typeof message['id'] === 'number') answers.get(message['id'])?.(message)
+  })
+  let next = 0
+  const ask = (method: string, params: Record<string, unknown>): Promise<Record<string, unknown>> =>
+    new Promise((resolve, reject) => {
+      const id = (next += 1)
+      answers.set(id, (message) =>
+        message['error'] ? reject(new Error(JSON.stringify(message['error']))) : resolve(message['result'] as Record<string, unknown>),
+      )
+      child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`)
+    })
+  await ask('initialize', { protocolVersion: 1, clientCapabilities: {} })
+  /** One turn on a chat, waited for, and the folders the CLI was given for it. */
+  const turn = async (sessionId: string, text = 'pong'): Promise<string[]> => {
+    await ask('session/prompt', { sessionId, prompt: [{ type: 'text', text }] })
+    return foldersOf(turnArguments(log).at(-1) as string[])
+  }
+  const open = async (method: 'session/new' | 'session/load', params: Record<string, unknown>): Promise<string> =>
+    String((await ask(method, { mcpServers: [], ...params }))['sessionId'])
+  return { ask, turn, open }
+}
+
+test('extra roots become --add-dir on every turn, and a reopen carries them again by naming them', async (t) => {
+  const { runtime, cwd, log, turn } = await foldersRig(t)
+  assert.equal(runtime.info.capabilities.workspaceRoots, true, 'the bridge says it takes extra folders')
+  const session = await runtime.createSession({ cwd, workspaceRoots: [cwd, '/repos/api', '/repos/web'] })
+  assert.deepEqual(await turn(session, 'hello'), ['/repos/api', '/repos/web'])
+  assert.deepEqual(await turn(session, 'again'), ['/repos/api', '/repos/web'], 'every turn, not the first only')
+  // The folders are flags: they come before the `--` after which nothing but the prompt does.
+  const last = turnArguments(log).at(-1) as string[]
+  assert.ok(last.lastIndexOf('--add-dir') + 1 < last.indexOf('--'), 'before the terminator')
+  assert.deepEqual(last.slice(last.indexOf('--') + 1), ['again'], 'only the prompt after it')
+
+  // Opened again by a caller that names them, a conversation has them: they are what the reopen says, and nothing more.
+  await session.close()
+  const reopened = await runtime.resumeSession(session.id, { workspaceRoots: [cwd, '/repos/api', '/repos/web'] })
+  assert.notEqual(reopened, session, 'the closed handle was let go and a new one opened')
+  assert.deepEqual(await turn(reopened, 'after the reload'), ['/repos/api', '/repos/web'])
+})
+
+// ACP says that a load which names none activates none, and the bridge keeps nothing of an earlier open to bring them
+// back. It is the host that says what a conversation holds, at every open: the desk opens one by reading it and then
+// resuming it, and each of the two names the complete list, which is `[]` where it holds none.
+test('a conversation opened by a load that names no folders is given none, whatever it was opened with before, however it is opened', async (t) => {
+  const first = await foldersRig(t)
+  const folders = [first.cwd, '/repos/api', '/repos/web']
+  const read = await first.runtime.createSession({ cwd: first.cwd, workspaceRoots: folders })
+  const direct = await first.runtime.createSession({ cwd: first.cwd, workspaceRoots: folders })
+  for (const session of [read, direct]) assert.deepEqual(await first.turn(session), ['/repos/api', '/repos/web'])
+  await first.runtime.dispose()
+  assert.equal(indexRow(first.state, String(direct.id))?.additionalDirectories, undefined, 'the bridge kept none of them')
+
+  const { runtime, turn } = await foldersRig(t, first)
+  await runtime.readSession(read.id)
+  const reopened = await runtime.resumeSession(read.id)
+  assert.deepEqual(await turn(reopened, 'after the restart'), [], 'read and then resumed')
+  const alone = await runtime.resumeSession(direct.id)
+  assert.deepEqual(await turn(alone, 'after the restart'), [], 'resumed alone')
+  // An empty list is the same: it names none.
+  await alone.close()
+  const empty = await runtime.resumeSession(direct.id, { workspaceRoots: [first.cwd] })
+  assert.deepEqual(await turn(empty, 'with the working folder alone'), [])
+})
+
+// The load behind a read is a load like any other: what it names is what the conversation holds, so a window that reads a
+// conversation and resumes it with the same list is one load, and a resume that names others loads it again with those.
+test('a conversation read and then resumed is given the folders of the open that was named last, and the CLI is started with exactly those', async (t) => {
+  const first = await foldersRig(t)
+  const folders = [first.cwd, '/repos/api', '/repos/web']
+  const session = await first.runtime.createSession({ cwd: first.cwd, workspaceRoots: folders })
+  assert.deepEqual(await first.turn(session), ['/repos/api', '/repos/web'])
+  await first.runtime.dispose()
+
+  const { runtime, turn } = await foldersRig(t, first)
+  await runtime.readSession(session.id, { workspaceRoots: [first.cwd, '/repos/web'] })
+  const reopened = await runtime.resumeSession(session.id, { workspaceRoots: [first.cwd, '/repos/web'] })
+  assert.deepEqual(await turn(reopened, 'read and then resumed'), ['/repos/web'])
+  // One that names others replaces it, and an open that names none takes it all back.
+  await reopened.close()
+  const named = await runtime.resumeSession(session.id, { workspaceRoots: [first.cwd, '/repos/docs', '/repos/api'] })
+  assert.deepEqual(await turn(named, 'others'), ['/repos/docs', '/repos/api'])
+  await named.close()
+  const none = await runtime.resumeSession(session.id, { workspaceRoots: [] })
+  assert.deepEqual(await turn(none, 'none'), [])
+})
+
+test('a conversation given no extra roots runs with none, and a folder is one argument whatever its name holds', async (t) => {
+  const { runtime, cwd, log, turn } = await foldersRig(t)
+  const plain = await runtime.createSession({ cwd })
+  assert.deepEqual(await turn(plain), [])
+  assert.equal((turnArguments(log).at(-1) as string[]).includes('--add-dir'), false)
+  // Nothing goes through a shell: a name with spaces, quotes or substitutions arrives whole, as the value of its flag.
+  const odd = ['/repos/my repo', '/repos/a;b $(id) `x` "q"', "/repos/it's", '/repos/-flag']
+  const session = await runtime.createSession({ cwd, workspaceRoots: [cwd, ...odd] })
+  assert.deepEqual(await turn(session), odd)
+})
+
+test('a reopen that names fewer folders replaces what the conversation held, and one that names only the working folder takes it all back', async (t) => {
+  const { runtime, cwd, state, turn } = await foldersRig(t)
+  const session = await runtime.createSession({ cwd, workspaceRoots: [cwd, '/repos/api', '/repos/web'] })
+  await turn(session)
+  await session.close()
+  const fewer = await runtime.resumeSession(session.id, { workspaceRoots: [cwd, '/repos/web'] })
+  assert.deepEqual(await turn(fewer), ['/repos/web'])
+  await fewer.close()
+  // The host takes back what it gave by naming the working folder alone, which names no folder beyond it.
+  const none = await runtime.resumeSession(session.id, { workspaceRoots: [cwd] })
+  assert.deepEqual(await turn(none), [])
+  assert.equal(indexRow(state, String(session.id))?.additionalDirectories, undefined, 'and does not remember them')
+  await none.close()
+  // And an open that names nothing brings back nothing: it names no folder either.
+  const later = await runtime.resumeSession(session.id)
+  assert.deepEqual(await turn(later), [], 'what was taken back stays taken back')
+})
+
+test('a client that names folders badly gets only the absolute, distinct ones that are not the working folder', async (t) => {
+  const state = tempDir('cursor-dirs-hostile-')
+  const cwd = tempDir('cursor-dirs-hostile-cwd-')
+  const { turn, open } = await bridgePeer(t, state, join(state, 'cli-args.jsonl'))
+  const hostile = [
+    '/repos/api', 'relative/dir', './here', '../up', '-rf', '', '/repos/nul\0byte', 7, null, true, { path: '/repos/object' }, ['/repos/nested'],
+    '/repos/api', cwd, '/repos/web',
+  ]
+  const named = await open('session/new', { cwd, additionalDirectories: hostile })
+  assert.deepEqual(await turn(named), ['/repos/api', '/repos/web'])
+  // Something that is not a list is no list at all.
+  for (const garbled of ['/repos/api', null, 7, { 0: '/repos/api' }]) {
+    const chat = await open('session/new', { cwd, additionalDirectories: garbled })
+    assert.deepEqual(await turn(chat), [], `${JSON.stringify(garbled)} names no folders`)
+    // The same on a load, where a list that is not one activates none, as one that is left out does.
+    await open('session/load', { sessionId: chat, cwd, additionalDirectories: garbled })
+    assert.deepEqual(await turn(chat), [], `${JSON.stringify(garbled)} names no folders at a load either`)
+  }
+  // And a load is read by the same rule as the opening of a new chat is.
+  const loaded = await open('session/new', { cwd })
+  await open('session/load', { sessionId: loaded, cwd, additionalDirectories: hostile })
+  assert.deepEqual(await turn(loaded), ['/repos/api', '/repos/web'])
+})
+
+test('a load names the complete list of the conversation: another list replaces it, an empty one or none takes it back, and nothing is brought back by a later load', async (t) => {
+  const state = tempDir('cursor-dirs-load-')
+  const cwd = tempDir('cursor-dirs-load-cwd-')
+  const { ask, turn, open } = await bridgePeer(t, state, join(state, 'cli-args.jsonl'))
+  const chat = await open('session/new', { cwd, additionalDirectories: ['/repos/api', '/repos/web'] })
+  // A chat becomes a conversation on its first prompt, and not before: a draft is not listed for its folders.
+  assert.equal(indexRow(state, chat), undefined)
+  assert.deepEqual(await turn(chat), ['/repos/api', '/repos/web'])
+  // The bridge writes down that the conversation exists, and what it was said to hold is not part of that.
+  assert.equal(indexRow(state, chat)?.additionalDirectories, undefined)
+
+  const reload = async (params: Record<string, unknown> = {}) => {
+    await ask('session/close', { sessionId: chat })
+    await open('session/load', { sessionId: chat, cwd, ...params })
+  }
+  // ACP: omitted, "no additional roots are activated". Naming none is naming no folders, as an empty list is.
+  await reload()
+  assert.deepEqual(await turn(chat), [], 'a load that names none leaves the conversation with none')
+  // A list is the whole of what the conversation holds from then on.
+  await reload({ additionalDirectories: ['/repos/web', '/repos/docs'] })
+  assert.deepEqual(await turn(chat), ['/repos/web', '/repos/docs'])
+  await reload({ additionalDirectories: ['/repos/api'] })
+  assert.deepEqual(await turn(chat), ['/repos/api'], 'replaced, not added to')
+  // An empty list is a list: it takes everything back, and nothing brings it back.
+  await reload({ additionalDirectories: [] })
+  assert.deepEqual(await turn(chat), [])
+  await reload()
+  assert.deepEqual(await turn(chat), [], 'not brought back by a load that names none')
+  assert.equal(indexRow(state, chat)?.additionalDirectories, undefined, 'and none is written down at any point')
+})
+
+test('a load does not make a conversation of a chat that has not had its first prompt', async (t) => {
+  const state = tempDir('cursor-dirs-draft-')
+  const cwd = tempDir('cursor-dirs-draft-cwd-')
+  const { ask, open } = await bridgePeer(t, state, join(state, 'cli-args.jsonl'))
+  const draft = await open('session/new', { cwd })
+  await ask('session/close', { sessionId: draft })
+  await open('session/load', { sessionId: draft, cwd, additionalDirectories: ['/repos/api'] })
+  assert.equal(indexRow(state, draft), undefined, 'a draft stays one until it is spoken in')
+})
+
+// An index from an older bridge held the folders a chat was opened with, so that a reopen which named none could go on with
+// them. ACP gives it no such way and the bridge no longer reads them: a row, written by an older bridge or edited by hand,
+// names no folder the CLI is given, and a load takes only what it is told.
+test('folders an older index recorded for a chat are no folders a load is given', async (t) => {
+  const state = tempDir('cursor-dirs-edited-')
+  const cwd = tempDir('cursor-dirs-edited-cwd-')
+  const row = (sessionId: string, additionalDirectories: unknown) =>
+    ({ sessionId, cwd, preview: 'hello', updatedAt: new Date().toISOString(), additionalDirectories })
+  writeFileSync(
+    join(state, 'sessions.json'),
+    JSON.stringify({ sessions: [row('fake-chat-recorded', ['/repos/api', '/repos/web']), row('fake-chat-edited-by-hand', ['/repos/api', 'relative/dir', '-rf', 7, null, cwd])] }),
+  )
+  const { open, turn } = await bridgePeer(t, state, join(state, 'cli-args.jsonl'))
+  await open('session/load', { sessionId: 'fake-chat-recorded', cwd })
+  assert.deepEqual(await turn('fake-chat-recorded'), [])
+  await open('session/load', { sessionId: 'fake-chat-edited-by-hand', cwd })
+  assert.deepEqual(await turn('fake-chat-edited-by-hand'), [])
+  // A conversation is given what the load names, and the row says nothing to it.
+  await open('session/load', { sessionId: 'fake-chat-recorded', cwd, additionalDirectories: ['/repos/web'] })
+  assert.deepEqual(await turn('fake-chat-recorded'), ['/repos/web'])
 })

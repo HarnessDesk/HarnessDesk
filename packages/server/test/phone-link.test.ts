@@ -40,6 +40,7 @@ const desk = async () => {
   const performed: unknown[] = []
   const presenceCalls: { method: string; device: unknown }[] = []
   const sends: Record<string, unknown>[] = []
+  const screenCalls: { method: string; params: unknown }[] = []
   let personActions: any[] = [{ kind: 'worker-approval', id: 'worker', runId: 'run', role: 'code reviewer', request: 'read the git log', choices: ['yes-once', 'yes-goal', 'no'] }, { kind: 'check', id: 'check', runId: 'run', name: 'verify', command: 'node --test' }]
   const records: LeadJournalRecord[] = []
   const journal = await createLeadJournal({ async read() { return records }, async append(record: LeadJournalRecord) { records.push(record) } })
@@ -58,8 +59,14 @@ const desk = async () => {
   } as never)
   let attached: PhoneLinkControl | null = null
   const ctx = {
-    phone: { state: () => attached?.state() ?? phoneLinkOff, pairing: () => attached!.pairing(), allow: (...a: never[]) => (attached!.allow as any)(...a),
-      deny: (id: string) => attached!.deny(id), revoke: (d: string) => attached!.revoke(d) },
+    phone: { alerts: (device: string, report?: any) => attached!.alerts(device, report), state: () => attached?.state() ?? phoneLinkOff, pairing: () => attached!.pairing(), allow: (...a: never[]) => (attached!.allow as any)(...a),
+      deny: (id: string) => attached!.deny(id), revoke: (d: string) => attached!.revoke(d), setTiers: (d: string, tiers: never) => attached!.setTiers(d, tiers) },
+    screen: {
+      state: async (p: unknown) => { screenCalls.push({ method: 'state', params: p }); return { enabled: true, available: true, permissions: { screenRecording: true, accessibility: true }, allowed: true, session: null } },
+      windows: async (p: unknown) => { screenCalls.push({ method: 'windows', params: p }); return { windows: [] } },
+      input: async (p: unknown) => { screenCalls.push({ method: 'input', params: p }); return {} },
+      stop: async (p: unknown) => { screenCalls.push({ method: 'stop', params: p }); return { restored: false } },
+    },
     leadPresence: { read: async (device: unknown) => { presenceCalls.push({ method: 'read', device }); return { version: 1, digest: null, asks: [], brief: { enabled: false, at: '07:30' } } },
       dismiss: async (device: unknown) => { presenceCalls.push({ method: 'dismiss', device }); return { version: 1, digest: null, asks: [], brief: { enabled: false, at: '07:30' } } } },
     leadApprovalRevoke: (p: any) => controls.revokeApproval(p), leadActionPerform: (p: unknown) => (controls as any).perform(p), leadThreadRead: () => controls.readThread(), leadThreadSend: (p: unknown) => { sends.push(p as Record<string, unknown>); return controls.send(p as never) }, leadCardDecide: (p: unknown) => controls.decide(p as never),
@@ -71,13 +78,13 @@ const desk = async () => {
     addBroadcaster: (f: (n: WireNotification) => void) => { broadcasters.add(f); return () => { broadcasters.delete(f) } },
     attachPhoneLink: (control: PhoneLinkControl) => { attached = control },
   }
-  return { host, journal, controls, ctx, performed, presenceCalls, sends, broadcast: (n: WireNotification) => broadcasters.forEach(f => f(n)) }
+  return { host, journal, controls, ctx, performed, presenceCalls, sends, screenCalls, broadcast: (n: WireNotification) => broadcasters.forEach(f => f(n)) }
 }
 
-const rig = async (name: string | (() => string) = 'Test desk') => {
+const rig = async (name: string | (() => string) = 'Test desk', account?: import('../src/phone-link.js').PhoneRelayAccount) => {
   const home = await mkdtemp(join(tmpdir(), 'hd-phone-server-'))
   const d = await desk()
-  const running = await startPhoneLink(d.host as never, new Logger('test', { console: false }), { home, host: '127.0.0.1', includeLoopback: true, name })
+  const running = await startPhoneLink(d.host as never, new Logger('test', { console: false }), { home, host: '127.0.0.1', includeLoopback: true, name, ...(account ? { account } : {}) })
   const pair = async (tiers?: readonly import('@harnessdesk/protocol').PhoneTier[]) => {
     const code = await running.control.pairing()
     const phone = await PhoneSim.fromCode(code.url)
@@ -156,7 +163,7 @@ test('a phone cannot reach settings, the window, or anything the table leaves ou
   const s = await rig()
   try {
     const phone = await s.pair()
-    for (const method of ['lead/settings/update', 'phone/allow', 'phone/revoke', 'phone/pairing', 'flow/start-goal', 'session/start', 'host/hello', 'approval/respond', 'evidence/check/run']) {
+    for (const method of ['lead/settings/update', 'phone/state', 'phone/allow', 'phone/revoke', 'phone/pairing', 'flow/start-goal', 'session/start', 'host/hello', 'host/clock', 'approval/respond', 'evidence/check/run', 'simulator/frame', 'simulator/tap']) {
       const reply = await phone.request(method, {})
       assert.equal(reply.error.code, 'notOnPhoneSurface', method)
     }
@@ -183,11 +190,150 @@ test('the window sees who is waiting and can remove a phone, which ends its sess
   } finally { await s.done() }
 })
 
+test('Disconnect on a phone removes that phone from the desk, and only that phone', async () => {
+  const s = await rig()
+  try {
+    assert.equal(PHONE_POLICY.methods['phone/unpair'], 'read')
+    const first = await s.pair()
+    const kept = s.running.control.state().devices[0]!
+    const second = await s.pair()
+    const leaving = s.running.control.state().devices.find(device => device.id !== kept.id)!
+    // Whatever the phone names, the link names the caller: the second phone removes itself and nobody else.
+    const reply = second.request('phone/unpair', { device: { id: `phone:${kept.id}`, label: 'Spoofed' } }).catch(() => null)
+    assert.equal((await second.closedWith()).code, 4423)
+    await reply
+    const after = s.running.control.state()
+    assert.deepEqual(after.devices.map(device => device.id), [kept.id])
+    assert.equal(after.devices.some(device => device.id === leaving.id), false)
+    const still = await first.request('lead/thread/read')
+    assert.equal(still.ok, true, JSON.stringify(still))
+    // The window has its own Remove; without a phone's name the call is refused.
+    await assert.rejects(dispatch(s.ctx, 'phone/unpair', {}), (error: { wireCode?: string }) => error.wireCode === 'badInput')
+    first.close()
+  } finally { await s.done() }
+})
+
+test('a phone/unpair that would remove nothing is refused, not answered as done', async () => {
+  const s = await rig()
+  try {
+    const phone = await s.pair()
+    const before = s.running.control.state().devices.map(device => device.id)
+    // The window can name any id it likes; one the desk does not hold removes nothing, and says so.
+    await assert.rejects(dispatch(s.ctx, 'phone/unpair', { device: { id: 'phone:gone', label: 'Phone' }, phone: 'not-a-paired-phone' }),
+      (error: { wireCode?: string; message?: string }) => error.wireCode === 'badInput' && /not paired/.test(error.message ?? ''))
+    assert.deepEqual(s.running.control.state().devices.map(device => device.id), before)
+    const still = await phone.request('lead/thread/read')
+    assert.equal(still.ok, true, JSON.stringify(still))
+    phone.close()
+  } finally { await s.done() }
+})
+
+test('Disconnect on a phone also removes its account link', async () => {
+  const unlinked: string[] = []
+  const status = { status: 'signedIn', desk: { name: 'Studio Mac', reachable: false }, phones: [] } as unknown as import('@harnessdesk/protocol').HarnessDeskAccountStatus
+  const account: import('../src/phone-link.js').PhoneRelayAccount = {
+    status: async () => status,
+    onChange: () => () => {},
+    relayAccess: async () => { throw new Error('not used') },
+    createPhoneInvite: async () => { throw new Error('not used') },
+    unlinkPhone: async id => { unlinked.push(id); return status },
+    sendPush: async () => 'sent' as const,
+  }
+  const s = await rig('Test desk', account)
+  try {
+    const phone = await s.pair()
+    const id = s.running.control.state().devices[0]!.id
+    const reply = phone.request('phone/unpair', {}).catch(() => null)
+    assert.equal((await phone.closedWith()).code, 4423)
+    await reply
+    for (let i = 0; i < 300 && unlinked.length === 0; i++) await new Promise(r => setTimeout(r, 10))
+    assert.deepEqual(unlinked, [id])
+    assert.deepEqual(s.running.control.state().devices, [])
+  } finally { await s.done() }
+})
+
 test('with the phone link off, the window is told so', async () => {
   const d = await desk()
   const state = await dispatch(d.ctx, 'phone/state', {})
   assert.equal(state.enabled, false)
   assert.deepEqual(state.devices, [])
+  assert.deepEqual(state.usedCodes, [])
+  assert.deepEqual(state.replacedCodes, [])
+})
+
+test('the window learns a code was used when a phone shows it, before it is asked to allow the phone, whatever the answer', async () => {
+  const s = await rig()
+  try {
+    const states: PhoneLinkState[] = []
+    s.running.control.onChange(() => states.push(s.running.control.state()))
+    const code = await dispatch(s.ctx, 'phone/pairing', {})
+    assert.deepEqual((await dispatch(s.ctx, 'phone/state', {})).usedCodes, [])
+    const phone = await PhoneSim.fromCode(code.url)
+    // The id names the code to the window only: the phone's offer does not carry it.
+    assert.equal(JSON.stringify(phone.offer).includes(code.id), false)
+    await phone.open(s.running.service.port, phone.offer!.deskPub)
+    await phone.enroll(phone.offer!.enroll, 'Jane’s phone')
+    for (let i = 0; i < 200 && s.running.control.state().pending.length === 0; i++) await new Promise(r => setTimeout(r, 10))
+    const asking = states.findIndex(state => state.pending.length > 0)
+    assert.ok(asking > 0)
+    assert.deepEqual(states.slice(0, asking).map(state => state.usedCodes), [[code.id]])
+    assert.ok(states.slice(asking).every(state => state.usedCodes.includes(code.id)))
+    await dispatch(s.ctx, 'phone/deny', { id: s.running.control.state().pending[0]!.id })
+    assert.deepEqual((await dispatch(s.ctx, 'phone/state', {})).usedCodes, [code.id])
+    const next = await dispatch(s.ctx, 'phone/pairing', {})
+    assert.notEqual(next.id, code.id)
+    assert.deepEqual((await dispatch(s.ctx, 'phone/state', {})).usedCodes, [code.id])
+    phone.close()
+  } finally { await s.done() }
+})
+
+test('a refused phone shows in the window\'s state, with its name and why, and never in a phone\'s reach', async () => {
+  const s = await rig()
+  try {
+    assert.deepEqual((await dispatch(s.ctx, 'phone/state', {})).refusals, [])
+    const states: PhoneLinkState[] = []
+    s.running.control.onChange(() => states.push(s.running.control.state()))
+    const code = await dispatch(s.ctx, 'phone/pairing', {})
+    await dispatch(s.ctx, 'phone/pairing', {})
+    const stale = await PhoneSim.fromCode(code.url)
+    await stale.open(s.running.service.port, stale.offer!.deskPub)
+    await stale.enroll(stale.offer!.enroll, 'Jane Doe’s phone')
+    assert.equal((await stale.next(m => m.t === 'error')).reason, 'code-rejected')
+    for (let i = 0; i < 100 && (await dispatch(s.ctx, 'phone/state', {})).refusals.length === 0; i++) await new Promise(r => setTimeout(r, 10))
+    const state = await dispatch(s.ctx, 'phone/state', {})
+    assert.deepEqual(state.refusals.map(({ reason, name }) => ({ reason, name })), [{ reason: 'code-expired', name: 'Jane Doe’s phone' }])
+    assert.ok(states.some(entry => entry.refusals.length === 1))
+    const text = JSON.stringify(state.refusals)
+    assert.equal(text.includes(code.url), false)
+    assert.equal(text.includes(stale.offer!.enroll), false)
+    assert.equal(text.includes('127.0.0.1'), false)
+    // A paired phone cannot read the list, and the table has no method for it.
+    const phone = await s.pair()
+    assert.equal(PHONE_POLICY.methods['phone/state'], undefined)
+    assert.equal((await phone.request('phone/state', {})).error.code, 'notOnPhoneSurface')
+    // Pairing cleared it.
+    assert.deepEqual((await dispatch(s.ctx, 'phone/state', {})).refusals, [])
+    phone.close()
+  } finally { await s.done() }
+})
+
+test('a new code retires the older one on the host, and every window hears it', async () => {
+  const s = await rig()
+  try {
+    const states: PhoneLinkState[] = []
+    const code = await dispatch(s.ctx, 'phone/pairing', {})
+    s.running.control.onChange(() => states.push(s.running.control.state()))
+    assert.deepEqual((await dispatch(s.ctx, 'phone/state', {})).replacedCodes, [])
+    const next = await dispatch(s.ctx, 'phone/pairing', {})
+    assert.deepEqual((await dispatch(s.ctx, 'phone/state', {})).replacedCodes, [code.id])
+    assert.ok(states.some(state => state.replacedCodes.includes(code.id)))
+    assert.equal((await dispatch(s.ctx, 'phone/state', {})).replacedCodes.includes(next.id), false)
+    const phone = await PhoneSim.fromCode(code.url)
+    await phone.open(s.running.service.port, phone.offer!.deskPub)
+    await phone.enroll(phone.offer!.enroll, 'Jane’s phone')
+    assert.equal((await phone.next(m => m.t === 'error')).code, 4401)
+    phone.close()
+  } finally { await s.done() }
 })
 
 for (const choice of ['yes-once', 'yes-goal', 'no', 'run']) test(`paired phone performs person action ${choice} and replays are refused`, async () => {
@@ -335,6 +481,52 @@ test('a presence change reaches an open phone on its own topic, with no text', a
   } finally { await s.done() }
 })
 
+test('a desk change to Use apps reaches a phone that may not use apps yet, as a bare nudge on a read-tier topic', async () => {
+  const s = await rig()
+  try {
+    assert.equal(PHONE_POLICY.topics.screenState, 'read')
+    const phone = await s.pair()
+    const device = s.running.control.state().devices[0]!
+    assert.equal(device.tiers.includes('screen'), false)
+    // The desk's switch: the window's state names windows, the phone hears only that something moved.
+    s.broadcast({ method: 'screen/changed', params: { enabled: true, available: true, permissions: { screenRecording: true, accessibility: true }, session: { device: 'other', deviceName: 'Other', app: 'Notes', title: 'Secret plan' } } } as never)
+    const switched = await phone.next(m => m.t === 'evt' && m.topic === 'screenState')
+    assert.deepEqual(switched.data, { v: 1 })
+    // This phone's own Use apps, turned on at the desk.
+    await dispatch(s.ctx, 'phone/device/update', { device: device.id, tiers: ['read', 'run', 'answer', 'screen'] })
+    const allowed = await phone.next(m => m.t === 'evt' && m.topic === 'screenState' && m.seq > switched.seq)
+    assert.deepEqual(allowed.data, { v: 1 })
+    phone.close()
+  } finally { await s.done() }
+})
+
+test('only a change to what a phone may use publishes screenState: a session, a window or another tier does not', async () => {
+  const s = await rig()
+  try {
+    const phone = await s.pair()
+    const device = s.running.control.state().devices[0]!
+    const state = (session: unknown, locked = false) => ({ method: 'screen/changed', params: {
+      enabled: true, available: !locked, ...(locked ? { reason: 'locked' } : {}),
+      permissions: { screenRecording: true, accessibility: true }, session } }) as never
+    s.broadcast(state(null))
+    const first = await phone.next(m => m.t === 'evt' && m.topic === 'screenState')
+    // The next event on either topic shows whether a screenState went out before the presence marker.
+    const after = async (seq: number) => phone.next(m => m.t === 'evt' && (m.topic === 'screenState' || m.topic === 'presence') && m.seq > seq)
+    // Another phone's session starts and its window moves: nothing this phone's Apps page shows has changed.
+    s.broadcast(state({ device: 'other', deviceName: 'Other', app: 'Notes', title: 'Plan' }))
+    s.broadcast(state({ device: 'other', deviceName: 'Other', app: 'Notes', title: 'Plan, renamed' }))
+    // A tier other than screen changes: `allowed` stays where it was.
+    await dispatch(s.ctx, 'phone/device/update', { device: device.id, tiers: ['read', 'run'] })
+    s.broadcast({ method: 'lead/presence/changed', params: {} } as never)
+    const marker = await after(first.seq)
+    assert.equal(marker.topic, 'presence')
+    // The screen locks: that is news.
+    s.broadcast(state(null, true))
+    assert.equal((await after(marker.seq)).topic, 'screenState')
+    phone.close()
+  } finally { await s.done() }
+})
+
 test('local metadata and newly issued pairing codes follow the current desk name', async () => {
   let name = 'Studio Computer'
   const s = await rig(() => name)
@@ -358,6 +550,100 @@ test('observer budget reads and configuration stay off the paired phone surface'
       const reply = await phone.request(method, {})
       assert.equal(reply.error.code, 'notOnPhoneSurface', method)
     }
+    phone.close()
+  } finally { await s.done() }
+})
+
+test('a phone never gets screen by default: it reads the state, is refused the rest, and gets it only from the desk', async () => {
+  const s = await rig()
+  try {
+    assert.equal(PHONE_POLICY.defaultTiers.includes('screen'), false)
+    assert.equal(PHONE_POLICY.methods['screen/state'], 'read')
+    for (const method of ['screen/windows', 'screen/apps', 'screen/icons', 'screen/start', 'screen/viewport', 'screen/input', 'screen/keyframe', 'screen/stats', 'screen/stop'])
+      assert.equal(PHONE_POLICY.methods[method], 'screen', method)
+    for (const method of ['screen/settings/update', 'phone/device/update']) assert.equal(PHONE_POLICY.methods[method], undefined, method)
+    assert.equal(PHONE_POLICY.topics.screen, 'screen')
+    const phone = await s.pair()
+    const device = s.running.control.state().devices[0]!
+    assert.deepEqual(device.tiers, ['read', 'run', 'answer'])
+    const state = await phone.request('screen/state', { device: { id: 'phone:someone-else', label: 'Spoofed' } })
+    assert.equal(state.ok, true, JSON.stringify(state))
+    assert.deepEqual(s.screenCalls.at(-1), { method: 'state', params: { device: { id: `phone:${device.id}`, label: 'Jane’s phone' } } })
+    assert.equal((await phone.request('screen/windows', {})).error.code, 'tierNotGranted')
+    assert.equal((await phone.request('screen/settings/update', { enabled: true })).error.code, 'notOnPhoneSurface')
+    assert.equal((await phone.request('phone/device/update', { device: device.id, tiers: ['read', 'screen'] })).error.code, 'notOnPhoneSurface')
+
+    const granted = await dispatch(s.ctx, 'phone/device/update', { device: device.id, tiers: ['read', 'run', 'answer', 'screen'] })
+    assert.deepEqual(granted.devices[0]!.tiers, ['read', 'run', 'answer', 'screen'])
+    const listed = await phone.request('screen/windows', { icons: false })
+    assert.equal(listed.ok, true, JSON.stringify(listed))
+    await assert.rejects(dispatch(s.ctx, 'phone/device/update', { device: 'not-paired', tiers: ['read'] }), (error: { wireCode?: string }) => error.wireCode === 'badInput')
+    phone.close()
+  } finally { await s.done() }
+})
+
+test('a phone’s screen call always carries the phone’s own name, whatever its params say or leave out', async () => {
+  const s = await rig()
+  try {
+    const phone = await s.pair(['read', 'screen'])
+    const device = s.running.control.state().devices[0]!
+    const own = { device: { id: `phone:${device.id}`, label: 'Jane’s phone' } }
+    for (const params of [undefined, null, {}, { device: { id: 'phone:someone-else', label: 'Spoofed' } }]) {
+      const before = s.screenCalls.length
+      const stopped = await phone.request('screen/stop', params)
+      assert.equal(stopped.ok, true, JSON.stringify(stopped))
+      assert.equal(s.screenCalls.length, before + 1)
+      const call = s.screenCalls.at(-1) as { method: string; params: { device?: unknown; stream?: unknown } }
+      assert.equal(call.method, 'stop')
+      assert.deepEqual(call.params.device, own.device)
+      assert.equal(call.params.stream, undefined)
+    }
+    const before = s.screenCalls.length
+    for (const params of [[], 'stop', 7]) assert.equal((await phone.request('screen/stop', params)).error.code, 'badInput', JSON.stringify(params))
+    assert.equal(s.screenCalls.length, before)
+    phone.close()
+  } finally { await s.done() }
+})
+
+test('a screen call past a bound is refused as badInput, and the refusal never repeats what was typed', async () => {
+  const s = await rig()
+  try {
+    const phone = await s.pair(['read', 'screen'])
+    const secret = 'hunter2-one-time-604193' // hd-secrets-ok: a made-up value the refusal must not echo
+    const over = await phone.request('screen/input', { stream: 7, events: [{ k: 'text', text: secret + 'x'.repeat(4096) }] })
+    assert.equal(over.error.code, 'badInput')
+    assert.equal(JSON.stringify(over).includes('hunter2'), false)
+    const extra = await phone.request('screen/input', { stream: 7, events: [{ k: 'text', text: secret }], note: secret })
+    assert.equal(extra.error.code, 'badInput')
+    assert.equal(JSON.stringify(extra).includes('hunter2'), false)
+    const fine = await phone.request('screen/input', { stream: 7, events: [{ k: 'text', text: secret }] })
+    assert.equal(fine.ok, true, JSON.stringify(fine))
+    assert.equal(s.screenCalls.at(-1)!.method, 'input')
+    phone.close()
+  } finally { await s.done() }
+})
+
+// Blind review, round 28: the phone's Notifications page promised alerts where none could arrive.
+test('a paired phone with no account is told that nothing reaches it while its app is closed, in the desk’s own words', async () => {
+  const s = await rig()
+  try {
+    assert.equal(PHONE_POLICY.methods['phone/alerts/read'], 'read')
+    const phone = await s.pair()
+    // The link names the caller: whatever the phone says about itself, the answer is about the phone that asked.
+    const answer = await phone.request('phone/alerts/read', { phone: 'someone-else', device: { id: 'phone:spoofed', label: 'Spoofed' } })
+    assert.equal(answer.ok, true, JSON.stringify(answer))
+    assert.deepEqual([answer.result.whileClosed, answer.result.reason], [false, 'no-account'])
+    assert.match(answer.result.said, /only while the app is open\. For notifications while it is closed, sign in to a HarnessDesk account/)
+    // A phone's own report rides the ask; it cannot turn a desk with no account into a yes.
+    const reported = await phone.request('phone/alerts/read', { notifications: 'allowed', registered: true })
+    assert.equal(reported.ok, true, JSON.stringify(reported))
+    assert.deepEqual([reported.result.whileClosed, reported.result.reason], [false, 'no-account'])
+    const bad = await phone.request('phone/alerts/read', { notifications: 'maybe' })
+    assert.equal(bad.ok, false, 'a report outside the three words is refused')
+    // Whether the phone is signed in to an account rides the ask too, in its two words and no others.
+    const signedOut = await phone.request('phone/alerts/read', { notifications: 'allowed', registered: false, account: 'signedOut' })
+    assert.equal(signedOut.ok, true, JSON.stringify(signedOut))
+    assert.equal((await phone.request('phone/alerts/read', { account: 'maybe' })).ok, false, 'an account state outside the two words is refused')
     phone.close()
   } finally { await s.done() }
 })

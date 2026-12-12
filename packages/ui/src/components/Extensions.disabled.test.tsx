@@ -97,6 +97,18 @@ it('pluralises tool and resource counts independently for zero, one and many', a
   expect(descriptions).toEqual(['1 tool · 0 resources', '0 tools · 1 resource', '2 tools · 3 resources'])
 })
 
+it('shows a lazy server as not started while retaining its cached tool count', async () => {
+  mount([], [{ name: 'optional-cached', tools: ['read'], resources: 0, auth: 'none',
+    status: { id: 'notStarted', label: 'Not started yet', description: 'Starts when first used.' },
+  } as McpServer])
+  const tab = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(button => button.textContent === 'MCP servers')!
+  await act(async () => tab.click())
+  expect(rowFor('optional-cached').textContent).toContain('Not started yet')
+  expect(rowFor('optional-cached').textContent).toContain('Starts when first used.')
+  expect(rowFor('optional-cached').textContent).toContain('1 tool')
+  expect(rowFor('optional-cached').textContent).not.toContain('Ready')
+})
+
 /* One `Kit.Row`, by its own class. `[class*="row"]` matched both the list
    wrapper above it and the title span inside it — the first made an assertion
    about what a row does *not* say unable to fail, the second made one about

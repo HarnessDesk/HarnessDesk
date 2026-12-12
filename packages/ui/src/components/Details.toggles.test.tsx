@@ -6,7 +6,7 @@ import { itemId, turnId } from '@harnessdesk/protocol'
 import { PREVIEW_SESSION_KEY, previewStore } from '../preview/harness'
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppStore } from '../state/store'
-import { AgentsView, ChangesView, TrajectoryView } from './Details'
+import { AgentsView, ChangesView, TrajectoryCard, TrajectoryView } from './Details'
 
 /**
  * Staged preserves its boolean filter; Timed preserves its All/Timed choice.
@@ -107,4 +107,26 @@ it('retains sub-agent filtering when a delegation has real members', async () =>
   await act(async () => root.render(<StoreProvider store={populated}><AgentsView /></StoreProvider>))
   expect(container.querySelector('[aria-label="Filter sub-agents"]')).not.toBeNull()
   expect(container.textContent).toContain('Reviewer')
+  // In the Conversation card (no seat) one sub-agent needs no filter, and the card's own menu exports.
+  await act(async () => root.render(<StoreProvider store={populated}><AgentsView includeSeat={false} /></StoreProvider>))
+  expect(container.querySelector('[aria-label="Filter sub-agents"]')).toBeNull()
+  expect(container.querySelector('[aria-label="Export this session as Markdown"]')).toBeNull()
+  expect(container.textContent).toContain('Reviewer')
+})
+
+it('leaves export to the Conversation card when the trajectory sits inside it', () => {
+  act(() => root.render(<StoreProvider store={store}><TrajectoryView embedded /></StoreProvider>))
+  expect(container.querySelector('[aria-label="Export this session as Markdown"]')).toBeNull()
+  expect(container.querySelector('[role="tab"]')).not.toBeNull()
+})
+
+it('keeps export on a trajectory card that has no Conversation card above it', () => {
+  // The Activity tool draws this card alone, per seat: it is the only place to export from there.
+  const open = () => act(() => container.querySelector<HTMLButtonElement>('[data-slot="tool-section-fold"]')!.click())
+  act(() => root.render(<StoreProvider store={store}><TrajectoryCard /></StoreProvider>))
+  open()
+  expect(container.querySelector('[aria-label="Export this session as Markdown"]')).not.toBeNull()
+  act(() => root.render(<StoreProvider store={store}><div key="beside"><TrajectoryCard embedded /></div></StoreProvider>))
+  open()
+  expect(container.querySelector('[aria-label="Export this session as Markdown"]')).toBeNull()
 })

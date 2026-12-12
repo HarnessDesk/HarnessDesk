@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest'
 
 import type { ConfigOption, SelectOption } from '@harnessdesk/protocol'
 
-import { describesEveryChoice, riskTone, summarise } from './options'
+import { defaultValues, levelWorthNaming, riskTone, summarise, withoutRepeatedNames, withoutSharedProvider } from './options'
 
 const select = (id: string, current: string, risk?: 'elevated' | 'high'): ConfigOption => ({
   type: 'select',
@@ -42,46 +42,73 @@ describe('summarise', () => {
   })
 })
 
-describe('describesEveryChoice', () => {
-  const list = (...descriptions: (string | undefined)[]): SelectOption => ({
+describe('withoutSharedProvider', () => {
+  const models = (...labels: string[]): SelectOption => ({
     type: 'select',
     id: 'model',
     label: 'Model',
-    currentValue: '0',
-    choices: descriptions.map((description, index) => ({
-      value: String(index),
-      label: `Choice ${index}`,
-      ...(description === undefined ? {} : { description }),
-    })),
+    category: 'model',
+    currentValue: 'a',
+    choices: labels.map((label, index) => ({ value: `route-${index}/${label}`, label })),
   })
 
-  test('a described column stays on screen', () => {
-    expect(describesEveryChoice(list('Latest frontier model.', 'Balanced.', 'Fast.'))).toBe(true)
+  test('a provider every row repeats is said once, and only labels change', () => {
+    const { option, provider } = withoutSharedProvider(models('go/Kimi K3.1 Pro', 'go/GLM-5.3'))
+    expect(provider).toBe('go')
+    expect(option.choices.map((choice) => choice.label)).toEqual(['Kimi K3.1 Pro', 'GLM-5.3'])
+    expect(option.choices.map((choice) => choice.value)).toEqual(['route-0/go/Kimi K3.1 Pro', 'route-1/go/GLM-5.3'])
   })
 
-  test('a ragged edge does not', () => {
-    expect(describesEveryChoice(list("Claude Code's own setting.", undefined, undefined))).toBe(false)
+  test('a list that mixes providers, or names one without a route, is left whole', () => {
+    expect(withoutSharedProvider(models('go/Kimi', 'zen/Kimi')).provider).toBeNull()
+    expect(withoutSharedProvider(models('go/Kimi', 'Sonnet')).provider).toBeNull()
+    expect(withoutSharedProvider(models('Default (recommended)', 'Opus')).provider).toBeNull()
+    expect(withoutSharedProvider(models('go/Kimi')).provider).toBeNull()
   })
+})
 
-  test('blank is the same as absent', () => {
-    expect(describesEveryChoice(list('Described.', '   '))).toBe(false)
-  })
+test('levelWorthNaming leaves a default level off the trigger', () => {
+  expect(levelWorthNaming('Default')).toBe(false)
+  expect(levelWorthNaming(null)).toBe(false)
+  expect(levelWorthNaming('High')).toBe(true)
+})
 
-  test('a sentence that appears twice cannot tell the two rows apart', () => {
-    const claude = list(
-      'Opus 5 with 1M context · Best for everyday, complex tasks',
-      'Opus 5 with 1M context · Best for everyday, complex tasks',
-      'Sonnet 5 · Efficient for routine tasks',
-    )
-    expect(describesEveryChoice(claude)).toBe(false)
+test('withoutRepeatedNames folds an agent-marked default row into the row it runs', () => {
+  const option = (currentValue: string): SelectOption => ({
+    type: 'select',
+    id: 'model',
+    label: 'Model',
+    category: 'model',
+    currentValue,
+    choices: [
+      { value: 'default', label: 'Sonnet 5.5', aliasOf: 'sonnet' },
+      { value: 'sonnet', label: 'Sonnet 5.5' },
+      { value: 'haiku', label: 'Haiku 4.5' },
+    ],
   })
+  expect(withoutRepeatedNames(option('default')).choices.map((choice) => choice.value)).toEqual(['default', 'haiku'])
+  expect(withoutRepeatedNames(option('sonnet')).choices.map((choice) => choice.value)).toEqual(['sonnet', 'haiku'])
+  // On neither: the alias, so picking it follows the agent's default.
+  expect(withoutRepeatedNames(option('haiku')).choices.map((choice) => choice.value)).toEqual(['default', 'haiku'])
+  expect([...defaultValues(option('haiku'))]).toEqual(['default', 'sonnet'])
+})
 
-  test('descriptions that merely share a phrase are still distinct', () => {
-    const opus = list('Opus 5 with 1M context · Best for everyday', 'Opus 5 · Best for everyday')
-    expect(describesEveryChoice(opus)).toBe(true)
-  })
-
-  test('an empty list has no rows to rag, either way', () => {
-    expect(describesEveryChoice(list())).toBe(true)
-  })
+test('withoutRepeatedNames keeps two models that only share a name, both pickable', () => {
+  const option: SelectOption = {
+    type: 'select',
+    id: 'model',
+    label: 'Model',
+    category: 'model',
+    currentValue: 'b',
+    choices: [
+      { value: 'a', label: 'Model X' },
+      { value: 'b', label: 'Model X' },
+      { value: 'c', label: 'Model Y' },
+    ],
+  }
+  expect(withoutRepeatedNames(option)).toBe(option)
+  expect(defaultValues(option).size).toBe(0)
+  // A marker naming a row under another name is no pair either.
+  const named = { ...option, choices: [{ value: 'a', label: 'Model X', aliasOf: 'c' }, ...option.choices.slice(1)] }
+  expect(withoutRepeatedNames(named)).toBe(named)
 })

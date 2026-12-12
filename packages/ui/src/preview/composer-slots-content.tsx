@@ -20,6 +20,8 @@ const optionsFor = (shape: number): ConfigOption[] => {
   const permissions: ConfigOption = { id: 'permissions', type: 'select', label: 'Permissions', category: '_permissions', currentValue: 'ask', choices: [{ value: 'ask', label: 'Ask first' }, { value: 'allow', label: 'Allow' }] }
   const modelConfig: ConfigOption = { id: 'model-config', type: 'boolean', label: 'Model config', category: 'model_config' as unknown as ConfigOption['category'], currentValue: true }
   const other: ConfigOption = { id: 'other', type: 'boolean', label: 'Other option', category: 'other', currentValue: true }
+  const tier: ConfigOption = { id: 'tier', type: 'select', label: 'Speed', description: 'Service tier for this model.', category: '_speed', currentValue: 'priority', choices: [{ value: 'standard', label: 'Standard' }, { value: 'priority', label: 'Priority' }] }
+  const fast: ConfigOption = { id: 'fast', type: 'boolean', label: 'Fast', description: 'Quicker, and billed at a higher rate.', category: '_speed', currentValue: false }
   switch (shape) {
     case 0: return [mode, model, reasoning, permissions, other]
     case 1: return [mode, model, modelConfig, reasoning]
@@ -30,14 +32,21 @@ const optionsFor = (shape: number): ConfigOption[] => {
       collaboration: { planValue: 'plan', actValue: 'accept-edits' },
       choices: [{ value: 'manual', label: 'Manual' }, { value: 'accept-edits', label: 'Accept edits' }, { value: 'plan', label: 'Plan' }, { value: 'auto', label: 'Auto' }],
     }, model, reasoning]
+    case 6: return [mode, model, reasoning, tier, fast, permissions, other]
+    case 7:
+    case 8: return [{
+      ...mode, category: '_permissions', description: 'Session permission mode', currentValue: shape === 7 ? 'auto' : 'workspace-write',
+      collaboration: { planValue: 'plan', actValue: 'auto' },
+      choices: [{ value: 'manual', label: 'Manual' }, { value: 'workspace-write', label: 'Workspace write' }, { value: 'plan', label: 'Plan' }, { value: 'auto', label: 'Auto' }],
+    }, { ...model, currentValue: 'model-g', choices: [{ value: 'model-g', label: 'Model G-6.2' }] }, { ...reasoning, currentValue: 'medium', choices: [{ value: 'medium', label: 'Medium' }] }, other]
     default: return [mode, model, reasoning, permissions, other]
   }
 }
 
 const SHAPES = ['Assistant A', 'Assistant B', 'Assistant C', 'Assistant D'] as const
 
-const SlotToolbar = ({ shape, live, extensionAction = false, contentBoxProbe = false }: { shape: number; live: boolean; extensionAction?: boolean; contentBoxProbe?: boolean }) => {
-  const name = shape === 5 ? 'Assistant E' : SHAPES[shape]
+const SlotToolbar = ({ shape, live, extensionAction = false, contentBoxProbe = false, noFolder = false }: { shape: number; live: boolean; extensionAction?: boolean; contentBoxProbe?: boolean; noFolder?: boolean }) => {
+  const name = shape === 5 ? 'Assistant E' : shape === 6 ? 'Assistant F' : shape >= 7 ? 'Agent' : SHAPES[shape] ?? 'Assistant'
   const runtime = { id: runtimeId(`preview-${shape}`), name, capabilities: { metered: false }, presentation: { name } } as unknown as RuntimeInfo
   const key = sessionKey(runtime.id, sessionId(`composer-slots-${shape}`))
   const options = optionsFor(shape).map(option => contentBoxProbe && option.type === 'select' && ['mode', '_permissions'].includes(option.category ?? '')
@@ -51,13 +60,13 @@ const SlotToolbar = ({ shape, live, extensionAction = false, contentBoxProbe = f
   const snapshot: AppSnapshot = {
     ...emptySnapshot(), runtimes: [runtime], activeRuntime: runtime.id,
     ...(live ? { sessions: new Map([[key, session]]), activeSessionKey: key } : { draftOptions: options }),
-    workspace: { path: contentBoxProbe ? '/workspace/project-with-a-detailed-folder-name' : '/workspace', name: contentBoxProbe ? 'project-with-a-detailed-folder-name' : 'Workspace' } as AppSnapshot['workspace'],
+    workspace: noFolder ? null : { path: contentBoxProbe ? '/workspace/project-with-a-detailed-folder-name' : '/workspace', name: contentBoxProbe ? 'project-with-a-detailed-folder-name' : 'Workspace' } as AppSnapshot['workspace'],
   }
   const state = previewStore(snapshot)
   const toolbar = (
     <ComposerTools className="w-full min-w-0" data-composer-layout={live ? 'live' : 'draft'}>
       <ComposerTrack name="add"><Button variant="ghost" size="sm" aria-label="Add" title="Add">+</Button></ComposerTrack>
-      <PlaceControl />
+      <PlaceControl onChooseProject={noFolder ? () => {} : undefined} />
       <AgentControl />
       <PermissionControl />
       <ModeControl />
@@ -103,6 +112,40 @@ const ExtensionWidthCase = () => (
 const ComposerWidthExtensionCase = () => (
   <section data-composer-width-extension-case className="grid w-(--hd-column) max-w-full">
     <SlotToolbar shape={0} live={false} extensionAction contentBoxProbe />
+  </section>
+)
+
+/*
+ * A new conversation with no folder yet, its controls wearing long words, in
+ * the composer widths a 1024, 900 and 800px window gives it. "No folder" is
+ * the word that yields: it has to shorten inside its own button, never run
+ * under the agent beside it (blind test round 9, at 125% text size).
+ */
+export const NO_FOLDER_WIDTHS = [704, 600, 500] as const
+const NoFolderCase = () => (
+  <section data-no-folder-case className="grid gap-1">
+    <h3 className="text-sm font-medium">No folder yet — long words, narrowing</h3>
+    {NO_FOLDER_WIDTHS.map(width => (
+      <div key={width} data-no-folder-width={width} className="grid gap-1 max-w-full" style={{ width }}>
+        <SlotToolbar shape={0} live={false} contentBoxProbe noFolder />
+        <SlotToolbar shape={0} live contentBoxProbe noFolder />
+      </div>
+    ))}
+  </section>
+)
+
+/*
+ * A new conversation at the composer width of a 1280px window with the side
+ * panel open, the window a blind tester used (round 23): the chip showed its
+ * shield alone there. A short level reads "Permissions Auto"; a long one
+ * keeps its value. The agent keeps its name in both.
+ */
+export const WINDOW_1280_COMPOSER = 672
+const Window1280Case = () => (
+  <section data-window-1280-case className="grid gap-1 max-w-full" style={{ width: WINDOW_1280_COMPOSER }}>
+    <h3 className="text-sm font-medium">A 1280px window with its side panel — new conversation</h3>
+    <SlotToolbar shape={7} live={false} noFolder />
+    <SlotToolbar shape={8} live={false} noFolder />
   </section>
 )
 
@@ -156,8 +199,14 @@ export const ComposerSlotsContent = () => (
           </section>
         ))}
       </section>
+      <section data-speed-case className="grid w-(--hd-column) max-w-full gap-1">
+        <h3 className="text-sm font-medium">A faster lane — in the model menu, named while in use</h3>
+        <SlotToolbar shape={6} live />
+      </section>
       <ExtensionWidthCase />
       <ComposerWidthExtensionCase />
       <EmptyMoreCase />
+      <NoFolderCase />
+      <Window1280Case />
     </div>
 )

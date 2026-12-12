@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import test, { type TestContext } from 'node:test'
 import { Worker } from 'node:worker_threads'
+import { wrapContext } from '@harnessdesk/protocol'
 import { openSessionDatabase } from '../src/session-database.js'
 
 interface Opened {
@@ -64,7 +65,7 @@ test('opening WAL mode waits for a short independent read lock', { timeout: 15_0
   try {
     assert.equal(Atomics.load(new Int32Array(signal), 1), 1, 'the peer finished its bounded hold')
     assert.equal(db.prepare('PRAGMA journal_mode').get()?.['journal_mode'], 'wal')
-    assert.equal(db.prepare('PRAGMA user_version').get()?.['user_version'], 9)
+    assert.equal(db.prepare('PRAGMA user_version').get()?.['user_version'], 15)
     assert.equal(db.prepare('SELECT value FROM fixture_marker').get()?.['value'], 'preserved')
   } finally { db.close() }
 })
@@ -80,7 +81,7 @@ test('concurrent initializers apply each migration only once after acquiring its
   for (const result of opened) {
     assert.notEqual(result, 'locked')
     const value = result as Opened
-    assert.equal(value.version, 9)
+    assert.equal(value.version, 15)
     assert.equal(value.marker, 'preserved')
     assert.ok(value.worktreeColumns.includes('title'))
     assert.ok(value.worktreeColumns.includes('updated_at'))
@@ -106,7 +107,7 @@ test('a newer schema committed while migration waits is rejected without modific
   assert.throws(() => { openSessionDatabase(file).close() }, /newer schema/)
   const after = new DatabaseSync(file, { readOnly: true })
   try {
-    assert.equal(after.prepare('PRAGMA user_version').get()?.['user_version'], 10)
+    assert.equal(after.prepare('PRAGMA user_version').get()?.['user_version'], 16)
     assert.equal(after.prepare('SELECT value FROM fixture_marker').get()?.['value'], 'preserved')
     assert.equal(after.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name = 'sessions'").get()?.['n'], 0)
   } finally { after.close() }
@@ -123,9 +124,48 @@ test('a lock that outlasts the busy budget still raises the real SQLite error', 
 test('database opening still rejects corrupted files and a newer schema', async t => {
   const { file } = await fixture(t)
   const newer = new DatabaseSync(file)
-  newer.exec('PRAGMA user_version = 10')
+  newer.exec('PRAGMA user_version = 16')
   newer.close()
   assert.throws(() => openSessionDatabase(file), /newer schema/)
   await writeFile(file, 'not a SQLite database')
   assert.throws(() => openSessionDatabase(file), /not a database/)
+})
+
+test('v12 keeps pending context and leaves cleared history without a guessed receipt', async t => {
+  const { file } = await fixture(t)
+  const old = new DatabaseSync(file)
+  old.exec(`CREATE TABLE conversation_switches(attempt_id TEXT PRIMARY KEY,runtime TEXT,id TEXT,target TEXT,allocated_id TEXT);
+    CREATE TABLE conversation_segments(runtime TEXT,id TEXT,packet TEXT,sending INTEGER);
+    CREATE TABLE conversation_restrictions(runtime TEXT NOT NULL,id TEXT NOT NULL,PRIMARY KEY(runtime,id));
+    PRAGMA user_version=12`)
+  const insert = old.prepare("INSERT INTO conversation_segments VALUES('agent',?,?,?)")
+  insert.run('ready', wrapContext('handoff', '🚀'), 0)
+  insert.run('uncertain', wrapContext('handoff', 'hello'), 1)
+  insert.run('cleared', null, 0)
+  old.close()
+  const db = openSessionDatabase(file)
+  try {
+    assert.deepEqual(db.prepare('SELECT handoff_state,characters,recent_turns FROM conversation_segments ORDER BY id').all()
+      .map(row => [row.handoff_state, row.characters, row.recent_turns]), [
+      [null, null, null], ['ready', 1, null], ['unconfirmed', 5, null],
+    ])
+  } finally { db.close() }
+})
+
+test('v15 carries each restriction saved before it over as one a caller asked folders for, since none says why it was written', async t => {
+  const { file } = await fixture(t)
+  const old = new DatabaseSync(file)
+  old.exec(`CREATE TABLE conversation_restrictions (runtime TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY(runtime,id));
+    INSERT INTO conversation_restrictions VALUES('agent','on-a-route'),('agent','named-folders'),('other','on-a-route');
+    PRAGMA user_version=14`)
+  old.close()
+  const db = openSessionDatabase(file)
+  try {
+    // A conversation is held to the folders it holds, fewer and never more, until a caller names them again.
+    assert.deepEqual(db.prepare('SELECT runtime,id FROM conversation_asked_folders ORDER BY runtime,id').all().map(row => [row.runtime, row.id]), [
+      ['agent', 'named-folders'], ['agent', 'on-a-route'], ['other', 'on-a-route'],
+    ])
+    // What was saved is as it was.
+    assert.equal(db.prepare('SELECT count(*) AS n FROM conversation_restrictions').get()?.n, 3)
+  } finally { db.close() }
 })

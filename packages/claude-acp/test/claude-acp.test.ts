@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -9,13 +9,13 @@ import { scratch } from './scratch.js'
 import { ClaudeAcpAgent } from '@agentclientprotocol/claude-agent-acp'
 import type { CanUseTool } from '@anthropic-ai/claude-agent-sdk'
 import type { SessionNotification } from '@agentclientprotocol/sdk'
-import { HarnessDeskClaudeAgent, captureToolCall, captureStillHolds, recordToolCalls, recordedToolCallFor, type RecordedToolCall, type ToolCallStore } from '../src/bridge.js'
+import { HarnessDeskClaudeAgent, MANUAL_MODE_NOTE, fastModeDescription, PERMISSION_MODE_LINES, PERMISSION_MODE_ORDER, captureToolCall, captureStillHolds, recordToolCalls, recordedToolCallFor, withReadGuardAdmission, readCeilingHook, type RecordedToolCall, type ToolCallStore } from '../src/bridge.js'
 
 import { AcpRuntime, type AcpAgentConfig } from '@harnessdesk/adapter-acp'
 import { describeAdapterConformance } from '@harnessdesk/adapter-testkit'
-import { wrapContext, type AgentEvent, type AgentItem, type AgentSession, type ConfigOption } from '@harnessdesk/protocol'
+import { phonePermissionValues, wrapContext, type AgentEvent, type AgentItem, type AgentSession, type ConfigOption, type SelectOption } from '@harnessdesk/protocol'
 
-import { acpSafeToolContent, classifyReplayed, commandsFor, firstPromptOf, optionsIn, storedTitle, unwrap, withFlowBoardToolProvenance, withOptions, withRealTitles } from '../src/index.js'
+import { acpSafeToolContent, withRawReadResult, classifyReplayed, commandsFor, firstPromptOf, optionsIn, storedTitle, unwrap, withFlowBoardToolProvenance, withOptions, withRealTitles, withThinkingDisplay } from '../src/index.js'
 
 /**
  * claude-acp through HarnessDesk's ACP adapter, against a fake Claude Code
@@ -29,13 +29,14 @@ const BRIDGE = fileURLToPath(new URL('../src/main.js', import.meta.url))
 const FAKE = fileURLToPath(new URL('./fixtures/fake-claude.mjs', import.meta.url))
 const WORKDIR = scratch('claude-acp-')
 
-const make = (extra: Record<string, string> = {}, toolServer?: AcpAgentConfig['toolServer'], logger?: AcpAgentConfig['logger']): AcpRuntime =>
+const make = (extra: Record<string, string> = {}, toolServer?: AcpAgentConfig['toolServer'], logger?: AcpAgentConfig['logger'], config: Partial<AcpAgentConfig> = { replayShowsCutOff: true }, trusted = false): AcpRuntime =>
   new AcpRuntime({
     id: 'claude-code',
     name: 'Claude Code',
+    ...config,
     command: process.execPath,
     args: [BRIDGE],
-    ...(toolServer ? { toolServer, trustsBridgeProvenance: true } : {}),
+    ...(toolServer ? { toolServer, trustsBridgeProvenance: true } : trusted ? { trustsBridgeProvenance: true } : {}),
     ...(logger ? { logger } : {}),
     env: {
       HOME: scratch('claude-home-'),
@@ -65,8 +66,23 @@ test('read ceiling capability is advertised only by the enforcing Claude bridge 
   }
 })
 
-test('held read permissions pass through the real bridge after its native guard', { timeout: 30_000 }, async () => {
+test('the bundled v1 router serves the status and options it advertises', async t => {
   const runtime = make()
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  const session = await runtime.createSession({ cwd: WORKDIR })
+  const connection = runtime.connectionFor(session.id)
+  const { state } = await connection.request<{ state: string }>('auth/status', {})
+  assert.ok(['authenticated', 'unauthenticated', 'unknown'].includes(state), state)
+  const { status } = await connection.request<{ status: string }>('session/status', { sessionId: session.id })
+  assert.equal(status, 'open')
+  const { configOptions } = await connection.request<{ configOptions: { id: string }[] }>('session/options', { cwd: WORKDIR, sessionId: session.id })
+  assert.ok(configOptions.some(option => option.id === 'model'))
+  assert.ok(configOptions.some(option => option.id === 'autocompact'))
+})
+
+test('held read permissions pass through the real bridge after its native guard', { timeout: 30_000 }, async () => {
+  const runtime = make({}, undefined, undefined, undefined, true)
   const tape = record(runtime)
   let session: AgentSession
   let approvals = 0
@@ -90,10 +106,10 @@ test('held read permissions pass through the real bridge after its native guard'
     ] as const) {
       assert.equal(await ask(runtime, session, `permission ${JSON.stringify({ tool, input })}`, tape), 'permission allowed.', tool)
     }
-    assert.equal(approvals, 3, 'compact AIR requests still take the ordinary approval path')
+    assert.equal(approvals, 0, 'what the native guard admitted, in the compact form that omits the kind, is the seat grant and asks nobody')
     assert.equal(await ask(runtime, session, 'permission {"tool":"Write","input":{"file_path":"/tmp/denied.txt","content":"denied"}}', tape), 'native guard denied.')
     assert.equal(await ask(runtime, session, 'permission {"tool":"mcp__harnessdesk__commit_work","input":{}}', tape), 'native guard denied.')
-    assert.equal(approvals, 3, 'native writes never reach approval')
+    assert.equal(approvals, 0, 'native writes never reach approval')
   } finally {
     await runtime.dispose()
   }
@@ -196,6 +212,71 @@ test('the shared ACP adapter keeps Claude effort controls in the reasoning categ
   }
 })
 
+test('the permission modes say that Manual still runs read-only commands without asking', async () => {
+  const runtime = make()
+  await runtime.start()
+  try {
+    assert.equal(runtime.info.capabilities.optionNotes, true)
+    const session = await runtime.createSession({ cwd: WORKDIR })
+    const mode = session.options().find((option) => option.id === 'mode')
+    assert.ok(mode?.type === 'select' && mode.choices.some((choice) => choice.value === 'default'))
+    assert.deepEqual(mode.notes, [MANUAL_MODE_NOTE])
+  } finally {
+    await runtime.dispose()
+  }
+})
+
+// Blind test round 18: each mode says what it lets through, in one line the composer shows under it.
+test('every permission mode carries one line saying what it does without asking', async () => {
+  const runtime = make()
+  await runtime.start()
+  try {
+    const session = await runtime.createSession({ cwd: WORKDIR })
+    const mode = session.options().find((option) => option.id === 'mode')
+    assert.ok(mode?.type === 'select')
+    const known = mode.choices.filter((choice) => choice.value in PERMISSION_MODE_LINES)
+    assert.ok(known.length >= 3)
+    for (const choice of known) assert.equal(choice.description, PERMISSION_MODE_LINES[choice.value])
+    for (const line of Object.values(PERMISSION_MODE_LINES)) assert.ok(!line.includes('\n') && line.length <= 120, line)
+  } finally {
+    await runtime.dispose()
+  }
+})
+
+// A phone may only make a session more careful. Run through the bridge's own options and the ACP adapter's mapping.
+test('the permission modes are ranked most careful first, and a phone can only move toward Manual', async () => {
+  const runtime = make()
+  await runtime.start()
+  try {
+    const session = await runtime.createSession({ cwd: WORKDIR })
+    const modeOf = () => session.options().find((option) => option.id === 'mode') as SelectOption
+    const mode = modeOf()
+    assert.deepEqual(mode.choices.map(choice => choice.value), ['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions'])
+    assert.deepEqual(mode.carefulOrder, ['default', 'acceptEdits', 'auto', 'bypassPermissions'])
+    assert.deepEqual(PERMISSION_MODE_ORDER, mode.carefulOrder)
+    assert.equal(mode.choices.find(choice => choice.value === 'bypassPermissions')?.risk, 'high')
+    assert.equal(mode.choices.find(choice => choice.value === 'auto')?.risk, 'elevated')
+    assert.equal(mode.choices.find(choice => choice.value === 'acceptEdits')?.risk, undefined)
+    // From Manual nothing wider is pickable: not Accept edits, Auto, Bypass or anything unranked such as Don't ask.
+    assert.equal(mode.currentValue, 'default')
+    assert.deepEqual(phonePermissionValues(session.options(), mode), ['default'])
+    // From Accept edits, back to Manual only.
+    await session.setOption('mode', 'acceptEdits')
+    assert.deepEqual(phonePermissionValues(session.options(), modeOf()), ['default', 'acceptEdits'])
+    // From Bypass, back to Manual or Accept edits; never Auto, whose check answers in the person's place.
+    await session.setOption('mode', 'bypassPermissions')
+    assert.deepEqual(phonePermissionValues(session.options(), modeOf()), ['default', 'acceptEdits', 'bypassPermissions'])
+    // Don't ask is unranked: from it a phone changes nothing, and it is never a target.
+    const dontAsk = { ...modeOf(), currentValue: 'dontAsk', choices: [...modeOf().choices, { value: 'dontAsk', label: "Don't ask" }] } as SelectOption
+    assert.equal(phonePermissionValues([dontAsk], dontAsk), null)
+    // While planning, nothing: leaving Plan lets the agent act.
+    await session.setOption('mode', 'plan')
+    assert.equal(phonePermissionValues(session.options(), modeOf()), null)
+  } finally {
+    await runtime.dispose()
+  }
+})
+
 test('permission mode metadata splits planning without changing the values sent to the agent', async () => {
   const runtime = make()
   const tape = record(runtime)
@@ -223,16 +304,21 @@ test('the bridge uses the official Claude ACP package contract', () => {
   }
   assert.deepEqual(manifest.dependencies, {
     '@harnessdesk/protocol': 'workspace:*',
-    '@agentclientprotocol/claude-agent-acp': '0.101.0',
-    '@agentclientprotocol/sdk': '2.4.0',
-    '@anthropic-ai/claude-agent-sdk': '0.3.318',
-    '@modelcontextprotocol/sdk': '1.32.0',
+    '@agentclientprotocol/claude-agent-acp': '0.114.0',
+    '@agentclientprotocol/sdk': '2.12.0',
+    '@anthropic-ai/claude-agent-sdk': '0.3.334',
+    '@modelcontextprotocol/sdk': '1.32.2',
     zod: '4.6.7',
   })
   const official = JSON.parse(readFileSync(new URL('../../node_modules/@agentclientprotocol/claude-agent-acp/package.json', import.meta.url), 'utf8')) as { dependencies: Record<string, string> }
-  for (const name of ['@agentclientprotocol/sdk', '@anthropic-ai/claude-agent-sdk', 'zod'] as const) {
+  assert.equal(official.dependencies['@anthropic-ai/claude-agent-sdk'], '0.3.333', 'revisit the scoped SDK override when the bridge updates')
+  for (const name of ['@agentclientprotocol/sdk', 'zod'] as const) {
     assert.equal(manifest.dependencies?.[name], official.dependencies[name], `${name} matches the official bridge pin`)
   }
+  // The bridge and our guards share one SDK, including the CLI that runs
+  // PreSkillShellCommand when no separate installation was selected.
+  const bridgeSdk = JSON.parse(readFileSync(join(realpathSync(new URL('../../node_modules/@agentclientprotocol/claude-agent-acp', import.meta.url)), '..', '..', '@anthropic-ai', 'claude-agent-sdk', 'package.json'), 'utf8')) as { version: string }
+  assert.equal(bridgeSdk.version, manifest.dependencies?.['@anthropic-ai/claude-agent-sdk'], 'the bridge resolves the same Agent SDK')
   assert.equal(Object.hasOwn(manifest.dependencies ?? {}, '@zed-industries/claude-code-acp'), false)
 })
 
@@ -742,6 +828,31 @@ test("the catalogue carries each model's own levels — including the model that
   }
 })
 
+test('the default row takes the name of the model it runs, so one model has one name', async () => {
+  const runtime = make({ FAKE_CLAUDE_DEFAULT_RESOLVES: 'claude-sonnet-5-5' })
+  await runtime.start()
+  try {
+    // The catalogue is read from a probe Claude Code reports on the concrete
+    // row, so the composer names "Sonnet 5.5" before a conversation opens.
+    const catalog = await runtime.listModels()
+    assert.equal(catalog.find((model) => model.isDefault)?.displayName, 'Sonnet 5.5')
+    // A conversation on the alias used to read "Default (recommended)" in the
+    // menu for the same model. The alias now carries the model's name; both
+    // values stay offered, so a draft that asks for either is still honoured.
+    const session = await runtime.createSession({ cwd: WORKDIR })
+    const model = session.options().find((option) => option.id === 'model')
+    assert.equal(model?.type, 'select')
+    if (model?.type !== 'select') return
+    assert.equal(model.currentValue, 'default')
+    assert.deepEqual(model.choices.map((choice) => [choice.value, choice.label]), [['default', 'Sonnet 5.5'], ['sonnet', 'Sonnet 5.5'], ['haiku', 'Haiku 4.5']])
+    // The alias is marked as one, so the interface folds this pair, and only this pair, into one row.
+    assert.deepEqual(model.choices.map((choice) => choice.aliasOf), ['sonnet', undefined, undefined])
+    await session.setOption('model', 'sonnet')
+  } finally {
+    await runtime.dispose()
+  }
+})
+
 test('a session created with an effort is spawned at it', async () => {
   const runtime = make()
   const tape = record(runtime)
@@ -905,8 +1016,67 @@ test('session environment and flag settings cannot re-enable speculative shell s
       settings: { env: { KEEP_SETTING: 'yes', CLAUDE_CODE_DISABLE_SHELL_HEAD_START: '0' } },
     } },
   }, {}, new AbortController()) as { claudeCode: { options: Record<string, unknown> } }
-  assert.deepEqual(claudeCode.options['env'], { KEEP_ENV: 'yes', CLAUDE_CODE_DISABLE_SHELL_HEAD_START: '1' })
-  assert.deepEqual(claudeCode.options['settings'], { env: { KEEP_SETTING: 'yes', CLAUDE_CODE_DISABLE_SHELL_HEAD_START: '1' } })
+  assert.deepEqual(claudeCode.options['env'], { KEEP_ENV: 'yes', CLAUDE_CODE_DISABLE_SHELL_HEAD_START: '1', CLAUDE_CODE_ENABLE_CFC: '0', CLAUDE_CODE_DISABLE_CFC_PROMPT: '1' })
+  assert.deepEqual(claudeCode.options['settings'], { env: { KEEP_SETTING: 'yes', CLAUDE_CODE_DISABLE_SHELL_HEAD_START: '1', CLAUDE_CODE_ENABLE_CFC: '0', CLAUDE_CODE_DISABLE_CFC_PROMPT: '1' } })
+})
+
+test('Claude’s own browser and computer use stay off in new and replacement Claude processes', async () => {
+  // A person who turned Chrome on for every Claude Code they start.
+  const runtime = make({ CLAUDE_CODE_ENABLE_CFC: '1', CLAUDE_CODE_DISABLE_CFC_PROMPT: '0' })
+  const tape = record(runtime)
+  await runtime.start()
+  const told = (reply: string) => {
+    const [cfc, prompt, disallowed] = reply.split(' ')
+    return { cfc, prompt, disallowed: disallowed?.slice('disallowed='.length).split(',') ?? [] }
+  }
+  try {
+    const session = await runtime.createSession({ cwd: WORKDIR })
+    for (const moment of ['new', 'replaced']) {
+      if (moment === 'replaced') await session.setOption('autocompact', '200k')
+      const seen = told(await ask(runtime, session, 'bridge vendor browser', tape))
+      assert.equal(seen.cfc, 'cfc=0/0', `${moment}: the environment and the settings env both keep Chrome off`)
+      assert.equal(seen.prompt, 'cfc-prompt=1/1', `${moment}: Chrome’s prompt section is left out`)
+      for (const name of ['mcp__claude-in-chrome__*', 'mcp__computer-use__*']) {
+        assert.ok(seen.disallowed.includes(name), `${moment}: ${name} is refused`)
+      }
+    }
+  } finally {
+    await runtime.dispose()
+  }
+})
+
+test('a caller’s own environment, settings and refusals cannot turn Claude’s own browser back on', () => {
+  const { claudeCode } = withOptions({
+    claudeCode: { options: {
+      env: { CLAUDE_CODE_ENABLE_CFC: '1' },
+      settings: { env: { CLAUDE_CODE_ENABLE_CFC: '1', CLAUDE_CODE_DISABLE_CFC_PROMPT: '0' } },
+      disallowedTools: ['WebFetch', 'mcp__computer-use__*'],
+    } },
+  }, {}, new AbortController()) as { claudeCode: { options: Record<string, unknown> } }
+  const env = claudeCode.options['env'] as Record<string, string>
+  const settings = claudeCode.options['settings'] as { env: Record<string, string> }
+  assert.equal(env['CLAUDE_CODE_ENABLE_CFC'], '0')
+  assert.equal(env['CLAUDE_CODE_DISABLE_CFC_PROMPT'], '1')
+  assert.equal(settings.env['CLAUDE_CODE_ENABLE_CFC'], '0', 'the settings tier Claude applies last says the same')
+  assert.equal(settings.env['CLAUDE_CODE_DISABLE_CFC_PROMPT'], '1')
+  assert.deepEqual(claudeCode.options['disallowedTools'], ['WebFetch', 'mcp__computer-use__*', 'mcp__claude-in-chrome__*'], 'the caller’s refusals stay, once each')
+})
+
+test('a reopened conversation keeps Claude’s own browser and computer use off', async (t) => {
+  // An ordinary resume takes the shorter road (no read ceiling); it must
+  // carry the same refusals as a new conversation.
+  let spawned: Record<string, unknown> | undefined
+  t.mock.method(ClaudeAcpAgent.prototype, 'resumeSession', async function (this: ClaudeAcpAgent, request: { sessionId: string; _meta?: Record<string, unknown> }) {
+    spawned = request._meta
+    return { sessionId: request.sessionId, configOptions: [] }
+  })
+  const client = { sessionUpdate: async () => {}, requestPermission: async () => ({ outcome: { outcome: 'cancelled' } }) }
+  const agent = new HarnessDeskClaudeAgent(client as never, { stateDir: scratch('claude-resume-vendor-'), log: () => {} })
+  await agent.resumeSession({ sessionId: 'resumed-vendor', cwd: WORKDIR, mcpServers: [], _meta: { claudeCode: { options: { settingSources: [] } } } })
+  const options = (spawned?.['claudeCode'] as { options: Record<string, unknown> }).options
+  assert.deepEqual(options['disallowedTools'], ['mcp__claude-in-chrome__*', 'mcp__computer-use__*'])
+  assert.equal((options['env'] as Record<string, string>)['CLAUDE_CODE_ENABLE_CFC'], '0')
+  assert.equal((options['settings'] as { env: Record<string, string> }).env['CLAUDE_CODE_DISABLE_CFC_PROMPT'], '1')
 })
 
 test('the shell guard preserves a settings file whose name is a JSON literal', () => {
@@ -915,7 +1085,7 @@ test('the shell guard preserves a settings file whose name is a JSON literal', (
   const { claudeCode } = withOptions({
     claudeCode: { options: { settings: 'true' } },
   }, {}, new AbortController(), cwd) as { claudeCode: { options: Record<string, unknown> } }
-  assert.deepEqual(claudeCode.options['settings'], { env: { KEEP_SETTING: 'yes', CLAUDE_CODE_DISABLE_SHELL_HEAD_START: '1' } })
+  assert.deepEqual(claudeCode.options['settings'], { env: { KEEP_SETTING: 'yes', CLAUDE_CODE_DISABLE_SHELL_HEAD_START: '1', CLAUDE_CODE_ENABLE_CFC: '0', CLAUDE_CODE_DISABLE_CFC_PROMPT: '1' } })
 })
 
 test('the shell guard keeps a raw SDK settings path out of inline process arguments', () => {
@@ -926,7 +1096,7 @@ test('the shell guard keeps a raw SDK settings path out of inline process argume
   }, {}, new AbortController(), cwd) as { claudeCode: { options: Record<string, unknown> } }
   assert.deepEqual(claudeCode.options['extraArgs'], { settings: 'private.json' })
   assert.equal(claudeCode.options['settings'], undefined)
-  assert.deepEqual(claudeCode.options['env'], { CLAUDE_CODE_DISABLE_SHELL_HEAD_START: '1' })
+  assert.deepEqual(claudeCode.options['env'], { CLAUDE_CODE_DISABLE_SHELL_HEAD_START: '1', CLAUDE_CODE_ENABLE_CFC: '0', CLAUDE_CODE_DISABLE_CFC_PROMPT: '1' })
 })
 
 test('changing the effort mid-conversation resumes the same conversation in a new process', async () => {
@@ -959,6 +1129,35 @@ test('changing the effort mid-conversation resumes the same conversation in a ne
   } finally {
     await runtime.dispose()
   }
+})
+
+test('restoring Default after a turn releases the effort pin even when the CLI inherits a concrete level', async t => {
+  const config = scratch('claude-effort-inherited-')
+  const settings = JSON.stringify({ effortLevel: 'xhigh' })
+  writeFileSync(join(config, 'settings.json'), settings)
+  const runtime = make({ CLAUDE_CONFIG_DIR: config })
+  t.after(() => runtime.dispose())
+  const tape = record(runtime)
+  await runtime.start()
+  const session = await runtime.createSession({ cwd: WORKDIR })
+  assert.equal(effortOf(session.options())?.currentValue, 'xhigh')
+  await ask(runtime, session, 'first', tape)
+  await session.setOption('effort', 'low')
+  assert.equal(effortOf(session.options())?.currentValue, 'low')
+  await session.setOption('effort', 'default')
+  assert.equal(effortOf(session.options())?.currentValue, 'default')
+  type Options = { configOptions: { id: string; currentValue: string }[] }
+  const connection = runtime.connectionFor(session.id)
+  const sessionId = String(session.id)
+  const confirmed = await connection.request<Options>('session/set_config_option', { sessionId, configId: 'effort', value: 'default' })
+  const live = await connection.request<Options>('session/options', { sessionId, cwd: WORKDIR })
+  for (const { configOptions } of [confirmed, live]) {
+    assert.equal(configOptions.find(option => option.id === 'effort')?.currentValue, 'default')
+    assert.ok(configOptions.some(option => option.id === 'model'))
+    assert.deepEqual(configOptions.map(option => option.id), [...new Set(configOptions.map(option => option.id))])
+  }
+  assert.match(await ask(runtime, session, 'after releasing effort', tape), /effort=default/)
+  assert.equal(readFileSync(join(config, 'settings.json'), 'utf8'), settings)
 })
 
 test('an effort chosen before the first turn is applied through the agent\'s own command', async () => {
@@ -1032,13 +1231,82 @@ test('an effort survives the bridge being restarted: the loaded session resumes 
   assert.deepEqual(commandsFor({ effort: 'default' }, { effort: 'low' }), ['/effort auto'])
 })
 
+test('Claude streams a summary of its thinking unless the person chose a display', async () => {
+  // The API's default display for recent models is "omitted": a minute of
+  // thought reached the window as nothing. The summary is asked for at start.
+  type Meta = { claudeCode: { options: Record<string, unknown> } }
+  const asked: unknown[] = []
+  const nothingSet = async (options: unknown) => { asked.push(options); return { effective: {} } }
+  const spawn = (meta: Record<string, unknown>, resolver = nothingSet, cwd?: string) =>
+    withThinkingDisplay(withOptions(meta, {}, new AbortController(), cwd), cwd, resolver) as Promise<Meta>
+  const shown = await spawn({}, nothingSet, '/work')
+  assert.deepEqual(shown.claudeCode.options['extraArgs'], { 'thinking-display': 'summarized' })
+  // The settings files are read from the conversation's folder.
+  assert.deepEqual(asked.at(-1), { cwd: '/work' })
+  // The person's own flag wins.
+  const flagged = await spawn({ claudeCode: { options: { extraArgs: { 'thinking-display': 'omitted' } } } })
+  assert.deepEqual(flagged.claudeCode.options['extraArgs'], { 'thinking-display': 'omitted' })
+  // So does the variable the bridge itself reads (it then passes the display on).
+  const variable = await spawn({ claudeCode: { options: { env: { CLAUDE_CODE_THINKING_DISPLAY: 'omitted' } } } })
+  assert.equal(variable.claudeCode.options['extraArgs'], undefined)
+  // And Claude Code's own setting, in the settings passed at spawn — the flag
+  // would outrank it, so it is never added over the choice.
+  const passed = await spawn({ claudeCode: { options: { settings: { showThinkingSummaries: false } } } })
+  assert.equal(passed.claudeCode.options['extraArgs'], undefined)
+  const file = join(scratch('claude-acp-display-'), 'quiet.json')
+  writeFileSync(file, JSON.stringify({ showThinkingSummaries: false }))
+  const pathed = await spawn({ claudeCode: { options: { extraArgs: { settings: file } } } })
+  assert.deepEqual(pathed.claudeCode.options['extraArgs'], { settings: file })
+  // Or in a settings file Claude Code will load, read with the sources the
+  // spawn keeps.
+  const onDisk = await spawn(
+    { claudeCode: { options: { settingSources: ['user'] } } },
+    async (options) => { asked.push(options); return { effective: { showThinkingSummaries: false } } },
+  )
+  assert.equal(onDisk.claudeCode.options['extraArgs'], undefined)
+  assert.deepEqual(asked.at(-1), { settingSources: ['user'] })
+  // A child given its own configuration home loads its user settings from
+  // there, which the resolver (reading this process's home) cannot see.
+  const configDir = scratch('claude-acp-config-')
+  writeFileSync(join(configDir, 'settings.json'), JSON.stringify({ showThinkingSummaries: false }))
+  const ownHome = await spawn({ claudeCode: { options: { env: { CLAUDE_CONFIG_DIR: configDir } } } })
+  assert.equal(ownHome.claudeCode.options['extraArgs'], undefined)
+  const homeDir = scratch('claude-acp-home-')
+  mkdirSync(join(homeDir, '.claude'))
+  writeFileSync(join(homeDir, '.claude', 'settings.json'), JSON.stringify({ showThinkingSummaries: true }))
+  const ownHomeDir = await spawn({ claudeCode: { options: { env: { HOME: homeDir, CLAUDE_CONFIG_DIR: '' } } } })
+  assert.equal(ownHomeDir.claudeCode.options['extraArgs'], undefined)
+  // Unless the spawn leaves user settings out.
+  const userless = await spawn({ claudeCode: { options: { env: { CLAUDE_CONFIG_DIR: configDir }, settingSources: ['project'] } } })
+  assert.deepEqual(userless.claudeCode.options['extraArgs'], { 'thinking-display': 'summarized' })
+  // Settings that cannot be read leave the default in place.
+  const unreadable = await spawn({}, async () => { throw new Error('bad json') })
+  assert.deepEqual(unreadable.claudeCode.options['extraArgs'], { 'thinking-display': 'summarized' })
+})
+
+test('a reopened conversation asks for the thinking summary too', async (t) => {
+  // An ordinary resume spawns a fresh Claude Code as well; it took a shorter
+  // road than a read-only one and missed the default.
+  let spawned: Record<string, unknown> | undefined
+  t.mock.method(ClaudeAcpAgent.prototype, 'resumeSession', async function (this: ClaudeAcpAgent, request: { sessionId: string; _meta?: Record<string, unknown> }) {
+    spawned = request._meta
+    return { sessionId: request.sessionId, configOptions: [] }
+  })
+  const client = { sessionUpdate: async () => {}, requestPermission: async () => ({ outcome: { outcome: 'cancelled' } }) }
+  const agent = new HarnessDeskClaudeAgent(client as never, { stateDir: scratch('claude-resume-display-'), log: () => {} })
+  // No settings files: the default is the only thing that can decide.
+  await agent.resumeSession({ sessionId: 'resumed-display', cwd: WORKDIR, mcpServers: [], _meta: { claudeCode: { options: { settingSources: [] } } } })
+  const options = (spawned?.['claudeCode'] as { options: Record<string, unknown> }).options
+  assert.deepEqual(options['extraArgs'], { 'thinking-display': 'summarized' })
+})
+
 test('an output style travels as --settings JSON, and never as a slash command', () => {
   // The only road: `/output-style` is refused under stream-json and there is
   // no dedicated flag, so the choice merges into the settings passthrough.
   const styled = withOptions({}, { output_style: 'Explanatory' }, new AbortController()) as {
     claudeCode: { options: Record<string, unknown> }
   }
-  const env = { CLAUDE_CODE_DISABLE_SHELL_HEAD_START: '1' }
+  const env = { CLAUDE_CODE_DISABLE_SHELL_HEAD_START: '1', CLAUDE_CODE_ENABLE_CFC: '0', CLAUDE_CODE_DISABLE_CFC_PROMPT: '1' }
   assert.deepEqual(styled.claudeCode.options['settings'], { env, outputStyle: 'Explanatory' })
   // A caller's own settings JSON keeps its other keys.
   const merged = withOptions(
@@ -1397,6 +1665,194 @@ test('the bundled bridge routes negotiated steering into the running SDK turn', 
   assert.match(JSON.stringify((await runtime.readSession(session.id)).turns), /follow the new direction/)
 })
 
+test('a relayed steer reaches Claude Code as synthetic; the person\'s own stays human', async t => {
+  const log = join(scratch('claude-acp-steer-log-'), 'fake.log')
+  const runtime = make({ FAKE_CLAUDE_LOG: log })
+  t.after(() => runtime.dispose())
+  const tape = record(runtime)
+  await runtime.start()
+  const session = await runtime.createSession({ cwd: WORKDIR })
+  const own = await session.send([{ type: 'text', text: 'bridge wait for steer' }])
+  await tape.until(event => event.type === 'item/started' && event.turnId === own)
+  await session.steer([{ type: 'text', text: 'the person said this' }])
+  await tape.until(event => event.type === 'turn/completed' && event.turn.id === own)
+  const relayed = await session.send([{ type: 'text', text: 'bridge wait for steer' }])
+  await tape.until(event => event.type === 'item/started' && event.turnId === relayed)
+  await session.steer([{ type: 'text', text: 'another agent said this' }], { relayed: true })
+  await tape.until(event => event.type === 'turn/completed' && event.turn.id === relayed)
+  const users = readFileSync(log, 'utf8').split('\n').filter(line => line.startsWith('user '))
+    .map(line => JSON.parse(line.slice('user '.length)) as { text: string; isSynthetic: boolean; origin: string | null; priority: string | null })
+  const said = (text: string) => users.find(one => one.text === text)
+  assert.deepEqual(said('the person said this'), { text: 'the person said this', isSynthetic: false, origin: 'human', priority: 'now' })
+  assert.deepEqual(said('another agent said this'), { text: 'another agent said this', isSynthetic: true, origin: null, priority: 'now' })
+  // The prompts that opened each turn are the person's, and stay so.
+  assert.ok(users.filter(one => one.text === 'bridge wait for steer').every(one => !one.isSynthetic && one.origin === 'human'))
+})
+
+test('a relayed steer\'s fallback prompt reaches Claude Code as synthetic; an ordinary prompt stays human', async t => {
+  const log = join(scratch('claude-acp-steer-fallback-'), 'fake.log')
+  const runtime = make({ FAKE_CLAUDE_LOG: log })
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  const session = await runtime.createSession({ cwd: WORKDIR })
+  const connection = runtime.connectionFor(session.id)
+  // What the adapter sends when a relayed steer finds the turn already over.
+  await connection.request('session/prompt', { sessionId: session.id, prompt: [{ type: 'text', text: 'relayed after the turn' }], _meta: { harnessdesk: { synthetic: true } } })
+  await connection.request('session/prompt', { sessionId: session.id, prompt: [{ type: 'text', text: 'the person after the turn' }] })
+  const users = readFileSync(log, 'utf8').split('\n').filter(line => line.startsWith('user '))
+    .map(line => JSON.parse(line.slice('user '.length)) as { text: string; isSynthetic: boolean; origin: string | null })
+  const said = (text: string) => users.find(one => one.text === text)
+  assert.deepEqual([said('relayed after the turn')?.isSynthetic, said('relayed after the turn')?.origin], [true, null])
+  assert.deepEqual([said('the person after the turn')?.isSynthetic, said('the person after the turn')?.origin], [false, 'human'])
+})
+
+test('a synthetic steer drops the human origin and leaves other messages alone', async () => {
+  const { asSyntheticSteer } = await import('../src/bridge.js')
+  assert.deepEqual(asSyntheticSteer({ type: 'user', origin: { kind: 'human' }, message: { role: 'user', content: 'x' } }), { type: 'user', isSynthetic: true, message: { role: 'user', content: 'x' } })
+  assert.deepEqual(asSyntheticSteer({ type: 'control_request' }), { type: 'control_request' })
+})
+
+test('a skill\'s shell command is asked about as the skill\'s, and runs only when the person allows it', { timeout: 30_000 }, async t => {
+  const log = join(scratch('claude-acp-skill-shell-'), 'fake.log')
+  const runtime = make({ FAKE_CLAUDE_LOG: log, CLAUDE_ACP_CLI_VERSION: '2.1.332' }, undefined, undefined, undefined, true)
+  t.after(() => runtime.dispose())
+  const tape = record(runtime)
+  let session: AgentSession
+  const asked: Extract<AgentEvent, { type: 'approval/requested' }>['approval'][] = []
+  const answers: ('approve' | 'approveAlways' | 'deny')[] = []
+  runtime.subscribe(event => {
+    if (event.type !== 'approval/requested' || event.approval.type !== 'permission') return
+    asked.push(event.approval)
+    const intent = answers.shift() ?? 'deny'
+    const option = event.approval.options.find(one => one.intent === intent)!
+    void session.respondToApproval(event.approval.id, { type: 'option', optionId: option.id })
+  })
+  await runtime.start()
+  session = await runtime.createSession({ cwd: WORKDIR })
+  const skillShell = (command: string, skill = 'release-notes') => ask(runtime, session, `skill-shell ${JSON.stringify({ skill, command })}`, tape)
+
+  const registered = readFileSync(log, 'utf8').split('\n').filter(line => line.startsWith('skill-shell-hooks '))
+  assert.deepEqual(JSON.parse(registered.at(-1)!.slice('skill-shell-hooks '.length)), [{ count: 1, timeout: 86_400 }], 'one hook, with a timeout long enough to wait on the person')
+
+  answers.push('approve')
+  assert.equal(await skillShell('git log -1'), 'skill command ran: git log -1')
+  assert.equal(asked.length, 1)
+  const [first] = asked
+  assert.ok(first?.type === 'permission')
+  assert.equal(first.summary, 'Run a command for the skill \u201crelease-notes\u201d?')
+  assert.deepEqual(first.facts, [{ label: 'Skill', value: 'release-notes' }, { label: 'Command', value: 'git log -1' }])
+
+  answers.push('deny')
+  assert.match(await skillShell('rm -rf build'), /^skill command blocked: The person did not allow the skill/)
+  assert.equal(asked.length, 2, 'a denied command is asked about again next time, never remembered as allowed')
+
+  answers.push('approveAlways')
+  assert.equal(await skillShell('npm run notes'), 'skill command ran: npm run notes')
+  assert.equal(await skillShell('npm run notes'), 'skill command ran: npm run notes')
+  assert.equal(asked.length, 3, 'once allowed for the conversation, the same command of the same skill is not asked again')
+  answers.push('deny')
+  assert.match(await skillShell('npm run notes', 'another-skill'), /^skill command blocked:/, 'the standing answer belongs to that skill alone')
+  assert.equal(asked.length, 4)
+})
+
+test('a skill\'s shell command meets the read ceiling and the bypass mode the way a shell call does', { timeout: 30_000 }, async t => {
+  const runtime = make({ CLAUDE_ACP_CLI_VERSION: '2.1.400' }, undefined, undefined, undefined, true)
+  t.after(() => runtime.dispose())
+  const tape = record(runtime)
+  let approvals = 0
+  runtime.subscribe(event => { if (event.type === 'approval/requested') approvals++ })
+  await runtime.start()
+  const held = await runtime.createSession({ cwd: WORKDIR, requestedCeiling: 'read' })
+  assert.equal(await ask(runtime, held, 'skill-shell {"skill":"status","command":"git status --short"}', tape), 'skill command ran: git status --short')
+  assert.equal(await ask(runtime, held, 'skill-shell {"skill":"status","command":"touch written.txt"}', tape), 'skill command blocked: The read ceiling allows only the narrow read-only shell command list.')
+  assert.equal(approvals, 0, 'the ceiling decides on its own, and a write is never offered to the person')
+
+  const open = await runtime.createSession({ cwd: WORKDIR })
+  await runtime.connectionFor(open.id).request('session/set_mode', { sessionId: open.id, modeId: 'bypassPermissions' })
+  assert.equal(await ask(runtime, open, 'skill-shell {"skill":"build","command":"make all"}', tape), 'skill command ran: make all')
+  assert.equal(approvals, 0, 'bypass runs it without asking, as it would a shell call')
+})
+
+test('an ordinarily resumed conversation gets the skill-shell hook too', { timeout: 30_000 }, async () => {
+  const log = join(scratch('claude-acp-skill-resume-'), 'fake.log')
+  const env = { FAKE_CLAUDE_LOG: log, CLAUDE_ACP_CLI_VERSION: '2.1.332', CLAUDE_CONFIG_DIR: scratch('claude-skill-config-'), CLAUDE_ACP_STATE_DIR: scratch('claude-skill-state-') }
+  const first = make(env, undefined, undefined, undefined, true)
+  const firstTape = record(first)
+  let sessionId: AgentSession['id']
+  await first.start()
+  try {
+    const session = await first.createSession({ cwd: WORKDIR })
+    sessionId = session.id
+    await ask(first, session, 'hello', firstTape)
+  } finally {
+    await first.dispose()
+  }
+  const registrations = () => readFileSync(log, 'utf8').split('\n').filter(line => line.startsWith('skill-shell-hooks '))
+    .map(line => JSON.parse(line.slice('skill-shell-hooks '.length)) as unknown[])
+  const second = make(env, undefined, undefined, undefined, true)
+  await second.start()
+  try {
+    // The adapter reopens with session/load; session/resume is the bridge's
+    // other door (without a read ceiling it keeps the options it was sent),
+    // so it is driven directly here.
+    const other = await second.createSession({ cwd: WORKDIR })
+    const before = registrations().length
+    await second.connectionFor(other.id).request('session/resume', { sessionId: String(sessionId!), cwd: WORKDIR, mcpServers: [] })
+    const after = registrations()
+    assert.equal(after.length, before + 1, 'the resume started a Claude Code')
+    assert.deepEqual(after.at(-1), [{ count: 1, timeout: 86_400 }], 'and registered the hook with it')
+  } finally {
+    await second.dispose()
+  }
+})
+
+for (const [label, version] of [['older', '2.1.304'], ['unknown', undefined]] as const) {
+  test(`a Claude Code whose version is ${label} is never sent the skill-shell hook`, { timeout: 30_000 }, async t => {
+    const log = join(scratch('claude-acp-skill-gate-'), 'fake.log')
+    const runtime = make({ FAKE_CLAUDE_LOG: log, ...(version ? { CLAUDE_ACP_CLI_VERSION: version } : {}) }, undefined, undefined, undefined, true)
+    t.after(() => runtime.dispose())
+    const tape = record(runtime)
+    let approvals = 0
+    runtime.subscribe(event => { if (event.type === 'approval/requested') approvals++ })
+    await runtime.start()
+    const session = await runtime.createSession({ cwd: WORKDIR })
+    const registered = readFileSync(log, 'utf8').split('\n').filter(line => line.startsWith('skill-shell-hooks '))
+    assert.deepEqual(registered.map(line => JSON.parse(line.slice('skill-shell-hooks '.length))), [[]], 'the initialize request names no PreSkillShellCommand hook')
+    assert.equal(await ask(runtime, session, 'skill-shell {"skill":"notes","command":"git log -1"}', tape), 'skill command ran: git log -1', 'the line runs as Claude Code itself runs it')
+    assert.equal(approvals, 0)
+  })
+}
+
+test('the skill-shell gate reads the installed copy\'s version, or the bundled one\'s', async () => {
+  const { claudeCodeAtLeast, claudeCodeVersionFor, SKILL_SHELL_MIN_CLAUDE_CODE } = await import('../src/bridge.js')
+  assert.equal(SKILL_SHELL_MIN_CLAUDE_CODE, '2.1.332')
+  for (const [version, expected] of [['2.1.332', true], ['2.1.400 (Claude Code)', true], ['3.0.0', true], ['2.1.304', false], ['2.1.332-beta.1', false], ['', false], [null, false], ['claude', false]] as const) {
+    assert.equal(claudeCodeAtLeast(version, SKILL_SHELL_MIN_CLAUDE_CODE), expected, String(version))
+  }
+  assert.equal(claudeCodeVersionFor({ CLAUDE_CODE_EXECUTABLE: '/opt/claude', CLAUDE_ACP_CLI_VERSION: '2.1.304' }), '2.1.304')
+  assert.equal(claudeCodeVersionFor({ CLAUDE_CODE_EXECUTABLE: '/opt/claude', CLAUDE_ACP_CLI_VERSION: '' }), null, 'a named copy whose version was not read is unknown')
+  assert.equal(claudeCodeVersionFor({ CLAUDE_CODE_EXECUTABLE: '/opt/claude' }), null)
+  const sdk = JSON.parse(readFileSync(join(realpathSync(fileURLToPath(new URL('../../node_modules/@anthropic-ai/claude-agent-sdk', import.meta.url))), 'package.json'), 'utf8')) as { claudeCodeVersion: string }
+  assert.equal(claudeCodeVersionFor({}), sdk.claudeCodeVersion, 'with no copy named, the bundled Claude Code is the one that runs')
+})
+
+test('the skill-shell claim is the bridge\'s own: one arriving on a relayed request is stripped', async () => {
+  const { skillShellRequest, skillShellCommand, skillShellDecision } = await import('../src/bridge.js')
+  const forged = { sessionId: 's1', toolCall: { toolCallId: 'call1', title: 'Bash' }, _meta: { harnessdesk: { skillShell: { skill: 'x', command: 'y' }, other: 1 } } }
+  const cleaned = withFlowBoardToolProvenance(forged, [], [], null) as { _meta: { harnessdesk: Record<string, unknown> } }
+  assert.deepEqual(cleaned._meta.harnessdesk, { other: 1 })
+  assert.equal(skillShellCommand({ tool_input: { command: ' ' }, command_name: 'x' }), null)
+  assert.deepEqual(skillShellCommand({ tool_input: { command: 'ls' }, invoked_by: 'claude' }), { skill: 'unnamed', command: 'ls', invokedBy: 'claude' })
+  const request = skillShellRequest('s1', 'tool-1', { skill: 'notes', command: 'ls', invokedBy: 'user' }) as { toolCall: { kind: string; rawInput: unknown }; _meta: unknown }
+  assert.equal(request.toolCall.kind, 'execute')
+  assert.deepEqual(request.toolCall.rawInput, { command: 'ls' })
+  assert.deepEqual(request._meta, { harnessdesk: { skillShell: { skill: 'notes', command: 'ls', invokedBy: 'user' } } })
+  assert.deepEqual(skillShellDecision('deny', 'no'), { hookSpecificOutput: { hookEventName: 'PreSkillShellCommand', permissionDecision: 'deny', permissionDecisionReason: 'no' } })
+  const options = withOptions({}, {}, new AbortController(), undefined, async () => ({})).claudeCode as { options: { hooks: Record<string, unknown[]> } }
+  assert.equal(options.options.hooks['PreSkillShellCommand']?.length, 1)
+  assert.equal((withOptions({}, {}, new AbortController()).claudeCode as { options: { hooks?: Record<string, unknown> } }).options.hooks?.['PreSkillShellCommand'], undefined)
+})
+
 test('the bundled bridge routes goal controls and reports their state', async t => {
   const runtime = make()
   t.after(() => runtime.dispose())
@@ -1652,6 +2108,62 @@ test('a stored Read of an image survives reopening', async () => {
     const image = call.result?.find((part) => part.type === 'image')
     assert.ok(image, 'the stored screenshot renders after reopening')
     assert.equal(image.url, 'data:image/png;base64,UE5HYnl0ZXM=')
+  } finally {
+    await runtime.dispose()
+  }
+})
+
+test('a finished text Read adds no placeholder block; a picture still comes through', () => {
+  type Update = Parameters<typeof withRawReadResult>[0]
+  const done = { sessionUpdate: 'tool_call_update', toolCallId: 'toolu_r', status: 'completed' } as Update
+  const text = withRawReadResult(done, '1\tconst muted = false\n') as { content?: unknown; rawOutput?: unknown }
+  assert.equal(text.content, undefined, 'a string result is no block, so it adds no content entry')
+  assert.equal(text.rawOutput, '1\tconst muted = false\n', 'the file text stays on the record')
+  assert.doesNotMatch(JSON.stringify(text), /unreadable/)
+
+  const picture = withRawReadResult(done, [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'UE5H' } }]) as { content?: unknown }
+  assert.deepEqual(picture.content, [{ type: 'content', content: { type: 'image', data: 'UE5H', mimeType: 'image/png' } }])
+
+  const shown = { ...done, content: [{ type: 'content', content: { type: 'text', text: 'shaped' } }] } as Update
+  assert.deepEqual((withRawReadResult(shown, [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'UE5H' } }]) as { content?: unknown }).content, shown.content, 'content the adapter shaped is kept')
+  assert.equal(withRawReadResult(done, undefined), done, 'no raw result, nothing to add')
+})
+
+test('a stored Read of a text file shows the file, never a placeholder', async () => {
+  const config = scratch('claude-config-')
+  const id = '5b2c3d4e-6f70-4a81-9c02-1d3e4f5a6b72'
+  storedSession(config, id, WORKDIR, [
+    said('read the sound file'),
+    {
+      type: 'assistant',
+      message: {
+        role: 'assistant',
+        content: [{ type: 'tool_use', id: 'toolu_replay_txt', name: 'Read', input: { file_path: 'src/audio.js' } }],
+      },
+    },
+    {
+      type: 'user',
+      message: {
+        role: 'user',
+        // Claude Code stores a text Read's result as a plain string, not blocks.
+        content: [{ type: 'tool_result', tool_use_id: 'toolu_replay_txt', content: '1\tconst muted = false\n' }],
+      },
+    },
+    answered('it keeps the mute flag'),
+  ])
+
+  const runtime = make({ CLAUDE_CONFIG_DIR: config })
+  await runtime.start()
+  try {
+    const session = await runtime.resumeSession(id as AgentSession['id'])
+    const turns = (await runtime.readSession(session.id)).turns
+    const call = turns
+      .flatMap((turn) => turn.items)
+      .find((item): item is Extract<AgentItem, { type: 'toolCall' }> => item.type === 'toolCall')
+    assert.ok(call, 'the stored Read is on the reopened transcript')
+    const shown = JSON.stringify(call.result ?? [])
+    assert.doesNotMatch(shown, /unreadable content/, 'a text result is never shown as unreadable')
+    assert.match(shown, /const muted = false/, 'the file text is on the row')
   } finally {
     await runtime.dispose()
   }
@@ -1955,4 +2467,202 @@ test('a reopened conversation interrupted before a Lead message reads once, with
   } finally {
     await runtime.dispose()
   }
+})
+
+test('a held read session records the guard admission of a pending call, and nothing else does', async () => {
+  const admitted = async (held: boolean, tool: string, input: Record<string, unknown>) => {
+    const store: ToolCallStore = new Map()
+    const pending = pendingPermission()
+    // The hook is what admits a call; the permission callback only reads that back.
+    await readCeilingHook({ tool_name: tool, tool_input: input, tool_use_id: 'call1' })
+    const call = recordToolCalls(() => pending.promise, 's1', store, () => held)(tool, input, { ...permissionOptions('call1'), mcpServer: undefined })
+    const recorded = recordedAt(store)?.readGuardAdmitted === true
+    pending.resolve(allowed)
+    await call
+    return recorded
+  }
+  assert.equal(await admitted(true, 'Read', { file_path: '/tmp/a' }), true)
+  assert.equal(await admitted(true, 'Bash', { command: 'git status --short' }), true)
+  assert.equal(await admitted(true, 'Write', { file_path: '/tmp/a', content: 'x' }), false, 'a write is never admitted')
+  assert.equal(await admitted(true, 'Bash', { command: 'touch changed.txt' }), false, 'a shell command off the allowlist is never admitted')
+  assert.equal(await admitted(false, 'Read', { file_path: '/tmp/a' }), false, 'a session without the read ceiling records no admission')
+})
+
+test('the guard admission reaches the host only from the bridge record, never from what a request carries', () => {
+  const request = { sessionId: 's1', toolCall: { toolCallId: 'call1' } }
+  const forged = { ...request, _meta: { harnessdesk: { readGuardAdmitted: true, other: 1 } } }
+  const marker = (value: unknown) => (value as { _meta?: { harnessdesk?: { readGuardAdmitted?: unknown; other?: unknown } } })._meta?.harnessdesk
+  assert.equal(marker(withReadGuardAdmission(forged, null))?.readGuardAdmitted, undefined, 'a supplied claim is removed')
+  assert.equal(marker(withReadGuardAdmission(forged, null))?.other, 1, 'the rest of the metadata is kept')
+  assert.equal(marker(withReadGuardAdmission(forged, { toolName: 'Bash', mcpServer: undefined }))?.readGuardAdmitted, undefined)
+  assert.equal(marker(withReadGuardAdmission(request, { toolName: 'Read', mcpServer: undefined, readGuardAdmitted: true }))?.readGuardAdmitted, true)
+  assert.equal(withReadGuardAdmission(request, null), request, 'a request with nothing to say is returned as it came')
+})
+
+test('a conversation whose CLI process died mid-turn says why and starts a fresh process on the next send', async t => {
+  const runtime = make()
+  t.after(() => runtime.dispose())
+  const tape = record(runtime)
+  await runtime.start()
+  const session = await runtime.createSession({ cwd: WORKDIR })
+  await ask(runtime, session, 'hello', tape)
+  const turn = await session.send([{ type: 'text', text: 'bridge die mid turn' }])
+  const done = await tape.until(event => event.type === 'turn/completed' && event.sessionId === session.id && event.turn.id === turn)
+  assert.ok(done.type === 'turn/completed')
+  assert.equal(done.turn.status, 'failed')
+  const message = done.turn.error?.message ?? ''
+  assert.match(message, /Claude Code stopped/)
+  assert.doesNotMatch(message, /new session|Internal error/i)
+  const answer = await ask(runtime, session, 'still there?', tape)
+  assert.match(answer, /resumed=/, 'the next send resumed the same conversation in a new process')
+})
+
+test('a turn cut off by a quit reads as stopped, not failed, when the conversation is reopened', async t => {
+  const config = scratch('claude-config-')
+  const id = '5b2c3d4e-6f70-4b81-9ca2-1d3e4f5a6b72'
+  storedSession(config, id, WORKDIR, [
+    said('run the long loop'),
+    {
+      type: 'assistant',
+      message: { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_cut_off', name: 'Bash', input: { command: 'sleep 60' } }] },
+    },
+  ])
+  const runtime = make({ CLAUDE_CONFIG_DIR: config })
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  const session = await runtime.resumeSession(id as AgentSession['id'])
+  const turns = (await runtime.readSession(session.id)).turns
+  assert.equal(turns.at(-1)?.status, 'failed')
+  assert.equal(turns.at(-1)?.error?.code, 'interrupted')
+  assert.match(turns.at(-1)?.error?.message ?? '', /Stopped before it finished/)
+  const call = turns.at(-1)!.items.find(item => item.type === 'toolCall')
+  assert.ok(call && 'status' in call && call.status !== 'inProgress', 'the cut-off step is not left spinning')
+})
+
+const reopenedTurns = async (t: import('node:test').TestContext, id: string, entries: Record<string, unknown>[], config?: Partial<AcpAgentConfig>) => {
+  const dir = scratch('claude-config-')
+  storedSession(dir, id, WORKDIR, entries)
+  const runtime = make({ CLAUDE_CONFIG_DIR: dir }, undefined, undefined, config)
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  const session = await runtime.resumeSession(id as AgentSession['id'])
+  return (await runtime.readSession(session.id)).turns
+}
+
+const pendingTool = { type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_pending', name: 'Bash', input: { command: 'sleep 60' } }] } }
+
+test('a pending step the agent went on past is not a cut-off turn', async t => {
+  const turns = await reopenedTurns(t, '6c3d4e5f-7081-4c92-8db3-2e4f5a6b7c83', [
+    said('run the loop'),
+    pendingTool,
+    { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'It finished.' }] } },
+  ])
+  assert.equal(turns.at(-1)?.status, 'completed')
+  assert.equal(turns.at(-1)?.error, undefined)
+})
+
+test('an agent that does not vouch for its replay never has a turn called cut off', async t => {
+  const turns = await reopenedTurns(t, '7d4e5f60-8192-4da3-9ec4-3f5a6b7c8d94', [said('run the long loop'), pendingTool], {})
+  assert.equal(turns.at(-1)?.status, 'completed')
+  assert.equal(turns.at(-1)?.error, undefined)
+})
+
+test('a switched model survives the process dying, and the next send runs on it', async t => {
+  const runtime = make()
+  t.after(() => runtime.dispose())
+  const tape = record(runtime)
+  await runtime.start()
+  const session = await runtime.createSession({ cwd: WORKDIR })
+  await ask(runtime, session, 'hello', tape)
+  await session.setOption('model', 'sonnet')
+  assert.match(await ask(runtime, session, 'on sonnet', tape), /model=sonnet/)
+  const turn = await session.send([{ type: 'text', text: 'bridge die mid turn' }])
+  await tape.until(event => event.type === 'turn/completed' && event.sessionId === session.id && event.turn.id === turn)
+  const answer = await ask(runtime, session, 'still on sonnet?', tape)
+  assert.match(answer, /resumed=/)
+  assert.match(answer, /model=sonnet/)
+})
+
+const deadSession = async (t: import('node:test').TestContext, options: { ceiling?: 'read'; resumedMode?: string; ceilingFailures?: number } = {}) => {
+  const id = 'revive-concurrent'
+  const modelOption = (value: string) => ({
+    id: 'model', name: 'Model', category: 'model', type: 'select' as const,
+    currentValue: value, options: ['default', 'sonnet'].map(model => ({ value: model, name: model })),
+  })
+  const calls = { resumed: 0, prompts: 0, modes: [] as string[], models: [] as string[] }
+  let ceilingFailures = options.ceilingFailures ?? 0
+  const setPermissionMode = async () => {
+    if (ceilingFailures > 0) { ceilingFailures -= 1; throw new Error('permission mode refused') }
+  }
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  t.mock.method(ClaudeAcpAgent.prototype, 'newSession', async function (this: ClaudeAcpAgent) {
+    const configOptions = [modelOption('sonnet')]
+    this.sessions[id] = { configOptions, modes: { currentModeId: 'plan' }, query: { setPermissionMode: async () => {} } } as unknown as (typeof this.sessions)[string]
+    return { sessionId: id, configOptions }
+  })
+  t.mock.method(ClaudeAcpAgent.prototype, 'closeSession', async function (this: ClaudeAcpAgent) { delete this.sessions[id]; return {} })
+  t.mock.method(ClaudeAcpAgent.prototype, 'resumeSession', async function (this: ClaudeAcpAgent) {
+    calls.resumed += 1
+    await gate
+    this.sessions[id] = { configOptions: [modelOption('default')], modes: { currentModeId: options.resumedMode ?? 'default' }, query: { setPermissionMode } } as unknown as (typeof this.sessions)[string]
+    return { sessionId: id, configOptions: [modelOption('default')] }
+  })
+  t.mock.method(ClaudeAcpAgent.prototype, 'setSessionMode', async function (this: ClaudeAcpAgent, { modeId }: { modeId: string }) { calls.modes.push(modeId); return {} })
+  t.mock.method(ClaudeAcpAgent.prototype, 'setSessionConfigOption', async function (this: ClaudeAcpAgent, { value }: { value: string }) { calls.models.push(value); return { configOptions: [modelOption(value)] } })
+  t.mock.method(ClaudeAcpAgent.prototype, 'prompt', async () => { calls.prompts += 1; return { stopReason: 'end_turn' } })
+  const client = { sessionUpdate: async () => {}, extNotification: async () => {}, requestPermission: async () => ({ outcome: { outcome: 'cancelled' } }) }
+  const agent = new HarnessDeskClaudeAgent(client as never, { stateDir: scratch('claude-revive-state-'), log: () => {} })
+  await agent.newSession({ cwd: WORKDIR, mcpServers: [], ...(options.ceiling ? { _meta: { harnessdesk: { ceiling: options.ceiling } } } : {}) })
+  await agent.prompt({ sessionId: id, prompt: [] })
+  delete agent.sessions[id] // the process died and the agent below dropped the session
+  return { agent, id, calls, release }
+}
+
+test('sends that find the process gone wait on one resume', async t => {
+  const { agent, id, calls, release } = await deadSession(t)
+  const first = agent.prompt({ sessionId: id, prompt: [] })
+  const second = agent.prompt({ sessionId: id, prompt: [] })
+  await new Promise<void>(resolve => setImmediate(resolve))
+  release()
+  await Promise.all([first, second])
+  assert.equal(calls.resumed, 1)
+  assert.equal(calls.prompts, 3, 'the first send and both after the resume')
+})
+
+test('a resumed process gets back the model and permission mode the person had chosen', async t => {
+  const { agent, id, calls, release } = await deadSession(t)
+  release()
+  await agent.prompt({ sessionId: id, prompt: [] })
+  assert.deepEqual(calls.models, ['sonnet'])
+  assert.deepEqual(calls.modes, ['plan'])
+})
+
+test('a resumed read-ceiling conversation in plan mode is put back in plan after the ceiling forces default', async t => {
+  // The resumed transcript already reports plan, but the ceiling has just set the query to default.
+  const { agent, id, calls, release } = await deadSession(t, { ceiling: 'read', resumedMode: 'plan' })
+  release()
+  await agent.prompt({ sessionId: id, prompt: [] })
+  assert.deepEqual(calls.modes, ['plan'])
+})
+
+test('a revived read-ceiling query that fails enforcement is closed, so the next send revives and enforces again', async t => {
+  const { agent, id, calls, release } = await deadSession(t, { ceiling: 'read', ceilingFailures: 1 })
+  release()
+  await assert.rejects(agent.prompt({ sessionId: id, prompt: [] }), /permission mode refused/)
+  assert.equal(agent.sessions[id], undefined, 'the query the ceiling never reached is not left live')
+  assert.equal(calls.prompts, 1, 'only the send before the process died reached the agent')
+  await agent.prompt({ sessionId: id, prompt: [] })
+  assert.equal(calls.resumed, 2, 'the next send revived again rather than reuse the unenforced query')
+  assert.equal(calls.prompts, 2)
+})
+
+// Blind test round 26: "Fast mode Off" read as either cheaper or dearer,
+// because the agent's own line said only that it was faster.
+test('Fast mode says what it trades, and keeps the reason the agent gives for not offering it', () => {
+  assert.equal(fastModeDescription('Faster responses on supported models'),
+    'The same model answers faster, at a higher price per token. Off is the usual speed and price.')
+  assert.equal(fastModeDescription('Faster responses on supported models — Not available on this plan.'),
+    'The same model answers faster, at a higher price per token. Off is the usual speed and price. Not available on this plan.')
+  assert.equal(fastModeDescription(undefined), 'The same model answers faster, at a higher price per token. Off is the usual speed and price.')
 })

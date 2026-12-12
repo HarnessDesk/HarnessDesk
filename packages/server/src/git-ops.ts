@@ -7,6 +7,7 @@ import { promisify } from 'node:util'
 import type { FileChange, Turn } from '@harnessdesk/protocol'
 import { HARDENED_GIT_CONFIG } from './git-hardening.js'
 import { readGit } from './git-read.js'
+import { reviewBaseRef } from './git-revision.js'
 import { withGitMutation } from './git-mutation.js'
 import { ConfinedTree } from './confined-tree.js'
 import { canonicalTarget, isWithinPath } from './path-confinement.js'
@@ -350,17 +351,22 @@ export interface Branch {
   readonly current: boolean
   /** Last commit time, epoch milliseconds. */
   readonly committedAt: number
+  /**
+   * Commits on it that its base does not have, when asked for: null when the
+   * project names no base (no remote default branch, no `main` or `master`).
+   */
+  readonly aheadOfBase?: number | null
 }
 
-/** Local branches, most recently committed first. */
-export const listBranches = async (root: string): Promise<Branch[]> => {
+/** Local branches, most recently committed first; `withBase` adds how far each is ahead of its base. */
+export const listBranches = async (root: string, options: { readonly withBase?: boolean } = {}): Promise<Branch[]> => {
   const out = await git(root, [
     'for-each-ref',
     '--sort=-committerdate',
     '--format=%(HEAD)%00%(refname:short)%00%(committerdate:unix)',
     'refs/heads/',
   ])
-  return out
+  const branches = out
     .split('\n')
     .filter((line) => line.length > 0)
     .map((line) => {
@@ -368,6 +374,19 @@ export const listBranches = async (root: string): Promise<Branch[]> => {
       return { name: name ?? '', current: head === '*', committedAt: Number(at ?? 0) * 1000 }
     })
     .filter((branch) => branch.name.length > 0)
+  if (!options.withBase) return branches
+  const base = await reviewBaseRef(args => git(root, args))
+  const counts: (number | null)[] = new Array(branches.length).fill(null)
+  let next = 0
+  const worker = async (): Promise<void> => {
+    for (let at = next++; at < branches.length; at = next++) {
+      if (!base) continue
+      const counted = Number((await git(root, ['rev-list', '--count', `${base}..refs/heads/${branches[at]!.name}`]).catch(() => '')).trim())
+      counts[at] = Number.isInteger(counted) ? counted : null
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(8, branches.length) }, worker))
+  return branches.map((branch, at) => ({ ...branch, aheadOfBase: counts[at]! }))
 }
 
 /**

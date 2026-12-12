@@ -1,5 +1,6 @@
+import { workspaceFolderAt } from '../lib/chats'
 import { DestinationBar, useDestinationPage } from '../panels/destination-page'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import {
   SEAT_PREFERENCE_LIMIT,
@@ -17,6 +18,7 @@ import {
 } from '@harnessdesk/protocol'
 
 import {
+  agentCheckoutRoot,
   agentName,
   ceilingMeaning,
   ceilingWords,
@@ -27,6 +29,7 @@ import {
   isAgentFolder,
   markFor,
   projectName,
+  sameAgentsWorkspace,
   sameSeat,
   shadowWords,
   stateWords,
@@ -140,6 +143,7 @@ const AgentPageBody = ({ entry, onBack }: { readonly entry: AgentEntry; readonly
   const canStartHigher = definition !== null && (definition.ceiling === 'publish' || definition.ceiling === 'merge')
   const name = agentName(entry)
   const project = projectName(snapshot.workspace)
+  const checkout = agentCheckoutRoot(snapshot.workspace)
   const folder = isAgentFolder(entry)
   const targets = definition && folder ? copyTargets(entry.origin, snapshot.workspace !== null) : []
   const errors = entry.problems.filter((one) => one.level === 'error')
@@ -155,7 +159,7 @@ const AgentPageBody = ({ entry, onBack }: { readonly entry: AgentEntry; readonly
   // repeats nothing by starting from `.harnessdesk/agents/...` rather than
   // the whole checkout path. The absolute path still rides along in `title`.
   const fileLabel =
-    entry.origin === 'project' && snapshot.agentsProject ? relativeTo(entry.path, snapshot.agentsProject) : fileWords(entry, snapshot.home)
+    entry.origin === 'project' && checkout ? relativeTo(entry.path, checkout) : fileWords(entry, snapshot.home)
   const canUpdateCeiling = ceilingFlag !== null && (entry.origin === 'user' || entry.origin === 'project')
   /** Builtins are read-only until Customize copies them, exactly like the fields below. */
   const editable = entry.origin !== 'builtin'
@@ -164,14 +168,14 @@ const AgentPageBody = ({ entry, onBack }: { readonly entry: AgentEntry; readonly
     setUpdatingCeiling(false)
     setEditingCeiling(false)
     setEditingPrefer(false)
-  }, [entry.id, entry.origin, entry.path, snapshot.agentsProject])
+  }, [entry.id, entry.origin, entry.path, checkout])
 
   useEffect(() => {
     if (!active || !definition) return
     let live = true
     setAgentDocument(null)
     setDocumentProblem(null)
-    store.readAuthoring(authoringTarget(entry, snapshot.agentsProject)).then(
+    store.readAuthoring(authoringTarget(entry, checkout)).then(
       (next) => {
         if (live) setAgentDocument(next)
       },
@@ -183,11 +187,23 @@ const AgentPageBody = ({ entry, onBack }: { readonly entry: AgentEntry; readonly
       live = false
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, entry.id, entry.origin, snapshot.agentsProject, store])
+  }, [active, entry.id, entry.origin, entry.path, checkout, store])
+
+  const fileRequest = useRef(0)
+  useLayoutEffect(() => () => { fileRequest.current++ }, [active, entry.id, entry.origin, entry.path, checkout])
 
   const openFile = (): void => {
-    store.openFile(entry.path)
-    store.returnToWork()
+    const open = () => { store.openFile(entry.path); store.returnToWork() }
+    if (entry.origin !== 'project' || !checkout || !workspaceFolderAt(snapshot.workspace)) return open()
+    const request = ++fileRequest.current
+    const stillHere = () => request === fileRequest.current && sameAgentsWorkspace(snapshot.workspace, store.getSnapshot().workspace)
+    void store.readAgent(entry.id, checkout).then(current => {
+      if (!stillHere()) return
+      if (current?.origin === entry.origin && current.path === entry.path) open()
+      else store.resultNotice('warning', 'The Agent file changed. Choose it again from the current list.')
+    }, error => {
+      if (stillHere()) store.resultNotice('warning', error instanceof Error ? error.message : String(error))
+    })
   }
 
   /**
@@ -200,7 +216,7 @@ const AgentPageBody = ({ entry, onBack }: { readonly entry: AgentEntry; readonly
     setFieldsBusy(true)
     void Promise.all([
       store.loadAgents(),
-      store.readAuthoring(authoringTarget(entry, snapshot.agentsProject)).then(
+      store.readAuthoring(authoringTarget(entry, checkout)).then(
         (next) => setAgentDocument(next),
         () => {
           // A read that fails after a save that landed leaves the last good document on screen.
@@ -229,13 +245,13 @@ const AgentPageBody = ({ entry, onBack }: { readonly entry: AgentEntry; readonly
     }
   }
 
-  const start = (): void => { void store.startAsAgent(entry.id) }
+  const start = (): void => { void store.startAsAgent(entry) }
   return (
     <>
       <DestinationBar place={name}
         more={close => <>
           {canStartHigher && <MenuItem icon={<ShieldIcon size={14} />} label="Start at a higher ceiling…" onSelect={() => { setStartingHigher(true); close() }} />}
-          {definition && snapshot.agentsProject && <MenuItem icon={<ClockIcon size={14} />} label="Run automatically…" onSelect={() => { setEveryTime(true); close() }} />}
+          {definition && checkout && <MenuItem icon={<ClockIcon size={14} />} label="Run automatically…" onSelect={() => { setEveryTime(true); close() }} />}
           {folder && <MenuItem icon={<FileIcon size={14} />} label="Open file" onSelect={() => { openFile(); close() }} />}
           {folder && <MenuItem icon={<FolderIcon size={14} />} label="Reveal" onSelect={() => { void store.revealAgent(entry.id, entry.origin); close() }} />}
           {folder && entry.origin !== 'builtin' && <MenuItem icon={<TrashIcon size={14} />} label="Remove…" danger onSelect={() => { setRemoving(true); close() }} />}
@@ -445,9 +461,9 @@ const AgentPageBody = ({ entry, onBack }: { readonly entry: AgentEntry; readonly
         />
       )}
 
-      {active && everyTime && snapshot.agentsProject && (
+      {active && everyTime && checkout && (
         <TriggerCreate
-          root={snapshot.agentsProject}
+          root={checkout}
           opens={{ agent: entry.id }}
           dialogTitle={`Run ${name} automatically`}
           onClose={() => setEveryTime(false)}
@@ -490,7 +506,7 @@ const OwnSeats = ({
           : 'In the order it asks for them. The first this Mac can offer is the one it takes.'}
       </Note>
       <Rows>
-        {!plan && <Row title="Checking seats…" />}
+        {!plan && <Row title={snapshot.agentPlansFailed ? 'Seats could not be checked' : 'Checking seats…'} />}
         {plan && !replaced && plan.blocked && <Row title={plan.blocked} />}
         {plan && seats.length === 0 && !plan.blocked && <Row title="It names no seat" />}
         {seats.map((candidate, index) => (
@@ -926,7 +942,8 @@ const CustomizeDialog = ({
     setBusy(true)
     setProblem(null)
     try {
-      onCopied(await store.customizeAgent(entry.id, entry.origin, to))
+      const copy = await store.customizeAgent(entry.id, entry.origin, to)
+      if (sameAgentsWorkspace(snapshot.workspace, store.getSnapshot().workspace)) onCopied(copy)
     } catch (error) {
       setBusy(false)
       setProblem(error instanceof Error ? error.message : 'The host did not copy it.')
@@ -1013,7 +1030,7 @@ const RemoveDialog = ({
           try {
             await store.trashAgent(entry.id, origin)
             if (clearSeats) await store.clearMachineSeats(entry.id)
-            onRemoved()
+            if (sameAgentsWorkspace(snapshot.workspace, store.getSnapshot().workspace)) onRemoved()
           } catch (error) {
             setBusy(false)
             setProblem(error instanceof Error ? error.message : 'The host did not remove it.')
@@ -1086,7 +1103,7 @@ const StartHigher = ({
     if (busy) return
     setBusy(true)
     // Closed either way: a seating refused here raises its own refusal sheet, with its fixes.
-    void store.startAsAgent(entry.id, level === 'edit' ? {} : { ceiling: level }).then(() => {
+    void store.startAsAgent(entry, level === 'edit' ? {} : { ceiling: level }).then(() => {
       onClose()
     })
   }

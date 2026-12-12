@@ -108,12 +108,10 @@ const wholeTable = (observed: Map<string, string[]>): Census => {
 const recorded = (): Census => JSON.parse(UPDATE ? JSON.stringify(wholeTable(staged)) : readFileSync(TABLE, 'utf8')) as Census
 
 /** Wait for measured descendant geometry to match across samples, or fail with the unsettled page. */
-const settle = async (page: import('@playwright/test').Page) => page.evaluate(async () => {
+const settle = async (page: import('@playwright/test').Page, selector = '#root') => page.locator(selector).evaluate(async root => {
   await document.fonts.ready
   const nextFrame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
   const fingerprint = () => {
-    const root = document.querySelector('#root')
-    if (!root) return 'missing-root'
     return [root, ...root.querySelectorAll('*')].map(element => {
       const rect = element.getBoundingClientRect()
       const round = (value: number) => Math.round(value * 100) / 100
@@ -284,10 +282,12 @@ const measure = async (page: import('@playwright/test').Page, rootSelector: stri
     if (iconLike && hasText(text) && !boxSurface(text) && line && line.left >= leadRect.left && line.left - leadRect.right < row.getBoundingClientRect().width) {
       // Tables, default/small lists and settings centre on the whole row.
       // A below-layout list instead centres on its explicit heading.
+      // A bar notice's message row centres its tile on the whole of its copy (rule C in docs/design.md).
       // Other compositions still answer to their first text line.
       const listHeading = row.matches('[data-slot="list-row-heading"]') && row.parentElement?.matches('[data-slot="list-row"][data-subtitle-layout="below"]')
       const familyRow = row.matches('[data-slot="list-row"]') || listHeading || lead.matches('[data-slot="row-mark"], [data-slot="row-face"], [data-slot="row-choice-mark"], [data-slot="table-cell-lead"]')
-      const target = familyRow ? row.getBoundingClientRect() : line
+      const barNotice = row.matches('[data-slot="notice-message"]') && lead.matches('[data-slot="notice-lead"]')
+      const target = familyRow ? row.getBoundingClientRect() : barNotice ? text.getBoundingClientRect() : line
       const delta = Math.abs((leadRect.top + leadRect.bottom) / 2 - (target.top + target.bottom) / 2)
       const rowStyle = getComputedStyle(row)
       const firstLineAligned = rowStyle.alignItems === 'flex-start' || rowStyle.alignItems === 'start'
@@ -295,7 +295,7 @@ const measure = async (page: import('@playwright/test').Page, rootSelector: stri
       // Only the named row family uses row-centre geometry; a two-line shape alone is not an exemption.
       const centeredMetaPattern = row.matches('[data-slot="attachment"][data-orientation="horizontal"]') || !!row.closest('[data-slot="plans-table"]')
       const centeredTwoLineLead = centeredMetaPattern && visibleLineCount(text) <= 2
-      if (delta >= 1.5 && (familyRow || firstLineAligned || !centeredTwoLineLead)) record('lead-off-line', lead)
+      if (delta >= 1.5 && (familyRow || barNotice || firstLineAligned || !centeredTwoLineLead)) record('lead-off-line', lead)
     }
   }
 
@@ -587,7 +587,6 @@ test('a page toolbar follows the pane gutter while its cards and centred facts k
 
 for (const frameId of PAGE_ITEMS.placement) test(`placement frames are measured without exemptions: ${frameId}`, async ({ page }, testInfo) => {
   await page.goto('/preview.html?notice-placement')
-  await settle(page)
   const frames = page.locator('[data-frame-id^="coverage-notice-"]')
   expect(await frames.count()).toBe(11)
   expect(await frames.evaluateAll(nodes => nodes.map(node => node.getAttribute('data-frame-id')))).toEqual(PAGE_ITEMS.placement)
@@ -595,7 +594,9 @@ for (const frameId of PAGE_ITEMS.placement) test(`placement frames are measured 
   const id = (await frame.getAttribute('data-frame-id'))!
   const notices = frame.locator('[data-slot="composer-notice"], [data-slot="notice-strip"]')
   await expect(notices).toHaveCount(1)
-  const result = await measure(page, `[data-frame-id="${id}"] > div`, 'preview.html', id, id)
+  const selector = `[data-frame-id="${id}"] > div`
+  await settle(page, selector)
+  const result = await measure(page, selector, 'preview.html', id, id)
   await testInfo.attach(`${id}-geometry`, { body: JSON.stringify(result.geometry, null, 2), contentType: 'application/json' })
   for (const check of CHECKS) expect.soft(result.findings[check], `${id}: ${check} ${JSON.stringify(result.diagnostics)}`).toEqual([])
 })
@@ -665,6 +666,18 @@ test('a below-layout list face centres on its heading and a displaced face is ca
   const read = () => measure(page, '#root', 'fixture', 'below-list', 'Below list')
   expect((await read()).findings['lead-off-line']).toEqual([])
   await page.locator('[data-slot="list-row-lead"]').evaluate(element => { (element as HTMLElement).style.transform = 'translateY(-12px)' })
+  expect((await read()).findings['lead-off-line']).toHaveLength(1)
+})
+
+// A bar notice follows rule C: its tile centres on the whole of wrapped copy, not on line one.
+test('a wrapped bar notice centres its tile on its copy and a first-line tile is caught', async ({ page }) => {
+  await page.setContent(`<main id="root"><div data-slot="notice-strip" style="display:flex;width:320px;padding:4px 8px"><div data-slot="notice-message" style="display:flex;flex-wrap:wrap;align-items:center;gap:8px">
+    <span data-slot="notice-lead" style="display:flex;align-items:center;height:20px"><svg width="20" height="20"></svg></span>
+    <span data-slot="notice-message-line" style="flex:1;line-height:20px">Alpha was found but would not report its version, so choose Alpha again.</span>
+  </div></div></main>`)
+  const read = () => measure(page, '#root', 'fixture', 'bar-notice', 'Bar notice')
+  expect((await read()).findings['lead-off-line']).toEqual([])
+  await page.locator('[data-slot="notice-lead"]').evaluate(element => { (element as HTMLElement).style.alignSelf = 'flex-start' })
   expect((await read()).findings['lead-off-line']).toHaveLength(1)
 })
 

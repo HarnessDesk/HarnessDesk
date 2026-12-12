@@ -128,6 +128,7 @@ export const executionOf = (raw: unknown): StoredFlowExecution => {
   if (!finite(raw['startedAt']) || !finite(raw['updatedAt'])) bad('has unreadable times')
   if (raw['revision'] !== undefined && raw['revision'] !== null && (!text(raw['revision']) || !/^[0-9a-f]{12}$/.test(raw['revision']))) bad('has an unreadable Flow revision')
   if (raw['continues'] !== undefined && raw['continues'] !== null && (!text(raw['continues']) || !raw['continues'])) bad('has unreadable Run lineage')
+  if (raw['independent'] !== undefined && (!Array.isArray(raw['independent']) || !raw['independent'].every(role => text(role) && role !== ''))) bad('has an unreadable independence confirmation')
   if (raw['brief'] !== undefined && raw['brief'] !== null && !text(raw['brief'])) bad('has an unreadable brief')
   if (raw['endedAt'] !== undefined && raw['endedAt'] !== null && !finite(raw['endedAt'])) bad('has an unreadable end time')
   if (raw['currentEndedAt'] !== undefined && raw['currentEndedAt'] !== null && !finite(raw['currentEndedAt'])) bad('has an unreadable current end time')
@@ -305,6 +306,18 @@ export const executionOf = (raw: unknown): StoredFlowExecution => {
     (entry['lane'] === undefined || entry['lane'] === null || text(entry['lane']))))) bad('has a Seat replacement it cannot describe')
   const replaced = raw['replaced']
   if (replaced !== undefined && (!object(replaced) || !Object.values(replaced).every((from) => text(from)))) bad('has a Seat lineage it cannot describe')
+  // A person's "Review again", by the person round it set aside: that round's own card, and the review it repeats.
+  const reviewAgain = raw['reviewAgain']
+  if (reviewAgain !== undefined && (!object(reviewAgain) || !Object.entries(reviewAgain).every(([round, entry]) => {
+    if (!/^[1-9][0-9]*$/.test(round) || !object(entry) || !integer(entry['card']) || entry['card'] < 1) return false
+    const owner = (raw['rounds'] as { n: number; cards: number[] }[]).find((one) => one.n === Number(round))
+    const then = entry['then']
+    return !!owner && owner.cards.includes(entry['card'] as number) &&
+      Array.isArray(entry['dependsOn']) && (entry['dependsOn'] as unknown[]).every((card) => integer(card) && card >= 1) && texts(entry['evidence']) &&
+      object(then) && text(then['role']) && !!then['role'] && text(then['title']) &&
+      (then['detail'] === undefined || then['detail'] === null || text(then['detail'])) &&
+      (then['files'] === undefined || texts(then['files'])) && (then['split'] === undefined || text(then['split']))
+  }))) bad('has a review sent back that it cannot describe')
   const compiled = raw['compiled']
   if (!object(compiled) || !Array.isArray(compiled['bindings']) || !Array.isArray(compiled['problems'])) bad('has no compiled policy')
   for (const binding of (compiled as { bindings: unknown[] }).bindings) {

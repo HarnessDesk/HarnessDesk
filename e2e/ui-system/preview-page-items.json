@@ -86,6 +86,21 @@
       "title": "Settings \u203a Phone"
     },
     {
+      "selector": "[data-frame-id=\"settings-phone-code-used\"] > div",
+      "id": "settings-phone-code-used",
+      "title": "Settings \u203a Phone \u2014 a used code"
+    },
+    {
+      "selector": "[data-frame-id=\"settings-phone-code-expired\"] > div",
+      "id": "settings-phone-code-expired",
+      "title": "Settings \u203a Phone \u2014 an expired code"
+    },
+    {
+      "selector": "[data-frame-id=\"settings-phone-refused\"] > div",
+      "id": "settings-phone-refused",
+      "title": "Settings \u203a Phone \u2014 a device was refused"
+    },
+    {
       "selector": "[data-frame-id=\"settings-archive\"] > div",
       "id": "settings-archive",
       "title": "Settings \u203a Archive"
@@ -206,6 +221,16 @@
       "title": "Preview pane \u2014 a file from the tools surface"
     },
     {
+      "selector": "[data-frame-id=\"transcript-preview-csv\"] > div",
+      "id": "transcript-preview-csv",
+      "title": "Preview pane \u2014 a CSV file as a table"
+    },
+    {
+      "selector": "[data-frame-id=\"transcript-preview-markdown\"] > div",
+      "id": "transcript-preview-markdown",
+      "title": "Preview pane \u2014 Markdown with the Source / Preview switch"
+    },
+    {
       "selector": "[data-frame-id=\"transcript-missing-folder\"] > div",
       "id": "transcript-missing-folder",
       "title": "A folder that no longer exists"
@@ -241,9 +266,9 @@
       "title": "Room \u2014 the channel's own grouping"
     },
     {
-      "selector": "[data-frame-id=\"room-channel-carry-on\"] > div",
-      "id": "room-channel-carry-on",
-      "title": "Team \u2014 a seat's usage limit asks what to do"
+      "selector": "[data-frame-id=\"team-work-carry-on\"] > div",
+      "id": "team-work-carry-on",
+      "title": "Team \u2014 a stopped seat asks where its work goes"
     },
     {
       "selector": "[data-frame-id=\"tasks-session-plan\"] > div",
@@ -296,9 +321,19 @@
       "title": "Session \u2014 background work and deliverables"
     },
     {
+      "selector": "[data-frame-id=\"coverage-session-held\"] > div",
+      "id": "coverage-session-held",
+      "title": "Session \u2014 a command held by the agent's permission request"
+    },
+    {
       "selector": "[data-frame-id=\"coverage-row-alerts\"] > div",
       "id": "coverage-row-alerts",
       "title": "Rows \u2014 usage and worktree alerts"
+    },
+    {
+      "selector": "[data-frame-id=\"coverage-session-worktrees\"] > div",
+      "id": "coverage-session-worktrees",
+      "title": "Session worktrees \u2014 recreate, branches left behind, archive setting"
     },
     {
       "selector": "[data-frame-id=\"coverage-usage-history\"] > div",
@@ -440,6 +475,7 @@
     "Retained main destinations",
     "The top bar",
     "Git comparison questions",
+    "Decision card",
     "Comparison decision",
     "Comparison summary",
     "Comparison notice",

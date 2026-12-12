@@ -51,6 +51,7 @@ const laneContext = (supported: boolean) => {
     id, runtime: runtime.info.id, cwd: lane.cwd, status: { type: 'idle' }, createdAt: 1, updatedAt: 1, turns: [], itemsLoaded: true,
   }
   const ctx = {
+    conversations: { project: (session: Session) => session },
     loadouts: { observe: () => {} },
     runtimes: { resolve: () => runtime, ensureStarted },
     laneEnvironment: {

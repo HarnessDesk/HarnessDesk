@@ -1,15 +1,17 @@
-import { type ReactNode, useMemo } from 'react'
+import { type ReactNode, useMemo, useState } from 'react'
 
 import type { AccountStatus, LedgerReport, LedgerRow, RuntimeId, RuntimeInfo, UsageReport } from '@harnessdesk/protocol'
 import { isSilentUsage, keptReading } from '@harnessdesk/protocol'
 
-import { dashboardReadLabel } from '../../lib/dashboard-read'
+import { dashboardReadLabel, resetSinceReadLine } from '../../lib/dashboard-read'
 import { prefsForUsage, runtimeTint, type AccountPrefs, type AccountPrefsMap } from '../../lib/accounts'
 import { formatTokens } from '../../lib/context-usage'
 import { useAccountLabel } from '../../state/context'
+import { useHostTime } from '../../state/host-time-context'
 import { agentCoverage, ledgerRuntimeIds } from '../../lib/overview-strip'
 import {
   alignGhost,
+  comparableReports,
   axisTicks as axisTicksFor,
   dayLabel,
   dayLabelWithYear,
@@ -19,8 +21,10 @@ import {
   previousByRuntime,
   previousPeriod,
   shareOf,
-  stackDaily,
   stackDailyMetric,
+  ledgerCountedSoFar,
+  ledgerStillReading,
+  countingProgress,
   type ChartMetric,
 } from '../../lib/ledger'
 import { paletteTone, usageReadingTone, type Tone } from '../../lib/limits'
@@ -32,6 +36,7 @@ import {
   describeLane,
   describeLaneReset,
   describeReport,
+  describeHostReport,
   drawnReport,
   formatAge,
   formatCountdown,
@@ -44,7 +49,13 @@ import {
   standingSentence,
   formatWhen,
   STANDING_LABEL,
+  STANDING_TITLE,
+  NOT_CURRENT_LABEL,
+  NOT_CURRENT_TITLE,
   NOT_REPORTING_LABEL,
+  NOT_REPORTING_TITLE,
+  UNAVAILABLE_LABEL,
+  UNAVAILABLE_TITLE,
   STANDING_TONE,
   usageStandingOf,
   type Balance,
@@ -65,13 +76,15 @@ import {
   Chip,
   EmptyState,
   UsageMeterRow,
+  Progress,
   IconTile,
   Table, TableHeader, TableHead, TableBody, TableRow, TableCell,
   Section,
-  PageOptions,
+  PageOptions, PageStack,
   DashboardAccounts, DashboardAccountHead, DashboardAccountBody, DashboardAccountFoot, DashboardFigure, DashboardLanes, DashboardReadingNote, DashboardFact, DashboardTable, DashboardStats, DashboardBurn,
   Separator,
   Text,
+  ToolFold,
   ToolbarGap,
   buttonVariants,
 } from '../../design'
@@ -199,16 +212,18 @@ export const stateOf = (report: UsageReport, view: ReportView): Readiness => {
 }
 
 /** One account with one agent: what it has left, and how we know. */
-export const HistoricalReading = ({ history, now }: { history: NonNullable<UsageReport['historical']>; now: number }) => (
-  <DashboardLanes>
+export const HistoricalReading = ({ history, now }: { history: NonNullable<UsageReport['historical']>; now: number }) => {
+  const hostTime = useHostTime()
+  const age = hostTime === undefined ? formatAge(history.fetchedAt, now) : hostTime && formatAge(history.fetchedAt, hostTime.lowerMs) === formatAge(history.fetchedAt, hostTime.upperMs) ? formatAge(history.fetchedAt, hostTime.lowerMs) : 'read time unverified'
+  return <DashboardLanes>
     <Separator />
-    <Text as="div" role="meta">Earlier saved reading · {new Date(history.fetchedAt).toLocaleString()} · {formatAge(history.fetchedAt, now)} · account unverified</Text>
+    <Text as="div" role="meta">Earlier saved reading · {new Date(history.fetchedAt).toLocaleString()} · {age} · account unverified</Text>
     {history.lanes.map(lane => (
       <Text key={lane.id} as="div" role="muted">{lane.label}{lane.windowMinutes !== null ? ` (${lane.windowMinutes} min)` : ''}: {lane.usageKnown === false || lane.placeholder ? 'usage unknown' : `${lane.usedPercent}% used`}{lane.resetsAt !== null ? ` · recorded reset ${new Date(lane.resetsAt).toLocaleString()}` : ''}</Text>
     ))}
     {history.credits && <Text as="div" role="muted">Earlier balance: {history.credits.unlimited ? 'unlimited' : history.credits.remaining === null ? 'unknown' : `${history.credits.remaining} ${history.credits.unit}`}</Text>}
   </DashboardLanes>
-)
+}
 
 export const Card = ({
   report,
@@ -220,9 +235,13 @@ export const Card = ({
   shapeChip,
   moneyRow,
   contentInset,
+  onDetails,
+  allWindows = false,
 }: {
   report: UsageReport
   contentInset?: 'row'
+  onDetails?: () => void
+  allWindows?: boolean
   info: RuntimeInfo | null
   preference?: AccountPrefs
   now: number
@@ -245,7 +264,13 @@ export const Card = ({
   // `report.unverified.error`, drawn in the note, never `report.error`.
   const drawn = drawnReport(report)
   const borrowed = drawn !== report
-  const view: ReportView = describeReport(drawn, { now, maxLanes: 3, preference })
+  const hostTime = useHostTime()
+  const usageNow = hostTime === undefined ? now : hostTime?.lowerMs ?? report.fetchedAt
+  now = usageNow
+  const standing = usageStandingOf(report, now)
+  const deciding = onDetails && !preference?.pinLaneId && (standing.status === 'short' || standing.status === 'low') ? standing.lane : null
+  const options = { maxLanes: allWindows ? Infinity : onDetails ? 0 : 3, preference: deciding ? { ...preference, pinLaneId: deciding.id } : preference }
+  const view = hostTime === undefined ? describeReport(drawn, { now, ...options }) : describeHostReport(drawn, hostTime, options)
   const plan = report.planLabel ?? planLabel(report.plan)
   const spend = report.spend
   // A prepaid balance is something to say, so an agent that has one is not
@@ -255,8 +280,11 @@ export const Card = ({
   // figures are drawn, never judged as this agent's.
   // A tracked agent nothing has read stands as not reporting, the word the Plans table and the phone use for it.
   const silent = isSilentUsage(report)
-  const standing = silent ? { ...usageStandingOf(report, now), status: 'unknown' as const } : usageStandingOf(report, now)
-  const own = borrowed ? usageStandingOf(drawn, now) : standing
+  const ownStanding = silent ? { ...standing, status: 'unknown' as const } : standing
+  const own = borrowed ? usageStandingOf(drawn, now) : ownStanding
+  const upperOwn = hostTime ? usageStandingOf(drawn, hostTime.upperMs) : own
+  const upperStanding = hostTime ? usageStandingOf(report, hostTime.upperMs) : ownStanding
+  const uncertainStanding = hostTime !== undefined && (view.stale || own.status !== upperOwn.status || ownStanding.status !== upperStanding.status)
   // When the balance decided (the source hit its credits), a healthy window's figure, meter and reset would
   // contradict the chip: the balance is the headline then, and the window stays a row below.
   const balanceDecides = balance !== null && own.lane === null && (own.status === 'out' || own.status === 'overdrawn')
@@ -264,7 +292,9 @@ export const Card = ({
   // A pin picks the headline; the standing is the account's own. When the standing is about another window, the
   // sentence names that window rather than borrowing the headline's reset, and says only what is urgent about it.
   const elsewhere = Boolean(hero) && own.lane !== null && own.lane.id !== hero?.id
-  const said = hero ? standingSentence(own, now) : null
+  const lowerSaid = hero && !uncertainStanding ? standingSentence(own, usageNow) : null
+  const upperSaid = hero && hostTime && !uncertainStanding ? standingSentence(upperOwn, hostTime.upperMs) : lowerSaid
+  const said = lowerSaid === upperSaid ? lowerSaid : null
   const sentence = !elsewhere
     ? said
     : said && (own.status === 'short' || own.status === 'out')
@@ -294,7 +324,9 @@ export const Card = ({
   // A read that never answered has nothing to draw: no figure, no fill. A refresh that failed after a good reading
   // keeps that reading — its figures, its standing, marked stale, with the read time in the foot (#2094).
   // (Another sign-in's cached figures are labelled as such in the note.)
-  const unread = !borrowed && standing.status === 'unknown'
+  const unread = !borrowed && ownStanding.status === 'unknown'
+  // The host marked a window as refilled since this reading: no figure is current, and the card says when it was read.
+  const resetSince = !borrowed && report.stale === 'reset'
   const kept = !borrowed && keptReading(report)
   const figure = unread
     ? '—'
@@ -306,7 +338,7 @@ export const Card = ({
       ? amount(Math.abs(balance.remaining), balance.unit)
       : (money ?? '—')
   const word = hero
-    ? unread ? 'not reporting' : view.all.length === 1 ? `left · ${hero.title}` : 'left'
+    ? resetSince ? 'not current' : unread ? 'not reporting' : view.all.length === 1 ? `left · ${hero.title}` : 'left'
     : balance && !unread
       ? balance.remaining < 0 ? 'overdrawn' : 'left on the balance'
       : unread || report.error
@@ -318,12 +350,24 @@ export const Card = ({
   // or usually does and did not this time.
   const note = silent
     ? { text: 'Nothing came back when it was last asked.' }
+    : resetSince
+      ? {
+          text: report.error ? `${resetSinceReadLine(report.fetchedAt, now)}. Couldn't read usage: ${report.error.message}` : resetSinceReadLine(report.fetchedAt, now),
+          tone: 'warn' as const,
+        }
+    : uncertainStanding && !drawn.error
+      ? { text: 'Last known figures — it may have used more since', title: NOT_CURRENT_TITLE, tone: 'warn' as const }
     : borrowed && !drawn.error && view.blocked
       ? {
           text: `Everything is spent on the ${account ?? 'other sign-in'} — ${agent} may be signed in as another account`,
           tone: 'warn' as const,
         }
-      : noteOf(drawn, view, balance, Boolean(spend), now)
+      : (() => {
+          const lower = noteOf(drawn, view, balance, Boolean(spend), now)
+          if (!hostTime) return lower
+          const upper = noteOf(drawn, view, balance, Boolean(spend), hostTime.upperMs)
+          return JSON.stringify(lower) === JSON.stringify(upper) ? lower : null
+        })()
 
   return (
     <SurfaceCard
@@ -334,7 +378,8 @@ export const Card = ({
       {/* The canonical card inset holds the recorded heading and its state. */}
       <DashboardAccountHead mark={info ? <RuntimeMark runtime={info} size={15} /> : undefined}
         name={agent} agent={account ?? undefined}
-        states={<>{shapeChip}{plan && <Chip tone="neutral" label={plan} title={report.plan ?? undefined} />}<Chip tone={STANDING_TONE[standing.status]} label={silent ? NOT_REPORTING_LABEL : STANDING_LABEL[standing.status]} stale={kept} /></>} />
+        states={<>{shapeChip}{plan && <Chip tone="neutral" label={plan} title={report.plan ?? undefined} />}<Chip tone={uncertainStanding || resetSince ? 'warning' : STANDING_TONE[ownStanding.status]} label={onDetails && unread && report.error?.needsSignIn ? UNAVAILABLE_LABEL : silent ? NOT_REPORTING_LABEL : uncertainStanding || resetSince ? NOT_CURRENT_LABEL : STANDING_LABEL[ownStanding.status]}
+          title={onDetails && unread && report.error?.needsSignIn ? UNAVAILABLE_TITLE : silent ? NOT_REPORTING_TITLE : uncertainStanding || resetSince ? NOT_CURRENT_TITLE : STANDING_TITLE[ownStanding.status]} stale={kept} /></>} />
 
       {moneyRow}
 
@@ -350,11 +395,12 @@ export const Card = ({
             are saying. */}
           {hero && (
             <>
-              <SegmentMeter
+              {onDetails ? <Progress value={hero.known && !unread ? hero.remainingPercent : null} measure="remaining"
+                size="sm" label={false} aria-label={`${hero.title} — what is left`} /> : <SegmentMeter
                 percent={hero.known && !unread ? (hero.remainingPercent ?? 0) : null}
                 tone={paletteTone(hero.tone)}
                 label={`${hero.title} — what is left`}
-              />
+              />}
               {headlineReset && <Text as="div" role="meta">{headlineReset}</Text>}
             </>
           )}
@@ -366,7 +412,10 @@ export const Card = ({
           <DashboardLanes>
             <Separator />
           {view.lanes.map((lane) => (
-            <UsageMeterRow key={lane.id} name={lane.title} percent={lane.remainingPercent} countdown={lane.resetCountdown} countdownTitle={lane.resetClock ? `resets ${lane.resetClock}` : undefined} tone={paletteTone(lane.tone)} />
+            // Extra credit says what it is on its own line, and its hover says what an empty one means: "0%" under
+            // an account that is Ready read as a fault with no word why.
+            <UsageMeterRow key={lane.id} name={lane.extra ? `${lane.title} · extra credit` : lane.title} percent={lane.remainingPercent} countdown={lane.resetCountdown} countdownTitle={lane.note ? `${lane.note}${lane.resetClock ? ` Resets ${lane.resetClock}.` : ''}` : lane.resetClock ? `resets ${lane.resetClock}` : undefined} tone={paletteTone(lane.tone)}
+              note={lane.resetSinceRead ? RESET_SINCE_READ_LANE : undefined} />
           ))}
           {view.overflow > 0 && (
             <Text as="div" role="meta">
@@ -376,16 +425,16 @@ export const Card = ({
           </DashboardLanes>
         )}
 
-        {report.historical && <HistoricalReading history={report.historical} now={now} />}
+        {!onDetails && report.historical && <HistoricalReading history={report.historical} now={now} />}
 
         {note && (
-          <DashboardReadingNote glyph={noteGlyph(note.tone)} text={<Text role="muted" tone={note.tone ? paletteTone(note.tone) : 'neutral'}>{note.text}</Text>} />
+          <DashboardReadingNote glyph={noteGlyph(note.tone)} text={<Text role="muted" tone={note.tone ? paletteTone(note.tone) : 'neutral'} title={'title' in note ? note.title : undefined}>{note.text}</Text>} />
         )}
       </DashboardAccountBody>
 
       <DashboardAccountFoot source={speaks ? report.source.label : ''} stale={view.stale || kept}
-        age={(hero || kept) && speaks ? <Text role="meta" tone={view.stale || kept ? 'warning' : 'neutral'}>· {dashboardReadLabel(drawn.fetchedAt, now, performance.timeOrigin)}</Text> : undefined}
-        actions={        <Popover
+        age={(hero || kept) && (speaks || onDetails) ? <Text role="meta" tone={view.stale || kept ? 'warning' : 'neutral'}>{speaks ? '· ' : 'Read '}{hostTime === undefined ? dashboardReadLabel(drawn.fetchedAt, now, performance.timeOrigin) : view.age}</Text> : undefined}
+        actions={<>{onDetails && <Button variant="link" size="content-min" aria-label={`View plan details for ${account ?? agent}`} onClick={onDetails}>Details</Button>}<Popover
           label={<MoreIcon size={14} />}
           title={`What to do about ${agent}`}
           triggerClassName={buttonVariants({ variant: 'muted', size: 'icon-xs' })}
@@ -406,7 +455,7 @@ export const Card = ({
               />
             </Menu>
           )}
-        </Popover>} />
+        </Popover></>} />
     </SurfaceCard>
   )
 }
@@ -442,6 +491,9 @@ export const LanePace = ({ lane, now }: { lane: LaneView; now: number }) => {
   )
 }
 
+/** A window's row once it has refilled since the reading: its old figure is gone, and the row says why. */
+const RESET_SINCE_READ_LANE = 'Reset since it was read'
+
 const describeMargin = (margin: number): string => {
   const points = Math.abs(Math.round(margin))
   if (points === 0) return 'exactly on the sustainable rate'
@@ -475,13 +527,11 @@ export const Runway = ({
   accountPrefs: AccountPrefsMap
 }) => {
   const label = useAccountLabel()
+  const hostTime = useHostTime()
   const many = reports.length > 1
   const cards = reports.flatMap((report) => {
-    const view = describeReport(report, {
-      now,
-      maxLanes: 8,
-      preference: prefsForUsage(report.runtime, report.account, accountsByRuntime, accountPrefs),
-    })
+    const options = { maxLanes: 8, preference: prefsForUsage(report.runtime, report.account, accountsByRuntime, accountPrefs) }
+    const view = hostTime === undefined ? describeReport(report, { now, ...options }) : describeHostReport(report, hostTime, options)
     return view.all
       .filter((lane) => lane.burn !== null)
       .slice(0, many ? 2 : 3)
@@ -495,7 +545,7 @@ export const Runway = ({
             key={`${report.runtime}:${report.account ?? ''}:${lane.id}`}
             lane={lane}
             account={account}
-            now={now}
+            now={hostTime?.lowerMs ?? now}
           />
         ))} />
     </Section>
@@ -517,7 +567,7 @@ const BurnCard = ({
   const tone = paletteTone(lane.tone)
   const untilReset = burn.resetsAt - now
   return (
-    <ChartFrame>
+    <ChartFrame surface="plain">
       <ChartCard>
         <ChartHead>
           <>
@@ -647,7 +697,7 @@ export const noteOf = (
   now: number,
 ): { text: string; tone?: Tone } | null => {
   // A refresh that failed after a good reading: the figures above are that reading, and the foot says how old.
-  if (report.error && keptReading(report)) return { text: `Couldn't refresh — ${report.error.message}`, tone: 'warn' }
+  if (report.error && keptReading(report)) return { text: `Couldn't read usage: ${report.error.message}`, tone: 'warn' }
   if (report.error) return { text: report.error.message, tone: 'bad' }
   const standing = usageStandingOf(report, now)
   // The balance decides when there is no plan lane, or when the source says the credits are what it hit.
@@ -711,12 +761,31 @@ const MODE_OPTIONS = [
   { value: 'line', label: 'Line' },
 ] as const
 
+/** Whose usage the history figures count: every agent's on this Mac, not only this app's. */
+const HISTORY_SCOPE_WORDS = 'all agent use on this Mac'
+
 /** What each of `Spend`'s three plottable quantities is called and drawn as. */
 const METRIC_WORDS: Record<ChartMetric, { readonly title: string; readonly empty: string; readonly noun: string }> = {
   cost: { title: 'What it cost', empty: 'Nothing spent', noun: 'Spend' },
   turns: { title: 'Turns per day', empty: 'No turns yet', noun: 'Turns' },
   tokens: { title: 'Tokens per day', empty: 'No tokens yet', noun: 'Tokens' },
 }
+
+const MEASURES = [
+  { value: 'tokens', label: 'Tokens' },
+  { value: 'cost', label: 'Cost' },
+  { value: 'turns', label: 'Turns' },
+] as const
+
+// The ledger returns zero in a day bucket even when none of its calls could
+// be priced. Without a daily price-coverage count that zero is indeterminate.
+const spendSeries = (report: LedgerReport | null, now: number, metric: ChartMetric) => {
+  const series = stackDailyMetric(report, now, metric)
+  if (!report || metric !== 'cost' || (report.totalCost !== null && !report.coverage.unpriced)) return series
+  return { ...series, days: series.days.map(day => !day.unknown && day.total === 0
+    ? { ...day, unknown: true, unknownReason: 'metric-unavailable' as const } : day) }
+}
+
 
 export const Spend = ({
   ledger,
@@ -730,7 +799,11 @@ export const Spend = ({
   onModeChange,
   onScan,
   rangeControl,
+  onRangeChange,
+  detailFacts,
   metric = 'cost',
+  onMetricChange,
+  aggregate = false,
   showFooter = true,
 }: {
   ledger: LedgerReport | null
@@ -747,24 +820,24 @@ export const Spend = ({
   onScan: () => void
   /** How far back to look. It belongs to this band: it changes nothing above it. */
   rangeControl?: ReactNode
-  /**
-   * Which of a day's own numbers to plot — cost (the default, every existing
-   * caller), turns or tokens. Overview's strip is the only caller that ever
-   * passes the other two: clicking its Turns or Tokens cell is both "read the
-   * number" and "now this chart plots that instead" (`OverviewStrip.tsx`).
-   * `periodTotals`/`previousPeriod`/`alignGhost` already work off whichever
-   * quantity `stackDailyMetric` put in `StackedDay.total`, so only the
-   * band's own words and number formatting change here.
-   */
+  onRangeChange?: (range: number) => void
+  detailFacts?: ReactNode
   metric?: ChartMetric
+  onMetricChange?: (metric: ChartMetric) => void
+  /** A neutral total for the Dashboard. Other chart callers keep their existing series. */
+  aggregate?: boolean
   /** The interactive website omits scan accounting; the app keeps it. */
   showFooter?: boolean
 }) => {
-  const series = useMemo(() => stackDailyMetric(ledger, now, metric), [ledger, now, metric])
-  const wideSeries = useMemo(() => stackDailyMetric(wideLedger, now, metric), [wideLedger, now, metric])
+  const [showDaily, setShowDaily] = useState(false)
+  const series = useMemo(() => spendSeries(ledger, now, metric), [ledger, now, metric])
+  const wideSeries = useMemo(() => spendSeries(wideLedger, now, metric), [wideLedger, now, metric])
   const currency = ledger?.currency ?? 'USD'
   const money = (value: number): string => formatMoney(value, currency) ?? '—'
   const words = METRIC_WORDS[metric]
+  const unavailableLabel = metric === 'cost' ? 'Cost unavailable' : 'Turns unavailable'
+  const compare = comparableReports(ledger, wideLedger, metric)
+  const completeCurrent = series.days.length === range && series.days.every(day => !day.unknown)
   const format = metric === 'cost' ? money : metric === 'tokens' ? formatTokens : (value: number) => Math.round(value).toLocaleString()
 
   // A window that mixes a turn-known runtime with one that is not has no
@@ -773,28 +846,32 @@ export const Spend = ({
   // figure on this page uses, rather than a number that is quietly only
   // part of the truth.
   const turnsPartial = metric === 'turns' && ledger !== null && ledger.totals?.turns === undefined
+  // A first read in progress: the empty store is not "no usage", it is not read yet.
+  // Once it has counted something, its figures show as they grow, labelled
+  // as still counting: `reading` is then only the read that has nothing yet.
+  const counting = ledgerCountedSoFar(ledger, scan)
+  const reading = ledgerStillReading(ledger, scan) && !counting
   const noRecordedUsage = ledger !== null && ledger.daily.length === 0 && (ledger.totalTokens ?? 0) === 0
-  const headline =
-    ledger === null
-      ? '—'
-      : metric === 'cost' && ledger.totalCost === null
-        ? '—'
-        : turnsPartial
-          ? '—'
-          : format(series.total)
+  const hasTotal = ledger !== null && !turnsPartial && !reading
+    && (metric !== 'cost' || ledger.totalCost !== null)
+    && (metric !== 'tokens' || (ledger.totalTokens !== null && !noRecordedUsage))
+  // A sum of the transcripts read so far is not the window's total: it
+  // counts, and the figure shows once the read behind it has finished.
+  const headline = counting ? 'Counting…' : hasTotal ? format(series.total) : '—'
 
   const previous = useMemo(
     () => previousPeriod(wideSeries, range, series.total),
     [wideSeries, range, series.total],
   )
+  const showComparison = compare && (!detailFacts || completeCurrent)
   const ghost = useMemo(
-    () => alignGhost(series.days.length, previous.daily),
-    [series.days.length, previous.daily],
+    () => showComparison ? alignGhost(series.days.length, previous.daily) : undefined,
+    [showComparison, series.days.length, previous.daily],
   )
   const ceiling = useMemo(() => {
-    const previousPeak = previous.daily.reduce((high, day) => Math.max(high, day.total), 0)
+    const previousPeak = showComparison ? previous.daily.reduce((high, day) => Math.max(high, day.total), 0) : 0
     return axisTicksFor(Math.max(series.peak, previousPeak))
-  }, [series.peak, previous.daily])
+  }, [showComparison, series.peak, previous.daily])
 
   const periods = useMemo(
     () => periodTotals(series, [1, 7, 30].filter((span) => span < series.days.length)),
@@ -827,27 +904,82 @@ export const Spend = ({
         total: day.total,
         parts: day.parts,
         unknown: day.unknown,
-        unknownLabel: day.unknownReason === 'metric-unavailable' ? 'Turns unavailable' : undefined,
+        unknownLabel: day.unknownReason === 'metric-unavailable' ? unavailableLabel : undefined,
       })),
-    [series.days],
+    [series.days, unavailableLabel],
   )
   const todayIndex = buckets.length - 1
+  const metricCoverage = metric === 'cost' ? 'known cost' : 'turn counts'
+  const showPlot = !reading && (series.peak > 0 || (compare && previous.total > 0)
+    || (aggregate && series.days.some(day => !day.unknown)))
+  const emptyTitle = () => {
+    if (scan?.running) return 'Reading transcripts'
+    if (!ledger) return 'Reading usage history'
+    if (noRecordedUsage && (aggregate || metric === 'cost')) return 'No usage recorded in this window'
+    if (metric === 'cost') return 'No priced usage in this window'
+    if (metric === 'turns' && series.days.some(day => day.unknownReason === 'metric-unavailable')) return 'Turn counts unavailable in this window'
+    return `${words.empty} in this window`
+  }
+
+  const periodFigures = <DashboardStats facts={periods.map(period => {
+    const metricUnavailable = series.days.slice(-period.days).some(day => day.unknownReason === 'metric-unavailable')
+    if (counting) return { id: String(period.days), label: period.label, value: '—', caption: 'Still counting' }
+    return {
+      id: String(period.days), label: period.label, value: period.unknown ? '—' : format(period.cost),
+      caption: period.unknown
+        ? metricUnavailable ? unavailableLabel : 'No record yet'
+        : period.daysRead < period.days
+          ? `${period.daysRead} of ${period.days} ${period.days === 1 ? 'day' : 'days'} with ${metricUnavailable ? metricCoverage : 'history'}`
+          : undefined,
+      qualifier: !period.unknown && period.daysRead === period.days ? 'so far' : undefined,
+    }
+  })} />
+  const readTools = <>
+    {showFooter && <ChartFoot>
+      <Text role="meta">{noRecordedUsage || (detailFacts && metric === 'tokens') ? null : coverageSentence(ledger, metric)}</Text>
+      {onMetricChange && buckets.length > 0 && !noRecordedUsage &&
+        <Button size="sm" variant="ghost" aria-expanded={showDaily} onClick={() => setShowDaily(!showDaily)}>Daily values</Button>}
+      <ToolbarGap />
+      <Button size="sm" variant="ghost" disabled={scan?.running} onClick={onScan}>
+        {scan?.running ? `Scanning ${scan.filesDone}/${scan.filesTotal}` : 'Rescan'}
+      </Button>
+    </ChartFoot>}
+    {onMetricChange && showDaily && !noRecordedUsage && buckets.length > 0 && <ChartCard>
+      <Table density="compact" aria-label="Daily values">
+        <TableHeader><TableRow><TableHead>Date</TableHead><TableHead numeric>{metric === 'cost' ? 'Known cost' : words.noun}</TableHead></TableRow></TableHeader>
+        <TableBody>{buckets.map(day => <TableRow key={day.label}>
+          <TableCell>{day.label}</TableCell>
+          <TableCell numeric>{day.unknown ? day.unknownLabel ?? 'No record yet' : metric === 'cost' ? money(day.total) : day.total.toLocaleString()}</TableCell>
+        </TableRow>)}</TableBody>
+      </Table>
+    </ChartCard>}
+  </>
+  const modeChoice = { id: 'mode', label: 'Bars or line', value: mode, items: MODE_OPTIONS, change: (next: string) => onModeChange(next as 'bars' | 'line') }
 
   return (
-    <Section level="heading" title={words.title} action={<PageOptions choices={[{id:'mode',label:'Bars or line',value:mode,items:MODE_OPTIONS,change:next=>onModeChange(next as 'bars' | 'line') }]} read={rangeControl} />}>
-      <ChartFrame>
-        <ChartCard >
+    <Section level="heading" title={onMetricChange ? 'Usage by day' : words.title} action={<PageOptions choices={[
+      ...(onMetricChange ? [{ id: 'metric', label: 'Measure', value: metric, items: MEASURES, change: (next: string) => onMetricChange(next as ChartMetric) }] : []),
+      ...(onRangeChange ? [{ id: 'range', label: 'How far back', value: String(range), items: RANGES, change: (days: string) => onRangeChange(Number(days)) }] : []),
+      ...(!detailFacts ? [modeChoice] : []),
+    ]}>{rangeControl}</PageOptions>}>
+      <ChartFrame surface="plain">
+        <ChartCard>
           <ChartHead>
             <div>
               <ChartTitle figure>{headline}</ChartTitle>
-              {ledger && <ChartHint>{coverageLabel(ledger)}</ChartHint>}
+              {counting && countingProgress(scan) && <ChartHint>{countingProgress(scan)}</ChartHint>}
+              {ledger && !reading && !counting && <ChartHint>{coverageLabel(ledger)}</ChartHint>}
+              {/* The figures are every agent's history on this Mac, not only what ran in this app; a reader who
+                  missed the page's explanation took them for this app's own spend (blind test round 24). */}
               <ChartHint>
-                {metric === 'cost'
-                  ? `Last ${ledger?.days ?? range} days — ${spendHint(ledger?.provenance)}`
-                  : `Last ${ledger?.days ?? range} days`}
+                {(!detailFacts || (metric === 'cost' && ledger && ledger.provenance !== 'unknown'))
+                  ? metric === 'cost' && ledger && ledger.provenance !== 'unknown'
+                    ? `Last ${ledger?.days ?? range} days of ${HISTORY_SCOPE_WORDS} — ${spendHint(ledger?.provenance)}`
+                    : `Last ${ledger?.days ?? range} days of ${HISTORY_SCOPE_WORDS}`
+                  : `${HISTORY_SCOPE_WORDS.charAt(0).toUpperCase()}${HISTORY_SCOPE_WORDS.slice(1)}`}
               </ChartHint>
             </div>
-            {!turnsPartial && previous.change !== null && (
+            {compare && completeCurrent && !turnsPartial && !counting && previous.change !== null && (
               <Delta
                 value={Math.round(previous.change)}
                 better="down"
@@ -856,25 +988,15 @@ export const Spend = ({
               />
             )}
           </ChartHead>
-          <DashboardStats facts={periods.map(period => {
-            const metricUnavailable = series.days.slice(-period.days).some(day => day.unknownReason === 'metric-unavailable')
-            return {
-              id: String(period.days), label: period.label, value: period.unknown ? '—' : format(period.cost),
-              caption: period.unknown
-                ? metricUnavailable ? 'Turns unavailable' : 'No record yet'
-                : period.daysRead < period.days
-                  ? `${period.daysRead} of ${period.days} ${period.days === 1 ? 'day' : 'days'} with ${metricUnavailable ? 'turn counts' : 'history'}`
-                  : undefined,
-              qualifier: !period.unknown && period.daysRead === period.days ? 'so far' : undefined,
-            }
-          })} />
+          {!detailFacts && !reading && periodFigures}
         </ChartCard>
 
-        {series.peak > 0 || previous.total > 0 ? (
+        {showPlot ? (
           <ChartCard>
             <>
               <DayColumns
                 buckets={buckets}
+                aggregate={aggregate}
                 series={runtimes}
                 format={format}
                 label={`${words.noun} per day for the last ${series.days.length} days`}
@@ -882,14 +1004,15 @@ export const Spend = ({
                 mode={mode}
                 ghost={ghost}
                 today={todayIndex}
-                axisTicks={ceiling}
+                axisTicks={ceiling[2] > 0 ? ceiling : undefined}
                 previousLabel="Previous"
               />
               <ChartAxis
                 start={dayLabel(series.days[0]?.day ?? now)}
                 end={dayLabel(series.days[series.days.length - 1]?.day ?? now)}
               />
-              {mode === 'bars' && legendRuntimes.length > 1 && (
+              {aggregate && buckets.some(day => day.unknown) && <ChartHint>Hatched dates have no available reading.</ChartHint>}
+              {!aggregate && mode === 'bars' && legendRuntimes.length > 1 && (
                 <ChartKeys>
                   {legendRuntimes.map((entry) => (
                     <ChartKey key={entry.key} tint={entry.tint} label={entry.label} />
@@ -902,27 +1025,20 @@ export const Spend = ({
           <ChartCard>
             <EmptyState
               tight
-              title={
-                scan?.running
-                  ? 'Reading transcripts'
-                  : metric === 'cost'
-                    ? noRecordedUsage ? 'No usage recorded in this window' : 'No priced usage in this window'
-                    : metric === 'turns' && series.days.some(day => day.unknownReason === 'metric-unavailable')
-                      ? 'Turn counts unavailable in this window'
-                      : `${words.empty} in this window`
-              }
+              title={emptyTitle()}
               description={scan?.running ? `${scan.filesDone} of ${scan.filesTotal} files` : undefined}
             />
           </ChartCard>
         )}
 
-        {showFooter && <ChartFoot>
-          <Text role="meta">{noRecordedUsage ? null : coverageSentence(ledger, metric)}</Text>
-          <ToolbarGap />
-          <Button size="sm" variant="ghost" disabled={scan?.running} onClick={onScan}>
-            {scan?.running ? `Scanning ${scan.filesDone}/${scan.filesTotal}` : 'Rescan'}
-          </Button>
-        </ChartFoot>}
+        {detailFacts ? <ToolFold label="Usage details">
+          <PageStack spacing="compact">
+            <ChartCard>{detailFacts}</ChartCard>
+            <ChartCard>{periodFigures}</ChartCard>
+            <ChartCard><PageOptions choices={[modeChoice]} /></ChartCard>
+            {readTools}
+          </PageStack>
+        </ToolFold> : readTools}
       </ChartFrame>
     </Section>
   )
@@ -936,14 +1052,17 @@ export const Spend = ({
  * beside the headline; the footer adds only the metric’s other accounting facts.
  */
 const coverageSentence = (ledger: LedgerReport | null, metric: ChartMetric): string => {
-  if (!ledger) return 'Nothing has been scanned yet.'
+  if (!ledger) return ''
   if (metric === 'tokens') {
     const parts: string[] = []
     if (ledger.totalTokens !== null) parts.push(`${formatTokens(ledger.totalTokens)} tokens`)
     return parts.join(' · ')
   }
   if (metric === 'turns') {
-    const coverage = agentCoverage(ledger.coverage, ledgerRuntimeIds(ledger))
+    // A runtime-pivot row and a multi-agent project row both have a null
+    // runtime. Daily entries preserve the actual contributors across pivots.
+    const runtimes = ledger.daily.length ? ledger.daily.map(day => day.runtime) : ledgerRuntimeIds(ledger)
+    const coverage = agentCoverage(ledger.coverage, runtimes)
     const parts: string[] = [`turns known for ${coverage.known} of ${coverage.total} runtimes`]
     return parts.join(' · ')
   }
@@ -976,9 +1095,13 @@ export const Ranked = ({
   byId,
   tintOf,
   compact,
+  metric,
+  reading = false,
 }: {
   ledger: LedgerReport | null
   wideLedger: LedgerReport | null
+  /** A first read in progress: an empty window is not read yet, not quiet. */
+  reading?: boolean
   pivot: Pivot
   range: number
   now: number
@@ -988,19 +1111,42 @@ export const Ranked = ({
       six columns has no room to shrink into, and a name column squeezed to
       nothing is worse than three the reader can actually read. */
   compact?: boolean
+  metric?: ChartMetric
 }) => {
-  const previous = useMemo(
-    () => (pivot === 'runtime' ? previousByRuntime(stackDaily(wideLedger, now), range) : null),
-    [pivot, wideLedger, range, now],
-  )
+  const measure = metric ?? 'cost'
+  const previous = useMemo(() => {
+    if (pivot !== 'runtime' || !ledger || !comparableReports(ledger, wideLedger, measure)) return null
+    if (ledger.coverage.daysCovered < range) return null
+    return previousByRuntime(spendSeries(wideLedger, now, measure), range)
+  }, [ledger, wideLedger, measure, pivot, range, now])
 
   if (!ledger || ledger.rows.length === 0) {
-    return <EmptyState tight title="Nothing recorded in this window" />
+    return <EmptyState tight title={reading ? 'Reading transcripts' : ledger ? 'Nothing recorded in this window' : 'Reading usage history'} />
   }
-  const { shown, other } = foldOther(ledger.rows, RANKED_LIMIT)
-  const rows = other ? [...shown, other] : shown
-  const total = ledger.rows.reduce((sum, row) => sum + (row.cost ?? 0), 0)
-  const unpriced = ledger.rows.filter((row) => row.hasUnpriced).length
+  const measured = (row: LedgerRow): number | null => {
+    if (measure === 'cost' && row.hasUnpriced && row.cost === 0) return null
+    return row[measure] ?? null
+  }
+  const ordered = [...ledger.rows].sort((left, right) => (measured(right) ?? -1) - (measured(left) ?? -1))
+  const { shown, other } = foldOther(ordered, RANKED_LIMIT)
+  const tail = ordered.slice(shown.length)
+  // A folded turn count is known only if every contributing row has one.
+  const rows = other ? [...shown, {
+    ...other,
+    turns: tail.every(row => row.turns !== undefined) ? tail.reduce((sum, row) => sum + (row.turns ?? 0), 0) : undefined,
+    requests: tail.every(row => row.requests !== undefined) ? tail.reduce((sum, row) => sum + (row.requests ?? 0), 0) : undefined,
+  }] : shown
+  const total = ordered.reduce((sum, row) => sum + (measured(row) ?? 0), 0)
+  // Share uses the same known subtotal as its denominator, even when the
+  // folded group has no complete turn count to display in its own column.
+  const knownTail = tail.map(measured).filter((value): value is number => value !== null)
+  const tailValue = knownTail.length ? knownTail.reduce((sum, value) => sum + value, 0) : null
+  const unpriced = ledger.rows.filter(row => row.hasUnpriced).length
+  const hasKnownCost = (row: LedgerRow) => row.cost !== null && !(row.hasUnpriced && row.cost === 0)
+  const showCost = !metric || ordered.some(hasKnownCost)
+  const shareTitle = !metric ? 'Share' : metric === 'cost' ? 'Known cost share' : metric === 'turns' ? 'Known turns share' : 'Token share'
+  const showChange = !compact && pivot === 'runtime' && (!metric || previous?.complete)
+  const showCount = !compact && metric && (metric === 'turns' || rows.some(row => row.requests !== undefined))
   const nameOf = (row: LedgerRow): string =>
     row.key === OTHER_KEY
       ? row.label
@@ -1013,42 +1159,46 @@ export const Ranked = ({
 
   return (
     <>
-      <SegmentMeter
+      {!metric && <SegmentMeter
         label="Where it went, by share"
         parts={rows
           .map((row, index) => ({ key: row.key, tint: tintAt(index, row), value: row.cost ?? 0 }))
           .filter((part) => part.value > 0)}
-      />
+      />}
 
       <DashboardTable kind="ranked" compact={compact}>
         <TableHeader><TableRow>
-          <TableHead>Name</TableHead>
-          {!compact && pivot === 'runtime' && <TableHead numeric>Change</TableHead>}
-          <TableHead numeric>Share</TableHead>
-          {!compact && <><TableHead numeric>Tokens</TableHead><TableHead numeric>Cost</TableHead></>}
+          <TableHead>{!metric ? 'Name' : pivot === 'runtime' ? 'Agent' : pivot === 'model' ? 'Model' : 'Project'}</TableHead>
+          {showChange && <TableHead numeric>Change</TableHead>}
+          <TableHead numeric>{shareTitle}</TableHead>
+          {!compact && <><TableHead numeric>Tokens</TableHead>
+            {showCount && <TableHead numeric>{metric === 'turns' ? 'Turns' : 'Requests'}</TableHead>}
+            {showCost && <TableHead numeric>{metric ? 'Known cost' : 'Cost'}</TableHead>}</>}
         </TableRow></TableHeader>
         <TableBody>{rows.map((row, index) => {
           const info = (row.runtime ? byId.get(row.runtime) : null) ?? byId.get(row.key as RuntimeId) ?? fallbackInfo(row.key)
           const label = nameOf(row)
-          const share = shareOf(row.cost, total)
-          const change = row.key === OTHER_KEY ? null : rankedChange(row.cost, previous?.complete ? (previous.totals.get(row.key as RuntimeId) ?? null) : null)
+          const share = shareOf(row.key === OTHER_KEY ? tailValue : measured(row), total)
+          const count = metric === 'turns' ? row.turns : row.requests
+          const change = row.key === OTHER_KEY ? null : rankedChange(measured(row), previous?.complete ? (previous.totals.get(row.key as RuntimeId) ?? null) : null)
           // A runtime breakdown totals all its accounts, so its face has no account initial.
           return <TableRow key={row.key}>
             <TableCell lead={pivot === 'runtime' && row.key !== OTHER_KEY ? <IconTile shape="face" size={compact ? 'sm' : 'default'} tint={tintAt(index, row)}><RuntimeMark runtime={info} /></IconTile> : <SeriesDot tint={tintAt(index, row)} />}>
               <Text role="subject" truncate title={label}>{label}</Text>
             </TableCell>
-            {!compact && pivot === 'runtime' && <TableCell numeric>{change === null ? <Text role="meta">—</Text> : <Delta value={Math.round(change)} better="down" />}</TableCell>}
-            <TableCell numeric><Text role="muted" numeric>{share === null ? '—' : share < 1 ? '<1%' : `${Math.round(share)}%`}</Text></TableCell>
+            {showChange && <TableCell numeric>{change === null ? <Text role="meta">—</Text> : <Delta value={Math.round(change)} better="down" tone={measure === 'cost' ? undefined : 'neutral'} />}</TableCell>}
+            <TableCell numeric><Text role="muted" numeric>{share === null ? '—' : share > 0 && share < 1 ? '<1%' : `${Math.round(share)}%`}</Text></TableCell>
             {!compact && <>
               <TableCell numeric><Text role="muted" numeric>{row.tokens === null ? '—' : formatTokens(row.tokens)}</Text></TableCell>
-              <TableCell numeric><Text role="value" numeric>{row.cost === null ? <Text role="meta">—</Text> : (formatMoney(row.cost, ledger.currency) ?? '—')}</Text></TableCell>
+              {showCount && <TableCell numeric><Text role="muted" numeric>{count?.toLocaleString() ?? '—'}</Text></TableCell>}
+              {showCost && <TableCell numeric><Text role="value" numeric>{hasKnownCost(row) ? formatMoney(row.cost, ledger.currency) : '—'}</Text></TableCell>}
             </>}
           </TableRow>
         })}</TableBody>
       </DashboardTable>
-      <Text as="div" role="meta">
-        {pricedNote(unpriced, ledger.provenance)}
-      </Text>
+      {(!metric || unpriced > 0) && <Text as="div" role="meta">
+        {metric ? showCost ? 'Known cost excludes requests with unavailable pricing.' : 'No known cost for these groups.' : pricedNote(unpriced, ledger.provenance)}
+      </Text>}
     </>
   )
 }

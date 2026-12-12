@@ -345,6 +345,7 @@ export const SideBySide = ({
               data-slot="side-by-side-tile"
               data-session-key={key}
               {...(isFocused ? { 'data-focused': '' } : {})}
+              {...(isExpanded ? { 'data-expanded': '' } : {})}
               {...(isHidden ? { 'data-hidden': '' } : {})}
               /* A tile nobody can see takes no keys: `inert` keeps focus out
                  of it and is what `Approvals` reads before it answers a key,

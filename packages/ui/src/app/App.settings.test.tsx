@@ -61,6 +61,7 @@ it('an Agent destination deactivates retained Settings readers', async () => {
   const store = routedStore('/synthetic/project')
   await act(async () => root.render(<StoreProvider store={store}><App /></StoreProvider>))
   await settle()
+  await act(async () => { await vi.dynamicImportSettled() })
   await click('Open its Agent')
   expect(container.querySelector('[data-agent-focus]')?.textContent).toBe('fixture-reviewer')
   expect(container.querySelector('[data-page-destination="settings"]')?.hasAttribute('hidden')).toBe(true)
@@ -111,6 +112,14 @@ it('the native Dashboard command enters the common registered page boundary', as
     act(() => native.run('usage'))
     expect(store.getSnapshot().workbench.navigation.current).toEqual({kind:'dashboard',view:'overview',scope:null})
   } finally { MAIN_PAGE_ENTRIES.dashboard=previous }
+})
+
+it('Help › Keyboard Shortcuts opens Settings on the shortcuts page', async () => {
+  const store = routedStore()
+  await act(async () => root.render(<StoreProvider store={store}><App /></StoreProvider>))
+  await act(async () => native.run('shortcuts'))
+  await settle()
+  expect(container.querySelector('[data-settings-route]')?.textContent).toContain('shortcuts')
 })
 
 it('native usage links open the named runtime and remain open when chosen again', async () => {
@@ -247,6 +256,76 @@ for (const editable of ['input', 'textarea', 'contenteditable'] as const) it(`Es
   expect(store.getSnapshot().workbench.navigation).toBe(before)
   expect(escape.defaultPrevented).toBe(false)
 })
+it('Escape that closes an open native select’s popup stays in Settings; the next one leaves', async () => {
+  const store = routedStore('/synthetic/project')
+  await act(async () => root.render(<StoreProvider store={store}><App /></StoreProvider>))
+  await settle()
+  const select = document.createElement('select')
+  select.append(new Option('Default', 'default'), new Option('System', 'system'))
+  container.append(select)
+  select.focus()
+  // The platform opens the popup on the press and closes it on Escape, yet
+  // the key still reaches the page on the select, unspent.
+  act(() => { select.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })) })
+  const closing = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+  act(() => select.dispatchEvent(closing)); await settle()
+  expect(store.getSnapshot().workbench.navigation.current.kind).toBe('settings')
+  const leaving = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+  act(() => select.dispatchEvent(leaving)); await settle()
+  expect(store.getSnapshot().workbench.navigation.current.kind).toBe('work')
+  select.remove()
+})
+it('a select chosen from leaves the next Escape to the page', async () => {
+  const store = routedStore('/synthetic/project')
+  await act(async () => root.render(<StoreProvider store={store}><App /></StoreProvider>))
+  await settle()
+  const select = document.createElement('select')
+  select.append(new Option('Default', 'default'), new Option('System', 'system'))
+  container.append(select)
+  select.focus()
+  act(() => { select.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })) })
+  select.value = 'system'
+  act(() => { select.dispatchEvent(new Event('change', { bubbles: true })) })
+  act(() => select.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))); await settle()
+  expect(store.getSnapshot().workbench.navigation.current.kind).toBe('work')
+  select.remove()
+})
+it.each(['release', 'move'] as const)('a select whose popup closed on its own value leaves the next Escape to the page (%s)', async signal => {
+  const store = routedStore('/synthetic/project')
+  await act(async () => root.render(<StoreProvider store={store}><App /></StoreProvider>))
+  await settle()
+  const select = document.createElement('select')
+  select.append(new Option('Default', 'default'), new Option('System', 'system'))
+  container.append(select)
+  select.focus()
+  // The opening click: its own release leaves the popup open.
+  act(() => { select.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })) })
+  act(() => { select.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true })) })
+  // The same value chosen again: no change, focus stays, and the page next
+  // sees a release it never saw pressed, or the pointer moving freely.
+  act(() => {
+    select.dispatchEvent(signal === 'release'
+      ? new MouseEvent('mouseup', { bubbles: true, cancelable: true })
+      : new MouseEvent('mousemove', { bubbles: true, cancelable: true, buttons: 0 }))
+  })
+  act(() => select.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))); await settle()
+  expect(store.getSnapshot().workbench.navigation.current.kind).toBe('work')
+  select.remove()
+})
+it('the release that ends the opening click keeps the popup’s Escape in Settings', async () => {
+  const store = routedStore('/synthetic/project')
+  await act(async () => root.render(<StoreProvider store={store}><App /></StoreProvider>))
+  await settle()
+  const select = document.createElement('select')
+  select.append(new Option('Default', 'default'), new Option('System', 'system'))
+  container.append(select)
+  select.focus()
+  act(() => { select.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })) })
+  act(() => { select.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true })) })
+  act(() => select.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))); await settle()
+  expect(store.getSnapshot().workbench.navigation.current.kind).toBe('settings')
+  select.remove()
+})
 it('Escape during IME composition does not leave the page', async () => {
   const store = routedStore('/synthetic/project')
   await act(async () => root.render(<StoreProvider store={store}><App /></StoreProvider>))
@@ -269,9 +348,44 @@ it('Escape from an inactive retained editor still leaves Settings', async () => 
 })
 
 
+/**
+ * A live conversation as the rest of the app reads one — an id, the runtime
+ * and folder it runs in, a status. The shell now lists conversations to walk
+ * them with the keyboard, so a fixture with only a title is not one.
+ */
+const conversation = (id: string, title: string): never => ({
+  id: sessionId(id), runtime: runtimeId('demo'), cwd: '/work', status: { type: 'idle' }, title, turns: [], createdAt: 1, updatedAt: 1,
+}) as never
+
+it('⌥⌘↓ and ⌘2 open conversations in the sidebar order, from wherever the keyboard is (#2352)', async () => {
+  const store = routedStore()
+  const summaries = [['newest', 30], ['middle', 20], ['oldest', 10]].map(([id, updatedAt]) => ({
+    id: sessionId(id as string), runtime: runtimeId('demo'), title: id as string, preview: '', cwd: '/work', status: { type: 'notLoaded' },
+    createdAt: 1, updatedAt: updatedAt as number, git: null, repo: null,
+  }))
+  const open = vi.fn(async () => true)
+  Object.assign(store.getSnapshot(), { history: summaries, historyIdentity: summaries,
+    activeSessionKey: sessionKey(runtimeId('demo'), sessionId('newest')) })
+  store.openSession = open as typeof store.openSession
+  await act(async () => root.render(<StoreProvider store={store}><App /></StoreProvider>))
+  const field = container.querySelector('input')!
+  field.focus()
+  const chord = (init: KeyboardEventInit) => { const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }); act(() => { field.dispatchEvent(event) }); return event }
+  const next = chord({ key: 'ArrowDown', code: 'ArrowDown', metaKey: true, altKey: true })
+  expect(next.defaultPrevented).toBe(true)
+  expect(open).toHaveBeenLastCalledWith('middle', { runtime: 'demo' })
+  chord({ key: 'ArrowUp', code: 'ArrowUp', metaKey: true, altKey: true })
+  expect(open).toHaveBeenLastCalledWith('oldest', { runtime: 'demo' })
+  chord({ key: '3', code: 'Digit3', metaKey: true })
+  expect(open).toHaveBeenLastCalledWith('oldest', { runtime: 'demo' })
+  const before = open.mock.calls.length
+  chord({ key: '9', code: 'Digit9', metaKey: true })
+  expect(open.mock.calls.length).toBe(before)
+})
+
 it('Command-G toggles an existing conversation from an input and shares the native action', async () => {
   const store = routedStore(), key = sessionKey(runtimeId('demo'), sessionId('mode-session'))
-  Object.assign(store.getSnapshot(), { sessions: new Map([[key, { title: 'Synthetic conversation', turns: [] }]]) })
+  Object.assign(store.getSnapshot(), { sessions: new Map([[key, conversation('mode-session', 'Synthetic conversation')]]) })
   store.selectWork({ kind: 'conversation', session: key })
   await act(async () => root.render(<StoreProvider store={store}><App /></StoreProvider>))
   const field = container.querySelector('input')!
@@ -290,7 +404,7 @@ it('Command-G toggles an existing conversation from an input and shares the nati
   const recency = store.getSnapshot().editorState
   expect(recency[0]?.subject).toBe(`session:${key}`)
   const next = sessionKey(runtimeId('demo'), sessionId('next-session'))
-  Object.assign(store.getSnapshot(), { sessions: new Map([...store.getSnapshot().sessions, [next, { title: 'Next conversation', turns: [] } as never]]) })
+  Object.assign(store.getSnapshot(), { sessions: new Map([...store.getSnapshot().sessions, [next, conversation('next-session', 'Next conversation')]]) })
   act(() => store.selectWork({ kind: 'conversation', session: next }))
   await settle()
   expect(store.getSnapshot().editorState[0]?.subject).toBe(`session:${next}`)
@@ -316,7 +430,7 @@ for (const current of [
 })
 it('Go to file only dispatches for Editor on a conversation, using Command and Control aliases', async () => {
   const store = routedStore(), key = sessionKey(runtimeId('demo'), sessionId('file-session'))
-  Object.assign(store.getSnapshot(), { sessions: new Map([[key, { title: 'Synthetic conversation', turns: [] }]]) })
+  Object.assign(store.getSnapshot(), { sessions: new Map([[key, conversation('file-session', 'Synthetic conversation')]]) })
   store.selectWork({ kind: 'conversation', session: key })
   const open = vi.fn()
   window.addEventListener('harnessdesk:go-to-file', open)
@@ -348,4 +462,17 @@ it('native Skills requests open Customize scoped to the current runtime, includi
       expect(store.libraryView('skill').runtime).toBe(id)
     }
   } finally { MAIN_PAGE_ENTRIES.library = previous }
+})
+it('the menu bar’s zoom keys step the window’s Text size and put it back', async () => {
+  const store = routedStore()
+  await act(async () => root.render(<StoreProvider store={store}><App /></StoreProvider>))
+  await settle()
+  act(() => native.run('zoom-in'))
+  act(() => native.run('zoom-in'))
+  expect(store.getSnapshot().textSize).toBe(1.25)
+  act(() => native.run('zoom-out'))
+  expect(store.getSnapshot().textSize).toBe(1.1)
+  act(() => native.run('zoom-reset'))
+  expect(store.getSnapshot().textSize).toBe(1)
+  localStorage.clear()
 })

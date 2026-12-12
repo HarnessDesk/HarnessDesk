@@ -9,7 +9,7 @@
  * It only ever adds. A fixture deleted from `test/fixtures` is taken out of
  * `dist` by `prune-dist.mjs`, which runs after this.
  */
-import { chmodSync, cpSync, existsSync, readdirSync, realpathSync, statSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, realpathSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -25,6 +25,12 @@ export const FIXTURES = join('test', 'fixtures')
 
 /** Copies every package's fixtures into its `dist`. Answers how many packages had any. */
 export function copyFixtures(repo) {
+  const policy = join(repo, 'packages/cordis-host/native/mac-control/Sources/MacControlCore/Resources/app-policy.json')
+  if (existsSync(policy)) {
+    const output = join(repo, 'packages/cordis-host/dist/src/computer-policy.json')
+    mkdirSync(dirname(output), { recursive: true })
+    cpSync(policy, output)
+  }
   let copied = 0
   for (const pkg of readdirSync(join(repo, 'packages'))) {
     const from = join(repo, 'packages', pkg, FIXTURES)

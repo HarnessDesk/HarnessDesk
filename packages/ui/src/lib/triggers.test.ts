@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 
-import { cycle, detectTrigger, stripMention, stripTrigger } from './triggers'
+import { cycle, detectMention, detectTrigger, stripMention, stripTrigger } from './triggers'
 
 describe('detectTrigger', () => {
   test('a slash at the start opens commands', () => {
@@ -25,6 +25,27 @@ describe('detectTrigger', () => {
   test('an at-sign starting a word opens the file picker', () => {
     expect(detectTrigger('@')).toEqual({ kind: 'file', query: '' })
     expect(detectTrigger('check @read')).toEqual({ kind: 'file', query: 'read' })
+  })
+
+  test('keeps commands, files and room mentions literal while writing fenced code', () => {
+    for (const draft of ['```sh\n/mod', '~~~ts\nuse @sample', '> ```\n> use @sample', '- sample\n  ```\n  use @sample']) {
+      expect(detectTrigger(draft)).toEqual({ kind: 'none' })
+      expect(detectMention(draft)).toBeNull()
+    }
+  })
+
+  test('resumes completion after the closing fence and after literal fence characters', () => {
+    expect(detectTrigger('````\n```\n/mod')).toEqual({ kind: 'none' })
+    expect(detectTrigger('````\n```\n````\n/mod')).toEqual({ kind: 'command', query: 'mod' })
+    expect(detectMention('~~~sh\n@no\n~~~\nAsk @reviewer')).toEqual({ query: 'reviewer' })
+    expect(detectTrigger('Text with ~~~ characters @read')).toEqual({ kind: 'file', query: 'read' })
+  })
+
+  test('resumes commands and mentions after a fence in a CRLF draft', () => {
+    const example = ['~~~sh', '/example', '~~~', ''].join('\r\n')
+    expect(detectTrigger(example + '/mod')).toEqual({ kind: 'command', query: 'mod' })
+    expect(detectMention(example + 'Ask @reviewer')).toEqual({ query: 'reviewer' })
+    expect(detectTrigger('~~~sh\r\n/example')).toEqual({ kind: 'none' })
   })
 
   test('an email address does not open the file picker', () => {

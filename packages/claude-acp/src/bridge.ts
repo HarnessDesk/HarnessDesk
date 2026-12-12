@@ -1,15 +1,14 @@
 import { execFileSync } from 'node:child_process'
 import { connect } from 'node:net'
+import { randomUUID } from 'node:crypto'
 import { closeSync, fstatSync, openSync, readFileSync, readSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
+import { fileURLToPath } from 'node:url'
 import { dirname, join, resolve } from 'node:path'
 import { mkdirSync, rmSync } from 'node:fs'
 import {
-  agent as acpAgent,
-  methods,
   ndJsonStream,
   RequestError,
-  type AgentContext,
   type InitializeRequest,
   type InitializeResponse,
   type ListSessionsRequest,
@@ -22,17 +21,21 @@ import {
   type ResumeSessionResponse,
   type SessionConfigOption,
   type SessionNotification,
+  type SessionOptionsRequest,
+  type SessionOptionsResponse,
   type SetSessionConfigOptionRequest,
   type SetSessionConfigOptionResponse,
 } from '@agentclientprotocol/sdk/unstable'
-import type { CanUseTool } from '@anthropic-ai/claude-agent-sdk'
-import { ClaudeAcpAgent, nodeToWebReadable, nodeToWebWritable } from '@agentclientprotocol/claude-agent-acp'
+import { resolveSettings } from '@anthropic-ai/claude-agent-sdk'
+import type { CanUseTool, ResolvedSettings, ResolveSettingsOptions } from '@anthropic-ai/claude-agent-sdk'
+import { ClaudeAcpAgent, nodeToWebReadable, nodeToWebWritable, v1AgentApp } from '@agentclientprotocol/claude-agent-acp'
 import { parseGitCommand, gitCommandDirectories, gitAliasResolver, DESK_TOOL_CEILINGS, isCompactionSummary, peelDeskContextPrefix, withoutCompaction } from '@harnessdesk/protocol'
 
 import { sessionFiles, sourceOf, trash } from './store.js'
 import { DELEGATION_CAPABILITY, DELEGATION_LIST, DELEGATION_NOTIFICATION } from './delegation-wire.js'
 import { SESSION_DELETE, SESSION_DELETE_CAPABILITY, TASKS_CAPABILITY, TASKS_CLEAR, TASKS_LIST, TASKS_NOTIFICATION, TASKS_STOP } from './tasks-wire.js'
 import { DelegationRegistry } from './delegation.js'
+import { readTaskOutput } from './task-output.js'
 import { childEnvironment, environmentAck, environmentIn } from './lane-environment.js'
 import { TaskRegistry } from './tasks.js'
 import {
@@ -50,26 +53,51 @@ import { SESSION_SOURCE, SESSION_SOURCE_CAPABILITY } from './session-source-wire
 import { SESSION_LOADOUT, SESSION_LOADOUT_CAPABILITY } from './loadout-wire.js'
 import { USAGE_READ, USAGE_CAPABILITY, UsageReader } from './usage.js'
 
-// Public ACP extension contracts advertised by the upstream initialize reply.
-// Keep the host-owned idle fallback: a steer never starts an untracked prompt.
-const steerRequest = (raw: unknown): Parameters<ClaudeAcpAgent['steer']>[0] => {
-  const params = raw as Parameters<ClaudeAcpAgent['steer']>[0] | null
-  if (!params || typeof params.sessionId !== 'string' || !params.sessionId || !Array.isArray(params.prompt) || !params.prompt.length ||
-    params._meta?.steering?.idleBehavior !== undefined && params._meta.steering.idleBehavior !== 'promptRequired') {
-    throw RequestError.invalidParams('Steering requires a session id, prompt, and a supported idle behavior.')
-  }
-  return params
+/**
+ * HarnessDesk's `_meta.steering.synthetic`: the words are relayed for someone
+ * else (another agent, the Lead) or written by the desk, not typed by the
+ * person into this conversation. Null when the key holds something else.
+ */
+const steeringSynthetic = (params: { readonly _meta?: unknown }): boolean | null => {
+  const steering = (params._meta as { steering?: { synthetic?: unknown } } | null | undefined)?.steering
+  const value = steering?.synthetic
+  return value === undefined ? false : typeof value === 'boolean' ? value : null
 }
-const goalRequest = (raw: unknown): Parameters<ClaudeAcpAgent['goal']>[0] => {
-  const params = raw as Parameters<ClaudeAcpAgent['goal']>[0] | null
-  if (!params || typeof params.sessionId !== 'string' || !params.sessionId ||
-    params.action !== 'clear' && (params.action !== 'set' || typeof params.objective !== 'string' || !params.objective.trim())) {
-    throw RequestError.invalidParams('A goal requires a session id and a set or clear action.')
-  }
-  return params
+/**
+ * Claude Code 2.1.332 reads a message injected mid-turn as the person's own
+ * unless it says `isSynthetic`. A relayed one says so, and no longer claims
+ * the human origin the upstream conversion stamps on every ACP prompt.
+ */
+export const asSyntheticSteer = <T extends { readonly type?: unknown }>(message: T): T => {
+  if (message?.type !== 'user') return message
+  const { origin: _origin, ...rest } = message as T & { origin?: unknown }
+  return { ...rest, isSynthetic: true } as unknown as T
 }
-
+/** Whether a prompt's `_meta` marks it as words no person typed here: a relayed steer that arrived as the turn ended. */
+export const promptSynthetic = (params: unknown): boolean => {
+  const meta = (params as { _meta?: { harnessdesk?: { synthetic?: unknown } } } | null)?._meta
+  return meta?.harnessdesk?.synthetic === true
+}
 const DEFAULT = 'default'
+/** What the default ("Manual") permission mode does not ask about, in the words the composer shows under the modes. */
+export const MANUAL_MODE_NOTE = 'Manual asks before edits and commands that change things. Commands that only read or wait, such as ls, cat or sleep, run without asking.'
+/**
+ * What each permission mode lets Claude Code do without asking, one line each,
+ * shown under the mode in the composer's Permissions menu. Claude Code's own
+ * lines ("Accepts all permissions", "Claude handles permission decisions") said
+ * who decides, not what then happens (blind test round 18). A mode not listed
+ * keeps the agent's own line.
+ */
+export const PERMISSION_MODE_LINES: Readonly<Record<string, string>> = {
+  default: 'Asks before edits and commands that change things.',
+  acceptEdits: 'Edits files and runs file commands such as mkdir, mv or rm in the project without asking; asks before other commands.',
+  plan: 'Reads and plans; changes nothing until you approve the plan.',
+  auto: 'A safety check approves routine actions; risky ones are stopped or come to you.',
+  dontAsk: 'Never asks: runs only what was allowed beforehand and refuses the rest.',
+  bypassPermissions: 'Runs every edit and command without asking.',
+}
+/** Claude Code's permission modes, most careful first. */
+export const PERMISSION_MODE_ORDER: readonly string[] = ['default', 'acceptEdits', 'auto', 'bypassPermissions']
 const EFFORT_OPTION_ID = 'effort'
 const AUTOCOMPACT_OPTION_ID = 'autocompact'
 const OUTPUT_STYLE_OPTION_ID = 'output_style'
@@ -239,6 +267,25 @@ const safeBlock = (block: unknown): unknown => {
   }
   return { type: 'text', text: `[${typeof shaped.type === 'string' ? shaped.type : 'unknown'} content]` }
 }
+/**
+ * A finished Read, with Claude Code's own tool_result carried through: a
+ * picture or a document the adapter cannot shape arrives as raw blocks, and
+ * the record keeps the raw result whichever way it came.
+ *
+ * A text file's result is a plain string. That string is already the record
+ * (`rawOutput`, which the transcript shows), so it adds no content entry: a
+ * string is not a block, and shaping it as one put an "[unreadable content]"
+ * box above every text Read whose result came without content of its own.
+ */
+export const withRawReadResult = (
+  update: Extract<SessionNotification['update'], { sessionUpdate: 'tool_call_update' }>,
+  raw: unknown,
+): SessionNotification['update'] => {
+  if (raw === undefined || update.rawOutput !== undefined) return update
+  const hasContent = Array.isArray(update.content) && update.content.length > 0
+  const content = hasContent || !Array.isArray(raw) ? undefined : raw.map((block) => ({ type: 'content', content: safeBlock(block) }))
+  return { ...update, ...(content && content.length > 0 ? { content } : {}), rawOutput: raw } as SessionNotification['update']
+}
 export const acpSafeToolContent = (update: SessionNotification['update']): SessionNotification['update'] => {
   if (update.sessionUpdate !== 'tool_call' && update.sessionUpdate !== 'tool_call_update') return update
   const entries = (update as { content?: readonly unknown[] }).content
@@ -329,33 +376,224 @@ const flagSettingsOf = (value: unknown, cwd?: string): Record<string, unknown> =
 
 const SHELL_APPROVAL_ENV = { CLAUDE_CODE_DISABLE_SHELL_HEAD_START: '1' }
 
-const withShellApproval = (meta: Meta, cwd?: string) => {
+/**
+ * Claude Code's own browser (Claude in Chrome) and computer use, off in every
+ * session this bridge starts. The conversation already has a browser of its
+ * own, offered as tools, and two browsers is one too many: the model has to
+ * guess which one the person meant, and Claude's prompt section about Chrome
+ * tells it to prefer the other one. `CLAUDE_CODE_ENABLE_CFC=0` keeps Chrome
+ * from connecting even where a person turned it on by default, and
+ * `CLAUDE_CODE_DISABLE_CFC_PROMPT=1` drops its prompt section and skill — the
+ * switch Claude Code keeps for hosts that bring their own browser.
+ */
+const VENDOR_BROWSER_ENV = { CLAUDE_CODE_ENABLE_CFC: '0', CLAUDE_CODE_DISABLE_CFC_PROMPT: '1' }
+
+/**
+ * The same two surfaces, refused by name. Claude Code reads `mcp__<server>__*`
+ * as every tool of that server, and a refusal here holds in every permission
+ * mode, so a server that connects anyway (a person's own config, a later
+ * Claude Code) still cannot be called.
+ */
+const VENDOR_BROWSER_TOOLS: readonly string[] = ['mcp__claude-in-chrome__*', 'mcp__computer-use__*']
+
+/** What every Claude Code this bridge starts is given, after anything a caller set. */
+const SESSION_ENV = { ...SHELL_APPROVAL_ENV, ...VENDOR_BROWSER_ENV }
+
+/** Claude Code's start-up flag for how much of its thinking it streams. */
+const THINKING_DISPLAY_FLAG = 'thinking-display'
+/** Claude Code's own id for its Fast mode switch. */
+const FAST_MODE_OPTION_ID = 'fast'
+/**
+ * What Fast mode trades, for its hover. Claude Code's own line says only
+ * "Faster responses on supported models", so "Fast mode Off" read as either
+ * cheaper or dearer (blind test round 26). The trade is the point: the same
+ * model answers faster and each token costs more.
+ */
+const FAST_MODE_LINE = 'The same model answers faster, at a higher price per token. Off is the usual speed and price.'
+/** Turns Claude Code's Fast mode line into ours, keeping any reason it adds for being unavailable. */
+export const fastModeDescription = (upstream: unknown): string => {
+  const reason = typeof upstream === 'string' ? upstream.split(' — ').slice(1).join(' — ') : ''
+  return reason ? `${FAST_MODE_LINE} ${reason}` : FAST_MODE_LINE
+}
+
+const withSessionGuards = (meta: Meta, cwd?: string) => {
   const claudeCode = (meta?.['claudeCode'] ?? {}) as { options?: Record<string, unknown> }
   const configured = claudeCode.options ?? {}
   const extraArgs = { ...((configured['extraArgs'] as Record<string, string | null> | undefined) ?? {}) }
   const options: Record<string, unknown> & { settings?: Record<string, unknown> } = {
     ...configured,
-    env: { ...(configured['env'] as NodeJS.ProcessEnv | undefined), ...SHELL_APPROVAL_ENV },
+    env: { ...(configured['env'] as NodeJS.ProcessEnv | undefined), ...SESSION_ENV },
+    disallowedTools: [...new Set([...((configured['disallowedTools'] as string[] | undefined) ?? []), ...VENDOR_BROWSER_TOOLS])],
   }
   const rawSettings = extraArgs['settings']
   const flagSettings = configured['settings'] != null
     ? flagSettingsOf(configured['settings'], cwd)
     : rawSettings ? inlineFlagSettings(rawSettings) : {}
   // Keep an explicit CLI settings file as a path. The SDK would serialize
-  // its contents into the process arguments if we made it an object.
+  // its contents into the process arguments if we made it an object, and a
+  // file the caller chose keeps Claude's own precedence: an env it sets
+  // outranks the child environment above, the browser switches included.
+  // The two vendor surfaces' tools stay refused by name either way.
   if (flagSettings === undefined) return { ...claudeCode, options }
   // Claude applies settings env after the child environment.
-  options.settings = { ...flagSettings, env: { ...settingsObject(flagSettings['env']), ...SHELL_APPROVAL_ENV } }
+  options.settings = { ...flagSettings, env: { ...settingsObject(flagSettings['env']), ...SESSION_ENV } }
   delete extraArgs['settings']
   if (Object.keys(extraArgs).length > 0) options['extraArgs'] = extraArgs
   else delete options['extraArgs']
   return { ...claudeCode, options }
 }
 
-export const withOptions = (meta: Meta, values: Record<string, string>, abort: AbortController, cwd?: string): Record<string, unknown> => {
-  const claudeCode = withShellApproval(meta, cwd)
+/** Claude Code's own setting for whether its thinking is summarised or left out. */
+const THINKING_SUMMARIES_SETTING = 'showThinkingSummaries'
+
+const choosesThinkingDisplay = (settings: unknown): boolean =>
+  Object.hasOwn(settingsObject(settings), THINKING_SUMMARIES_SETTING)
+
+const readableFlagSettings = (value: unknown, cwd?: string): unknown => {
+  try { return flagSettingsOf(value, cwd) } catch { return undefined }
+}
+
+/** Where Claude Code keeps a person's own settings, for the environment it runs in. */
+const configHomeOf = (environment: NodeJS.ProcessEnv): string =>
+  environment['CLAUDE_CONFIG_DIR'] || join(environment['HOME'] || homedir(), '.claude')
+
+type SettingsResolver = (options: ResolveSettingsOptions) => Promise<Pick<ResolvedSettings, 'effective'>>
+
+/**
+ * Recent Claude models think in silence unless asked to show it: the API's
+ * default display is "omitted", so a minute of thought at a high effort
+ * reached the window as nothing at all. A summary costs nothing extra (the
+ * thinking is billed the same) and is what the reasoning row is for.
+ *
+ * A person who chose a display keeps theirs, wherever they chose it: the flag
+ * itself, the variable this bridge reads, or `showThinkingSummaries` in the
+ * settings passed at spawn or in any settings file Claude Code will load.
+ * Claude Code ranks the flag above that setting, so asking for a summary over
+ * it would quietly undo the choice — the setting is looked for first.
+ */
+export const withThinkingDisplay = async (
+  meta: Record<string, unknown>,
+  cwd?: string,
+  resolver: SettingsResolver = resolveSettings,
+): Promise<Record<string, unknown>> => {
+  const options = (meta['claudeCode'] as { options: Record<string, unknown> }).options
+  const extraArgs = (options['extraArgs'] as Record<string, string | null> | undefined) ?? {}
+  if (Object.hasOwn(extraArgs, THINKING_DISPLAY_FLAG)) return meta
+  const child = { ...process.env, ...(options['env'] as NodeJS.ProcessEnv | undefined) }
+  if (child['CLAUDE_CODE_THINKING_DISPLAY']) return meta
+  if (choosesThinkingDisplay(options['settings'])) return meta
+  if (extraArgs['settings'] && choosesThinkingDisplay(readableFlagSettings(extraArgs['settings'], cwd))) return meta
+  const sources = options['settingSources']
+  // The resolver reads this process's configuration home. A child given its
+  // own (HOME or CLAUDE_CONFIG_DIR) loads its user settings from there, so
+  // that file is read here as Claude Code will read it.
+  const home = configHomeOf(child)
+  if (home !== configHomeOf(process.env) && (!Array.isArray(sources) || sources.includes('user')) &&
+    choosesThinkingDisplay(readableFlagSettings(join(home, 'settings.json')))) return meta
+  try {
+    const resolved = await resolver({
+      ...(cwd ? { cwd } : {}),
+      ...(Array.isArray(sources) ? { settingSources: sources as NonNullable<ResolveSettingsOptions['settingSources']> } : {}),
+    })
+    if (choosesThinkingDisplay(resolved.effective)) return meta
+  } catch {
+    // Settings Claude Code cannot read are Claude Code's to report; the default stands.
+  }
+  options['extraArgs'] = { ...extraArgs, [THINKING_DISPLAY_FLAG]: 'summarized' }
+  return meta
+}
+
+/**
+ * What Claude Code hands a `PreSkillShellCommand` hook: a shell command a
+ * skill's text runs while the skill loads (its `!` lines), before the model
+ * sees the skill. It names no tool call, and only a hook's own decision can
+ * keep it from running — `allow` adds nothing, and the CLI never asks.
+ */
+export interface SkillShellInput {
+  readonly hook_event_name?: unknown
+  readonly session_id?: unknown
+  readonly tool_name?: unknown
+  readonly tool_input?: unknown
+  readonly tool_use_id?: unknown
+  readonly command_name?: unknown
+  readonly command_source?: unknown
+  readonly invoked_by?: unknown
+}
+export type SkillShellHook = (input: SkillShellInput, toolUseId: string | undefined, options: { signal: AbortSignal }) => Promise<Record<string, unknown>>
+/**
+ * How long Claude Code waits on the hook, in seconds. The hook waits on the
+ * person, so this is a day, not the CLI's default minute: a timed-out hook is
+ * a failure the CLI reports and then runs the command anyway.
+ */
+export const SKILL_SHELL_HOOK_TIMEOUT_SECONDS = 86_400
+
+/**
+ * The first Claude Code with the PreSkillShellCommand hook event: the one the
+ * Agent SDK that added it (0.3.332) bundles. The Agent SDK sends every hook
+ * event it is given in the initialize request without checking that the CLI
+ * knows it, so an older Claude Code is never sent the event at all.
+ */
+export const SKILL_SHELL_MIN_CLAUDE_CODE = '2.1.332'
+
+/** Whether `version` is a release at or after `floor`; a prerelease of the floor, or a version that cannot be read, is not. */
+export const claudeCodeAtLeast = (version: string | null | undefined, floor: string): boolean => {
+  const parse = (value: string) => /^(\d+)\.(\d+)\.(\d+)(-\S*)?/.exec(value.trim())
+  const have = version ? parse(version) : null
+  const need = parse(floor)
+  if (!have || !need) return false
+  for (const i of [1, 2, 3] as const) {
+    const delta = Number(have[i]) - Number(need[i])
+    if (delta !== 0) return delta > 0
+  }
+  return have[4] === undefined
+}
+
+/** The Claude Code the Agent SDK bundles, from its own package.json; null when it cannot be read. */
+const bundledClaudeCodeVersion = (): string | null => {
+  try {
+    const entry = fileURLToPath(import.meta.resolve('@anthropic-ai/claude-agent-sdk'))
+    const manifest = JSON.parse(readFileSync(join(dirname(entry), 'package.json'), 'utf8')) as { claudeCodeVersion?: unknown }
+    return typeof manifest.claudeCodeVersion === 'string' ? manifest.claudeCodeVersion : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The version of the Claude Code this bridge will run, when it is known.
+ * `CLAUDE_CODE_EXECUTABLE` names an installed copy, and then only
+ * `CLAUDE_ACP_CLI_VERSION` — what the adapter read from that copy's
+ * `--version` when it resolved it — says which; without one the copy is
+ * unknown. With no executable named, the bridge runs the one the Agent SDK
+ * bundles.
+ */
+export const claudeCodeVersionFor = (environment: NodeJS.ProcessEnv = process.env, bundled: () => string | null = bundledClaudeCodeVersion): string | null => {
+  if (environment['CLAUDE_CODE_EXECUTABLE']) return environment['CLAUDE_ACP_CLI_VERSION']?.trim() || null
+  return bundled()
+}
+
+/**
+ * Appends the skill-shell hook beside the PreToolUse guards: a skill's shell
+ * lines never reach canUseTool, so this is the only place they can be asked
+ * about. No `onFailure: 'block'` — a Claude Code older than the option fails
+ * the whole query at startup with it. The hook itself never throws: every
+ * failure inside it is a deny.
+ */
+export const withSkillShellHook = (options: Record<string, unknown>, skillShell: SkillShellHook): void => {
+  const hooks = (options['hooks'] ?? {}) as Record<string, unknown>
+  options['hooks'] = {
+    ...hooks,
+    PreSkillShellCommand: [
+      ...((hooks['PreSkillShellCommand'] as unknown[] | undefined) ?? []),
+      { hooks: [skillShell], timeout: SKILL_SHELL_HOOK_TIMEOUT_SECONDS },
+    ],
+  }
+}
+
+export const withOptions = (meta: Meta, values: Record<string, string>, abort: AbortController, cwd?: string, skillShell?: SkillShellHook): Record<string, unknown> => {
+  const claudeCode = withSessionGuards(meta, cwd)
   const { options } = claudeCode
-  const settings = options.settings ?? { env: { ...SHELL_APPROVAL_ENV } }
+  const settings = options.settings ?? { env: { ...SESSION_ENV } }
   options['abortController'] = abort
   const environment = environmentIn(meta)
   if (environment) {
@@ -408,6 +646,7 @@ export const withOptions = (meta: Meta, values: Record<string, string>, abort: A
     const hooks = (options['hooks'] ?? {}) as Record<string, unknown>
     options['hooks'] = { ...hooks, PreToolUse: [...((hooks['PreToolUse'] as unknown[] | undefined) ?? []), { hooks: [(input: Parameters<typeof gitSteeringHook>[0]) => gitSteeringHook(input, options['env'] as NodeJS.ProcessEnv | undefined)] }] }
   }
+  if (skillShell) withSkillShellHook(options, skillShell)
   const next: Record<string, unknown> = { ...(meta ?? {}), claudeCode: { ...claudeCode, emitRawSDKMessages: true } }
   if (values['ceiling'] === 'read') {
     const harnessdesk = (next['harnessdesk'] ?? {}) as Record<string, unknown>
@@ -470,6 +709,54 @@ export const readCeilingDecision = (
   return { permissionDecision: 'deny', permissionDecisionReason: 'The read ceiling blocks this tool.' }
 }
 
+/** The person's three answers to a skill's shell command. */
+export const SKILL_SHELL_OPTIONS = [
+  { optionId: 'skill_shell_allow', name: 'Yes', kind: 'allow_once' },
+  { optionId: 'skill_shell_allow_always', name: "Yes, and don't ask again for this command in this conversation", kind: 'allow_always' },
+  { optionId: 'skill_shell_reject', name: 'No', kind: 'reject_once' },
+] as const
+
+export const skillShellDecision = (decision: 'allow' | 'deny', reason?: string): Record<string, unknown> => ({
+  hookSpecificOutput: {
+    hookEventName: 'PreSkillShellCommand',
+    permissionDecision: decision,
+    ...(reason ? { permissionDecisionReason: reason } : {}),
+  },
+})
+
+/** The skill and command a hook input carries, or null when it carries no command to judge. */
+export const skillShellCommand = (input: SkillShellInput): { readonly skill: string; readonly command: string; readonly invokedBy: string } | null => {
+  const toolInput = input.tool_input
+  const command = typeof toolInput === 'object' && toolInput !== null ? (toolInput as { command?: unknown }).command : undefined
+  if (typeof command !== 'string' || command.trim().length === 0) return null
+  const skill = typeof input.command_name === 'string' && input.command_name.trim() ? input.command_name.trim() : 'unnamed'
+  const invokedBy = input.invoked_by === 'user' || input.invoked_by === 'claude' ? input.invoked_by : 'other'
+  return { skill, command, invokedBy }
+}
+
+/**
+ * The permission request that asks the person about a skill's shell command.
+ * It goes out as an ordinary `session/request_permission` for an execute
+ * call, so it meets every rule a shell call meets on the way; the bridge's
+ * `skillShell` claim is what lets the adapter present it as a skill's.
+ */
+export const skillShellRequest = (
+  sessionId: string,
+  toolCallId: string,
+  shell: { readonly skill: string; readonly command: string; readonly invokedBy: string },
+): Record<string, unknown> => ({
+  sessionId,
+  toolCall: {
+    toolCallId,
+    title: `Run a command for the skill \u201c${shell.skill}\u201d`,
+    kind: 'execute',
+    status: 'pending',
+    rawInput: { command: shell.command },
+  },
+  options: SKILL_SHELL_OPTIONS.map((option) => ({ ...option })),
+  _meta: { harnessdesk: { skillShell: { skill: shell.skill, command: shell.command, invokedBy: shell.invokedBy } } },
+})
+
 export const gitSteeringHook = async (input: { readonly tool_name: string; readonly tool_input: unknown }, environment: NodeJS.ProcessEnv = process.env) => {
   const command = input.tool_name === 'Bash' && input.tool_input && typeof input.tool_input === 'object' ? (input.tool_input as Record<string, unknown>)['command'] : undefined
   const alias = gitAliasResolver(args => {
@@ -491,9 +778,28 @@ export const gitSteeringHook = async (input: { readonly tool_name: string; reado
   return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: 'Git writes from this conversation go through HarnessDesk. Use git_push for pushes, or pr_create, pr_update, pr_merge, pr_comment, pr_review and issue_comment for forge writes.' } }
 }
 
-const readCeilingHook = async (input: { readonly tool_name: string; readonly tool_input: unknown }) => {
+/**
+ * The tool calls this process's read-ceiling hook has admitted, by tool use id.
+ * Only the hook below writes it, from the name and input it judged — before the
+ * hook rewrites a git command — so a later permission request for the same call
+ * can say the guard admitted it without re-judging what the hook changed. Bounded
+ * because a call the CLI allows without asking never reaches the check that
+ * reads it back.
+ */
+const READ_GUARD_ADMITTED_LIMIT = 512
+const readGuardAdmitted = new Set<string>()
+export const noteReadGuardAdmission = (toolUseId: string): void => {
+  readGuardAdmitted.add(toolUseId)
+  if (readGuardAdmitted.size > READ_GUARD_ADMITTED_LIMIT) {
+    const oldest = readGuardAdmitted.values().next().value
+    if (oldest !== undefined) readGuardAdmitted.delete(oldest)
+  }
+}
+
+export const readCeilingHook = async (input: { readonly tool_name: string; readonly tool_input: unknown; readonly tool_use_id?: unknown }) => {
   const decision = readCeilingDecision(input.tool_name, input.tool_input)
   if (decision) return { hookSpecificOutput: { hookEventName: 'PreToolUse', ...decision } }
+  if (typeof input.tool_use_id === 'string' && input.tool_use_id) noteReadGuardAdmission(input.tool_use_id)
   if (input.tool_name === 'Bash' && typeof input.tool_input === 'object' && input.tool_input !== null) {
     const toolInput = input.tool_input as Record<string, unknown>
     // The same trimmed text the allowlist judged, so leading space can't skip the rewrite.
@@ -525,6 +831,11 @@ type Logger = { log: (...args: unknown[]) => void; error: (...args: unknown[]) =
 export type RecordedToolCall = {
   readonly toolName: string
   readonly mcpServer: { readonly name: string; readonly source: string } | undefined
+  /**
+   * Set only for a call in a held read session that this process's read-ceiling
+   * PreToolUse hook admitted (`noteReadGuardAdmission`), by tool use id.
+   */
+  readonly readGuardAdmitted?: true
 }
 type PendingToolCall = {
   readonly recorded: RecordedToolCall
@@ -534,7 +845,12 @@ type PendingToolCall = {
 export type ToolCallStore = Map<string, Map<string, PendingToolCall>>
 
 /** Keep only CLI identity, and only for the lifetime of its permission check. */
-export const recordToolCalls = (inner: CanUseTool, sessionId: string, store: ToolCallStore): CanUseTool =>
+export const recordToolCalls = (
+  inner: CanUseTool,
+  sessionId: string,
+  store: ToolCallStore,
+  heldRead: () => boolean = () => false,
+): CanUseTool =>
   async (toolName, input, options) => {
     if (!sessionId || typeof options.toolUseID !== 'string' || !options.toolUseID) return inner(toolName, input, options)
     const calls = store.get(sessionId) ?? new Map<string, PendingToolCall>()
@@ -543,6 +859,7 @@ export const recordToolCalls = (inner: CanUseTool, sessionId: string, store: Too
       recorded: {
         toolName,
         mcpServer: options.mcpServer ? { name: options.mcpServer.name, source: options.mcpServer.source } : undefined,
+        ...(heldRead() && readGuardAdmitted.has(options.toolUseID) ? { readGuardAdmitted: true as const } : {}),
       },
       pending: 0,
       ambiguous: false,
@@ -557,7 +874,7 @@ export const recordToolCalls = (inner: CanUseTool, sessionId: string, store: Too
       return await inner(toolName, input, options)
     } finally {
       entry.pending--
-      if (entry.pending === 0) calls.delete(options.toolUseID)
+      if (entry.pending === 0) { calls.delete(options.toolUseID); readGuardAdmitted.delete(options.toolUseID) }
       if (calls.size === 0) store.delete(sessionId)
     }
   }
@@ -607,8 +924,10 @@ export const withFlowBoardToolProvenance = (
   const harnessdesk = typeof suppliedMeta === 'object' && suppliedMeta !== null && !Array.isArray(suppliedMeta)
     ? suppliedMeta as Record<string, unknown>
     : {}
-  const { flowBoardTool: _untrustedFlowBoardTool, ...cleanHarnessdesk } = harnessdesk
-  const cleanRequest = Object.hasOwn(harnessdesk, 'flowBoardTool')
+  // A skill's shell claim is the bridge's own, added only to the requests its
+  // PreSkillShellCommand hook makes; one arriving from upstream is stripped.
+  const { flowBoardTool: _untrustedFlowBoardTool, skillShell: _untrustedSkillShell, ...cleanHarnessdesk } = harnessdesk
+  const cleanRequest = Object.hasOwn(harnessdesk, 'flowBoardTool') || Object.hasOwn(harnessdesk, 'skillShell')
     ? { ...request, _meta: { ...requestMeta, harnessdesk: cleanHarnessdesk } }
     : request
   const toolCall = request['toolCall']
@@ -652,17 +971,61 @@ export const withFlowBoardToolProvenance = (
   }
 }
 
-const clientFromContext = (context: AgentContext): AcpClient => ({
-  sessionUpdate: (params) => context.notify(methods.client.session.update, params as never),
-  requestPermission: (params, signal) => context.request(methods.client.session.requestPermission, params as never, { cancellationSignal: signal }),
-  readTextFile: (params) => context.request(methods.client.fs.readTextFile, params as never),
-  writeTextFile: (params) => context.request(methods.client.fs.writeTextFile, params as never),
-  createElicitation: (params, signal) => context.request(methods.client.elicitation.create, params as never, { cancellationSignal: signal }),
-  completeElicitation: (params) => context.notify(methods.client.elicitation.complete, params as never),
-  extNotification: (method, params) => context.notify(method, params as never),
-})
+/**
+ * Carries the bridge's own read-guard admission to the host, and only that.
+ * Whatever a request already says about it came from outside this bridge and is
+ * removed; the marker is added only from the bridge's record of the one pending
+ * callback this request belongs to.
+ */
+export const withReadGuardAdmission = (value: unknown, recordedCall?: RecordedToolCall | null): unknown => {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return value
+  const request = value as Record<string, unknown>
+  const requestMeta = (request['_meta'] ?? {}) as Record<string, unknown>
+  const supplied = requestMeta['harnessdesk']
+  const harnessdesk = typeof supplied === 'object' && supplied !== null && !Array.isArray(supplied)
+    ? supplied as Record<string, unknown>
+    : {}
+  const { readGuardAdmitted: _untrusted, ...clean } = harnessdesk
+  if (recordedCall?.readGuardAdmitted !== true) {
+    return Object.hasOwn(harnessdesk, 'readGuardAdmitted') ? { ...request, _meta: { ...requestMeta, harnessdesk: clean } } : request
+  }
+  return { ...request, _meta: { ...requestMeta, harnessdesk: { ...clean, readGuardAdmitted: true } } }
+}
+
 type StoredControls = { values: Record<string, string>; meta?: Meta; cwd: string }
-type ModelInfo = { value: string; supportedEffortLevels?: readonly string[] }
+type ModelInfo = { value: string; supportedEffortLevels?: readonly string[]; resolvedModel?: string | null }
+
+/** What the `default` row says on hover once it carries its model's name. */
+export const DEFAULT_MODEL_ROW_NOTE = "Claude Code's default model. A chat on it follows the default when it changes."
+
+/**
+ * One model, one name. Claude Code lists its default as a row of its own —
+ * "Default (recommended)" — beside the concrete row it runs, so the same
+ * model was "Sonnet 5.5" in one place and "Default (recommended)" in the
+ * next. When the default runs a listed model, the default row takes that
+ * model's name. Both values stay offered — a draft or a carried-on chat may
+ * ask for either — and the picker lists two rows of one name once.
+ */
+/** A choice's `_meta` with HarnessDesk's own keys merged in, never replacing ones already there. */
+const withHarnessdesk = (choice: { _meta?: { [key: string]: unknown } | null }, keys: Record<string, unknown>): { [key: string]: unknown } => {
+  const own = choice._meta?.['harnessdesk']
+  return { ...(choice._meta ?? {}), harnessdesk: { ...(typeof own === 'object' && own !== null ? own : {}), ...keys } }
+}
+
+export const namedDefaultRow = <R extends { value: string; name: string; description?: string | null; _meta?: { [key: string]: unknown } | null }>(
+  rows: readonly R[],
+  modelInfos: readonly ModelInfo[],
+): R[] => {
+  const row = rows.find((entry) => entry.value === DEFAULT)
+  if (!row) return [...rows]
+  const resolved = modelInfos.find((info) => info.value === DEFAULT)?.resolvedModel
+  const target =
+    (resolved ? rows.find((entry) => entry.value !== DEFAULT && modelInfos.find((info) => info.value === entry.value)?.resolvedModel === resolved) : undefined) ??
+    (row.description ? rows.find((entry) => entry.value !== DEFAULT && entry.name === row.description) : undefined)
+  if (!target) return [...rows]
+  // The marker is what lets the interface fold the pair into one row; a shared name alone never does.
+  return rows.map((entry) => entry === row ? { ...entry, name: target.name, description: DEFAULT_MODEL_ROW_NOTE, _meta: withHarnessdesk(entry, { aliasOf: target.value }) } : entry)
+}
 type StoredControlsWithRuntime = StoredControls & {
   styles: readonly string[]
   spawned: Record<string, string>
@@ -671,7 +1034,7 @@ type StoredControlsWithRuntime = StoredControls & {
   resumeBeforePrompt?: ResumeSessionRequest
 }
 type RawToolResult = { name: string; content: unknown }
-const customOptions = (stored: StoredControlsWithRuntime): SessionConfigOption[] => [
+const customOptions = (stored: Pick<StoredControlsWithRuntime, 'values' | 'styles'>): SessionConfigOption[] => [
   { type: 'select', id: AUTOCOMPACT_OPTION_ID, name: 'Auto-compact', description: 'When Claude Code compacts its context window.', category: 'model_config', currentValue: stored.values[AUTOCOMPACT_OPTION_ID] ?? DEFAULT, options: AUTOCOMPACT_CHOICES.map((choice) => ({ ...choice })) },
   ...(stored.styles.length > 0
     ? [{ type: 'select' as const, id: OUTPUT_STYLE_OPTION_ID, name: 'Output style', description: 'How Claude Code writes its replies.', category: 'model_config' as const, currentValue: stored.values[OUTPUT_STYLE_OPTION_ID] ?? DEFAULT, options: [{ value: DEFAULT, name: 'Default', description: "Claude Code's own setting for this project." }, ...stored.styles.filter((style) => style !== DEFAULT).map((style) => ({ value: style, name: style }))] }]
@@ -690,34 +1053,61 @@ const optionStyles = async (agent: ClaudeAcpAgent, sessionId: string): Promise<r
   }
 }
 
-const decorateSessionOptions = <T extends { configOptions?: SessionConfigOption[] | null }>(response: T, modelInfos: readonly ModelInfo[]): T => {
+type OptionControls = Pick<StoredControlsWithRuntime, 'values' | 'styles' | 'prompted'>
+const decorateSessionOptions = <T extends { configOptions?: SessionConfigOption[] | null }>(response: T, modelInfos: readonly ModelInfo[], controls?: OptionControls): T => {
   const levelsFor = (value: string): readonly { id: string; label: string }[] => {
     const model = modelInfos.find((entry) => entry.value === value)
     return (model?.supportedEffortLevels ?? []).map((level) => ({ id: level, label: LABELS[level] ?? level }))
   }
+  const effort = controls?.values[EFFORT_OPTION_ID]
   const configOptions = response.configOptions?.map((option) => {
+    // A fresh CLI resolves its own effort setting when we release the flag.
+    // Preserve that Default selection and any choice queued for the first turn.
+    if (option.id === EFFORT_OPTION_ID && option.type === 'select' && effort &&
+      (effort === DEFAULT || controls?.prompted === false) && option.options.some(choice => 'value' in choice && choice.value === effort)) {
+      return { ...option, currentValue: effort }
+    }
     if (option.id === 'mode' && option.type === 'select') {
-      return { ...option, category: '_permissions', _meta: { ...option._meta,
+      const manual = option.options.some((choice) => 'value' in choice && choice.value === DEFAULT)
+      const options = option.options.map((choice) => 'value' in choice && PERMISSION_MODE_LINES[choice.value]
+        ? { ...choice, description: PERMISSION_MODE_LINES[choice.value] } : choice) as typeof option.options
+      return { ...option, options, category: '_permissions', _meta: { ...option._meta,
         harnessdesk: { ...option._meta?.['harnessdesk'] as Record<string, unknown>,
-          collaboration: { planValue: 'plan', actValue: option.currentValue === 'plan' ? 'default' : option.currentValue } },
+          collaboration: { planValue: 'plan', actValue: option.currentValue === 'plan' ? 'default' : option.currentValue },
+          // Claude Code's levels from the most careful to the widest (`SelectOption.carefulOrder`). Plan stands apart
+          // as the collaboration mode, and a level this list does not name (Don't ask) has no rank.
+          carefulOrder: PERMISSION_MODE_ORDER.filter(value => option.options.some(choice => 'value' in choice && choice.value === value)),
+          // Bypass skips every prompt; Auto has a check answer in the person's place.
+          risks: { bypassPermissions: 'high', auto: 'elevated' },
+          // "Manual" reads as "asks for everything", and Claude Code's default
+          // mode does not: it asks before changes, and runs the commands its
+          // own list calls read-only (ls, cat, git status, and sleep) without asking.
+          ...(manual ? { notes: [MANUAL_MODE_NOTE] } : {}) },
       } }
     }
+    // Fast mode is a lane of the model, not a setting of the conversation:
+    // it is shown beside the model, where the person chose what it speeds up.
+    if (option.id === FAST_MODE_OPTION_ID) return { ...option, category: '_speed', description: fastModeDescription(option.description) }
     if (option.id !== 'model' || option.type !== 'select' || !Array.isArray(option.options)) return option
     const decorateChoice = (choice: (typeof option.options)[number]): (typeof option.options)[number] => {
       if ('value' in choice) {
         return {
           ...choice,
-          _meta: { ...(choice._meta ?? {}), harnessdesk: { effortLevels: levelsFor(choice.value) } },
+          _meta: withHarnessdesk(choice, { effortLevels: levelsFor(choice.value) }),
         }
       }
-      return { ...choice, options: choice.options.map((nested) => ({ ...nested, _meta: { ...(nested._meta ?? {}), harnessdesk: { effortLevels: levelsFor(nested.value) } } })) }
+      return { ...choice, options: choice.options.map((nested) => ({ ...nested, _meta: withHarnessdesk(nested, { effortLevels: levelsFor(nested.value) }) })) }
     }
+    const flat = option.options.every((choice) => 'value' in choice)
+    const options = flat
+      ? namedDefaultRow(option.options as readonly { value: string; name: string; description?: string | null; _meta?: { [key: string]: unknown } | null }[], modelInfos) as typeof option.options
+      : option.options
     return {
       ...option,
-      options: option.options.map(decorateChoice),
+      options: options.map(decorateChoice),
     }
   })
-  return configOptions ? { ...response, configOptions } : response
+  return configOptions || controls ? { ...response, configOptions: [...(configOptions ?? []), ...(controls ? customOptions(controls) : [])] } : response
 }
 
 /** What a load knows while the adapter underneath replays a stored conversation. */
@@ -808,6 +1198,11 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
   readonly #optionChanges = new Map<string, Promise<unknown>>()
   readonly #rawToolResults = new Map<string, Map<string, RawToolResult>>()
   readonly #tasks = new Map<string, TaskRegistry>()
+  readonly #creation = new Map<string, NonNullable<ClaudeAcpAgent['sessions'][string]['creationParams']>>()
+  /** The model and permission mode the person last had, kept for a conversation whose process dies and takes its live session with it. */
+  readonly #lastPicks = new Map<string, { model?: string; mode?: string }>()
+  /** A conversation's resume in flight, so sends that arrive while it runs wait on that one resume instead of each starting another. */
+  readonly #reviving = new Map<string, Promise<void>>()
   readonly #delegations = new Map<string, DelegationRegistry>()
   readonly #outputPollers = new Map<string, ReturnType<typeof setTimeout>>()
   readonly #deletedSessions = new Set<string>()
@@ -823,11 +1218,29 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
   readonly #attachments = new Map<string, { input: AttachmentInput; staged: StagedAttachments }>()
   readonly #stateDir: string
   readonly #log: (line: string) => void
-  constructor(client: AcpClient, options: HarnessDeskClaudeAgentOptions = {}) {
+  /** The client's own permission ask, before the tool-call provenance wrapper; the skill-shell hook adds its own claim. */
+  readonly #askPermission: AcpClient['requestPermission']
+  /** Per conversation, the skill commands the person said not to ask about again (skill, then command). */
+  readonly #skillShellAllowed = new Map<string, Set<string>>()
+  /** The `events` of turns whose prompt is a relayed steer's fallback. */
+  readonly #syntheticTurns = new WeakSet<object>()
+  readonly #watchedInputs = new WeakSet<object>()
+  /** Whether the Claude Code this bridge runs knows PreSkillShellCommand; decided once, at start. */
+  readonly #skillShellGuarded: boolean
+  constructor(client: AcpClient, options: HarnessDeskClaudeAgentOptions = {}, mcp?: ConstructorParameters<typeof ClaudeAcpAgent>[2]) {
     const log = options.log ?? ((line: string) => process.stderr.write(`${line}\n`))
     const logger: Logger = { log: (...args) => log(String(args[0] ?? '')), error: (...args) => log(String(args[0] ?? '')) }
-    super(client as never, logger)
+    super(client as never, logger, mcp)
+    // Every session the adapter underneath registers gets its input watched
+    // (see `startTurn`), including one a sign-out respawn swaps in mid-prompt.
+    this.sessions = new Proxy(this.sessions, {
+      set: (target, key, value) => {
+        this.#watchInput(value)
+        return Reflect.set(target, key, value)
+      },
+    })
     const requestPermission = client.requestPermission.bind(client)
+    this.#askPermission = requestPermission
     client.requestPermission = async (params, signal) => {
       const capture = captureToolCall(params, this.#toolCalls)
       const sessionId = typeof (params as { sessionId?: unknown } | null)?.sessionId === 'string'
@@ -837,12 +1250,13 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
         | { mcpServerStatus(): Promise<readonly { readonly name: string; readonly source?: string }[]> }
         | undefined
       const liveServerStatus = await query?.mcpServerStatus().catch(() => []) ?? []
-      return requestPermission(withFlowBoardToolProvenance(
+      const recorded = captureStillHolds(capture, this.#toolCalls, signal) ? capture.recorded : null
+      return requestPermission(withReadGuardAdmission(withFlowBoardToolProvenance(
         params,
         this.#suppliedMcpServers.get(sessionId) ?? [],
         liveServerStatus,
-        captureStillHolds(capture, this.#toolCalls, signal) ? capture.recorded : null,
-      ), signal)
+        recorded,
+      ), recorded), signal)
     }
     const notify = client.sessionUpdate.bind(client)
     const extNotify = client.extNotification?.bind(client)
@@ -897,25 +1311,73 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
       const update = next.update
       if (update.sessionUpdate === 'tool_call_update' && typeof update.toolCallId === 'string' && (update.status === 'completed' || update.status === 'failed')) {
         const raw = this.#rawToolResults.get(params.sessionId)?.get(update.toolCallId)
-        if (raw?.name === 'Read' && raw.content !== undefined && update.rawOutput === undefined) {
-          const content = Array.isArray(raw.content) ? raw.content.map((block) => ({ type: 'content', content: safeBlock(block) })) : [{ type: 'content', content: safeBlock(raw.content) }]
-          next = { ...params, update: { ...update, ...(Array.isArray(update.content) && update.content.length > 0 ? {} : { content }), rawOutput: raw.content } } as SessionNotification
-        }
+        if (raw?.name === 'Read') next = { ...params, update: withRawReadResult(update, raw.content) } as SessionNotification
         this.#rawToolResults.get(params.sessionId)?.delete(update.toolCallId)
       }
       if (next.update.sessionUpdate === 'config_option_update') {
         const stored = this.#controls.get(next.sessionId)
-        const base = decorateSessionOptions({ configOptions: next.update.configOptions }, (this.sessions[next.sessionId]?.modelInfos ?? []) as readonly ModelInfo[]).configOptions ?? []
-        const custom = stored ? customOptions(stored) : []
-        return notify({ ...next, update: { ...next.update, configOptions: [...base, ...custom] } })
+        return notify({ ...next, update: decorateSessionOptions(next.update, this.sessions[next.sessionId]?.modelInfos ?? [], stored) })
       }
       return notify(next)
     }
     this.#stateDir = options.stateDir ?? process.env['CLAUDE_ACP_STATE_DIR'] ?? join(homedir(), '.harnessdesk', 'claude-acp')
     this.#log = options.log ?? ((line) => process.stderr.write(`${line}\n`))
+    const claudeCode = claudeCodeVersionFor()
+    this.#skillShellGuarded = claudeCodeAtLeast(claudeCode, SKILL_SHELL_MIN_CLAUDE_CODE)
+    if (!this.#skillShellGuarded) {
+      this.#log(`claude-acp: Claude Code ${claudeCode ?? '(version unknown)'} predates ${SKILL_SHELL_MIN_CLAUDE_CODE}; skill shell lines run without being asked about.`)
+    }
+  }
+  /**
+   * A relayed steer goes in marked synthetic. The upstream steer builds its
+   * message and pushes it onto the session's input in one synchronous section
+   * after it finds the running turn (a sign-out respawn, its only earlier
+   * wait, happens only when no turn runs, and then nothing is pushed), so the
+   * push is wrapped for exactly the length of that call.
+   */
+  override steer(params: Parameters<ClaudeAcpAgent['steer']>[0]): ReturnType<ClaudeAcpAgent['steer']> {
+    const synthetic = steeringSynthetic(params)
+    if (synthetic === null) throw RequestError.invalidParams('The synthetic steering marker must be a boolean.')
+    const input = synthetic ? this.sessions[params.sessionId]?.input : undefined
+    if (!input) return super.steer(params)
+    const own = Object.hasOwn(input, 'push')
+    const push = input.push
+    input.push = (message) => push.call(input, asSyntheticSteer(message))
+    try { return super.steer(params) } finally {
+      if (own) input.push = push
+      else delete (input as { push?: unknown }).push
+    }
+  }
+  /**
+   * A relayed steer that found the turn already over comes back from the
+   * adapter as a fresh prompt marked `_meta.harnessdesk.synthetic`. Its user
+   * message must reach Claude Code as synthetic too, never as the person's.
+   * The turn this call queues is known by its `events` object, which the
+   * upstream turn carries; the session's input wrapper (`#watchInput`) marks
+   * the one message whose uuid is that turn's prompt.
+   */
+  override startTurn(...args: Parameters<ClaudeAcpAgent['startTurn']>): ReturnType<ClaudeAcpAgent['startTurn']> {
+    const [params, events] = args
+    if (promptSynthetic(params) && events && typeof events === 'object') this.#syntheticTurns.add(events)
+    return super.startTurn(...args)
+  }
+  /** Wraps a session's input once, so a synthetic turn's own prompt is marked as it is pushed, whichever session object pushes it. */
+  #watchInput(session: unknown): void {
+    const live = session as { input?: { push(message: unknown): unknown }; turnQueue?: readonly { promptUuid?: unknown; events?: unknown }[] } | null
+    const input = live?.input
+    if (!input || this.#watchedInputs.has(input)) return
+    this.#watchedInputs.add(input)
+    const push = input.push
+    input.push = (message: unknown) => {
+      const turn = live.turnQueue?.at(-1)
+      const own = typeof message === 'object' && message !== null && (message as { type?: unknown }).type === 'user' &&
+        turn !== undefined && (message as { uuid?: unknown }).uuid === turn.promptUuid &&
+        typeof turn.events === 'object' && turn.events !== null && this.#syntheticTurns.has(turn.events)
+      return push.call(input, own ? asSyntheticSteer(message as { type?: unknown }) : message)
+    }
   }
   override canUseTool(sessionId: string): CanUseTool {
-    return recordToolCalls(super.canUseTool(sessionId), sessionId, this.#toolCalls)
+    return recordToolCalls(super.canUseTool(sessionId), sessionId, this.#toolCalls, () => this.#controls.get(sessionId)?.values?.['ceiling'] === 'read')
   }
   override async initialize(request: InitializeRequest): Promise<InitializeResponse> {
     const response = await super.initialize(request)
@@ -926,6 +1388,11 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
         ...(response._meta ?? {}),
         harnessdesk: {
           readCeiling: true,
+          // Whether a skill's shell lines are asked about before they run.
+          // False when the Claude Code this bridge runs is older than the
+          // hook event, or its version is unknown: those lines then run
+          // unasked, as Claude Code itself runs them.
+          skillShellGuard: this.#skillShellGuarded,
           [SESSION_SOURCE_CAPABILITY]: true,
           [SESSION_LOADOUT_CAPABILITY]: true,
           [TASKS_CAPABILITY]: true,
@@ -966,30 +1433,109 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
       this.#rawToolResults.delete(params.sessionId)
       this.#suppliedMcpServers.delete(params.sessionId)
       this.#releaseAttachments(params.sessionId)
+      // A closed session's process is gone, so its running logs stop growing;
+      // a poller left behind would read them every second for good.
+      const poller = this.#outputPollers.get(params.sessionId)
+      if (poller) clearTimeout(poller)
+      this.#outputPollers.delete(params.sessionId)
     }
+  }
+
+  /** `withOptions` with this conversation's own abort controller, and the skill-shell guard bound to it. */
+  #withOptions(meta: Meta, values: Record<string, string>, cwd?: string): Record<string, unknown> {
+    const abort = new AbortController()
+    return withOptions(meta, values, abort, cwd, this.#skillShellGuarded ? this.#skillShellGuard(abort, values) : undefined)
+  }
+
+  /** Everything a spawn carries: the controls and the skill-shell guard, then the thinking display. */
+  #spawnOptions(meta: Meta, values: Record<string, string>, cwd?: string): Promise<Record<string, unknown>> {
+    return withThinkingDisplay(this.#withOptions(meta, values, cwd), cwd)
+  }
+
+  /**
+   * The PreSkillShellCommand hook for one conversation. A skill's shell line
+   * is decided the way a shell tool call is: the read ceiling's allowlist,
+   * then the conversation's permission mode, then what the person already
+   * said for this command, and otherwise the person is asked. Anything that
+   * goes wrong is a deny — Claude Code runs the command unless a hook refuses.
+   */
+  #skillShellGuard(abort: AbortController, values: Record<string, string>): SkillShellHook {
+    return async (input, _toolUseId, { signal }) => {
+      try {
+        return await this.#decideSkillShell(abort, values, input, signal)
+      } catch (error) {
+        return skillShellDecision('deny', `The command was not run: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+  }
+
+  async #decideSkillShell(abort: AbortController, values: Record<string, string>, input: SkillShellInput, signal: AbortSignal): Promise<Record<string, unknown>> {
+    const shell = skillShellCommand(input)
+    if (!shell) return skillShellDecision('deny', 'The skill gave no command to run.')
+    if (signal.aborted || abort.signal.aborted) return skillShellDecision('deny', 'The turn was stopped before the command was decided.')
+    // The conversation is found by the abort controller this hook was built
+    // with, which the adapter underneath keeps on the session it creates: the
+    // Claude session id in the input can differ from the conversation's id.
+    const claimed = typeof input.session_id === 'string' ? input.session_id : ''
+    const sessionId = this.sessions[claimed]?.abortController === abort
+      ? claimed
+      : Object.entries(this.sessions).find(([, session]) => session.abortController === abort)?.[0]
+    if (!sessionId) return skillShellDecision('deny', 'No open conversation owns this command.')
+    if (values['ceiling'] === 'read' || this.#controls.get(sessionId)?.values?.['ceiling'] === 'read') {
+      return readOnlyShellCommand(shell.command)
+        ? skillShellDecision('allow')
+        : skillShellDecision('deny', 'The read ceiling allows only the narrow read-only shell command list.')
+    }
+    const mode = this.sessions[sessionId]?.modes?.currentModeId
+    if (mode === 'bypassPermissions') return skillShellDecision('allow')
+    if (mode === 'dontAsk') return skillShellDecision('deny', 'This conversation does not ask, and the command was not approved beforehand.')
+    const key = `${shell.skill}\u0000${shell.command}`
+    if (this.#skillShellAllowed.get(sessionId)?.has(key)) return skillShellDecision('allow')
+    const toolUseId = typeof input.tool_use_id === 'string' && input.tool_use_id ? input.tool_use_id : `skill-shell-${randomUUID()}`
+    const response = await this.#askPermission(skillShellRequest(sessionId, toolUseId, shell), signal) as
+      | { outcome?: { outcome?: unknown; optionId?: unknown } }
+      | null
+      | undefined
+    const outcome = response?.outcome
+    const chosen = outcome?.outcome === 'selected' ? SKILL_SHELL_OPTIONS.find((option) => option.optionId === outcome.optionId) : undefined
+    if (chosen?.kind === 'allow_always') {
+      const allowed = this.#skillShellAllowed.get(sessionId) ?? new Set<string>()
+      allowed.add(key)
+      this.#skillShellAllowed.set(sessionId, allowed)
+    }
+    if (chosen?.kind === 'allow_once' || chosen?.kind === 'allow_always') return skillShellDecision('allow')
+    return skillShellDecision('deny', `The person did not allow the skill \u201c${shell.skill}\u201d to run this command.`)
+  }
+
+  override async sessionOptions(request: SessionOptionsRequest): Promise<SessionOptionsResponse> {
+    const stored = request.sessionId ? this.#controls.get(request.sessionId) : undefined
+    const remembered = stored?.values ?? (request.sessionId ? this.#readControls(request.sessionId) : {})
+    const values = { ...remembered, ...optionsIn(request._meta) }
+    // Upstream can start a temporary CLI to read the options. It needs the
+    // same native tool guards and browser settings as a real conversation.
+    const params = withInstructions(request)
+    const response = await super.sessionOptions({ ...params, _meta: await this.#spawnOptions(params._meta, values, params.cwd) })
+    const models = request.sessionId ? this.sessions[request.sessionId]?.modelInfos : undefined
+    return decorateSessionOptions(response, models ?? [], { values, styles: stored?.styles ?? [], prompted: stored?.prompted ?? true })
   }
 
   override async newSession(request: NewSessionRequest): Promise<NewSessionResponse> {
     const instructed = withInstructions(request)
     const { params, input, staged } = withAttachments(instructed, (key) => this.#stagingRoot(key))
     const values = optionsIn(params._meta)
-    const response = await super.newSession({ ...params, _meta: withOptions(params._meta, values, new AbortController(), params.cwd) })
+    const response = await super.newSession({ ...params, _meta: await this.#spawnOptions(params._meta, values, params.cwd) })
     await this.#forceReadPermissionMode(response.sessionId, values)
     this.#suppliedMcpServers.set(response.sessionId, params.mcpServers?.map((server) => server.name) ?? [])
     this.#deletedSessions.delete(response.sessionId)
     this.#releaseAttachments(response.sessionId, input?.key)
     if (input && staged) this.#attachments.set(response.sessionId, { input, staged })
     const session = this.sessions[response.sessionId]
-    const decorated = decorateSessionOptions(response, (session?.modelInfos ?? []) as readonly ModelInfo[])
     const stored: StoredControlsWithRuntime = { values: { ...values }, spawned: { ...values }, prompted: false, styles: await optionStyles(this, response.sessionId), meta: params._meta, cwd: params.cwd }
     this.#controls.set(response.sessionId, stored)
     this.#tasks.set(response.sessionId, new TaskRegistry())
     this.#delegations.set(response.sessionId, new DelegationRegistry())
     this.#writeControls(response.sessionId, stored.values)
-    return environmentAck(
-      { ...decorated, configOptions: [...(decorated.configOptions ?? []), ...customOptions(stored)] },
-      environmentIn(params._meta),
-    )
+    return environmentAck(decorateSessionOptions(response, session?.modelInfos ?? [], stored), environmentIn(params._meta))
   }
   override async loadSession(request: LoadSessionRequest): Promise<LoadSessionResponse> {
     const remembered = { ...this.#readControls(request.sessionId), ...optionsIn(request._meta) }
@@ -1007,7 +1553,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     this.#loading.set(request.sessionId, loading)
     let response: LoadSessionResponse
     try {
-      response = await super.loadSession({ ...params, _meta: withOptions(params._meta, remembered, new AbortController(), params.cwd) })
+      response = await super.loadSession({ ...params, _meta: await this.#spawnOptions(params._meta, remembered, params.cwd) })
     } finally {
       this.#loading.delete(request.sessionId)
     }
@@ -1016,26 +1562,34 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     this.#releaseAttachments(request.sessionId, input?.key)
     if (input && staged) this.#attachments.set(request.sessionId, { input, staged })
     const session = this.sessions[request.sessionId]
-    const decorated = decorateSessionOptions(response, (session?.modelInfos ?? []) as readonly ModelInfo[])
     const stored: StoredControlsWithRuntime = { values: remembered, spawned: { ...remembered }, prompted: true, styles: await optionStyles(this, request.sessionId), meta: params._meta, cwd: params.cwd }
     this.#controls.set(request.sessionId, stored)
     this.#tasks.set(request.sessionId, new TaskRegistry())
     this.#delegations.set(request.sessionId, new DelegationRegistry())
     if (!loading.heard) await this.#replayStored(request.sessionId, entries, loading.noticed)
-    return environmentAck(
-      { ...decorated, configOptions: [...(decorated.configOptions ?? []), ...customOptions(stored)] },
-      environmentIn(params._meta),
-    )
+    return environmentAck(decorateSessionOptions(response, session?.modelInfos ?? [], stored), environmentIn(params._meta))
   }
   override async resumeSession(request: ResumeSessionRequest): Promise<ResumeSessionResponse> {
     const recovery = this.#controls.get(request.sessionId)?.resumeBeforePrompt
     if (recovery) request = { ...recovery, ...request, _meta: request._meta ?? recovery._meta }
     const remembered = { ...this.#readControls(request.sessionId), ...optionsIn(request._meta) }
-    if (remembered['ceiling'] !== 'read') {
-      const claudeCode = withShellApproval(request._meta, request.cwd)
-      return super.resumeSession({ ...request, _meta: { ...request._meta, claudeCode } })
+    let meta: Record<string, unknown>
+    if (Object.keys(remembered).length === 0) {
+      // A resume without stored controls keeps the options it was sent. It starts a
+      // Claude Code like any other path, so it carries the skill-shell guard
+      // too — bound, like every other, to this conversation's own abort
+      // controller, which is how the hook finds the conversation.
+      const claudeCode = withSessionGuards(request._meta, request.cwd)
+      if (this.#skillShellGuarded) {
+        const abort = new AbortController()
+        claudeCode.options['abortController'] = abort
+        withSkillShellHook(claudeCode.options, this.#skillShellGuard(abort, remembered))
+      }
+      meta = await withThinkingDisplay({ ...request._meta, claudeCode }, request.cwd)
+    } else {
+      meta = await this.#spawnOptions(request._meta, remembered, request.cwd)
     }
-    const response = await super.resumeSession({ ...request, _meta: withOptions(request._meta, remembered, new AbortController(), request.cwd) })
+    const response = await super.resumeSession({ ...request, _meta: meta })
     try {
       await this.#forceReadPermissionMode(request.sessionId, remembered)
     } catch (error) {
@@ -1054,14 +1608,16 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     }
     this.#controls.set(request.sessionId, stored)
     this.#writeControls(request.sessionId, remembered)
-    return response
+    return decorateSessionOptions(response, this.sessions[request.sessionId]?.modelInfos ?? [], stored)
   }
   override async setSessionMode(params: Parameters<ClaudeAcpAgent['setSessionMode']>[0]): ReturnType<ClaudeAcpAgent['setSessionMode']> {
     const stored = this.#controls.get(params.sessionId)
     if (!readCeilingAllowsMode(stored?.values['ceiling'], params.modeId)) {
       throw RequestError.invalidParams('The read ceiling allows only the default and plan permission modes.')
     }
-    return super.setSessionMode(params)
+    const response = await super.setSessionMode(params)
+    this.#picks(params.sessionId)
+    return response
   }
   override async unstable_forkSession(params: Parameters<ClaudeAcpAgent['unstable_forkSession']>[0]): ReturnType<ClaudeAcpAgent['unstable_forkSession']> {
     const parent = this.#controls.get(params.sessionId)?.values ?? this.#readControls(params.sessionId)
@@ -1069,7 +1625,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     const prepared = withInstructions(params)
     const { params: filtered, input, staged } = withAttachments(prepared, (key) => this.#stagingRoot(key))
     // Apply the source's read ceiling BEFORE upstream starts the fork's query.
-    const result = await super.unstable_forkSession({ ...filtered, _meta: withOptions(filtered._meta, inherited, new AbortController(), params.cwd) })
+    const result = await super.unstable_forkSession({ ...filtered, _meta: await this.#spawnOptions(filtered._meta, inherited, params.cwd) })
     // The branch already exists. Persist its ceiling before any further SDK
     // call can fail, and keep the same controls in memory for mode requests.
     this.#writeControls(result.sessionId, inherited)
@@ -1089,8 +1645,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     this.#tasks.set(result.sessionId, new TaskRegistry())
     this.#delegations.set(result.sessionId, new DelegationRegistry())
     if (input && staged) this.#attachments.set(result.sessionId, { input, staged })
-    const decorated = decorateSessionOptions(result, (this.sessions[result.sessionId]?.modelInfos ?? []) as readonly ModelInfo[])
-    return environmentAck({ ...decorated, configOptions: [...(decorated.configOptions ?? []), ...customOptions(stored)] }, environmentIn(params._meta))
+    return environmentAck(decorateSessionOptions(result, this.sessions[result.sessionId]?.modelInfos ?? [], stored), environmentIn(params._meta))
   }
   async #serializeOptions<T>(sessionId: string, change: () => Promise<T>): Promise<T> {
     const pending = this.#optionChanges.get(sessionId) ?? Promise.resolve()
@@ -1108,30 +1663,32 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     if (!CONTROL_IDS.includes(params.configId as typeof CONTROL_IDS[number])) {
       const response = await super.setSessionConfigOption(params)
       const stored = this.#controls.get(params.sessionId)
-      const base = decorateSessionOptions({ configOptions: response.configOptions }, (this.sessions[params.sessionId]?.modelInfos ?? []) as readonly ModelInfo[]).configOptions ?? []
-      const configOptions = [...base, ...(stored ? customOptions(stored) : [])]
-      if (params.configId === 'model') await this.client.sessionUpdate({ sessionId: params.sessionId, update: { sessionUpdate: 'config_option_update', configOptions } })
-      return { ...response, configOptions }
+      if (params.configId === 'model') await this.client.sessionUpdate({ sessionId: params.sessionId, update: { sessionUpdate: 'config_option_update', configOptions: response.configOptions } })
+      return decorateSessionOptions(response, this.sessions[params.sessionId]?.modelInfos ?? [], stored)
     }
     const stored = this.#controls.get(params.sessionId)
     if (!stored) throw RequestError.invalidParams(`Session not found: ${params.sessionId}`)
     const value = String(params.value)
     if (params.configId === AUTOCOMPACT_OPTION_ID && !AUTOCOMPACT_CHOICES.some((choice) => choice.value === value)) throw RequestError.invalidParams(`${JSON.stringify(value)} is not an auto-compact window Claude Code takes.`)
     if (params.configId === OUTPUT_STYLE_OPTION_ID && value !== DEFAULT && !stored.styles.includes(value)) throw RequestError.invalidParams(`${JSON.stringify(value)} is not an output style Claude Code reported.`)
-    if (params.configId === EFFORT_OPTION_ID) {
-      const option = this.sessions[params.sessionId]?.configOptions.find((entry): entry is Extract<SessionConfigOption, { type: 'select' }> => entry.id === EFFORT_OPTION_ID && entry.type === 'select')
-      if (!option || !option.options.some((choice) => 'value' in choice && choice.value === value)) throw RequestError.invalidParams(`${JSON.stringify(value)} is not an effort level Claude Code takes.`)
+    const effort = params.configId === EFFORT_OPTION_ID
+      ? this.sessions[params.sessionId]?.configOptions.find((entry): entry is Extract<SessionConfigOption, { type: 'select' }> => entry.id === EFFORT_OPTION_ID && entry.type === 'select')
+      : undefined
+    if (params.configId === EFFORT_OPTION_ID && !effort?.options.some(choice => 'value' in choice && choice.value === value)) {
+      throw RequestError.invalidParams(`${JSON.stringify(value)} is not an effort level Claude Code takes.`)
     }
-    if (stored.values[params.configId] === value) return { configOptions: customOptions(stored) }
-    stored.values[params.configId] = value
-    this.#writeControls(params.sessionId, stored.values)
-    if (stored.prompted) {
-      await this.#recreate(params.sessionId, stored)
-      stored.spawned = { ...stored.values }
-    } else {
-      this.#log(`claude-acp: ${params.configId}=${value} queued for ${params.sessionId} until its first prompt`)
+    if (stored.values[params.configId] !== value || (effort && stored.prompted && value !== DEFAULT && effort.currentValue !== value)) {
+      stored.values[params.configId] = value
+      this.#writeControls(params.sessionId, stored.values)
+      if (stored.prompted) {
+        await this.#recreate(params.sessionId, stored)
+        stored.spawned = { ...stored.values }
+      } else {
+        this.#log(`claude-acp: ${params.configId}=${value} queued for ${params.sessionId} until its first prompt`)
+      }
     }
-    return { configOptions: customOptions(stored) }
+    const session = this.sessions[params.sessionId]
+    return decorateSessionOptions({ configOptions: session?.configOptions ?? [] }, session?.modelInfos ?? [], stored)
   }
   override async prompt(params: Parameters<ClaudeAcpAgent['prompt']>[0]): ReturnType<ClaudeAcpAgent['prompt']> {
     let stored = this.#controls.get(params.sessionId)
@@ -1141,6 +1698,18 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
       await this.resumeSession(stored.resumeBeforePrompt)
       stored = this.#controls.get(params.sessionId)
     }
+    // The CLI process under this conversation died on an earlier turn (the
+    // underlying agent evicts the session, or leaves its stream closed). The
+    // conversation is not dead: its history is on disk, so a new process is
+    // resumed from it and the message goes to that.
+    const live = this.sessions[params.sessionId]
+    if (live?.creationParams) this.#creation.set(params.sessionId, live.creationParams)
+    if (stored && (!live || live.queryClosed)) {
+      await this.#reviveOnce(params.sessionId, stored)
+      stored = this.#controls.get(params.sessionId)
+    } else {
+      this.#picks(params.sessionId)
+    }
     if (stored && !stored.prompted) {
       for (const command of commandsFor(stored.values, stored.spawned)) {
         await super.prompt({ sessionId: params.sessionId, prompt: [{ type: 'text', text: command }] })
@@ -1148,7 +1717,12 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
       stored.spawned = { ...stored.values }
       stored.prompted = true
     }
-    const response = await super.prompt(params)
+    let response: Awaited<ReturnType<ClaudeAcpAgent['prompt']>>
+    try {
+      response = await super.prompt(params)
+    } catch (error) {
+      throw await this.#explainProcessDeath(params.sessionId, error)
+    }
     if (stored && stored.values[OUTPUT_STYLE_OPTION_ID] !== stored.spawned[OUTPUT_STYLE_OPTION_ID] && stored.prompted) {
       await this.#serializeOptions(params.sessionId, async () => {
         if (stored.values[OUTPUT_STYLE_OPTION_ID] === stored.spawned[OUTPUT_STYLE_OPTION_ID]) return
@@ -1261,35 +1835,154 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
   #pollTaskOutput(sessionId: string): void {
     if (this.#deletedSessions.has(sessionId) || this.#outputPollers.has(sessionId)) return
     const retries = (process.env['CLAUDE_ACP_TASK_OUTPUT_RETRIES_MS'] ?? '250,500,1000,2000,4000,8000').split(',').map(Number).filter((value) => Number.isFinite(value) && value >= 0)
-    const poll = (attempt: number): void => {
-      if (this.#deletedSessions.has(sessionId)) {
-        this.#outputPollers.delete(sessionId)
-        return
-      }
+    // Retry clocks belong to finished tasks, never to a session's running
+    // time: a server may be quiet for hours before its first line appears.
+    const waiting = new Map<string, { attempt: number; at: number }>()
+    const poll = (): void => {
+      this.#outputPollers.delete(sessionId)
+      if (this.#deletedSessions.has(sessionId)) return
       const registry = this.#tasks.get(sessionId)
       if (!registry) return
+      const running = new Set(registry.list().filter(task => task.state === 'running').map(task => task.id))
       let changed = false
       for (const entry of registry.awaitingOutput()) {
-        try { changed = registry.attachOutput(entry.id, readFileSync(entry.outputFile, 'utf8')) || changed } catch {}
+        const retry = waiting.get(entry.id)
+        if (!running.has(entry.id) && retry && retry.at > Date.now()) continue
+        const output = readTaskOutput(entry.outputFile)
+        // A log created before its first byte is not "no output" yet: while
+        // the task runs, an empty snapshot leaves the running placeholder.
+        if (output && (output.text.length > 0 || output.truncated || !running.has(entry.id))) {
+          changed = registry.attachOutput(entry.id, output.text, output.truncated) || changed
+          waiting.delete(entry.id)
+        } else if (!running.has(entry.id)) {
+          const attempt = retry?.attempt ?? 0
+          if (attempt >= retries.length) {
+            changed = registry.markOutputMissing(entry.id) || changed
+            waiting.delete(entry.id)
+          } else {
+            waiting.set(entry.id, { attempt: attempt + 1, at: Date.now() + retries[attempt]! })
+          }
+        }
       }
       if (changed) void this.client.extNotification?.(TASKS_NOTIFICATION, { sessionId, tasks: registry.list() })
       const pending = registry.awaitingOutput()
-      if (pending.length === 0) { this.#outputPollers.delete(sessionId); return }
-      if (attempt >= retries.length) {
-        for (const entry of pending) registry.markOutputMissing(entry.id)
-        void this.client.extNotification?.(TASKS_NOTIFICATION, { sessionId, tasks: registry.list() })
-        this.#outputPollers.delete(sessionId)
-        return
-      }
-      this.#outputPollers.set(sessionId, setTimeout(() => poll(attempt + 1), retries[attempt] ?? 0))
+      if (pending.length === 0) return
+      // Wake at least once a second so a newly announced running task never
+      // inherits another task's long completion backoff.
+      const delay = Math.min(1000, ...pending.map(entry => running.has(entry.id) ? 1000 : Math.max(0, (waiting.get(entry.id)?.at ?? Date.now()) - Date.now())))
+      this.#outputPollers.set(sessionId, setTimeout(poll, delay).unref())
     }
-    poll(0)
+    poll()
   }
+
+  /**
+   * A turn that ended because the CLI process was killed or crashed says so
+   * in one line, and what happens next, instead of the underlying agent's
+   * "Internal error ... start a new session". The turn's background work died
+   * with its process, so the list that still read "running" is cleared.
+   */
+  async #explainProcessDeath(sessionId: string, error: unknown): Promise<unknown> {
+    const text = `${error instanceof Error ? error.message : String(error)} ${JSON.stringify((error as { data?: unknown } | null)?.data ?? '')}`
+    if (!/process (?:exited|died)|session (?:has )?ended|not found/i.test(text) || !this.#controls.has(sessionId)) return error
+    const live = this.sessions[sessionId]
+    if (live && !live.queryClosed) return error
+    const delegations = this.#delegations.get(sessionId)
+    if (delegations?.stopRunning()) {
+      await this.client.extNotification?.(DELEGATION_NOTIFICATION, {
+        sessionId, delegations: delegations.list(), delegated: delegations.totals(),
+      })
+    }
+    this.#tasks.set(sessionId, new TaskRegistry())
+    await this.client.extNotification?.(TASKS_NOTIFICATION, { sessionId, tasks: [] })
+    return new RequestError(-32603, 'Claude Code stopped unexpectedly, so this turn did not finish. Send a message to continue in this conversation.')
+  }
+
+  /** The model and permission mode a conversation has now, remembered so a later respawn can put them back. */
+  #picks(sessionId: string): { model?: string; mode?: string } {
+    const live = this.sessions[sessionId]
+    if (!live) return this.#lastPicks.get(sessionId) ?? {}
+    const model = live.configOptions.find(option => option.id === 'model')
+    const picks = {
+      ...(model?.type === 'select' ? { model: model.currentValue } : {}),
+      ...(live.modes?.currentModeId ? { mode: live.modes.currentModeId } : {}),
+    }
+    this.#lastPicks.set(sessionId, picks)
+    return picks
+  }
+
+  /**
+   * After a respawn: the read ceiling, then what the person had picked. A
+   * resume reads the model and mode of the last turn in the transcript, which
+   * a picker change can be newer than, so the live choice is put back through
+   * ACP — unless the new process offers no such model, or the read ceiling
+   * forbids the mode.
+   */
+  async #restorePicks(sessionId: string, stored: StoredControlsWithRuntime, picks: { model?: string; mode?: string }): Promise<void> {
+    try {
+      await this.#forceReadPermissionMode(sessionId, stored.values)
+    } catch (error) {
+      // A respawned query that failed enforcement must not outlive the
+      // failure: left open, the next send would find a live session, skip
+      // revival and prompt a query the read ceiling never reached. Closed,
+      // that send revives again and enforcement is tried again.
+      if (this.sessions[sessionId]) await super.closeSession({ sessionId })
+      throw error
+    }
+    const resumed = this.sessions[sessionId]
+    if (!resumed) return
+    // Under the read ceiling the query was just set to default, which the
+    // session's own record of its mode has not caught up with: compare with
+    // what the query is in, not with that record.
+    const inMode = stored.values['ceiling'] === 'read' ? 'default' : resumed.modes?.currentModeId
+    if (picks.mode && inMode !== picks.mode && readCeilingAllowsMode(stored.values['ceiling'], picks.mode)) {
+      try { await super.setSessionMode({ sessionId, modeId: picks.mode }) }
+      catch (error) { this.#log(`claude-acp: could not restore permission mode for ${sessionId}: ${String(error)}`) }
+    }
+    const resumedModel = resumed.configOptions.find(option => option.id === 'model')
+    if (picks.model && resumedModel?.type === 'select' && picks.model !== resumedModel.currentValue) {
+      if (resumedModel.options.some(choice => 'value' in choice && choice.value === picks.model)) {
+        try { await super.setSessionConfigOption({ sessionId, configId: 'model', value: picks.model }) }
+        catch (error) { this.#log(`claude-acp: could not restore model for ${sessionId}: ${String(error)}`) }
+      }
+      await this.client.sessionUpdate({ sessionId, update: { sessionUpdate: 'config_option_update', configOptions: resumed.configOptions } })
+    }
+    this.#picks(sessionId)
+  }
+
+  /** One resume for however many sends find the process gone. */
+  #reviveOnce(sessionId: string, stored: StoredControlsWithRuntime): Promise<void> {
+    const pending = this.#reviving.get(sessionId)
+    if (pending) return pending
+    const resumed = this.#revive(sessionId, stored).finally(() => { this.#reviving.delete(sessionId) })
+    this.#reviving.set(sessionId, resumed)
+    return resumed
+  }
+
+  /** A fresh CLI process for a conversation whose last one is gone, resumed from its saved history. */
+  async #revive(sessionId: string, stored: StoredControlsWithRuntime): Promise<void> {
+    const creation = this.#creation.get(sessionId)
+    const picks = this.#picks(sessionId)
+    if (this.sessions[sessionId]) await super.closeSession({ sessionId })
+    this.#tasks.set(sessionId, new TaskRegistry())
+    const frozenClaudeCode = (stored.meta?.['claudeCode'] as Record<string, unknown> | undefined) ?? {}
+    const frozenOptions = (frozenClaudeCode['options'] as Record<string, unknown> | undefined) ?? {}
+    await super.resumeSession({
+      sessionId,
+      cwd: stored.cwd ?? creation?.cwd,
+      ...(creation?.mcpServers ? { mcpServers: creation.mcpServers } : {}),
+      _meta: await this.#spawnOptions({ ...(stored.meta ?? {}), claudeCode: { ...frozenClaudeCode, options: { ...frozenOptions, resume: sessionId } } }, stored.values, stored.cwd),
+    })
+    await this.#restorePicks(sessionId, stored, picks)
+    stored.spawned = { ...stored.values }
+    stored.styles = await optionStyles(this, sessionId)
+    void this.client.extNotification?.(TASKS_NOTIFICATION, { sessionId, tasks: [] })
+  }
+
   async #recreate(sessionId: string, stored: StoredControlsWithRuntime): Promise<void> {
     const session = this.sessions[sessionId]
     if (!session) throw RequestError.invalidParams(`Session not found: ${sessionId}`)
     const creation = session.creationParams
-    const model = session.configOptions.find(option => option.id === 'model')
+    const picks = this.#picks(sessionId)
     await super.closeSession({ sessionId })
     // `resume: sessionId` is added to whatever `claudeCode.options` already
     // held — never in its place. Phase 12's own fields (`skills`, `plugins`,
@@ -1303,20 +1996,9 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
       sessionId,
       cwd: stored.cwd,
       ...(creation?.mcpServers ? { mcpServers: creation.mcpServers } : {}),
-      _meta: withOptions({ ...(stored.meta ?? {}), claudeCode: { ...frozenClaudeCode, options: { ...frozenOptions, resume: sessionId } } }, stored.values, new AbortController(), stored.cwd),
+      _meta: await this.#spawnOptions({ ...(stored.meta ?? {}), claudeCode: { ...frozenClaudeCode, options: { ...frozenOptions, resume: sessionId } } }, stored.values, stored.cwd),
     })
-    await this.#forceReadPermissionMode(sessionId, stored.values)
-    // Resume reads the last model in the transcript. A picker change can be
-    // newer than that turn, so restore the live selection through ACP.
-    const resumed = this.sessions[sessionId]
-    const resumedModel = resumed?.configOptions.find(option => option.id === 'model')
-    if (resumed && model?.type === 'select' && model.currentValue !== resumedModel?.currentValue) {
-      if (resumedModel?.type === 'select' && resumedModel.options.some(choice => 'value' in choice && choice.value === model.currentValue)) {
-        try { await super.setSessionConfigOption({ sessionId, configId: 'model', value: model.currentValue }) }
-        catch (error) { this.#log(`claude-acp: could not restore model for ${sessionId}: ${String(error)}`) }
-      }
-      await this.client.sessionUpdate({ sessionId, update: { sessionUpdate: 'config_option_update', configOptions: resumed.configOptions } })
-    }
+    await this.#restorePicks(sessionId, stored, picks)
     const current = this.#controls.get(sessionId)
     if (current) {
       current.styles = await optionStyles(this, sessionId)
@@ -1379,26 +2061,13 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
   }
   static serve(options: HarnessDeskClaudeAgentOptions = {}): void {
     const stream = ndJsonStream(nodeToWebWritable(process.stdout), nodeToWebReadable(process.stdin))
+    // Upstream registers the v1 methods, capabilities and connection-scoped
+    // MCP transport together. Its handlers dispatch through this subclass.
     let agent: HarnessDeskClaudeAgent
-    const app = acpAgent({ name: 'harnessdesk-claude-acp' })
-      .onRequest(methods.agent.initialize, (ctx) => agent.initialize(ctx.params))
-      .onRequest(methods.agent.session.new, (ctx) => agent.newSession(ctx.params))
-      .onRequest(methods.agent.session.load, (ctx) => agent.loadSession(ctx.params))
-      .onRequest(methods.agent.session.fork, (ctx) => agent.forking(ctx.params.sessionId, () => agent.unstable_forkSession(ctx.params)))
-      .onRequest(methods.agent.session.list, (ctx) => agent.listSessions(ctx.params))
-      .onRequest(methods.agent.session.delete, (ctx) => agent.deleteSession(ctx.params))
-      .onRequest(methods.agent.session.resume, (ctx) => agent.resumeSession(ctx.params))
-      .onRequest(methods.agent.session.close, (ctx) => agent.closeSession(ctx.params))
-      .onRequest(methods.agent.session.setMode, (ctx) => agent.setSessionMode(ctx.params))
-      .onRequest(methods.agent.session.setConfigOption, (ctx) => agent.setSessionConfigOption(ctx.params))
-      .onRequest(methods.agent.authenticate, (ctx) => agent.authenticate(ctx.params))
-      .onRequest(methods.agent.providers.list, (ctx) => agent.unstable_listProviders(ctx.params))
-      .onRequest(methods.agent.providers.set, (ctx) => agent.unstable_setProvider(ctx.params))
-      .onRequest(methods.agent.providers.disable, (ctx) => agent.unstable_disableProvider(ctx.params))
-      .onRequest(methods.agent.logout, (ctx) => agent.logout(ctx.params))
-      .onRequest(methods.agent.session.prompt, (ctx) => agent.prompt(ctx.params))
-      .onRequest('_session/steering', steerRequest, (ctx) => agent.steer(ctx.params))
-      .onRequest('_session/goal', goalRequest, (ctx) => agent.goal(ctx.params))
+    const app = v1AgentApp(undefined, undefined, (client, mcp) => {
+      agent = new HarnessDeskClaudeAgent(client, options, mcp)
+      return agent
+    })
       .onRequest(SESSION_SOURCE, (params: unknown) => params as Record<string, unknown>, (ctx) => agent.extMethod(SESSION_SOURCE, ctx.params))
       .onRequest(SESSION_LOADOUT, (params: unknown) => params as Record<string, unknown>, (ctx) => agent.extMethod(SESSION_LOADOUT, ctx.params))
       .onRequest(SESSION_DELETE, (params: unknown) => params as Record<string, unknown>, (ctx) => agent.extMethod(SESSION_DELETE, ctx.params))
@@ -1408,9 +2077,11 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
       .onRequest(TASKS_CLEAR, (params: unknown) => params as Record<string, unknown>, (ctx) => agent.extMethod(TASKS_CLEAR, ctx.params))
       .onRequest(DELEGATION_LIST, (params: unknown) => params as Record<string, unknown>, (ctx) => agent.extMethod(DELEGATION_LIST, ctx.params))
       .onRequest(ATTACHMENT_RECEIPT, (params: unknown) => params as Record<string, unknown>, (ctx) => agent.extMethod(ATTACHMENT_RECEIPT, ctx.params))
-      .onNotification(methods.agent.session.cancel, (ctx) => agent.cancel(ctx.params))
       .connect(stream)
-    agent = new HarnessDeskClaudeAgent(clientFromContext(app.client), options)
+    void app.closed.then(() => agent?.dispose()).catch((error: unknown) => {
+      const log = options.log ?? console.error
+      log(`claude-acp: connection closed with an error: ${String(error)}`)
+    })
   }
   #readControls(sessionId: string): Record<string, string> {
     try {

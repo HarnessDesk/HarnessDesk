@@ -160,3 +160,13 @@ test('of two accounts about to lose allowance, the one that resets first leads',
   assert.equal(advice?.id, 'b')
   assert.equal(advice?.reason, 'use-first')
 })
+
+test('a spent cap on spend past the plan does not hold back an account whose plan has room (#2564)', () => {
+  const cap = lane({ id: 'monthly-credits', label: 'Monthly credits', usedPercent: 100, windowMinutes: null, resetsAt: NOW + 200 * H, beyondPlan: true })
+  const reports = [
+    report('a', [lane({ usedPercent: 20, resetsAt: NOW + 30 * 60_000 }), cap]),
+    report('b', [lane({ usedPercent: 30, resetsAt: NOW + 4 * H })]),
+  ]
+  assert.deepEqual(order(reports, ['b', 'a']), ['a', 'b'])
+  assert.equal(useFirstNote(reports[0]!, NOW)?.laneId, 'session')
+})

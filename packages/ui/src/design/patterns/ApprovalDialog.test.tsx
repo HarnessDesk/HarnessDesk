@@ -150,17 +150,47 @@ it('assigns the overlay its modal edge and the docked approval its card edge', a
   const { default: sheet } = await import('./ApprovalDialog.module.css?raw')
   const block = (selector: string) => new RegExp(`\\.${selector} \\{([^}]*)\\}`).exec(sheet)?.[1] ?? ''
   expect(block('scope')).toContain('--approval-edge-inset: var(--hd-inset-dialog)')
-  expect(block('docked')).toContain('--approval-edge-inset: var(--hd-inset-card)')
-  expect(block('header')).toContain('padding: var(--approval-edge-inset) var(--approval-edge-inset)')
-  expect(block('footer')).toContain('padding: var(--approval-edge-inset)')
+  expect((await import('./DecisionCard.tsx?raw')).default).toContain('p-(--hd-inset-card)')
+  expect(block('dialog')).toContain('padding: var(--approval-edge-inset)')
   expect(block('dialog')).toContain('max-height: min(72vh, 720px, 100%)')
+})
+
+it('leaves the conversation readable and the menus above it (#2358)', async () => {
+  const { default: sheet } = await import('./ApprovalDialog.module.css?raw')
+  const block = (selector: string) => new RegExp(`\\.${selector} \\{([^}]*)\\}`).exec(sheet)?.[1] ?? ''
+  // Under the menus, so the Inbox opened over a waiting request is not behind it.
+  expect(block('scope')).toContain('z-index: var(--hd-z-drawer)')
+  // No blur and no pointer on the scrim: the transcript behind stays legible and scrolls.
+  expect(block('backdrop')).not.toContain('backdrop-filter')
+  expect(block('backdrop')).toContain('pointer-events: none')
+  expect(/\.viewport \{[^}]*pointer-events: none/.test(sheet)).toBe(true)
+  expect(block('dialog')).toContain('pointer-events: auto')
 })
 
 it('keeps an inline chat request in its stream and wraps all choices before they can be clipped', async () => {
   const { default: sheet } = await import('./ApprovalDialog.module.css?raw')
   const block = (selector: string) => new RegExp(`\\.${selector} \\{([^}]*)\\}`).exec(sheet)?.[1] ?? ''
   expect(block('docked')).not.toContain('max-height:')
-  expect(block('footer')).toContain('flex-wrap: wrap')
+  expect((await import('./DecisionCard.tsx?raw')).default).toContain('flex flex-wrap items-center')
   expect(sheet).toContain(".meta[data-kind='person'] .metaValue")
   expect(sheet).toContain('font-family: inherit')
+})
+
+// Blind test round 9, G5: a long file path wrapped inside a word ("Fi / le").
+// A wrapped value offers a break after each separator, the label never wraps,
+// and the CSS breaks inside a segment only when one is wider than the line.
+it('wraps a labelled path after its separators, never inside a word', async () => {
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  await act(async () => root.render(<ApprovalMeta label="File" wrap>/Users/jane/projects/lantern-drift/README.md</ApprovalMeta>))
+  const value = host.querySelector('[data-slot="approval-meta"] span:last-child')!
+  expect(value.textContent).toBe('/Users/jane/projects/lantern-drift/README.md')
+  expect(value.querySelectorAll('wbr')).toHaveLength(5)
+  expect(value.innerHTML).toContain('lantern-drift/<wbr>README.md')
+  const css = (await import('./ApprovalDialog.module.css?raw')).default
+  expect(css).toMatch(/\.metaLabel \{[^}]*white-space: nowrap/)
+  expect(css).toMatch(/\.meta\[data-wrap\] \.metaValue \{[^}]*overflow-wrap: break-word/)
+  await act(async () => root.unmount())
+  host.remove()
 })

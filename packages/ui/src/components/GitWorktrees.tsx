@@ -36,8 +36,10 @@ import {
   WorktreeIcon,
 } from './Icons'
 import { shortSha } from '../lib/git-refs'
+import { useSessionBranches } from '../lib/session-branches'
 import { ltr } from '../lib/projects'
 import styles from './GitWorktrees.module.css'
+import { SessionBranchesDialog } from './SessionBranches'
 
 /**
  * Worktrees, managed.
@@ -96,6 +98,18 @@ type RowAsk =
 
 // -------------------------------------------------------------- the manager
 
+/** Git's list is not authority to read through an unopened checkout. Continue
+ * only through a surviving folder already represented by an open workspace or
+ * conversation; the host still applies its real-path and repository checks.
+ * `open` is the host's own answer, compared by real path, so a conversation
+ * opened through a link still counts; the spelled paths cover a listing that
+ * does not carry it. */
+const survivor = (worktrees: readonly GitWorktree[], gone: string, opened: readonly string[]): string | undefined => {
+  const admitted = worktrees.filter((entry) => !entry.bare && entry.prunable === null && entry.path !== gone && (entry.open === true || opened.some((path) =>
+    path === entry.path || path.startsWith(`${entry.path}/`) || entry.path.startsWith(`${path.replace(/\/$/, '')}/`))))
+  return (admitted.find((entry) => entry.isMain) ?? admitted[0])?.path
+}
+
 export const WorktreeDialog = ({
   root,
   focus,
@@ -106,7 +120,7 @@ export const WorktreeDialog = ({
   /** A row to open a question on straight away, when a menu sent us here. */
   focus?: { readonly path: string; readonly intent: 'remove' | 'move' }
   /** Hands over to the add dialog; this one closes rather than stacking. */
-  onAdd: () => void
+  onAdd: (root: string) => void
   onDone: (changed: boolean) => void
 }) => {
   const store = useStore()
@@ -114,6 +128,21 @@ export const WorktreeDialog = ({
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [changed, setChanged] = useState(false)
+  /** Session branches is shown in this dialog's place, and Done comes back here (#2447). */
+  const [branches, setBranches] = useState(false)
+  /**
+   * The checkout this dialog reads the repository through. It starts as the
+   * folder the dialog was opened from, and moves to the main checkout when
+   * that folder is the one removed (`git -C` on a deleted folder is a raw
+   * failure, not a listing), when the host admits that checkout too.
+   */
+  const [base, setBase] = useState(root)
+  /**
+   * The folder this dialog read through is gone and the host would not read
+   * through any other: a checkout git lists is not one the host admits unless
+   * it is open too. The list stays, less the row removed, for Open and Reveal.
+   */
+  const [stranded, setStranded] = useState(false)
   const [ask, setAsk] = useState<{ readonly path: string; readonly ask: RowAsk } | null>(
     focus
       ? { path: focus.path, ask: focus.intent === 'move' ? { kind: 'move', to: '' } : { kind: 'remove', held: null } }
@@ -131,7 +160,7 @@ export const WorktreeDialog = ({
     (path: string): void => {
       setAsk({ path, ask: { kind: 'remove', held: null } })
       void store.transport
-        .request('git/worktreeInventory', { root, path })
+        .request('git/worktreeInventory', { root: base, path })
         .then((held) => setAsk((current) => (current?.path === path ? { path, ask: { kind: 'remove', held } } : current)))
         .catch((raised: unknown) =>
           setAsk((current) =>
@@ -139,15 +168,20 @@ export const WorktreeDialog = ({
           ),
         )
     },
-    [root, store],
+    [base, store],
   )
 
-  const load = useCallback(async (): Promise<void> => {
-    setWorktrees(await store.transport.request('git/worktrees', { root }))
-  }, [root, store])
+  const load = useCallback(
+    async (from: string = base): Promise<void> => {
+      setWorktrees(await store.transport.request('git/worktrees', { root: from }))
+    },
+    [base, store],
+  )
 
   useEffect(() => {
     let cancelled = false
+    // The first read, from the folder the dialog was opened on; a later move of
+    // `base` is read by the verb that made it.
     void store.transport
       .request('git/worktrees', { root })
       .then((listed) => {
@@ -171,29 +205,58 @@ export const WorktreeDialog = ({
    * re-reads afterwards, and remembers that the pane behind must re-read too.
    */
   const act = useCallback(
-    (key: string, run: () => Promise<string | null>): void => {
+    (key: string, run: () => Promise<string | null>, gone?: string): void => {
       setBusy(key)
       setError(null)
       void run()
         .then(async (said) => {
           setChanged(true)
           setAsk(null)
-          await load()
           if (said) store.notice('info', said)
+          if (gone === undefined) return load()
+          // A removal can take the folder read through with it, and the paths
+          // alone cannot say so: the dialog may have been opened on a folder
+          // inside the checkout, or through a link to it. So read through it
+          // again unless it is plainly the one removed; if that fails, read
+          // through another checkout the host admits, or keep what is known.
+          const here =
+            gone === base ? null : await store.transport.request('git/worktrees', { root: base }).catch(() => null)
+          if (here) {
+            setWorktrees(here)
+            return
+          }
+          const snapshot = store.getSnapshot()
+          const opened = [
+            ...snapshot.workspaces.flatMap((entry) => [entry.path, ...(entry.realPath ? [entry.realPath] : []), ...(entry.checkoutRoot ? [entry.checkoutRoot] : [])]),
+            ...[...snapshot.sessions.values()].flatMap((session) => session.cwd ? [session.cwd] : []),
+          ]
+          const next = survivor(worktrees ?? [], gone, opened)
+          const listed = next
+            ? await store.transport.request('git/worktrees', { root: next }).catch(() => null)
+            : null
+          if (next && listed) {
+            setBase(next)
+            setWorktrees(listed)
+          } else {
+            setStranded(true)
+            setWorktrees((current) => (current ?? []).filter((entry) => entry.path !== gone))
+          }
         })
         .catch((raised: unknown) => setError(reason(raised)))
         .finally(() => setBusy(null))
     },
-    [load, store],
+    [base, load, store, worktrees],
   )
 
   /** Opening a worktree switches workspace, so this dialog's root is stale. */
   const open = (path: string): void => {
-    void store.openWorkspace(path)
+    void store.openCheckout(path)
     onDone(true)
   }
 
   const stale = (worktrees ?? []).filter((entry) => entry.prunable).length
+
+  if (branches) return <SessionBranchesDialog root={base} onDone={() => setBranches(false)} />
 
   return (
     <Dialog
@@ -203,26 +266,35 @@ export const WorktreeDialog = ({
       onClose={() => onDone(changed)}
       footer={
         <>
-          <Button variant="default" disabled={busy !== null} onClick={onAdd}>
+          <Button variant="default" disabled={busy !== null || stranded} onClick={() => onAdd(base)}>
             Add worktree…
           </Button>
           <Button variant="secondary" onClick={() => onDone(changed)}>Done</Button>
         </>
       }
       footerAside={
-        stale > 0 ? (
+        <>
+        {!stranded && (
+          <Button variant="secondary" size="sm" disabled={busy !== null}
+            title="Branches conversations worked on whose worktrees are gone"
+            onClick={() => setBranches(true)}>
+            Session branches…
+          </Button>
+        )}
+        {stale > 0 && !stranded ? (
           <Button variant="secondary"
             size="sm"
             disabled={busy !== null}
             title="Drop git's records of the worktrees whose folders are gone"
             onClick={() =>
-              act('prune', async () => (await store.transport.request('git/worktreePrune', { root })).summary)
+              act('prune', async () => (await store.transport.request('git/worktreePrune', { root: base })).summary)
             }
           >
             <PruneIcon size={13} />
             {busy === 'prune' ? 'Pruning…' : `Prune ${stale} stale`}
           </Button>
-        ) : null
+        ) : null}
+        </>
       }
     >
       <div className={styles.body}>
@@ -231,6 +303,13 @@ export const WorktreeDialog = ({
           tree, so an agent can work in one without touching what another has open.
         </Note>
 
+        {stranded && (
+          <Note>
+            The folder this list was read from is gone, so nothing else can be changed from here. Open one of these
+            folders to carry on.
+          </Note>
+        )}
+
         {worktrees === null ? (
           <Note>Reading the repository…</Note>
         ) : (
@@ -238,7 +317,10 @@ export const WorktreeDialog = ({
             {worktrees.map((entry) => (
               <WorktreeRow
                 key={entry.path}
-                entry={entry}
+                // Read through another checkout, git calls that one current; the
+                // workspace is still the folder that was removed, so no row is Here.
+                entry={base === root && !stranded ? entry : { ...entry, isCurrent: false }}
+                readOnly={stranded}
                 busy={busy === entry.path}
                 anyBusy={busy !== null}
                 ask={ask?.path === entry.path ? ask.ask : null}
@@ -249,7 +331,7 @@ export const WorktreeDialog = ({
                 onRemove={(force, expect) =>
                   act(entry.path, async () => {
                     const { branch } = await store.transport.request('git/worktreeRemove', {
-                      root,
+                      root: base,
                       path: entry.path,
                       ...(force ? { force: true } : {}),
                       ...(expect ? { expect } : {}),
@@ -257,12 +339,12 @@ export const WorktreeDialog = ({
                     return branch
                       ? `Removed ${folderOf(entry.path)}. The branch ${branch} is still here.`
                       : `Removed ${folderOf(entry.path)}.`
-                  })
+                  }, entry.path)
                 }
                 onMove={(to) =>
                   act(entry.path, async () => {
                     const moved = await store.transport.request('git/worktreeMove', {
-                      root,
+                      root: base,
                       from: entry.path,
                       to,
                     })
@@ -272,7 +354,7 @@ export const WorktreeDialog = ({
                 onLock={(locked, why) =>
                   act(entry.path, async () => {
                     await store.transport.request('git/worktreeLock', {
-                      root,
+                      root: base,
                       path: entry.path,
                       locked,
                       ...(why && why.trim().length > 0 ? { reason: why.trim() } : {}),
@@ -297,6 +379,7 @@ export const WorktreeDialog = ({
 
 const WorktreeRow = ({
   entry,
+  readOnly,
   busy,
   anyBusy,
   ask,
@@ -309,6 +392,8 @@ const WorktreeRow = ({
   onLock,
 }: {
   entry: GitWorktree
+  /** Only Open and Reveal: the dialog has no folder left to act on git through. */
+  readOnly: boolean
   busy: boolean
   anyBusy: boolean
   ask: RowAsk | null
@@ -323,7 +408,8 @@ const WorktreeRow = ({
 }) => {
   const gone = entry.prunable !== null
   const dirty = entry.dirty ?? 0
-  const name = entry.branch ?? (entry.head ? `detached at ${shortSha(entry.head)}` : 'no commits yet')
+  const sessions = useSessionBranches()
+  const name = entry.branch ? sessions.label(entry.branch) : entry.head ? `detached at ${shortSha(entry.head)}` : 'no commits yet'
 
   return (
     <Card
@@ -338,7 +424,7 @@ const WorktreeRow = ({
         <Text role="meta" className={styles.rowIcon}>
           {entry.branch ? <BranchIcon size={14} /> : <CommitIcon size={14} />}
         </Text>
-        <Text role="row" truncate>{gone ? <s>{name}</s> : name}</Text>
+        <Text role="row" truncate title={entry.branch ?? undefined}>{gone ? <s>{name}</s> : name}</Text>
         {entry.isCurrent && (
           <Chip tone="brand" emphasis>Here</Chip>
         )}
@@ -393,7 +479,7 @@ const WorktreeRow = ({
               </Button>
             </>
           )}
-          {!entry.isMain && (
+          {!entry.isMain && !readOnly && (
             <>
               {entry.locked ? (
                 <Button variant="secondary" size="sm" disabled={anyBusy} onClick={() => onLock(false)}>
@@ -600,7 +686,7 @@ export const AddWorktreeDialog = ({
       .request('git/worktreeAdd', { root, path: where, checkout })
       .then((made) => {
         store.notice('info', `Made ${folderOf(made.path)}${made.branch ? ` on ${made.branch}` : ''}.`)
-        if (andOpen) void store.openWorkspace(made.path)
+        if (andOpen) void store.openCheckout(made.path)
         onDone(true)
       })
       .catch((raised: unknown) => {

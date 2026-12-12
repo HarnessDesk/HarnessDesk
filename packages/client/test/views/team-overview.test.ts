@@ -81,6 +81,20 @@ describe('teamOverview', () => {
     ])
   })
 
+  it('asks for the person while a stopped seat\'s move is asked, and folds a seat a replacement took as moved', () => {
+    const data = input({
+      seats: [
+        seat('Stuck', { stuck: { reason: 'Alpha reached its usage limit', since: 240 } }),
+        seat('Gone', { record: { id: 'Gone', session: { runtime: 'agent-a', sessionId: 'Gone' }, role: 'builder', openedAt: 100, closed: { at: 250, why: 'limit' } }, stuck: { reason: 'stale', since: 1 } }),
+        seat('Other', { record: { id: 'Other', session: { runtime: 'agent-a', sessionId: 'Other' }, role: 'builder', openedAt: 100, closed: { at: 250, why: 'wrapped' } } }),
+      ],
+      cards: [card(1, { claim: claim('Stuck'), state: 'claimed' })],
+    })
+    const rows = new Map(teamOverview(data).seats.map((row) => [row.name, row]))
+    assert.deepEqual([rows.get('Stuck')!.state, rows.get('Stuck')!.reason, rows.get('Stuck')!.since, rows.get('Stuck')!.moved], ['needs-you', 'Alpha reached its usage limit', 240, undefined])
+    assert.deepEqual([rows.get('Gone')!.state, rows.get('Gone')!.done, rows.get('Gone')!.moved, rows.get('Gone')!.reason], ['idle', true, true, null])
+    assert.equal(rows.get('Other')!.moved, undefined)
+  })
   it('breaks ties by card number and puts a seat without a card last', () => {
     const result = teamOverview(input({ seats: [seat('None'), seat('Later'), seat('First')], cards: [
       card(8, { claim: claim('Later'), state: 'blocked', blockedBy: 'graph' }), card(2, { claim: claim('First'), state: 'blocked', blockedBy: 'graph' }),

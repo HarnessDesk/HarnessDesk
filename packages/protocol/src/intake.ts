@@ -332,6 +332,25 @@ export interface TriggerCheck {
   readonly total: number
 }
 
+export interface ObservedPullCheck extends TriggerCheck {
+  /** Untrusted display labels sampled from failures at this exact head. */
+  readonly failedCheckNames?: readonly string[]
+}
+
+/** The forge cursor, worker evidence and followed PR all carry the same bounded sample. */
+export const FAILED_CHECK_NAMES_LIMIT = 8
+export const FAILED_CHECK_NAME_CHARS = 96
+export const normalizeCheckName = (name: string): string => name.replace(/[\s\p{Cc}\p{Cf}\p{Cs}]+/gu, ' ').trim()
+export const validFailedCheckNames = (names: unknown, count: number): names is string[] => {
+  if (!Array.isArray(names) || !names.length || names.length > Math.min(count, FAILED_CHECK_NAMES_LIMIT)) return false
+  for (let i = 0; i < names.length; i++) {
+    const name = names[i]
+    if (!Object.hasOwn(names, i) || typeof name !== 'string' || !name || name.length > 2 * FAILED_CHECK_NAME_CHARS ||
+      name !== normalizeCheckName(name) || Array.from(name).length > FAILED_CHECK_NAME_CHARS) return false
+  }
+  return new Set(names).size === names.length
+}
+
 export interface TriggerReview {
   readonly id: number
   readonly head: string
@@ -393,6 +412,8 @@ export interface TriggerFact {
   /** The comment opens with a marker the desk writes on what it posts itself (matched exactly): never a firing. */
   readonly desk?: boolean
   readonly check?: TriggerCheck
+  /** A bounded sample of untrusted names from this head's failed check runs and commit statuses. */
+  readonly failedCheckNames?: readonly string[]
   readonly review?: TriggerReview
   /** A mention fact: whether the comment is on an issue or a pull request's conversation. */
   readonly thread?: 'issue' | 'pull-request'

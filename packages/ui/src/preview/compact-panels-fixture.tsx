@@ -119,3 +119,34 @@ export const CompactPanelFrames = () => (
     </Frame>
   </div>
 )
+
+/**
+ * The Changes inspector over a working tree with something to shape: a
+ * modified file, a new one and a staged one. Staging moves a file between the
+ * views the way the host would, so the frame can be driven; discarding is
+ * recorded and the file leaves, as it would.
+ */
+export const shapeChangesStore = (() => {
+  const shaped = previewStore({ home: '/preview', sessions: new Map([[PREVIEW_SESSION_KEY, { ...session, cwd: '/preview/code/project' }]]) })
+  const tree = [
+    { path: 'src/review.ts', status: 'modified' as const, staged: false },
+    { path: 'notes.md', status: 'untracked' as const, staged: false },
+    { path: 'test/review.test.ts', status: 'modified' as const, staged: true },
+  ]
+  const patch = 'diff --git a/src/review.ts b/src/review.ts\n--- a/src/review.ts\n+++ b/src/review.ts\n@@ -1 +1 @@\n-const ready = false\n+const ready = true\n'
+  const request = (async (method: string, params?: { paths?: readonly string[]; path?: string }) => {
+    if (method === 'git/status') return { root: '/preview/code/project', branch: 'main', ahead: 0, behind: 0, files: tree.map(file => ({ ...file })) }
+    if (method === 'git/diff') return { diff: params?.path === 'notes.md' ? '' : patch }
+    if (method === 'git/stage' || method === 'git/unstage') {
+      for (const file of tree) if (params?.paths?.includes(file.path)) file.staged = method === 'git/stage'
+      return null
+    }
+    if (method === 'git/discard') {
+      for (const path of params?.paths ?? []) tree.splice(tree.findIndex(file => file.path === path && !file.staged), 1)
+      return { restored: [], trashed: [] }
+    }
+    return null
+  }) as unknown as typeof shaped.transport.request
+  shaped.transport.request = request
+  return shaped
+})()
