@@ -741,6 +741,11 @@ export const noteOf = (
   // A pace that will not last is said under the bar, as a time
   // ("Runs out ~2:47 PM, before its 4:43 PM reset") — `standingSentence`.
   if (!view.hero && !balance) {
+    // A named plan is a subscription with windows, even when none was read:
+    // "nothing to run out of" would tell its holder they cannot run out (#2411).
+    if (report.planLabel || report.plan) {
+      return { text: hasSpend ? 'Plan windows not reported yet. What it cost is below.' : 'Plan windows not reported yet.' }
+    }
     return {
       text: hasSpend
         ? 'Pay as you go — nothing to run out of. What it cost is below.'
