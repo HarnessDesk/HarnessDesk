@@ -321,6 +321,14 @@ describe('a limit a failed turn stated (#2317)', () => {
     expect(statedLimitUntil(held({ runtime: 'opencode', turns: [failed('t2', NOW - 60_000, { message: 'x', code: 'network', resetsAt: RESET })] }), opencode, [], NOW)).toBeNull()
   })
 
+  it('is said only of a runtime with one account: a turn records none, so it cannot say which was spent (#2546)', () => {
+    const sessions = held({ runtime: 'opencode', turns: [spent] })
+    expect(statedLimitUntil(sessions, opencode, [], NOW, 1)).toBe(RESET)
+    expect(statedLimitUntil(sessions, opencode, [], NOW, 2)).toBeNull()
+    const two = { accounts: [{ kind: 'cli', label: 'Jane Doe' }, { kind: 'cli', label: 'dev@example.com' }] }
+    expect(statedLimitUntil(sessions, opencode, [], NOW, accountsOnRuntime(two, [], opencode))).toBeNull()
+  })
+
   it('is over once a later turn on the runtime finished, in any conversation', () => {
     expect(statedLimitUntil(held({ runtime: 'opencode', turns: [spent, done('t3', NOW - 30_000)] }), opencode, [], NOW)).toBeNull()
     expect(statedLimitUntil(held({ runtime: 'opencode', turns: [spent] }, { runtime: 'opencode', turns: [done('t9', NOW - 30_000)] }), opencode, [], NOW)).toBeNull()

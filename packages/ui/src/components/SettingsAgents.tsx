@@ -27,6 +27,7 @@ import type {
 
 import {
   accountIdentity,
+  accountPlan,
   agentGroups,
   agentKey,
   accountKey,
@@ -48,13 +49,13 @@ import {
 import { describeLimits, hostLimits, retainedLimits, formatReset } from '../lib/limits'
 import { describeHostReport, formatResetCountdown, pacingNote, usageAskedOf, workingAccount } from '../lib/usage'
 import { accountHasCompletedTurn } from '../lib/account-turn-proof'
-import { isBlocking, READINESS_LABEL, readinessOf, staleReading, statedLimitUntil, worstReadiness, type Readiness } from '../lib/readiness'
+import { accountsOnRuntime, isBlocking, READINESS_LABEL, readinessOf, staleReading, statedLimitUntil, worstReadiness, type Readiness } from '../lib/readiness'
 import { splitHealth, type Unavailable } from '../lib/health'
 import { shortPath } from '../lib/paths'
 import { withCount } from '../lib/with-count'
 import { Prose } from './Prose'
 import { trackedUsage, useFirstNote } from '@harnessdesk/protocol'
-import { bindingLane, describeLane, describeLaneReset, isBlocked, remainingOf } from '../lib/usage'
+import { bindingLane, describeLane, describeLaneReset, isBlocked, planLabel as usagePlanLabel, remainingOf } from '../lib/usage'
 import { usageAccount } from '../lib/usage-alerts'
 import { Card as UsageCard } from './usage/shared'
 import { firstInPool, inPoolOrder, isPaced, movedInPool, WHEN_OUT, WHEN_OUT_LABEL, type WhenOut } from '../lib/account-pool'
@@ -150,7 +151,8 @@ export const agentReadiness = (
   const reading = signedInReadiness(siblings, view, interval)
   // A limit a failed turn stated, on a sibling with no usage reading, holds until its reset (#2317). It ranks
   // as `limit` does in `worstReadiness`: below a broken agent or a sign-in, above everything else.
-  const stated = siblings.some((entry) => statedLimitUntil(view.sessions, entry.id, view.usage, now) !== null)
+  const stated = siblings.some((entry) =>
+    statedLimitUntil(view.sessions, entry.id, view.usage, now, accountsOnRuntime(view.accountsByRuntime[entry.id], view.usage, entry.id)) !== null)
   return stated ? worstReadiness([reading, 'limit']) : reading
 }
 
@@ -234,7 +236,7 @@ export const agentMatches = (
     words.push(entry.presentation.name, entry.presentation.alias, entry.presentation.tagline, entry.name)
     words.push(entry.slot?.gateway?.name, entry.slot?.gateway?.endpoint)
     for (const account of view.accountsByRuntime[entry.id]?.accounts ?? []) {
-      words.push(account.label, account.email, account.planType)
+      words.push(account.label, account.email, account.planType, account.planLabel)
       words.push(accountName(account, view.accountPrefs[accountKey(entry.id, account)]))
     }
   }
@@ -598,7 +600,7 @@ const AgentRow = ({
             {...(identity && identity !== name ? { title: identity } : {})}
           >
             {snapshot.activeRuntime === entry.id && <Text role="meta" ink="muted">Default</Text>}
-            {account.planType && <Text role="meta" ink="muted">{account.planType}</Text>}
+            {accountPlan(account) && <Text role="meta" ink="muted">{accountPlan(account)}</Text>}
             {blocked ? (
               <Text role="meta" tone="warning">{READINESS_LABEL.limit}</Text>
             ) : left !== null ? (
@@ -931,9 +933,9 @@ const AgentAccounts = ({
                       Use it first
                     </Chip>
                   )}
-                  {account.planType && (
+                  {accountPlan(account) && (
                     <Chip tint={tintOf(key, snapshot.accountPrefs)}>
-                      {account.planType}
+                      {accountPlan(account)}
                     </Chip>
                   )}
                   {/* Said, not implied: a bare "48%" reads as spent to half the
@@ -1634,7 +1636,7 @@ const AccountDetail = ({
     }
   }, [destinationActive, store, info.id, account.label])
 
-  const planLabel = account.kind === 'externalKey' ? null : (account.planType ?? limits?.planType ?? null)
+  const planLabel = account.kind === 'externalKey' ? null : (accountPlan(account) ?? limits?.planLabel ?? usagePlanLabel(limits?.planType ?? null))
   const isKey = account.kind === 'apiKey' || account.kind === 'externalKey'
   useEffect(() => { if (!destinationActive) { setConfirmingSignOut(false) } }, [destinationActive])
 

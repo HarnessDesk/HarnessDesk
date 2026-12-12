@@ -357,7 +357,9 @@ export const totalsByFile = (
     if (first === 'add' && kind === 'delete') continue
     // Edited and edited back: nothing changed, which git would not list.
     if (kind === 'update' && net.seen > 0 && net.added === 0 && net.removed === 0 && !moved) continue
-    rows.push({ path, kind, moved, added: net.added, removed: net.removed })
+    // A new file has no lines to take out: an agent that reported an edit to an existing file as an add
+    // (#2379) is drawn as the change it was.
+    rows.push({ path, kind: kind === 'add' && net.removed > 0 ? 'update' : kind, moved, added: net.added, removed: net.removed })
   }
   const plain = ({ moved: _moved, ...row }: Row): FileTotal => row
   const aggregate = turnDiff && turnDiff.trim().length > 0 ? splitByFile(turnDiff).filter((file) => file.path) : []
@@ -377,7 +379,11 @@ export const totalsByFile = (
     const at = aggregate.findIndex((entry) => ends(entry).some((end) => mine.includes(end)))
     if (at < 0) return plain(row)
     covered.add(at)
-    return plain({ ...row, ...countOf(aggregate[at]!.diff) })
+    // The aggregate is git's word on what the file is now, and it outranks the agent's edit kind: a file the
+    // edit called an add that git shows without `new file mode` already existed (#2379).
+    const diff = aggregate[at]!.diff
+    const kind = /^new file mode /m.test(diff) ? 'add' : /^deleted file mode /m.test(diff) ? 'delete' : row.kind === 'add' || row.kind === 'delete' ? 'update' : row.kind
+    return plain({ ...row, kind, ...countOf(diff) })
   })
   aggregate.forEach((file, at) => {
     if (covered.has(at)) return

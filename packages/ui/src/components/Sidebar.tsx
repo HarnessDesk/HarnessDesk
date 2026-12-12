@@ -428,7 +428,7 @@ export const AccountFooter = ({
     const status = snapshot.accountsByRuntime[info.id] ?? null
     const usage = snapshot.usage.filter((report) => report.runtime === info.id)
     const completedTurn = hasCompletedTurn(snapshot.sessions, info.id, accountsOnRuntime(status, usage, info.id))
-    const stated = statedLimitUntil(snapshot.sessions, info.id, usage, now)
+    const stated = statedLimitUntil(snapshot.sessions, info.id, usage, now, accountsOnRuntime(status, usage, info.id))
     const rawState = readinessOf({
       registered: true,
       // Every seat's own health: a dead agent used to sit here looking

@@ -87,6 +87,11 @@ export interface Account {
   /** Subscription tier, where the runtime has the concept. */
   readonly planType?: string | null
   /**
+   * Adapter-authored name for `planType` ("Business Pro Lite" for
+   * `self_serve_business_prolite`). `planType` stays the source's raw id.
+   */
+  readonly planLabel?: string | null
+  /**
    * The runtime saw that it is signed in but cannot say as whom — an ACP
    * agent whose session opened, with no status command to name the person.
    * `label` is then a state ("Signed in") rather than an identity, and a

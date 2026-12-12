@@ -36,9 +36,12 @@ const ISO = String.raw`\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z
 const ABSOLUTE_ISO = new RegExp(String.raw`${LEAD}\s+(?:at|on|after)\s+(${ISO})`, 'i')
 const CLOCK = new RegExp(String.raw`${LEAD}\s+(?:at|after)\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)?(?![\d:])`, 'i')
 /** `"retryAfterMs": 6840000`, the shape a provider error's JSON names it in milliseconds. */
-const FIELD_MS = /["']?retry_?after_?ms["']?\s*[:=]\s*["']?(\d+(?:\.\d+)?)/i
-/** `retry-after: 3600`, `"retry_after": 3600` — seconds, as the HTTP header counts them. */
-const FIELD_SECONDS = /["']?retry[-_]?after["']?\s*[:=]\s*["']?(\d+(?:\.\d+)?)(?![\d.])/i
+const FIELD_MS = /["']?retry_?after_?ms["']?\s*[:=]\s*["']?(\d+(?:\.\d+)?)(?=["'\s,;)}\]]|$)/i
+/**
+ * `retry-after: 3600`, `"retry_after": 3600` — seconds, as the HTTP header counts them.
+ * The number must end the value (a quote, whitespace, comma, semicolon, closing bracket or the end): a date there (`"2026-11-23T12:00:00Z"`) is not 2026 seconds (#2546).
+ */
+const FIELD_SECONDS = /["']?retry[-_]?after["']?\s*[:=]\s*["']?(\d+(?:\.\d+)?)(?=["'\s,;)}\]]|$)/i
 /** `"resetsAt": 1764000000`, `"reset_at": "2026-11-21T16:19:00Z"`. */
 const FIELD_AT = /["']?resets?_?at["']?\s*[:=]\s*["']?([^"',}\s]+)/i
 
@@ -68,7 +71,8 @@ const clockOffset = (tail: string): number | null | undefined => {
   const zone = /^\s*(?:\(\s*)?([a-z+-][a-z0-9_+/:\-]*)/i.exec(tail)?.[1]
   if (!zone || /^(?:today|tomorrow|local|and|on|in|then|please)$/i.test(zone)) return null
   if (/^(?:UTC|GMT)$/i.test(zone)) return 0
-  const offset = /^(?:UTC|GMT)?([+-])(\d{2})(?::?(\d{2}))?$/i.exec(zone)
+  // One or two hour digits: `UTC-5` and `GMT+05:30` both name an offset (#2545).
+  const offset = /^(?:UTC|GMT)?([+-])(\d{1,2})(?::?(\d{2}))?$/i.exec(zone)
   if (!offset) return undefined
   const hours = Number(offset[2]), minutes = Number(offset[3] ?? 0)
   if (hours > 23 || minutes > 59) return undefined

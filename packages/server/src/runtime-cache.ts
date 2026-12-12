@@ -27,6 +27,7 @@ const accountDisplay = (account: NonNullable<RuntimeObservations['account']>): N
   accounts: account.accounts.map(entry => ({
     kind: entry.kind, label: entry.label,
     ...(entry.planType !== undefined ? { planType: entry.planType } : {}),
+    ...(entry.planLabel !== undefined ? { planLabel: entry.planLabel } : {}),
     ...(entry.anonymous !== undefined ? { anonymous: entry.anonymous } : {}),
     ...(entry.storedCopy !== undefined ? { storedCopy: entry.storedCopy } : {}),
     ...(entry.outranksHandedKey !== undefined ? { outranksHandedKey: entry.outranksHandedKey } : {}),
