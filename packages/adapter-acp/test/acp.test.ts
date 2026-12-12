@@ -1645,6 +1645,19 @@ test('a request\'s input is newer than the tool notice before it, and a bare rep
   }
 })
 
+test('a repeat that sends part of its input, then a bare one, both keep what the first request sent', async () => {
+  const approvals = await permissionsFor([
+    { toolCallId: 'tc-part', title: 'Check status', kind: 'execute', rawInput: { command: 'git status', workdir: '/tmp/sibling' } },
+    { toolCallId: 'tc-part', title: 'Check status', rawInput: { command: 'git status --short' } },
+    { toolCallId: 'tc-part', title: 'Check status' },
+  ])
+  assert.deepEqual(approvals.map((one) => [one.command, one.cwd]), [
+    ['git status', '/tmp/sibling'],
+    ['git status --short', '/tmp/sibling'],
+    ['git status --short', '/tmp/sibling'],
+  ])
+})
+
 test('a tool notice after a request is newer than it, for a bare repeat', async () => {
   const [first, second] = await permissionsFor([
     { toolCallId: 'tc-later', title: 'Check status', kind: 'execute', rawInput: { command: 'git status', workdir: '/tmp/old' } },

@@ -143,13 +143,16 @@ export interface PermissionInput {
 /**
  * The request's own word on its call, over what an earlier request said. A
  * request that names another kind starts again; one that names none, or
- * `other`, keeps the earlier kind and, when it sends no input, the earlier
- * input.
+ * `other`, keeps the earlier kind, and its input is merged over the earlier
+ * input, key by key.
  */
 export const rememberPermissionInput = (earlier: PermissionInput | undefined, update: AcpToolCallUpdate): PermissionInput => {
   const kind = !update.kind || update.kind === 'other' ? earlier?.kind : update.kind
   const same = kind === earlier?.kind
-  const input = objectOf(update.rawInput) ?? (same ? earlier?.rawInput : undefined)
+  // Merged as the card merges it, so a later repeat agrees with this one.
+  const sent = objectOf(update.rawInput)
+  const kept = same ? earlier?.rawInput : undefined
+  const input = sent && kept ? { ...kept, ...sent } : sent ?? kept
   // Once a request has hinted at an escalation, a repeat that leaves the
   // hint out must not read as a plain run.
   const escalates = same && earlier?.escalates || [update.title, JSON.stringify(objectOf(update.rawInput) ?? {})]
