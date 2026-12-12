@@ -125,7 +125,7 @@ export const McpSheet = ({ entry, columns, hosts, cwd, home, onFlow, onChanged, 
             </Text>}
             {declined.map(one => <Text as="p" role="meta" tone="warning" key={one.runtime} className="m-0">{labelOf(one.runtime)} — {one.reason}</Text>)}
             {stillStale.length > 0 && <Text as="p" role="meta" tone="warning" className="m-0">{stillStale.length === 1 ? `${labelOf(stillStale[0]!.runtime)} re-read and still does not list it — the definition may be one it will not accept.` : `${stillStale.length} of them re-read and still do not list it — the definition may be one they will not accept.`}</Text>}
-            <Text as="p" role="meta" className="m-0">A conversation reads its MCP servers when it starts: one already open needs a new conversation to pick up a server added or changed since.</Text>
+            <Text role="meta">A conversation reads its MCP servers when it starts: one already open needs a new conversation to pick up a server added or changed since.</Text>
             {entry.reach.some(reach => reach.basis === 'scanned') && <Text as="p" role="meta" className="m-0">{entry.reach.every(reach => reach.basis === 'scanned') ? 'Read from disk against this build’s table of where each runtime looks — the runtimes themselves were not asked.' : 'Some rows are what the runtime itself reported; the rest are read from disk.'}</Text>}
           </section>
           {groupedWhy.size > 0 && <section className="flex flex-col gap-1.5"><Text as="h3" role="muted" className="m-0">Why</Text><div role="list" className="flex flex-col gap-1">{[...groupedWhy].map(([note, names]) => <Text as="p" role="meta" key={note} className="m-0"><Text role="meta" ink="primary">{names.join(', ')}</Text> — {note}</Text>)}</div></section>}
