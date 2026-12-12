@@ -96,10 +96,12 @@ const clip = (text: string, limit: number): string =>
 
 export { editOf } from '@harnessdesk/protocol'
 
-/** Files by path, the last change to each winning. */
+/** Files by path, the last change to each winning. A change the person declined, or one that failed, never happened. */
 export const changedFiles = (items: readonly AgentItem[]): FileChange[] => {
   const byPath = new Map<string, FileChange>()
   for (const item of items) {
+    const status = (item as { readonly status?: string }).status
+    if (status === 'declined' || status === 'failed') continue
     if (item.type === 'fileChange') {
       for (const change of item.changes) byPath.set(change.path, change)
       continue

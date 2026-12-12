@@ -47,6 +47,18 @@ const session = (overrides: Partial<Session> = {}): Session =>
 const source = { agentName: 'Claude Code', session: session() }
 
 describe('buildHandoff', () => {
+  it('leaves out a file change the person declined or that failed: it never happened', () => {
+    // Blind test, 2026-12-12: a write the person refused was handed to the next agent as "add (+1 −0)".
+    const base = session()
+    const turn = base.turns[0]!
+    const declined = { id: 'f2', type: 'fileChange', status: 'declined', changes: [{ path: 'declined.txt', kind: { type: 'add' }, diff: '+no' }] }
+    const failed = { id: 'f3', type: 'fileChange', status: 'failed', changes: [{ path: 'failed.txt', kind: { type: 'add' }, diff: '+no' }] }
+    const packet = buildHandoff({ ...source, session: { ...base, turns: [{ ...turn, items: [...turn.items, declined, failed] }] } as unknown as Session }, 'summary')!
+    expect(packet).toContain('- `index.html` — add (+2 −0)')
+    expect(packet).not.toContain('declined.txt')
+    expect(packet).not.toContain('failed.txt')
+  })
+
   it('carries the goal, the state, the files, the open plan and the commit in a summary', () => {
     const packet = buildHandoff(source, 'summary')!
     expect(packet).toContain('<context source="Handed off from Claude Code — “Build the pong game”" data-hd-envelope="harnessdesk-v1">')
