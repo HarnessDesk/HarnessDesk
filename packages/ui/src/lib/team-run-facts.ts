@@ -5,8 +5,9 @@ import { sanitizeText } from './sanitize'
 /**
  * How many engine rounds one write-and-review round takes in this run's Flow:
  * the shortest way its rules lead from the step that writes (the seed's) back
- * to it — 2 for a write and a review, 3 with a check between them. Null when no
- * rule leads back, so the Flow has no review loop to count in.
+ * to it — 1 for a writer that routes to itself, 2 for a write and a review, 3
+ * with a check between them. Null when no rule leads back, so the Flow has no
+ * review loop to count in.
  */
 const loopLength = (execution: FlowExecution): number | null => {
   if (execution.document.format !== 'agents') return null
@@ -15,7 +16,8 @@ const loopLength = (execution: FlowExecution): number | null => {
   let reached = new Set([writer])
   for (let steps = 1; steps <= flow.roles.length; steps++) {
     const next = new Set(flow.rules.filter(rule => reached.has(rule.on)).map(rule => rule.then.role))
-    if (steps > 1 && next.has(writer)) return steps
+    // A writer whose own rule routes back to it is a one-step loop (#2534).
+    if (next.has(writer)) return steps
     reached = next
   }
   return null

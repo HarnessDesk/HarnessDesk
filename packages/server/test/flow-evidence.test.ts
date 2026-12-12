@@ -288,10 +288,10 @@ test('a review gap compares agent reviews, ignoring restored facts and person an
   const person = view({ kind: 'review', card: 7, at: 'old', verdict: 'approve', by: PERSON_REVIEWER_ID })
   assert.equal(reviewGap(subject, [person.record], []), null, 'a person answer is not an approving agent review')
   assert.deepEqual(reviewGap(subject, [approved.record], []), { approved: 'old' })
-  assert.equal(reviewGap(subject, [approved.record], [current]), null, 'an agent has read the current head')
-  assert.deepEqual(reviewGap(subject, [approved.record], [{ ...current, record: { ...current.record, restored: { at: 1 } } }]), { approved: 'old' })
+  assert.equal(reviewGap(subject, [approved.record], [approved, current]), null, 'an agent has read the current head')
+  assert.deepEqual(reviewGap(subject, [approved.record], [approved, { ...current, record: { ...current.record, restored: { at: 1 } } }]), { approved: 'old' })
   const personCurrent = view({ kind: 'review', card: 7, at: A.at, by: PERSON_REVIEWER_ID })
-  assert.deepEqual(reviewGap(subject, [approved.record], [personCurrent]), { approved: 'old' }, 'a person answer does not replace an agent review')
+  assert.deepEqual(reviewGap(subject, [approved.record], [approved, personCurrent]), { approved: 'old' }, 'a person answer does not replace an agent review')
   assert.equal(reviewGap(subject, [current.record], []), null, 'the approved revision is still current')
 })
 
@@ -301,9 +301,21 @@ test('a historical review of the current head cannot close a later approval gap'
   const approved = view({ kind: 'review', card: 5, round: 4, at: 'approved', verdict: 'approve' })
   assert.deepEqual(reviewGap(subject, [approved.record], [historical, approved]), { approved: 'approved' })
   const sameTime = { ...historical, record: { ...historical.record, observedAt: approved.record.observedAt } }
-  assert.deepEqual(reviewGap(subject, [approved.record], [sameTime]), { approved: 'approved' })
+  assert.deepEqual(reviewGap(subject, [approved.record], [sameTime, approved]), { approved: 'approved' })
   const later = view({ kind: 'review', card: 7, round: 6, at: A.at, verdict: 'approve' })
   assert.equal(reviewGap(subject, [approved.record], [historical, approved, later]), null)
+})
+
+test('a review gap reads "since" from append order, not the host clock (#2547)', () => {
+  const subject = { ...A, checkout: { cwd: '/repo', branch: 'work' } }
+  const approved = view({ kind: 'review', card: 5, round: 4, at: 'approved', verdict: 'approve' })
+  const later = view({ kind: 'review', card: 7, round: 6, at: A.at, verdict: 'approve' })
+  // The clock moved backward: appended after the approval, stamped before it.
+  const backward = { ...later, record: { ...later.record, observedAt: approved.record.observedAt - 10 } }
+  assert.equal(reviewGap(subject, [approved.record], [approved, backward]), null)
+  // Appended before the approval, stamped after it: still history.
+  const earlier = { ...later, record: { ...later.record, observedAt: approved.record.observedAt + 10 } }
+  assert.deepEqual(reviewGap(subject, [approved.record], [earlier, approved]), { approved: 'approved' })
 })
 
 // ------------------------------------------------------------- findings (phase 7)

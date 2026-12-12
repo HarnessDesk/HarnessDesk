@@ -907,7 +907,9 @@ const TeamSeatControls = ({ flowRole, label, root, seat, automaticSeat, automati
   // A Seat that names no model runs whatever the agent's own configuration
   // starts with, which can differ from the catalogue's default (#2323).
   const [start, setStart] = useState<{ key: string; model: string | null; note: string | null } | null>(null)
-  const startKey = runtime ? JSON.stringify([runtime, root ?? null]) : null
+  // A Seat that names its model never shows the start model, so it is not read:
+  // the read can wake an idle runtime and leave a probe conversation behind (#2524).
+  const startKey = runtime && !effectiveSeat?.model ? JSON.stringify([runtime, root ?? null]) : null
   useEffect(() => {
     let live = true
     if (runtime && startKey) void store.startModelFor(runtimeId(runtime), root).then(
