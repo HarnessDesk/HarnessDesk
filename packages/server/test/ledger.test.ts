@@ -8,7 +8,7 @@ import { tempDir } from './scratch.js'
 
 import { Ledger } from '../src/ledger/index.js'
 import { Pricing } from '../src/ledger/pricing.js'
-import { readLines, scanClaudeTranscript, scanCodexRollout } from '../src/ledger/scan.js'
+import { listTargets, readLines, scanClaudeTranscript, scanCodexRollout } from '../src/ledger/scan.js'
 import { LedgerStore } from '../src/ledger/store.js'
 
 /**
@@ -1554,4 +1554,38 @@ test('a configured runtime with no scanned dates keeps every rowless day unknown
   try {
     assert.deepEqual(alone.query({ days: 7, groupBy: 'runtime' }).coverage.scannedDays, [yesterday, today])
   } finally { alone.close() }
+})
+
+test('a remote source counts toward the overall scanned days only once it has synced (#1580)', async () => {
+  const dir = scratch()
+  const claude = join(dir, 'claude-projects')
+  mkdirSync(claude)
+  writeFileSync(join(claude, 'session.jsonl'), claudeLineAt('msg_1', NOON - DAY_MS))
+  const dayOf = (back: number) => { const at = new Date(NOON - back * DAY_MS); return new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime() }
+  let signedIn = false
+  const ledger = new Ledger({
+    stateDir: dir, databasePath: join(dir, 'usage.sqlite'), now: () => NOON,
+    corpora: [{ runtime: 'claude-code', kind: 'claude', root: claude }],
+    remoteSources: [{ runtime: 'cursor', syncEveryScan: true, resolveFile: async () => signedIn ? 'remote:cursor' : null, sync: async () => ({ rows: [] }) }],
+    pricing: new Pricing({ cachePath: join(dir, 'cache.json'), overlayPath: join(dir, 'missing.json'), fetchCatalogue: async () => ({}) }),
+  })
+  try {
+    await ledger.scan()
+    assert.deepEqual(ledger.query({ days: 7, groupBy: 'runtime' }).coverage.scannedDays, [], 'a signed-out remote source has not answered for any day')
+    signedIn = true
+    await ledger.scan()
+    assert.ok(new Set(ledger.query({ days: 7, groupBy: 'runtime' }).coverage.scannedDays).has(dayOf(3)))
+  } finally { ledger.close() }
+})
+
+test('a corpus walk cut short at its file limit says so (#1580)', async () => {
+  const dir = scratch()
+  for (const name of ['a.jsonl', 'b.jsonl', 'c.jsonl']) writeFileSync(join(dir, name), '')
+  const cut: string[] = []
+  const corpus = { runtime: 'claude-code', kind: 'claude' as const, root: dir }
+  await listTargets([corpus], { limit: 2, truncated: one => cut.push(one.runtime) })
+  assert.deepEqual(cut, ['claude-code'])
+  cut.length = 0
+  await listTargets([corpus], { limit: 10, truncated: one => cut.push(one.runtime) })
+  assert.deepEqual(cut, [])
 })

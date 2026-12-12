@@ -617,6 +617,9 @@ export class Ledger {
    * of — is left exactly as it was; nothing here ever publishes a partial
    * window as if it were complete.
    */
+  /** Days each remote source answered for in this scan's sync, recorded as scanned with the local corpora. */
+  #remoteCovered = new Map<string, Set<number>>()
+
   async #syncRemote(): Promise<void> {
     for (const source of this.#options.remoteSources ?? []) {
       let file: string | null
@@ -653,6 +656,10 @@ export class Ledger {
           continue
         }
         this.#store.replaceWindow(file, from, to, result.rows)
+        // The source answered for the whole window: each of its days is scanned for this runtime (#1580).
+        const covered = this.#remoteCovered.get(source.runtime) ?? new Set<number>()
+        for (let day = from; day < to; day = stepDay(day, 1)) covered.add(day)
+        this.#remoteCovered.set(source.runtime, covered)
         this.#store.setMeta(dayKey, String(to))
         this.#store.setMeta(syncedKey, String(now))
       } catch (error) {
@@ -685,11 +692,21 @@ export class Ledger {
         this.#log('the scanned days could not be recorded; rowless days stay unknown', { runtime, error })
       }
     }
+    // A remote source that synced answered for its whole window; one that did not (signed out, failed) records nothing.
+    for (const [runtime, covered] of this.#remoteCovered) {
+      if (incomplete.has(runtime)) continue
+      try {
+        this.#store.markScanned(runtime, [...covered])
+      } catch (error) {
+        this.#log('the scanned days could not be recorded; rowless days stay unknown', { runtime, error })
+      }
+    }
+    this.#remoteCovered = new Map()
   }
 
   /**
    * The rowless dates in a window that every runtime in scope scanned: every
-   * configured runtime, and any other with rows in the window or a scanned
+   * configured runtime, local or remote, and any other with rows in the window or a scanned
    * date of its own, all of which must vouch for the day — so a runtime this
    * desk could not read never drops out of the question. A runtime that has rows that day speaks
    * for itself; one with none must have scanned it.
@@ -701,7 +718,10 @@ export class Ledger {
     } catch {
       return []
     }
-    const scope = new Set<string>([...calendar.keys(), ...this.#options.corpora.map(corpus => corpus.runtime)])
+    // Remote sources (a signed-in account's usage API) never record scanned dates, so a configured one keeps
+    // every rowless day unknown unless its own rows speak for that day.
+    const scope = new Set<string>([...calendar.keys(), ...this.#options.corpora.map(corpus => corpus.runtime),
+      ...(this.#options.remoteSources ?? []).map(source => String(source.runtime))])
     for (const runtimes of rows.values()) for (const one of runtimes) scope.add(one)
     if (runtime !== undefined) { scope.clear(); scope.add(runtime) }
     const candidates = new Set<number>()
@@ -736,6 +756,7 @@ export class Ledger {
     // a read in progress.
     this.#report({ ...IDLE, running: true, startedAt })
     this.#readThrough = null
+    this.#remoteCovered = new Map()
     let remoteSettled = false
     const remoteSync = this.#syncRemote().finally(() => { remoteSettled = true })
     let targets: ScanTarget[] = []
@@ -745,6 +766,8 @@ export class Ledger {
     try {
       for (const corpus of this.#options.corpora) {
         targets.push(...await listTargets([corpus], {
+          // A walk cut short at its file limit read only part of the history: no day of it is said to be scanned.
+          truncated: () => incomplete.add(corpus.runtime),
           unreadable: (_folder, error) => {
             incomplete.add(corpus.runtime)
             discoveryFailures += 1
