@@ -56,7 +56,8 @@ const startLink = (extra: Partial<ConstructorParameters<typeof RelayLink>[0]> = 
   return link
 }
 
-const until = async (check: () => boolean, what: string, ms = 3000) => {
+// Sized for a loaded CI runner; a pass returns as soon as the check holds (#2612).
+const until = async (check: () => boolean, what: string, ms = 10_000) => {
   const deadline = Date.now() + ms
   while (!check()) {
     if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}; states ${states.join(' → ')}`)

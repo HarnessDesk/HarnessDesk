@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -171,7 +171,12 @@ test('a sandbox Codex never says it took is refused, and so is one it puts anywh
   assert.deepEqual(session.startLike().sandbox, { type: 'readOnly', networkAccess: true })
 })
 
-const emptyHome = () => mkdtempSync(join(tmpdir(), 'codex-home-'))
+// A fresh Codex home under the temp folder, removed when the test ends (#2593).
+const emptyHome = (t: TestContext) => {
+  const dir = mkdtempSync(join(tmpdir(), 'codex-home-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  return dir
+}
 
 const modelOf = (session: AgentSession) => session.options().find((option) => option.id === 'model')?.currentValue
 
@@ -180,7 +185,7 @@ test('a conversation runs the model the draft showed when config.toml names one 
   // shows the catalogue's default, so a thread started without a model — a
   // bare Team seat — must be told that model, or Codex runs the configured
   // one and refuses it.
-  const { runtime } = await codex(t, { FAKE_CODEX_CONFIGURED_MODEL: 'gpt-6.2-sol' }, undefined, emptyHome())
+  const { runtime } = await codex(t, { FAKE_CODEX_CONFIGURED_MODEL: 'gpt-6.2-sol' }, undefined, emptyHome(t))
   const draft = await runtime.defaultSessionOptions('/w')
   const shown = draft.find((option) => option.id === 'model')?.currentValue
   assert.equal(shown, 'gpt-5.5')
@@ -210,13 +215,13 @@ test('a routed start does not get the catalogue default injected', async (t) => 
 })
 
 test('a base URL in the launch environment leaves the model to Codex', async (t) => {
-  const { runtime } = await codex(t, { FAKE_CODEX_CONFIGURED_MODEL: 'gpt-6.2-sol', OPENAI_BASE_URL: 'https://proxy.example.com/v1' }, undefined, emptyHome())
+  const { runtime } = await codex(t, { FAKE_CODEX_CONFIGURED_MODEL: 'gpt-6.2-sol', OPENAI_BASE_URL: 'https://proxy.example.com/v1' }, undefined, emptyHome(t))
   const session = await runtime.createSession({ cwd: '/w' })
   assert.equal(modelOf(session), 'gpt-6.2-sol')
 })
 
 test('a base URL in config.toml leaves the model to Codex', async (t) => {
-  const home = emptyHome()
+  const home = emptyHome(t)
   writeFileSync(join(home, 'config.toml'), 'openai_base_url = "https://proxy.example.com/v1"\n')
   const { runtime } = await codex(t, { FAKE_CODEX_CONFIGURED_MODEL: 'gpt-6.2-sol' }, undefined, home)
   const session = await runtime.createSession({ cwd: '/w' })
@@ -224,7 +229,7 @@ test('a base URL in config.toml leaves the model to Codex', async (t) => {
 })
 
 test('a model that came from a profile is held to the same check as the configured one', async (t) => {
-  const home = emptyHome()
+  const home = emptyHome(t)
   writeFileSync(join(home, 'sol.config.toml'), 'model = "gpt-6.2-sol"\n')
   const { runtime } = await codex(t, {}, undefined, home)
   const shown = (await runtime.defaultSessionOptions('/w', { codexProfile: 'sol' })).find((option) => option.id === 'model')?.currentValue
@@ -234,7 +239,7 @@ test('a model that came from a profile is held to the same check as the configur
 })
 
 test('an explicit model is never replaced, even beside a profile', async (t) => {
-  const home = emptyHome()
+  const home = emptyHome(t)
   writeFileSync(join(home, 'sol.config.toml'), 'model = "gpt-6.2-sol"\n')
   const { runtime } = await codex(t, {}, undefined, home)
   const session = await runtime.createSession({ cwd: '/w', model: 'gpt-6.3-sol', options: { codexProfile: 'sol' } })
@@ -242,7 +247,7 @@ test('an explicit model is never replaced, even beside a profile', async (t) => 
 })
 
 test('an ordinary model pick beside a profile is kept', async (t) => {
-  const home = emptyHome()
+  const home = emptyHome(t)
   writeFileSync(join(home, 'sol.config.toml'), 'model = "gpt-6.2-sol"\n')
   const { runtime } = await codex(t, {}, undefined, home)
   const session = await runtime.createSession({ cwd: '/w', options: { codexProfile: 'sol', model: 'gpt-6.3-sol' } })
