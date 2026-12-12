@@ -492,6 +492,10 @@ export class CodexTasks implements RuntimeTasks {
       entry.alive = true
       entry.unpolled = false
       entry.endedAt = undefined
+      // Alive with no turn running on its thread: the turn it was counted into
+      // is over even if its end never arrived (a reconnect, a crash), so it is
+      // a background task now rather than hidden for good.
+      if (entry.inTurn && !this.#turns.has(thread)) entry.inTurn = false
       entry.cwd ??= terminal.cwd
       entry.osPid = terminal.osPid
       entry.cpuPercent = terminal.cpuPercent

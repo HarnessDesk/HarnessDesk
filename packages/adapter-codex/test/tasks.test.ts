@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import type { AgentEvent, BackgroundTask } from '@harnessdesk/protocol'
 
 import { CodexRuntime } from '../src/index.js'
-import { taskLabel } from '../src/tasks.js'
+import { CodexTasks, taskLabel } from '../src/tasks.js'
 
 /**
  * Codex's background terminals as background tasks.
@@ -128,8 +128,7 @@ test('a command that ends inside its own turn is not a background task, even whe
   await ask(session, 'bg tail -f server.log')
   const tasks = await settle(() => runtime.tasks.list(session.id), (list) => list.length >= 1, 'the shell session')
   assert.deepEqual(tasks.map((task) => [task.label, task.state]), [['tail -f server.log', 'running']])
-  // A later poll has nothing to bring back: the failed command is gone, not waiting.
-  await new Promise((resolve) => setTimeout(resolve, 100))
+  // A later poll has nothing to bring back: the failed command is gone, not waiting. `list` runs that poll itself.
   assert.deepEqual((await runtime.tasks.list(session.id)).map((task) => task.label), ['tail -f server.log'])
 })
 
@@ -181,6 +180,31 @@ test('a session whose start was never seen and that then fails is listed as fail
   await ask(session, 'crashbg 1001')
   const [failed] = await settle(() => runtime.tasks.list(session.id), (list) => list.length === 1 && list[0]?.state !== 'running', 'the failure')
   assert.deepEqual([failed?.label, failed?.state, failed?.exitCode], ['./worker --queue jobs', 'failed', 2])
+})
+
+// A session counted into a turn whose end never arrived (a reconnect, a crash) is not hidden for good: a poll that
+// finds it alive with no turn running on its thread lists it.
+test('a live session counted into a turn that never ended is listed once a poll finds it with no turn running', async () => {
+  const alive = new Set<string>()
+  const server = { request: async (method: string) => method === 'thread/backgroundTerminals/list'
+    ? { data: [...alive].map((processId) => ({ processId, command: 'tail -f server.log', cwd: '/w', osPid: 1, cpuPercent: 0, rssKb: 1 })), nextCursor: null }
+    : { terminated: false } } as unknown as ConstructorParameters<typeof CodexTasks>[0]
+  const tasks = new CodexTasks(server, () => {})
+  const item = (processId: string) => ({ type: 'commandExecution', id: `call-${processId}`, source: 'unifiedExecStartup', processId, command: 'tail -f server.log',
+    cwd: '/w', status: 'inProgress', aggregatedOutput: null, exitCode: null, durationMs: null }) as never
+  const thread = 'thread-1' as never
+  try {
+    // Inside a turn the desk saw start, a running session stays the turn's own.
+    tasks.noteTurnStarted('thread-1', 'turn-1')
+    alive.add('p1')
+    tasks.noteItem('thread-1', item('p1'), false, 'turn-1')
+    assert.deepEqual((await tasks.list(thread)).map((task) => task.id), [])
+    // The turn's end is lost with the connection: once nothing is running on the thread, the poll lists it.
+    tasks.forget('thread-1')
+    alive.clear(); alive.add('p2')
+    tasks.noteItem('thread-1', item('p2'), false)
+    assert.deepEqual((await tasks.list(thread)).map((task) => [task.id, task.state]), [['p2', 'running']])
+  } finally { tasks.dispose() }
 })
 
 test('stopping terminates it; stopping it again says no rather than throwing', async (t) => {
