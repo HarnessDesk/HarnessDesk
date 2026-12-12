@@ -231,7 +231,7 @@ const underway = (status: GitStatus, root: string): Conflicted | null => {
     conflicts,
     branch: status.branch ?? null,
     merge: doing === 'merge',
-    stopped: doing === 'merge' && status.mergeHead ? { branch: status.branch ?? null, mergeHead: status.mergeHead } : null,
+    stopped: doing === 'merge' && status.mergeHead ? { branch: status.branch ?? null, mergeHead: status.mergeHead, ...(status.mergeAttempt ? { attempt: status.mergeAttempt } : {}) } : null,
     found: true,
   }
 }

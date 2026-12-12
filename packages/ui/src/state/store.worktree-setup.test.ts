@@ -80,3 +80,30 @@ it('runs setup for an alias at the captured package and leaves its original work
   expect(request).toHaveBeenCalledWith('worktree/create', { root: workspace.realPath, name: 'dev',
     expectedFolder: { path: workspace.realPath, identity: workspace.folderIdentity } })
 })
+
+it('a Run setup click on another draft starts its own setup while the first is still being created (#2560)', async () => {
+  const store = new AppStore('ws://localhost:0/'), runtime = runtimeId('alpha')
+  const pending: ((value: unknown) => void)[] = []
+  const request = vi.spyOn(store.transport, 'request').mockImplementation((async (method: string, params: { name?: string }) => {
+    if (method === 'workspace/open') return { path: '/project', name: 'project', lastOpenedAt: 1 }
+    if (method === 'runtime/sessionDefaults' || method === 'worktree/list' || method === 'workspace/recent') return []
+    if (method === 'worktree/create') return new Promise(resolve => { pending.push(() => resolve({ path: `/project/${params.name}`, branch: `harnessdesk/${params.name}`, isMain: false })) })
+    if (method === 'terminal/open') return { terminalId: 'setup-pty', runtime }
+    return null
+  }) as never)
+  await store.selectRuntime(runtime); await store.openWorkspace('/project'); store.setWindowSize(1280, 800)
+  await store.armWorktree('/project', 'first')
+  const first = store.runWorktreeSetup('pnpm install')
+  // The same draft clicked again is the same setup, not a second checkout.
+  expect(store.runWorktreeSetup('pnpm install')).toBe(first)
+  store.startDraftIn({ kind: 'worktree', root: '/project', name: 'newer' })
+  const second = store.runWorktreeSetup('pnpm install')
+  expect(second).not.toBe(first)
+  const creates = () => request.mock.calls.filter(([method]) => method === 'worktree/create').map(([, params]) => (params as { name: string }).name)
+  expect(creates()).toEqual(['first', 'newer'])
+  for (const finish of pending) finish(undefined)
+  expect(await first).toBe(false)
+  expect(await second).toBe(true)
+  expect(request).toHaveBeenCalledWith('terminal/open', expect.objectContaining({ cwd: '/project/newer', command: 'pnpm install' }))
+  expect(store.getSnapshot().draftPlace).toMatchObject({ kind: 'existing', path: '/project/newer' })
+})

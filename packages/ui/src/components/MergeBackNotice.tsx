@@ -3,6 +3,7 @@ import { isBusy, type SessionKey, type WorktreeMergeBack, type WorktreeMergeStat
 
 import { ActionError, ComposerNotice, DecisionNotice } from '../design'
 import { commitPrompt, mergeBackMark, mergeBackView, resolvePrompt, type MergeBackChoiceId, type MergeBackView } from '../lib/merge-back'
+import { useTreeRefresh } from '../lib/tree-refresh'
 import { useSnapshot, useStore } from '../state/context'
 import { MergeIcon } from './Icons'
 import { RemoveWorktree } from './RemoveWorktree'
@@ -25,6 +26,13 @@ type Merged = Extract<WorktreeMergeBack, { kind: 'merged' }>
  * in the main checkout: the host tries the merge first and, when it would
  * conflict, merges the other way, into this worktree, where the agent can
  * write and an abort risks nothing of the person's.
+ *
+ * While it is showing, it also follows the worktree the way the Changes
+ * view does (`useTreeRefresh`): when the window comes back, and every few
+ * seconds while it is in front. A merge concluded or aborted by hand — from
+ * Changes after **Review first** or **Resolve myself**, in a terminal — has
+ * no turn end to re-read on, and the notice must not go on offering steps for
+ * a merge that is over (#2557).
  *
  * It fills in `DecisionNotice` and adds nothing of its own to draw.
  */
@@ -56,11 +64,42 @@ export const MergeBackNotice = ({ sessionKey: key }: { sessionKey: SessionKey })
     }
   }, [])
 
+  /** What the worktree says now, unless a later read has been asked for since. */
+  const reread = useCallback(async (at: string): Promise<void> => {
+    const read = ++reads.current
+    const next = await store.mergeState(at)
+    if (read === reads.current) setState(next)
+  }, [store])
+
   const merge = useCallback(async (at: string, base: string): Promise<void> => {
     const outcome = await store.mergeWorktreeBack(at, base)
     if (outcome.kind === 'merged') setMerged(outcome)
-    setState(await store.mergeState(at))
-  }, [store])
+    await reread(at)
+  }, [store, reread])
+
+  // A read on its own, the turn not in it: what the person did by hand.
+  const following = !!path && !busy && !working && state !== null && !dismissed && mergeBackView(state, merged) !== null
+  const { tick } = useTreeRefresh(following)
+  useEffect(() => {
+    if (tick === 0 || !path || busy) return
+    const read = ++reads.current
+    let current = true
+    void store.mergeState(path).then(
+      (next) => {
+        if (!current || read !== reads.current) return
+        setState(next)
+        if (next.ahead > 0 || next.uncommitted.length > 0 || next.merging) setMerged(null)
+        setDismissed(store.mergeBackDismissed(key, mergeBackMark(next)))
+      },
+      // A failed look keeps what was shown; the next one tries again.
+      () => {},
+    )
+    return () => {
+      current = false
+    }
+    // Only a tick asks; the effect below reads when the path or a turn changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tick])
 
   // Read when the conversation opens and each time a turn ends — never while
   // the agent is still writing, when the answer would be out of date at once.
@@ -126,15 +165,16 @@ export const MergeBackNotice = ({ sessionKey: key }: { sessionKey: SessionKey })
         void act(async () => {
           // Into the branch this notice read, so a worktree switched since is refused.
           await store.transport.request('git/merge', { root: path, ref: base, expectedBranch: branch })
-          setState(await store.mergeState(path))
+          await reread(path)
         })
         return
       case 'abort':
         void act(async () => {
-          // The merge this notice read, never a newer one started since.
+          // The merge this notice read, never a newer one started since —
+          // not even the same commit merged into the same branch again (#2558).
           if (!state.mergeHead) throw new Error('No merge is underway here, so there is nothing to abort.')
-          await store.abortMerge(path, { mergeHead: state.mergeHead, branch })
-          setState(await store.mergeState(path))
+          await store.abortMerge(path, { mergeHead: state.mergeHead, branch, ...(state.mergeAttempt ? { attempt: state.mergeAttempt } : {}) })
+          await reread(path)
         })
         return
       case 'push':

@@ -379,6 +379,8 @@ export interface GitStatus {
    * start can still offer to abort exactly that one. Absent from an older host.
    */
   readonly mergeHead?: string | null
+  /** Which attempt at that merge this is (`GitStoppedMerge.attempt`); `null` with none underway. Absent from an older host. */
+  readonly mergeAttempt?: string | null
 }
 
 /** One commit as the history table shows it. Times are epoch milliseconds. */
@@ -463,10 +465,17 @@ export interface GitMergeOutcome {
   readonly stopped?: GitStoppedMerge
 }
 
-/** One merge underway, told apart from any other: its branch and `MERGE_HEAD`. */
+/** One merge underway, told apart from any other: its branch and `MERGE_HEAD`, and which attempt it is. */
 export interface GitStoppedMerge {
   readonly branch: string | null
   readonly mergeHead: string
+  /**
+   * Tells this attempt from an earlier one at the same merge — the same
+   * commit into the same branch, aborted and started again — which branch
+   * and `MERGE_HEAD` cannot (#2558). Opaque; `git/mergeAbort` compares it.
+   * Absent from an older host, or when it could not be read.
+   */
+  readonly attempt?: string
 }
 
 /** How far `git/reset` unwinds: keep the work staged, keep it, or erase it. */
@@ -662,6 +671,8 @@ export interface WorktreeMergeState {
   readonly merging: boolean
   /** That merge's `MERGE_HEAD`, which an abort names; null when none is underway. */
   readonly mergeHead: string | null
+  /** Which attempt at that merge this is, which an abort names too (`GitStoppedMerge.attempt`). Null or absent when none is underway or it could not be read. */
+  readonly mergeAttempt?: string | null
   /** The files that merge left in conflict; empty once they are all resolved. */
   readonly conflicts: readonly string[]
 }
@@ -3114,7 +3125,7 @@ export interface HostMethods {
    * shown — its `MERGE_HEAD`, and its branch when it had one — and is refused
    * when none is underway or the one underway is another.
    */
-  'git/mergeAbort': { params: { readonly root: string; readonly mergeHead: string; readonly branch?: string }; result: { readonly summary: string } }
+  'git/mergeAbort': { params: { readonly root: string; readonly mergeHead: string; readonly branch?: string; readonly attempt?: string }; result: { readonly summary: string } }
   /** Rebases the current branch onto a revision; a conflict aborts it whole. */
   'git/rebase': {
     params: { readonly root: string; readonly onto: string }
