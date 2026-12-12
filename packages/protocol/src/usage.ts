@@ -51,6 +51,11 @@ export interface UsageLane {
    */
   readonly resetSinceRead?: true
   /**
+   * Set by the host beside `resetSinceRead` when the source itself had said `usageKnown: false`, so taking the mark
+   * off leaves the source's own word in place rather than removing it.
+   */
+  readonly unknownBeforeReset?: true
+  /**
    * True when this lane was synthesized to stand in for one the source did not
    * actually report — a zeroed session window for an account with no live
    * session. A real lane freshly reset to zero is not a placeholder.
@@ -852,12 +857,13 @@ export const markLanesResetSinceRead = (lanes: readonly UsageLane[], fetchedAt: 
     if (lanePassedSinceRead(lane, fetchedAt, now)) {
       if (lane.resetSinceRead) return lane
       changed = true
-      return { ...lane, usageKnown: false, resetSinceRead: true, severity: null }
+      return { ...lane, usageKnown: false, resetSinceRead: true, severity: null, ...(lane.usageKnown === false ? { unknownBeforeReset: true as const } : {}) }
     }
     if (!lane.resetSinceRead) return lane
     changed = true
-    const { resetSinceRead: _mark, usageKnown: _known, ...unmarked } = lane
-    return unmarked
+    // Only what the mark added comes off: a source that said it had no figure keeps saying so.
+    const { resetSinceRead: _mark, usageKnown: _known, unknownBeforeReset, ...unmarked } = lane
+    return unknownBeforeReset ? { ...unmarked, usageKnown: false } : unmarked
   })
   return changed ? marked : lanes
 }

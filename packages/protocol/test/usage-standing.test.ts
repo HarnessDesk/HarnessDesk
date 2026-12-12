@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { bindingLane, isBlocked, keptReading, laneRunsOutAt, markResetSinceRead, overageCovering, resetSinceRead, runtimeId, usageStandingOf, type UsageLane, type UsageReport } from '../src/index.js'
+import { bindingLane, isBlocked, keptReading, laneRunsOutAt, markLanesResetSinceRead, markResetSinceRead, overageCovering, resetSinceRead, runtimeId, usageStandingOf, type UsageLane, type UsageReport } from '../src/index.js'
 
 const NOW = Date.UTC(2026, 10, 1, 12, 0)
 const HOUR = 3_600_000
@@ -375,6 +375,20 @@ test('a short window that refilled costs only its own figure: the Weekly still i
   assert.equal(standing.status, 'ready', 'the Weekly has 70% left and decides')
   assert.equal(standing.lane?.id, 'weekly')
   assert.equal(standing.left, 70)
+})
+
+test('taking a refill mark off removes only what the mark added: a source\'s own "no figure" stays', () => {
+  const HOUR = 3_600_000, read = 1_000 * HOUR
+  const lanes: UsageLane[] = [
+    { id: 'session', label: 'Session', usedPercent: 0, windowMinutes: 300, resetsAt: read + 2 * HOUR, usageKnown: false },
+    { id: 'weekly', label: 'Weekly', usedPercent: 30, windowMinutes: 10_080, resetsAt: read + 2 * HOUR },
+  ]
+  const marked = markLanesResetSinceRead(lanes, read, read + 3 * HOUR)
+  assert.deepEqual(marked.map(lane => [lane.id, lane.usageKnown, lane.resetSinceRead ?? false]), [['session', false, true], ['weekly', false, true]])
+  // The clock no longer supports the mark (it was read back to before the reset): the mark comes off.
+  const unmarked = markLanesResetSinceRead(marked, read, read + HOUR)
+  assert.deepEqual(unmarked.map(lane => [lane.id, lane.usageKnown, lane.resetSinceRead ?? false, Object.hasOwn(lane, 'unknownBeforeReset')]),
+    [['session', false, false, false], ['weekly', undefined, false, false]])
 })
 
 test('a read time ahead of the clock is an unknown age: a passed reset still marks the lane (review, 2026-12-09)', () => {

@@ -35,11 +35,11 @@ export const LEAD_REQUEST_FAILURE_TEXT = {
   // Handed to the model service with no answer the desk could settle: the cost is unknown, so the whole amount held
   // for the request is counted, and the sentence says so, never leaving a try that cost the goal something unsaid.
   'lead-request-uncertain': "The request was interrupted before an answer came back. What it cost is unknown, so its full estimate counts toward the spending limit. Try again.",
-  'lead-request-unsent': "The desk did not send {label}'s last request, so nothing was spent. Sending a message tries again.",
-  'lead-request-unsent-again': "The desk again did not send {label}'s request, so nothing was spent. The desk log names the check that stopped it. Sending a message tries again.",
-  'lead-request-held': "The desk held back {label}'s last request because part of the conversation looked like a password, key or token, so nothing was spent. Sending a message tries again.",
-  'lead-request-held-again': "The desk held back {label}'s request again because part of the conversation still looks like a password, key or token. The desk log names the request.",
-  'lead-request-withheld': "{label}'s instructions, memory or rules look like they hold a password, key or token, so the desk did not send its request and nothing was spent. Remove it from {label}'s memory or rules, then send a message.",
+  'lead-request-unsent': "This computer did not send {label}'s last request, so nothing was spent. Sending a message tries again.",
+  'lead-request-unsent-again': "This computer again did not send {label}'s request, so nothing was spent. This computer's log names the check that stopped it. Sending a message tries again.",
+  'lead-request-held': "This computer held back {label}'s last request because part of the conversation looked like a password, key or token, so nothing was spent. Sending a message tries again.",
+  'lead-request-held-again': "This computer held back {label}'s request again because part of the conversation still looks like a password, key or token. This computer's log names the request.",
+  'lead-request-withheld': "{label}'s instructions, memory or rules look like they hold a password, key or token, so this computer did not send its request and nothing was spent. Remove it from {label}'s memory or rules, then send a message.",
   // One cause, one sentence, and what to do. The words name no provider: a surface that shows one takes it from data.
   'lead-request-key-missing': '{label} has no model key, so nothing was sent. Add a model key in Settings › Lead.',
   'lead-request-key-unreadable': "This computer can't read the saved model key, so nothing was sent. Enter it again in Settings › Lead.",
