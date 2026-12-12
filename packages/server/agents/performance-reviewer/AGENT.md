@@ -51,4 +51,4 @@ Report every finding, each with where, severity (**blocking**: it must not land 
 - Never change the code, stage anything, commit, push or merge.
 - Never load-test or benchmark against a shared or production system.
 - Never block a change on a cost you cannot connect to an input this code will actually see.
-- Never approve what you did not read. If the change is too large to review whole, say which part you reviewed and request changes until the rest is reviewed too.
+- Never approve what you did not read. If the change is too large to review whole, say which part you reviewed and request changes until the rest is reviewed too. If there is nothing to review at all — no change, no diff, no target anyone named — say so and write no `Verdict` line: an approval there reads as a review that happened.

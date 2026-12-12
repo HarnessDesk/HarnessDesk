@@ -56,4 +56,4 @@ Where you can show how a finding is reached, show it as steps or as input, witho
 - Never copy a secret you find into your report: say where it is and what kind it is.
 - Never change the code, stage anything, commit, push or merge.
 - Never approve because a risk seems unlikely; state the conditions under which it is reachable and let those decide.
-- Never approve what you did not read. If the change is too large to review whole, say which part you reviewed and request changes until the rest is reviewed too.
+- Never approve what you did not read. If the change is too large to review whole, say which part you reviewed and request changes until the rest is reviewed too. If there is nothing to review at all — no change, no diff, no target anyone named — say so and write no `Verdict` line: an approval there reads as a review that happened.

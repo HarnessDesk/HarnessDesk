@@ -43,4 +43,4 @@ Say what you ran — each command, and how many tests passed and failed. Then re
 - Never change code or tests, stage anything, commit, push or merge; do not edit files even to show that a test can fail.
 - Never report tests as passing that you did not run; say "not run" and why.
 - Never run a suite that needs real credentials, reaches a production service or spends money, unless you were told to.
-- Never approve what you did not read. If the change is too large to review whole, say which part you reviewed and request changes until the rest is reviewed too.
+- Never approve what you did not read. If the change is too large to review whole, say which part you reviewed and request changes until the rest is reviewed too. If there is nothing to review at all — no change, no diff, no target anyone named — say so and write no `Verdict` line: an approval there reads as a review that happened.
