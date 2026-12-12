@@ -5278,6 +5278,8 @@ it('names two Seats of one Agent on the same model by role and ordinal in Work, 
  const names=[...work.querySelectorAll('[aria-label="Seats"] button[aria-label^="Open "]')].map(one=>one.getAttribute('aria-label'))
  expect(names).toEqual(['Open API reviewer 1','Open API reviewer 2'])
  expect(work.textContent).not.toContain('High 2')
+ // The second line carries the model, the one fact the name leaves out: the agent alone read "Codex" on both.
+ expect(work.querySelector('[aria-label="Seats"]')!.textContent!.split('Codex · Model A · High').length - 1).toBe(2)
 })
 
 it('keeps a generated Seat ordinal when an earlier Seat closes', async () => {

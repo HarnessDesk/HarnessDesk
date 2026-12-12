@@ -1258,7 +1258,13 @@ export const TeamRoomPane = ({
               runReason={flowExecution?.state === 'stalled' ? null : flowExecution?.reason}
               runRules={flowExecution?.document.flow.rules}
               faceTints={new Map(seats.map(seat => [seat.record.id, runtimeTint(snapshot.runtimes.find(info => info.id === seat.record.session.runtime))]))}
-              runtimeNames={new Map(seats.flatMap(seat => { const runtime = snapshot.runtimes.find(one => one.id === seat.record.session.runtime); return runtime ? [[seat.record.id, runtime.presentation.name]] : [] }))}
+              runtimeNames={new Map(seats.flatMap(seat => {
+                // The seat's own label ("Claude · Sonnet 5.5 · Extra high") already starts with the agent; the agent
+                // alone said "Claude" twice for two Seats on one model, the one fact that tells them apart left out.
+                const runtime = snapshot.runtimes.find(one => one.id === seat.record.session.runtime)
+                const label = [...(goal?.members ?? []), ...(goal?.pastMembers ?? [])].find(one => one.id === seat.record.id)?.seatLabel?.trim()
+                return label ? [[seat.record.id, label]] : runtime ? [[seat.record.id, runtime.presentation.name]] : []
+              }))}
               timeline={overviewTimeline}
               onStop={!record && flowExecution ? () => setStoppingRun(flowExecution.id) : undefined}
               statusLine={(now, includeRunReason) => <RoomLiveLine members={roster} snapshot={snapshot} now={now} triggerStatus={originStatus} flowExecution={flowExecution} needsYou={needsYou} room={room} includeRunReason={includeRunReason && flowExecution?.state !== 'stalled'} stoppingSessions={stoppingSessions} />}
