@@ -110,7 +110,12 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
   />
   if (gitDialog === 'diff' && root && selected && (selected.reviewTarget || refs?.headSha)) return <DiffRangeDialog root={root} from={selected.reviewTarget?.baseTip ?? refs!.headSha!} to={selected.at} onDone={() => setGitDialog(null)} />
 
-  const disabled = (reviewDialog.mode === 'review' && !selected) || !reviewDialog.answer || reviewDialog.pending || record || (mergeAnswer && (!root || !refs?.branch || Boolean(gitError)))
+  /* The destination is whatever the project has checked out, and a Team's own
+     work can leave its attempt branch checked out there: the dialog then
+     offered to merge the attempt into itself, and recording "merged" would
+     have claimed a landing that never happened (tester, 2026-12-12). */
+  const intoItself = Boolean(mergeAnswer && selected?.branch && refs?.branch && selected.branch === refs.branch)
+  const disabled = (reviewDialog.mode === 'review' && !selected) || !reviewDialog.answer || reviewDialog.pending || record || (mergeAnswer && (!root || !refs?.branch || Boolean(gitError) || intoItself))
   return (
       <Dialog
         title={intent.title}
@@ -134,7 +139,9 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
             to a record (#1317). */}
         {record && <Note>{RECORD_REASON}</Note>}
         {reviewDialog.error && <Note tone="bad">{reviewDialog.error}</Note>}
-        {mergeAnswer && <Note>{gitError ?? (!root ? 'The merge destination is unavailable.' : !refs ? 'Reading the merge destination…' : `The answer is saved only after the picked commit is verified on ${refs.branch}.`)}</Note>}
+        {mergeAnswer && <Note tone={intoItself ? 'bad' : undefined}>{gitError ?? (!root ? 'The merge destination is unavailable.' : !refs ? 'Reading the merge destination…'
+          : intoItself && selected ? `The project has ${attemptLabel(selected.card)}'s own branch, ${refs.branch}, checked out. Switch it to the branch the work should land on, then merge.`
+          : `The answer is saved only after the picked commit is verified on ${refs.branch}.`)}</Note>}
         {reviewDialog.mode === 'review' && (reviewDialog.pending && reviewDialog.candidates.length === 0
           ? <Note>Loading attempts…</Note>
           : reviewDialog.candidates.length === 0

@@ -13,7 +13,7 @@ beforeEach(() => { host = document.createElement('div'); document.body.append(ho
 afterEach(() => { act(() => root.unmount()); host.remove() })
 const button = (name: string) => [...document.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === name)!
 
-const rig = async (outcome: GitMergeOutcome = { summary: 'Merged', conflicts: [], merged: { branch: 'main', commit: SHAPE_REV[1]! } }, answer = 'merged', bound = false) => {
+const rig = async (outcome: GitMergeOutcome = { summary: 'Merged', conflicts: [], merged: { branch: 'main', commit: SHAPE_REV[1]! } }, answer = 'merged', bound = false, checkedOut = 'main') => {
   const input = shapeFixture('comparison')
   if (input.execution.document.format !== 'agents') throw new Error('wrong fixture')
   const execution = { ...input.execution, document: { ...input.execution.document, flow: { ...input.execution.document.flow,
@@ -24,7 +24,7 @@ const rig = async (outcome: GitMergeOutcome = { summary: 'Merged', conflicts: []
   // Candidate order may differ from the order the comparison opened its cards.
   const snapshot = { ...emptySnapshot(), teams: new Map([['room', { room: 'room', root: '/code/project', cwd: null, intents: input.cards }]]), flowExecutions: new Map([[execution.id, execution]]) }
   const request = vi.fn(async (method: string) => {
-    if (method === 'git/refs') return { branch: 'main', headSha: 'f'.repeat(40), branches: [], remotes: [], tags: [], stashes: [] }
+    if (method === 'git/refs') return { branch: checkedOut, headSha: 'f'.repeat(40), branches: [], remotes: [], tags: [], stashes: [] }
     if (method === 'git/merge') return outcome
     if (method === 'git/diffRange') return { diff: '' }
     throw new Error(method)
@@ -69,6 +69,17 @@ it('offers the selected attempt as a merge and answers only after Git succeeds',
   expect(r.request.mock.calls.some(([method]) => method === 'git/merge')).toBe(false)
   expect(r.decideFlowReview).toHaveBeenCalledWith('run-comparison', 6, 'candidate-2', 'merged', 'main', true)
   expect(r.onClose).toHaveBeenCalledOnce()
+})
+
+/* A Team's own work can leave its attempt branch checked out in the project,
+   which is where the merge goes: merging the attempt into itself was offered. */
+it('refuses to merge an attempt into its own branch when that branch is checked out', async () => {
+  const r = await rig(undefined, 'merged', false, 'lane-2')
+  await r.choose()
+  expect(button('Merge Attempt B into lane-2…').disabled).toBe(true)
+  expect(button('I merged it').disabled).toBe(true)
+  expect(document.body.textContent).toContain("The project has Attempt B's own branch, lane-2, checked out.")
+  expect(r.decideFlowReview).not.toHaveBeenCalled()
 })
 
 it('leaves conflicts unanswered', async () => {
