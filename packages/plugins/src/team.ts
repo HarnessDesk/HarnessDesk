@@ -361,15 +361,21 @@ export const teamPlugin: HarnessPlugin = {
               type: 'boolean',
               description: 'True marks it blocked rather than open again.',
             },
+            forPerson: {
+              type: 'boolean',
+              description:
+                'With `blocked`: true when only a person can unblock it — a setting to change, an approval, a decision. Say what they need to do in `reason`. The Team then waits for them instead of handing the card back to you.',
+            },
           },
           required: ['intent'],
         },
-        execute: (args: { intent: number; reason?: string; blocked?: boolean }, scope) =>
+        execute: (args: { intent: number; reason?: string; blocked?: boolean; forPerson?: boolean }, scope) =>
           ctx.team.release(
             Number(args.intent),
             {
               ...(args.reason !== undefined ? { reason: String(args.reason) } : {}),
               ...(args.blocked !== undefined ? { blocked: Boolean(args.blocked) } : {}),
+              ...(args.forPerson !== undefined ? { forPerson: Boolean(args.forPerson) } : {}),
             },
             scope,
           ),

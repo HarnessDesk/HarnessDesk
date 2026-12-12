@@ -2984,7 +2984,7 @@ export class Team {
 
   async release(
     intentId: number,
-    args: { reason?: string; blocked?: boolean },
+    args: { reason?: string; blocked?: boolean; forPerson?: boolean },
     scope: TeamCallScope,
   ): Promise<string> {
     const caller = this.#caller(scope)
@@ -3013,7 +3013,7 @@ export class Team {
         // Blocked by a decision, not by the dependency graph: a completed
         // dependency must not silently put this back in play.
         blockedBy: 'hand',
-        blockedByAgent: { runtime: caller.runtime, sessionId: caller.sessionId },
+        blockedByAgent: { runtime: caller.runtime, sessionId: caller.sessionId, ...(args.forPerson ? { forPerson: true } : {}) },
       })
       this.#signal(board, this.#actorOf(board, caller), 'blocked', intent, reason)
     } else {
@@ -3030,7 +3030,9 @@ export class Team {
       kind: 'team/intent',
       decision: args.blocked ? 'blocked' : 'released',
     })
-    return `Released #${intentId}. Its files are free again.`
+    return args.blocked && args.forPerson
+      ? `Released #${intentId} as waiting for a person. Its files are free again; it stays blocked until they answer.`
+      : `Released #${intentId}. Its files are free again.`
   }
 
   async handoff(intentId: number, scope: TeamCallScope): Promise<string> {

@@ -2842,6 +2842,14 @@ and its reason, while the card stays blocked. Ordinary unfinished turns keep
 their existing limit. A board that refuses a hand-back's claim stalls the Run
 with its refusal instead of rejecting the host's turn-end callback.
 
+A Seat that blocks its card with `forPerson: true` is saying only a person
+can unblock it: a setting, an approval, a decision. That card is never
+handed back. The Run stalls at once with "waiting for you" and the Seat's
+reason, and the card stays blocked. Handing it back only had the writer block
+it again: a Line Tally run spent seven writer turns that way, while Needs you
+flickered on and off (owner's call, 2026-12-12). A block without the flag keeps
+the bounded hand-back above, because a writer can lift its own block.
+
 ## Seats that may commit in one round are isolated by the file, never by the desk
 
 Every Seat of a round is seated and handed its card at once. Without

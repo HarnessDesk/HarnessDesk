@@ -2043,6 +2043,28 @@ rules: []
   assert.equal(rig.flows.executionsFor(run.goal)[0]!.state, 'settled')
 })
 
+test('a Seat that blocks its card for a person waits for them instead of getting it back (owner 12-12)', async (t) => {
+  const rig = await goalRig(t)
+  const run = await rig.start(`
+version: 2
+name: Needs a person
+roles:
+  author: { kind: agent, uses: writer, grant: edit }
+seed: { role: author, title: Publish it }
+rules: []
+`, [agent('writer', ['published'])])
+  await rig.flows.flush()
+  const scope = rig.sessionOf('seat-1')
+  assert.match(await rig.team.release(1, { blocked: true, reason: 'Bind this seat to the feature worktree', forPerson: true }, scope), /waiting for a person/)
+  await rig.flows.reArm(scope.runtime, scope.sessionId)
+  await rig.flows.flush()
+  const stalled = rig.flows.executionOf(run.id)!
+  assert.equal(stalled.state, 'stalled')
+  assert.match(stalled.reason!, /Card #1 is waiting for you: Bind this seat to the feature worktree/)
+  assert.equal(orders(rig.events).length, 1, 'the card was not handed back')
+  assert.equal(rig.board(run.goal).intents[0]!.state, 'blocked')
+})
+
 test('a person block is held across a relaunch without handing it to its Seat (#1403)', async (t) => {
   const rig = await goalRig(t)
   const run = await rig.start(`

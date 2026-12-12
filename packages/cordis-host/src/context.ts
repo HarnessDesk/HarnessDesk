@@ -243,7 +243,7 @@ export interface HarnessContext {
     runCheck(intent: number, args: { readonly name?: string; readonly commit?: string }, scope?: ScopeQuery): Promise<string>
     release(
       intent: number,
-      args: { readonly reason?: string; readonly blocked?: boolean },
+      args: { readonly reason?: string; readonly blocked?: boolean; readonly forPerson?: boolean },
       scope?: ScopeQuery,
     ): Promise<string>
     handoff(intent: number, scope?: ScopeQuery): Promise<string>

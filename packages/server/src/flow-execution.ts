@@ -5263,6 +5263,13 @@ export class FlowExecutions {
       if (refused !== null) await this.#stall(id, `Card #${card.id} could not be handed to its Seat${again}: ${refused}`)
       return
     }
+    if (blockedByCaller(card, seat.session) && card.blockedByAgent?.forPerson) {
+      /* The Seat said only a person can unblock its card (owner, 12-12):
+         handing it back would only have it block again while the person
+         reads "Needs you" flicker. The run waits on them, card still blocked. */
+      await this.#stall(id, `Card #${card.id} is waiting for you: ${card.blockedReason ?? 'its seat gave no reason'}. Its seat said only a person can unblock it, so the Team stopped instead of handing the card back. Open its conversation to see what it needs.`)
+      return
+    }
     if (blockedByCaller(card, seat.session)) {
       const spent = run.operations.filter((one) => one.kind === 'turn' && one.seat === seat.id &&
         one.key.includes(':self-block:') && this.#now() - (run.operationTimes[one.key]?.preparedAt ?? 0) < 60 * 60 * 1000)
