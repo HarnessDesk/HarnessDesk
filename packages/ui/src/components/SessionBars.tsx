@@ -4,6 +4,7 @@ import { createContext, useContext, useEffect, useMemo, useState } from 'react'
 import { allItems, currentTurn, unwrapGitCommand, type FileChangeItem, type Session } from '@harnessdesk/protocol'
 
 import { elapsedSince } from '../lib/clock'
+import { sanitizeText } from '../lib/sanitize'
 import { totalsByFile, type FileTotal } from '../lib/turn-view'
 import { useActiveSession, useSessionKey, useSnapshot, useStore } from '../state/context'
 import { CrossIcon, DiffIcon, GoalIcon, TerminalIcon } from './Icons'
@@ -104,6 +105,7 @@ const elapsed = (since: number | undefined, now: number): string => {
  * touching it. Its own headline says which of the three it is.
  */
 export const JobsBar = () => {
+  const store = useStore()
   const session = useActiveSession()
   const key = useSessionKey()
   const snapshot = useSnapshot()
@@ -113,6 +115,15 @@ export const JobsBar = () => {
     const tasks = key ? snapshot.tasks.get(key) : undefined
     return new Set((tasks ?? []).map((task) => task.itemId).filter(Boolean))
   }, [key, snapshot.tasks])
+
+  const turnLive = Boolean(session && currentTurn(session)?.status === 'inProgress')
+  /* After the turn, what it left running. Stop in the composer still answers
+     for this work, and with nothing here a turn that had finished read as one
+     still going: "is it done or not?" was a newcomer's first question. Only
+     while no turn runs, so this never doubles the turn's own narration. */
+  const lingering = useMemo(() => turnLive || !key
+    ? []
+    : (snapshot.tasks.get(key) ?? []).filter((task) => task.state === 'running'), [key, snapshot.tasks, turnLive])
 
   const running = useMemo(() => {
     const turn = session ? currentTurn(session) : undefined
@@ -133,10 +144,29 @@ export const JobsBar = () => {
 
   // Only tick while something is actually running.
   useEffect(() => {
-    if (executing.length === 0) return
+    if (executing.length === 0 && lingering.length === 0) return
     const timer = window.setInterval(() => setNow(Date.now()), 1000)
     return () => window.clearInterval(timer)
-  }, [executing.length])
+  }, [executing.length, lingering.length])
+
+  if (running.length === 0 && lingering.length > 0 && key) {
+    return (
+      <PaneColumn inset="jobs" className={styles.jobs}>
+        <Text as="div" role="meta">Turn finished · {lingering.length === 1 ? 'this is' : 'these are'} still running</Text>
+        {lingering.map((task) => {
+          const label = sanitizeText(task.command ?? task.label)
+          return (
+            <div key={task.id} className={styles.job}>
+              <Text role="meta" className={styles.jobIcon}><TerminalIcon size={12} /></Text>
+              <Text role="meta" className={styles.jobCommand} title={label}><CodeText>{label}</CodeText></Text>
+              <Text role="meta" numeric className={styles.jobElapsed}>{elapsed(task.startedAt, now)}</Text>
+              {task.stoppable && <Button variant="ghost" size="xs" aria-label={`Stop ${label}`} onClick={() => { void store.stopTask(task.id, key) }}>Stop</Button>}
+            </div>
+          )
+        })}
+      </PaneColumn>
+    )
+  }
 
   if (running.length === 0) return null
 

@@ -21,7 +21,10 @@ import { cn } from '@/lib/utils'
  *                        slightly differently or not at all.
  *   An open trigger      `aria-expanded:` keeps a menu button lit while its
  *   stays lit.           menu is open. It reads from ARIA the app already sets,
- *                        so no call site has to remember a second flag.
+ *                        so no call site has to remember a second flag. A
+ *                        ghost disclosure (`data-disclosure`) is the
+ *                        exception: open is its resting state, so it lights
+ *                        only on hover.
  *   The press nudge.     `active:translate-y-px`, skipped on anything with a
  *                        popup or a positioned row focus mark — moving the
  *                        trigger or its row mark looks like a glitch.
@@ -99,7 +102,7 @@ const VARIANTS = {
   secondary:
     'bg-(--hd-btn-fill) text-(--hd-foreground) hover:bg-(--hd-hover) aria-expanded:bg-(--hd-hover) [[data-slot=dialog-footer]:has([data-filled])_&]:bg-transparent [[data-slot=dialog-footer]:has([data-filled])_&]:text-(--hd-secondary-foreground) [[data-slot=dialog-footer]:has([data-filled])_&]:hover:bg-(--hd-hover) [[data-slot=dialog-footer]:has([data-filled])_&]:hover:text-(--hd-foreground)',
   ghost:
-    'hover:bg-(--hd-hover) hover:text-(--hd-foreground) data-[refused]:opacity-45 aria-expanded:bg-(--hd-hover) aria-expanded:text-(--hd-foreground) data-[swatch]:data-[on]:shadow-[0_0_0_2px_var(--hd-card),0_0_0_4px_var(--hd-border-strong)]',
+    'hover:bg-(--hd-hover) hover:text-(--hd-foreground) data-[refused]:opacity-45 aria-expanded:bg-(--hd-hover) aria-expanded:text-(--hd-foreground) data-[disclosure]:aria-expanded:not-hover:bg-transparent data-[swatch]:data-[on]:shadow-[0_0_0_2px_var(--hd-card),0_0_0_4px_var(--hd-border-strong)]',
   /* A control that floats over content needs its own ground so its edge
      does not disappear into whatever happens to scroll beneath it. */
   floating:

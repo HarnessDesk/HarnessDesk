@@ -9,8 +9,8 @@ export const DisclosureDivider = ({ label, defaultOpen = false, children }: { la
   const panelId = useId()
   return <>
     {/* A disclosure is not a menu trigger: being open is its resting state, so it
-        lights only on hover, never for aria-expanded alone. */}
-    <Button variant="ghost" size="xs" className="w-full aria-expanded:bg-transparent aria-expanded:hover:bg-(--hd-hover)"
+        lights only on hover (`data-disclosure`, Button's ghost variant). */}
+    <Button variant="ghost" size="xs" className="w-full" data-disclosure=""
       aria-label={label} aria-expanded={open} aria-controls={panelId}
       title={`${open ? 'Collapse' : 'Expand'} ${label.toLowerCase()}`} onClick={() => setOpen(value => !value)}>
       <Separator render={<span />} className="min-w-0 flex-1" />
