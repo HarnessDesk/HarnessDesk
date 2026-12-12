@@ -316,6 +316,19 @@ test('always allow is kept on disk, listed, and removable', async () => {
   await assert.rejects(again, BrowserRefusal)
 })
 
+test('removing an always-allow rule takes it back from the conversation that answered it, too', async () => {
+  const { gate, asked, next } = rig()
+  const pending = gate.admit(jane, 'site', 'https://example.com/')
+  ;(await next()).answer(BROWSER_ALLOW_ALWAYS)
+  await pending
+  await gate.change({ remove: { site: 'example.com', kind: 'site' } })
+  gate.endTurn(jane)
+  const again = gate.admit(jane, 'site', 'https://example.com/next')
+  ;(await next(2)).answer(BROWSER_REFUSE)
+  await assert.rejects(again, BrowserRefusal)
+  assert.equal(asked.length, 2, 'asked again once the rule was gone')
+})
+
 test("don't allow refuses for the rest of the turn without asking again, then lapses", async () => {
   const { gate, asked, next } = rig()
   const pending = gate.admit(jane, 'site', 'https://example.com/')

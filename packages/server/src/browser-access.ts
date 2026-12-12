@@ -551,17 +551,21 @@ export class BrowserAccessGate {
         conversation.allowed.add(key)
         return
       case BROWSER_ALLOW_ALWAYS: {
+        // Held for the conversation while the rule is written, so a call in
+        // the meantime is not asked again.
         conversation.allowed.add(key)
         // Only a site can be always allowed. The whole browser, and a file a
         // page made, last the conversation at most, whatever was answered.
         if (question.kind === 'browser' || question.site === PAGE_MADE_FILE) return
         const { kind, site } = question
-        await this.#transact((state) => ({
+        const saved = await this.#transact((state) => ({
           next: withRule(state, { site: site.key, label: site.label, kind, decision: 'allow', at: this.#now() }),
           value: undefined,
-        })).catch(() => {
-          /* Kept for the conversation; the rule is asked again another time. */
-        })
+        })).then(() => true, () => false)
+        // Once saved, the rule alone answers: removing it in Settings takes it
+        // back from this conversation too. Unsaved, it is kept for the
+        // conversation and asked again another time.
+        if (saved) conversation.allowed.delete(key)
         return
       }
       case BROWSER_REFUSE:
