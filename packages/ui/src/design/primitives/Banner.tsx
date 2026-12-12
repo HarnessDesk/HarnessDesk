@@ -88,6 +88,30 @@ export const NoticeShell = ({
     if (isPrimary) primary = true
     return cloneElement(node, { key, ...(variant ? { variant } : {}) })
   })
+  // A component that renders its own set of buttons counts as one node, but
+  // can be any width: beside the copy it took the row and squeezed the
+  // sentence to a word a line (blind test, 2026-12-11). Measured, not guessed
+  // from the node's type: actions whose own widths add up past half the card
+  // go under the copy, the way three buttons do. Their own widths, not the
+  // column's, so moving them never changes the answer.
+  const actionsRef = useRef<HTMLDivElement>(null)
+  const [grouped, setGrouped] = useState(false)
+  useLayoutEffect(() => {
+    const actions = actionsRef.current
+    const card = actions?.parentElement
+    if (!actions || !card) { setGrouped(false); return }
+    const update = () => {
+      const parts = [...actions.children] as HTMLElement[]
+      const gap = parseFloat(getComputedStyle(actions).columnGap) || 0
+      const natural = parts.reduce((sum, part) => sum + part.offsetWidth, 0) + gap * Math.max(0, parts.length - 1)
+      setGrouped(card.clientWidth > 0 && natural > card.clientWidth / 2)
+    }
+    update()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(update)
+    observer.observe(card)
+    return () => observer.disconnect()
+  }, [actions])
   const [menuAt, setMenuAt] = useState<MenuPoint | null>(null)
   const textRef = useRef<HTMLDivElement>(null)
   const [wrapped, setWrapped] = useState(false)
@@ -131,7 +155,7 @@ export const NoticeShell = ({
       {...(wrapped ? { 'data-wrapped': '' } : {})}
       {...(compact ? { 'data-compact': '' } : {})}
       {...(floating ? { 'data-floating': '' } : {})}
-      {...(buttons.length >= 3 ? { 'data-stack': '' } : {})}
+      {...(buttons.length >= 3 || grouped ? { 'data-stack': '' } : {})}
       /* Passed through, `undefined` included: a persistent banner must not be
          an assertive live region. See design/ui/alert.tsx. */
       role={role}
@@ -143,7 +167,7 @@ export const NoticeShell = ({
           <div className={styles.body} data-slot="alert-description">{children}</div>
         )}
       </div>
-      {buttons.length > 0 && <div className={styles.actions}>{buttons}</div>}
+      {buttons.length > 0 && <div ref={actionsRef} className={styles.actions}>{buttons}</div>}
       {onDismiss && (
         <Button
           variant="ghost"

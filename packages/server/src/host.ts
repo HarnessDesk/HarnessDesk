@@ -6248,6 +6248,10 @@ export class Host {
     if (selected && isShellProjectIdentity(selected.shellIdentity) &&
       (typeof selected.realPath !== 'string' || !samePath(selected.realPath, real) ||
         !await shellProjectUnchanged(selected.realPath, selected.shellIdentity))) {
+      // The common case by far: `git init` in a folder opened before it had Git. Said as that, not as a "change".
+      if (selected.shellIdentity.gitCommonDir === null && (await shellCheckoutIdentity(real).catch(() => null))?.gitCommonDir) {
+        throw new Error('This folder became a Git project after you opened it. Open the folder again, then try again.')
+      }
       throw new Error('The project checkout changed. Open the project folder again, then try again.')
     }
     // An existing identity must still agree. Starting a Team never silently
@@ -6306,8 +6310,11 @@ export class Host {
         }
       }
       return null
-    } catch {
-      return 'The project cannot open its attempts here. Open the project folder again, then preview again.'
+    } catch (error) {
+      // The identity checks above already say what changed and what to do; only an unexpected failure is said generally.
+      const said = error instanceof Error ? error.message : ''
+      if (/Open (the |the project )?folder again/.test(said)) return said.replace(/then try again\.$/, 'then preview again.')
+      return 'This project folder could not be read just now. Open the folder again, then preview again.'
     }
   }
 

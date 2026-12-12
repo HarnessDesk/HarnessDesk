@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { realpath, rename, rm } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -50,6 +51,21 @@ test('plain Team start refuses an unknown folder without granting authority or c
   await assert.rejects(client.call('goal/start', { root: other.dir, sentence: 'Unknown project' }), /outside every folder and repository opened here/)
   assert.equal(state.state.workspaces.some(entry => entry.path === other.dir), false)
   assert.deepEqual(await client.call('goal/list', {}), [])
+})
+
+test('a folder that became a Git project after it was opened is refused in those words', async (t) => {
+  const { client, state } = await rig(t)
+  const folder = tempDir('hd-plain-team-became-git-')
+  t.after(() => rm(folder, { recursive: true, force: true }))
+  await client.call('workspace/open', { path: folder })
+  assert.equal((state.state.workspaces.find(entry => entry.path === folder)?.shellIdentity as { gitCommonDir: string | null } | undefined)?.gitCommonDir, null)
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: folder, stdio: 'ignore' })
+  git('init', '-q')
+  git('-c', 'user.name=Jane Doe', '-c', 'user.email=dev@example.com', 'commit', '-q', '--allow-empty', '-m', 'first')
+  await assert.rejects(client.call('goal/start', { root: folder, sentence: 'After git init' }),
+    /^Error: This folder became a Git project after you opened it\. Open the folder again, then try again\.$|^This folder became a Git project after you opened it\. Open the folder again, then try again\.$/)
+  await client.call('workspace/open', { path: folder })
+  await client.call('goal/start', { root: folder, sentence: 'After opening it again' })
 })
 
 test('plain Team start refuses a changed captured checkout until the person opens it again', async (t) => {
