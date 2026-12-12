@@ -217,3 +217,22 @@ describe('resultPartsToDraw', () => {
     ])
   })
 })
+
+describe('a tool record carrying raw bytes', () => {
+  const bytes = [...new TextEncoder().encode('200 OK\nPython listening\n')]
+
+  it('reads the bytes as the text they spell, never as a column of numbers', () => {
+    expect(readToolResult({ type: 'Bash', output: bytes })).toEqual({ kind: 'output', text: '200 OK\nPython listening\n', error: false })
+    expect(readToolResult({ type: 'Bash', output: 'plain' })).toEqual({ kind: 'output', text: 'plain', error: false })
+  })
+
+  it('is left out beside the text part that already says the same', () => {
+    const parts = [{ type: 'text', text: '200 OK\nPython listening\n' }, { type: 'json', value: { type: 'Bash', output: bytes } }] as const
+    expect(resultPartsToDraw(parts as never).map(({ part }) => part.type)).toEqual(['text'])
+  })
+
+  it('keeps a record with anything more, or numbers that are not bytes, as JSON', () => {
+    expect(readToolResult({ type: 'Bash', output: bytes, cwd: '/x' }).kind).toBe('json')
+    expect(readToolResult({ type: 'Stats', output: [1, 2, 300] }).kind).toBe('json')
+  })
+})

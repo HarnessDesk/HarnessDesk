@@ -94,7 +94,7 @@ import {
 } from '../lib/group-items'
 import { editOf } from '../lib/handoff'
 import { findTodos, planOf, todoState, type Todo } from '../lib/todos'
-import { readToolResult, resultPartsToDraw } from '../lib/tool-result'
+import { readableJson, readToolResult, resultPartsToDraw } from '../lib/tool-result'
 import { folderShown } from '../lib/projects'
 import { activityLabel } from '../lib/turn-view'
 import { effectiveItemStatus } from '../lib/turn-view'
@@ -1119,7 +1119,7 @@ const resultPartView = (part: ToolResultContent, key: string): ReactNode => {
   const diff = findDiff(part.value)
   if (diff) return <DiffView key={key} diff={diff} inline />
   // Structured output is output: the same plate as a text result.
-  return <CodeBlock key={key} output={JSON.stringify(part.value, null, 2)} />
+  return <CodeBlock key={key} output={stripAnsi(readableJson(part.value))} />
 }
 
 /** A string argument with words in it, or null. */

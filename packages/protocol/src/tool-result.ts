@@ -123,11 +123,30 @@ const outputOf = (value: unknown): ToolResultReading | null => {
   return { kind: 'output', text: output, error: value['isError'] }
 }
 
+/** Raw bytes as an array of numbers, decoded as UTF-8; null for anything else. */
+const bytesText = (value: unknown): string | null => {
+  if (!Array.isArray(value) || !value.every((byte) => Number.isInteger(byte) && byte >= 0 && byte <= 255)) return null
+  return new TextDecoder().decode(Uint8Array.from(value as number[]))
+}
+
+/**
+ * A tool's own record naming the tool and carrying what it printed — Grok
+ * Build's `{type: "Bash", output}` — where the output may arrive as raw bytes,
+ * an array of numbers that drew as `50, 48, 48, …` before it was read here.
+ */
+const typedOutputOf = (value: unknown): ToolResultReading | null => {
+  if (!isRecord(value) || typeof value['type'] !== 'string' || !onlyKeys(value, ['type', 'output', 'isError'])) return null
+  const output = value['output']
+  const text = typeof output === 'string' ? output : bytesText(output)
+  if (text === null) return null
+  return { kind: 'output', text, error: value['isError'] === true }
+}
+
 /** What a tool's own JSON result reads as, for the transcript to draw. */
 export const readToolResult = (value: unknown): ToolResultReading => {
   const blocks = blocksOf(value)
   if (blocks) return { kind: 'blocks', blocks, error: isRecord(value) && value['isError'] === true }
-  return commandOf(value) ?? outputOf(value) ?? { kind: 'json' }
+  return commandOf(value) ?? outputOf(value) ?? typedOutputOf(value) ?? { kind: 'json' }
 }
 
 const readableJsonText = (value: unknown): string | null => {
