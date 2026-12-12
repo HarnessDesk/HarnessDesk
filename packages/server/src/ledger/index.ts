@@ -103,6 +103,15 @@ const stepDay = (day: number, days: number): number => {
  */
 const REMOTE_INITIAL_DAYS = 90
 
+/**
+ * How far back one complete scan vouches for (#1580). A scan reads every
+ * transcript still on disk, and the agents keep theirs for weeks (Claude Code
+ * thirty days by default, Codex until removed), so a scan today has seen all
+ * of the last week's activity. Older rowless days are said to be scanned only
+ * by an earlier scan that was itself within a week of them.
+ */
+const SCAN_VOUCHES_DAYS = 7
+
 /** The longest a running scan goes without saying how far it has got. */
 const PROGRESS_EVERY_MS = 1_000
 /** How many of a scan's first files are each reported, so the count leaves 0 at once. */
@@ -652,6 +661,52 @@ export class Ledger {
     }
   }
 
+  /**
+   * The coverage calendar (#1580): each runtime this pass read completely has
+   * its last `SCAN_VOUCHES_DAYS` local dates recorded as scanned, rows or
+   * none. Only a runtime whose every source dates each call is recorded: a
+   * session-total source files a whole session on its last day, so an empty
+   * day there does not prove nothing happened on it.
+   */
+  #recordScannedDays(incomplete: ReadonlySet<string>): void {
+    const kinds = new Map<string, boolean>()
+    for (const corpus of this.#options.corpora) {
+      kinds.set(corpus.runtime, (kinds.get(corpus.runtime) ?? true) && HOUR_CAPABLE_KINDS.has(corpus.kind))
+    }
+    const today = startOfDay(this.#now())
+    const days = Array.from({ length: SCAN_VOUCHES_DAYS + 1 }, (_, back) => stepDay(today, -back))
+    for (const [runtime, dated] of kinds) {
+      if (!dated || incomplete.has(runtime)) continue
+      try {
+        this.#store.markScanned(runtime, days)
+      } catch (error) {
+        this.#log('the scanned days could not be recorded; rowless days stay unknown', { runtime, error })
+      }
+    }
+  }
+
+  /**
+   * The rowless dates in a window that every runtime in scope scanned: each
+   * runtime with rows in the window or a scanned date of its own, all of
+   * which must vouch for the day. A runtime that has rows that day speaks
+   * for itself; one with none must have scanned it.
+   */
+  #scannedDays(from: number, rows: ReadonlyMap<number, ReadonlySet<string>>, runtime?: string): number[] {
+    let calendar: Map<string, Set<number>>
+    try {
+      calendar = this.#store.scannedDays(from, runtime)
+    } catch {
+      return []
+    }
+    const scope = new Set<string>([...calendar.keys()])
+    for (const runtimes of rows.values()) for (const one of runtimes) scope.add(one)
+    if (runtime !== undefined) { scope.clear(); scope.add(runtime) }
+    const candidates = new Set<number>()
+    for (const days of calendar.values()) for (const day of days) candidates.add(day)
+    return [...candidates].filter(day => [...scope].every(one => rows.get(day)?.has(one) || calendar.get(one)?.has(day)))
+      .sort((a, b) => a - b)
+  }
+
   async #doScan(full: boolean): Promise<void> {
     const startedAt = this.#now()
     try {
@@ -682,10 +737,13 @@ export class Ledger {
     const remoteSync = this.#syncRemote().finally(() => { remoteSettled = true })
     let targets: ScanTarget[] = []
     let discoveryFailures = 0
+    // Runtimes some of whose records this pass could not list or read: none of their days is said to be scanned.
+    const incomplete = new Set<string>()
     try {
       for (const corpus of this.#options.corpora) {
         targets.push(...await listTargets([corpus], {
           unreadable: (_folder, error) => {
+            incomplete.add(corpus.runtime)
             discoveryFailures += 1
             this.#log('a folder of transcripts could not be read, so the usage in it was not counted', {
               kind: corpus.kind,
@@ -755,6 +813,7 @@ export class Ledger {
         )
       } catch (error) {
         readFailures += 1
+        incomplete.add(target.runtime)
         unreadFrom = Math.max(unreadFrom, target.mtime)
         this.#log('a transcript could not be read', {
           kind: target.kind,
@@ -797,6 +856,7 @@ export class Ledger {
     // count is trustworthy. See `LedgerStore.turnsReady`.
     this.#store.markTurnsReady()
     if (readFailures === 0 && discoveryFailures === 0) this.#store.markHoursReady()
+    this.#recordScannedDays(incomplete)
     this.#report({
       running: false,
       filesDone,
@@ -952,6 +1012,7 @@ export class Ledger {
         estimated: 0,
         daysCovered: this.#store.daysCovered(from, runtime),
         coveredDays: [...byDay.keys()].sort((a, b) => a - b),
+        scannedDays: this.#scannedDays(from, new Map([...byDay.keys()].map(day => [day, new Set([String(runtime)])])), runtime),
         daysRequested: days,
         earliestDay: this.#store.earliestDay(runtime),
         turnsKnownFor: this.#turnKnown(runtime) ? [runtimeId(runtime)] : [],
@@ -1110,6 +1171,7 @@ export class Ledger {
       estimated: 0,
       daysCovered: this.#store.daysCovered(from, request.runtime),
       coveredDays: [...new Set([...daily.values()].map(row => row.day))].sort((a, b) => a - b),
+      scannedDays: this.#scannedDays(from, rowDays(daily.values()), request.runtime),
       daysRequested: days,
       earliestDay: this.#store.earliestDay(request.runtime),
       turnsKnownFor: [...allRuntimes]
@@ -1187,6 +1249,17 @@ export class Ledger {
 }
 
 /** The last path segment is what a person calls a project. */
+/** Which runtimes have rows on each date. */
+const rowDays = (rows: Iterable<{ readonly day: number; readonly runtime: string }>): Map<number, Set<string>> => {
+  const out = new Map<number, Set<string>>()
+  for (const row of rows) {
+    const runtimes = out.get(row.day) ?? new Set<string>()
+    runtimes.add(String(row.runtime))
+    out.set(row.day, runtimes)
+  }
+  return out
+}
+
 const projectName = (path: string): string => {
   if (path === '') return 'Unknown project'
   const parts = path.split('/').filter(Boolean)

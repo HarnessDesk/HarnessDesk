@@ -1487,3 +1487,52 @@ test('a window holding a transcript the scan could not read is never said to be 
     ledger.close()
   }
 })
+
+const claudeLineAt = (id: string, at: number): string =>
+  `${JSON.stringify({ type: 'assistant', timestamp: new Date(at).toISOString(), cwd: '/tmp/project', message: { id, model: 'claude-opus-5', usage: { input_tokens: 10, output_tokens: 10 } } })}\n`
+
+test('a complete scan records the days it read through, so a scanned empty day is told from an unscanned one (#1580)', async () => {
+  const dir = scratch()
+  const claude = join(dir, 'claude-projects')
+  mkdirSync(claude)
+  // Usage four days ago and two days ago; nothing three days ago, which the scan still read through.
+  writeFileSync(join(claude, 'session.jsonl'), claudeLineAt('msg_1', NOON - 4 * DAY_MS) + claudeLineAt('msg_2', NOON - 2 * DAY_MS))
+  const logged: string[] = []
+  const ledger = quietLedger(dir, [{ runtime: 'claude-code', kind: 'claude', root: claude }], logged)
+  try {
+    await ledger.scan()
+    const report = ledger.query({ days: 30, groupBy: 'runtime' })
+    const rowDays = new Set(report.daily.map(row => row.day))
+    const scanned = new Set(report.coverage.scannedDays)
+    const dayOf = (back: number) => { const at = new Date(NOON - back * DAY_MS); return new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime() }
+    assert.ok(rowDays.has(dayOf(4)) && rowDays.has(dayOf(2)))
+    assert.equal(rowDays.has(dayOf(3)), false)
+    assert.ok(scanned.has(dayOf(3)), 'the empty day between two days with usage was scanned')
+    assert.ok(scanned.has(dayOf(0)) && scanned.has(dayOf(7)), 'a scan vouches for the last week')
+    assert.equal(scanned.has(dayOf(8)), false, 'and no further back: older transcripts may already be gone')
+    assert.deepEqual(new Set(ledger.spendFor('claude-code' as never, 30)?.coverage?.scannedDays), scanned)
+  } finally { ledger.close() }
+})
+
+test('a runtime with a source that files whole sessions on one day records no scanned days (#1580)', async () => {
+  const dir = scratch()
+  const claude = join(dir, 'claude-projects')
+  mkdirSync(claude)
+  writeFileSync(join(claude, 'session.jsonl'), claudeLineAt('msg_1', NOON - DAY_MS))
+  const ledger = new Ledger({
+    stateDir: dir,
+    databasePath: join(dir, 'usage.sqlite'),
+    corpora: [
+      { runtime: 'claude-code', kind: 'claude', root: claude },
+      // A session-total source puts a multi-day session on its last day, so an empty day there proves nothing.
+      { runtime: 'claude-code', kind: 'opencode', root: join(dir, 'opencode.db') },
+    ],
+    pricing: new Pricing({ cachePath: join(dir, 'cache.json'), overlayPath: join(dir, 'missing.json'), fetchCatalogue: async () => ({}) }),
+    now: () => NOON,
+    log: () => undefined,
+  })
+  try {
+    await ledger.scan()
+    assert.deepEqual(ledger.query({ days: 30, groupBy: 'runtime' }).coverage.scannedDays, [])
+  } finally { ledger.close() }
+})

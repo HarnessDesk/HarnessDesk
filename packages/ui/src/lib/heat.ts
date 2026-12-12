@@ -99,7 +99,7 @@ export const buildDayRange = (
   now: number,
 ): readonly HeatCell[] => {
   const today = localMidnight(now)
-  const recorded = new Set(ledger?.coverage.coveredDays)
+  const recorded = new Set([...(ledger?.coverage.coveredDays ?? []), ...(ledger?.coverage.scannedDays ?? [])])
   const priceGap = ledger?.totalCost === null ? 'unpriced' : (ledger?.coverage.unpriced ?? 0) > 0 ? 'unknown' : undefined
   const byDay = new Map<number, Map<string, HeatPart>>()
   for (const entry of ledger?.daily ?? []) {
