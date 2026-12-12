@@ -136,10 +136,13 @@ const TerminalScreen = ({ view }: { view: TerminalView }) => {
         terminal.write(decode(attached.scrollback))
         if (attached.exitCode !== null) setExitCode(attached.exitCode)
         fit.fit()
-        // Take the keyboard: a terminal that opens unfocused leaves keystrokes
-        // with whatever had focus before — a sidebar button, at worst, where
-        // Space and Enter re-activate it and yank the layout elsewhere.
-        terminal.focus()
+        // Take the keyboard when the person just asked for this terminal: one
+        // that opens unfocused leaves keystrokes with whatever had focus
+        // before — a sidebar button, at worst, where Space and Enter
+        // re-activate it and yank the layout elsewhere. A terminal that only
+        // re-attached because the window moved to another conversation's
+        // folder leaves the keyboard with that conversation.
+        if (store.takeTerminalKeys(terminalId)) terminal.focus()
         void store.transport
           .request('terminal/resize', { terminalId, size: { rows: terminal.rows, cols: terminal.cols } })
           .catch(() => {})

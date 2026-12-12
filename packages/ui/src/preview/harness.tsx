@@ -1584,6 +1584,11 @@ class PreviewStore {
   openGitHistory(): void { this.showViewIn('right', { kind: 'git', root: PREVIEW_ROOT }) }
   openFile(path: string): void { if (this.#snapshot.activeRuntime) this.showViewIn('right', { kind: 'file', path, runtime: this.#snapshot.activeRuntime }) }
   openPreview(path: string): void { if (this.#snapshot.activeRuntime) this.showViewIn('right', { kind: 'preview', path, runtime: this.#snapshot.activeRuntime }) }
+  /** A preview terminal attaches only when a frame or a press opens it, so it always takes the keyboard. */
+  takeTerminalKeys(_terminalId: string): boolean {
+    return true
+  }
+
   async openTerminal(options: { cwd?: string; command?: readonly string[] } = {}): Promise<void> {
     if (this.#snapshot.windowHeight < FRAME.bottomPanel.min * 2) {
       this.resultNotice('warning', 'The terminal needs a window at least 240px tall.')

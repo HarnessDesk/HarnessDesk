@@ -29,3 +29,17 @@ test('a layout restore leaves the keyboard where the person put it', async () =>
   await store.openSession(sessionId('fixture-session'), { runtime: 'fixture' as never, restoring: true }).catch(() => {})
   expect(store.getSnapshot().workbench.focus).toBe(terminal.id)
 })
+
+/* The other half of the same 1 in the shell: a docked terminal re-attaches
+   when the window moves to another conversation's folder, and it used to take
+   the keyboard on every attach. Only a terminal the person just opened or
+   picked takes it, and only once. */
+test('only a terminal the person just asked for takes the keyboard when it attaches', () => {
+  const store = new AppStore('ws://localhost:0/')
+  vi.spyOn(store.transport, 'request').mockResolvedValue(null as never)
+  store.showViewIn('bottom', { kind: 'terminal', terminalId: 'fixture-terminal' } as never)
+  expect(store.takeTerminalKeys('fixture-terminal')).toBe(false)
+  store.selectTerminal('fixture-terminal')
+  expect(store.takeTerminalKeys('fixture-terminal')).toBe(true)
+  expect(store.takeTerminalKeys('fixture-terminal')).toBe(false)
+})

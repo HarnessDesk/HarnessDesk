@@ -357,6 +357,8 @@ type AccountReadOptions = { readonly background?: boolean }
 
 /** A failed account read is asked again this soon, then twice as long each time, up to the last. */
 const ACCOUNT_RETRY_FIRST_MS = 2_000
+/** How long after the person opens or picks a terminal its attach may still take the keyboard. */
+const TERMINAL_KEYS_MS = 10_000
 const ACCOUNT_RETRY_LAST_MS = 60_000
 const ACCOUNT_READ_TIMEOUT_MS = 10_000
 
@@ -6619,6 +6621,8 @@ export class AppStore {
   #dockEpoch = 0
   #terminalDoorsOpening = new Map<string, symbol>()
   #terminalRestarts = new Set<string>()
+  /** Terminals the person opened or picked, until when they may take the keyboard on attach (`takeTerminalKeys`). */
+  readonly #terminalsAskedFor = new Map<string, number>()
   #terminalOpeningOrigins = new Set<{ subject: string | null; pane: ReturnType<typeof findPane>; door: symbol | undefined; cancelled: boolean }>()
 
   #cancelTerminalOpenings(subject?: string): void {
@@ -6822,6 +6826,7 @@ export class AppStore {
             ? currentIntent ?? { tool: 'terminal', mode: 'terminal', open: false }
             : options.background ? addSubjectToolTab(this.#snapshot.workbench, subject, 'terminal') : chooseSubjectTool(this.#snapshot.workbench, subject, 'terminal')), selectedTerminal: mount.id } } }
       }
+      if (!options.background) this.#terminalsAskedFor.set(terminalId, Date.now() + TERMINAL_KEYS_MS)
       this.#setWorkbench(opened)
       return terminalId
     } catch (error) {
@@ -6870,7 +6875,22 @@ export class AppStore {
   /** Brings one tab to the screen. */
   selectTerminal(terminalId: string): void {
     const mount = mountOfTerminal(this.#snapshot.workbench, terminalId)
-    if (mount) this.activateView('bottom', mount)
+    if (!mount) return
+    this.#terminalsAskedFor.set(terminalId, Date.now() + TERMINAL_KEYS_MS)
+    this.activateView('bottom', mount)
+  }
+
+  /**
+   * Whether a terminal that has just attached should take the keyboard: only
+   * one the person opened or picked a moment ago, and only once. A terminal
+   * also re-attaches when the window moves to another conversation's folder,
+   * and one that took the keyboard then caught the key meant for that
+   * conversation's approval card — a 1 landed in the shell.
+   */
+  takeTerminalKeys(terminalId: string): boolean {
+    const until = this.#terminalsAskedFor.get(terminalId)
+    this.#terminalsAskedFor.delete(terminalId)
+    return until !== undefined && Date.now() <= until
   }
 
   /** Closes one tab and the process in it. */
@@ -6898,6 +6918,9 @@ export class AppStore {
 
   /** Collapses the bottom panel to its tab strip, or brings it back. */
   toggleTerminalDock(): void {
+    const opening = this.#snapshot.workbench.bottom.collapsed
+    const shown = opening ? activeTerminal(this.#snapshot.workbench) : null
+    if (shown) this.#terminalsAskedFor.set(shown.terminalId, Date.now() + TERMINAL_KEYS_MS)
     this.togglePanel('bottom')
   }
 
