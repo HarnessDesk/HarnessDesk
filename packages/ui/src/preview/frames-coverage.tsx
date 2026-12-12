@@ -39,7 +39,7 @@ import type { LayoutNode } from '../state/layout'
 import { dockViews, emptyWorkbench, fixedSubject, normalizeFixedWorkbench } from '../state/workbench'
 import { Workbench } from '../panels/Workbench'
 import { MountProvider } from '../panels/mount'
-import { BrowserPane } from '../components/BrowserPane'
+import { BrowserHandoffBar, BrowserPane } from '../components/BrowserPane'
 import { BrowserStretch } from '../components/BrowserStretch'
 import { browserQuestion, browserStretchTurn } from './browser-work-fixture'
 
@@ -70,6 +70,9 @@ const handoffStore = previewStore({
   ...base,
   approvals: [browserQuestion(PREVIEW_SESSION_KEY, active, 'handoff', base.runtimes.find((entry) => entry.id === base.activeRuntime)?.presentation.name ?? 'The agent')],
 })
+// The pane draws the bar only over an in-app page, which the preview has
+// none of, so the bar is drawn here on its own.
+const handoffEntry = handoffStore.getSnapshot().approvals[0]!
 const browserStretchItems = browserStretchTurn().items.filter((item) => item.type !== 'userMessage')
 const noticeBase = store.getSnapshot()
 const noticeWorkbench = (() => {
@@ -326,6 +329,7 @@ export const CoverageFrames = () => {
       </Frame>
       <Frame id="coverage-browser-handoff" title="Browser — the agent handed the browser to the person">
         <StoreProvider store={handoffStore}>
+          <BrowserHandoffBar handoff={{ key: handoffEntry.key, approval: handoffEntry.approval as Extract<typeof handoffEntry.approval, { type: 'permission' }> }} />
           <div className="h-[320px]">
             <MountProvider scope={{ area: 'main', id: 'coverage-browser-handoff', view: { kind: 'browser', tabs: [{ id: 'tab-1', url: 'about:blank' }], active: 'tab-1', driven: 'tab-1', person: true } }}>
               <BrowserPane />
