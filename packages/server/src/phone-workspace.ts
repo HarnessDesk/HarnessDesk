@@ -42,6 +42,8 @@ export interface PhoneTeamMember {
   readonly seat: string
   readonly session: { readonly runtime: RuntimeId; readonly id: SessionId }
   /** The card it holds right now, or the role it was seated for. */
+  /** The seat's own name, numbered when the Team seated that name more than once; its title may be its card's. */
+  readonly name?: string
   readonly title: string
   readonly role: string | null
   /** The model the seat runs on, where the desk knows it. */
@@ -97,7 +99,7 @@ export interface PhoneWorkspacePorts {
   readonly knowsStart?: (runtime: RuntimeId) => boolean
   readonly teams: () => Promise<readonly PhoneTeamInput[]>
   /** Why a Team needs its person, in one sentence (who is asking, or why its run stopped); null when nothing says. */
-  readonly teamWaiting?: (goal: string) => string | null
+  readonly teamWaiting?: (goal: string, nameOf?: (runtime: string, sessionId: string) => string | undefined) => string | null
   readonly reports: () => Promise<readonly UsageReport[]>
   readonly ledger: (query: LedgerQuery) => Promise<LedgerReport>
   /** The Lead's name and the chats it directs (`runtime:session`); null while no Lead runs here. */
@@ -569,7 +571,10 @@ export class PhoneWorkspace {
     const owned = lead?.teams?.get(input.view.goal.id)
     const step = owned?.step ? scrub(owned.step, 80) : ''
     // Only for a Team waiting on its person: what it waits for, so the phone can say it and route to the seat asking.
-    const waiting = row.status === 'needs-you' ? scrub(this.#ports.teamWaiting?.(input.view.goal.id) ?? '', 160) : ''
+    // The seat asking is named as its row names it ("Fixer 1" when the Team seated two fixers).
+    const nameOf = (runtime: string, sessionId: string): string | undefined =>
+      members.find(member => member.session.runtime === runtime && member.session.id === sessionId)?.name
+    const waiting = row.status === 'needs-you' ? scrub(this.#ports.teamWaiting?.(input.view.goal.id, nameOf) ?? '', 160) : ''
     return {
       stage, stageReason, id: row.id, kind: 'team', title: row.title, ...(row.project ? { project: row.project } : {}), phase, line,
       ...(owned && lead ? { by: lead.name } : {}),

@@ -6941,12 +6941,13 @@ export class Host {
    * question, a card that is theirs, a held message), else why its run stopped. Never the command or the text an
    * approval carries: the conversation shows that, where the phone's own reading decides what it may show.
    */
-  #teamWaiting(goal: string): string | null {
+  #teamWaiting(goal: string, nameOf: (runtime: string, sessionId: string) => string | undefined = () => undefined): string | null {
     const waits = this.#triggerWaits(goal)
     const approval = waits.approvals[0]
-    if (approval) return `${approval.seat} is waiting for your ${approval.held ? 'decision on a held action' : 'approval'}.`
+    // The seat as its row names it, where the caller has that name ("Fixer 1" when the Team seated Fixer twice).
+    if (approval) return `${(approval.from && nameOf(approval.from.runtime, approval.from.sessionId)) || approval.seat} is waiting for your ${approval.held ? 'decision on a held action' : 'approval'}.`
     const question = waits.questions[0]
-    if (question) return `${question.seat} asked a question.`
+    if (question) return `${(question.from && nameOf(question.from.runtime, question.from.sessionId)) || question.seat} asked a question.`
     const step = waits.steps[0]
     if (step) return `Card #${step.card} is yours to answer: ${step.title}`
     const message = waits.messages[0]
@@ -6974,22 +6975,23 @@ export class Host {
       ? [{ id: entry.id, from: actor(entry.from), to: entry.to ? (entry.to.nickname ?? entry.to.title) : 'everyone', reason: entry.reason ?? null }]
       : [])
     const seats = this.#evidence.seats.all().filter((seat) => seat.board === goal && seat.closed === null && !seat.restored)
-    const approvals: { id: string; seat: string; what: string; held: boolean }[] = []
-    const questions: { id: string; seat: string; what: string }[] = []
+    const approvals: { id: string; seat: string; what: string; held: boolean; from: { runtime: string; sessionId: string } }[] = []
+    const questions: { id: string; seat: string; what: string; from: { runtime: string; sessionId: string } }[] = []
     for (const seat of seats) {
       const record = this.registry.get(runtimeId(seat.session.runtime), makeSessionId(seat.session.sessionId))
       if (!record) continue
       const who = seat.agent?.name ?? seat.seatLabel
+      const from = { runtime: String(seat.session.runtime), sessionId: String(seat.session.sessionId) }
       for (const approval of record.approvals.values()) {
         if (approval.type === 'userInput' || approval.type === 'elicitation') {
           const what = approval.type === 'userInput' ? approval.questions?.[0]?.question : (approval.message ?? approval.reason)
-          questions.push({ id: String(approval.id), seat: who, what: String(what ?? 'A question is waiting in its conversation.') })
+          questions.push({ id: String(approval.id), seat: who, from, what: String(what ?? 'A question is waiting in its conversation.') })
           continue
         }
         const what = approval.type === 'command' ? `run ${approval.command}` : approval.type === 'fileChange'
           ? `change ${approval.changes.length === 1 ? 'one file' : `${approval.changes.length} files`}`
           : approval.summary ?? 'an action is waiting'
-        approvals.push({ id: String(approval.id), seat: who, what: String(what), held: String(approval.id).startsWith('held-') })
+        approvals.push({ id: String(approval.id), seat: who, from, what: String(what), held: String(approval.id).startsWith('held-') })
       }
     }
     const executions = this.#flows.executionsFor(goal)
@@ -14838,20 +14840,26 @@ export class Host {
         // The open seats, each with the conversation the phone opens for it: without them a Team that needs its person
         // listed no one, and the phone could neither name the seat asking nor reach its approval.
         // A finished seat holds no card, so its name is its nickname or role; a Team that ran its fixer twice would
-        // list two identical "fixer" rows, so a repeated name is numbered in the order the seats joined.
+        // list two identical "fixer" rows, so a repeated name is numbered in the order the seats joined: every one of
+        // them, the first too, as the desk's Work and roster name them ("API reviewer 1", "API reviewer 2").
+        const baseOf = (seat: (typeof view.members)[number]): string =>
+          view.board.nicknames?.[sessionKey(runtimeId(seat.session.runtime), makeSessionId(seat.session.sessionId))]
+            ?? seat.role ?? seat.agent?.name ?? seat.seatLabel
+        const repeats = new Map<string, number>()
+        for (const seat of view.members) repeats.set(baseOf(seat), (repeats.get(baseOf(seat)) ?? 0) + 1)
         const named = new Map<string, number>()
         const teamUnfinished = view.board.intents.some(intent => intent.state !== 'done' && intent.state !== 'abandoned')
         const members = view.members.map((seat, index) => {
           const card = view.board.intents.find(intent => intent.state !== 'done' && intent.state !== 'abandoned' &&
             intent.claim?.runtime === seat.session.runtime && intent.claim.sessionId === seat.session.sessionId)
-          const base = view.board.nicknames?.[sessionKey(runtimeId(seat.session.runtime), makeSessionId(seat.session.sessionId))]
-            ?? seat.role ?? seat.agent?.name ?? seat.seatLabel
+          const base = baseOf(seat)
           const nth = (named.get(base) ?? 0) + 1
           named.set(base, nth)
           const record = this.registry.get(runtimeId(seat.session.runtime), makeSessionId(seat.session.sessionId))
           return {
             seat: seat.id, session: { runtime: runtimeId(seat.session.runtime), id: makeSessionId(seat.session.sessionId) },
-            title: card?.title ?? (nth === 1 ? base : `${base} ${nth}`), role: seat.role,
+            name: (repeats.get(base) ?? 1) > 1 ? `${base} ${nth}` : base,
+            title: card?.title ?? ((repeats.get(base) ?? 1) > 1 ? `${base} ${nth}` : base), role: seat.role,
             // The record's model when it has one, else the label's words after the agent ("Claude · Sonnet 5.5 · Extra high").
             model: seat.seat.model ?? (seat.seatLabel.split(' · ').slice(1).join(' · ') || null),
             holding: card !== undefined, cost: costs[index] ?? null, teamUnfinished,
@@ -14865,7 +14873,7 @@ export class Host {
           costs,
         }
       }),
-      teamWaiting: (goal) => this.#teamWaiting(goal),
+      teamWaiting: (goal, nameOf) => this.#teamWaiting(goal, nameOf),
       reports: async () => this.#trackedUsage(await this.#usageService.reports()),
       ledger: async (query) => {
         const ledger = this.#ledgerService

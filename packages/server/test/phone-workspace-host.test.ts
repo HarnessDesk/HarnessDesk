@@ -872,7 +872,7 @@ test('phone reads a seated Team member’s conversation through the real host wh
   // A second seat of the same Agent gets a name of its own on the phone, in the order the seats joined.
   await host.call('goal/seat' as never, { goal: goal.goal.id, agent: 'fixer' } as never)
   const team = (await phoneCall(host, 'workspace/read', {})).items.find((item: any) => item.kind === 'team' && item.id === goal.goal.id)
-  assert.deepEqual(team.team.workers.map((worker: any) => worker.title), ['Fixer', 'Fixer 2'])
+  assert.deepEqual(team.team.workers.map((worker: any) => worker.title), ['Fixer 1', 'Fixer 2'])
   // A seat record with no model of its own still names one, from its label's words after the agent.
   assert.ok(team.team.workers.every((worker: any) => typeof worker.seat.model === 'string' && worker.seat.model.length > 0), JSON.stringify(team.team.workers))
   // The first seat asks: the Team needs its person, says which seat and why, and that seat reads as waiting.
@@ -882,6 +882,6 @@ test('phone reads a seated Team member’s conversation through the real host wh
   for (let i = 0; i < 50 && waiting.phase !== 'needsYou'; i++) { await new Promise(resolve => setTimeout(resolve, 20)); waiting = await asking() }
   assert.equal(waiting.phase, 'needsYou')
   assert.equal(waiting.stage, 'you-answer')
-  assert.match(waiting.team.waiting, /^Fixer is waiting for your approval\.$/)
+  assert.match(waiting.team.waiting, /^Fixer 1 is waiting for your approval\.$/)
   assert.equal(waiting.team.workers[0].status, 'waiting')
 })
