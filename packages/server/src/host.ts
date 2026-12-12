@@ -15116,7 +15116,8 @@ export class Host {
           ? held.transcriptIncomplete || this.#recoveredTranscriptBases.has(held.bodyGeneration) || this.#transcripts.hasProtectedChanges(runtime, id)
             ? await this.#pendingTranscriptView(held) : held.session
           : await this.#readTranscript(this.#runtime({ runtime }), id, false, admitCwd)
-        if (!this.#sessionIndex.isOwn(runtime, id, true)) throw new Error('That is not a session this desk can show.')
+        // A Team seat's conversation is the phone's to read too (it answers the seat's approvals), while its Team stands.
+        if (!this.#sessionIndex.isOwn(runtime, id, true) && !this.#phoneSeat(runtime, id)) throw new Error('That is not a session this desk can show.')
         this.#backfillOpening(session)
         const protectedBase = this.#protectedReadBases.get(session)
         if (protectedBase) return this.#holdProtectedRead(session, protectedBase)

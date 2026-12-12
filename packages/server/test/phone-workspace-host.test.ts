@@ -852,3 +852,21 @@ test('a message handed to the agent counts as running and names its conversation
   assert.equal(after.row?.state, 'done')
   assert.equal(after.row?.title, 'sleep 30 && echo done', 'the name does not change when the agent echoes the words')
 })
+
+test('phone reads a seated Team member’s conversation through the real host while its Team stands, and still refuses to send to it', async t => {
+  const { host, root, runtime } = await desk(t)
+  const work = join(root, 'acme-api')
+  await mkdir(join(root, 'agents', 'fixer'), { recursive: true })
+  await writeFile(join(root, 'agents', 'fixer', 'AGENT.md'), ['---', 'name: Fixer', 'ceiling: read', `prefer: [${runtime.info.id}]`, '---', 'Fix the thing.', ''].join('\n'), 'utf8')
+  await mkdir(work, { recursive: true })
+  await host.call('workspace/open' as never, { path: work } as never)
+  const goal = await host.call('goal/create' as never, { root: work, sentence: 'Fix the pause' } as never) as any
+  const seat = await host.call('goal/seat' as never, { goal: goal.goal.id, agent: 'fixer' } as never) as any
+  const id = `${seat.session.runtime}:${seat.session.sessionId}`
+  const listed = async () => (await phoneCall(host, 'workspace/sessions/list', {})).items.some((item: any) => item.id === id)
+  for (let i = 0; i < 50 && await listed(); i++) await new Promise(resolve => setTimeout(resolve, 20))
+  assert.equal(await listed(), false, 'a seat is a Team’s conversation, never one of the person’s own')
+  const thread = await host.call('workspace/thread/read', { id })
+  assert.equal((thread as any).teamSeat, true)
+  await assert.rejects(phoneCall(host, 'workspace/session/send', { id, text: 'Hello' }), /not a session this desk can show|Team/)
+})
