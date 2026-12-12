@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, realpath } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, stat } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { HOST_APPROVALS_FOLDERS_SNAPSHOT_PREFERENCE } from '@harnessdesk/protocol'
 import type { StateStore } from './state.js'
@@ -34,9 +34,39 @@ const inside = (child: string, parent: string): boolean => {
 export const isManagedChatFolder = (state: StateStore, cwd: string): boolean =>
   managedChatFolders(state).some(folder => inside(cwd, folder))
 
+/** Whether a path is gone from disk while the folder that held it is still there. */
+const gone = async (path: string): Promise<boolean> => {
+  try { await stat(path); return false }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return false
+    // A whole volume or chats folder that is missing may come back (an unmounted disk); only a folder removed from a parent that is still there counts.
+    return stat(dirname(path)).then(() => true, () => false)
+  }
+}
+
+/**
+ * The record of chat folders, without the folders that are gone from disk.
+ * A folder still on disk keeps its record whether or not a conversation
+ * still uses it, so every conversation that can restore keeps its chat
+ * identity; nothing on disk is touched (#1752).
+ */
+const keptChatFolders = async (state: StateStore): Promise<string[]> => {
+  const roots = managedChatFolders(state)
+  const removed = await Promise.all(roots.map(gone))
+  return roots.filter((_, index) => !removed[index])
+}
+
+/** Drops the records of chat folders removed from disk; run once at start. Returns how many went. */
+export const pruneChatFolders = async (state: StateStore): Promise<number> => {
+  const before = managedChatFolders(state)
+  const kept = await keptChatFolders(state)
+  if (kept.length !== before.length) await state.setPreferences({ managedChatFolders: kept })
+  return before.length - kept.length
+}
+
 export const rememberChatFolder = async (state: StateStore, cwd: string): Promise<void> => {
   const canonical = await realpath(cwd)
-  await state.setPreferences({ managedChatFolders: [...new Set([...managedChatFolders(state), cwd, canonical])] })
+  await state.setPreferences({ managedChatFolders: [...new Set([...await keptChatFolders(state), cwd, canonical])] })
 }
 
 export const chatsPreferencePatch = async (state: StateStore, patch: Record<string, unknown>): Promise<Record<string, unknown>> => {
