@@ -1037,3 +1037,37 @@ test('a Team read does not materialize cached observations from unrelated projec
   assert.equal(calls, 6, 'the probe observed each source in the Team pass')
   assert.equal(unrelated, 0, 'warm Team pass does not construct unrelated samples')
 })
+
+test('the memory fallback for sources the persistent cache refuses is bounded by samples, keeping the latest source (#1573)', async (t) => {
+  const { InsightCache } = await import('../src/ledger/insight-cache.js')
+  const dir = tempDir('hd-insight-memory-bound-'); const corpus = join(dir, 'corpus'); await mkdir(corpus)
+  const targets: Parameters<InstanceType<typeof InsightCache>['read']>[0][] = []
+  for (let source = 0; source < 3; source++) {
+    const path = join(corpus, `source-${source}.jsonl`)
+    await writeFile(path, JSON.stringify({ type: 'session_meta', payload: { id: `session-${source}`, cwd: query.root } }) + '\n' +
+      Array.from({ length: 50 }, (_, i) => event(i % 60)).join(''))
+    const file = await stat(path)
+    targets.push({ path, kind: 'codex', runtime: 'alpha', size: file.size, mtime: file.mtimeMs, changedAt: file.ctimeMs, identity: path })
+  }
+  // A one-byte persistent budget refuses every source; the memory fallback may hold 120 samples.
+  const cache = new InsightCache(dir, 1, 10_000, 120); t.after(() => cache.close())
+  const count = reads(t, corpus)
+  await cache.withLease(async () => {
+    for (const target of targets) await cache.read(target, 1024 * 1024)
+    assert.equal(cache.residentSamples, 100, 'the oldest source was dropped once three would not fit')
+    const bytes = count.bytes()
+    // The latest two are still resident; the first is read again, inside the same budget, and answers the same.
+    assert.equal((await cache.read(targets[2]!, 1024 * 1024)).bytesRead, 0)
+    const again = await cache.read(targets[0]!, 1024 * 1024)
+    assert.ok(again.bytesRead > 0 && count.bytes() > bytes)
+    assert.equal(again.samples.length, 50)
+    assert.ok(cache.residentSamples <= 120)
+  })
+  // One source larger than the whole bound is still kept, so the request that read it can resolve it.
+  const tight = new InsightCache(dir, 1, 10_000, 10); t.after(() => tight.close())
+  await tight.withLease(async () => {
+    const { ref } = await tight.reference(targets[1]!, 1024 * 1024)
+    assert.ok(ref)
+    assert.equal(tight.resolve(ref, () => true).length, 50)
+  })
+})
