@@ -14834,12 +14834,19 @@ export class Host {
         })
         // The open seats, each with the conversation the phone opens for it: without them a Team that needs its person
         // listed no one, and the phone could neither name the seat asking nor reach its approval.
+        // A finished seat holds no card, so its name is its nickname or role; a Team that ran its fixer twice would
+        // list two identical "fixer" rows, so a repeated name is numbered in the order the seats joined.
+        const named = new Map<string, number>()
         const members = view.members.map((seat, index) => {
           const card = view.board.intents.find(intent => intent.state !== 'done' && intent.state !== 'abandoned' &&
             intent.claim?.runtime === seat.session.runtime && intent.claim.sessionId === seat.session.sessionId)
+          const base = view.board.nicknames?.[sessionKey(runtimeId(seat.session.runtime), makeSessionId(seat.session.sessionId))]
+            ?? seat.role ?? seat.agent?.name ?? seat.seatLabel
+          const nth = (named.get(base) ?? 0) + 1
+          named.set(base, nth)
           return {
             seat: seat.id, session: { runtime: runtimeId(seat.session.runtime), id: makeSessionId(seat.session.sessionId) },
-            title: card?.title ?? seat.role ?? seat.agent?.name ?? seat.seatLabel, role: seat.role,
+            title: card?.title ?? (nth === 1 ? base : `${base} ${nth}`), role: seat.role,
             model: seat.seat.model ?? null, holding: card !== undefined, cost: costs[index] ?? null,
           }
         })

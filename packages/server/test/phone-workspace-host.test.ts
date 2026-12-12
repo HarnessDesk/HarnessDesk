@@ -869,4 +869,8 @@ test('phone reads a seated Team member’s conversation through the real host wh
   const thread = await host.call('workspace/thread/read', { id })
   assert.equal((thread as any).teamSeat, true)
   await assert.rejects(phoneCall(host, 'workspace/session/send', { id, text: 'Hello' }), /not a session this desk can show|Team/)
+  // A second seat of the same Agent gets a name of its own on the phone, in the order the seats joined.
+  await host.call('goal/seat' as never, { goal: goal.goal.id, agent: 'fixer' } as never)
+  const team = (await phoneCall(host, 'workspace/read', {})).items.find((item: any) => item.kind === 'team' && item.id === goal.goal.id)
+  assert.deepEqual(team.team.workers.map((worker: any) => worker.title), ['Fixer', 'Fixer 2'])
 })
