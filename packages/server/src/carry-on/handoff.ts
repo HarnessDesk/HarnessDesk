@@ -104,10 +104,11 @@ export const buildCarryOnPacket = (turns: readonly Turn[], meta: PacketMeta, cap
     if (words) lines.push('The agent:', quote(tail(words, AGENT_TAIL)))
     return [{ text: lines.join('\n') }]
   })
-  const commandSections: Section[] = recent.flatMap(turn => turn.items.flatMap(item => item.type !== 'command' ? [] : [{
+  // What the person declined never happened: neither a refused command nor a refused write is handed over as done.
+  const commandSections: Section[] = recent.flatMap(turn => turn.items.flatMap(item => item.type !== 'command' || item.status === 'declined' ? [] : [{
     text: [`$ ${item.command}`, `exit ${item.exitCode ?? 'unknown'}`, ...(item.output?.trim() ? [quote(lastLines(item.output.trimEnd(), OUTPUT_LINES))] : [])].join('\n'),
   }]))
-  const files = [...new Set(recent.flatMap(turn => turn.items.flatMap(item => item.type === 'fileChange' ? item.changes.map(change => change.path) : [])))].slice(0, FILES)
+  const files = [...new Set(recent.flatMap(turn => turn.items.flatMap(item => item.type === 'fileChange' && item.status !== 'declined' && item.status !== 'failed' ? item.changes.map(change => change.path) : [])))].slice(0, FILES)
 
   const build = (): string => {
     const body = [
