@@ -947,6 +947,28 @@ test('a high-risk value a model only declares once it is chosen is not carried i
   assert.equal(lead['model'], 'two')
 })
 
+test('an elevated choice is judged on what the agent declares before a model is chosen and again once it is: either mark keeps it out of a cautious start', async () => {
+  const resolve = (marks: 'base' | 'chosen') => async (params: { values?: Record<string, unknown> }) => {
+    const model = (params.values?.['model'] ?? 'one') as string
+    const marked = marks === 'base' ? model === 'one' : model === 'two'
+    return [
+      { id: 'model', type: 'select' as const, category: 'model' as const, label: 'Model', currentValue: model,
+        choices: [{ value: 'one', label: 'One' }, { value: 'two', label: 'Two' }], recommendedValue: 'two' },
+      { id: 'mode', type: 'select' as const, category: 'mode' as const, label: 'Mode', currentValue: (params.values?.['mode'] ?? 'default') as string,
+        choices: [{ value: 'default', label: 'Default' }, { value: 'auto', label: 'Auto', ...(marked ? { risk: 'elevated' as const } : {}) }] },
+    ]
+  }
+  const preferences = { draftValues: { [RT]: { mode: 'auto' } } }
+  for (const marks of ['base', 'chosen'] as const) {
+    // A start that is not cautious keeps what was saved, whichever read marks it.
+    assert.equal((await phoneSessionValues(RT, undefined, preferences, resolve(marks)))['mode'], 'auto', `kept when marked on the ${marks} read`)
+    // The Lead's start and a phone's do not.
+    const away = await phoneSessionValues(RT, undefined, preferences, resolve(marks), {}, true)
+    assert.notEqual(away['mode'], 'auto', `dropped when marked on the ${marks} read`)
+    assert.equal(away['model'], 'two')
+  }
+})
+
 test('a saved profile keeps its implicit model while its dependent choices are validated', async () => {
   const values = await phoneSessionValues(RT, undefined, { draftValues: { [RT]: { profile: 'two', effort: 'low' } } }, async params => {
     const profile = params.values?.['profile'] ?? ''
@@ -1380,6 +1402,45 @@ test('a phone start takes a listed permission choice and refuses a high-risk or 
   assert.equal(refused.id, '')
   assert.match(refused.problem ?? '', /not available/)
   assert.equal(created.length, 1)
+})
+
+test('a phone start keeps an elevated choice the person picks on the phone, while a saved or recommended one still gives way', async () => {
+  const modes = (recommended: string | undefined = 'default') => async (params: { values?: Record<string, unknown> }) => [
+    { id: 'mode', type: 'select' as const, category: '_permissions' as const, label: 'Mode', currentValue: (params.values?.['mode'] ?? 'default') as string,
+      choices: [{ value: 'default', label: 'Manual' }, { value: 'acceptEdits', label: 'Accept edits' }, { value: 'auto', label: 'Auto', risk: 'elevated' as const },
+        { value: 'bypassPermissions', label: 'Bypass permissions', risk: 'high' as const }],
+      ...(recommended ? { recommendedValue: recommended } : {}) },
+  ]
+  const resolve = modes()
+  // Only a choice at high risk is held back from what a phone is offered, so Auto is on its list.
+  assert.deepEqual(phonePermissionControls(await resolve({}))[0]!.choices.map(choice => choice.value), ['default', 'acceptEdits', 'auto'])
+  // Picked on the phone it is the person's own, and the start, which is always cautious, goes ahead on it.
+  assert.deepEqual(await phoneSessionValues(RT, undefined, {}, resolve, { permissions: { mode: 'auto' } }, true), { mode: 'auto' })
+  // Saved at the desk, or recommended by the agent, it gives way to a choice that is not elevated, as for a chat the Lead starts.
+  const saved = { draftValues: { [RT]: { mode: 'auto' } } }
+  assert.deepEqual(await phoneSessionValues(RT, undefined, saved, resolve, {}, true), { mode: 'default' })
+  assert.deepEqual(await phoneSessionValues(RT, undefined, {}, modes('auto'), {}, true), { mode: 'default' })
+  // A pick of another choice stands over a saved Auto.
+  assert.deepEqual(await phoneSessionValues(RT, undefined, saved, resolve, { permissions: { mode: 'acceptEdits' } }, true), { mode: 'acceptEdits' })
+  // The pick excuses its own control and no other: one the account opens on a choice that widens, with no ordinary one to
+  // move it to, is refused whatever was picked beside it.
+  const reviewed = async (params: { values?: Record<string, unknown> }) => [
+    ...(await resolve(params)),
+    { id: 'reviewer', type: 'select' as const, category: '_permissions' as const, label: 'Reviewed by', currentValue: (params.values?.['reviewer'] ?? 'guardian') as string,
+      choices: [{ value: 'user', label: 'You', disabled: 'Set by policy.' }, { value: 'guardian', label: 'Guardian', risk: 'elevated' as const }] },
+  ]
+  await assert.rejects(phoneSessionValues(RT, undefined, {}, reviewed, { permissions: { mode: 'auto' } }, true), /no ordinary permission setting/i)
+
+  // Through the start itself, which is how a phone makes it.
+  const created: unknown[] = []
+  const { work } = rig({
+    newSessionValues: (runtime, cwd, choices, cautious) => phoneSessionValues(runtime, cwd, saved, resolve, choices, cautious),
+    create: async params => { created.push(params); return session([]) },
+  })
+  await work.sessionStart({ text: 'Hello' })
+  assert.equal((created[0] as any).options.options.mode, 'default', 'a start that picks nothing leaves the saved Auto behind')
+  await work.sessionStart({ text: 'Hello', permissions: { mode: 'auto' } })
+  assert.equal((created[1] as any).options.options.mode, 'auto', 'one that picks Auto goes ahead on it')
 })
 
 test('the snapshot carries the desk’s start defaults, read again only after a while, and leaves them out when it cannot read them', async () => {
