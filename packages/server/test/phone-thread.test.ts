@@ -64,6 +64,18 @@ test('command output sends a scrubbed forty-line tail and keeps failure and exit
   assert.equal(threadProjection(result)?.truncated, true)
 })
 
+test('a run step carries its whole command as an approval shows it, and none where it may hold a secret', () => {
+  const ran = (command: string): AgentItem => ({ id: itemId(`run-${command.length}`), type: 'command', command, cwd, origin: 'agent', status: 'completed', actions: [], output: 'PHONE_TEAM_ONCE\n', exitCode: 0 })
+  const steps = work(thread([ran(`node -e 'console.log("PHONE_TEAM_ONCE")'`), ran(`cat ${cwd}/notes.md /Users/jane/.zshrc`), ran('curl -H "Authorization: Bearer sk-abcdefghijklmnopqrstu" https://acme.dev')])).steps
+  assert.equal(steps[0]!.title, 'node')
+  assert.equal(steps[0]!.command, `node -e 'console.log("PHONE_TEAM_ONCE")'`)
+  assert.equal(steps[1]!.command, 'cat ./notes.md ~/.zshrc')
+  assert.equal(steps[2]!.command, undefined, JSON.stringify(steps[2]))
+  const held = work(thread([ran('mysql -u root --password hunter2 app'), ran('API=abc123 node app.js'), ran('git push origin main')])).steps
+  assert.deepEqual(held.map(one => one.command ?? null), [null, null, 'git push origin main'])
+  assert.ok(!JSON.stringify(steps).includes('sk-abcdef'))
+})
+
 test('command output caps characters and UTF-8 bytes while keeping the tail', () => {
   const result = thread([run(Array.from({ length: 40 }, (_, i) => `${i} ${'界'.repeat(400)}`).join('\n'))])
   const output = work(result).steps[0]!.output

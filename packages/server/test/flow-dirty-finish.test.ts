@@ -336,7 +336,7 @@ test('a Seat whose turns simply end stalls with the plain re-arm sentence', asyn
     await rig.flows.flush()
   }
   const stalled = rig.flows.executionsFor(run.goal)[0]!
-  assert.match(String(stalled.reason), /^The Seat for card #1 ended its turn 3 times inside the hour/)
+  assert.match(String(stalled.reason), /^Card #1's seat stopped 3 times in an hour without finishing/)
   assert.doesNotMatch(String(stalled.reason), /commit/)
 })
 

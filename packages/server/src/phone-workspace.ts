@@ -49,6 +49,14 @@ export interface PhoneTeamMember {
   /** Whether it holds an open card. */
   readonly holding: boolean
   readonly cost: number | null
+  /**
+   * The seat's own conversation state. The phone's live list holds only the person's own conversations, so a seat
+   * asking for approval read as done until these were carried here; absent from an older host.
+   */
+  readonly waiting?: boolean
+  readonly running?: boolean
+  /** Its Team still has a card that is neither done nor abandoned. */
+  readonly teamUnfinished?: boolean
 }
 
 export interface PhoneTeamInput {
@@ -541,10 +549,17 @@ export class PhoneWorkspace {
     const members = input.members ?? []
     const workers: PhoneWorkWorker[] = members.map(member => {
       const one = live.get(keyOf(member.session.runtime, member.session.id))
+      // The seat's own conversation decides where the desk knows it: a seat set aside while still holding its card
+      // (it ended its turn three times) is not working, and a spinner said it was. Holding is the guess otherwise.
+      const busy = member.running ?? (one?.running || member.holding)
+      // A seat that stopped with its card still held while its Team waits on the person (the run set the card aside)
+      // is the conversation to open, so it reads as waiting, which is where the phone points.
+      const stuck = !busy && member.holding && row.status === 'needs-you'
+      const status: PhoneWorkWorker['status'] = one?.waiting || member.waiting || stuck ? 'waiting' : busy ? 'running' : 'done'
       return {
         id: member.seat, session: `${member.session.runtime}:${member.session.id}`, title: scrub(member.title, 80) || 'Seat',
         seat: { name: this.#ports.seatName(member.session.runtime) ?? 'Agent', ...(member.model ? { model: scrub(member.model, 40) } : {}), ...this.#brand(member.session.runtime) },
-        status: one?.waiting ? 'waiting' : one?.running || member.holding ? 'running' : 'done',
+        status, ...(status === 'done' && member.teamUnfinished ? { idle: true as const } : {}),
         cost: micros(member.cost ?? 0),
       }
     })

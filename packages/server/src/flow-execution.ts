@@ -5267,7 +5267,7 @@ export class FlowExecutions {
       const spent = run.operations.filter((one) => one.kind === 'turn' && one.seat === seat.id &&
         one.key.includes(':self-block:') && this.#now() - (run.operationTimes[one.key]?.preparedAt ?? 0) < 60 * 60 * 1000)
       if (spent.length >= 3) {
-        await this.#stall(id, `The Seat for card #${card.id} blocked it ${spent.length} times inside the hour: ${card.blockedReason ?? 'no reason given'}. It is not being handed its card again.`)
+        await this.#stall(id, `Card #${card.id}'s seat blocked it ${spent.length} times in an hour (${card.blockedReason ?? 'no reason given'}), so the Team stopped handing it the card. Open its conversation to see why.`)
         return
       }
       if (!await this.#sameSeat(id, seat, card.id, round.role, why)) return
@@ -5306,8 +5306,8 @@ export class FlowExecutions {
       await this.#stall(
         id,
         couldNotCommit
-          ? `The Seat for card #${card.id} could not commit its work: its finish was refused for uncommitted files on ${uncommitted.turns} turns in a row, most likely because its environment refused writes to the repository and it did not commit with commit_work. It is not being handed its card again.`
-          : `The Seat for card #${card.id} ended its turn ${spent.length} times inside the hour, so it is not being handed its card again.`,
+          ? `Card #${card.id}'s seat could not commit its work: its finish was refused for uncommitted files on ${uncommitted.turns} turns in a row, most likely because its environment refused writes to the repository and it did not commit with commit_work. It is not being handed its card again.`
+          : `Card #${card.id}'s seat stopped ${spent.length} times in an hour without finishing, so the Team stopped handing it the card. Open its conversation to see why.`,
       )
       return
     }

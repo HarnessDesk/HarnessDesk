@@ -322,6 +322,10 @@ test('a change is high risk when it deletes, leaves the project, touches code th
   const permission = assessApproval({ id: approvalId('ap-3'), sessionId: SID, requestedAt: 1, type: 'permission', summary: `Write to ${CWD}/x`, options: [allow, deny] }, CWD, ctx)!
   assert.equal(permission.turn.highRisk, true)
   assert.equal(permission.turn.command, 'Write to …')
+  assert.equal(permission.turn.title, 'Change what the agent may do')
+  // One shell line asked as a permission (a Claude seat's command) is titled as the command it is.
+  const asked = assessApproval({ id: approvalId('ap-5'), sessionId: SID, requestedAt: 1, type: 'permission', asks: 'command', summary: 'node -e \'console.log(1)\'', options: [allow, deny] }, CWD, ctx)!
+  assert.equal(asked.turn.title, 'Run a command')
   assert.equal(assessApproval({ id: approvalId('ap-4'), sessionId: SID, requestedAt: 1, type: 'userInput', tool: 'Ask', questions: [] }, CWD, ctx), null)
 })
 

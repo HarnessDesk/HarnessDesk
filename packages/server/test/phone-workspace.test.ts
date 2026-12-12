@@ -285,6 +285,27 @@ test('a Team that needs its person says why, and each worker names the conversat
   } finally { await f.done() }
 })
 
+test('a seat that asks is waiting, a stopped seat of an unfinished Team is idle beside done, and a finished Team\'s seat is just done', async () => {
+  const f = await fixture()
+  try {
+    const seat = { seat: 'fixer', session: { runtime: agent, id: sessionId('team-seat') }, title: 'fixer', role: 'fixer', model: null, holding: false, cost: null }
+    f.teams = [
+      { ...team('t-open'), members: [{ ...seat, teamUnfinished: true }, { ...seat, seat: 'asker', waiting: true, teamUnfinished: true }, { ...seat, seat: 'busy', running: true, teamUnfinished: true }] },
+      { ...team('t-closed'), members: [{ ...seat, teamUnfinished: false }] },
+      { ...team('t-set-aside'), members: [{ ...seat, holding: true, running: false, teamUnfinished: true }, { ...seat, seat: 'older-host', holding: true }] },
+      { ...team('t-stalled', { activity: 'needs-you' }), members: [{ ...seat, holding: true, running: false, teamUnfinished: true }, { ...seat, seat: 'free', running: false, teamUnfinished: true }] },
+    ]
+    const items = await f.workspace.workItems()
+    const open = items.find(one => one.id === 't-open')!.team!, closed = items.find(one => one.id === 't-closed')!.team!
+    assert.deepEqual(open.workers.map(one => [one.status, one.idle ?? null]), [['done', true], ['waiting', null], ['running', null]])
+    assert.deepEqual(closed.workers.map(one => [one.status, one.idle ?? null]), [['done', null]])
+    // Set aside with its card still held: stopped, not spinning. A host that sends no live state still guesses from the card.
+    assert.deepEqual(items.find(one => one.id === 't-set-aside')!.team!.workers.map(one => [one.status, one.idle ?? null]), [['done', true], ['running', null]])
+    // The same seat while its Team waits on the person is the one to open; a seat holding nothing stays idle.
+    assert.deepEqual(items.find(one => one.id === 't-stalled')!.team!.workers.map(one => [one.status, one.idle ?? null]), [['waiting', null], ['done', true]])
+  } finally { await f.done() }
+})
+
 test('a Team item carries its room id, so a Lead ref of kind team resolves to the item listed by goal id', async () => {
   const f = await fixture()
   try {

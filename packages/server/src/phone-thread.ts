@@ -36,6 +36,10 @@ const RECENT_TURNS = 40
 /** The most steps shown under one "worked for" fold. */
 const FOLD_STEPS = 40
 const NO_SECRET = (): boolean => false
+/** A step's whole command as an approval would show it, or null where it is not shown whole. */
+type CommandShown = (command: string, cwd: string) => string | null
+const NOTHING_SHOWN: CommandShown = () => null
+const CREDENTIAL_WORD = /pass(?:word|wd|phrase)?|secret|token|api[-_]?key|auth|bearer|credential|cookie|private[-_]?key/i
 
 export interface ThreadContext {
   /** The person's home folder, said as `~` in a command; null where unknown. */
@@ -485,7 +489,9 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
     files = approvalPreview(approval.changes, cwd)
     highRisk = !!approval.grantRoot || approval.changes.length === 0 || !approval.changes.every(change => changeIsLowRisk(change, cwd))
   } else {
-    title = 'Change what the agent may do'
+    // A permission request that is one shell line (`asks: 'command'`) is titled as the desk's dialog asks it,
+    // "Run this command?"; only a request that widens what the agent may do is a change of what it may do.
+    title = approval.asks === 'command' ? 'Run a command' : 'Change what the agent may do'
     command = scrub(approval.summary, 300)
     highRisk = true
   }
@@ -592,7 +598,7 @@ const outputTail = (output: string, cwd: string, noteTruncated: () => void): str
   return shown.reverse()
 }
 
-const commandStep = (item: CommandItem, cwd: string, noteTruncated: () => void): PhoneWorkStep => {
+const commandStep = (item: CommandItem, cwd: string, noteTruncated: () => void, shown: CommandShown = NOTHING_SHOWN): PhoneWorkStep => {
   // Declined at its approval: it never ran, and it did not fail. Said as the desk's row says it, never "Ran …".
   if (item.status === 'declined') return step(String(item.id), 'run', `Declined to run ${commandTitle(item.command)}`)
   const action = item.actions[0]
@@ -603,18 +609,19 @@ const commandStep = (item: CommandItem, cwd: string, noteTruncated: () => void):
   if (action?.type === 'read') return step(String(item.id), 'read', `Read ${scrub(action.name, 60) || 'a file'}`, { ...common, files: [projectPath(action.path, cwd)] })
   if (action?.type === 'listFiles') return step(String(item.id), 'read', 'Listed files', common)
   if (action?.type === 'search') return step(String(item.id), 'search', 'Searched the code', common)
-  return step(String(item.id), 'run', commandTitle(item.command), { ...common, output: outputTail(item.output ?? '', cwd, noteTruncated) })
+  const command = shown(item.command, item.cwd)
+  return step(String(item.id), 'run', commandTitle(item.command), { ...common, ...(command ? { command } : {}), output: outputTail(item.output ?? '', cwd, noteTruncated) })
 }
 
 /** A cut-off write's step: no counts, like a proposal, but not one — nothing waits on it now. */
 const CUT_OFF_EDIT = 'Stopped before editing '
 
-const stepOf = (item: AgentItem, cwd: string, noteTruncated: () => void, waiting: ReadonlySet<string> = new Set(), turn?: Turn): PhoneWorkStep | null => {
+const stepOf = (item: AgentItem, cwd: string, noteTruncated: () => void, waiting: ReadonlySet<string> = new Set(), turn?: Turn, shown: CommandShown = NOTHING_SHOWN): PhoneWorkStep | null => {
   const id = String(item.id)
   switch (item.type) {
     // A command still waiting on its approval has not run: the approval's own line ("Wants to run") and card say it, so
     // a step here would read "Ran" beside them.
-    case 'command': return item.status === 'inProgress' && waiting.has(id) ? null : commandStep(item, cwd, noteTruncated)
+    case 'command': return item.status === 'inProgress' && waiting.has(id) ? null : commandStep(item, cwd, noteTruncated, shown)
     case 'fileChange': {
       const merged = mergeChanges(item.changes, cwd)
       const target = merged.length === 1 ? basename(merged[0]!.path) : plural(merged.length, 'file')
@@ -765,7 +772,7 @@ const resetTime = (at: number): string => {
 
 interface Timed { readonly id: string; readonly startedAt?: number; readonly completedAt?: number; readonly durationMs?: number }
 
-const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: ReadonlySet<string>, chatId: string, rowId: (kind: string, position: number) => string, latest: boolean, waiting: ReadonlySet<string> = new Set()): PhoneWorkTurn[] => {
+const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: ReadonlySet<string>, chatId: string, rowId: (kind: string, position: number) => string, latest: boolean, waiting: ReadonlySet<string> = new Set(), shown: CommandShown = NOTHING_SHOWN): PhoneWorkTurn[] => {
   const turns: PhoneWorkTurn[] = []
   // `silent` is whether the last step is reasoning with nothing to read, so a run of them shows as one Thinking row, as the desk folds them.
   let fold: { id: string; position: number; steps: PhoneWorkStep[]; items: AgentItem[]; from: number; to: number; spent: number; silent: boolean } | null = null
@@ -805,7 +812,7 @@ const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: Reado
     if (item.type === 'error') { close(); turns.push({ type: 'agent', id: rowId('agent', position), markdown: `Something went wrong: ${scrub(item.message, 300)}` }); continue }
     // A change of account, agent or model is never folded into the work: it stands as its own plain line, as the desk's marker does.
     if (item.type === 'carryOn') { close(); turns.push({ type: 'agent', id: rowId('agent', position), markdown: scrub(carryOnMarkerLine(item, resetTime), 300) }); continue }
-    const one = stepOf(item, cwd, noteTruncated, waiting, turn)
+    const one = stepOf(item, cwd, noteTruncated, waiting, turn, shown)
     // The same rule that names the step Thinking.
     const silent = item.type === 'reasoning' && scrub(item.summary[0] ?? '', TEXT_STEP_TITLE) === ''
     if (one) into({ id: String(item.id), startedAt: item.startedAt, completedAt: item.completedAt, durationMs: item.durationMs }, one, silent, position, item)
@@ -940,6 +947,13 @@ export const buildThread = (input: ThreadInput, context: ThreadContext): PhoneWo
   // An item whose own run waits on an approval. A stdin approval asks to type into a command that is already running,
   // so that command has run and keeps its step.
   const answered = placeDecided(session.turns, omittedSourceTurns, input.decided)
+  // A step is a record of what ran, not a question someone must decide: unlike an approval it holds back any line
+  // that names a credential or sets a variable, where a secret's value would sit in plain words.
+  const shown: CommandShown = (command, cwd) => {
+    if (CREDENTIAL_WORD.test(command) || /(?:^|\s)[A-Za-z_][A-Za-z0-9_]*=\S/.test(command)) return null
+    const view = commandForApproval(command, cwd, context.home, context.hasSecret ?? NO_SECRET)
+    return view.whole ? view.text : null
+  }
   const waiting = new Set(input.pending.flatMap(approval =>
     approval.itemId !== undefined && !(approval.type === 'command' && approval.kind === 'stdin') ? [String(approval.itemId)] : []))
   for (const [index, turn] of session.turns.entries()) {
@@ -950,7 +964,7 @@ export const buildThread = (input: ThreadInput, context: ThreadContext): PhoneWo
     // The source ID can be long; hash it once per selected turn, not once per projected row.
     const turnIdentity = phoneRowId(['turn', sourceId, occurrence])
     turns.push(...turnsOf(turn, session.cwd, () => { truncated = true }, sent, input.id,
-      (kind, position) => phoneRowId(['source', turnIdentity, kind, position]), index === session.turns.length - 1, waiting))
+      (kind, position) => phoneRowId(['source', turnIdentity, kind, position]), index === session.turns.length - 1, waiting, shown))
     // What the person answered in this turn follows it, in the order it was asked; a waiting ask stays at the end.
     turns.push(...answered.at.get(index) ?? [])
   }

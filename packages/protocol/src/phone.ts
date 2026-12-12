@@ -364,6 +364,11 @@ export interface PhoneWorkWorker {
   readonly title: string
   readonly seat: PhoneAgentLabel
   readonly status: 'running' | 'done' | 'waiting' | 'failed'
+  /**
+   * Beside `status: 'done'`: the seat has stopped and holds nothing while its Team still has unfinished cards, so it is
+   * not done, only idle. A flag rather than a fifth status, so a phone older than it still reads the Team (as done).
+   */
+  readonly idle?: true
   readonly cost: PhoneMoney
 }
 
@@ -760,6 +765,11 @@ export interface PhoneWorkStep {
   readonly added?: number
   readonly removed?: number
   readonly failed: boolean
+  /**
+   * A run step's whole command line, as an approval shows it: the project's folder as `.`, the home folder as `~`.
+   * Left out where it was cut or could hold a secret; `title` names only the program then.
+   */
+  readonly command?: string
   /** Scrubbed command tail: at most 40 lines, 300 characters per line and 8 KB per step. */
   readonly output: readonly string[]
   readonly exitCode?: number

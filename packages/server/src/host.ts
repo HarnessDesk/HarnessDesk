@@ -2550,7 +2550,10 @@ export class Host {
       },
       // A Seat whose usage-limit card waits for the person's answer waits on the person, like any card that
       // needs one (#2317): its Team reads "Needs you" until it is answered.
-      waits: (session) => this.#carryOn?.asked(session.runtime, session.sessionId) ?? false,
+      // A Seat's own approval or question waits on the person too, which is what a Team's orange mark says
+      // (decisions: "an answer, an approval, …"); without it a Team whose seat asked read "working" on the phone.
+      waits: (session) => (this.#carryOn?.asked(session.runtime, session.sessionId) ?? false) ||
+        (this.registry.get(runtimeId(session.runtime), makeSessionId(session.sessionId))?.approvals.size ?? 0) > 0,
       stranded: intent => this.#goalStranded(intent),
       held: board => board.channel.some((entry) => entry.kind === 'message' && entry.state === 'held'),
       settledFor: async (goal: string) => {
@@ -14837,6 +14840,7 @@ export class Host {
         // A finished seat holds no card, so its name is its nickname or role; a Team that ran its fixer twice would
         // list two identical "fixer" rows, so a repeated name is numbered in the order the seats joined.
         const named = new Map<string, number>()
+        const teamUnfinished = view.board.intents.some(intent => intent.state !== 'done' && intent.state !== 'abandoned')
         const members = view.members.map((seat, index) => {
           const card = view.board.intents.find(intent => intent.state !== 'done' && intent.state !== 'abandoned' &&
             intent.claim?.runtime === seat.session.runtime && intent.claim.sessionId === seat.session.sessionId)
@@ -14844,10 +14848,15 @@ export class Host {
             ?? seat.role ?? seat.agent?.name ?? seat.seatLabel
           const nth = (named.get(base) ?? 0) + 1
           named.set(base, nth)
+          const record = this.registry.get(runtimeId(seat.session.runtime), makeSessionId(seat.session.sessionId))
           return {
             seat: seat.id, session: { runtime: runtimeId(seat.session.runtime), id: makeSessionId(seat.session.sessionId) },
             title: card?.title ?? (nth === 1 ? base : `${base} ${nth}`), role: seat.role,
-            model: seat.seat.model ?? null, holding: card !== undefined, cost: costs[index] ?? null,
+            // The record's model when it has one, else the label's words after the agent ("Claude · Sonnet 5.5 · Extra high").
+            model: seat.seat.model ?? (seat.seatLabel.split(' · ').slice(1).join(' · ') || null),
+            holding: card !== undefined, cost: costs[index] ?? null, teamUnfinished,
+            // The seat's own conversation, which the phone's live list (the person's conversations only) never holds.
+            ...(record ? { waiting: record.approvals.size > 0, running: record.running.size > 0 } : {}),
           }
         })
         return {

@@ -170,6 +170,12 @@ const changesOf = (update: AcpToolCallUpdate, cwd: string): readonly FileChange[
   return changes.size ? [...changes.values()] : undefined
 }
 
+/** A display reply wholly inside one Markdown fence, as its body; anything else exactly as it came. */
+const unfenced = (text: string | undefined): string | undefined => {
+  const whole = text?.match(/^\s*```[\w+-]*[ \t]*\n([\s\S]*?)\n?```\s*$/)
+  return whole && !/^\s*```/m.test(whole[1]!) ? `${whole[1]!}\n`.replace(/\n\n$/, '\n') : text
+}
+
 export const projectToolItem = (
   call: ToolCallItem,
   update: AcpToolCallUpdate,
@@ -213,7 +219,9 @@ export const projectToolItem = (
         const block = objectOf(part)
         return block?.type === 'text' && typeof block.text === 'string' ? [block.text] : []
       }).join('\n') : ''
-      const outputText = typeof raw === 'string' ? raw : printed || blocks || text
+      // stdout and stderr are the program's own; a reply's text is written for display, and an agent may wrap the whole
+      // of it in one Markdown fence (```console … ```), which is presentation, not output.
+      const outputText = printed && typeof raw !== 'string' ? printed : unfenced(typeof raw === 'string' ? raw : blocks || text)
       const exitCode = output?.exitCode ?? output?.exit_code
       const confirmed = success !== null || envelope?.success === true
       const launched = call.status === 'completed' && envelope?.isBackground === true &&
