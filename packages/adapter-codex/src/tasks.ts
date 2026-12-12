@@ -296,6 +296,13 @@ interface Remembered {
 
 export class CodexTasks implements RuntimeTasks {
   readonly #threads = new Map<string, Map<string, Remembered>>()
+  /**
+   * When each command item was first seen. A shell session's process id can
+   * arrive on a later update than its start, and a task dated from that
+   * update ran minutes longer than its row said, beside a transcript card
+   * that had the true start.
+   */
+  readonly #firstSeen = new Map<string, number>()
   /** The last list published per thread, so an unchanged poll stays silent. */
   readonly #published = new Map<string, string>()
   /** The turn each thread is running, and when this process saw it start. */
@@ -352,16 +359,20 @@ export class CodexTasks implements RuntimeTasks {
    */
   noteItem(thread: string, item: CodexProtocol.v2.ThreadItem, ended: boolean, turnId?: string): void {
     if (item.type !== 'commandExecution') return
+    if (!this.#firstSeen.has(item.id)) this.#firstSeen.set(item.id, Date.now())
+    const firstSeen = this.#firstSeen.get(item.id)!
+    if (ended || item.processId) this.#firstSeen.delete(item.id)
     if (item.source !== 'unifiedExecStartup') return
     if (!item.processId) return
     const sessions = this.#ensure(thread)
     const existing = sessions.get(item.processId)
     if (ended && existing?.ending) return
+    const ran = typeof item.durationMs === 'number' ? Date.now() - item.durationMs : Date.now()
     const entry: Remembered = existing ?? {
       processId: item.processId,
       label: taskLabel(item.command),
       command: item.command,
-      startedAt: Date.now(),
+      startedAt: Math.min(firstSeen, ran),
       alive: true,
       unpolled: true,
       // Seen first ended, after a reconnect or resume that missed its start: it
