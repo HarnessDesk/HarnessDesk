@@ -757,7 +757,21 @@ export class BrowserService extends Service {
           await cdp.send('Input.dispatchKeyEvent', { ...common, type: 'rawKeyDown' })
           await cdp.send('Input.dispatchKeyEvent', { ...common, type: 'keyUp' })
         } else {
-          await cdp.send('Input.insertText', { text: key })
+          // A page reads a press from its key events: a game's `keydown` for
+          // R never fired while the letter came only as inserted text. A
+          // `keyDown` carrying the text fires keydown, keypress and the
+          // insertion a field wants. A character off the layout has no key,
+          // and goes as a `char` event: inserted text is committed to
+          // whatever holds focus around an unfocused embedded page, which is
+          // how a pressed R once landed in the app's own message box.
+          const physical = characterKey(key)
+          if (physical) {
+            const common = { key, code: physical.code, windowsVirtualKeyCode: physical.keyCode, nativeVirtualKeyCode: physical.keyCode }
+            await cdp.send('Input.dispatchKeyEvent', { ...common, type: 'keyDown', text: key, unmodifiedText: key })
+            await cdp.send('Input.dispatchKeyEvent', { ...common, type: 'keyUp' })
+          } else {
+            await cdp.send('Input.dispatchKeyEvent', { type: 'char', key, text: key, unmodifiedText: key })
+          }
         }
       } else {
         throw new Error(unknownKeyMessage(key))

@@ -132,7 +132,11 @@ test('the browser service speaks DevTools Protocol to whatever engine is install
   assert.equal(pressed?.params?.['x'], 1.5)
   assert.equal(pressed?.params?.['y'], 2)
   assert.ok(methods.includes('Input.dispatchKeyEvent'), 'Enter is a key event')
-  assert.ok(methods.includes('Input.insertText'), 'a character is inserted as text')
+  // A letter is a press a page's keydown can read, carrying its text.
+  const letter = calls.find((call) => call.method === 'Input.dispatchKeyEvent' && call.params?.['key'] === 'a' && call.params?.['type'] === 'keyDown')
+  assert.deepEqual(letter?.params, { key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, nativeVirtualKeyCode: 65, type: 'keyDown', text: 'a', unmodifiedText: 'a' })
+  assert.ok(calls.some((call) => call.method === 'Input.dispatchKeyEvent' && call.params?.['key'] === 'a' && call.params?.['type'] === 'keyUp'))
+  assert.equal(methods.includes('Input.insertText'), false, 'a letter on the keyboard is not pasted in')
   assert.equal(methods[methods.length - 1], '<close>')
 })
 
