@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import nodeFsPromises from 'node:fs/promises'
 import { appendFileSync, chmodSync, createReadStream, mkdirSync, readdirSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -1633,4 +1634,20 @@ test('a corpus walk cut short at its file limit says so (#1580)', async () => {
   cut.length = 0
   await listTargets([corpus], { limit: 10, truncated: one => cut.push(one.runtime) })
   assert.deepEqual(cut, [])
+})
+
+test('a transcript the walk lists but cannot stat is reported unreadable, a vanished one is not (#1580)', async t => {
+  const dir = scratch()
+  for (const name of ['denied.jsonl', 'gone.jsonl', 'fine.jsonl']) writeFileSync(join(dir, name), '')
+  const realStat = nodeFsPromises.stat
+  t.mock.method(nodeFsPromises, 'stat', (async (path: string, ...rest: unknown[]) => {
+    const fail = (code: string) => Object.assign(new Error(code), { code })
+    if (String(path).endsWith('denied.jsonl')) throw fail('EACCES')
+    if (String(path).endsWith('gone.jsonl')) throw fail('ENOENT')
+    return (realStat as (...args: unknown[]) => unknown)(path, ...rest)
+  }) as typeof nodeFsPromises.stat)
+  const unread: string[] = []
+  const targets = await listTargets([{ runtime: 'claude-code', kind: 'claude', root: dir }], { unreadable: path => unread.push(path) })
+  assert.deepEqual(unread.map(path => path.slice(dir.length + 1)), ['denied.jsonl'])
+  assert.deepEqual(targets.map(target => target.path.slice(dir.length + 1)), ['fine.jsonl'])
 })
