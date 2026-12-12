@@ -1578,6 +1578,28 @@ test('a remote source counts toward the overall scanned days only once it has sy
   } finally { ledger.close() }
 })
 
+test('a runtime with two remote sources is vouched for only where both answered (#1580)', async () => {
+  const dir = scratch()
+  const dayOf = (back: number) => { const at = new Date(NOON - back * DAY_MS); return new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime() }
+  let apiSignedIn = false
+  const ledger = new Ledger({
+    stateDir: dir, databasePath: join(dir, 'usage.sqlite'), now: () => NOON,
+    corpora: [],
+    remoteSources: [
+      { runtime: 'cursor', syncEveryScan: true, resolveFile: async () => apiSignedIn ? 'remote:cursor-api' : null, sync: async () => ({ rows: [] }) },
+      { runtime: 'cursor', syncEveryScan: true, resolveFile: async () => 'remote:cursor-turns', sync: async () => ({ rows: [] }) },
+    ],
+    pricing: new Pricing({ cachePath: join(dir, 'cache.json'), overlayPath: join(dir, 'missing.json'), fetchCatalogue: async () => ({}) }),
+  })
+  try {
+    await ledger.scan()
+    assert.deepEqual(ledger.query({ days: 7, groupBy: 'runtime' }).coverage.scannedDays, [], 'the desk transcripts alone do not vouch for the account-wide usage source')
+    apiSignedIn = true
+    await ledger.scan()
+    assert.ok(new Set(ledger.query({ days: 7, groupBy: 'runtime' }).coverage.scannedDays).has(dayOf(3)))
+  } finally { ledger.close() }
+})
+
 test('a corpus walk cut short at its file limit says so (#1580)', async () => {
   const dir = scratch()
   for (const name of ['a.jsonl', 'b.jsonl', 'c.jsonl']) writeFileSync(join(dir, name), '')

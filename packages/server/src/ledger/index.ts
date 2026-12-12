@@ -617,11 +617,23 @@ export class Ledger {
    * of — is left exactly as it was; nothing here ever publishes a partial
    * window as if it were complete.
    */
-  /** Days each remote source answered for in this scan's sync, recorded as scanned with the local corpora. */
-  #remoteCovered = new Map<string, Set<number>>()
+  /**
+   * Days each remote source answered for in this scan's sync, per runtime, one
+   * set per source. A runtime is vouched for only on the days every one of its
+   * sources answered for in this pass (Cursor has both an account-wide usage
+   * API and the desk's own transcripts): one source reading fine says nothing
+   * about another that was signed out, failed or waited out its throttle.
+   */
+  #remoteCovered = new Map<string, Set<number>[]>()
 
   async #syncRemote(): Promise<void> {
     for (const source of this.#options.remoteSources ?? []) {
+      const answered = (days: Set<number>): void => {
+        const runtime = String(source.runtime)
+        const sets = this.#remoteCovered.get(runtime) ?? []
+        sets.push(days)
+        this.#remoteCovered.set(runtime, sets)
+      }
       let file: string | null
       try {
         file = await source.resolveFile()
@@ -656,10 +668,10 @@ export class Ledger {
           continue
         }
         this.#store.replaceWindow(file, from, to, result.rows)
-        // The source answered for the whole window: each of its days is scanned for this runtime (#1580).
-        const covered = this.#remoteCovered.get(source.runtime) ?? new Set<number>()
+        // The source answered for the whole window (#1580); its runtime is vouched for only where all its sources did.
+        const covered = new Set<number>()
         for (let day = from; day < to; day = stepDay(day, 1)) covered.add(day)
-        this.#remoteCovered.set(source.runtime, covered)
+        answered(covered)
         this.#store.setMeta(dayKey, String(to))
         this.#store.setMeta(syncedKey, String(now))
       } catch (error) {
@@ -692,11 +704,18 @@ export class Ledger {
         this.#log('the scanned days could not be recorded; rowless days stay unknown', { runtime, error })
       }
     }
-    // A remote source that synced answered for its whole window; one that did not (signed out, failed) records nothing.
-    for (const [runtime, covered] of this.#remoteCovered) {
-      if (incomplete.has(runtime)) continue
+    // A runtime's remote days are vouched for only where every one of its sources answered in this pass;
+    // a source that did not (signed out, failed, throttled) leaves the runtime's days as they were.
+    const sourcesOf = new Map<string, number>()
+    for (const source of this.#options.remoteSources ?? []) {
+      sourcesOf.set(String(source.runtime), (sourcesOf.get(String(source.runtime)) ?? 0) + 1)
+    }
+    for (const [runtime, sets] of this.#remoteCovered) {
+      if (incomplete.has(runtime) || sets.length < (sourcesOf.get(runtime) ?? 0)) continue
+      const covered = [...sets[0]!].filter(day => sets.every(set => set.has(day)))
+      if (covered.length === 0) continue
       try {
-        this.#store.markScanned(runtime, [...covered])
+        this.#store.markScanned(runtime, covered)
       } catch (error) {
         this.#log('the scanned days could not be recorded; rowless days stay unknown', { runtime, error })
       }
