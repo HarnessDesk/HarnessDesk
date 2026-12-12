@@ -19,7 +19,7 @@ import {
   splitContextContent,
 } from '@harnessdesk/protocol'
 
-import { TranscriptStore } from '../src/transcripts.js'
+import { plainLine, TranscriptStore } from '../src/transcripts.js'
 
 /**
  * The store exists because backends forget their own steps. The property
@@ -945,4 +945,11 @@ test('recording an ACP replay before a cold read cannot overwrite stored context
     assert.ok(user?.type === 'userMessage')
     assert.deepEqual(splitContextContent(user.content), { injections: [], text: raw })
   })
+})
+
+test('a snippet reads as rendered text, not markdown', () => {
+  assert.equal(plainLine('  **Source:** the `AudioContext` is [here](https://example.com/a).'), 'Source: the AudioContext is here.')
+  assert.equal(plainLine('## Fix the *orbit* jitter'), 'Fix the orbit jitter')
+  assert.equal(plainLine('- [x] ~~old~~ __new__ path'), 'old new path')
+  assert.equal(plainLine('> 2 * 3 = 6 and a*b*c'), '2 * 3 = 6 and a*b*c')
 })
