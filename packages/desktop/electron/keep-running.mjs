@@ -124,6 +124,12 @@ export const createQuitController = ({ hasHost, decide, enterBackground, dispose
   }
   return {
     get state() { return state },
+    /**
+     * A quit now would be ignored: the agents are finishing in the background
+     * and only a forced quit stops them. Such a quit is not under way, so a
+     * signal after it must still quit (`attachQuitSignals`' `held`).
+     */
+    get ignoring() { return state === 'finishing' && !forced },
     /** The next quit, or the one being decided, stops the agents. */
     force() { forced = true },
     /** The body of the app's `before-quit` listener. */

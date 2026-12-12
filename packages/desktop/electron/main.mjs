@@ -1185,5 +1185,7 @@ app.whenReady().then(() => {
 // A signal is a forced quit: it neither asks nor leaves agents finishing.
 const quitSignals = attachQuitSignals(app, process, {
   onSignal: () => { quitController.force(); quitConfirmation.signalled() },
-  held: () => quitConfirmation.asking(),
+  // Neither a quit waiting on the person's answer nor one the controller
+  // ignores while agents finish is a quit under way.
+  held: () => quitConfirmation.asking() || quitController.ignoring,
 })

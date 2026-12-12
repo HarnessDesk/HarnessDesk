@@ -135,6 +135,35 @@ test('a signal during the decision wins over keeping agents running', async () =
   assert.deepEqual(calls, ['decide', 'dispose'])
 })
 
+test('a second Quit while finishing is not a quit under way: a signal after it still stops the agents', async () => {
+  // Wired as main.mjs wires them: the controller's listener first, then the
+  // signals', which counts a quit the controller ignores as held.
+  const { EventEmitter } = await import('node:events')
+  const { attachQuitSignals } = await import('./quit-signals.mjs')
+  const app = new EventEmitter()
+  const signals = new EventEmitter()
+  const calls = []
+  let host = true
+  let quitSignals
+  const controller = createQuitController({
+    hasHost: () => host,
+    decide: async () => 'finish',
+    enterBackground: () => { calls.push('background'); quitSignals.rearm() },
+    dispose: async () => { calls.push('dispose'); host = false },
+  })
+  app.quit = () => app.emit('before-quit', { preventDefault() {} })
+  app.on('before-quit', (event) => controller.beforeQuit(event))
+  quitSignals = attachQuitSignals(app, signals, { onSignal: () => controller.force(), held: () => controller.ignoring })
+  app.quit()
+  await settle()
+  app.quit()
+  await settle()
+  assert.deepEqual(calls, ['background'], 'the second Quit stays in the background')
+  signals.emit('SIGTERM')
+  await settle()
+  assert.deepEqual(calls, ['background', 'dispose'])
+})
+
 test('opening the window while finishing makes the app open again, and the finisher cannot quit it', async () => {
   const { calls, controller, quit } = rig('finish')
   quit()
