@@ -1342,6 +1342,7 @@ export const TeamRoomPane = ({
                 origin={runOrigin(timelineRun, goal?.goal.origin.kind)}
                 onOpenSeat={show} onOpenBoard={() => show('board')} number={runs.findIndex(one => one.id === timelineRun.id) + 1}
                 model={runTimelineOf(heldClient, timelineRun, { sessions: snapshot.sessions, waitingSeats,
+                  wrapWaits: wrapWaits && timelineRun.id === flowExecution?.id,
                   evidence: snapshot.boardEvidence.get(room),
                   findingRun: snapshot.findingRuns.get(timelineRun.id),
                   publicationOn: goal?.goal.findingPublication !== false,

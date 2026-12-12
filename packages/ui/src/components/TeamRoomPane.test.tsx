@@ -5074,6 +5074,14 @@ it('a ready Goal with a stopped Run keeps the stopped header state', async () =>
 })
 
 
+it('a ready Goal’s completed Run says the Team waits to be wrapped up, not that nothing waits', async () => {
+ const execution={version:2,id:'complete',goal:ROOM,state:'settled',reason:null,end:{kind:'complete'},endedAt:20,operations:[],rounds:[],legacyRun:null,document:FLOW_DOCUMENT} as unknown as FlowExecution
+ const {store}=rig([],undefined,{intents:[]},{...GOAL,activity:'ready-to-wrap'},new Map([[execution.id,execution]]))
+ await render(store)
+ expect(container.textContent).toContain('Every step finished. Wrap up the Team when you are ready.')
+ expect(container.textContent).not.toContain('Nothing waits.')
+})
+
 it('acknowledges ready, ended Run and unread Seat news arriving while the Team is open', async () => {
  const execution={version:2,id:'watched-run',goal:ROOM,state:'running',reason:null,endedAt:null,operations:[],rounds:[],legacyRun:null,document:FLOW_DOCUMENT} as FlowExecution
  const {store}=rig([],undefined,{intents:[]},{...GOAL,activity:'working',readyAt:1,lastSeenAt:1},new Map([[execution.id,execution]]))
