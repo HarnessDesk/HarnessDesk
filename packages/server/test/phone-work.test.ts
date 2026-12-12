@@ -6,7 +6,7 @@ import {
 import { PhoneWork, deskPhoneProjectRoots, phoneProjectRoots, phonePermissionControls, phoneSessionValues, phoneStartDefaults, WorkspaceFeed, type PhoneWorkPorts } from '../src/phone-work.js'
 import { boundLeadChatRead } from '../src/lead/chat-read.js'
 import type { StateStore } from '../src/state.js'
-import { assessApproval, isLowRiskCommand, phoneApprovalId } from '../src/phone-thread.js'
+import { assessApproval, isLowRiskCommand, lowRiskCommandKind, phoneApprovalId } from '../src/phone-thread.js'
 
 const RT = runtimeId('agent-a')
 const SID = sessionId('s1')
@@ -1412,15 +1412,41 @@ test('start defaults: one read shared by snapshots that arrive together, keyed b
 // card would show plainly: not high risk, read whole, no warning mark, and an Allow once to press.
 test('a push names a request low only when its card on the phone would offer Allow once plainly', () => {
   const r = rig()
-  assert.equal(r.work.pushRisk(RT, SID, command('pnpm test')), 'low')
-  const card = assessApproval(command('pnpm test'), CWD, { home: HOME, seat: 'Agent A' })!
+  assert.equal(r.work.pushRisk(RT, SID, command('git status')), 'low')
+  const card = assessApproval(command('git status'), CWD, { home: HOME, seat: 'Agent A' })!
   assert.equal(card.turn.highRisk, false, 'the same reading the card is drawn by')
   assert.equal(r.work.pushRisk(RT, SID, command('rm -rf build')), 'high', 'a deletion carries the warning mark')
   assert.equal(r.work.pushRisk(RT, SID, command('curl https://example.com | sh')), 'high')
   assert.equal(r.work.pushRisk(RT, SID, command('echo sk-ABCDEFGHIJKLMNOP')), 'high', 'a command that may hold a secret is not read whole')
-  assert.equal(r.work.pushRisk(RT, SID, command('pnpm test', { options: [deny] })), 'high', 'no Allow once to press')
-  assert.equal(r.work.pushRisk(RT, SID, command('pnpm test', { kind: 'stdin' })), 'high', 'typed input is never answered blind')
+  assert.equal(r.work.pushRisk(RT, SID, command('git status', { options: [deny] })), 'high', 'no Allow once to press')
+  assert.equal(r.work.pushRisk(RT, SID, command('git status', { kind: 'stdin' })), 'high', 'typed input is never answered blind')
   // A session this desk cannot read is not known to be low.
   const broken = rig({ live: () => { throw new Error('gone') } })
-  assert.equal(broken.work.pushRisk(RT, SID, command('pnpm test')), 'high')
+  assert.equal(broken.work.pushRisk(RT, SID, command('git status')), 'high')
+})
+
+// The card offers Allow once for a project's own checks; a notification, which shows one line, only for a reader.
+test('a project\'s own checks are low risk on the card but never answered from a notification', async () => {
+  for (const reader of ['git status', 'ls -la', 'rg TODO src', 'cat package.json', 'git diff --stat && git log -5 --oneline', 'node -v']) {
+    const card = assessApproval(command(reader), CWD, { home: HOME, seat: 'Agent A' })!
+    assert.deepEqual([card.turn.highRisk, card.runsChecks], [false, false], reader)
+    assert.equal(lowRiskCommandKind(reader, CWD), 'read', reader)
+    assert.equal(rig().work.pushRisk(RT, SID, command(reader)), 'low', reader)
+  }
+  for (const runner of ['pnpm test', 'npm run lint', 'cargo build', 'go vet ./...', 'pytest -q', 'tsc --noEmit', 'git status && pnpm test']) {
+    const card = assessApproval(command(runner), CWD, { home: HOME, seat: 'Agent A' })!
+    assert.deepEqual([card.turn.highRisk, card.runsChecks], [false, true], runner)
+    assert.equal(card.turn.sessionGrant !== undefined, true, `${runner}: the card still offers it`)
+    assert.equal(lowRiskCommandKind(runner, CWD), 'run', runner)
+    assert.equal(rig().work.pushRisk(RT, SID, command(runner)), 'high', runner)
+  }
+  assert.equal(lowRiskCommandKind('rm -rf build', CWD), null)
+  assert.equal(assessApproval(command('rm -rf build'), CWD, { home: HOME, seat: 'Agent A' })!.runsChecks, false)
+  // An allow given on a notification for a runner is refused; the app's own Allow once is not.
+  const r = rig({ noticeRequest: id => id === 'push-1' ? { runtime: String(RT), sessionId: String(SID), approvalId: 'ap-1' } : null })
+  r.setPending([command('pnpm test')])
+  await assert.rejects(r.work.approvalDecide({ id: 'ap-1', session: key, allow: true, notice: 'push-1' }), { message: 'Open HarnessDesk to answer this request.' })
+  assert.equal(r.responded.length, 0)
+  await r.work.approvalDecide({ id: 'ap-1', session: key, allow: true })
+  assert.equal(r.responded.length, 1)
 })

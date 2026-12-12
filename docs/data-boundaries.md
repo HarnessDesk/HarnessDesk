@@ -719,8 +719,9 @@ single file's name or a count of files; a permission's summary; the question ask
 `deep` is the Inbox's own id for the item (`ask:<id>`, `lead`, `chat:<agent>:<session>` or `team:<id>`). For a
 conversation with an open approval, `card` is that request's id as the phone's card for it carries it (a hash of the
 approval's id, not its words) and `risk` is `low` or `high`: `low` only when the phone's own card would offer Allow
-once with no warning mark (the same reading, `assessApproval` in `packages/server/src/phone-thread.ts`), `high`
-otherwise; with `low` the notification may offer Allow once and Deny, which answer over the phone link like a tap on
+once with no warning mark (the same reading, `assessApproval` in `packages/server/src/phone-thread.ts`) and the
+request only reads (a command that runs the project's own checks, such as `pnpm test`, is `high` here though its card
+offers Allow once), `high` otherwise; with `low` the notification may offer Allow once and Deny, which answer over the phone link like a tap on
 the card, naming the push's `id` as `notice` in `workspace/approval/decide`. The desk keeps, in memory only, which
 request each such push was about until that request is answered or its session ends, and takes a notification's answer
 only for that request; an allow only once, and only while the request still reads `low`. Any other push carries neither. Both are inside the sealed body only. The account

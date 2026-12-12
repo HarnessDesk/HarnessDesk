@@ -55,6 +55,11 @@ export interface Assessment {
   readonly options: { readonly once?: ApprovalOption; readonly session?: ApprovalOption; readonly deny?: ApprovalOption }
   /** False when a person could not read the whole request on a phone, so a phone cannot allow it. */
   readonly readable: boolean
+  /**
+   * True for a command that is low risk only as a project's own check (`pnpm test`, `cargo build`, `pytest`): it runs
+   * the project's scripts rather than reading. The card offers it as before; a notification does not (`lowRiskCommandKind`).
+   */
+  readonly runsChecks: boolean
 }
 
 /** Shell syntax that chains, redirects, substitutes or backgrounds: the command is then more than its first word says. */
@@ -320,10 +325,24 @@ const SED_PRINT = /^\d+(?:,\d+)?p$/
  * judged one by one (`plainCommands`). A high risk command can still be allowed from the phone, once, but only behind
  * the phone's Face ID, and never "until the session ends".
  */
-export const isLowRiskCommand = (command: string, cwd: string | null | undefined): boolean => {
+export const isLowRiskCommand = (command: string, cwd: string | null | undefined): boolean => lowRiskCommandKind(command, cwd) !== null
+
+/**
+ * Why a command is low risk: `read` when every part of it only reads (`READERS`, `GIT_READ`, a version query, `cd`,
+ * `echo`, `sed -n`), `run` when some part runs a project's own checks (`PROJECT_CHECKS`, `RUNNERS`, `pytest`, `tsc`),
+ * which execute the project's code. Null when it is not low risk at all.
+ */
+export const lowRiskCommandKind = (command: string, cwd: string | null | undefined): 'read' | 'run' | null => {
   const script = unwrapPhoneCommand(command, true)
   const commands = script === null ? null : plainCommands(script.trim())
-  return commands !== null && commands.every(words => isLowRiskPlain(words, cwd))
+  if (commands === null) return null
+  let kind: 'read' | 'run' = 'read'
+  for (const words of commands) {
+    const one = lowRiskPlainKind(words, cwd)
+    if (one === null) return null
+    if (one === 'run') kind = 'run'
+  }
+  return kind
 }
 
 /** Programs that delete, reach the network, change who may do what, or run whatever they are handed. */
@@ -363,7 +382,14 @@ export const commandNeedsCaution = (command: string, cwd: string | null | undefi
   })
 }
 
-const isLowRiskPlain = (words: readonly string[], cwd: string | null | undefined): boolean => {
+const lowRiskPlainKind = (words: readonly string[], cwd: string | null | undefined): 'read' | 'run' | null => {
+  const read = isLowRiskRead(words, cwd)
+  if (read) return 'read'
+  return read === false ? null : isLowRiskRun(words, cwd) ? 'run' : null
+}
+
+/** A plain command that only reads: true or false when the program is a reader, undefined when it is not one. */
+const isLowRiskRead = (words: readonly string[], cwd: string | null | undefined): boolean | undefined => {
   const [program = '', ...given] = words
   if (given.length === 1 && Object.hasOwn(VERSION_QUERIES, program) && VERSION_QUERIES[program]!.includes(given[0]!)) return true
   if (Object.hasOwn(READERS, program)) return follows(given, READERS[program]!(given), cwd)
@@ -380,6 +406,12 @@ const isLowRiskPlain = (words: readonly string[], cwd: string | null | undefined
     if (after.length === 1 && after[0] === 'branch') return true
     return GIT_READS.has(after[0] ?? '') && follows(after.slice(1), GIT_READ, cwd)
   }
+  return undefined
+}
+
+/** A plain command that runs a project's own checks, plainly. */
+const isLowRiskRun = (words: readonly string[], cwd: string | null | undefined): boolean => {
+  const [program = '', ...given] = words
   if (PACKAGE_MANAGERS.has(program)) {
     // pnpm's `-r` runs the same script in every package of the project.
     const each = program === 'pnpm' && (given[0] === '-r' || given[0] === '--recursive') ? given.slice(1) : given
@@ -426,14 +458,16 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
   const deny = options.find(option => option.intent === 'deny') ?? options.find(option => option.intent === 'cancel')
   let why = scrub(approval.reason ?? '', 200)
 
-  let title: string, command: string, highRisk: boolean, readable = true
+  let title: string, command: string, highRisk: boolean, readable = true, runsChecks = false
   let files: PhoneWorkFileChange[] | undefined
   if (approval.type === 'command' && approval.kind !== 'stdin') {
     const view = commandForApproval(approval.command, approval.cwd, context.home, hasSecret)
     title = 'Run a command'
     readable = view.whole
     command = view.whole ? view.text : view.text === '' ? 'Hidden: it may hold a secret. Review it on the desk.' : `${view.text}\n(cut short: review it on the desk)`
-    highRisk = !view.whole || !isLowRiskCommand(approval.command, approval.cwd)
+    const kind = lowRiskCommandKind(approval.command, approval.cwd)
+    highRisk = !view.whole || kind === null
+    runsChecks = kind === 'run'
   } else if (approval.type === 'command') {
     // Typing into a program that is already running: what is typed may be a password, and is never shown.
     title = 'Type into a running command'
@@ -468,6 +502,7 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
 
   return {
     readable,
+    runsChecks,
     options: { ...(once ? { once } : {}), ...(session ? { session } : {}), ...(deny ? { deny } : {}) },
     turn: {
       type: 'approval', id: String(approval.id), title, who: context.seat, command, why, highRisk, caution, state,
