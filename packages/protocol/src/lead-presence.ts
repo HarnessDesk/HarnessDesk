@@ -156,6 +156,11 @@ export interface LeadAskState {
    * that does not know this field still offers no answer; one that does says it was replaced rather than that time ran out.
    */
   readonly replacedBy?: string
+  /** When the Lead asked it: the asking message's own `at`, epoch ms. Absent when that message carried no time. */
+  readonly askedAt?: number
+  /** When this desk first recorded the question, epoch ms. For a question already in the thread when a build that
+   * tracks questions first opened it, that opening, so a surface prefers `askedAt`. */
+  readonly seenAt?: number
 }
 export interface LeadBriefSettings { readonly enabled: boolean; readonly at: string }
 export interface LeadPresenceView {
@@ -257,8 +262,10 @@ export const parseStoredLeadDigest = (value: unknown): LeadDigest => {
   return parseLeadDigest({ ...top, items: items.slice(0, LEAD_PRESENCE_LIMITS.items) })
 }
 const askState: Validator<LeadAskState> = (value, path = '') => {
-  const source = only(['id', 'status', 'expiresAt', 'answer', 'replacedBy'])(value, path)
+  const source = only(['id', 'status', 'expiresAt', 'answer', 'replacedBy', 'askedAt', 'seenAt'])(value, path)
   const expiresAt = optional(time)(source.expiresAt, at(path, 'expiresAt'))
+  const askedAt = optional(time)(source.askedAt, at(path, 'askedAt'))
+  const seenAt = optional(time)(source.seenAt, at(path, 'seenAt'))
   const replacedBy = optional(text(64))(source.replacedBy, at(path, 'replacedBy'))
   let answer: LeadAskState['answer']
   if (source.answer !== undefined) {
@@ -266,7 +273,8 @@ const askState: Validator<LeadAskState> = (value, path = '') => {
     answer = { option: text(60)(a.option, at(path, 'answer.option')), by: text(LEAD_PRESENCE_LIMITS.labelChars)(a.by, at(path, 'answer.by')), at: time(a.at, at(path, 'answer.at')) }
   }
   return { id: text(64)(source.id, at(path, 'id')), status: literalUnion('open', 'answered', 'expired')(source.status, at(path, 'status')),
-    ...(expiresAt === undefined ? {} : { expiresAt }), ...(answer ? { answer } : {}), ...(replacedBy === undefined ? {} : { replacedBy }) }
+    ...(expiresAt === undefined ? {} : { expiresAt }), ...(answer ? { answer } : {}), ...(replacedBy === undefined ? {} : { replacedBy }),
+    ...(askedAt === undefined ? {} : { askedAt }), ...(seenAt === undefined ? {} : { seenAt }) }
 }
 export const parseLeadPresenceView: Validator<LeadPresenceView> = (value, path = '') => {
   const source = only(['version', 'digest', 'asks', 'brief'])(value, path)

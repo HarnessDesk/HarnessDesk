@@ -82,6 +82,11 @@ export interface LeadState {
   readonly sends: readonly (LeadSendReceipt & { readonly key: string })[]
   readonly seq: number
   readonly managementReason: string | null
+  /** When the last `management` record was written (epoch ms): the time a wait such as a failed request began. Null
+   * when that record carried no time. */
+  readonly managementAt: number | null
+  /** When the thread last became stopped (epoch ms), from the record that stopped it; null when it carried no time. */
+  readonly stoppedAt: number | null
   readonly phase: 'draft' | 'planning' | 'awaiting-plan' | 'running' | 'waiting-for-user' | 'following' | 'accepted' | 'declined' | 'stopped'
   readonly policy: LeadPermissionPolicy | null
   readonly contract: LeadAcceptanceContract | null
@@ -126,7 +131,7 @@ export interface LeadContextState {
 }
 export const initialLeadContext = (): LeadContextState => ({ epoch: 0, failures: 0, pending: null, last: null })
 export const LEAD_CHECKPOINT_NOTICE = 'Earlier conversation summarised'
-export const initialLeadState = (): LeadState => ({ workerApprovals: [], workerAuditWait: false, orphanedWorkerDispatch: null, decisionRevision: 0, workerCompletions: [], wakes: [], secondLooks: [], origin: null, originKey: null, goalStartedSeq: 0, chatEffectsSinceReply: { started: 0, sent: 0, stopped: 0 }, handbacks: [], handbackLimit: false, ciPassed: [], completedBudgets: [], follow: { checks: true, reviews: true }, pr: null, publication: null, ownedPush: null, name: 'dex', nameChosen: false, decisionMessages: [], messages: [], olderMessages: 0, sends: [], seq: 0, phase: 'draft', managementReason: null, policy: null, contract: null, consent: null, budget: null, raisedFrom: null, spendLimit: null, autonomy: null, stopEffectsPending: null, mentionStopOneShot: false, personStopAfterMention: false, personStopProcessSeq: null, chatEffectsAcknowledged: false,
+export const initialLeadState = (): LeadState => ({ workerApprovals: [], workerAuditWait: false, orphanedWorkerDispatch: null, decisionRevision: 0, workerCompletions: [], wakes: [], secondLooks: [], origin: null, originKey: null, goalStartedSeq: 0, chatEffectsSinceReply: { started: 0, sent: 0, stopped: 0 }, handbacks: [], handbackLimit: false, ciPassed: [], completedBudgets: [], follow: { checks: true, reviews: true }, pr: null, publication: null, ownedPush: null, name: 'dex', nameChosen: false, decisionMessages: [], messages: [], olderMessages: 0, sends: [], seq: 0, phase: 'draft', managementReason: null, managementAt: null, stoppedAt: null, policy: null, contract: null, consent: null, budget: null, raisedFrom: null, spendLimit: null, autonomy: null, stopEffectsPending: null, mentionStopOneShot: false, personStopAfterMention: false, personStopProcessSeq: null, chatEffectsAcknowledged: false,
   cards: [], retryResult: null, decidedCards: [], steps: [], attempts: new Map(), recoveryBlocked: false, cardPositions: {}, cardRevisions: {}, runs: [], teams: [], acceptedTeams: [], context: initialLeadContext(), memory: initialLeadMemoryCore(), memoryEpoch: null, chatHandles: initialLeadChatHandles() })
 /** A figure the Lead drafted, before the person sees it: Off drafts at the portable ceiling (which still trips the
  * overflow stop) so the card never shows a cap the person turned off; a set limit caps it. Rounds are untouched. */
@@ -492,7 +497,7 @@ export const reduceLeadRecord = (previous: LeadState, value: unknown): LeadState
     case 'receipt': {
       // A host line, drawn as a notice on the desktop and as a grey line on the phone, which shows `system` lines and not
       // every `notice`. It is neither the person's message nor the Lead's, so it never answers or closes a question.
-      const all = [...state.messages, { version: 1, id: `receipt-${event.seq}`, revision: event.seq, role: 'system', text: event.text, ...(event.after === undefined ? {} : { under: Math.min(event.after, event.seq) }), ...(event.proposal === undefined ? {} : { answers: event.proposal }) } satisfies LeadMessage]
+      const all = [...state.messages, { version: 1, id: `receipt-${event.seq}`, revision: event.seq, role: 'system', text: event.text, ...((event.at ?? event.writtenAt) === undefined ? {} : { at: event.at ?? event.writtenAt }), ...(event.after === undefined ? {} : { under: Math.min(event.after, event.seq) }), ...(event.proposal === undefined ? {} : { answers: event.proposal }) } satisfies LeadMessage]
       const thread = windowLeadThread({ version: 1, id: 'lead', revision: state.seq, state: state.phase, project: null,
         messages: all.slice(Math.max(0, all.length - 256)), olderMessages: state.olderMessages + Math.max(0, all.length - 256), cards: [] }, 131072)
       state = { ...state, messages: thread.messages, olderMessages: thread.olderMessages }
@@ -585,7 +590,9 @@ export const reduceLeadRecord = (previous: LeadState, value: unknown): LeadState
       ensure(event.message.revision === event.seq && event.message.id === `message-${event.seq}`)
       ensure(event.idempotencyKey === null ? event.message.role === 'assistant' : event.message.role === 'user' &&
         !state.sends.some(send => send.key === event.idempotencyKey))
-      const all = [...state.messages, event.message], excess = Math.max(0, all.length - 256)
+      // The record's own write time dates the message; a message from a record with none stays undated.
+      const message = event.writtenAt === undefined || event.message.at !== undefined ? event.message : { ...event.message, at: event.writtenAt }
+      const all = [...state.messages, message], excess = Math.max(0, all.length - 256)
       const thread = windowLeadThread({ version: 1, id: 'lead', revision: state.seq, state: state.phase, project: null,
         messages: all.slice(excess), olderMessages: state.olderMessages + excess, cards: [] }, 131072)
       state = { ...state, messages: thread.messages, olderMessages: thread.olderMessages, ...(event.message.role === 'assistant' && event.message.reminded === undefined ? { chatEffectsSinceReply: { started: 0, sent: 0, stopped: 0 } } : {}),
@@ -595,7 +602,7 @@ export const reduceLeadRecord = (previous: LeadState, value: unknown): LeadState
     case 'management':
       ensure(!['stopped', 'accepted', 'declined'].includes(state.phase))
       if (event.phase === 'planning') ensure(state.contract === null && ['draft', 'planning'].includes(state.phase))
-      state = { ...state, phase: event.phase, managementReason: event.reason ?? null }; break
+      state = { ...state, phase: event.phase, managementReason: event.reason ?? null, managementAt: event.writtenAt ?? null }; break
     case 'resume':
       ensure(state.phase === 'waiting-for-user' && !state.budget?.stop && !hasPendingLeadPlan(state) && !state.workerApprovals.some(rule => !rule.revoked && rule.dispatch))
       state = { ...state, orphanedWorkerDispatch: null, workerAuditWait: false,
@@ -610,7 +617,9 @@ export const reduceLeadRecord = (previous: LeadState, value: unknown): LeadState
       ensure(old)
       if (event.cardId) ensure(!state.cards.some(card => card.id === event.cardId) && state.cards.length < 64)
       else ensure((state.cardRevisions[old!.id] ?? 0) < 32 && old!.revision < Number.MAX_SAFE_INTEGER)
-      const card = { ...old!, id: event.cardId ?? old!.id, revision: event.cardId ? 1 : old!.revision + 1 } as LeadCard
+      // A renewal is offered now: it takes this record's time, never the old card's.
+      const { at: _offered, ...kept } = old!
+      const card = { ...kept, id: event.cardId ?? old!.id, revision: event.cardId ? 1 : old!.revision + 1, ...(event.writtenAt === undefined ? {} : { at: event.writtenAt }) } as LeadCard
       state = { ...state, phase: 'awaiting-plan', consent: { ...state.consent!, renewalCardRevision: card.revision },
         cards: event.cardId ? [...state.cards, card] : state.cards.map(old => old.id === card.id ? card : old),
         cardPositions: { ...state.cardPositions, [card.id]: state.cardPositions[card.id] ?? event.seq },
@@ -711,7 +720,8 @@ export const reduceLeadRecord = (previous: LeadState, value: unknown): LeadState
       ensure(!old || event.card.revision > old.revision && event.card.type === old.type)
       ensure(old || state.cards.length < 64)
       ensure((state.cardRevisions[event.card.id] ?? 0) < 32)
-      state = { ...state, cards: old ? state.cards.map(card => card.id === event.card.id ? event.card : card) : [...state.cards, event.card],
+      const dated = event.writtenAt === undefined ? event.card : { ...event.card, at: event.writtenAt }
+      state = { ...state, cards: old ? state.cards.map(card => card.id === event.card.id ? dated : card) : [...state.cards, dated],
         cardPositions: { ...state.cardPositions, [event.card.id]: state.cardPositions[event.card.id] ?? event.seq }, cardRevisions: { ...state.cardRevisions, [event.card.id]: (state.cardRevisions[event.card.id] ?? 0) + 1 } }
       if (event.card.type === 'plan') {
         const replacingRenewal = old?.type === 'plan' && old.contractDigest === state.consent?.contractDigest && old.revision === state.consent?.renewalCardRevision
@@ -961,6 +971,12 @@ export const reduceLeadRecord = (previous: LeadState, value: unknown): LeadState
     event.type === 'person-stop-after-mention' || event.type === 'stop' && previous.phase !== 'stopped' && !previous.budget?.stop))
     state = { ...state, stopEffectsPending: event.seq }
   if (previous.phase === 'waiting-for-user' && state.phase !== 'waiting-for-user') state = { ...state, managementReason: null }
+  if (state.phase === 'stopped' && previous.phase !== 'stopped') state = { ...state, stoppedAt: event.writtenAt ?? null }
+  // A stop latched by this record is dated by its write time; one latched by a record with none stays undated.
+  if (state.budget?.stop && !previous.budget?.stop) {
+    const { at: _guessed, ...stop } = state.budget.stop
+    state = { ...state, budget: { ...state.budget, stop: event.writtenAt === undefined ? stop : { ...stop, at: event.writtenAt } } }
+  }
   if (['stopped', 'accepted', 'declined'].includes(state.phase) && state.consent?.renewalCardRevision !== undefined) {
     state = { ...state, decidedCards: [...new Set([...state.decidedCards, ...state.cards.filter(card => card.type === 'plan' &&
       card.contractDigest === state.consent?.contractDigest && card.revision === state.consent?.renewalCardRevision).map(cardKey)])] }

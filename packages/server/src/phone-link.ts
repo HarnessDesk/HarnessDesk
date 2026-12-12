@@ -14,6 +14,7 @@ import { phoneReach, PhonePushSender } from './phone-push.js'
 import type { PhoneScreenLink } from './phone-screen.js'
 import { phoneAutonomy, WorkspaceFeed } from './phone-work.js'
 import { phoneAlertsOf } from '@harnessdesk/protocol'
+import type { Approval } from '@harnessdesk/protocol'
 
 /** What the wire methods under `phone/` reach: the window decides, the service obeys. */
 export interface PhoneLinkControl {
@@ -156,6 +157,8 @@ export interface PhoneLinkOptions {
    * `thread` event is published only for those; with no answer given, for none.
    */
   readonly threadVisible?: (runtime: string, sessionId: string) => boolean
+  /** How careful an answer to a session's request must be, for a push about it (`PhoneWork.pushRisk`). */
+  readonly approvalRisk?: (runtime: string, sessionId: string, approval: Approval) => 'low' | 'high'
   /** The desk's HarnessDesk account. With it, phones away from this network reach the desk through the relay. */
   readonly account?: PhoneRelayAccount
   /** For tests. */
@@ -312,6 +315,7 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
     inbox: () => host.call('lead/inbox/read', {}),
     leadName: async () => leadDisplayName((await host.call('lead/thread/read', {})).settings?.name ?? 'dex'),
     log: (message, fields) => log.info(message, fields),
+    ...(options.approvalRisk ? { approvalRisk: options.approvalRisk } : {}),
     ...(options.pushDelayMs === undefined ? {} : { delayMs: options.pushDelayMs }),
   }) : null
   // What a phone's `screen/state` turns on, as last heard from the window; a change to it is what `screenState` reports.

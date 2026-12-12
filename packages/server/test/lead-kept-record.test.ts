@@ -31,7 +31,7 @@ test('two receipts under one reply keep the order they were written in, and one 
 
 test('the journal\'s message shape takes the proposal position; the kept lines say what happened and nothing to do', () => {
   assert.equal(parseLeadMessage(line(7, 'system', 'Kept · Fact: x.', 2)).under, 2)
-  assert.equal(LEAD_STOP_RECORD.cancelled, 'Stopped.')
+  assert.equal(LEAD_STOP_RECORD.cancelled, 'This goal was stopped.')
   assert.equal(leadFailureRecord(LEAD_REQUEST_FAILURE_TEXT['lead-request-failed']), 'The request was interrupted.')
   assert.equal(leadFailureRecord(LEAD_REQUEST_FAILURE_TEXT['lead-request-provider-error']), 'The model service had an error.')
   assert.equal(leadFailureRecord(LEAD_REQUEST_FAILURE_TEXT['lead-request-key-missing'].replace('{label}', 'Dex')), 'Dex has no model key, so nothing was sent.')

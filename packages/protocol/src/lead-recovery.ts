@@ -59,9 +59,12 @@ export type LeadRequestFailureReason = keyof typeof LEAD_REQUEST_FAILURE_TEXT
  * way out a live notice offers. Every failure sentence opens with what happened and follows with what to do.
  */
 export const leadFailureRecord = (detail: string): string => /^.*?[.!?](?=\s|$)/.exec(detail.trim())?.[0] ?? detail.trim()
-/** What a thread keeps of a stop, once the conversation has moved on: one plain line where it happened. */
+/**
+ * What a thread keeps of a stop, once the conversation has moved on: one plain line that says what stopped. The line is
+ * written when the thread moves on, so it carries the stop's own time (`LeadMessage.at`), not the time it was written.
+ */
 export const LEAD_STOP_RECORD = {
-  cancelled: 'Stopped.',
+  cancelled: 'This goal was stopped.',
   budget: 'Stopped at the spending limit.',
   rounds: 'Stopped at the round limit.',
   'unknown-spend': 'Stopped, because the desk could not confirm what the workers spent.',
@@ -84,6 +87,8 @@ export interface LeadRequestFailure {
   /** Milliseconds since 1970 when the wait the model service asked for ends; only with `lead-request-rate-limited`, and
    * only when the service named a wait. `detail` already says how long; a surface may show the clock time. */
   readonly retryAt?: number
+  /** When the request failed, epoch ms: when the desk recorded the wait. Absent when that record carried no time. */
+  readonly at?: number
 }
 /**
  * The kind of cause, for a surface that words or marks a failure by kind without knowing every reason: `auth` is the

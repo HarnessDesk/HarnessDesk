@@ -722,6 +722,21 @@ export class PhoneWork {
    * session and nothing wider (never a lasting rule), and a deny its deny. What cannot be read on a phone, and what
    * only the desk can answer, is refused rather than guessed.
    */
+  /**
+   * How careful an answer to this request must be, for a push about it: `low` only when the phone's own card for it
+   * would offer Allow once with no warning mark (`assessApproval`: not high risk, read whole, an Allow once to press).
+   * Anything else, or a session this desk cannot read, is `high`, and the notification only opens the card.
+   */
+  pushRisk(runtime: string, session: string, approval: Approval): 'low' | 'high' {
+    try {
+      const id = runtimeId(runtime)
+      const assessed = assessApproval(approval, this.#ports.live(id, makeSessionId(session)).cwd, this.#context(id))
+      return assessed && !assessed.turn.highRisk && !assessed.turn.caution && assessed.readable && assessed.options.once ? 'low' : 'high'
+    } catch {
+      return 'high'
+    }
+  }
+
   async approvalDecide(params: { id: string; session: string; allow: boolean; scope?: 'once' | 'session' }): Promise<Record<string, never>> {
     const { runtime, session, key } = this.#target(params.session)
     const held = this.#ports.live(runtime, session)

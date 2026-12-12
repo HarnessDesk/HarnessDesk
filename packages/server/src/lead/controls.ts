@@ -259,7 +259,9 @@ export class LeadControls {
     const step = this.options.readActiveStep?.() ?? null
     const activity = requestInFlight ? { since: this.#replySince!, method: this.options.readActiveTool?.() ?? null, step: step ?? LEAD_STEP_THINKING } : null
     const { stage, reason: stageReason } = leadThreadStage(state, thread, personActions, waitReason as LeadWindowProjection['waitReason'], requestInFlight, this.options.readChatEffectQueued?.() ?? false)
-    const failure = leadRequestFailure(waitReason, leadDisplayName(settings.name), this.options.readRateLimit?.() ?? null)
+    const failed = leadRequestFailure(waitReason, leadDisplayName(settings.name), this.options.readRateLimit?.() ?? null)
+    // The wait's own time, when the record that began it carried one: a failure the journal dated, never the read time.
+    const failure = failed && waitReason === state.managementReason && state.managementAt !== null ? { ...failed, at: state.managementAt } : failed
     const result = parseLeadWindowProjection({ stage, stageReason, version: 1, revision: state.seq, thread, settings, wayOut, waitReason,
       ...(state.phase === 'stopped' && (state.mentionStopOneShot || state.personStopAfterMention || state.personStopProcessSeq !== null) ? { canStop: true } : {}), ...(failure && { failure }),
       planConsentExpiresAt: state.consent?.expiresAt ?? null, requestInFlight, ...(recordedStepInFlight && { recordedStepInFlight }), ...(activity && { activity }), personActions, savedApprovals: approvalHistory.filter(rule => !rule.revoked).map(({ id, target, count, entries, dispatch }) => ({ id, target, count, ...(dispatch && auditFailed ? { uncertain: true } : {}), ...(entries?.length ? { entries } : {}) })), revokedApprovals: approvalHistory.filter(rule => rule.revoked).map(({ id, target, count, entries }) => ({ id, target, count, ...(entries?.length ? { entries } : {}) })), ...(progress && { progress }), ...(team && { team }), ...(presence && { presence }), ...(steers.length && { steers }) })
@@ -580,7 +582,10 @@ export class LeadControls {
     const failure = stopped || state.phase !== 'waiting-for-user' ? null : leadRequestFailure(state.managementReason, leadDisplayName(state.name), this.options.readRateLimit?.() ?? null)
     const line = stopped ? LEAD_STOP_RECORD[state.budget?.stop?.reason ?? 'cancelled'] : failure ? leadFailureRecord(failure.detail) : null
     if (!line) return false
-    try { await this.options.journal.receipt(line); return true } catch { return false }
+    // The line is written when the thread moves on, which may be long after (a message queued while the desk was away);
+    // it carries the time of what it records, so a surface dates it there and not at the moment it was written.
+    const at = stopped ? state.budget?.stop?.at ?? state.stoppedAt : state.managementAt
+    try { await this.options.journal.receipt(line, undefined, undefined, at ?? undefined); return true } catch { return false }
   }
 
   /** One compaction at a time, the person's request behind it; a failure leaves the conversation as it was. */
