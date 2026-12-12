@@ -742,6 +742,7 @@ export const createDefaultHost = (
       baseEnv: () => agentBaseEnvironment(process.env, {
         brand: agent.brand ?? templateBrandFor(agent.id),
         ...agentEnvSettings(agentRegistry.entry(agent.id)),
+        agentEnv: agent.env,
       }),
       gitEnvironment: (cwd, caller, path) => host.gitSteering.environment(cwd, caller, path),
       onGitSession: (caller, session) => claimSteeringCaller(agent.id)(caller, session),

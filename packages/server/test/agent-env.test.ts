@@ -77,6 +77,13 @@ test('a Claude row on Bedrock keeps the AWS variables, and only then', () => {
   assert.equal(agentBaseEnvironment({ ...HOST, CLAUDE_CODE_USE_BEDROCK: '1' }, { brand: 'codex' })['AWS_SECRET_ACCESS_KEY'], undefined, 'the flag is Claude’s alone')
 })
 
+test('a Bedrock flag on the row itself selects the AWS variables too, and a row that turns it off wins', () => {
+  const onRow = agentBaseEnvironment(HOST, { brand: 'claudecode', agentEnv: { CLAUDE_CODE_USE_BEDROCK: '1' } })
+  assert.equal(onRow['AWS_SECRET_ACCESS_KEY'], HOST.AWS_SECRET_ACCESS_KEY)
+  const offOnRow = agentBaseEnvironment({ ...HOST, CLAUDE_CODE_USE_BEDROCK: '1' }, { brand: 'claudecode', agentEnv: { CLAUDE_CODE_USE_BEDROCK: '0' } })
+  assert.equal(offOnRow['AWS_SECRET_ACCESS_KEY'], undefined)
+})
+
 test('the person can allow more, by name or by prefix, for one row or for every agent', () => {
   const row = agentBaseEnvironment(HOST, { brand: 'codex', allow: ['GH_TOKEN', 'AWS_*'] })
   assert.equal(row['GH_TOKEN'], HOST.GH_TOKEN)

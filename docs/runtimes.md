@@ -623,7 +623,7 @@ starts from the variables any program needs (PATH, HOME, locale, terminal,
 temp, proxy and CA settings, the OS's own), plus the variables its own vendor
 documents, keyed by the row's brand: `ANTHROPIC_*` and `CLAUDE_*` for Claude
 Code (and `AWS_*` or the Vertex variables when `CLAUDE_CODE_USE_BEDROCK` or
-`CLAUDE_CODE_USE_VERTEX` is set), `OPENAI_*` and `CODEX_*` for Codex,
+`CLAUDE_CODE_USE_VERTEX` is set, in the host or on the row's own `env`), `OPENAI_*` and `CODEX_*` for Codex,
 `GEMINI_*` and `GOOGLE_*` for Gemini, `XAI_*` for Grok, `DEEPSEEK_*` and
 `DSH_*` for DeepSeek, and so on. What the desk hands the agent itself — the
 broker's key, the row's own `env`, the tool socket — goes on top, unfiltered.

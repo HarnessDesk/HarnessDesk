@@ -106,6 +106,13 @@ export interface AgentEnvSettings {
 export interface AgentEnvOptions extends AgentEnvSettings {
   /** Whose vendor list applies; see `VENDOR_ENV`. */
   readonly brand?: string | null | undefined
+  /**
+   * The row's own `env`, which the spawn site adds on top. A provider flag set
+   * there (`CLAUDE_CODE_USE_BEDROCK=1` on the row) selects that provider's
+   * variables from the host just as the same flag in the host would, and a
+   * row that sets it off wins over the host.
+   */
+  readonly agentEnv?: Env | undefined
 }
 
 /** `HARNESSDESK_AGENT_ENV=inherit` turns the allowlist off for every agent. */
@@ -166,7 +173,8 @@ export const agentBaseEnvironment = (host: Env, options: AgentEnvOptions = {}): 
   const names = [...BASE_NAMES, ...(vendor?.names ?? [])]
   const prefixes = [...BASE_PREFIXES, ...(vendor?.prefixes ?? [])]
   for (const extra of vendor?.when ?? []) {
-    if (!truthy(host[extra.flag])) continue
+    const flag = options.agentEnv && Object.hasOwn(options.agentEnv, extra.flag) ? options.agentEnv[extra.flag] : host[extra.flag]
+    if (!truthy(flag)) continue
     names.push(...(extra.names ?? []))
     prefixes.push(...extra.prefixes)
   }
