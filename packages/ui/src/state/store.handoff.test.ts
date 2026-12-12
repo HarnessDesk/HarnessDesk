@@ -174,6 +174,15 @@ describe('the hand-off chip and the draft it belongs to', () => {
     expect(create?.[1]).toMatchObject({ runtime: TARGET, options: { cwd: '/w' } })
   })
 
+  it('moves this conversation only, leaving the saved default agent alone', async () => {
+    await store.openSession(ID, { runtime: SOURCE })
+    await store.handOff(TARGET, 'summary')
+    expect(store.getSnapshot().activeRuntime).toBe(TARGET)
+    const saved = vi.mocked(store.transport.request).mock.calls
+      .filter(([method, params]) => method === 'app/state/set' && 'activeRuntime' in ((params as { patch?: object })?.patch ?? {}))
+    expect(saved).toEqual([])
+  })
+
   it('switches agent when there is no conversation to carry', async () => {
     // The usage banner offers this over an empty pane, labelled "Switch to …".
     expect(store.getSnapshot().activeSessionKey).toBeNull()

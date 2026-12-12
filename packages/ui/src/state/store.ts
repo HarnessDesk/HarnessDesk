@@ -2599,10 +2599,14 @@ export class AppStore {
    * Codex model list under a Claude label would be a lie for as long as the
    * request took.
    */
-  async selectRuntime(runtime: RuntimeId, options: { readonly remember?: boolean } = {}): Promise<void> {
+  async selectRuntime(runtime: RuntimeId, options: { readonly remember?: boolean; readonly save?: boolean } = {}): Promise<void> {
     // A pick the desk made for the person (`remember: false`) is not theirs:
     // it is not saved, and it leaves the first-launch pick free to move again.
+    // `save: false` is the person's pick for this one conversation only — a
+    // hand-off: it holds for now, but the default the next launch starts
+    // with stays the one they chose.
     const remember = options.remember !== false
+    const save = remember && options.save !== false
     if (remember) this.#runtimePicked = true
     // An agent that crashed says "select the runtime again to restart it",
     // and this is the selecting. The catalogue refresh is the verb that
@@ -2630,7 +2634,7 @@ export class AppStore {
     })
     // Remembered across launches; losing the user's runtime pick on every
     // restart made the shell feel like it had a favourite vendor.
-    if (remember) void this.#writePreference({ activeRuntime: runtime }, 'The runtime you picked')
+    if (save) void this.#writePreference({ activeRuntime: runtime }, 'The runtime you picked')
     // Choosing a crashed agent is also "selecting it again": it comes back
     // up, and its health change re-reads the surface once it is ready.
     if (crashed) void this.refreshCatalog()
@@ -5271,7 +5275,9 @@ export class AppStore {
       .find((text) => text.length > 0)
     const title = shortLabel(sessionLabel(summary?.title ?? open?.title, summary?.preview || firstAsk), 120)
     this.#parkedHandoff = null
-    await this.selectRuntime(target)
+    // Carrying one conversation over is not choosing a new default agent:
+    // the owner's call (12-12) is that a hand-off moves this chat only.
+    await this.selectRuntime(target, { save: false })
     // The switch leaves the conversation on screen — it is a preference, not
     // a navigation — and the chip needs an empty pane on the target to land
     // on, so the draft is opened here, by the one verb that means it — unless
