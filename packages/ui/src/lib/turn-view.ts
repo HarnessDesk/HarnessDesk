@@ -1,7 +1,7 @@
 import { cutOffByStop, effectiveItemStatus, formatWorkDuration, turnElapsedMs, turnWorkCounts, unwrapGitCommand } from '@harnessdesk/protocol'
 import type { AgentItem, FileChange, Turn } from '@harnessdesk/protocol'
 
-import { changeLines, countChanges, splitByFile } from '../editor'
+import { changeLines, countChanges, isBinaryDiff, splitByFile } from '../editor'
 import { GROUP_THRESHOLD, describedTitle, isDescribed, isPlanCall, isSilentReasoning } from './group-items'
 
 /**
@@ -116,8 +116,11 @@ export const splitTurn = (turn: Turn): TurnView => {
     // person declined, is not a change the turn left behind (#2355). Nor is
     // one a stop cut off: Stop declines its approval, and the card said
     // "1 file changed" under "nothing was written" (blind test round 24).
-    // One with a completion time landed, whatever its status says.
-    if (item.type === 'fileChange' && item.status !== 'declined' && item.status !== 'failed' && !(item.status === 'inProgress' && turn.status === 'inProgress') && !cutOffByStop(item, turn)) changes.push(...item.changes)
+    // One with a completion time landed, whatever its status says. A failed
+    // one is still a change: a tool call that wrote files and then reported
+    // failure does not roll them back, and the file row and the working tree
+    // both still show them (#2525).
+    if (item.type === 'fileChange' && item.status !== 'declined' && !(item.status === 'inProgress' && turn.status === 'inProgress') && !cutOffByStop(item, turn)) changes.push(...item.changes)
     if (index >= boundary && isAnswer(item)) {
       answer.push(item)
       return
@@ -387,9 +390,8 @@ export const totalsByFile = (
   return merged
 }
 
-const BINARY = /^(?:Binary files .* differ|GIT binary patch)$/m
 const countOf = (diff: string): { added: number; removed: number; binary?: true } =>
-  BINARY.test(diff) ? { added: 0, removed: 0, binary: true } : countChanges(diff)
+  isBinaryDiff(diff) ? { added: 0, removed: 0, binary: true } : countChanges(diff)
 
 /** Explicit write operands only; scripts and implicit tree-wide writes cannot
  * prove which already-dirty files belong to this turn. Quotes stay together so

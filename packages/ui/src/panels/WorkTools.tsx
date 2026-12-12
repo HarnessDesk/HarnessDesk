@@ -55,6 +55,13 @@ export const WorkTools = ({ draft = false, changesRefusal, menu = false, close }
   </>
 }
 /** Every tab belongs to this work subject; only actual tools can enter the strip. */
+/**
+ * What an open tool's tab says. The Changes tool also holds the repository's
+ * history, and its tab read "Changes" over the commit graph (#2450): the tab
+ * names the view that is showing.
+ */
+export const workToolLabel = (mode: string | undefined, label: string): string => (mode === 'git' ? 'History' : label)
+
 export const WorkPaneTabs = ({ subject, panelId, actions }: { subject: string; panelId: string; actions: ReactNode }) => {
   const store = useStore(), snapshot = useSnapshot()
   const workbench = snapshot.workbench
@@ -71,7 +78,7 @@ export const WorkPaneTabs = ({ subject, panelId, actions }: { subject: string; p
   const open = tabs.flatMap(tab => {
     const item = descriptors.find(one => one.value === toolOf(tab.mode))
     if (!item || (onPage && item.value !== 'terminal')) return []
-    return [{ value: item.value, label: item.label, icon: <item.Icon />,
+    return [{ value: item.value, label: workToolLabel(tab.mode, item.label), icon: <item.Icon />,
       ...(item.value === 'changes' && item.value !== intent.tool ? { disabled: changesRefusal } : {}),
       select: () => store.selectWorkToolTab(item.value) }]
   })

@@ -348,6 +348,12 @@ export interface GitFileStatus {
    * "modified" one is dirty inside, which restoring it from here does not touch. Absent otherwise.
    */
   readonly submodule?: true
+  /**
+   * Where a file renamed in the index came from, relative to the repository's top. Set on the staged
+   * entry and on the working-tree entry of the same path, so the default view can say it moved and
+   * from where (#2455). Absent otherwise, and from an older host.
+   */
+  readonly origin?: string
 }
 
 /** An operation a commit concludes, rather than one a commit begins. */

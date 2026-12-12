@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { currentTurn, type GitFileStatus, type GitStatus } from '@harnessdesk/protocol'
 
-import { COLLAPSE_AFTER, countChanges, DiffOptions, splitByFile, splitHunks, type DiffHunk, DiffView, useDiffPreferences } from '../editor'
+import { COLLAPSE_AFTER, countChanges, DiffOptions, isBinaryDiff, splitByFile, splitHunks, type DiffHunk, DiffView, useDiffPreferences } from '../editor'
 import { inView } from '../lib/git-view'
 import { Button, Card, ChangeStats, CodeText, EmptyState, Note, Page, PageColumns, PageOptions, PageStack, PatchHeader, Section, Separator, SummaryList, SummaryItem, MiddleTruncate, Text, ToolbarGap } from '../design'
 import { useActiveSession, useSessionKey, useStore } from '../state/context'
@@ -76,8 +76,21 @@ const groupByFolder = (files: readonly GitFileStatus[]): FolderGroup[] => {
     }))
 }
 
-const Counts = ({ added, removed }: { added: number; removed: number }) =>
-  added + removed > 0 ? <ChangeStats added={added} removed={removed} /> : null
+/** A file's `+N −M`; "binary" for a binary file, whose zero counts read as no change (#2453). */
+const Counts = ({ added, removed, binary }: { added: number; removed: number; binary?: boolean }) =>
+  binary ? <ChangeStats binary /> : added + removed > 0 ? <ChangeStats added={added} removed={removed} /> : null
+
+/** The index's numbers for one file: its counts, and whether it is binary. */
+const indexCount = (diff: string): { added: number; removed: number; binary?: true } =>
+  isBinaryDiff(diff) ? { added: 0, removed: 0, binary: true } : countChanges(diff)
+
+/**
+ * How many rows a file's hunks draw: every line, context included, which is
+ * what a fold is for. Counting changed lines alone let 350 one-line additions
+ * spread over many hunks draw about 2,450 rows unfolded (#2525).
+ */
+const renderedRows = (hunks: readonly DiffHunk[]): number =>
+  hunks.reduce((rows, hunk) => rows + hunk.text.replace(/\n$/, '').split('\n').length, 0)
 
 interface ReviewProps { readonly root: string | null; readonly returnTo: WorkView }
 
@@ -150,6 +163,13 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
     [git, staged, needle],
   )
   const groups = useMemo(() => groupByFolder(files), [files])
+  /* What is staged and has no unstaged change on top: uncommitted all the
+     same, so the working tree's view never calls the tree clean over it (#2384). */
+  const stagedOnly = useMemo(() => {
+    const all = git?.files ?? []
+    const inTree = new Set(all.filter((file) => inView(file, false)).map((file) => file.path))
+    return new Set(all.filter((file) => file.staged && !inTree.has(file.path)).map((file) => file.path)).size
+  }, [git])
   const committed = useMemo(
     () => staged ? [] : branchFiles(branch).filter((file) => needle.length === 0 || file.path.toLowerCase().includes(needle)),
     [branch, staged, needle],
@@ -226,10 +246,12 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
   const noteTo = useLineNoteTarget(noteKey)
 
   /** One file's card: its header, then its hunks, each with Revise. `id` is where J, K and the index find it. */
-  const fileCard = (id: string, path: string, diff: string, status: GitFileStatus['status']) => {
+  const fileCard = (id: string, path: string, diff: string, status: GitFileStatus['status'], origin?: string) => {
     const hunks = splitHunks(diff)
     const count = countChanges(diff)
-    const folded = count.added + count.removed > COLLAPSE_AFTER && !unfolded.has(id)
+    const binary = isBinaryDiff(diff)
+    // The card owns the fold, so the hunks below draw in full once it is open.
+    const folded = renderedRows(hunks) > COLLAPSE_AFTER && !unfolded.has(id)
     return (
       <section
         key={id}
@@ -241,10 +263,12 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
       >
         <Card as="article" variant="flush">
           <PatchHeader>
-            <Text role="row" truncate title={path}>
+            <Text role="row" truncate title={origin ? `${origin} → ${path}` : path}>
               {basename(path)}
             </Text>
-            <Counts added={count.added} removed={count.removed} />
+            {/* A rename names where the file came from, not only where it is (#2455). */}
+            {origin && <Text role="meta" truncate title={origin}>from {origin}</Text>}
+            <Counts added={count.added} removed={count.removed} binary={binary} />
             <ToolbarGap />
             <Button variant="quiet" size="content" onClick={() => store.openFile(absolute(path))}>
               Open
@@ -261,7 +285,11 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
             </Note>
           ) : hunks.length === 0 ? (
             <Note inset="patch">
-              {status === 'untracked'
+              {binary
+                ? 'Binary file — open it to see it.'
+                : origin && status === 'renamed'
+                  ? 'Moved, with its content unchanged.'
+                : status === 'untracked'
                 ? 'New file — open it to read it.'
                 : staged
                   ? 'No staged diff for this file.'
@@ -283,7 +311,7 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
                     Revise this hunk…
                   </Button>
                 </PatchHeader>
-                <DiffView diff={hunk.text} options={false} quote={{ path, send: toComposer, ...noteTo }} />
+                <DiffView diff={hunk.text} options={false} unfolded quote={{ path, send: toComposer, ...noteTo }} />
               </section>
             ))
           )}
@@ -307,10 +335,10 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
               {total.added + total.removed > 0 ? ` · +${total.added} −${total.removed}` : ''}
             </SummaryItem></SummaryList>
             <ReviewIndex jump={jumpTo} groups={[...(committed.length > 0 ? [{
-              folder: COMMITTED_TITLE, files: committed.map(file => ({ path: `${COMMITTED}${file.path}`, name: basename(file.path), ...countChanges(file.diff) })),
+              folder: COMMITTED_TITLE, files: committed.map(file => ({ path: `${COMMITTED}${file.path}`, name: basename(file.path), ...indexCount(file.diff) })),
             }] : []), ...groups.map(group => ({
               folder: group.folder, files: group.files.map(file => ({ path: file.path, name: basename(file.path),
-                ...countChanges(diffs.get(file.path) ?? '') })),
+                ...indexCount(diffs.get(file.path) ?? '') })),
             }))]} />
           </>}>
             <PageStack>
@@ -330,12 +358,15 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
                     ? 'This folder is not a git repository, so there is nothing to compare against.'
                     : staged
                       ? 'Nothing staged.'
-                      : 'No uncommitted changes.'}
+                      : stagedOnly > 0
+                        ? 'Nothing unstaged.'
+                        : 'No uncommitted changes.'}
+                  {...(!staged && stagedOnly > 0 ? { description: `${stagedOnly} file${stagedOnly === 1 ? ' is' : 's are'} staged. Choose Staged above to read ${stagedOnly === 1 ? 'it' : 'them'}.` } : {})}
                 />
               )}
               {groups.map((group) => (
                 <Section level="heading" key={group.folder || '.'} title={group.folder || 'in this folder'}>
-                  {group.files.map((file) => fileCard(file.path, file.path, diffs.get(file.path) ?? '', file.status))}
+                  {group.files.map((file) => fileCard(file.path, file.path, diffs.get(file.path) ?? '', file.status, file.origin))}
                 </Section>
               ))}
             </PageStack>
