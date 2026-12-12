@@ -114,6 +114,8 @@ test('the real tool socket separates steering authority and scopes the conversat
     HD_STATE: tempDir('hd-steer-bootstrap-'), HD_BOOTSTRAP: new URL('../src/bootstrap.js', import.meta.url).href,
     HD_FAKE: fileURLToPath(new URL('../../../adapter-codex/test/fixtures/fake-codex.mjs', import.meta.url)),
     HD_ACP: fileURLToPath(new URL('../../../adapter-acp/test/fixtures/fake-acp-agent.mjs', import.meta.url)), FAKE_CODEX_ECHO_STARTS: '1',
+    // Agents start from an allowlist (`agent-env.ts`); the fake reads its script from FAKE_*.
+    HARNESSDESK_AGENT_ENV_ALLOW: 'FAKE_*',
   }
   delete env['SHELL']; delete env['CODEX_HOME']
   const child = spawn(process.execPath, ['--input-type=module', '-e', PROBE], { env, stdio: ['ignore', 'pipe', 'pipe'] })
