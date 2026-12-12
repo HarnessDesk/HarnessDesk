@@ -154,7 +154,8 @@ export const stackDailyMetric = (
     .map(([runtime]) => runtime)
 
   // A rowless day a complete scan read through is a real zero; any other rowless day is unknown (#1580).
-  const scanned = new Set(ledger.coverage?.scannedDays ?? [])
+  // Scanned days vouch for tokens and cost only: a turn source may not have been read, so Turns keeps them unknown.
+  const scanned = new Set(metric === 'turns' ? [] : ledger.coverage?.scannedDays ?? [])
   const start = midnight(now)
   const days: StackedDay[] = []
   let peak = 0

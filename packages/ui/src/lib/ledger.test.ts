@@ -659,6 +659,13 @@ it('draws a rowless day a scan read through as zero, and keeps a day no scan rea
   expect(periodTotals(series, [5])[0]?.daysRead).toBe(4)
 })
 
+it('keeps a scanned rowless day unknown for Turns, whose source the scan may not have read (#1580)', () => {
+  const ledger = report(3, [{ day: TODAY, runtime: CODEX, cost: 1 }], TODAY - 2 * DAY)
+  Object.assign(ledger.coverage, { scannedDays: [TODAY - DAY], turnsKnownFor: [CODEX] })
+  expect(stackDailyMetric(ledger, NOON, 'tokens').days[1]?.unknown).toBe(false)
+  expect(stackDailyMetric(ledger, NOON, 'turns').days[1]?.unknown).toBe(true)
+})
+
 it('treats rowless days in a legacy report without coverage metadata as unknown', () => {
   const ledger = report(2, [{ day: TODAY, runtime: CODEX, cost: 1 }])
   expect(stackDaily(ledger, NOON).days.map(day => day.unknown)).toEqual([true, false])
