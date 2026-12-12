@@ -277,6 +277,9 @@ it('Extensions says so when the agent has none, rather than giving way to Runtim
   await act(async () => route('extensions'))
   expect(page()).toBe('Extensions')
   expect(document.body.textContent).toContain('Extensions are not available')
+  // It names the agent it speaks for and points at the page that does list its servers.
+  expect(document.body.textContent).toContain('the agent new conversations start on')
+  expect([...document.querySelectorAll('button')].some(button => button.textContent === 'Open MCP servers in Customize')).toBe(true)
   expect(held()).toBe('extensions')
 
   await act(async () => rerender())

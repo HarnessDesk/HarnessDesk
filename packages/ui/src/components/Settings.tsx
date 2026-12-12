@@ -1548,7 +1548,13 @@ export const Settings = ({ route, onRoute, onSignIn }: {
     {/* An agent with no plugins or MCP says so here, as Hooks does, rather
         than the page jumping to Runtimes while the menu shows Extensions. */}
     {section === 'extensions' && (hasExtensions ? <ExtensionsSection />
-      : <EmptyState title="Extensions are not available" description={`${runtime.presentation.name} does not report plugins or MCP servers.`} />)}
+      /* Settings speaks for the agent new conversations start on, which is not
+         always the conversation in front, so the sentence names it. Its MCP
+         servers still live in its own config, which Customize reads; saying
+         it "does not report" them contradicted that page. */
+      : <EmptyState title="Extensions are not available" description={`${runtime.presentation.name}, the agent new conversations start on, offers no plugins here. Its MCP servers are listed in Customize.`}>
+        <Button variant="outline" onClick={() => store.openDestination({ kind: 'library', section: 'mcp' })}>Open MCP servers in Customize</Button>
+      </EmptyState>)}
     {section === 'skills' && <SkillsSection name={route.kind === 'skill' ? route.name : null}
       onUse={() => store.returnToWork()} />}
     {section === 'permissions' && <PermissionsSection focus={focus} />}
