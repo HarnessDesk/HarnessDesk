@@ -21,3 +21,11 @@ test('a chat on its ordinary default switches; anything else is refused by name'
   assert.deepEqual(switchPermissions([mode('acceptEdits')], [mode('acceptEdits')], [], false), {})
   assert.throws(() => switchPermissions([mode('default')], [mode('acceptEdits')], [], false), /Set Mode to Accept edits/)
 })
+
+test('the new chat opens on the new agent’s ordinary setting, never on its elevated default', () => {
+  // The target's own default is Auto: the switch opens it on Default rather than refusing.
+  assert.deepEqual(switchPermissions([mode('default')], [mode('default')], [mode('auto')], false), { mode: 'default' })
+  assert.deepEqual(switchPermissions([mode('default')], [mode('default')], [mode('acceptEdits')], false), { mode: 'acceptEdits' })
+  const bypassOnly = { ...mode('bypass'), choices: [{ value: 'bypass', label: 'Bypass', risk: 'high' }] } as ConfigOption
+  assert.throws(() => switchPermissions([mode('default')], [mode('default')], [bypassOnly], false), /offers no ordinary choice for Mode/)
+})

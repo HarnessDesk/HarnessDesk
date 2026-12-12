@@ -47,10 +47,15 @@ export function switchPermissions(source: readonly ConfigOption[], sourceDefault
           ? `This chat has custom permissions. Set ${option.label} to ${choiceLabel(option, wanted)} before switching agents.`
           : 'This chat has custom permissions. Restore its ordinary permission settings before switching agents.')
     }
+    // The new chat opens on the new agent's ordinary setting. Its own default
+    // may be elevated (a config that starts every chat on Auto); a switch
+    // never carries that over, it opens one step down, and the person can
+    // raise it in the new chat as in any other.
     for (const option of to) {
-      if (elevated(option) || option.currentValue !== (option.recommendedValue ?? option.currentValue))
-        throw new Error('The new agent has custom or elevated permissions. Check its defaults before switching.')
-      result[option.id] = option.currentValue
+      const wanted = ordinary(option)
+      if (wanted === undefined || refuseOptionValue(option, wanted))
+        throw new Error(`The new agent offers no ordinary choice for ${option.label}. Choose another agent.`)
+      result[option.id] = wanted
     }
   }
   return result
