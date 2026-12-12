@@ -2111,13 +2111,13 @@ const InstallSection = ({ info }: { info: RuntimeInfo }) => {
             title="Its own home"
             desc={
               <>
-                <CodeText>{install.home.path}</CodeText>
-                {install.home.env ? (
+                {install.home.env && install.home.movedTo ? (
                   <>
-                    {' '}
-                    (moved by <CodeText>{install.home.env}</CodeText>)
+                    <CodeText>{install.home.movedTo}</CodeText> (moved by <CodeText>{install.home.env}</CodeText>)
                   </>
-                ) : null}
+                ) : (
+                  <CodeText title={install.home.env ? `Set ${install.home.env} to move it` : undefined}>{install.home.path}</CodeText>
+                )}
                 {install.home.note ? <> <Prose text={install.home.note} /></> : ''}
               </>
             }

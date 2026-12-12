@@ -203,6 +203,27 @@ test('a row that moves its home is offered a sign-in for that home, or told ther
   assert.equal((await service.describe(copilot!))?.signIn?.terminal, 'copilot login', 'a row that keeps the default home is unchanged')
 })
 
+/**
+ * The home's row names the variable that can move it, and says it was moved only when the row sets it (#2419): a
+ * default home read "moved by …" and sent a person looking for a setting that does not exist.
+ */
+test('a home is said to be moved only when the row sets its variable', async (t) => {
+  const store = await tempStore(t, [
+    { id: 'hermes', name: 'Hermes', command: '/opt/homebrew/bin/hermes', args: ['acp'], env: { HERMES_HOME: '/work/rows/hermes' } },
+    { id: 'hermes-default', name: 'Hermes default', command: '/opt/homebrew/bin/hermes', args: ['acp'] },
+    { id: 'hermes-empty', name: 'Hermes empty', command: '/opt/homebrew/bin/hermes', args: ['acp'], env: { HERMES_HOME: '' } },
+  ])
+  const service = new InstallService({ stateDir: STATE, store, now: () => 1000, locate: machine({ '/opt/homebrew/bin/hermes': 'hermes 1.0.0' }) })
+  const [moved, plain, empty] = store.configs()
+  const movedHome = (await service.describe(moved!))?.home
+  assert.equal(movedHome?.env, 'HERMES_HOME')
+  assert.equal(movedHome?.movedTo, '/work/rows/hermes')
+  const plainHome = (await service.describe(plain!))?.home
+  assert.equal(plainHome?.env, 'HERMES_HOME', 'the variable that can move it is still named')
+  assert.equal(plainHome?.movedTo, undefined)
+  assert.equal((await service.describe(empty!))?.home?.movedTo, undefined, 'an empty value moves nothing')
+})
+
 test('a registered runtime describes sign-in at the current release home after it changes or is removed', async (t) => {
   const id = 'codebuddy-code'
   const store = await tempStore(t, [{ id, name: 'Fixture', command: 'npx', args: ['-y', 'fixture'],

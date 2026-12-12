@@ -1,4 +1,5 @@
 import { openingOf, openingOfContent, opensEnvelope } from './context-envelope.js'
+import type { UserContent } from './items.js'
 import type { Session } from './session.js'
 
 /**
@@ -10,12 +11,25 @@ import type { Session } from './session.js'
  * the hand-off's, which is how the host, the adapters and the Cursor bridge
  * name it too (`openingOf`, #186).
  */
+/**
+ * A message that is only a command — `/compact`, `/pence-check`, `/review:pr` — says what to run, not what the
+ * conversation is about, so it names nothing (#2416). A command with words after it, or a path, is not bare.
+ */
+export const isBareCommand = (line: string | null | undefined): boolean =>
+  line != null && /^\/[A-Za-z0-9][\w:.-]*$/.test(line.trim())
+
+/** `openingOfContent`, for naming: a message that is only a command names nothing, and the next one may. */
+export const namingOpeningOf = (content: readonly UserContent[]): string => {
+  const opening = openingOfContent(content)
+  return isBareCommand(opening) ? '' : opening
+}
+
 export const sessionLabel = (
   title: string | null | undefined,
   preview: string | null | undefined,
   fallback = 'Untitled session',
 ): string => {
-  const firstLine = (raw: string): string => {
+  const firstLine = (raw: string, opening = false): string => {
     const text = openingOf(raw)
     // An agent's own title may be a truncated block with no closing tag —
     // the splitter leaves it whole: all envelope, no name. What counts as an
@@ -23,11 +37,13 @@ export const sessionLabel = (
     // here: words that only start with it, `<context-free grammars`, are a
     // name (review of #207, round 1; #224).
     const candidate = opensEnvelope(text) ? '' : text
-    return candidate.split('\n').find((line) => line.trim() !== '')?.trim() ?? ''
+    const line = candidate.split('\n').find((one) => one.trim() !== '')?.trim() ?? ''
+    // An opening that is only a command names nothing (#2416); a title someone chose stands as written.
+    return opening && isBareCommand(line) ? '' : line
   }
   const titled = firstLine(title?.trim() ?? '')
   if (titled) return titled
-  return firstLine(preview?.trim() ?? '') || fallback
+  return firstLine(preview?.trim() ?? '', true) || fallback
 }
 
 /**
@@ -42,7 +58,7 @@ export const firstAsk = (session: Session): string | null => {
   for (const turn of session.turns) {
     for (const item of turn.items) {
       if (item.type !== 'userMessage') continue
-      const opening = openingOfContent(item.content)
+      const opening = namingOpeningOf(item.content)
       if (opening) return opening
     }
   }

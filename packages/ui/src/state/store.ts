@@ -12,7 +12,7 @@ import { applicableLevels, draftCarriedOf, readCarriedLevels, withCarriedLevel }
 import { approvalsProjectOf, draftApprovalsOf, draftApprovalsProject, draftStartFolder, hostApprovalsIn, withStartingApprovals, type HostApprovals } from '../lib/folder-approvals'
 import { canIsolateDraft, keepsWorkspacePlace } from '../lib/draft-isolation'
 import { automaticWorktreeName, messageText } from '../lib/worktree-branch'
-import { browserProfileSession, isBrowserProfile, sessionBrowserProfile, recommendedOptionValues, refuseOptionValue, sessionModel, supersededUsageNotices, USAGE_CROSSING_KIND } from '@harnessdesk/protocol'
+import { browserProfileSession, namingOpeningOf, isBrowserProfile, sessionBrowserProfile, recommendedOptionValues, refuseOptionValue, sessionModel, supersededUsageNotices, USAGE_CROSSING_KIND } from '@harnessdesk/protocol'
 import { createLeadState } from './lead'
 import { createPhoneState } from './phone'
 import { createSeatCarryOnState } from './seat-carry-on'
@@ -216,7 +216,7 @@ import { acceptedFindingEvidence, emptyFindingsState, type FindingFilter, type F
 import { openExternal, setDockIcon, type PromptLink } from '../lib/desktop'
 import { handOverToComposer } from '../lib/compose'
 import { matchPromptLinkProject, promptLinkContext, promptLinkRepoText } from '../lib/prompt-link'
-import { openingOfContent, splitContext, wrapContext } from '../lib/context-envelope'
+import { splitContext, wrapContext } from '../lib/context-envelope'
 import {
   readEditorPrefs, editorConversation, updateEditorConversation, openEditorTab, keepEditorTab,
   closeEditorTab, setEditorTabView, readEditorState, persistEditorState,
@@ -2596,11 +2596,15 @@ export class AppStore {
    * Codex model list under a Claude label would be a lie for as long as the
    * request took.
    */
-  async selectRuntime(runtime: RuntimeId, options: { readonly remember?: boolean } = {}): Promise<void> {
+  async selectRuntime(runtime: RuntimeId, options: { readonly remember?: boolean; readonly thisChat?: boolean } = {}): Promise<void> {
     // A pick the desk made for the person (`remember: false`) is not theirs:
     // it is not saved, and it leaves the first-launch pick free to move again.
-    const remember = options.remember !== false
+    // A pick for one draft (`thisChat`) is the person's, but for that chat
+    // alone: it is not saved and the default for new sessions stays (#2421).
+    const thisChat = options.thisChat === true
+    const remember = options.remember !== false && !thisChat
     if (remember) this.#runtimePicked = true
+    if (!thisChat && this.#snapshot.defaultRuntime !== runtime) this.#patch({ defaultRuntime: runtime })
     // An agent that crashed says "select the runtime again to restart it",
     // and this is the selecting. The catalogue refresh is the verb that
     // restarts it — and only a crash is restartable that way: an agent that
@@ -2631,7 +2635,7 @@ export class AppStore {
     // Choosing a crashed agent is also "selecting it again": it comes back
     // up, and its health change re-reads the surface once it is ready.
     if (crashed) void this.refreshCatalog()
-    await this.refreshRuntime({ background: !remember })
+    await this.refreshRuntime({ background: options.remember === false })
   }
 
   #activeRuntimeRefresh = 0
@@ -5259,7 +5263,7 @@ export class AppStore {
       .flatMap((turn) => turn.items)
       .filter((item): item is Extract<AgentItem, { type: 'userMessage' }> => item.type === 'userMessage')
       // By the rule every adapter's preview follows (review of #231).
-      .map((item) => openingOfContent(item.content))
+      .map((item) => namingOpeningOf(item.content))
       .find((text) => text.length > 0)
     const title = shortLabel(sessionLabel(summary?.title ?? open?.title, summary?.preview || firstAsk), 120)
     this.#parkedHandoff = null
@@ -5407,6 +5411,12 @@ export class AppStore {
       )
     }
     this.#recordSelectedWork(navigation)
+    // A new session runs as the default: an agent picked for the last draft
+    // alone was for that chat, not the next one (#2421).
+    const fallback = this.#snapshot.defaultRuntime
+    if (fallback && fallback !== this.#snapshot.activeRuntime && this.#snapshot.runtimes.some((entry) => entry.id === fallback)) {
+      void this.selectRuntime(fallback, { thisChat: true })
+    }
     // A hand-off belongs to the draft it was handed to: "New session" must
     // not carry the last one into a conversation that was asked to be empty.
     // The exception is the one set aside to read its own source — that is
@@ -10452,6 +10462,7 @@ export class AppStore {
       if (restored && restored.id !== this.#snapshot.activeRuntime) {
         this.#patch({ activeRuntime: restored.id })
       }
+      if (restored) this.#patch({ defaultRuntime: restored.id })
       const layouts = preferences['layouts']
       this.#layouts =
         typeof layouts === 'object' && layouts !== null && !Array.isArray(layouts)

@@ -414,7 +414,11 @@ export const AccountFooter = ({
   const now = useStatedLimitClock(snapshot)
   // Outside every pane, so this is the default agent — the one ⌘N starts —
   // and not the focused conversation's.
-  const runtime = useRuntime()
+  // The default, not a draft's own pick: an agent chosen in one draft's
+  // composer is for that chat, and new sessions still run as this (#2421).
+  const activeInfo = useRuntime()
+  const defaultId = snapshot.defaultRuntime ?? snapshot.activeRuntime
+  const runtime = snapshot.runtimes.find((entry) => entry.id === defaultId) ?? activeInfo
   const quotaWarning = useAccountQuotaWarning()
   const accountRef = useRef<HTMLDivElement>(null)
   const [deskSignOut, setDeskSignOut] = useState(false)
@@ -444,7 +448,7 @@ export const AccountFooter = ({
     // An empty report's age cannot qualify a limit taken from the latest turn.
     const state = selected && stated === null ? staleReading(rawState, describeHostReport(selected, hostTime).stale, completedTurn) : rawState
     const accounts = status?.accounts ?? []
-    const current = info.id === snapshot.activeRuntime
+    const current = info.id === defaultId
     const answered = status !== null
 
     if (accounts.length === 0) {
@@ -503,7 +507,7 @@ export const AccountFooter = ({
 
   // The default agent's seat — its account, or its empty chair. Null only
   // with no agents at all, when the row is just the desk.
-  const report = workingAccount(snapshot.usage.filter(one => one.runtime === snapshot.activeRuntime), one =>
+  const report = workingAccount(snapshot.usage.filter(one => one.runtime === defaultId), one =>
     prefsForUsage(one.runtime, one.account, snapshot.accountsByRuntime, snapshot.accountPrefs) ?? {})
   const here = seats.find(seat => seat.current && seat.report === report) ?? seats.find(seat => seat.current) ?? null
   const currentFigure = here ? figureOf(here) : undefined

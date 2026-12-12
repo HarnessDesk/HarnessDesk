@@ -1658,7 +1658,8 @@ export const AgentControl = () => {
                       onHighlight={down ? undefined : () => warm(entry.id)}
                       onSelect={() => {
                         warm(entry.id)
-                        if (entry.id !== owner.id) void store.selectRuntime(entry.id).then(() => {
+                        // For this chat alone: the default for new sessions stays (#2421).
+                        if (entry.id !== owner.id) void store.selectRuntime(entry.id, { thisChat: true }).then(() => {
                           // A cheap idle agent stays idle; no ready event will load its cached draft controls.
                           if (store.getSnapshot().activeRuntime === entry.id && store.getSnapshot().health?.state === 'idle') void store.loadDraftOptions()
                         })
