@@ -2085,7 +2085,7 @@ rules: []
   }
   const stalled = rig.flows.executionOf(run.id)!
   assert.equal(stalled.state, 'stalled')
-  assert.match(stalled.reason!, /card #1.*waiting for permission/)
+  assert.match(stalled.reason!, /Card #1.*waiting for permission/)
   assert.equal(rig.board(run.goal).intents[0]!.state, 'blocked')
   assert.equal(rig.board(run.goal).intents[0]!.blockedReason, 'waiting for permission')
   assert.equal(orders(rig.events).length, 4)
