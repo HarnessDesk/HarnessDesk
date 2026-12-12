@@ -4225,6 +4225,26 @@ test('held-only seating passes over a runtime that cannot hold before opening it
   assert.ok(seated.record)
 })
 
+test('a Flow seat is told its card follows, so its brief turn does not ask what the task is', async () => {
+  const { seatAgent } = await import('../src/methods/agents.js')
+  // Blind test, 2026-12-12: a proposer's brief arrived alone, ahead of the run's card order, and the seat answered
+  // that no task had reached it and listed the outcomes it could give, which read on the Team as a refusal.
+  const flow = await rig('holder=opus-5', { holder: { models: ['opus-5'], holds: ['edit'] } })
+  await seatAgent(flow.ctx, { id: 'reviewer', cwd: '/tmp/x' }, { board: 'goal-1', role: 'propose' })
+  assert.equal(flow.ordered.length, 1)
+  assert.match(flow.ordered[0]!, /Your card comes in the next message/)
+  assert.match(flow.ordered[0]!, /reply with one line saying you are ready/)
+  // A seat a person seats with no card is not promised one.
+  const plain = await rig('holder=opus-5', { holder: { models: ['opus-5'], holds: ['edit'] } })
+  await seatAgent(plain.ctx, { id: 'reviewer', cwd: '/tmp/x' }, { board: 'goal-1', role: null })
+  assert.doesNotMatch(plain.ordered[0]!, /Your card comes in the next message/)
+  // Nor is one handed its card in the same turn.
+  const held = await rig('holder=opus-5', { holder: { models: ['opus-5'], holds: ['edit'] } })
+  await seatAgent(held.ctx, { id: 'reviewer', cwd: '/tmp/x' }, { board: 'goal-1', role: 'propose', card: 'Card #4 on this Team is yours: X' })
+  assert.doesNotMatch(held.ordered[0]!, /Your card comes in the next message/)
+  assert.match(held.ordered[0]!, /Card #4 on this Team is yours: X/)
+})
+
 test('held-only seating closes a candidate whose readback is asked before its brief, and never keeps it', async () => {
   const { seatAgent } = await import('../src/methods/agents.js')
   const { SeatRefusedError } = await import('@harnessdesk/protocol')

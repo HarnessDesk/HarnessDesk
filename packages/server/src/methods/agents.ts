@@ -543,6 +543,9 @@ export async function defaultSeatRuntime(ctx: HostContext, definition: AgentDefi
 }
 
 /** The one seating operation used by a plain Agent and by Goal staffing. */
+/** The close of a Flow Seat's brief: its card is the run's next message, and until then there is nothing to do. */
+const CARD_FOLLOWS = 'Your card comes in the next message from this Team\'s run. Until it arrives there is nothing to work on: reply with one line saying you are ready, and do nothing else.'
+
 export async function seatAgent(
   ctx: HostContext,
   params: HostMethods['agent/seat']['params'],
@@ -742,7 +745,10 @@ export async function seatAgent(
     try {
       await verifyWorkspaceSelection(params.expectedFolder, CONFINE_DEADLINE_MS)
       const brief = agentOrder(definition.brief, level, params.cwd)
-      await ctx.seats.order(opened.runtime, opened.sessionId, context.card ? `${brief}\n\n${context.card}` : brief)
+      // A Flow's own Seat is handed its card by the run, in a message of its own after this one. Without saying so the
+      // brief arrived as a task-less turn, and the Seat spent it asking what the task was (blind test, 2026-12-12).
+      const first = context.card ? `${brief}\n\n${context.card}` : context.role !== null && context.board !== null ? `${brief}\n\n${CARD_FOLLOWS}` : brief
+      await ctx.seats.order(opened.runtime, opened.sessionId, first)
     } catch (error) {
       await ctx.evidence.seats.closeId?.(record.id, 'deleted').catch(() => {})
       await ctx.seats.retire(opened.runtime, opened.sessionId)
