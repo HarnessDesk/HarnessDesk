@@ -1537,8 +1537,10 @@ for (const [label, toolCall, asks] of [
   ['a command outside the sandbox', { toolCallId: 'tc-unsandboxed', title: '`curl example.com`', kind: 'execute', rawInput: { command: ['curl', 'example.com'], sandbox_permissions: 'require_escalated', justification: 'needs the network' } }, undefined],
   ['a command with full access', { toolCallId: 'tc-full', title: '`rm -rf build`', kind: 'execute', rawInput: { command: 'rm -rf build', reason: 'Needs full access to the disk' } }, undefined],
   ['an execute call with no command', { toolCallId: 'tc-empty', title: 'Run something', kind: 'execute', rawInput: {} }, undefined],
+  // Leaving plan mode is a review of the plan, titled as one (#2383).
+  ['a plan to approve', { toolCallId: 'tc-plan', title: 'Approve Plan', kind: 'switch_mode', rawInput: { plan: '1. Add a cart page' } }, 'plan'],
 ] as const) {
-  test(`a permission for ${label} ${asks ? 'asks to run a command' : 'stays a grant of access'}`, async () => {
+  test(`a permission for ${label} ${asks === 'command' ? 'asks to run a command' : asks === 'plan' ? 'asks to approve a plan' : 'stays a grant of access'}`, async () => {
     const runtime = make()
     await runtime.start()
     const tape = record(runtime)

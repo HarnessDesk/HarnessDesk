@@ -150,6 +150,13 @@ export const permissionRunsCommand = (update: AcpToolCallUpdate, previous: ToolI
   return !said.some(text => typeof text === 'string' && ESCALATION.test(text))
 }
 
+/** Whether a permission request asks to switch the session's mode (ACP's `switch_mode`), such as leaving planning. */
+export const permissionSwitchesMode = (update: AcpToolCallUpdate, previous: ToolItemState | undefined): boolean => {
+  const pending = previous?.call.id === update.toolCallId ? previous : undefined
+  const kind = !update.kind || update.kind === 'other' ? pending?.kind : update.kind
+  return kind === 'switch_mode'
+}
+
 const changesOf = (update: AcpToolCallUpdate, cwd: string): readonly FileChange[] | undefined => {
   const changes = new Map<string, FileChange>()
   const regions = new Map<string, { count: number; delta: number }>()
