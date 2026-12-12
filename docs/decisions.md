@@ -8039,7 +8039,9 @@ is paid, or something a limit does not reach.
   runtime is limited or cannot be read to its top: then an unreported helper
   still waits. Three cases remain. A helper of a helper nobody has reported
   stays pending wherever its runtime has stored any limit. A helper whose
-  limited starter was closed before the helper was reported reads as unlimited.
+  limited starter was closed before the helper was reported reads as unlimited,
+  and so does one whose live starter is limited only through its own parent,
+  with no row of its own and that parent closed.
   And the stale rows and places of a caller that cannot be placed are read when
   no live conversation is limited, which only narrows.
 - **A helper already delegated has no edge.** A limit set on a conversation
@@ -8148,7 +8150,8 @@ had.
 
 Rule: a conversation's limits belong to HarnessDesk, are stored by the host,
 read by one resolver, and only narrow. A conversation with none stored is not
-checked. A limit is shown as held only where the host set it on the agent and
+checked, except that a helper nobody has reported waits while a live
+conversation of its runtime is limited. A limit is shown as held only where the host set it on the agent and
 read the agent's own report of it back, and as asked everywhere else with the
 reason; what an agent was only told is never called held, and a command that
 asks is never called approved. A conversation its limits narrow is answered for

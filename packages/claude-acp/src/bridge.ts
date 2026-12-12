@@ -1507,7 +1507,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
       }
       // The list is not one of the stored controls, so a resume with none of those still carries it, and is guarded by it like any
       // other path: it is echoed below, and an echo is what the host takes as held.
-      if (wanted && request.cwd) guardWrites(claudeCode.options, wanted, claudeCode.options.settings ?? { env: { ...SESSION_ENV } })
+      if (wanted && request.cwd) guardWrites(claudeCode.options, wanted, typeof claudeCode.options.settings === 'object' && claudeCode.options.settings !== null ? claudeCode.options.settings : { env: { ...SESSION_ENV } })
       meta = await withThinkingDisplay({ ...request._meta, claudeCode }, request.cwd)
     } else {
       meta = await this.#spawnOptions(request._meta, remembered, request.cwd)
