@@ -2,6 +2,7 @@ import type { ScanProgress } from '@harnessdesk/protocol'
 import type { DeskFeature, DeskFeatureState } from '@harnessdesk/protocol'
 import { activeSegmentKey, canSwitchConversation, conversationHistory, segmentKey } from './conversation'
 import type { ConversationLineage } from '@harnessdesk/protocol'
+import type { Intent } from '@harnessdesk/protocol'
 import { sessionVisible } from './session-visible'
 import { AdjacentReadChanges, preserveAdjacentLocal, reconcileAdjacentRead } from './adjacent-read'
 import { isChatFolder, projectActionFolder, readChatsPreferences, recentWorkspace, requiresWorkspaceOpen, workspaceFolderAt, workspaceForActions } from '../lib/chats'
@@ -7787,8 +7788,8 @@ export class AppStore {
       dependsOn?: readonly number[]
       plan?: number
     },
-  ): Promise<void> {
-    await this.transport.request('team/add', { room, ...args })
+  ): Promise<Intent> {
+    return await this.transport.request('team/add', { room, ...args })
   }
 
   /**

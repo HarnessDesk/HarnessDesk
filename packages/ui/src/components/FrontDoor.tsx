@@ -144,6 +144,9 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
   const [selectedAgents, setSelectedAgents] = useState<ReadonlyMap<string, PlainAgentChoice>>(new Map())
   const [created, setCreated] = useState<GoalView | null>(null)
   const [taskAdded, setTaskAdded] = useState(false)
+  // The task's card, and whether a Seat already holds it, so a retry neither adds it again nor hands it twice.
+  const [taskCard, setTaskCard] = useState<number | null>(null)
+  const [cardGiven, setCardGiven] = useState(false)
   const [seated, setSeated] = useState<ReadonlySet<string>>(new Set())
   const [plainDryRun, setPlainDryRun] = useState(false)
   const [dryRunOpen, setDryRunOpen] = useState(false)
@@ -505,7 +508,8 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
     }
     return scopedRoster?.project === root ? scopedRoster.entries : null
   }, [usesWindowRoster, snapshot.agentsStale, snapshot.agents, snapshot.agentsProject, snapshot.workspace?.path, scopedRoster, root])
-  const plainAgents = inForce([...(plainRoster?.values() ?? [])]).filter(entry => !seated.has(entry.id))
+  // Seated Agents stay in their place, checked: a row that left the list as it was seated read as a glitch.
+  const plainAgents = inForce([...(plainRoster?.values() ?? [])])
   const pendingAgents = useMemo(() => [...selectedAgents].filter(([id]) => !seated.has(id)), [selectedAgents, seated])
   const changedAgents = useMemo(() => pendingAgents.filter(([id, choice]) => {
     const current = plainRoster?.get(id)
@@ -554,16 +558,26 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
         team = await store.startTeam({ root, ...(expectedFolder ? { expectedFolder } : {}), sentence: plainWords, checkout: isolated ? 'isolated' : 'shared' })
         setCreated(team)
       }
+      let card = taskCard
       if (task.trim() && !taskAdded) {
-        await store.teamAdd(team.goal.id, { title: task.trim() })
+        card = (await store.teamAdd(team.goal.id, { title: task.trim() })).id
+        setTaskCard(card)
         setTaskAdded(true)
       }
       const done = new Set(seated)
       const failures: string[] = []
-      for (const [agent, choice] of selectedAgents) {
+      // The task goes to the chosen Agent that builds (it produces a diff), else
+      // the first that may change files, and it is seated first. Without a
+      // holder the card sat in To do and nobody started it.
+      const candidates = [...selectedAgents.keys()].filter(id => !done.has(id) && (plainRoster?.get(id)?.definition?.ceiling ?? 'read') !== 'read')
+      const writer = card === null || cardGiven ? null
+        : candidates.find(id => plainRoster?.get(id)?.definition?.produces.includes('diff')) ?? candidates[0] ?? null
+      const order = [...selectedAgents].sort(([a], [b]) => Number(b === writer) - Number(a === writer))
+      for (const [agent, choice] of order) {
         if (done.has(agent)) continue
         try {
-          await store.seatGoal({ goal: team.goal.id, agent, expected: choice.expected })
+          await store.seatGoal({ goal: team.goal.id, agent, expected: choice.expected, ...(agent === writer && card !== null ? { card } : {}) })
+          if (agent === writer) setCardGiven(true)
           done.add(agent)
           setSeated(new Set(done))
         } catch (error) { failures.push(error instanceof Error ? error.message : String(error)) }
@@ -732,11 +746,12 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
         </>}
         {plainTeam && <>
           <Fieldset legend="Who does what"><Rows>
-            {[...seated].map(id => {
+            {[...seated].filter(id => !plainAgents.some(agent => agent.id === id)).map(id => {
               const name = selectedAgents.get(id)?.name ?? id
               return <Row key={id} title={name} control={<Checkbox checked disabled aria-label={`Include ${name}`} />} />
             })}
             {plainAgents.map(agent => {
+              if (seated.has(agent.id)) return <Row key={agent.id} title={agentName(agent)} control={<Checkbox checked disabled aria-label={`Include ${agentName(agent)}`} />} />
               const choice = selectedAgents.get(agent.id)
               const checked = !!choice && !choice.changed && choice.project === root && matchesAgentDefinition(agent, choice.expected)
               return <Row key={agent.id} title={agentName(agent)} control={<Checkbox checked={checked} disabled={starting || !agent.digest}
