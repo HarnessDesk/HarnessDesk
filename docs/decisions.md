@@ -7953,7 +7953,9 @@ the command there whatever `cwd` says. A `workdir` the desk cannot place
 beside it contradicts) is left unsaid, not shown as the session's folder.
 Each turn also keeps what every permission request said about its call, for
 a later request on the same call that leaves its input out with no tool notice
-between them; a request that names another kind starts again.
+between them; a request that names another kind starts again. A hint of
+escalation in any of them sticks to the call, so a repeat that leaves it out
+still reads as a grant, never as **Run this command?**.
 
 Rejected: a `Command` fact (#2278's design, from before `asks` existed), which
 would have meant a second way of telling a command apart, and patches to the

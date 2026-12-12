@@ -1632,6 +1632,18 @@ test('a later permission request on the same call that leaves its input out keep
   }
 })
 
+test('a later permission request on the same call keeps an escalation the first one said only in its title', async () => {
+  const [first, second] = await permissionsFor([
+    { toolCallId: 'tc-wider', title: 'Escalate to run `npm publish`', kind: 'execute', rawInput: { command: 'npm publish' } },
+    { toolCallId: 'tc-wider', title: '`npm publish`' },
+  ])
+  // "Run this command?" would understate either one.
+  for (const approval of [first!, second!]) {
+    assert.equal(approval.asks, undefined)
+    assert.equal(approval.command, undefined)
+  }
+})
+
 test('a later permission request on the same call that names another kind does not keep the earlier line', async () => {
   const [, second] = await permissionsFor([
     { toolCallId: 'tc-switch', title: 'Check status', kind: 'execute', rawInput: { command: 'git status' } },

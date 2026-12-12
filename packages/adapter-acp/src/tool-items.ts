@@ -136,6 +136,8 @@ const ESCALATION = /sandbox|escalat|permission|full[\s_-]*access/i
 export interface PermissionInput {
   readonly kind?: string
   readonly rawInput?: Record<string, unknown>
+  /** A request for this call, of this kind, hinted at an escalation, in its title or its input. */
+  readonly escalates?: true
 }
 
 /**
@@ -146,8 +148,13 @@ export interface PermissionInput {
  */
 export const rememberPermissionInput = (earlier: PermissionInput | undefined, update: AcpToolCallUpdate): PermissionInput => {
   const kind = !update.kind || update.kind === 'other' ? earlier?.kind : update.kind
-  const input = objectOf(update.rawInput) ?? (kind === earlier?.kind ? earlier?.rawInput : undefined)
-  return { ...(kind ? { kind } : {}), ...(input ? { rawInput: input } : {}) }
+  const same = kind === earlier?.kind
+  const input = objectOf(update.rawInput) ?? (same ? earlier?.rawInput : undefined)
+  // Once a request has hinted at an escalation, a repeat that leaves the
+  // hint out must not read as a plain run.
+  const escalates = same && earlier?.escalates || [update.title, JSON.stringify(objectOf(update.rawInput) ?? {})]
+    .some(text => typeof text === 'string' && ESCALATION.test(text))
+  return { ...(kind ? { kind } : {}), ...(input ? { rawInput: input } : {}), ...(escalates ? { escalates: true as const } : {}) }
 }
 
 /** The line a request asks to run and the input it came from. */
@@ -160,8 +167,8 @@ export interface PermissionCommand {
  * The shell command a permission request asks to run, when that is all it
  * asks: the agent called it one (`kind: "execute"`), on the request, on the
  * pending call it repeats by ID, or on an earlier request for the same call;
- * its input carries the command itself; and nothing in its title or input
- * hints that the run escalates (a sandbox setting, an escalation flag, a
+ * its input carries the command itself; and nothing in its title or input,
+ * or in an earlier request's for the same call, hints that the run escalates (a sandbox setting, an escalation flag, a
  * reason that asks for wider access). Anything that might be an escalation
  * keeps the grant title, which never understates one. It names the card and
  * shows the line, never a grant.
@@ -174,6 +181,7 @@ export const permissionCommand = (
   const pending = previous?.call.id === update.toolCallId ? previous : undefined
   const kind = !update.kind || update.kind === 'other' ? pending?.kind ?? earlier?.kind : update.kind
   if (kind !== 'execute') return null
+  if (earlier?.kind === kind && earlier.escalates) return null
   const input = {
     ...(earlier?.kind === kind ? earlier.rawInput : undefined),
     ...objectOf(pending?.call.args),
