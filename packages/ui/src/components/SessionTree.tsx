@@ -1621,7 +1621,22 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
      only ever name *one*, and a project can hold several. Rooms are rows in
      the tree now, beside the sessions, which is where the things you open
      live. */
-  const roomsByProject = useMemo(() => roomsByProjectFor(snapshot.teams, snapshot.foldersGone, [snapshot.workspace, ...snapshot.workspaces], searching), [snapshot.teams, snapshot.foldersGone, snapshot.workspace, snapshot.workspaces, searching])
+  const roomsByProject = useMemo(() => {
+    const all = roomsByProjectFor(snapshot.teams, snapshot.foldersGone, [snapshot.workspace, ...snapshot.workspaces], searching)
+    const needle = searching ? filter.trim().toLocaleLowerCase() : ''
+    if (!needle) return all
+    /* A Team is held to the same match as a conversation: its name, a Seat's
+       name, or a Seat conversation the search returned. Without it every Team
+       stayed listed under a query nothing could match, and the list never said
+       so (blind test, 2026-12-12). */
+    const matches = (room: TeamState): boolean => {
+      if (room.name.toLocaleLowerCase().includes(needle)) return true
+      const goal = snapshot.goals.get(room.id)
+      return teamSeats(goal, room, goalRunOf(room.id, goal, snapshot.flowExecutions)).some(seat =>
+        seat.name.toLocaleLowerCase().includes(needle) || (seat.key !== null && seat.key !== undefined && historyByKey.has(String(seat.key))))
+    }
+    return new Map([...all].map(([root, rooms]) => [root, rooms.filter(matches)] as const))
+  }, [snapshot.teams, snapshot.foldersGone, snapshot.workspace, snapshot.workspaces, searching, filter, snapshot.goals, snapshot.flowExecutions, historyByKey])
 
   // The current project stays open; the rest fold under "Other projects"
   // once there are enough of them for the fold to save anything. The fold's

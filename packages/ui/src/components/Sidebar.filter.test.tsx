@@ -137,7 +137,7 @@ it('two mounted columns share a filter and only work owns history search', async
   } finally { vi.useRealTimers() }
 })
 
-it('an open conversation the history search did not return is held to the same title match (blind test, 2026-12-12)', async () => {
+it('an open conversation and a Team the history search did not return are held to the same title match (blind test, 2026-12-12)', async () => {
   vi.useFakeTimers()
   // An empty history stands for a search that matched nothing; every open conversation is then a live row.
   const store = previewStore({ history: [] })
@@ -146,7 +146,7 @@ it('an open conversation the history search did not return is held to the same t
     onOpenSettings: () => {}, onOpenAgents: () => {}, onOpenTeams: () => {},
     onOpenUsage: () => {}, onBrowseFolders: () => {}, onSignIn: () => {}, onSearch: () => {},
   }
-  const rows = () => container.querySelectorAll('[data-session-key]').length
+  const rows = () => container.querySelectorAll('[data-session-key], [data-region="team-row"]').length
   const Fixture = ({ query }: { query: string }) => <StoreProvider store={store}>
     <Sidebar {...common} listFilter={{ value: query, onChange: () => {} }} />
   </StoreProvider>
@@ -154,9 +154,12 @@ it('an open conversation the history search did not return is held to the same t
     await act(async () => { root.render(<Fixture query="" />) })
     const open = rows()
     expect(open).toBeGreaterThan(0)
+    expect(container.querySelectorAll('[data-region="team-row"]').length).toBeGreaterThan(0)
     await act(async () => { root.render(<Fixture query="zzhd-no-match-1651" />) })
     await act(async () => { await vi.advanceTimersByTimeAsync(221) })
     expect(rows()).toBe(0)
+    // Teams are held to the query too, so the list says nothing matched.
+    expect(container.textContent).toContain('No conversations match “zzhd-no-match-1651”.')
     await act(async () => { root.render(<Fixture query="" />) })
     expect(rows()).toBe(open)
   } finally { vi.useRealTimers() }
