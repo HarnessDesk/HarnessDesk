@@ -355,6 +355,12 @@ export type PhoneWorkPhase = 'running' | 'needsYou' | 'watching' | 'done'
 
 export interface PhoneWorkWorker {
   readonly id: string
+  /**
+   * The seat's conversation, as a session item's id ("<agent>:<session>"): the phone opens it with
+   * `workspace/thread/read` and answers its approvals with `workspace/approval/decide` (allow once or deny; a Team
+   * seat never takes a for-the-session grant from a phone). Left out by a desk older than this field.
+   */
+  readonly session?: string
   readonly title: string
   readonly seat: PhoneAgentLabel
   readonly status: 'running' | 'done' | 'waiting' | 'failed'
@@ -373,6 +379,12 @@ export interface PhoneWorkTeam {
   readonly roomId: string
   /** The plan step a Lead started this Team for, so two Teams of one goal can be told apart. Left out otherwise. */
   readonly step?: string
+  /**
+   * Only on a Team that needs its person: what it waits for, in one sentence ("Reviewer is waiting for your
+   * approval.", "Card #2 is yours to answer: …", or why its run stopped). Its workers carry `session`, so the phone
+   * can open the seat that asks.
+   */
+  readonly waiting?: string
   /** The person accepted the Lead's result and this Team is ready to wrap: `workspace/team/wrap` will take it. */
   readonly canWrap?: true
   /** A seat of this Team waits on an approval the Lead puts to the person as its own card; the phone lists it there, once. */
@@ -839,6 +851,11 @@ export interface PhoneWorkThread {
   readonly historyPending?: boolean
   /** Present only for chats the host records as Lead-managed. */
   readonly leadChatHolder?: 'lead' | 'person'
+  /**
+   * A Team seat's conversation, opened from its Team: the phone reads it and answers its approvals (allow once or
+   * deny), and offers no composer and no for-the-session grant. Left out for the person's own conversations.
+   */
+  readonly teamSeat?: true
   readonly id: string
   readonly title: string
   readonly project?: string

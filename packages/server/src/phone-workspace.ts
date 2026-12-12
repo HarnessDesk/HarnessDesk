@@ -88,6 +88,8 @@ export interface PhoneWorkspacePorts {
   /** Whether this runtime's `createdAt` is a measured start (`capabilities.startTimes`); absent means it is not. */
   readonly knowsStart?: (runtime: RuntimeId) => boolean
   readonly teams: () => Promise<readonly PhoneTeamInput[]>
+  /** Why a Team needs its person, in one sentence (who is asking, or why its run stopped); null when nothing says. */
+  readonly teamWaiting?: (goal: string) => string | null
   readonly reports: () => Promise<readonly UsageReport[]>
   readonly ledger: (query: LedgerQuery) => Promise<LedgerReport>
   /** The Lead's name and the chats it directs (`runtime:session`); null while no Lead runs here. */
@@ -540,7 +542,7 @@ export class PhoneWorkspace {
     const workers: PhoneWorkWorker[] = members.map(member => {
       const one = live.get(keyOf(member.session.runtime, member.session.id))
       return {
-        id: member.seat, title: scrub(member.title, 80) || 'Seat',
+        id: member.seat, session: `${member.session.runtime}:${member.session.id}`, title: scrub(member.title, 80) || 'Seat',
         seat: { name: this.#ports.seatName(member.session.runtime) ?? 'Agent', ...(member.model ? { model: scrub(member.model, 40) } : {}), ...this.#brand(member.session.runtime) },
         status: one?.waiting ? 'waiting' : one?.running || member.holding ? 'running' : 'done',
         cost: micros(member.cost ?? 0),
@@ -551,6 +553,8 @@ export class PhoneWorkspace {
     // result it can be wrapped from the phone.
     const owned = lead?.teams?.get(input.view.goal.id)
     const step = owned?.step ? scrub(owned.step, 80) : ''
+    // Only for a Team waiting on its person: what it waits for, so the phone can say it and route to the seat asking.
+    const waiting = row.status === 'needs-you' ? scrub(this.#ports.teamWaiting?.(input.view.goal.id) ?? '', 160) : ''
     return {
       stage, stageReason, id: row.id, kind: 'team', title: row.title, ...(row.project ? { project: row.project } : {}), phase, line,
       ...(owned && lead ? { by: lead.name } : {}),
@@ -561,6 +565,7 @@ export class PhoneWorkspace {
         reviewers: members.filter(member => /review|referee|audit|critic/i.test(member.role ?? '')).length,
         spent: micros(row.cost ?? 0),
         ...(step ? { step } : {}),
+        ...(waiting ? { waiting } : {}),
         ...(owned?.accepted && row.status === 'ready' && !lead?.wrapsOnDesk?.(input.view.goal.id) ? { canWrap: true as const } : {}),
         ...(owned && lead?.relayed?.has(input.view.goal.id) ? { relayed: true as const } : {}),
       },

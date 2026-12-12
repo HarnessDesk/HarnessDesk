@@ -46,6 +46,7 @@ interface Fixture {
   lead: { name: string; ids: Set<string>; teams?: Map<string, { step: string | null; accepted: boolean }>; wrapsOnDesk?: (team: string) => boolean } | null
   knowsStart: boolean
   brand: string | null
+  waiting: Record<string, string>
   readonly done: () => Promise<void>
 }
 
@@ -55,7 +56,7 @@ const fixture = async (): Promise<Fixture> => {
   const index = new SessionIndex(file)
   const db = new DatabaseSync(file)
   const state: Fixture = {
-    index, db, live: [], teams: [], reports: [], lead: null, knowsStart: true, brand: null, ledger: () => ({ totalCost: null, scannedAt: null, rows: [], daily: [] } as unknown as LedgerReport),
+    index, db, live: [], teams: [], reports: [], lead: null, knowsStart: true, brand: null, waiting: {}, ledger: () => ({ totalCost: null, scannedAt: null, rows: [], daily: [] } as unknown as LedgerReport),
     workspace: undefined as never, done: async () => { db.close(); index.close(); await rm(root, { recursive: true, force: true }) },
   }
   const workspace = new PhoneWorkspace({
@@ -74,6 +75,7 @@ const fixture = async (): Promise<Fixture> => {
     seatBrand: (runtime: import('@harnessdesk/protocol').RuntimeId) => runtime === agent ? state.brand : null,
     knowsStart: () => state.knowsStart,
     teams: async () => state.teams,
+    teamWaiting: goal => state.waiting[goal] ?? null,
     reports: async () => state.reports,
     ledger: async query => state.ledger(query),
     leadChats: () => state.lead,
@@ -263,6 +265,24 @@ const team = (id: string, over: { sentence?: string; state?: 'open' | 'wrapping'
   } as unknown as GoalView,
   execution: over.run === undefined && over.role === undefined ? null : { state: over.run ?? 'running', role: over.role ?? null },
   costs: over.costs ?? [1.25, 0.5],
+})
+
+test('a Team that needs its person says why, and each worker names the conversation the phone opens for it', async () => {
+  const f = await fixture()
+  try {
+    const seat = { seat: 'reviewer', session: { runtime: agent, id: sessionId('team-seat') }, title: 'Review the importer', role: 'code-reviewer', model: null, holding: true, cost: null }
+    f.teams = [
+      { ...team('t-ask', { activity: 'needs-you' }), members: [seat] },
+      { ...team('t-work'), members: [{ ...seat, seat: 'builder' }] },
+    ]
+    f.waiting = { 't-ask': `Reviewer is waiting for your approval in ${HOSTILE.path}.`, 't-work': 'Never shown: this Team is working.' }
+    const items = await f.workspace.workItems()
+    const ask = items.find(one => one.id === 't-ask')!.team!, work = items.find(one => one.id === 't-work')!.team!
+    assert.match(ask.waiting ?? '', /^Reviewer is waiting for your approval in /)
+    assert.equal(work.waiting, undefined, 'only a Team waiting on its person says what it waits for')
+    assert.deepEqual(ask.workers.map(one => one.session), [`${agent}:team-seat`])
+    assert.deepEqual(leaks(items), [])
+  } finally { await f.done() }
 })
 
 test('a Team item carries its room id, so a Lead ref of kind team resolves to the item listed by goal id', async () => {

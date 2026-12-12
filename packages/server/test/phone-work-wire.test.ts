@@ -73,7 +73,7 @@ const leaks = (value: unknown): string[] => {
 const door = async (chooseModel = false, canDelete = false) => {
   const home = await mkdtemp(join(tmpdir(), 'hd-phone-wire-'))
   const state = { title: 'Fix the importer', pending: [asked()], builds: 0, running: false, responded: [] as any[], actions: [] as any[],
-    values: {} as Record<string, string>, own: true, setRefusal: null as string | null, leadHolds: false, visibleAsked: 0 }
+    values: {} as Record<string, string>, own: true, seat: false, setRefusal: null as string | null, leadHolds: false, visibleAsked: 0 }
   const items = (): PhoneWorkItem[] => [{ id: KEY, kind: 'session', title: state.title, stage: 'working', stageReason: 'running', phase: 'running', line: 'Working', updatedAt: 1 }]
   const work = new PhoneWork({
     workspace: { workItems: async () => { state.builds++; return items() }, workUsage: async () => undefined, workSessions: () => ({ items: items(), nextCursor: null }) },
@@ -81,6 +81,7 @@ const door = async (chooseModel = false, canDelete = false) => {
     home: '/home/dev',
     seatName: runtime => runtime === RT ? 'Agent A' : null,
     isOwn: (runtime, id) => state.own && runtime === RT && id === SID,
+    isSeat: (runtime, id) => state.seat && runtime === RT && id === SID,
     summary: () => null,
     read: async () => conversation,
     live: () => ({ running: state.running, pending: state.pending, cwd: CWD }),
@@ -366,6 +367,35 @@ test('bad params are refused before any work, and a conversation that is not the
       assert.equal(reply.error.code, 'methodFailed', id)
       assert.equal(reply.error.message, 'That is not a session this desk can show.')
     }
+    phone.close()
+  } finally { await d.done() }
+})
+
+test('a Team seat’s conversation opens on the phone and takes an answer once, and nothing else', async () => {
+  const d = await door()
+  try {
+    d.state.own = false
+    d.state.seat = true
+    const phone = await d.pair(['read', 'answer', 'run'])
+    const thread = await phone.request('workspace/thread/read', { id: KEY })
+    assert.equal(thread.ok, true, JSON.stringify(thread))
+    assert.equal(thread.result.teamSeat, true)
+    assert.equal(thread.result.permissions, undefined, 'a seat runs under its standing order: the phone changes none of it')
+    const send = await phone.request('workspace/session/send', { id: KEY, text: 'hello' })
+    assert.equal(send.error.message, 'That is not a session this desk can show.')
+    const stop = await phone.request('workspace/stop', { id: KEY })
+    assert.equal(stop.error.message, 'That is not a session this desk can show.')
+    const wide = await phone.request('workspace/approval/decide', { id: 'ap-1', session: KEY, allow: true, scope: 'session' })
+    assert.match(wide.error.message, /allow a Team seat once/)
+    assert.deepEqual(d.state.responded, [])
+    const once = await phone.request('workspace/approval/decide', { id: 'ap-1', session: KEY, allow: true })
+    assert.equal(once.ok, true, JSON.stringify(once))
+    assert.equal(d.state.responded.length, 1)
+    assert.deepEqual(d.state.actions.filter(one => one[0] !== 'opened'), [], 'nothing was sent, stopped or changed')
+
+    d.state.seat = false
+    const gone = await phone.request('workspace/thread/read', { id: KEY })
+    assert.equal(gone.error.message, 'That is not a session this desk can show.', 'a seat whose Team is gone is not reachable')
     phone.close()
   } finally { await d.done() }
 })

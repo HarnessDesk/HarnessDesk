@@ -66,6 +66,8 @@ export interface PhoneWorkPorts {
   readonly seatName: (runtime: RuntimeId) => string | null
   /** The agent's mark, a lobe-icons key from `brandForRuntime`; null or absent when it has none. */
   readonly seatBrand?: (runtime: RuntimeId) => string | null
+  /** Whether this is the conversation of an open or past seat on a Team that still stands. */
+  readonly isSeat?: (runtime: RuntimeId, id: SessionId) => boolean
   /** Index membership; archives are readable only when explicitly requested. */
   readonly isOwn: (runtime: RuntimeId, id: SessionId, includeArchived?: boolean) => boolean
   readonly summary: (runtime: RuntimeId, id: SessionId) => SessionSummary | null
@@ -549,13 +551,18 @@ export class PhoneWork {
     return { home: this.#ports.home, seat: this.#ports.seatName(runtime) ?? 'Agent', hasSecret: this.#ports.hasSecret }
   }
 
-  /** "<agent>:<session>" to a conversation of the person's own that this desk can show. */
-  #target(id: string, includeArchived = false): { runtime: RuntimeId; session: SessionId; key: string } {
+  /**
+   * "<agent>:<session>" to a conversation of the person's own that this desk can show. With `seats`, a Team seat's
+   * conversation too: the phone may read one and answer its approvals, and nothing else (`seat` says which it was).
+   */
+  #target(id: string, includeArchived = false, seats = false): { runtime: RuntimeId; session: SessionId; key: string; seat: boolean } {
     const at = id.indexOf(':')
     if (at <= 0 || at === id.length - 1 || id.length > 300) return refuse('That is not a session this desk can show.')
     const runtime = runtimeId(id.slice(0, at)), session = makeSessionId(id.slice(at + 1))
-    if (this.#ports.seatName(runtime) === null || !this.#ports.isOwn(runtime, session, includeArchived)) return refuse('That is not a session this desk can show.')
-    return { runtime, session, key: `${runtime}:${session}` }
+    if (this.#ports.seatName(runtime) === null) return refuse('That is not a session this desk can show.')
+    if (this.#ports.isOwn(runtime, session, includeArchived)) return { runtime, session, key: `${runtime}:${session}`, seat: false }
+    if (seats && this.#ports.isSeat?.(runtime, session) === true) return { runtime, session, key: `${runtime}:${session}`, seat: true }
+    return refuse('That is not a session this desk can show.')
   }
 
   sessionOpened(params: HostParams<'workspace/session/opened'>, handler: (params: HostParams<'session/opened'>) => null): null {
@@ -584,10 +591,10 @@ export class PhoneWork {
   }
 
   async threadRead(params: { id: string }, admit?: DispatchAdmission<string>): Promise<PhoneWorkThread> {
-    const { runtime, session, key } = this.#target(params.id, true)
+    const { runtime, session, key, seat } = this.#target(params.id, true, true)
     const read = await guarded(() => this.#ports.read(runtime, session, admit))
     await admit?.(read.cwd)
-    this.#target(params.id, true)
+    this.#target(params.id, true, true)
     const live = this.#ports.live(runtime, session)
     const summary = this.#ports.summary(runtime, session)
     const now = this.#ports.now()
@@ -597,20 +604,21 @@ export class PhoneWork {
       .filter(one => !live.pending.some(approval => String(approval.id) === one.turn.id))
       .map(one => ({ turn: one.turn, ...(one.turnId !== undefined ? { turnId: one.turnId } : {}) }))
     const control = await this.#ports.chatControl?.(key, read.cwd)
-    this.#target(params.id, true)
+    this.#target(params.id, true, true)
     // Only what the desk already holds: reading a conversation never opens it, and an archived one is not offered.
-    const options = this.#ports.setOption && !summary?.archived && !this.#ports.leadHolds?.(runtime, session) ? this.#ports.options?.(runtime, session) ?? read.options ?? null : null
+    const options = this.#ports.setOption && !seat && !summary?.archived && !this.#ports.leadHolds?.(runtime, session) ? this.#ports.options?.(runtime, session) ?? read.options ?? null : null
     const permissions = options ? phoneSessionPermissions(options) : []
     // The model the session runs on, as its own list names it: a fact for the conversation's header. A phone cannot
     // change it, so it is read whatever the phone may set, and left out when the desk holds no list for the session.
     const model = phoneSessionModel(this.#ports.options?.(runtime, session) ?? read.options ?? null)
-    return buildThread({
+    const thread = buildThread({
       ...(control ? { leadControl: control } : {}),
       ...(permissions.length ? { permissions } : {}),
       ...(model ? { model } : {}),
       id: key, session: read, running: live.running, pending: live.pending,
       project: summary?.repo ? folderName(summary.repo.root) : null, title: summary?.title, opening: summary?.preview, decided,
     }, this.#context(runtime))
+    return seat ? { ...thread, teamSeat: true } : thread
   }
 
   sessionsList(params: HostParams<'workspace/sessions/list'>): HostResult<'workspace/sessions/list'> {
@@ -760,7 +768,7 @@ export class PhoneWork {
    * else is refused with `NOTICE_REFUSAL`, so the person answers in the app. A desk restarted since the push knows none.
    */
   async approvalDecide(params: { id: string; session: string; allow: boolean; scope?: 'once' | 'session'; notice?: string }): Promise<Record<string, never>> {
-    const { runtime, session, key } = this.#target(params.session)
+    const { runtime, session, key, seat } = this.#target(params.session, false, true)
     const held = this.#ports.live(runtime, session)
     const counts = new Map<string, number>()
     const candidates = held.pending.filter(one => {
@@ -786,6 +794,8 @@ export class PhoneWork {
     // The wire refuses any other scope; one that reaches here anyway is never read as Allow once.
     if (scope !== 'once' && scope !== 'session') return refuse('A phone can allow once or for this session only.')
     if (scope === 'session' && !params.allow) return refuse('Only an allow can last for the session.')
+    // A Team seat runs under the standing order its Flow gave it; a phone answers its requests one at a time.
+    if (seat && scope === 'session') return refuse('A phone can allow a Team seat once. Widen its standing order on the desk.')
     // An allow from a notification is once, and only for what reads low risk now, by the reading its push was sent by.
     if (params.notice !== undefined && params.allow && (scope !== 'once' || !answerableAsLowRisk(assessed))) return refuse(NOTICE_REFUSAL)
 

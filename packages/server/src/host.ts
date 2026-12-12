@@ -4606,7 +4606,7 @@ export class Host {
       if (enabled) {
         this.#mobileService ??= await startPhoneLink(this, this.#logger,
           { ...this.options.phoneLink, name: () => this.#harnessDeskAccount.deskName(), home: this.#state.directory, account: this.phoneRelayAccount(), available: () => !this.#disposed && !this.#features.read().problem,
-            threadVisible: (runtime, id) => this.#sessionIndex.isOwn(runtimeId(runtime), makeSessionId(id), true),
+            threadVisible: (runtime, id) => this.#sessionIndex.isOwn(runtimeId(runtime), makeSessionId(id), true) || this.#phoneSeat(runtime, id),
             approvalRisk: (runtime, id, approval) => this.#phoneWorkView().pushRisk(runtime, id, approval) })
         this.#harnessDeskAccount.watchPhones(true)
       // The phone is told why it is dropped, so it can say Mobile was turned off here instead of that the computer sleeps.
@@ -6933,6 +6933,31 @@ export class Host {
    * actions, its questions, the cards a flow addressed to a person, and the
    * postings a person has to look at.
    */
+  /**
+   * Why a Team needs its person, in one sentence for the phone: the first thing waiting on them (an approval, a
+   * question, a card that is theirs, a held message), else why its run stopped. Never the command or the text an
+   * approval carries: the conversation shows that, where the phone's own reading decides what it may show.
+   */
+  #teamWaiting(goal: string): string | null {
+    const waits = this.#triggerWaits(goal)
+    const approval = waits.approvals[0]
+    if (approval) return `${approval.seat} is waiting for your ${approval.held ? 'decision on a held action' : 'approval'}.`
+    const question = waits.questions[0]
+    if (question) return `${question.seat} asked a question.`
+    const step = waits.steps[0]
+    if (step) return `Card #${step.card} is yours to answer: ${step.title}`
+    const message = waits.messages[0]
+    if (message) return `A message from ${message.from} is held for you.`
+    const run = this.#flows.executionsFor(goal).at(-1)
+    return run && (run.state === 'stalled' || run.state === 'stopped') && typeof run.reason === 'string' && run.reason ? run.reason : null
+  }
+
+  /** A seat's conversation on a Team that still stands, which a phone may open and whose approvals it may answer. */
+  #phoneSeat(runtime: string, id: string): boolean {
+    return this.#evidence.seats.all().some(seat => seat.board !== null && !seat.restored &&
+      seat.session.runtime === runtime && seat.session.sessionId === id && this.#goalStore.standing(seat.board) !== undefined)
+  }
+
   #triggerWaits(goal: string): HostWaits {
     let board: TeamState
     try {
@@ -14802,16 +14827,29 @@ export class Host {
       },
       teams: async () => (await this.#goals.list()).map((view) => {
         const latest = this.#flows.executionSummaries({ team: view.goal.id, active: false })[0]
+        const costs = [...view.members, ...(view.pastMembers ?? [])].map((seat) => {
+          const runtime = runtimeId(seat.session.runtime), id = makeSessionId(seat.session.sessionId)
+          const live = this.registry.get(runtime, id)?.session.usage?.cost
+          return live && live.currency === 'USD' ? live.amount : this.#sessionIndex.storedCost(runtime, id)
+        })
+        // The open seats, each with the conversation the phone opens for it: without them a Team that needs its person
+        // listed no one, and the phone could neither name the seat asking nor reach its approval.
+        const members = view.members.map((seat, index) => {
+          const card = view.board.intents.find(intent => intent.state !== 'done' && intent.state !== 'abandoned' &&
+            intent.claim?.runtime === seat.session.runtime && intent.claim.sessionId === seat.session.sessionId)
+          return {
+            seat: seat.id, session: { runtime: runtimeId(seat.session.runtime), id: makeSessionId(seat.session.sessionId) },
+            title: card?.title ?? seat.role ?? seat.agent?.name ?? seat.seatLabel, role: seat.role,
+            model: seat.seat.model ?? null, holding: card !== undefined, cost: costs[index] ?? null,
+          }
+        })
         return {
-          view,
+          view, members,
           execution: latest ? { state: latest.state, role: latest.role } : null,
-          costs: [...view.members, ...(view.pastMembers ?? [])].map((seat) => {
-            const runtime = runtimeId(seat.session.runtime), id = makeSessionId(seat.session.sessionId)
-            const live = this.registry.get(runtime, id)?.session.usage?.cost
-            return live && live.currency === 'USD' ? live.amount : this.#sessionIndex.storedCost(runtime, id)
-          }),
+          costs,
         }
       }),
+      teamWaiting: (goal) => this.#teamWaiting(goal),
       reports: async () => this.#trackedUsage(await this.#usageService.reports()),
       ledger: async (query) => {
         const ledger = this.#ledgerService
@@ -15066,6 +15104,7 @@ export class Host {
         return known ? brandForRuntime(this.#infoOf(known)) : null
       },
       isOwn: (runtime, id, includeArchived) => this.#sessionIndex.isOwn(runtime, id, includeArchived),
+      isSeat: (runtime, id) => this.#phoneSeat(runtime, id),
       summary: (runtime, id) => this.#sessionIndex.get(runtime, id),
       // Phone reads never admit a removed conversation or restore an archive, even if the desk changes it during I/O.
       read: async (runtime, id, admitCwd) => {
