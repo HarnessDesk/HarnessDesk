@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 
 import { TYPED_ANSWER_MAX, type Approval, type ApprovalOption } from '@harnessdesk/protocol'
 
-import { useIsFocusedPane, useRuntime, useSessionKey, useSnapshot, useStore } from '../state/context'
+import { useAnswersApprovalKeys, useRuntime, useSessionKey, useSnapshot, useStore } from '../state/context'
 import { wholeFileOf, DiffView } from '../editor'
 import { boardToolPhrase, toolSentences } from '../lib/tool-names'
 import { approvalChoiceOrder } from '../lib/approval-order'
@@ -270,7 +270,8 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
   const sentences = useMemo(() => toolSentences(contributions), [contributions])
   const runtime = useRuntime()
   const key = useSessionKey()
-  const focused = useIsFocusedPane()
+  /* The focused pane, or the main area's while a side panel holds the focus (#2382). */
+  const focused = useAnswersApprovalKeys()
   const mine = useMemo(
     () => approvals.filter((entry) => {
       if (entry.key !== key) return false
@@ -282,6 +283,7 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
   const approval = mine[0]?.approval
   const TITLES = titles(runtime.presentation.name)
   const title = approval?.type === 'permission' && approval.asks === 'command' ? TITLES.command
+    : approval?.type === 'permission' && approval.asks === 'plan' ? 'Approve this plan?'
     : approval?.type === 'permission' && approval.facts?.length ? approval.summary
     : approval?.type === 'command' ? commandTitle(approval) : approval ? TITLES[approval.type] : ''
   const [answers, setAnswers] = useState<Record<string, string[]>>({})
@@ -363,13 +365,30 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
     [answers, typed, approval, key, store],
   )
 
-  useApprovalKeys(scope, Boolean(approval && (docked || focused)), docked,
-    options.map((option, index) => ({ shortcut: index + 1, onSelect: () => choose(option) })),
-    () => { const deny = options.find(option => option.intent === 'deny') ?? options.at(-1); if (deny) choose(deny) }, typedThrough)
+  /* The choices are numbered in the order they are drawn (#2388): the card puts
+     refusals first and the plain yes last, so a number the runtime gave in its
+     own order would read 5, 2, 3, 4, 1 across the row. */
+  const placementOf = useCallback((option: ApprovalOption): ApprovalDialogAction['placement'] =>
+    // When the card explains a board-tool request, a permanent grant is shown quiet and apart from the plain
+    // "Allow", so granting it is a deliberate click and never the filled, default-looking choice.
+    explainBoardTool
+      ? boardToolPlacement(option)
+      : option.intent === 'deny' || option.intent === 'cancel' ? 'safe' : 'proceed', [explainBoardTool])
+  /* The dialog draws its safe choices before its proceeding ones, so that is the order the numbers follow too. */
+  const actionOptions = useMemo(() => {
+    const ordered = approvalChoiceOrder(options)
+    return [...ordered.filter(option => placementOf(option) === 'safe'), ...ordered.filter(option => placementOf(option) === 'proceed')]
+  }, [options, placementOf])
+  const keyActions = useMemo(
+    () => actionOptions.map((option, index) => ({ shortcut: index + 1, onSelect: () => choose(option) })),
+    [actionOptions, choose],
+  )
+  useApprovalKeys(scope, Boolean(approval), docked, keyActions,
+    () => { const deny = options.find(option => option.intent === 'deny') ?? options.at(-1); if (deny) choose(deny) }, typedThrough,
+    !docked && focused)
 
   if (!approval) return null
 
-  const actionOptions = approvalChoiceOrder(options)
   const actions: ApprovalDialogAction[] = actionOptions.map((option) => ({
     id: option.id,
     label: explainBoardTool
@@ -380,12 +399,8 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
       : option.label,
     description: option.description,
     icon: INTENT_ICON[option.intent],
-    shortcut: options.indexOf(option) + 1,
-    // When the card explains a board-tool request, a permanent grant is shown quiet and apart from the plain
-    // "Allow", so granting it is a deliberate click and never the filled, default-looking choice.
-    placement: explainBoardTool
-      ? boardToolPlacement(option)
-      : option.intent === 'deny' || option.intent === 'cancel' ? 'safe' : 'proceed',
+    shortcut: actionOptions.indexOf(option) + 1,
+    placement: placementOf(option),
     tone: option.intent === 'deny' ? 'destructive' : 'default',
     onSelect: () => choose(option),
   }))

@@ -140,3 +140,28 @@ describe('a write waiting for an answer (#2355)', () => {
     expect(container.textContent).toContain('Created NOTE.txt')
   })
 })
+
+describe('a command the person declined (#2440)', () => {
+  const show = (status: string): void => {
+    const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
+    const item = { id: 'c1', type: 'command', status, command: 'curl -sI https://example.com', cwd: '/w', origin: 'agent', actions: [{ type: 'unknown', command: 'curl -sI https://example.com' }], exitCode: null } as unknown as AgentItem
+    act(() => {
+      root.render(
+        <StoreProvider store={store}>
+          <ItemView item={item} root="/w" />
+        </StoreProvider>,
+      )
+    })
+  }
+
+  it('reads as declined, never as run', () => {
+    show('declined')
+    expect(container.textContent).toContain('Declined curl -sI https://example.com')
+    expect(container.textContent).not.toMatch(/\bRan\b/)
+  })
+
+  it('still reads as run once it ran', () => {
+    show('completed')
+    expect(container.textContent).not.toContain('Declined')
+  })
+})
