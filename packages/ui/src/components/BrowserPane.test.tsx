@@ -1252,6 +1252,20 @@ describe('BrowserPane find', () => {
     })
   }
 
+  it('⌘F typed in a box outside the browser, like a conversation’s composer, is left for that conversation', () => {
+    openWithGuest()
+    const composer = document.body.appendChild(document.createElement('textarea'))
+    composer.focus()
+    let event!: KeyboardEvent
+    act(() => {
+      event = new KeyboardEvent('keydown', { key: 'f', metaKey: true, bubbles: true, cancelable: true })
+      composer.dispatchEvent(event)
+    })
+    expect(findField()).toBeNull()
+    expect(event.defaultPrevented).toBe(false)
+    composer.remove()
+  })
+
   it('⌘F opens the bar, typing asks the guest, and the count comes back', () => {
     const { guest, calls } = openWithGuest()
     expect(findField()).toBeNull()

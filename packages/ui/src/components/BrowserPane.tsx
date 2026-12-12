@@ -1394,11 +1394,16 @@ const BrowserPaneContent = () => {
           take()
           actForPerson((element) => (event.shiftKey ? element.reloadIgnoringCache() : element.reload()))
           return
-        case 'f':
+        case 'f': {
           if (event.shiftKey) return
+          // The keyboard in a box outside this browser (a conversation's composer beside the dock)
+          // asks that conversation; ⌘F from the page, the browser's own chrome or nowhere asks the page.
+          const target = event.target
+          if (target instanceof HTMLElement && target !== document.body && !target.closest('[data-slot="tool-pane"]')) return
           take()
           openFind()
           return
+        }
         case '=':
         case '+':
           take()
