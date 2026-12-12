@@ -8,7 +8,7 @@ import { MAIN_PAGE_ENTRIES } from './main-page-entries'
 export const MIGRATED_PAGE_KINDS = Object.keys(MAIN_PAGE_ENTRIES) as PageDestination['kind'][]
 export const isMainPage = (kind: string, leadAvailable = false): boolean => (kind !== 'lead' || leadAvailable) && Object.hasOwn(MAIN_PAGE_ENTRIES, kind)
 export const MainPages = ({onSignIn,onNewTeam,libraryImportIntent,suspended=false}: {
-  readonly onSignIn:(runtime:RuntimeId)=>void;readonly onNewTeam:()=>void;readonly libraryImportIntent:number;readonly suspended?:boolean
+  readonly onSignIn:(runtime:RuntimeId)=>void;readonly onNewTeam:(root?:string)=>void;readonly libraryImportIntent:number;readonly suspended?:boolean
 }) => {
   // Retained page callbacks need only these fields, not the full session map.
   const store=useStore(), snapshot=useSnapshot(), current=snapshot.workbench.navigation.current, leadAvailable=snapshot.leadAvailable

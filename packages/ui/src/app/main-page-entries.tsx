@@ -21,7 +21,8 @@ export interface MainPageInput {
   readonly visit: (target: PageDestination) => void
   readonly replace: (target: PageDestination) => void
   readonly onSignIn: (runtime: RuntimeId) => void
-  readonly onNewTeam: () => void
+  /** A New Team in `root` when given (the Teams board's project filter), else the open project. */
+  readonly onNewTeam: (root?: string) => void
   readonly libraryImportIntent: number
 }
 /**

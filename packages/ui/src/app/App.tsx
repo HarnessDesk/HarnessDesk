@@ -483,7 +483,7 @@ export const App = () => {
       <div className="hd-shellBody">
           <Workbench sidebar={renderLeftColumn()} pageActive={pageActive}
             pages={<MainPages key={workspace?.path??'unscoped'}
-              onSignIn={runtime=>setSignInOpen(runtime)} onNewTeam={()=>{const root=projectRootOf(workspace);if(root)openFrontDoor(root)}} libraryImportIntent={libraryImportIntent}/>} />
+              onSignIn={runtime=>setSignInOpen(runtime)} onNewTeam={chosen=>{const root=chosen??projectRootOf(workspace);if(root)openFrontDoor(root)}} libraryImportIntent={libraryImportIntent}/>} />
       </div>
       {/* Results, and failures the store could not say in place, as toasts:
           `Notices` hands the store's queue to the one toaster. Standing
