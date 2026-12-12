@@ -287,3 +287,18 @@ it('stops following the worktree while the notice is dismissed', async () => {
     vi.restoreAllMocks()
   }
 })
+
+it('a refresh while the turn-end read is on its way does not drop the armed merge', async () => {
+  const { store, settle } = await rig({ state: { ...STATE, ahead: 0, uncommitted: ['src/parser.ts'] } })
+  await act(async () => button('Commit and merge into main')!.click())
+  await settle({}, true)
+  // The turn ends; its read is slow, and the window comes back meanwhile.
+  let answer!: () => void
+  const mergeState = store.mergeState as unknown as { mockImplementationOnce: (fn: () => Promise<WorktreeMergeState>) => void }
+  mergeState.mockImplementationOnce(() => new Promise((resolve) => { answer = () => resolve({ ...STATE, ahead: 1, uncommitted: [] }) }))
+  await settle({ ahead: 1, uncommitted: [] }, false)
+  await act(async () => { window.dispatchEvent(new Event('focus')) })
+  await act(async () => answer())
+  expect(store.mergeWorktreeBack).toHaveBeenCalledWith(TREE.path, 'main')
+  expect(text()).toContain('Merged into main.')
+})

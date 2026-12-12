@@ -51,6 +51,8 @@ export const MergeBackNotice = ({ sessionKey: key }: { sessionKey: SessionKey })
   const [removing, setRemoving] = useState(false)
   const [dismissed, setDismissed] = useState(false)
   const reads = useRef(0)
+  /** The read a turn's end is waiting on, which a refresh must not supersede: it carries the armed merge. */
+  const turnRead = useRef<number | null>(null)
 
   const act = useCallback(async (step: () => Promise<void>): Promise<void> => {
     setWorking(true)
@@ -81,7 +83,7 @@ export const MergeBackNotice = ({ sessionKey: key }: { sessionKey: SessionKey })
   const following = !!path && !busy && !working && state !== null && !dismissed && mergeBackView(state, merged) !== null
   const { tick } = useTreeRefresh(following)
   useEffect(() => {
-    if (tick === 0 || !path || busy) return
+    if (tick === 0 || !path || busy || turnRead.current !== null) return
     const read = ++reads.current
     let current = true
     void store.mergeState(path).then(
@@ -106,9 +108,14 @@ export const MergeBackNotice = ({ sessionKey: key }: { sessionKey: SessionKey })
   useEffect(() => {
     if (!path || busy) return
     const read = ++reads.current
+    turnRead.current = read
+    const settled = (): void => {
+      if (turnRead.current === read) turnRead.current = null
+    }
     let current = true
     void store.mergeState(path).then(
       (next) => {
+        settled()
         if (!current || read !== reads.current) return
         setState(next)
         // A merge reported earlier accounts for no work found since: the
@@ -122,6 +129,7 @@ export const MergeBackNotice = ({ sessionKey: key }: { sessionKey: SessionKey })
         if (armed !== null && next.base === armed && mergeBackView(next)?.kind === 'ready') void act(() => merge(path, armed))
       },
       () => {
+        settled()
         // An answer armed for a turn whose end cannot be read is dropped,
         // not left to merge at the end of some later, unrelated turn.
         store.takeMergeBack(key)
