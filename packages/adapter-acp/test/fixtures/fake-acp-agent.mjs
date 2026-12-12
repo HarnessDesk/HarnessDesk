@@ -693,11 +693,16 @@ const runPrompt = async (id, params) => {
     return reply(id, { stopReason: 'end_turn' })
   }
 
-  // Several permission requests in one turn, one after another and with no
-  // tool notice: `ceiling permissions [toolCall, ...]`.
+  // Several permission requests in one turn, one after another:
+  // `ceiling permissions [toolCall, ...]`. An entry `{ "notice": toolCall }`
+  // sends that call as a tool notice instead, between the requests.
   if (text.startsWith('ceiling permissions ')) {
     const outcomes = []
     for (const toolCall of JSON.parse(text.slice('ceiling permissions '.length))) {
+      if (toolCall.notice) {
+        update(state.id, { sessionUpdate: 'tool_call', status: 'pending', ...toolCall.notice })
+        continue
+      }
       const { outcome } = await request('session/request_permission', {
         sessionId: state.id, toolCall,
         options: [

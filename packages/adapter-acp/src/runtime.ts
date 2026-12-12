@@ -144,7 +144,7 @@ import { CliMcp, type AcpMcpCommands } from './mcp.js'
 import { decodeLoadout, loadoutItem, loadoutPart } from './loadout.js'
 import { AcpTasks } from './tasks.js'
 import { usageLimits } from './usage.js'
-import { commandFolder, permissionCommand, permissionEditPaths, projectToolItem, rememberPermissionInput, type PermissionInput, type ToolItemState } from './tool-items.js'
+import { commandFolder, foldToolNotice, permissionCommand, permissionEditPaths, projectToolItem, rememberPermissionInput, type PermissionInput, type ToolItemState } from './tool-items.js'
 import { whichOnPath } from './which.js'
 import { ACP_STEER, ACP_GOAL, supportsSteering, supportsGoals, goalUpdate } from './session-controls.js'
 
@@ -7034,6 +7034,13 @@ class AcpSession implements AgentSession {
     turn.tools ??= new Map()
     const state = projectToolItem(call, update, turn.tools.get(update.toolCallId), this.#cwd)
     turn.tools.set(update.toolCallId, state)
+    // A notice is newer than any request on the call before it.
+    const remembered = turn.permissionInputs?.get(update.toolCallId)
+    if (remembered) {
+      const folded = foldToolNotice(remembered, update)
+      if (folded) turn.permissionInputs!.set(update.toolCallId, folded)
+      else turn.permissionInputs!.delete(update.toolCallId)
+    }
     const tools = this.#host.delegationTools
     if (!tools) return state.item
     const args = call.args && typeof call.args === 'object' && !Array.isArray(call.args)

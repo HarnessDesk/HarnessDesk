@@ -157,6 +157,18 @@ export const rememberPermissionInput = (earlier: PermissionInput | undefined, up
   return { ...(kind ? { kind } : {}), ...(input ? { rawInput: input } : {}), ...(escalates ? { escalates: true as const } : {}) }
 }
 
+/**
+ * A tool notice on a call the turn remembers a request for. Its input is
+ * newer than the request's, so it is folded in, and what is remembered stays
+ * the newest word on the call; a notice that names another kind starts
+ * again, with nothing remembered.
+ */
+export const foldToolNotice = (earlier: PermissionInput, update: AcpToolCallUpdate): PermissionInput | undefined => {
+  if (update.kind && update.kind !== 'other' && update.kind !== earlier.kind) return undefined
+  const input = objectOf(update.rawInput)
+  return input ? { ...earlier, rawInput: { ...earlier.rawInput, ...input } } : earlier
+}
+
 /** The line a request asks to run and the input it came from. */
 export interface PermissionCommand {
   readonly line: string
@@ -182,9 +194,11 @@ export const permissionCommand = (
   const kind = !update.kind || update.kind === 'other' ? pending?.kind ?? earlier?.kind : update.kind
   if (kind !== 'execute') return null
   if (earlier?.kind === kind && earlier.escalates) return null
+  // Oldest first: the tool notices' input, then what earlier requests said
+  // (kept current by `foldToolNotice`), then this request's own.
   const input = {
-    ...(earlier?.kind === kind ? earlier.rawInput : undefined),
     ...objectOf(pending?.call.args),
+    ...(earlier?.kind === kind ? earlier.rawInput : undefined),
     ...objectOf(update.rawInput),
   }
   const command = input.command ?? input.cmd

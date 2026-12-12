@@ -1563,14 +1563,15 @@ for (const [label, toolCall, asks] of [
   })
 }
 
-/** The permission approvals one turn's requests make, each answered Allow once in order. */
-const permissionsFor = async (toolCalls: readonly object[], cwd = '/tmp/w') => {
+/** The permission approvals one turn's requests make, each answered Allow once in order; a `{ notice }` entry is a tool notice, not a request. */
+const permissionsFor = async (sequence: readonly object[], cwd = '/tmp/w') => {
+  const toolCalls = sequence.filter((entry) => !('notice' in entry))
   const runtime = make()
   await runtime.start()
   const tape = record(runtime)
   try {
     const session = await runtime.createSession({ cwd })
-    await session.send([{ type: 'text', text: `ceiling permissions ${JSON.stringify(toolCalls)}` }])
+    await session.send([{ type: 'text', text: `ceiling permissions ${JSON.stringify(sequence)}` }])
     const approvals: Extract<Approval, { type: 'permission' }>[] = []
     for (let index = 0; index < toolCalls.length; index++) {
       const requested = await tape.until((event) => event.type === 'approval/requested' && !approvals.some((one) => one.id === event.approval.id))
@@ -1630,6 +1631,29 @@ test('a later permission request on the same call that leaves its input out keep
     assert.equal(approval.command, 'git status')
     assert.equal(approval.cwd, '/tmp/sibling')
   }
+})
+
+test('a request\'s input is newer than the tool notice before it, and a bare repeat keeps the request\'s', async () => {
+  const [first, second] = await permissionsFor([
+    { notice: { toolCallId: 'tc-newer', title: 'Check status', kind: 'execute', rawInput: { command: 'git status', workdir: '/tmp/old' } } },
+    { toolCallId: 'tc-newer', title: 'Check status', kind: 'execute', rawInput: { command: 'git status --short', workdir: '/tmp/new' } },
+    { toolCallId: 'tc-newer', title: 'Check status' },
+  ])
+  for (const approval of [first!, second!]) {
+    assert.equal(approval.command, 'git status --short')
+    assert.equal(approval.cwd, '/tmp/new')
+  }
+})
+
+test('a tool notice after a request is newer than it, for a bare repeat', async () => {
+  const [first, second] = await permissionsFor([
+    { toolCallId: 'tc-later', title: 'Check status', kind: 'execute', rawInput: { command: 'git status', workdir: '/tmp/old' } },
+    { notice: { toolCallId: 'tc-later', title: 'Check status', kind: 'execute', rawInput: { command: 'git status --short', workdir: '/tmp/new' } } },
+    { toolCallId: 'tc-later', title: 'Check status' },
+  ])
+  assert.equal(first!.cwd, '/tmp/old')
+  assert.equal(second!.command, 'git status --short')
+  assert.equal(second!.cwd, '/tmp/new')
 })
 
 test('a later permission request on the same call keeps an escalation the first one said only in its title', async () => {
