@@ -554,10 +554,10 @@ export class PhoneWorkspace {
       // The seat's own conversation decides where the desk knows it: a seat set aside while still holding its card
       // (it ended its turn three times) is not working, and a spinner said it was. Holding is the guess otherwise.
       const busy = member.running ?? (one?.running || member.holding)
-      // A seat that stopped with its card still held while its Team waits on the person (the run set the card aside)
-      // is the conversation to open, so it reads as waiting, which is where the phone points.
-      const stuck = !busy && member.holding && row.status === 'needs-you'
-      const status: PhoneWorkWorker['status'] = one?.waiting || member.waiting || stuck ? 'waiting' : busy ? 'running' : 'done'
+      // Waiting is only a seat with an approval or a question pending: the phone tells the person to open it and
+      // answer. A seat the run set aside still holds its card but asks nothing, so it is idle, as the desk says; the
+      // Team's own line says why and where to look.
+      const status: PhoneWorkWorker['status'] = one?.waiting || member.waiting ? 'waiting' : busy ? 'running' : 'done'
       return {
         id: member.seat, session: `${member.session.runtime}:${member.session.id}`, title: scrub(member.title, 80) || 'Seat',
         seat: { name: this.#ports.seatName(member.session.runtime) ?? 'Agent', ...(member.model ? { model: scrub(member.model, 40) } : {}), ...this.#brand(member.session.runtime) },

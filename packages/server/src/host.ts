@@ -6953,6 +6953,12 @@ export class Host {
     const message = waits.messages[0]
     if (message) return `A message from ${message.from} is held for you.`
     const run = this.#flows.executionsFor(goal).at(-1)
+    // A run that ended on an answer its Flow has no rule for hands the card back to the person: the desk marks the Team
+    // as waiting on them, and the phone said nothing about why. Its own reason starts with the card's whole title,
+    // which a phone line cuts before the point, so this says it short.
+    if (run?.state === 'settled' && run.end?.kind === 'unrouted') {
+      return `Card #${run.end.card} ended with "${run.end.outcome}", and the Flow has no next step for that. Decide what happens next.`
+    }
     return run && (run.state === 'stalled' || run.state === 'stopped') && typeof run.reason === 'string' && run.reason ? run.reason : null
   }
 

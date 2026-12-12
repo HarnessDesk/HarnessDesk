@@ -301,8 +301,9 @@ test('a seat that asks is waiting, a stopped seat of an unfinished Team is idle 
     assert.deepEqual(closed.workers.map(one => [one.status, one.idle ?? null]), [['done', null]])
     // Set aside with its card still held: stopped, not spinning. A host that sends no live state still guesses from the card.
     assert.deepEqual(items.find(one => one.id === 't-set-aside')!.team!.workers.map(one => [one.status, one.idle ?? null]), [['done', true], ['running', null]])
-    // The same seat while its Team waits on the person is the one to open; a seat holding nothing stays idle.
-    assert.deepEqual(items.find(one => one.id === 't-stalled')!.team!.workers.map(one => [one.status, one.idle ?? null]), [['waiting', null], ['done', true]])
+    // The same seat while its Team waits on the person asks nothing, so it is idle, not waiting: the phone says
+    // "answer" for a waiting seat, and there is nothing to answer (blind test, 2026-12-12).
+    assert.deepEqual(items.find(one => one.id === 't-stalled')!.team!.workers.map(one => [one.status, one.idle ?? null]), [['done', true], ['done', true]])
   } finally { await f.done() }
 })
 
