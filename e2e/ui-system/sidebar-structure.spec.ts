@@ -31,7 +31,8 @@ for (const theme of ['light', 'dark'] as const) test(`activation reveals a folde
   const active = group.locator('[aria-current="page"]')
   await expect(active).toContainText('Saved conversation 15')
   await expect(active).toBeInViewport()
-  await expect(active).toHaveAttribute('tabindex', '0')
+  // The tree's one tab stop: a button is in the tab order without the attribute, so read the property.
+  await expect.poll(() => active.evaluate(button => (button as HTMLButtonElement).tabIndex)).toBe(0)
   await expect(group.locator('[data-region="session-row"]')).toHaveCount(5)
   if (process.env.NO_FOLDER_FRAMES_DIR && process.env.NO_FOLDER_FRAME_STATE !== 'before') {
     await column.screenshot({ path: path.join(process.env.NO_FOLDER_FRAMES_DIR, `reveal-after-${theme}.png`) })

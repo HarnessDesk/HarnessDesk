@@ -1674,6 +1674,10 @@
       "offLine": {
         "button[button] \"Review\" Δ2.5": 1,
         "button[button] Δ2": 1,
+        "button[hover-card-trigger] Δ2": 2,
+        "button[popover-trigger] Δ2": 1,
+        "div[composer-track] \"GPT-5.5 High\" Δ2": 1,
+        "div[composer-track] Δ2": 1,
         "section[tool-section] \"Conversation Agent Code rev…\" Δ1": 1,
         "section[tool-section] \"Plan No plan yet. Seat reco…\" Δ1": 1,
         "span[icon-tile] Δ2": 1,

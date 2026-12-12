@@ -26,7 +26,8 @@ for (const theme of ['light', 'dark'] as const) test(`Dashboard numbers in ${the
   await expect(dashboard).toContainText('Usage cost')
   await expect(dashboard.locator('[aria-label="What it cost, in brief"]')).not.toContainText('Selected')
   // The Host-relative age remains visible; renderer startup time cannot establish cache provenance.
-  await expect(page.getByText('Read 3h ago', { exact: true })).toBeVisible()
+  // Each account's reading carries its own age now, so the same words can show more than once.
+  await expect(page.getByText('Read 3h ago', { exact: true }).first()).toBeVisible()
   await page.screenshot({ path: `/tmp/dashboard-d10/after-${theme}.png` })
 })
 
