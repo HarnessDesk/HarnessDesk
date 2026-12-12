@@ -666,9 +666,11 @@ export class Ledger {
    * its last `SCAN_VOUCHES_DAYS` local dates recorded as scanned, rows or
    * none. Only a runtime whose every source dates each call is recorded: a
    * session-total source files a whole session on its last day, so an empty
-   * day there does not prove nothing happened on it.
+   * day there does not prove nothing happened on it. A runtime with no
+   * records on disk at all is recorded whatever its kind: nothing to read
+   * means nothing happened there.
    */
-  #recordScannedDays(incomplete: ReadonlySet<string>): void {
+  #recordScannedDays(incomplete: ReadonlySet<string>, found: ReadonlySet<string>): void {
     const kinds = new Map<string, boolean>()
     for (const corpus of this.#options.corpora) {
       kinds.set(corpus.runtime, (kinds.get(corpus.runtime) ?? true) && HOUR_CAPABLE_KINDS.has(corpus.kind))
@@ -676,7 +678,7 @@ export class Ledger {
     const today = startOfDay(this.#now())
     const days = Array.from({ length: SCAN_VOUCHES_DAYS + 1 }, (_, back) => stepDay(today, -back))
     for (const [runtime, dated] of kinds) {
-      if (!dated || incomplete.has(runtime)) continue
+      if (incomplete.has(runtime) || (!dated && found.has(runtime))) continue
       try {
         this.#store.markScanned(runtime, days)
       } catch (error) {
@@ -686,9 +688,10 @@ export class Ledger {
   }
 
   /**
-   * The rowless dates in a window that every runtime in scope scanned: each
-   * runtime with rows in the window or a scanned date of its own, all of
-   * which must vouch for the day. A runtime that has rows that day speaks
+   * The rowless dates in a window that every runtime in scope scanned: every
+   * configured runtime, and any other with rows in the window or a scanned
+   * date of its own, all of which must vouch for the day — so a runtime this
+   * desk could not read never drops out of the question. A runtime that has rows that day speaks
    * for itself; one with none must have scanned it.
    */
   #scannedDays(from: number, rows: ReadonlyMap<number, ReadonlySet<string>>, runtime?: string): number[] {
@@ -698,7 +701,7 @@ export class Ledger {
     } catch {
       return []
     }
-    const scope = new Set<string>([...calendar.keys()])
+    const scope = new Set<string>([...calendar.keys(), ...this.#options.corpora.map(corpus => corpus.runtime)])
     for (const runtimes of rows.values()) for (const one of runtimes) scope.add(one)
     if (runtime !== undefined) { scope.clear(); scope.add(runtime) }
     const candidates = new Set<number>()
@@ -856,7 +859,7 @@ export class Ledger {
     // count is trustworthy. See `LedgerStore.turnsReady`.
     this.#store.markTurnsReady()
     if (readFailures === 0 && discoveryFailures === 0) this.#store.markHoursReady()
-    this.#recordScannedDays(incomplete)
+    this.#recordScannedDays(incomplete, new Set(targets.map(target => target.runtime)))
     this.#report({
       running: false,
       filesDone,

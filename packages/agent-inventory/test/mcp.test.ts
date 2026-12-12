@@ -245,3 +245,14 @@ test('OpenCode: writing a server takes its 1.x spelling out, so the file never d
   const after = JSON.parse(applyMcpEdit(before, 'json', OPENCODE_MCP_KEY, 'shop', { name: 'shop', transport: 'stdio', command: 'node', args: ['shop.js'] }, 'opencode'))
   assert.deepEqual(after, { mcp: { other: { type: 'remote', url: 'https://x.test' }, servers: { shop: { type: 'local', command: ['node', 'shop.js'] } } } })
 })
+
+test('environment references are never copied across OpenCode’s spelling line (#2415)', () => {
+  const dollar: McpServerSpec = { name: 'x', transport: 'stdio', command: 'x', env: { TOKEN: '${API_KEY}' } }
+  assert.equal(canHostMcp('opencode', dollar).ok, false)
+  assert.equal(canHostMcp('opencode', { name: 'x', transport: 'http', url: 'https://x.test/mcp', headers: { Authorization: 'Bearer $TOKEN' } }).ok, false)
+  const braced: McpServerSpec = { name: 'x', transport: 'stdio', command: 'x', args: ['--key', '{env:API_KEY}'] }
+  assert.equal(canHostMcp('claude', braced).ok, false)
+  assert.equal(canHostMcp('opencode', braced).ok, true)
+  // Cursor's ${env:NAME} is a dollar reference, not OpenCode's.
+  assert.equal(canHostMcp('cursor', { name: 'x', transport: 'stdio', command: 'x', env: { A: '${env:A}' } }).ok, true)
+})

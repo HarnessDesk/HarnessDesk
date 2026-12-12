@@ -426,6 +426,20 @@ const decodeTomlEntry = (name: string, body: string): McpServerSpec | null => {
   return null
 }
 
+/** `${NAME}`, `${env:NAME}` or `$NAME`: how every agent but OpenCode refers to an environment variable. */
+const DOLLAR_REFERENCE = /\$(?:\{[^}]*\}|[A-Za-z_][A-Za-z0-9_]*)/
+/** OpenCode's `{env:NAME}`, not part of Cursor's `${env:NAME}`. */
+const OPENCODE_REFERENCE = /(?:^|[^$])\{env:[A-Za-z_][A-Za-z0-9_]*\}/
+
+/** Every string a server's declaration carries, where an environment reference could sit. */
+const specStrings = (spec: McpServerSpec): string[] => [
+  ...(spec.command === undefined ? [] : [spec.command]),
+  ...(spec.args ?? []),
+  ...(spec.url === undefined ? [] : [spec.url]),
+  ...Object.values(spec.env ?? {}),
+  ...Object.values(spec.headers ?? {}),
+]
+
 /**
  * Whether this dialect can say what the spec means — not whether it would
  * accept the bytes. Refusals carry the sentence the cell shows.
@@ -453,6 +467,21 @@ export const canHostMcp = (
         ok: false,
         reason: 'This server sends custom headers, and no header spelling has been measured in Codex’s config.toml.',
       }
+    }
+  }
+  // OpenCode expands only {env:NAME}; every other agent here spells a reference with a dollar sign. A copy across
+  // that line would hand the server the literal text instead of the value, so it is refused rather than mistranslated.
+  const words = specStrings(spec)
+  if (dialect === 'opencode' && words.some(text => DOLLAR_REFERENCE.test(text))) {
+    return {
+      ok: false,
+      reason: 'This server reads environment variables with a $ reference, which OpenCode does not expand. Add it to OpenCode by hand with {env:NAME}.',
+    }
+  }
+  if (dialect !== 'opencode' && words.some(text => OPENCODE_REFERENCE.test(text))) {
+    return {
+      ok: false,
+      reason: 'This server reads environment variables with OpenCode’s {env:NAME} reference, which this agent does not expand.',
     }
   }
   if (dialect === 'opencode' && spec.transport === 'sse') {

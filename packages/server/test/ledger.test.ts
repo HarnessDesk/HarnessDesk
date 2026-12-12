@@ -1536,3 +1536,22 @@ test('a runtime with a source that files whole sessions on one day records no sc
     assert.deepEqual(ledger.query({ days: 30, groupBy: 'runtime' }).coverage.scannedDays, [])
   } finally { ledger.close() }
 })
+
+test('a configured runtime with no scanned dates keeps every rowless day unknown in the overall report (#1580)', () => {
+  const dir = scratch(), databasePath = join(dir, 'usage.sqlite')
+  const now = new Date(2026, 9, 11, 12).getTime()
+  const today = new Date(2026, 9, 11).getTime(), yesterday = new Date(2026, 9, 10).getTime()
+  const store = new LedgerStore(databasePath)
+  store.markScanned('alpha', [yesterday, today])
+  store.close()
+  const corpora = [{ runtime: 'alpha', kind: 'claude' as const, root: join(dir, 'a') }, { runtime: 'beta', kind: 'codex' as const, root: join(dir, 'b') }]
+  const both = new Ledger({ stateDir: dir, databasePath, corpora, now: () => now })
+  try {
+    // beta could not be read, so it has neither rows nor scanned dates: it must not drop out of the question.
+    assert.deepEqual(both.query({ days: 7, groupBy: 'runtime' }).coverage.scannedDays, [])
+  } finally { both.close() }
+  const alone = new Ledger({ stateDir: dir, databasePath, corpora: corpora.slice(0, 1), now: () => now })
+  try {
+    assert.deepEqual(alone.query({ days: 7, groupBy: 'runtime' }).coverage.scannedDays, [yesterday, today])
+  } finally { alone.close() }
+})
