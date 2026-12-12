@@ -4818,6 +4818,11 @@ export class AppStore {
       if (navigation !== null) {
         navigation = this.#navigationEpoch
         this.#conversationWorkspaceSource = { ...previous, navigation }
+        // Choosing a conversation is choosing to work in it. A docked
+        // terminal clicked earlier would otherwise keep the keyboard, and the
+        // conversation's approval would neither take the focus nor answer its
+        // number keys: a 1 meant for the card went to the shell.
+        this.focusView(null)
       }
     }
     // Choosing a conversation is what a floating sidebar is open for — the one
