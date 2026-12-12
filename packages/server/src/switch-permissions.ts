@@ -10,6 +10,21 @@ const elevated = (option: ConfigOption): boolean => option.type === 'boolean'
   ? option.category === '_permissions' && option.currentValue
   : !!option.choices.find(choice => choice.value === option.currentValue)?.risk
 
+/**
+ * The setting a switch counts as ordinary: the agent's own default, unless
+ * that default is itself elevated — a person's agent config may start every
+ * chat on Auto — in which case the first choice that carries no risk. Without
+ * that, no value could ever pass and the refusal had no way out.
+ */
+const ordinary = (option: ConfigOption): OptionValue | undefined => {
+  const value = option.recommendedValue ?? option.currentValue
+  if (option.type === 'boolean') return option.category === '_permissions' && value ? false : value
+  return option.choices.find(choice => choice.value === value)?.risk ? option.choices.find(choice => !choice.risk)?.value : value
+}
+
+const choiceLabel = (option: ConfigOption, value: OptionValue | undefined): string =>
+  option.type === 'boolean' ? (value ? 'on' : 'off') : option.choices.find(choice => choice.value === value)?.label ?? String(value)
+
 /** Option ids are portable only across slots of the same agent. Different agents must both be on ordinary defaults. */
 export function switchPermissions(source: readonly ConfigOption[], sourceDefaults: readonly ConfigOption[], target: readonly ConfigOption[], sameAgent: boolean): Record<string, OptionValue> {
   if ([...source, ...target].some(option => option.category === '_profile' && !!option.currentValue))
@@ -26,8 +41,11 @@ export function switchPermissions(source: readonly ConfigOption[], sourceDefault
   } else {
     for (const option of from) {
       const defaults = sourceDefaults.find(one => one.id === option.id && one.type === option.type)
-      if (!defaults || option.currentValue !== (defaults.recommendedValue ?? defaults.currentValue) || elevated(option))
-        throw new Error('This chat has custom permissions. Restore its ordinary permission settings before switching agents.')
+      const wanted = defaults ? ordinary(defaults) : undefined
+      if (!defaults || wanted === undefined || option.currentValue !== wanted || elevated(option))
+        throw new Error(defaults && wanted !== undefined
+          ? `This chat has custom permissions. Set ${option.label} to ${choiceLabel(option, wanted)} before switching agents.`
+          : 'This chat has custom permissions. Restore its ordinary permission settings before switching agents.')
     }
     for (const option of to) {
       if (elevated(option) || option.currentValue !== (option.recommendedValue ?? option.currentValue))
