@@ -140,7 +140,7 @@ test('a narrow Flow page floats its rail and keeps every canvas toolbar control 
   await page.getByRole('button', { name: 'Flow details', exact: true }).click()
   await expect(page.getByRole('complementary', { name: 'Flow details', exact: true })).toBeHidden()
   const toolbar = page.locator('[data-slot="flow-canvas-toolbar"]')
-  const mainBox = await page.getByRole('main', { name: 'Flow editor', exact: true }).boundingBox()
+  const mainBox = await page.getByRole('region', { name: 'Flow editor', exact: true }).boundingBox()
   expect(mainBox).not.toBeNull()
   for (const control of await toolbar.getByRole('button').all()) {
     await expect(control).toBeVisible()

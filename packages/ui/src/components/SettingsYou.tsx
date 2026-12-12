@@ -609,5 +609,12 @@ export const ShortcutsSection = () => (
       <Row title="Commands" control={<Keycap>/</Keycap>} />
       <Row title="Mention a file" control={<Keycap>@</Keycap>} />
     </Rows>
+
+    {/* A row's menu holds what its hover buttons do, so the key that opens it is listed (#2397). */}
+    <SectionHead level="label" name="In the sidebar" />
+    <Rows>
+      <Row title="Open the focused row's menu" control={<ShortcutKeys keys={['⌘','.']}/>} />
+      <Row title="Open the focused row's menu, on a PC keyboard" control={<ShortcutKeys keys={['⇧','F10']}/>} />
+    </Rows>
   </>
 )

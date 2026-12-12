@@ -303,6 +303,7 @@
 --hd-seg-text = 12px
 --hd-seg-trim = calc(2px * 2)
 --hd-selected = color-mix(in srgb, rgb(27, 27, 27) 12%, transparent)
+--hd-selected-muted-foreground = color-mix(in srgb, rgb(107, 107, 107) 50%, rgb(49, 49, 49))
 --hd-settings-nav-line = 20px
 --hd-settings-nav-size = 14px
 --hd-shadow = 0 6px 24px rgba(0, 0, 0, 0.16)
@@ -919,6 +920,7 @@
 --hd-seg-text = 12px
 --hd-seg-trim = calc(2px * 2)
 --hd-selected = color-mix(in srgb, rgb(231, 231, 231) 12%, transparent)
+--hd-selected-muted-foreground = color-mix(in srgb, rgb(156, 156, 156) 50%, rgb(208, 208, 208))
 --hd-settings-nav-line = 20px
 --hd-settings-nav-size = 14px
 --hd-shadow = 0 6px 24px rgba(0, 0, 0, 0.16)
@@ -1538,6 +1540,7 @@
 --hd-seg-text = 12px
 --hd-seg-trim = calc(2px * 2)
 --hd-selected = color-mix(in srgb, rgb(27, 27, 27) 12%, transparent)
+--hd-selected-muted-foreground = color-mix(in srgb, rgb(107, 107, 107) 50%, rgb(49, 49, 49))
 --hd-settings-nav-line = 20px
 --hd-settings-nav-size = 14px
 --hd-shadow = 0 6px 24px rgba(0, 0, 0, 0.16)
@@ -2159,6 +2162,7 @@
 --hd-seg-text = 12px
 --hd-seg-trim = calc(2px * 2)
 --hd-selected = color-mix(in srgb, rgb(231, 231, 231) 12%, transparent)
+--hd-selected-muted-foreground = color-mix(in srgb, rgb(156, 156, 156) 50%, rgb(208, 208, 208))
 --hd-settings-nav-line = 20px
 --hd-settings-nav-size = 14px
 --hd-shadow = 0 6px 24px rgba(0, 0, 0, 0.16)

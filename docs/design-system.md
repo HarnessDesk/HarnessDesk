@@ -438,6 +438,7 @@ Stacking is a system, not a race. A component that needs to sit above another ta
 | `--hd-tooltip-foreground` | `rgb(255, 255, 255)` |
 | `--hd-active` | `rgba(9, 12, 17, 0.09)` |
 | `--hd-selected` | `color-mix(in srgb, rgb(27, 27, 27) 12%, transparent)` |
+| `--hd-selected-muted-foreground` | `color-mix(in srgb, rgb(107, 107, 107) 50%, rgb(49, 49, 49))` |
 
 ### Diff grounds
 
@@ -659,6 +660,14 @@ These wide tracks name the selected values themselves. The earlier base tracks r
 | `--hd-composer-track-context-wide` | `24px` |
 | `--hd-composer-track-context-folded` | `24px` |
 | `--hd-composer-track-context-tight` | `24px` |
+
+### Muted ink on a selected row
+
+A selected row's ground is `--hd-selected`, darker than any surface it lies on, so the muted ink inside it takes `--hd-selected-muted-foreground` (#2399). Redefined here, on the rows that draw that ground, rather than in each component: every meta line, mark and count already reads `--hd-muted-foreground`, and they all follow.
+
+| token | value |
+| --- | --- |
+| `--hd-muted-foreground` | `rgb(107, 107, 107)` |
 
 ## When to use which
 

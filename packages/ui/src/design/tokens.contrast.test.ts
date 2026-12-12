@@ -142,6 +142,66 @@ describe('the three text inks clear AA on every surface ground', () => {
   }
 })
 
+/**
+ * A `color-mix(in srgb, A p%, B [q%])` as the snapshot records it, with
+ * `transparent` for either side; anything else goes to `parse`. The snapshot
+ * keeps a mix unresolved, so the selection's wash has to be worked out here.
+ */
+const resolveColor = (value: string): Rgb | null => {
+  const mix = /^color-mix\(\s*in srgb\s*,\s*(rgb\([^)]*\)|transparent)\s*(?:([\d.]+)%)?\s*,\s*(rgb\([^)]*\)|transparent)\s*(?:([\d.]+)%)?\s*\)$/.exec(value.trim())
+  if (!mix) return parse(value)
+  const side = (text: string): Rgb => text === 'transparent' ? { r: 0, g: 0, b: 0, a: 0 } : parse(text) as Rgb
+  const a = side(mix[1]!), b = side(mix[3]!)
+  const p = mix[2] != null ? Number(mix[2]) / 100 : mix[4] != null ? 1 - Number(mix[4]) / 100 : 0.5
+  const alpha = a.a * p + b.a * (1 - p)
+  if (alpha === 0) return { r: 0, g: 0, b: 0, a: 0 }
+  // Premultiplied, as CSS mixes: a transparent side contributes no colour, only less opacity.
+  const channel = (key: 'r' | 'g' | 'b') => (a[key] * a.a * p + b[key] * b.a * (1 - p)) / alpha
+  return { r: channel('r'), g: channel('g'), b: channel('b'), a: alpha }
+}
+
+/* A selected row draws `--hd-selected` over whatever surface it lies on, and
+   its meta line is muted ink. Muted ink measured 4.39:1 on a selected row in
+   the light theme (#2399), so a selected row's muted text has its own step;
+   this holds that step, and the selection under it, to AA on every ground. */
+describe('muted ink on a selected row clears AA', () => {
+  const resolved = faces()
+  const grounds = ['--hd-background', '--hd-card', '--hd-sidebar', '--hd-popover'] as const
+
+  it('reads the selection as a translucent wash', () => {
+    const wash = resolveColor(faceOf(resolved, 'light').get('--hd-selected') ?? '')
+    expect(wash?.a).toBeCloseTo(0.12, 5)
+  })
+
+  for (const face of ['light', 'dark', 'light-studio', 'dark-studio'] as const) {
+    it(`on every ground (${face})`, () => {
+      const tokens = faceOf(resolved, face)
+      const wash = resolveColor(tokens.get('--hd-selected') ?? '')
+      const ink = resolveColor(tokens.get('--hd-selected-muted-foreground') ?? '')
+      expect(wash, `${face}: --hd-selected missing`).not.toBeNull()
+      expect(ink, `${face}: --hd-selected-muted-foreground missing`).not.toBeNull()
+      const failures: string[] = []
+      for (const groundName of grounds) {
+        const surface = parse(tokens.get(groundName) ?? '') as Rgb
+        const ground = over(wash as Rgb, surface)
+        const ratio = contrast(over(ink as Rgb, ground), ground)
+        if (ratio < AA) failures.push(`on --hd-selected over ${groundName}: ${ratio.toFixed(2)}:1`)
+      }
+      expect(failures, `${face} selected-row muted ink below ${AA}:1`).toEqual([])
+    })
+  }
+
+  it('stays a tier under the row title', () => {
+    for (const face of ['light', 'dark'] as const) {
+      const tokens = faceOf(resolved, face)
+      const card = parse(tokens.get('--hd-card') ?? '') as Rgb
+      const title = contrast(parse(tokens.get('--hd-foreground') ?? '') as Rgb, card)
+      const muted = contrast(resolveColor(tokens.get('--hd-selected-muted-foreground') ?? '') as Rgb, card)
+      expect(muted, face).toBeLessThan(title)
+    }
+  })
+})
+
 /* A tooltip is a dark card in both themes; its text read the inverted label,
    which goes near-black in dark (1.3:1 on the card) until it was pinned to
    the static white. */

@@ -561,7 +561,7 @@ const GroupHead = ({
       onContextMenu={verified ? menu.open : undefined}
     >
       <LeftColumnRow project current={holdsOpen} dragging={drag.dragging === group.root} insertion={edge ?? undefined} label={group.name}
-        expanded={open} title={`${holdsOpen ? (current ? 'The folder this app is working in.\n' : 'Holds the folder this app is working in.\n') : ''}${displayedRoot}${!verified ? '\nThe original folder could not be verified.' : ''}${pinned ? '\nPinned' : ''}\n⌥-click to ${open ? 'collapse' : 'expand'} every project.${stopped ? `\n${stopped.reason} ${stopped.nextStep}` : ''}`}
+        expanded={open} title={`${holdsOpen ? (current ? 'The folder this app is working in.\n' : 'Holds the folder this app is working in.\n') : ''}${displayedRoot}${!verified ? '\nThe original folder could not be verified.' : ''}${pinned ? '\nPinned' : ''}\n⌥-click to ${open ? 'collapse' : 'expand'} every project.${verified ? '\n⌘. or ⇧F10 opens its menu.' : ''}${stopped ? `\n${stopped.reason} ${stopped.nextStep}` : ''}`}
         onClick={event => event.altKey ? onToggleAll() : onToggle()}
         badge={linked > 1 ? <Chip tone="neutral" variant="quiet" size="sm" count={linked} label="repos" /> : undefined}
         trailing={stopped ? { kind: 'mark', icon: <Dot variant="navigation" />, label: `${stopped.reason} ${stopped.nextStep}` }
@@ -1324,10 +1324,15 @@ const usePickSession = (
   }, [store, clearSelection])
 }
 
+/* A row's New session (+) is a Tab stop beside the row that holds the tree's one stop, so a keyboard reaches it
+   from the row it acts on (#2397); the stylesheet shows it while that row has keyboard focus. Menu actions stay
+   off the Tab order: the row's menu key opens them. */
+const NEW_IN_ROW = '[data-slot="sidebar-menu-action"]:not([aria-haspopup])'
 const setTreeTabStop = (tree: HTMLElement, entry?: HTMLButtonElement) => {
+  const row = entry?.closest('[data-left-row]')
   tree.querySelectorAll<HTMLButtonElement>('button').forEach(button => {
     if (button.closest('[role="toolbar"], [data-left-projects-head]')) return
-    const tabIndex = button === entry ? 0 : -1
+    const tabIndex = button === entry || (row != null && button.matches(NEW_IN_ROW) && button.closest('[data-left-row]') === row) ? 0 : -1
     if (button.tabIndex !== tabIndex) button.tabIndex = tabIndex
   })
 }
@@ -1658,7 +1663,8 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
     const tree = treeRef.current
     if (!tree) return
     const rows = [...tree.querySelectorAll<HTMLButtonElement>('[data-slot="sidebar-menu-button"]')]
-    const held = rows.find((row) => row === document.activeElement)
+    // Focus on a row's + still holds that row.
+    const held = rows.find((row) => row === document.activeElement || row.closest('[data-left-row]')?.contains(document.activeElement))
     const active = rows.find((row) => row.hasAttribute('aria-current'))
     setTreeTabStop(tree, held ?? active ?? rows[0])
   })

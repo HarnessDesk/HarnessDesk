@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 
 import { allItems, currentTurn, type GitFileStatus, type GitStatus, type ProjectRepositories, type ProjectRepository } from '@harnessdesk/protocol'
 
@@ -6,7 +6,7 @@ import { handOverToComposer } from '../lib/compose'
 import { LineNotes, useLineNoteTarget } from './LineNotes'
 import { landedEdits, useWorkingTree } from '../lib/tree-refresh'
 import { branchFailed, branchFiles, committedStatus, COMMITTED_FAILED, COMMITTED_TITLE, useBranchChanges } from '../lib/branch-changes'
-import { takeChangesReveal, useChangesReveal } from '../lib/changes-reveal'
+import { changesFocusReturn, takeChangesFocus, takeChangesReveal, useChangesFocus, useChangesReveal } from '../lib/changes-reveal'
 import { projectRootOf } from '../lib/projects'
 import { countChanges, splitByFile, DiffView, DiffFilesView } from '../editor'
 import { isPathInside, knownOpenRoots, reportedAbsolutePath, reportedPathsLocation } from '../lib/paths'
@@ -586,6 +586,34 @@ const Changes = ({
     else rowRefs.current.delete(id)
   }
 
+  /*
+   * ⇧⌘D lands the keyboard on the file list (#2398): the open file, else the
+   * first one, so the list can be read at once instead of after Tabbing out of
+   * the composer and through the panel's header. Acted on once the tree is read;
+   * a list with no file leaves the focus where it was.
+   */
+  const focusAsk = useChangesFocus(sessionKey)
+  useEffect(() => {
+    if (!focusAsk || git === undefined) return
+    const rows = [...rowRefs.current.entries()].filter(([, row]) => row.isConnected && !row.closest('[hidden], [inert], [data-hidden]'))
+    const chosen = rows.find(([id]) => id === `tree:${selected}` || id === `committed:${committedOpen}`)?.[1]
+      ?? rows.map(([, row]) => row).sort((a, b) => a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1)[0]
+    const target = chosen?.querySelector<HTMLElement>('button, [tabindex]') ?? (turnFiles.length > 0 ? turnHeading.current : null)
+    if (!target && branch === undefined) return
+    takeChangesFocus(focusAsk)
+    if (!target) return
+    target.scrollIntoView?.({ block: 'nearest' })
+    target.focus({ preventScroll: true })
+  }, [focusAsk, git, branch, files, committedFiles, turnFiles.length, selected, committedOpen])
+  /** Escape from a row gives the keyboard back to what held it when ⇧⌘D was pressed. */
+  const backToComposer = (event: KeyboardEvent<HTMLDivElement>): void => {
+    if (event.key !== 'Escape' || event.defaultPrevented) return
+    const target = changesFocusReturn(sessionKey)
+    if (!target) return
+    event.preventDefault()
+    target.focus({ preventScroll: true })
+  }
+
   useEffect(() => { onEmptyChange(empty) }, [empty, onEmptyChange])
 
   useEffect(() => {
@@ -650,7 +678,7 @@ const Changes = ({
             const count = countChanges(file.diff)
             const status = committedStatus(file.diff)
             return (
-              <div key={file.path} ref={rowRef(`committed:${file.path}`)}>
+              <div key={file.path} ref={rowRef(`committed:${file.path}`)} onKeyDown={backToComposer}>
                 <PanelRow
                   mark={<FileIcon size={13} />}
                   title={basename(file.path)}
@@ -718,7 +746,7 @@ const Changes = ({
         files.map((file) => {
           const count = counts.get(file.path)
           return (
-            <div key={file.path} ref={rowRef(`tree:${file.path}`)}>
+            <div key={file.path} ref={rowRef(`tree:${file.path}`)} onKeyDown={backToComposer}>
               <PanelRow
                 mark={<FileIcon size={13} />}
                 title={basename(file.path)}

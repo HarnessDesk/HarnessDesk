@@ -1507,3 +1507,18 @@ it('a rail that stands beside the page keeps out of the way of presses and Escap
   draw()
   expect(shell().dataset.railOpen).toBe('true')
 })
+
+it('the work screen has one main landmark and a level-one heading naming the focused conversation (#2400)', () => {
+  const runtime = runtimeId('agent'), id = sessionId('named'), key = sessionKey(runtime, id)
+  const session = { runtime, id, title: 'Fix the checkout', cwd: '/project', createdAt: 1, updatedAt: 2, status: { type: 'idle' }, itemsLoaded: true, turns: [] } as unknown as Session
+  const { store } = rig(start => ({ ...start, main: { ...start.main, root: { kind: 'pane', id: start.main.focused, view: { kind: 'conversation', session: key } } } } as Model),
+    { sessions: new Map([[key, session]]) })
+  render(store)
+  expect(container.querySelectorAll('main')).toHaveLength(1)
+  expect(container.querySelector('main h1')?.textContent).toBe('Fix the checkout')
+})
+
+it('a new chat is headed as a new session (#2400)', () => {
+  render(rig().store)
+  expect(container.querySelector('main h1')?.textContent).toBe('New session')
+})

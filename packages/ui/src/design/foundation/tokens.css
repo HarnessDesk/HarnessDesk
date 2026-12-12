@@ -950,6 +950,12 @@ body {
      A colour here would be the column's second code, and a navigation column
      that needs two codes needs neither. */
   --hd-selected: color-mix(in srgb, var(--hd-foreground) 12%, transparent);
+  /* Muted ink on that selection. The 12% wash darkens the ground enough that
+     muted ink fell under AA on it (4.2:1 on the window, 4.0:1 on the sidebar,
+     light face; #2399), so a selected row's muted text takes the step halfway
+     to secondary ink: still a tier under the title, and AA on every ground in
+     both faces. `tokens.contrast.test.ts` measures it. */
+  --hd-selected-muted-foreground: color-mix(in srgb, var(--hd-muted-foreground) 50%, var(--hd-secondary-foreground));
 
   /* =========================================================================
      COMPONENT — the third layer, and the reason a restyle is a diff in this
@@ -1733,4 +1739,17 @@ body {
   --hd-composer-track-mode-wide: 68px;
   --hd-composer-track-context-wide: var(--hd-target-min);
   --hd-composer-track-context-folded: var(--hd-target-min);
+}
+
+/* --- muted ink on a selected row ------------------------------------------
+   A selected row's ground is `--hd-selected`, darker than any surface it
+   lies on, so the muted ink inside it takes `--hd-selected-muted-foreground`
+   (#2399). Redefined here, on the rows that draw that ground, rather than in
+   each component: every meta line, mark and count already reads
+   `--hd-muted-foreground`, and they all follow. */
+[data-slot='inspector-row'][data-selected],
+[data-slot='list-row'][aria-current],
+[data-slot='table-row'][data-state='selected'],
+[data-slot='sidebar-menu-button'][data-active='true'] {
+  --hd-muted-foreground: var(--hd-selected-muted-foreground);
 }

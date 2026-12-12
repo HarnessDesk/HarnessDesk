@@ -29,11 +29,13 @@ export const FixedShell = forwardRef<HTMLDivElement, FixedShellProps>(({ viewpor
     data-left-open={leftOpen} data-right-open={rightOpen} data-bottom-open={bottomOpen}
     data-rail-open={railOpen} data-rail-floats={railFloating} data-pane-expanded={paneExpanded} className={`${styles.shell} ${className ?? ''}`}>
   {children}
-  <WorkbenchRail data-frame-region="left" className={styles.left} inert={!leftOpen}>{left}</WorkbenchRail>
+  {/* Landmarks, so a screen reader can jump between the regions (#2400): the sidebar is the window's navigation,
+      the centre column its one `main`, and the rail and the tool panel named complementary regions. */}
+  <WorkbenchRail as="nav" aria-label="Sidebar" data-frame-region="left" className={styles.left} inert={!leftOpen}>{left}</WorkbenchRail>
   <div data-frame-region="top" className={styles.top} inert={panelFloating && rightOpen}>{top}</div>
-  <div data-frame-region="main" className={styles.main} inert={panelFloating && rightOpen}>{main}</div>
-  <WorkbenchRail cards sheet={railFloating} data-frame-region="rail" className={styles.rail} inert={!railOpen || panelFloating && rightOpen}>{rail}</WorkbenchRail>
-  <DockPanel data-slot="frame-panel" data-frame-region="right" edge="left" rule={!paneExpanded && !panelFloating} floating={panelFloating} className={styles.right} inert={!rightOpen}>{right}</DockPanel>
+  <main data-frame-region="main" className={styles.main} inert={panelFloating && rightOpen}>{main}</main>
+  <WorkbenchRail cards sheet={railFloating} role="complementary" aria-label="Details" data-frame-region="rail" className={styles.rail} inert={!railOpen || panelFloating && rightOpen}>{rail}</WorkbenchRail>
+  <DockPanel data-slot="frame-panel" data-frame-region="right" role="complementary" aria-label="Side panel" edge="left" rule={!paneExpanded && !panelFloating} floating={panelFloating} className={styles.right} inert={!rightOpen}>{right}</DockPanel>
   <DockPanel data-slot="frame-panel" data-frame-region="bottom" edge="top" rule={false} className={styles.bottom} inert={!bottomOpen}>{bottom}</DockPanel>
 </WorkbenchCanvas>)
 FixedShell.displayName = 'FixedShell'
