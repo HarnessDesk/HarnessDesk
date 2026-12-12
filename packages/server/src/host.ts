@@ -14869,8 +14869,10 @@ export class Host {
             // The record's model when it has one, else the label's words after the agent ("Claude · Sonnet 5.5 · Extra high").
             model: seat.seat.model ?? (seat.seatLabel.split(' · ').slice(1).join(' · ') || null),
             holding: card !== undefined, cost: costs[index] ?? null, teamUnfinished,
-            // The seat's own conversation, which the phone's live list (the person's conversations only) never holds.
-            ...(record ? { waiting: record.approvals.size > 0, running: record.running.size > 0 } : {}),
+            // The seat's own conversation, which the phone's live list (the person's conversations only) never holds. One
+            // the desk has not loaded (after a restart, say) runs no turn and asks nothing: without saying so, a seat
+            // still holding its card read as working, spinner and all, on a run that had set it aside.
+            waiting: (record?.approvals.size ?? 0) > 0, running: (record?.running.size ?? 0) > 0,
           }
         })
         return {

@@ -885,3 +885,25 @@ test('phone reads a seated Team member’s conversation through the real host wh
   assert.match(waiting.team.waiting, /^Fixer 1 is waiting for your approval\.$/)
   assert.equal(waiting.team.workers[0].status, 'waiting')
 })
+
+test('a Team seat whose conversation the desk has not loaded reads as idle on the phone, never as working', async t => {
+  const { host, root, runtime } = await desk(t)
+  const work = join(root, 'acme-api')
+  await mkdir(join(root, 'agents', 'fixer'), { recursive: true })
+  await writeFile(join(root, 'agents', 'fixer', 'AGENT.md'), ['---', 'name: Fixer', 'ceiling: read', `prefer: [${runtime.info.id}]`, '---', 'Fix the thing.', ''].join('\n'), 'utf8')
+  await mkdir(work, { recursive: true })
+  await host.call('workspace/open' as never, { path: work } as never)
+  const goal = await host.call('goal/create' as never, { root: work, sentence: 'Fix the pause' } as never) as any
+  const card = await host.call('team/add' as never, { room: goal.goal.id, title: 'Pause on blur' } as never) as any
+  const seat = await host.call('goal/seat' as never, { goal: goal.goal.id, card: card.id, agent: 'fixer' } as never) as any
+  // Blind test, 2026-12-12: after a restart the seat's conversation was not loaded, and a seat holding its card read
+  // as running with a spinner on a run that had set it aside.
+  const registry = (host as any).registry
+  const get = registry.get.bind(registry)
+  registry.get = (runtime: string, id: string) => id === seat.session.sessionId ? undefined : get(runtime, id)
+  try {
+    const team = (await phoneCall(host, 'workspace/read', {})).items.find((item: any) => item.kind === 'team' && item.id === goal.goal.id)
+    assert.equal(team.team.workers.length, 1)
+    assert.equal(team.team.workers[0].status, 'done', JSON.stringify(team.team.workers[0]))
+  } finally { registry.get = get }
+})
