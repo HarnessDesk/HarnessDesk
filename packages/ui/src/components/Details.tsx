@@ -422,7 +422,7 @@ const Changes = ({
   // counts as they were, so the old lines stayed up until the turn ended or the
   // person did something else (blind test round 19, G4).
   const edits = landedEdits(turn)
-  const { git, treeDiff } = useWorkingTree(root, staged, true, [busy, turn?.id, turn?.status, turnDiff, edits, moved, refresh], !busy)
+  const { git, treeDiff, sweep } = useWorkingTree(root, staged, true, [busy, turn?.id, turn?.status, turnDiff, edits, moved, refresh], !busy)
 
   // What is committed from the commit dialog is read again when it closes, rather than at the next poll.
   const committing = repository !== undefined && snapshot.commitFor === repository.path
@@ -470,7 +470,13 @@ const Changes = ({
     return new Set(git.files.filter((file) => file.staged && file.status !== 'conflicted' && !inTree.has(file.path)).map((file) => file.path))
   }, [staged, git])
   // A staged-aside row shows what is staged; every other row, the view it is in.
-  const diffStaged = staged || (selected !== null && stagedPaths.has(selected))
+  const aside = !staged && selected !== null && stagedPaths.has(selected)
+  const diffStaged = staged || aside
+  /* The tree's diff is the unstaged one, so it does not move when an aside
+     row's staged patch does: re-staging a new edit left the old patch up. Such
+     a row is read again whenever the tree's diff would be, and after this
+     pane writes to the index (#2639 review). */
+  const asideSweep = aside ? `${sweep}:${moved}` : null
 
   /* What git will offer as the merge's message, which names the branch that
      came in when the markers carry only its commit id. */
@@ -507,7 +513,7 @@ const Changes = ({
     return () => {
       cancelled = true
     }
-  }, [root, selected, diffStaged, store, treeDiff])
+  }, [root, selected, diffStaged, store, treeDiff, asideSweep])
 
   /** How many lines each path gained and lost, read once from the tree diff. */
   const counts = useMemo(() => {
