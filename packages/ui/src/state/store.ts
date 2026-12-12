@@ -7657,12 +7657,20 @@ export class AppStore {
     return true
   }
 
-  #worktreeSetupOpening: Promise<boolean> | null = null
+  /**
+   * The setup on its way, and the draft it is for: the place it cuts, the
+   * navigation and the runtime it was clicked in. A repeated click on that
+   * same draft gets the same answer; a click on another draft or project
+   * starts its own setup rather than waiting for one the navigation has
+   * already made moot (#2560).
+   */
+  #worktreeSetupOpening: { readonly place: DraftPlace | null; readonly navigation: number; readonly runtime: RuntimeId | null; readonly done: Promise<boolean> } | null = null
 
   /** Explicit setup is the one draft action that creates its checkout before Send. */
   runWorktreeSetup(command: string): Promise<boolean> {
-    if (this.#worktreeSetupOpening) return this.#worktreeSetupOpening
     const navigation = this.#navigationEpoch, runtime = this.#snapshot.activeRuntime
+    const opening = this.#worktreeSetupOpening
+    if (opening && opening.place === this.#snapshot.draftPlace && opening.navigation === navigation && opening.runtime === runtime) return opening.done
     if (!runtime || !command.trim()) return Promise.resolve(false)
     const automatic = this.#snapshot.draftPlace === null && !this.#snapshot.draftHandoff?.cwd && canIsolateDraft(this.#snapshot.workspace)
     const place = automatic ? this.#armAutomaticWorktree(this.#snapshot.workspace!.path) : this.#snapshot.draftPlace
@@ -7685,8 +7693,11 @@ export class AppStore {
         return true
       } catch (error) { this.resultNotice('error', describe(error)); return false }
     }
-    this.#worktreeSetupOpening = run().finally(() => { this.#worktreeSetupOpening = null })
-    return this.#worktreeSetupOpening
+    // Keyed by the place it cuts, which the automatic case has just armed as the draft's.
+    const entry = { place, navigation, runtime, done: run() }
+    this.#worktreeSetupOpening = entry
+    void entry.done.finally(() => { if (this.#worktreeSetupOpening === entry) this.#worktreeSetupOpening = null })
+    return entry.done
   }
 
   /**
@@ -9363,8 +9374,13 @@ export class AppStore {
   }
 
   /** Aborts the merge that was shown — its `MERGE_HEAD`, and its branch when it had one — and no other. */
-  async abortMerge(root: string, expected: { readonly mergeHead: string; readonly branch?: string | null }): Promise<string> {
-    return (await this.transport.request('git/mergeAbort', { root, mergeHead: expected.mergeHead, ...(expected.branch ? { branch: expected.branch } : {}) })).summary
+  async abortMerge(root: string, expected: { readonly mergeHead: string; readonly branch?: string | null; readonly attempt?: string | null }): Promise<string> {
+    return (await this.transport.request('git/mergeAbort', {
+      root,
+      mergeHead: expected.mergeHead,
+      ...(expected.branch ? { branch: expected.branch } : {}),
+      ...(expected.attempt ? { attempt: expected.attempt } : {}),
+    })).summary
   }
 
 

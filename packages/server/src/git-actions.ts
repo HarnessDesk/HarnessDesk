@@ -7,7 +7,7 @@ import { promisify } from 'node:util'
 import type { GitStoppedMerge } from '@harnessdesk/protocol'
 
 import { readGit } from './git-read.js'
-import { concluding, gitlinkPaths } from './git.js'
+import { concluding, gitlinkPaths, mergeAttempt } from './git.js'
 import { withGitMutation } from './git-mutation.js'
 import { isRevisionName, isSha } from './git-revision.js'
 import { parsePorcelain } from './porcelain.js'
@@ -681,24 +681,35 @@ const mergeWithin = async (root: string, ref: string, expectedBranch?: string, p
   }
 }
 
-/** The merge underway in `root` — its `MERGE_HEAD` and branch — or null when there is none. */
+/** The merge underway in `root` — its `MERGE_HEAD`, branch and attempt — or null when there is none. */
 export const stoppedMerge = async (root: string): Promise<GitStoppedMerge | null> => {
   if ((await concluding(root)) !== 'merge') return null
   const mergeHead = (await git(root, ['rev-parse', '-q', '--verify', 'MERGE_HEAD']).catch(() => '')).trim()
-  return mergeHead ? { branch: await currentBranch(root), mergeHead } : null
+  if (!mergeHead) return null
+  const attempt = await mergeAttempt(root)
+  return { branch: await currentBranch(root), mergeHead, ...(attempt ? { attempt } : {}) }
 }
 
 /**
  * Abandons a merge underway and puts the checkout back as it was before it
  * began: `git merge --abort`. Only the merge that was shown: `expected` is its
- * `MERGE_HEAD`, and its branch when it had one, so a stale button can neither
- * reset a checkout that has moved on nor abort a newer merge — with whatever
- * was resolved in it so far. A cherry-pick or a revert is not touched.
+ * `MERGE_HEAD`, its branch when it had one, and its attempt when the surface
+ * read one, so a stale button can neither reset a checkout that has moved on
+ * nor abort a newer merge — with whatever was resolved in it so far — even
+ * one that merges the same commit into the same branch again (#2558). A
+ * cherry-pick or a revert is not touched.
  */
-export const mergeAbort = async (root: string, expected: { readonly mergeHead: string; readonly branch?: string | null }): Promise<{ summary: string }> => withGitMutation(root, async () => {
+export const mergeAbort = async (
+  root: string,
+  expected: { readonly mergeHead: string; readonly branch?: string | null; readonly attempt?: string | null },
+): Promise<{ summary: string }> => withGitMutation(root, async () => {
   const underway = await stoppedMerge(root)
   if (!underway) throw new Error('No merge is underway here, so there is nothing to abort.')
-  if (underway.mergeHead !== expected.mergeHead || (expected.branch != null && underway.branch !== expected.branch)) {
+  if (
+    underway.mergeHead !== expected.mergeHead ||
+    (expected.branch != null && underway.branch !== expected.branch) ||
+    (expected.attempt != null && underway.attempt !== expected.attempt)
+  ) {
     throw new Error('This is not the merge that was shown here: it ended, or another one started since, so nothing was aborted. Look again before aborting.')
   }
   try {

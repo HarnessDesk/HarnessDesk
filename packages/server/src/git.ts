@@ -1,4 +1,4 @@
-import { access, lstat, readFile } from 'node:fs/promises'
+import { access, lstat, readFile, stat } from 'node:fs/promises'
 import { resolve } from 'node:path'
 
 import { parsePorcelain } from './porcelain.js'
@@ -104,18 +104,76 @@ export const concluding = async (root: string, signal?: AbortSignal): Promise<Gi
 }
 
 /**
- * What starts a comment line in a message git prepares. `core.commentChar`
- * and `core.commentString` are one setting under two names (git 2.45+ takes
- * a string of any length under either), so the one set last wins, as git
- * reads them. `auto` picks a character per message when `git commit` opens
- * it; what git wrote into the file before then used `#`.
+ * Which attempt at a merge is underway, told apart from an earlier attempt at
+ * the same merge: the identity of the `MERGE_HEAD` file itself. Git writes
+ * that file when a merge stops and deletes it when the merge is concluded or
+ * aborted, so merging the same commit into the same branch again writes a new
+ * one, with a new change time (and usually a new inode), though the commit it
+ * names is the same (#2558). Null with no merge underway, or when the file
+ * cannot be read. Found through `rev-parse --git-path`, as `concluding` is.
  */
+export const mergeAttempt = async (root: string, signal?: AbortSignal): Promise<string | null> => {
+  const where = (await git(root, ['rev-parse', '--git-path', 'MERGE_HEAD'], signal).catch(() => '')).trim()
+  if (!where) return null
+  const file = await stat(resolve(root, where), { bigint: true }).catch(() => null)
+  return file ? `${file.ino}:${file.ctimeNs}:${file.mtimeNs}` : null
+}
+
+/** `major.minor` of the git these reads run, or null when it cannot be told. */
+export type GitVersion = readonly [major: number, minor: number]
+
+/** The first git that reads `core.commentString`; an older one ignores the key. */
+const COMMENT_STRING_SINCE: GitVersion = [2, 45]
+
+const atLeast = (version: GitVersion, floor: GitVersion): boolean =>
+  version[0] !== floor[0] ? version[0] > floor[0] : version[1] >= floor[1]
+
+let versionRead: Promise<GitVersion | null> | null = null
+
+/**
+ * The installed git's version, asked once per process: every read here runs
+ * the same `git` from the same `PATH`. A failed ask is not kept, so the next
+ * caller asks again.
+ */
+const gitVersion = (root: string): Promise<GitVersion | null> => {
+  versionRead ??= git(root, ['--version']).then(
+    (out) => {
+      const found = /^git version (\d+)\.(\d+)/.exec(out.trim())
+      return found ? [Number(found[1]), Number(found[2])] as const : null
+    },
+    () => {
+      versionRead = null
+      return null
+    },
+  )
+  return versionRead
+}
+
+/**
+ * What starts a comment line, from the `core.comment*` entries in the order
+ * git reads them (`<name>\n<value>` each) and the version of the git that
+ * wrote the message. On git 2.45+ `core.commentChar` and `core.commentString`
+ * are one setting under two names (a string of any length under either), so
+ * the one set last wins. An older git does not know `core.commentString` and
+ * ignores it, so it is passed over there: a repository that sets both for
+ * old and new gits alike has its message written with `commentChar` (#2592).
+ * An unknown version is taken to be a current one. `auto` picks a character
+ * per message when `git commit` opens it; what git wrote into the file before
+ * then used `#`.
+ */
+export const commentPrefixOf = (entries: readonly string[], version: GitVersion | null): string => {
+  const honoured = version === null || atLeast(version, COMMENT_STRING_SINCE)
+    ? entries
+    : entries.filter((entry) => !entry.toLowerCase().startsWith('core.commentstring\n'))
+  const last = honoured.at(-1)
+  const value = last && last.includes('\n') ? last.slice(last.indexOf('\n') + 1) : ''
+  return value.length === 0 || value.includes('\n') || value.toLowerCase() === 'auto' ? '#' : value
+}
+
 const commentPrefix = async (root: string, signal?: AbortSignal): Promise<string> => {
   // `-z` answers `<name>\n<value>\0` per entry, so a value is read whole.
   const entries = (await git(root, ['config', '-z', '--get-regexp', '^core\\.comment(char|string)$'], signal).catch(() => '')).split('\0').filter(Boolean)
-  const last = entries.at(-1)
-  const value = last && last.includes('\n') ? last.slice(last.indexOf('\n') + 1) : ''
-  return value.length === 0 || value.includes('\n') || value.toLowerCase() === 'auto' ? '#' : value
+  return commentPrefixOf(entries, entries.length > 0 ? await gitVersion(root) : null)
 }
 
 /**
@@ -228,6 +286,7 @@ export const status = async (root: string, signal?: AbortSignal): Promise<GitSta
     files,
     concluding: underway,
     mergeHead: underway === 'merge' ? (await git(top, ['rev-parse', '-q', '--verify', 'MERGE_HEAD'], signal).catch(() => '')).trim() || null : null,
+    mergeAttempt: underway === 'merge' ? await mergeAttempt(top, signal) : null,
   }
 }
 

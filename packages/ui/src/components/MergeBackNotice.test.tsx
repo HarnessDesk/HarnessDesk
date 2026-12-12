@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { Worktree, WorktreeMergeBack, WorktreeMergeState } from '@harnessdesk/protocol'
 
 import { commitPrompt, resolvePrompt } from '../lib/merge-back'
+import { TREE_POLL_MS } from '../lib/tree-refresh'
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
 import { MergeBackNotice } from './MergeBackNotice'
@@ -101,7 +102,11 @@ const rig = async ({ state = STATE, cwd = TREE.path, busy = false, armed = false
     snapshot = { ...snapshot, sessions: new Map([[KEY, sessionAt(cwd, turnBusy)]]) } as unknown as AppSnapshot
     await act(async () => listeners.forEach((listener) => listener()))
   }
-  return { store, settle }
+  /** The worktree changes with no turn in it: a commit or an abort made by hand. */
+  const byHand = (next: Partial<WorktreeMergeState>) => {
+    current = { ...current, ...next }
+  }
+  return { store, settle, byHand }
 }
 
 const button = (text: string): HTMLButtonElement | undefined =>
@@ -159,7 +164,7 @@ it('hands uncommitted work to the agent and merges when its turn ends', async ()
 })
 
 it('offers the agent, the person or an abort for a conflict in the worktree', async () => {
-  const { store } = await rig({ state: { ...STATE, merging: true, mergeHead: 'f00dfeed12', conflicts: ['src/parser.ts', 'src/lexer.ts', 'README.md'] } })
+  const { store } = await rig({ state: { ...STATE, merging: true, mergeHead: 'f00dfeed12', mergeAttempt: 'attempt-1', conflicts: ['src/parser.ts', 'src/lexer.ts', 'README.md'] } })
   expect(text()).toContain('The merge into main stopped: 3 files conflict.')
   expect(text()).toContain('parser.ts, lexer.ts and 1 more')
 
@@ -171,8 +176,9 @@ it('offers the agent, the person or an abort for a conflict in the worktree', as
   expect(store.openDetailsTab).toHaveBeenCalledWith('changes')
 
   await act(async () => button('Abort merge')!.click())
-  // Bound to the merge the notice read, so a stale button cannot abort a newer one.
-  expect(store.abortMerge).toHaveBeenCalledWith(TREE.path, { mergeHead: 'f00dfeed12', branch: 'harnessdesk/parser' })
+  // Bound to the merge the notice read, so a stale button cannot abort a newer
+  // one — not even the same commit merged into the same branch again (#2558).
+  expect(store.abortMerge).toHaveBeenCalledWith(TREE.path, { mergeHead: 'f00dfeed12', branch: 'harnessdesk/parser', attempt: 'attempt-1' })
   expect(text()).toContain('1 commit is not in main yet.')
 })
 
@@ -232,4 +238,67 @@ it('offers to bring main in first when it has moved', async () => {
   await act(async () => button('Bring main in first')!.click())
   // Into the branch the notice read, so a worktree switched since is refused.
   expect(store.transport.request).toHaveBeenCalledWith('git/merge', { root: TREE.path, ref: 'main', expectedBranch: 'harnessdesk/parser' })
+})
+
+it('reads the merge again after the person concludes it by hand, rather than offering its steps still (#2557)', async () => {
+  vi.useFakeTimers()
+  vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+  try {
+    const { store, byHand } = await rig({ state: { ...STATE, ahead: 0, merging: true, mergeHead: 'f00dfeed12', conflicts: ['src/parser.ts'] } })
+    expect(text()).toContain('The merge into main stopped')
+    await act(async () => button('Resolve myself')!.click())
+    expect(store.openDetailsTab).toHaveBeenCalledWith('changes')
+
+    // Resolved and committed in Changes: no turn ends, nothing remounts.
+    byHand({ ahead: 1, merging: false, mergeHead: null, conflicts: [] })
+    await act(async () => { await vi.advanceTimersByTimeAsync(TREE_POLL_MS) })
+    expect(text()).not.toContain('The merge into main stopped')
+    expect(button('Abort merge')).toBeUndefined()
+    expect(text()).toContain('1 commit is not in main yet.')
+  } finally {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  }
+})
+
+it('reads the merge again when the window comes back from an abort in a terminal (#2557)', async () => {
+  const { byHand } = await rig({ state: { ...STATE, merging: true, mergeHead: 'f00dfeed12', conflicts: ['src/parser.ts'] } })
+  expect(button('Abort merge')).toBeDefined()
+  byHand({ merging: false, mergeHead: null, conflicts: [] })
+  await act(async () => { window.dispatchEvent(new Event('focus')) })
+  expect(button('Abort merge')).toBeUndefined()
+  expect(text()).toContain('1 commit is not in main yet.')
+})
+
+it('stops following the worktree while the notice is dismissed', async () => {
+  vi.useFakeTimers()
+  vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+  try {
+    const { store } = await rig()
+    const reads = (store.mergeState as unknown as { mock: { calls: unknown[] } }).mock.calls.length
+    await act(async () => { await vi.advanceTimersByTimeAsync(TREE_POLL_MS) })
+    expect((store.mergeState as unknown as { mock: { calls: unknown[] } }).mock.calls.length).toBe(reads + 1)
+    await act(async () => (document.querySelector<HTMLButtonElement>('button[aria-label="Dismiss"]') ?? button('×'))?.click())
+    expect(text()).toBe('')
+    await act(async () => { await vi.advanceTimersByTimeAsync(TREE_POLL_MS * 3) })
+    expect((store.mergeState as unknown as { mock: { calls: unknown[] } }).mock.calls.length).toBe(reads + 1)
+  } finally {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  }
+})
+
+it('a refresh while the turn-end read is on its way does not drop the armed merge', async () => {
+  const { store, settle } = await rig({ state: { ...STATE, ahead: 0, uncommitted: ['src/parser.ts'] } })
+  await act(async () => button('Commit and merge into main')!.click())
+  await settle({}, true)
+  // The turn ends; its read is slow, and the window comes back meanwhile.
+  let answer!: () => void
+  const mergeState = store.mergeState as unknown as { mockImplementationOnce: (fn: () => Promise<WorktreeMergeState>) => void }
+  mergeState.mockImplementationOnce(() => new Promise((resolve) => { answer = () => resolve({ ...STATE, ahead: 1, uncommitted: [] }) }))
+  await settle({ ahead: 1, uncommitted: [] }, false)
+  await act(async () => { window.dispatchEvent(new Event('focus')) })
+  await act(async () => answer())
+  expect(store.mergeWorktreeBack).toHaveBeenCalledWith(TREE.path, 'main')
+  expect(text()).toContain('Merged into main.')
 })
