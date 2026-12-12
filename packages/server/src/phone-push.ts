@@ -58,6 +58,11 @@ const PUSH_UNREGISTERED_MS = 10 * 60_000
 /** Sessions whose open approvals are remembered for a push's line, and approvals per session. */
 const APPROVAL_SESSIONS = 256
 const APPROVALS_PER_SESSION = 16
+/** Pushes whose notification may answer a request, remembered so the desk can tell which request an answer is for. */
+const NOTICES = 256
+
+/** The request a push's notification was about: the session it waits in and the approval's own id. */
+export interface PushNoticeRequest { readonly runtime: string; readonly sessionId: string; readonly approvalId: string }
 
 /**
  * One flat line: controls and runs of space removed, clipped with an ellipsis to at most `max` UTF-16 units (the
@@ -160,6 +165,8 @@ export class PhonePushSender {
   #waiting: Set<string> | null = null
   readonly #pushedAt = new Map<string, number>()
   readonly #approvals = new Map<string, { readonly id: string; readonly line: string; readonly risk: 'low' | 'high' }[]>()
+  /** Push id → the request its notification was about, while that request waits. Empty after a restart. */
+  readonly #notices = new Map<string, PushNoticeRequest>()
   readonly #sent: number[] = []
   readonly #perDevice = new Map<string, number[]>()
   /** Phones left alone until this time: no push token, or refused as not linked (until the account changes). */
@@ -200,7 +207,23 @@ export class PhonePushSender {
       const list = this.#approvals.get(key)?.filter(one => one.id !== event.approvalId)
       if (list && list.length > 0) this.#approvals.set(key, list)
       else this.#approvals.delete(key)
-    } else if (event.type === 'session/closed') this.#approvals.delete(`${runtime}:${event.sessionId}`)
+      this.#forget(one => one.runtime === runtime && one.sessionId === event.sessionId && one.approvalId === String(event.approvalId))
+    } else if (event.type === 'session/closed') {
+      this.#approvals.delete(`${runtime}:${event.sessionId}`)
+      this.#forget(one => one.runtime === runtime && one.sessionId === event.sessionId)
+    }
+  }
+
+  /**
+   * The request a push's notification was about, while it still waits: what the desk checks an answer given on that
+   * notification against. Null for a push this desk did not send about a request, or no longer remembers.
+   */
+  noticeRequest(pushId: string): PushNoticeRequest | null {
+    return this.#notices.get(pushId) ?? null
+  }
+
+  #forget(match: (notice: PushNoticeRequest) => boolean): void {
+    for (const [id, notice] of this.#notices) if (match(notice)) this.#notices.delete(id)
   }
 
   /** Resolves once any read or send under way has finished; for tests and shutdown. */
@@ -290,7 +313,14 @@ export class PhonePushSender {
         const open = item.target ? this.#approvals.get(item.target)?.at(-1) : undefined
         // The request by the id its card has on the phone, so the notification lands on it and may answer it.
         const request = open ? { card: phoneApprovalId(String(open.id)), risk: open.risk } : undefined
-        return pushBody(item.id, item.title, open?.line ?? 'Waiting on you', ts, waiting, request)
+        const body = pushBody(item.id, item.title, open?.line ?? 'Waiting on you', ts, waiting, request)
+        // Which request this push's notification is about, so an answer given on it is checked against that request.
+        const split = item.target?.indexOf(':') ?? -1
+        if (body && open && item.target && split > 0) {
+          this.#notices.set(body.id, { runtime: item.target.slice(0, split), sessionId: item.target.slice(split + 1), approvalId: String(open.id) })
+          while (this.#notices.size > NOTICES) this.#notices.delete(this.#notices.keys().next().value!)
+        }
+        return body
       }
       default: return pushBody(item.id, item.title, 'Waiting on you', ts, waiting)
     }

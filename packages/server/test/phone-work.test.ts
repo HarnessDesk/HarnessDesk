@@ -84,6 +84,44 @@ test('phone approval aliases route only an unambiguous pending request and prese
   assert.equal(r.responded.length, 2)
 })
 
+test('an answer given on a notification is taken only for the request its push was about, once, and while it reads low risk', async () => {
+  const notices = new Map<string, { runtime: string; sessionId: string; approvalId: string }>([
+    ['push-1', { runtime: String(RT), sessionId: String(SID), approvalId: 'ap-1' }],
+    ['push-other', { runtime: String(RT), sessionId: String(SID), approvalId: 'ap-2' }],
+  ])
+  const r = rig({ noticeRequest: id => notices.get(id) ?? null })
+  const refused = { message: 'Open HarnessDesk to answer this request.' }
+  // A matching notice and a plain read: taken.
+  r.setPending([command('git status')])
+  await r.work.approvalDecide({ id: 'ap-1', session: key, allow: true, notice: 'push-1' })
+  assert.deepEqual(r.responded.map(one => [one.approvalId, one.decision.optionId]), [['ap-1', 'allow']])
+  // A push this desk does not know (another desk's, or one sent before a restart): refused.
+  r.setPending([command('git status')])
+  await assert.rejects(r.work.approvalDecide({ id: 'ap-1', session: key, allow: true, notice: 'push-unknown' }), refused)
+  // A push about another request of the same session: refused, for an allow and a deny alike.
+  r.setPending([command('git status'), command('git status', { id: approvalId('ap-2') })])
+  await assert.rejects(r.work.approvalDecide({ id: 'ap-1', session: key, allow: true, notice: 'push-other' }), refused)
+  await assert.rejects(r.work.approvalDecide({ id: 'ap-1', session: key, allow: false, notice: 'push-other' }), refused)
+  // The request it was about now reads high risk: an allow is refused, a deny is taken.
+  r.setPending([command('rm -rf build')])
+  await assert.rejects(r.work.approvalDecide({ id: 'ap-1', session: key, allow: true, notice: 'push-1' }), refused)
+  // Never for the session from a notification.
+  r.setPending([command('git status')])
+  await assert.rejects(r.work.approvalDecide({ id: 'ap-1', session: key, allow: true, scope: 'session', notice: 'push-1' }), refused)
+  assert.equal(r.responded.length, 1)
+  r.setPending([command('rm -rf build')])
+  await r.work.approvalDecide({ id: 'ap-1', session: key, allow: false, notice: 'push-1' })
+  assert.deepEqual(r.responded.at(-1).decision.optionId, 'deny')
+  // Without a notice nothing changes: the app's own Allow for the session still works.
+  r.setPending([command('git status')])
+  await r.work.approvalDecide({ id: 'ap-1', session: key, allow: true, scope: 'session' })
+  assert.deepEqual(r.responded.at(-1).decision.optionId, 'always-tool')
+  // A desk with no phone link knows no push at all.
+  const bare = rig()
+  bare.setPending([command('git status')])
+  await assert.rejects(bare.work.approvalDecide({ id: 'ap-1', session: key, allow: true, notice: 'push-1' }), refused)
+})
+
 test('which commands a phone may call low risk is decided by what they touch, and anything unknown is high', () => {
   const low = ['ls -la', 'git status', 'git diff --stat', 'git log -5 --oneline', 'rg TODO src', 'cat package.json', 'pnpm test', 'pnpm run lint',
     'npm test --silent', 'cargo test', 'find . -name "*.ts"', 'tsc --noEmit', 'pytest -q', `cat ${CWD}/README.md`]

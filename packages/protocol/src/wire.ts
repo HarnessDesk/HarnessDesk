@@ -1028,10 +1028,12 @@ export interface HostMethods {
   'workspace/thread/read': { params: { readonly id: string }; result: PhoneWorkThread }
   /**
    * Answers one approval a session is waiting on. `scope: "session"` picks that approval's own session-scoped choice and
-   * nothing wider, and only with `allow: true`. Answers `{}`; the new state arrives on the `workspace` topic.
+   * nothing wider, and only with `allow: true`. `notice` is the id of the push (`PushPlaintext.id`) whose notification
+   * the person answered on: the desk then takes the answer only for the request that push was about, and an allow only
+   * once and only while the request reads low risk. Answers `{}`; the new state arrives on the `workspace` topic.
    */
   'workspace/approval/decide': {
-    params: { readonly id: string; readonly session: string; readonly allow: boolean; readonly scope?: 'once' | 'session' }
+    params: { readonly id: string; readonly session: string; readonly allow: boolean; readonly scope?: 'once' | 'session'; readonly notice?: string }
     result: Record<string, never>
   }
   /**

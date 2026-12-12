@@ -6,7 +6,7 @@ import {
   findOption, leadTeamKey, leadWorkWaiting, recommendedOptionValues, refuseOptionValue, runtimeId, sessionId as makeSessionId, wireCodeOf, type ConfigOption, type OptionValue, type Approval, type HostParams, type HostResult, type PhoneApprovalState, type PhoneWorkCapabilities, type PhoneWorkSnapshot,
   type PhoneWorkThread, type RuntimeId, type Session, type SessionId, type SessionSummary,
 } from '@harnessdesk/protocol'
-import { assessApproval, buildThread, phoneApprovalId, type PhoneApprovalTurn, type ThreadContext } from './phone-thread.js'
+import { assessApproval, buildThread, phoneApprovalId, type Assessment, type PhoneApprovalTurn, type ThreadContext } from './phone-thread.js'
 import { folderName, phoneAppliesAtDesk, phoneProposalLine, scrub, scrubText } from './phone-redact.js'
 import { isShellProjectIdentity } from './shell-project.js'
 import { isManagedChatFolder } from './chats.js'
@@ -107,6 +107,11 @@ export interface PhoneWorkPorts {
   /** Whether a piece of text could hold a secret. */
   readonly hasSecret: (text: string) => boolean
   readonly now: () => number
+  /**
+   * The request a push's notification was about (`PhonePushSender.noticeRequest`): runtime, session and the approval's
+   * own id, while it waits. Null for a push this desk does not know; absent while no phone link runs.
+   */
+  readonly noticeRequest?: (pushId: string) => { readonly runtime: string; readonly sessionId: string; readonly approvalId: string } | null
   /** Wraps a Team the Lead started once its result is accepted; throws, in words, what keeps it on the desk. */
   readonly wrapTeam?: (team: string) => Promise<void>
 }
@@ -132,6 +137,16 @@ const DECISION_TTL = 24 * 60 * 60 * 1000
 export class PhoneWorkRefusal extends Error {}
 
 const refuse = (message: string): never => { throw new PhoneWorkRefusal(message) }
+
+/** What a notification's answer is refused with when the desk will not take it from there: the app can still. */
+export const NOTICE_REFUSAL = 'Open HarnessDesk to answer this request.'
+
+/**
+ * Whether a request may be answered as low risk: not high risk, no warning mark, read whole and with an Allow once to
+ * press. The one reading a push's `risk` and an answer given on a notification are both held to.
+ */
+const answerableAsLowRisk = (assessed: Assessment): boolean =>
+  !assessed.turn.highRisk && !assessed.turn.caution && assessed.readable && !!assessed.options.once
 
 type PhoneStartChoices = Pick<HostParams<'workspace/session/start'>, 'model' | 'effort' | 'permissions'>
 
@@ -731,13 +746,18 @@ export class PhoneWork {
     try {
       const id = runtimeId(runtime)
       const assessed = assessApproval(approval, this.#ports.live(id, makeSessionId(session)).cwd, this.#context(id))
-      return assessed && !assessed.turn.highRisk && !assessed.turn.caution && assessed.readable && assessed.options.once ? 'low' : 'high'
+      return assessed && answerableAsLowRisk(assessed) ? 'low' : 'high'
     } catch {
       return 'high'
     }
   }
 
-  async approvalDecide(params: { id: string; session: string; allow: boolean; scope?: 'once' | 'session' }): Promise<Record<string, never>> {
+  /**
+   * `notice`: the id of the push whose notification the person answered on. The desk then takes the answer only for
+   * the request that push was about, and an allow only once and only while the request still reads low risk; anything
+   * else is refused with `NOTICE_REFUSAL`, so the person answers in the app. A desk restarted since the push knows none.
+   */
+  async approvalDecide(params: { id: string; session: string; allow: boolean; scope?: 'once' | 'session'; notice?: string }): Promise<Record<string, never>> {
     const { runtime, session, key } = this.#target(params.session)
     const held = this.#ports.live(runtime, session)
     const counts = new Map<string, number>()
@@ -752,12 +772,20 @@ export class PhoneWork {
     if (candidates.length !== 1 || held.pending.filter(one => one.id === approval.id).length !== 1) {
       return refuse('That request is ambiguous. Answer it on the desk.')
     }
+    if (params.notice !== undefined) {
+      // The desk checks the request itself: the push must have been about exactly this one, in this session.
+      let about: ReturnType<NonNullable<PhoneWorkPorts['noticeRequest']>> = null
+      try { about = this.#ports.noticeRequest?.(params.notice) ?? null } catch { about = null }
+      if (!about || about.runtime !== String(runtime) || about.sessionId !== String(session) || about.approvalId !== String(approval.id)) return refuse(NOTICE_REFUSAL)
+    }
     const assessed = assessApproval(approval, held.cwd, this.#context(runtime))
     if (!assessed) return refuse('The agent asked a question. Answer it on the desk.')
     const scope = params.scope ?? 'once'
     // The wire refuses any other scope; one that reaches here anyway is never read as Allow once.
     if (scope !== 'once' && scope !== 'session') return refuse('A phone can allow once or for this session only.')
     if (scope === 'session' && !params.allow) return refuse('Only an allow can last for the session.')
+    // An allow from a notification is once, and only for what reads low risk now, by the reading its push was sent by.
+    if (params.notice !== undefined && params.allow && (scope !== 'once' || !answerableAsLowRisk(assessed))) return refuse(NOTICE_REFUSAL)
 
     let option, state: PhoneApprovalState
     if (!params.allow) {

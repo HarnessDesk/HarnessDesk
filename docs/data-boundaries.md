@@ -721,7 +721,9 @@ conversation with an open approval, `card` is that request's id as the phone's c
 approval's id, not its words) and `risk` is `low` or `high`: `low` only when the phone's own card would offer Allow
 once with no warning mark (the same reading, `assessApproval` in `packages/server/src/phone-thread.ts`), `high`
 otherwise; with `low` the notification may offer Allow once and Deny, which answer over the phone link like a tap on
-the card. Any other push carries neither. Both are inside the sealed body only. The account
+the card, naming the push's `id` as `notice` in `workspace/approval/decide`. The desk keeps, in memory only, which
+request each such push was about until that request is answered or its session ends, and takes a notification's answer
+only for that request; an allow only once, and only while the request still reads `low`. Any other push carries neither. Both are inside the sealed body only. The account
 service checks that the phone is linked to this desk, passes the sealed push to the phone's push service with a fixed
 visible alert ("HarnessDesk", "New activity"), and sees which phone, when and how large, never the content. Source:
 `packages/server/src/phone-push.ts`.

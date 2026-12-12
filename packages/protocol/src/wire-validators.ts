@@ -1291,7 +1291,8 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'workspace/thread/read': shape({ id: isString }),
   'workspace/session/opened': phoneShape({ id: phoneText(300) }),
   'workspace/team/wrap': phoneShape({ team: phoneText(300) }),
-  'workspace/approval/decide': shape({ id: isString, session: isString, allow: isBoolean, scope: optional(literalUnion('once', 'session')) }),
+  // `notice`: a push's own id, 1 to 64 characters as `PushPlaintext.id` is.
+  'workspace/approval/decide': shape({ id: isString, session: isString, allow: isBoolean, scope: optional(literalUnion('once', 'session')), notice: optional(atMost(64, isFilled)) }),
   'lead/usage/summary': phoneShape({}),
   'lead/desk/summary': phoneShape({ limit: (value, path = '') => {
     if (value === undefined) return undefined

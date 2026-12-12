@@ -522,6 +522,35 @@ test('a push about a session\'s request names its card and its risk, sealed; a p
   sender.dispose()
 })
 
+// An answer given on a notification is checked by the desk against the request that notification was about.
+test('a push about a request is remembered by its id until the request is answered or its session ends', async () => {
+  const linked = device('Linked phone')
+  const { account, round, sender } = rig([linked], [linked], { approvalRisk: () => 'low' })
+  await round(inboxOf())
+  const ask = (id: string, sessionId: string) => ({
+    type: 'approval/requested', approval: { type: 'command', id, sessionId, requestedAt: 1, command: 'git status', cwd: '/tmp/project', actions: [], options: [] },
+  }) as unknown as AgentEvent
+  sender.noteEvent('codex', ask('a1', 's1'))
+  sender.noteEvent('codex', ask('b1', 's2'))
+  await round(inboxOf(
+    waiting('chat:codex:s1', 'chat', 'Fix the login page', { target: 'codex:s1' }),
+    waiting('chat:codex:s2', 'chat', 'Clean the build', { target: 'codex:s2' }),
+    waiting('team:g1', 'team', 'Ship the release'),
+  ))
+  const bodies = await Promise.all(account.sent.map(async one => PushPlaintext.parse(await openPushJson(fromB64u(linked.pushKey), one.push.deviceId,
+    { kid: one.push.kid, nonce: one.push.nonce, ciphertext: one.push.ciphertext }))))
+  const of = (deep: string) => bodies.find(body => body.deep === deep)!
+  assert.deepEqual(sender.noticeRequest(of('chat:codex:s1').id), { runtime: 'codex', sessionId: 's1', approvalId: 'a1' })
+  assert.deepEqual(sender.noticeRequest(of('chat:codex:s2').id), { runtime: 'codex', sessionId: 's2', approvalId: 'b1' })
+  assert.equal(sender.noticeRequest(of('team:g1').id), null, 'a push that names no request answers none')
+  assert.equal(sender.noticeRequest('unknown'), null)
+  sender.noteEvent('codex', { type: 'approval/resolved', sessionId: 's1', approvalId: 'a1', resolution: { outcome: 'timedOut' } } as unknown as AgentEvent)
+  assert.equal(sender.noticeRequest(of('chat:codex:s1').id), null, 'answered: forgotten')
+  sender.noteEvent('codex', { type: 'session/closed', sessionId: 's2' } as unknown as AgentEvent)
+  assert.equal(sender.noticeRequest(of('chat:codex:s2').id), null, 'session ended: forgotten')
+  sender.dispose()
+})
+
 test('without a risk reading every request is high, and a chat with no open request names none', async () => {
   const linked = device('Linked phone')
   const { account, round, sender } = rig([linked], [linked])

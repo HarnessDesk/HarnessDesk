@@ -10,7 +10,7 @@ import { PhoneCallError, PhoneLinkService, RelayLink, type AccountOffer, type De
 import type { PhoneInvite, PhonePushStatus, RelayAccess, SealedPhonePush } from './harnessdesk-account.js'
 import type { Host } from './host.js'
 import type { Logger } from './log.js'
-import { phoneReach, PhonePushSender } from './phone-push.js'
+import { phoneReach, PhonePushSender, type PushNoticeRequest } from './phone-push.js'
 import type { PhoneScreenLink } from './phone-screen.js'
 import { phoneAutonomy, WorkspaceFeed } from './phone-work.js'
 import { phoneAlertsOf } from '@harnessdesk/protocol'
@@ -183,6 +183,8 @@ export interface PhoneRelayAccount {
 export interface RunningPhoneLink {
   readonly service: PhoneLinkService
   readonly control: PhoneLinkControl
+  /** The request a push's notification was about, while it waits (`PhonePushSender.noticeRequest`); null otherwise. */
+  noticeRequest(pushId: string): PushNoticeRequest | null
   /** `mobile-off`: the person switched Mobile off here, which a phone on this network is told as it is dropped. */
   close(reason?: import('@harnessdesk/phone-link').PhoneLinkCloseReason): Promise<void>
 }
@@ -548,6 +550,7 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
   log.info('phone link listening', { port: service.port, deskId: service.deskId })
   return {
     service, control,
+    noticeRequest: pushId => push?.noticeRequest(pushId) ?? null,
     close: async (reason = 'desk-closed') => { closed = true; service.seal(reason); detach(); for (const held of threadMoves.values()) clearTimeout(held.timer); threadMoves.clear(); detachPush?.(); unfollow?.(); relay?.stop(); feed.dispose(); push?.dispose(); await Promise.allSettled([...controls]); await service.close(); await unlinks?.idle(); if (typeof detachControl === 'function') detachControl(); listeners.clear() },
   }
 }

@@ -355,7 +355,7 @@ test('bad params are refused before any work, and a conversation that is not the
     for (const [method, params] of [
       ['workspace/read', { id: 'x' }], ['workspace/thread/read', {}], ['workspace/thread/read', { id: 7 }],
       ['workspace/approval/decide', { id: 'ap-1', session: KEY }], ['workspace/approval/decide', { id: 'ap-1', session: KEY, allow: 'yes' }],
-      ['workspace/approval/decide', { id: 'ap-1', session: KEY, allow: true, scope: 'forever' }], ['workspace/approval/decide', { id: 1, session: KEY, allow: true }],
+      ['workspace/approval/decide', { id: 'ap-1', session: KEY, allow: true, scope: 'forever' }], ['workspace/approval/decide', { id: 'ap-1', session: KEY, allow: true, notice: '' }], ['workspace/approval/decide', { id: 'ap-1', session: KEY, allow: true, notice: 'x'.repeat(65) }], ['workspace/approval/decide', { id: 'ap-1', session: KEY, allow: true, notice: 7 }], ['workspace/approval/decide', { id: 1, session: KEY, allow: true }],
     ] as const) {
       const reply = await phone.request(method, params)
       assert.equal(reply.error.code, 'badRequest', `${method} ${JSON.stringify(params)}`)
