@@ -95,6 +95,7 @@ for (const kind of ['changes', 'activity', 'agents', 'terminal', 'git', 'convers
       return (
         <div data-testid={`view-${kind}`}>
           {kind}
+          {kind === 'terminal' && <textarea className="xterm-helper-textarea" aria-label="Terminal input" />}
           <span data-testid="scope">{key ?? 'none'}</span>
           {owns && <MainWorkActions />}
         </div>
@@ -160,6 +161,7 @@ const rig = (build: (start: Model) => Model = (start) => start, extra: Partial<A
     openTerminal: vi.fn(),
     closeTerminal: vi.fn(),
     closeTerminalDock: vi.fn(),
+    takeTerminalKeys: vi.fn((_terminalId: string) => true),
   }
   const store = {
     subscribe: (listener: () => void) => {
@@ -384,6 +386,30 @@ it('every retained work tool stays mounted under its original scope', () => {
   expect(layers).toHaveLength(2)
   expect(layers.filter(layer => layer.hasAttribute('data-hidden'))).toHaveLength(1)
   expect(layers.filter(layer => layer.hasAttribute('inert'))).toHaveLength(1)
+})
+
+/* The dock comes back into view when the person switches sessions or
+   projects, not only when they open it. A retained shell that took the keys
+   then ate the 1 meant for the conversation's approval card (tester, twice). */
+it('a retained shell takes the keyboard only when the store says the person asked for it', async () => {
+  const build = (start: Model) => dock(start, 'bottom', { kind: 'terminal', terminalId: 't1', runtime: 'codex' as never, cwd: '/repo/api' })
+  const settled = () => act(async () => { await new Promise(resolve => requestAnimationFrame(() => resolve(null))) })
+  const input = () => container.querySelector<HTMLTextAreaElement>('.xterm-helper-textarea')
+
+  const quiet = rig(build)
+  vi.mocked(quiet.actions.takeTerminalKeys).mockReturnValue(false)
+  render(quiet.store)
+  await settled()
+  expect(input()).not.toBeNull()
+  expect(quiet.actions.takeTerminalKeys).toHaveBeenCalledWith('t1')
+  expect(document.activeElement).not.toBe(input())
+
+  act(() => root.unmount())
+  root = createRoot(container)
+  const asked = rig(build)
+  render(asked.store)
+  await settled()
+  expect(document.activeElement).toBe(input())
 })
 
 it('a terminal stays in its process frame without arrangement actions', () => {

@@ -496,10 +496,17 @@ const BottomPanel = ({ drawn }: { drawn: boolean }) => {
   useLayoutEffect(() => {
     if (!shown || !active) return
     // Retained xterms do not attach again when their pane reopens. Give the
-    // selected shell the keyboard after the door or menu has returned focus.
+    // selected shell the keyboard after the door or menu has returned focus —
+    // but only when the person just asked for it (the toggle, a tab, a new
+    // shell). The dock also comes back into view when they switch sessions or
+    // projects, and a shell that took the keys then ate the 1 meant for the
+    // conversation's approval card. A shell not yet drawn leaves the claim for
+    // TerminalPane to take when it attaches.
+    const terminalId = activeTerminal?.terminalId
     const frame = requestAnimationFrame(() => {
       const input = terminalFrame.current?.querySelector<HTMLTextAreaElement>('[data-terminal-mount]:not([data-hidden]) .xterm-helper-textarea')
-      if (input && !input.closest('[hidden], [data-hidden], [inert]')) input.focus({ preventScroll: true })
+      if (!input || input.closest('[hidden], [data-hidden], [inert]') || !terminalId) return
+      if (store.takeTerminalKeys(terminalId)) input.focus({ preventScroll: true })
     })
     return () => cancelAnimationFrame(frame)
   }, [shown, active?.id])
