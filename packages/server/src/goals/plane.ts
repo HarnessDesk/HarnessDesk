@@ -326,12 +326,14 @@ export class GoalPlane {
     const dependencies = document.goal.dependsOn.flatMap((id) => this.store.standing(id) ? [this.store.read(id).goal] : [])
     const personNeedsYou = this.port.held(board) || members.some((seat) => this.port.waits(seat.session)) ||
       placements.some((one) => one.column === 'needs' && one.why !== 'nothing checked')
+    const busy = problem !== null || members.some((seat) => this.port.busy(seat.session)) ||
+      placements.some((one) => one.column === 'review') ||
+      (evidence?.cards.some((card) => card.running.length > 0) ?? false)
+    const liveFlow = run?.state === 'running' || run?.state === 'stalled' || (this.port.flowLive?.(id) ?? false)
     const activity = document.restored ? null : activityOf(document.goal, {
       needsYou: endingNeedsYou || personNeedsYou,
-      busy: problem !== null || members.some((seat) => this.port.busy(seat.session)) ||
-        placements.some((one) => one.column === 'review') ||
-        (evidence?.cards.some((card) => card.running.length > 0) ?? false),
-      liveFlow: run?.state === 'running' || run?.state === 'stalled' || (this.port.flowLive?.(id) ?? false),
+      busy,
+      liveFlow,
       cards: board.intents,
       dependencies,
     })
@@ -339,8 +341,11 @@ export class GoalPlane {
     // predecessor's ending still feeds legacy activity, but is not this start.
     const stageRun = document.flowReservation ? executions.find(run => run.id === document.flowReservation!.run) ?? null : current ?? null
     const stageActivity = !document.restored && document.flowReservation && !stageRun && !personNeedsYou ? 'working' : activity
+    // "Working" is also what activityOf says for any open Team that is not ready to wrap; with no Seat busy and no run
+    // live, the phone and the Lead read it as running and drew a spinner over a Team whose every Seat was idle.
     const { stage, reason: stageReason } = teamLeadStage({ goal: document.goal, activity: stageActivity,
-      ...(document.flowReservation ? { reservation: { run: document.flowReservation.run } } : {}) }, stageRun)
+      ...(document.flowReservation ? { reservation: { run: document.flowReservation.run } } : {}) }, stageRun,
+      stageActivity === 'working' && !busy && !liveFlow && !document.flowReservation)
     return {
       ...(captured ? { captured } : {}), stage, stageReason, goal: document.goal,
       lastSeenAt: document.lastSeenAt ?? 0,
