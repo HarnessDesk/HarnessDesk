@@ -144,7 +144,7 @@ import { CliMcp, type AcpMcpCommands } from './mcp.js'
 import { decodeLoadout, loadoutItem, loadoutPart } from './loadout.js'
 import { AcpTasks } from './tasks.js'
 import { usageLimits } from './usage.js'
-import { permissionRunsCommand, permissionEditPaths, projectToolItem, type ToolItemState } from './tool-items.js'
+import { commandFolder, foldToolNotice, permissionCommand, permissionEditPaths, projectToolItem, rememberPermissionInput, type PermissionInput, type ToolItemState } from './tool-items.js'
 import { whichOnPath } from './which.js'
 import { ACP_STEER, ACP_GOAL, supportsSteering, supportsGoals, goalUpdate } from './session-controls.js'
 
@@ -5603,6 +5603,9 @@ const readLocalImageBlock = (
   return { type: 'resource_link', uri, name: fileName }
 }
 
+/** The longest command line a permission card shows; a longer one keeps the card's title and summary only. */
+const COMMAND_SHOWN_CHARS = 65_536
+
 const userContentOf = (block: AcpContentBlock): UserContent => {
   switch (block.type) {
     case 'image':
@@ -7031,6 +7034,13 @@ class AcpSession implements AgentSession {
     turn.tools ??= new Map()
     const state = projectToolItem(call, update, turn.tools.get(update.toolCallId), this.#cwd)
     turn.tools.set(update.toolCallId, state)
+    // A notice is newer than any request on the call before it.
+    const remembered = turn.permissionInputs?.get(update.toolCallId)
+    if (remembered) {
+      const folded = foldToolNotice(remembered, update)
+      if (folded) turn.permissionInputs!.set(update.toolCallId, folded)
+      else turn.permissionInputs!.delete(update.toolCallId)
+    }
     const tools = this.#host.delegationTools
     if (!tools) return state.item
     const args = call.args && typeof call.args === 'object' && !Array.isArray(call.args)
@@ -7307,6 +7317,14 @@ class AcpSession implements AgentSession {
     // A session a stop is closing and reopening has nobody to ask for.
     if (this.#reopenPhase) return Promise.resolve({ outcome: { outcome: 'cancelled' } })
     const id = approvalId(`acp-${request.toolCall.toolCallId}-${Date.now().toString(36)}`)
+    // What an earlier request on this call said, before this one is added to
+    // it: a request can come before any tool notice, and a later one on the
+    // same call may leave its input out.
+    const earlier = this.#currentTurn?.permissionInputs?.get(request.toolCall.toolCallId)
+    if (this.#currentTurn) {
+      this.#currentTurn.permissionInputs ??= new Map()
+      this.#currentTurn.permissionInputs.set(request.toolCall.toolCallId, rememberPermissionInput(earlier, request.toolCall))
+    }
     // A question is not a permission. Our Claude bridge carries Claude Code's
     // `AskUserQuestion` as a permission request whose options are the
     // answers, with the question beside them; drawn as a permission it would
@@ -7356,9 +7374,12 @@ class AcpSession implements AgentSession {
     const files = flowBoardTool || skillShell ? []
       : permissionEditPaths(request.toolCall, pendingTool, this.#cwd)
     // A plain shell command is one thing to run, not a wider sandbox: the
-    // card is titled as such. It carries no facts, so a Lead still reads it
-    // as a whole request and its summary still says what the line is.
-    const command = !flowBoardTool && !skillShell && !files.length && permissionRunsCommand(request.toolCall, pendingTool)
+    // card is titled as such, and shows the line as the agent sent it. It
+    // carries no facts, so a Lead still reads it as a whole request, and
+    // policy still reads the summary.
+    const command = !flowBoardTool && !skillShell && !files.length ? permissionCommand(request.toolCall, pendingTool, earlier) : null
+    const rawCwd = (request.toolCall.rawInput as { cwd?: unknown } | undefined)?.cwd
+    const cwd = command ? commandFolder(command.input, this.#cwd) : typeof rawCwd === 'string' ? rawCwd : this.#cwd
     const approval: Approval = {
       id,
       sessionId: this.id,
@@ -7374,14 +7395,14 @@ class AcpSession implements AgentSession {
       // reaches the model: which skill, and the exact command it would run.
       ...(skillShell ? { facts: [{ label: 'Skill', value: skillShell.skill }, { label: 'Command', value: skillShell.command }] } : {}),
       ...(files.length ? { facts: files.map((value, index) => ({ label: files.length === 1 ? 'File' : `File ${index + 1}`, value })) } : {}),
-      ...(command ? { asks: 'command' as const } : {}),
+      ...(command ? { asks: 'command' as const, ...(command.line.length <= COMMAND_SHOWN_CHARS ? { command: command.line } : {}) } : {}),
       // Why the agent is asking, when the agent said. ACP carries that on the
       // request's own tool call, and reading only the title threw it away:
       // DeepSeek Harness sends "escalate sandbox to danger-full-access: the
       // user asked me to write outside the workspace" and the dialog showed
       // `write`. A decision needs the sentence, not the verb.
       ...(permissionReason(request.toolCall) ? { reason: permissionReason(request.toolCall) } : {}),
-      cwd: typeof (request.toolCall.rawInput as { cwd?: unknown } | undefined)?.cwd === 'string' ? (request.toolCall.rawInput as { cwd: string }).cwd : this.#cwd,
+      ...(cwd !== undefined ? { cwd } : {}),
       options: request.options.map((option) => {
         const geminiGrant = this.#host.info.capabilities.perToolMcpApproval && option.kind === 'allow_always'
           ? ({
@@ -7646,6 +7667,8 @@ const REOPEN_SETTINGS_UPDATES = new Set(['current_mode_update', 'current_model_u
 
 interface MutableTurn {
   readonly id: TurnId
+  /** What each permission request said about its call (`rememberPermissionInput`); never a transcript row. */
+  permissionInputs?: Map<string, PermissionInput>
   interruptRequested?: boolean
   goalControlled?: boolean
   controls?: Set<Promise<unknown>>
