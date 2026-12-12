@@ -461,7 +461,9 @@ export const sessionOptions = (state: ThreadState, catalog: Catalog): ConfigOpti
             ? [
                 {
                   value: mask.mode,
-                  label: mask.name,
+                  // Codex names its ordinary mode "Default", which on a chip says
+                  // nothing beside "Plan"; it is the mode that acts directly.
+                  label: mask.mode === 'default' && mask.name === 'Default' ? 'Act' : mask.name,
                   ...(mask.reasoning_effort
                     ? { description: `Reasons at ${EFFORT_LABELS[mask.reasoning_effort] ?? mask.reasoning_effort} effort.` }
                     : {}),
