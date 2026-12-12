@@ -43,6 +43,8 @@ export interface CodexLogger {
 
 export interface CodexAppServerOptions {
   readonly clientInfo: ClientInfo
+  /** The longest message read; one past it fails its request (`NdjsonDecoder`). Tests lower it. */
+  readonly maxLineBytes?: number
   /** Skip discovery and use this binary. */
   readonly binaryPath?: string | null
   /** Overrides `CODEX_HOME`; leave unset so Codex uses the user's real `~/.codex`. */
@@ -105,12 +107,31 @@ export class CodexAppServer {
 
   constructor(private readonly options: CodexAppServerOptions) {
     this.#decoder = new NdjsonDecoder({
+      ...(options.maxLineBytes !== undefined ? { maxLineBytes: options.maxLineBytes } : {}),
       onMalformedLine: (line, error) =>
         this.options.logger?.warn?.('app-server wrote an unparsable stdout line', {
           line: line.slice(0, 512),
           error: String(error),
         }),
+      onOversizedLine: (head, size) => this.#oversized(head, size),
     })
+  }
+
+  /**
+   * A message too large to read. When it is a response, its request fails now
+   * and says why, rather than waiting out its timeout with nothing to show —
+   * a page asked for Codex's plugins sat on "Loading…" while the 67 MB answer
+   * had already come and gone.
+   */
+  #oversized(head: string, size: number): void {
+    const megabytes = Math.round(size / (1024 * 1024))
+    const id = /^\s*\{\s*(?:"jsonrpc"\s*:\s*"2\.0"\s*,\s*)?"id"\s*:\s*(\d+)\s*,\s*"(?:result|error)"/.exec(head)?.[1]
+    const entry = id === undefined ? undefined : this.#pending.get(Number(id))
+    this.options.logger?.error?.('app-server sent a message too large to read', { size, method: entry?.method ?? null })
+    if (!entry) return
+    this.#pending.delete(Number(id))
+    if (entry.timer) clearTimeout(entry.timer)
+    entry.reject(new CodexError('protocol', `The answer to ${entry.method} was ${megabytes} MB, too large to read.`))
   }
 
   get processId(): number | null { return this.#child?.pid ?? null }
@@ -394,14 +415,7 @@ export class CodexAppServer {
     // Stop and current-child exit already reject pending calls and change state.
     // Retired notifications are discarded; stderr remains informational logs.
     if (this.#child !== child) return
-    let messages: unknown[]
-    try {
-      messages = this.#decoder.push(chunk)
-    } catch (error) {
-      this.options.logger?.error?.('app-server framing error', { error: String(error) })
-      this.#decoder.reset()
-      return
-    }
+    const messages = this.#decoder.push(chunk)
     for (const message of messages) {
       if (this.#child !== child) return
       this.#dispatch(message)

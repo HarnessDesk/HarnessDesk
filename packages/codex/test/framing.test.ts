@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { CodexError, NdjsonDecoder, encodeLine } from '../src/index.js'
+import { NdjsonDecoder, encodeLine } from '../src/index.js'
 
 test('decodes several messages from one chunk', () => {
   const decoder = new NdjsonDecoder()
@@ -42,11 +42,21 @@ test('blank lines are ignored', () => {
   assert.deepEqual(decoder.push('\n\n{"a":1}\n\n'), [{ a: 1 }])
 })
 
-test('an unbounded line is refused rather than buffered forever', () => {
-  const decoder = new NdjsonDecoder({ maxLineBytes: 64 })
-  assert.throws(() => decoder.push('z'.repeat(65)), CodexError)
-  // The decoder resets, so the next well-formed line still parses.
-  assert.deepEqual(decoder.push('{"a":1}\n'), [{ a: 1 }])
+test('a line past the limit is skipped to its newline, reported once, and the stream goes on', () => {
+  const seen: [string, number][] = []
+  const decoder = new NdjsonDecoder({ maxLineBytes: 64, onOversizedLine: (head, size) => seen.push([head, size]) })
+  assert.deepEqual(decoder.push(`{"id":7,"result":"${'z'.repeat(80)}`), [])
+  assert.deepEqual(decoder.push('z'.repeat(40)), [], 'the rest of the long line is dropped, not buffered')
+  assert.deepEqual(decoder.push('"}\n{"a":1}\n'), [{ a: 1 }])
+  assert.equal(seen.length, 1)
+  assert.match(seen[0]![0], /^\{"id":7,"result":/)
+  assert.equal(seen[0]![1], 18 + 80 + 40 + 2)
+})
+
+test('complete lines arriving together never count as one long line', () => {
+  const decoder = new NdjsonDecoder({ maxLineBytes: 64, onOversizedLine: () => assert.fail('no line was long') })
+  const line = `{"a":"${'x'.repeat(40)}"}\n`
+  assert.equal(decoder.push(line.repeat(4)).length, 4)
 })
 
 test('encodeLine round-trips through the decoder', () => {
