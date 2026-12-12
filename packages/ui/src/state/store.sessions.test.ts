@@ -1130,6 +1130,38 @@ describe('Back and Forward across conversations in different folders (#2351)', (
     expect(store.getSnapshot().workspace?.path).toBe(folders[String(A)])
   })
 
+  it('a conversation removed while Back opens its folder stays gone (#2532)', async () => {
+    const C = sessionId('s-c3')
+    folders[String(C)] = '/synthetic/shop-north/session-c3'
+    const KEY_C = sessionKey(RUNTIME, C)
+    await store.openSession(A, { runtime: RUNTIME })
+    await store.openSession(B, { runtime: RUNTIME })
+    await store.openSession(C, { runtime: RUNTIME })
+    const open = vi.mocked(store.transport.request).getMockImplementation()!
+    let release!: () => void
+    const held = new Promise<void>(resolve => { release = resolve })
+    let asked!: () => void
+    const opening = new Promise<void>(resolve => { asked = resolve })
+    vi.mocked(store.transport.request).mockImplementation((async (method: HostMethodName, params: { path?: string }) => {
+      if (method === 'workspace/open' && params.path === folders[String(B)]) { asked(); await held }
+      return open(method, params as never)
+    }) as never)
+    const back = store.navigateBack()
+    await opening
+    const transport = store.transport as unknown as { handlers: TransportEvents }
+    transport.handlers.onNotification({ method: 'session/removed', params: { runtime: RUNTIME, sessionId: B, deleted: true } })
+    release()
+    await back
+    const history = store.getSnapshot().workbench.navigation
+    expect(JSON.stringify(history)).not.toContain(String(KEY_B))
+    expect(shown()).not.toContain(KEY_B)
+    // The step goes on through what history still holds, past the removed conversation.
+    expect(history.current).toEqual({ kind: 'work', view: { kind: 'conversation', session: KEY_A } })
+    expect(shown()).toEqual([KEY_A])
+    expect(store.getSnapshot().workspace?.path).toBe(folders[String(A)])
+    expect(history.forward.some(entry => entry.kind === 'work' && entry.view.kind === 'conversation' && entry.view.session === KEY_C)).toBe(true)
+  })
+
   it('a navigation from outside still supersedes the queued Back', async () => {
     await store.openSession(A, { runtime: RUNTIME })
     await store.openSession(B, { runtime: RUNTIME })

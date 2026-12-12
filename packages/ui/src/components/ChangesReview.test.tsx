@@ -508,6 +508,24 @@ describe('which view a file is in (#180)', () => {
       expect(scrolled).toEqual(['docs/guide.md'])
     })
 
+    it('leaves J and K to whatever outside the review has the focus (#2561)', async () => {
+      mount(() => true)
+      await flush()
+      viewAt('docs/guide.md')
+      const row = document.createElement('button')
+      row.textContent = 'A sidebar row'
+      document.body.append(row)
+      try {
+        row.focus()
+        expect(press('j', {}, row).defaultPrevented).toBe(false)
+        expect(scrolled).toEqual([])
+        // Focus inside the review still steps it.
+        const header = container.querySelector<HTMLElement>('[data-review-file="docs/guide.md"]')!
+        expect(press('j', {}, header).defaultPrevented).toBe(true)
+        expect(scrolled).toEqual(['src/a.ts'])
+      } finally { row.remove() }
+    })
+
     it('leaves the key alone while typing, with a modifier, or when the page is not the one in view', async () => {
       mount(() => true)
       await flush()

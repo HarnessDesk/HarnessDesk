@@ -188,8 +188,9 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
    * J and K step the page one file at a time. "Where we are" is read off the
    * page, not remembered, so scrolling by hand and then pressing J goes on
    * from what is in view: the last file whose top has reached the top of the
-   * scrolling box. Plain keys, so only while this page is the one in view and
-   * nothing that takes typing, or a menu or dialog, has the focus.
+   * scrolling box. Plain keys, so only while this page is the one in view,
+   * the focus is on the review or nowhere, and nothing that takes typing, or a
+   * menu or dialog, has it.
    */
   const paths = useMemo(() => [
     ...committed.map(file => `${COMMITTED}${file.path}`),
@@ -203,7 +204,12 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
       if (delta === 0) return
       const from = event.target instanceof Element ? event.target : null
       if (from?.closest('input, textarea, select, [contenteditable], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]')) return
-      const box = scrollBox(sections.current.get(paths[0]!))
+      // Only a key meant for the review: with nothing focused, or the focus
+      // inside it. A sidebar row whose typeahead passes on `j` is not (#2561).
+      const first = sections.current.get(paths[0]!)
+      const review = first?.closest('[data-page-destination]') ?? first?.closest('[data-slot="page-columns"]')
+      if (from && from !== document.body && from !== document.documentElement && !(review?.contains(from))) return
+      const box = scrollBox(first)
       const top = box ? box.getBoundingClientRect().top : 0
       // -1 above the first file, so J reaches it rather than skipping it.
       let current = -1

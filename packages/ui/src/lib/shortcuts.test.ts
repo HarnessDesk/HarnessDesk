@@ -127,6 +127,20 @@ describe('moving between conversations (#2352)', () => {
     expect(shortcutFor({ ...chord('1'), shiftKey: true })).toBeNull()
   })
 
+  it('matches ⌘1 to ⌘9 by the physical digit key on layouts whose number row types punctuation (#2552)', () => {
+    // AZERTY: the number row reports & é " ' ( - è _ ç without Shift.
+    const azerty = ['&', 'é', '"', "'", '(', '-', 'è', '_', 'ç']
+    azerty.forEach((key, index) => {
+      const n = index + 1
+      const event = { key, code: `Digit${n}`, metaKey: true, ctrlKey: false, shiftKey: false, altKey: false }
+      // AZERTY's Digit6 types `-`, and ⌘- keeps meaning Smaller there.
+      expect(shortcutFor(event)?.action).toBe(n === 6 ? 'zoom-out' : `conversation-${n}`)
+    })
+    // The chord still refuses Shift, and a letter key never falls back to a digit.
+    expect(shortcutFor({ key: '1', code: 'Digit1', metaKey: true, ctrlKey: false, shiftKey: true, altKey: false })).toBeNull()
+    expect(shortcutFor({ key: 'q', code: 'KeyA', metaKey: true, ctrlKey: false, shiftKey: false, altKey: false })).toBeNull()
+  })
+
   it('claims no chord a second row already holds', () => {
     const seen = new Map<string, string>()
     for (const one of SHORTCUTS) {

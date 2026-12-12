@@ -11,6 +11,8 @@
  */
 import { createContext, useContext } from 'react'
 import type { AgentItem } from '@harnessdesk/protocol'
+import { findTodos, planOf } from './todos'
+import { readToolResult } from './tool-result'
 
 /** The event ⌘F raises; the conversation the keyboard is in answers it. */
 export const FIND_EVENT = 'harnessdesk:find'
@@ -73,7 +75,29 @@ export const itemSearchText = (item: AgentItem): string => {
     }
   }
   walk(item, 0)
+  if (item.type === 'toolCall') parts.push(...toolCallDrawnText(item.args, item.result ?? []))
   return parts.join('\n')
+}
+
+/**
+ * What an opened tool row draws as structure rather than values (#2551): its
+ * arguments' names and nested JSON, and a structured result's JSON, keys and
+ * all. Inside a tool's own payload no key is bookkeeping — `id` or `status`
+ * there is whatever the tool said, and the row prints it.
+ */
+const toolCallDrawnText = (args: unknown, result: readonly { readonly type: string; readonly value?: unknown }[]): string[] => {
+  const drawn: string[] = []
+  if (typeof args === 'object' && args !== null && !Array.isArray(args) && planOf(args) === null) {
+    for (const [key, value] of Object.entries(args)) {
+      drawn.push(key)
+      drawn.push(typeof value === 'string' ? value : JSON.stringify(value, null, 1) ?? '')
+    }
+  }
+  for (const part of result) {
+    if (part.type !== 'json' || typeof part.value !== 'object' || part.value === null) continue
+    if (readToolResult(part.value).kind === 'json' && !findTodos(part.value)) drawn.push(JSON.stringify(part.value, null, 2))
+  }
+  return drawn
 }
 
 export const textMatches = (text: string, query: string): boolean =>
@@ -113,12 +137,45 @@ export const findRanges = (root: Element, query: string): Range[] => {
         source = end
       }
     }
+    const visible = visibleCopyOf(node)
     for (let at = lower.indexOf(needle); at !== -1; at = lower.indexOf(needle, at + needle.length)) {
       const range = document.createRange()
-      range.setStart(node, offsets[at]?.start ?? at)
-      range.setEnd(node, offsets[at + needle.length - 1]?.end ?? at + needle.length)
+      const start = offsets[at]?.start ?? at, end = offsets[at + needle.length - 1]?.end ?? at + needle.length
+      if (visible) {
+        range.setStart(...visible(start, false))
+        range.setEnd(...visible(end, true))
+      } else {
+        range.setStart(node, start)
+        range.setEnd(node, end)
+      }
       ranges.push(range)
     }
   }
   return ranges
+}
+
+/**
+ * A middle-truncated path is read from its whole `.sr-only` copy, but drawn
+ * as an `aria-hidden` head and tail (`MiddleTruncate`). A match found in the
+ * copy is painted on those visible parts, which together spell the same
+ * string, or the highlight lands in a clipped span nobody sees (#2551).
+ * Answers a mapper from an offset in the copy to a point in the drawn parts.
+ */
+const visibleCopyOf = (node: Node): ((offset: number, end: boolean) => [Node, number]) | null => {
+  const copy = node.parentElement
+  const truncate = copy?.parentElement
+  if (!copy || !truncate?.matches('[data-slot="middle-truncate"]') || !copy.classList.contains('sr-only')) return null
+  const drawn = [...truncate.querySelectorAll(':scope > [data-part="head"], :scope > [data-part="tail"]')]
+    .map(part => part.firstChild).filter((text): text is Text => text?.nodeType === Node.TEXT_NODE)
+  if (drawn.reduce((length, text) => length + text.length, 0) !== (node.nodeValue ?? '').length) return null
+  return (offset, end) => {
+    let left = offset
+    for (const [index, text] of drawn.entries()) {
+      // An end exactly at a part's edge stays in that part; a start there begins the next one.
+      if (left < text.length || (left === text.length && (end || index === drawn.length - 1))) return [text, left]
+      left -= text.length
+    }
+    const last = drawn.at(-1)!
+    return [last, last.length]
+  }
 }

@@ -1491,6 +1491,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
       return size
     }),
   }),
+  'session/deskWorked': shape({}),
   'session/index': shape({
     runtimes: optional(arrayOf(isString)),
     cursor: optional(isString),
