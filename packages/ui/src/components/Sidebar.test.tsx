@@ -291,13 +291,23 @@ describe('Sidebar readiness with active runtime (#382)', () => {
     const filter = container.querySelector<HTMLInputElement>('input[aria-label="Filter this list"]')!
     const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
     act(() => {
-      setValue?.call(filter, 'needle')
+      setValue?.call(filter, 'open conv')
       filter.dispatchEvent(new Event('input', { bubbles: true }))
     })
     await act(async () => new Promise((resolve) => window.setTimeout(resolve, 240)))
 
     expect(container.textContent).toContain('Visible open conversation')
-    expect(container.textContent).not.toContain('No conversations match “needle”.')
+    expect(container.textContent).not.toContain('No conversations match “open conv”.')
+
+    // An open conversation is held to the same title match the search is: a query its name does not contain hides it,
+    // and the list says nothing matched (blind test, 2026-12-12).
+    act(() => {
+      setValue?.call(filter, 'needle')
+      filter.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => new Promise((resolve) => window.setTimeout(resolve, 240)))
+    expect(container.textContent).not.toContain('Visible open conversation')
+    expect(container.textContent).toContain('No conversations match “needle”.')
   })
 
   it('disables direct session start when the active runtime is not ready but keeps the menu reachable', () => {

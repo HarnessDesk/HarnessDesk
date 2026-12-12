@@ -1012,7 +1012,7 @@ export interface ProjectList {
   readonly gone: readonly string[]
 }
 
-export const useProjectList = ({ searching = false }: { searching?: boolean } = {}): ProjectList => {
+export const useProjectList = ({ searching = false, query = '' }: { searching?: boolean; query?: string } = {}): ProjectList => {
   const snapshot = useSnapshot()
   /* Open conversations the history does not list, as rows. Recomputed
      whenever a session changes — cheap, a handful of entries — but the
@@ -1020,10 +1020,15 @@ export const useProjectList = ({ searching = false }: { searching?: boolean } = 
      streaming into one of them does not regroup a thousand rows. */
   const liveRows = useMemo(() => {
     const listed = new Set(snapshot.history.map((summary) => String(sessionKey(summary.runtime, summary.id))))
+    // While searching, the history holds only what matched, and an open conversation is held to the same title match
+    // by the name its row shows: without it, every open conversation stayed listed under any query, even one nothing
+    // could match (blind test, 2026-12-12).
+    const needle = searching ? query.trim().toLocaleLowerCase() : ''
     return [...snapshot.sessions.entries()]
       .filter(([key, session]) => !snapshot.previewSessions.has(key) && !session.archived && !listed.has(String(key)))
       .map(([, session]) => rowOf(session))
-  }, [snapshot.history, snapshot.sessions, snapshot.previewSessions])
+      .filter(row => !needle || (row.title?.trim() || row.preview?.trim() || '').toLocaleLowerCase().includes(needle))
+  }, [snapshot.history, snapshot.sessions, snapshot.previewSessions, searching, query])
   /* The facts a live row is drawn from, as one string. The first ask is one
      of them: a conversation opened empty is "Untitled session" until the
      person types, and the row has to learn its name then — a key without
@@ -1568,7 +1573,7 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
   }, [filterKey])
   const historyByKey = useMemo(() => new Map(snapshot.history.map(one => [String(sessionKey(one.runtime, one.id)), one])), [snapshot.history])
   const [expandedProjects, setExpandedProjects] = useState<ReadonlySet<string>>(() => new Set())
-  const { groups, noFolder, chatFolders, hiddenPinned, gone } = useProjectList({ searching })
+  const { groups, noFolder, chatFolders, hiddenPinned, gone } = useProjectList({ searching, query: filter })
   const noFolderGroup = useMemo<ProjectGroup>(() => ({ root: 'no-folder', name: 'Chats', sessions: noFolder, folders: chatFolders, updatedAt: 0 }), [noFolder, chatFolders])
   const [noFolderOpen, setNoFolderOpen] = useState(false)
   const collapsed = useMemo(
