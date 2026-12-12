@@ -1702,8 +1702,10 @@ nothing is under way; opening it before then brings the window back with the
 work still running. A turn waiting on an approval counts as under way, so it
 keeps the app in the menu bar until someone answers or chooses Quit Now.
 Installing an update, a shutdown or logout, and SIGTERM or SIGINT stop the
-agents as Quit always did. With the switch off, or nothing under way, Quit is
-unchanged.
+agents as Quit always did. With it on, a quit that will finish in the menu bar
+does not ask the Quit / Cancel question, because it stops nothing; Quit Now
+does not ask either. With the switch off, or nothing under way, Quit is
+unchanged, and a quit over a working conversation asks first.
 
 Settings › General shows **Chats folder** with the host's current path, shortened
 in the middle when needed. **Change…** uses the existing folder picker and

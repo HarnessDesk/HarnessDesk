@@ -7975,3 +7975,11 @@ belongs with hot upgrade and tombstones. Rejected for now: keeping the Mac
 awake while agents finish (that should be its own visible choice), and
 counting a turn that waits on an approval as finished (the person answers it
 by opening the app again, or ends it with Quit Now).
+
+It sits beside "A turn the quit cut is recorded as cut, and Quit asks first",
+which landed after this was written: that entry's question is for a quit that
+stops running work, so a quit this switch will finish in the menu bar skips it
+(`finishesInBackground` in `quit-confirm.mjs` reads the same `quitPlan`), Quit
+Now and a shutdown or logout skip it as forced quits, and reopening the window
+re-arms it. With the switch off, the question and the recorded cut work as that
+entry says.
