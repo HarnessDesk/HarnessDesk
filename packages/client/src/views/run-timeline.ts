@@ -116,6 +116,8 @@ export interface RunTimelineInput {
   attempts?: ReadonlyMap<number, readonly FlowCheckAttempt[]>
   /** Cards whose readable evidence may omit earlier check results. */
   incompleteAttempts?: ReadonlySet<number>
+  /** This is its Team's latest Run, and the Team is ready to wrap up: the person's last step, which an end that says nothing waits would hide. */
+  wrapWaits?: boolean
 }
 const row = (id: string, kind: RunTimelineRow['kind'], title: string, rest: Partial<RunTimelineRow> = {}): RunTimelineRow => ({
   id, kind, title, detail: null, round: null, card: null, seat: null, status: null,
@@ -353,7 +355,7 @@ export function runTimeline(input: RunTimelineInput): { header: RunHeader; rows:
   if (execution.state !== 'running') {
     const end = execution.end
     const publicationReason = findingRun?.reason?.trim() || (publication ? `${publication.label} still needs your attention.` : null)
-    const detail = end?.kind === 'complete' ? publication?.needsYou ? publicationReason : 'Nothing waits.'
+    const detail = end?.kind === 'complete' ? publication?.needsYou ? publicationReason : input.wrapWaits ? 'Every step finished. Wrap up the Team when you are ready.' : 'Nothing waits.'
       : end?.kind === 'budget' ? `${execution.reason ?? ''}${execution.reason ? '\n' : ''}${end.used} round${end.used === 1 ? '' : 's'} ${end.which === 'rounds' ? 'used' : 'without progress'}.`
         : execution.reason ?? (end?.kind === 'unrouted' ? `Card #${end.card} answered ${wordOf(end.outcome)}; no rule follows it.` : publication?.needsYou ? findingRun?.reason ?? null : null)
     rows.push(row('end', 'end', endTitle(execution, publication?.needsYou === true), { detail, publication, attention: needsYou, since: endedAt }))

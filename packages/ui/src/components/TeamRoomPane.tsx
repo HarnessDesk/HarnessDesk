@@ -802,8 +802,9 @@ export const TeamRoomPane = ({
     publicationOn: goal?.goal.findingPublication !== false,
     report: report?.goal === room ? report : null,
   }), [heldClient, room, intents, entries, seats, members, displayMembers, snapshot.runtimes, snapshot.sessions, snapshot.inbox, snapshot.approvals, snapshot.queues, snapshot.seatCarryOn, flowExecution, report, snapshot.findingRuns, goal?.goal.findingPublication])
-  const overviewTimeline = useMemo(() => flowExecution ? runTimelineOf(heldClient, flowExecution, { sessions: snapshot.sessions, evidence: snapshot.boardEvidence.get(room), waitingSeats }) : null,
-  [heldClient, flowExecution, snapshot.sessions, snapshot.boardEvidence, room, waitingSeats])
+  const wrapWaits = goal?.activity === 'ready-to-wrap'
+  const overviewTimeline = useMemo(() => flowExecution ? runTimelineOf(heldClient, flowExecution, { sessions: snapshot.sessions, evidence: snapshot.boardEvidence.get(room), waitingSeats, wrapWaits }) : null,
+  [heldClient, flowExecution, snapshot.sessions, snapshot.boardEvidence, room, waitingSeats, wrapWaits])
   const comparisonTimeline = useMemo(() => flowExecution ? runTimelineOf(heldClient, flowExecution, {
     sessions: snapshot.sessions, evidence: snapshot.boardEvidence.get(room), waitingSeats,
   }) : null, [heldClient, flowExecution, snapshot.sessions, snapshot.boardEvidence, waitingSeats, room])
@@ -1125,6 +1126,7 @@ export const TeamRoomPane = ({
     findingRun: snapshot.findingRuns.get(detailsRun.id), publicationOn: goal?.goal.findingPublication !== false,
     origin: runOrigin(detailsRun, goal?.goal.origin.kind),
     attempts: checkAttempts.attempts, incompleteAttempts: checkAttempts.incomplete,
+    wrapWaits: wrapWaits && detailsRun.id === flowExecution?.id,
   } : null
   const runChooser = runs.length > 1 ? <NativeSelect controlSize="compact" aria-label="Run in Details"
     value={detailsRun?.id} onChange={event => setChosenRun(event.target.value)}>
