@@ -149,7 +149,7 @@ it('ranks actual starts, breaks ties by the fresh order, and searches names and 
 it('restores the separate publication handoff after changing the review outcome option', () => {
   const automatic = withReviewHandoff(EDIT_TEAM_START_POLICY, 'merge')
   const waiting = withReviewHandoff(automatic, 'wait')
-  expect(waiting.roles.find(role => role.id === 'fixer')).toMatchObject({ grant: 'edit' })
+  expect(waiting.roles.find(role => role.id === 'writer')).toMatchObject({ grant: 'edit' })
   expect(waiting.roles.find(role => role.id === 'referee')).toEqual(EDIT_TEAM_START_POLICY.roles.find(role => role.id === 'referee'))
   expect(waiting.roles.find(role => role.id === 'referee')).toMatchObject({ kind: 'person', review: true })
   expect(waiting.rules.find(rule => rule.then.role === 'referee')?.then).toMatchObject({

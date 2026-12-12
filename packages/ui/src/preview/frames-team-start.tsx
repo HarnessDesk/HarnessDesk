@@ -75,11 +75,11 @@ export const teamStartStore = (): AppStore => {
         : TEAM_START_POLICIES[id as keyof typeof TEAM_START_POLICIES] ?? TEAM_START_POLICIES['fix-and-review']
       const seats: FlowPreview['seats'] = policy.roles.flatMap(role => role.kind !== 'agent' ? [] : Array.from({ length: role.count ?? Math.max(role.uses.length, role.seats.length, 1) }, (_, index) => {
         const agent = role.uses[index] ?? role.uses[0] ?? 'implementer'
-        if (id === 'fix-and-review' && (role.id === 'fixer' || role.id === 'reviewer')) {
-          const runtimeName = role.id === 'fixer' ? 'Claude' : 'Windsurf'
-          const runtime = role.id === 'fixer' ? 'claude-code' : 'windsurf'
-          const reason = role.id === 'fixer' ? { kind: 'notInstalled' as const, added: false } : { kind: 'signedOut' as const }
-          const fix = role.id === 'fixer' ? { kind: 'add' as const, runtime } : { kind: 'signIn' as const, runtime }
+        if (id === 'fix-and-review' && (role.id === 'writer' || role.id === 'reviewer')) {
+          const runtimeName = role.id === 'writer' ? 'Claude' : 'Windsurf'
+          const runtime = role.id === 'writer' ? 'claude-code' : 'windsurf'
+          const reason = role.id === 'writer' ? { kind: 'notInstalled' as const, added: false } : { kind: 'signedOut' as const }
+          const fix = role.id === 'writer' ? { kind: 'add' as const, runtime } : { kind: 'signIn' as const, runtime }
           return { role: role.id, index, agent, isolate: role.isolate, reviews: role.grant === 'read', plan: {
             id: agent, from: 'prefer' as const, winner: null, blocked: null, ceiling: null,
             candidates: [{ seat: { runtime }, label: runtimeName, runtimeName, state: 'passed' as const, reason, fix }],

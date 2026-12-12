@@ -54,7 +54,7 @@ test('every shipped Flow parses as current and previews with the shipped Agents 
     }
     if (file === 'fix-and-review.yml') {
       assert.equal(preview.seats.filter(seat => seat.role === 'reviewer').length, 1)
-      assert.ok(parsed.document?.flow.rules.some(rule => rule.on === 'reviewer' && rule.then.role === 'fixer'))
+      assert.ok(parsed.document?.flow.rules.some(rule => rule.on === 'reviewer' && rule.then.role === 'writer'))
       assert.ok(parsed.document?.flow.roles.some(role => role.kind === 'person'))
     }
   }
@@ -68,14 +68,14 @@ test('Write and review grants editing and reviews commits before the person appr
   const flow = parsed.document.flow
   assert.equal(flow.name, 'Write and review')
   assert.deepEqual(flow.roles.map(role => [role.id, role.kind]), [
-    ['fixer', 'agent'], ['reviewer', 'agent'], ['referee', 'person'],
+    ['writer', 'agent'], ['reviewer', 'agent'], ['referee', 'person'],
   ])
   assert.equal(flow.rules.map(rule => rule.id).join(','), 'review-it,fix-again,fix-open-findings,hand-to-the-person')
   const preview = await (await projectPreviews()).preview('/repo', source, { work: 'Fix the retry budget' })
   assert.deepEqual(preview.problems, [])
   assert.ok(preview.token)
   assert.deepEqual(preview.seats.map(seat => [seat.role, seat.index, seat.agent, seat.plan.ceiling?.level]), [
-    ['fixer', 0, 'implementer', 'edit'],
+    ['writer', 0, 'implementer', 'edit'],
     ['reviewer', 0, 'code-reviewer', 'read'],
   ])
   assert.deepEqual(flow.rules.find(rule => rule.id === 'review-it')?.when, { every: ['committed'] })
@@ -115,7 +115,7 @@ test('version-2 layout positions are carried without changing the execution prev
     assert.deepEqual(parsed.problems, [])
     assert.ok(parsed.document?.format === 'agents')
     assert.deepEqual(parsed.document.flow.layout, { frontDoor: { order: 0, contexts: ['project'] }, positions: {
-      fixer: { x: position, y: position }, reviewer: { x: 300, y: 40 }, referee: { x: 560, y: 40 },
+      writer: { x: position, y: position }, reviewer: { x: 300, y: 40 }, referee: { x: 560, y: 40 },
     } })
     const preview = await previews.preview('/repo', text, { work: 'Fix the retry budget' })
     assert.deepEqual(preview.problems, [])

@@ -46,7 +46,7 @@ const candidate = (over: Partial<SeatCandidate> = {}): SeatCandidate => ({
 const compiled = (extra: Partial<CompiledFlow['document']> = {}): CompiledFlow => ({
   document: {
     format: 'agents',
-    flow: { version: 2, name: 'Fix', inputs: [], roles: [], rules: [], seed: { role: 'fixer', title: 'Go' }, messaging: 'board-only', wait: 240 },
+    flow: { version: 2, name: 'Fix', inputs: [], roles: [], rules: [], seed: { role: 'writer', title: 'Go' }, messaging: 'board-only', wait: 240 },
     ...extra,
   } as CompiledFlow['document'],
   bindings: [], problems: [],
@@ -107,7 +107,7 @@ const renderTeam = async (flow: FlowPolicy, seats: readonly FlowPreviewSeat[], r
 it('keeps usage pricing and preview warnings visible while technical Details are folded, without duplicating them when opened', async () => {
   const flow = TEAM_START_POLICIES['fix-and-review']
   const warning = 'The reviewer provider could not be confirmed independently.'
-  const preview = { ...emptyPreview(), seats: [seat('fixer', false)], problems: [{ level: 'warning' as const, at: 'roles.reviewer', text: warning }] }
+  const preview = { ...emptyPreview(), seats: [seat('writer', false)], problems: [{ level: 'warning' as const, at: 'roles.reviewer', text: warning }] }
   const theStore = store({ entries: [], source: () => '', preview: emptyPreview })
   await act(async () => root.render(<StoreProvider store={theStore}><FlowStart root="/repo" onChange={() => {}} team={{
     flow, template: flow, preview, roster: new Map(), vars: {}, onVar: () => {}, onReadingChange: () => {}, onPolicy: () => {},
@@ -138,10 +138,10 @@ it('keeps usage pricing and preview warnings visible while technical Details are
 
 it('keeps standalone Flow preview reports cost and warning notices by default', async () => {
   const warning = 'Confirm the selected provider before starting.'
-  const preview = { ...emptyPreview(), seats: [seat('fixer', false)] }
+  const preview = { ...emptyPreview(), seats: [seat('writer', false)] }
   const theStore = store({ entries: [], source: () => '', preview: emptyPreview })
   await act(async () => root.render(<StoreProvider store={theStore}><FlowPreviewReport preview={preview} flow={null}
-    warnings={[{ level: 'warning', at: 'roles.fixer', text: warning }]} roster={new Map()} /></StoreProvider>))
+    warnings={[{ level: 'warning', at: 'roles.writer', text: warning }]} roster={new Map()} /></StoreProvider>))
   expect(container.textContent).toContain('On usage-based pricing, each agent is charged for all its work in this run, not only for starting.')
   expect(container.textContent).toContain(warning)
 })
@@ -151,7 +151,7 @@ it('lists each step with its agent as a row above the drawing, and the drawing n
   const theStore = store({ entries: [], source: () => '', preview: emptyPreview,
     runtimes: [{ id: 'gamma', presentation: { name: 'Gamma' } } as never] })
   vi.mocked(theStore.modelsFor).mockResolvedValue([{ id: 'large', displayName: 'Large model', isDefault: true, hidden: false, reasoningLevels: [], supportsImages: false }])
-  const writer = { ...seat('fixer', false), agent: 'builder' }
+  const writer = { ...seat('writer', false), agent: 'builder' }
   await act(async () => root.render(<StoreProvider store={theStore}><FlowStart root="/repo" onChange={() => {}} team={{ flow: policy, template: policy,
     preview: { ...emptyPreview(), seats: [writer] }, roster: new Map([['builder', AGENT('builder', 'Builder instructions')]]), vars: {}, onVar: () => {}, onReadingChange: () => {}, onPolicy: () => {},
   }} /></StoreProvider>))
@@ -161,10 +161,10 @@ it('lists each step with its agent as a row above the drawing, and the drawing n
   expect(rows.textContent).toContain('Who does what')
   expect(rows.querySelector('[aria-label="Configure Writes"]')).not.toBeNull()
   expect(rows.compareDocumentPosition(container.querySelector('[data-slot="flow-graph"]')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-  expect(container.querySelector('[data-step="fixer"] [aria-label="Configure Writes"]')).toBeNull()
-  await vi.waitFor(() => expect(container.querySelector('[data-step="fixer"]')?.textContent).toContain('Gamma · Large model'))
+  expect(container.querySelector('[data-step="writer"] [aria-label="Configure Writes"]')).toBeNull()
+  await vi.waitFor(() => expect(container.querySelector('[data-step="writer"]')?.textContent).toContain('Gamma · Large model'))
   // The independence question's No finds a step's agent by this tag.
-  expect(container.querySelector<HTMLElement>('[aria-label="Configure Writes"]')?.dataset.flowRole).toBe('fixer')
+  expect(container.querySelector<HTMLElement>('[aria-label="Configure Writes"]')?.dataset.flowRole).toBe('writer')
   expect(container.querySelectorAll('[data-slot="flow-graph"]')).toHaveLength(1)
   expect(container.querySelector('[aria-label="Configure Writes"]')?.textContent).toContain('Gamma · Large model')
   expect(container.textContent).toContain('Builder instructions')
@@ -178,7 +178,7 @@ it.each(['bound', 'unlisted', 'changed without a binding', 'legacy'] as const)('
   const theStore = store({ entries: [], source: () => '', preview: emptyPreview })
   const saved = AGENT('builder', 'Earlier builder')
   const current = { ...saved.definition!, id: saved.id, name: 'Checked builder' }
-  const slot = { ...seat('fixer', false), agent: saved.id }
+  const slot = { ...seat('writer', false), agent: saved.id }
   const binding = { role: slot.role, index: slot.index, agent: current, origin: saved.origin, digest: 'current', seats: [], grant: 'read' as const }
   const bound = variant === 'bound' || variant === 'unlisted'
   const preview: FlowPreview = {
@@ -196,10 +196,10 @@ it.each(['bound', 'unlisted', 'changed without a binding', 'legacy'] as const)('
     vars: {}, onVar: () => {}, onReadingChange: () => {}, onPolicy: () => {},
   }} /></StoreProvider>))
   const configure = container.querySelector<HTMLButtonElement>('[aria-label="Configure Writes"]')!
-  expect(container.querySelector('[data-step="fixer"]')?.textContent).toContain(name)
-  expect(container.querySelector('[aria-label="Agents this would start"]')?.textContent).toContain(`${name} — fixer`)
+  expect(container.querySelector('[data-step="writer"]')?.textContent).toContain(name)
+  expect(container.querySelector('[aria-label="Agents this would start"]')?.textContent).toContain(`${name} — writer`)
   await act(async () => configure.click())
-  const selected = document.querySelector<HTMLSelectElement>('[aria-label="Instructions for fixer 1"]')!.selectedOptions[0]!
+  const selected = document.querySelector<HTMLSelectElement>('[aria-label="Instructions for writer 1"]')!.selectedOptions[0]!
   expect(selected.textContent).toBe(name)
   expect(selected.value).toBe(saved.id)
 })
@@ -212,7 +212,7 @@ it('edits the exact role policy from its local configuration and preserves autom
   vi.mocked(theStore.modelsFor).mockResolvedValue([{ id: 'large', displayName: 'Large model', isDefault: true, hidden: false, reasoningLevels: [{ id: 'high', label: 'High' }], supportsImages: false }])
   const onPolicy = vi.fn((policy: FlowPolicy) => { current = policy; paint() })
   const paint = () => root.render(<StoreProvider store={theStore}><FlowStart root="/repo" onChange={() => {}} team={{ flow: current, template,
-    preview: { ...emptyPreview(), seats: [{ ...seat('fixer', false), agent: 'builder' }] }, roster: new Map([['builder', AGENT('builder', 'Builder')], ['tester', AGENT('tester', 'Test writer')]]), vars: {}, onVar: () => {}, onReadingChange: () => {}, onPolicy,
+    preview: { ...emptyPreview(), seats: [{ ...seat('writer', false), agent: 'builder' }] }, roster: new Map([['builder', AGENT('builder', 'Builder')], ['tester', AGENT('tester', 'Test writer')]]), vars: {}, onVar: () => {}, onReadingChange: () => {}, onPolicy,
   }} /></StoreProvider>)
   await act(async () => paint())
   const configure = container.querySelector<HTMLButtonElement>('[aria-label="Configure Writes"]')!
@@ -223,17 +223,17 @@ it('edits the exact role policy from its local configuration and preserves autom
     await act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(one => one.textContent === words)!.click())
   }
   await pick('Model', 'Large model')
-  expect(current.roles.find(role => role.id === 'fixer')).toMatchObject({ seats: [{ runtime: 'gamma', model: 'large' }] })
+  expect(current.roles.find(role => role.id === 'writer')).toMatchObject({ seats: [{ runtime: 'gamma', model: 'large' }] })
   await pick('Effort', 'High')
-  expect(current.roles.find(role => role.id === 'fixer')).toMatchObject({ seats: [{ runtime: 'gamma', model: 'large', effort: 'high' }] })
-  const instructions = document.querySelector<HTMLSelectElement>('[aria-label="Instructions for fixer 1"]')!
+  expect(current.roles.find(role => role.id === 'writer')).toMatchObject({ seats: [{ runtime: 'gamma', model: 'large', effort: 'high' }] })
+  const instructions = document.querySelector<HTMLSelectElement>('[aria-label="Instructions for writer 1"]')!
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(instructions, 'tester')
     instructions.dispatchEvent(new Event('change', { bubbles: true }))
   })
-  expect(current.roles.find(role => role.id === 'fixer')).toMatchObject({ uses: ['tester'], seats: [{ runtime: 'gamma', model: 'large', effort: 'high' }] })
+  expect(current.roles.find(role => role.id === 'writer')).toMatchObject({ uses: ['tester'], seats: [{ runtime: 'gamma', model: 'large', effort: 'high' }] })
   await pick('Runtime', 'Delta')
-  expect(current.roles.find(role => role.id === 'fixer')).toMatchObject({ uses: ['tester'], seats: [{ runtime: 'delta' }] })
+  expect(current.roles.find(role => role.id === 'writer')).toMatchObject({ uses: ['tester'], seats: [{ runtime: 'delta' }] })
 })
 
 it('names the model the agent’s own configuration starts a Seat with, not the catalogue default (#2323)', async () => {
@@ -247,7 +247,7 @@ it('names the model the agent’s own configuration starts a Seat with, not the 
   const note = 'Your configuration names sol-2.'
   Object.assign(theStore, { startModelFor: vi.fn().mockResolvedValue({ model: 'sol-2', note }) })
   await act(async () => root.render(<StoreProvider store={theStore}><FlowStart root="/repo" onChange={() => {}} team={{ flow: policy, template: policy,
-    preview: { ...emptyPreview(), seats: [seat('fixer', false)] }, roster: new Map(), vars: {}, onVar: () => {}, onReadingChange: () => {}, onPolicy: () => {},
+    preview: { ...emptyPreview(), seats: [seat('writer', false)] }, roster: new Map(), vars: {}, onVar: () => {}, onReadingChange: () => {}, onPolicy: () => {},
   }} /></StoreProvider>))
   expect(theStore.startModelFor).toHaveBeenCalledWith('gamma', '/repo')
   expect(container.querySelector('[aria-label="Configure Writes"]')?.textContent).toContain('Gamma · Sol 2')
@@ -258,7 +258,7 @@ it('names the model the agent’s own configuration starts a Seat with, not the 
 
 it('shows pinned model and effort from the automatic winner without making the role explicit', async () => {
   const policy = TEAM_START_POLICIES['fix-and-review']
-  const writer = seat('fixer', false)
+  const writer = seat('writer', false)
   const pinned = { runtime: 'gamma', model: 'pinned', effort: 'high' }
   const onPolicy = vi.fn()
   const theStore = store({ entries: [], source: () => '', preview: emptyPreview,
@@ -276,19 +276,19 @@ it('shows pinned model and effort from the automatic winner without making the r
   expect(document.querySelector('[aria-label="Model for Writes"]')?.textContent).toBe('Pinned model')
   expect(document.querySelector('[aria-label="Effort for Writes"]')?.textContent).toBe('High')
   expect(onPolicy).not.toHaveBeenCalled()
-  expect(policy.roles.find(role => role.id === 'fixer')).toMatchObject({ seats: [] })
+  expect(policy.roles.find(role => role.id === 'writer')).toMatchObject({ seats: [] })
 })
 
 it('keeps a saved effort available to clear after a model stops offering effort levels', async () => {
   const base = TEAM_START_POLICIES['fix-and-review']
-  const policy: FlowPolicy = { ...base, roles: base.roles.map(role => role.id === 'fixer' && role.kind === 'agent'
+  const policy: FlowPolicy = { ...base, roles: base.roles.map(role => role.id === 'writer' && role.kind === 'agent'
     ? { ...role, seats: [{ runtime: 'gamma', model: 'plain', effort: 'retired' }] } : role) }
   const onPolicy = vi.fn()
   const theStore = store({ entries: [], source: () => '', preview: emptyPreview,
     runtimes: [{ id: 'gamma', presentation: { name: 'Gamma' } } as never] })
   vi.mocked(theStore.modelsFor).mockResolvedValue([{ id: 'plain', displayName: 'Plain model', isDefault: true, hidden: false, reasoningLevels: [], supportsImages: false }])
   await act(async () => root.render(<StoreProvider store={theStore}><FlowStart root="/repo" onChange={() => {}} team={{ flow: policy, template: policy,
-    preview: { ...emptyPreview(), seats: [seat('fixer', false)] }, roster: new Map(), vars: {}, onVar: () => {}, onReadingChange: () => {}, onPolicy,
+    preview: { ...emptyPreview(), seats: [seat('writer', false)] }, roster: new Map(), vars: {}, onVar: () => {}, onReadingChange: () => {}, onPolicy,
   }} /></StoreProvider>))
   await openConfiguration('Writes')
   const effort = document.querySelector<HTMLButtonElement>('[aria-label="Effort for Writes"]')
@@ -296,7 +296,7 @@ it('keeps a saved effort available to clear after a model stops offering effort 
   expect(effort?.textContent).toBe('retired')
   await act(async () => effort!.click())
   await act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(one => one.textContent === 'Default effort')!.click())
-  expect(onPolicy.mock.lastCall?.[0].roles.find((role: FlowPolicy['roles'][number]) => role.id === 'fixer')).toMatchObject({ seats: [{ runtime: 'gamma', model: 'plain', effort: undefined }] })
+  expect(onPolicy.mock.lastCall?.[0].roles.find((role: FlowPolicy['roles'][number]) => role.id === 'writer')).toMatchObject({ seats: [{ runtime: 'gamma', model: 'plain', effort: undefined }] })
 })
 
 
@@ -313,7 +313,7 @@ it('gives the selected agent name a tooltip in the seat controls', async () => {
 
 it('shows what Automatic resolves to, or that no agent can run', async () => {
   const resolved: FlowPreviewSeat = {
-    role: 'fixer', index: 0, agent: 'builder', isolate: false, reviews: false,
+    role: 'writer', index: 0, agent: 'builder', isolate: false, reviews: false,
     plan: { id: 'builder', from: 'prefer', winner: 0, blocked: null, ceiling: { level: 'edit', hold: 'held' }, candidates: [
       candidate({ seat: { runtime: 'codex' }, label: 'Codex', runtimeName: 'Codex', state: 'taken', reason: null, fix: null }),
     ] } as SeatPlan,
@@ -505,7 +505,7 @@ const select = async (value: string): Promise<void> => {
 
 it('previews the recorded source and inputs without reading the current catalogue file', async () => {
   const theStore = store({ entries: [], source: () => { throw new Error('must not read'); }, preview: () => ({ ...emptyPreview(), compiled: compiled({ flow: {
-    version: 2, name: 'Fix', inputs: [{ id: 'brief', label: 'Brief' }, { id: 'task', label: 'Task' }], roles: [], rules: [], seed: { role: 'fixer', title: 'Go' }, messaging: 'board-only', wait: 240,
+    version: 2, name: 'Fix', inputs: [{ id: 'brief', label: 'Brief' }, { id: 'task', label: 'Task' }], roles: [], rules: [], seed: { role: 'writer', title: 'Go' }, messaging: 'board-only', wait: 240,
   } }) }) })
   const initial = { source: 'frozen source', vars: { task: 'Retry', brief: 'Two\nparagraphs' }, seats: {}, attended: true }
   const change = vi.fn()
@@ -519,9 +519,9 @@ it('previews the recorded source and inputs without reading the current catalogu
 // #2316: an unreadable provider is never independent on its own, so the dry run asks once,
 // and the answer goes with the next dry run (and its token), never with the start request.
 it('asks once whether to treat a reviewer as independent, and the answer goes with the dry run', async () => {
-  const question = 'Does the agent on the reviewer step run a model from a different company than the agent on the fixer step? The reviewer step catches what the fixer step missed, and a model from the same company tends to miss the same things. The agent on the fixer step can run another company’s model, so which one can’t be read here. If you know they differ, say so; if not, choose a different agent for the reviewer step. The Team starts once you answer.'
+  const question = 'Does the agent on the reviewer step run a model from a different company than the agent on the writer step? The reviewer step catches what the writer step missed, and a model from the same company tends to miss the same things. The agent on the writer step can run another company’s model, so which one can’t be read here. If you know they differ, say so; if not, choose a different agent for the reviewer step. The Team starts once you answer.'
   const theStore = store({ entries: [], source: () => '', preview: (_source, options) => options?.independent?.includes('reviewer')
-    ? { ...emptyPreview(), problems: [{ level: 'warning', at: 'roles.reviewer', text: 'You said the agent on the reviewer step runs a model from a different company than the agent on the fixer step. They count as independent on your word, because which company runs each model can’t be told here.' }] }
+    ? { ...emptyPreview(), problems: [{ level: 'warning', at: 'roles.reviewer', text: 'You said the agent on the reviewer step runs a model from a different company than the agent on the writer step. They count as independent on your word, because which company runs each model can’t be told here.' }] }
     : { ...emptyPreview(), token: null, problems: [{ level: 'error', at: 'roles.reviewer', text: question, confirm: { kind: 'independent', role: 'reviewer' } }] } })
   const initial = { source: 'saved', vars: {}, seats: {}, attended: true }
   const change = vi.fn()
@@ -536,7 +536,7 @@ it('asks once whether to treat a reviewer as independent, and the answer goes wi
   await act(async () => answer.click())
   expect(theStore.previewFlow).toHaveBeenLastCalledWith('/repo', 'saved', {}, { seats: {}, attended: true, independent: ['reviewer'] })
   expect(container.textContent).not.toContain(question)
-  expect(container.textContent).toContain('You said the agent on the reviewer step runs a model from a different company than the agent on the fixer step')
+  expect(container.textContent).toContain('You said the agent on the reviewer step runs a model from a different company than the agent on the writer step')
   expect(change).toHaveBeenLastCalledWith({ source: 'saved', vars: {}, token: 't', seats: {}, attended: true })
 })
 
@@ -605,7 +605,7 @@ it('edits and resets one Seat slot while preserving every other Seat and role', 
 
 it('every candidate and effective ceiling remains visible', async () => {
   const seatHeld: FlowPreviewSeat = {
-    role: 'fixer', index: 0, agent: 'builder', isolate: true, reviews: false,
+    role: 'writer', index: 0, agent: 'builder', isolate: true, reviews: false,
     plan: {
       id: 'builder', from: 'prefer', winner: 2, blocked: null, ceiling: { level: 'edit', hold: 'held' },
       candidates: [
@@ -631,7 +631,7 @@ it('every candidate and effective ceiling remains visible', async () => {
   await select('fix')
   await act(async () => {})
 
-  expect(container.textContent).toContain('Builder — fixer, isolated')
+  expect(container.textContent).toContain('Builder — writer, isolated')
   expect(container.textContent).toContain('Reviewer — reviewer')
   expect(container.textContent).toContain('Cursor')
   expect(container.textContent).toContain('Codex')
@@ -672,7 +672,7 @@ it('renders provider warnings, held-ceiling refusals, and additional provider re
       ],
     } as SeatPlan,
   }
-  const warning = 'You said the agent on the reviewer step runs a model from a different company than the agent on the fixer step. They count as independent on your word, because which company runs each model can’t be told here.'
+  const warning = 'You said the agent on the reviewer step runs a model from a different company than the agent on the writer step. They count as independent on your word, because which company runs each model can’t be told here.'
   const preview: FlowPreview = { ...emptyPreview(), seats: [reviewer], problems: [{ level: 'warning', at: 'roles.reviewer', text: warning }] }
   const theStore = store({
     entries: [ENTRY('fix')], agents: [AGENT('reviewer', 'Reviewer')],
@@ -736,33 +736,33 @@ it('a seat with mixed predecessor routes says its worktree is conditional', asyn
 
 // #1582: what a seat's Agent declares beyond its brief sits under that seat, beside the counts of what would load — never only in the problems list above.
 it('a seat the dry run attached nothing to shows nothing new under it', async () => {
-  await renderTeam(TEAM_START_POLICIES['fix-and-review'], [seat('fixer', false)])
+  await renderTeam(TEAM_START_POLICIES['fix-and-review'], [seat('writer', false)])
   expect(container.textContent).not.toContain('Skills:')
 })
 
 it('an Agent that declares nothing says its runtime defaults on the one line', async () => {
   await renderTeam(TEAM_START_POLICIES['fix-and-review'], [
-    { ...seat('fixer', false), attachments: attachments({ skillsMode: 'runtime-defaults', mcpMode: 'runtime-defaults', declarations: [] }) },
+    { ...seat('writer', false), attachments: attachments({ skillsMode: 'runtime-defaults', mcpMode: 'runtime-defaults', declarations: [] }) },
   ])
   expect(seatLines()[0]!.textContent).toContain('Skills: agent defaults · Servers: agent defaults')
 })
 
 it('names that all load are counted, and the line says no name will fail', async () => {
-  await renderTeam(TEAM_START_POLICIES['fix-and-review'], [{ ...seat('fixer', false), attachments: attachments() }])
+  await renderTeam(TEAM_START_POLICIES['fix-and-review'], [{ ...seat('writer', false), attachments: attachments() }])
   expect(seatLines()[0]!.textContent).toContain('Skills: 2 will load · Servers: 1 will load')
   expect(container.textContent).not.toContain('won’t load')
 })
 
 it('a name that would not load joins the counts on the same line', async () => {
   const wont = ATTACHMENT('frontend-design', 'Review this content before loading it.')
-  await renderTeam(TEAM_START_POLICIES['fix-and-review'], [{ ...seat('fixer', false), attachments: attachments({
+  await renderTeam(TEAM_START_POLICIES['fix-and-review'], [{ ...seat('writer', false), attachments: attachments({
     declarations: [ATTACHMENT('checkout-retries', null), wont, ATTACHMENT('browser', null, 'mcp')],
   }) }])
   expect(seatLines()[0]!.textContent).toContain('Skills: 1 will load · 1 won’t load · Servers: 1 will load')
 })
 
 it('a notes declaration is neither skill nor server and stays out of the line', async () => {
-  await renderTeam(TEAM_START_POLICIES['fix-and-review'], [{ ...seat('fixer', false), attachments: attachments({
+  await renderTeam(TEAM_START_POLICIES['fix-and-review'], [{ ...seat('writer', false), attachments: attachments({
     skillsMode: 'allowlist', mcpMode: 'runtime-defaults',
     declarations: [ATTACHMENT('checkout-retries', null), ATTACHMENT('desk-reminders', 'This attachment exceeds the Seat ceiling.', 'notes'), ATTACHMENT('scratch', null, 'notes')],
   }) }])
@@ -773,7 +773,7 @@ it('a notes declaration is neither skill nor server and stays out of the line', 
 
 it('the line wears a check when every name loads and an alert when one will not', async () => {
   await renderTeam(TEAM_START_POLICIES['fix-and-review'], [
-    { ...seat('fixer', false), attachments: attachments() },
+    { ...seat('writer', false), attachments: attachments() },
     { ...seat('reviewer', true), attachments: attachments({ declarations: [ATTACHMENT('review-checklist', null), ATTACHMENT('frontend-design', 'Review this content before loading it.')] }) },
   ])
   const lines = seatLines()
@@ -783,7 +783,7 @@ it('the line wears a check when every name loads and an alert when one will not'
 })
 
 it('only the names that would not load are listed, verbatim under the seat line', async () => {
-  await renderTeam(TEAM_START_POLICIES['fix-and-review'], [{ ...seat('fixer', false), attachments: attachments({
+  await renderTeam(TEAM_START_POLICIES['fix-and-review'], [{ ...seat('writer', false), attachments: attachments({
     declarations: [ATTACHMENT('checkout-retries', null), ATTACHMENT('frontend-design', 'Review this content before loading it.'), ATTACHMENT('browser', null, 'mcp')],
   }) }])
   // A name that loads is only counted, never written.
@@ -796,7 +796,7 @@ it('only the names that would not load are listed, verbatim under the seat line'
 
 it('a refused seat says the host’s refusal in warning ink under its counts', async () => {
   const refusal = 'This agent cannot be stopped from loading unapproved repository content on its own for this Seat.'
-  await renderTeam(TEAM_START_POLICIES['fix-and-review'], [{ ...seat('fixer', false), attachments: attachments({
+  await renderTeam(TEAM_START_POLICIES['fix-and-review'], [{ ...seat('writer', false), attachments: attachments({
     refusal, declarations: [ATTACHMENT('checkout-retries', null)],
   }) }])
   const line = seatLines()[0]!
@@ -805,13 +805,13 @@ it('a refused seat says the host’s refusal in warning ink under its counts', a
 })
 
 it('the same preview stays startable with its choice, whatever a seat’s attachments say', async () => {
-  const broken = { ...seat('fixer', false), attachments: attachments({
+  const broken = { ...seat('writer', false), attachments: attachments({
     mcpMode: 'runtime-defaults',
     refusal: 'This agent cannot be stopped from loading unapproved repository content on its own for this Seat.',
     declarations: [ATTACHMENT('frontend-design', 'Review this content before loading it.')],
   }) }
   const theStore = store({
-    entries: [ENTRY('fix')], agents: [AGENT('fixer', 'Fixer')], source: () => 'version: 2\n',
+    entries: [ENTRY('fix')], agents: [AGENT('writer', 'Writer')], source: () => 'version: 2\n',
     preview: () => ({ ...emptyPreview(), seats: [broken] }),
   })
   const change = vi.fn()
@@ -923,8 +923,8 @@ const previewWithRule = (messaging: FlowPreview['messaging']): FlowPreview => ({
       format: 'agents',
       flow: {
         version: 2, name: 'Members', inputs: [], roles: [], messaging, wait: 240,
-        seed: { role: 'fixer', title: 'Go' },
-        rules: [{ id: 'r1', on: 'fixer', when: { every: ['done'] }, then: { role: 'reviewer', title: 'Look' } }],
+        seed: { role: 'writer', title: 'Go' },
+        rules: [{ id: 'r1', on: 'writer', when: { every: ['done'] }, then: { role: 'reviewer', title: 'Look' } }],
       },
     },
     bindings: [], problems: [],
@@ -979,7 +979,7 @@ const previewWithGuard = (): FlowPreview => ({
       format: 'agents',
       flow: {
         version: 2, name: 'Guarded', inputs: [], roles: [], messaging: 'board-only', wait: 240,
-        seed: { role: 'fixer', title: 'Go' },
+        seed: { role: 'writer', title: 'Go' },
         rules: [{ id: 'r1', on: 'verify', when: { every: ['done'] }, then: { role: 'reviewer', title: 'Review the fix' } }],
       },
     },
@@ -1014,7 +1014,7 @@ const briefPreview = (): FlowPreview => ({
   ...emptyPreview(),
   compiled: compiled({ flow: {
     version: 2, name: 'Fix', inputs: [{ id: 'brief', label: 'Instructions', default: 'Existing draft' }, { id: 'ticket', label: 'Ticket', default: '42' }],
-    roles: [], rules: [], seed: { role: 'fixer', title: 'Fix the ticket' }, messaging: 'board-only', wait: 240,
+    roles: [], rules: [], seed: { role: 'writer', title: 'Fix the ticket' }, messaging: 'board-only', wait: 240,
   } }),
 })
 
@@ -1162,7 +1162,7 @@ it.each(['unreadable', 'binary'])('a pending %s file restores the valid choice w
 })
 
 it('changing a recorded seat preference invalidates consent until that exact choice is previewed', async () => {
-  const first: FlowPreview = { ...emptyPreview(), seats: [{ role: 'fixer', index: 0, agent: 'builder', isolate: false, reviews: false,
+  const first: FlowPreview = { ...emptyPreview(), seats: [{ role: 'writer', index: 0, agent: 'builder', isolate: false, reviews: false,
     plan: { id: 'builder', from: 'machine', winner: 0, blocked: null, ceiling: { level: 'edit', hold: 'held' }, candidates: [
       candidate({ state: 'taken', label: 'Alpha', reason: null, fix: null }),
       candidate({ state: 'untried', label: 'Beta', seat: { runtime: 'beta' }, reason: null, fix: null }),
@@ -1175,9 +1175,9 @@ it('changing a recorded seat preference invalidates consent until that exact cho
   await act(async () => root.render(<StoreProvider store={theStore}><FlowStart root="/repo" initial={initial} onChange={change} /></StoreProvider>))
   await select(JSON.stringify({ runtime: 'beta' }))
   expect(change).toHaveBeenLastCalledWith(null)
-  expect(theStore.previewFlow).toHaveBeenLastCalledWith('/repo', 'saved', {}, { seats: { fixer: [{ runtime: 'beta' }] }, attended: undefined, independent: [] })
+  expect(theStore.previewFlow).toHaveBeenLastCalledWith('/repo', 'saved', {}, { seats: { writer: [{ runtime: 'beta' }] }, attended: undefined, independent: [] })
   await act(async () => resolve({ ...first, token: 'second' }))
-  expect(change).toHaveBeenLastCalledWith({ source: 'saved', vars: {}, token: 'second', seats: { fixer: [{ runtime: 'beta' }] }, attended: undefined })
+  expect(change).toHaveBeenLastCalledWith({ source: 'saved', vars: {}, token: 'second', seats: { writer: [{ runtime: 'beta' }] }, attended: undefined })
 })
 
 it.each([
@@ -1238,7 +1238,7 @@ it.each(['judge', 'reviewer'].flatMap(roleId => [{ repeated: false, disabled: fa
 
 
 it('explains an edit refusal next to Writes and offers a compatible runtime', async () => {
-  const refused = seat('fixer', false)
+  const refused = seat('writer', false)
   const plan = { ...refused.plan, winner: null, ceiling: null, candidates: [candidate({ seat: { runtime: 'alpha' }, runtimeName: 'Runtime Alpha', state: 'passed', reason: { kind: 'unheld', level: 'edit', detail: null, required: true }, fix: { kind: 'seats' } })] }
   await renderTeam(EDIT_TEAM_START_POLICY, [{ ...refused, plan }], [
     { id: 'alpha', presentation: { name: 'Runtime Alpha' }, ceilings: {} } as never,
@@ -1259,7 +1259,7 @@ it('loads the automatic runtime models and offers menu choices before an agent i
   const automatic = seat('writer', false)
   const policy = TEAM_START_POLICIES['fix-and-review']
   await act(async () => root.render(<StoreProvider store={theStore}><FlowStart root="/repo" onChange={() => {}} team={{
-    flow: policy, template: policy, preview: { ...emptyPreview(), seats: [{ ...automatic, role: 'fixer' }] },
+    flow: policy, template: policy, preview: { ...emptyPreview(), seats: [{ ...automatic, role: 'writer' }] },
     roster: new Map(), vars: {}, onVar: () => {}, onReadingChange: () => {}, onPolicy: () => {},
   }} /></StoreProvider>))
   expect(theStore.modelsFor).toHaveBeenCalledWith('gamma')
@@ -1334,7 +1334,7 @@ it('No moves to the step’s agent and vouches for nothing', async () => {
   const onAnswer = vi.fn()
   await act(async () => root.render(<>
     <IndependentAnswers roles={['reviewer']} onAnswer={onAnswer} />
-    <button type="button" data-flow-role="fixer">Configure Writes</button>
+    <button type="button" data-flow-role="writer">Configure Writes</button>
     <button type="button" data-flow-role="reviewer">Configure Reviews</button>
   </>))
   const no = [...container.querySelectorAll('button')].find(one => one.textContent === 'No, the same kind')!

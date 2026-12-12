@@ -47,7 +47,7 @@ const makeStore = (): AppStore => {
         flow: { token: blocked ? null : 'preview-edit-access', compiled: { document: { format: 'agents' as const, flow }, bindings: [], problems: [] }, // hd-secrets-ok: synthetic preview token.
           seats, commands: [], guards: [], messaging: 'board-only' as const,
           problems: [
-            ...(blocked ? [{ level: 'error' as const, at: 'roles.fixer', text: 'Choose an agent that can enforce the writer’s access.' }] : []),
+            ...(blocked ? [{ level: 'error' as const, at: 'roles.writer', text: 'Choose an agent that can enforce the writer’s access.' }] : []),
             ...(warnings ? [{ level: 'warning' as const, at: 'roles.reviewer', text: 'Runtime Beta may share a provider with Runtime Alpha; independence is checked when the review is reached.' }] : []),
           ] },
       }

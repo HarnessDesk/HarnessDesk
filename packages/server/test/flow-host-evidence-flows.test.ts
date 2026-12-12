@@ -56,7 +56,7 @@ for (const merge of [false, true]) test(`Write and review offers the reviewed at
   const implementer = await readFile(join(builtinAgentRoot(), 'implementer', 'AGENT.md'), 'utf8')
   await writeFile(join(d.stateDir, 'agents', 'implementer', 'AGENT.md'), implementer.replace(/^prefer:.*$/m, 'prefer: [fake]'))
   const run = await start(d, await shipped(d, 'fix-and-review'), { work: TASK.task })
-  const [fixer] = await claimed(d, run.goal, 'fixer', 1)
+  const [fixer] = await claimed(d, run.goal, 'writer', 1)
   const branch = await git(cwdOf(d, fixer!), 'symbolic-ref', '--short', 'HEAD')
   const head = await write(d, fixer!, 'written', 'committed')
   assert.equal(d.host.registry.get(fixer!.claim!.runtime as never, fixer!.claim!.sessionId as never)?.seatedAs?.ceiling?.level, 'edit')
@@ -83,7 +83,7 @@ for (const merge of [false, true]) test(`Write and review offers the reviewed at
   const done = await settled(d, run.id)
   await git(d.root, 'merge-base', '--is-ancestor', head, 'main')
   assert.equal((await board(d, run.goal)).find(card => card.id === handoff.id)?.outcome, 'merged')
-  assert.deepEqual(done.rounds.map((one) => one.role), ['fixer', 'reviewer', 'referee'])
+  assert.deepEqual(done.rounds.map((one) => one.role), ['writer', 'reviewer', 'referee'])
 })
 
 test('Write and review offers another review when the branch moved after the approval', E2E, async (t) => {
@@ -91,7 +91,7 @@ test('Write and review offers another review when the branch moved after the app
   const implementer = await readFile(join(builtinAgentRoot(), 'implementer', 'AGENT.md'), 'utf8')
   await writeFile(join(d.stateDir, 'agents', 'implementer', 'AGENT.md'), implementer.replace(/^prefer:.*$/m, 'prefer: [fake]'))
   const run = await start(d, await shipped(d, 'fix-and-review'), { work: TASK.task })
-  const [fixer] = await claimed(d, run.goal, 'fixer', 1)
+  const [fixer] = await claimed(d, run.goal, 'writer', 1)
   const cwd = cwdOf(d, fixer!)
   const branch = await git(cwd, 'symbolic-ref', '--short', 'HEAD')
   const approved = await write(d, fixer!, 'written', 'committed')
@@ -137,7 +137,7 @@ test('Write and review offers another review when the branch moved after the app
   assert.equal(settledCandidate?.unreviewed, undefined)
   await d.host.call('flow/review/decide', { run: run.id, card: again.id, candidate: settledCandidate!.id, verdict: 'dropped' })
   const done = await settled(d, run.id)
-  assert.deepEqual(done.rounds.map((one) => one.role), ['fixer', 'reviewer', 'referee', 'reviewer', 'referee'])
+  assert.deepEqual(done.rounds.map((one) => one.role), ['writer', 'reviewer', 'referee', 'reviewer', 'referee'])
   assert.equal(done.findings?.closedRounds.length, 5, 'every round, the set-aside referee included, counts against the budget')
 })
 

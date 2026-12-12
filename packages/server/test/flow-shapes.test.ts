@@ -35,7 +35,7 @@ test('Write and review has one independent reviewer and enough rounds for three 
   assert.equal(flow.name, 'Write and review')
   assert.equal(compiled.bindings.filter(one => one.role === 'reviewer').length, 1)
   assert.deepEqual(flow.roles.find(one => one.id === 'reviewer' && one.kind === 'agent')?.kind === 'agent'
-    ? (flow.roles.find(one => one.id === 'reviewer') as import('@harnessdesk/protocol').FlowAgentRole).independentOf : [], ['fixer'])
+    ? (flow.roles.find(one => one.id === 'reviewer') as import('@harnessdesk/protocol').FlowAgentRole).independentOf : [], ['writer'])
   assert.equal(flow.budget?.rounds, 7)
 })
 
