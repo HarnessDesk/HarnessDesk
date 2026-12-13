@@ -7945,6 +7945,35 @@ Rejected: opening a temporary file in the app (which file type, and a file left 
 - **The Changes tool's tab reads History when it holds the repository's history** (a `git` view).
 - **A failed edit stays in the turn's file summary.** A tool call that wrote files and then reported failure does not roll them back; only pending and declined writes are left out.
 
+## A command permission shows its line without becoming facts — 2026-12-12
+
+An ACP agent's request to run a shell line is titled **Run this command?**
+(`asks: 'command'`) and, on purpose, carries no facts: a Lead reads a
+permission with facts as something other than one whole request, and policy,
+git steering and the phone read the summary. The card still needed the line
+itself, since an agent's title is a one-line description or the command
+flattened into backticks. So the adapter adds `command`, for the dialog
+alone, beside `asks`. Nothing that decides reads it.
+
+The dialog makes control and invisible characters in the line and its folder
+visible as `\u` escapes before sanitizing, which would otherwise drop a
+terminal sequence without a trace. Line breaks and tabs stay as layout. The
+folder is OpenCode's `workdir` when the input has one, because OpenCode runs
+the command there whatever `cwd` says. A `workdir` the desk cannot place
+(under the agent's own `~`, another platform's absolute path, or one a `cwd`
+beside it contradicts) is left unsaid, not shown as the session's folder.
+Each turn also keeps what every permission request said about its call, under
+the kind the card reads (the request's own, else its tool notice's), with
+any later tool notice's input folded in so it stays the newest word, for
+a later request on the same call that leaves its input out with no tool notice
+between them; a request that names another kind starts again. A hint of
+escalation in any of them sticks to the call, so a repeat that leaves it out
+still reads as a grant, never as **Run this command?**.
+
+Rejected: a `Command` fact (#2278's design, from before `asks` existed), which
+would have meant a second way of telling a command apart, and patches to the
+Lead and the phone to tell such a fact from the others.
+
 ## Agents finish after Quit in the same process, not a separate host daemon — 2026-12-05
 
 The goal was that Quit during a running Codex or Claude Code turn no longer
@@ -7959,8 +7988,10 @@ window. And the shell reaches into the host directly for the browser pane,
 notifications and computer-use indicator, which would all need a wire first.
 
 So the switch keeps the one process: Quit with work under way closes the
-windows, hides the Dock icon and quits once `Host.workInProgress()` reaches
-zero, checked every two seconds. Reopening cancels that. Every forced path
+app's windows, hides the Dock icon and quits once `Host.workInProgress()`
+reaches zero, checked every two seconds. A computer-use indicator is not one of
+those windows: closing it takes control away and would stop the very agent the
+quit lets finish, so it stays until its lease ends. Reopening cancels that. Every forced path
 (Quit Now, an update install, shutdown or logout, SIGTERM or SIGINT) still
 disposes the host as before. The cost is the app's memory while it finishes,
 and that nothing survives a crash or restart. A standalone host process stays
