@@ -24,7 +24,7 @@ import {
 import { shownAccountLabel } from '../lib/accounts'
 import { followAccountTurnProof, rememberAccountTurnProof } from '../lib/account-turn-proof'
 import type { PaneId, PaneView } from './layout'
-import { focusedMount } from './workbench'
+import { focusedMount, mountedView } from './workbench'
 import type { AppSnapshot, AppStore } from './store'
 
 /**
@@ -295,4 +295,29 @@ export const useIsFocusedPane = (): boolean => {
   const snapshot = useSnapshot()
   if (useContext(KeyboardHereContext) === false) return false
   return isFocusedPane(pane, snapshot.workbench)
+}
+
+/**
+ * Whether an approval asked in this mount answers to the keyboard (#2382).
+ *
+ * The focused mount, as for every shortcut — and also the main area's focused
+ * pane while a docked panel that holds no conversation (Changes, a terminal, a
+ * browser) has the focus. A side panel is a tool beside the conversation, not
+ * another agent asking, so it must not leave the conversation's centred dialog
+ * with no keyboard at all. A docked conversation or room keeps the keys to
+ * itself, so two agents asking at once still never share one Escape.
+ */
+export const answersApprovalKeys = (pane: PaneScope | null, workbench: AppSnapshot['workbench']): boolean => {
+  if (isFocusedPane(pane, workbench)) return true
+  if (!pane || workbench.focus === null) return false
+  const docked = mountedView(workbench, workbench.focus)
+  if (!docked || docked.view.kind === 'conversation' || docked.view.kind === 'room') return false
+  return isFocusedPane(pane, { ...workbench, focus: null })
+}
+
+export const useAnswersApprovalKeys = (): boolean => {
+  const pane = useContext(PaneContext)
+  const snapshot = useSnapshot()
+  if (useContext(KeyboardHereContext) === false) return false
+  return answersApprovalKeys(pane, snapshot.workbench)
 }

@@ -493,7 +493,8 @@ export const PERSON_REVIEWER_ID: SeatId = '00000000-0000-4000-8000-000000000001'
  * the approved commit, for the person to see beside the head they would
  * publish; null when the head is what was approved or was reviewed again.
  * Shared by the candidate a person is offered and the engine's "Review
- * again", so the button and its refusal can never disagree.
+ * again", so the button and its refusal can never disagree. `facts` is the
+ * Goal's evidence in append order, and `reviewed` is drawn from it.
  */
 export const reviewGap = (
   subject: FlowSubject,
@@ -504,10 +505,13 @@ export const reviewGap = (
     !record.restored && record.checkout?.cwd === subject.checkout.cwd)
   const last = approvals.at(-1)
   if (last?.fact.kind !== 'review' || approvals.some((record) => record.fact.kind === 'review' && record.fact.at === subject.at)) return null
-  const readSince = facts.some((view) => {
+  // "Since" is read from the order the facts were appended, never from the
+  // host clock's `observedAt`, which can move backward between reviews (#2547).
+  const approvedAt = facts.findIndex((view) => view.record.id === last.id)
+  const readSince = approvedAt >= 0 && facts.slice(approvedAt + 1).some((view) => {
     const { record } = view
     return record.fact.kind === 'review' && !record.restored && record.fact.by !== PERSON_REVIEWER_ID &&
-      record.fact.at === subject.at && record.checkout?.cwd === subject.checkout.cwd && record.observedAt > last.observedAt
+      record.fact.at === subject.at && record.checkout?.cwd === subject.checkout.cwd
   })
   return readSince ? null : { approved: last.fact.at }
 }
@@ -689,6 +693,15 @@ export class FlowReview implements FlowReviewPort {
       const record = await this.#recordPersonLocked(run, card, candidate, verdict, goal, beforeRecord)
       return answer(record)
     })
+  }
+
+  /**
+   * Runs another change to an open person card — "Review again" — under the
+   * lock `decidePerson` holds, so a merge, its evidence and the card being set
+   * aside can never interleave (#2556).
+   */
+  withPersonCard<T>(goal: string, card: number, operation: () => Promise<T>): Promise<T> {
+    return this.#withPersonCardLock(goal, card, operation)
   }
 
   async #withPersonCardLock<T>(goal: string, card: number, operation: () => Promise<T>): Promise<T> {

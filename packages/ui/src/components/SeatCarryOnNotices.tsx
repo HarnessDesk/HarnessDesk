@@ -46,7 +46,7 @@ export const SeatCarryOnNotices = ({ seats, onOpen }: {
   // incident to, and after the host has let the incident go (`seatMoves`).
   const moved = [...seatMoves.values()].flatMap(move => {
     const seat = seats.find(one => one.key === move.seat)
-    return seat ? [{ seat, incident: move.incident }] : []
+    return seat ? [{ seat, key: move.key, incident: move.incident }] : []
   })
   if (asked.length === 0 && moved.length === 0) return null
   return (
@@ -56,15 +56,15 @@ export const SeatCarryOnNotices = ({ seats, onOpen }: {
           message={sanitizeText(`${seat.name} stopped: ${seatStuckReason(incident)}.`)}
           decide={decision => store.seatCarryOn.decide(decision)} />
       ))}
-      {moved.map(({ seat, incident }) => {
+      {moved.map(({ seat, key, incident }) => {
         const to = incident.to ? sanitizeText(carryOnName(incident.to)) : null
         // A handoff names the new conversation; a same-thread move's incident
         // was re-keyed to the conversation it continued in, and links nothing.
         const link = incident.link ?? (incident.mode === 'sameThread' ? { runtime: incident.runtime, sessionId: incident.sessionId } : undefined)
         return (
-          <Banner key={incident.incidentId} tone="success"
+          <Banner key={key} tone="success"
             title={sanitizeText(seat.name) + (to ? ` moved to ${to}` : ' moved')}
-            onDismiss={() => store.seatCarryOn.dismissMove(incident.incidentId)}
+            onDismiss={() => store.seatCarryOn.dismissMove(key)}
             actions={link && onOpen ? <BannerAction variant="secondary" onClick={() => onOpen(sessionKey(link.runtime, link.sessionId))}>Open conversation</BannerAction> : undefined}>
             {incident.mode === 'sameThread'
               ? 'Same conversation, same task.'

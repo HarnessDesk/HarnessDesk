@@ -2586,7 +2586,7 @@ it("the composer's own slot is a pending approval; a numbered choice answers it,
   expect(container.querySelector('textarea')!.closest('[hidden]')).toBeNull()
 
   const three = [...document.body.querySelectorAll('button')].find((one) => one.textContent?.includes('No, tell it instead'))!
-  expect(three.textContent).toContain('3')
+  expect(three.textContent).toContain('1')
   act(() => three.click())
   expect(respondToApproval).toHaveBeenCalledWith(sessionKey('codex', 'c1'), 'a1', { type: 'option', optionId: 'no' })
 
@@ -2711,7 +2711,7 @@ it('draws a pending approval in flow, in the composer’s slot — not a dialog,
   expect(stream.closest('[aria-hidden="true"]')).toBeNull()
   // Its choices are numbered, and exactly one is the filled act.
   const choices = [...card!.querySelectorAll<HTMLElement>('[data-slot="approval-choices"] button')]
-  expect(choices.map((one) => one.textContent?.replace(/\s+/g, ' ').trim())).toEqual(['No, tell it instead3', 'Yes, always2', 'Yes1'])
+  expect(choices.map((one) => one.textContent?.replace(/\s+/g, ' ').trim())).toEqual(['No, tell it instead1', 'Yes, always2', 'Yes3'])
   expect(choices.filter((one) => one.hasAttribute('data-filled'))).toHaveLength(1)
   // The folder is named like any other folder: the project's short name,
   // the full path on hover.
@@ -2721,9 +2721,10 @@ it('draws a pending approval in flow, in the composer’s slot — not a dialog,
 })
 
 it.each([
-  ['1', 'yes'],
+  // Numbered in the order drawn (#2388): the refusal leftmost, the plain yes last.
+  ['1', 'no'],
   ['2', 'always'],
-  ['3', 'no'],
+  ['3', 'yes'],
 ])('key %s pressed in the docked card answers it with its numbered choice', async (key, optionId) => {
   const { store, respondToApproval } = triggerRig(PENDING)
   await render(store)
@@ -2797,7 +2798,7 @@ it('an approval arriving mid-sentence keeps the draft, caret and scroll position
   expect(respondToApproval, 'composer keys remain text editing, not answers').not.toHaveBeenCalled()
 
   act(() => card.focus())
-  press(card, '1')
+  press(card, '3')
   expect(respondToApproval).toHaveBeenCalledWith(sessionKey('codex', 'c1'), 'a1', { type: 'option', optionId: 'yes' })
   await act(async () => {})
 
@@ -2849,7 +2850,7 @@ it('keeps focus in another field when an inline approval clears', async () => {
   expect(document.activeElement, 'the composer keeps its caret on arrival').toBe(box)
 
   const input = elsewhere()
-  const allow = [...container.querySelectorAll<HTMLButtonElement>('[data-slot="approval-choices"] button')].find((one) => one.textContent?.startsWith('Yes1'))!
+  const allow = [...container.querySelectorAll<HTMLButtonElement>('[data-slot="approval-choices"] button')].find((one) => one.textContent?.startsWith('Yes3'))!
   act(() => allow.click())
   await act(async () => {})
   expect(container.querySelector('[data-slot="approval-card"]')).toBeNull()
@@ -2868,7 +2869,7 @@ it('an approval arriving while the person works elsewhere takes no focus, and gi
   await act(async () => {})
   expect(document.activeElement, 'the card does not steal focus').toBe(input)
 
-  const allow = [...container.querySelectorAll<HTMLButtonElement>('[data-slot="approval-choices"] button')].find((one) => one.textContent?.startsWith('Yes1'))!
+  const allow = [...container.querySelectorAll<HTMLButtonElement>('[data-slot="approval-choices"] button')].find((one) => one.textContent?.startsWith('Yes3'))!
   act(() => allow.click())
   await act(async () => {})
   expect(document.activeElement, 'nor hand it to the composer on the way out').toBe(input)
