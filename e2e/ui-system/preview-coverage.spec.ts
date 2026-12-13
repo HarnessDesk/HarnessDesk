@@ -49,7 +49,7 @@ const EXEMPT: Readonly<Record<string, string>> = {
   // frame or dial of its own; until then they are listed here so the sweep keeps guarding every other export.
   'components/BranchReviewPicker.tsx#BranchReviewPicker': 'Drawn in Flows when a Flow that reviews a branch is started without one; no preview frame starts such a Flow yet.',
   'components/ConversationHistory.tsx#ConversationHistory': 'Drawn above a conversation carried on from an earlier one (its lineage); no preview conversation has a lineage yet.',
-  'components/FlowStart.tsx#IndependentAnswers': 'Drawn after the person answers the dry run\'s independence question; the team-start frames reach it only through the ask=independent query, which the sweep does not open.',
+  'components/FlowStart.tsx#IndependentAnswers': 'The answers to the dry run\'s independence question; the team-start frames ask it only under the ask=independent query, which the sweep does not open.',
   'components/FlowStart.tsx#TeamPlanPending': 'Drawn while a saved Flow\'s preview is still being read; no preview frame holds that read open yet.',
   'components/Items.tsx#TranscriptMarker': 'Drawn inside ConversationHistory, above.',
   'components/LineNotes.tsx#LineNotes': 'Draws nothing until a note is pinned to diff lines; no preview frame starts with a pinned note yet.',
