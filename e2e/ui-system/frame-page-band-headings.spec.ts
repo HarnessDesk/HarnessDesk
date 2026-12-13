@@ -28,7 +28,9 @@ for (const theme of ['light', 'dark'] as const) for (const family of families) {
 }
 
 // The section role is the existing semibold token; foundations own its weight.
-for (const theme of ['light', 'dark'] as const) for (const family of families) {
+// Teams has no page bands since #2624: its columns are the shared board
+// column, whose heading and count the board primitive owns.
+for (const theme of ['light', 'dark'] as const) for (const family of families.filter(one => one.id !== 'teams')) {
   test(`page bands use the section role: ${family.id} ${theme}`, async ({ page }) => {
     await page.clock.setFixedTime(WALL_TIME)
     await openFrame(page, 'bands' in family ? family.bands : family.query, theme)
@@ -48,11 +50,6 @@ for (const theme of ['light', 'dark'] as const) for (const family of families) {
       expect(band.headingSize, `${band.text} wrapper`).toBe('16px')
       expect(band.semibold).toMatch(/^\d+$/)
       expect(band.weight, band.text ?? '').toBe(band.semibold)
-    }
-    if (family.id === 'teams') {
-      const counts = page.locator('[data-slot="teams-board-column"] h2 [data-role="meta"]')
-      expect(await counts.count()).toBeGreaterThan(0)
-      await expect(counts.first()).toHaveCSS('font-size', '12px')
     }
   })
 }

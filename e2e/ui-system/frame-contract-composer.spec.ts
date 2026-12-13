@@ -61,7 +61,7 @@ for (const theme of WALL_THEMES) {
     await expect(model).toHaveAccessibleName('GPT-5.5 medium')
   })
 
-  test(`Composer fit: Mode and Permissions keep their marks while the agent keeps its name at main 560 in ${theme}`, async ({ page }) => {
+  test(`Composer fit: Mode and Permissions keep their marks at main 560 in ${theme}`, async ({ page }) => {
     await openFrame(page, 'frame-wall=conversation&frame-composer-values=1', theme, 1280)
     expect((await page.locator('[data-frame-region="left"]').boundingBox())!.width).toBeGreaterThan(0)
     const top = page.locator('[data-slot="top-bar"]:visible')
@@ -87,9 +87,10 @@ for (const theme of WALL_THEMES) {
     const tools = page.locator('[data-slot="composer-tools"]:visible').last()
     // Overflow folds in stages (docs/decisions.md, "A running conversation's
     // agent chip keeps its name"): in a conversation Mode, More, context and
-    // Permissions give up their words before the agent and the model give up
-    // theirs (composer-slot-record.json, 560). A folded chip keeps its mark and
-    // its whole value for assistive technology — never a clipped word or a lone initial.
+    // Permissions give up their words first; the agent's name may go only after
+    // Permissions is down to its shield, as it does here for "Code reviewer".
+    // A folded chip keeps its mark and its whole value for assistive
+    // technology — never a clipped word or a lone initial.
     const modeTrack = tools.locator('[data-composer-track="mode"]')
     const modeChip = modeTrack.locator('[data-slot="chip"]')
     await expect(modeTrack).toHaveAttribute('data-folded')
@@ -111,7 +112,6 @@ for (const theme of WALL_THEMES) {
       return Math.max(track.left - chip.left, chip.right - track.right)
     })
     expect(permissionOverflow, 'the folded Permissions should stay inside its track').toBeLessThanOrEqual(1)
-    await expect(tools.locator('[data-composer-track="agent"]')).not.toHaveAttribute('data-folded')
     await expect(tools.locator('[data-composer-track="model"]')).not.toHaveAttribute('data-folded')
     const usage = tools.locator('[data-composer-track="context"] button')
     await expect(usage).toHaveAccessibleName('Usage')

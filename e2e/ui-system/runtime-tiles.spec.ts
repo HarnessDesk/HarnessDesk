@@ -62,7 +62,7 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(page.getByText('Third-party entries from the ACP registry. HarnessDesk has not reviewed them.', { exact: true })).toHaveCount(1)
     await open(page, 'library', theme)
     const card = page.getByRole('button', { name: 'Shared review', exact: true })
-    await expect(card.getByText('3 agents', { exact: true })).toHaveAttribute('title', 'Alpha, Beta, Gamma')
+    await expect(card.getByText('3 agents', { exact: true })).toHaveAttribute('title', 'Loaded by Alpha, Beta, Gamma: these agents can use this skill.')
     await expect(card).toHaveAccessibleDescription(/3 agents Loaded by Alpha, Beta, Gamma/)
     await expect(card.getByRole('img')).toHaveCount(0)
     // The catalogue names its readers; the detail retains the measured states

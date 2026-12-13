@@ -67,7 +67,9 @@
   .table[data-dashboard-table='plans'] :is(th,td):nth-child(5) { width: calc(var(--hd-btn-h-sm) + var(--hd-inset-row)); padding-inline-start: 0; }
   .planName > :first-child { overflow-wrap: anywhere; white-space: normal; }
   .table[data-dashboard-table='plans'] [data-slot='table-cell-lead'] { width: var(--hd-space-6); height: var(--hd-space-6); }
-  .table[data-dashboard-table='plans'] td:first-child > div { gap: var(--hd-space-1-5); }
+  /* 4px, not 6: at 390px the fixed columns leave the name 86px with a 6px gap,
+     just short of "Review agent" in the subject face (86.4px). */
+  .table[data-dashboard-table='plans'] td:first-child > div { gap: var(--hd-space-1); }
   .planReading { gap: var(--hd-space-1); }
   .planReading > :last-child { width: auto; }
 }
