@@ -64,10 +64,16 @@ export const TriggerMenu = ({
   const container = useRef<HTMLDivElement>(null)
 
   // Keep the highlighted row visible when arrow keys move past the fold.
+  // The first row is the top of the list: scrolled to "nearest", it was aligned to the edge and cut the group label
+  // and padding above it off, so the menu opened scrolled past its own top (#2417).
   useEffect(() => {
+    if (activeIndex <= 0) {
+      if (container.current) container.current.scrollTop = 0
+      return
+    }
     const active = container.current?.querySelector('[data-selected]')
     active?.scrollIntoView({ block: 'nearest' })
-  }, [activeIndex])
+  }, [activeIndex, items])
 
   return (
     <MenuPresentation icons="none" wide>

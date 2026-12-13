@@ -8,7 +8,7 @@ import { startPhoneLink, type RunningPhoneLink, type PhoneLinkOptions } from './
 import type { DispatchAdmission } from './dispatch-admission.js'
 import { isDeepStrictEqual } from 'node:util'
 import { localSessionCloseOrigin } from '@harnessdesk/protocol'
-import { firstAsk, openingOfContent, leadMessageWords, isLeadMessageSource, leadDisplayName, leadMessageKey, splitContextContent, wrapContext, type LeadChatControlList, type LeadChatHolder } from '@harnessdesk/protocol'
+import { firstAsk, namingOpeningOf, leadMessageWords, isLeadMessageSource, leadDisplayName, leadMessageKey, splitContextContent, wrapContext, type LeadChatControlList, type LeadChatHolder } from '@harnessdesk/protocol'
 import { canonicalTranscriptBody, LEAD_MEMORY_KIND_LABELS, PendingTranscript, type LeadMemoryView, type LeadWorkBoard } from '@harnessdesk/protocol'
 import { DescriptorCache, PendingSessionOverlay, recoveryDescriptor } from './recovery-descriptor.js'
 import { LeadChatControlStore, LeadChatHeldError } from './lead/chat-control.js'
@@ -197,7 +197,7 @@ import { LeadBudgets } from './lead/budgets.js'
 import { leadStopReachesRun, personStopOwnedRuns } from './lead/stop.js'
 import { LeadService, type LeadServiceOptions } from './lead/service.js'
 import { leadContractDigest, readLeadEvidence, LeadAssembly, LEAD_PRICES, readRememberedLeadProject, leadProjectOf, leadPreviewUnfit, leadSeatable } from './lead/assembly.js'
-import { isManagedChatFolder } from './chats.js'
+import { isManagedChatFolder, pruneChatFolders } from './chats.js'
 import { cleanupLeadClientDoors, createLeadClientAuthority, openLeadClientDoor } from './lead/client-authority.js'
 import { LEAD_MESSAGES_DEFAULTS, LEAD_REVIEWED_RESULT, evaluateLeadAcceptance, leadPlanRuns, leadWorkerCompletions, leadResultSummary, leadBudgetProjection, canBeginLeadGoal, leadRequestFenced, leadWorkCards, leadClockLine, leadReviewedResultSource, leadReviewedResultSourceFor, leadRepairDetail, leadHandbackTerminal, leadRepairResultReady, type LeadJournal, type MessagesTransport, type LeadContextRecordInput } from '@harnessdesk/lead'
 import { initialLeadMemoryCore, leadMemoryStatus, leadRulesHeld, leadSettingsStatus } from '@harnessdesk/lead'
@@ -3509,6 +3509,11 @@ export class Host {
       this.#logger.warn('Lead listener cleanup is unavailable; ordinary desk startup continues')
     })
     await this.#state.load()
+    if (this.#disposed) return
+    // Chat folders removed from disk leave the record that every window reads and scans (#1752).
+    await pruneChatFolders(this.#state).then(count => {
+      if (count > 0) this.#logger.info('removed chat folders dropped from the chats record', { count })
+    }, (error: unknown) => this.#logger.warn('the chats record was not pruned', { error: String(error) }))
     if (this.#disposed) return
     // Capture before a window can replace listPrefs. Migrate rows already on
     // disk now, so subsequent pin edits cannot be undone by the second pass.
@@ -9365,7 +9370,7 @@ export class Host {
       key: id,
       source: { id, runtime: consult.runtime, kind: 'transcript', label: 'Consult', observedAt: ended, checkedAt: ended, stale: false, problem: null },
       runtime: consult.runtime, sessionId: consult.sessionId, turnId: null, requestId: null, project: null,
-      model: record.session.settings?.model ?? null, from: consult.openedAt, to: ended, scope: 'session', includesChildren: null,
+      model: record.session.settings?.model || null, from: consult.openedAt, to: ended, scope: 'session', includesChildren: null,
       input: exact(total.inputTokens - total.cachedInputTokens - (cacheWrite ?? 0)),
       output: exact(total.outputTokens),
       cacheRead: exact(total.cachedInputTokens),
@@ -11366,7 +11371,8 @@ export class Host {
    */
   #nameByOpening(record: SessionRecord, input: readonly UserContent[]): void {
     if (record.session.title || record.session.preview || record.session.turns.some(turn => turn.items.some(item => item.type === 'userMessage'))) return
-    const said = openingOfContent(input)
+    // A message that is only a command names nothing (#2416): the row waits for the agent's echo, whose name skips it.
+    const said = namingOpeningOf(input)
     // Cut as every list cuts a long name, so a row reads the same before the agent's echo and after it.
     if (said) this.#sessionIndex.fillOpening(record.runtime, record.session.id, said.length > 120 ? `${said.slice(0, 119).trimEnd()}…` : said)
   }

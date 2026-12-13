@@ -64,6 +64,22 @@ describe('the account pool', () => {
     expect(store.getSnapshot().inbox.map((notice) => notice.title)).toContain('work reached its limit. New sessions use personal.')
   })
 
+  // #2421: a draft switched to another agent for itself leaves the default where it was, and the pool follows the default.
+  it('follows the default, not an agent a draft picked for itself', async () => {
+    push({
+      method: 'runtime/added',
+      params: { info: { id: runtimeId('other'), name: 'Other', presentation: { name: 'Other' }, capabilities: {} } },
+    } as unknown as WireNotification)
+    await store.loadAccounts()
+    preferences = { activeRuntime: 'codex', accountPools: { codex: { whenOut: 'next' } } }
+    await store.loadPreferences()
+    await store.selectRuntime(runtimeId('other'), { thisChat: true })
+    push({ method: 'usage/updated', params: { report: report(30, 'codex-2') } })
+    push({ method: 'usage/updated', params: { report: report(100, 'codex') } })
+    await vi.waitFor(() => expect(store.getSnapshot().defaultRuntime).toBe('codex-2'))
+    expect(store.getSnapshot().activeRuntime).toBe('other')
+  })
+
   it('moves to the account that resets soonest when the pool prefers it', async () => {
     push({
       method: 'runtime/added',

@@ -17,7 +17,7 @@ import { builtinPlugins } from '@harnessdesk/plugins'
 
 import { AccountSlots, accountIdentity, codexPrimaryHome, writeGatewayConfig, type AccountSlot } from './accounts.js'
 import { AcpAccounts } from './acp-accounts.js'
-import { ACP_REGISTRY_URL, AcpRegistry } from './acp-registry.js'
+import { ACP_REGISTRY_URL, AcpRegistry, storedAgentPaths } from './acp-registry.js'
 import { applyLoginShellPath } from './installs/shell-path.js'
 import { developerToolsEnvironment, type DeveloperToolsOptions } from './installs/developer-tools.js'
 import { knowledgeOverlay } from './installs/overlay.js'
@@ -681,6 +681,15 @@ export const createDefaultHost = (
     url: registryUrl,
     warn: (message, details) => logger.child('acp-registry').warn(message, details),
   })
+  // An update that could not restart a busy agent leaves its old download
+  // behind; so does any update made outside `acp/update`. Nothing runs yet,
+  // so every version no row names is collected here, once per start.
+  try {
+    const removed = acpRegistry.pruneSuperseded(storedAgentPaths(agentRegistry.entries(), join(stateDir, 'acp-agents')))
+    if (removed.length > 0) logger.child('acp-registry').info('superseded agent downloads removed', { removed })
+  } catch (error) {
+    logger.child('acp-registry').warn('superseded agent downloads were not collected', { error: String(error) })
+  }
   // Which copy of each agent answers: the newest on the machine that is new
   // enough, or the pinned one, with the row's own command as the fallback.
   // See `installs/service.ts` for why the row is not trusted to know.

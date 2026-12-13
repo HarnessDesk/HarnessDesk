@@ -108,6 +108,7 @@ import {
 } from '../design'
 import { useOptionConfirm } from './OptionConfirm'
 import { Dialog, ConfirmDialog, EmptyState, DashboardAccounts } from '../design'
+import { defaultRuntimeOf } from '../state/snapshot'
 
 /**
  * Runtimes — the agent programs HarnessDesk starts — and the accounts under them.
@@ -583,7 +584,7 @@ const AgentRow = ({
         if (account === null) {
           return (
             <DescLine key={entry.id} name={entry.slot?.gateway?.name ?? entry.name}>
-              {snapshot.activeRuntime === entry.id && <Text role="meta" ink="muted">Default</Text>}
+              {defaultRuntimeOf(snapshot) === entry.id && <Text role="meta" ink="muted">Default</Text>}
               <Text role="meta" ink="muted">Gateway</Text>
             </DescLine>
           )
@@ -599,7 +600,7 @@ const AgentRow = ({
             name={hit ? <Text role="meta" ink="primary">{name}</Text> : name}
             {...(identity && identity !== name ? { title: identity } : {})}
           >
-            {snapshot.activeRuntime === entry.id && <Text role="meta" ink="muted">Default</Text>}
+            {defaultRuntimeOf(snapshot) === entry.id && <Text role="meta" ink="muted">Default</Text>}
             {accountPlan(account) && <Text role="meta" ink="muted">{accountPlan(account)}</Text>}
             {blocked ? (
               <Text role="meta" tone="warning">{READINESS_LABEL.limit}</Text>
@@ -635,7 +636,7 @@ const AgentRow = ({
           <span data-slot="runtime-name">{info.presentation.name}</span>
           {info.presentation.alias && <Chip tone="neutral" size="sm" title={`Also known as ${info.presentation.alias}`}>{info.presentation.alias}</Chip>}
           {build && <Text role="muted" ink="muted" numeric data-runtime-version="">{build}</Text>}
-          {siblings.some((entry) => entry.id === snapshot.activeRuntime) && <Chip tone="neutral" size="sm">Default</Chip>}
+          {siblings.some((entry) => entry.id === defaultRuntimeOf(snapshot)) && <Chip tone="neutral" size="sm">Default</Chip>}
         </InlineParts>
       }
       desc={failure ? <Prose text={splitHealth(failure).lead} /> : lines ?? who ?? (state === 'signin' ? 'Signed out' : undefined)}
@@ -873,7 +874,7 @@ const AgentAccounts = ({
                 face={<IconTile shape="face"><AgentIcon size={16} /></IconTile>}
                 title={entry.slot?.gateway?.name}
                 titleChip={
-                  entry.id === snapshot.activeRuntime && ordered
+                  entry.id === defaultRuntimeOf(snapshot) && ordered
                     ? <InlineParts><Chip tone="neutral" size="sm">Gateway</Chip><Chip tone="neutral" size="sm">Default</Chip></InlineParts>
                     : <Chip tone="neutral" size="sm">Gateway</Chip>
                 }
@@ -914,7 +915,7 @@ const AgentAccounts = ({
                 </AccountMark>
               }
               title={name}
-              titleChip={entry.id === snapshot.activeRuntime && ordered ? <Chip tone="neutral" size="sm">Default</Chip> : undefined}
+              titleChip={entry.id === defaultRuntimeOf(snapshot) && ordered ? <Chip tone="neutral" size="sm">Default</Chip> : undefined}
               /* The plan used to ride along in this line as "…@acme.dev · Pro".
                  It is the one word that answers "what am I paying for", so it
                  moved to the right where the other answers are, and the line
@@ -1694,7 +1695,7 @@ const AccountDetail = ({
           )}
           <SummaryItem
             label="New sessions"
-            {...(snapshot.activeRuntime === info.id
+            {...(defaultRuntimeOf(snapshot) === info.id
               ? {}
               : {
                   action: (
@@ -1704,7 +1705,7 @@ const AccountDetail = ({
                   ),
                 })}
           >
-            {snapshot.activeRuntime === info.id ? (
+            {defaultRuntimeOf(snapshot) === info.id ? (
               /* The chip is the account's readiness as the default, the same
                  reading the list and the agent's page give (#131). */
               <Text as="span" role="row">
@@ -2113,13 +2114,13 @@ const InstallSection = ({ info }: { info: RuntimeInfo }) => {
             title="Its own home"
             desc={
               <>
-                <CodeText>{install.home.path}</CodeText>
-                {install.home.env ? (
+                {install.home.env && install.home.movedTo ? (
                   <>
-                    {' '}
-                    (moved by <CodeText>{install.home.env}</CodeText>)
+                    <CodeText>{install.home.movedTo}</CodeText> (moved by <CodeText>{install.home.env}</CodeText>)
                   </>
-                ) : null}
+                ) : (
+                  <CodeText title={install.home.env ? `Set ${install.home.env} to move it` : undefined}>{install.home.path}</CodeText>
+                )}
                 {install.home.note ? <> <Prose text={install.home.note} /></> : ''}
               </>
             }
@@ -2260,7 +2261,7 @@ const AgentDetail = ({
           {...(info.presentation.tagline ? { desc: info.presentation.tagline } : {})}
           // Default when new sessions run as any of its accounts: which one
           // is the Accounts section's to say, and the pool's to move.
-          control={snapshot.runtimes.some((entry) => entry.id === snapshot.activeRuntime && agentKey(entry) === agentKey(info))
+          control={snapshot.runtimes.some((entry) => entry.id === defaultRuntimeOf(snapshot) && agentKey(entry) === agentKey(info))
             ? <Chip state={defaultChipState(info, snapshot, store.hostTime?.() ?? null)} label="Default" />
             : <Button variant="outline" size="sm" onClick={() => void store.selectRuntime(firstInPool(
                 inPoolOrder(snapshot.runtimes.filter((entry) => agentKey(entry) === agentKey(info)), snapshot.accountPools[agentKey(info)], { reports: snapshot.usage, now: Date.now() }),
