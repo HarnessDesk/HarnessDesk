@@ -974,7 +974,7 @@ const MemberCardBody = ({
       agent,
       working: member.busy,
       running: {
-        model: member.peer.model ?? live?.settings?.model ?? null,
+        model: member.peer.model || live?.settings?.model || null,
         version: versionOf(info),
         /* "Idle — last spoke twenty minutes ago" is a claim about a live
            conversation, and `live` is absent for a member that is not open —
@@ -1077,7 +1077,7 @@ const SessionCardBody = ({
       agent,
       working: busy,
       running: {
-        model: live?.settings?.model ?? null,
+        model: live?.settings?.model || null,
         version: versionOf(info),
         state: stateOf(busy, turnStartedAt(live), session.updatedAt, now),
       },
