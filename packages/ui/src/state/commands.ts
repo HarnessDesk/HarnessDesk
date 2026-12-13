@@ -343,8 +343,12 @@ export const availableCommands = (snapshot: AppSnapshot): CommandDefinition[] =>
 
   const agentRuntime = snapshot.runtimes.find((entry) => entry.id === snapshot.activeRuntime)
   const agentName = agentRuntime?.presentation.name
-  const agentCommands: CommandDefinition[] = snapshot.skills.map((skill) => skillCommand(skill, agentName))
+  // A command the runtime itself marks as retired is not offered (#2417).
+  const agentCommands: CommandDefinition[] = snapshot.skills.filter((skill) => !retiredSkill(skill)).map((skill) => skillCommand(skill, agentName))
 
+  // One row per name (#2417): where the app and the runtime both answer `/autocompact`, two identical rows left no way
+  // to tell them apart. The first wins — the app's own, which is also the one an inline `/name argument` runs.
+  const seen = new Set<string>()
   return [
     ...optionCommands(snapshot),
     ...BUILTIN_COMMANDS,
@@ -352,8 +356,18 @@ export const availableCommands = (snapshot: AppSnapshot): CommandDefinition[] =>
     ...panelCommands(snapshot, offered),
     ...contributed,
     ...agentCommands,
-  ].filter((command) => !command.available || command.available(snapshot))
+  ].filter((command) => {
+    if (command.available && !command.available(snapshot)) return false
+    if (seen.has(command.name)) return false
+    seen.add(command.name)
+    return true
+  })
 }
+
+/** A runtime's command it lists as removed, as Claude Code lists its retired `Agents (removed)`. */
+const RETIRED = /\(removed\)\s*$/i
+const retiredSkill = (skill: AppSnapshot['skills'][number]): boolean =>
+  [skill.name, skill.displayName, skill.description].some((text) => text != null && RETIRED.test(text))
 
 /**
  * One command per plugin panel, so a contributed panel has a way in.
@@ -380,22 +394,31 @@ const panelCommands = (
 const pluginNameOf = (snapshot: AppSnapshot, owner: string): string | undefined =>
   snapshot.plugins.find((plugin) => plugin.instanceId === owner)?.identity.name
 
-/** Ranks commands for the `/` menu: prefix matches first, then substring. */
+/**
+ * Ranks commands for the `/` menu (#2417): the exact name, then names that start with the query, then names with a
+ * part that does (`legal:compliance-check` for `comp`), then names that hold it anywhere. A description is searched
+ * only when no name matches — `folder` still finds `/workspace` — so a query that names commands is not padded with
+ * every command whose description happens to mention it.
+ */
 export const matchCommands = (
   commands: readonly CommandDefinition[],
   query: string,
 ): CommandDefinition[] => {
   const needle = query.toLowerCase()
   if (needle.length === 0) return [...commands]
-  return commands
+  const rank = (byName: boolean) => commands
     .map((command) => {
       const name = command.name.toLowerCase()
-      if (name.startsWith(needle)) return { command, score: 0 }
-      if (name.includes(needle)) return { command, score: 1 }
-      if (command.description.toLowerCase().includes(needle)) return { command, score: 2 }
+      if (!byName) return command.description.toLowerCase().includes(needle) ? { command, score: 0 } : null
+      if (name === needle) return { command, score: 0 }
+      if (name.startsWith(needle)) return { command, score: 1 }
+      if (name.split(/[:/_-]/).some((part) => part.startsWith(needle))) return { command, score: 2 }
+      if (name.includes(needle)) return { command, score: 3 }
       return null
     })
     .filter((entry): entry is { command: CommandDefinition; score: number } => entry !== null)
     .sort((a, b) => a.score - b.score || a.command.name.localeCompare(b.command.name))
     .map((entry) => entry.command)
+  const named = rank(true)
+  return named.length > 0 ? named : rank(false)
 }

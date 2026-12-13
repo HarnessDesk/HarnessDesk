@@ -688,6 +688,8 @@ catch { try { process.stdout.write(execFileSync('gh',['auth','git-credential','g
       }]
     })
     const state = pr.state === 'OPEN' ? 'open' : pr.state === 'CLOSED' ? 'closed' : pr.state === 'MERGED' ? 'merged' : null
+    // Housekeeping: a closed or merged pull request's entries leave the ledger after a grace period.
+    await this.threads.observe(pinned, number, state).catch(() => {})
     return { repository: pinned, number, title: oneLine(pr.title), url: pr.url, state, threads, truncated }
   }
   /**

@@ -1,9 +1,37 @@
+import { execFile } from 'node:child_process'
 import { homedir } from 'node:os'
+import { basename, dirname } from 'node:path'
+import { promisify } from 'node:util'
 
 import { LibraryManifest, readLibrary, type InventoryAgent } from '@harnessdesk/agent-inventory'
 import type { Library, LibrarySkillOrigin, LibrarySkillUpdate } from '@harnessdesk/protocol'
 
+import { gitFiltersOff, HARDENED_GIT_CONFIG } from './git-hardening.js'
 import type { LibrarySources } from './library-sources.js'
+
+const run = promisify(execFile)
+
+/**
+ * Whether the last commit has this file as it is on disk. A conversation in
+ * its own worktree is cut from that commit, so a project `.mcp.json` that is
+ * new, ignored or edited since never reaches it (#2414). Null when the file is
+ * committed as it is, is outside a repository, or Git could not say: the
+ * sheet then says nothing rather than guess.
+ */
+export const commitStateOf = async (path: string): Promise<'untracked' | 'changed' | null> => {
+  const cwd = dirname(path)
+  try {
+    const filters = await gitFiltersOff(cwd)
+    const { stdout } = await run('git', ['-C', cwd, ...HARDENED_GIT_CONFIG, ...filters,
+      'status', '--porcelain=v1', '-z', '--ignored=matching', '--untracked-files=all', '--', basename(path),
+    ], { timeout: 5_000, maxBuffer: 64 * 1024 })
+    const code = stdout.slice(0, 2)
+    if (code === '') return null
+    return code === '??' || code === '!!' ? 'untracked' : 'changed'
+  } catch {
+    return null
+  }
+}
 
 const sourceKey = (origin: LibrarySkillOrigin | undefined): string => JSON.stringify(origin && [origin.url, origin.ref, origin.commit, origin.path])
 
@@ -15,6 +43,7 @@ export class LibraryUpdates {
     readonly libraryDir: string,
     readonly sources: Pick<LibrarySources, 'check'>,
     readonly home: string = homedir(),
+    readonly commitState: (path: string) => Promise<'untracked' | 'changed' | null> = commitStateOf,
   ) {}
 
   async check(agents: readonly InventoryAgent[], names?: readonly string[]): Promise<readonly LibrarySkillUpdate[]> {
@@ -47,7 +76,19 @@ export class LibraryUpdates {
     const library = await readLibrary(agents, { ...params, home: this.home })
     const manifest = await LibraryManifest.load(this.libraryDir)
     let changed = false
+    // Only project MCP files: a user-scope file is read from the home folder, never from a worktree.
+    const projectMcp = params.cwd === undefined ? [] : [...new Set(library.entries.flatMap(entry =>
+      entry.kind === 'mcp' ? entry.copies.filter(copy => copy.scope === 'project' && !copy.hollow).map(copy => copy.path) : []))]
+    const commitStates = new Map(await Promise.all(projectMcp.map(async path => [path, await this.commitState(path)] as const)))
     const entries = library.entries.map(entry => {
+      if (entry.kind === 'mcp') {
+        if (!entry.copies.some(copy => commitStates.get(copy.path))) return entry
+        changed = true
+        return { ...entry, copies: entry.copies.map(copy => {
+          const uncommitted = commitStates.get(copy.path)
+          return uncommitted ? { ...copy, uncommitted } : copy
+        }) }
+      }
       if (entry.kind !== 'skill') return entry
       const copies = entry.copies.map(copy => {
         const origin = !copy.hollow && manifest.find('skill', copy.path, entry.name)?.origin

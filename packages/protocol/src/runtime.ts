@@ -498,8 +498,11 @@ export interface InstallInfo {
   readonly minVersionReason?: string
   /** A newer build the desk itself can install, for a managed fallback. */
   readonly registryUpdate?: { readonly version: string } | null
-  /** Where the agent keeps its own world, and the variable that moves it. */
-  readonly home?: { readonly path: string; readonly env?: string; readonly note?: string }
+  /**
+   * Where the agent keeps its own world, and the variable that moves it. `movedTo` is that variable's value when the
+   * row sets it, and absent when the home is the default: `env` names what *can* move it, not that it was moved.
+   */
+  readonly home?: { readonly path: string; readonly env?: string; readonly movedTo?: string; readonly note?: string }
   /** How a person signs in, when the desk cannot drive it: the terminal command, and why. */
   readonly signIn?: { readonly terminal?: string; readonly note: string }
   /** The one-line install for a machine with no copy at all. */

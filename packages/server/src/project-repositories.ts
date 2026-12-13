@@ -144,7 +144,8 @@ export const linkedMembers = (state: StateStore): { anchor: string; path: string
  * else, and is as much a project as any other.
  */
 export const rememberedSpellings = (entry: WorkspaceRecord | undefined): string[] => {
-  if (typeof entry?.path !== 'string') return []
+  // A project a backup listed lists conversations only; it vouches for no folder until it is opened here.
+  if (typeof entry?.path !== 'string' || entry.fromBackup) return []
   const folder = savedWorkspaceFolder(entry)
   return [...(folder ? [folder] : []), ...(isAbsolute(entry.path) ? [entry.path] : [])]
 }

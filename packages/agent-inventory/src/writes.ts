@@ -24,6 +24,7 @@ import { unifiedDiff } from './diff.js'
 import {
   insideReadOnlyRoot,
   insideRoots,
+  expand,
   knownRoots,
   LOCATIONS,
   locate,
@@ -950,6 +951,17 @@ const planInstallMcp = (
   const hostable = canHostMcp(dialect, spec)
   if (!hostable.ok) {
     refuse(state, 'mcp', name, target.resolved, hostable.reason, targetRuntime)
+    return
+  }
+  if (target.shadowedBy !== undefined && existsSync(expand(target.shadowedBy, state.home))) {
+    refuse(
+      state,
+      'mcp',
+      name,
+      target.resolved,
+      `This agent reads ${basename(target.shadowedBy)} here instead, which has comments this library will not rewrite. Add the server there by hand.`,
+      targetRuntime,
+    )
     return
   }
   if (target.resolved === intent.sourcePath) {

@@ -184,8 +184,8 @@ const PanelRow = ({
   )
 }
 
-const Counts = ({ added, removed }: { added: number; removed: number }) => (
-  <ChangeStats added={added} removed={removed} />
+const Counts = ({ added, removed, binary }: { added: number; removed: number; binary?: boolean }) => (
+  <ChangeStats added={added} removed={removed} binary={binary} />
 )
 
 const RowTime = ({ children }: { children: ReactNode }) => (

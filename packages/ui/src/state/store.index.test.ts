@@ -664,23 +664,22 @@ it('marks index completions read in any visible pane and leaves off-screen compl
   expect(request).not.toHaveBeenCalledWith('session/opened', expect.anything())
 })
 
-it('a desk whose only finished conversation is archived has worked (first-run check)', async () => {
-  request.mockImplementation((async (method: HostMethodName, params: { archived?: string; cursor?: string }) =>
-    method !== 'session/index' ? null
-      : params.archived !== 'only' ? { data: [], nextCursor: null }
-        : params.cursor === undefined ? { data: [row('old', { archived: true })], nextCursor: 'more' }
-          : { data: [row('done', { archived: true, lastCompletedAt: 5 })], nextCursor: null }) as never)
+it('asks the host whether the desk has worked, across every retained conversation (first-run check, #2553)', async () => {
+  // The index page shows no finished turn; the host's answer covers archived
+  // rows and runtimes no longer registered, which no index page reads.
+  request.mockImplementation((async (method: HostMethodName) =>
+    method === 'session/deskWorked' ? true : method === 'session/index' ? { data: [row('recent')], nextCursor: null } : null) as never)
   await store.loadHistory({ reset: true })
   expect(store.getSnapshot().deskWorked).toBeNull()
   await store.checkDeskWorked()
   expect(store.getSnapshot().deskWorked).toBe(true)
-  const archivedReads = request.mock.calls.filter(([method, params]: readonly unknown[]) =>
-    method === 'session/index' && (params as { archived?: string }).archived === 'only')
-  expect(archivedReads).toHaveLength(2)
-  expect(archivedReads[0]?.[1]).not.toHaveProperty('runtimes')
+  expect(request).toHaveBeenCalledWith('session/deskWorked', {})
+  expect(request.mock.calls.filter(([method]: readonly unknown[]) => method === 'session/index')).toHaveLength(1)
 })
 
 it('a desk with no finished turn, archived or not, is new until one finishes and stays worked after archiving it', async () => {
+  request.mockImplementation((async (method: HostMethodName) =>
+    method === 'session/deskWorked' ? false : method === 'session/index' ? { data: [], nextCursor: null } : null) as never)
   await store.loadHistory({ reset: true })
   await store.checkDeskWorked()
   expect(store.getSnapshot().deskWorked).toBe(false)
@@ -690,18 +689,7 @@ it('a desk with no finished turn, archived or not, is new until one finishes and
   expect(store.getSnapshot().deskWorked).toBe(true)
 })
 
-it('a finished turn older than the loaded index page still means the desk has worked', async () => {
-  request.mockImplementation((async (method: HostMethodName, params: { archived?: string; cursor?: string }) =>
-    method !== 'session/index' ? null
-      : params.archived === 'only' ? { data: [], nextCursor: null }
-        : params.cursor === undefined ? { data: [row('recent')], nextCursor: 'older' }
-          : { data: [row('long-ago', { lastCompletedAt: 3 })], nextCursor: null }) as never)
-  await store.loadHistory({ reset: true })
-  await store.checkDeskWorked()
-  expect(store.getSnapshot().deskWorked).toBe(true)
-})
-
-it('a failed archived-work check is asked again rather than leaving the welcome unknown', async () => {
+it('a failed first index read is asked again, so the first-run check can still settle (#2553)', async () => {
   vi.useFakeTimers()
   try {
     let fail = true
@@ -709,6 +697,25 @@ it('a failed archived-work check is asked again rather than leaving the welcome 
       if (method !== 'session/index') return null
       if (fail) { fail = false; throw new Error('host busy') }
       return { data: [], nextCursor: null }
+    }) as never)
+    await store.loadHistory({ reset: true })
+    expect(store.getSnapshot().historyLoaded).toBe(false)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(store.getSnapshot().historyLoaded).toBe(true)
+    expect(request.mock.calls.filter(([method]: readonly unknown[]) => method === 'session/index')).toHaveLength(2)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('a failed archived-work check is asked again rather than leaving the welcome unknown', async () => {
+  vi.useFakeTimers()
+  try {
+    let fail = true
+    request.mockImplementation((async (method: HostMethodName) => {
+      if (method !== 'session/deskWorked') return null
+      if (fail) { fail = false; throw new Error('host busy') }
+      return false
     }) as never)
     await store.checkDeskWorked()
     expect(store.getSnapshot().deskWorked).toBeNull()
