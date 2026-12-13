@@ -309,7 +309,7 @@ export const teamPlugin: HarnessPlugin = {
         name: 'commit_work',
         title: 'Commit the work',
         description:
-          'Commit your card’s own work, with this message. The desk commits for you — every file you changed since you claimed the card, and nothing that was already uncommitted before — so use this rather than `git commit`, which your environment may refuse. It answers the new commit. Commit before `complete_claim`: a card that can commit cannot finish with its own work uncommitted.',
+          'Commit your card’s own work, with this message. The desk commits for you — every file you changed since you claimed the card, and nothing that was already uncommitted before — so use this rather than `git commit`, which your environment may refuse. It answers the new commit. Commit before `complete_claim`: a card that can commit cannot finish with its own work uncommitted. It commits only a card a Flow run handed you; for any other, commit with git, and if that is refused too, release the card with `release_claim` blocked for a person rather than ending your turn holding it.',
         inputSchema: {
           type: 'object',
           properties: {

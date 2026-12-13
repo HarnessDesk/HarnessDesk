@@ -2838,7 +2838,10 @@ export class Team {
       return `Refused: you do not hold #${intentId}, so you cannot commit for it.`
     }
     const answer = (await this.#flows?.commitWork?.(board.id, intent, message)) ?? null
-    return answer ?? `Refused: #${intentId} is not a flow card, so commit_work has nothing to commit for it; commit with git.`
+    /* A seat whose environment also refuses `git commit` had nowhere to go from here: it ended its turn holding the
+       card, which then read as worked on with nothing waiting on anyone (12-12). The way out the person sees is the
+       one release_claim already offers. */
+    return answer ?? `Refused: #${intentId} is not a flow card, so commit_work has nothing to commit for it; commit with git. If your environment refuses that too, call release_claim with blocked: true and forPerson: true, saying what the person needs to do, so the card waits for them instead of reading as worked on.`
   }
 
   /**
