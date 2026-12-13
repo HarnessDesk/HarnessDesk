@@ -71,7 +71,7 @@ export default function SettingsNewConversations() {
       <Row title="Default runtime" control={snapshot.runtimes.length === 0 ? <RowValue>No runtime added</RowValue> : <PageOptions choices={[{
         id: 'runtime', label: 'Default runtime', mode: 'menu', value: runtime ?? '',
         items: snapshot.runtimes.map(info => ({ value: info.id, label: info.presentation.name })),
-        change: value => { void store.selectRuntime(runtimeId(value)) },
+        change: value => { void store.chooseDefaultRuntime(runtimeId(value)) },
       }]} />} />
       {permission && <Row title="Default permission level" control={control(permission, 'Default permission level')} />}
       {model && <Row title="Default model" control={control(model, 'Default model')} />}

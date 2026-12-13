@@ -12,7 +12,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState, type R
 import { SidebarNotices, useAccountQuotaWarning, useInboxMessages } from './Notices'
 import { type Account, type RuntimeId, type RuntimeInfo, type UsageReport } from '@harnessdesk/protocol'
 import { useActiveSession, useRuntime, useRuntimeHealth, useSnapshot, useStore } from '../state/context'
-import type { AppStore } from '../state/store'
+import { defaultRuntimeOf, type AppStore } from '../state/store'
 import { AgentIcon, BranchIcon, CaretIcon, CrossIcon, FolderOpenIcon, PlusIcon, SearchIcon, SettingsIcon, SignInIcon, SignOutIcon, TeamIcon, UsageIcon, UserIcon } from './Icons'
 import { FrontDoor } from './FrontDoor'
 import { SessionListControls, SessionTree } from './SessionTree'
@@ -413,8 +413,11 @@ export const AccountFooter = ({
   const snapshot = useSnapshot()
   const now = useStatedLimitClock(snapshot)
   // Outside every pane, so this is the default agent — the one ⌘N starts —
-  // and not the focused conversation's.
-  const runtime = useRuntime()
+  // and not the focused conversation's. That is the saved default, which a
+  // hand-off leaves alone while its own chat runs on another agent.
+  const inUse = useRuntime()
+  const defaultId = defaultRuntimeOf(snapshot)
+  const runtime = snapshot.runtimes.find((entry) => entry.id === defaultId) ?? inUse
   const quotaWarning = useAccountQuotaWarning()
   const accountRef = useRef<HTMLDivElement>(null)
   const [deskSignOut, setDeskSignOut] = useState(false)
@@ -444,7 +447,7 @@ export const AccountFooter = ({
     // An empty report's age cannot qualify a limit taken from the latest turn.
     const state = selected && stated === null ? staleReading(rawState, describeHostReport(selected, hostTime).stale, completedTurn) : rawState
     const accounts = status?.accounts ?? []
-    const current = info.id === snapshot.activeRuntime
+    const current = info.id === defaultId
     const answered = status !== null
 
     if (accounts.length === 0) {
@@ -503,7 +506,7 @@ export const AccountFooter = ({
 
   // The default agent's seat — its account, or its empty chair. Null only
   // with no agents at all, when the row is just the desk.
-  const report = workingAccount(snapshot.usage.filter(one => one.runtime === snapshot.activeRuntime), one =>
+  const report = workingAccount(snapshot.usage.filter(one => one.runtime === defaultId), one =>
     prefsForUsage(one.runtime, one.account, snapshot.accountsByRuntime, snapshot.accountPrefs) ?? {})
   const here = seats.find(seat => seat.current && seat.report === report) ?? seats.find(seat => seat.current) ?? null
   const currentFigure = here ? figureOf(here) : undefined
@@ -627,7 +630,7 @@ export const AccountFooter = ({
                   tag={tagOf(seat)}
                   figure={figureOf(seat)}
                   current={seat.current}
-                  onSelect={() => { void store.selectRuntime(seat.info.id) }}
+                  onSelect={() => { void store.chooseDefaultRuntime(seat.info.id) }}
                 />
               )
               if (group.length === 1) return renderSeat(group[0]!, false)

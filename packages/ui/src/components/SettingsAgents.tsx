@@ -1696,7 +1696,7 @@ const AccountDetail = ({
               ? {}
               : {
                   action: (
-                    <Button variant="secondary" size="sm" onClick={() => void store.selectRuntime(info.id)}>
+                    <Button variant="secondary" size="sm" onClick={() => void store.chooseDefaultRuntime(info.id)}>
                       Make default
                     </Button>
                   ),
@@ -2260,7 +2260,7 @@ const AgentDetail = ({
           // is the Accounts section's to say, and the pool's to move.
           control={snapshot.runtimes.some((entry) => entry.id === defaultRuntimeOf(snapshot) && agentKey(entry) === agentKey(info))
             ? <Chip state={defaultChipState(info, snapshot, store.hostTime?.() ?? null)} label="Default" />
-            : <Button variant="outline" size="sm" onClick={() => void store.selectRuntime(firstInPool(
+            : <Button variant="outline" size="sm" onClick={() => void store.chooseDefaultRuntime(firstInPool(
                 inPoolOrder(snapshot.runtimes.filter((entry) => agentKey(entry) === agentKey(info)), snapshot.accountPools[agentKey(info)], { reports: snapshot.usage, now: Date.now() }),
                 snapshot,
                 info.id,

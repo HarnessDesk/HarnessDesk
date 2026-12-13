@@ -183,6 +183,53 @@ describe('the hand-off chip and the draft it belongs to', () => {
     expect(saved).toEqual([])
   })
 
+  describe('and the default agent, which a hand-off leaves alone', () => {
+    const OTHER = runtimeId('gemini')
+    const savedDefaults = () => vi.mocked(store.transport.request).mock.calls
+      .filter(([method, params]) => method === 'app/state/set' && 'activeRuntime' in ((params as { patch?: object })?.patch ?? {}))
+      .map(([, params]) => (params as { patch: { activeRuntime: string } }).patch.activeRuntime)
+
+    beforeEach(async () => {
+      // The person's default, picked and saved before the hand-off.
+      await store.selectRuntime(SOURCE)
+      await store.openSession(ID, { runtime: SOURCE })
+      await store.handOff(TARGET, 'summary')
+    })
+
+    it('opens the hand-off’s own draft on the target', () => {
+      expect(store.getSnapshot().activeRuntime).toBe(TARGET)
+      expect(store.getSnapshot().draftHandoff?.sessionId).toBe(ID)
+      expect(store.getSnapshot().defaultRuntime).toBe(SOURCE)
+    })
+
+    it.each([
+      ['⌘N', (one: AppStore) => one.newDraft()],
+      ['New session in the project', (one: AppStore) => one.newProjectDraft()],
+    ])('starts a new chat after it on the saved default (%s)', (_door, open) => {
+      open(store)
+      expect(store.getSnapshot().activeRuntime).toBe(SOURCE)
+      expect(store.getSnapshot().draftHandoff).toBeNull()
+      expect(savedDefaults()).toEqual([SOURCE])
+    })
+
+    it('keeps the target for its draft when it comes back from reading its source', async () => {
+      await store.openSession(ID, { runtime: SOURCE })
+      store.newDraft()
+      expect(store.getSnapshot().draftHandoff?.sessionId).toBe(ID)
+      expect(store.getSnapshot().activeRuntime).toBe(TARGET)
+    })
+
+    it('saves a new default without moving the open hand-off draft, and the next new chat starts on it', async () => {
+      await store.chooseDefaultRuntime(OTHER)
+      expect(store.getSnapshot().activeRuntime).toBe(TARGET)
+      expect(store.getSnapshot().draftHandoff?.sessionId).toBe(ID)
+      expect(store.getSnapshot().defaultRuntime).toBe(OTHER)
+      expect(savedDefaults()).toEqual([SOURCE, OTHER])
+      store.newDraft()
+      expect(store.getSnapshot().activeRuntime).toBe(OTHER)
+    })
+  })
+
   it('switches agent when there is no conversation to carry', async () => {
     // The usage banner offers this over an empty pane, labelled "Switch to …".
     expect(store.getSnapshot().activeSessionKey).toBeNull()

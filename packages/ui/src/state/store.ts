@@ -2078,8 +2078,11 @@ export class AppStore {
           this.#historyRows = this.#historyRows.filter(row => row.runtime !== runtime)
           const runtimes = this.#snapshot.runtimes.filter((entry) => entry.id !== runtime)
           const removedDefault = this.#snapshot.activeRuntime === runtime
+          // A hand-off's agent that is gone gives way to the saved default.
+          const keptDefault = this.#snapshot.defaultRuntime !== runtime
+            && runtimes.some((entry) => entry.id === this.#snapshot.defaultRuntime) ? this.#snapshot.defaultRuntime : null
           const activeRuntime = removedDefault
-            ? (runtimes[0]?.id ?? null)
+            ? (keptDefault ?? runtimes[0]?.id ?? null)
             : this.#snapshot.activeRuntime
           // A default that is gone gives way to the agent new sessions now use.
           const defaultRuntime = this.#snapshot.defaultRuntime === runtime ? activeRuntime : this.#snapshot.defaultRuntime
@@ -5302,7 +5305,8 @@ export class AppStore {
     const drafted = panes(this.#snapshot.layout.root).some(
       (pane) => pane.view.kind === 'conversation' && !sessionOf(pane),
     )
-    if (!drafted) this.newDraft()
+    // Opened on the target, not by `newDraft`, which starts on the default.
+    if (!drafted) this.#openDraft()
     this.#parkedHandoff = null
     const cwd = options.cwd !== undefined ? options.cwd : (open?.cwd ?? null)
     if (cwd && isChatFolder(cwd, this.#snapshot.chatsFolderRoots)) this.clearDraftFolder()
@@ -5410,6 +5414,41 @@ export class AppStore {
    * abandoned "new session" leaves nothing behind in the backend's history.
    */
   newDraft(options: { readonly split?: Split['direction'] } = {}): void {
+    // A new chat starts on the saved default: a hand-off holds its agent for
+    // its own chat only (the owner's call, 12-12). The hand-off set aside to
+    // read its source is that chat's draft coming back, so it keeps its agent.
+    if (!this.#parkedHandoff) this.#useDefaultRuntime()
+    this.#openDraft(options)
+  }
+
+  /** Puts the saved default back in use where a hand-off left another agent. */
+  #useDefaultRuntime(): void {
+    const runtime = this.#snapshot.defaultRuntime
+    if (runtime && runtime !== this.#snapshot.activeRuntime) void this.selectRuntime(runtime, { save: false })
+  }
+
+  /**
+   * Makes an agent the default for new chats — Settings, the Agents page and
+   * the seat menu. Without a hand-off this is `selectRuntime`. While one holds
+   * another agent in use, only the default moves: the hand-off's draft or
+   * conversation in front stays on its agent, and the next new chat starts on
+   * the new default.
+   */
+  async chooseDefaultRuntime(runtime: RuntimeId): Promise<void> {
+    const active = this.#snapshot.activeRuntime, saved = this.#snapshot.defaultRuntime
+    if (!active || !saved || active === saved || runtime === active) return this.selectRuntime(runtime)
+    if (runtime === saved) {
+      // Choosing a crashed default again is still the restart its health asks for.
+      const health = this.#snapshot.healthByRuntime[runtime]
+      if (health?.state === 'unavailable' && health.reason === 'crashed') await this.refreshCatalog()
+      return
+    }
+    this.#runtimePicked = true
+    this.#patch({ defaultRuntime: runtime })
+    await this.#writePreference({ activeRuntime: runtime }, 'The runtime you picked')
+  }
+
+  #openDraft(options: { readonly split?: Split['direction'] } = {}): void {
     const place = this.#parkedHandoff?.cwd ?? this.#snapshot.workspace?.path
     const startsInChats = Boolean(place && isChatFolder(place, this.#snapshot.chatsFolderRoots))
     if (startsInChats) this.clearDraftFolder()

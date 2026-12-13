@@ -17,6 +17,7 @@ import { SettingsTestPage } from '../test-support/settings-page'
 
 const SOURCE = runtimeId('source')
 const TARGET = runtimeId('target')
+const OTHER = runtimeId('other')
 const ID = sessionId('s-1')
 
 const conversation = (): Session => ({
@@ -38,6 +39,7 @@ beforeEach(async () => {
     runtimes: [
       { id: SOURCE, presentation: { name: 'Source agent' }, capabilities: NO_CAPABILITIES },
       { id: TARGET, presentation: { name: 'Target agent' }, capabilities: NO_CAPABILITIES },
+      { id: OTHER, presentation: { name: 'Other agent' }, capabilities: NO_CAPABILITIES },
     ],
   })
   const answers: Partial<Record<HostMethodName, unknown>> = {
@@ -78,4 +80,17 @@ it('saves the hand-off agent as the default when the person picks it there', asy
   expect(savedRuntimes()).toEqual([TARGET])
   expect(store.getSnapshot().defaultRuntime).toBe(TARGET)
   expect(defaultRuntimeControl()?.textContent).toContain('Target agent')
+})
+
+it('saves another default without moving the open hand-off draft', async () => {
+  await act(async () => root.render(<StoreProvider store={store}><SettingsTestPage section="general" onSignIn={() => {}} /></StoreProvider>))
+  await act(async () => defaultRuntimeControl()!.click())
+  const other = [...document.querySelectorAll<HTMLElement>('[role^="menuitem"]')].find(node => node.textContent?.includes('Other agent'))
+  expect(other).toBeTruthy()
+  await act(async () => other!.click())
+  expect(savedRuntimes()).toEqual([OTHER])
+  expect(defaultRuntimeControl()?.textContent).toContain('Other agent')
+  // The hand-off's draft is still on its agent, carrying its conversation.
+  expect(store.getSnapshot().activeRuntime).toBe(TARGET)
+  expect(store.getSnapshot().draftHandoff?.sessionId).toBe(ID)
 })
