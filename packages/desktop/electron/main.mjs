@@ -14,7 +14,7 @@ import { downloadOutcome, remember, uniqueName } from './downloads.mjs'
 import { respondToCrash } from './crash-policy.mjs'
 import { attachQuitSignals } from './quit-signals.mjs'
 import { attachQuitConfirmation } from './quit-confirm.mjs'
-import { createFinisher, createQuitController, finishingMenuTemplate, finishingSummary, keepsAgentsRunning, quitPlan } from './keep-running.mjs'
+import { createFinisher, createQuitController, finishingMenuTemplate, finishingSummary, keepsAgentsRunning, quitPlan, windowsToClose } from './keep-running.mjs'
 import { attachAppUpdates, attachAppUpdateBridge } from './app-updates.mjs'
 import { repairMissingInterface } from './installation-repair.mjs'
 import { attachAppProtocol, loadMainWindow } from './main-window.mjs'
@@ -1107,9 +1107,8 @@ const showFinishing = (working) => {
 
 const enterBackground = () => {
   const working = host?.workInProgress() ?? 0
-  for (const window of BrowserWindow.getAllWindows()) {
-    if (!window.isDestroyed()) window.close()
-  }
+  // A computer-control indicator stays up: closing it would stop the agent using the computer.
+  for (const window of windowsToClose(BrowserWindow.getAllWindows(), computerIndicator.owns)) window.close()
   app.dock?.hide()
   // That quit stopped short of disposal, so a signal from now on must still stop the agents.
   quitSignals.rearm()

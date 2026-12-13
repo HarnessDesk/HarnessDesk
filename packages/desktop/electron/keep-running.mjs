@@ -26,6 +26,16 @@ export const keepsAgentsRunning = (preferences, platform) =>
 export const quitPlan = ({ keepRunning, working, forced }) =>
   forced || !keepRunning || !(working > 0) ? 'quit' : 'finish'
 
+/**
+ * The windows a quit that finishes in the background closes: the app's own,
+ * never one `keeps` claims. A computer-control indicator is one: closing it
+ * takes control away and stops the agent using the computer
+ * (`computer-control.mjs`), which is work this quit promised to let finish.
+ * It leaves the screen when its lease ends.
+ */
+export const windowsToClose = (windows, keeps) =>
+  windows.filter(window => !window.isDestroyed() && !keeps(window))
+
 /** What the menu bar item says while the app finishes in the background. */
 export const finishingSummary = (working) => {
   const agents = working === 1 ? '1 agent' : `${working} agents`

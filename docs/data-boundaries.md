@@ -153,7 +153,7 @@ Settling review threads adds three GraphQL requests to the pinned GitHub reposit
 **Keep agents running after HarnessDesk quits** (Settings › General) is off by
 default and stored with the desk's preferences. With it on, quitting while work
 is under way keeps this same app process, and the agents it started, running
-until that work ends: windows close, the Dock icon hides and the menu bar item
+until that work ends: the app's windows close, the Dock icon hides and the menu bar item
 says how many are finishing. No other process is started, no listener is
 added, and the loopback socket, client door and phone link stay exactly as
 they were while the app was open. Nothing keeps the Mac awake: a sleeping Mac

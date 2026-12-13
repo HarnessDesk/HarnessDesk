@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   KEEP_AGENTS_RUNNING_PREFERENCE, createFinisher, createQuitController, finishingMenuTemplate, finishingSummary,
-  keepsAgentsRunning, quitPlan,
+  keepsAgentsRunning, quitPlan, windowsToClose,
 } from './keep-running.mjs'
 
 test('only the macOS shell keeps agents running, and only when the person turned it on', () => {
@@ -187,4 +187,12 @@ test('a decision that fails quits as before', async () => {
   controller.beforeQuit({ preventDefault() {} })
   await settle()
   assert.deepEqual(calls, ['dispose'])
+})
+
+test('finishing in the background closes the app windows and leaves an indicator to its lease', () => {
+  const window = (name, destroyed = false) => ({ name, isDestroyed: () => destroyed })
+  const main = window('main'), about = window('about'), indicator = window('indicator'), gone = window('gone', true)
+  const kept = new Set([indicator])
+  assert.deepEqual(windowsToClose([main, indicator, about, gone], (w) => kept.has(w)).map((w) => w.name), ['main', 'about'])
+  assert.deepEqual(windowsToClose([main], () => false).map((w) => w.name), ['main'])
 })

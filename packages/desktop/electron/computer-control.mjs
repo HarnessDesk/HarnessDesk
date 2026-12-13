@@ -143,6 +143,8 @@ export const createComputerControl = ({ BrowserWindow, globalShortcut, screen, s
       }
       return numbers
     },
+    /** Whether `window` is one of the indicator's own, which only its lease may close. */
+    owns: window => windows.has(window),
     dispose: clear,
   }
   return controller
