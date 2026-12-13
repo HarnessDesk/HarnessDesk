@@ -596,7 +596,7 @@ const Changes = ({
   useEffect(() => {
     if (!focusAsk || git === undefined) return
     const rows = [...rowRefs.current.entries()].filter(([, row]) => row.isConnected && !row.closest('[hidden], [inert], [data-hidden]'))
-    const chosen = rows.find(([id]) => id === `tree:${selected}` || id === `committed:${committedOpen}`)?.[1]
+    const chosen = rows.find(([id]) => id === `tree:${selected}` || id === `merged:${selected}` || id === `committed:${committedOpen}`)?.[1]
       ?? rows.map(([, row]) => row).sort((a, b) => a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1)[0]
     const target = chosen?.querySelector<HTMLElement>('button, [tabindex]') ?? (turnFiles.length > 0 ? turnHeading.current : null)
     if (!target) {
@@ -609,7 +609,7 @@ const Changes = ({
     takeChangesFocus(focusAsk)
     target.scrollIntoView?.({ block: 'nearest' })
     target.focus({ preventScroll: true })
-  }, [focusAsk, git, branch, files, committedFiles, turnFiles.length, selected, committedOpen, repository])
+  }, [focusAsk, git, branch, files, mergedFiles, committedFiles, turnFiles.length, selected, committedOpen, repository])
   /** Escape from a row gives the keyboard back to what held it when ⇧⌘D was pressed. */
   const backToComposer = (event: KeyboardEvent<HTMLDivElement>): void => {
     if (event.key !== 'Escape' || event.defaultPrevented) return
@@ -821,7 +821,7 @@ const Changes = ({
         <>
           <GroupLine left={`Staged for the merge · ${mergedFiles.length}`} />
           {mergedFiles.map((file) => (
-            <div key={file.path}>
+            <div key={file.path} ref={rowRef(`merged:${file.path}`)} onKeyDown={backToComposer}>
               <PanelRow
                 mark={<FileIcon size={13} />}
                 title={basename(file.path)}

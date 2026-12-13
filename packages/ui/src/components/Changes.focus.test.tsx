@@ -69,3 +69,26 @@ it('acts on one press once: a Changes view mounted later leaves the focus alone'
     expect(document.activeElement).toBe(outside)
   } finally { await unmount(); outside.remove() }
 })
+
+it('mid-merge, lands on a file staged for the merge when that is all there is', async () => {
+  const request = vi.fn(async (method: string) => method === 'git/status'
+    ? { root: '/fixture', branch: 'main', ahead: 0, behind: 0, concluding: 'merge', files: [{ path: 'merged.ts', status: 'modified', staged: true }] }
+    : method === 'git/concludingMessage' ? { message: null } : { diff: '' })
+  const snapshot = { ...emptySnapshot(), workspace: { path: '/fixture', name: 'Fixture', lastOpenedAt: 1 } }
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, focusPane: vi.fn(), notice: vi.fn(), transport: { request } } as unknown as AppStore
+  const host = document.createElement('div'); document.body.append(host)
+  const composer = document.createElement('textarea'); document.body.append(composer)
+  const root = createRoot(host)
+  composer.focus()
+  requestChangesFocus(KEY, composer)
+  try {
+    await act(async () => root.render(<StoreProvider store={store}>
+      <PaneProvider scope={{ paneId: 'main', view: { kind: 'conversation', session: KEY }, sessionKey: KEY }}><ChangesView /></PaneProvider>
+    </StoreProvider>))
+    expect(host.textContent).toContain('Staged for the merge')
+    const row = [...host.querySelectorAll<HTMLElement>('[data-slot="inspector-row"]')].find(one => one.textContent?.includes('merged.ts'))!
+    expect(document.activeElement).toBe(row)
+    await act(async () => { row.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })) })
+    expect(document.activeElement).toBe(composer)
+  } finally { await act(async () => root.unmount()); host.remove(); composer.remove() }
+})
