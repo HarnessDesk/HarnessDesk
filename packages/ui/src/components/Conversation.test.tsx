@@ -143,6 +143,8 @@ const rig = (
     flowCatalog: vi.fn(async () => []),
     agentsIn: vi.fn(async () => []),
     openGoal: vi.fn(),
+    // The details panel asks which limits a conversation holds when it was announced none: this fixture has none to report.
+    grantView: vi.fn(async () => null),
   } as unknown as AppStore
   return { store }
 }

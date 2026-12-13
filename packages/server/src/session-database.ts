@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite'
 
 import { splitContext } from '@harnessdesk/protocol'
 
-const SCHEMA_VERSION = 15
+const SCHEMA_VERSION = 16
 
 /** The index and transcript bodies share this schema and one database file. */
 export const transaction = <T>(db: DatabaseSync, write: () => T): T => {
@@ -189,6 +189,16 @@ export function openSessionDatabase(file: string): DatabaseSync {
       db.exec(`CREATE TABLE conversation_asked_folders (runtime TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY(runtime,id));
         INSERT INTO conversation_asked_folders(runtime,id) SELECT runtime,id FROM conversation_restrictions;
         PRAGMA user_version = 15`)
+    })
+    if (version < 16) migrate(16, () => {
+      // A grant is HarnessDesk's own limit on one conversation; no row is no limit. A parent edge says whose helper a
+      // conversation is, so a restart keeps a helper under the limits of the conversation that started it. An older
+      // build refuses this file (`newer schema`): the release notes say there is no downgrade past this build.
+      db.exec(`CREATE TABLE conversation_grants (runtime TEXT NOT NULL, id TEXT NOT NULL, body TEXT NOT NULL,
+          source TEXT NOT NULL CHECK(source IN ('person','carried')), set_at REAL NOT NULL, PRIMARY KEY(runtime,id));
+        CREATE TABLE conversation_parents (runtime TEXT NOT NULL, id TEXT NOT NULL, parent_runtime TEXT NOT NULL,
+          parent_id TEXT NOT NULL, PRIMARY KEY(runtime,id));
+        PRAGMA user_version = 16`)
     })
     return db
   } catch (error) { db.close(); throw error }

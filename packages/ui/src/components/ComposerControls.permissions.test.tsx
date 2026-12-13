@@ -2,6 +2,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { HOST_APPROVALS_OPTION_ID, hostApprovalsOption, runtimeId, type ConfigOption, type RuntimeInfo } from '@harnessdesk/protocol'
+import { permissionVariants } from '../preview/composer-permissions-fixture'
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppStore } from '../state/store'
 import { ModeControl, PermissionControl } from './ComposerControls'
@@ -28,7 +29,8 @@ const draw = (option: ConfigOption, optionNotes = false) => {
 }
 const choose = async (track: string, label: string) => {
   act(() => container.querySelector<HTMLButtonElement>(`[data-composer-track="${track}"] button`)!.click())
-  const row = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(row => row.textContent?.trim() === label)!
+  // A level that carries a line under its name reads as both in `textContent`, so the row is found by its label.
+  const row = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(row => (row.querySelector('[data-menu-label]')?.textContent ?? row.textContent)?.trim() === label)!
   expect(row).toBeDefined()
   await act(async () => row.click())
 }
@@ -87,7 +89,7 @@ const claudeModes = {
     { value: 'default', label: 'Manual', description: 'Asks before every edit and command.' },
     { value: 'acceptEdits', label: 'Accept edits', description: 'Edits files without asking; commands still ask.' },
     { value: 'plan', label: 'Plan', description: 'Plans without changing anything.' },
-    { value: 'auto', label: 'Auto', description: 'Claude decides which actions need your approval.' },
+    { value: 'auto', label: 'Auto', description: 'Claude decides which actions need your approval.', risk: 'elevated' },
     { value: 'bypassPermissions', label: 'Bypass permissions', description: 'Runs everything without asking.', risk: 'high' },
   ],
 } as ConfigOption
@@ -117,6 +119,41 @@ it('names the setting and the current mode on the chip, and says under each mode
     'Claude decides which actions need your approval.',
     'Runs everything without asking.',
   ])
+})
+// The adapter marks Bypass high risk in Claude's list, as it does Full access in Codex's, and the chip says so with the tone and
+// the shield that is off. It marks Auto elevated, as Codex marks its automatic reviewers: the warn tone, and the shield with the
+// alert on it. Accepting edits is not marked, so it stays calm with Manual.
+it.each([
+  ['bypassPermissions', 'alert', '.lucide-shield-off'], ['auto', 'warn', '.lucide-shield-alert'],
+  ['acceptEdits', 'calm', null], ['default', 'calm', null],
+] as const)('draws Claude’s Permissions chip on %s in the %s tone', (value, tone, shield) => {
+  draw({ ...claudeModes, currentValue: value } as ConfigOption)
+  const chip = container.querySelector('[data-composer-track="permissions"] button')!
+  expect(chip.getAttribute('data-tone')).toBe(tone)
+  for (const glyph of ['.lucide-shield-off', '.lucide-shield-alert']) expect(chip.querySelector(glyph) !== null, glyph).toBe(glyph === shield)
+})
+// The preview draws a Claude list of its own, so a frame of it shows what the adapter's marks do to the chip.
+it('draws the preview’s Claude list with Auto in the warn tone and Bypass permissions in the alert tone', () => {
+  const list = permissionVariants.find(variant => variant.name === 'Claude Code')!.options[0]!
+  for (const [value, tone] of [['auto', 'warn'], ['bypassPermissions', 'alert'], ['acceptEdits', 'calm']] as const) {
+    draw({ ...list, currentValue: value } as ConfigOption)
+    expect(container.querySelector('[data-composer-track="permissions"] button')?.getAttribute('data-tone'), value).toBe(tone)
+  }
+})
+it('turns Claude’s Permissions chip warn on Auto and alert when Bypass permissions is chosen, and calm again when each is left', async () => {
+  const setOption = draw(claudeModes)
+  const toneOf = () => container.querySelector('[data-composer-track="permissions"] button')?.getAttribute('data-tone')
+  expect(toneOf()).toBe('warn')
+  await choose('permissions', 'Bypass permissions')
+  expect(setOption).toHaveBeenLastCalledWith('mode', 'bypassPermissions')
+  expect(toneOf()).toBe('alert')
+  await choose('permissions', 'Manual')
+  expect(toneOf()).toBe('calm')
+  await choose('permissions', 'Auto')
+  expect(setOption).toHaveBeenLastCalledWith('mode', 'auto')
+  expect(toneOf()).toBe('warn')
+  await choose('permissions', 'Accept edits')
+  expect(toneOf()).toBe('calm')
 })
 it('lists every level of a permission list that is not mode-shaped, each with its line', () => {
   draw({ ...claudeModes, collaboration: undefined } as ConfigOption)

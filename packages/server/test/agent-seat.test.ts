@@ -760,6 +760,8 @@ const rig = async (
       },
     },
     seating: new MachineSeatingFile(join(root, 'seating.json')),
+    // `agent/seat` hands the conversation back with the grant the host holds for it; no grant is stored on this desk.
+    grants: { view: () => null },
     runtimes: {
       get: (id: string) => runtimes.get(id),
       infoOf: (runtime: { info: { id: RuntimeId } }) => {
@@ -825,7 +827,7 @@ const rig = async (
       },
       recordAgent: (runtime: string, id: string, seated: SeatedAs): Session => {
         recorded.push(seated)
-        const { ceiling, ceilingNote, standing: _standing, ...settings } = seated
+        const { ceiling, ceilingNote, standing: _standing, grant: _grant, ...settings } = seated
         const permission = permissionOfCeiling(ceiling?.level ?? 'read')
         return {
           id: sessionId(id),

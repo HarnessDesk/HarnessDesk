@@ -30,11 +30,19 @@ import { projectRootsWith } from '../project-repositories.js'
 import { resumeSeatSession } from '../session-resume.js'
 import { OpenUnavailableError } from '../open-coordinator.js'
 import { laneEnvironmentFor } from '../goals/lane-environment.js'
+import { grantedSession } from '../grants/settings.js'
 import { assertAbsoluteCwd, CONFINE_DEADLINE_MS, workspaceActionPath } from '../workspace.js'
 import type { HostContext, MethodsUnder } from './context.js'
 import { checkOption } from './runtimes.js'
 
 const OPTION_CALLER_WAIT_MS = 5_000
+
+/**
+ * What a fork of a helper the desk cannot yet place under the conversation that started it is refused with, and a review in a
+ * conversation of its own: what it is held to is not yet known, and the new conversation would run without. Said before the agent is
+ * asked for anything, and by the carry if it turns out so after, so a person reads the same sentence either way. `act` is what was asked.
+ */
+export const unplacedHelper = (act: 'fork' | 'review'): string => `This helper is not yet placed under its conversation. ${act === 'fork' ? 'Fork' : 'Review'} it once it is.`
 
 /** Bound only the public caller; the shared open and dispatched RPC continue. */
 const setOptionForCaller = (acquire: () => Promise<AgentSession>, optionId: string, value: OptionValue): Promise<null> => {
@@ -187,8 +195,11 @@ export async function createConversation(ctx: HostContext, params: HostParams<'s
   // gateway address reaches the adapter.
   // `attachments` is the host's own, like `route`: a Seat's approved filter
   // is set by `agent/seat` alone, never by whoever calls this.
-  const { route: _clientRoute, attachments: _clientAttachments, runtimeServers: _clientRuntimeServers, knownCwd: _clientKnownCwd, withheldTools: _clientWithheld, routeId, ...rest } = params.options as typeof params.options & {
+  // `grant`, `narrowed` and `grantWrite` are the host's own, like `route`: what a conversation may do is set by `session/grant/set` and
+  // by the host alone, never by whoever calls this.
+  const { route: _clientRoute, attachments: _clientAttachments, runtimeServers: _clientRuntimeServers, knownCwd: _clientKnownCwd, withheldTools: _clientWithheld, grant: _clientGrant, narrowed: _clientNarrowed, grantWrite: _clientGrantWrite, routeId, ...rest } = params.options as typeof params.options & {
     routeId?: string
+    grant?: unknown
   }
   const route = typeof routeId === 'string' ? await ctx.routes.resolve(runtime, routeId) : undefined
   if (params.expectedFolder && rest.cwd === undefined) throw new Error('Choose the folder this conversation should open in.')
@@ -219,7 +230,9 @@ export async function createConversation(ctx: HostContext, params: HostParams<'s
   attached?.(live)
   const session = await attaching
   await announceUnavailableTools(ctx, runtime, session)
-  return session
+  // What attaching hands back is the registry's own copy, which keeps whatever grant the agent echoed in its settings: a
+  // window is given the grant the host holds, as everywhere a conversation is read.
+  return grantedSession(session, ctx.grants.view)
 }
 
 /**
@@ -272,7 +285,7 @@ export const sessionMethods = {
     if (historical) {
       const held = ctx.registry.get(params.runtime, params.sessionId)?.session
       const retained = held?.itemsLoaded ? held : await ctx.transcripts.recover(params.runtime, params.sessionId)
-      if (retained) return ctx.conversations.project(retained)
+      if (retained) return grantedSession(ctx.conversations.project(retained), ctx.grants.view)
     }
     const runtime = ctx.runtimes.resolve(params)
     const session = await ctx.sessions.read(runtime, makeSessionId(params.sessionId))
@@ -284,7 +297,7 @@ export const sessionMethods = {
     ctx.sessions.noteReconciled(record, session)
     const read = historyPending ? { ...record.session, historyPending: true } : record.session
     if (!record.live) await ctx.sessions.releaseBody({ runtime: read.runtime, sessionId: read.id })
-    return ctx.conversations.project(read)
+    return grantedSession(ctx.conversations.project(read), ctx.grants.view)
   },
 
   'session/create': (ctx, params) => createConversation(ctx, params),
@@ -294,8 +307,9 @@ export const sessionMethods = {
     const runtime = ctx.runtimes.resolve(params)
     const coordinatedId = makeSessionId(params.sessionId)
     if (runtime.resumeOwner && runtime.beginResumeAttempt) {
-      return ctx.sessions.coordinatedResume(runtime, coordinatedId, async check => {
-        const { route: _route, attachments: _attachments, runtimeServers: _servers, knownCwd: _cwd, routeId, ...rest } = (params.options ?? {}) as typeof params.options & { routeId?: string }
+      // Laid over what the reopen returns, here, so that one it shares with another caller is read as the host holds it now.
+      return grantedSession(await ctx.sessions.coordinatedResume(runtime, coordinatedId, async check => {
+        const { route: _route, attachments: _attachments, runtimeServers: _servers, knownCwd: _cwd, grant: _grant, narrowed: _narrowed, grantWrite: _grantWrite, routeId, ...rest } = (params.options ?? {}) as typeof params.options & { routeId?: string; grant?: unknown }
         let options = rest as NonNullable<typeof params.options>
         if (typeof routeId === 'string') { options = { ...options, route: await ctx.routes.resolve(runtime, routeId) }; check() }
         const frozen = ctx.evidence.seats.latestKeptOf(runtime.info.id, params.sessionId)
@@ -316,10 +330,11 @@ export const sessionMethods = {
         await announceUnavailableTools(ctx, runtime, resumed, check)
         check()
         return ctx.conversations.project(folderGone === undefined ? resumed : { ...resumed, folderGone })
-      })
+      }), ctx.grants.view)
     }
-    const { route: _clientRoute, attachments: _clientAttachments, runtimeServers: _clientRuntimeServers, knownCwd: _clientKnownCwd, routeId, ...rest } = (params.options ?? {}) as typeof params.options & {
+    const { route: _clientRoute, attachments: _clientAttachments, runtimeServers: _clientRuntimeServers, knownCwd: _clientKnownCwd, grant: _clientGrant, narrowed: _clientNarrowed, grantWrite: _clientGrantWrite, routeId, ...rest } = (params.options ?? {}) as typeof params.options & {
       routeId?: string
+      grant?: unknown
     }
     let options = rest as NonNullable<typeof params.options>
     if (typeof routeId === 'string') {
@@ -387,23 +402,27 @@ export const sessionMethods = {
       ctx.sessionIndex.reopen(session)
       const resumedRecord = ctx.registry.upsert(session, live)
       ctx.sessions.noteReconciled(resumedRecord, transcript)
+      ctx.sessionIndex.record(resumedRecord.session)
+      // The limits it stores are held again on this handle, so what is handed back says how: an earlier handle's controls prove nothing of it.
+      await ctx.grants.hold({ runtime: runtime.info.id, sessionId: live.id })
+      // The hold moves the controls and the agent reports each, to the record: what is handed back is what it holds now, read after the hold.
       const resumed = resumedRecord.session
-      ctx.sessionIndex.record(resumed)
       // A prior index miss is only retired by a new filesystem measurement.
       const folderGone = await ctx.sessionIndex.refreshMissingFolder(resumed.cwd, params.runtime, makeSessionId(params.sessionId))
       // Ordinary history resumes register directly above rather than through
       // create/fork's attach; observe that handle without changing admission.
       ctx.loadouts.observe(runtime, live.id, resumed.cwd)
       await announceUnavailableTools(ctx, runtime, resumed)
-      return ctx.conversations.project(folderGone === undefined ? resumed : { ...resumed, folderGone })
+      return grantedSession(ctx.conversations.project(folderGone === undefined ? resumed : { ...resumed, folderGone }), ctx.grants.view)
     } finally { release?.() }
   },
 
   'session/fork': async (ctx, params) => {
     assertAbsoluteCwd(params.options)
     const runtime = ctx.runtimes.resolve(params)
-    const { route: _clientRoute, attachments: _clientAttachments, runtimeServers: _clientRuntimeServers, knownCwd: _clientKnownCwd, routeId, ...rest } = (params.options ?? {}) as typeof params.options & {
+    const { route: _clientRoute, attachments: _clientAttachments, runtimeServers: _clientRuntimeServers, knownCwd: _clientKnownCwd, grant: _clientGrant, narrowed: _clientNarrowed, grantWrite: _clientGrantWrite, routeId, ...rest } = (params.options ?? {}) as typeof params.options & {
       routeId?: string
+      grant?: unknown
     }
     let options = rest as NonNullable<typeof params.options>
     if (typeof routeId === 'string') {
@@ -416,11 +435,28 @@ export const sessionMethods = {
     if (refusal) throw new Error(refusal)
     await ctx.runtimes.ensureStarted(runtime)
     const environment = await ctx.laneEnvironment.forSession(String(runtime.info.id), params.sessionId)
+    // A fork is a new conversation that would otherwise run without what its source is held to. A source whose limits cannot be read
+    // yet is refused here, before the agent is asked to copy it: a copy refused afterwards is still there, in the agent's own history.
+    if (ctx.grants.view({ runtime: runtime.info.id, sessionId: makeSessionId(params.sessionId) }).pending) throw new Error(unplacedHelper('fork'))
     const live = await runtime.forkSession(makeSessionId(params.sessionId), {
       ...options,
       ...(environment ? { environment } : {}),
     })
-    return ctx.sessions.attach(runtime, live.id, live)
+    // A fork is a new conversation that would otherwise run without limits; it keeps what its source was held to. The row is written
+    // before the fork is attached here, and before anything can send it a turn.
+    try {
+      ctx.grants.carry({ runtime: String(runtime.info.id), sessionId: String(params.sessionId) }, { runtime: String(runtime.info.id), sessionId: String(live.id) })
+    } catch (error) {
+      // The source turned unreadable while the agent was copying it. The copy is handed to no one, and is not left running.
+      await ctx.sessions.closePane({ runtime: runtime.info.id, sessionId: live.id }).catch(() => undefined)
+      throw error
+    }
+    const attached = await ctx.sessions.attach(runtime, live.id, live)
+    // The carry holds what it wrote on the fork's handle without waiting for the agent. A fork is handed back only once that is done,
+    // as a conversation opened again is (`session/resume`), and as the desk has it then: the hold moves the controls, the agent reports
+    // each, and the session `attach` returned is how it was before.
+    await ctx.grants.hold({ runtime: runtime.info.id, sessionId: live.id })
+    return grantedSession(ctx.registry.get(runtime.info.id, live.id)?.session ?? attached, ctx.grants.view)
   },
 
   'session/opened': (ctx, params) => { ctx.sessionIndex.opened(params.runtime, params.sessionId); return null },
@@ -540,7 +576,16 @@ export const sessionMethods = {
   },
 
   'session/settings': async (ctx, params) => {
-    await (await ctx.sessions.live(params)).updateSettings(params.patch)
+    // The grant is the host's alone: a patch that names one neither sets it nor drops it, and the rest of the patch stands.
+    const { grant: _grant, ...patch } = params.patch
+    // The folders are what limits are made for, and what a hold proved was proved on the ones the handle had: a patch that moves them
+    // is turned away whole, so that nothing of it is applied and the person is told, and they are the person's again once the limits go.
+    // It is judged and applied under the turn a set of limits is held under, so that neither lands in the middle of the other.
+    if (Object.hasOwn(patch, 'cwd') || Object.hasOwn(patch, 'workspaceRoots')) {
+      await ctx.grants.changeFolders({ runtime: params.runtime, sessionId: makeSessionId(params.sessionId) }, patch, (live) => live.updateSettings(patch))
+    } else {
+      await (await ctx.sessions.live(params)).updateSettings(patch)
+    }
     return null
   },
 
@@ -553,6 +598,9 @@ export const sessionMethods = {
     ctx.conversations.rememberOptionChange(params)
     return answer
   },
+
+  'session/grant': (ctx, params) => ctx.grants.view({ runtime: params.runtime, sessionId: makeSessionId(params.sessionId) }),
+  'session/grant/set': (ctx, params) => ctx.grants.set(params),
 
   'session/reviewBase': async (ctx, params) => {
     const record = ctx.registry.get(params.runtime, params.sessionId)
@@ -649,13 +697,35 @@ export const sessionMethods = {
   },
 
   'session/review': async (ctx, params) => {
+    const runtime = ctx.runtimes.resolve(params)
+    const source = { runtime: runtime.info.id, sessionId: makeSessionId(params.sessionId) }
+    // A review in a conversation of its own is a new conversation that would otherwise run without what its source is held to, as a fork
+    // would. A source whose limits cannot be read yet is refused here, before the agent is asked to start anything: a review refused
+    // afterwards is still running, in the agent's own history. A review in this conversation's own thread is no new conversation.
+    if (params.target.delivery === 'detached' && ctx.grants.view(source).pending) throw new Error(unplacedHelper('review'))
     const side = await ctx.sessions.dispatch(params, async live => {
       if (!live.review) throw new Error('This runtime cannot review changes.')
       return live.review(params.target)
     })
+    if (!side) return null
     /* A review in a conversation of its own comes back as that conversation,
        attached here as a fork's is: the host holds its handle from the first
-       word, so the window that opens it can send to it without reopening it. */
-    return side ? ctx.sessions.attach(ctx.runtimes.resolve(params), side.id, side) : null
+       word, so the window that opens it can send to it without reopening it.
+       The handle is attached before the limits are written, in the same tick and with nothing awaited between, so that a conversation
+       that cannot be handed back is closed through it: unattached, closing it would let go of the desk's record and leave the agent's
+       conversation, and the turn it has begun, running. */
+    const attached = ctx.sessions.attach(runtime, side.id, side)
+    // It keeps what its source was held to, as a fork does. The agent has begun its first turn by now, so a source that turned unreadable
+    // while it started is refused and the conversation is not left running: it is left at the narrowest limits there are, closed, as a
+    // fork's copy is.
+    try {
+      ctx.grants.carry({ runtime: String(source.runtime), sessionId: String(source.sessionId) }, { runtime: String(source.runtime), sessionId: String(side.id) }, 'review')
+    } catch (error) {
+      await ctx.sessions.closePane({ runtime: source.runtime, sessionId: side.id }).catch(() => undefined)
+      throw error
+    }
+    // As for a fork, it is handed back once the limits it carries are held on its own handle and read back.
+    await ctx.grants.hold({ runtime: source.runtime, sessionId: side.id })
+    return grantedSession(ctx.registry.get(source.runtime, side.id)?.session ?? attached, ctx.grants.view)
   },
 } satisfies MethodsUnder<'session/' | 'transcripts/'>

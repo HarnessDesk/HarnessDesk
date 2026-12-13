@@ -41,3 +41,114 @@ test('ACP recommends workspace editing and native default effort without widenin
   assert.equal(options[0]?.currentValue, 'bypassPermissions', 'live values stay intact')
   assert.deepEqual(options[0]?.type === 'select' && options[0].choices.map(choice => choice.risk), ['high', undefined], 'skipping every prompt is marked high risk')
 })
+
+const modeList = (offered: readonly string[], more: Partial<ConfigOption> = {}): ConfigOption => ({
+  id: 'mode', category: 'mode', label: 'Mode', type: 'select', currentValue: offered[0]!,
+  choices: offered.map(value => ({ value, label: value })), ...more,
+} as ConfigOption)
+
+const risksOf = (option: ConfigOption | undefined): Record<string, string | null> =>
+  option?.type === 'select' ? Object.fromEntries(option.choices.map(choice => [choice.value, choice.risk ?? null])) : {}
+
+// The owner's rule: moving a chat to another account of the same agent clears every mode that lets the agent act without
+// asking, and work the Lead starts never takes one. Both read the mark, so the adapter is where each such mode is named.
+for (const id of ['bypassPermissions', 'yolo', 'full-access', 'full_access', 'autoApprove', 'auto_approve']) {
+  test(`ACP marks the ${id} mode, which approves everything, as high risk`, () => {
+    const [mode] = recommendAcpOptions([modeList(['default', id])], null)
+    assert.deepEqual(risksOf(mode), { default: null, [id]: 'high' })
+  })
+}
+
+// Accepting edits is not skipping every prompt, and a mode that refuses what was not allowed beforehand asks for nothing at all.
+for (const id of ['acceptEdits', 'autoEdit', 'auto_edit', 'auto-edit', 'dontAsk', 'plan']) {
+  test(`ACP leaves the ${id} mode unmarked`, () => {
+    const [mode] = recommendAcpOptions([modeList(['default', id])], null)
+    assert.deepEqual(risksOf(mode), { default: null, [id]: null })
+  })
+}
+
+test('a risk the agent declares for a mode is kept, and the modes it does not mark are marked', () => {
+  const declared = modeList(['default', 'yolo', 'bypassPermissions', 'full-access'])
+  if (declared.type !== 'select') throw new Error('a select')
+  const [mode] = recommendAcpOptions([{ ...declared, choices: declared.choices.map(choice => choice.value === 'yolo' ? { ...choice, risk: 'elevated' as const } : choice) }], null)
+  assert.deepEqual(risksOf(mode), { default: null, yolo: 'elevated', bypassPermissions: 'high', 'full-access': 'high' })
+})
+
+test('marking a mode as high risk leaves the current mode and the recommended one as they were', () => {
+  const [mode] = recommendAcpOptions([modeList(['yolo', 'default', 'acceptEdits'])], null)
+  assert.equal(mode?.currentValue, 'yolo', 'live values stay intact')
+  assert.equal(mode?.recommendedValue, 'acceptEdits')
+  assert.deepEqual(risksOf(mode), { yolo: 'high', default: null, acceptEdits: null })
+})
+
+test('only a mode list and a permission list are read for them: another list with a choice of the same name is left alone', () => {
+  const category = (value: ConfigOption['category']): ConfigOption => modeList(['default', 'yolo', 'full-access', 'bypassPermissions', 'auto'], { category: value })
+  for (const one of ['model', 'thought_level', 'other', '_speed'] as const) {
+    assert.deepEqual(risksOf(recommendAcpOptions([category(one)], 'default')[0]), { default: null, yolo: null, 'full-access': null, bypassPermissions: null, auto: null }, one)
+  }
+})
+
+// Claude declares its modes as a permission list (`_permissions`, with a collaboration split), not as a mode list, and the
+// owner's rule is the same for it: Bypass is one of the modes that approve everything, so it carries the mark too.
+const permissionList = (offered: readonly string[], more: Partial<ConfigOption> = {}): ConfigOption => ({
+  id: 'mode', category: '_permissions', label: 'Mode', type: 'select', currentValue: offered[0]!,
+  choices: offered.map(value => ({ value, label: value })), ...more,
+} as ConfigOption)
+
+test('a permission list shaped like Claude’s has Bypass marked high risk and Auto elevated and nothing else, and is given no recommendation', () => {
+  const claude = permissionList(['default', 'acceptEdits', 'plan', 'auto', 'dontAsk', 'bypassPermissions'], { collaboration: { planValue: 'plan', actValue: 'default' } })
+  const [list] = recommendAcpOptions([claude], null)
+  assert.deepEqual(risksOf(list), { default: null, acceptEdits: null, plan: null, auto: 'elevated', dontAsk: null, bypassPermissions: 'high' })
+  assert.equal(list?.currentValue, 'default', 'live values stay intact')
+  assert.equal(list?.recommendedValue, undefined, 'only the marking reads a permission list: the recommended mode stays the mode list’s')
+  assert.deepEqual(list?.collaboration, { planValue: 'plan', actValue: 'default' }, 'the split between Act and Plan is kept')
+})
+
+test('a permission list marks every mode that approves everything, and none that does not', () => {
+  for (const id of ['bypassPermissions', 'yolo', 'full-access', 'full_access', 'autoApprove', 'auto_approve']) {
+    assert.deepEqual(risksOf(recommendAcpOptions([permissionList(['default', id])], null)[0]), { default: null, [id]: 'high' }, id)
+  }
+  for (const id of ['acceptEdits', 'autoEdit', 'auto_edit', 'auto-edit', 'dontAsk', 'plan']) {
+    assert.deepEqual(risksOf(recommendAcpOptions([permissionList(['default', id])], null)[0]), { default: null, [id]: null }, id)
+  }
+})
+
+// The owner's rule is that every "allow" is cleared, and Auto is one: the agent decides which actions need approval, so the person
+// is no longer asked about each. It is marked elevated, not high: it is not the mode that skips every prompt, and the chip's tone
+// says so. The mark is one id in `ELEVATED_MODE_IDS` (recommendations.ts), apart from the ids marked high.
+test('ACP marks Auto, in a mode list and in a permission list, as elevated', () => {
+  assert.deepEqual(risksOf(recommendAcpOptions([modeList(['default', 'auto'])], null)[0]), { default: null, auto: 'elevated' })
+  assert.deepEqual(risksOf(recommendAcpOptions([permissionList(['default', 'auto'])], null)[0]), { default: null, auto: 'elevated' })
+})
+
+test('Auto is marked without moving the current mode or the recommended one, and a risk the agent declared for it is kept', () => {
+  const [mode] = recommendAcpOptions([modeList(['auto', 'default', 'acceptEdits'])], null)
+  assert.equal(mode?.currentValue, 'auto', 'live values stay intact')
+  assert.equal(mode?.recommendedValue, 'acceptEdits')
+  assert.deepEqual(risksOf(mode), { auto: 'elevated', default: null, acceptEdits: null })
+  const declared = modeList(['default', 'auto'])
+  if (declared.type !== 'select') throw new Error('a select')
+  const kept = recommendAcpOptions([{ ...declared, choices: declared.choices.map(choice => choice.value === 'auto' ? { ...choice, risk: 'high' as const } : choice) }], null)[0]
+  assert.deepEqual(risksOf(kept), { default: null, auto: 'high' })
+})
+
+test('a mode that is only named like Auto is not marked as elevated', () => {
+  for (const id of ['automatic', 'Auto', 'auto-review', 'autopilot', 'dontAsk', 'acceptEdits', 'autoEdit']) {
+    assert.deepEqual(risksOf(recommendAcpOptions([modeList(['default', id])], null)[0]), { default: null, [id]: null }, id)
+  }
+})
+
+test('a permission list that is on Bypass is marked without being moved off it', () => {
+  const [list] = recommendAcpOptions([permissionList(['bypassPermissions', 'default', 'acceptEdits'])], null)
+  assert.equal(list?.currentValue, 'bypassPermissions', 'live values stay intact')
+  assert.equal(list?.recommendedValue, undefined)
+  assert.deepEqual(risksOf(list), { bypassPermissions: 'high', default: null, acceptEdits: null })
+})
+
+test('a permission list that offers none of those modes is left as it was, and a permission switch has nothing to mark', () => {
+  const sandbox = permissionList(['enabled', 'disabled'], { id: 'sandbox' })
+  const approve: ConfigOption = { id: 'auto_approve', category: '_permissions', label: 'Approve', type: 'boolean', currentValue: true }
+  const [list, toggle] = recommendAcpOptions([sandbox, approve], null)
+  assert.deepEqual(list, { ...sandbox, recommendedValue: 'enabled' })
+  assert.deepEqual(toggle, { ...approve, recommendedValue: false })
+})

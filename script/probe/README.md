@@ -2,7 +2,11 @@
 
 Empirical harnesses for questions about `codex app-server` that would otherwise
 be answered by guessing. **None of them needs credits, a network, or an account**
-— which matters, because this machine's Codex workspace is out of credits.
+— which matters, because this machine's Codex workspace is out of credits —
+**except `claude-bash-ask.mjs`**, which asks about Claude Code and runs a model,
+so it needs a network and an agent that is signed in. Two of them,
+`codex-grant-roots.mjs` and `claude-bash-ask.mjs`, start a real agent binary and
+are run only with the owner's word, each time.
 
 They are the evidence behind [the gateway decision](../../docs/decisions.md#other-models-reach-codex-through-a-gateway-never-a-fork)
 and the mechanism the plugin gateway is built on. Re-run them rather
@@ -355,3 +359,101 @@ overrides on every thread it opens
 ### Codex adapter release compatibility
 
 After `pnpm build:node`, run `node script/probe/codex-compat.mjs /path/to/codex` once for each binary under review. The probe drives the desktop adapter with a temporary agent home and a scripted loopback model. It verifies a plugin result reaches the model, starts a second app-server, resumes the same read-only thread, and cancels an approval using an option advertised by that runtime. A separate noninteractive CLI run checks that a command requiring approval returns a refusal and leaves the project untouched.
+
+## `codex-grant-roots.mjs`
+
+Does Codex report the folders a thread was started with as
+`sandbox.writableRoots`, with and without a permission profile? That reply is
+what a conversation's write list is read back from (`writeRootsReadback` in
+`packages/adapter-codex/src/mapping/options.ts`), so it decides whether the
+Access fold can say "Held" for Codex or only "Asked, not held". The script
+starts `codex app-server` in a throwaway agent home, starts two threads with
+`runtimeWorkspaceRoots` of the thread's own folder and one other, and prints
+what each answers. It runs no turn, calls no model and never signs in: if
+`thread/start` asks for an account it stops with exit code 3. The real agent
+home is not read. **It needs the owner's word before it is run**, as it starts a
+real `codex`.
+
+```bash
+node script/probe/codex-grant-roots.mjs [--codex <binary>]
+```
+
+It prints `{ codex, results }`, one result for each case: the legacy sandbox
+`workspace-write` with no profile, and the profile `:workspace`. A result has
+`activeProfile`, `sandbox`, `writableRoots`, `extraReported` and
+`runtimeWorkspaceRoots`.
+
+Measured on codex-cli 0.173.0 on 2026-12-11 (exit 0), with the owner's word:
+
+- in both cases the thread's sandbox is `workspaceWrite` and `writableRoots` is
+  the other folder alone, so `extraReported` is true; the thread's own folder is
+  implied, and not listed;
+- under the profile `:workspace`, `activeProfile` is `:workspace` and the roots
+  come back all the same.
+
+So the list a thread was told is read back under that profile as well. The
+adapter does not use that: a profile reads back as asked, which is stricter than
+`:workspace` needs and fails closed. Holding a list under `:workspace` is left
+open for a later phase.
+
+Not measured, since each needs a turn, so an account and a model call: folders
+changed on a thread that is already running (`turn/start`,
+`thread/settings/updated`), and whether a write outside the folders is in fact
+refused. Only 0.173.0 was run; nothing here says what an older release reports.
+
+## `claude-bash-ask.mjs`
+
+Does a `PreToolUse` hook's `ask` reach the person, whatever else the agent was
+told about its commands? A write list on Claude Code is guarded by a hook that
+asks before each shell command, since a command cannot be checked for the
+folders it writes to, so the person is asked only if no allow rule, permission
+mode or other hook of the agent answers first. The script puts that to a real
+agent. For each case it starts one short conversation through the Claude Agent
+SDK, in a scratch home (`HOME` and `CLAUDE_CONFIG_DIR`) and a scratch project,
+asks the model to run `touch probe-marker`, answers every Bash `PreToolUse` with
+`ask`, denies in `canUseTool`, and prints whether the hook was called
+(`hookCalls`) and whether the ask reached `canUseTool`, which is where the desk
+puts the question to the person (`reachedPerson`).
+
+It runs a model, so it needs a network and an account, and **it needs the
+owner's word before it is run**, each time. It never signs in: with no account in
+its scratch home it stops with "The binary needs an account here; this probe
+never signs in. Stopped." and exit code 3.
+
+```bash
+node script/probe/claude-bash-ask.mjs
+```
+
+The rows: plain; (a) a user-level `Bash(*)` allow; (b) a project-level
+`Bash(*)` allow; (c) the modes `default`, `acceptEdits`, `bypassPermissions`,
+`plan` and `dontAsk`, each with the user allow; (d) a project command hook that
+allows; (e) a helper started with the Task tool. The setting sources are `user`
+and `project`. Row (e) counts only the Bash calls made inside a helper: the
+hook's input carries `agent_id` there and nowhere else (`agent_type` is no way to
+tell, since the main thread of a session started with an agent has it too), and
+the main thread's calls are reported as `mainThreadHookCalls`. A row (e) whose
+`hookCalls` is 0 shows nothing of helpers: the model ran the command itself, or
+did not run it.
+
+Measured on Claude Code 2.1.334, the version Agent SDK 0.3.334 bundles, on
+2026-12-11, with the owner's word, in an empty temporary folder on the owner's
+own account, by a variant of this script: setting sources `project` only, the
+user allow rule given as flag settings in its place (the owner's own settings
+were neither read nor written), on the model haiku. Exit 0. The ask reached the
+person in 9 of the 10 rows: plain; the user allow; the project allow; the modes
+`default`, `acceptEdits`, `bypassPermissions` (although the SDK warns that
+`canUseTool` is shadowed under it) and `dontAsk`; the project hook that allows;
+and the Task helper.
+
+Not measured:
+
+- Plan mode. The model ran no command there, so the hook was never called
+  (`hookCalls` 0): that is neither a bypass nor a measurement.
+- A helper's own commands. Row (e) ran before the script counted only a helper's
+  calls, so what it counted includes the main thread's, and it is no evidence
+  about a helper. (Under a write list helpers are off anyway: `Task` and `Agent`
+  are in `disallowedTools`.)
+- Any version but 2.1.334. Run it again on 2.1.339 and later releases, with the
+  owner's word.
+- The user allow rule in a settings file of its own: that sitting gave it as
+  flag settings.

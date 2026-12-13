@@ -12,6 +12,7 @@ import type {
   AgentSession,
   ApprovalDecision,
   AttachmentReview,
+  CapabilityGrant,
   CeilingLevel,
   ArchiveFilter,
   BackupFile,
@@ -30,6 +31,7 @@ import type {
   GitStatus,
   GoalId,
   GoalView,
+  GrantView,
   HostMethodName,
   HostParams,
   HostResult,
@@ -544,12 +546,28 @@ export interface HostContext {
         readonly attachments?: SessionAttachments
         /** Plugin tools this conversation is not offered; absent, `ask_agent` is withheld (only a Flow seat whose role may ask is offered it). */
         readonly withheldTools?: readonly string[]
+        /**
+         * Limits narrow this Seat (the ones it is carried): its agent is told so as it opens, before there is a record of them to say
+         * it, and answers none of its own requests (`SessionOptions.narrowed`). Absent, the open says nothing of it.
+         */
+        readonly narrowed?: true
       },
     ): Promise<OpenedSeat>
     /** Hands a seated conversation its standing order: one message, one turn. */
     order(runtime: string, sessionId: string, text: string): Promise<void>
     /** Set the runtime's controls and read them back before the standing order runs. */
     hold(runtime: string, sessionId: string, level: CeilingLevel): Promise<SeatHold>
+    /**
+     * Holds the limits a Seat is carried by the controls its runtime names for each dimension they narrow, and reads each back:
+     * why one of them is only asked of the agent, or null when every one is held. The seating keeps a Seat only on null.
+     */
+    holdLimits(runtime: string, sessionId: string, grant: CapabilityGrant): Promise<string | null>
+    /**
+     * Why what `holdLimits` read back of a Seat can no longer be relied on, or null: asked once more just before the Seat is kept, since
+     * a call its agent was slow to answer, or a hold that came after, may have changed what was read back. Null too for a Seat whose
+     * limits were not held at all, which has nothing read back to lose.
+     */
+    limitsUnsettled(runtime: string, sessionId: string): string | null
     /**
      * Closes a conversation a seating opened and will not use, and lets the
      * host's handle on it go. Resolves once it is gone, so the next seat can
@@ -582,6 +600,28 @@ export interface HostContext {
   readonly ceilings: {
     answerHeld(runtime: string, sessionId: string, approvalId: string, decision: ApprovalDecision, delivering?: () => void): boolean
     settleHeld(runtime: string, sessionId: string): void
+  }
+
+  /** HarnessDesk's own grants: read a conversation's, let the person set a chat's, and carry one onto a fork, or a review's conversation of its own. */
+  readonly grants: {
+    view(at: { readonly runtime: RuntimeId; readonly sessionId: SessionId }): GrantView
+    set(params: HostParams<'session/grant/set'>): Promise<GrantView>
+    /**
+     * Holds again, on the handle a conversation has now, the limits stored for it: for an open that does not go through the host's own
+     * reopen, since what an earlier handle was set to proves nothing of the one that opens after it. Nothing for one with no limits stored.
+     */
+    hold(at: { readonly runtime: RuntimeId; readonly sessionId: SessionId }): Promise<void>
+    /** `act` is what the new conversation is, so that a source that cannot be read says what to ask again: a fork unless said. */
+    carry(from: { readonly runtime: string; readonly sessionId: string }, to: { readonly runtime: string; readonly sessionId: string }, act?: 'fork' | 'review'): void
+    /**
+     * Changes the folders a conversation works in, by `apply` on the handle it has: under the turn limits are held under on that
+     * handle, so that a hold proves the folders the handle has when the change is done, and a change that comes while limits are being
+     * held is judged when it has its turn, with them stored. Throws a sentence, and applies nothing, when the limits of the
+     * conversation narrow it, or may, and `patch` moves its folders: limits name folders, and a hold proved them on the folders the
+     * handle had, so a conversation moved to others is held to nothing that was proved. A patch that names the folders as they stand
+     * moves none. Nothing is refused for a conversation whose limits narrow nothing.
+     */
+    changeFolders(at: { readonly runtime: RuntimeId; readonly sessionId: SessionId }, patch: Readonly<Record<string, unknown>>, apply: (live: AgentSession) => Promise<void>): Promise<void>
   }
 
   readonly questions: {

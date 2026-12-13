@@ -1839,7 +1839,7 @@ test('a conversation restricted before the host wrote down whether a caller aske
   // The index the way an earlier version of the desk left it: it knew that a conversation was restricted, not why.
   const second = await hostRestarted(rig, agent, [routed.id, plain.id], () => {
     const db = indexOf(scratch, false)
-    try { db.exec('DROP TABLE conversation_asked_folders; PRAGMA user_version = 14') } finally { db.close() }
+    try { db.exec('DROP TABLE conversation_asked_folders; DROP TABLE conversation_grants; DROP TABLE conversation_parents; PRAGMA user_version = 14') } finally { db.close() }
   })
   try {
     await second.call('session/resume', { runtime: agent.info.id, sessionId: routed.id })
@@ -1991,7 +1991,7 @@ test('a conversation restricted before the host wrote down whether a caller aske
   // The index the way an earlier version of the desk left it: it knew that a conversation was restricted, not why.
   const second = await hostRestarted(rig, agent, [routed.id, plain.id], () => {
     const db = indexOf(scratch, false)
-    try { db.exec('DROP TABLE conversation_asked_folders; PRAGMA user_version = 14') } finally { db.close() }
+    try { db.exec('DROP TABLE conversation_asked_folders; DROP TABLE conversation_grants; DROP TABLE conversation_parents; PRAGMA user_version = 14') } finally { db.close() }
   })
   try {
     // Nothing says it was not a caller who asked, so the host adds nothing to what the agent holds of it, nor takes any.

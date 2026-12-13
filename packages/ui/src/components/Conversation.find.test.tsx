@@ -64,6 +64,8 @@ const rig = () => {
     agentCatalog: vi.fn(async () => []), acpRegistry: vi.fn(async () => ({ agents: [], fetchedAt: null })),
     addAgent: vi.fn(async () => null), openFrontDoor: vi.fn(), closeFrontDoor: vi.fn(),
     flowCatalog: vi.fn(async () => []), agentsIn: vi.fn(async () => []), openGoal: vi.fn(),
+    // Details asks which limits the conversation holds when it was announced none: this fixture has none to report.
+    grantView: vi.fn(async () => null),
     // Details reads the project's saved run command.
     transport: { request: vi.fn(async () => ({ commands: [] })) },
   } as unknown as AppStore

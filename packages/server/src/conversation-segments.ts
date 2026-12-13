@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
-import type { ConversationHandoff, ConversationLineage, ConversationSegment, HostParams, SessionId, RuntimeId, Turn, OptionValue, WorkspaceFolderBinding } from '@harnessdesk/protocol'
-import { deskContextContent, splitContext, splitContextContent, SwitchAgentError } from '@harnessdesk/protocol'
+import type { CapabilityGrant, ConversationHandoff, ConversationLineage, ConversationSegment, HostParams, SessionId, RuntimeId, Turn, OptionValue, WorkspaceFolderBinding } from '@harnessdesk/protocol'
+import { deskContextContent, meet, parseGrant, splitContext, splitContextContent, SwitchAgentError, UNREADABLE_GRANT } from '@harnessdesk/protocol'
 import type { HandoffPacket } from './carry-on/handoff.js'
 import { transaction } from './session-database.js'
 
@@ -14,6 +14,35 @@ export interface HandoffScope {
   readonly folder: WorkspaceFolderBinding
   readonly permissions: Readonly<Record<string, OptionValue>>
   readonly roots?: readonly string[]
+}
+/**
+ * A limit a conversation stores, as the host reads it. `source` says who wrote the row, so that a copy that was carried can be told
+ * from a limit a person set (a person may clear either); it labels the view and changes no limit, which is the row's body. A value
+ * that is neither is read as `person` (`storedGrant`), which the table's CHECK (`source IN ('person','carried')`) makes unreachable.
+ */
+export interface StoredGrant {
+  readonly grant: CapabilityGrant
+  readonly source: 'person' | 'carried'
+  readonly setAt: number
+}
+/** What a conversation that is deleted leaves to a helper recorded under it. */
+export interface CarriedGrant {
+  readonly at: Address
+  readonly grant: CapabilityGrant
+}
+/** What the desk stores of what one conversation is held to: the limits of its own, and the conversation it is recorded under. */
+export interface StoredLimits {
+  readonly at: Address
+  readonly grant: StoredGrant | null
+  readonly parent: Address | null
+}
+/** Whether two grants limit the same, however their lists were written: both are put in the one canonical form first. */
+const sameLimits = (a: CapabilityGrant, b: CapabilityGrant): boolean => JSON.stringify(meet(a, a)) === JSON.stringify(meet(b, b))
+/** A stored row as the grant it holds: one that no longer parses is the narrowest there is, never none. */
+const storedGrant = (row: Record<string, unknown>): StoredGrant => {
+  let parsed: CapabilityGrant | null = null
+  try { parsed = parseGrant(JSON.parse(String(row['body']))) } catch { parsed = null }
+  return { grant: parsed ?? UNREADABLE_GRANT, source: row['source'] === 'carried' ? 'carried' : 'person', setAt: Number(row['set_at']) }
 }
 type Switch = HostParams<'session/switchAgent'>
 const closed = () => new Error('This conversation switched agents. Open the active segment to continue.')
@@ -67,6 +96,123 @@ export class ConversationSegments {
 
   hasAskedFolders(at: Address): boolean {
     return !!this.db.prepare('SELECT 1 FROM conversation_asked_folders WHERE runtime=? AND id=?').get(at.runtime, at.sessionId)
+  }
+
+  /** The person's or a fork's grant for this conversation; null when none was ever stored. */
+  grant(at: Address): StoredGrant | null {
+    const row = this.db.prepare('SELECT body,source,set_at FROM conversation_grants WHERE runtime=? AND id=?').get(at.runtime, at.sessionId)
+    return row ? storedGrant(row) : null
+  }
+
+  /**
+   * Everything the desk stores of what conversations are held to, as one list: a conversation for each row and each edge, once, with
+   * both when it has both. It is what a backup carries of them, so it does not depend on a transcript. A row that cannot be read is
+   * the narrowest grant there is, as it is everywhere else. In the order of the runtime, then the id.
+   */
+  limits(): StoredLimits[] {
+    const listed = new Map<string, { runtime: RuntimeId; id: SessionId; grant: StoredGrant | null; parent: Address | null }>()
+    const entry = (runtime: unknown, id: unknown) => {
+      const key = JSON.stringify([String(runtime), String(id)])
+      let found = listed.get(key)
+      if (!found) listed.set(key, found = { runtime: runtime as RuntimeId, id: id as SessionId, grant: null, parent: null })
+      return found
+    }
+    for (const row of this.db.prepare('SELECT runtime,id,body,source,set_at FROM conversation_grants').all()) entry(row.runtime, row.id).grant = storedGrant(row)
+    for (const row of this.db.prepare('SELECT runtime,id,parent_runtime,parent_id FROM conversation_parents').all()) {
+      entry(row.runtime, row.id).parent = { runtime: row.parent_runtime as RuntimeId, sessionId: row.parent_id as SessionId }
+    }
+    const order = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
+    return [...listed.values()]
+      .sort((a, b) => order(String(a.runtime), String(b.runtime)) || order(String(a.id), String(b.id)))
+      .map(({ runtime, id, grant, parent }) => ({ at: { runtime, sessionId: id }, grant, parent }))
+  }
+
+  setGrant(at: Address, grant: CapabilityGrant, source: 'person' | 'carried', now = Date.now()): void {
+    this.db.prepare(`INSERT INTO conversation_grants(runtime,id,body,source,set_at) VALUES(?,?,?,?,?)
+      ON CONFLICT(runtime,id) DO UPDATE SET body=excluded.body, source=excluded.source, set_at=excluded.set_at`)
+      .run(at.runtime, at.sessionId, JSON.stringify(grant), source, now)
+  }
+
+  /**
+   * Stores a grant for a conversation by meeting it with the one already stored, which is how everything that is written for a
+   * conversation that may have limits of its own is written: with none stored it is stored as it is, and with one stored the two are
+   * met and the row is written only if the meet narrows it. What is written this way can never widen a row, and a row it does not
+   * narrow is left exactly as it is, its source and its time too. A row it does narrow is no longer only what the person set, and is
+   * written `carried`. Says whether a row was written.
+   */
+  meetGrant(at: Address, grant: CapabilityGrant, source: 'person' | 'carried', now = Date.now()): boolean {
+    const own = this.grant(at)
+    if (!own) {
+      this.setGrant(at, grant, source, now)
+      return true
+    }
+    const met = meet(own.grant, grant)
+    if (sameLimits(met, own.grant)) return false
+    this.setGrant(at, met, 'carried', now)
+    return true
+  }
+
+  /**
+   * What a backup brings back of the place of a helper: the conversation it was recorded under, if it is recorded under none (its
+   * first parent stands), and, only when that place is written, the limits that conversation is held to (`inherited`) as a row of the
+   * helper's own, met with the one it has: a restored place can then only ever add limits, and the helper keeps them if the place is
+   * ever gone. Both are written or neither is. Says what was written.
+   */
+  restoreEdge(child: Address, parent: Address, inherited: CapabilityGrant | null, now = Date.now()): { readonly edge: boolean; readonly row: boolean } {
+    return transaction(this.db, () => {
+      const edge = this.noteParent(child, parent)
+      return { edge, row: edge && inherited !== null && this.meetGrant(child, inherited, 'carried', now) }
+    })
+  }
+
+  clearGrant(at: Address): boolean {
+    return Number(this.db.prepare('DELETE FROM conversation_grants WHERE runtime=? AND id=?').run(at.runtime, at.sessionId).changes) > 0
+  }
+
+  /** Every conversation of a runtime with a stored grant. */
+  grantedIn(runtime: RuntimeId): Address[] {
+    return this.db.prepare('SELECT runtime,id FROM conversation_grants WHERE runtime=? ORDER BY id').all(runtime)
+      .map((row) => ({ runtime: row.runtime as RuntimeId, sessionId: row.id as SessionId }))
+  }
+
+  /** A helper's first parent stands: noting it again changes nothing, so a helper is never moved under a wider parent. Says whether it was written. */
+  noteParent(child: Address, parent: Address): boolean {
+    return Number(this.db.prepare('INSERT OR IGNORE INTO conversation_parents(runtime,id,parent_runtime,parent_id) VALUES(?,?,?,?)')
+      .run(child.runtime, child.sessionId, parent.runtime, parent.sessionId).changes) > 0
+  }
+
+  /** The conversations with an edge to this one, which is what it holds above them; the order is the ids'. */
+  helpersOf(runtime: RuntimeId, id: SessionId): Address[] {
+    return this.db.prepare('SELECT runtime,id FROM conversation_parents WHERE parent_runtime=? AND parent_id=? ORDER BY id').all(runtime, id)
+      .map((row) => ({ runtime: row.runtime as RuntimeId, sessionId: row.id as SessionId }))
+  }
+
+  parentOf(runtime: RuntimeId, id: SessionId): Address | null {
+    const row = this.db.prepare('SELECT parent_runtime,parent_id FROM conversation_parents WHERE runtime=? AND id=?').get(runtime, id)
+    return row ? { runtime: row.parent_runtime as RuntimeId, sessionId: row.parent_id as SessionId } : null
+  }
+
+  /**
+   * A conversation that is gone takes with it the grant stored for it and every helper edge it is on: the edge to its own
+   * parent, and the edges of the helpers it started. What is stored in a runtime is then what conversations that still exist
+   * hold, so a grant that outlived its conversation cannot go on making every chain cut short, and every conversation nobody
+   * placed, read as pending. Only the grant and the edges of this one runtime and id: the same id on another runtime is
+   * another conversation. A conversation that is only removed keeps both, as it can be opened again with its limits.
+   *
+   * But its edges are all that held the helpers it started to what it held, so before they go each is left `carry`: the limits the
+   * conversation held, as a row of its own, met with the row it already has, and never a wider one. A helper whose row the carried
+   * limits do not narrow is left exactly as it is, its source and its time too. Everything is written in one transaction: a limit
+   * that cannot be written leaves the conversation, its edges and every helper's row as they were.
+   * Says which helpers a row was written for, so that each can be audited as a carry is: a row the carry left as it was is not among them.
+   */
+  forget(runtime: RuntimeId, id: SessionId, carry: readonly CarriedGrant[] = [], now = Date.now()): Address[] {
+    return transaction(this.db, () => {
+      const written: Address[] = []
+      for (const { at, grant } of carry) if (this.meetGrant(at, grant, 'carried', now)) written.push(at)
+      this.db.prepare('DELETE FROM conversation_grants WHERE runtime=? AND id=?').run(runtime, id)
+      this.db.prepare('DELETE FROM conversation_parents WHERE (runtime=? AND id=?) OR (parent_runtime=? AND parent_id=?)').run(runtime, id, runtime, id)
+      return written
+    })
   }
 
   assertActive(at: Address): void {

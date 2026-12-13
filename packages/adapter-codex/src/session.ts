@@ -26,6 +26,7 @@ import {
   recordDeskInput,
   deskContextContent,
   type UserMessageItem,
+  type WriteRootsReadback,
 } from '@harnessdesk/protocol'
 
 import { automaticContext, contextPreamble, type ToolProjection } from './capabilities.js'
@@ -38,6 +39,7 @@ import {
   settingsUpdateFor,
   startParamsLike,
   stateFromThreadSettings,
+  writeRootsReadback,
   type Catalog,
   type LikeParams,
   type ThreadState,
@@ -324,6 +326,11 @@ export class CodexSession implements AgentSession {
     return sessionOptions(this.#state, this.#catalog)
   }
 
+  /** The folders this thread may change, read back from what Codex last reported. */
+  async writeRoots(): Promise<WriteRootsReadback> {
+    return writeRootsReadback(this.#state, this.#catalog, 'runtimeWorkspaceRoots' in this.#pendingOverrides)
+  }
+
   /**
    * Asks Codex to move one control, and then holds where Codex says it moved
    * to — which need not be where it was asked to go.
@@ -586,6 +593,10 @@ export class CodexSession implements AgentSession {
         this.#pendingSilentOrder = false
         this.#pendingNoticeKind = undefined
       }
+      // The turn did not start, so what it was to carry is still to be carried, by the next one, unless a newer value was told
+      // while it was being refused. Without it, the folders a person was told were set would be gone, and a hold that read them
+      // back would read the sandbox they were never applied to.
+      this.#pendingOverrides = { ...overrides, ...this.#pendingOverrides }
       throw error
     }
     if (this.#turnRevision === revision) this.#currentTurnId = response.turn.id

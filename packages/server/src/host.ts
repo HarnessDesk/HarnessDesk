@@ -60,7 +60,7 @@ import { Storage } from './storage.js'
 import { SessionWorktrees } from './session-worktrees.js'
 import { ReviewBase } from './review-base.js'
 import { queueTurn, sendTurn } from './methods/turns.js'
-import { archiveConversation, createConversation } from './methods/sessions.js'
+import { archiveConversation, createConversation, unplacedHelper } from './methods/sessions.js'
 import { readProcessTable, resourcesFromProcessTable } from './runtime-resources.js'
 import { retainRuntimeNotice } from './runtime-notices.js'
 import { AccountReads } from './account-reads.js'
@@ -68,7 +68,7 @@ import { resumeSeatSession } from './session-resume.js'
 import { SeatActivities, deriveSeatActivity } from './seat-activity.js'
 import { CLIENT_TIERS_GRANTED_BY_DEFAULT, type ClientTier, type SeatActivity, type LeadPresence } from '@harnessdesk/protocol'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
-import { constants } from 'node:fs'
+import { constants, realpathSync, statSync } from 'node:fs'
 import { access, readFile, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
@@ -93,6 +93,11 @@ import {
   approvalId as makeApprovalId,
   FLOW_BOARD_TOOL_NAMES,
   ceilingOfPermission,
+  isNarrowed,
+  meet,
+  narrower,
+  parseGrant,
+  UNREADABLE_GRANT,
   holderOf,
   DEFAULT_LANE_PREFERENCES,
   lanePreferences,
@@ -104,7 +109,13 @@ import {
   isFolderGone,
   folderGoneOf,
   SessionFolderGoneError,
+  type CapabilityGrant,
+  type CeilingControl,
   type CeilingLevel,
+  type CeilingSetting,
+  type GrantControl,
+  type GrantSource,
+  type GrantView,
   type Goal,
   type ApprovalDecision,
   type NoticeItem,
@@ -225,7 +236,13 @@ import { previewAgent } from './methods/agents.js'
 import { PERSON, type TurnCause } from './ceilings/cause.js'
 import { commitCoAuthorOf, DEFAULT_REVIEW_SIGNATURE } from '@harnessdesk/plugins'
 import { GatedRegistry, CeilingGate, type Conversation, type HeldQuestion } from './ceilings/gate.js'
-import { holdCeiling, type SeatHold } from './ceilings/hold.js'
+import { UNSETTLED, askedGrant, askedHold, currentSettings, firstUnheld, holdCeiling, holdGrant, restoreSettings, unsettledSince, type GaveUp, type GrantHold, type LateEnd, type Outstanding, type SeatHold } from './ceilings/hold.js'
+import { unheldPolicy } from './ceilings/policy.js'
+import type { CarriedGrant } from './conversation-segments.js'
+import { LIMITS_HOLD_FOLDERS, LIMITS_HOLD_SETTING, SEAT_LIMITS_HOLD_FOLDERS, SEAT_LIMITS_HOLD_SETTING, judgeApproval, unaskedSentence, type ApprovalVerdict } from './grants/approvals.js'
+import { withheldFor } from './grants/delegate.js'
+import { MAX_GRANT_DEPTH, openedGrant, resolveGrant, type At, type GrantPort, type GrantResolution } from './grants/resolve.js'
+import { grantedSession, grantedSettings, NO_WORK_FOLDER } from './grants/settings.js'
 import type { InstallService } from './installs/service.js'
 import { AuditLog, type ClientAuditEntry } from './audit.js'
 import { McpStarts } from './mcp-starts.js'
@@ -299,6 +316,7 @@ import {
   carryOnFor,
   carryOnPolicyOf,
   CARRY_ON_PREFERENCE,
+  HOST_APPROVALS_LIMITS_REFUSAL,
   HOST_APPROVALS_OPTION_ID,
   hasReading as hasUsageReading,
   isBlocked as usageBlocked,
@@ -730,6 +748,8 @@ export interface HostOptions {
   readonly consultTimers?: QuestionTimers
   /** How many retired consults stay refused by id, for tests only; `CONSULT_RETIRED_KEPT` everywhere else. */
   readonly consultsRetiredKept?: number
+  /** How long a hold of limits waits on its agent, and a call from a helper not yet placed waits for its place, for tests only. */
+  readonly holdWaitMs?: number
   /** Fault injection after a cold-authority commit, for tests only. */
   readonly consultAuthorityAfterCommit?: () => void
   /**
@@ -1265,7 +1285,8 @@ export class Host {
     given: (roots, cwd) => this.#givenRoots(roots, cwd),
     tell: record => {
       const settings = record.session.settings
-      if (settings) this.#push({ method: 'event', params: { runtime: record.runtime, event: { type: 'session/settings', sessionId: record.session.id, settings } } })
+      // With the grant the host holds laid over them: the registry's copy has none a person set, and may hold one an agent echoed.
+      if (settings) this.#push({ method: 'event', params: { runtime: record.runtime, event: { type: 'session/settings', sessionId: record.session.id, settings: grantedSettings(settings, this.#grantViewOf(String(record.runtime), String(record.session.id))) } } })
     },
     stopped: () => this.#disposed,
     failed: error => this.#logger.warn('A conversation\'s extra folders could not be judged', { error: String(error) }),
@@ -1686,7 +1707,7 @@ export class Host {
           return seat?.board && project ? this.#evidence.store.generationFor(project, seat.board) : undefined
         },
         mergeFence: (scope, target) => {
-          if (!scope.runtime || !scope.sessionId || this.#ceilingOf(scope.runtime, scope.sessionId)?.level !== 'merge') return null
+          if (!scope.runtime || !scope.sessionId || !this.#holdsMerge(scope.runtime, scope.sessionId)) return null
           const kept = this.#evidence.seats.latestKeptOf(scope.runtime, scope.sessionId)
           if (!kept?.board || kept.closed || kept.restored) return null
           const cards = this.#team.stateFor(kept.board).intents.filter(card => card.state === 'claimed' &&
@@ -1694,7 +1715,7 @@ export class Host {
           return cards.length === 1 ? JSON.stringify([kept.id, kept.board, cards[0]!.id]) : null
         },
         mergeAuthority: async (scope, target) => {
-          if (!scope.runtime || !scope.sessionId || this.#ceilingOf(scope.runtime, scope.sessionId)?.level !== 'merge') return null
+          if (!scope.runtime || !scope.sessionId || !this.#holdsMerge(scope.runtime, scope.sessionId)) return null
           const kept = this.#evidence.seats.latestKeptOf(scope.runtime, scope.sessionId)
           if (!kept?.board || kept.closed || kept.restored) return null
           const matching = this.#team.stateFor(kept.board).intents.filter(card => card.state === 'claimed' &&
@@ -1706,10 +1727,10 @@ export class Host {
           const current = this.#team.stateFor(kept.board).intents.find(card => card.id === matching[0]!.id)
           return stillKept?.id === kept.id && !stillKept.closed && !stillKept.restored && current?.state === 'claimed' &&
             current.claim?.runtime === scope.runtime && current.claim?.sessionId === scope.sessionId &&
-            this.#ceilingOf(scope.runtime, scope.sessionId)?.level === 'merge' ? authority : null
+            this.#holdsMerge(scope.runtime, scope.sessionId) ? authority : null
         },
         mergeStep: (scope, target) => {
-          if (!scope.runtime || !scope.sessionId || this.#ceilingOf(scope.runtime, scope.sessionId)?.level !== 'merge') return false
+          if (!scope.runtime || !scope.sessionId || !this.#holdsMerge(scope.runtime, scope.sessionId)) return false
           const kept = this.#evidence.seats.latestKeptOf(scope.runtime, scope.sessionId)
           if (!kept?.board) return false
           return this.#team.stateFor(kept.board).intents.some(card => card.state === 'claimed' &&
@@ -2573,6 +2594,10 @@ export class Host {
           passedOver: previous?.passedOver ?? [],
           standing: previous?.standing ?? { kind: 'unknown' },
           ceiling: previous?.ceiling ?? null,
+          // The new line is the latest the desk kept for the conversation, so it is the one its limits are read from: a line that
+          // did not carry them on would free a Seat of what it was opened with, as the adoption wrote it. They are carried as they
+          // were written, one that cannot be read as well: it is the narrowest there is, and not none.
+          ...(previous?.grant !== undefined ? { grant: previous.grant } : {}),
           checkout: {
             cwd: known.cwd,
             project: document.goal.root,
@@ -3177,12 +3202,16 @@ export class Host {
                 check()
                 // Folders the caller named are told apart from the project's own before the conversation opens, as the direct
                 // path does, and from what the caller sent: what `#withProjectRoots` adds below is never taken for theirs.
-                const askedRoots = options.workspaceRoots?.length ? (await this.#askedRoots(options.workspaceRoots, options.cwd)).length : 0
+                const askedRoots = options.workspaceRoots?.length ? await this.#askedRoots(options.workspaceRoots, options.cwd) : []
                 check()
                 selected = await this.#withProjectRoots(target, 'resumeSession', session, options) ?? options
+                // Whether limits narrow the conversation is said at every reopen, true or false and whatever the caller or an earlier
+                // reopen said: the agent stands as the desk says, from the first moment there is a handle, and works nothing out itself.
+                selected = { ...selected, narrowed: this.#narrowedAtOpen(id, session), ...this.#writeListAtOpen(id, session) }
                 check()
                 const live = await start()
-                if (askedRoots) this.#noteAskedFolders(id, live.id)
+                if (askedRoots.length) this.#noteAskedFolders(id, live.id, askedRoots)
+                this.#noteOpenedIn(id, live.id, selected.cwd)
                 return live
               }, session),
               () => Reflect.apply(member, target, [session, selected, owner]) as import('@harnessdesk/protocol').RuntimeResumeAttempt,
@@ -3244,7 +3273,7 @@ export class Host {
               // derived for this creation, where they were: the disk is not read a second time to find them again.
               const asking = requested()
               const derived = asking ? this.#derivedRoots.get(asking) : undefined
-              const askedRoots = asking?.workspaceRoots?.length ? (await this.#askedRoots(asking.workspaceRoots, asking.cwd, derived)).length : 0
+              const askedRoots = asking?.workspaceRoots?.length ? await this.#askedRoots(asking.workspaceRoots, asking.cwd, derived) : []
               // A branch of a restricted conversation is restricted as it is: an agent may give it what its source held, which
               // the host cannot tell from what a caller asked for, and so fails closed.
               const branchOfRestricted = key === 'forkSession' && this.#sessionIndex.conversations.restricted({ runtime: id, sessionId: makeSessionId(String(args[0])) })
@@ -3258,6 +3287,10 @@ export class Host {
                 const given = await this.#withProjectRoots(target, key, makeSessionId(String(args[0])), asking)
                 if (given !== asking) args[1] = given
               }
+              // A conversation opened again is told whether limits narrow it, as it is opened: true or false, whatever the caller or an
+              // earlier open said, so that the agent stands as the desk says from the first moment there is a handle. A branch is told
+              // once it has one (`#carryGrant`), since it has no name to be read by until its agent has made it.
+              if (key === 'resumeSession') args[1] = { ...(args[1] as Partial<SessionOptions> | undefined), narrowed: this.#narrowedAtOpen(id, makeSessionId(String(args[0]))), ...this.#writeListAtOpen(id, makeSessionId(String(args[0]))) }
               // A conversation read is loaded to be read where its agent has no other way to, and a load names the folders its
               // conversation holds. So does the load a branch is made from: the source's own, not the branch's.
               if (key === 'readSession') {
@@ -3274,7 +3307,13 @@ export class Host {
                   creation.environment))) {
                 this.#sessionIndex.conversations.restrict(id, (result as AgentSession).id)
               }
-              if (askedRoots || branchOfAsked) this.#noteAskedFolders(id, (result as AgentSession).id)
+              // A conversation opened again with a folder it was handed is opened in that folder, as far as the host knows.
+              if (key === 'resumeSession') this.#noteOpenedIn(id, (result as AgentSession).id, asking?.cwd)
+              if (askedRoots.length || branchOfAsked) {
+                // A branch holds what its source held, so the folders a caller asked for the source are held for it too.
+                const sourceFolders = key === 'forkSession' ? this.#askedFolders.get(sessionKey(id, makeSessionId(String(args[0])))) ?? [] : []
+                this.#noteAskedFolders(id, (result as AgentSession).id, [...askedRoots, ...sourceFolders])
+              }
               if (held) {
                 const live = result as AgentSession
                 if (!held.has(live.id)) {
@@ -5768,8 +5807,11 @@ export class Host {
     return {
       method: 'sync',
       params: {
-        // A consult is never shown, to a window that connects mid-ask included.
-        sessions: this.registry.snapshot().filter((session) => !this.#consulting.has(sessionKey(session.runtime, session.id))),
+        // A consult is never shown, to a window that connects mid-ask included. Each conversation carries the grant the
+        // host holds it to: the registry's copy has none a person set, and may hold one an agent echoed back.
+        sessions: this.registry.snapshot()
+          .filter((session) => !this.#consulting.has(sessionKey(session.runtime, session.id)))
+          .map((session) => grantedSession(session, (at) => this.#grantViewOf(String(at.runtime), String(at.sessionId)))),
         // What each conversation has waiting. A reloading client must get this
         // back: a queue that vanished on ⌘R would be the very bug queueing
         // exists to fix.
@@ -5940,7 +5982,7 @@ export class Host {
       const chat = (params as { readonly id?: unknown }).id, at = typeof chat === 'string' ? chat.indexOf(':') : -1
       if (typeof chat === 'string' && at > 0) void this.#carryOn.personSent(chat.slice(0, at), chat.slice(at + 1)).catch(() => {})
     }
-    const changesSession = ['session/rollback', 'session/revertTurn', 'session/options/set', 'session/settings', 'session/goal', 'session/memory', 'session/switchRecovery'].includes(method)
+    const changesSession = ['session/rollback', 'session/revertTurn', 'session/options/set', 'session/settings', 'session/grant/set', 'session/goal', 'session/memory', 'session/switchRecovery'].includes(method)
     const locksSwitch = changesSession || ['session/resume', 'session/close', 'session/remove', 'session/delete', 'session/archive'].includes(method)
     const owner = locksSwitch && typeof address?.runtime === 'string' && typeof address.sessionId === 'string'
       ? { runtime: runtimeId(address.runtime), sessionId: makeSessionId(address.sessionId) } : undefined
@@ -6683,6 +6725,15 @@ export class Host {
     await this.call('session/resume', { runtime: runtimeId(target.runtime), sessionId: from.sessionId, ...(target.model ? { options: { model: target.model } } : {}) })
     const held = await this.#holdSeat(target.runtime, seat.session.sessionId, level)
     const live = await this.#teamLive(runtimeId(target.runtime), seat.session.sessionId)
+    // The limits it carries are the ones it was opened with, on this thread as on the one it leaves, and they are said as they were
+    // written: ones that cannot be read are the narrowest there are, and not none. The handle it was reopened on opened from nothing
+    // and was not told them (its line is not written yet, and nothing reads a line that is not), and a handle that is not told answers
+    // its own requests, so it is told before the line is kept; one that cannot be told is closed, as everywhere (`#standNarrowed`).
+    if (seat.grant !== undefined && isNarrowed(parseGrant(seat.grant) ?? UNREADABLE_GRANT)) {
+      try { live.standNarrowed?.(true) } catch (error) {
+        await this.#closeUnasked(runtimeId(target.runtime), makeSessionId(seat.session.sessionId), live, error, { why: 'tell', seat: true, say: true })
+      }
+    }
     const { model: _model, ...picks } = seat.seat
     return this.#evidence.seats.opened({
       agent: seat.agent, briefDigest: seat.briefDigest,
@@ -6690,6 +6741,7 @@ export class Host {
       seat: { ...picks, runtime: target.runtime, ...(target.model ? { model: target.model } : {}) },
       seatLabel: this.#labelOf(target.runtime, live.options()),
       passedOver: [], standing: seat.standing, ceiling: held.ceiling,
+      ...(seat.grant !== undefined ? { grant: seat.grant } : {}),
       cwd, ...(seat.checkout.project ? { project: seat.checkout.project } : {}),
       session: { runtime: target.runtime, sessionId: seat.session.sessionId },
       board: seat.board, role: seat.role,
@@ -6702,7 +6754,7 @@ export class Host {
     return (await seatAgent(this.#context, {
       id: seat.agent.id, cwd: where.cwd, project: where.root,
       seats: [{ runtime: target.runtime, ...(target.model ? { model: target.model } : {}) }],
-    }, { board: where.id, role: target.role, grant: { kind: 'ceiling', level } })).record
+    }, { board: where.id, role: target.role, grant: { kind: 'ceiling', level }, ...(seat.grant !== undefined ? { limits: seat.grant } : {}) })).record
   }
 
   /**
@@ -7320,6 +7372,11 @@ export class Host {
           (source.session.status.type === 'error' && source.session.turns.at(-1)?.status === 'inProgress') || source.running.size || source.approvals.size ||
           source.queue.messages.length || source.tasks.some(task => task.state === 'running') || this.registry.opens(runtime, sessionId).pending)
         throw new Error('Wait for the conversation to become idle and finish any queued work before switching agents.')
+      // A switch opens a new conversation under another agent, which keeps none of the limits this one is held to. Refused while any
+      // are stored for it or above it, or while they cannot be read to the top, and the person is told where they are set.
+      const limits = resolveGrant(this.#grantPort, { runtime: String(runtime), sessionId: String(sessionId) })
+      if (limits.kind === 'pending' || limits.kind === 'grant' && limits.stored)
+        throw new Error('Switching keeps no access limits yet. Clear the limits in Access, or start a new conversation.')
       if (!this.#sessionIndex.isOwn(runtime, sessionId) ||
           source.session.archived || source.session.deskCopy || this.#indexTeamOf(runtime, sessionId) || this.#evidence.seats.latestOf(runtime, sessionId) ||
           source.session.settings?.agent || source.session.settings?.ceiling || source.session.goal && source.session.goal.status !== 'complete' ||
@@ -7415,12 +7472,25 @@ export class Host {
           if (this.#sessionIndex.conversations.scope(params) && option &&
               (option.category === '_profile' || isSwitchPermission(option)))
             throw new Error('Send the first message after switching before changing permissions, mode, or profile. The handoff still uses the settings you confirmed.')
+          // What the limits hold, on the handle the conversation has now, is theirs to hold: that is what holding is.
+          const runtime = this.#runtime(params).info.id
+          const held = this.#heldOn(String(runtime), String(params.sessionId)) ? this.#grantHeldOptions.get(String(sessionKey(runtime, params.sessionId))) : undefined
+          if (held?.has(params.optionId)) throw new Error(this.#keepsItsLimits(runtime, params.sessionId) ? SEAT_LIMITS_HOLD_SETTING : LIMITS_HOLD_SETTING)
+          if (params.optionId === HOST_APPROVALS_OPTION_ID && params.value === 'allow' && this.#storedNarrowed(runtime, params.sessionId)) throw new Error(HOST_APPROVALS_LIMITS_REFUSAL)
           const seatRefusal = seatApprovalsRefusal(params.optionId, params.value,
-            this.#evidence.seats.latestOf(this.#runtime(params).info.id, String(params.sessionId))?.standing)
+            this.#evidence.seats.latestOf(runtime, String(params.sessionId))?.standing)
           if (seatRefusal) throw new Error(seatRefusal)
         },
         rememberOptionChange: params => {
-          if (params.optionId === HOST_APPROVALS_OPTION_ID) this.#rememberApprovals(this.#runtime(params).info.id, params.sessionId)
+          const runtime = this.#runtime(params).info.id
+          if (params.optionId === HOST_APPROVALS_OPTION_ID) this.#rememberApprovals(runtime, params.sessionId)
+          // A permission that is changed may be one the hold read the limits back with: where the conversation stores limits and has
+          // been held, they are held again on its handle, and every window is told how they are held now.
+          const changed = this.registry.get(runtime, params.sessionId)?.live?.options().find(one => one.id === params.optionId)
+          if (changed && isSwitchPermission(changed) && this.#heldOn(String(runtime), String(params.sessionId)) !== undefined) {
+            void this.#reholdAfterChange(runtime, params.sessionId).catch((error: unknown) =>
+              this.#logger.warn('the limits of a conversation could not be held again after a permission changed', { runtime: String(runtime), session: String(params.sessionId), error: describeError(error) }))
+          }
         },
       },
       sessionIndex: {
@@ -7495,7 +7565,12 @@ export class Host {
         },
         deleted: (runtime, id) => {
           this.#cancelSessionIndex(runtime, id)
-          this.#sessionIndex.deleted(runtime, id)
+          // Read before the delete takes the edges they are found by. A helper is held to what it was left, which is not what it was
+          // held to as a helper (its source was its parent), so every window that shows one is told, whether or not a row was written.
+          const helpers = this.#sessionIndex.conversations.helpersOf(runtime, id)
+          // Audited as a carry onto a copy is, once for each helper a row was written for: what it was left is not a thing a person set.
+          for (const at of this.#sessionIndex.deleted(runtime, id, this.#leftToHelpers(runtime, id))) this.#auditCarried(at)
+          for (const at of helpers) this.#pushGrantedSettings(at.runtime, at.sessionId)
         },
         remove: (runtime, id) => {
           this.#cancelSessionIndex(runtime, id)
@@ -7867,6 +7942,8 @@ export class Host {
         open: (seat, where) => this.#openSeat(seat, where),
         order: (runtime, sessionId, text) => this.#orderSeat(runtime, sessionId, text, 'agentBrief'),
         hold: (runtime, sessionId, level) => this.#holdSeat(runtime, sessionId, level),
+        holdLimits: (runtime, sessionId, grant) => this.#holdSeatLimits(runtime, sessionId, grant),
+        limitsUnsettled: (runtime, sessionId) => this.#limitsUnsettled(runtime, sessionId),
         retire: (runtime, sessionId) => this.#retireSeat(runtime, sessionId),
         discard: (runtime, sessionId) => this.#discardSeat(runtime as RuntimeId, makeSessionId(sessionId)),
         recordAgent: (runtime, sessionId, seated) => {
@@ -7874,13 +7951,18 @@ export class Host {
           this.#seating.delete(sessionKey(runtime, sessionId))
           const record = this.registry.seatAs(runtime as RuntimeId, makeSessionId(sessionId), seated)
           this.#observeLoadout(this.#runtime({ runtime }), makeSessionId(sessionId), record.session.cwd)
-          // Every window holding this conversation learns it, not only the one that asked.
+          // Every window holding this conversation learns it, not only the one that asked, and learns the grant the host
+          // holds it to now that it is seated: the registry's copy carries none of the host's.
           if (record.session.settings) {
             this.#push({
               method: 'event',
               params: {
                 runtime: record.runtime,
-                event: { type: 'session/settings', sessionId: record.session.id, settings: record.session.settings },
+                event: {
+                  type: 'session/settings',
+                  sessionId: record.session.id,
+                  settings: grantedSettings(record.session.settings, this.#grantViewOf(String(record.runtime), String(record.session.id))),
+                },
               },
             })
           }
@@ -7890,6 +7972,13 @@ export class Host {
       ceilings: {
         answerHeld: (runtime, sessionId, approvalId, decision, delivering) => this.#answerHeld(runtime, sessionId, approvalId, decision, delivering),
         settleHeld: (runtime, sessionId) => this.#settleHeld(runtime, sessionId),
+      },
+      grants: {
+        view: (at) => this.#grantViewOf(String(at.runtime), String(at.sessionId)),
+        set: (params) => this.#setGrant(params),
+        hold: (at) => this.#holdStored(at.runtime, at.sessionId, true),
+        carry: (from, to, act) => this.#carryGrant(from, to, act),
+        changeFolders: (at, patch, apply) => this.#changeFolders(at, patch, apply),
       },
       questions: {
         answerStopped: (runtime, sessionId, approvalId, decision, delivering) => this.#answerStoppedQuestion(runtime, sessionId, approvalId, decision, delivering),
@@ -8056,14 +8145,53 @@ export class Host {
   }
 
   /**
-   * Writes down that a caller named folders for a conversation, whichever way it was opened. Such a conversation is
+   * The folders a caller named for a conversation, as the host was given them, by the conversation they were asked for
+   * (`#noteAskedFolders`): what a grant's folders may lie within beyond the working folder and the project's own, and nothing
+   * an agent says of itself. Held for this run of the host, which only ever leaves a grant refusing a folder it would have
+   * taken: a caller that opens the conversation again with its folders names them again.
+   */
+  readonly #askedFolders = new Map<string, readonly string[]>()
+
+  /**
+   * Writes down that a caller named folders for a conversation, whichever way it was opened, and which. Such a conversation is
    * restricted, as it is for an option the host keeps for it; and what is said of its folders is no project's to say, which
    * is the mark of its own that `#toldRoots` reads: `restricted` is written for other reasons as well (a route, a ceiling,
-   * attachments, runtime servers, an environment, an ephemeral run), and none of them says whose its folders are.
+   * attachments, runtime servers, an environment, an ephemeral run), and none of them says whose its folders are. Opening it
+   * again or branching it adds to the folders held for it, and never takes one away.
    */
-  #noteAskedFolders(runtime: RuntimeId, session: SessionId): void {
+  #noteAskedFolders(runtime: RuntimeId, session: SessionId, folders: readonly string[]): void {
     this.#sessionIndex.conversations.restrict(runtime, session)
     this.#sessionIndex.conversations.noteAskedFolders(runtime, session)
+    if (!folders.length) return
+    const key = sessionKey(runtime, session)
+    this.#askedFolders.set(key, [...new Set([...(this.#askedFolders.get(key) ?? []), ...folders])])
+  }
+
+  /**
+   * The folder the host was handed when it opened a conversation again that its index holds no folder for. One the host
+   * created or branched has it there (`session_folders`: the folder the host verified against what it asked for, which what
+   * an agent says afterwards does not move), and an older one has none until the host first has use of it. Written once, from
+   * what the caller of the reopen handed over, never from anything an agent said of itself, and held for this run of the
+   * host: after a restart such a conversation refuses a folder it would have taken, until it is opened again with its folder.
+   */
+  readonly #openedIn = new Map<string, string>()
+
+  #noteOpenedIn(runtime: RuntimeId, session: SessionId, cwd: string | undefined): void {
+    const key = sessionKey(runtime, session)
+    if (cwd && !this.#openedIn.has(key)) this.#openedIn.set(key, cwd)
+  }
+
+  /**
+   * What `#askedFolders` and `#openedIn` hold of a conversation that was deleted or removed, let go with it: they belong to the
+   * life it ended. Opened again under the same id, it is a new one, handed its own folders by whoever opens it, and the folder it
+   * was first opened in, or a folder once asked for it, is neither the folder nor one of the folders it works in now. What is
+   * let go only ever leaves a grant refusing a folder it would have taken, as a restart does, until it is opened again with its
+   * folders; and it keeps these maps from growing with every conversation the desk has ever opened again.
+   */
+  #forgetFolders(runtime: RuntimeId, session: SessionId): void {
+    const key = sessionKey(runtime, session)
+    this.#askedFolders.delete(key)
+    this.#openedIn.delete(key)
   }
 
   /**
@@ -8642,6 +8770,7 @@ export class Host {
    */
   async #backupExport(): Promise<BackupFile> {
     await this.#goalStore.flush()
+    const limits = this.#limitsForBackup()
     const backup: BackupFile = {
       kind: 'harnessdesk-backup',
       version: 1,
@@ -8650,6 +8779,7 @@ export class Host {
       agents: this.options.agents?.entries() ?? [],
       preferences: this.#state.state.preferences,
       transcripts: await this.#transcripts.exportAll(),
+      ...(limits.length === 0 ? {} : { limits }),
       agentFolders: await exportAgentFolders(join(this.#state.directory, 'agents'), (message, details) =>
         this.#logger.warn(message, details),
       ),
@@ -8721,6 +8851,15 @@ export class Host {
       }
     }
 
+    // The list of access limits is read before anything is written too, and no desk holds more than this: one entry for each conversation
+    // it keeps limits for. Anything that is not a list is no limits at all, and is left as that, as it always was.
+    if (Array.isArray(file.limits)) {
+      if (file.limits.length > 10_000) throw new Error('The limits in that backup are too many to restore, so nothing was restored.')
+      let bytes = 0
+      try { bytes = Buffer.byteLength(JSON.stringify(file.limits)) } catch { throw new Error('The limits in that backup cannot be read, so nothing was restored.') }
+      if (bytes > 64 * 1024 * 1024) throw new Error('The limits in that backup are too large to restore, so nothing was restored.')
+    }
+
     // Like Goal preflight, reject the entire sidecar before any mutation. An absent key
     // is not an explicit Off; older backups leave this desk's feature choices alone.
     let featureChoices: NonNullable<BackupFile['features']>['choices'] = {}
@@ -8780,6 +8919,10 @@ export class Host {
         ([key, value]) => JSON.stringify(applied[key]) === JSON.stringify(value),
       ).length
     }
+
+    // The access limits come first, before a conversation is restored or anything lists or opens one: no conversation is ever here
+    // without the limits it was held to. They do not wait on a transcript, which a conversation may not have.
+    const limits = this.#restoreLimits(file.limits)
 
     // Projects and names before transcripts, so a restored conversation is
     // indexed under its own name, in a project the list already shows.
@@ -8912,7 +9055,7 @@ export class Host {
       }
     }
     const memory = await importMemory(this.#memoryBackupPort(), file.memory)
-    this.#logger.info('backup restored', { agents, preferences, transcripts, agentFolders, seating, evidence, provenance, goals, memory, names, projects })
+    this.#logger.info('backup restored', { agents, preferences, transcripts, agentFolders, seating, evidence, provenance, goals, memory, names, projects, limits })
     return { agents, preferences, transcripts, agentFolders, seating, evidence, provenance, memory, names, projects, ...(goals ? { goals } : {}) }
   }
 
@@ -9307,6 +9450,7 @@ export class Host {
       },
       isConsult: (runtime, sessionId) => this.#consulting.has(sessionKey(runtimeId(runtime), makeSessionId(sessionId))),
       askingSeat: (runtime, sessionId) => this.#flows.askingSeat(runtime, sessionId),
+      delegateOf: (runtime, sessionId) => this.#delegateOf(runtime, sessionId),
       seat: (id) => this.#evidence.seats.byId(id) ?? null,
       spendAsk: (run, seat, times) => this.#flows.spendAsk(run, seat, times),
       beforeDispatch: async (goal) => {
@@ -9466,12 +9610,27 @@ export class Host {
    * for everything but a live Flow seat whose role says `ask:` — a person's
    * own chat (Q5), a consult (depth 1), an unknown caller. The tool gateway's
    * list reads it per caller; the tool's call-time check is the lock that
-   * holds whatever a list said.
+   * holds whatever a list said. Only that seat's limits are read, as only
+   * they can narrow whom it may ask: every other caller's list is the same
+   * whatever they say, so a read of them that fails takes nobody else's down.
    */
   withheldTools(who?: { readonly runtime: string; readonly sessionId: string }): readonly string[] {
     if (!who) return ['ask_agent']
     if (this.#consulting.has(sessionKey(runtimeId(who.runtime), makeSessionId(who.sessionId)))) return ['ask_agent']
-    return this.#flows.askingSeat(who.runtime, who.sessionId)?.ask ? [] : ['ask_agent']
+    const asking = this.#flows.askingSeat(who.runtime, who.sessionId)
+    if (!asking?.ask) return ['ask_agent']
+    return withheldFor([], this.#delegateOf(who.runtime, who.sessionId), asking.ask.seats.map((one) => one.runtime))
+  }
+
+  /**
+   * Whom a conversation's limits let it ask, as the desk tools' gate reads them (`#gateGrantOf`), never the row alone: a
+   * conversation whose limits cannot be read to the top (`pending`) delegates to nobody, as the gate refuses its tools until they
+   * can be, and one with no limits at all leaves its role's list as it is. A grant can only narrow that list.
+   */
+  #delegateOf(runtime: string, sessionId: string): 'any' | readonly string[] {
+    const limits = this.#gateGrantOf(runtime, sessionId)
+    if (limits.kind === 'pending') return []
+    return limits.kind === 'grant' ? limits.grant.delegate : 'any'
   }
 
   /** The gate every desk-tool call passes before it reaches its plugin. */
@@ -9720,12 +9879,102 @@ export class Host {
     say: (runtime, sessionId, text) => void this.#say(runtime, sessionId, text),
     askPerson: (runtime, sessionId, question) => this.#askPerson(runtime, sessionId, question),
     embargoOf: (runtime, sessionId) => this.#findings?.embargoOf(runtime, sessionId) ?? null,
+    grantOf: (runtime, sessionId) => this.#gateGrantOf(runtime, sessionId),
+    whenPlaced: async (runtime, sessionId, timeoutMs) => {
+      const deadline = Date.now() + (this.options.holdWaitMs ?? timeoutMs)
+      for (;;) {
+        if (this.#gateGrantOf(runtime, sessionId).kind !== 'pending') return true
+        if (Date.now() >= deadline) return false
+        await new Promise((resolve) => setTimeout(resolve, 25))
+      }
+    },
+    // Where the desk runs this conversation's tools: the one answer `#shellWorkspace` gives the kernel, so that a limit on folders is
+    // judged where the tool is and not where the conversation was opened. That root is a real, full path (`shellRoot` reads it so),
+    // and a desk with no project open has none. It does not catch: the desk failing to say is the gate's to read as none, and to refuse.
+    // Asking has effects: `#shellWorkspace` recovers a placement and writes `shellCheckout` on the conversation's record, as it does
+    // when a tool runs. The gate asks only where a limit on folders has to judge the call, and once each time it is judged.
+    workspaceOf: async (runtime, sessionId) => {
+      const admitted = await this.#shellWorkspace({ runtime: runtimeId(runtime), sessionId: makeSessionId(sessionId) })
+      return (typeof admitted === 'string' ? admitted : admitted?.root) ?? null
+    },
   })
 
   /** A reported child conversation to the conversation that delegated it. */
   readonly #delegatedBy = new Map<SessionKey, { readonly runtime: string; readonly sessionId: string }>()
   /** A bounded association was lost, so an otherwise unknown caller is unsafe. */
   readonly #delegationUncertainRuntimes = new Set<string>()
+
+  /** The resolver's view of the host's stores: one store per kind, read on demand. */
+  readonly #grantPort: GrantPort = {
+    consult: (at) => this.#consultOf(at.runtime, at.sessionId) !== null || this.#hiddenConsult(sessionKey(runtimeId(at.runtime), makeSessionId(at.sessionId))),
+    seat: (at) => this.#seatGrantOf(at.runtime, at.sessionId),
+    flowSeat: (at) => {
+      const seat = this.#flows.seatOf(at.runtime, at.sessionId)
+      return seat ? ceilingOfPermission(seat.permission) : null
+    },
+    row: (at) => this.#sessionIndex.conversations.grant({ runtime: runtimeId(at.runtime), sessionId: makeSessionId(at.sessionId) }),
+    // A persisted edge first. A registered conversation never takes the in-memory `#delegatedBy` here: that is today's
+    // rule (`#rootOf` returns a registered child as its own root), kept so Seats with no stored grant are unchanged.
+    parent: (at) => {
+      const id = { runtime: runtimeId(at.runtime), sessionId: makeSessionId(at.sessionId) }
+      const edge = this.#sessionIndex.conversations.parentOf(id.runtime, id.sessionId)
+      if (edge) return { runtime: String(edge.runtime), sessionId: String(edge.sessionId) }
+      if (this.registry.get(id.runtime, id.sessionId)) return null
+      return this.#delegatedBy.get(sessionKey(id.runtime, id.sessionId)) ?? null
+    },
+    registered: (at) => this.registry.get(runtimeId(at.runtime), makeSessionId(at.sessionId)) !== undefined,
+    narrowsAny: (runtime) =>
+      this.#sessionIndex.conversations.grantedIn(runtimeId(runtime)).some((at) => !!this.registry.get(at.runtime, at.sessionId)?.live) ||
+      this.registry.all().some((record) => String(record.session.runtime) === runtime && !!record.live &&
+        isNarrowed(this.#seatGrantOf(runtime, String(record.session.id))?.grant ?? null)),
+    // Unlike `narrowsAny`, whether or not the conversation that holds it is live: a chain cut short of its top may have one above.
+    grantedIn: (runtime) => this.#sessionIndex.conversations.grantedIn(runtimeId(runtime)).length > 0 || this.#anySeatGrant(runtime),
+    // Only where a grant is stored (nothing stored, nothing to wait for), and then only a live conversation: one that holds a stored
+    // limit that narrows, or that the resolver cannot read to its top. A live conversation is read as any registered one is, so this never
+    // asks the resolver about a caller nobody placed, and does not ask itself.
+    mayLimitUnplaced: (runtime) =>
+      this.#grantPort.grantedIn(runtime) &&
+      (this.#grantPort.narrowsAny(runtime) ||
+        this.registry.all().some((record) => String(record.session.runtime) === runtime && !!record.live &&
+          resolveGrant(this.#grantPort, { runtime, sessionId: String(record.session.id) }).kind === 'pending')),
+  }
+
+  /**
+   * What the Seat a conversation holds says of it, for the resolver: the registry's `SeatedAs` when the desk has the
+   * conversation seated as an Agent, otherwise the latest Seat this desk kept for it on the ledger. A Seat no Agent
+   * holds (a flow's runtime Seat) has no `SeatedAs`, and neither has one the registry does not hold, but its line can
+   * still carry a grant, and that grant is read as written: an absent one is no limit, one that cannot be read (`null`
+   * included) is the narrowest, never none. A Seat that carries a grant is read for it whether or not it names a ceiling.
+   */
+  #seatGrantOf(runtime: string, sessionId: string): { readonly grant: CapabilityGrant | null; readonly level: CeilingLevel } | null {
+    const seated = this.registry.get(runtimeId(runtime), makeSessionId(sessionId))?.seatedAs
+    if (seated) {
+      if (!seated.ceiling && seated.grant === undefined) return null
+      return { grant: seated.grant ?? null, level: seated.ceiling?.level ?? 'read' }
+    }
+    const kept = this.#evidence.seats.latestKeptOf(runtime, sessionId)
+    if (kept === null || kept.grant === undefined) return null
+    return { grant: parseGrant(kept.grant) ?? UNREADABLE_GRANT, level: kept.ceiling?.level ?? 'read' }
+  }
+
+  /**
+   * Whether the Seat of any conversation of this runtime carries a grant, as `#seatGrantOf` reads each: the conversations the
+   * registry holds, live or not, and those the ledger has a Seat line for, which the desk may not hold at all. A Seat the desk
+   * has let go (its line is closed: its conversation was deleted, or the seating that kept it ended) is history, and what it
+   * carried is no grant stored here: it limits no conversation of anyone, so it does not make an unplaced one pending. That
+   * conversation, if the desk still holds it, is held to the Seat's grant all the same (`#seatGrantOf` does not ask).
+   * A Seat passed over leaves the registry with its conversation, and never had a line to read.
+   */
+  #anySeatGrant(runtime: string): boolean {
+    const ids = new Set<string>()
+    for (const record of this.registry.all()) if (String(record.session.runtime) === runtime) ids.add(String(record.session.id))
+    for (const seat of this.#evidence.seats.all()) if (seat.session.runtime === runtime) ids.add(seat.session.sessionId)
+    for (const id of ids) {
+      if (this.#evidence.seats.latestKeptOf(runtime, id)?.closed) continue
+      if (this.#seatGrantOf(runtime, id)?.grant) return true
+    }
+    return false
+  }
 
   /** A runtime epoch cannot vouch for the children its predecessor reported. */
   #invalidateDelegations(runtime: RuntimeId): void {
@@ -9766,10 +10015,31 @@ export class Host {
   }
 
   #messageCause(from: TeamSender): TurnCause {
-    const sender = this.#rootOf(String(from.runtime), from.sessionId) ?? {
-      runtime: String(from.runtime), sessionId: from.sessionId,
+    const root = this.#rootOf(String(from.runtime), from.sessionId)
+    const sender = root ?? { runtime: String(from.runtime), sessionId: from.sessionId }
+    // The sender is held to what the gate holds a caller to (`#gateGrantOf`): a helper to its own limits and to the conversation that
+    // started it, whichever is narrower. One whose root cannot be confirmed is held to nothing the desk can read.
+    const held: GrantResolution = root === null ? { kind: 'pending' } : this.#gateGrantOf(String(from.runtime), from.sessionId)
+    return {
+      kind: 'message', from, ceiling: this.#messageCeilingOf(sender, held),
+      // What the sender may change goes with the message, as what it may do already does. One that cannot be read to its top
+      // may change nothing, as it is read everywhere else.
+      grant: held.kind === 'grant' ? held.grant : held.kind === 'pending' ? UNREADABLE_GRANT : null,
     }
-    return { kind: 'message', from, ceiling: this.#ceilingOf(sender.runtime, sender.sessionId) }
+  }
+
+  /**
+   * The level a message carries from its sender: the one that holds the sender at the gate, which is the ceiling of the conversation
+   * it is rooted in and the level of the grant it resolves to, the narrower of the two. A helper held to a row narrower than the
+   * conversation that started it carries its own, not the conversation's. A sender that cannot be read to its top is taken to read, as
+   * its grant is taken to change nothing. A level lowered here is only asked, as nothing proved it (`#levelHoldOf`).
+   */
+  #messageCeilingOf(root: At, held: GrantResolution): SeatCeiling | null {
+    const ceiling = this.#ceilingOf(root.runtime, root.sessionId)
+    const level: CeilingLevel | null = held.kind === 'pending' ? 'read'
+      : held.kind === 'grant' && held.grant.level !== 'any' ? (ceiling ? narrower(ceiling.level, held.grant.level) : held.grant.level)
+      : null
+    return level === null || level === ceiling?.level ? ceiling : { level, hold: 'asked' }
   }
 
   #turnKey(runtime: string, sessionId: string, turnId: string): string {
@@ -10167,6 +10437,9 @@ export class Host {
     const children = event.item.members.flatMap(member => member.sessionId && member.sessionId !== String(event.sessionId) ? [sessionKey(runtime, makeSessionId(member.sessionId))] : [])
     try { this.#consultAuthority?.recordEdges(parentKey, children) } catch { this.#consultAuthorityFailed = true }
     const consult = this.#consultOf(String(runtime), String(event.sessionId))
+    // A helper of a conversation with a stored grant keeps that grant across a restart: its edge is written down.
+    const above = resolveGrant(this.#grantPort, { runtime: String(runtime), sessionId: String(event.sessionId) })
+    const keepsEdge = above.kind === 'grant' && above.stored
     for (const member of event.item.members) {
       if (!member.sessionId || member.sessionId === String(event.sessionId)) continue
       if (consult !== null) {
@@ -10197,6 +10470,16 @@ export class Host {
         } catch { this.#consultAuthorityFailed = true }
       }
       if (root !== null) this.#delegatedBy.set(sessionKey(runtime, makeSessionId(member.sessionId)), root)
+      // The id is the agent's word, and the edge is written down for good and read before anything else. A conversation the
+      // desk already holds under that id is its own, with a place nobody here gave it, so only a helper no conversation
+      // holds is placed under its parent: the edge is for a conversation not yet announced.
+      if (!this.registry.get(runtime, makeSessionId(member.sessionId))) {
+        const helper = { runtime, sessionId: makeSessionId(member.sessionId) }
+        const reporter = { runtime, sessionId: event.sessionId }
+        const written = keepsEdge && this.#sessionIndex.conversations.noteParent(helper, reporter)
+        // A helper's first place stands, so one that already has another is not moved: it is held to this conversation as well.
+        if (!written) this.#holdToReporter(helper, reporter, above)
+      }
       if (this.#delegatedBy.size > 2000) {
         const oldest = this.#delegatedBy.keys().next().value
         if (oldest !== undefined) {
@@ -10205,6 +10488,27 @@ export class Host {
         }
       }
     }
+  }
+
+  /**
+   * What a conversation that reports a helper holds it to when the helper is already placed under another conversation. A helper's
+   * first place stands, whatever wrote it (an earlier report, a restore), so it is not moved: the helper is held to this conversation
+   * as well, as a `carried` row of its own, met with the one it has and audited as a set is. A helper
+   * held to a place alone could be held to more than the conversation that started it is, and a row can only narrow it. The limits
+   * are what the conversation leaves a helper when it is deleted (`limitsLeftToHelpers`): the ones it stores, as it reads them, or
+   * the narrowest there are when it cannot be read to its top; none when it stores nothing, and then nothing is written.
+   *
+   * A helper under no place is left as it is: it is held through what the desk remembers of who started it, and given its place
+   * when the conversation that started it stores a limit. One already under this conversation is held to what it holds through
+   * its place, and a row of its own would say it twice. What is owed is read first: a conversation that stores no limit leaves a
+   * helper nothing, wherever the helper is placed, so the store is not asked.
+   */
+  #holdToReporter(helper: { readonly runtime: RuntimeId; readonly sessionId: SessionId }, reporter: { readonly runtime: RuntimeId; readonly sessionId: SessionId }, held: GrantResolution): void {
+    const owed = limitsLeftToHelpers(held)
+    if (owed === null) return
+    const placed = this.#sessionIndex.conversations.parentOf(helper.runtime, helper.sessionId)
+    if (placed === null || (placed.runtime === reporter.runtime && placed.sessionId === reporter.sessionId)) return
+    this.#storeCarried(helper, owed)
   }
 
   #rootOf(runtime: string, sessionId: string): Conversation | null {
@@ -10333,11 +10637,1006 @@ export class Host {
    * the root.
    */
   #ceilingOf(runtime: string, sessionId: string): SeatCeiling | null {
-    if (this.#consultOf(runtime, sessionId) !== null || this.#hiddenConsult(sessionKey(runtimeId(runtime), makeSessionId(sessionId)))) return { level: 'read', hold: 'held' }
-    const seated = this.registry.get(runtimeId(runtime), makeSessionId(sessionId))?.seatedAs?.ceiling
-    if (seated) return seated
-    const flowSeat = this.#flows.seatOf(runtime, sessionId)
-    return flowSeat ? { level: ceilingOfPermission(flowSeat.permission), hold: 'asked' } : null
+    const at = { runtime, sessionId }
+    const resolution = this.#heldBy(at)
+    // `pending` says that what lies above may narrow what was read, not that nothing holds the conversation. A consult, a Seat
+    // and a Flow seat keep what they were opened with, as they did before a grant could be stored, so that is what the gate is
+    // told of them; any other conversation has no ceiling until what lies above is read. Reading `pending` as the narrowest is
+    // not decided here.
+    const held = resolution.kind === 'pending' ? this.#openedAndRow(at) : resolution.kind === 'grant' ? resolution : null
+    if (held === null || held.grant.level === 'any') return null
+    return { level: held.grant.level, hold: this.#levelHoldOf(runtime, sessionId, held.source, held.grant.level) }
+  }
+
+  /**
+   * What a Seat, a Flow seat or a consult was opened with, met with the row stored for that conversation when there is one: its own
+   * limits, whatever lies above it. Read when its chain cannot be read to its top, so that a row a person stored for it still
+   * narrows what it was opened with, as it does when the chain can be read. The source stays the one it was opened with.
+   */
+  #openedAndRow(at: At): { readonly grant: CapabilityGrant; readonly source: GrantSource } | null {
+    const opened = openedGrant(this.#grantPort, at)
+    if (opened === null) return null
+    const row = this.#grantPort.row(at)
+    return { grant: row ? meet(opened.grant, row.grant) : opened.grant, source: opened.source }
+  }
+
+  /**
+   * Whether the desk has no place for a caller: it is not a conversation the desk holds, nobody reported it as a helper, and it is not
+   * known as a consult or a Seat, which keep what they were opened with. A place that is only written down (an edge a restored list
+   * left, or a row stored under its name) says where it was once recorded, not who holds it now, and what lies above it may narrow it,
+   * so such a caller is unplaced until its conversation reports it. Only where something could lie above it: what started a helper
+   * is a conversation that is live, so it is only where a live conversation of the runtime holds a limit or cannot be read to its
+   * top (`mayLimitUnplaced`). Where none does, the caller is read as the resolver reads any, by the place and the row it has, and a
+   * helper of a conversation with no limit is held to none, as it was before a limit could be stored.
+   */
+  #unplaced(at: At): boolean {
+    return !this.registry.get(runtimeId(at.runtime), makeSessionId(at.sessionId)) &&
+      !this.#delegatedBy.has(sessionKey(runtimeId(at.runtime), makeSessionId(at.sessionId))) &&
+      openedGrant(this.#grantPort, at) === null &&
+      this.#grantPort.mayLimitUnplaced(at.runtime)
+  }
+
+  /** What a caller is held to as the desk can tell it: `pending` for one it has no place for, else what the resolver reads. */
+  #heldBy(at: At): GrantResolution {
+    return this.#unplaced(at) ? { kind: 'pending' } : resolveGrant(this.#grantPort, at)
+  }
+
+  /**
+   * What the desk tools' gate holds a caller to: the grant it resolves to, met with the grant of the conversation it was
+   * delegated from (`#rootOf`). A helper's place is an edge written down, and the edge may name a conversation that holds more
+   * than the one that started the helper. So what the desk remembers of who started it is read as well, and the narrower of the
+   * two stands; a helper is never held to more than the conversation it works for. Unplaced on either side is unplaced, as the
+   * gate waits for either. A conversation that is its own root is held to its own, which nothing above it can widen.
+   */
+  #gateGrantOf(runtime: string, sessionId: string): GrantResolution {
+    const own = this.#heldBy({ runtime, sessionId })
+    const root = this.#rootOf(runtime, sessionId)
+    if (root === null || (root.runtime === runtime && root.sessionId === sessionId)) return own
+    const above = this.#heldBy(root)
+    if (own.kind === 'pending' || above.kind === 'pending') return { kind: 'pending' }
+    if (above.kind === 'none') return own
+    if (own.kind === 'none') return above
+    // Its limits are the narrower of the two; how they got there is the root's, whose limits they are.
+    return { kind: 'grant', grant: meet(own.grant, above.grant), source: above.source, stored: own.stored || above.stored }
+  }
+
+  /**
+   * Whether a person's limits narrow this conversation, so that nothing may answer for them: what a conversation is told when it
+   * opens (an agent that answers its own requests stops doing so) and what turns Allow away. Read as the gate reads it
+   * (`#gateGrantOf`), met with the conversation it works for, and only what was stored counts: a Seat or a consult keeps the
+   * limits it was opened with, which no person stored, and is held to them by the gate as it always was. One whose limits cannot
+   * be read to the top (`pending`) is held, never stood down: it may be narrowed by what lies above it.
+   */
+  #storedNarrowed(runtime: RuntimeId, id: SessionId): boolean {
+    return this.#storedLimits(runtime, id) !== null
+  }
+
+  /**
+   * The limits `#storedNarrowed` found, for what is told of them, and null where none narrow the conversation: a chain that cannot be
+   * read to its top (`pending`) is returned as it is, and says nothing of what lies above it.
+   */
+  #storedLimits(runtime: RuntimeId, id: SessionId): GrantResolution | null {
+    const limits = this.#gateGrantOf(String(runtime), String(id))
+    return limits.kind === 'pending' || limits.kind === 'grant' && limits.stored && isNarrowed(limits.grant) ? limits : null
+  }
+
+  /**
+   * The folders an open of a conversation tells its agent that it may change (`SessionOptions.grantWrite`): the write list of the
+   * limits a person stored for it, as the gate reads them (`#storedLimits`); an empty list where those limits leave writes alone while
+   * something else is narrowed, which says that no list narrows them and makes an agent forget the one it was last given; and nothing
+   * where no limits are stored, where they cannot be read, or where the list they hold names no folder at all (writes nowhere, which
+   * is no way of saying that none is limited). Such a conversation is held as narrowed (`#narrowedOrHeld`) and is told no list, so
+   * what its agent reads back of it is asked and never held. It says this at every open that reopens a conversation, whatever the
+   * caller sent, and an agent that is told nothing is left on the list it was last given only while the host says limits narrow it.
+   */
+  #writeListAtOpen(runtime: RuntimeId, id: SessionId): { readonly grantWrite?: readonly string[] } {
+    try {
+      const limits = this.#storedLimits(runtime, id)
+      if (limits?.kind !== 'grant') return {}
+      if (limits.grant.write === 'any') return { grantWrite: [] }
+      return limits.grant.write.length ? { grantWrite: limits.grant.write } : {}
+    } catch (error) {
+      this.#logger.warn('the folders a conversation may change could not be read, so its agent was told none', { runtime: String(runtime), session: String(id), error: describeError(error) })
+      return {}
+    }
+  }
+
+  /**
+   * What `#storedNarrowed` says, and narrowed where it cannot be read: a conversation whose limits cannot be read is never stood down,
+   * and whatever asks must not fail for it after what a person asked for was stored.
+   */
+  #narrowedOrHeld(runtime: RuntimeId, id: SessionId): boolean {
+    try {
+      return this.#storedNarrowed(runtime, id)
+    } catch (error) {
+      this.#logger.warn('what limits a conversation could not be read, so it is held as narrowed', { runtime: String(runtime), session: String(id), error: describeError(error) })
+      return true
+    }
+  }
+
+  /**
+   * What an open of a conversation hands its runtime to say whether limits narrow it (`SessionOptions.narrowed`), as it begins. A
+   * handle the conversation has that is open is told it in this same tick, as the host tells one whenever what is stored changes:
+   * an open reaches its runtime after awaits, in which a set may come between, so a runtime puts that word on a handle it opens from
+   * nothing and leaves a live one standing on what it was last told. A request that comes while the open is under way is then the
+   * person's, whichever writer stored the limits, and whether or not it told anybody.
+   */
+  #narrowedAtOpen(runtime: RuntimeId, id: SessionId): boolean {
+    const live = this.registry.get(runtime, id)?.live
+    return live ? this.#standNarrowed(runtime, id, live).narrowed : this.#narrowedOrHeld(runtime, id)
+  }
+
+  /**
+   * Tells a handle whether limits a person stored narrow its conversation, as the host reads them now, and says what it told. An agent
+   * that answers its own requests when it is on Allow stands as it is told, and works nothing out of its own: the host says it at every
+   * open, and again whenever what is stored changes, so that a mark is never left that nothing stores, and a conversation that is
+   * narrowed is never left unmarked (`#holdOpened`, `#standLiveNarrowed`). A lift is not a turn back to Allow: what it was on is gone.
+   * A conversation that is narrowed and asking has that remembered where it was on Allow (a choice that is not written down yet would
+   * land after the limits), or has Allow saved for it from before: the saved choice would otherwise bring Allow back by itself, at
+   * the next start, once the limits are gone. Nothing is written for a conversation that has no Allow saved and was not on it, so
+   * telling is not a write.
+   *
+   * A handle that cannot be told that limits narrow it may go on answering for the person, and is not left open: it is closed as one
+   * whose agent will not go back to asking is (`#closeUnasked`). The close is started here and not waited on, and handed back as
+   * `closing` for an open to fail with its reason: a caller that waits on it says so (`waited`), and is not also told in the
+   * conversation, which a close nobody waits on is. A handle that cannot be told the limits are gone is left as it is, asking, which
+   * is the safe way for it to be wrong. Nothing here awaits or throws: it runs inside the call that stored what it says, whose own
+   * failure would otherwise unstore it, and one handle's failure leaves every other to be told.
+   */
+  #standNarrowed(runtime: RuntimeId, id: SessionId, live: AgentSession, authority?: OpenAuthority, waited = false): { readonly narrowed: boolean; readonly closing: Promise<never> | null } {
+    const narrowed = this.#narrowedOrHeld(runtime, id)
+    if (!live.standNarrowed) return { narrowed, closing: null }
+    const approvals = () => live.options().find((option) => option.id === HOST_APPROVALS_OPTION_ID)?.currentValue
+    let onAllow = false
+    try {
+      onAllow = approvals() === 'allow'
+      live.standNarrowed(narrowed)
+    } catch (error) {
+      this.#logger.warn('a conversation could not be told whether its limits narrow it', { runtime: String(runtime), session: String(id), error: describeError(error) })
+      if (!narrowed) return { narrowed, closing: null }
+      const closing = this.#closeUnasked(runtime, id, live, error, { ...(authority ? { authority } : {}), why: 'tell', say: !waited })
+      // Nothing waits on it here, and a failure of it is what an open waits on to fail with; never an unhandled one.
+      void closing.catch(() => undefined)
+      return { narrowed, closing }
+    }
+    try {
+      const now = approvals()
+      const ended = onAllow && now !== 'allow'
+      const saved = now === 'ask' && this.#lastPicks.of(runtime, id)?.picks[HOST_APPROVALS_OPTION_ID] === 'allow'
+      if (narrowed && (ended || saved)) this.#rememberApprovals(runtime, id)
+    } catch (error) {
+      this.#logger.warn('what a conversation was set to could not be remembered as asking', { runtime: String(runtime), session: String(id), error: describeError(error) })
+    }
+    return { narrowed, closing: null }
+  }
+
+  /**
+   * Tells every conversation that is open what is stored for it now: what a set, a clear or a restore wrote may narrow or free more
+   * than the conversation it was written for, since a conversation with no row of its own is held by the one it is recorded under. A
+   * handle that cannot be told is not read for. Runs in the same tick as the write it follows, with nothing awaited between: one that
+   * could not be told that limits narrow it is being closed (`#standNarrowed`), and the rest are told all the same.
+   */
+  #standLiveNarrowed(): void {
+    for (const record of this.registry.all()) {
+      if (record.live?.standNarrowed) this.#standNarrowed(record.runtime, record.session.id, record.live)
+    }
+  }
+
+  /**
+   * Whether the merge checks (`mergeFence`, `mergeAuthority`, `mergeStep`) may take this conversation for a merger: it is held at
+   * `merge` by the grant it resolves to, and only by that. A chain that cannot be read to its top (`pending`) is not one: what
+   * lies above may lower the level, and a merge cannot be taken back. `#ceilingOf` still answers a Seat, a Flow seat or a
+   * consult with what it was opened with when its chain reads pending, which is for the gate's other levels, and is read
+   * nowhere here.
+   */
+  #holdsMerge(runtime: string, sessionId: string): boolean {
+    const resolution = resolveGrant(this.#grantPort, { runtime, sessionId })
+    return resolution.kind === 'grant' && resolution.grant.level === 'merge'
+  }
+
+  /**
+   * The last hold of each stored grant, by the handle it was read back on, with the grant it was run for. What one handle was set
+   * to proves nothing of the one that replaces it, so an entry is found only through the handle that is live now, and the hold is
+   * run again at every open (`#holdOpened`). Never persisted.
+   */
+  readonly #grantHolds = new WeakMap<AgentSession, { readonly grant: CapabilityGrant; readonly hold: GrantHold }>()
+
+  /**
+   * The settings a conversation's limits hold, by conversation: the options its runtime names for a dimension that was read back as
+   * `held`, as proved on the handle it has now. A person's change of one of them is refused (`assertOptionChange`). A dimension that
+   * was only asked, or that an unfinished call on the handle left unsettled, names none: nothing is kept from the person on a claim
+   * nothing proved. It is kept and dropped with `#grantHolds` (`#keepHold`, `#dropHold`), and read only while the handle the
+   * conversation has now has its hold kept there: what one handle was proved to hold says nothing of the one that replaces it.
+   * Never persisted.
+   */
+  readonly #grantHeldOptions = new Map<string, ReadonlySet<string>>()
+
+  /** Keeps what a hold proved of a handle, and the settings it proved held, for the conversation if it is the handle it has now. */
+  #keepHold(runtime: RuntimeId, id: SessionId, live: AgentSession, grant: CapabilityGrant, hold: GrantHold): void {
+    this.#grantHolds.set(live, { grant, hold })
+    if (this.registry.get(runtime, id)?.live !== live) return
+    const controls = this.#controlsFor(runtime, grant)
+    this.#grantHeldOptions.set(String(sessionKey(runtime, id)), new Set<string>([
+      ...(hold.level?.ceiling.hold === 'held' && controls.ceiling ? controls.ceiling.settings.map((setting) => setting.option) : []),
+      ...(hold.write?.hold === 'held' && controls.write ? controls.write.settings.map((setting) => setting.option) : []),
+    ]))
+  }
+
+  /**
+   * Drops what was kept of a handle, and of the conversation's held settings with it. A handle that is gone has no say over the one
+   * that replaced it: the settings are dropped only if `on` is the handle the conversation has now, or it has none.
+   */
+  #dropHold(runtime: RuntimeId, id: SessionId, on: AgentSession | null): void {
+    if (on) this.#grantHolds.delete(on)
+    const current = this.registry.get(runtime, id)?.live
+    if (!on || !current || current === on) this.#grantHeldOptions.delete(String(sessionKey(runtime, id)))
+  }
+
+  /** The end of the last attempt queued on each live handle, by the handle: what `#holdingOn` makes the next wait for. Never persisted. */
+  readonly #holding = new WeakMap<AgentSession, Promise<void>>()
+
+  /**
+   * What each handle's agent has not yet answered of the calls a hold, or a put-back, gave up on, by the handle: `calls` of them are
+   * outstanding, and `epoch` counts those that have ended at last. A call that was given up on goes on, and an agent can apply a
+   * write before it replies, so while one is outstanding nothing a hold reads back of that handle is known to be where it stays, and
+   * neither is what a hold read that was running when one ended. A handle that is replaced starts clean: what its agent was not
+   * asked of the new one says nothing of it. A call that is never answered is outstanding for as long as the handle is live, which
+   * keeps every hold on it only asked. Never persisted.
+   */
+  readonly #abandoned = new WeakMap<AgentSession, { calls: number; epoch: number }>()
+
+  #abandonedOn(on: AgentSession): { calls: number; epoch: number } {
+    let state = this.#abandoned.get(on)
+    if (!state) {
+      state = { calls: 0, epoch: 0 }
+      this.#abandoned.set(on, state)
+    }
+    return state
+  }
+
+  /**
+   * Runs `attempt` once every attempt queued before it on `handle` has ended, however it ended: one that fails leaves the next its
+   * turn. A hold sets the controls of a handle and reads them back, and what it read proves the handle only until another sets
+   * them: two that overlapped would each be right when it read and wrong once the other had set, and whichever the runtime answered
+   * last would be what is published, not the one asked last. So an attempt is whole before the next begins (the controls set, read
+   * back, and what is proved of them kept and stored), and the last published is the last asked. A conversation with no handle
+   * has no controls to share and takes no turn. An attempt that never ends holds up the ones behind it.
+   */
+  #holdingOn<T>(handle: AgentSession | null, attempt: () => Promise<T>): Promise<T> {
+    if (!handle) return attempt()
+    const turn = (this.#holding.get(handle) ?? Promise.resolve()).then(attempt)
+    this.#holding.set(handle, turn.then(() => undefined, () => undefined))
+    return turn
+  }
+
+  /** The hold of the handle a conversation has now, with the grant it was run for; none for a conversation that has no handle or was never held. */
+  #heldOn(runtime: string, sessionId: string): { readonly grant: CapabilityGrant; readonly hold: GrantHold } | undefined {
+    const live = this.registry.get(runtimeId(runtime), makeSessionId(sessionId))?.live
+    return live ? this.#grantHolds.get(live) : undefined
+  }
+
+  /**
+   * How the level is held: a consult by the desk itself, a Seat only at the level its record proved, as that record says, and
+   * a stored grant only at the level its runtime was read back at, on the handle it has now. `held` is the proof of one level:
+   * a grant that lowers a Seat, and a conversation above it that does, leave a level nothing proved, which is only asked.
+   * Anything else is asked.
+   */
+  #levelHoldOf(runtime: string, sessionId: string, source: GrantSource, level: CeilingLevel): 'held' | 'asked' {
+    if (source === 'consult') return 'held'
+    // What a hold proved was run for a conversation's own row, so it is claimed for that row, and for what it comes to be held by
+    // instead (a Seat it became, a conversation above it) only as far as that says the same, which a Seat's record does.
+    if (source === 'person' || source === 'carried') {
+      const proved = this.#heldOn(runtime, sessionId)?.hold.level
+      return proved?.ceiling.hold === 'held' && proved.ceiling.level === level ? 'held' : 'asked'
+    }
+    const proved = this.registry.get(runtimeId(runtime), makeSessionId(sessionId))?.seatedAs?.ceiling
+    return proved?.hold === 'held' && proved.level === level ? 'held' : 'asked'
+  }
+
+  /** What a person sees of a conversation's grant, and whether a window may offer to change it: only where `#setGrant` would take one. */
+  #grantViewOf(runtime: string, sessionId: string): GrantView {
+    const resolution = resolveGrant(this.#grantPort, { runtime, sessionId })
+    if (resolution.kind === 'pending') return { grant: null, source: 'none', editable: false, pending: true, dims: {} }
+    const found = this.#grantableRecord(runtimeId(runtime), makeSessionId(sessionId))
+    const mine = resolution.kind === 'none' || resolution.source === 'person' || resolution.source === 'carried'
+    // A person limits a conversation to folders it works in, so one the host has no folder for has nothing to offer, and the
+    // window is told why. What is offered is read as `#workFolders` reads it: the folders the host gave it, never what its agent says.
+    // Limits it already stores may be lifted whatever folders it has, since a clear names none: a conversation held to limits it has no
+    // folder for, a helper that was left a deleted conversation's, is offered the clear and nothing to choose from.
+    const works = typeof found === 'string' || !mine ? null : this.#workFoldersNow(found)
+    const choosable = works !== null && works.length > 0
+    const clearable = works !== null && resolution.kind === 'grant'
+    const editable = choosable || clearable
+    const choice = works === null ? {} : choosable ? { folders: works } : clearable ? { folders: [] } : { reason: NO_WORK_FOLDER }
+    if (resolution.kind === 'none') return { grant: null, source: 'none', editable, ...choice, pending: false, dims: {} }
+    // A dimension is claimed only for the limit it was proved for: what a conversation above lowers or narrows, below what was
+    // held, was never set on this agent, and is only asked. A hold was run for a conversation's own row, so it is claimed for what
+    // that row says and nothing else: not for a Seat's list that happens to be the same one, nor for what a conversation above says.
+    const held = resolution.source === 'person' || resolution.source === 'carried' ? this.#heldOn(runtime, sessionId) : undefined
+    const dims = {
+      ...(held?.hold.level && held.hold.level.ceiling.level === resolution.grant.level
+        ? { level: { hold: held.hold.level.ceiling.hold, how: held.hold.level.how, why: held.hold.level.why } }
+        : {}),
+      ...(held?.hold.write && sameFolders(held.grant.write, resolution.grant.write) ? { write: held.hold.write } : {}),
+    }
+    return { grant: resolution.grant, source: resolution.source, editable, ...choice, pending: false, dims }
+  }
+
+  /**
+   * Whether a conversation keeps the limits it was opened with, so that nobody sets or changes them for it: a Seat (an Agent's, a
+   * Flow's, or one the ledger keeps, whose grant the resolver reads in its place) and a consult. A person who meets one of its limits
+   * is told that, and not where a conversation's limits are changed, which a Seat has no such place for.
+   */
+  #keepsItsLimits(runtime: RuntimeId, id: SessionId): boolean {
+    return !!this.registry.get(runtime, id)?.seatedAs || this.#grantPort.seat({ runtime: String(runtime), sessionId: String(id) }) !== null ||
+      this.#flows.seatOf(String(runtime), String(id)) !== null || this.#consultOf(String(runtime), String(id)) !== null
+  }
+
+  /**
+   * A change of a conversation's folders, made under the turn a set of limits is held under. A set holds first and stores after, so a
+   * patch judged before the set had its turn would find no limits stored and move the folders of a handle the hold was running on:
+   * the hold would prove folders the handle no longer has. It is judged again when it has its turn, with the limits as stored by then
+   * and the folders as the handle has them, and applied inside it, so that the next hold proves the handle as it is after. A
+   * conversation that stores limits, and has no handle, is turned away without opening it. The handle is the one the conversation
+   * has when the change has its turn: where it has another by then, the change is queued on that one instead (`MOVED`, as a set is).
+   */
+  async #changeFolders(at: { readonly runtime: RuntimeId; readonly sessionId: SessionId }, patch: Readonly<Record<string, unknown>>, apply: (live: AgentSession) => Promise<void>): Promise<void> {
+    const { runtime, sessionId: id } = at
+    const turnedAway = (live: AgentSession | null | undefined): void => {
+      if (this.#storedNarrowed(runtime, id) && movesFolders(patch, live?.settings() ?? this.registry.get(runtime, id)?.session.settings)) {
+        throw new Error(this.#keepsItsLimits(runtime, id) ? SEAT_LIMITS_HOLD_FOLDERS : LIMITS_HOLD_FOLDERS)
+      }
+    }
+    // Before anything is opened for it: a conversation is not reopened only to be refused.
+    turnedAway(this.registry.get(runtime, id)?.live)
+    for (;;) {
+      const live = await this.#liveFor(runtime, id)
+      const done = await this.#holdingOn(live, async () => {
+        if (this.registry.get(runtime, id)?.live !== live) return MOVED
+        turnedAway(live)
+        await apply(live)
+        return undefined
+      })
+      if (done !== MOVED) return
+    }
+  }
+
+  /**
+   * The conversation a person may set a grant on, or the sentence that says why not. `#setGrant` refuses with it and
+   * `#grantViewOf` reports `editable` from it, so a window is never offered a change the host turns away: a conversation
+   * the desk does not hold has nothing to change, a Seat (an Agent's, a Flow's, or one the ledger keeps) and a consult
+   * keep the limits they were opened with, and a retired segment of a switched conversation, or one being switched, takes
+   * no setting at all.
+   */
+  #grantableRecord(runtime: RuntimeId, id: SessionId): SessionRecord | string {
+    const record = this.registry.get(runtime, id)
+    if (!record) return 'There is no such conversation on this desk.'
+    // A Seat keeps the grant it was opened with, wherever the desk reads that from: the registry's `SeatedAs`, or the
+    // ledger line of a Seat no Agent holds, whose grant the resolver reads in its place.
+    if (this.#keepsItsLimits(runtime, id)) return 'A seat keeps the limits it was opened with.'
+    try { this.#assertSegmentWritable({ runtime, sessionId: id }) } catch (error) { return error instanceof Error ? error.message : String(error) }
+    return record
+  }
+
+  /**
+   * The folders a conversation works in as real paths, as the host itself knows them: the folder it opened the conversation in
+   * (the index's record of it, else the one it was handed when it opened it again: `#openedIn`), the repositories of its
+   * project the host gave it (`rootsGiven`, judged against the project's links), and the folders a caller asked for when it
+   * opened, opened again or branched it (`#askedFolders`). Not the working folder the registry holds, nor the folders the agent
+   * says it works in (`settings.workspaceRoots`): an agent that announces itself again takes either where it likes, and can
+   * announce the whole disk, so what it says of itself is no ground for a limit to be set within. A conversation the host has
+   * no folder for, because it did not open it, has none, so a grant that names folders is refused for it. One that is not
+   * there holds nothing, so it is left out rather than read as the spelling it was given.
+   */
+  async #workFolders(record: SessionRecord): Promise<string[]> {
+    const real = await Promise.all(this.#workFolderNames(record).map(async (folder) => {
+      if (!folder || !isAbsolute(folder)) return null
+      try { return await realpath(folder) } catch { return null }
+    }))
+    return real.filter((folder): folder is string => folder !== null)
+  }
+
+  /** The folders `#workFolders` reads, as they were handed or recorded: the one it was opened in first, then those the host gave it and those asked for. */
+  #workFolderNames(record: SessionRecord): ReadonlyArray<string | undefined> {
+    const key = sessionKey(record.runtime, record.session.id)
+    const opened = this.#sessionIndex.folder(record.runtime, record.session.id)?.binding.path ?? this.#openedIn.get(key)
+    return [opened, ...record.rootsGiven, ...(this.#askedFolders.get(key) ?? [])]
+  }
+
+  /**
+   * What `#workFolders` reads, at once and each folder once, for a view that is built where nothing can wait: the folders a person
+   * may choose from. The same folders, read the same way (a link followed, a folder that is not there left out), so that each folder
+   * this lists is one `#realGrant` finds among the folders the conversation works in.
+   */
+  #workFoldersNow(record: SessionRecord): string[] {
+    const real = this.#workFolderNames(record).map((folder) => {
+      if (!folder || !isAbsolute(folder)) return null
+      try { return realpathSync.native(folder) } catch { return null }
+    })
+    return [...new Set(real.filter((folder): folder is string => folder !== null))]
+  }
+
+  /**
+   * The grant with every folder it names as the real path it is: a link and a `..` are followed, so the list the host
+   * stores is the one a later check compares real paths against. A folder named by a relative path, one that does not
+   * exist and one that is a file are refused, and so is one outside the folders the conversation works in, compared as
+   * real paths on both sides: a link that leads out of them is outside them, and a folder whose name merely begins with
+   * theirs is not within them.
+   */
+  async #realGrant(grant: CapabilityGrant, record: SessionRecord): Promise<CapabilityGrant> {
+    if (grant.write === 'any') return grant
+    const works = await this.#workFolders(record)
+    // A list that names a folder, for a conversation that works in none: nothing it names can be one of them, and "outside the
+    // folders it works in" would say there are some. A list that names none needs none.
+    if (works.length === 0 && grant.write.length > 0) throw new Error(NO_WORK_FOLDER)
+    const real = await Promise.all(grant.write.map(async (path) => {
+      // Before the disk is asked: `realpath` reads a relative path against the host's own working folder, which names a
+      // folder nobody chose, and a different one wherever the host was started.
+      if (!isAbsolute(path)) throw new Error(`Choose folders by their full path: ${path} is not one.`)
+      let resolved: string
+      try { resolved = await realpath(path) } catch { throw new Error(`Choose folders that exist: ${path} does not.`) }
+      let folder: boolean
+      try { folder = (await stat(resolved)).isDirectory() } catch { folder = false }
+      if (!folder) throw new Error(`Choose folders that exist: ${path} is not a folder.`)
+      if (!works.some((work) => pathWithin(work, resolved))) throw new Error(`Choose folders this conversation works in: ${path} is outside them.`)
+      return resolved
+    }))
+    return parseGrant({ ...grant, write: real }) ?? UNREADABLE_GRANT
+  }
+
+  /**
+   * A person's set of limits, one at a time on the handle the conversation has: a set that is asked while another is still being
+   * held waits for it, a clear too, so that what is published is what was asked last (`#holdingOn`). The handle is the one the
+   * conversation has when the set has its turn, not the one it had when it was asked: a set that waited on a handle that has gone is
+   * queued again on the one that replaced it, behind what is being held there. A conversation that takes no grant is refused at
+   * once, as it is again when the set has its turn.
+   */
+  async #setGrant(params: HostParams<'session/grant/set'>): Promise<GrantView> {
+    const runtime = runtimeId(String(params.runtime))
+    const id = makeSessionId(String(params.sessionId))
+    for (;;) {
+      const found = this.#grantableRecord(runtime, id)
+      if (typeof found === 'string') throw new Error(found)
+      const queued = found.live ?? null
+      const done = await this.#holdingOn(queued, () => this.#setGrantNow(params, queued))
+      if (done !== MOVED) return done
+    }
+  }
+
+  /**
+   * What `#setGrant` does once the set has its turn on `queued`, the handle it waited on: the conversation is found again, as it is
+   * now. Where the conversation no longer has that handle, nothing is done and the set is to be queued again (`MOVED`): what is set
+   * on a handle is set under that handle's turn only.
+   */
+  async #setGrantNow(params: HostParams<'session/grant/set'>, queued: AgentSession | null): Promise<GrantView | typeof MOVED> {
+    const runtime = runtimeId(String(params.runtime))
+    const id = makeSessionId(String(params.sessionId))
+    const record = this.#grantableRecord(runtime, id)
+    if (typeof record === 'string') throw new Error(record)
+    if ((record.live ?? null) !== queued) return MOVED
+    const at = { runtime, sessionId: id }
+    const cwd = record.session.cwd ? { cwd: record.session.cwd } : {}
+    const before = this.#sessionIndex.conversations.grant(at)
+    if (params.grant === null || !isNarrowed(params.grant)) {
+      if (before && this.#sessionIndex.conversations.clearGrant(at)) {
+        this.#audit.append({ at: Date.now(), runtime, sessionId: String(id), ...cwd, kind: 'grant/cleared', detail: before.source })
+      }
+      // Nothing is stored to hold now. The controls stay as they were set, which is no claim, and nothing is said of them.
+      this.#dropHold(runtime, id, record.live ?? null)
+      // What was stored is gone, and an agent that was told it was narrowed is told it is not: by this conversation's handle, and by
+      // every other that was held by what is gone. Nothing turns Allow back on, which is the person's to choose. One that is still
+      // narrowed, by a conversation it is recorded under, is told so again. Said whether or not a row was cleared: what an agent
+      // stands on is what the desk stores, whatever it was told before.
+      this.#standLiveNarrowed()
+    } else {
+      const real = await this.#realGrant(params.grant, record)
+      // The disk was read while the conversation went on: it may have become a Seat, or been switched, since it was found
+      // to take a grant, and what is stored must be what `#grantableRecord` says of it now, not as it was. It may have a
+      // new handle too, which is not the one this turn is on.
+      const now = this.#grantableRecord(runtime, id)
+      if (typeof now === 'string') throw new Error(now)
+      if ((now.live ?? null) !== queued) return MOVED
+      // What a set that is turned away must leave: the controls as they were, and what the host claimed of them.
+      const live = now.live ?? null
+      const settings = live ? currentSettings(live, this.#controlsFor(runtime, real)) : []
+      const folders = live?.settings().workspaceRoots
+      // Only now is the agent touched: the controls are set on the handle the conversation has, and read back. From here what an
+      // earlier hold proved of that handle is not true of it, however this attempt ends; it is claimed again only on its own proof.
+      this.#dropHold(runtime, id, live)
+      try {
+        const { hold } = await this.#holdGrant(runtime, id, real, live, false)
+        // The runtime answered while the conversation went on, too: what was set on a conversation that has since become a Seat
+        // is not claimed, and no grant is stored for it.
+        const after = this.#grantableRecord(runtime, id)
+        if (typeof after === 'string') throw new Error(after)
+        const missing = firstUnheld(hold)
+        if (missing && unheldPolicy(this.#state.state.preferences) === 'refuse') {
+          throw new Error(`This agent cannot hold these limits here: ${missing.why}`)
+        }
+        if (live) this.#keepHold(runtime, id, live, real, hold)
+        // A conversation that is limited asks. One left on Allow would answer its own requests before the host saw them, so nothing is
+        // stored until it has been turned back: a conversation whose agent would not is not limited, and the person is told so, rather
+        // than left with limits that nothing enforces.
+        if (live) await this.#turnApprovalsBackToAsk(runtime, id, live)
+        // The agent was asked again: the conversation may have become a Seat since, which takes no grant.
+        const stillTakes = this.#grantableRecord(runtime, id)
+        if (typeof stillTakes === 'string') throw new Error(stillTakes)
+        this.#sessionIndex.conversations.setGrant(at, real, 'person')
+        // The row is stored and nothing is awaited before this: an agent that answers its own requests is told, by the handle the
+        // conversation has now, to stop, so that no request after this one is answered for the person. An Allow that landed
+        // while the agent was being turned back to asking is ended here, which turning it back could not do. So is every other
+        // conversation that is open and held by this one's limits, recorded under it and with no row of its own.
+        this.#standLiveNarrowed()
+      } catch (error) {
+        // What is stored is what the host claims, as it is now: another writer may have changed the row while the agent answered.
+        if (live) await this.#putBack(runtime, id, live, this.#sessionIndex.conversations.grant(at)?.grant ?? null, settings, folders && real.write !== 'any' ? { found: folders, told: real.write } : undefined)
+        throw error
+      }
+      // The row is stored, and only now is the conversation written down as one a caller named folders for, as the folders told to its
+      // agent are: a set that was turned away stored nothing, and a conversation nothing limits is left as it was, restricted by nothing.
+      if (live && real.write !== 'any' && this.#controlsFor(runtime, real).write) this.#noteAskedFolders(runtime, id, real.write)
+      this.#audit.append({ at: Date.now(), runtime, sessionId: String(id), ...cwd, kind: 'grant/set' })
+    }
+    this.#pushGrantedSettings(runtime, id)
+    return this.#grantViewOf(String(runtime), String(id))
+  }
+
+  /**
+   * A set that was turned away, or ended in a way that stored nothing, leaves the handle as it found it, inside the turn it held:
+   * the options the attempt set are put back to the values they had, and nothing is claimed of them. Where a grant is stored, and the
+   * conversation still takes one, it is then held again, on top of what was put back, and claimed as it is proved again: a
+   * conversation that became a Seat meanwhile keeps the limits it was opened with, and is not held to what a person stored before
+   * that. Windows are told what is claimed now either way. The folders the attempt told its agent are put back the same way, to the
+   * ones it was found with (`folders`), where it still has the ones the attempt told: a person's change of them since is not undone.
+   */
+  async #putBack(runtime: RuntimeId, id: SessionId, live: AgentSession, stored: CapabilityGrant | null, settings: readonly CeilingSetting[], folders?: { readonly found: readonly string[]; readonly told: readonly string[] }): Promise<void> {
+    // What the attempt kept of the handle is of limits that were never stored: it may not keep the person from a setting, and a
+    // grant that is stored is held again below, on its own proof.
+    this.#dropHold(runtime, id, live)
+    try {
+      const { gaveUp, lateEnd } = this.#abandonment(runtime, id, live)
+      await restoreSettings(live, settings, this.options.holdWaitMs, lateEnd, gaveUp)
+      const now = live.settings().workspaceRoots
+      if (folders && !sameFolders(folders.found, folders.told) && now !== undefined && sameFolders(now, folders.told)) {
+        await live.updateSettings({ workspaceRoots: [...folders.found] })
+      }
+      if (stored && typeof this.#grantableRecord(runtime, id) !== 'string') {
+        const { hold } = await this.#holdGrant(runtime, id, stored, live)
+        if (typeof this.#grantableRecord(runtime, id) === 'string') this.#dropHold(runtime, id, live)
+        else this.#keepHold(runtime, id, live, stored, hold)
+      }
+    } catch (error) {
+      this.#dropHold(runtime, id, live)
+      this.#logger.warn('the controls of a conversation could not be put back after limits were turned away', { runtime: String(runtime), session: String(id), error: describeError(error) })
+    }
+    this.#pushGrantedSettings(runtime, id)
+  }
+
+  /**
+   * What is done as an attempt on `on` gives up on its agent, and once the call it gave up on has ended at last. As it gives up, one
+   * more call is outstanding on the handle. When it ends, a control it had asked its agent for has been taken, or turned away, after
+   * a later hold may have read the handle back, so what is kept of the handle is no longer known to be true of it: the call is no
+   * longer outstanding and the epoch moves on, which a hold that was running reads as an end it did not see; what is kept is dropped,
+   * and every window is told that nothing is claimed of it, until a hold that began after proves the handle again.
+   */
+  #abandonment(runtime: RuntimeId, id: SessionId, on: AgentSession): { readonly gaveUp: GaveUp; readonly lateEnd: LateEnd } {
+    const state = this.#abandonedOn(on)
+    return {
+      gaveUp: () => { state.calls += 1 },
+      lateEnd: () => {
+        state.calls -= 1
+        state.epoch += 1
+        this.#dropHold(runtime, id, on)
+        this.#pushGrantedSettings(runtime, id)
+      },
+    }
+  }
+
+  /** The controls its runtime names for each dimension a grant narrows: what a hold sets on a handle, and a refused one puts back. */
+  #controlsFor(runtime: RuntimeId, grant: CapabilityGrant): { readonly ceiling?: CeilingControl; readonly write?: GrantControl } {
+    const found = this.#runtimes.get(runtime)
+    const info = found ? this.#infoOf(found) : undefined
+    return {
+      ...(grant.level !== 'any' && info?.ceilings?.[grant.level] ? { ceiling: info.ceilings[grant.level] } : {}),
+      ...(info?.grantControls?.write ? { write: info.grantControls.write } : {}),
+    }
+  }
+
+  /**
+   * Holds a grant on a handle by the controls its runtime names for each dimension the grant narrows, and reads each back: a
+   * dimension is `held` only on that proof. A conversation with no handle has nothing to hold it on, so what the grant narrows is
+   * only asked, and says so: it is never read back against a handle that is not there. The hold is not kept here: the caller keeps
+   * it, or does not, once it knows the conversation still takes the grant.
+   *
+   * What it proved is `held` only if it can be relied on when it is kept: no call that was given up on is outstanding on the handle,
+   * and none ended while this hold ran (an agent can apply a write before it replies, and a hold that read the handle back in
+   * between read what that write then changed). Otherwise it is only asked, and says why (`UNSETTLED`). Every keep of a hold runs
+   * through here and nothing awaits between this answer and the keep, so the one check covers a person's set, its put-back, the
+   * limits stored for an open, and the limits a Seat is admitted on.
+   *
+   * `stored` is whether the grant is stored for the conversation already, or carried by a Seat. A person's set is held before it is
+   * stored, and may yet be turned away: nothing is written down of the conversation's folders for it until it is (`#setGrantNow`).
+   */
+  async #holdGrant(runtime: RuntimeId, id: SessionId, grant: CapabilityGrant, on: AgentSession | null, stored = true): Promise<{ readonly hold: GrantHold; readonly on: AgentSession | null }> {
+    if (!on) return { hold: askedGrant(grant, NO_AGENT_TO_HOLD_ON), on: null }
+    const state = this.#abandonedOn(on)
+    const since = state.epoch
+    const { gaveUp, lateEnd } = this.#abandonment(runtime, id, on)
+    const controls = this.#controlsFor(runtime, grant)
+    // A write list is first of all told to the agent as the folders it works in, which is what its runtime reads back.
+    if (grant.write !== 'any' && controls.write) await this.#tellFolders(runtime, id, on, grant.write, stored)
+    const hold = await holdGrant(on, grant, controls, this.registry.get(runtime, id)?.session.cwd ?? '', this.options.holdWaitMs, lateEnd, gaveUp)
+    return { hold: state.calls === 0 && state.epoch === since ? hold : askedHold(hold, UNSETTLED), on }
+  }
+
+  /**
+   * Tells an agent a write list as the folders it works in, which is what a runtime that holds a list reads back, and, for a list
+   * that is stored, writes the conversation down as one a caller named folders for (`#noteAskedFolders`): that is how a grant's
+   * folders come to be ones it may have. A list that is not stored yet is a person's set, which writes it down once it is stored.
+   * A handle that already reports exactly these folders is not told them again. Telling an agent that takes its folders with
+   * its next turn puts them in the queue for that turn, and a hold that follows the turn would put them there again and read
+   * nothing back, for as long as a list was set. What it reports is not what makes a list held, which is only what it reads back.
+   * What is told is not undone here: a refused set puts it back (`#putBack`).
+   */
+  async #tellFolders(runtime: RuntimeId, id: SessionId, on: AgentSession, folders: readonly string[], stored: boolean): Promise<void> {
+    if (stored) this.#noteAskedFolders(runtime, id, folders)
+    // An agent that holds the folders the request that opens a conversation names, and no others, is told a list there
+    // (`#writeListAtOpen`) and is set none: a list set on one that is open applies when it is next opened, and what it reads back until
+    // then is only asked. Phase A does not reopen it for the person.
+    if (this.#toldAtOpenOnly(runtime)) return
+    const told = on.settings().workspaceRoots
+    if (told !== undefined && sameFolders(told, folders)) return
+    await on.updateSettings({ workspaceRoots: [...folders] })
+  }
+
+  /** Whether a runtime's agent holds exactly the folders an open names (`capabilities.workspaceRootsOnlyTold`), so that it is told them there and set none. */
+  #toldAtOpenOnly(runtime: RuntimeId): boolean {
+    const found = this.#runtimes.get(runtime)
+    return found !== undefined && this.#infoOf(found).capabilities.workspaceRootsOnlyTold === true
+  }
+
+  /**
+   * What a conversation that is deleted leaves each helper recorded under it: the limits it held, as the host reads them, its own
+   * and everything above it, so that deleting it takes none from them (the stored edge to it goes, and with it the only thing that
+   * held them). What it leaves is what `limitsLeftToHelpers` says: nothing for a conversation nothing stored a limit for, and the
+   * narrowest limits there are for one whose chain cannot be read, as nothing will say more once it is gone.
+   */
+  #leftToHelpers(runtime: RuntimeId, id: SessionId): CarriedGrant[] {
+    const helpers = this.#sessionIndex.conversations.helpersOf(runtime, id)
+    if (helpers.length === 0) return []
+    const grant = limitsLeftToHelpers(resolveGrant(this.#grantPort, { runtime: String(runtime), sessionId: String(id) }))
+    return grant === null ? [] : helpers.map((at) => ({ at, grant }))
+  }
+
+  /**
+   * Writes onto a fork the limits its source is held to, before `session/fork` hands it back and anything can send it a turn (and onto
+   * a review's conversation of its own, which the agent has started a turn in already, as `session/review` hands it back): the
+   * grant the source resolves to (what it was opened with, met with its own row and every conversation above it), as a `carried`
+   * row the person may clear, and audited as a set is. A source held to no limit leaves the fork exactly as it was, with no row: one
+   * that limits nothing is never written. A source whose chain cannot be read to its top refuses the fork, as what lies above may
+   * narrow it and a copy would run wider than it should; but the agent has made the copy by then, and the host has registered it, so
+   * it is left at the narrowest limits there are, as a `carried` row the person may clear: closed again, it opens as that, never as a
+   * conversation held to nothing.
+   *
+   * What is written only ever narrows: the folders are only those that are still what they were (`#stillThere`), and a row the copy
+   * already has is met with what is carried, never replaced by it (`meetGrant`). It is held on the handle the fork has, behind any
+   * hold already running there, without waiting for the agent; the host's runtime has already registered a conversation it created,
+   * so the handle is normally there. A fork with no handle yet is held when it is opened, as any conversation is. Its handle is told
+   * that limits narrow it in this same tick, before anything is awaited (`#holdOpened`): a branch is narrowed by what is stored for
+   * it and by nothing else, never by what its source stood on, and a source that stores nothing leaves it unmarked.
+   */
+  #carryGrant(from: At, to: At, act: 'fork' | 'review' = 'fork'): void {
+    const target = { runtime: runtimeId(to.runtime), sessionId: makeSessionId(to.sessionId) }
+    const resolution = resolveGrant(this.#grantPort, from)
+    if (resolution.kind === 'pending') {
+      this.#storeCarried(target, UNREADABLE_GRANT)
+      throw new Error(unplacedHelper(act))
+    }
+    if (resolution.kind !== 'grant' || !isNarrowed(resolution.grant)) return
+    this.#storeCarried(target, this.#stillThere(resolution.grant))
+    // The request that made the branch holds it again behind this (`grants.hold`), and fails with the reason where it is closed: the
+    // person is not told twice.
+    void this.#holdStored(target.runtime, target.sessionId, true).catch((error) => {
+      this.#logger.warn('the limits carried onto a fork could not be held on it', { runtime: String(target.runtime), session: String(target.sessionId), error: describeError(error) })
+    })
+  }
+
+  /** Meets the limits into what the conversation already stores, as a `carried` row; audited as a set is when a row was written, and not when it was left as it was. */
+  #storeCarried(target: { readonly runtime: RuntimeId; readonly sessionId: SessionId }, grant: CapabilityGrant): void {
+    if (!this.#sessionIndex.conversations.meetGrant(target, grant, 'carried')) return
+    this.#auditCarried(target)
+  }
+
+  /** The line a carried row is audited with: a set, said to be a carry, with the folder the conversation works in where the desk holds it. */
+  #auditCarried(target: { readonly runtime: RuntimeId; readonly sessionId: SessionId }): void {
+    const cwd = this.registry.get(target.runtime, target.sessionId)?.session.cwd
+    this.#audit.append({ at: Date.now(), runtime: target.runtime, sessionId: String(target.sessionId), ...(cwd ? { cwd } : {}), kind: 'grant/set', detail: 'carried' })
+  }
+
+  /**
+   * What the desk stores of what its conversations are held to, as the list a backup carries: one entry for each conversation with
+   * limits of its own or recorded under another. It is a list of its own and not part of the transcripts, because a conversation
+   * limited before it said anything, or whose body the desk no longer keeps, has no transcript to carry them in, and a restore that
+   * brought it back without them would bring it back held to nothing.
+   */
+  #limitsForBackup(): NonNullable<BackupFile['limits']> {
+    return this.#sessionIndex.conversations.limits().map(({ at, grant, parent }) => ({
+      runtime: String(at.runtime),
+      id: String(at.sessionId),
+      ...(grant ? { grant: { grant: grant.grant, source: grant.source } } : {}),
+      ...(parent ? { parent: { runtime: String(parent.runtime), id: String(parent.sessionId) } } : {}),
+    }))
+  }
+
+  /**
+   * Puts back what a backup says its conversations were held to: first each one's limits, then the conversation each was recorded
+   * under. It runs before any transcript is restored and does not wait on one, so a conversation that has none (it was limited before
+   * it said anything, or the desk no longer kept its body) comes back limited all the same, and no conversation is ever listed or
+   * opened here without the limits it was held to.
+   *
+   * What the file says is only a file, and what is read from it only ever adds limits. A grant that does not parse is the narrowest
+   * there is, never none, and so is anything that is not a grant; one that limits nothing is not written. A folder is kept only if it
+   * is still the real folder it was saved as (`#stillThere`): one that is gone, a file, a link, or a path through `..` (which leads to
+   * a folder the person never gave) is dropped, and a list that empties is `[]`, never any. What is kept is met with the limits
+   * already stored for the conversation (`meetGrant`), so a restore only ever narrows what the desk holds. Who set a limit is the
+   * file's word, and is taken only for a conversation new to the desk: one it already holds is narrowed as `carried`.
+   *
+   * A place is written only where `#noteDelegation` would write one: for a helper no conversation holds, that no conversation the desk
+   * holds has reported (a Seat's helper is held to its Seat by `#delegatedBy`, and a place written first would stand in front of it),
+   * recorded under another conversation that is read to a stored limit (its own, or one above it, stored here already or written by
+   * this restore; one that holds none, or cannot be read to its top, is no place to give), and never under itself. A place nobody here
+   * would have written is the file's own, and it would stand first: a helper is never moved out from under it. A helper goes under its
+   * parent after it, so what the parent is held to is whole by then, whatever order the file lists them in. What is written with a
+   * place is what its parent is held to, met into the helper's own limits, so that it is held to no less than its parent is and keeps
+   * it were the place ever gone.
+   *
+   * A conversation that is open when its limits are written or narrowed is held to them on the handle it has, and every window is told.
+   * Its handle is told that limits narrow it in the tick they are written, and so is the handle of every conversation that is open
+   * and recorded under what was written, with no row of its own. One entry that cannot be written does not stop the others: it is
+   * said, counted, and left as it was.
+   */
+  #restoreLimits(raw: unknown): { readonly rows: number; readonly edges: number; readonly failed: number } {
+    type Placed = { readonly runtime: RuntimeId; readonly sessionId: SessionId }
+    const record = (value: unknown): Record<string, unknown> | null =>
+      typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : null
+    /** A conversation as the file names it: two strings, or nothing. */
+    const placedAs = (value: unknown): Placed | null => {
+      const named = record(value)
+      return named !== null && typeof named['runtime'] === 'string' && typeof named['id'] === 'string'
+        ? { runtime: runtimeId(named['runtime']), sessionId: makeSessionId(named['id']) } : null
+    }
+    const keyOf = (at: Placed): SessionKey => sessionKey(at.runtime, at.sessionId)
+    const conversations = this.#sessionIndex.conversations
+    const now = Date.now()
+    const entries = (Array.isArray(raw) ? raw : []).flatMap((one) => {
+      const saved = record(one)
+      const at = placedAs(saved)
+      return saved !== null && at !== null ? [{ at, saved, above: placedAs(saved['parent']) }] : []
+    })
+    // The conversations whose limits were written or narrowed, each said once however many ways it was touched; and those that failed.
+    const written = new Map<SessionKey, Placed>()
+    const failed = new Set<SessionKey>()
+    let edges = 0
+    const fail = (at: Placed, error: unknown): void => {
+      failed.add(keyOf(at))
+      this.#logger.warn('limits from a backup could not be restored', { id: loggedId(String(at.sessionId)), error: describeError(error) })
+    }
+
+    for (const { at, saved } of entries) {
+      if (saved['grant'] === undefined) continue
+      try {
+        const own = record(saved['grant'])
+        const kept = this.#stillThere(own === null ? UNREADABLE_GRANT : parseGrant(own['grant']) ?? UNREADABLE_GRANT)
+        // Who set a limit is taken from the file only for a conversation new to this desk; one the desk already holds, open or only
+        // listed in its index, is narrowed as carried.
+        const known = this.registry.get(at.runtime, at.sessionId) !== undefined || this.#sessionIndex.get(at.runtime, at.sessionId) !== null
+        const source = own?.['source'] === 'person' && !known ? 'person' : 'carried'
+        if (isNarrowed(kept) && conversations.meetGrant(at, kept, source, now)) written.set(keyOf(at), at)
+      } catch (error) {
+        fail(at, error)
+      }
+    }
+
+    const places = entries.flatMap(({ at, above }) => (above === null ? [] : [{ at, above }]))
+    const upward = new Map(places.map(({ at, above }) => [keyOf(at), keyOf(above)]))
+    /** How far up the file's own places a conversation lies, no further than any chain is ever read to: a loop ends there too. */
+    const hops = (at: Placed): number => {
+      let key = keyOf(at)
+      let count = 0
+      for (let next = upward.get(key); next !== undefined && count <= MAX_GRANT_DEPTH; next = upward.get(key)) {
+        key = next
+        count += 1
+      }
+      return count
+    }
+    for (const { at, above } of places.map((place) => ({ ...place, hops: hops(place.at) })).sort((a, b) => a.hops - b.hops)) {
+      const child = keyOf(at)
+      // A conversation whose own limits could not be written is left as it was, whole.
+      if (failed.has(child)) continue
+      try {
+        if (this.registry.get(at.runtime, at.sessionId) || this.#delegatedBy.has(child) || child === keyOf(above)) continue
+        // What the parent is held to, read as everything else reads it, and the place `#noteDelegation` writes: under a conversation that
+        // holds a stored limit, here or anywhere above it. One that holds none, or cannot be read to its top, is no place to give.
+        const held = resolveGrant(this.#grantPort, { runtime: String(above.runtime), sessionId: String(above.sessionId) })
+        if (held.kind !== 'grant' || !held.stored) continue
+        const inherited = isNarrowed(held.grant) ? this.#stillThere(held.grant) : null
+        const outcome = conversations.restoreEdge(at, above, inherited, now)
+        if (outcome.edge) edges += 1
+        if (outcome.row) written.set(child, at)
+      } catch (error) {
+        fail(at, error)
+      }
+    }
+
+    // Audited as a person's set is, once for each row written or narrowed, and none for one left as it was.
+    for (const at of written.values()) {
+      const cwd = this.registry.get(at.runtime, at.sessionId)?.session.cwd
+      this.#audit.append({ at: Date.now(), runtime: at.runtime, sessionId: String(at.sessionId), ...(cwd ? { cwd } : {}), kind: 'grant/set', detail: 'restored' })
+      // A conversation that is open is held to what is stored for it now, on the handle it has, and every window is told as it is:
+      // at once, and again once the agent has answered. One with no handle is held when it is opened, as any conversation is.
+      this.#pushGrantedSettings(at.runtime, at.sessionId)
+      void this.#holdRestored(at.runtime, at.sessionId).catch((error) => {
+        this.#logger.warn('the limits restored onto a conversation could not be held on it', { runtime: String(at.runtime), session: loggedId(String(at.sessionId)), error: describeError(error) })
+      })
+    }
+    // What was written, a row or a place, may narrow a conversation it was not written for: one that is open and is recorded under
+    // what a restore limited. Each one that was written for is told above, in the tick it was stored; this tells the rest.
+    this.#standLiveNarrowed()
+    return { rows: written.size, edges, failed: failed.size }
+  }
+
+  /** Holds what is stored for a conversation on its handle, as an open does, and tells every window what is claimed of it once the agent has answered. */
+  async #holdRestored(runtime: RuntimeId, id: SessionId): Promise<void> {
+    try {
+      await this.#holdStored(runtime, id)
+    } finally {
+      this.#pushGrantedSettings(runtime, id)
+    }
+  }
+
+  /**
+   * The grant with only the folders that are still the real folders they were stored as. One that is gone, is no longer a folder, or
+   * leads somewhere else now (it is a link, or lies under one) is left out: kept as it was written it would name what is no longer
+   * there, and followed to where it leads it would give a copy (or a restored conversation) a folder it was never given. A list only
+   * ever shrinks, to none at all if it must, which is a conversation that may change nowhere, not one that may change anywhere.
+   */
+  #stillThere(grant: CapabilityGrant): CapabilityGrant {
+    if (grant.write === 'any') return grant
+    const kept = grant.write.filter((path) => {
+      try { return samePath(realpathSync.native(path), path) && statSync(path).isDirectory() } catch { return false }
+    })
+    return kept.length === grant.write.length ? grant : parseGrant({ ...grant, write: kept }) ?? UNREADABLE_GRANT
+  }
+
+  /**
+   * Tells the handle a conversation has just been opened on whether limits narrow it, and holds the limits it stores on it, as
+   * `#setGrant` does when they are set: what an earlier handle was set to says nothing of this one, and neither does what it was
+   * told. The telling is first of all, in the tick the open (or the write of a restore, or a fork's carry) reaches this. A
+   * conversation with no limits stored for it, or above it, is left exactly as the agent opened it, and one that takes no grant
+   * (a Seat, a consult, a retired segment) keeps the limits it was opened with.
+   * A stored grant that can no longer be read is held at the narrowest there is, as everything else reads it. What cannot be
+   * held is only asked, whatever the policy for a person setting one: the conversation is already open, and the gate reads the
+   * limits themselves. One that is on Allow, and whose agent will not go back to asking, is not left running: it is closed, and
+   * this fails (`#closeUnasked`). So is one that could not be told that limits narrow it (`#standNarrowed`).
+   * Whatever asked for this is told by its failing, in the reason, where it `waited` for it (an open, a fork or a review that is
+   * handed back only once it is held). Where nothing does (a restore, a permission a person changed), the person is told in the
+   * conversation that it was closed.
+   */
+  async #holdOpened(runtime: RuntimeId, id: SessionId, live: AgentSession, authority?: OpenAuthority, waited = false): Promise<void> {
+    // The handle is told what is stored for its conversation first of all, before anything is awaited and before it takes its turn
+    // behind a hold that is running: a request that comes to a conversation that stores limits while it waits is the person's, and
+    // nothing answers it for them. What an open handed its agent (`narrowed`) is only what was known then, and is said again here.
+    const told = this.#standNarrowed(runtime, id, live, authority, waited)
+    // A handle that could not be told that limits narrow it is being closed, and what opened it fails with the reason.
+    if (told.closing) await told.closing
+    // Nothing stored for it and nothing above it narrows it: nothing to hold, and so nothing to wait for.
+    if (!this.#sessionIndex.conversations.grant({ runtime, sessionId: id }) && !told.narrowed) return
+    await this.#holdingOn(live, () => this.#holdOpenedNow(runtime, id, live, authority, waited))
+  }
+
+  /**
+   * What `#holdOpened` does once it has its turn on the handle: what is stored is read now, so a set that was held first is held again,
+   * not undone. `authority` is the coordinated reopen this is part of, where there is one; `waited` is as for `#holdOpened`.
+   */
+  async #holdOpenedNow(runtime: RuntimeId, id: SessionId, live: AgentSession, authority?: OpenAuthority, waited = false): Promise<void> {
+    if (typeof this.#grantableRecord(runtime, id) === 'string') return
+    const stored = this.#sessionIndex.conversations.grant({ runtime, sessionId: id })
+    // A conversation with no row of its own is held by the one it is recorded under; it is on no Allow either, but its controls are
+    // not set for limits that are not its own: the gate holds it to them.
+    if (!stored && !this.#narrowedOrHeld(runtime, id)) return
+    if (stored) {
+      try {
+        const { hold } = await this.#holdGrant(runtime, id, stored.grant, live)
+        // The conversation may have become a Seat while its runtime answered; what was set on it is then not claimed.
+        if (typeof this.#grantableRecord(runtime, id) === 'string') return
+        this.#keepHold(runtime, id, live, stored.grant, hold)
+      } catch (error) {
+        // An open does not fail for a hold that could not be run; nothing is claimed of it, which is what asked says.
+        this.#dropHold(runtime, id, live)
+        this.#logger.warn('the limits stored for a conversation could not be held on its new handle', { runtime: String(runtime), session: String(id), error: describeError(error) })
+      }
+    }
+    // A conversation that stores limits asks, however its handle was opened: on what a fork was handed, or on an Allow remembered
+    // from before. One whose agent will not go back to asking answers its own requests before the host sees them, so its limits say
+    // nothing of them: it is not left running, and what opened it is refused.
+    try {
+      await this.#turnApprovalsBackToAsk(runtime, id, live)
+    } catch (error) {
+      await this.#closeUnasked(runtime, id, live, error, { ...(authority ? { authority } : {}), say: !waited })
+    }
+  }
+
+  /** The handles whose closing the person has been told of in the conversation: once for a handle, however many things try to close it. */
+  readonly #saidUnasked = new WeakSet<AgentSession>()
+
+  /**
+   * What is done with a conversation that stores limits on a handle that cannot be made to stand by them: one on Allow that would not
+   * be turned back (`ask`), or one that could not be told to ask (`tell`). The handle is closed and let go, as a reopen does with one
+   * it cannot finish (`#finishReopen`), and whatever wanted it fails with the reason, in the words for a conversation or for a Seat
+   * (`seat`, where the caller knows it is one: a Seat is not always recorded yet). Whatever opens it again meets the same refusal until
+   * its agent does as it is asked, or the person clears the limits. Where nothing waits on this to fail with the reason (`say`), the
+   * person is told in the conversation: a handle that is let go with no word is a conversation that stopped for nothing.
+   */
+  async #closeUnasked(
+    runtime: RuntimeId, id: SessionId, live: AgentSession, cause: unknown,
+    how: { readonly authority?: OpenAuthority; readonly why?: 'ask' | 'tell'; readonly seat?: boolean; readonly say?: boolean } = {},
+  ): Promise<never> {
+    this.#logger.warn('a conversation with limits stored could not be set back to asking, and was closed', { runtime: String(runtime), session: String(id), error: describeError(cause) })
+    const failure = new Error(unaskedSentence(how.why ?? 'ask', how.seat ?? this.#keepsItsLimits(runtime, id)))
+    // The close revokes the open that is waiting on this handle: it is to fail with the reason, not with the retirement of the open.
+    how.authority?.closeFailure(failure)
+    if (how.say && !this.#saidUnasked.has(live)) {
+      this.#saidUnasked.add(live)
+      this.#push({ method: 'event', params: { runtime, event: { type: 'notice', class: 'conversation', level: 'warning', sessionId: id, message: failure.message } } })
+    }
+    await this.#letGo(runtime, id, live).catch((error: unknown) =>
+      this.#logger.warn('a conversation that could not be set back to asking could not be let go', { runtime: String(runtime), session: String(id), error: describeError(error) }))
+    throw failure
+  }
+
+  /**
+   * Sets a conversation that is on Allow back to asking, and remembers asking, so that a reopen does not bring Allow back. An agent
+   * that is on Allow answers its own requests before the host sees them, so nothing a conversation's limits say of a request could
+   * reach it. A conversation that is already asking, or whose agent has no such control, is left as it is.
+   */
+  async #turnApprovalsBackToAsk(runtime: RuntimeId, id: SessionId, live: AgentSession): Promise<void> {
+    const approvals = live.options().find((option) => option.id === HOST_APPROVALS_OPTION_ID)
+    if (approvals?.currentValue !== 'allow') return
+    await live.setOption(HOST_APPROVALS_OPTION_ID, 'ask')
+    this.#rememberApprovals(runtime, id)
+  }
+
+  /**
+   * What a person's change of a permission leaves of the limits a conversation stores: they are held again on its handle, as an open
+   * holds them, and every window is told how they are held now.
+   */
+  async #reholdAfterChange(runtime: RuntimeId, id: SessionId): Promise<void> {
+    const live = this.registry.get(runtime, id)?.live
+    if (!live || !this.#sessionIndex.conversations.grant({ runtime, sessionId: id })) return
+    await this.#holdOpened(runtime, id, live)
+    this.#pushGrantedSettings(runtime, id)
+    // Nothing is held again for a Seat: a hold is claimed only for the row it was made for (`#grantViewOf`), so a conversation that
+    // became a Seat after one claims nothing of it, and what a Seat carries was held as it was seated, in `seatAgent`.
+  }
+
+  /**
+   * Holds the limits stored for a conversation on the handle it has now, for an open the host did not do itself. A request that
+   * `waited` for it fails with the reason where the handle is closed; for any other the person is told in the conversation.
+   */
+  async #holdStored(runtime: RuntimeId, id: SessionId, waited = false): Promise<void> {
+    const live = this.registry.get(runtime, id)?.live
+    if (live) await this.#holdOpened(runtime, id, live, undefined, waited)
+  }
+
+  /** Tells every window the conversation's settings again, with the grant as the host now holds it. */
+  #pushGrantedSettings(runtime: RuntimeId, id: SessionId): void {
+    const record = this.registry.get(runtime, id)
+    if (!record?.live) return
+    const settings = grantedSettings(
+      record.session.settings ?? judgedSettings(seatedSettings(record.live.settings(), record.seatedAs ?? null), record.rootsJudged ?? null),
+      this.#grantViewOf(String(runtime), String(id)),
+    )
+    this.#push({ method: 'event', params: { runtime, event: { type: 'session/settings', sessionId: id, settings } } })
   }
 
   /** Resolve the host-owned checkout and current turn for a steering caller. */
@@ -11014,6 +12313,8 @@ export class Host {
         ...(route ? { route } : {}),
         ...(frozen?.runtimeServers !== undefined ? { runtimeServers: frozen.runtimeServers } : {}),
         ...(standing?.kind === 'ceiling' ? { requestedCeiling: standing.level } : {}),
+        // Whether limits a person stored narrow it is said to the agent as it is opened, by the host's runtime (`register`): it answers
+        // nothing on its own in a conversation they narrow.
         ...(environment ? { environment } : {}),
         ...(reopened ? { attachments: reopened.prepared.input } : {}),
       }, this.#evidence.seats.latestOf(runtime.info.id, String(id))?.checkout.cwd)
@@ -11088,6 +12389,10 @@ export class Host {
     check()
     if (reopened) this.registry.recordAttachmentSeat(runtime.info.id, live.id, reopened.seat.id)
     if (needsReceipt) this.#unfinalizedReopens.delete(live)
+    // The limits the conversation stores are held again on the handle it has now, before anything is said of it or asked of it:
+    // what the handle it had before was set to proves nothing of this one.
+    await this.#holdOpened(runtime.info.id, id, live, authority, true)
+    check()
     // Loading can ask before upsert, including while a removed conversation is
     // still hidden. Neither policy nor a human may answer until finalization.
     const pending = this.#pendingReopenApprovals(runtime.info.id, id, runtime) ?? new Map<string, Approval>()
@@ -11117,7 +12422,14 @@ export class Host {
         // As the registry now holds them, which is the handle's plus the Agent it was seated as, and the host's judgement
         // of its extra folders. The handle's own, where the registry holds none, is laid under the same two: what an
         // agent reports of either is not the host's to repeat.
-        event: { type: 'session/settings', sessionId: id, settings: record.session.settings ?? judgedSettings(seatedSettings(live.settings(), record.seatedAs), record.rootsJudged) },
+        event: {
+          type: 'session/settings',
+          sessionId: id,
+          settings: grantedSettings(
+            record.session.settings ?? judgedSettings(seatedSettings(live.settings(), record.seatedAs), record.rootsJudged),
+            this.#grantViewOf(String(runtime.info.id), String(id)),
+          ),
+        },
       },
     })
     this.#push({
@@ -11973,6 +13285,8 @@ export class Host {
       readonly consult?: boolean
       /** Plugin tools not offered to this conversation; absent, `ask_agent` is withheld. */
       readonly withheldTools?: readonly string[]
+      /** Limits narrow it (the ones a Seat is carried): its agent is told so as it opens, and answers none of its own requests. */
+      readonly narrowed?: true
     },
   ): Promise<OpenedSeat> {
     const requestedCwd = await realpath(where.cwd).catch(() => '')
@@ -12019,6 +13333,9 @@ export class Host {
         ...(seat.model ? { model: seat.model } : {}),
         ...(where.attachments ? { attachments: where.attachments } : {}),
         ...(where.ephemeral ? { ephemeral: true } : {}),
+        // A Seat that carries limits is told so as it is created. The desk records it as the Seat they belong to only once it is
+        // kept, and a handle that is not told until then answers its own requests in the meantime.
+        ...(where.narrowed ? { narrowed: true } : {}),
         withheldTools: where.withheldTools ?? ['ask_agent'],
         options: {
           ...(seat.effort ? { effort: seat.effort } : {}),
@@ -12118,6 +13435,39 @@ export class Host {
     if (!control) return holdCeiling({ options: () => [], setOption: async () => undefined }, level, undefined)
     const live = await this.#teamLive(runtime as RuntimeId, sessionId)
     return holdCeiling(live, level, control)
+  }
+
+  /**
+   * Holds the limits a Seat is carried on the handle it was opened on, as a person's set of them is held on a conversation's, and
+   * says why one of them is only asked, or null when every one is held. Nothing is stored for the Seat: it keeps the limits it was
+   * opened with, and the seating decides what to do with a refusal before it is given a brief.
+   */
+  async #holdSeatLimits(runtime: string, sessionId: string, grant: CapabilityGrant): Promise<string | null> {
+    const live = await this.#teamLive(runtime as RuntimeId, sessionId)
+    const { hold } = await this.#holdingOn(live, () => this.#holdGrant(runtime as RuntimeId, makeSessionId(sessionId), grant, live))
+    const unheld = firstUnheld(hold)?.why ?? null
+    // What stood on the handle as its limits were read back as held (`#holdGrant` proved nothing was outstanding): the seating asks
+    // again just before it keeps the Seat (`#limitsUnsettled`). Limits that are only asked leave no record here, and a handle with
+    // none reads as unsettled there: nothing is kept on a reading that was not made.
+    if (unheld === null) this.#seatRead.set(live, { ...this.#abandonedOn(live) })
+    else this.#seatRead.delete(live)
+    return unheld
+  }
+
+  /** What each Seat's handle had outstanding when its limits were last read back as held, by the handle. Never persisted. */
+  readonly #seatRead = new WeakMap<AgentSession, Outstanding>()
+
+  /**
+   * Why what `#holdSeatLimits` read back of a Seat's handle can no longer be relied on, or null: a call its agent was slow to answer
+   * is outstanding now, or has ended since, and may have changed what it read. It fails closed: a Seat whose handle is gone, or whose
+   * handle has no record of its limits read back as held (another handle stands now, or they were never read back), is unsettled
+   * too, as there is nothing it was read back on to rely on. The seating asks only after a read back as held, so what is not here to
+   * compare has been taken away since.
+   */
+  #limitsUnsettled(runtime: string, sessionId: string): string | null {
+    const live = this.registry.get(runtime as RuntimeId, makeSessionId(sessionId))?.live
+    const read = live ? this.#seatRead.get(live) : undefined
+    return live && read ? unsettledSince(read, this.#abandonedOn(live)) : UNSETTLED
   }
 
   async #orderSeat(runtime: string, sessionId: string, text: string, noticeKind?: 'agentBrief', signal?: AbortSignal): Promise<void> {
@@ -13696,16 +15046,23 @@ export class Host {
        or echoes back what a renderer patched in — and a window folding that
        event would lose the record the host kept, or take one it never made.
        The same goes for which of its extra folders the host gave it, which
-       only the host judges. So it goes out as the host holds it
-       (`seatedSettings`, `judgedSettings`). */
+       only the host judges, and for the grant the host holds the conversation
+       to, which an agent cannot set or drop and a window cannot patch in. So it
+       goes out as the host holds it (`seatedSettings`, `judgedSettings`,
+       `grantedSettings`, and `grantedSession` for a whole conversation). */
     if (event.type === 'session/settings') {
-      const settings = judgedSettings(seatedSettings(event.settings, record?.seatedAs ?? null), record?.rootsJudged ?? null)
+      const settings = grantedSettings(
+        judgedSettings(seatedSettings(event.settings, record?.seatedAs ?? null), record?.rootsJudged ?? null),
+        this.#grantViewOf(String(runtime), String(event.sessionId)),
+      )
       if (settings !== event.settings) outgoing = { ...event, settings }
     }
     if (event.type === 'session/started') {
       // Registration carries the host fold, including notices heard before a
       // window connected. The adapter's summary has never seen those rows.
-      const session = record?.session ?? seatedSession(event.session, null)
+      // The grant on its settings is the host's to say here as well: the fold above is the registry's, which keeps
+      // what the agent echoed, and an agent that announces a conversation could name any grant for it.
+      const session = grantedSession(record?.session ?? seatedSession(event.session, null), (at) => this.#grantViewOf(String(at.runtime), String(at.sessionId)))
       if (session !== event.session) outgoing = { ...event, session }
     }
     if (record && event.type === 'turn/completed' && published.length > 0) {
@@ -13737,6 +15094,12 @@ export class Host {
     if (event.type === 'turn/completed') {
       this.#loadouts.turnCompleted(runtime, event.sessionId)
       this.#usageService.invalidate(runtime)
+      // A write list that was told to an agent that takes its folders with its next turn is read back once that turn has ended, when
+      // the agent said outright that it waits (`GrantHold.queued`): what it says of why is not read for that.
+      if (!this.#disposed && this.#heldOn(String(runtime), String(event.sessionId))?.hold.queued) {
+        void this.#reholdAfterChange(runtime, event.sessionId).catch((error: unknown) =>
+          this.#logger.warn('the limits of a conversation could not be held again after its turn ended', { runtime: String(runtime), session: String(event.sessionId), error: describeError(error) }))
+      }
     }
     const bodyEvent = event.type === 'session/started' || event.type.startsWith('turn/') || event.type.startsWith('item/') || event.type === 'notice' || event.type === 'error'
     if (record?.transcriptIncomplete && bodyEvent) this.#invalidateTranscriptCache(record)
@@ -13984,20 +15347,65 @@ export class Host {
   }
 
   /**
+   * What this conversation's limits say of an approval. The limits are read as the desk tools' gate reads them (`#gateGrantOf`): for a
+   * helper, met with the conversation it works for; for a caller the desk has no place for, `pending` where a live conversation holds
+   * a limit that may have started it (`#unplaced`), which is the person's, never a rule's, and what its row and place say where none does.
+   */
+  #judgedByLimits(runtime: RuntimeId, approval: Approval): ApprovalVerdict {
+    return judgeApproval(approval, this.#gateGrantOf(String(runtime), String(approval.sessionId)), this.registry.get(runtime, approval.sessionId)?.session.cwd ?? null)
+  }
+
+  /**
+   * Whether a goal's saved "yes" may not answer this request. The saved rule is a person's rule, made for the Seats of one goal, and it
+   * is no more a way round a conversation's limits than any other rule is: what the limits leave to the person (`judgeApproval`: it
+   * narrows the conversation, or it cannot be placed under one) is theirs to answer. A Seat held only to what it was opened with has no
+   * such limit, and the saved rule answers it as it did before limits could be stored.
+   */
+  #savedRuleBarred(runtime: RuntimeId, approval: Approval): boolean {
+    return this.#judgedByLimits(runtime, approval).kind !== 'rules'
+  }
+
+  /**
    * A consult conversation asked for something: it is declined at once and
    * never shown. A consult is read-only and nobody is watching it; anything
    * it wants beyond reading is refused, a question is cancelled.
    */
   #declineConsultApproval(runtime: RuntimeId, approval: Approval): boolean {
-    const key = sessionKey(runtime, approval.sessionId)
-    if (!this.#consulting.has(key)) return false
-    const live = this.registry.get(runtime, approval.sessionId)?.live ?? this.#seating.get(key)?.live
+    if (!this.#consulting.has(sessionKey(runtime, approval.sessionId))) return false
+    this.#declineAtOnce(runtime, approval, 'a consult’s approval could not be declined')
+    return true
+  }
+
+  /**
+   * Tells an agent no to a request nobody is to be asked, at once: the deny that is for this once where the agent offers one, any
+   * deny where it offers no other, and a cancel where it offers none. The answer goes out a moment after the event that raised the
+   * request has been handled, and one that cannot be given is only said (`warning`): the request is counted as answered by the
+   * caller either way.
+   */
+  #declineAtOnce(runtime: RuntimeId, approval: Approval, warning: string): void {
+    const live = this.registry.get(runtime, approval.sessionId)?.live ?? this.#seating.get(sessionKey(runtime, approval.sessionId))?.live
     const options = 'options' in approval && Array.isArray(approval.options) ? approval.options : []
     const deny = options.find((option) => option.intent === 'deny' && option.once !== false) ?? options.find((option) => option.intent === 'deny')
     const decision: ApprovalDecision = deny ? { type: 'option', optionId: deny.id } : { type: 'cancel' }
     void Promise.resolve()
       .then(() => live?.respondToApproval(approval.id, decision))
-      .catch((error: unknown) => this.#logger.warn('a consult’s approval could not be declined', { runtime: String(runtime), error: describeError(error) }))
+      .catch((error: unknown) => this.#logger.warn(warning, { runtime: String(runtime), error: describeError(error) }))
+  }
+
+  /**
+   * A request that this conversation's limits do not allow is refused at once and never shown: the agent is told no, the refusal is said
+   * in the conversation, and it is in the log as the decision of the limits, not of a rule. Like a rule that denies, it counts as a
+   * denial for the relay guard: an agent refused here must not quietly ask a teammate to do it instead.
+   */
+  #declineForGrant(runtime: RuntimeId, approval: Approval, reason: string): boolean {
+    this.#team.noteDenial(runtime, String(approval.sessionId))
+    this.#declineAtOnce(runtime, approval, 'an approval outside a grant could not be declined')
+    const cwd = this.registry.get(runtime, approval.sessionId)?.session.cwd
+    this.#audit.append({
+      at: Date.now(), runtime, sessionId: String(approval.sessionId), ...(cwd ? { cwd } : {}),
+      kind: 'approval/autoDecided', approvalType: approval.type, decision: 'deny', rule: 'Access limits',
+    })
+    this.#push({ method: 'event', params: { runtime, event: { type: 'notice', sessionId: approval.sessionId, level: 'info', message: `Refused by this conversation's limits: ${reason}` } } })
     return true
   }
 
@@ -14013,6 +15421,9 @@ export class Host {
     // it. A rule written to allow `npm test` must not answer "y" to whatever
     // that test run is now asking, so stdin approvals always reach a person.
     if (approval.type === 'command' && approval.kind === 'stdin') return false
+    const verdict = this.#judgedByLimits(runtime, approval)
+    if (verdict.kind === 'decline') return this.#declineForGrant(runtime, approval, verdict.reason)
+    const denyOnly = verdict.kind === 'person'
     if (approval.type === 'command' || approval.type === 'permission' && !String(approval.id).startsWith('held-')) {
       const command = approval.type === 'command' ? approval.command : approval.summary
       const record = this.registry.get(runtime, approval.sessionId)
@@ -14081,6 +15492,8 @@ export class Host {
       // policy cannot answer a question, so those always reach the human.
       if (approval.type === 'userInput' || approval.type === 'elicitation') continue
       const wanted = rule.action === 'approve' ? 'approve' : 'deny'
+      // A narrowed conversation's command, permission or change is the person's to allow: no rule allows it for them.
+      if (denyOnly && wanted === 'approve') continue
       const option = approval.options.find((entry) => entry.intent === wanted)
       if (!option) continue // The backend offers no such answer; ask the human.
       const live = this.registry.get(runtime, approval.sessionId)?.live
@@ -15474,9 +16887,15 @@ export class Host {
   }
 
   #push(notification: WireNotification, goalApprovalChecked = false): void {
-    if (notification.method === 'session/removed') this.#clearPersonTurnMarkers(String(notification.params.runtime), String(notification.params.sessionId))
+    if (notification.method === 'session/removed') {
+      this.#clearPersonTurnMarkers(String(notification.params.runtime), String(notification.params.sessionId))
+      // A removal (with its Undo window), a deletion and a Seat deleted on its way out all say so here, so what the desk held of
+      // the folders its caller handed the conversation goes with it.
+      this.#forgetFolders(notification.params.runtime, notification.params.sessionId)
+    }
     if (!goalApprovalChecked && this.#leadHasWorkerRules?.() && this.#leadAutoApproval && notification.method === 'event' && notification.params.event.type === 'approval/requested' && !String(notification.params.event.approval.id).startsWith('held-') &&
-      this.#leadOwnsWorker?.(String(notification.params.runtime), String(notification.params.event.approval.sessionId), false)) {
+      this.#leadOwnsWorker?.(String(notification.params.runtime), String(notification.params.event.approval.sessionId), false) &&
+      !this.#savedRuleBarred(notification.params.runtime, notification.params.event.approval)) {
       const { runtime, event } = notification.params
       void this.#leadAutoApproval(String(runtime), String(event.approval.sessionId), String(event.approval.id))
         .then(answered => { if (!answered && this.registry.hasApproval(runtime, event.approval.sessionId, event.approval.id)) this.#push(notification, true) })
@@ -15679,6 +17098,45 @@ const ACCOUNT_NAME_DEADLINE_MS = 2_000
  */
 /** Whether one real, absolute path is the same as another or nested inside it. */
 const isInside = (path: string, base: string): boolean => path === base || path.startsWith(base.endsWith(sep) ? base : base + sep)
+
+/** What a hold says of limits set on a conversation that has no agent running: there is nothing to read them back from. */
+const NO_AGENT_TO_HOLD_ON = 'This conversation has no agent running to hold them on.'
+
+/** What a set of limits answers when the conversation no longer has the handle it waited on: it is to wait on the handle it has. */
+const MOVED = Symbol('the conversation has another handle now')
+
+/** Whether two write lists name the same folders: both unlimited, or each holding what the other holds. */
+const sameFolders = (a: CapabilityGrant['write'], b: CapabilityGrant['write']): boolean =>
+  a === 'any' || b === 'any' ? a === b : a.every((root) => b.includes(root)) && b.every((root) => a.includes(root))
+
+/**
+ * Whether a patch of a conversation's settings moves its folders, against the folders it has now. Naming the folders as they stand
+ * moves none; naming others does, and so does anything that cannot be compared: a patch is any JSON a caller sends, and what is not
+ * shown to be the same is not the same. The working folder is compared as the desk compares one folder with another (`samePath`), and
+ * a list is compared as the set it is. Settings that cannot be read leave nothing to compare with, so what names a folder then moves
+ * one.
+ */
+const movesFolders = (patch: Readonly<Record<string, unknown>>, now: { readonly cwd: string; readonly workspaceRoots?: readonly string[] | undefined } | undefined): boolean => {
+  const names = (key: 'cwd' | 'workspaceRoots') => Object.hasOwn(patch, key)
+  if (!names('cwd') && !names('workspaceRoots')) return false
+  if (now === undefined) return true
+  if (names('cwd') && !(typeof patch['cwd'] === 'string' && samePath(patch['cwd'], now.cwd))) return true
+  if (!names('workspaceRoots')) return false
+  const roots = patch['workspaceRoots']
+  return !(Array.isArray(roots) && roots.every((root): root is string => typeof root === 'string') && now.workspaceRoots !== undefined && sameFolders(roots, now.workspaceRoots))
+}
+
+/**
+ * The limits a conversation leaves a helper that is held to it, from what it resolved to, or null when it leaves none. A
+ * conversation nothing stored a limit for leaves nothing, whatever it was opened with: a ceiling a Seat, a Flow seat or a consult
+ * was opened with was never written down, and writing it down for its helpers would store a limit where nothing was. One that
+ * cannot be read to its top leaves the narrowest limits there are, as that is how everything else reads what it cannot read. And
+ * limits that narrow nothing are no limits to leave.
+ */
+const limitsLeftToHelpers = (held: GrantResolution): CapabilityGrant | null => {
+  const grant = held.kind === 'pending' ? UNREADABLE_GRANT : held.kind === 'grant' && held.stored ? held.grant : null
+  return grant !== null && isNarrowed(grant) ? grant : null
+}
 
 /** The SQLite joins use the stored spellings, including a native cwd and its captured physical path. */
 const collectIndexFolderKeys = (rows: readonly SessionSummary[], keys = new Set<string>()): Set<string> => {

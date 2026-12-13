@@ -525,6 +525,34 @@ export interface CeilingControl {
   readonly how: string
 }
 
+/**
+ * How a runtime holds a narrowed write list: the settings it takes, read back like a ceiling's, then the folders it
+ * reports through `AgentSession.writeRoots`. `folderOff` is the consequence of turning one folder off, in the person's
+ * words, for the Access fold; the adapter writes it, so the UI never names a runtime.
+ */
+export interface GrantControl {
+  readonly settings: readonly CeilingSetting[]
+  readonly how: string
+  /** The list must contain the conversation's own folder. */
+  readonly includesCwd: boolean
+  readonly folderOff: string
+}
+
+/** What a runtime reports of the folders a conversation may change. `why` set: it cannot say, and the list is asked. */
+export interface WriteRootsReadback {
+  readonly roots: readonly string[]
+  /** It also writes its temporary folders. */
+  readonly temporary: boolean
+  /** Whether helpers it starts keep these folders: `kept` only when proven; `unknown` makes the list asked. */
+  readonly helpers: 'none' | 'kept' | 'unknown'
+  readonly why: string | null
+  /**
+   * The folders it was told wait for the agent's next turn, and what it reports of them is not what they will be: the list is asked,
+   * whatever `why` says, and the host reads again once a turn has ended. Said only while they wait; absent otherwise.
+   */
+  readonly queued?: boolean
+}
+
 export interface RuntimeInfo {
   readonly id: RuntimeId
   readonly name: string
@@ -553,6 +581,8 @@ export interface RuntimeInfo {
   readonly install?: InstallInfo | null
   readonly capabilities: RuntimeCapabilities
   readonly ceilings?: Readonly<Partial<Record<CeilingLevel, CeilingControl>>>
+  /** How this runtime holds a narrowed grant, per dimension; absent means it holds none and every list is asked. */
+  readonly grantControls?: { readonly write?: GrantControl }
   readonly presentation: RuntimePresentation
   /**
    * Phase 12's stronger session contract: whether this runtime build can
@@ -1503,6 +1533,16 @@ export interface AgentSession {
   options(): readonly ConfigOption[]
   /** Rejects a value the option does not offer; the host checks first, this is the backstop. */
   setOption(id: string, value: OptionValue): Promise<void>
+  /** The folders this conversation may change, as the runtime reports them now; absent when it reports none. */
+  writeRoots?(): Promise<WriteRootsReadback>
+  /**
+   * Tells the handle whether the limits a person stored narrow this conversation now. `true`: from now on the adapter answers
+   * nothing on its own, and what it was set to before is not what it stands on. `false`: the limits are gone, and it stands as a
+   * conversation nothing limits, but is not turned back to what it was: whatever it was turned to when it was narrowed stays,
+   * so that Allow is the person's to choose again and never comes back by itself. Said by the host whenever what it stores for
+   * the conversation changes, never worked out by an adapter from what it was told before.
+   */
+  standNarrowed?(narrowed: boolean): void
   setTitle(title: string): Promise<void>
 
   /** Detach from the live session. The transcript stays on disk. */

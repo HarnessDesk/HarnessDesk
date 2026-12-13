@@ -532,6 +532,90 @@ never authorize a fresh Goal. One damaged object in an otherwise-good backup
 is refused and counted, never silently dropped from a total that then reads
 as complete.
 
+### Access limits are live state in the session database, and an agent is told only the folders
+
+The limits a person puts on a conversation (the folders it may change, a level,
+the agents it may ask) are kept by the host in two tables of the local session
+database (`sessions.sqlite`): one holds the limits stored for each conversation,
+and whether the person set them or a fork carried them; the other holds the
+conversation each helper was recorded under. A Seat's own record keeps the
+limits it was opened under, beside the rest of that record on this machine.
+They are folders and levels, never a credential. The HarnessDesk account
+service and the relay are never sent them, and no method a paired phone may
+call returns them. A window is shown a conversation's limits with its settings,
+or asks the host for them where none are shown (`session/grant`, a read no
+paired phone may make), and sets them only through `session/grant/set`: a
+request that names them when it creates, reopens or forks a conversation is
+refused as set by the host only, and a settings patch that names them leaves
+them as they are. What a window is told of them also lists the real folders
+the host works the conversation in, which are the ones a person may choose
+among, and never what an agent says of its own folders. A person's setting and
+clearing them is written to the local audit log.
+
+An agent is told what it needs to hold them and nothing more: the folders its
+conversation may change, when it opens (on Codex a list set on a live thread
+is told again with its next turn), and the settings its runtime's controls
+name, such as a level's ceiling or who reviews what goes past a sandbox. The
+agents a conversation may ask, and whether the desk's own tools read only its
+folders, are decided by the host and told to no agent. The one other place they
+leave is a backup the person exports, which is the next section.
+
+**Retention:** until a person clears them or the conversation is deleted.
+Deleting one removes its limits and the places of its helpers, and leaves each
+helper the limits it held as its own; a conversation that is only removed from
+the list keeps them, as it can be opened again. A build older than the one that
+added them cannot open the session database, and says so, so there is no going
+back past it.
+
+### A backup carries the access limits of its conversations, and a restore only narrows them
+
+A backup carries the access limits stored for each conversation (what they are,
+and whether the person set them or a fork carried them) and the conversation it
+was recorded under, so that a restore never brings a conversation back held to
+nothing. They are a list of their own, and do not depend on transcripts: a
+conversation the desk keeps no body for, or one that was limited before it said
+anything, is in it all the same. A conversation with no limits of its own and no
+parent is not in it, and a desk that holds none writes no list at all. They are
+folders and levels, never a credential, and leave the machine only inside the
+backup file the person exports.
+
+A restore reads the list as it reads everything else in a backup file, as
+untrusted, and before any transcript, so a conversation it brings back is never
+listed or opened here without the limits it was held to. Limits that cannot be
+read are restored as the narrowest there are, never as none. A folder they name
+is kept only if it is still that same real folder on this machine: one that is
+gone, is now a file, is a link or lies under one, or is written with `..` is
+dropped, and a list that empties stays empty (the conversation may then change
+nowhere), never any. What is kept is met with the limits this desk already holds
+for the conversation, so a restore never widens one, and leaves one it does not
+narrow exactly as it is. Who set a limit is taken from the file only for a
+conversation this desk has not seen; one it already holds is narrowed as `carried`.
+The list is read before anything else in the backup is written, and one of more
+than ten thousand entries or sixty-four megabytes refuses the whole restore.
+
+A place (the conversation another was recorded under) is written only where the
+desk would write one itself: for a conversation the desk does not hold and has not
+heard reported as another's helper, under a conversation that is read to a stored
+limit (its own or one above it, here already or written by this restore), and never
+under itself. What that conversation is held to, read to the top of its chain, is met
+into the helper's own limits as the place is written, so a place only ever adds
+limits to a helper, and the helper keeps them were the place ever gone. A
+conversation that holds none, or cannot be read to its top, is no place to give: the
+helper is left unplaced, which reads as closed. A helper is placed after the
+conversation it is recorded under, whatever order the file lists them in. A place
+stands first, so a conversation that reports the helper afterwards does not move it,
+but what that conversation holds is met into the helper's own limits too, and a place
+written first is no way round it.
+
+One entry that cannot be written does not stop the others: it is logged (the
+conversation's id and the reason) and counted in the one line the restore logs
+when it ends. Each row a restore writes or narrows is audited as a person's set is,
+with the detail `restored`; the line names a folder only when the desk already holds
+the conversation. A conversation that is open when its limits are written or
+narrowed is held to them on the handle it has, as a person's set is, and every window
+is told; one that is not open is held when it is opened, and the gate reads the stored
+limits at once. Restoring never widens what a conversation may do.
+
 ---
 
 ## Nothing reports home

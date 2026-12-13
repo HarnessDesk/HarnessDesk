@@ -414,6 +414,25 @@ sample.
 - **Approvals and the permission engine** — one policy, applied before any
   backend's own question reaches the user, and one append-only audit log
   (`audit.ndjson`).
+- **A conversation's access limits** — the folders it may change and the agents
+  it may ask, kept by the host in two tables of the session database:
+  `conversation_grants` for the limits stored for a conversation, and
+  `conversation_parents` for the conversation a helper was recorded under.
+  `grants/resolve.ts` reads every limit, from those tables and from what a
+  conversation was opened with, meets what lies above it, and answers none, the
+  limits and where they came from, or pending when a chain cannot be read to
+  its top, which lets nothing through on a guess. `grants/approvals.ts` judges
+  each approval against them, so that no policy rule approves a command, a file
+  change or a permission in a conversation they narrow; `grants/delegate.ts`
+  keeps `ask_agent` to the agents they name; and `grants/settings.ts` lays the
+  result over the settings a window reads, where a window asks `session/grant`
+  for a conversation nothing limits. That view also lists the real folders the
+  host works the conversation in (`GrantView.folders`), which are the only ones
+  the panel offers; a conversation the host has no folder for is not offered
+  limits, with the reason. An adapter holds a list of folders
+  only by declaring how and reporting what its agent itself may change, and the
+  panel calls a limit held only where the host read that back
+  ([decisions.md](decisions.md), [extending.md](extending.md)).
 - **The message queue** ([message-queue.md](message-queue.md)) — what the user
   typed while a turn was running, sent one message per turn when it ends. It
   belongs here because no backend has the concept, every one of them refuses
@@ -1299,11 +1318,13 @@ without a project (the phone picks one afterwards, and sends only what the
 person changed, so the project's own defaults still apply at the start). The
 read is keyed by the agent's saved new-session choices; a snapshot takes the
 last read at once and refreshes one older than 15 seconds behind it, waiting
-at most 2 seconds only for the first. A phone start is cautious: a high-risk
-recommendation, like a high-risk saved default, gives way to the first safe
-choice, and the control is offered on that value. A start may carry
-`permissions` for those controls on the default agent only; a pick that is not
-offered there, or is high-risk, is refused. Project names resolve
+at most 2 seconds only for the first. A phone start is cautious: a
+recommendation the runtime marks as widening (high risk, or elevated such as an
+automatic approver), like a saved default so marked, gives way to the first
+ordinary choice, and the control is offered on that value; an agent that offers
+none for a control it opens on a widening choice is refused. A start may carry
+`permissions` for those controls on the default agent only, and what it picks
+there stands; a pick that is not offered there, or is high-risk, is refused. Project names resolve
 only to admitted folders, and ambiguous names are refused. Archived sessions
 are readable. The four Run methods `workspace/session/rename`,
 `workspace/session/archive`, `workspace/session/pin` and `workspace/session/delete`

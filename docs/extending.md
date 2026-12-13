@@ -1102,6 +1102,7 @@ implement:
 | `rollback` / `compact` / `setMemoryMode` / `review` | `undo`, `compaction`, `memory`, `review` | Conversation verbs. |
 | `listSkills` / `setSkillEnabled` / `listHooks` | `skills`, `hooks` | Reusable instructions and configured hooks. |
 | `AgentSession.setTitle` / `AgentSession.setGoal` | `nameHistory`, `goals` | A conversation's name and its standing objective. `setTitle` is a required session member; `nameHistory` says whether the name reaches the runtime's own history. `archiveSession` / `deleteSession` (required, above) are gated the same way by `archiveHistory` and `deleteHistory`. |
+| `RuntimeInfo.grantControls.write` / `AgentSession.writeRoots` / `AgentSession.standNarrowed` | — | How a limit on the folders a conversation may change is held on this runtime, and read back from the agent. See [Holding a conversation's folders](#holding-a-conversations-folders). |
 
 Declare `pluginTools: true` when HarnessDesk's plugin tools reach this runtime's
 sessions via the tool gateway.
@@ -1115,6 +1116,63 @@ never puts the sentence in the person's message; an agent with no such layer
 hears it only as the tool server's own `instructions`, if it accepted one — and
 an agent that declares the capability is answered nothing there, so it never
 hears the sentence twice.
+
+### Holding a conversation's folders
+
+A person can limit a conversation to the folders it may change. The host keeps
+the list and never takes an agent's word that it was kept: the details panel
+calls a list *held* only where the host read the agent's own report of it back,
+and *asked, not held* everywhere else, with the reason
+([decisions.md](decisions.md)). A runtime that declares nothing is asked for
+good. The host still decides for its conversation: no rule approves a command,
+a permission or a file change there, and a change outside the list is refused.
+Nothing is set on the agent that you did not declare.
+
+To hold a list, an adapter does four things.
+
+1. **Declare how**, as `RuntimeInfo.grantControls.write` (a `GrantControl`):
+   - `settings` — the settings the list means nothing without, set on the
+     session and read back the way a ceiling's are. Codex needs the person to
+     be the reviewer of what goes past its sandbox. Empty when there are none.
+   - `how` — one line, in the person's words, of what holds the list. It is
+     what the panel shows under Held. Say only what a sitting with the real
+     agent measured; a guard the agent's documentation promises is not a
+     measured one ([the probes](../script/probe/README.md) say what was).
+   - `includesCwd` — true when the list must contain the conversation's own
+     folder. A list that does not is read as asked, not held.
+   - `folderOff` — what turning one folder off does for this agent. It is the
+     one sentence about a folder that the adapter writes: the panel shows it
+     once, beside the folder switches, and writes every other word itself, so
+     no string in an adapter's controls names the agent.
+2. **Be told the list when the conversation opens.** Codex takes it as
+   `runtimeWorkspaceRoots` on its thread verbs. An ACP bridge declares
+   `_meta.harnessdesk.writeRoots: true` in its `initialize` reply, receives the
+   list in `_meta.harnessdesk.writeRoots` of `session/new`, `session/load` and
+   `session/resume`, and answers with the folders it applied in the same place
+   of the reply. What the adapter was told is never evidence that it holds
+   them.
+3. **Report what the agent itself holds**, by implementing
+   `AgentSession.writeRoots()`. It returns a `WriteRootsReadback`: the `roots`
+   the agent says it may change now, taken from the agent and never from the
+   list the host sent; `temporary`, when it also writes its temporary folders;
+   `helpers`, which is `none` when the agent starts no helpers, `kept` only
+   when it is proven that what it starts keeps these folders, and `unknown`
+   otherwise; `why`, set when it cannot say, which makes the list asked with
+   that reason; and `queued`, set
+   while the folders it was told wait for its next turn, which makes the list
+   asked whatever else is true until the host reads again at the end of a
+   turn. The host holds a list only when every folder the agent reports lies
+   inside it, once each is resolved on disk, `why` and `queued` are unset and
+   `helpers` is not `unknown`. An adapter with no `writeRoots()`, an error, or
+   an answer later than ten seconds is asked.
+4. **Stand down when told.** An adapter that answers requests itself, such as
+   a read the ceiling allows, implements `standNarrowed(narrowed)`. The host
+   calls it whenever what it stores for the conversation changes: `true` and
+   the adapter answers nothing on its own from then on; `false` and the limits
+   are gone, but the adapter is not turned back to what it was before, so a
+   setting that lets the agent act without asking stays where it is and is
+   the person's to choose again. Do not work this out from what the adapter
+   was told before.
 
 ### Conformance
 

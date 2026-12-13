@@ -1,7 +1,11 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { isAbsolute } from 'node:path'
 import {
+  allowsWrite,
+  narrower,
   reaches,
   type CapabilityContribution,
+  type CapabilityGrant,
   type CapabilityRegistry,
   type CeilingLevel,
   type ContributionId,
@@ -15,8 +19,11 @@ import {
   type ToolResult,
 } from '@harnessdesk/protocol'
 
+import type { GrantResolution } from '../grants/resolve.js'
+import { canonicalPath } from '../path-identity.js'
 import type { TurnCause } from './cause.js'
-import { publishesToForge, TOOL_WORDS, toolCeiling } from './tools.js'
+import { HOLD_WAIT_MS } from './hold.js'
+import { beyondFolders, publishesToForge, TOOL_WORDS, toolCeiling } from './tools.js'
 
 /** What the tool gate needs from the host. */
 export interface CeilingGatePort {
@@ -33,6 +40,19 @@ export interface CeilingGatePort {
   embargoOf?(runtime: string, sessionId: string): string | null
   /** Why nothing at all is admitted from a conversation whose life is over — a consult that has answered — or null. */
   closedOf?(runtime: string, sessionId: string): string | null
+  /** The caller's HarnessDesk grant; absent or `none` leaves every check as it was. */
+  grantOf?(runtime: string, sessionId: string): GrantResolution
+  /** Resolves true once a `pending` helper is placed under the conversation that started it, false at the timeout. */
+  whenPlaced?(runtime: string, sessionId: string, timeoutMs: number): Promise<boolean>
+  /**
+   * The folder the desk runs a conversation's tools in, as the real folder it is: `null` when it names none. Where the desk has a word
+   * of it, that word is what a limit on folders judges, and a folder a call names for itself is not (the desk does not run it there).
+   * It may take a moment to find, and it may fail: a desk that cannot say is a desk that did not say.
+   * Asking is not a look. The host's answer is `#shellWorkspace`, which has effects of its own: it recovers a placement, and it writes
+   * the checkout it found on the conversation's record (`shellCheckout`), as it does when a tool runs. So the gate asks only where a
+   * limit on folders has to judge the call (the conversation's own, or the one its message carries), and once each time it is judged.
+   */
+  workspaceOf?(runtime: string, sessionId: string): string | null | Promise<string | null>
 }
 
 export interface Conversation {
@@ -57,6 +77,12 @@ export interface GatedCall {
   /** True for a desk tool that posts to a forge: a blind round's embargo holds it back, for the caller and its root. */
   readonly publishes?: boolean
   /**
+   * What the tool does that no folder bounds, in the words a question uses ("use the browser"): set for a desk tool that changes a
+   * browser, the computer, a device or what the project's own tests do, wherever its conversation works. A conversation limited to some
+   * folders is asked about such a call; the folder it runs in is no answer to what it changes. Absent for a tool a folder does judge.
+   */
+  readonly beyondFolders?: string
+  /**
    * Discovery, not a call: the same ceiling and embargo are applied, but
    * nothing is said into the conversation and no person is asked — a
    * listing a person would have to be asked about is simply not shown, and
@@ -68,6 +94,16 @@ export interface GatedCall {
 export type Admission = { readonly admitted: true } | { readonly admitted: false; readonly refusal: string }
 
 export const unresolvedDelegationRefusal = 'Delegated tool call refused: its root conversation could not be confirmed.'
+
+/** How long a helper that is not yet placed is waited for: the bound a hold of limits waits on its agent for, one constant for both. */
+export const PLACEMENT_WAIT_MS = HOLD_WAIT_MS
+// A refusal for a folder says whose folder it is, since it is the folder the tool runs in and not always the one a person listed (in a
+// project of several repositories a tool runs at the project root), and how to allow it. A call that runs in no folder says how to have one.
+export const writeScopeRefusal = 'Edit refused: this tool runs in a folder this conversation was not given, and it may change files only in the folders it was given. Add the folder in Access to allow it.'
+export const readScopeRefusal = 'Read refused: this tool runs in a folder this conversation was not given, and it may read only in the folders it was given. Add the folder in Access to allow it.'
+export const noFolderRefusal = 'No project folder is open for this conversation, so this tool cannot run under its access limits. Start a conversation in a project folder, or clear this one\'s limits in Access.'
+export const notPlacedRefusal = 'Refused: this helper is not yet placed under its conversation, so the desk cannot tell what it may do. Try again in a moment.'
+export const CARRIED_SUFFIX = ' Clear the limits in Access to do this from this copy.'
 
 const WORD: Readonly<Record<CeilingLevel, string>> = { read: 'Read', edit: 'Edit', publish: 'Publish', merge: 'Merge' }
 
@@ -93,8 +129,42 @@ export const heldWords = (tool: string, needs: CeilingLevel, sender: { readonly 
   }
 }
 
+/** Whether a grant's folders allow a call that runs in `where`; a call that runs nowhere the desk can name is outside them. */
+const allowsAt = (grant: CapabilityGrant, where: string | null): boolean => where !== null && allowsWrite(grant, where)
+
+export const heldWriteWords = (tool: string, needs: CeilingLevel, sender: string, receiver: string, where: string) => {
+  const ask = askOf(tool, needs)
+  return {
+    question: {
+      summary: `${sender} asked ${receiver} to ${ask} in ${where}.`,
+      reason: `${sender} may change files only in its own folders, and a message cannot carry more than its sender has. Allow it once, or refuse it.`,
+    },
+    waiting: `Waiting for you: ${sender} asked ${receiver} to ${ask} in ${where}, outside the folders ${sender} may change.`,
+    allowed: `You allowed ${receiver} to ${ask} in ${where} for ${sender}.`,
+    refused: `You refused: ${receiver} will not ${ask} in ${where} for ${sender}. Nothing was done — say so, and go on without it.`,
+    unanswered: `Nobody answered, so nothing was done: ${sender} may change files only in its own folders. End your turn, and say that this waits for the person.`,
+  }
+}
+
+/**
+ * What the person is asked, told and answered when a conversation limited to some folders wants a tool that changes things beyond any
+ * folder. `ask` is what it wants to do (a phrase such as "use the browser") and `name` is who wants it.
+ */
+export const beyondFoldersWords = (ask: string, name: string) => ({
+  question: {
+    summary: `${name} wants to ${ask}.`,
+    reason: `${name} may change files only in the folders it was given, and what this does is not held to a folder. Allow it once, or refuse it.`,
+  },
+  waiting: `Waiting for you: ${name} wants to ${ask}, which is not held to the folders ${name} may change.`,
+  allowed: `You allowed ${name} to ${ask}.`,
+  refused: `You refused: ${name} will not ${ask}. Nothing was done — say so, and go on without it.`,
+  unanswered: `Nobody answered, so nothing was done: ${name} may change files only in the folders it was given, and to ${ask} needs the person. End your turn, and say that this waits for the person.`,
+})
+
 export class CeilingGate {
   readonly #admissions = new AsyncLocalStorage<GatedCall>()
+  /** The folder each call was judged at, once something had to judge it at one: what a call made from inside it is compared with. */
+  readonly #wheres = new WeakMap<GatedCall, Promise<string | null>>()
   constructor(private readonly port: CeilingGatePort) {}
   during<T>(call: GatedCall, run: () => Promise<T>): Promise<T> { return this.#admissions.run(call, run) }
   async recordRefusal(call: GatedCall, reason: string): Promise<void> {
@@ -110,13 +180,41 @@ export class CeilingGate {
       this.port.closedOf?.(String(scope.runtime), String(scope.sessionId)) ?? null
   }
 
+  /**
+   * The folder a call runs in, as the real folder it is. The desk runs a tool in the folder it resolves for the conversation and not in
+   * one the call names, so where the desk has a word of it that word is what is judged, and a folder the call names is read only where
+   * it does not (and then as the real folder it spells, so that a way of spelling a folder inside a list that leaves it is not inside).
+   * What names no folder (a name that is no full path, a desk that fails to say) is none, and no list of folders holds a call outside them.
+   */
+  async #whereOf(call: GatedCall): Promise<string | null> {
+    const { runtime, sessionId } = call.scope
+    if (this.port.workspaceOf && runtime !== undefined && sessionId !== undefined) {
+      try { return (await this.port.workspaceOf(String(runtime), String(sessionId))) ?? null } catch { return null }
+    }
+    const named = call.scope.workspaceRoot
+    return named !== undefined && isAbsolute(named) ? canonicalPath(named) : null
+  }
+
   async admit(call: GatedCall): Promise<Admission> {
     const { runtime, sessionId } = call.scope
     if (runtime === undefined || sessionId === undefined) return { admitted: true }
     const closed = this.port.closedOf?.(String(runtime), String(sessionId)) ?? null
     if (closed !== null) return this.#refused(call, closed)
-    const root = this.port.rootOf(String(runtime), String(sessionId))
+    let root = this.port.rootOf(String(runtime), String(sessionId))
     if (root === null) return this.#refused(call, unresolvedDelegationRefusal)
+    let resolution: GrantResolution = this.port.grantOf?.(String(runtime), String(sessionId)) ?? { kind: 'none' }
+    if (resolution.kind === 'pending') {
+      // Closed, not open: a helper the desk cannot yet place may be held to a limit it cannot see, so it is waited for, and then
+      // judged as placed; one nobody places is refused, never let through on a guess. Where it was placed is its root, read again.
+      const placed = await (this.port.whenPlaced?.(String(runtime), String(sessionId), PLACEMENT_WAIT_MS) ?? Promise.resolve(false))
+      // A conversation can end while a call waits: what closed in the meantime is not let through by having been placed.
+      const closedAfterWait = this.closedFor(call.scope)
+      if (closedAfterWait) return this.#refused(call, closedAfterWait)
+      if (placed) resolution = this.port.grantOf?.(String(runtime), String(sessionId)) ?? { kind: 'none' }
+      if (resolution.kind === 'pending') return this.#refused(call, notPlacedRefusal)
+      root = this.port.rootOf(String(runtime), String(sessionId))
+      if (root === null) return this.#refused(call, unresolvedDelegationRefusal)
+    }
     if (call.publishes) {
       // A delegated call is held to its root's embargo too: a blind reviewer cannot publish through a helper.
       const embargo = this.port.embargoOf?.(String(runtime), String(sessionId)) ?? this.port.embargoOf?.(root.runtime, root.sessionId) ?? null
@@ -126,18 +224,86 @@ export class CeilingGate {
       }
     }
     const ceiling = this.port.ceilingOf(root.runtime, root.sessionId)
-    if (ceiling && !reaches(ceiling.level, call.needs)) {
-      const refusal = refusalOf(call.tool, call.needs, ceiling.level)
+    const grant = resolution.kind === 'grant' ? resolution.grant : null
+    // What holds the call to a level: its root's ceiling and the level of the grant it resolves to, the narrower of the two. A helper
+    // held to a row narrower than the conversation that started it is held to its own row, whatever its root may do.
+    const level = grant === null || grant.level === 'any' ? ceiling?.level ?? null : ceiling ? narrower(ceiling.level, grant.level) : grant.level
+    if (level !== null && !reaches(level, call.needs)) {
+      // A fork that carries the limits of the conversation it was made from is told how to lift them, as nothing else was.
+      const carried = resolution.kind === 'grant' && resolution.source === 'carried'
+      const refusal = refusalOf(call.tool, call.needs, level) + (carried ? CARRIED_SUFFIX : '')
       if (!call.quiet) this.port.say(root.runtime, root.sessionId, refusal)
       return this.#refused(call, refusal)
     }
-    if (!reaches(call.needs, 'publish')) return { admitted: true }
-    const admitted = this.#admissions.getStore()
-    if (admitted?.tool === call.tool && admitted.scope.runtime === runtime && admitted.scope.sessionId === sessionId && admitted.scope.turnId === call.scope.turnId) return { admitted: true }
+    const edits = reaches(call.needs, 'edit')
+    // Where the call runs, found once however many questions it is put to, and only when a limit on folders has to judge it: a
+    // conversation with no limit is never asked where it works.
+    this.#wheres.delete(call)
+    const whereOf = (): Promise<string | null> => {
+      let found = this.#wheres.get(call)
+      if (found === undefined) {
+        found = this.#whereOf(call)
+        this.#wheres.set(call, found)
+      }
+      return found
+    }
+    if (grant && grant.write !== 'any' && (edits || grant.read === 'write')) {
+      const where = await whereOf()
+      // A call that runs in no folder the desk can name is neither inside the list nor outside it, so it is told that, in words that say
+      // where the trouble is, and not that it chose a folder it was not given.
+      const refusal = where === null ? noFolderRefusal : allowsWrite(grant, where) ? null : edits ? writeScopeRefusal : readScopeRefusal
+      if (refusal !== null) {
+        if (!call.quiet) this.port.say(root.runtime, root.sessionId, refusal)
+        return this.#refused(call, refusal)
+      }
+    }
+    if (grant && grant.write !== 'any' && edits && call.beyondFolders !== undefined) {
+      // The folder this tool runs in is inside the list, and that says nothing of what a browser, the computer, a device or the project's
+      // test command changes: no folder holds it. A list of folders cannot hold it, so the person is asked, once for each call, and what
+      // they said is not kept. The folder is judged first: a call outside the list is refused for that, and nobody is asked about it.
+      const words = beyondFoldersWords(call.beyondFolders, this.port.nameOf(root.runtime, root.sessionId))
+      if (call.quiet) return { admitted: false, refusal: words.waiting }
+      this.port.say(root.runtime, root.sessionId, words.waiting)
+      const answer = await this.port.askPerson(root.runtime, root.sessionId, words.question)
+      const closedAfterAnswer = this.closedFor(call.scope)
+      if (closedAfterAnswer) return this.#refused(call, closedAfterAnswer)
+      if (answer !== 'allowed') {
+        const refusal = answer === 'refused' ? words.refused : words.unanswered
+        this.port.say(root.runtime, root.sessionId, refusal)
+        return this.#refused(call, refusal)
+      }
+      this.port.say(root.runtime, root.sessionId, words.allowed)
+    }
     const own = root.runtime === String(runtime) && root.sessionId === String(sessionId)
     const turnId = own && call.scope.turnId !== undefined ? String(call.scope.turnId) : undefined
-    const cause = this.port.causeOf(root.runtime, root.sessionId, turnId)
-    if (cause.kind !== 'message' || !cause.ceiling || reaches(cause.ceiling.level, call.needs)) return { admitted: true }
+    // The tool this call was admitted for, asking the gate again from inside itself for the same turn. For the folder it was admitted
+    // for, that question is answered already: the turn's cause is not read again and the person is not asked again. Another folder is
+    // another question, and goes on to be judged. A call that was judged at no folder has no folder to differ from.
+    const outer = reaches(call.needs, 'publish') ? this.#admissions.getStore() : undefined
+    const nested = outer?.tool === call.tool && outer.scope.runtime === runtime && outer.scope.sessionId === sessionId && outer.scope.turnId === call.scope.turnId
+    if (nested) {
+      const before = this.#wheres.get(outer)
+      if (before === undefined || (await before) === (await whereOf())) return { admitted: true }
+    }
+    const cause = edits ? this.port.causeOf(root.runtime, root.sessionId, turnId) : null
+    if (cause?.kind === 'message' && cause.grant && cause.grant.write !== 'any' && !allowsAt(cause.grant, await whereOf())) {
+      // A message cannot carry more than its sender has: what the sender could not change itself, the person is asked to allow for it.
+      const words = heldWriteWords(call.tool, call.needs, cause.from.name, this.port.nameOf(root.runtime, root.sessionId), (await whereOf()) ?? 'an unknown folder')
+      if (call.quiet) return { admitted: false, refusal: words.waiting }
+      this.port.say(root.runtime, root.sessionId, words.waiting)
+      const answer = await this.port.askPerson(root.runtime, root.sessionId, words.question)
+      const closedAfterAnswer = this.closedFor(call.scope)
+      if (closedAfterAnswer) return this.#refused(call, closedAfterAnswer)
+      if (answer !== 'allowed') {
+        const refusal = answer === 'refused' ? words.refused : words.unanswered
+        this.port.say(root.runtime, root.sessionId, refusal)
+        return this.#refused(call, refusal)
+      }
+      this.port.say(root.runtime, root.sessionId, words.allowed)
+    }
+    if (!reaches(call.needs, 'publish')) return { admitted: true }
+    if (nested) return { admitted: true }
+    if (cause?.kind !== 'message' || !cause.ceiling || reaches(cause.ceiling.level, call.needs)) return { admitted: true }
     const words = heldWords(call.tool, call.needs, { name: cause.from.name, level: cause.ceiling.level }, this.port.nameOf(root.runtime, root.sessionId))
     if (call.quiet) return { admitted: false, refusal: words.waiting }
     this.port.say(root.runtime, root.sessionId, words.waiting)
@@ -175,7 +341,11 @@ export class GatedRegistry implements CapabilityRegistry {
       const tool = this.inner.list('tool', scope).find((one) => one.id === id)
       if (tool) {
         const plugin = this.inner.plugins().find((one) => one.instanceId === tool.owner)
-        const call = { startedAt: Date.now(), tool: tool.name, args, needs: toolCeiling(tool, plugin), scope, publishes: publishesToForge(tool, plugin) }
+        const beyond = beyondFolders(tool, plugin)
+        const call: GatedCall = {
+          startedAt: Date.now(), tool: tool.name, args, needs: toolCeiling(tool, plugin), scope, publishes: publishesToForge(tool, plugin),
+          ...(beyond !== undefined ? { beyondFolders: beyond } : {}),
+        }
         const admitted = await gate.admit(call)
         if (!admitted.admitted) return { ok: false, error: admitted.refusal }
         return gate.during(call, async () => {

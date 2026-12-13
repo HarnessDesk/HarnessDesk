@@ -353,3 +353,15 @@ test('a sent question is metered with the usage its live conversation reported, 
   assert.equal(reads, 1)
   assert.ok(r.calls.indexOf('usage') < r.calls.indexOf('discard'))
 })
+
+test('a grant\'s delegate narrows whom a seat may ask, before anything is spent', async () => {
+  const r = rig()
+  r.seat = { ...r.seat!, ask: { seats: [{ runtime: 'b' }, { runtime: 'c' }], times: 2, timeoutSeconds: 30 } }
+  const plane = new ConsultPlane({ ...r.port, delegateOf: () => ['c'] })
+  await assert.rejects(plane.ask({ agent: 'b', question: 'q', context: null }, scope), (error: Error) =>
+    code('askNotAllowed')(error) && /may ask only: c \(Agent C\)/.test(error.message))
+  assert.deepEqual(r.calls, [], 'no ask was spent and nothing opened')
+  const none = new ConsultPlane({ ...r.port, delegateOf: () => [] })
+  await assert.rejects(none.ask({ agent: 'b', question: 'q', context: null }, scope), (error: Error) =>
+    code('askNotAllowed')(error) && /may not ask another agent/.test(error.message))
+})

@@ -15,6 +15,7 @@ import type { SeatDoing, SeatActivityState } from './tool-activity.js'
 import type { ClientTier, ClientTopic, FlowExecutionSummary, McpStartsView } from './client-surface.js'
 import type { AgentEntry, AgentEntrySelection, AgentOrigin, CeilingUpdate, MachineSeating, SeatPlan } from './agent.js'
 import type { ApprovalDecision } from './approval.js'
+import type { CapabilityGrant, GrantView } from './grant.js'
 import type {
   AgentFieldEdit,
   AuthoringDocument,
@@ -192,10 +193,11 @@ export interface TranscriptHit {
 
 /**
  * Everything HarnessDesk keeps for itself, as one restorable file: the agent
- * registry, the preferences, and the host's transcripts. Deliberately not in
- * it: credentials, which live in the OS keystore and would not decrypt on
- * another machine anyway — a restore is followed by signing in again — and
- * the agents' own history, which belongs to each agent and never left it.
+ * registry, the preferences, the host's transcripts, and the access limits its
+ * conversations were held to. Deliberately not in it: credentials,
+ * which live in the OS keystore and would not decrypt on another machine
+ * anyway — a restore is followed by signing in again — and the agents' own
+ * history, which belongs to each agent and never left it.
  */
 export interface BackupFile {
   readonly kind: 'harnessdesk-backup'
@@ -210,6 +212,21 @@ export interface BackupFile {
     readonly runtime: string
     readonly id: string
     readonly data: unknown
+  }[]
+  /**
+   * What the desk stores of what conversations are held to, as a list of its own: one entry for each conversation with limits of
+   * its own or recorded under another. It is not part of `transcripts`, because a conversation limited before it said anything, or
+   * whose body the desk no longer keeps, has no transcript and must still come back limited. Absent in a backup from before it
+   * existed, and when the desk held none. Read as untrusted on restore: what cannot be read becomes the narrowest limits there are,
+   * and what is read is only ever met with what the desk holds, never written over it.
+   */
+  readonly limits?: readonly {
+    readonly runtime: string
+    readonly id: string
+    /** The limits the desk stored for this conversation, and whether the person set them or a fork carried them; absent when it holds none of its own. */
+    readonly grant?: { readonly grant: unknown; readonly source: 'person' | 'carried' }
+    /** The conversation this one was recorded under, which holds it to what that one is held to; absent when it is under none. */
+    readonly parent?: { readonly runtime: string; readonly id: string }
   }[]
   /**
    * This machine's own Agents, as text files relative to each Agent folder.
@@ -1950,6 +1967,19 @@ export interface HostMethods {
       readonly value: OptionValue
     }
     result: null
+  }
+  /** The grant HarnessDesk holds this conversation to, as resolved now. Window only: not on any client door. */
+  'session/grant': {
+    params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }
+    result: GrantView
+  }
+  /**
+   * The person sets or clears a chat's grant. A Seat, a Flow seat and a consult keep the grant they were opened with
+   * and are refused. `null`, or a grant that narrows nothing, clears it. Folders must exist and are stored as real paths.
+   */
+  'session/grant/set': {
+    params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly grant: CapabilityGrant | null }
+    result: GrantView
   }
   /** Drops the last N turns. Does not revert files — the caller warns of that. */
   'session/rollback': {

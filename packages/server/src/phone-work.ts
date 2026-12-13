@@ -7,6 +7,7 @@ import {
   type PhoneWorkThread, type RuntimeId, type Session, type SessionId, type SessionSummary,
 } from '@harnessdesk/protocol'
 import { assessApproval, buildThread, phoneApprovalId, type Assessment, type PhoneApprovalTurn, type ThreadContext } from './phone-thread.js'
+import { fallbackValue } from './option-fallback.js'
 import { folderName, phoneAppliesAtDesk, phoneProposalLine, scrub, scrubText } from './phone-redact.js'
 import { isShellProjectIdentity } from './shell-project.js'
 import { isManagedChatFolder } from './chats.js'
@@ -138,6 +139,9 @@ export class PhoneWorkRefusal extends Error {}
 
 const refuse = (message: string): never => { throw new PhoneWorkRefusal(message) }
 
+/** A chat the Lead starts has to open on a setting that asks, and this agent offers none: every setting it lists widens what the agent may do or is not available. */
+const NO_ORDINARY_START_SETTING = 'This agent has no ordinary permission setting to start a chat on: every setting it offers either widens what the agent may do or is not available.'
+
 /** What a notification's answer is refused with when the desk will not take it from there: the app can still. */
 export const NOTICE_REFUSAL = 'Open HarnessDesk to answer this request.'
 
@@ -266,8 +270,9 @@ export async function phoneSessionValues(
   runtime: RuntimeId, cwd: string | undefined, preferences: Readonly<Record<string, unknown>>,
   resolve: (params: HostParams<'runtime/sessionDefaults'>) => Promise<readonly ConfigOption[]>,
   choices: PhoneStartChoices = {},
-  /** Work the Lead starts, not the person: a recommended choice that widens what the agent may do the most
-   * (`risk: 'high'`, such as bypassing permissions) is not carried into it either. The safest choice stands in. */
+  /** Work started away from the desk, by the Lead or from a phone, not by the person at the desk: a saved or recommended choice that
+   * widens what the agent may do (any `risk` the runtime marks, such as bypassing permissions or an automatic approver) is never
+   * carried into it. An ordinary choice stands in. A saved choice marked high risk is dropped from every start made here, cautious or not. */
   cautious = false,
 ): Promise<Readonly<Record<string, OptionValue>>> {
   const drafts = preferences['draftValues']
@@ -293,12 +298,16 @@ export async function phoneSessionValues(
     }
   }
   const base = await read({})
-  // High risk: a choice the runtime marks so, or a permissions switch turned on (approving everything without asking).
-  const highRisk = (options: readonly ConfigOption[], id: string, value: OptionValue) => {
+  // A permissions switch turned on (approving everything without asking), or a choice the runtime marks with a risk that `risky` takes.
+  const marked = (options: readonly ConfigOption[], id: string, value: OptionValue, risky: (risk: 'elevated' | 'high' | undefined) => boolean) => {
     const option = findOption(options, id)
     if (option?.type === 'boolean') return option.category === '_permissions' && value === true
-    return option?.type === 'select' && option.choices.some(choice => choice.value === value && choice.risk === 'high')
+    return option?.type === 'select' && option.choices.some(choice => choice.value === value && risky(choice.risk))
   }
+  // Widening: a choice marked with any risk, elevated or high. What a cautious start is held off.
+  const widens = (options: readonly ConfigOption[], id: string, value: OptionValue) => marked(options, id, value, risk => risk !== undefined)
+  // The most widening: a choice marked high risk. What no start made away from the desk takes from a saved default.
+  const highRisk = (options: readonly ConfigOption[], id: string, value: OptionValue) => marked(options, id, value, risk => risk === 'high')
   // A saved default that widens what the agent may do the most — the host's
   // Approvals Allow, an agent's own skip-all-permissions mode, an approve-
   // everything switch — is a choice the person makes on the desk, where they
@@ -306,6 +315,9 @@ export async function phoneSessionValues(
   // phone or by the Lead, never takes one from a saved default: the agent's own
   // starting choice stands in, as it does when nothing is saved.
   for (const [id, value] of Object.entries(saved)) if (highRisk(base, id, value)) delete saved[id]
+  // A cautious start (the Lead's, and a phone's) goes further: a choice the runtime marks elevated, such as an automatic approver, is
+  // the person's to make at the desk as well.
+  if (cautious) for (const [id, value] of Object.entries(saved)) if (widens(base, id, value)) delete saved[id]
   if (choices.model !== undefined) {
     for (const option of base) if (selector(option) || option.category === 'thought_level') delete saved[option.id]
     const model = base.find(option => option.category === 'model')
@@ -331,48 +343,64 @@ export async function phoneSessionValues(
     saved[option.id] = value
   }
   // The phone's permission picks: only a control and a choice the desk offers a phone, never a high-risk one.
+  const picked = new Set<string>()
   if (choices.permissions !== undefined) {
     const offered = phonePermissionControls(declared)
     for (const [id, value] of Object.entries(choices.permissions)) {
       const control = offered.find(one => one.id === id)
       if (!control || !control.choices.some(choice => choice.value === value)) return refuse('That permission choice is not available on this desk. Refresh and try again.')
       saved[id] = value
+      picked.add(id)
     }
   }
   // A model or profile can declare a value high risk that the base read did not, so the saved dependent values are
   // checked again against what the chosen selectors declare.
   for (const [id, value] of Object.entries(saved)) if (!(id in savedSelectors) && highRisk(declared, id, value)) delete saved[id]
+  // A cautious start does the same for what the selectors declare widening. A pick the person made on the phone is theirs, and kept.
+  if (cautious) for (const [id, value] of Object.entries(saved)) if (!(id in savedSelectors) && !picked.has(id) && widens(declared, id, value)) delete saved[id]
   const dependentSaved = Object.fromEntries(Object.entries(saved).filter(([id]) => !(id in savedSelectors)))
   validate(dependentSaved, declared)
+  // What a cautious start puts a control on, once it has, it keeps. A control that reads its replacement no longer widens, so
+  // judging it afresh on the next read dropped the replacement and let the account's own choice back: an account that opens on
+  // Bypass swung between the two until the attempts ran out, and with nothing else to send its values came out empty and the
+  // chat opened on Bypass.
+  const pinned: Record<string, OptionValue> = {}
   const dependentRecommendations = (options: readonly ConfigOption[]) => {
     const recommended = Object.fromEntries(
       Object.entries(recommendedOptionValues(options)).filter(([id]) => !options.some(option => option.id === id && selector(option))))
     if (!cautious) return recommended
-    // A cautious start also holds every permission-like list to a choice that is not high risk, whatever the runtime
-    // would start on: the recommendation when it is safe, else the first choice that is.
+    // A cautious start also holds every permission-like list to a choice that widens nothing, whatever the runtime would
+    // start on: the recommendation when it is ordinary, else the setting it opens on when that is, else the first choice that is.
     for (const option of options) {
-      if (option.type === 'boolean' && !(option.id in saved)) {
-        if (highRisk(options, option.id, recommended[option.id] ?? option.currentValue)) recommended[option.id] = false
-        continue
+      if (option.id in saved || (option.type === 'select' && selector(option))) continue
+      if (!(option.id in pinned)) {
+        if (!widens(options, option.id, recommended[option.id] ?? option.currentValue)) continue
+        const ordinary = option.type === 'boolean' ? false
+          : fallbackValue(option, value => !widens(options, option.id, value) && option.choices.some(choice => choice.value === value && !choice.disabled))
+        // Nowhere that does not widen: the recommendation is dropped, and what the account opens on is refused below.
+        if (ordinary === undefined) { delete recommended[option.id]; continue }
+        pinned[option.id] = ordinary
       }
-      if (option.type !== 'select' || selector(option) || option.id in saved) continue
-      const value = recommended[option.id] ?? option.currentValue
-      if (!highRisk(options, option.id, value)) continue
-      const safe = cautiousChoice(option)
-      if (safe) recommended[option.id] = safe.value
-      else delete recommended[option.id]
+      recommended[option.id] = pinned[option.id]!
     }
     return recommended
+  }
+  // A cautious start never goes ahead on an account that would still open a control on a choice that widens: whatever the
+  // control was sent, it reads what it opens on, and that is judged, so no path leaves it there unseen, an empty list included.
+  // The one control a phone's own pick stands on is the person's choice and is not judged.
+  const opensOrdinary = (options: readonly ConfigOption[]): void => {
+    if (cautious && options.some(option => !(picked.has(option.id) && option.id in saved) && widens(options, option.id, option.currentValue))) refuse(NO_ORDINARY_START_SETTING)
   }
   // Recommendations dependent on a model/profile are read only after those
   // selectors resolve. An old model's effort must never ride a new model.
   let values = { ...selectors, ...dependentRecommendations(declared), ...dependentSaved }
   for (let attempt = 0; attempt < 3; attempt++) {
-    if (Object.keys(values).length === 0) return values
+    // Nothing to send is nothing the start was asked to read under: `declared` is the account as it opens.
+    if (Object.keys(values).length === 0) { opensOrdinary(declared); return values }
     const options = await read(values)
     validate(values, options, true)
     const next = { ...selectors, ...dependentRecommendations(options), ...dependentSaved }
-    if (Object.keys(next).length === Object.keys(values).length && Object.entries(next).every(([id, value]) => values[id] === value)) return values
+    if (Object.keys(next).length === Object.keys(values).length && Object.entries(next).every(([id, value]) => values[id] === value)) { opensOrdinary(options); return values }
     values = next
   }
   return refuse('New-session choices changed while starting. Try again on the desk.')
@@ -638,8 +666,9 @@ export class PhoneWork {
       if (matches.length > 1) return refuse('More than one project has that name. Start it on the desk.')
       cwd = matches[0]!
     }
-    // A phone start is always cautious: nothing that widens what the agent may do the most rides in on a saved
-    // default or the agent's own recommendation; the person chooses that at the desk.
+    // A phone start is always cautious: nothing that widens what the agent may do rides in on a saved default or the
+    // agent's own recommendation; the person chooses that at the desk. What the person picks on the phone, from the
+    // choices the desk offers a phone (never a high-risk one), is their own and stands.
     return this.startInProject({ ...params, cautious: true }, cwd)
   }
 
