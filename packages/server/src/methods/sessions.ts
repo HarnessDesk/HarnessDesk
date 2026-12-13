@@ -234,6 +234,7 @@ export const sessionMethods = {
   'session/switchRecovery': (ctx, params) => ctx.conversations.recover(params),
   'session/loadout': (ctx, params) => ctx.loadouts.read(params.session, params.runtime),
   'session/index': (ctx, params) => ctx.sessionIndex.list(params),
+  'session/deskWorked': ctx => ctx.sessionIndex.worked(),
   'session/list': async (ctx, params) => {
     assertAbsoluteCwd(params)
     const runtime = ctx.runtimes.resolve(params)

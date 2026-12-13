@@ -13,6 +13,12 @@ export interface RemoteEventsSource {
   /** Local sources may opt out of the hourly interval used for network sources. */
   readonly syncEveryScan?: boolean
   /**
+   * `false` for a source that observes no tokens or cost (the desk's own
+   * turns): it never vouches for a day's accounting, so a rowless day stays
+   * unknown rather than becoming a $0 day nothing was read for (#1580).
+   */
+  readonly accounting?: false
+  /**
    * The row key this source's *account* resolves to right now, or `null`
    * when it cannot — signed out, or the local credential is unreadable.
    * Local and cheap: no network call, so a scan can check every remote

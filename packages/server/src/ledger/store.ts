@@ -134,6 +134,13 @@ CREATE TABLE IF NOT EXISTS balance_history (
   unit TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS balance_history_scope_at ON balance_history (runtime, account, at);
+-- The local dates a complete scan read through, per runtime, rows or none
+-- (#1580): what tells a scanned empty day from one no scan reached.
+CREATE TABLE IF NOT EXISTS scanned_days (
+  runtime TEXT NOT NULL,
+  day INTEGER NOT NULL,
+  PRIMARY KEY (runtime, day)
+);
 `
 
 const BALANCE_HISTORY_RETENTION_MS = 400 * 24 * 60 * 60 * 1_000
@@ -476,6 +483,36 @@ export class LedgerStore {
     const statement = this.#db.prepare(sql)
     const rows = runtime ? statement.all(day, runtime) : statement.all(day)
     return rows as unknown as UsageRow[]
+  }
+
+  /** Records that a complete scan of this runtime's records read through these local dates. */
+  markScanned(runtime: string, days: readonly number[]): void {
+    if (days.length === 0) return
+    const insert = this.#db.prepare('INSERT OR IGNORE INTO scanned_days (runtime, day) VALUES (?, ?)')
+    this.#db.exec('BEGIN IMMEDIATE')
+    try {
+      for (const day of days) insert.run(runtime, day)
+      this.#db.exec('COMMIT')
+    } catch (error) {
+      this.#db.exec('ROLLBACK')
+      throw error
+    }
+  }
+
+  /** Each runtime's scanned dates from `day` on, or one runtime's. */
+  scannedDays(day: number, runtime?: string): Map<string, Set<number>> {
+    const sql = runtime
+      ? 'SELECT runtime, day FROM scanned_days WHERE day >= ? AND runtime = ?'
+      : 'SELECT runtime, day FROM scanned_days WHERE day >= ?'
+    const statement = this.#db.prepare(sql)
+    const rows = (runtime ? statement.all(day, runtime) : statement.all(day)) as { runtime: string; day: number }[]
+    const out = new Map<string, Set<number>>()
+    for (const row of rows) {
+      const days = out.get(row.runtime) ?? new Set<number>()
+      days.add(row.day)
+      out.set(row.runtime, days)
+    }
+    return out
   }
 
   /** How many distinct days in the window carry any usage at all. */

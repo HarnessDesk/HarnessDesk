@@ -138,3 +138,22 @@ it('counts saved runtime configurations separately from Agents and seats', async
   )
   expect(text).not.toMatch(/\b1 agent\b/)
 })
+
+it('reads projects and names again after a restore adds them (#2403)', async () => {
+  const request = vi.fn(async () => ({ ...REPORT, names: { restored: 2, skipped: 0 }, projects: { restored: 1, skipped: 0 } }))
+  const loadWorkspaces = vi.fn(async () => {})
+  const loadHistory = vi.fn(async () => {})
+  const store = { subscribe: () => () => {}, getSnapshot: () => emptySnapshot(), transport: { request }, loadWorkspaces, loadHistory } as unknown as AppStore
+  render(store)
+  const input = container.querySelector('input[type="file"]')
+  if (!(input instanceof HTMLInputElement)) throw new Error('no file input')
+  Object.defineProperty(input, 'files', { value: [new File(['{}'], 'backup.json', { type: 'application/json' })], configurable: true })
+  await act(async () => {
+    input.dispatchEvent(new Event('change', { bubbles: true }))
+    await Promise.resolve()
+    await Promise.resolve()
+    await Promise.resolve()
+  })
+  expect(loadWorkspaces).toHaveBeenCalledTimes(1)
+  expect(loadHistory).toHaveBeenCalledWith({ reset: true })
+})

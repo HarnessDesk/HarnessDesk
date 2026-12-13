@@ -8,7 +8,7 @@ import { landedEdits, useWorkingTree } from '../lib/tree-refresh'
 import { branchFailed, branchFiles, committedStatus, COMMITTED_FAILED, COMMITTED_TITLE, useBranchChanges } from '../lib/branch-changes'
 import { changesFocusReturn, takeChangesFocus, takeChangesReveal, useChangesFocus, useChangesReveal } from '../lib/changes-reveal'
 import { projectRootOf } from '../lib/projects'
-import { countChanges, splitByFile, DiffView, DiffFilesView } from '../editor'
+import { countChanges, isBinaryDiff, splitByFile, DiffView, DiffFilesView } from '../editor'
 import { isPathInside, knownOpenRoots, reportedAbsolutePath, reportedPathsLocation } from '../lib/paths'
 import { useActiveSession, usePane, useSessionKey, useSnapshot, useStore } from '../state/context'
 import { useMount } from '../panels/mount'
@@ -85,6 +85,35 @@ const STATUS_WORD: Record<string, string> = {
   untracked: 'new file, not tracked yet',
   conflicted: 'conflicted',
 }
+
+/**
+ * A row's word for what happened to its file. A file renamed in the index
+ * names where it came from in both views: unstaged, its entry is the edit made
+ * after the move, and "modified" alone read as a file that had always been
+ * there (#2455).
+ */
+const statusWord = (file: GitFileStatus): string => {
+  const word = STATUS_WORD[file.status] ?? file.status
+  if (!file.origin) return word
+  return file.status === 'renamed' ? `renamed from ${file.origin}` : `renamed from ${file.origin}, then ${word}`
+}
+
+/** The row's hover: the whole path, and for a rename both of its ends. */
+const pathTitle = (file: GitFileStatus): string => (file.origin ? `${file.origin} → ${file.path}` : file.path)
+
+/** A file's `+N −M`, or that it is binary, read from its patch. */
+interface FileCount { readonly added: number; readonly removed: number; readonly binary?: true }
+const countOf = (diff: string): FileCount => (isBinaryDiff(diff) ? { added: 0, removed: 0, binary: true } : countChanges(diff))
+
+/**
+ * The trail a file row shows: its counts, "binary" for a binary file (#2453),
+ * and nothing for a pure rename, whose `+0 −0` read as though the move were
+ * no change at all (#2455).
+ */
+const countTrail = (count: FileCount | undefined, status: GitFileStatus['status']): { trail?: ReactNode } =>
+  !count || (status === 'renamed' && !count.binary && count.added + count.removed === 0)
+    ? {}
+    : { trail: <Counts added={count.added} removed={count.removed} binary={count.binary} /> }
 
 /**
  * The frame the four inspectors share.
@@ -369,7 +398,7 @@ const Changes = ({
   // History names a checkout by its top level, so a conversation in one of
   // its subfolders is still at home there.
   const cwd = session?.cwd
-  const ownTurn = pinned === undefined || (cwd != null && (cwd === pinned || cwd.startsWith(`${pinned.replace(/\/$/, '')}/`)))
+  const ownTurn = pinned === undefined || (cwd != null && isPathInside(cwd, pinned))
   const turn = session && ownTurn ? currentTurn(session) : undefined
   const turnDiff = turn?.diff ?? null
   // The folders the conversation was given beyond its own count too: an edit in a repository its project links is the
@@ -393,7 +422,7 @@ const Changes = ({
   // counts as they were, so the old lines stayed up until the turn ended or the
   // person did something else (blind test round 19, G4).
   const edits = landedEdits(turn)
-  const { git, treeDiff } = useWorkingTree(root, staged, true, [busy, turn?.id, turn?.status, turnDiff, edits, moved, refresh], !busy)
+  const { git, treeDiff, sweep } = useWorkingTree(root, staged, true, [busy, turn?.id, turn?.status, turnDiff, edits, moved, refresh], !busy)
 
   // What is committed from the commit dialog is read again when it closes, rather than at the next poll.
   const committing = repository !== undefined && snapshot.commitFor === repository.path
@@ -428,15 +457,26 @@ const Changes = ({
    * the merge — since a conflict settled and staged by hand looks the same
    * as one git merged by itself. A file changed again since is already in
    * the working-tree list, once.
+   *
+   * Outside a merge it is the same gap: a change that is only staged — an
+   * agent's `git rm`, a `git add` — is as uncommitted as any other, and the
+   * view said "No uncommitted changes." over it (#2384). Those files are
+   * listed the same way, as Staged.
    */
   const merging = !staged && git?.concluding === 'merge'
-  const mergedPaths = useMemo(() => {
-    if (!merging || !git) return new Set<string>()
+  const stagedPaths = useMemo(() => {
+    if (staged || !git) return new Set<string>()
     const inTree = new Set(git.files.filter((file) => inView(file, false)).map((file) => file.path))
     return new Set(git.files.filter((file) => file.staged && file.status !== 'conflicted' && !inTree.has(file.path)).map((file) => file.path))
-  }, [merging, git])
-  // A merged row shows what the merge staged; every other row, the view it is in.
-  const diffStaged = staged || (selected !== null && mergedPaths.has(selected))
+  }, [staged, git])
+  // A staged-aside row shows what is staged; every other row, the view it is in.
+  const aside = !staged && selected !== null && stagedPaths.has(selected)
+  const diffStaged = staged || aside
+  /* The tree's diff is the unstaged one, so it does not move when an aside
+     row's staged patch does: re-staging a new edit left the old patch up. Such
+     a row is read again whenever the tree's diff would be, and after this
+     pane writes to the index (#2639 review). */
+  const asideSweep = aside ? `${sweep}:${moved}` : null
 
   /* What git will offer as the merge's message, which names the branch that
      came in when the markers carry only its commit id. */
@@ -473,13 +513,13 @@ const Changes = ({
     return () => {
       cancelled = true
     }
-  }, [root, selected, diffStaged, store, treeDiff])
+  }, [root, selected, diffStaged, store, treeDiff, asideSweep])
 
   /** How many lines each path gained and lost, read once from the tree diff. */
   const counts = useMemo(() => {
-    const map = new Map<string, { added: number; removed: number }>()
+    const map = new Map<string, FileCount>()
     for (const file of splitByFile(treeDiff)) {
-      if (file.path) map.set(file.path, countChanges(file.diff))
+      if (file.path) map.set(file.path, countOf(file.diff))
     }
     return map
   }, [treeDiff])
@@ -492,10 +532,10 @@ const Changes = ({
         .filter((file) => needle.length === 0 || file.path.toLowerCase().includes(needle)),
     [git, staged, needle],
   )
-  const mergedFiles = useMemo(
-    () => (git?.files ?? []).filter((file) => file.staged && mergedPaths.has(file.path))
+  const stagedFiles = useMemo(
+    () => (git?.files ?? []).filter((file) => file.staged && stagedPaths.has(file.path))
       .filter((file) => needle.length === 0 || file.path.toLowerCase().includes(needle)),
-    [git, mergedPaths, needle],
+    [git, stagedPaths, needle],
   )
   const turnFiles = useMemo(
     () =>
@@ -611,7 +651,7 @@ const Changes = ({
     takeChangesFocus(focusAsk)
     target.scrollIntoView?.({ block: 'nearest' })
     target.focus({ preventScroll: true })
-  }, [focusAsk, git, branch, files, mergedFiles, committedFiles, turnFiles.length, selected, committedOpen, repository, folded])
+  }, [focusAsk, git, branch, files, stagedFiles, committedFiles, turnFiles.length, selected, committedOpen, repository, folded])
   /** Escape from a row gives the keyboard back to what held it when ⇧⌘D was pressed. */
   const backToComposer = (event: KeyboardEvent<HTMLDivElement>): void => {
     if (event.key !== 'Escape' || event.defaultPrevented) return
@@ -682,7 +722,7 @@ const Changes = ({
             right={committedTotal.added + committedTotal.removed > 0 ? `+${committedTotal.added} −${committedTotal.removed}` : undefined}
           />
           {committedFiles.map((file) => {
-            const count = countChanges(file.diff)
+            const count = countOf(file.diff)
             const status = committedStatus(file.diff)
             return (
               <div key={file.path} ref={rowRef(`committed:${file.path}`)} onKeyDown={backToComposer}>
@@ -694,7 +734,7 @@ const Changes = ({
                   tooltip={file.path}
                   selected={committedOpen === file.path}
                   onClick={() => setCommittedOpen(committedOpen === file.path ? null : file.path)}
-                  trail={<Counts added={count.added} removed={count.removed} />}
+                  {...countTrail(count, status)}
                 />
                 {committedOpen === file.path && (
                   <ListRowDetail>
@@ -736,7 +776,7 @@ const Changes = ({
       />
       {files.length === 0 ? (
         // A filter that matches only the merge's staged files is answered by them.
-        needle.length > 0 && mergedFiles.length > 0 ? null : <PanelEmpty>
+        needle.length > 0 && stagedFiles.length > 0 ? null : <PanelEmpty>
           {git === undefined
             ? 'Reading the working tree…'
             : git
@@ -746,7 +786,9 @@ const Changes = ({
                   ? 'Nothing staged.'
                   : merging
                     ? 'No conflicts left. Commit to conclude the merge.'
-                    : 'No uncommitted changes.'
+                    : stagedFiles.length > 0
+                      ? 'Nothing unstaged.'
+                      : 'No uncommitted changes.'
               : 'This folder is not a git repository, so there is nothing to compare against.'}
         </PanelEmpty>
       ) : (
@@ -757,12 +799,12 @@ const Changes = ({
               <PanelRow
                 mark={<FileIcon size={13} />}
                 title={basename(file.path)}
-                sub={where(file.path, STATUS_WORD[file.status] ?? file.status)}
+                sub={where(file.path, statusWord(file))}
                 subPath={dirname(file.path) !== ''}
-                tooltip={file.path}
+                tooltip={pathTitle(file)}
                 selected={selected === file.path}
                 onClick={() => setSelected(selected === file.path ? null : file.path)}
-                {...(count ? { trail: <Counts added={count.added} removed={count.removed} /> } : {})}
+                {...countTrail(count, file.status)}
               />
               {selected === file.path && (
                 <ListRowDetail>
@@ -819,24 +861,26 @@ const Changes = ({
           )
         })
       )}
-      {mergedFiles.length > 0 && (
+      {stagedFiles.length > 0 && (
         <>
-          <GroupLine left={`Staged for the merge · ${mergedFiles.length}`} />
-          {mergedFiles.map((file) => (
+          <GroupLine left={`${merging ? 'Staged for the merge' : 'Staged'} · ${stagedFiles.length}`} />
+          {stagedFiles.map((file) => (
             <div key={file.path} ref={rowRef(`merged:${file.path}`)} onKeyDown={backToComposer}>
               <PanelRow
                 mark={<FileIcon size={13} />}
                 title={basename(file.path)}
-                sub={where(file.path, STATUS_WORD[file.status] ?? file.status)}
+                sub={where(file.path, statusWord(file))}
                 subPath={dirname(file.path) !== ''}
-                tooltip={file.path}
+                tooltip={pathTitle(file)}
                 selected={selected === file.path}
                 onClick={() => setSelected(selected === file.path ? null : file.path)}
               />
               {selected === file.path && (
                 <ListRowDetail>
                   <div className={styles.fileActions}>
-                    <Button type="button" variant="ghost" size="sm" onClick={() => store.openFile(fromTop(file.path))}>Open</Button>
+                    {file.status !== 'deleted' && <Button type="button" variant="ghost" size="sm" onClick={() => store.openFile(fromTop(file.path))}>Open</Button>}
+                    {/* A merge's staged files are the merge's to conclude; any other staged file can be taken back out here. */}
+                    {!merging && <Button type="button" variant="ghost" size="sm" disabled={working} title="Take this file out of the next commit; the work stays in the tree" onClick={() => void unstage([file.path])}>Unstage</Button>}
                   </div>
                   {fileDiff ? <DiffView diff={fileDiff} quote={{ path: file.path, send: toComposer, ...noteTo }} /> : <PanelEmpty>No diff to show.</PanelEmpty>}
                 </ListRowDetail>

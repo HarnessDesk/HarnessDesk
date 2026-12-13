@@ -8,7 +8,8 @@ import { ExtensionKernel, setForgeEngine, type ForgeScope } from '@harnessdesk/c
 import { gitPlugin } from '@harnessdesk/plugins'
 import { DESK_POST_MARKER, type ForgeReference } from '@harnessdesk/protocol'
 import { ForgePlane } from '../src/forge.js'
-import { GitGateway } from '../src/git-gateway/index.js'
+import { GitGateway, ReviewThreadLedger } from '../src/git-gateway/index.js'
+import { CLOSED_GRACE_MS, IDLE_RETENTION_MS } from '../src/git-gateway/threads.js'
 
 interface FakeComment { author: { login: string; __typename: 'Bot' | 'User' } | null; body: string }
 interface FakeThread { id: string; path: string; line: number; isResolved: boolean; comments: FakeComment[] }
@@ -25,6 +26,7 @@ class FakeForge {
   threads: FakeThread[] = []
   replies = 0
   title = 'Widgets'
+  prState: 'OPEN' | 'CLOSED' | 'MERGED' = 'OPEN'
   /** The account the desk is signed in as. */
   viewer = 'jane-doe'
   moreThreads = false
@@ -42,7 +44,7 @@ class FakeForge {
       assert.equal(field('owner'), 'acme'); assert.equal(field('name'), 'widgets')
       const number = Number(field('number'))
       if (number !== 7) return { stdout: JSON.stringify({ data: { repository: { pullRequest: null } } }), stderr: '', exitCode: 0 }
-      return { stdout: JSON.stringify({ data: { viewer: { login: this.viewer }, repository: { pullRequest: { number: 7, title: this.title, url: 'https://github.com/acme/widgets/pull/7', state: 'OPEN',
+      return { stdout: JSON.stringify({ data: { viewer: { login: this.viewer }, repository: { pullRequest: { number: 7, title: this.title, url: 'https://github.com/acme/widgets/pull/7', state: this.prState,
         reviewThreads: { pageInfo: { hasNextPage: this.moreThreads }, nodes: this.threads.map(one => ({ id: one.id, isResolved: one.isResolved, path: one.path, line: one.line, comments: { pageInfo: { hasNextPage: this.moreComments }, nodes: one.comments } })) } } } } }), stderr: '', exitCode: 0 }
     }
     if (this.refuseNextByExit) {
@@ -384,4 +386,68 @@ test('a hold ends when the person removes the set-aside file, or after a day', a
   writeFileSync(join(f.host, file), '{ not json')
   writeFileSync(join(f.host, 'review-threads.json'), JSON.stringify({ version: 1, rounds: {}, answered: {}, unreadable: { at: old, file, cleared: [], pulls: [] } }))
   assert.ok((await f.invoke('pr_thread_settle', { number: 7, thread: 'PRRT_end2', outcome: 'fixed' })).ok)
+})
+
+const ledgerFile = (host: string) => JSON.parse(readFileSync(join(host, 'review-threads.json'), 'utf8')) as
+  { rounds: Record<string, string[]>; answered: Record<string, string[]>; touched?: Record<string, number>; closed?: Record<string, number> }
+
+test('a merged pull request’s entries leave the record a grace period after a read saw it merged (#2055)', async t => {
+  const f = await fixture(t)
+  f.forge.threads = [thread('PRRT_merged1', bot)]
+  const declined = await f.invoke('pr_thread_settle', { number: 7, thread: 'PRRT_merged1', outcome: 'declined', answer: 'This is intended.' })
+  assert.ok(declined.ok, declined.text)
+  assert.deepEqual(ledgerFile(f.host).answered, { 'acme/widgets#7': ['PRRT_merged1'] })
+  assert.deepEqual(Object.keys(ledgerFile(f.host).rounds), ['acme/widgets#7#review-bot'])
+
+  f.forge.prState = 'MERGED'
+  const ledger = new ReviewThreadLedger(f.host)
+  const read = await f.invoke('pr_threads', { number: 7 })
+  assert.ok(read.ok, read.text)
+  const seen = ledgerFile(f.host).closed?.['acme/widgets#7']
+  assert.ok(typeof seen === 'number', 'the read that saw it merged started its grace period')
+
+  // Inside the grace period nothing goes; a second read does not restart the clock.
+  await ledger.observe('acme/widgets', 7, 'merged', seen + CLOSED_GRACE_MS - 1)
+  assert.equal(ledgerFile(f.host).closed?.['acme/widgets#7'], seen)
+  assert.deepEqual(ledgerFile(f.host).answered, { 'acme/widgets#7': ['PRRT_merged1'] })
+
+  // Past it, every entry of that pull request goes, whichever pull request the read was for.
+  await ledger.observe('acme/widgets', 8, 'open', seen + CLOSED_GRACE_MS)
+  const after = ledgerFile(f.host)
+  assert.deepEqual([after.answered, after.rounds, after.touched, after.closed], [{}, {}, {}, {}])
+})
+
+test('the record keeps open pull requests, cancels the grace on reopen, and drops idle ones (#2055)', async t => {
+  const host = realpathSync(mkdtempSync(join(tmpdir(), 'hd-review-ledger-')))
+  t.after(() => rmSync(host, { recursive: true, force: true }))
+  // A record written before times were kept: nothing goes at once.
+  writeFileSync(join(host, 'review-threads.json'), JSON.stringify({ version: 1,
+    rounds: { 'acme/widgets#1#review-bot': ['r1'], 'acme/widgets#2#review-bot': ['r1'] }, answered: { 'acme/widgets#1': ['PRRT_a'] } }))
+  const ledger = new ReviewThreadLedger(host)
+  const start = Date.now()
+  await ledger.observe('acme/widgets', 1, 'closed', start)
+  assert.deepEqual(ledgerFile(host).touched, { 'acme/widgets#1': start, 'acme/widgets#2': start })
+  assert.deepEqual(ledgerFile(host).closed, { 'acme/widgets#1': start })
+
+  // Reopened: the grace is cancelled, and the entries outlive it.
+  await ledger.observe('acme/widgets', 1, 'open', start + 1)
+  await ledger.observe('acme/widgets', 3, 'open', start + CLOSED_GRACE_MS + 1)
+  assert.deepEqual(await ledger.answered('acme/widgets', 1), ['PRRT_a'])
+
+  // A settle on #2 keeps it fresh; #1 sees none and goes once idle that long.
+  await ledger.note({ repository: 'acme/widgets', number: 2, reviewer: 'review-bot', round: 'r2' }, start + IDLE_RETENTION_MS - 10)
+  await ledger.observe('acme/widgets', 3, 'open', start + IDLE_RETENTION_MS)
+  assert.deepEqual(await ledger.answered('acme/widgets', 1), [])
+  assert.deepEqual(await ledger.rounds('acme/widgets', 1, 'review-bot'), [])
+  assert.deepEqual(await ledger.rounds('acme/widgets', 2, 'review-bot'), ['r1', 'r2'])
+
+  // Seen closed, then reopened past the grace: the reopening read keeps the record.
+  await ledger.observe('acme/widgets', 2, 'closed', start + IDLE_RETENTION_MS)
+  await ledger.observe('acme/widgets', 2, 'open', start + IDLE_RETENTION_MS + CLOSED_GRACE_MS + 1)
+  assert.deepEqual(await ledger.rounds('acme/widgets', 2, 'review-bot'), ['r1', 'r2'])
+  assert.equal(ledgerFile(host).closed?.['acme/widgets#2'], undefined)
+
+  // A pull request the record never named is not marked closed.
+  await ledger.observe('acme/widgets', 9, 'merged', start + IDLE_RETENTION_MS)
+  assert.equal(ledgerFile(host).closed?.['acme/widgets#9'], undefined)
 })
