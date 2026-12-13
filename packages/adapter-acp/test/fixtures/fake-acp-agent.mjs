@@ -130,6 +130,9 @@ const CONFIG_MODEL_EFFORT = process.env.FAKE_ACP_CONFIG_MODEL_EFFORT === '1'
 // own ACP server does: choices grouped by provider, each value an opaque
 // JSON-encoded [provider, model] pair rather than a readable id.
 const GROUPED_MODELS = process.env.FAKE_ACP_GROUPED_MODELS === '1'
+// FAKE_ACP_NO_MODELS=1 plays an agent that names no model at all: no `models`
+// block on new or load, and no model config option.
+const NO_MODELS = process.env.FAKE_ACP_NO_MODELS === '1'
 // FAKE_ACP_RESUME_ONLY plays DeepSeek Harness's own server: it keeps a store
 // and offers `session/resume`, which restores a conversation without replaying
 // it, and has no `session/load` at all.
@@ -1644,7 +1647,7 @@ const handlers = {
     }
     reply(id, {
       sessionId: state.id,
-      ...(CONFIG_MODEL_ONLY || GROUPED_MODELS ? {} : { models: {
+      ...(CONFIG_MODEL_ONLY || GROUPED_MODELS || NO_MODELS ? {} : { models: {
         currentModelId: state.modelId,
         availableModels: [
           { modelId: 'small', name: 'Small' },
@@ -1960,7 +1963,7 @@ const handlers = {
     if (replyGate) while (!existsSync(replyGate)) await new Promise(resolve => setTimeout(resolve, 10))
     reply(id, {
       sessionId: state.id,
-      ...(CONFIG_MODEL_ONLY || GROUPED_MODELS ? {} : { models: {
+      ...(CONFIG_MODEL_ONLY || GROUPED_MODELS || NO_MODELS ? {} : { models: {
         currentModelId: state.modelId,
         availableModels: [
           { modelId: 'small', name: 'Small' },

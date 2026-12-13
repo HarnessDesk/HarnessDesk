@@ -150,7 +150,10 @@ const record = (runtime: AcpRuntime) => {
   runtime.subscribe((event) => events.push(event))
   return {
     events,
-    async until(predicate: (event: AgentEvent) => boolean, timeoutMs = 5000): Promise<AgentEvent> {
+    // Each turn spawns a fresh fake CLI, which a loaded CI runner can take
+    // several seconds to start, so the default leaves room for that. A test
+    // that bounds something on purpose passes its own deadline (#2611).
+    async until(predicate: (event: AgentEvent) => boolean, timeoutMs = 20_000): Promise<AgentEvent> {
       const deadline = Date.now() + timeoutMs
       for (;;) {
         const found = events.find(predicate)
@@ -1943,7 +1946,9 @@ test('completion and Stop are bounded when a child keeps CLI pipes open (#1311)'
         await tape.until((event) => event.type === 'item/delta')
         await session.interrupt()
       }
-      const turn = completedTurn(await tape.until((event) => event.type === 'turn/completed', 1500))
+      // Well inside the holder's own 20-second exit, so a pass still means
+      // completion did not wait for it to release its pipes.
+      const turn = completedTurn(await tape.until((event) => event.type === 'turn/completed', 10_000))
       assert.equal(turn.status, prompt === 'slow' ? 'interrupted' : 'completed')
       assert.equal(existsSync(gate), false, 'completion did not need the holder to release its pipes')
     }
@@ -1972,7 +1977,9 @@ test('turn completion reports options without refreshing an expired catalogue (#
     writeFileSync(patch, JSON.stringify({ maxMode: true, maxModeAutoEnabled: true }))
     const tape = record(runtime)
     await session.send([{ type: 'text', text: 'pong' }])
-    const completed = await tape.until((event) => event.type === 'turn/completed', 1500)
+    // The gate holds the catalogue process for good, so any deadline proves
+    // completion did not wait for it; this one only has to outlast CI load.
+    const completed = await tape.until((event) => event.type === 'turn/completed', 10_000)
     assert.equal(completedTurn(completed).status, 'completed')
     assert.equal(readFileSync(log, 'utf8'), before, 'settling a turn never spawns a catalogue process')
     const corrected = tape.events.findIndex((event) => event.type === 'session/options' &&
