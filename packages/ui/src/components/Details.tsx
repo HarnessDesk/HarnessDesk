@@ -602,14 +602,16 @@ const Changes = ({
     if (!target) {
       /* Nothing to land on here. A lone list says so once both reads are in; a linked repository leaves that to
          `RepositoryChanges`, which answers for the whole panel once every repository has, so a clean one that
-         reads first cannot spend the press another repository's files are waiting for. */
+         reads first cannot spend the press another repository's files are waiting for. A folded list tries again
+         as it unfolds: its rows mount in the same commit that lets `RepositoryChanges` spend the press, and a
+         child's effect runs before its parent's, so the files are offered the press first. */
       if (!repository && branch !== undefined) takeChangesFocus(focusAsk)
       return
     }
     takeChangesFocus(focusAsk)
     target.scrollIntoView?.({ block: 'nearest' })
     target.focus({ preventScroll: true })
-  }, [focusAsk, git, branch, files, mergedFiles, committedFiles, turnFiles.length, selected, committedOpen, repository])
+  }, [focusAsk, git, branch, files, mergedFiles, committedFiles, turnFiles.length, selected, committedOpen, repository, folded])
   /** Escape from a row gives the keyboard back to what held it when ⇧⌘D was pressed. */
   const backToComposer = (event: KeyboardEvent<HTMLDivElement>): void => {
     if (event.key !== 'Escape' || event.defaultPrevented) return

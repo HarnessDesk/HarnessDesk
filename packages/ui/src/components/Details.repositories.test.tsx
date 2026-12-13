@@ -7,6 +7,7 @@ import { StoreProvider, PaneProvider } from '../state/context'
 import { MountProvider } from '../panels/mount'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
 import { lineNotes } from '../lib/line-notes'
+import { requestChangesFocus } from '../lib/changes-reveal'
 import { ChangesView } from './Details'
 
 /**
@@ -179,6 +180,17 @@ describe('Changes grouped by repository', () => {
     expect(view.group('web')!.textContent).toContain('session.ts')
     expect(view.group('api')!.textContent).not.toContain('No uncommitted changes.')
     expect(view.group('api')!.querySelector('button[aria-expanded]')!.getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('lands ⇧⌘D on the first file once its repository unfolds, past a clean one read first (#2398)', async () => {
+    const composer = document.createElement('textarea')
+    document.body.append(composer)
+    composer.focus()
+    requestChangesFocus(sessionKey('fixture', 'one'), composer)
+    const view = await open({ members: [API, WEB], trees: { '/acme/api': [], '/acme/web': changed('src/login.ts') } })
+    const row = [...view.group('web')!.querySelectorAll<HTMLElement>('[data-slot="inspector-row"]')].find(one => one.textContent?.includes('login.ts'))
+    expect(row).toBeTruthy()
+    expect(document.activeElement).toBe(row)
   })
 
   it('puts the branch, the change count and ahead and behind on the header\'s own line', async () => {
