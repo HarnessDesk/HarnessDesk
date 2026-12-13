@@ -311,8 +311,8 @@
       "title": "Composer \u2014 permission, mode and more controls"
     },
     {
-      "id": "coverage-access-fold",
       "selector": "[data-frame-id=\"coverage-access-fold\"] > div",
+      "id": "coverage-access-fold",
       "title": "Details \u2014 what a conversation may change: held, only asked, a seat's, and none"
     },
     {
@@ -336,13 +336,13 @@
       "title": "Session \u2014 background work and deliverables"
     },
     {
-      "id": "coverage-browser-stretch",
       "selector": "[data-frame-id=\"coverage-browser-stretch\"] > div",
+      "id": "coverage-browser-stretch",
       "title": "Browser \u2014 a finished stretch of calls as one card"
     },
     {
-      "id": "coverage-browser-handoff",
       "selector": "[data-frame-id=\"coverage-browser-handoff\"] > div",
+      "id": "coverage-browser-handoff",
       "title": "Browser \u2014 the agent handed the browser to the person"
     },
     {
