@@ -9,6 +9,10 @@ interface ThreadState {
   readonly rounds: Record<string, string[]>
   /** `repository#number` → the threads the desk has answered. */
   readonly answered: Record<string, string[]>
+  /** `repository#number` → when the desk last noted a settle there. */
+  readonly touched?: Record<string, number>
+  /** `repository#number` → when a read first saw that pull request closed or merged. */
+  readonly closed?: Record<string, number>
   /**
    * Set when an earlier record could not be read and was moved aside: what
    * it held is unknown, so agents settle nothing on the pull requests it
@@ -22,7 +26,40 @@ interface ThreadState {
 /** How long a set-aside record holds agents back at most. */
 export const UNREADABLE_HOLD_MS = 24 * 60 * 60_000
 
+/** How long a closed or merged pull request's entries are kept after a read first saw it closed. */
+export const CLOSED_GRACE_MS = 7 * 24 * 60 * 60_000
+/** How long a pull request's entries are kept with no settle and no read that saw it closed. */
+export const IDLE_RETENTION_MS = 90 * 24 * 60 * 60_000
+
 const empty = (): ThreadState => ({ version: 1, rounds: {}, answered: {} })
+
+const isTimes = (input: unknown): input is Record<string, number> | undefined =>
+  input === undefined || (!!input && typeof input === 'object' && !Array.isArray(input) && Object.values(input).every(at => Number.isSafeInteger(at)))
+
+/** The pull request a rounds key (`repository#number#reviewer`) belongs to. */
+const pullOfRounds = (key: string): string => key.slice(0, key.lastIndexOf('#'))
+
+/**
+ * Drops every entry of a pull request that was seen closed or merged more
+ * than `CLOSED_GRACE_MS` ago, or that has had no settle for
+ * `IDLE_RETENTION_MS`. A pull request a record from before these times were
+ * kept names is treated as touched now, so an upgrade never drops anything
+ * at once. Returns whether anything changed.
+ */
+const prune = (state: { rounds: Record<string, string[]>; answered: Record<string, string[]>; touched?: Record<string, number>; closed?: Record<string, number> }, now: number): boolean => {
+  const touched = state.touched ??= {}, closed = state.closed ??= {}
+  let changed = false
+  const pulls = new Set([...Object.keys(state.answered), ...Object.keys(state.rounds).map(pullOfRounds), ...Object.keys(touched), ...Object.keys(closed)])
+  const drop = new Set<string>()
+  for (const pull of pulls) {
+    if (touched[pull] === undefined) { touched[pull] = now; changed = true }
+    if ((closed[pull] !== undefined && now - closed[pull] >= CLOSED_GRACE_MS) || now - touched[pull] >= IDLE_RETENTION_MS) drop.add(pull)
+  }
+  if (!drop.size) return changed
+  for (const pull of drop) { delete state.answered[pull]; delete touched[pull]; delete closed[pull] }
+  for (const key of Object.keys(state.rounds)) if (drop.has(pullOfRounds(key))) delete state.rounds[key]
+  return true
+}
 
 const isLists = (input: unknown): input is Record<string, string[]> =>
   !!input && typeof input === 'object' && !Array.isArray(input)
@@ -78,8 +115,10 @@ export class ReviewThreadLedger {
     }
     let value: Partial<ThreadState> | null = null
     try { value = JSON.parse(text) as Partial<ThreadState> | null } catch { value = null }
-    if (value && typeof value === 'object' && value.version === 1 && isLists(value.rounds) && isLists(value.answered) && isUnreadable(value.unreadable)) {
-      return { version: 1, rounds: value.rounds, answered: value.answered, ...(value.unreadable ? { unreadable: value.unreadable } : {}) }
+    if (value && typeof value === 'object' && value.version === 1 && isLists(value.rounds) && isLists(value.answered) && isUnreadable(value.unreadable)
+      && isTimes(value.touched) && isTimes(value.closed)) {
+      return { version: 1, rounds: value.rounds, answered: value.answered, ...(value.touched ? { touched: value.touched } : {}),
+        ...(value.closed ? { closed: value.closed } : {}), ...(value.unreadable ? { unreadable: value.unreadable } : {}) }
     }
     const at = Date.now(), file = `review-threads.json.corrupt-${at}`
     await rename(this.#path, join(this.stateDirectory, file))
@@ -144,12 +183,31 @@ export class ReviewThreadLedger {
   }
 
   /**
+   * A read saw this pull request's state. Closed or merged starts its grace
+   * period (once); open again (reopened) cancels it. Entries past their
+   * grace or idle too long are dropped on the way, so the file stays small.
+   */
+  observe(repository: string, number: number, state: 'open' | 'closed' | 'merged' | null, now = Date.now()): Promise<void> {
+    return this.#serial(async () => {
+      const current = await this.#read()
+      const pull = ReviewThreadLedger.pullRequestKey(repository, number)
+      // A reopen is applied before pruning, so this read's own observation keeps an open pull request's record.
+      let changed = false
+      if (state === 'open' && current.closed?.[pull] !== undefined) { delete current.closed[pull]; changed = true }
+      changed = prune(current, now) || changed
+      const named = current.answered[pull] !== undefined || current.touched![pull] !== undefined
+      if (named && (state === 'closed' || state === 'merged') && current.closed![pull] === undefined) { current.closed![pull] = now; changed = true }
+      if (changed) await this.#write(current)
+    })
+  }
+
+  /**
    * Notes a settle before it is attempted, and returns how to take the note
    * back when the attempt never reached the forge. A note whose attempt may
    * have reached the forge stays: counting a round twice, or refusing a
    * second answer, is the safe side of not knowing.
    */
-  note(entry: { readonly repository: string; readonly number: number; readonly reviewer?: string | null; readonly round?: string | null; readonly answered?: string | null }): Promise<() => Promise<void>> {
+  note(entry: { readonly repository: string; readonly number: number; readonly reviewer?: string | null; readonly round?: string | null; readonly answered?: string | null }, now = Date.now()): Promise<() => Promise<void>> {
     return this.#serial(async () => {
       const state = await this.#read()
       const reviewer = entry.reviewer && entry.round ? ReviewThreadLedger.reviewerKey(entry.repository, entry.number, entry.reviewer) : null
@@ -158,7 +216,9 @@ export class ReviewThreadLedger {
       const addedAnswer = !!entry.answered && !(state.answered[pull] ?? []).includes(entry.answered)
       if (addedRound) state.rounds[reviewer!] = [...(state.rounds[reviewer!] ?? []), entry.round!]
       if (addedAnswer) state.answered[pull] = [...(state.answered[pull] ?? []), entry.answered!]
-      if (addedRound || addedAnswer) await this.#write(state)
+      const pruned = prune(state, now)
+      if (addedRound || addedAnswer) { state.touched![pull] = now; delete state.closed![pull] }
+      if (addedRound || addedAnswer || pruned) await this.#write(state)
       return () => this.#serial(async () => {
         const current = await this.#read()
         if (addedRound) current.rounds[reviewer!] = (current.rounds[reviewer!] ?? []).filter(round => round !== entry.round)

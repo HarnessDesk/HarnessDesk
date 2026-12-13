@@ -197,7 +197,7 @@ import { LeadBudgets } from './lead/budgets.js'
 import { leadStopReachesRun, personStopOwnedRuns } from './lead/stop.js'
 import { LeadService, type LeadServiceOptions } from './lead/service.js'
 import { leadContractDigest, readLeadEvidence, LeadAssembly, LEAD_PRICES, readRememberedLeadProject, leadProjectOf, leadPreviewUnfit, leadSeatable } from './lead/assembly.js'
-import { isManagedChatFolder } from './chats.js'
+import { isManagedChatFolder, pruneChatFolders } from './chats.js'
 import { cleanupLeadClientDoors, createLeadClientAuthority, openLeadClientDoor } from './lead/client-authority.js'
 import { LEAD_MESSAGES_DEFAULTS, LEAD_REVIEWED_RESULT, evaluateLeadAcceptance, leadPlanRuns, leadWorkerCompletions, leadResultSummary, leadBudgetProjection, canBeginLeadGoal, leadRequestFenced, leadWorkCards, leadClockLine, leadReviewedResultSource, leadReviewedResultSourceFor, leadRepairDetail, leadHandbackTerminal, leadRepairResultReady, type LeadJournal, type MessagesTransport, type LeadContextRecordInput } from '@harnessdesk/lead'
 import { initialLeadMemoryCore, leadMemoryStatus, leadRulesHeld, leadSettingsStatus } from '@harnessdesk/lead'
@@ -3507,6 +3507,11 @@ export class Host {
       this.#logger.warn('Lead listener cleanup is unavailable; ordinary desk startup continues')
     })
     await this.#state.load()
+    if (this.#disposed) return
+    // Chat folders removed from disk leave the record that every window reads and scans (#1752).
+    await pruneChatFolders(this.#state).then(count => {
+      if (count > 0) this.#logger.info('removed chat folders dropped from the chats record', { count })
+    }, (error: unknown) => this.#logger.warn('the chats record was not pruned', { error: String(error) }))
     if (this.#disposed) return
     // Capture before a window can replace listPrefs. Migrate rows already on
     // disk now, so subsequent pin edits cannot be undone by the second pass.
