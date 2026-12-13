@@ -773,8 +773,23 @@ const TeamForm = ({ root, flow, template, preview, roster, vars, primary, disabl
   const alternativeFor = (seat: FlowPreviewSeat | undefined) => {
     if (!seat || seatTaken(seat.plan)) return undefined
     const refusal = seat.plan.candidates.find(one => one.reason !== null)?.reason
-    return refusal?.kind === 'unheld' && refusal.required
-      ? snapshot.runtimes.find(one => one.ceilings?.[refusal.level] && !seat.plan.candidates.some(candidate => candidate.seat.runtime === one.id)) : undefined
+    if (refusal?.kind !== 'unheld' || !refusal.required) return undefined
+    // A step that must be independent of another cannot be offered the agent
+    // already on that step, nor one known to share its provider: the start
+    // refuses it at once ("uses the same provider as the writer"), so the
+    // button offered a fix and then turned it down (tester round 8).
+    const role = flow.roles.find(one => one.id === seat.role)
+    const others = role?.kind === 'agent' ? role.independentOf : []
+    const theirRuntimes = new Set(preview.seats.filter(one => others.includes(one.role)).flatMap(one => {
+      const other = flow.roles.find(candidate => candidate.id === one.role)
+      const runtime = (other?.kind === 'agent' ? other.seats[one.index] ?? other.seats[0] : undefined)?.runtime ?? seatTaken(one.plan)?.seat.runtime
+      return runtime ? [runtime] : []
+    }))
+    const theirProviders = new Set(snapshot.runtimes.filter(one => theirRuntimes.has(one.id)).flatMap(one => one.provider ? [one.provider] : []))
+    return snapshot.runtimes.find(one => one.ceilings?.[refusal.level]
+      && !seat.plan.candidates.some(candidate => candidate.seat.runtime === one.id)
+      && !theirRuntimes.has(one.id)
+      && !(one.provider && theirProviders.has(one.provider)))
   }
   const chooseSeat = (seat: FlowPreviewSeat, next: FlowSeat): void => {
     const role = flow.roles.find(one => one.id === seat.role)

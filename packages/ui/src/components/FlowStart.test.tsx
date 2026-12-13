@@ -1237,6 +1237,36 @@ it.each(['judge', 'reviewer'].flatMap(roleId => [{ repeated: false, disabled: fa
 })
 
 
+it('never offers a reviewer the agent or provider of the work it must be independent of', async () => {
+  const flow = TEAM_START_POLICIES['fix-and-review']
+  const reviewer = flow.roles.find(role => role.id === 'reviewer')
+  expect(reviewer?.kind === 'agent' && reviewer.independentOf.length > 0).toBe(true)
+  const writerRole = reviewer?.kind === 'agent' ? reviewer.independentOf[0]! : 'writer'
+  const writer = { ...seat(writerRole, false), plan: { ...seat(writerRole, false).plan, candidates: [candidate({
+    seat: { runtime: 'writer-agent' }, label: 'Writer agent', runtimeName: 'Writer agent', state: 'taken', reason: null, fix: null,
+  })] } } as FlowPreviewSeat
+  const refused = { ...seat('reviewer', true), plan: { ...seat('reviewer', true).plan, winner: null, ceiling: null, candidates: [candidate({
+    seat: { runtime: 'unheld' }, runtimeName: 'Runtime Alpha', reason: { kind: 'unheld', level: 'read', detail: null, required: true }, fix: { kind: 'seats' },
+  })] } } as FlowPreviewSeat
+  const held = { read: { settings: [], how: 'Native guard' } }
+  const withRuntimes = async (runtimes: readonly unknown[]) => {
+    await renderTeam(flow, [writer, refused], runtimes as never)
+    return [...container.querySelectorAll('button')].map(button => button.textContent).filter(text => text?.startsWith('Use '))
+  }
+  // The writer's own agent holds read-only access, and is listed first: it is still not offered.
+  expect(await withRuntimes([
+    { id: 'unheld', presentation: { name: 'Runtime Alpha' } },
+    { id: 'writer-agent', presentation: { name: 'Writer agent' }, provider: 'company-a', ceilings: held },
+    { id: 'sibling', presentation: { name: 'Sibling agent' }, provider: 'company-a', ceilings: held },
+  ])).toEqual([])
+  // An agent from another company is.
+  expect(await withRuntimes([
+    { id: 'unheld', presentation: { name: 'Runtime Alpha' } },
+    { id: 'writer-agent', presentation: { name: 'Writer agent' }, provider: 'company-a', ceilings: held },
+    { id: 'other', presentation: { name: 'Other agent' }, provider: 'company-b', ceilings: held },
+  ])).toEqual(['Use Other agent'])
+})
+
 it('explains an edit refusal next to Writes and offers a compatible runtime', async () => {
   const refused = seat('writer', false)
   const plan = { ...refused.plan, winner: null, ceiling: null, candidates: [candidate({ seat: { runtime: 'alpha' }, runtimeName: 'Runtime Alpha', state: 'passed', reason: { kind: 'unheld', level: 'edit', detail: null, required: true }, fix: { kind: 'seats' } })] }
