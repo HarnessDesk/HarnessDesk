@@ -70,7 +70,7 @@ const rig = async (t: TestContext, options: {
     describe: id => runtimes[id] ?? null,
     runtimes: () => available,
     rank: () => ({ tier: 1, resetsAt: null }),
-    meter: async () => ({ reached: options.reached ?? true, blocked: options.reached ?? true, resetsAt: options.resetsAt === undefined ? null : options.resetsAt }),
+    meter: async () => ({ reached: options.reached ?? true, blocked: options.reached ?? true, resetsAt: options.resetsAt === undefined ? null : options.resetsAt, known: true }),
     models: async (): Promise<readonly ModelInfo[]> => [],
     modelOf: () => undefined,
     titleOf: () => 'Fix the build',
@@ -140,6 +140,40 @@ test('a second ended event for the same turn opens no second incident', async t 
   assert.equal((await disk(r.file)).records.length, 1)
   assert.equal(r.service.list().length, 1)
   assert.equal(r.published.filter(entry => entry.incident?.state === 'asked').length, 1)
+})
+
+test('a changed account with room clears the card; one still spent, or unread, keeps it (#2377)', async t => {
+  const options = { choice: 'ask' as const, reached: true }
+  const r = await rig(t, options)
+  await r.service.ended('codex', 's1', LIMIT)
+  assert.equal(r.service.list()[0]?.state, 'asked')
+  // The account now signed in is spent too: the card still applies.
+  await r.service.accountChanged('codex')
+  assert.equal(r.service.list()[0]?.state, 'asked')
+  // Another runtime's change says nothing about this one.
+  options.reached = false
+  await r.service.accountChanged('claude')
+  assert.equal(r.service.list()[0]?.state, 'asked')
+  await r.service.accountChanged('codex')
+  assert.equal(r.service.list().length, 0)
+  assert.equal(r.published.at(-1)?.incident, null, 'the card is taken down')
+  assert.equal(r.calls.length, 0, 'and nothing is sent for the person')
+})
+
+test('a changed account the meter cannot read leaves the card (#2377)', async t => {
+  const r = await rig(t, { choice: 'ask' })
+  await r.service.ended('codex', 's1', LIMIT)
+  await r.service.idle()
+  const quiet = r.reopen({ meter: async () => null })
+  await quiet.loaded()
+  await quiet.accountChanged('codex')
+  assert.equal(quiet.list()[0]?.state, 'asked')
+  await quiet.idle()
+  // A report with no figures (no lanes, no balance) is neither reached nor blocked, and still not room.
+  const empty = r.reopen({ meter: async () => ({ reached: false, blocked: false, resetsAt: null, known: false }) })
+  await empty.loaded()
+  await empty.accountChanged('codex')
+  assert.equal(empty.list()[0]?.state, 'asked')
 })
 
 test('waiting for the reset fires just after it, never before', async t => {
@@ -276,6 +310,21 @@ test('a throttle backs off on the same account twice, silently, before it become
   await r.service.ended('codex', 's1', { ...throttled, id: 't3' })
   assert.equal(r.service.list()[0]?.state, 'asked')
   assert.equal(r.service.list()[0]?.cause, 'rateLimit')
+})
+
+test('a throttle that becomes a limit keeps the last refusal’s stated reset (#2546)', async t => {
+  const r = await rig(t, { choice: 'ask', reached: false })
+  const resetsAt = r.clock + 2 * HOUR
+  const throttled = { id: 't1', status: 'failed', error: { message: 'Slow down.', code: 'rateLimit' } }
+  await r.service.ended('codex', 's1', throttled)
+  await r.tick(r.clock + BACKOFF_MS[0])
+  await r.service.ended('codex', 's1', { ...throttled, id: 't2' })
+  await r.tick(r.clock + BACKOFF_MS[1])
+  await r.service.ended('codex', 's1', { ...throttled, id: 't3', error: { ...throttled.error, resetsAt } })
+  const incident = r.service.list()[0]
+  assert.equal(incident?.state, 'asked')
+  assert.equal(incident?.resetsAt, resetsAt)
+  assert.equal(incident?.choices.wait, true, 'Wait until reset has a time to wait for')
 })
 
 test('a handoff creates the new conversation, links both ways and follows its first turn', async t => {

@@ -150,6 +150,14 @@ export interface LibraryCopy {
    * for other installs, MCP entries and copies the manifest does not know.
    */
   readonly origin?: LibrarySkillOrigin
+  /**
+   * A project MCP file the last commit does not have as it is: `untracked`
+   * (new, or ignored) or `changed` (edited or staged since). A conversation
+   * that runs in its own worktree is cut from the last commit, so it does
+   * not see this copy. Absent when the file is committed as it is, outside a
+   * repository, or when Git could not say.
+   */
+  readonly uncommitted?: 'untracked' | 'changed'
 }
 
 /** Whether one entry reaches one runtime, and on what evidence. */

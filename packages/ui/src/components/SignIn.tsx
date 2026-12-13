@@ -9,7 +9,7 @@ import type {
   RuntimeInfo,
 } from '@harnessdesk/protocol'
 
-import { credentialHome, shownAccountLabel } from '../lib/accounts'
+import { accountPlan, credentialHome, shownAccountLabel } from '../lib/accounts'
 import {
   registryAddLabel,
   registryMatches,
@@ -151,7 +151,7 @@ const rowFor = (info: RuntimeInfo, snapshot: AppSnapshot, now: number): Row => {
     accounts: info.capabilities.account,
     usage: snapshot.usage.filter((report) => report.runtime === info.id),
     completedTurn,
-    statedLimitUntil: statedLimitUntil(snapshot.sessions, info.id, snapshot.usage, now),
+    statedLimitUntil: statedLimitUntil(snapshot.sessions, info.id, snapshot.usage, now, accountsOnRuntime(status, snapshot.usage, info.id)),
   })
   if (state === 'broken') {
     return { info, status: 'out', state, detail: 'Did not start', methods, pending }
@@ -539,7 +539,7 @@ const METHOD_ICON: Record<AuthMethod['flow'], typeof KeyIcon> = {
  */
 const connectedHint = (account: Account, hide: boolean): string | undefined => {
   const extra = !hide && account.email && account.email !== account.label ? account.email : null
-  return [account.planType, extra].filter(Boolean).join(' · ') || undefined
+  return [accountPlan(account), extra].filter(Boolean).join(' · ') || undefined
 }
 
 /**

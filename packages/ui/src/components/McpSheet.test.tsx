@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { runtimeId, type LibraryEntry } from '@harnessdesk/protocol'
 import { AppStore } from '../state/store'
 import { StoreProvider } from '../state/context'
-import { McpSheet } from './McpSheet'
+import { McpSheet, UNCOMMITTED_SENTENCE } from './McpSheet'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 let root: Root | undefined, box: HTMLDivElement | undefined
@@ -53,4 +53,20 @@ it('bounds an opaque MCP identifier while retaining its full text, definition an
   expect(description.hasAttribute('data-scroll')).toBe(true)
   expect(sheet.querySelector('[data-slot="modal-dialog-body"]')?.textContent).toContain('Workspace tools.')
   expect([...sheet.querySelectorAll('button')].some(button => button.textContent === 'Add to Runtime 2')).toBe(true)
+})
+
+it('says when a project server is in a file the last commit does not have, and that open conversations need a new one (#2414)', async () => {
+  await mount(false, { copies: [
+    { path: '/home/jane/shop/.mcp.json', scope: 'project', readBy: [one], hollow: false, digest: 'same', readOnly: false, uncommitted: 'untracked' },
+  ] })
+  const sheet = document.querySelector('[data-slot="mcp-sheet"]')!
+  expect(sheet.textContent).toContain(UNCOMMITTED_SENTENCE.untracked)
+  expect(sheet.textContent).toContain('one already open needs a new conversation')
+})
+
+it('says nothing about commits for a file the last commit has', async () => {
+  await mount()
+  const text = document.querySelector('[data-slot="mcp-sheet"]')!.textContent
+  expect(text).not.toContain(UNCOMMITTED_SENTENCE.untracked)
+  expect(text).not.toContain(UNCOMMITTED_SENTENCE.changed)
 })

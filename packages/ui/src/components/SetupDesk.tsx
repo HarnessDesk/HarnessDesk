@@ -65,7 +65,7 @@ export const SetupDesk = ({
             accounts: info.capabilities.account,
             usage: snapshot.usage.filter((report) => report.runtime === info.id),
             completedTurn: hasCompletedTurn(snapshot.sessions, info.id, accountsOnRuntime(account, snapshot.usage, info.id)),
-            statedLimitUntil: statedLimitUntil(snapshot.sessions, info.id, snapshot.usage, now),
+            statedLimitUntil: statedLimitUntil(snapshot.sessions, info.id, snapshot.usage, now, accountsOnRuntime(account, snapshot.usage, info.id)),
           })
           const sentence =
             state === 'broken' && health?.state === 'unavailable'
