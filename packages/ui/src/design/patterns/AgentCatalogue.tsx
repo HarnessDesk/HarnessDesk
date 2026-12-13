@@ -8,7 +8,9 @@ import styles from './AgentCatalogue.module.css'
 
 /** A responsive catalogue of reusable roles; the host remains the authority for their seats. */
 export const AgentCatalogue = ({ children }: { readonly children: ReactNode }) =>
-  <Rows data-slot="agent-catalogue">{children}</Rows>
+  /* `Rows` names itself `data-slot="rows"`; the page contract reads that slot to hold a
+     card's row titles to one edge, so the catalogue keeps its own name in an attribute. */
+  <Rows data-agent-catalogue="">{children}</Rows>
 
 export interface AgentCatalogueCardProps {
   readonly name: string

@@ -229,6 +229,11 @@ export const launchDesk = async ({ app, home, port = 0, userDataDir, logPath, ex
         ...env,
         HARNESSDESK_HOME: home,
         HARNESSDESK_LOG_LEVEL: env.HARNESSDESK_LOG_LEVEL ?? 'error',
+        // A scripted desk has nobody to answer "quit over running work?". Electron answers
+        // SIGTERM with its own app.quit(), which reaches before-quit without the shell's
+        // signal listener ever running, so closeDesk's TERM would otherwise sit behind the
+        // question until SIGKILL whenever a scene left a Team or turn running.
+        HARNESSDESK_QUIT_WITHOUT_ASKING: env.HARNESSDESK_QUIT_WITHOUT_ASKING ?? '1',
       },
       // The npm Electron launcher is a Node wrapper. Own its descendants too:
       // killing just that wrapper can leave Electron holding our output pipes.

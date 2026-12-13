@@ -41,11 +41,13 @@ for (const theme of ['light', 'dark'] as const) {
     await judge.click()
     await page.getByRole('menuitemradio', { name: 'Runtime 3', exact: true }).click()
     await expect(configure).toContainText('Runtime 3')
-    // Enabling Judge moves its control into the graph and closes the old
+    // Enabling Judge moves its control into Who does what and closes the old
     // popover. Escape here would dismiss the New Team form itself.
     await expect(judge).toHaveCount(0)
     await expect(dialog).toBeVisible()
-    const judgeSeat = dialog.locator('[data-slot="team-role-seat"]').filter({ has: page.getByRole('button', { name: 'Configure Judge', exact: true }) })
+    // The drawing's card marks the refusal; the step's row above it says it and offers the recovery.
+    const judgeSeat = dialog.locator('[data-slot="team-role-seat"]').filter({ hasText: 'Judge' })
+    const judgeRow = dialog.getByRole('group', { name: 'Who does what', exact: true }).locator('[data-slot="row"]').filter({ has: configure })
     const refusal = 'Runtime 3 can be asked to stay read-only here but cannot be held to it. Choose another runtime, or start from /race.'
     const issue = judgeSeat.getByRole('img', { name: refusal, exact: true })
     await expect(judgeSeat.locator('[data-slot="issue-mark"]')).toHaveCount(1)
@@ -53,7 +55,8 @@ for (const theme of ['light', 'dark'] as const) {
     await issue.hover()
     await expect(issue).toHaveAttribute('title', refusal)
     await expect(judgeSeat).not.toContainText(refusal)
-    const recovery = judgeSeat.getByRole('button', { name: 'Use Runtime 1', exact: true })
+    await expect(judgeRow).toContainText(refusal)
+    const recovery = judgeRow.getByRole('button', { name: 'Use Runtime 1', exact: true })
     await expect(recovery).toHaveCount(1)
     await expect(recovery).toBeVisible()
     await expect(recovery).toBeEnabled()

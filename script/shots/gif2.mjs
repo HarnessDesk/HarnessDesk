@@ -619,7 +619,7 @@ try {
     if (!(await click('Details', dryRun))) throw new Error('no Details control in New Team')
     if (!(await click('Dry run', dryRun))) throw new Error('no enabled Dry run button in New Team')
     await waitForSnapshot(
-      () => cdp.eval(`document.querySelector(${q(`${dryRun} section[aria-label="Dry run"] section[aria-label="Seats this would open"]`)}) !== null`),
+      () => cdp.eval(`document.querySelector(${q(`${dryRun} section[aria-label="Dry run"] section[aria-label="Agents this would start"]`)}) !== null`),
       Boolean,
     )
     await waitForSnapshot(

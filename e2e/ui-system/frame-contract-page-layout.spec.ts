@@ -74,7 +74,7 @@ for (const destination of layoutDestinations) {
     if (destination.id === 'settings-runtimes-add') {
       await page.getByRole('button', { name: 'Add a runtime', exact: true }).click()
       await page.getByRole('button', { name: 'Browse more…', exact: true }).click()
-      await expect(page.getByRole('searchbox', { name: 'Search the ACP registry' })).toBeVisible()
+      await expect(page.getByRole('searchbox', { name: 'Search runtimes' })).toBeVisible()
     }
     const issues = await page.evaluate(minimum => {
       const failures: string[] = []
@@ -140,7 +140,7 @@ test('shared heading and page or panel stacks: registry search gap', async ({ pa
   const stackGap = await resolvedPx(page, '--hd-card-gap')
   await page.getByRole('button', { name: 'Add a runtime', exact: true }).click()
   await page.getByRole('button', { name: 'Browse more…', exact: true }).click()
-  const search = page.locator('[data-slot="search"]').filter({ has: page.getByRole('searchbox', { name: 'Search the ACP registry' }) })
+  const search = page.locator('[data-slot="search"]').filter({ has: page.getByRole('searchbox', { name: 'Search runtimes' }) })
   await expect(search).toBeVisible()
   const searchBottom = (await search.boundingBox())!.y + (await search.boundingBox())!.height
   const firstRegistryRows = page.locator('[data-page-destination="settings"]:visible [data-slot="rows"]:visible').filter({ has: page.getByText('Runtime 01', { exact: true }) })

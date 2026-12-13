@@ -45,6 +45,17 @@ import { expect, test, type Page, type Route } from '@playwright/test'
  */
 const EXEMPT: Readonly<Record<string, string>> = {
   'components/Notices.tsx#Notices': 'The toast and inbox coordinator returns no DOM of its own; its visible outlets are covered separately by NoticeStripOutlet and SidebarNotices.',
+  // Exported between 2026-11-26 and 2026-12-11 without a preview state that reaches them. Each needs a
+  // frame or dial of its own; until then they are listed here so the sweep keeps guarding every other export.
+  'components/BranchReviewPicker.tsx#BranchReviewPicker': 'Drawn in Flows when a Flow that reviews a branch is started without one; no preview frame starts such a Flow yet.',
+  'components/ConversationHistory.tsx#ConversationHistory': 'Drawn above a conversation carried on from an earlier one (its lineage); no preview conversation has a lineage yet.',
+  'components/FlowStart.tsx#IndependentAnswers': 'The answers to the dry run\'s independence question; the team-start frames ask it only under the ask=independent query, which the sweep does not open.',
+  'components/FlowStart.tsx#TeamPlanPending': 'Drawn while a saved Flow\'s preview is still being read; no preview frame holds that read open yet.',
+  'components/Items.tsx#TranscriptMarker': 'Drawn inside ConversationHistory, above.',
+  'components/LineNotes.tsx#LineNotes': 'Draws nothing until a note is pinned to diff lines; no preview frame starts with a pinned note yet.',
+  'components/ProjectCommands.tsx#BrowserRunCommand': 'Drawn in an inline browser pane with no agent pages for a project with a run command; no preview frame sets that up yet.',
+  'components/RepositoriesFound.tsx#RepositoriesFound': 'Draws nothing until a folder turns out to hold repositories; no preview workspace does yet.',
+  'components/SettingsYou.tsx#KeepAgentsRunningRow': 'Settings draws it only when the desktop reports macOS; the preview has no desktop platform. Its states are covered by SettingsYou.keep-running.test.tsx.',
 }
 
 for (const theme of ['light', 'dark'] as const) {

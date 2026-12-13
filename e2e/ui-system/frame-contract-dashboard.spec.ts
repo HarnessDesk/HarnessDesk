@@ -76,7 +76,8 @@ test('FIX3 Dashboard figures share one treatment and value baseline', async ({ p
   const facts = page.locator('[aria-label="What it cost, in brief"] [data-slot="stat"]')
   await expect(facts).toHaveCount(4)
   const geometry = await facts.evaluateAll(nodes => nodes.map(node => {
-    const value = [...node.querySelectorAll<HTMLElement>('*')].find(child => child.className.toString().includes('text-xl'))!
+    // The value follows its label; the size comes from the stat token, not a fixed utility class.
+    const value = node.querySelector<HTMLElement>('[data-slot="stat-label"] + div')!
     return { treatment: (node as HTMLElement).dataset['variant'], top: value.getBoundingClientRect().top }
   }))
   expect(new Set(geometry.map(item => item.treatment)).size, 'all four overview figures use one stat treatment').toBe(1)

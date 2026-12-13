@@ -37,6 +37,12 @@ export const reviewPageStore = (scene: ReviewScene): AppStore => {
       const status: GitStatus = { root, branch: 'main', ahead: 0, behind: 0, files, concluding: null }
       return status
     }
+    // The demo folder is a project of two repositories, whose Changes keeps a group for each even when both are
+    // clean. The empty scene is one repository with nothing changed, so it shows the empty state on its own.
+    if (method === 'workspace/repositories/read' && scene === 'empty') {
+      const root = (params as { root: string }).root
+      return { anchor: root, kind: 'repository', members: [], found: [], decided: true }
+    }
     if (method === 'git/diff') {
       const staged = (params as { staged?: boolean }).staged === true
       return { diff: scene === 'empty' || scene === 'not-repository' ? '' : staged ? STAGED_DIFF : scene === 'large' ? LARGE_DIFF : scene === 'folded' ? FOLDED_DIFF : scene === 'long' ? LONG_DIFF : TREE_DIFF }

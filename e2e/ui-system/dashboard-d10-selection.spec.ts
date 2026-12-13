@@ -15,7 +15,8 @@ for (const theme of ['light', 'dark'] as const) test(`Dashboard measure stays vi
   const overview = page.locator('[aria-label="What it cost, in brief"]')
   const measures = overview.getByRole('button', { pressed: false })
   const selected = overview.getByRole('button', { pressed: true })
-  await expect(selected).toContainText('Usage cost')
+  // Overview opens on Tokens (effdf469a); each measure is then chosen in turn.
+  await expect(selected).toContainText('Tokens')
   await page.mouse.move(0, 0)
   await page.screenshot({ path: `/tmp/dashboard-d10/selection-${process.env.D10_SELECTION_FRAME ?? 'after'}-${theme}.png` })
 

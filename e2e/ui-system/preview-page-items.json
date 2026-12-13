@@ -101,6 +101,16 @@
       "title": "Settings \u203a Phone \u2014 a device was refused"
     },
     {
+      "selector": "[data-frame-id=\"settings-phone-apps-off\"] > div",
+      "id": "settings-phone-apps-off",
+      "title": "Settings \u203a Phone \u2014 this computer's apps, off"
+    },
+    {
+      "selector": "[data-frame-id=\"settings-phone-apps-on\"] > div",
+      "id": "settings-phone-apps-on",
+      "title": "Settings \u203a Phone \u2014 this computer's apps, on"
+    },
+    {
       "selector": "[data-frame-id=\"settings-archive\"] > div",
       "id": "settings-archive",
       "title": "Settings \u203a Archive"
@@ -301,6 +311,11 @@
       "title": "Composer \u2014 permission, mode and more controls"
     },
     {
+      "id": "coverage-access-fold",
+      "selector": "[data-frame-id=\"coverage-access-fold\"] > div",
+      "title": "Details \u2014 what a conversation may change: held, only asked, a seat's, and none"
+    },
+    {
       "selector": "[data-frame-id=\"coverage-goal-flow\"] > div",
       "id": "coverage-goal-flow",
       "title": "Goal \u2014 choose a flow"
@@ -319,6 +334,16 @@
       "selector": "[data-frame-id=\"coverage-session-background\"] > div",
       "id": "coverage-session-background",
       "title": "Session \u2014 background work and deliverables"
+    },
+    {
+      "id": "coverage-browser-stretch",
+      "selector": "[data-frame-id=\"coverage-browser-stretch\"] > div",
+      "title": "Browser \u2014 a finished stretch of calls as one card"
+    },
+    {
+      "id": "coverage-browser-handoff",
+      "selector": "[data-frame-id=\"coverage-browser-handoff\"] > div",
+      "title": "Browser \u2014 the agent handed the browser to the person"
     },
     {
       "selector": "[data-frame-id=\"coverage-session-held\"] > div",
