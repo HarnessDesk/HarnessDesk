@@ -224,6 +224,16 @@ test('a home is said to be moved only when the row sets its variable', async (t)
   assert.equal((await service.describe(empty!))?.home?.movedTo, undefined, 'an empty value moves nothing')
 })
 
+test('a variable that names the home\'s parent is shown as the home inside it', async (t) => {
+  const store = await tempStore(t, [
+    { id: 'opencode', name: 'OpenCode', command: '/opt/homebrew/bin/opencode', args: ['acp'], env: { XDG_DATA_HOME: '/work/data' } },
+  ])
+  const service = new InstallService({ stateDir: STATE, store, now: () => 1000, locate: machine({ '/opt/homebrew/bin/opencode': 'opencode 2.0.32' }) })
+  const home = (await service.describe(store.configs()[0]!))?.home
+  assert.equal(home?.env, 'XDG_DATA_HOME')
+  assert.equal(home?.movedTo, '/work/data/opencode')
+})
+
 test('a registered runtime describes sign-in at the current release home after it changes or is removed', async (t) => {
   const id = 'codebuddy-code'
   const store = await tempStore(t, [{ id, name: 'Fixture', command: 'npx', args: ['-y', 'fixture'],

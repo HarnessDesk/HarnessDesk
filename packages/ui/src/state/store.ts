@@ -5134,6 +5134,12 @@ export class AppStore {
       })
       if (!cwd && !this.#chatRootsVersion) this.#patch({ chatsFolderRoots: [...new Set([...this.#snapshot.chatsFolderRoots, session.cwd])] })
       this.#setSession(session)
+      // An agent picked for this draft alone has its chat now: whatever opens
+      // the next empty pane, it starts on the default again (#2421).
+      const fallback = this.#snapshot.defaultRuntime
+      if (fallback && runtime === this.#snapshot.activeRuntime && fallback !== runtime && this.#snapshot.runtimes.some((entry) => entry.id === fallback)) {
+        void this.selectRuntime(fallback, { thisChat: true })
+      }
       const key = sessionKey(runtime, session.id)
       // A fresh draft shown in the pane since the send means the person
       // moved on — read again after every wait below, because the window's

@@ -1,7 +1,7 @@
 import { extendedArgs } from './args.js'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, isAbsolute, join, sep, win32 } from 'node:path'
+import { basename, isAbsolute, join, posix, sep, win32 } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 
 import type {
@@ -268,7 +268,9 @@ export class InstallService {
       ...(managed ? launchBaseEnv : config.env), ...managed?.env,
       ...(chosen && known && !known.acp.bridge ? known.acp.env : undefined),
     }
-    const movedTo = known?.home.env ? rowEnv?.[known.home.env] || undefined : undefined
+    // The home the variable moves it to: the variable's own folder, or the agent's folder inside it.
+    const movedBase = known?.home.env ? rowEnv?.[known.home.env] || undefined : undefined
+    const movedTo = movedBase && known?.home.envSubpath ? posix.join(movedBase, known.home.envSubpath) : movedBase
     const info: InstallInfo = {
       copies,
       chosen,

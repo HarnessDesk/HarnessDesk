@@ -21,7 +21,9 @@ const connected = async (preferences: Record<string, unknown>, usage: readonly U
   const store = new AppStore('ws://localhost:0/')
   vi.spyOn(store.transport, 'connect').mockImplementation(() => {})
   vi.spyOn(store.transport, 'status', 'get').mockReturnValue('open')
-  const request = vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName) => {
+  const request = vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName, params?: { runtime?: string }) => {
+    if (method === 'runtime/sessionDefaults' || method === 'runtime/options') return []
+    if (method === 'session/create') return { runtime: params?.runtime, id: 'made', cwd: '/fixture', status: { type: 'idle' }, turns: [], createdAt: 0, updatedAt: 0 }
     if (method === 'host/hello') return { runtimes: [agent('alpha', 'Alpha'), agent('beta', 'Beta')], home: '/fixture', stateDir: '/fixture' }
     if (method === 'app/state/get') return preferences
     if (method === 'usage/reports') return usage
@@ -95,5 +97,13 @@ it('the first-launch pick never replaces an agent picked for one draft', async (
   await store.loadUsage()
   await new Promise(resolve => setTimeout(resolve, 0))
   expect(store.getSnapshot().activeRuntime).toBe('beta')
+  expect(store.getSnapshot().defaultRuntime).toBe('alpha')
+})
+
+it('once a draft’s own agent has its chat, the next empty pane starts on the default, however it opens', async () => {
+  const { store } = await connected({ activeRuntime: 'alpha' })
+  await store.selectRuntime('beta' as never, { thisChat: true })
+  expect(await store.newSession({ cwd: '/fixture' })).not.toBeNull()
+  await vi.waitFor(() => expect(store.getSnapshot().activeRuntime).toBe('alpha'))
   expect(store.getSnapshot().defaultRuntime).toBe('alpha')
 })
