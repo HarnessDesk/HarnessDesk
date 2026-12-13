@@ -725,8 +725,9 @@ const pacingOf = (seats: readonly SeatRow[], rows: readonly PhoneWorkAllowance[]
   const advice = pacingAdvice(seats.map(seat => ({ id: seat.id, report: seat.report })), now)
   const row = advice?.reason === 'use-first' ? rows.find(one => one.id === advice.id) : undefined
   if (!advice || !row) return null
-  return { id: row.id, name: row.name, window: scrub(advice.laneLabel, 40), left: Math.round(advice.remainingPercent * 10) / 1000,
-    resetsAt: advice.resetsAt, readAt: advice.readAt }
+  const seat = seats.find(one => one.id === advice.id)
+  return { id: row.id, name: row.name, ...(seat ? { label: seat.accountLabel } : {}), window: scrub(advice.laneLabel, 40),
+    left: Math.round(advice.remainingPercent * 10) / 1000, resetsAt: advice.resetsAt, readAt: advice.readAt }
 }
 
 /**
@@ -799,6 +800,12 @@ interface SeatRow extends PhoneSeatUsage {
   /** The runtime, with the row's number when the agent is signed in more than once: never an account. */
   readonly id: string
   readonly report: UsageReport
+  /**
+   * The words that tell this account from the agent's others, as the Lead says them: the agent's name, the plan when
+   * the source names one, and the account's number when the agent is signed in more than once
+   * ("Codex · Pro · account 2"). Never the account's address or handle.
+   */
+  readonly accountLabel: string
 }
 
 /**
@@ -817,8 +824,12 @@ const seatRows = (reports: readonly UsageReport[], seatName: PhoneWorkspacePorts
     const short = pick(planWide.filter(lane => lane.windowMinutes !== null && lane.windowMinutes < WEEK_MINUTES), (a, b) => a.windowMinutes! - b.windowMinutes!)
     const week = planWide.find(lane => lane.id === 'weekly') ?? planWide.find(lane => lane.windowMinutes === WEEK_MINUTES)
     const several = (total.get(name) ?? 0) > 1
+    const plan = report.planLabel ?? report.plan
+    // A plan name that repeats the account's identity would carry it to the phone; such a plan is left out.
+    const planWords = plan && !(report.account && report.account.length >= 3 && plan.includes(report.account)) ? scrub(plan, 40) : null
     return {
       runtime: report.runtime,
+      accountLabel: `${name}${planWords ? ` · ${planWords}` : ''}${several ? ` · account ${nth}` : ''}`,
       id: several && nth > 1 ? `${report.runtime}:${nth}` : String(report.runtime),
       report,
       label: several ? `${name} ${nth}` : name,

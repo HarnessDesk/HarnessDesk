@@ -836,7 +836,9 @@ const Command = ({ item, root }: { item: CommandItem; root?: string }) => {
   const waiting = item.status === 'inProgress' && waitsForApproval(snapshot.approvals, key, [item])
   const folder = folderShown(item.cwd, snapshot.home, item.cwd)
   const listing = item.actions.length === 1 && item.actions[0]?.type === 'listFiles'
+  // A command the person declined never ran, so it never reads "Ran …" (#2440).
   const sentence = waiting ? `Waiting for approval · ${listing ? `List files in ${folder}` : shellCommandOf(item.command)}`
+    : item.status === 'declined' ? `Declined ${listing ? `to list files in ${folder}` : shellCommandOf(item.command)}`
     : listing ? `${item.status === 'completed' ? 'Listed' : item.status === 'failed' ? 'Could not list' : 'Listing'} files in ${folder}`
       : item.status === 'inProgress' ? activityLabel(item) : described.sentence
   return (
@@ -856,7 +858,7 @@ const Command = ({ item, root }: { item: CommandItem; root?: string }) => {
     >
       <CodeBlock
         command={shellCommandOf(item.command)}
-        output={item.output ? stripAnsi(item.output) : item.status === 'inProgress' ? '' : '(no output)'}
+        output={item.output ? stripAnsi(item.output) : item.status === 'inProgress' ? '' : item.status === 'declined' ? '(not run)' : '(no output)'}
         exitCode={item.exitCode}
         onCopyError={copyFailed}
       />

@@ -226,7 +226,7 @@ test('account and rate limits are normalised, including no-credits', async (t) =
 
   const account = await runtime.getAccount()
   assert.deepEqual(account.accounts, [
-    { kind: 'chatgpt', label: 'dev@example.com', email: 'dev@example.com', planType: 'team' },
+    { kind: 'chatgpt', label: 'dev@example.com', email: 'dev@example.com', planType: 'team', planLabel: 'Team' },
   ])
 
   const limits = await runtime.getRateLimits()

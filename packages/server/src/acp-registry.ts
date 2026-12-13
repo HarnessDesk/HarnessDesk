@@ -7,6 +7,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   renameSync,
@@ -339,6 +340,30 @@ const downloadWith = async (url: string, to: string): Promise<void> => {
   renameSync(tmp, to)
 }
 
+/**
+ * Every path `agents.json` rows hold that a download could live under: each
+ * string anywhere in a row (command, working folder, arguments, a pinned
+ * copy), and the folder a row's registry provenance names, which is where
+ * its managed fallback launches from.
+ */
+export const storedAgentPaths = (rows: readonly Readonly<Record<string, unknown>>[], installDir: string): string[] => {
+  const out: string[] = []
+  const walk = (value: unknown, depth: number): void => {
+    if (typeof value === 'string') { if (isAbsolute(value)) out.push(value); return }
+    if (depth > 6 || !value || typeof value !== 'object') return
+    for (const child of Array.isArray(value) ? value : Object.values(value)) walk(child, depth + 1)
+  }
+  for (const row of rows) {
+    walk(row, 0)
+    const registry = row['registry'] as { id?: unknown; version?: unknown } | undefined
+    if (typeof registry?.id === 'string' && typeof registry.version === 'string'
+      && SAFE_SEGMENT.test(registry.id) && SAFE_SEGMENT.test(registry.version)) {
+      out.push(join(installDir, registry.id, registry.version))
+    }
+  }
+  return out
+}
+
 interface CacheFile {
   readonly fetchedAt: number
   readonly url: string
@@ -505,6 +530,52 @@ export class AcpRegistry {
     const dir = join(this.#installDir, id, version)
     if (!dir.startsWith(this.#installDir + sep)) return
     rmSync(dir, { recursive: true, force: true })
+  }
+
+  /**
+   * Deletes the unpacked versions nothing names any more: for each agent
+   * folder that still holds a version some stored path lies inside (a row's
+   * command or working folder, a pinned copy), every other version of that
+   * agent goes. An agent folder no path names is left alone, so an
+   * unreadable `agents.json` never empties the install folder; leftover
+   * staging folders are left to the install that owns them. Run before any
+   * agent starts, so no version still in use is removed. Returns the folders
+   * removed.
+   */
+  pruneSuperseded(referenced: readonly string[]): string[] {
+    const real = (path: string): string => {
+      try { return realpathSync(path) } catch { return resolve(path) }
+    }
+    const named = referenced.filter((path) => isAbsolute(path)).flatMap((path) => [resolve(path), real(path)])
+    const holds = (dir: string): boolean => {
+      const roots = [dir, real(dir)]
+      return named.some((path) => roots.some((root) => path === root || path.startsWith(root + sep)))
+    }
+    const list = (dir: string): string[] => {
+      try {
+        return readdirSync(dir, { withFileTypes: true })
+          .filter((entry) => entry.isDirectory() && SAFE_SEGMENT.test(entry.name))
+          .map((entry) => entry.name)
+      } catch {
+        return []
+      }
+    }
+    const removed: string[] = []
+    for (const id of list(this.#installDir)) {
+      const versions = list(join(this.#installDir, id)).map((version) => join(this.#installDir, id, version))
+      const kept = versions.filter(holds)
+      if (kept.length === 0) continue
+      for (const dir of versions) {
+        if (kept.includes(dir)) continue
+        try {
+          rmSync(dir, { recursive: true, force: true })
+          removed.push(dir)
+        } catch (error) {
+          this.#warn('a superseded agent download could not be removed', { dir, error: String(error) })
+        }
+      }
+    }
+    return removed
   }
 
   /**

@@ -36,7 +36,7 @@ import {
   stoppedMerge,
   unstageFiles,
 } from '../src/git-actions.js'
-import { concludingMessage, conflictMarkerSize, status } from '../src/git.js'
+import { commentPrefixOf, concludingMessage, conflictMarkerSize, status } from '../src/git.js'
 import { withGitMutation } from '../src/git-mutation.js'
 
 /**
@@ -227,10 +227,13 @@ test('status names the merge a checkout stopped in, so a pane that did not start
   const merging = await repoConcludingAMerge()
   const read = await status(merging)
   assert.equal(read?.mergeHead, (await git(merging, 'rev-parse', 'MERGE_HEAD')).trim())
-  assert.deepEqual(await stoppedMerge(merging), { branch: read?.branch ?? null, mergeHead: read?.mergeHead })
+  // With the attempt, which tells this merge from the same one started again (#2558).
+  assert.equal(typeof read?.mergeAttempt, 'string')
+  assert.deepEqual(await stoppedMerge(merging), { branch: read?.branch ?? null, mergeHead: read?.mergeHead, attempt: read?.mergeAttempt })
 
   // Nothing underway, or something other than a merge: no merge to name.
   assert.equal((await status(await seedRepo()))?.mergeHead, null)
+  assert.equal((await status(await seedRepo()))?.mergeAttempt, null)
   const reverting = await seedRepo()
   await writeFile(join(reverting, 'a.txt'), 'second\n')
   await git(reverting, 'commit', '-qam', 'second')
@@ -503,7 +506,7 @@ test('a conflicted pull stays in the tree with its files named', async () => {
   assert.deepEqual(outcome.conflicts, ['a.txt'])
   assert.match(outcome.summary, /1 conflict/)
   // The merge it stopped, as an abort of it names it.
-  assert.deepEqual(outcome.stopped, { branch: 'main', mergeHead: (await git(work, 'rev-parse', 'MERGE_HEAD')).trim() })
+  assert.deepEqual(outcome.stopped, { branch: 'main', mergeHead: (await git(work, 'rev-parse', 'MERGE_HEAD')).trim(), attempt: (await status(work))?.mergeAttempt })
   const content = await readFile(join(work, 'a.txt'), 'utf8')
   assert.ok(content.includes('<<<<<<<'))
 })
@@ -616,7 +619,7 @@ test('merge concludes cleanly or stays with named conflicts', async () => {
 
   const conflicted = await merge(dir, 'clash')
   assert.deepEqual(conflicted.conflicts, ['a.txt'])
-  assert.deepEqual(conflicted.stopped, { branch: 'main', mergeHead: (await git(dir, 'rev-parse', 'clash')).trim() })
+  assert.deepEqual(conflicted.stopped, { branch: 'main', mergeHead: (await git(dir, 'rev-parse', 'clash')).trim(), attempt: (await status(dir))?.mergeAttempt })
   // The merge is in progress, concluded by a commit — exactly what commitAll
   // without paths does.
   await writeFile(join(dir, 'a.txt'), 'settled\n')
@@ -734,23 +737,33 @@ test("the commit that concludes a stopped merge starts from git's own message, w
   assert.equal(await concludingMessage(dir), "Merge branch 'clash'\n\n# kept")
 
   // A comment string of more than one character (git 2.45+), under either name, is stripped whole.
-  await git(dir, 'config', 'core.commentString', '//')
-  await writeFile(join(dir, '.git', 'MERGE_MSG'), "Merge branch 'clash'\n\n// Conflicts:\n//\ta.txt\n# kept\n/ kept too\n")
-  assert.equal(await concludingMessage(dir), "Merge branch 'clash'\n\n# kept\n/ kept too")
-  await git(dir, 'config', '--unset', 'core.commentString')
-  await git(dir, 'config', 'core.commentChar', ';;')
-  await writeFile(join(dir, '.git', 'MERGE_MSG'), "Merge branch 'clash'\n\n;; Conflicts:\n;;\ta.txt\n; kept\n")
-  assert.equal(await concludingMessage(dir), "Merge branch 'clash'\n\n; kept")
-  // The two names are one setting to git, so the one set last is the one it uses.
-  await git(dir, 'config', 'core.commentString', '%%')
-  await writeFile(join(dir, '.git', 'MERGE_MSG'), "Merge branch 'clash'\n\n%% Conflicts:\n;; kept\n")
-  assert.equal(await concludingMessage(dir), "Merge branch 'clash'\n\n;; kept")
-  // `auto` leaves the merge's comment lines in git's default `#`.
-  await git(dir, 'config', '--unset', 'core.commentChar')
-  await git(dir, 'config', 'core.commentString', 'auto')
-  await writeFile(join(dir, '.git', 'MERGE_MSG'), "Merge branch 'clash'\n\n# Conflicts:\n#\ta.txt\n")
-  assert.equal(await concludingMessage(dir), "Merge branch 'clash'")
-  await git(dir, 'config', '--unset', 'core.commentString')
+  // An older git ignores `core.commentString`, which the next test covers against a stated version.
+  const [major = 0, minor = 0] = ((await git(dir, '--version')).match(/(\d+)\.(\d+)/) ?? []).slice(1).map(Number)
+  if (major > 2 || (major === 2 && minor >= 45)) {
+    await git(dir, 'config', 'core.commentString', '//')
+    await writeFile(join(dir, '.git', 'MERGE_MSG'), "Merge branch 'clash'\n\n// Conflicts:\n//\ta.txt\n# kept\n/ kept too\n")
+    assert.equal(await concludingMessage(dir), "Merge branch 'clash'\n\n# kept\n/ kept too")
+    await git(dir, 'config', '--unset', 'core.commentString')
+    await git(dir, 'config', 'core.commentChar', ';;')
+    await writeFile(join(dir, '.git', 'MERGE_MSG'), "Merge branch 'clash'\n\n;; Conflicts:\n;;\ta.txt\n; kept\n")
+    assert.equal(await concludingMessage(dir), "Merge branch 'clash'\n\n; kept")
+    // The two names are one setting to git, so the one set last is the one it uses.
+    await git(dir, 'config', 'core.commentString', '%%')
+    await writeFile(join(dir, '.git', 'MERGE_MSG'), "Merge branch 'clash'\n\n%% Conflicts:\n;; kept\n")
+    assert.equal(await concludingMessage(dir), "Merge branch 'clash'\n\n;; kept")
+    // `auto` leaves the merge's comment lines in git's default `#`.
+    await git(dir, 'config', '--unset', 'core.commentChar')
+    await git(dir, 'config', 'core.commentString', 'auto')
+    await writeFile(join(dir, '.git', 'MERGE_MSG'), "Merge branch 'clash'\n\n# Conflicts:\n#\ta.txt\n")
+    assert.equal(await concludingMessage(dir), "Merge branch 'clash'")
+    await git(dir, 'config', '--unset', 'core.commentString')
+  } else {
+    // This git ignores the string and writes with the character set above.
+    await git(dir, 'config', 'core.commentString', '//')
+    await writeFile(join(dir, '.git', 'MERGE_MSG'), "Merge branch 'clash'\n\n; Conflicts:\n;\ta.txt\n// kept\n")
+    assert.equal(await concludingMessage(dir), "Merge branch 'clash'\n\n// kept")
+    await git(dir, 'config', '--unset', 'core.commentString')
+  }
 
   // Concluded, there is nothing to start from.
   await writeFile(join(dir, 'a.txt'), 'settled\n')
@@ -781,6 +794,23 @@ test("a conflicted file's marker size is the one its attributes give git, from a
   assert.equal(await conflictMarkerSize(dir, 'a.txt'), 7)
   assert.equal(await conflictMarkerSize(dir, 'docs/odd.txt'), 7)
   assert.equal(await conflictMarkerSize(await tempDir(), 'a.txt'), 7)
+})
+
+test('core.commentString counts only on a git that reads it, 2.45 and later (#2592)', () => {
+  // As `git config -z --get-regexp` lists them: names lowercased, in the order they are set.
+  const both = ['core.commentchar\n#', 'core.commentstring\n//']
+  assert.equal(commentPrefixOf(both, [2, 45]), '//')
+  assert.equal(commentPrefixOf(both, [3, 0]), '//')
+  // Git 2.32–2.44 ignores the key, so the message it wrote used the character.
+  assert.equal(commentPrefixOf(both, [2, 44]), '#')
+  assert.equal(commentPrefixOf(both, [2, 32]), '#')
+  assert.equal(commentPrefixOf(['core.commentchar\n;', 'core.commentstring\n//'], [2, 44]), ';')
+  // With only the string set, an old git falls back to its default.
+  assert.equal(commentPrefixOf(['core.commentstring\n//'], [2, 43]), '#')
+  // A version that could not be read is taken to be a current one.
+  assert.equal(commentPrefixOf(both, null), '//')
+  assert.equal(commentPrefixOf([], [2, 50]), '#')
+  assert.equal(commentPrefixOf(['core.commentstring\nauto'], [2, 50]), '#')
 })
 
 test('a stopped merge in a linked worktree has its message read where git keeps it (#2340)', async () => {

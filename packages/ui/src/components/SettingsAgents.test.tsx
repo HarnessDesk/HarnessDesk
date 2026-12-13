@@ -1188,6 +1188,9 @@ it("an agent's own page shows every copy on the machine, and offers the two verb
   expect(document.body.textContent).toContain('Update to 1.18.30')
   // Where it keeps its own world, and how it is signed into.
   expect(document.body.textContent).toContain('~/.local/share/opencode')
+  // The default home is not said to be moved; the variable that could move it is on hover (#2419).
+  expect(document.body.textContent).not.toContain('moved by')
+  expect(document.body.querySelector('[title="Set XDG_DATA_HOME to move it"]')?.textContent).toBe('~/.local/share/opencode')
   expect(document.body.textContent).toContain('opencode auth login')
 
   // Every copy that could answer offers the pin: the one in use, to freeze

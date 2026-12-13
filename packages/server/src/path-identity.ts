@@ -69,6 +69,13 @@ export const pathWithin = (root: string, path: string): boolean => {
 export const worktreePathKey = (path: string): string =>
   process.platform === 'win32' ? path.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase() : path
 
+/** Whether `path` is `root` or inside it, compared as worktree metadata is: separators and case on Windows. */
+export const worktreePathWithin = (root: string, path: string): boolean => {
+  const base = worktreePathKey(root)
+  const key = worktreePathKey(path)
+  return key === base || key.startsWith(`${base}/`)
+}
+
 /** One existence check per root in a list/event, refreshed by the next read. */
 export const folderGoneAt = (root: string): boolean | undefined => {
   if (!root) return undefined

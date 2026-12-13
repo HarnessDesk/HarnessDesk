@@ -318,6 +318,12 @@ export interface AppSnapshot {
   readonly status: ConnectionStatus
   readonly runtimes: readonly RuntimeInfo[]
   readonly activeRuntime: RuntimeId | null
+  /**
+   * The agent new sessions run as: the person's pick, which a pick in one draft's composer does not move (#2421).
+   * `activeRuntime` is the agent the draft on screen runs as; the two differ only while a draft was switched for itself.
+   * Absent until the first pick or the saved one is read, when `activeRuntime` is the default too.
+   */
+  readonly defaultRuntime?: RuntimeId | null
   readonly health: RuntimeHealth | null
   /**
    * Every runtime's health, not only the active one's. This is what lets a
@@ -1242,3 +1248,7 @@ export const emptySnapshot = (): AppSnapshot => ({
 export function draftIdOf(snapshot: Pick<AppSnapshot, 'draftIds' | 'layout'>, paneId?: string): number {
   return snapshot.draftIds.get(paneId ?? snapshot.layout.focused) ?? 0
 }
+
+/** The agent new sessions run as (#2421): the person's default, or the active agent before one is known. */
+export const defaultRuntimeOf = (snapshot: Pick<AppSnapshot, 'activeRuntime' | 'defaultRuntime'>): RuntimeId | null =>
+  snapshot.defaultRuntime ?? snapshot.activeRuntime

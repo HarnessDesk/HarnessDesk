@@ -1,4 +1,5 @@
-import { openingOf, openingOfContent, opensEnvelope } from './context-envelope.js'
+import { openingOf, openingOfContent, opensEnvelope, splitContextContent } from './context-envelope.js'
+import type { UserContent } from './items.js'
 import type { Session } from './session.js'
 
 /**
@@ -10,6 +11,24 @@ import type { Session } from './session.js'
  * the hand-off's, which is how the host, the adapters and the Cursor bridge
  * name it too (`openingOf`, #186).
  */
+/**
+ * A message that is only a command — `/compact`, `/pence-check`, `/review:pr` — says what to run, not what the
+ * conversation is about, so it names nothing (#2416). A command with words after it, or a path, is not bare.
+ */
+export const isBareCommand = (line: string | null | undefined): boolean =>
+  line != null && /^\/[A-Za-z0-9][\w:.-]*$/.test(line.trim())
+
+/**
+ * `openingOfContent`, for naming: a message that is only a command names nothing, and the next one may. Judged on the
+ * whole typed message, not its first line: `/review` with instructions under it says something.
+ */
+export const namingOpeningOf = (content: readonly UserContent[]): string => {
+  const opening = openingOfContent(content)
+  if (!isBareCommand(opening)) return opening
+  const typed = splitContextContent(content).text.trim()
+  return isBareCommand(typed) ? '' : opening
+}
+
 export const sessionLabel = (
   title: string | null | undefined,
   preview: string | null | undefined,
@@ -42,7 +61,7 @@ export const firstAsk = (session: Session): string | null => {
   for (const turn of session.turns) {
     for (const item of turn.items) {
       if (item.type !== 'userMessage') continue
-      const opening = openingOfContent(item.content)
+      const opening = namingOpeningOf(item.content)
       if (opening) return opening
     }
   }

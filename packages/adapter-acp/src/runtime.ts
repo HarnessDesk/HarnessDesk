@@ -86,6 +86,7 @@ import {
   wrapContext,
   recordDeskInput,
   openingOfContent,
+  namingOpeningOf,
 } from '@harnessdesk/protocol'
 import {
   AcpConnection,
@@ -144,7 +145,7 @@ import { CliMcp, type AcpMcpCommands } from './mcp.js'
 import { decodeLoadout, loadoutItem, loadoutPart } from './loadout.js'
 import { AcpTasks } from './tasks.js'
 import { usageLimits } from './usage.js'
-import { permissionRunsCommand, permissionEditPaths, projectToolItem, type ToolItemState } from './tool-items.js'
+import { permissionRunsCommand, permissionSwitchesMode, permissionEditPaths, projectToolItem, type ToolItemState } from './tool-items.js'
 import { whichOnPath } from './which.js'
 import { ACP_STEER, ACP_GOAL, supportsSteering, supportsGoals, goalUpdate } from './session-controls.js'
 
@@ -6029,7 +6030,7 @@ class AcpSession implements AgentSession {
     const model = declaredModel ? modelIn(this.#configOptions) : this.#models?.currentModelId
     return {
       cwd: this.#cwd,
-      model: model ?? this.#host.agentName,
+      model: model ?? '',
       ...(this.#workspaceRoots?.length ? { workspaceRoots: [...this.#workspaceRoots] } : {}),
     }
   }
@@ -6665,7 +6666,7 @@ class AcpSession implements AgentSession {
       .map((item) =>
         item.type === 'userMessage'
           ? // Named from the whole message, before the cut: a block cut short has no label to read (#186).
-            (openingOfContent(item.content) || openingOf((item.context ?? []).map(block => wrapContext(block.label, block.text)).join('\n'))).slice(0, 120)
+            (namingOpeningOf(item.content) || (openingOfContent(item.content) ? '' : openingOf((item.context ?? []).map(block => wrapContext(block.label, block.text)).join('\n')))).slice(0, 120)
           : '',
       )
       .find((line) => line !== '')
@@ -7359,6 +7360,9 @@ class AcpSession implements AgentSession {
     // card is titled as such. It carries no facts, so a Lead still reads it
     // as a whole request and its summary still says what the line is.
     const command = !flowBoardTool && !skillShell && !files.length && permissionRunsCommand(request.toolCall, pendingTool)
+    // Leaving plan mode with the plan the agent wrote is a review of that
+    // plan, not a grant of access (#2383): the card is titled as such.
+    const plan = !command && !flowBoardTool && !skillShell && !files.length && permissionSwitchesMode(request.toolCall, pendingTool)
     const approval: Approval = {
       id,
       sessionId: this.id,
@@ -7374,7 +7378,7 @@ class AcpSession implements AgentSession {
       // reaches the model: which skill, and the exact command it would run.
       ...(skillShell ? { facts: [{ label: 'Skill', value: skillShell.skill }, { label: 'Command', value: skillShell.command }] } : {}),
       ...(files.length ? { facts: files.map((value, index) => ({ label: files.length === 1 ? 'File' : `File ${index + 1}`, value })) } : {}),
-      ...(command ? { asks: 'command' as const } : {}),
+      ...(command ? { asks: 'command' as const } : plan ? { asks: 'plan' as const } : {}),
       // Why the agent is asking, when the agent said. ACP carries that on the
       // request's own tool call, and reading only the title threw it away:
       // DeepSeek Harness sends "escalate sandbox to danger-full-access: the

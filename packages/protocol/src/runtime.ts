@@ -87,6 +87,11 @@ export interface Account {
   /** Subscription tier, where the runtime has the concept. */
   readonly planType?: string | null
   /**
+   * Adapter-authored name for `planType` ("Business Pro Lite" for
+   * `self_serve_business_prolite`). `planType` stays the source's raw id.
+   */
+  readonly planLabel?: string | null
+  /**
    * The runtime saw that it is signed in but cannot say as whom — an ACP
    * agent whose session opened, with no status command to name the person.
    * `label` is then a state ("Signed in") rather than an identity, and a
@@ -498,8 +503,11 @@ export interface InstallInfo {
   readonly minVersionReason?: string
   /** A newer build the desk itself can install, for a managed fallback. */
   readonly registryUpdate?: { readonly version: string } | null
-  /** Where the agent keeps its own world, and the variable that moves it. */
-  readonly home?: { readonly path: string; readonly env?: string; readonly note?: string }
+  /**
+   * Where the agent keeps its own world, and the variable that moves it. `movedTo` is that variable's value when the
+   * row sets it, and absent when the home is the default: `env` names what *can* move it, not that it was moved.
+   */
+  readonly home?: { readonly path: string; readonly env?: string; readonly movedTo?: string; readonly note?: string }
   /** How a person signs in, when the desk cannot drive it: the terminal command, and why. */
   readonly signIn?: { readonly terminal?: string; readonly note: string }
   /** The one-line install for a machine with no copy at all. */

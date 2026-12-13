@@ -89,6 +89,15 @@ describe('buildDayRange — the three kinds of nothing', () => {
     expect(cells.at(-1)?.tokens).toBe(0)
   })
 
+  it('counts an empty day a scan read through as scanned (#1580)', () => {
+    const ledger = report([
+      { day: addDays(TODAY, -2), runtime: CODEX, cost: 4, tokens: 400 },
+      { day: TODAY, runtime: CODEX, cost: 1, tokens: 100 },
+    ])
+    const scanned = { ...ledger, coverage: { ...ledger.coverage, scannedDays: [addDays(TODAY, -1)] } }
+    expect(buildDayRange(scanned, addDays(TODAY, -3), TODAY, TODAY).map(cell => cell.scanned)).toEqual([false, true, true, true])
+  })
+
   it('has no scanned days at all when the ledger holds no rows', () => {
     const cells = buildDayRange(report([]), addDays(TODAY, -3), TODAY, TODAY)
     expect(cells.every((cell) => !cell.scanned)).toBe(true)

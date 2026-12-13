@@ -320,6 +320,14 @@ it('a fixed work tool has a primary tab and keeps its retained body', () => {
   expect(container.querySelector('[aria-label="Close selected tab"]')).not.toBeNull()
 })
 
+it("a repository's history in the Changes tool is named History, not Changes (#2450)", () => {
+  const { store } = rig(start => dock(start, 'right', { kind: 'git', root: '/repo' }))
+  render(store)
+  const selected = container.querySelector('[aria-label="Open tools"] [role="tab"][aria-selected="true"]')
+  expect(selected?.textContent).toBe('History')
+  expect(document.getElementById(selected!.getAttribute('aria-controls')!)?.getAttribute('aria-label')).toBe('History')
+})
+
 it('terminal process documents have no split action at any width', () => {
   const { store } = rig(start => dock(dock(start, 'bottom', { kind: 'terminal', terminalId: 't1', runtime: 'codex' as never, cwd: '/repo/api' }),
     'bottom', { kind: 'terminal', terminalId: 't2', runtime: 'codex' as never, cwd: '/repo/ui' }))

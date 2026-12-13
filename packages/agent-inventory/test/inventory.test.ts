@@ -877,3 +877,28 @@ test('Library root confinement preserves POSIX backslashes and Windows-looking n
   assert.equal(isInsideRoot('/review/a\\b/child', '/review/a\\b'), true)
   assert.equal(isInsideRoot('c:/review/child', 'C:/Review'), false)
 })
+
+test('OpenCode’s servers are read from its global and project config, in both versions’ layouts (#2415)', async () => {
+  await withHome(async (home) => {
+    const cwd = join(home, 'shop')
+    await mkdir(join(home, '.config/opencode'), { recursive: true })
+    await mkdir(join(cwd, '.opencode'), { recursive: true })
+    // Global, 2.x layout, written as JSONC.
+    await writeFile(join(home, '.config/opencode/opencode.jsonc'), [
+      '{',
+      '  // servers every project gets',
+      '  "mcp": { "servers": { "docs": { "type": "remote", "url": "https://docs.example.com/mcp", }, }, },',
+      '}',
+    ].join('\n'))
+    // Project, 1.x layout, still loaded by OpenCode 2.
+    await writeFile(join(cwd, 'opencode.json'), JSON.stringify({ mcp: { shop: { type: 'local', command: ['node', 'shop.js'], enabled: true }, timeout: 5000 } }))
+    await writeFile(join(cwd, '.opencode/opencode.json'), JSON.stringify({ mcp: { servers: { notes: { type: 'local', command: ['notes-mcp'] } } } }))
+    const library = await readLibrary([agent('opencode')], { home, cwd })
+    assert.equal(library.gaps.some((gap) => gap.kind === 'mcp'), false, 'the row no longer says its servers cannot be read')
+    const names = library.entries.filter((entry) => entry.kind === 'mcp').map((entry) => entry.name).sort()
+    assert.deepEqual(names, ['docs', 'notes', 'shop'], '`timeout` is a setting, not a server')
+    for (const name of names) assert.equal(stateFor(library, name, 'opencode'), 'reaches')
+    const docs = library.entries.find((entry) => entry.name === 'docs')
+    assert.equal(docs?.copies[0]?.readOnly, true, 'a JSONC file is read, never written')
+  })
+})

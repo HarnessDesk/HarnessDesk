@@ -5,7 +5,7 @@ import { basename, isAbsolute, join, resolve } from 'node:path'
 import { validSkillName } from './skill-paths.js'
 import { classifySkillFiles } from './skill-risk.js'
 import { digestOf } from './digest.js'
-import { canHostMcp, canonicalMcp, decodeMcpEntry, dialectFor, readRawMcpEntry, tomlTables, type McpServerSpec } from './mcp.js'
+import { canHostMcp, canonicalMcp, decodeMcpEntry, dialectFor, jsonServers, parseJsonConfig, readRawMcpEntry, tomlTables, type McpServerSpec } from './mcp.js'
 import {
   expand,
   extraSkillRoots,
@@ -261,9 +261,7 @@ const readMcpFile = (path: string, spec: McpFileSpec): readonly FoundCopy[] => {
   let servers: Record<string, unknown> = {}
   if (spec.format === 'json') {
     try {
-      const parsed = JSON.parse(text) as Record<string, unknown>
-      const found = parsed[spec.key]
-      if (found && typeof found === 'object') servers = found as Record<string, unknown>
+      servers = jsonServers(parseJsonConfig(text), spec.key) ?? {}
     } catch {
       return []
     }

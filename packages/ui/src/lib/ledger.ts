@@ -153,6 +153,9 @@ export const stackDailyMetric = (
     .sort((a, b) => b[1] - a[1])
     .map(([runtime]) => runtime)
 
+  // A rowless day a complete scan read through is a real zero; any other rowless day is unknown (#1580).
+  // Scanned days vouch for tokens and cost only: a turn source may not have been read, so Turns keeps them unknown.
+  const scanned = new Set(metric === 'turns' ? [] : ledger.coverage?.scannedDays ?? [])
   const start = midnight(now)
   const days: StackedDay[] = []
   let peak = 0
@@ -164,7 +167,7 @@ export const stackDailyMetric = (
     const dayTotal = parts.reduce((sum, part) => sum + part, 0)
     if (dayTotal > peak) peak = dayTotal
     total += dayTotal
-    let unknown = !bucket
+    let unknown = !bucket && !scanned.has(day)
     let unknownReason: StackedDay['unknownReason'] = unknown ? 'no-record' : undefined
     // A turns day whose every runtime that actually spent that day is
     // turn-unknown has no honest total at all — not "0 turns", which a

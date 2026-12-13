@@ -8,7 +8,8 @@ export const expectedRecentFolderPath = (entry: WorkspaceRecord): string => save
 export async function recoverRecentWorkspaceFolder(
   state: StateStore, latest: WorkspaceRecord, observed: WorkspaceFolderBinding,
 ): Promise<WorkspaceRecord | undefined> {
-  if (state.state.workspaces[0] !== latest || latest.folderIdentity || !observed.identity) return undefined
+  // A project a backup listed was never measured here; only an explicit open can bind it.
+  if (state.state.workspaces[0] !== latest || latest.folderIdentity || latest.fromBackup || !observed.identity) return undefined
   if (!sameWorkspaceFolder(observed, { path: expectedRecentFolderPath(latest) })) return undefined
   return state.rememberWorkspaceFolder(latest, observed.path, observed.identity)
 }
