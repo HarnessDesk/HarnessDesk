@@ -198,6 +198,9 @@ export const SHOT_ENV = {
   FAKE_CODEX_VERSION_FILE: join(HOME, 'codex-version'),
   HARNESSDESK_CODEX_PROCESS_GROUP: randomUUID(),
   HARNESSDESK_CODEX_GENERATION: '0',
+  // Agents start from an allowlist (`packages/server/src/agent-env.ts`); the fake Codex reads its script and
+  // process group from these.
+  HARNESSDESK_AGENT_ENV_ALLOW: 'FAKE_* HARNESSDESK_CODEX_*',
 }
 
 /**

@@ -24,6 +24,8 @@ test('the production host resolves a Codex seat when the account notice lands on
     HD_STATE: root, HD_WORK: work,
     HD_BOOTSTRAP: new URL('../src/bootstrap.js', import.meta.url).href,
     HD_FAKE: fileURLToPath(new URL('../../../adapter-codex/test/fixtures/fake-codex.mjs', import.meta.url)),
+    // Agents start from an allowlist (`agent-env.ts`); the fake reads its script from FAKE_*.
+    HARNESSDESK_AGENT_ENV_ALLOW: 'FAKE_*',
     FAKE_CODEX_ACCOUNT_NOTICE: 'first-read', FAKE_CODEX_HOLD_ACCOUNT: join(root, 'hold-account'),
   }
   delete env['SHELL']
@@ -46,6 +48,8 @@ test('a real Codex callback folds a matching fileless managed session', { timeou
     ...process.env, HOME: tempDir('hd-session-fold-home-'), HARNESSDESK_NO_UPDATE_CHECK: '1', HD_STATE: root,
     HD_BOOTSTRAP: new URL('../src/bootstrap.js', import.meta.url).href,
     HD_FAKE: fileURLToPath(new URL('../../../adapter-codex/test/fixtures/fake-codex.mjs', import.meta.url)),
+    // Agents start from an allowlist (`agent-env.ts`); the fake reads its script from FAKE_*.
+    HARNESSDESK_AGENT_ENV_ALLOW: 'FAKE_*',
     FAKE_CODEX_VERSION: '0.167.1', FAKE_CODEX_LOGIN: 'succeed',
     FAKE_CODEX_SESSION_IDENTITY: JSON.stringify({ activeSessionId: 'session', sessions: [{ sessionId: 'session', isActive: true, userId: 'person', selectedWorkspaceAccountId: 'workspace' }] }),
   }

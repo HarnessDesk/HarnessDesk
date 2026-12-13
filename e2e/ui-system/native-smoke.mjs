@@ -75,6 +75,9 @@ const environment = {
   HARNESSDESK_CODEX_PROCESS_GROUP: randomUUID(),
   HARNESSDESK_CODEX_GENERATION: '0',
   HD_SHOTS_NATIVE_CODEX: '1',
+  // Agents start from an allowlist (`packages/server/src/agent-env.ts`); the fake Codex reads its script and
+  // process group from these.
+  HARNESSDESK_AGENT_ENV_ALLOW: 'FAKE_* HARNESSDESK_CODEX_*',
   CODEX_HOME: join(rig, 'codex-home'),
 }
 
