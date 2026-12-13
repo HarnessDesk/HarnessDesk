@@ -403,3 +403,20 @@ it('lets the completed unified Run own the only Wrap while retaining unchecked c
  act(()=>wraps[0]!.click())
  expect(wrap).toHaveBeenCalledOnce()
 })
+
+// 12-12 tester finding: a Team whose only wait was a claim nobody worked on said only "Review the Board".
+it('a claim nobody is working on gets its own Pending row that says why and opens its card', async () => {
+ const {overviewAttention}=await import('../lib/overview-attention')
+ const model={run:null,needsYou:[],seats:[]}
+ const attention=overviewAttention(model,{needsYou:true,stranded:[{card:1,title:'Tally the lines',since:1,cause:'signed-out',agent:'Example Agent'}]})
+ const onBoardCard=vi.fn(), onBoard=vi.fn()
+ act(()=>root.render(<TeamOverview model={model} attention={attention} onBoard={onBoard} onBoardCard={onBoardCard} />))
+ const needs=box.querySelector('[aria-label="Needs you"]')!
+ expect(needs.textContent).not.toContain('Review the Board')
+ expect(needs.textContent).toContain('#1 Tally the lines')
+ expect(needs.textContent).toContain('Example Agent is signed out on this Mac, so nobody is working on it. Take it back to give it to another agent.')
+ const open=[...needs.querySelectorAll('button')].find(one=>one.textContent==='Open task')!
+ act(()=>open.click())
+ expect(onBoardCard).toHaveBeenCalledWith(1)
+ expect(onBoard).not.toHaveBeenCalled()
+})

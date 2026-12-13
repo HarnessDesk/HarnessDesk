@@ -350,7 +350,10 @@ that says the tests pass moves nothing: a card finished that way, with nothing
 observed, waits in *Needs you* and says *nothing checked*. This reason alone
 does not raise the Team’s attention, with or without a Run: nothing is waiting
 on a person. A stranded claim is
-in *Needs you* too, because somebody has to take it over.
+in *Needs you* too, because somebody has to take it over. The card says why
+nobody is on it (its agent signed out, out of usage or unavailable, its seat
+closed, or its conversation not open) and offers *Take it back* on the card
+itself (`lib/stranded.ts`).
 
 Nothing is dragged, and no column takes a title: there is no column to put a
 card in, only the one its facts put it in, and work goes on through *New job*.

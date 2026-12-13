@@ -741,9 +741,43 @@ it('a claim that has run out needs you, and says how long', async () => {
   await render(store)
 
   expect(column('Needs you').textContent).toContain('Migrate the callers')
-  expect(column('Needs you').textContent).toContain('stranded 3h')
+  expect(column('Needs you').textContent).toContain('Not open · 3h')
   expect(column('Working').textContent).toContain('Round the totals')
-  expect(container.textContent?.match(/stranded/g) ?? []).toHaveLength(1)
+  expect(container.textContent?.match(/nobody is working on it/g) ?? []).toHaveLength(1)
+  expect(container.textContent).not.toContain('stranded')
+})
+
+/**
+ * 12-12 tester finding: a card read "stranded 23h" while its agent was signed
+ * out on the Mac. The card says why nobody is on it, in the agent's own name,
+ * and puts the one move (take it back, to give it to another agent) on the
+ * card rather than in its menu.
+ */
+it('a claim whose agent is signed out says so, and Take it back is one click', async () => {
+  const stuck = intent({
+    id: 1,
+    state: 'claimed',
+    title: 'Tally the lines',
+    claim: { runtime: 'made-up-agent', sessionId: 'gone', at: 1, leaseUntil: Date.now() - 23 * 60 * 60 * 1000 },
+  })
+  const { store, snapshot } = rig([stuck] as never)
+  const signedOut = {
+    ...snapshot,
+    runtimes: [...snapshot.runtimes, { id: 'made-up-agent', presentation: { name: 'Example Agent' }, capabilities: {} }] as unknown as RuntimeInfo[],
+    accountsByRuntime: { ...snapshot.accountsByRuntime, 'made-up-agent': { accounts: [], signInMethods: [] } },
+  } as AppSnapshot
+  const live = { ...store, getSnapshot: () => signedOut } as unknown as AppStore
+  await render(live)
+
+  const shown = card('Tally the lines')
+  expect(column('Needs you').textContent).toContain('Tally the lines')
+  expect(shown.textContent).toContain('Signed out · 23h')
+  expect(shown.textContent).toContain('Example Agent is signed out on this Mac, so nobody is working on it. Take it back to give it to another agent.')
+  expect(shown.textContent).not.toContain('stranded')
+  const take = [...shown.querySelectorAll('button')].find(one => one.textContent?.startsWith('Take it back'))
+  expect(take, 'the move is on the card, not only in its menu').toBeTruthy()
+  await act(async () => { take!.click() })
+  expect(store.teamIntent).toHaveBeenCalledWith(ROOM, 1, 'release')
 })
 
 /**
@@ -767,7 +801,7 @@ it('does not call a claim stranded while its holder is still here', async () => 
   await render(store)
 
   expect(container.textContent).toContain('Migrate the callers')
-  expect(container.textContent).not.toContain('stranded')
+  expect(container.textContent).not.toContain('nobody is working')
 })
 
 /**
@@ -792,7 +826,7 @@ it('calls a claim stranded when its holder is a member the desk does not have op
   ])
   await render(store)
 
-  expect(container.textContent).toContain('stranded')
+  expect(container.textContent).toContain('Not open ·')
 })
 
 /**
@@ -816,7 +850,7 @@ it('does not read a failed roster request as an empty room', async () => {
   await render(store)
 
   expect(container.textContent).toContain('Migrate the callers')
-  expect(container.textContent).not.toContain('stranded')
+  expect(container.textContent).not.toContain('nobody is working')
 })
 
 it('says nothing about stranding until the host has said who is here', async () => {
@@ -833,7 +867,7 @@ it('says nothing about stranding until the host has said who is here', async () 
   await render(store)
 
   expect(container.textContent).toContain('Migrate the callers')
-  expect(container.textContent).not.toContain('stranded')
+  expect(container.textContent).not.toContain('nobody is working')
 })
 
 /**
@@ -1908,7 +1942,7 @@ it('list repair: Needs you gives stranded age precedence over the placement reas
   const { store } = rig([intent({ state: 'claimed', claim: { runtime: 'codex', sessionId: 'c1', at: 1, leaseUntil: Date.now() - 20 * 60000 } })])
   vi.mocked(store.teamPeers).mockResolvedValue([])
   await showList(store)
-  expect(listRow().textContent).toContain('stranded 20m')
+  expect(listRow().textContent).toContain('The Codex conversation holding it is not open, so nobody has worked on it for 20m.')
 })
 
 it('list repair: Needs you carries the placement reason and searches number, assignee and state', async () => {

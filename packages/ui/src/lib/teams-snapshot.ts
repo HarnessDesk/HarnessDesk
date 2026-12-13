@@ -6,10 +6,14 @@ import { teamSeats, hasConversation } from './team-seats'
 import { teamOverview, teamOverviewInputOf, teamTotals, runTimelineOf } from '@harnessdesk/client/views'
 import { clientSnapshot } from './client-snapshot'
 import type { TeamListInput } from './teams-list'
+import { readinessOfRuntime } from './readiness'
+import { strandedCards } from './stranded'
 
-export const teamsInput = (snapshot: AppSnapshot, reports: ReadonlyMap<string,InsightReport> = new Map()): TeamListInput[] => {
+export const teamsInput = (snapshot: AppSnapshot, reports: ReadonlyMap<string,InsightReport> = new Map(), now: number = Date.now()): TeamListInput[] => {
  // One copy of the held facts for every Team: built per Team, it made the list quadratic.
  const held=clientSnapshot(snapshot)
+ const readiness=new Map<string,ReturnType<typeof readinessOfRuntime>>()
+ const ready=(info:AppSnapshot['runtimes'][number])=>readiness.get(info.id) ?? readiness.set(info.id,readinessOfRuntime(info,snapshot,now)).get(info.id)!
  return [...snapshot.teams.values()].map(team => {
  const goal=snapshot.goals.get(team.id) ?? null
  const execution=goalRunOf(team.id,goal,snapshot.flowExecutions)
@@ -26,7 +30,11 @@ export const teamsInput = (snapshot: AppSnapshot, reports: ReadonlyMap<string,In
   publicationOn:goal?.goal.findingPublication !== false,
   report:reports.get(team.id) ?? null,
  })
- return {team,goal,execution,overview:teamOverview(input),total:teamTotals(input),
+ // The page has no peer list, so only a cause the window can see (a signed-out
+ // agent, a closed seat) says a card is stuck; an overdue lease alone may be thinking.
+ const stranded=goal?.activity==='needs-you'?strandedCards(team.intents,now,{runtimes:snapshot.runtimes,readiness:ready,
+  seats:[...goal.members,...(goal.pastMembers ?? [])]},null):[]
+ return {team,goal,execution,overview:teamOverview(input),total:teamTotals(input),...(stranded.length?{stranded}:{}),
   stopping: execution?.state === 'stopped' && runTimelineOf(held, execution, { sessions: snapshot.sessions }).rows.some(row => row.status === 'Stopping')}
  })
 }

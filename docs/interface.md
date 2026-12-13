@@ -2160,7 +2160,9 @@ on finished or set-aside jobs. Assignee, state, pull request, checks, changes an
 updated time each have a column; stale or unknown facts keep their qualification.
 Completed jobs still awaiting their first evidence read remain visible as
 Checking evidence, or Evidence unavailable if that read failed. Needs you says
-why, with a stranded claim’s age first. Finished jobs show their completing
+why. A claim nobody is working on says so first, with its cause and age
+(signed out, out of usage, seat closed, not open), and puts **Take it back**
+on the card so the job can go to another agent. Finished jobs show their completing
 agent only while the channel still records it; otherwise Assignee is a dash.
 Reopen is visible on finished, set-aside and hand-stopped rows; dependency-
 blocked jobs keep it in the menu. A finished outcome sits beside its state when
@@ -2792,7 +2794,11 @@ marks a Team changed since it was last opened here.
 
 A confirmed review that needs posting makes the Team **Needs you**. Pending
 reads invent no state. Stopped work also needs the person; stopping, wrapping,
-dependencies and unfinished follow-ups stay **Working**. Quiet finished work
+dependencies and unfinished follow-ups stay **Working**. Each attention card's
+first sentence says what it wants and what opening the Team is for: a Run you
+stopped offers running it again or wrapping it, with its unfinished tasks
+counted. A Run that ended on an answer no step follows names the card and the
+answer. A task nobody is working on says why, in its agent's name. Quiet finished work
 stays visible in **Ready to wrap**. **Wrapped · N** folds its retained receipts
 below that column, without reading their Runs until opened. The project
 filter uses the Teams' existing project data.

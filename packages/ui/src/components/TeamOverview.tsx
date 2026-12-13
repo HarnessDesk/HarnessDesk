@@ -47,7 +47,7 @@ const Cost = ({ row, metered }: { row: SeatRow; metered?: boolean }) => (
 )
 const runWords = { running: 'Running', settled: 'Settled', stopped: 'Stopped', stalled: 'Needs you' } as const
 
-export const TeamOverview = ({ attention, uncheckedDone = 0, onBoard, onTask, model, timeline, faces, metered, unavailable, onOpen, answers, onRun, runName = 'Run', runReason, runRules, statusLine, defaultExpanded = false, onStop, onWrap, runNeedsYou = false, onFindings, faceTints, runtimeNames, compact = false, pendingInChat = false, onChat, notices }: {
+export const TeamOverview = ({ attention, uncheckedDone = 0, onBoard, onTask, onBoardCard, model, timeline, faces, metered, unavailable, onOpen, answers, onRun, runName = 'Run', runReason, runRules, statusLine, defaultExpanded = false, onStop, onWrap, runNeedsYou = false, onFindings, faceTints, runtimeNames, compact = false, pendingInChat = false, onChat, notices }: {
   compact?: boolean
   /** Questions and news about the seats themselves (a stopped seat's move), first in the body. */
   notices?: ReactNode
@@ -57,6 +57,8 @@ export const TeamOverview = ({ attention, uncheckedDone = 0, onBoard, onTask, mo
   uncheckedDone?: number | undefined
   onBoard?: (() => void) | undefined
   onTask?: (card: number) => void
+  /** Opens a card on the Board itself, where a claim nobody works on is taken back. */
+  onBoardCard?: (card: number) => void
   model: ReturnType<typeof teamOverview>
   onFindings?: (() => void) | undefined
   faceTints?: ReadonlyMap<string, Tint>
@@ -133,6 +135,7 @@ export const TeamOverview = ({ attention, uncheckedDone = 0, onBoard, onTask, mo
     !(pendingInChat && row.kind === 'request' && row.item.kind !== 'card')
     && !(compact && timeline?.header.end && row.kind === 'run'))
   const attentionAction = (row: Exclude<OverviewAttention, {kind:'request'}>) => row.kind === 'seat' ? onOpen ? () => onOpen(row.seat) : undefined
+    : row.kind === 'stranded' ? onBoardCard ? () => onBoardCard(row.card) : onBoard
     : row.kind === 'findings' || row.kind === 'publication' ? onFindings
       : row.kind === 'board' ? onBoard : onRun
   return (
@@ -183,7 +186,7 @@ export const TeamOverview = ({ attention, uncheckedDone = 0, onBoard, onTask, mo
               ) : <ListRow key={`${row.kind}-${index}`} title={words(row.title)}
                 subtitle={row.kind === 'publication' && findingsWait && row.reason === reason ? null : row.reason ? words(row.reason) : null} wrapSubtitle
                 trail={attentionAction(row) && <Button variant="outline" size="sm" title={row.kind === 'findings' ? 'You or the reviewer can resolve this wait in Findings.' : undefined} onClick={attentionAction(row)}>
-                  {row.kind === 'publication' || row.kind === 'findings' ? 'Open findings' : row.kind === 'board' ? 'Open Board' : row.kind === 'seat' ? 'Open conversation' : 'Open Run'}
+                  {row.kind === 'publication' || row.kind === 'findings' ? 'Open findings' : row.kind === 'stranded' ? 'Open task' : row.kind === 'board' ? 'Open Board' : row.kind === 'seat' ? 'Open conversation' : 'Open Run'}
                 </Button>} />)}
             </ListRows>
           </Section>

@@ -5,6 +5,7 @@ import { runReasonWords } from './run-reason'
 import { goalName } from './goals'
 import type { SeatRow, teamOverview } from './team-overview'
 import { reviewRound } from './team-run-facts'
+import type { StrandedCard } from './stranded'
 
 export interface TeamListInput {
  readonly team: TeamState
@@ -14,6 +15,8 @@ export interface TeamListInput {
  /** The ended Run still owns a live original turn, as the timeline reads it. */
  readonly stopping?: boolean
  readonly total?: { readonly money: number | null; readonly turns: number | null }
+ /** Claimed cards whose agent the window can see is not working on them (`lib/stranded.ts`). */
+ readonly stranded?: readonly StrandedCard[]
 }
 export interface TeamsPrefs {
  readonly hidden: Readonly<Record<string, string>>

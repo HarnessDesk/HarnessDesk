@@ -100,3 +100,56 @@ it('distinguishes the observed attention kind while retaining the complete reaso
  const stalled=input('stalled')
  expect(teamBoardItem(stalled)).toMatchObject({status:'Run needs attention',summary:stalled.execution!.reason})
 })
+
+/*
+ * 12-12 tester findings: every Needs you card says what it wants and what
+ * opening the Team is for, in its first sentence (the card shows only that).
+ */
+it('a claim nobody is working on says why and what to do, never the bare fallback', () => {
+ const one={...input(),execution:null,goal:{...PREVIEW_GOAL,activity:'needs-you' as const},
+  stranded:[{card:1,title:'Tally the lines',since:1,cause:'signed-out' as const,agent:'Example Agent'}]}
+ one.overview={...one.overview,run:null,needsYou:[]}
+ const item=teamBoardItem(one)
+ expect(item.column).toBe('needs-you')
+ expect(item.status).toBe('Nobody is working on #1')
+ expect(item.summary).toBe('Example Agent is signed out on this Mac, so open the Team to give #1 to another agent.')
+ const two=teamBoardItem({...one,stranded:[...one.stranded,{card:3,title:'Round the totals',since:1,cause:'seat-closed' as const,agent:null}]})
+ expect(two.status).toBe('Nobody is working on 2 tasks')
+ expect(two.summary).toContain('1 more task has nobody on it.')
+})
+
+it('a Run that ended on an answer no step follows says the answer, not the card title in quotes', () => {
+ const one=input()
+ const title='Orbit Runner seat-stop visibility check'
+ const ended={...one,goal:{...PREVIEW_GOAL,activity:'needs-you' as const},execution:{...one.execution!,state:'settled' as const,
+  end:{kind:'unrouted' as const,card:2,outcome:'needs-changes'},
+  reason:`"${title}" (#2) answered needs-changes; no rule continues from it, so this waits for you.`}}
+ const item=teamBoardItem(ended)
+ expect(item.column).toBe('needs-you')
+ expect(item.status).toBe('Run ended without a next step')
+ expect(item.summary).toBe('Card #2 answered needs changes and no step follows that answer, so open the Team to run it again or change the card.')
+ expect(item.summary).not.toContain(title)
+})
+
+it('a Run that stopped without a recorded reason says so instead of echoing the Team', () => {
+ const stalled=input('stalled')
+ const item=teamBoardItem({...stalled,execution:{...stalled.execution!,reason:null}})
+ expect(item).toMatchObject({status:'Run needs attention',summary:'The Run stopped without recording why, so open the Team to see where it stopped.'})
+})
+
+it('a Run the person stopped says what is left to do: run it again or wrap it', () => {
+ const one=input()
+ const left=one.team.intents.filter(card=>card.state!=='done' && card.state!=='abandoned').length
+ const stopped={...one,execution:{...one.execution!,state:'stopped' as const,end:{kind:'stopped' as const,by:'person' as const},reason:'You stopped this Run. No further step starts.'}}
+ const item=teamBoardItem(stopped)
+ expect(item.column).toBe('needs-you')
+ expect(item.status).toBe('You stopped the Run')
+ expect(item.summary.startsWith('Open the Team to run it again, or wrap it when you are done.')).toBe(true)
+ expect(item.summary).not.toContain('You stopped this Run')
+ if(left) expect(item.summary).toContain(`${left} unfinished`)
+ const noted=teamBoardItem({...stopped,execution:{...stopped.execution,reason:'Waiting on the vendor to reply.'}})
+ expect(noted.summary).toContain('Your note: Waiting on the vendor to reply.')
+ // A stop the desk made keeps its own reason.
+ const desk=teamBoardItem({...stopped,execution:{...stopped.execution,end:{kind:'stopped' as const,by:'desk' as const},reason:'The desk stopped this Run: spend unconfirmed.'}})
+ expect(desk).toMatchObject({status:'Run stopped',summary:'The desk stopped this Run: spend unconfirmed.'})
+})
