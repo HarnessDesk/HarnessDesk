@@ -3,6 +3,7 @@ import { runtimeId, type ConfigOption, type OptionValue } from '@harnessdesk/pro
 import { Banner, PageOptions, Row, Rows, RowValue, Section } from '../design'
 import { useSnapshot, useStore } from '../state/context'
 import { explainedBySignIn } from '../lib/sign-in-refusal'
+import { defaultRuntimeOf } from '../state/snapshot'
 
 const RECOMMENDED = '\u0000recommended'
 
@@ -10,7 +11,8 @@ const RECOMMENDED = '\u0000recommended'
 export default function SettingsNewConversations() {
   const store = useStore()
   const snapshot = useSnapshot()
-  const runtime = snapshot.activeRuntime
+  // The default for new sessions, not a draft's own pick (#2421).
+  const runtime = defaultRuntimeOf(snapshot)
   const [options, setOptions] = useState<readonly ConfigOption[]>([])
   const [error, setError] = useState<string | null>(null)
   useEffect(() => {
@@ -31,9 +33,11 @@ export default function SettingsNewConversations() {
     ?? options.find(option => option.category === 'mode' && option.recommendedValue !== undefined)
   const model = options.find(option => option.category === 'model')
   const effort = options.find(option => option.category === 'thought_level')
+  // The default agent's saved picks, which are the draft's only while the draft runs that agent (#2421).
+  const saved = !runtime || runtime === snapshot.activeRuntime ? snapshot.draftValues : store.savedNewSessionDefaults?.(runtime) ?? {}
   const control = (option: ConfigOption, label: string) => <PageOptions choices={[{
     id: option.id, label, mode: 'menu',
-    value: Object.hasOwn(snapshot.draftValues, option.id) ? String(snapshot.draftValues[option.id]) : RECOMMENDED,
+    value: Object.hasOwn(saved, option.id) ? String(saved[option.id]) : RECOMMENDED,
     items: [
       { value: RECOMMENDED, label: 'Recommended', title: option.type === 'select'
         ? option.choices.find(choice => choice.value === option.recommendedValue)?.label : undefined },
@@ -45,14 +49,14 @@ export default function SettingsNewConversations() {
       const next = value === RECOMMENDED ? store.clearNewSessionDefault(runtime, option.id)
         : store.setNewSessionDefault(runtime, option.id, option.type === 'boolean' ? value === 'true' : value as OptionValue)
       void next.then(async answer => {
-        if (store.getSnapshot().activeRuntime !== runtime) return
+        if (defaultRuntimeOf(store.getSnapshot()) !== runtime) return
         setOptions(answer)
         // A refused recommendation stays visible until an explicit pick
         // makes the complete set of start values acceptable.
         if (error) await store.newSessionDefaultsFor(runtime)
-        if (store.getSnapshot().activeRuntime === runtime) setError(null)
+        if (defaultRuntimeOf(store.getSnapshot()) === runtime) setError(null)
       }).catch(failure => {
-        if (store.getSnapshot().activeRuntime === runtime) setError(failure instanceof Error
+        if (defaultRuntimeOf(store.getSnapshot()) === runtime) setError(failure instanceof Error
           ? failure.message : 'The runtime could not read its new-conversation defaults. Try again.')
       })
     },

@@ -1353,6 +1353,10 @@ export const BackupRows = () => {
       const backup: unknown = JSON.parse(await file.text())
       const report = await store.transport.request('backup/import', { backup })
       setOutcome(restoredSentence(report))
+      // The host publishes no update for what a restore adds: the sidebar's
+      // projects and the history's names are read again here (#2403).
+      if ((report.projects?.restored ?? 0) > 0) void store.loadWorkspaces()
+      if ((report.names?.restored ?? 0) > 0) void store.loadHistory({ reset: true })
     } catch (error) {
       setOutcome(error instanceof Error ? error.message : String(error))
     } finally {

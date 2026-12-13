@@ -146,7 +146,7 @@ lease on the destination branch.
 
 When a detached conversation omits the PR number in view, checks, review or comment, the host reads that conversation's intact successful creation records locally and asks the pinned GitHub repository for each recorded PR's number, state and head branch. The outbound request names the repository and PR number and uses the host's existing forge login; the local journal and conversation identity are not sent. Follow-on plugin view and checks reads explicitly name the pinned repository on github.com through the existing shell grant; the review-link API read also names github.com as its hostname. This is on demand, with no background polling. Only a unique open matching creation is selected; the capability returns minimal selection metadata, and the existing tool reads and write checks still apply.
 
-Settling review threads adds three GraphQL requests to the pinned GitHub repository, all on the host's existing forge login and all on demand. Before a settle, and when a plugin lists them, the host reads the pull request's review threads: one fixed query naming the repository and PR number as variables, returning the signed-in login, up to 100 threads with their id, path, line, resolved state, and each comment's author login, author type and body, and whether more threads or comments exist. A fixed thread is resolved with `resolveReviewThread`, which sends only the thread id. A declined thread is answered with `addPullRequestReviewThreadReply`, which sends the thread id and the one-sentence answer with the desk's marker line before it. Review text read back stays in memory for the call; only the first comment, bounded, goes to the plugin. `review-threads.json` in the host state folder keeps, per repository and PR, the repair rounds in which each bot reviewer's threads were settled and the ids of threads the desk answered. It holds no review text and stays until removed with the host state. A copy that cannot be read is renamed `review-threads.json.corrupt-<time>` beside it and kept for the person to inspect or remove.
+Settling review threads adds three GraphQL requests to the pinned GitHub repository, all on the host's existing forge login and all on demand. Before a settle, and when a plugin lists them, the host reads the pull request's review threads: one fixed query naming the repository and PR number as variables, returning the signed-in login, up to 100 threads with their id, path, line, resolved state, and each comment's author login, author type and body, and whether more threads or comments exist. A fixed thread is resolved with `resolveReviewThread`, which sends only the thread id. A declined thread is answered with `addPullRequestReviewThreadReply`, which sends the thread id and the one-sentence answer with the desk's marker line before it. Review text read back stays in memory for the call; only the first comment, bounded, goes to the plugin. `review-threads.json` in the host state folder keeps, per repository and PR, the repair rounds in which each bot reviewer's threads were settled and the ids of threads the desk answered. It holds no review text. A pull request's entries are dropped seven days after a read first sees it closed or merged (a reopen cancels that), or after 90 days with no settle on it, so the file stays small. A copy that cannot be read is renamed `review-threads.json.corrupt-<time>` beside it and kept for the person to inspect or remove.
 
 ### Optional local phone access
 
@@ -307,7 +307,8 @@ last refresh failure remain visible. The summary names the account
 to use first with its window, what is left and its reset (`pacing`); all of it
 comes from the same cache. A paired phone's usage rows carry the same
 `refreshFailed` flag and, when an allowance is about to be lost, a `pacing` entry
-(the row's id and name, the window, what is left, the reset and the read time);
+(the row's id and name, the label the Lead gives that account — agent, plan and
+account number, never an address — the window, what is left, the reset and the read time);
 no account address travels in either. The phone's agent, allowance and session
 rows (`PhoneWorkAllowance`, `PhoneSeatUsage`, `PhoneSessionRow`, `PhoneAgentLabel`,
 `PhoneAgentChoice`) also carry an optional `brand`: the key of the mark the desktop
@@ -719,9 +720,8 @@ single file's name or a count of files; a permission's summary; the question ask
 `deep` is the Inbox's own id for the item (`ask:<id>`, `lead`, `chat:<agent>:<session>` or `team:<id>`). For a
 conversation with an open approval, `card` is that request's id as the phone's card for it carries it (a hash of the
 approval's id, not its words) and `risk` is `low` or `high`: `low` only when the phone's own card would offer Allow
-once with no warning mark (the same reading, `assessApproval` in `packages/server/src/phone-thread.ts`) and the
-request only reads (a command that runs the project's own checks, such as `pnpm test`, is `high` here though its card
-offers Allow once), `high` otherwise; with `low` the notification may offer Allow once and Deny, which answer over the phone link like a tap on
+once with no warning mark (the same reading, `assessApproval` in `packages/server/src/phone-thread.ts`; a command
+that runs the project's own checks, such as `pnpm test`, included), `high` otherwise; with `low` the notification may offer Allow once and Deny, which answer over the phone link like a tap on
 the card, naming the push's `id` as `notice` in `workspace/approval/decide`. The desk keeps, in memory only, which
 request each such push was about until that request is answered or its session ends, and takes a notification's answer
 only for that request; an allow only once, and only while the request still reads `low`. Any other push carries neither. Both are inside the sealed body only. The account

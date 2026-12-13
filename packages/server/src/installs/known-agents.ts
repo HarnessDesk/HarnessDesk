@@ -101,6 +101,11 @@ export interface KnownAgent {
     readonly path: string
     /** The variable that moves the whole home, when the agent honours one. */
     readonly env?: string
+    /**
+     * Where the home sits inside that variable's folder, when the variable names a parent rather than the home itself
+     * (`XDG_DATA_HOME` holds `opencode/`). Absent means the variable is the home.
+     */
+    readonly envSubpath?: string
     /** Files inside that hold a credential — what a second account must keep apart. */
     readonly credentials: readonly string[]
     readonly config: readonly string[]
@@ -294,6 +299,7 @@ export const KNOWN_AGENTS: readonly KnownAgent[] = [
     home: {
       path: '~/.local/share/opencode',
       env: 'XDG_DATA_HOME',
+      envSubpath: 'opencode',
       credentials: ['auth.json'],
       config: ['~/.config/opencode/opencode.json'],
       note: 'Config and data are two XDG folders: OPENCODE_CONFIG names a config file, OPENCODE_CONFIG_DIR a config folder; auth.json sits under XDG_DATA_HOME.',
