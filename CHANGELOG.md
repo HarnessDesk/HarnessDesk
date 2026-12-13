@@ -7,6 +7,10 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **An approval's shortcut numbers follow its buttons.** A card numbered its choices in the agent's own order and drew them in another, so a plan approval read **5 · 2 · 3 · 4 · 1** across its row. The numbers now run 1, 2, 3 from the left.
+- **A plan to approve is titled as one.** Leaving plan mode asked **Grant additional access?** over **Approve Plan**. It now asks **Approve this plan?**
+- **An approval's keys work while a side panel has the focus.** With focus last in Changes, a terminal or another side panel, the conversation's approval dialog ignored its number keys and Esc, even after a click inside it. Those keys now answer it, and a key pressed inside the dialog always does. A conversation docked beside it still keeps its own keys.
+- **A declined command reads as declined.** A command you declined read **Ran curl … Declined**; it now reads **Declined curl …**, and its output says it was not run.
 - **The merge-back notice notices a merge you finished yourself.** After **Review first** or **Resolve myself**, a merge concluded in Changes or aborted in a terminal left the notice offering its commit and conflict steps until the next turn. While it shows, it now reads the worktree again when the window comes back and every few seconds while the window is in front (#2557).
 - **Abort merge aborts only the merge it showed.** If that merge was aborted elsewhere and the same commit merged into the same branch again, the stale button passed its check and threw away the resolution work in the newer attempt. Each stopped merge now carries an identity that changes between attempts, and a stale abort is refused (#2558).
 - **A second Run setup click on another draft starts its own setup.** While a worktree was still being created for one draft, Run setup on another draft or project returned the first one's answer and did nothing (#2560).

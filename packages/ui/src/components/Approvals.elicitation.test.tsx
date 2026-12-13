@@ -115,11 +115,11 @@ describe('Approvals elicitation (#384)', () => {
     })
   })
 
-  it('submits a content decision when pressing 1 shortcut', () => {
+  it('submits a content decision when pressing Send\'s shortcut, numbered in the order drawn (#2388)', () => {
     const store = mount(elicitationApproval)
 
     act(() => {
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: '1' }))
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: '2' }))
     })
 
     expect(store.respondToApproval).toHaveBeenCalledWith(KEY, 'elicitation-1', {
