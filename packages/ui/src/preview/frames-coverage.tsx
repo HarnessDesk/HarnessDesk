@@ -39,8 +39,7 @@ import type { AppStore } from '../state/store'
 import type { LayoutNode } from '../state/layout'
 import { dockViews, emptyWorkbench, fixedSubject, normalizeFixedWorkbench } from '../state/workbench'
 import { Workbench } from '../panels/Workbench'
-import { MountProvider } from '../panels/mount'
-import { BrowserHandoffBar, BrowserPane } from '../components/BrowserPane'
+import { BrowserHandoffBar } from '../components/BrowserPane'
 import { BrowserStretch } from '../components/BrowserStretch'
 import { browserQuestion, browserStretchTurn } from './browser-work-fixture'
 
@@ -363,13 +362,11 @@ export const CoverageFrames = () => {
         <div className="p-4"><BrowserStretch items={browserStretchItems} running={false} root={PREVIEW_ROOT} register="light" /></div>
       </Frame>
       <Frame id="coverage-browser-handoff" title="Browser — the agent handed the browser to the person">
+        {/* The bar alone: the pane the person drives has its own frame
+            (frames-empty-browser), and a bar drawn over a separate pane reads
+            to the alignment census as a header off that pane's body. */}
         <StoreProvider store={handoffStore}>
           <BrowserHandoffBar handoff={{ key: handoffEntry.key, approval: handoffEntry.approval as Extract<typeof handoffEntry.approval, { type: 'permission' }> }} />
-          <div className="h-[320px]">
-            <MountProvider scope={{ area: 'main', id: 'coverage-browser-handoff', view: { kind: 'browser', tabs: [{ id: 'tab-1', url: 'about:blank' }], active: 'tab-1', driven: 'tab-1', person: true } }}>
-              <BrowserPane />
-            </MountProvider>
-          </div>
         </StoreProvider>
       </Frame>
       <Frame id="coverage-session-held" title="Session — a command held by the agent's permission request">

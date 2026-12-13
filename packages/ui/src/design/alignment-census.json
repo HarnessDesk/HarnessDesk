@@ -13,11 +13,10 @@
     }
   },
   "header-off-body": {
-    "count": 3,
+    "count": 2,
     "signatures": {
       "design.html / chart / header-off-body / div > [chart-frame] > [chart-card]": 1,
-      "design.html / tool-pane / header-off-body / div > [tool-pane] > [tool-pane-header]": 1,
-      "preview.html / coverage-browser-handoff / header-off-body / div": 1
+      "design.html / tool-pane / header-off-body / div > [tool-pane] > [tool-pane-header]": 1
     }
   }
 }
