@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest'
-import type { HostMethodName } from '@harnessdesk/protocol'
+import type { HostMethodName, UsageReport } from '@harnessdesk/protocol'
 
 import { AppStore } from './store'
 
@@ -11,14 +11,20 @@ import { AppStore } from './store'
 
 const agent = (id: string, name: string) => ({ id, name, presentation: { name }, capabilities: { account: false } })
 
-const connected = async (preferences: Record<string, unknown>) => {
+const spent = (runtime: string): UsageReport => ({
+  runtime, account: null, plan: null, credits: null, spend: null, reached: 'session', error: null,
+  lanes: [{ id: 'session', label: 'Session', usedPercent: 100, windowMinutes: 300, resetsAt: null }],
+  source: { kind: 'api', label: 'from the account' }, fetchedAt: Date.now(), staleAfterMs: 600_000,
+} as unknown as UsageReport)
+
+const connected = async (preferences: Record<string, unknown>, usage: readonly UsageReport[] = []) => {
   const store = new AppStore('ws://localhost:0/')
   vi.spyOn(store.transport, 'connect').mockImplementation(() => {})
   vi.spyOn(store.transport, 'status', 'get').mockReturnValue('open')
   const request = vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName) => {
     if (method === 'host/hello') return { runtimes: [agent('alpha', 'Alpha'), agent('beta', 'Beta')], home: '/fixture', stateDir: '/fixture' }
     if (method === 'app/state/get') return preferences
-    if (method === 'usage/reports') return []
+    if (method === 'usage/reports') return usage
     if (method === 'session/index') return { data: [], nextCursor: null }
     if (method === 'app/features/read') return { lead: false, mobile: false }
     return null
@@ -71,4 +77,23 @@ it('an explicit pick of the agent a draft already runs is still saved as the def
   await store.selectRuntime('beta' as never)
   expect(store.getSnapshot().defaultRuntime).toBe('beta')
   await vi.waitFor(() => expect(saved()).toHaveLength(1))
+})
+
+it('a removed default gives way to the agent still on screen', async () => {
+  const { store } = await connected({ activeRuntime: 'alpha' })
+  await store.selectRuntime('beta' as never, { thisChat: true })
+  const transport = store.transport as unknown as { handlers: { onNotification(notification: unknown): void } }
+  transport.handlers.onNotification({ method: 'runtime/removed', params: { runtime: 'alpha' } })
+  expect(store.getSnapshot().defaultRuntime).toBe('beta')
+  expect(store.getSnapshot().activeRuntime).toBe('beta')
+})
+
+it('the first-launch pick never replaces an agent picked for one draft', async () => {
+  const { store } = await connected({}, [spent('beta')])
+  await store.selectRuntime('beta' as never, { thisChat: true })
+  // A reading that would send a fresh desk to a ready agent leaves this chat's pick alone.
+  await store.loadUsage()
+  await new Promise(resolve => setTimeout(resolve, 0))
+  expect(store.getSnapshot().activeRuntime).toBe('beta')
+  expect(store.getSnapshot().defaultRuntime).toBe('alpha')
 })

@@ -2088,6 +2088,9 @@ export class AppStore {
             accountsByRuntime,
             healthByRuntime,
             activeRuntime,
+            // A removed default gives way to the agent still on screen, so no
+            // reader is left asking for one that is gone (#2421).
+            ...(this.#snapshot.defaultRuntime === runtime ? { defaultRuntime: activeRuntime } : {}),
             historyIdentity: this.#snapshot.historyIdentity.filter((entry) => entry.runtime !== runtime),
             history: this.#snapshot.history.filter((entry) => entry.runtime !== runtime),
           })
@@ -11515,6 +11518,9 @@ export class AppStore {
    */
   #startOnReadyRuntime(): void {
     if (this.#runtimePicked || !this.#snapshot.preferencesLoaded || this.#snapshot.activeSessionKey !== null) return
+    // An agent picked for one draft is the person's choice for that chat: the
+    // first-launch pick never replaces it (#2421).
+    if (this.#snapshot.defaultRuntime != null && this.#snapshot.activeRuntime !== this.#snapshot.defaultRuntime) return
     const next = readyInsteadOf(this.#snapshot.activeRuntime, this.#snapshot.runtimes, this.#snapshot)
     if (next) void this.selectRuntime(next, { remember: false })
   }
