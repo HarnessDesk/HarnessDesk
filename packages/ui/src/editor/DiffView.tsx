@@ -87,6 +87,12 @@ export interface DiffViewProps {
   readonly inline?: boolean
   /** A containing multi-file viewer owns the header menu. */
   readonly options?: boolean
+  /**
+   * Draw every line from the start, with no fold of its own: for a container
+   * that already folds a large change and whose Show all should not meet a
+   * second one here (#2525).
+   */
+  readonly unfolded?: boolean
   readonly preferences?: DiffPrefs
   /**
    * Lets a person pick lines (the line number is the control; Shift extends a
@@ -133,11 +139,12 @@ const withoutIntroductions = (lines: readonly PresentedDiffLine[]): PresentedDif
   return shown
 }
 
-const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = true, preferences, quote }: DiffViewProps) => {
+const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = true, unfolded = false, preferences, quote }: DiffViewProps) => {
   const { prefs: saved, set } = useDiffPreferences()
   const prefs = preferences ?? saved
   const shouldWrap = wrap ?? prefs.wrap
-  const [expanded, setExpanded] = useState(false)
+  const [expandedHere, setExpanded] = useState(false)
+  const expanded = unfolded || expandedHere
   const [hunk, setHunk] = useState(0)
   /**
    * The note being written, with the lines it is on as they were when it was

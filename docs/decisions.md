@@ -7933,3 +7933,14 @@ Rejected: opening a temporary file in the app (which file type, and a file left 
 ## A notification answers a run of the project's checks too — 2026-12-12
 
 *Owner's decision.* The entry above held a run of the project's own checks (`pnpm test`, `cargo build`) to the card. The owner chose otherwise: a notification may answer what the card answers plainly, so a push about such a request says `risk: 'low'` and the desk takes an Allow once given on its notification. Everything else the entry above and the one before it require still holds: the push must have been about exactly this request, the allow is once, and the request must still read low risk (no warning mark, read whole) when the answer arrives. `runsChecks` stays on the assessed request, unused by this rule. **Rule:** a notification answers what the card would answer without a warning; there is no second, stricter reading for notifications.
+
+## Changes lists what is only staged, names renames and binaries, and folds by rows — 2026-12-12
+
+*Issues #2384, #2450, #2453, #2455 and #2525.* Changes said "No uncommitted changes." over a staged `git rm`, read "Changes" over the repository's history, listed a binary file as `+0 −0`, showed a moved-and-edited file as `modified` with no old path, and the review page's Show all could meet a second Show all inside one large hunk.
+
+- **A file that is only staged is listed in the working-tree view, as Staged.** The merge's staged files (#2340) were already listed this way; outside a merge the label is plain "Staged" and the row offers Unstage. Staged on still shows the index alone. Rejected: one merged list of staged and unstaged rows, which hides which is which — the reason the view has a toggle at all.
+- **A rename carries its origin on the wire.** `GitFileStatus.origin` is the porcelain record's second path, set on the staged entry and on the working tree's entry for the same path, since git reports a rename only in the index column. The row reads "renamed from …", or "renamed from …, then modified", and a pure move shows no counts rather than `+0 −0`.
+- **A binary file says "binary"**, by one test (`isBinaryDiff`) shared with the turn's files card. An untracked binary file's patch now carries git's own `Binary files /dev/null and b/… differ` line, still without reading the file in.
+- **The review page folds by rows drawn, context included,** and once a file is opened its hunks draw in full (`DiffView`'s `unfolded`).
+- **The Changes tool's tab reads History when it holds the repository's history** (a `git` view).
+- **A failed edit stays in the turn's file summary.** A tool call that wrote files and then reported failure does not roll them back; only pending and declined writes are left out.

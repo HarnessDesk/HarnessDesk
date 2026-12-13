@@ -399,6 +399,83 @@ describe('which view a file is in (#180)', () => {
     } finally { request.mockImplementation(answer) }
   })
 
+  it('opens a folded file in full, with no second Show all inside a hunk of its own (#2525)', async () => {
+    const lines = Array.from({ length: 450 }, (_, i) => `+line ${i}`)
+    const big = ['diff --git a/big.txt b/big.txt', '--- a/big.txt', '+++ b/big.txt', '@@ -1,0 +1,450 @@', ...lines].join('\n')
+    request.mockImplementation(async (method: string) => method === 'git/status'
+      ? { ...STATUS, files: [{ path: 'big.txt', status: 'modified', staged: false }] }
+      : { diff: big })
+    try {
+      mount(() => true)
+      await flush()
+      const show = [...container.querySelectorAll('button')].find(button => button.textContent === 'Show all')!
+      act(() => (show as HTMLButtonElement).click())
+      expect([...container.querySelectorAll('button')].some(button => button.textContent === 'Show all')).toBe(false)
+      expect(container.textContent).not.toContain('more lines')
+      expect(container.textContent).toContain('line 449')
+    } finally { request.mockImplementation(answer) }
+  })
+
+  it('folds by the rows a file draws, so many small hunks with context fold too (#2525)', async () => {
+    const hunks = Array.from({ length: 60 }, (_, i) => [`@@ -${i * 20 + 1},6 +${i * 20 + 1},7 @@`, ' a', ' b', ' c', `+added ${i}`, ' d', ' e', ' f']).flat()
+    const spread = ['diff --git a/spread.txt b/spread.txt', '--- a/spread.txt', '+++ b/spread.txt', ...hunks].join('\n')
+    request.mockImplementation(async (method: string) => method === 'git/status'
+      ? { ...STATUS, files: [{ path: 'spread.txt', status: 'modified', staged: false }] }
+      : { diff: spread })
+    try {
+      mount(() => true)
+      await flush()
+      // 60 changed lines, but 480 rows to draw.
+      expect(container.textContent).toContain('60 changed lines, folded')
+      expect(container.querySelector('table')).toBeNull()
+    } finally { request.mockImplementation(answer) }
+  })
+
+  it('marks a binary file as binary instead of +0 −0 (#2453)', async () => {
+    const binary = ['diff --git a/logo.png b/logo.png', 'index 1111111..2222222 100644', 'Binary files a/logo.png and b/logo.png differ'].join('\n')
+    request.mockImplementation(async (method: string) => method === 'git/status'
+      ? { ...STATUS, files: [{ path: 'logo.png', status: 'modified', staged: false }] }
+      : { diff: binary })
+    try {
+      mount(() => true)
+      await flush()
+      const card = container.querySelector('[data-review-file="logo.png"]')!
+      expect(card.textContent).toContain('binary')
+      expect(card.textContent).toContain('Binary file — open it to see it.')
+      expect(container.textContent).not.toContain('+0')
+    } finally { request.mockImplementation(answer) }
+  })
+
+  it('names where a renamed file came from (#2455)', async () => {
+    const edited = ['diff --git a/src/shop-data.js b/src/shop-data.js', '--- a/src/shop-data.js', '+++ b/src/shop-data.js', '@@ -1 +1 @@', '-old', '+new'].join('\n')
+    request.mockImplementation(async (method: string) => method === 'git/status'
+      ? { ...STATUS, files: [
+        { path: 'src/shop-data.js', status: 'renamed', staged: true, origin: 'src/data.js' },
+        { path: 'src/shop-data.js', status: 'modified', staged: false, origin: 'src/data.js' },
+      ] }
+      : { diff: edited })
+    try {
+      mount(() => true)
+      await flush()
+      const card = container.querySelector('[data-review-file="src/shop-data.js"]')!
+      expect(card.textContent).toContain('from src/data.js')
+      expect(card.querySelector('[title="src/data.js → src/shop-data.js"]')).not.toBeNull()
+    } finally { request.mockImplementation(answer) }
+  })
+
+  it('never calls the tree clean while a change is only staged (#2384)', async () => {
+    request.mockImplementation(async (method: string) => method === 'git/status'
+      ? { ...STATUS, files: [{ path: 'scratch.txt', status: 'deleted', staged: true }] }
+      : { diff: '' })
+    try {
+      mount(() => true)
+      await flush()
+      expect(container.textContent).not.toContain('No uncommitted changes.')
+      expect(container.textContent).toContain('Nothing unstaged.')
+      expect(container.textContent).toContain('1 file is staged.')
+    } finally { request.mockImplementation(answer) }
+  })
+
   it('sets the diff view options once in each file header, not in a bar above every hunk', async () => {
     mount(() => true)
     await flush()
