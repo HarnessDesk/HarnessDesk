@@ -117,7 +117,7 @@ test('fits light, dark and a narrow width with no clipped row', async ({ page })
       const task = await page.getByLabel('What should they do?').boundingBox()
       const selected = await page.getByRole('region', { name: 'Selected Flow' }).boundingBox()
       // The drawing's cards name each step's agent; Who does what's rows change it.
-      const card = (role: string) => dialog.locator('.react-flow__node').filter({ has: dialog.locator('[data-slot="team-role-seat"]').filter({ hasText: role }) })
+      const card = (role: string) => dialog.locator('.react-flow__node').filter({ has: page.locator('[data-slot="team-role-seat"]').filter({ hasText: role }) })
       const writes = await card('Writes').boundingBox()
       const reviews = await card('Reviews').boundingBox()
       expect(task).not.toBeNull()
