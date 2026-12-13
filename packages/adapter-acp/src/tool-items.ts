@@ -146,8 +146,16 @@ export interface PermissionInput {
  * `other`, keeps the earlier kind, and its input is merged over the earlier
  * input, key by key.
  */
-export const rememberPermissionInput = (earlier: PermissionInput | undefined, update: AcpToolCallUpdate): PermissionInput => {
-  const kind = !update.kind || update.kind === 'other' ? earlier?.kind : update.kind
+export const rememberPermissionInput = (
+  earlier: PermissionInput | undefined,
+  update: AcpToolCallUpdate,
+  previous?: ToolItemState,
+): PermissionInput => {
+  // The kind the card reads (`permissionCommand`): this request's, else the
+  // call's tool notice, else an earlier request's. A request that leaves its
+  // kind to the notice is remembered as that kind, so a bare repeat keeps it.
+  const pending = previous?.call.id === update.toolCallId ? previous : undefined
+  const kind = !update.kind || update.kind === 'other' ? pending?.kind ?? earlier?.kind : update.kind
   const same = kind === earlier?.kind
   // Merged as the card merges it, so a later repeat agrees with this one.
   const sent = objectOf(update.rawInput)

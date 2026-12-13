@@ -7324,7 +7324,8 @@ class AcpSession implements AgentSession {
     const earlier = this.#currentTurn?.permissionInputs?.get(request.toolCall.toolCallId)
     if (this.#currentTurn) {
       this.#currentTurn.permissionInputs ??= new Map()
-      this.#currentTurn.permissionInputs.set(request.toolCall.toolCallId, rememberPermissionInput(earlier, request.toolCall))
+      this.#currentTurn.permissionInputs.set(request.toolCall.toolCallId,
+        rememberPermissionInput(earlier, request.toolCall, this.#currentTurn.tools?.get(request.toolCall.toolCallId)))
     }
     // A question is not a permission. Our Claude bridge carries Claude Code's
     // `AskUserQuestion` as a permission request whose options are the

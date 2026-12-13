@@ -7962,7 +7962,8 @@ folder is OpenCode's `workdir` when the input has one, because OpenCode runs
 the command there whatever `cwd` says. A `workdir` the desk cannot place
 (under the agent's own `~`, another platform's absolute path, or one a `cwd`
 beside it contradicts) is left unsaid, not shown as the session's folder.
-Each turn also keeps what every permission request said about its call, with
+Each turn also keeps what every permission request said about its call, under
+the kind the card reads (the request's own, else its tool notice's), with
 any later tool notice's input folded in so it stays the newest word, for
 a later request on the same call that leaves its input out with no tool notice
 between them; a request that names another kind starts again. A hint of

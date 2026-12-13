@@ -1645,6 +1645,18 @@ test('a request\'s input is newer than the tool notice before it, and a bare rep
   }
 })
 
+test('a request that leaves its kind to the tool notice is remembered as that kind, for a bare repeat', async () => {
+  const [first, second] = await permissionsFor([
+    { notice: { toolCallId: 'tc-inherit', title: 'Check status', kind: 'execute', rawInput: { command: 'git status', workdir: '/tmp/old' } } },
+    { toolCallId: 'tc-inherit', title: 'Check status', rawInput: { command: 'git status --short', workdir: '/tmp/new' } },
+    { toolCallId: 'tc-inherit', title: 'Check status' },
+  ])
+  for (const approval of [first!, second!]) {
+    assert.equal(approval.command, 'git status --short')
+    assert.equal(approval.cwd, '/tmp/new')
+  }
+})
+
 test('a repeat that sends part of its input, then a bare one, both keep what the first request sent', async () => {
   const approvals = await permissionsFor([
     { toolCallId: 'tc-part', title: 'Check status', kind: 'execute', rawInput: { command: 'git status', workdir: '/tmp/sibling' } },
