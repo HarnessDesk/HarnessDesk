@@ -5,6 +5,7 @@ import { basename, dirname, isAbsolute, join, relative } from 'node:path'
 import { promisify } from 'node:util'
 
 import type { FileChange, Turn } from '@harnessdesk/protocol'
+import { FolderAbsentError, folderAbsence } from './folder-absence.js'
 import { HARDENED_GIT_CONFIG } from './git-hardening.js'
 import { readGit } from './git-read.js'
 import { reviewBaseRef } from './git-revision.js'
@@ -494,15 +495,20 @@ export const checkedTopLevel = (root: string, signal: AbortSignal): Promise<stri
 
 export const GIT_LOOKUP_RETRY = 'Git could not confirm which repository this folder belongs to. Try again.'
 
-/** Only an absent root or Git's ordinary no-repository answer establishes absence. */
+/**
+ * Only an absent root or Git's ordinary no-repository answer establishes absence.
+ * A root this account may not enter is neither, and not a Git failure either: Git
+ * is never run there, and the refusal says what the disk said (`folder-absence`).
+ */
 const repositoryPath = async (root: string, field: string, signal?: AbortSignal): Promise<string | null> => {
   try {
     signal?.throwIfAborted()
     try {
       await stat(root)
     } catch (cause) {
-      const code = (cause as NodeJS.ErrnoException).code
-      if (code === 'ENOENT' || code === 'ENOTDIR') return null
+      const absence = folderAbsence(cause)
+      if (absence === 'missing') return null
+      if (absence === 'unreachable') throw new FolderAbsentError(absence, root, basename(root) || root, { cause })
       throw cause
     }
     signal?.throwIfAborted()
@@ -528,6 +534,7 @@ const repositoryPath = async (root: string, field: string, signal?: AbortSignal)
     if (!isAbsolute(out)) throw new Error('Git did not return an absolute repository path.')
     return out
   } catch (cause) {
+    if (cause instanceof FolderAbsentError) throw cause
     throw new Error(GIT_LOOKUP_RETRY, { cause })
   }
 }

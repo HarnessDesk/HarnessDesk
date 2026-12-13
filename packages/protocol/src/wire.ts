@@ -757,6 +757,21 @@ export interface WorkspaceEntry {
 }
 
 /**
+ * Where a folder the desk knows of is now, as the disk answers (`workspace/locate`).
+ *
+ * `missing` is a folder the disk says is not there; `unreachable` is one this
+ * account may not enter (another account's home folder, after a move to a new
+ * Mac account). Neither is a Git answer, and neither is said as one. `message`
+ * is the sentence to show; `found` is a folder that is plausibly the same one
+ * now: the folder the desk recorded, moved to another known place, or a folder
+ * at the same place under the current home. `unknown` is a disk that did not
+ * answer in time, which says nothing.
+ */
+export type FolderWhereabouts =
+  | { readonly path: string; readonly state: 'present' | 'unknown' }
+  | { readonly path: string; readonly state: 'missing' | 'unreachable'; readonly message: string; readonly found: string | null }
+
+/**
  * One agent the host knows how to register without the user writing JSON.
  *
  * The catalogue is the host's: it knows which bridges shipped with this build
@@ -2154,6 +2169,11 @@ export interface HostMethods {
   'workspace/recent': { params: Record<string, never>; result: readonly WorkspaceEntry[] }
   /** Whether an opened physical directory still exists at its recorded location. Null if the disk has not answered. */
   'workspace/verifyFolder': { params: { readonly folder: WorkspaceFolderBinding }; result: boolean | null }
+  /**
+   * Whether each named folder is still there, and when it is not, the sentence that says so and a folder that is
+   * plausibly the same one now. Reads only the disk: no Git runs, and nothing is opened or rewritten.
+   */
+  'workspace/locate': { params: { readonly paths: readonly string[] }; result: readonly FolderWhereabouts[] }
   'workspace/commands/read': { params: { readonly root: string }; result: ProjectCommandsRead }
   /** Saves the project's commands. A field left out keeps its saved value, so a caller saving one cannot undo a newer edit of the other. */
   'workspace/commands/set': { params: { readonly root: string; readonly run?: string | null; readonly setup?: string | null }; result: ProjectCommands }

@@ -1612,6 +1612,11 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'workspace/repositories/set': shape({ root: isString, paths: arrayOf(isString) }),
   'workspace/repositories/pick': shape({ root: isString }),
   'workspace/verifyFolder': shape({ folder: workspaceFolderBinding }),
+  'workspace/locate': shape({ paths: (value, path = '') => {
+    const paths = arrayOf(atMost(4096))(value, path)
+    if (paths.length > 500) throw new ValidationError(path, `expected at most 500 paths, got ${paths.length}`)
+    return paths
+  } }),
   'workspace/open': shape({ path: isString, expectedFolder: optional(workspaceFolderBinding) }),
   'workspace/forget': shape({ path: isString }),
   'workspace/reveal': shape({ path: isString }),

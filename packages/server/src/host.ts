@@ -238,6 +238,7 @@ import { planOverlay } from './usage/plan-merge.js'
 import { CredentialBroker, plainCipher, type CredentialCipher } from './credentials.js'
 import * as gitService from './git.js'
 import * as gitOps from './git-ops.js'
+import { FolderAbsentError, folderAbsenceIn } from './folder-absence.js'
 import { mergeVerified, verifyMerge } from './git-actions.js'
 import { canonicalDestination } from './git-worktree.js'
 import { canonicalPath, pathWithin, withCanonicalPaths } from './path-identity.js'
@@ -9147,7 +9148,14 @@ export class Host {
       })) throw changedWorkspaceFolder()
     }
     // Keep the chosen spelling for display and the physical directory for future actions.
-    const described = await captureWorkspace(path, expected)
+    const described = await captureWorkspace(path, expected).catch((cause: unknown) => {
+      // A folder that is gone, or not this account's to enter, is said as that, under the name it was saved with:
+      // the surface offering the way back reads the code, and the person reads the sentence.
+      const absence = folderAbsenceIn(cause)
+      if (!absence) throw cause
+      const saved = this.#state.state.workspaces.find(entry => samePath(entry.path, path) || samePath(savedWorkspaceFolder(entry) ?? entry.path, path))
+      throw new FolderAbsentError(absence, path, saved?.name || basename(path) || path, { cause })
+    })
     const { realPath } = described
     const shellIdentity = await captureShellProject(realPath)
     const record = { ...described, lastOpenedAt: Date.now(), shellIdentity }
