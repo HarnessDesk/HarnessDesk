@@ -385,6 +385,7 @@ const summaryOfSession = (session: Session): SessionSummary => ({
 
 import {
   emptySnapshot,
+  defaultRuntimeOf,
   draftIdOf,
   withClosedTurnFiles,
   type AppSnapshot,
@@ -11528,7 +11529,9 @@ export class AppStore {
    */
   #followPool(reports: readonly UsageReport[]): void {
     this.#startOnReadyRuntime()
-    const active = this.#snapshot.activeRuntime
+    // The default for new sessions, not a draft's own pick (#2421): a draft
+    // switched for itself neither moves the default nor hides that it is out.
+    const active = defaultRuntimeOf(this.#snapshot)
     if (!active || !runtimeOut(active, reports)) return
     const runtimes = this.#snapshot.runtimes
     const agent = agentKeyOf(active, runtimes)
@@ -11547,7 +11550,12 @@ export class AppStore {
       const account = this.#snapshot.accountsByRuntime[runtime]?.accounts[0]
       return account ? accountName(account, this.#snapshot.accountPrefs[accountKey(runtime, account)], agentName, this.#snapshot.hideAccountAddresses) : agentName
     }
-    void this.selectRuntime(next.id)
+    if (this.#snapshot.activeRuntime === active) void this.selectRuntime(next.id)
+    else {
+      // The draft on screen keeps its own agent; only the saved default moves.
+      this.#patch({ defaultRuntime: next.id })
+      void this.#writePreference({ activeRuntime: next.id }, 'The runtime you picked')
+    }
     this.infoNotice('info', `${name(active)} reached its limit. New sessions use ${name(next.id)}.`, 'usage:switched')
   }
 
