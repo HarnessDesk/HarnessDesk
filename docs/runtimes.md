@@ -638,8 +638,8 @@ spawn: the `env` block of its managed settings file, then of the person's
 `env`, then the desk's environment. A settings file's value wins, because
 Claude Code writes it over the environment it was started with, and an empty
 value there turns the provider off. The files are read bounded and only if
-they are regular files. A project's own `.claude/settings.json` is not
-consulted: the agent is started once for every project it will work in, and
+they are regular files. A project's own settings, in its `.claude` folder,
+are not consulted: the agent is started once for every project it will work in, and
 a flag that arrived with a clone must not decide which of the person's
 credentials it is handed. A row that relies on one names the variables in
 `envAllow`.
