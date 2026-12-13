@@ -384,7 +384,9 @@ test('phone starts honor saved runtime options and refuse obsolete saved choices
   const { host, runtime, state } = await desk(t)
   await state.setPreferences({ draftValues: { [runtime.info.id]: { model: 'fake-2', tone: 'cheerful', uppercase: true } } })
   await host.call('workspace/session/start', { text: 'Saved settings' })
-  assert.deepEqual(runtime.lastCreateOptions?.options, { model: 'fake-2', tone: 'cheerful', uppercase: true })
+  // A phone start is cautious: the saved ordinary choices stand, and a saved
+  // elevated one (the fake's Cheerful tone) gives way to the agent's own.
+  assert.deepEqual(runtime.lastCreateOptions?.options, { model: 'fake-2', uppercase: true })
   const count = runtime.sessions.size
   await state.setPreferences({ draftValues: { [runtime.info.id]: { model: 'gone' } } })
   await assert.rejects(host.call('workspace/session/start', { text: 'Refuse stale defaults' }), /saved|option|model/i)
