@@ -250,6 +250,18 @@ export interface BackupFile {
    * processes. Absent in a backup from before this feature existed.
    */
   readonly memory?: MemoryBackup
+  /**
+   * The names given to conversations whose agent keeps none (`names.json`).
+   * Absent in a backup from before names travelled with it.
+   */
+  readonly names?: readonly { readonly runtime: string; readonly sessionId: string; readonly name: string }[]
+  /**
+   * The projects list: path, name and when each was last opened. Never the
+   * folder identity or shell grant this machine measured; a restored project
+   * lists its conversations and grants nothing until it is opened again.
+   * Absent in a backup from before the projects list travelled with it.
+   */
+  readonly projects?: readonly { readonly path: string; readonly name: string; readonly lastOpenedAt: number }[]
 }
 
 /**
@@ -332,6 +344,10 @@ export interface BackupReport {
     readonly lanesConflict: number
   }
   readonly memory?: MemoryBackupReport
+  /** Conversation names added; `skipped` is a name already set here, or one that could not be read. */
+  readonly names?: { readonly restored: number; readonly skipped: number }
+  /** Projects added to the list; `skipped` is a project already listed, a path that is not absolute, or one past the list's cap. */
+  readonly projects?: { readonly restored: number; readonly skipped: number }
 }
 
 /**

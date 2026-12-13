@@ -22,14 +22,21 @@ const recordsIn = (backup: BackupFile): number =>
 const unreadableIn = (backup: BackupFile): number =>
   (backup.evidence ?? []).reduce((sum, one) => sum + (one.unreadable ?? 0), 0)
 
+/** "3 conversation names and 2 projects", leaving out a kind with none; empty when both are none. */
+const namesAndProjects = (names: number, projects: number): string =>
+  [names > 0 ? count(names, 'conversation name') : '', projects > 0 ? count(projects, 'project') : '']
+    .filter(Boolean).join(' and ')
+
 export const exportedSentence = (backup: BackupFile): string => {
   const left = unreadableIn(backup)
-  return `Exported ${count(backup.agents.length, 'runtime configuration')}, ${count(backup.agentFolders?.length ?? 0, 'Agent')} of yours, ${count(backup.transcripts.length, 'conversation')} and ${count(recordsIn(backup), 'record')} of seats and work evidence.${left > 0 ? ` ${count(left, 'record')} this build cannot read ${left === 1 ? 'was' : 'were'} left out.` : ''}`
+  const listed = namesAndProjects(backup.names?.length ?? 0, backup.projects?.length ?? 0)
+  return `Exported ${count(backup.agents.length, 'runtime configuration')}, ${count(backup.agentFolders?.length ?? 0, 'Agent')} of yours, ${count(backup.transcripts.length, 'conversation')} and ${count(recordsIn(backup), 'record')} of seats and work evidence.${left > 0 ? ` ${count(left, 'record')} this build cannot read ${left === 1 ? 'was' : 'were'} left out.` : ''}${listed ? ` It also carries ${listed}.` : ''}`
 }
 
 export const restoredSentence = (report: BackupReport): string => {
   const here =
     report.agents.skipped + report.transcripts.skipped + report.agentFolders.skipped + report.evidence.duplicate
   const { refused, failed } = report.evidence
-  return `Restored ${count(report.agents.restored, 'runtime configuration')}, ${count(report.agentFolders.restored, 'Agent')}, ${count(report.seating.restored, 'seat choice')}, ${count(report.preferences, 'preference')}, ${count(report.transcripts.restored, 'conversation')} and ${count(report.evidence.restored, 'record')} of seats and work evidence.${here > 0 ? ` ${here} already here or newer, left alone.` : ''}${refused > 0 ? ` ${count(refused, 'record')} refused: this desk could not read ${refused === 1 ? 'it' : 'them'}, or a backup may not write ${refused === 1 ? 'it' : 'them'} here.` : ''}${failed > 0 ? ` ${count(failed, 'record')} could not be written.` : ''}`
+  const added = namesAndProjects(report.names?.restored ?? 0, report.projects?.restored ?? 0)
+  return `Restored ${count(report.agents.restored, 'runtime configuration')}, ${count(report.agentFolders.restored, 'Agent')}, ${count(report.seating.restored, 'seat choice')}, ${count(report.preferences, 'preference')}, ${count(report.transcripts.restored, 'conversation')} and ${count(report.evidence.restored, 'record')} of seats and work evidence.${here > 0 ? ` ${here} already here or newer, left alone.` : ''}${refused > 0 ? ` ${count(refused, 'record')} refused: this desk could not read ${refused === 1 ? 'it' : 'them'}, or a backup may not write ${refused === 1 ? 'it' : 'them'} here.` : ''}${failed > 0 ? ` ${count(failed, 'record')} could not be written.` : ''}${added ? ` Added ${added}.` : ''}`
 }

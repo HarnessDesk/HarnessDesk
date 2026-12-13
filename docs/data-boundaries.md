@@ -307,7 +307,8 @@ last refresh failure remain visible. The summary names the account
 to use first with its window, what is left and its reset (`pacing`); all of it
 comes from the same cache. A paired phone's usage rows carry the same
 `refreshFailed` flag and, when an allowance is about to be lost, a `pacing` entry
-(the row's id and name, the window, what is left, the reset and the read time);
+(the row's id and name, the label the Lead gives that account — agent, plan and
+account number, never an address — the window, what is left, the reset and the read time);
 no account address travels in either. The phone's agent, allowance and session
 rows (`PhoneWorkAllowance`, `PhoneSeatUsage`, `PhoneSessionRow`, `PhoneAgentLabel`,
 `PhoneAgentChoice`) also carry an optional `brand`: the key of the mark the desktop
