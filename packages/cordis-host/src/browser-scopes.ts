@@ -2,15 +2,33 @@ import { browserProfileStorageName, isBrowserProfile } from '@harnessdesk/protoc
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
 
+/** The conversation an agent's tool call came from, as the host knows it. */
+export interface BrowserCaller {
+  readonly runtime: string
+  readonly sessionId: string
+}
+
 export interface BrowserIdentity {
   readonly invocation: string
   readonly profile: string
+  /**
+   * Whose tool call this is, for the person's say over the sites it reaches.
+   * Set by the host from the call's own scope, never by a plugin.
+   */
+  readonly caller?: BrowserCaller
 }
 
 const scope = new AsyncLocalStorage<BrowserIdentity>()
 const live = new Map<string, { identity: BrowserIdentity; controller: AbortController }>()
 const pending = new Set<Promise<void>>()
 const refused = (): Error => new Error('This browser call no longer belongs to a live invocation.')
+/**
+ * An agent's call that never had a browser of its own: it reached the tools
+ * with no conversation behind it (an external client, or a token the host no
+ * longer knows), so nobody can answer for what it would do.
+ */
+export const BROWSER_UNOWNED =
+  'Browser tools act only for an agent in a conversation, and this call does not belong to one, so it was not run.'
 
 const validProfile = (profile: string): void => {
   if (profile !== 'default') browserPartition(profile, true)
@@ -22,7 +40,7 @@ export const withBrowserIdentity = <T>(identity: BrowserIdentity, run: () => T):
 export function currentBrowserIdentity(required = false): BrowserIdentity | undefined {
   const identity = scope.getStore()
   if (!identity) {
-    if (required) throw refused()
+    if (required) throw new Error(BROWSER_UNOWNED)
     return undefined
   }
   if (live.get(identity.invocation)?.identity.profile !== identity.profile) throw refused()
@@ -68,10 +86,14 @@ export async function drainBrowserInvocations(): Promise<void> {
 export class BrowserInvocations {
   readonly #live = new Map<string, { identity: BrowserIdentity; plugin: string; controller: AbortController }>()
 
-  begin(profile: string, plugin: string): BrowserIdentity {
+  begin(profile: string, plugin: string, caller?: BrowserCaller): BrowserIdentity {
     validProfile(profile)
     if (!plugin) throw refused()
-    const identity = Object.freeze({ invocation: randomUUID(), profile })
+    const identity: BrowserIdentity = Object.freeze({
+      invocation: randomUUID(),
+      profile,
+      ...(caller ? { caller: Object.freeze({ runtime: caller.runtime, sessionId: caller.sessionId }) } : {}),
+    })
     this.#live.set(identity.invocation, { identity, plugin, controller: new AbortController() })
     return identity
   }

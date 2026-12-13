@@ -88,6 +88,13 @@ const UNMEASURED_CEILING_SEC = 50
  */
 export const waitFor = (runtime: string, wanted: number): number =>
   Math.max(5, Math.min(wanted, TOOL_CALL_CEILING_SEC[runtime] ?? UNMEASURED_CEILING_SEC))
+
+/**
+ * How long a runtime's tool client is measured to hold a call open, or
+ * undefined where nobody has measured one. For a call that waits on the
+ * person, who may take minutes: only a measured ceiling cuts it short.
+ */
+export const toolCallCeilingSec = (runtime: string): number | undefined => TOOL_CALL_CEILING_SEC[runtime]
 /** How long a `check` command may run, when the flow does not say. */
 const DEFAULT_CHECK_TIMEOUT_SEC = 900
 /** How far a dry run simulates before it reports a loop that will not end. */

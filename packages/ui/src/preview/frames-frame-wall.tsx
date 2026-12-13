@@ -7,6 +7,7 @@ import { installEditorMainFixture } from './editor-main-fixture'
 import { EditorModeSelection, editorModeFixture, installEditorModeFixture, type EditorModeScene } from './frames-editor-mode'
 import { installExplorerFixture } from './editor-explorer-fixture'
 import { PREVIEW_FINDINGS } from './findings-fixture'
+import { browserQuestion, browserStretchTurn } from './browser-work-fixture'
 import { dashboardDestinationStore, pacedUsage } from './dashboard-destination-fixture'
 import { AccountNamingFrame, agentsDestinationStore } from './agents-destination-fixture'
 import { pluginsDestinationStore } from './plugins-destination-fixture'
@@ -1013,6 +1014,19 @@ export const FrameWall = () => {
             source: { kind: 'builtin' as const }, status: 'inProgress' as const, args: { selector: 'Checkout' } }],
         }],
       }) })
+    }
+    // Browser work: a finished stretch as its one card (frame-browser-stretch=1), and the browser's
+    // questions to the person — a new site as an approval card, a hand-off as the pane's bar where
+    // the app draws the page, and as an ordinary card where it does not, as here; and full
+    // developer access to the conversation's browser (frame-browser-ask=site|browser|handoff).
+    if (destination === 'conversation' && session && query.get('frame-browser-stretch') === '1') {
+      const current = snapshot.sessions.get(PREVIEW_SESSION_KEY) ?? session
+      Object.assign(snapshot, { sessions: new Map(snapshot.sessions).set(PREVIEW_SESSION_KEY, { ...current, turns: [...current.turns, browserStretchTurn()] }) })
+    }
+    const browserAsk = query.get('frame-browser-ask')
+    if (destination === 'conversation' && session && (browserAsk === 'site' || browserAsk === 'browser' || browserAsk === 'handoff')) {
+      const agent = snapshot.runtimes.find((entry) => entry.id === snapshot.activeRuntime)?.presentation.name ?? 'The agent'
+      Object.assign(snapshot, { approvals: [browserQuestion(PREVIEW_SESSION_KEY, session, browserAsk, agent)] })
     }
     if (destination === 'conversation' && query.get('frame-fix8-filter') === '1') {
       const runtime = snapshot.activeRuntime!

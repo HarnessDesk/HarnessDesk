@@ -43,6 +43,7 @@ test('browser tools publish short human titles beside their descriptions', () =>
       ['browser_network', 'Read network activity'],
       ['browser_evaluate', 'Run page script'],
       ['browser_cdp', 'Use browser protocol'],
+      ['browser_handoff', 'Hand the browser to the person'],
       ['browser_close', 'Close the browser'],
     ],
   )

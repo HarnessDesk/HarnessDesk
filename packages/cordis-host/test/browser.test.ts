@@ -51,6 +51,9 @@ const recordingEngine = () => {
                 : { result: { value: 42 } }
           }
           if (method === 'Page.captureScreenshot') return { data: 'AAAA' }
+          // The committed entry is the page a call acts in: read from the
+          // browser's history, not from code run in the page.
+          if (method === 'Page.getNavigationHistory') return { currentIndex: 0, entries: [{ url: 'http://x/', title: 'X' }] }
           return {}
         },
       }
@@ -115,8 +118,9 @@ test('the browser service speaks DevTools Protocol to whatever engine is install
   const methods = calls.map((call) => call.method)
   assert.deepEqual(methods.slice(0, 6), [
     'Page.navigate',
-    'Runtime.evaluate',
-    // The second read is the page's device pixel ratio, asked before every
+    // Where it landed is read from the browser's history, not the page.
+    'Page.getNavigationHistory',
+    // The read is the page's device pixel ratio, asked before every
     // click so the pixels a model measured become the pixels CDP wants.
     'Runtime.evaluate',
     'Input.dispatchMouseEvent',

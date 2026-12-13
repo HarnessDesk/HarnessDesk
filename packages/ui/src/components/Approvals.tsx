@@ -26,6 +26,7 @@ import {
 } from '../design'
 import styles from './Approvals.module.css'
 import { sanitizeText } from '../lib/sanitize'
+import { useBrowserHandoffsShown } from '../lib/browser-handoff-shown'
 
 /** The glyph for an answer: yes, yes-and-keep-saying-yes, no. */
 const INTENT_ICON = {
@@ -157,7 +158,8 @@ const PermissionBody = ({ approval, hideSummary = false, sentences, home, projec
   // command approval shows it.
   const line = approval.asks === 'command' ? approval.command : undefined
   return <>
-    {!hideSummary && !approval.facts?.length && !(line !== undefined && repeatsLine(approval.summary, line)) &&
+    {/* A browser site question's summary is its title already (`docs/browser-control.md`). */}
+    {!hideSummary && !approval.facts?.length && !approval.browser && !(line !== undefined && repeatsLine(approval.summary, line)) &&
       <ApprovalReason className={styles.reason}>{permissionSummary(approval.summary, sentences)}</ApprovalReason>}
     {line !== undefined && <PermissionCommand line={line} />}
     {line !== undefined && approval.cwd && <FolderMeta cwd={approval.cwd} home={home} project={project} />}
@@ -311,19 +313,23 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
   const key = useSessionKey()
   /* The focused pane, or the main area's while a side panel holds the focus (#2382). */
   const focused = useAnswersApprovalKeys()
+  const handoffsShown = useBrowserHandoffsShown()
   const mine = useMemo(
     () => approvals.filter((entry) => {
       if (entry.key !== key) return false
+      // A hand-off is answered in the Browser pane, where the page is, while
+      // that pane is on screen; anywhere else it is this card.
+      if (entry.approval.type === 'permission' && entry.approval.browser?.kind === 'handoff' && handoffsShown.has(entry.approval.id)) return false
       const gateway = entry.approval.type === 'permission' && entry.approval.gateway === true
       return gatewayOnly ? gateway : placement === 'overlay' ? !gateway : true
     }),
-    [approvals, key, gatewayOnly, placement],
+    [approvals, key, gatewayOnly, placement, handoffsShown],
   )
   const approval = mine[0]?.approval
   const TITLES = titles(runtime.presentation.name)
   const title = approval?.type === 'permission' && approval.asks === 'command' ? TITLES.command
     : approval?.type === 'permission' && approval.asks === 'plan' ? 'Approve this plan?'
-    : approval?.type === 'permission' && approval.facts?.length ? approval.summary
+    : approval?.type === 'permission' && (approval.facts?.length || approval.browser) ? approval.summary
     : approval?.type === 'command' ? commandTitle(approval) : approval ? TITLES[approval.type] : ''
   const [answers, setAnswers] = useState<Record<string, string[]>>({})
   const [typed, setTyped] = useState<Record<string, string>>({})

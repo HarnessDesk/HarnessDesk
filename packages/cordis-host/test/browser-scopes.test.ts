@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import {
+  BROWSER_UNOWNED,
   BrowserInvocations,
   BrowserScopes,
   browserPartition,
@@ -80,9 +81,10 @@ test('partition names preserve default preference, isolate lanes and refuse arbi
   }
 })
 
-test('an operation with no identity can demand an agent invocation', () => {
+test('an agent operation with no identity is refused with a reason, never run as nobody', () => {
   assert.equal(currentBrowserIdentity(), undefined)
-  assert.throws(() => currentBrowserIdentity(true), /live invocation/)
+  assert.throws(() => currentBrowserIdentity(true), (error: Error) => error.message === BROWSER_UNOWNED)
+  assert.match(BROWSER_UNOWNED, /^Browser tools act only for an agent in a conversation/)
 })
 
 test('session profiles retain separate state across invocations and close does not change a sibling', async () => {
