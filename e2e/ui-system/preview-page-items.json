@@ -311,6 +311,11 @@
       "title": "Composer \u2014 permission, mode and more controls"
     },
     {
+      "id": "coverage-access-fold",
+      "selector": "[data-frame-id=\"coverage-access-fold\"] > div",
+      "title": "Details \u2014 what a conversation may change: held, only asked, a seat's, and none"
+    },
+    {
       "selector": "[data-frame-id=\"coverage-goal-flow\"] > div",
       "id": "coverage-goal-flow",
       "title": "Goal \u2014 choose a flow"
