@@ -109,6 +109,33 @@ test('keyset pages tied timestamps without duplicates and filters imported, Team
   } finally { index.close() }
 })
 
+test('the desk has worked once any own conversation finished a turn, archived or on a runtime no longer registered (#2553)', () => {
+  const index = new SessionIndex(':memory:')
+  try {
+    assert.equal(index.worked(), false)
+    // Finished turns that are not the person's own work do not count.
+    index.upsert(row('imported'), { origin: 'imported' })
+    index.completed(runtime, idOf('imported'), 5, 'turn-1')
+    index.upsert(row('team'), { teamId: 'team-one' })
+    index.completed(runtime, idOf('team'), 5, 'turn-1')
+    index.upsert(row('removed'))
+    index.completed(runtime, idOf('removed'), 5, 'turn-1')
+    index.remove(runtime, idOf('removed'))
+    index.upsert(row('opened-only'))
+    assert.equal(index.worked(), false)
+    // A conversation on a runtime the host no longer registers is still retained, and still counts.
+    index.upsert({ ...row('gone'), runtime: 'unregistered' as RuntimeId })
+    index.completed('unregistered' as RuntimeId, idOf('gone'), 7, 'turn-1')
+    assert.equal(index.worked(), true)
+  } finally { index.close() }
+  const archived = new SessionIndex(':memory:')
+  try {
+    archived.upsert(row('done'), { archived: true })
+    archived.completed(runtime, idOf('done'), 7, 'turn-1')
+    assert.equal(archived.worked(), true)
+  } finally { archived.close() }
+})
+
 test('writes preserve archive and Team membership and coalesce change events', async () => {
   const changes: { upserted: readonly SessionSummary[]; removed: readonly { runtime: RuntimeId; id: SessionId }[] }[] = []
   const index = new SessionIndex(':memory:', (change) => changes.push(change))

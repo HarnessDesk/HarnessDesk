@@ -120,7 +120,7 @@ it("says what the agent wants to do with the board in plain words, with Allow on
   expect(buttonsOf().filter((button) => button === document.activeElement)).toHaveLength(0)
 })
 
-it('gives only the plain Allow action primary weight and separates its shortcuts as keycaps', () => {
+it('gives only the plain Allow action primary weight and numbers its shortcuts in the order drawn (#2388)', () => {
   const request = {
     id: 'command-approval',
     sessionId: SESSION,
@@ -141,7 +141,7 @@ it('gives only the plain Allow action primary weight and separates its shortcuts
     'destructive', 'quiet', 'default',
   ])
   expect(buttonsOf().map((button) => button.querySelector('[data-slot="keycap"]')?.textContent)).toEqual([
-    '3', '2', '1',
+    '1', '2', '3',
   ])
   expect(buttonsOf().every((button) => button.querySelector('[data-slot="keycap"]')?.getAttribute('aria-hidden') === 'true')).toBe(true)
 })

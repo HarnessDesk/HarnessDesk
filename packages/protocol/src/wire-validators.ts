@@ -1503,6 +1503,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
       return size
     }),
   }),
+  'session/deskWorked': shape({}),
   'session/index': shape({
     runtimes: optional(arrayOf(isString)),
     cursor: optional(isString),
@@ -1942,7 +1943,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'git/push': shape({ root: isString, branch: optional(isString) }),
   'git/fetch': shape({ root: isString }),
   'git/merge': shape({ root: isString, ref: isString, expectedBranch: optional(isString) }),
-  'git/mergeAbort': shape({ root: isString, mergeHead: isString, branch: optional(isString) }),
+  'git/mergeAbort': shape({ root: isString, mergeHead: isString, branch: optional(isString), attempt: optional(isString) }),
   'git/rebase': shape({ root: isString, onto: isString }),
   'git/checkoutCommit': shape({ root: isString, sha: isString }),
   'git/renameBranch': shape({ root: isString, from: isString, to: isString }),

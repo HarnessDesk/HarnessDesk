@@ -66,6 +66,15 @@ describe('noteOf, for an account that cannot run', () => {
     expect(note(report({ lanes: [key], credits: { remaining: 0, unit: 'USD' }, reached: 'credits' }))?.text).toBe('The balance is spent — new turns will fail until it is topped up')
   })
 
+  it('never calls a named plan pay as you go, even with no window read (#2411)', () => {
+    const spendOf = (subject: UsageReport) => noteOf(subject, describeReport(subject, { now: NOON }), balanceOf(subject.credits), true, NOON)
+    expect(spendOf(report({ plan: 'max' }))?.text).toBe('Plan windows not reported yet. What it cost is below.')
+    expect(spendOf(report({ plan: 'max', planLabel: 'Max' }))?.text).not.toContain('Pay as you go')
+    expect(note(report({ plan: 'max' }))?.text).toBe('Plan windows not reported yet.')
+    // No plan named: an account billed by use has nothing to run out of.
+    expect(spendOf(report({}))?.text).toBe('Pay as you go — nothing to run out of. What it cost is below.')
+  })
+
   it('keeps the reset sentence for a spent window', () => {
     const spent = report({
       lanes: [{ id: 'weekly', label: 'Weekly', usedPercent: 100, windowMinutes: 10_080, resetsAt: NOON + 60_000 }],

@@ -267,6 +267,18 @@ export interface BackupFile {
    * processes. Absent in a backup from before this feature existed.
    */
   readonly memory?: MemoryBackup
+  /**
+   * The names given to conversations whose agent keeps none (`names.json`).
+   * Absent in a backup from before names travelled with it.
+   */
+  readonly names?: readonly { readonly runtime: string; readonly sessionId: string; readonly name: string }[]
+  /**
+   * The projects list: path, name and when each was last opened. Never the
+   * folder identity or shell grant this machine measured; a restored project
+   * lists its conversations and grants nothing until it is opened again.
+   * Absent in a backup from before the projects list travelled with it.
+   */
+  readonly projects?: readonly { readonly path: string; readonly name: string; readonly lastOpenedAt: number }[]
 }
 
 /**
@@ -349,6 +361,10 @@ export interface BackupReport {
     readonly lanesConflict: number
   }
   readonly memory?: MemoryBackupReport
+  /** Conversation names added; `skipped` is a name already set here, or one that could not be read. */
+  readonly names?: { readonly restored: number; readonly skipped: number }
+  /** Projects added to the list; `skipped` is a project already listed, a path that is not absolute, or one past the list's cap. */
+  readonly projects?: { readonly restored: number; readonly skipped: number }
 }
 
 /**
@@ -365,6 +381,12 @@ export interface GitFileStatus {
    * "modified" one is dirty inside, which restoring it from here does not touch. Absent otherwise.
    */
   readonly submodule?: true
+  /**
+   * Where a file renamed in the index came from, relative to the repository's top. Set on the staged
+   * entry and on the working-tree entry of the same path, so the default view can say it moved and
+   * from where (#2455). Absent otherwise, and from an older host.
+   */
+  readonly origin?: string
 }
 
 /** An operation a commit concludes, rather than one a commit begins. */
@@ -396,6 +418,8 @@ export interface GitStatus {
    * start can still offer to abort exactly that one. Absent from an older host.
    */
   readonly mergeHead?: string | null
+  /** Which attempt at that merge this is (`GitStoppedMerge.attempt`); `null` with none underway. Absent from an older host. */
+  readonly mergeAttempt?: string | null
 }
 
 /** One commit as the history table shows it. Times are epoch milliseconds. */
@@ -480,10 +504,17 @@ export interface GitMergeOutcome {
   readonly stopped?: GitStoppedMerge
 }
 
-/** One merge underway, told apart from any other: its branch and `MERGE_HEAD`. */
+/** One merge underway, told apart from any other: its branch and `MERGE_HEAD`, and which attempt it is. */
 export interface GitStoppedMerge {
   readonly branch: string | null
   readonly mergeHead: string
+  /**
+   * Tells this attempt from an earlier one at the same merge — the same
+   * commit into the same branch, aborted and started again — which branch
+   * and `MERGE_HEAD` cannot (#2558). Opaque; `git/mergeAbort` compares it.
+   * Absent from an older host, or when it could not be read.
+   */
+  readonly attempt?: string
 }
 
 /** How far `git/reset` unwinds: keep the work staged, keep it, or erase it. */
@@ -679,6 +710,8 @@ export interface WorktreeMergeState {
   readonly merging: boolean
   /** That merge's `MERGE_HEAD`, which an abort names; null when none is underway. */
   readonly mergeHead: string | null
+  /** Which attempt at that merge this is, which an abort names too (`GitStoppedMerge.attempt`). Null or absent when none is underway or it could not be read. */
+  readonly mergeAttempt?: string | null
   /** The files that merge left in conflict; empty once they are all resolved. */
   readonly conflicts: readonly string[]
 }
@@ -1768,6 +1801,14 @@ export interface HostMethods {
     params: { readonly cursor?: string; readonly pageSize?: number; readonly archived?: 'exclude' | 'only'; readonly runtimes?: readonly RuntimeId[] }
     result: Page<SessionSummary>
   }
+  /**
+   * Whether any of the person's conversations has finished a turn on this
+   * desk (#2553): every retained row, archived or not, whichever runtime it
+   * was on — a runtime since unregistered included, which `session/index`
+   * leaves out. The first-run welcome asks this, so a worked desk never
+   * looks new.
+   */
+  'session/deskWorked': { params: Record<string, never>; result: boolean }
   'session/list': {
     params: { readonly runtime: RuntimeId } & ListSessionsQuery
     result: Page<SessionSummary>
@@ -3144,7 +3185,7 @@ export interface HostMethods {
    * shown — its `MERGE_HEAD`, and its branch when it had one — and is refused
    * when none is underway or the one underway is another.
    */
-  'git/mergeAbort': { params: { readonly root: string; readonly mergeHead: string; readonly branch?: string }; result: { readonly summary: string } }
+  'git/mergeAbort': { params: { readonly root: string; readonly mergeHead: string; readonly branch?: string; readonly attempt?: string }; result: { readonly summary: string } }
   /** Rebases the current branch onto a revision; a conflict aborts it whole. */
   'git/rebase': {
     params: { readonly root: string; readonly onto: string }

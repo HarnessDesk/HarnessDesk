@@ -46,11 +46,38 @@ it('keeps a finished move, under the seat that asked, after the host re-keys it 
   seats.changed(at('codex', 'a', null))
   seats.changed(at('codex-2', 'a', null))
   expect(seats.state.size).toBe(0)
-  expect([...seats.moves.values()]).toEqual([{ seat: sessionKey('codex', 'a'), incident: moved }])
+  expect([...seats.moves.values()]).toEqual([{ key: 'i-a#0', seat: sessionKey('codex', 'a'), incident: moved }])
 
-  seats.dismissMove('i-a')
+  seats.dismissMove('i-a#0')
   expect(seats.moves.size).toBe(0)
   // A late copy of the same move does not bring a put-away notice back.
   seats.changed(at('codex-2', 'a', moved))
   expect(seats.moves.size).toBe(0)
+})
+
+it('gives a second move of the same incident its own notice, under the seat that replaced the first (#2554)', () => {
+  const seats = createSeatCarryOnState({ request: vi.fn() } as never)
+  const at = (sessionId: string, incident: CarryOnIncidentView | null): WireNotification =>
+    ({ method: 'carryOn/changed', params: { incident, key: { runtime: runtimeId('codex'), sessionId } } }) as WireNotification
+  const first = { ...view('a', 'seat', 'moved'), mode: 'handoff', to: { name: 'Builder', account: 'account 2' }, link: { runtime: runtimeId('codex'), sessionId: 'b' } } as CarryOnIncidentView
+  seats.changed(at('a', view('a', 'seat')))
+  seats.changed(at('a', first))
+  seats.dismissMove('i-a#0')
+  // The replacement B reaches a limit: the host reopens the same incident under B and moves it on to C.
+  const reopened = { ...view('a', 'seat', 'deciding'), sessionId: 'b', from: { runtime: runtimeId('codex'), name: 'Builder', account: 'account 2' } } as unknown as CarryOnIncidentView
+  const second = { ...reopened, state: 'moved', mode: 'handoff', to: { name: 'Builder', account: 'account 3' }, link: { runtime: runtimeId('codex'), sessionId: 'c' } } as CarryOnIncidentView
+  seats.changed(at('a', null))
+  seats.changed(at('b', reopened))
+  seats.changed(at('b', second))
+  expect([...seats.moves.values()]).toEqual([{ key: 'i-a#1', seat: sessionKey('codex', 'b'), incident: second }])
+})
+
+it('tells a second hop apart by where it moved from, when its reopening was never seen (#2554)', () => {
+  const seats = createSeatCarryOnState({ request: vi.fn() } as never)
+  const first = { ...view('a', 'seat', 'moved'), mode: 'handoff', to: { name: 'Builder', account: 'account 2' } } as CarryOnIncidentView
+  seats.listed([first])
+  const second = { ...first, sessionId: 'b', from: { name: 'Builder', account: 'account 2' }, to: { name: 'Builder', account: 'account 3' } } as unknown as CarryOnIncidentView
+  seats.listed([second])
+  expect([...seats.moves.keys()]).toEqual(['i-a#0', 'i-a#1'])
+  expect(seats.moves.get('i-a#1')?.seat).toBe(sessionKey('codex', 'b'))
 })

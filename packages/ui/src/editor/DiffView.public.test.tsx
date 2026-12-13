@@ -15,6 +15,20 @@ describe('the editor patch entrypoint', () => {
     expect(markup).toContain('after')
   })
 
+  it('draws every line with no fold of its own when its container owns the fold (#2525)', () => {
+    const diff = ['@@ -1,0 +1,450 @@', ...Array.from({ length: 450 }, (_, i) => `+line ${i}`)].join('\n')
+    expect(renderToStaticMarkup(<editor.DiffView diff={diff} />)).toContain('more lines')
+    const open = renderToStaticMarkup(<editor.DiffView diff={diff} unfolded />)
+    expect(open).not.toContain('more lines')
+    expect(open).toContain('line 449')
+  })
+
+  it('tells a binary patch from an empty one (#2453)', () => {
+    expect(editor.isBinaryDiff('diff --git a/a.png b/a.png\nBinary files a/a.png and b/a.png differ')).toBe(true)
+    expect(editor.isBinaryDiff('diff --git a/a.png b/a.png\nGIT binary patch\nliteral 3')).toBe(true)
+    expect(editor.isBinaryDiff('diff --git a/a.txt b/a.txt\n@@ -1 +1 @@\n-Binary files are fine\n+ok')).toBe(false)
+  })
+
   it('exports the helpers needed by existing readers', () => {
     expect(editor).toHaveProperty('countFileChange')
     expect(editor).toHaveProperty('splitByFile')

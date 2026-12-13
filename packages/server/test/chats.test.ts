@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
-import { mkdir, readdir, realpath, stat, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { HOST_APPROVALS_FOLDERS_SNAPSHOT_PREFERENCE, parseClientMessage, runtimeId, sessionId, type AgentRuntime } from '@harnessdesk/protocol'
 import { dispatch, type HostContext } from '../src/methods/index.js'
+import { managedChatFolders, pruneChatFolders } from '../src/chats.js'
 import { StateStore } from '../src/state.js'
 import { readWorkspaceFolder } from '../src/workspace.js'
 import { tempDir } from './scratch.js'
@@ -96,6 +97,39 @@ test('only folders allocated by the host become chat roots, including after a re
   assert.deepEqual((await dispatch({ ...ctx, state: restarted }, 'app/state/get', {}))['chatsFolderRoots'], [...new Set([created[0]!, await realpath(created[0]!)])])
   await assert.rejects(dispatch(ctx, 'app/state/set', { patch: { managedChatFolders: [folder] } }), /maintained by the host/)
   await assert.rejects(dispatch(ctx, 'app/state/set', { patch: { chatsFolderRootsSnapshot: {} } }), /maintained by the host/)
+})
+
+test('the chats record drops only folders removed from disk, at start and with the next chat (#1752)', async () => {
+  const { root, state, ctx, created } = await setup()
+  for (let i = 0; i < 3; i += 1) await dispatch(ctx, 'session/create', { runtime: runtimeId('fake'), options: {} } as never)
+  const [removed, kept, emptied] = created as [string, string, string]
+  // One removed from disk, one kept, one kept although nothing in it is used any more.
+  await rm(removed, { recursive: true, force: true })
+  await writeFile(join(kept, 'notes.md'), 'x')
+  const unmounted = join(root, 'unmounted-volume', 'chats', '2026-12-01-XYZ')
+  // A record whose whole parent is missing may come back (an unplugged disk): it stays.
+  await (state as unknown as { setPreferences(patch: Record<string, unknown>): Promise<void> }).setPreferences({ managedChatFolders: [...managedChatFolders(state), unmounted] })
+
+  const restarted = new StateStore(join(root, 'state.json'))
+  await restarted.load()
+  assert.equal(await pruneChatFolders(restarted), [...new Set([removed, await realpath(dirname(removed)).then(dir => join(dir, removed.split('/').pop()!))])].length)
+  const roots = managedChatFolders(restarted)
+  assert.ok(!roots.some(path => path.endsWith(removed.split('/').pop()!)), 'the removed folder left the record')
+  assert.ok(roots.includes(kept) && roots.includes(emptied) && roots.includes(unmounted))
+  assert.ok((await stat(join(kept, 'notes.md'))).isFile(), 'nothing on disk was touched')
+  assert.equal(await pruneChatFolders(restarted), 0)
+
+  // A new chat also drops what has gone since.
+  await rm(emptied, { recursive: true, force: true })
+  await dispatch({ ...ctx, state: restarted }, 'session/create', { runtime: runtimeId('fake'), options: {} } as never)
+  const after = managedChatFolders(restarted)
+  assert.ok(!after.some(path => path.endsWith(emptied.split('/').pop()!)))
+  assert.ok(after.includes(created[3]!) && after.includes(kept))
+
+  // Chats started together keep each other's roots.
+  await Promise.all(Array.from({ length: 6 }, () => dispatch({ ...ctx, state: restarted }, 'session/create', { runtime: runtimeId('fake'), options: {} } as never)))
+  const together = managedChatFolders(restarted)
+  for (const folder of created.slice(4)) assert.ok(together.includes(folder), `${folder} kept its root`)
 })
 
 test('the preferences a window reads on connect carry the Approvals list with its version, which only the host writes', async () => {

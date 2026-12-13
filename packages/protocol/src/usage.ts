@@ -182,6 +182,15 @@ export interface SpendCoverage {
   readonly daysCovered: number
   /** Local dates with usage rows; an absent date does not prove it was unscanned. */
   readonly coveredDays?: readonly number[]
+  /**
+   * Local dates in the window that a complete scan read through for every
+   * runtime in scope, rows or none (#1580): a scanned date with no rows is a
+   * real empty day, drawn as zero. A date in neither list is one no scan is
+   * known to have reached, and stays unknown. Absent in a report from before
+   * the ledger kept this calendar, which then reads every rowless day as
+   * unknown, as it always did.
+   */
+  readonly scannedDays?: readonly number[]
   readonly daysRequested: number
   /**
    * The earliest day this runtime scope has any row for at all, unwindowed —
