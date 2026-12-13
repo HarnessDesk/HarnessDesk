@@ -47,7 +47,7 @@ for (const theme of ['light', 'dark'] as const) {
       const header = mark.locator('..')
       const title = header.locator('[data-slot="text"][data-role="row"]')
       // The card names its agent; the picker is Who does what's row above the drawing.
-      const control = seat.locator(':scope > div').nth(2)
+      const control = seat.locator(':scope > div.w-full')
       await expect(control).toBeVisible()
       await expect(seat.getByRole('button')).toHaveCount(0)
       const seatBox = (await seat.boundingBox())!
