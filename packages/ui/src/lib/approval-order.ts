@@ -6,8 +6,8 @@ import type { ApprovalOption } from '@harnessdesk/protocol'
  * The rest of the app puts the proceeding action rightmost, nearest the thumb.
  * Here that is the plain yes: `approveAlways` says yes *and* stops asking, so
  * it changes what happens the next time too, and an answer with a tail should
- * not get the easiest target on the row. The runtime's own order still decides
- * the shortcut numbers — this only decides which one your hand lands on.
+ * not get the easiest target on the row. The shortcut numbers follow the
+ * order drawn here, so 1 is always the leftmost choice (#2388).
  */
 const approvingLast = (a: ApprovalOption, b: ApprovalOption): number =>
   (a.intent === 'approve' ? 1 : 0) - (b.intent === 'approve' ? 1 : 0)

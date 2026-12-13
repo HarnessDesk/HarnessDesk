@@ -76,9 +76,11 @@ export interface PermissionApproval extends ApprovalBase {
    * sandbox: `command` when the agent asks to run a shell line (its summary
    * says which, and `command` is the line). The dialog then asks "Run this
    * command?" — "Grant additional access?" is for a request that widens
-   * what the agent may do.
+   * what the agent may do. `plan` when the agent asks to leave planning
+   * with the plan it wrote (ACP's `switch_mode` tool call): the dialog asks
+   * "Approve this plan?".
    */
-  readonly asks?: 'command'
+  readonly asks?: 'command' | 'plan'
   /**
    * The shell line itself when `asks` is `command`, as the agent sent it,
    * line breaks and all, which a one-line summary cannot carry. For the
