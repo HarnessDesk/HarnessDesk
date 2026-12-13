@@ -128,6 +128,24 @@ describe('matchCommands', () => {
   test('no match returns nothing rather than everything', () => {
     expect(matchCommands(BUILTIN_COMMANDS, 'zzzz')).toEqual([])
   })
+
+  // #2417: `/comp` put `/rename`, `/run` and `/agents` above `/compact`, and padded the list with weak matches.
+  test('exact, then prefix, then a part that starts with it, then substring, and descriptions only when no name matches', () => {
+    const command = (name: string, description = '') => ({ name, description, kind: { type: 'action' as const, run: () => {} } })
+    const commands = [
+      command('rename', 'Rename the conversation, compactly'),
+      command('agents', 'Configure agents; compare them'),
+      command('legal:compliance-check'),
+      command('autocompact'),
+      command('compact-all'),
+      command('compact'),
+      command('anthropic-skills:deep-research', 'Comprehensive research'),
+    ]
+    expect(matchCommands(commands, 'comp').map((c) => c.name)).toEqual(['compact', 'compact-all', 'legal:compliance-check', 'autocompact'])
+    expect(matchCommands(commands, 'compact').map((c) => c.name)).toEqual(['compact', 'compact-all', 'autocompact'])
+    expect(matchCommands(commands, 'research').map((c) => c.name)).toEqual(['anthropic-skills:deep-research'])
+    expect(matchCommands(commands, 'compare').map((c) => c.name)).toEqual(['agents'])
+  })
 })
 
 describe('availableCommands', () => {
@@ -137,6 +155,34 @@ describe('availableCommands', () => {
     // Commands that work without a session stay available.
     expect(names).toContain('new')
     expect(names).toContain('workspace')
+  })
+
+  // #2417: `/autocompact` was listed twice, once as the app's and once as the runtime's, with no way to tell them apart.
+  test('one row per name: the app’s own command wins over a runtime command of the same name', () => {
+    const shadowing = 'new'
+    const builtin = BUILTIN_COMMANDS.find((command) => command.name === shadowing)!
+    const withSkills = snapshot({
+      skills: [
+        { name: shadowing, description: 'The runtime’s own', enabled: true },
+        { name: 'review', description: 'Review the diff', enabled: true },
+      ],
+    })
+    const commands = availableCommands(withSkills)
+    expect(commands.filter((command) => command.name === shadowing)).toHaveLength(1)
+    expect(commands.find((command) => command.name === shadowing)?.description).toBe(builtin.description)
+    expect(commands.filter((command) => command.name === 'review')).toHaveLength(1)
+  })
+
+  test('a command the runtime lists as removed is not offered', () => {
+    const withRetired = snapshot({
+      skills: [
+        { name: 'agents', description: 'Agents (removed)', enabled: true },
+        { name: 'review', description: 'Review the diff', enabled: true },
+      ],
+    })
+    const names = availableCommands(withRetired).map((command) => command.name)
+    expect(names).not.toContain('agents')
+    expect(names).toContain('review')
   })
 
   test('plugin commands appear beside built-ins, attributed to their plugin', () => {

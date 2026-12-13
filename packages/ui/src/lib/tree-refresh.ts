@@ -86,6 +86,13 @@ export interface WorkingTree {
   readonly treeDiff: string
   /** Which view `treeDiff` was read for. */
   readonly diffStaged: boolean
+  /**
+   * Moves at each moment the diff is read again however the status looks:
+   * the window coming back, and every `TREE_DIFF_EVERY`th poll. A reader of
+   * one file's diff from the other view keys on it, since `treeDiff` cannot
+   * tell it that file changed.
+   */
+  readonly sweep: string
 }
 
 /**
@@ -148,5 +155,5 @@ export const useWorkingTree = (
     // `tick` is a reason to look again; `force` decides whether the diff follows.
   }, [enabled, root, staged, store, tick, force])
 
-  return { git, treeDiff: diff.text, diffStaged: diff.staged }
+  return { git, treeDiff: diff.text, diffStaged: diff.staged, sweep: `${back}:${sweep}` }
 }

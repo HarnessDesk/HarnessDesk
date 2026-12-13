@@ -29,6 +29,7 @@ export {
   asAdditions,
   asRemovals,
   countChanges,
+  isBinaryDiff,
   countDrawn,
   countFileChange,
   changeLines,

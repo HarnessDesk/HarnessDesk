@@ -277,3 +277,23 @@ test('concurrent set calls serialize without temp file collision or lost updates
   }
 })
 
+
+test('a restored backup stores no name for a runtime that keeps its own (#2403)', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'hd-names-restore-'))
+  try {
+    const names = new SessionNames(join(dir, 'names.json'))
+    const result = await names.restore(
+      [
+        { runtime: 'native', sessionId: 's1', name: 'Obsolete local name' },
+        { runtime: 'fake', sessionId: 's2', name: 'Kept name' },
+      ],
+      runtime => runtime !== 'native',
+    )
+    assert.deepEqual(result.restored.map(entry => entry.runtime), ['fake'])
+    assert.equal(result.skipped, 1)
+    assert.equal(names.nameOf(runtimeId('native'), sessionId('s1')), null, 'nothing stored to shadow the native name')
+    assert.equal(names.nameOf(runtimeId('fake'), sessionId('s2')), 'Kept name')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})

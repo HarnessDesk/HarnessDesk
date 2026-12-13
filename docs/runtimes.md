@@ -89,7 +89,10 @@ The corollaries:
   `cline --update`). The desk never executes package managers behind your
   back. A download the desk made into `<state>/acp-agents` is replaced by
   the desk at the registry's current version, and the old version is deleted
-  only after the new one passes an initial handshake.
+  only after the new one passes an initial handshake. A version left behind
+  because the agent was busy, or any other way, is deleted at the next start,
+  before any agent runs, unless a stored row or a pinned copy still points
+  into it; an agent folder that no row names at all is left alone.
 
 ### How discovery and launch resolution work
 

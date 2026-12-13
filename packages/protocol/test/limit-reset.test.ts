@@ -66,3 +66,23 @@ test('an unresolved or invalid clock zone never falls back to local time', () =>
     assert.equal(statedResetOf(`resets at 5 PM ${zone}`, NOW), undefined, zone)
   }
 })
+
+test('a one-digit UTC offset is an offset too: "UTC-5", "GMT+5" (#2545)', () => {
+  assert.equal(statedResetOf('resets at 5 PM UTC-5', NOW), Date.UTC(2026, 10, 22, 22))
+  assert.equal(statedResetOf('resets at 5 PM GMT+5', NOW), Date.UTC(2026, 10, 22, 12))
+  assert.equal(statedResetOf('resets at 5 PM +5:30', NOW), Date.UTC(2026, 10, 22, 11, 30))
+  assert.equal(statedResetOf('resets at 5 PM UTC-530', NOW), Date.UTC(2026, 10, 21, 22, 30))
+  // The range check is the same for one digit as for two.
+  assert.equal(statedResetOf('resets at 5 PM UTC+5:99', NOW), undefined)
+})
+
+test('a date in Retry-After is not read as seconds (#2546)', () => {
+  assert.equal(statedResetOf('{"error":"rate_limited","retry_after":"2026-11-23T12:00:00Z"}', NOW), undefined)
+  assert.equal(statedResetOf('{"retryAfterMs":"2026-11-23"}', NOW), undefined)
+  // A number that ends the value is still read, at a quote, a comma, a bracket, whitespace or the end.
+  assert.equal(statedResetOf('{"retry_after":"3600"}', NOW), NOW + HOUR)
+  assert.equal(statedResetOf('{"retry_after":3600,"type":"x"}', NOW), NOW + HOUR)
+  assert.equal(statedResetOf('{"retry_after":3600}', NOW), NOW + HOUR)
+  assert.equal(statedResetOf('retry-after: 3600', NOW), NOW + HOUR)
+  assert.equal(statedResetOf('{"retryAfterMs":6840000}', NOW), NOW + 6_840_000)
+})

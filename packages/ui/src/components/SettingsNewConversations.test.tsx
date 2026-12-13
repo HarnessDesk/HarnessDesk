@@ -36,6 +36,24 @@ it('General exposes persisted runtime, permission and recommended model choices'
 })
 
 
+// #2421: with a draft switched to another agent for itself, the page shows the default agent and that agent's saved picks.
+it('shows the default agent’s saved picks while a draft runs another agent', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  const alpha = runtimeId('alpha'), beta = runtimeId('beta')
+  Object.assign(store.getSnapshot(), emptySnapshot(), {
+    activeRuntime: beta, defaultRuntime: alpha, draftValues: { access: 'workspace' },
+    runtimes: [{ id: alpha, presentation: { name: 'Alpha runtime' }, capabilities: NO_CAPABILITIES }, { id: beta, presentation: { name: 'Beta runtime' }, capabilities: NO_CAPABILITIES }],
+  })
+  const options = [{ id: 'access', label: 'Access', category: '_permissions', type: 'select', currentValue: 'workspace', recommendedValue: 'workspace', choices: [{ value: 'workspace', label: 'Workspace write' }, { value: 'full', label: 'Full access' }] }]
+  vi.spyOn(store.transport, 'request').mockResolvedValue([] as never)
+  const read = vi.spyOn(store, 'newSessionDefaultsFor').mockResolvedValue(options as never)
+  vi.spyOn(store, 'savedNewSessionDefaults').mockImplementation(runtime => runtime === alpha ? { access: 'full' } : { access: 'workspace' })
+  await act(async () => root.render(<StoreProvider store={store}><SettingsTestPage section="general" onSignIn={() => {}} /></StoreProvider>))
+  expect(read).toHaveBeenCalledWith(alpha)
+  expect(host.querySelector('button[title="Default runtime"]')?.textContent).toContain('Alpha runtime')
+  expect(host.querySelector('button[title="Default permission level"]')?.textContent).toContain('Full access')
+})
+
 it('keeps explicit choices reachable after a recommendation is refused, and starts with the recovered pick', async () => {
   const store = new AppStore('ws://localhost:0/')
   const runtime = runtimeId('demo')

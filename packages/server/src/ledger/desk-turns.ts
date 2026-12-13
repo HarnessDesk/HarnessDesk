@@ -81,6 +81,8 @@ export class DeskTranscriptTurnsSource implements RemoteEventsSource {
   readonly runtime: string
   /** Local transcript data changes with turns, so it is read on every ledger scan. */
   readonly syncEveryScan = true
+  /** Desk turns carry no tokens or cost, and nothing outside the desk: they never vouch for a day's accounting. */
+  readonly accounting = false as const
   readonly #transcripts: DeskTranscriptReader
 
   constructor(runtime: string, transcripts: DeskTranscriptReader) {
