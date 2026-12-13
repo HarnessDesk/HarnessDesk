@@ -318,6 +318,14 @@ export interface AppSnapshot {
   readonly status: ConnectionStatus
   readonly runtimes: readonly RuntimeInfo[]
   readonly activeRuntime: RuntimeId | null
+  /**
+   * The person's default agent: the one saved as the `activeRuntime`
+   * preference, which the next launch starts with. It is `activeRuntime`
+   * except after a hand-off, which moves that one conversation to another
+   * agent without choosing a new default. Settings shows and edits this one;
+   * null until the roster is known — read it through `defaultRuntimeOf`.
+   */
+  readonly defaultRuntime: RuntimeId | null
   readonly health: RuntimeHealth | null
   /**
    * Every runtime's health, not only the active one's. This is what lets a
@@ -1034,6 +1042,7 @@ const EMPTY: AppSnapshot = {
   runtimes: [],
   catalogRefreshing: false,
   activeRuntime: null,
+  defaultRuntime: null,
   health: null,
   healthByRuntime: {},
   account: null,
@@ -1195,6 +1204,13 @@ const EMPTY: AppSnapshot = {
 }
 
 /** A blank snapshot, for tests that render a component against a made-up state. */
+/**
+ * The agent Settings calls the default: the saved one, or the one in use
+ * while nothing has set it apart (a fresh window, a preview, a test).
+ */
+export const defaultRuntimeOf = (snapshot: Pick<AppSnapshot, 'defaultRuntime' | 'activeRuntime'>): RuntimeId | null =>
+  snapshot.defaultRuntime ?? snapshot.activeRuntime
+
 export const emptySnapshot = (): AppSnapshot => ({
   ...EMPTY,
   workspaceGitFacts: new Map(),

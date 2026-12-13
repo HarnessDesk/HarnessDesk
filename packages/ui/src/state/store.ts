@@ -388,6 +388,7 @@ const summaryOfSession = (session: Session): SessionSummary => ({
 
 import {
   emptySnapshot,
+  defaultRuntimeOf,
   draftIdOf,
   withClosedTurnFiles,
   type AppSnapshot,
@@ -419,7 +420,7 @@ export type {
 } from './snapshot'
 import { Drafts, NEW_SESSION_DRAFT_KEY, UNSCOPED_RECOVERY_KEY, type NewRecoverableDraft, type RecoverableDraft } from './drafts'
 export type { RecoverableDraft } from './drafts'
-export { emptySnapshot } from './snapshot'
+export { defaultRuntimeOf, emptySnapshot } from './snapshot'
 
 /** Above this, a shell's exit code is 128 plus the signal that ended it. */
 const SIGNAL_EXIT = 128
@@ -1980,6 +1981,8 @@ export class AppStore {
             contributions: Array.isArray(notification.params.contributions) ? notification.params.contributions : [],
             activeRuntime:
               this.#snapshot.activeRuntime ?? runtimes[0]?.id ?? null,
+            defaultRuntime:
+              this.#snapshot.defaultRuntime ?? this.#snapshot.activeRuntime ?? runtimes[0]?.id ?? null,
           })
           for (const runtime of runtimes) this.#historyRemovedRuntimes.delete(runtime.id)
           if (this.#historyLoaded || this.#historyPageChanges) void this.loadHistory({ reset: true, reconcile: true })
@@ -2078,6 +2081,8 @@ export class AppStore {
           const activeRuntime = removedDefault
             ? (runtimes[0]?.id ?? null)
             : this.#snapshot.activeRuntime
+          // A default that is gone gives way to the agent new sessions now use.
+          const defaultRuntime = this.#snapshot.defaultRuntime === runtime ? activeRuntime : this.#snapshot.defaultRuntime
           const searchQuery = this.#historyQuery
           const restartSearch = Boolean(searchQuery && activeRuntime && runtimes.some((entry) => entry.capabilities.searchHistory))
           const accountsByRuntime = { ...this.#snapshot.accountsByRuntime }
@@ -2090,6 +2095,7 @@ export class AppStore {
             accountsByRuntime,
             healthByRuntime,
             activeRuntime,
+            defaultRuntime,
             historyIdentity: this.#snapshot.historyIdentity.filter((entry) => entry.runtime !== runtime),
             history: this.#snapshot.history.filter((entry) => entry.runtime !== runtime),
           })
@@ -2553,6 +2559,7 @@ export class AppStore {
     this.#patch({
       runtimes: hello.runtimes,
       activeRuntime: this.#snapshot.activeRuntime ?? hello.runtimes[0]?.id ?? null,
+      defaultRuntime: this.#snapshot.defaultRuntime ?? this.#snapshot.activeRuntime ?? hello.runtimes[0]?.id ?? null,
       credentialProtection: hello.credentialProtection,
       home: hello.home,
       stateDir: hello.stateDir,
@@ -2617,11 +2624,19 @@ export class AppStore {
     const health = this.#snapshot.healthByRuntime[runtime]
     const crashed = health?.state === 'unavailable' && health.reason === 'crashed'
     if (runtime === this.#snapshot.activeRuntime) {
+      // A hand-off left this agent in use without making it the default;
+      // choosing it now, from Settings, does.
+      if (save && defaultRuntimeOf(this.#snapshot) !== runtime) {
+        this.#patch({ defaultRuntime: runtime })
+        void this.#writePreference({ activeRuntime: runtime }, 'The runtime you picked')
+      }
       if (crashed) await this.refreshCatalog()
       return
     }
     this.#patch({
       activeRuntime: runtime,
+      // A hand-off's agent is in use for that conversation, not the default.
+      ...(options.save !== false ? { defaultRuntime: runtime } : {}),
       health: this.#snapshot.healthByRuntime[runtime] ?? null,
       account: this.#snapshot.accountsByRuntime[runtime] ?? null,
       // The drafts a runtime was left with come back when it is selected again.
@@ -9714,6 +9729,15 @@ export class AppStore {
     if (changed) await this.#saveDraftDefaults()
   }
 
+  /**
+   * The picks saved for one agent's next sessions — what `draftValues` holds
+   * for the agent in use, readable for the default when a hand-off has put
+   * another agent in use.
+   */
+  newSessionPicksFor(runtime: RuntimeId): Readonly<Record<string, OptionValue>> {
+    return this.#draftsByRuntime[runtime] ?? {}
+  }
+
   /** Deletes a saved pick without changing the agent's current selection. */
   async clearNewSessionDefault(runtime: RuntimeId, id: string): Promise<readonly ConfigOption[]> {
     this.#nextDraftRevision(runtime)
@@ -10484,8 +10508,8 @@ export class AppStore {
       const restored = this.#snapshot.runtimes.find((runtime) => runtime.id === savedRuntime)
       // A runtime the person picked before is theirs: the first-launch pick never moves it.
       if (restored) this.#runtimePicked = true
-      if (restored && restored.id !== this.#snapshot.activeRuntime) {
-        this.#patch({ activeRuntime: restored.id })
+      if (restored && (restored.id !== this.#snapshot.activeRuntime || restored.id !== this.#snapshot.defaultRuntime)) {
+        this.#patch({ activeRuntime: restored.id, defaultRuntime: restored.id })
       }
       const layouts = preferences['layouts']
       this.#layouts =
