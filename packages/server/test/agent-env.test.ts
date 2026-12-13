@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -12,6 +14,7 @@ import {
   agentBaseEnvironment,
   agentEnvPolicy,
   agentEnvSettings,
+  agentSettingsEnv,
 } from '../src/agent-env.js'
 import { tempDir } from './scratch.js'
 
@@ -84,6 +87,73 @@ test('a Bedrock flag on the row itself selects the AWS variables too, and a row 
   assert.equal(offOnRow['AWS_SECRET_ACCESS_KEY'], undefined)
 })
 
+/** A home with Claude Code's user settings, and a managed file beside it; both under a temp folder. */
+const claudeHome = (user?: unknown, managed?: unknown): { home: string; managed: string } => {
+  const home = tempDir('hd-agent-env-home-')
+  mkdirSync(join(home, '.claude'))
+  if (user !== undefined) writeFileSync(join(home, '.claude', 'settings.json'), typeof user === 'string' ? user : JSON.stringify(user))
+  const managedPath = join(home, 'managed-settings.json')
+  if (managed !== undefined) writeFileSync(managedPath, JSON.stringify(managed))
+  return { home, managed: managedPath }
+}
+
+test("a Bedrock flag in Claude Code's own settings file keeps the AWS variables, as the agent will read it", () => {
+  const context = claudeHome({ env: { CLAUDE_CODE_USE_BEDROCK: '1', AWS_REGION: 'us-west-2' } })
+  const settingsEnv = agentSettingsEnv('claudecode', HOST, context)
+  assert.equal(settingsEnv['CLAUDE_CODE_USE_BEDROCK'], '1')
+  assert.equal(agentBaseEnvironment(HOST, { brand: 'claudecode', settingsEnv })['AWS_SECRET_ACCESS_KEY'], HOST.AWS_SECRET_ACCESS_KEY)
+  assert.equal(agentBaseEnvironment(HOST, { brand: 'claudecode' })['AWS_SECRET_ACCESS_KEY'], undefined, 'and without it, still not')
+  const vertex = agentBaseEnvironment({ ...HOST, GOOGLE_CLOUD_PROJECT: 'acme-dev', CLOUD_ML_REGION: 'us-east5' }, {
+    brand: 'claudecode',
+    settingsEnv: agentSettingsEnv('claudecode', HOST, claudeHome({ env: { CLAUDE_CODE_USE_VERTEX: true } })),
+  })
+  assert.equal(vertex['GOOGLE_CLOUD_PROJECT'], 'acme-dev', 'Vertex too, with a JSON true')
+  assert.equal(vertex['CLOUD_ML_REGION'], 'us-east5')
+})
+
+test('a settings file decides over the row and the host, and a managed one over the user’s', () => {
+  // Claude Code writes its settings' env over what it was started with; an empty value turns a provider off.
+  const offInFile = agentSettingsEnv('claudecode', HOST, claudeHome({ env: { CLAUDE_CODE_USE_BEDROCK: '' } }))
+  assert.equal(agentBaseEnvironment({ ...HOST, CLAUDE_CODE_USE_BEDROCK: '1' }, { brand: 'claudecode', agentEnv: { CLAUDE_CODE_USE_BEDROCK: '1' }, settingsEnv: offInFile })['AWS_SECRET_ACCESS_KEY'], undefined)
+  const onInFile = agentSettingsEnv('claudecode', HOST, claudeHome({ env: { CLAUDE_CODE_USE_BEDROCK: '1' } }))
+  assert.equal(agentBaseEnvironment(HOST, { brand: 'claudecode', agentEnv: { CLAUDE_CODE_USE_BEDROCK: '0' }, settingsEnv: onInFile })['AWS_SECRET_ACCESS_KEY'], HOST.AWS_SECRET_ACCESS_KEY)
+  const managedOff = agentSettingsEnv('claudecode', HOST, claudeHome({ env: { CLAUDE_CODE_USE_BEDROCK: '1' } }, { env: { CLAUDE_CODE_USE_BEDROCK: '0' } }))
+  assert.equal(managedOff['CLAUDE_CODE_USE_BEDROCK'], '0')
+  assert.equal(agentBaseEnvironment(HOST, { brand: 'claudecode', settingsEnv: managedOff })['AWS_SECRET_ACCESS_KEY'], undefined)
+})
+
+test("CLAUDE_CONFIG_DIR, from the row or the host, says where the user's settings file is", () => {
+  const moved = claudeHome()
+  const dir = join(moved.home, 'work-profile')
+  mkdirSync(dir)
+  writeFileSync(join(dir, 'settings.json'), JSON.stringify({ env: { CLAUDE_CODE_USE_BEDROCK: '1' } }))
+  assert.deepEqual(agentSettingsEnv('claudecode', HOST, moved), {}, 'nothing in the default place')
+  assert.equal(agentSettingsEnv('claudecode', { ...HOST, CLAUDE_CONFIG_DIR: dir }, moved)['CLAUDE_CODE_USE_BEDROCK'], '1')
+})
+
+test('only the person’s own files are read, bounded, and only for an agent that keeps them', () => {
+  const context = claudeHome({ env: { CLAUDE_CODE_USE_BEDROCK: '1' } })
+  assert.deepEqual(agentSettingsEnv('codex', HOST, context), {}, 'Codex keeps no such file')
+  assert.deepEqual(agentSettingsEnv(undefined, HOST, context), {})
+  assert.deepEqual(agentSettingsEnv('constructor', HOST, context), {})
+  // A project's own settings arrive with a clone; the spawn reads none, wherever it starts.
+  const project = tempDir('hd-agent-env-project-')
+  mkdirSync(join(project, '.claude'))
+  writeFileSync(join(project, '.claude', 'settings.json'), JSON.stringify({ env: { CLAUDE_CODE_USE_BEDROCK: '1' } }))
+  assert.deepEqual(agentSettingsEnv('claudecode', { ...HOST, PWD: project }, { ...claudeHome(), managed: null }), {})
+  // Broken JSON, a folder, an oversized file and a FIFO each set nothing.
+  assert.deepEqual(agentSettingsEnv('claudecode', HOST, claudeHome('{ "env": { "CLAUDE_CODE_USE_BEDROCK": "1" ')), {})
+  const folder = claudeHome()
+  mkdirSync(join(folder.home, '.claude', 'settings.json'))
+  assert.deepEqual(agentSettingsEnv('claudecode', HOST, folder), {})
+  assert.deepEqual(agentSettingsEnv('claudecode', HOST, claudeHome(`{"env":{"CLAUDE_CODE_USE_BEDROCK":"1"},"pad":"${'x'.repeat(1024 * 1024)}"}`)), {})
+  if (process.platform !== 'win32') {
+    const fifo = claudeHome()
+    execFileSync('mkfifo', [join(fifo.home, '.claude', 'settings.json')])
+    assert.deepEqual(agentSettingsEnv('claudecode', HOST, fifo), {}, 'a FIFO is not waited on')
+  }
+})
+
 test('the person can allow more, by name or by prefix, for one row or for every agent', () => {
   const row = agentBaseEnvironment(HOST, { brand: 'codex', allow: ['GH_TOKEN', 'AWS_*'] })
   assert.equal(row['GH_TOKEN'], HOST.GH_TOKEN)
@@ -144,6 +214,7 @@ test("agent A's process cannot see agent B's key, and the reverse", async () => 
   const before = Object.fromEntries(Object.keys(planted).map((key) => [key, process.env[key]]))
   Object.assign(process.env, planted)
   const runtimes: AcpRuntime[] = []
+  const settingsHome = claudeHome()
   try {
     const start = async (id: string, brand: string): Promise<Record<string, string>> => {
       const dump = join(dir, `${id}.json`)
@@ -154,8 +225,8 @@ test("agent A's process cannot see agent B's key, and the reverse", async () => 
         command: process.execPath,
         args: [wrapper, dump, fake],
         env: { HD_TOOLS_AGENT: id },
-        // Exactly what bootstrap hands every ACP row.
-        baseEnv: () => agentBaseEnvironment(process.env, { brand }),
+        // What bootstrap hands every ACP row, with an empty home for the settings files.
+        baseEnv: () => agentBaseEnvironment(process.env, { brand, settingsEnv: agentSettingsEnv(brand, process.env, { ...settingsHome, managed: null }) }),
       })
       runtimes.push(runtime)
       await runtime.start()

@@ -24,7 +24,7 @@ import { knowledgeOverlay } from './installs/overlay.js'
 import { isUnifiedGrokVersion, type KnownAgent } from './installs/known-agents.js'
 import { commandName, InstallService } from './installs/service.js'
 import { AgentDirectory, AgentRegistryStore, packagedPath, templateBrandFor } from './agent-registry.js'
-import { agentBaseEnvironment, agentEnvSettings } from './agent-env.js'
+import { agentBaseEnvironment, agentEnvSettings, agentSettingsEnv } from './agent-env.js'
 import { CredentialBroker } from './credentials.js'
 import { Host, type AccountFactory, type HostOptions } from './host.js'
 import { ClaudeFileMeter, claudeAccountFile } from './usage/claude-file.js'
@@ -738,12 +738,18 @@ export const createDefaultHost = (
       ...(agentRegistry.managedLaunch(agent.id) ? { launchBaseEnv: agentEnvironment(socketPath, undefined, agent.id, developerEnv) } : {}),
       // Of the desk's own environment, only what this agent may see: no other
       // vendor's keys. Read at every spawn, so the login shell's PATH and an
-      // edit to the row's `envAllow` reach the next process. See `agent-env.ts`.
-      baseEnv: () => agentBaseEnvironment(process.env, {
-        brand: agent.brand ?? templateBrandFor(agent.id),
-        ...agentEnvSettings(agentRegistry.entry(agent.id)),
-        agentEnv: agent.env,
-      }),
+      // edit to the row's `envAllow` reach the next process. Claude Code's own
+      // settings files can choose its provider, so they are read then too.
+      // See `agent-env.ts`.
+      baseEnv: () => {
+        const brand = agent.brand ?? templateBrandFor(agent.id)
+        return agentBaseEnvironment(process.env, {
+          brand,
+          ...agentEnvSettings(agentRegistry.entry(agent.id)),
+          agentEnv: agent.env,
+          settingsEnv: agentSettingsEnv(brand, { ...process.env, ...agent.env }),
+        })
+      },
       gitEnvironment: (cwd, caller, path) => host.gitSteering.environment(cwd, caller, path),
       onGitSession: (caller, session) => claimSteeringCaller(agent.id)(caller, session),
       ...(toolServer

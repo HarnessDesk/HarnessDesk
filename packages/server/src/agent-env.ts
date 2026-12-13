@@ -25,6 +25,10 @@
  * what it reads in `envAllow`; see `agentEnvSettings`.
  */
 
+import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+
 export type AgentEnvPolicy = 'allowlist' | 'inherit'
 
 type Env = Readonly<Record<string, string | undefined>>
@@ -66,8 +70,97 @@ const BASE_PREFIXES: readonly string[] = ['LC_', 'XDG_']
 interface VendorEnv {
   readonly names?: readonly string[]
   readonly prefixes: readonly string[]
-  /** Variables read only when the host selects that provider, e.g. Bedrock. */
+  /** Variables read only when the agent is set to that provider, e.g. Bedrock. */
   readonly when?: readonly { readonly flag: string; readonly names?: readonly string[]; readonly prefixes: readonly string[] }[]
+  /** The `env` its agent's own settings files set, where it keeps such a file; see `agentSettingsEnv`. */
+  readonly settingsEnv?: (start: Env, context: AgentSettingsContext) => Record<string, string>
+}
+
+/** Where the agent's settings files are. Tests point both elsewhere. */
+export interface AgentSettingsContext {
+  /** The home directory. Defaults to the host's. */
+  readonly home?: string
+  /** Claude Code's managed settings file; null reads none. Defaults to this platform's. */
+  readonly managed?: string | null
+}
+
+const SETTINGS_LIMIT = 1024 * 1024
+
+/**
+ * One of the person's own files, bounded the way `installs/provider.ts`
+ * reads one, but synchronously, because the spawn site asks for the
+ * environment synchronously: opened without blocking, a regular file only,
+ * its size checked before a byte is read. Absent, a FIFO, a folder, too large
+ * or unreadable is null: the agent cannot take a flag from it either.
+ */
+const readOwnSync = (path: string): string | null => {
+  let fd: number
+  try {
+    fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK)
+  } catch {
+    return null
+  }
+  try {
+    const info = fstatSync(fd)
+    if (!info.isFile() || info.size > SETTINGS_LIMIT) return null
+    const bytes = Buffer.alloc(info.size + 1)
+    let used = 0
+    while (used < bytes.length) {
+      const read = readSync(fd, bytes, used, bytes.length - used, used)
+      if (read === 0) break
+      used += read
+    }
+    // Filling the spare byte means the file grew after it was measured.
+    return used === bytes.length ? null : bytes.subarray(0, used).toString('utf8')
+  } catch {
+    return null
+  } finally {
+    closeSync(fd)
+  }
+}
+
+/** A settings file's `env` block, as the strings it sets; anything unreadable sets nothing. */
+const envBlockOf = (text: string | null): Record<string, string> => {
+  if (text === null) return {}
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    return {}
+  }
+  const block = typeof parsed === 'object' && parsed !== null ? (parsed as { env?: unknown }).env : undefined
+  if (typeof block !== 'object' || block === null || Array.isArray(block)) return {}
+  const env: Record<string, string> = {}
+  for (const [name, value] of Object.entries(block as Record<string, unknown>)) {
+    if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') env[name] = String(value)
+  }
+  return env
+}
+
+const CLAUDE_MANAGED_SETTINGS = process.platform === 'darwin'
+  ? '/Library/Application Support/ClaudeCode/managed-settings.json'
+  : '/etc/claude-code/managed-settings.json'
+
+/**
+ * Claude Code writes each entry of a settings file's `env` over the
+ * environment it was started with, and a managed entry over the user's — so
+ * `CLAUDE_CODE_USE_BEDROCK` in `~/.claude/settings.json` puts it on Bedrock
+ * whatever the desk's environment says. The user's file is where
+ * `CLAUDE_CONFIG_DIR`, as the agent is started with it, says.
+ *
+ * A project's own `.claude/settings.json` is not read. The bridge is started
+ * once for every project it will work in, not per folder, and a project file
+ * arrives with a clone: a flag planted there must not widen which of the
+ * person's own credentials the agent is handed. A row that relies on one
+ * names what it needs in `envAllow`.
+ */
+const claudeSettingsEnv = (start: Env, context: AgentSettingsContext): Record<string, string> => {
+  const user = start['CLAUDE_CONFIG_DIR']?.trim() || join(context.home ?? homedir(), '.claude')
+  const managed = context.managed === undefined ? CLAUDE_MANAGED_SETTINGS : context.managed
+  return {
+    ...envBlockOf(readOwnSync(join(user, 'settings.json'))),
+    ...(managed ? envBlockOf(readOwnSync(managed)) : {}),
+  }
 }
 
 /**
@@ -83,6 +176,7 @@ export const VENDOR_ENV: Readonly<Record<string, VendorEnv>> = {
       { flag: 'CLAUDE_CODE_USE_BEDROCK', prefixes: ['AWS_'] },
       { flag: 'CLAUDE_CODE_USE_VERTEX', names: ['CLOUD_ML_REGION'], prefixes: ['GOOGLE_', 'VERTEX_REGION_'] },
     ],
+    settingsEnv: claudeSettingsEnv,
   },
   codex: { prefixes: ['OPENAI_', 'CODEX_'] },
   cursor: { prefixes: ['CURSOR_'] },
@@ -113,6 +207,29 @@ export interface AgentEnvOptions extends AgentEnvSettings {
    * row that sets it off wins over the host.
    */
   readonly agentEnv?: Env | undefined
+  /**
+   * What the agent's own settings files set, from `agentSettingsEnv`. The
+   * agent writes these over the environment it starts with, so a provider
+   * flag here decides over the row's and the host's, and an empty one turns
+   * it off.
+   */
+  readonly settingsEnv?: Env | undefined
+}
+
+/**
+ * The `env` the agent's own settings files set, for the vendors whose agent
+ * reads one at start (Claude Code), merged the way the agent merges them;
+ * nothing for the rest. `start` is the environment it is started with — the
+ * host's under the row's own — which may move those files. Read it at every
+ * spawn, as the files may have changed, and pass it as `settingsEnv`.
+ */
+export const agentSettingsEnv = (
+  brand: string | null | undefined,
+  start: Env,
+  context: AgentSettingsContext = {},
+): Record<string, string> => {
+  const vendor = brand && Object.hasOwn(VENDOR_ENV, brand) ? VENDOR_ENV[brand] : undefined
+  return vendor?.settingsEnv?.(start, context) ?? {}
 }
 
 /** `HARNESSDESK_AGENT_ENV=inherit` turns the allowlist off for every agent. */
@@ -173,7 +290,9 @@ export const agentBaseEnvironment = (host: Env, options: AgentEnvOptions = {}): 
   const names = [...BASE_NAMES, ...(vendor?.names ?? [])]
   const prefixes = [...BASE_PREFIXES, ...(vendor?.prefixes ?? [])]
   for (const extra of vendor?.when ?? []) {
-    const flag = options.agentEnv && Object.hasOwn(options.agentEnv, extra.flag) ? options.agentEnv[extra.flag] : host[extra.flag]
+    // Where the agent will read it: its settings files over the row over the host.
+    const source = [options.settingsEnv, options.agentEnv].find((env) => env !== undefined && Object.hasOwn(env, extra.flag))
+    const flag = source ? source[extra.flag] : host[extra.flag]
     if (!truthy(flag)) continue
     names.push(...(extra.names ?? []))
     prefixes.push(...extra.prefixes)
