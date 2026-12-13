@@ -8,7 +8,7 @@ import { startPhoneLink, type RunningPhoneLink, type PhoneLinkOptions } from './
 import type { DispatchAdmission } from './dispatch-admission.js'
 import { isDeepStrictEqual } from 'node:util'
 import { localSessionCloseOrigin } from '@harnessdesk/protocol'
-import { firstAsk, openingOfContent, leadMessageWords, isLeadMessageSource, leadDisplayName, leadMessageKey, splitContextContent, wrapContext, type LeadChatControlList, type LeadChatHolder } from '@harnessdesk/protocol'
+import { firstAsk, namingOpeningOf, leadMessageWords, isLeadMessageSource, leadDisplayName, leadMessageKey, splitContextContent, wrapContext, type LeadChatControlList, type LeadChatHolder } from '@harnessdesk/protocol'
 import { canonicalTranscriptBody, LEAD_MEMORY_KIND_LABELS, PendingTranscript, type LeadMemoryView, type LeadWorkBoard } from '@harnessdesk/protocol'
 import { DescriptorCache, PendingSessionOverlay, recoveryDescriptor } from './recovery-descriptor.js'
 import { LeadChatControlStore, LeadChatHeldError } from './lead/chat-control.js'
@@ -9362,7 +9362,7 @@ export class Host {
       key: id,
       source: { id, runtime: consult.runtime, kind: 'transcript', label: 'Consult', observedAt: ended, checkedAt: ended, stale: false, problem: null },
       runtime: consult.runtime, sessionId: consult.sessionId, turnId: null, requestId: null, project: null,
-      model: record.session.settings?.model ?? null, from: consult.openedAt, to: ended, scope: 'session', includesChildren: null,
+      model: record.session.settings?.model || null, from: consult.openedAt, to: ended, scope: 'session', includesChildren: null,
       input: exact(total.inputTokens - total.cachedInputTokens - (cacheWrite ?? 0)),
       output: exact(total.outputTokens),
       cacheRead: exact(total.cachedInputTokens),
@@ -11363,7 +11363,8 @@ export class Host {
    */
   #nameByOpening(record: SessionRecord, input: readonly UserContent[]): void {
     if (record.session.title || record.session.preview || record.session.turns.some(turn => turn.items.some(item => item.type === 'userMessage'))) return
-    const said = openingOfContent(input)
+    // A message that is only a command names nothing (#2416): the row waits for the agent's echo, whose name skips it.
+    const said = namingOpeningOf(input)
     // Cut as every list cuts a long name, so a row reads the same before the agent's echo and after it.
     if (said) this.#sessionIndex.fillOpening(record.runtime, record.session.id, said.length > 120 ? `${said.slice(0, 119).trimEnd()}…` : said)
   }

@@ -12,7 +12,7 @@ import { applicableLevels, draftCarriedOf, readCarriedLevels, withCarriedLevel }
 import { approvalsProjectOf, draftApprovalsOf, draftApprovalsProject, draftStartFolder, hostApprovalsIn, withStartingApprovals, type HostApprovals } from '../lib/folder-approvals'
 import { canIsolateDraft, keepsWorkspacePlace } from '../lib/draft-isolation'
 import { automaticWorktreeName, messageText } from '../lib/worktree-branch'
-import { browserProfileSession, isBrowserProfile, sessionBrowserProfile, recommendedOptionValues, refuseOptionValue, sessionModel, supersededUsageNotices, USAGE_CROSSING_KIND } from '@harnessdesk/protocol'
+import { browserProfileSession, namingOpeningOf, isBrowserProfile, sessionBrowserProfile, recommendedOptionValues, refuseOptionValue, sessionModel, supersededUsageNotices, USAGE_CROSSING_KIND } from '@harnessdesk/protocol'
 import { createLeadState } from './lead'
 import { createPhoneState } from './phone'
 import { createSeatCarryOnState } from './seat-carry-on'
@@ -216,7 +216,7 @@ import { acceptedFindingEvidence, emptyFindingsState, type FindingFilter, type F
 import { openExternal, setDockIcon, type PromptLink } from '../lib/desktop'
 import { handOverToComposer } from '../lib/compose'
 import { matchPromptLinkProject, promptLinkContext, promptLinkRepoText } from '../lib/prompt-link'
-import { openingOfContent, splitContext, wrapContext } from '../lib/context-envelope'
+import { splitContext, wrapContext } from '../lib/context-envelope'
 import {
   readEditorPrefs, editorConversation, updateEditorConversation, openEditorTab, keepEditorTab,
   closeEditorTab, setEditorTabView, readEditorState, persistEditorState,
@@ -385,6 +385,7 @@ const summaryOfSession = (session: Session): SessionSummary => ({
 
 import {
   emptySnapshot,
+  defaultRuntimeOf,
   draftIdOf,
   withClosedTurnFiles,
   type AppSnapshot,
@@ -2087,6 +2088,9 @@ export class AppStore {
             accountsByRuntime,
             healthByRuntime,
             activeRuntime,
+            // A removed default gives way to the agent still on screen, so no
+            // reader is left asking for one that is gone (#2421).
+            ...(this.#snapshot.defaultRuntime === runtime ? { defaultRuntime: activeRuntime } : {}),
             historyIdentity: this.#snapshot.historyIdentity.filter((entry) => entry.runtime !== runtime),
             history: this.#snapshot.history.filter((entry) => entry.runtime !== runtime),
           })
@@ -2596,11 +2600,19 @@ export class AppStore {
    * Codex model list under a Claude label would be a lie for as long as the
    * request took.
    */
-  async selectRuntime(runtime: RuntimeId, options: { readonly remember?: boolean } = {}): Promise<void> {
+  async selectRuntime(runtime: RuntimeId, options: { readonly remember?: boolean; readonly thisChat?: boolean } = {}): Promise<void> {
     // A pick the desk made for the person (`remember: false`) is not theirs:
     // it is not saved, and it leaves the first-launch pick free to move again.
-    const remember = options.remember !== false
+    // A pick for one draft (`thisChat`) is the person's, but for that chat
+    // alone: it is not saved and the default for new sessions stays (#2421).
+    const thisChat = options.thisChat === true
+    const remember = options.remember !== false && !thisChat
     if (remember) this.#runtimePicked = true
+    // A draft's own pick keeps the default it leaves, even one never named
+    // before: a fresh desk's first agent is the default until someone moves it.
+    if (thisChat && this.#snapshot.defaultRuntime == null && this.#snapshot.activeRuntime) this.#patch({ defaultRuntime: this.#snapshot.activeRuntime })
+    const defaultMoves = !thisChat && this.#snapshot.defaultRuntime !== runtime
+    if (defaultMoves) this.#patch({ defaultRuntime: runtime })
     // An agent that crashed says "select the runtime again to restart it",
     // and this is the selecting. The catalogue refresh is the verb that
     // restarts it — and only a crash is restartable that way: an agent that
@@ -2610,6 +2622,9 @@ export class AppStore {
     const health = this.#snapshot.healthByRuntime[runtime]
     const crashed = health?.state === 'unavailable' && health.reason === 'crashed'
     if (runtime === this.#snapshot.activeRuntime) {
+      // The draft already runs it for itself; an explicit pick of it is still
+      // the new default, and is saved like any other (#2421).
+      if (remember && defaultMoves) void this.#writePreference({ activeRuntime: runtime }, 'The runtime you picked')
       if (crashed) await this.refreshCatalog()
       return
     }
@@ -2631,7 +2646,7 @@ export class AppStore {
     // Choosing a crashed agent is also "selecting it again": it comes back
     // up, and its health change re-reads the surface once it is ready.
     if (crashed) void this.refreshCatalog()
-    await this.refreshRuntime({ background: !remember })
+    await this.refreshRuntime({ background: options.remember === false })
   }
 
   #activeRuntimeRefresh = 0
@@ -5259,7 +5274,7 @@ export class AppStore {
       .flatMap((turn) => turn.items)
       .filter((item): item is Extract<AgentItem, { type: 'userMessage' }> => item.type === 'userMessage')
       // By the rule every adapter's preview follows (review of #231).
-      .map((item) => openingOfContent(item.content))
+      .map((item) => namingOpeningOf(item.content))
       .find((text) => text.length > 0)
     const title = shortLabel(sessionLabel(summary?.title ?? open?.title, summary?.preview || firstAsk), 120)
     this.#parkedHandoff = null
@@ -5407,6 +5422,7 @@ export class AppStore {
       )
     }
     this.#recordSelectedWork(navigation)
+    this.#returnToDefault()
     // A hand-off belongs to the draft it was handed to: "New session" must
     // not carry the last one into a conversation that was asked to be empty.
     // The exception is the one set aside to read its own source — that is
@@ -6007,6 +6023,23 @@ export class AppStore {
     const pane = findPane(this.#snapshot.layout, paneId)
     if (pane) this.#release(pane.view)
     this.#setLayout(closePaneIn(this.#snapshot.layout, paneId))
+    // Closing the last conversation leaves a fresh draft in its place, which
+    // is a new session like any other: it starts on the default (#2421).
+    const focused = findPane(this.#snapshot.layout, this.#snapshot.layout.focused)
+    if (pane?.view.kind === 'conversation' && focused?.view.kind === 'conversation' && !focused.view.session) this.#returnToDefault()
+  }
+
+  /**
+   * A new session runs as the default: an agent picked for the last draft
+   * alone was for that chat, not the next one (#2421). Called where a fresh
+   * draft appears, never when a conversation is sent, so an open
+   * conversation's own catalogue is left as it is.
+   */
+  #returnToDefault(): void {
+    const fallback = this.#snapshot.defaultRuntime
+    if (fallback && fallback !== this.#snapshot.activeRuntime && this.#snapshot.runtimes.some((entry) => entry.id === fallback)) {
+      void this.selectRuntime(fallback, { thisChat: true })
+    }
   }
 
   #release(view: PaneView): void {
@@ -9617,6 +9650,11 @@ export class AppStore {
    * applied. The same question the composer asks for its pre-session
    * controls — Settings and the composer read one answer.
    */
+  /** The new-session picks saved for one agent — `draftValues` for whichever agent the draft is not on (#2421). */
+  savedNewSessionDefaults(runtime: RuntimeId): Readonly<Record<string, OptionValue>> {
+    return runtime === this.#snapshot.activeRuntime ? this.#snapshot.draftValues : this.#draftsByRuntime[runtime] ?? {}
+  }
+
   async newSessionDefaultsFor(runtime: RuntimeId, cwd: string | null | undefined = this.#snapshot.workspace?.path): Promise<readonly ConfigOption[]> {
     // A read must not invalidate a user pick whose answer is still in flight.
     while (this.#pendingDraftSetters[runtime]) await this.#pendingDraftSetters[runtime]
@@ -10468,6 +10506,9 @@ export class AppStore {
       if (restored && restored.id !== this.#snapshot.activeRuntime) {
         this.#patch({ activeRuntime: restored.id })
       }
+      // With nothing saved, the agent the desk started on is the default until someone picks one.
+      if (restored) this.#patch({ defaultRuntime: restored.id })
+      else if (this.#snapshot.defaultRuntime == null && this.#snapshot.activeRuntime) this.#patch({ defaultRuntime: this.#snapshot.activeRuntime })
       const layouts = preferences['layouts']
       this.#layouts =
         typeof layouts === 'object' && layouts !== null && !Array.isArray(layouts)
@@ -11510,6 +11551,9 @@ export class AppStore {
    */
   #startOnReadyRuntime(): void {
     if (this.#runtimePicked || !this.#snapshot.preferencesLoaded || this.#snapshot.activeSessionKey !== null) return
+    // An agent picked for one draft is the person's choice for that chat: the
+    // first-launch pick never replaces it (#2421).
+    if (this.#snapshot.defaultRuntime != null && this.#snapshot.activeRuntime !== this.#snapshot.defaultRuntime) return
     const next = readyInsteadOf(this.#snapshot.activeRuntime, this.#snapshot.runtimes, this.#snapshot)
     if (next) void this.selectRuntime(next, { remember: false })
   }
@@ -11524,7 +11568,9 @@ export class AppStore {
    */
   #followPool(reports: readonly UsageReport[]): void {
     this.#startOnReadyRuntime()
-    const active = this.#snapshot.activeRuntime
+    // The default for new sessions, not a draft's own pick (#2421): a draft
+    // switched for itself neither moves the default nor hides that it is out.
+    const active = defaultRuntimeOf(this.#snapshot)
     if (!active || !runtimeOut(active, reports)) return
     const runtimes = this.#snapshot.runtimes
     const agent = agentKeyOf(active, runtimes)
@@ -11543,7 +11589,12 @@ export class AppStore {
       const account = this.#snapshot.accountsByRuntime[runtime]?.accounts[0]
       return account ? accountName(account, this.#snapshot.accountPrefs[accountKey(runtime, account)], agentName, this.#snapshot.hideAccountAddresses) : agentName
     }
-    void this.selectRuntime(next.id)
+    if (this.#snapshot.activeRuntime === active) void this.selectRuntime(next.id)
+    else {
+      // The draft on screen keeps its own agent; only the saved default moves.
+      this.#patch({ defaultRuntime: next.id })
+      void this.#writePreference({ activeRuntime: next.id }, 'The runtime you picked')
+    }
     this.infoNotice('info', `${name(active)} reached its limit. New sessions use ${name(next.id)}.`, 'usage:switched')
   }
 
