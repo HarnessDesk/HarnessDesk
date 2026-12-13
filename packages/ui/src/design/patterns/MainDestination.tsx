@@ -7,13 +7,14 @@ import styles from './MainDestination.module.css'
 export const MainDestination = ({ page, work, pages, heading }: {
   readonly page: boolean; readonly work: ReactNode; readonly pages?: ReactNode
   /** What the work in front is, as the screen's level-one heading; read by a screen reader, not drawn (#2400).
-   * Only while the work is in front: a page brings its own h1, and a hidden one ahead of it is the first heading. */
+   * Only while the work is in front: a page brings its own h1, and a hidden one ahead of it is the first heading.
+   * Drawn after the work, so the work's own text still leads the box it is in (the layout audits name a box by it). */
   readonly heading?: string
 }) => {
   useLayoutEffect(() => { if (page) dismissOverlays() }, [page])
   useReturnFocusFromPages(page)
   return <div data-slot="main-destinations" className={styles.root}>
-  <div data-slot="retained-work" {...(page ? { 'data-hidden': '' } : {})} inert={page} className={styles.work}>{heading && !page && <h1 data-slot="work-heading" className="sr-only">{heading}</h1>}{work}</div>
+  <div data-slot="retained-work" {...(page ? { 'data-hidden': '' } : {})} inert={page} className={styles.work}>{work}{heading && !page && <h1 data-slot="work-heading" className="sr-only">{heading}</h1>}</div>
   <div data-slot="destination-pages" hidden={!page} inert={!page} className={styles.pages}>{pages}</div>
 </div>
 }
