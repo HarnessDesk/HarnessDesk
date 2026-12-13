@@ -112,8 +112,7 @@ Mobile is off until you turn it on, and each phone needs its own permission to u
 - **[A browser per agent](docs/browser-control.md).** Each agent opens, clicks and reads its own pages inside the window, where you can watch.
 - **[Computer use](docs/computer-use.md).** An agent can open a Mac app, read its controls and operate it, one app at a time and only the apps you allow. It needs macOS 14 or later.
 - **[iOS Simulator and Android](docs/extending.md).** Agents boot a simulator, tap through the app and read the screen.
-
-These tools come from HarnessDesk's own plugins, so every agent gets the same ones under the same rules, whoever made it.
+- **Plugins.** Fourteen built in. HarnessDesk projects its 101 built-in plugin tools into each agent’s tool interface, so every agent gets the same tools under the same rules, whoever made it. [Docs →](docs/extending.md)
 
 ## Know what it costs
 
