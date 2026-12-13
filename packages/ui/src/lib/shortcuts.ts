@@ -34,7 +34,11 @@ export interface Shortcut {
   readonly key: string
   /** A Control chord even on macOS, where Command otherwise owns window keys. */
   readonly controlOnly?: boolean
-  /** The physical key code, used where a modifier changes the reported key. */
+  /**
+   * The physical key code, used where a modifier changes the reported key —
+   * and for a digit, where the layout does: AZERTY's number row reports `&`
+   * for `Digit1` without Shift (#2552).
+   */
   readonly code?: string
   /** Whether Shift is part of the chord. Absent means it must not be held. */
   readonly shift?: boolean
@@ -56,7 +60,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
      beside the ⌥⌘1–4 tile focus rows without sharing a chord with them. */
   { action: 'conversation-previous', label: 'Previous conversation', key: 'arrowup', code: 'ArrowUp', alt: true, group: 'Sessions' },
   { action: 'conversation-next', label: 'Next conversation', key: 'arrowdown', code: 'ArrowDown', alt: true, group: 'Sessions' },
-  ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n): Shortcut => ({ action: `conversation-${n}`, label: `Go to conversation ${n}`, key: String(n), group: 'Sessions' })),
+  ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n): Shortcut => ({ action: `conversation-${n}`, label: `Go to conversation ${n}`, key: String(n), code: `Digit${n}`, group: 'Sessions' })),
   { action: 'toggle-terminal', label: 'Show or hide Terminal', key: '`', controlOnly: true, group: 'Window' },
   { action: 'ask-in-chat', label: 'Quote in message', key: 'l', group: 'Window' },
   { action: 'toggle-editor-mode', label: 'Switch Conversation and Editor mode', key: 'g', group: 'Window' },
@@ -118,14 +122,17 @@ export const shortcutFor = (event: {
   // is typing, never one of our chords.
   if (event.altKey && !event.metaKey && event.getModifierState?.('AltGraph')) return null
   const key = event.key.toLowerCase()
+  const chord = (shortcut: Shortcut): boolean =>
+    (!shortcut.controlOnly || event.ctrlKey && !event.metaKey) &&
+    Boolean(shortcut.alt) === event.altKey &&
+    Boolean(shortcut.shift) === event.shiftKey
   return (
-    SHORTCUTS.find(
-      (shortcut) =>
-        (!shortcut.controlOnly || event.ctrlKey && !event.metaKey) &&
-        Boolean(shortcut.alt) === event.altKey &&
-        Boolean(shortcut.shift) === event.shiftKey &&
-        (shortcut.alt ? event.code === shortcut.code : shortcut.key === key),
-    ) ?? null
+    SHORTCUTS.find((shortcut) => chord(shortcut) && (shortcut.alt ? event.code === shortcut.code : shortcut.key === key))
+    // A digit chord falls back to the physical key, so ⌘1–9 work on layouts
+    // whose number row types punctuation (#2552). Only after every reported
+    // key has had its chance: AZERTY's Digit6 is `-`, and ⌘- stays Smaller.
+    ?? SHORTCUTS.find((shortcut) => chord(shortcut) && !shortcut.alt && shortcut.code?.startsWith('Digit') === true && event.code === shortcut.code)
+    ?? null
   )
 }
 

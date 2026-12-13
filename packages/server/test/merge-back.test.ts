@@ -146,6 +146,35 @@ test('aborting refuses a merge other than the one that was shown', async (t) => 
   assert.equal((await git(tree, 'rev-parse', 'MERGE_HEAD')).trim(), newer)
 })
 
+test('aborting refuses a newer attempt at the same merge, the same commit into the same branch (#2558)', async (t) => {
+  const { repo, worktrees, tree } = await fixture(t)
+  await commit(tree, 'shared.txt', 'one\nbranch\nthree\n', 'branch edits')
+  await commit(repo, 'shared.txt', 'one\nmain\nthree\n', 'main edits')
+  await worktrees.mergeBack(tree)
+  const shown = await worktrees.mergeState(tree)
+  assert.equal(typeof shown.mergeAttempt, 'string')
+  // Aborted elsewhere, then the very same commit merged into the very same branch again.
+  await git(tree, 'merge', '--abort')
+  await assert.rejects(git(tree, 'merge', shown.mergeHead!))
+  const again = await worktrees.mergeState(tree)
+  assert.equal(again.mergeHead, shown.mergeHead)
+  assert.equal(again.branch, shown.branch)
+  assert.notEqual(again.mergeAttempt, shown.mergeAttempt)
+  // Some resolution work in the newer attempt, which a stale click must not throw away.
+  await writeFile(join(tree, 'shared.txt'), 'one\nresolving\nthree\n')
+
+  await assert.rejects(
+    mergeAbort(tree, { mergeHead: shown.mergeHead!, branch: shown.branch!, attempt: shown.mergeAttempt! }),
+    /not the merge that was shown/,
+  )
+  assert.equal((await git(tree, 'rev-parse', 'MERGE_HEAD')).trim(), shown.mergeHead)
+  assert.equal(await readFile(join(tree, 'shared.txt'), 'utf8'), 'one\nresolving\nthree\n')
+  // The attempt that is underway is still the one its own notice can abort.
+  await mergeAbort(tree, { mergeHead: again.mergeHead!, branch: again.branch!, attempt: again.mergeAttempt! })
+  assert.equal((await worktrees.mergeState(tree)).merging, false)
+  assert.equal((await worktrees.mergeState(tree)).mergeAttempt, null)
+})
+
 test('merging back refuses uncommitted work, and says when there is nothing to merge', async (t) => {
   const { repo, worktrees, tree } = await fixture(t)
   assert.deepEqual(await worktrees.mergeBack(tree), {

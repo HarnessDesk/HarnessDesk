@@ -151,6 +151,7 @@ const targetDigest = (spec: McpServerSpec, cwd: string, names: readonly string[]
  * The cursor dialect uses env:NAME and its home/project/path placeholders;
  * the gemini dialect also supports bare $NAME and Windows percent references.
  * The codex dialect keeps strings literal and forwards env_vars that are set.
+ * The opencode dialect expands {env:NAME} and nothing else.
  *
  * No shell, recursive substitution, or nested defaults. Missing JSON names
  * refuse the probe even where an agent would warn and keep the placeholder.
@@ -175,6 +176,8 @@ export const expandMcpTestSpec = (
   }
   const expand = (text: string): string => {
     if (dialect === 'codex') return text
+    // OpenCode substitutes only {env:NAME}; a ${NAME} is literal text there.
+    if (dialect === 'opencode') return text.replace(/\{env:([A-Za-z_][A-Za-z0-9_]*)\}/g, (_whole, name: string) => read(name))
     // Consume whole balanced expressions so an inner ${NAME} in nested braces
     // cannot be expanded accidentally. A value is substituted exactly once.
     let out = ''

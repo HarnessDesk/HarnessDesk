@@ -3009,7 +3009,7 @@ export class AppStore {
    * conversation belongs to this folder, or its folder would not open, so the
    * caller shows it in place.
    */
-  async #historyInItsFolder(key: SessionKey, after: DestinationHistory, project: string | null): Promise<'shown' | 'superseded' | 'here'> {
+  async #historyInItsFolder(key: SessionKey, after: DestinationHistory, project: string | null): Promise<'shown' | 'superseded' | 'here' | 'removed'> {
     // A page hides work without leaving it. Revealing that same conversation
     // must retain its docks and terminals, even when its checkout differs
     // from the selected project; reopening the folder restores another layout.
@@ -3018,8 +3018,21 @@ export class AppStore {
     const cwd = this.#snapshot.sessions.get(key)?.cwd
     if (!cwd || cwd === project) return 'here'
     const source = { path: project, workbench: this.#snapshot.workbench }
+    // A removal while the folder opens prunes history without moving the
+    // epoch, so the step also checks the conversation is still held, as
+    // `openSession` does (#2532): otherwise the late folder reply restores a
+    // pane for it and `after` makes it the current destination again.
+    const removal = this.#sessionRemovalRevisions.get(key) ?? 0
+    const stillHeld = () => (this.#sessionRemovalRevisions.get(key) ?? 0) === removal
     const navigation = ++this.#navigationEpoch
-    const selected = await this.#openWorkspace(cwd, () => navigation === this.#navigationEpoch, key, source)
+    const selected = await this.#openWorkspace(cwd, () => navigation === this.#navigationEpoch && stillHeld(), key, source)
+    if (!stillHeld()) {
+      if (navigation !== this.#navigationEpoch || (this.#snapshot.workspace?.path ?? null) !== project) return 'superseded'
+      // Only the conversation went away: the bump above was this step's own,
+      // so this step and the ones behind it go on through the pruned history.
+      for (const ticket of this.#historyTickets) if (ticket.project === project) ticket.epoch = navigation
+      return 'removed'
+    }
     if (selected !== null) {
       if (selected !== this.#navigationEpoch) return 'superseded'
       // Nothing from outside intervened: the steps still queued follow this one.
@@ -3052,7 +3065,9 @@ export class AppStore {
             this.#setWorkbench({ ...this.#snapshot.workbench, navigation: this.#withoutSessionHistory(target.view.session) })
             continue
           }
-          if (!stillSelected() || await this.#historyInItsFolder(target.view.session, after, ticket.project) !== 'here') return
+          const shown = stillSelected() ? await this.#historyInItsFolder(target.view.session, after, ticket.project) : 'superseded'
+          if (shown === 'removed') continue
+          if (shown !== 'here') return
         } else if (!stillSelected()) return
         const remembered = focusedPane(this.#snapshot.layout).view
         const unchanged = target.kind !== 'work' || ((remembered.kind === 'conversation' || remembered.kind === 'room')
@@ -3095,7 +3110,9 @@ export class AppStore {
             skipped = true
             continue
           }
-          if (!stillSelected() || await this.#historyInItsFolder(target.view.session, after, ticket.project) !== 'here') return
+          const shown = stillSelected() ? await this.#historyInItsFolder(target.view.session, after, ticket.project) : 'superseded'
+          if (shown === 'removed') continue
+          if (shown !== 'here') return
         } else if (!stillSelected()) return
         const remembered = focusedPane(this.#snapshot.layout).view
         const unchanged = target.kind !== 'work' || ((remembered.kind === 'conversation' || remembered.kind === 'room')
@@ -4287,6 +4304,8 @@ export class AppStore {
       const nextFoldersGone = measureSessionFolders(this.#snapshot, history)
       this.#historyCapacity = capacity
       this.#historyLoaded = true
+      this.#historyRetryDelay = ACCOUNT_RETRY_FIRST_MS
+      if (this.#historyRetry) { clearTimeout(this.#historyRetry); this.#historyRetry = null }
       const removedFromPage = page.data.some(row => changes.get(sessionKey(row.runtime, row.id)) === null)
       this.#historyCursor = merged.length > capacity
         ? sessionIndexCursorOf(history.at(-1)!)
@@ -4305,6 +4324,11 @@ export class AppStore {
       })
     } catch (error) {
       this.#backgroundNotice('warning', describe(error))
+      // Until a first page lands, nothing that waits on the index can settle:
+      // the first-run welcome, and the archived-work check behind it. So the
+      // first read is asked again after a growing wait, as that check's own
+      // failures are (#2553); a later page's failure leaves the loaded one.
+      if (!this.#historyLoaded && requestId === this.#historyPageRequestId) this.#retryFirstHistory()
     } finally {
       if (requestId === this.#historyPageRequestId) {
         this.#historyPageChanges = null
@@ -4312,6 +4336,16 @@ export class AppStore {
         if (!this.#historyQuery) this.#patch({ historyLoading: false })
       }
     }
+  }
+
+  #retryFirstHistory(): void {
+    const delay = this.#historyRetryDelay
+    this.#historyRetryDelay = Math.min(delay * 2, ACCOUNT_RETRY_LAST_MS)
+    if (this.#historyRetry) clearTimeout(this.#historyRetry)
+    this.#historyRetry = setTimeout(() => {
+      this.#historyRetry = null
+      if (!this.#historyLoaded) void this.loadHistory({ reset: true })
+    }, delay)
   }
 
   #historyEligible(row: SessionSummary): boolean {
@@ -4398,30 +4432,20 @@ export class AppStore {
 
   /**
    * Answers whether the desk has worked (#2346). The sidebar index holds only
-   * its newest page and leaves archived conversations out, so this reads the
-   * whole index, unarchived and then archived, across every runtime, until a
-   * conversation has finished a turn. Asked only while the loaded index shows
-   * no finished turn, so a desk whose recent work shows never pays for it. A
-   * failed read is asked again after a growing wait rather than leaving the
-   * answer unknown.
+   * its newest page, leaves archived conversations out and reads only the
+   * runtimes registered now, so the host answers from every retained row
+   * instead: archived or not, on any runtime it has held, a since-removed one
+   * included (#2553). Asked only while the loaded index shows no finished
+   * turn, so a desk whose recent work shows never pays for it. A failed read
+   * is asked again after a growing wait rather than leaving the answer unknown.
    */
   async checkDeskWorked(): Promise<void> {
     if (this.#snapshot.deskWorked !== null) return
     this.#deskWorkedCheck ??= (async () => {
       try {
-        for (const archived of [undefined, 'only'] as const) {
-          let cursor: string | undefined
-          for (;;) {
-            const page = await this.transport.request('session/index', {
-              pageSize: 500, ...(archived ? { archived } : {}), ...(cursor ? { cursor } : {}),
-            })
-            if (this.#snapshot.deskWorked === true) return
-            if (page.data.some(row => row.lastCompletedAt !== undefined)) { this.#patch({ deskWorked: true }); return }
-            if (!page.nextCursor) break
-            cursor = page.nextCursor
-          }
-        }
-        const worked = [...this.#snapshot.history, ...this.#snapshot.historyIdentity].some(row => row.lastCompletedAt !== undefined)
+        const answered = await this.transport.request('session/deskWorked', {})
+        if (this.#snapshot.deskWorked === true) return
+        const worked = answered === true || [...this.#snapshot.history, ...this.#snapshot.historyIdentity].some(row => row.lastCompletedAt !== undefined)
         this.#patch({ deskWorked: worked })
         this.#deskWorkedRetryDelay = ACCOUNT_RETRY_FIRST_MS
       } catch (error) {
@@ -7690,12 +7714,20 @@ export class AppStore {
     return true
   }
 
-  #worktreeSetupOpening: Promise<boolean> | null = null
+  /**
+   * The setup on its way, and the draft it is for: the place it cuts, the
+   * navigation and the runtime it was clicked in. A repeated click on that
+   * same draft gets the same answer; a click on another draft or project
+   * starts its own setup rather than waiting for one the navigation has
+   * already made moot (#2560).
+   */
+  #worktreeSetupOpening: { readonly place: DraftPlace | null; readonly navigation: number; readonly runtime: RuntimeId | null; readonly done: Promise<boolean> } | null = null
 
   /** Explicit setup is the one draft action that creates its checkout before Send. */
   runWorktreeSetup(command: string): Promise<boolean> {
-    if (this.#worktreeSetupOpening) return this.#worktreeSetupOpening
     const navigation = this.#navigationEpoch, runtime = this.#snapshot.activeRuntime
+    const opening = this.#worktreeSetupOpening
+    if (opening && opening.place === this.#snapshot.draftPlace && opening.navigation === navigation && opening.runtime === runtime) return opening.done
     if (!runtime || !command.trim()) return Promise.resolve(false)
     const automatic = this.#snapshot.draftPlace === null && !this.#snapshot.draftHandoff?.cwd && canIsolateDraft(this.#snapshot.workspace)
     const place = automatic ? this.#armAutomaticWorktree(this.#snapshot.workspace!.path) : this.#snapshot.draftPlace
@@ -7718,8 +7750,11 @@ export class AppStore {
         return true
       } catch (error) { this.resultNotice('error', describe(error)); return false }
     }
-    this.#worktreeSetupOpening = run().finally(() => { this.#worktreeSetupOpening = null })
-    return this.#worktreeSetupOpening
+    // Keyed by the place it cuts, which the automatic case has just armed as the draft's.
+    const entry = { place, navigation, runtime, done: run() }
+    this.#worktreeSetupOpening = entry
+    void entry.done.finally(() => { if (this.#worktreeSetupOpening === entry) this.#worktreeSetupOpening = null })
+    return entry.done
   }
 
   /**
@@ -9396,8 +9431,13 @@ export class AppStore {
   }
 
   /** Aborts the merge that was shown — its `MERGE_HEAD`, and its branch when it had one — and no other. */
-  async abortMerge(root: string, expected: { readonly mergeHead: string; readonly branch?: string | null }): Promise<string> {
-    return (await this.transport.request('git/mergeAbort', { root, mergeHead: expected.mergeHead, ...(expected.branch ? { branch: expected.branch } : {}) })).summary
+  async abortMerge(root: string, expected: { readonly mergeHead: string; readonly branch?: string | null; readonly attempt?: string | null }): Promise<string> {
+    return (await this.transport.request('git/mergeAbort', {
+      root,
+      mergeHead: expected.mergeHead,
+      ...(expected.branch ? { branch: expected.branch } : {}),
+      ...(expected.attempt ? { attempt: expected.attempt } : {}),
+    })).summary
   }
 
 
@@ -12296,6 +12336,8 @@ export class AppStore {
   #historyCapacity = 50
   #sessionPinsRevision = 0
   #historyLoaded = false
+  #historyRetry: ReturnType<typeof setTimeout> | null = null
+  #historyRetryDelay = ACCOUNT_RETRY_FIRST_MS
   #deskWorkedCheck: Promise<void> | null = null
   #deskWorkedRetry: ReturnType<typeof setTimeout> | null = null
   #deskWorkedRetryDelay = ACCOUNT_RETRY_FIRST_MS
