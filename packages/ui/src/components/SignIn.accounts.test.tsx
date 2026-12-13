@@ -403,7 +403,7 @@ it('shows a connected account once, with its credential home on a line of its ow
   const card = detail()
   const emails = card.textContent?.match(/ada@example\.com/g) ?? []
   expect(emails).toHaveLength(1)
-  expect(card.textContent).toContain('team')
+  expect(card.textContent).toContain('Team')
 
   // The path is a fact of its own — the facts card's path row, which gives up
   // its middle rather than overrunning the column — with its consequence as
@@ -467,7 +467,7 @@ it('composes the shared roster, state and text roles', async () => {
   const account = detail().querySelector('[data-slot="sign-in-account"]')
   expect(account?.querySelector('[data-slot="icon-tile"]')?.getAttribute('data-tone')).toBe('success')
   expect(account?.textContent).toContain('ada@example.com')
-  expect(account?.textContent).toContain('team')
+  expect(account?.textContent).toContain('Team')
 })
 
 it('says an agent\u2019s refusal once, and offers its ways in as rows of one card', async () => {

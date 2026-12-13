@@ -218,14 +218,19 @@ const LIMIT_CODES: ReadonlySet<string> = new Set(['credits', 'rateLimit'])
  * the stated time it is null, so the reading clears without anyone asking;
  * a surface that stays open re-reads it on its own clock (Settings › Runtimes
  * on its 30-second one).
+ *
+ * And only on a runtime with one account (`accounts`, from `accountsOnRuntime`):
+ * a turn records no account, so with several a refusal cannot say which one was
+ * spent, and another may well run the next turn (#2546).
  */
 export const statedLimitUntil = (
   sessions: ReadonlyMap<SessionKey, Session> | undefined,
   runtime: RuntimeId,
   usage: readonly UsageReport[],
   now: number = Date.now(),
+  accounts = 1,
 ): number | null => {
-  if (!sessions) return null
+  if (!sessions || accounts > 1) return null
   const selected = workingAccount(usage.filter((report) => report.runtime === runtime))
   if (selected !== null && hasReading(selected)) return null
   let latest: { readonly at: number; readonly turn: Session['turns'][number] } | null = null
