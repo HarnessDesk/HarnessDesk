@@ -5134,12 +5134,6 @@ export class AppStore {
       })
       if (!cwd && !this.#chatRootsVersion) this.#patch({ chatsFolderRoots: [...new Set([...this.#snapshot.chatsFolderRoots, session.cwd])] })
       this.#setSession(session)
-      // An agent picked for this draft alone has its chat now: whatever opens
-      // the next empty pane, it starts on the default again (#2421).
-      const fallback = this.#snapshot.defaultRuntime
-      if (fallback && runtime === this.#snapshot.activeRuntime && fallback !== runtime && this.#snapshot.runtimes.some((entry) => entry.id === fallback)) {
-        void this.selectRuntime(fallback, { thisChat: true })
-      }
       const key = sessionKey(runtime, session.id)
       // A fresh draft shown in the pane since the send means the person
       // moved on — read again after every wait below, because the window's
@@ -5428,12 +5422,7 @@ export class AppStore {
       )
     }
     this.#recordSelectedWork(navigation)
-    // A new session runs as the default: an agent picked for the last draft
-    // alone was for that chat, not the next one (#2421).
-    const fallback = this.#snapshot.defaultRuntime
-    if (fallback && fallback !== this.#snapshot.activeRuntime && this.#snapshot.runtimes.some((entry) => entry.id === fallback)) {
-      void this.selectRuntime(fallback, { thisChat: true })
-    }
+    this.#returnToDefault()
     // A hand-off belongs to the draft it was handed to: "New session" must
     // not carry the last one into a conversation that was asked to be empty.
     // The exception is the one set aside to read its own source — that is
@@ -6034,6 +6023,23 @@ export class AppStore {
     const pane = findPane(this.#snapshot.layout, paneId)
     if (pane) this.#release(pane.view)
     this.#setLayout(closePaneIn(this.#snapshot.layout, paneId))
+    // Closing the last conversation leaves a fresh draft in its place, which
+    // is a new session like any other: it starts on the default (#2421).
+    const focused = findPane(this.#snapshot.layout, this.#snapshot.layout.focused)
+    if (pane?.view.kind === 'conversation' && focused?.view.kind === 'conversation' && !focused.view.session) this.#returnToDefault()
+  }
+
+  /**
+   * A new session runs as the default: an agent picked for the last draft
+   * alone was for that chat, not the next one (#2421). Called where a fresh
+   * draft appears, never when a conversation is sent, so an open
+   * conversation's own catalogue is left as it is.
+   */
+  #returnToDefault(): void {
+    const fallback = this.#snapshot.defaultRuntime
+    if (fallback && fallback !== this.#snapshot.activeRuntime && this.#snapshot.runtimes.some((entry) => entry.id === fallback)) {
+      void this.selectRuntime(fallback, { thisChat: true })
+    }
   }
 
   #release(view: PaneView): void {

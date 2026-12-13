@@ -100,10 +100,13 @@ it('the first-launch pick never replaces an agent picked for one draft', async (
   expect(store.getSnapshot().defaultRuntime).toBe('alpha')
 })
 
-it('once a draft’s own agent has its chat, the next empty pane starts on the default, however it opens', async () => {
+it('closing the last conversation leaves a draft on the default, while sending keeps the conversation’s own agent', async () => {
   const { store } = await connected({ activeRuntime: 'alpha' })
   await store.selectRuntime('beta' as never, { thisChat: true })
   expect(await store.newSession({ cwd: '/fixture' })).not.toBeNull()
+  // The conversation just started on beta keeps beta's catalogue: sending does not move the active agent.
+  await new Promise(resolve => setTimeout(resolve, 0))
+  expect(store.getSnapshot().activeRuntime).toBe('beta')
+  store.closePane(store.getSnapshot().layout.focused)
   await vi.waitFor(() => expect(store.getSnapshot().activeRuntime).toBe('alpha'))
-  expect(store.getSnapshot().defaultRuntime).toBe('alpha')
 })
