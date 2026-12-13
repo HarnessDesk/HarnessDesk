@@ -106,4 +106,7 @@ it('names the work in front as the screen\'s level-one heading (#2400)', () => {
   const heading = host.querySelector('[data-slot="retained-work"] h1')!
   expect(heading.textContent).toBe('Fix the checkout')
   expect(heading.className).toContain('sr-only')
+  // A page in front brings its own h1; the work's would be the first heading, ahead of it, and unseen.
+  act(() => root.render(<MainDestination page heading="Fix the checkout" work={<p>Transcript</p>} pages={<DestinationBody active id="settings"><h1>General</h1></DestinationBody>} />))
+  expect([...host.querySelectorAll('h1')].map(one => one.textContent)).toEqual(['General'])
 })

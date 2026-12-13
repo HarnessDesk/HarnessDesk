@@ -1514,11 +1514,11 @@ it('the work screen has one main landmark and a level-one heading naming the foc
   const { store } = rig(start => ({ ...start, main: { ...start.main, root: { kind: 'pane', id: start.main.focused, view: { kind: 'conversation', session: key } } } } as Model),
     { sessions: new Map([[key, session]]) })
   render(store)
-  expect(container.querySelectorAll('main')).toHaveLength(1)
-  expect(container.querySelector('main h1')?.textContent).toBe('Fix the checkout')
+  expect(container.querySelectorAll('main, [role="main"]')).toHaveLength(1)
+  expect(container.querySelector('[role="main"] h1')?.textContent).toBe('Fix the checkout')
 })
 
 it('a new chat is headed as a new session (#2400)', () => {
   render(rig().store)
-  expect(container.querySelector('main h1')?.textContent).toBe('New session')
+  expect(container.querySelector('[role="main"] h1')?.textContent).toBe('New session')
 })

@@ -118,7 +118,7 @@ describe('the row under the macOS window buttons', () => {
     // Dock halves and their tab-strip hosts are retired. The corner reserve
     // belongs to the top region only; the three content hosts are its siblings.
     expect(fixedShellSource).toContain('<div data-frame-region="top" className={styles.top} inert={panelFloating && rightOpen}>{top}</div>')
-    expect(fixedShellSource).toContain('<main data-frame-region="main" className={styles.main} inert={panelFloating && rightOpen}>{main}</main>')
+    expect(fixedShellSource).toContain('<div role="main" data-frame-region="main" className={styles.main} inert={panelFloating && rightOpen}>{main}</div>')
     for (const area of ['right', 'bottom']) expect(fixedShellSource).toContain(`data-frame-region="${area}"`)
     // Fixed tools have no split halves or tab strips that can own the corner.
     expect(workbenchCss).not.toContain('.half')

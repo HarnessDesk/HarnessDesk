@@ -599,12 +599,17 @@ const Changes = ({
     const chosen = rows.find(([id]) => id === `tree:${selected}` || id === `committed:${committedOpen}`)?.[1]
       ?? rows.map(([, row]) => row).sort((a, b) => a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1)[0]
     const target = chosen?.querySelector<HTMLElement>('button, [tabindex]') ?? (turnFiles.length > 0 ? turnHeading.current : null)
-    if (!target && branch === undefined) return
+    if (!target) {
+      /* Nothing to land on here. A lone list says so once both reads are in; a linked repository leaves that to
+         `RepositoryChanges`, which answers for the whole panel once every repository has, so a clean one that
+         reads first cannot spend the press another repository's files are waiting for. */
+      if (!repository && branch !== undefined) takeChangesFocus(focusAsk)
+      return
+    }
     takeChangesFocus(focusAsk)
-    if (!target) return
     target.scrollIntoView?.({ block: 'nearest' })
     target.focus({ preventScroll: true })
-  }, [focusAsk, git, branch, files, committedFiles, turnFiles.length, selected, committedOpen])
+  }, [focusAsk, git, branch, files, committedFiles, turnFiles.length, selected, committedOpen, repository])
   /** Escape from a row gives the keyboard back to what held it when ⇧⌘D was pressed. */
   const backToComposer = (event: KeyboardEvent<HTMLDivElement>): void => {
     if (event.key !== 'Escape' || event.defaultPrevented) return
@@ -846,7 +851,7 @@ const Changes = ({
       {showTurn && <LineNotes sessionKey={noteKey} />}
       {showTurn && turnFiles.length > 0 && (
         <>
-          <GroupLine left={<span ref={turnHeading} tabIndex={-1}>{`This turn · ${turnFiles.length} file${turnFiles.length === 1 ? '' : 's'}`}</span>} right={outsideCount > 0 ? <Chip tone="neutral" size="sm" title="Reported path is outside the known open workspace and conversation roots.">{outsideCount} outside</Chip> : undefined} />
+          <GroupLine left={<span ref={turnHeading} tabIndex={-1} onKeyDown={backToComposer}>{`This turn · ${turnFiles.length} file${turnFiles.length === 1 ? '' : 's'}`}</span>} right={outsideCount > 0 ? <Chip tone="neutral" size="sm" title="Reported path is outside the known open workspace and conversation roots.">{outsideCount} outside</Chip> : undefined} />
           <DiffFilesView files={turnFiles} locationForPath={locationForTurnPath} />
         </>
       )}
@@ -950,6 +955,11 @@ const RepositoryChanges = ({
   const [committed, setCommitted] = useState(0)
   const changed = members.filter((member) => (held[member.path] ?? 0) > 0)
   const total = changed.reduce((sum, member) => sum + (held[member.path] ?? 0), 0)
+  /* ⇧⌘D across linked repositories (#2398): a list with a file takes the press itself; once every repository has
+     been read and none did, the press is spent here, so it cannot land on a file that turns up later. */
+  const focusAsk = useChangesFocus(useSessionKey())
+  const allRead = members.every((member) => held[member.path] !== undefined)
+  useEffect(() => { if (focusAsk && allRead) takeChangesFocus(focusAsk) }, [focusAsk, allRead])
   useEffect(() => {
     onFoot(total > 0 ? `${total} file${total === 1 ? '' : 's'}` : '', `${members.length} ${members.length === 1 ? 'repository' : 'repositories'}`)
   }, [total, members.length, onFoot])
