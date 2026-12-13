@@ -1,21 +1,83 @@
 // packages/ui/src/design/patterns/MainDestination.tsx
-import { useLayoutEffect, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { dismissOverlays } from '../../lib/overlays'
 import styles from './MainDestination.module.css'
 /** Keep work and visited pages mounted; only the active main layer is interactive.
  * Page scroll owners end above the measured floating result stack. */
-export const MainDestination = ({ page, work, pages }: {
+export const MainDestination = ({ page, work, pages, heading }: {
   readonly page: boolean; readonly work: ReactNode; readonly pages?: ReactNode
+  /** What the work in front is, as the screen's level-one heading; read by a screen reader, not drawn (#2400).
+   * Only while the work is in front: a page brings its own h1, and a hidden one ahead of it is the first heading.
+   * Drawn after the work, so the work's own text still leads the box it is in (the layout audits name a box by it). */
+  readonly heading?: string
 }) => {
   useLayoutEffect(() => { if (page) dismissOverlays() }, [page])
+  useReturnFocusFromPages(page)
   return <div data-slot="main-destinations" className={styles.root}>
-  <div data-slot="retained-work" {...(page ? { 'data-hidden': '' } : {})} inert={page} className={styles.work}>{work}</div>
+  <div data-slot="retained-work" {...(page ? { 'data-hidden': '' } : {})} inert={page} className={styles.work}>{work}{heading && !page && <h1 data-slot="work-heading" className="sr-only">{heading}</h1>}</div>
   <div data-slot="destination-pages" hidden={!page} inert={!page} className={styles.pages}>{pages}</div>
 </div>
 }
+/**
+ * Leaving the pages for the work gives the keyboard back to where it was when
+ * they opened (#2396): the composer, the sidebar row, the button that opened
+ * them. Only while nothing else has claimed it, so a page that sends the
+ * person somewhere on purpose keeps that.
+ */
+const useReturnFocusFromPages = (page: boolean): void => {
+  const before = useRef<HTMLElement | null>(null)
+  const shown = useRef(page)
+  useLayoutEffect(() => {
+    if (page === shown.current) return
+    shown.current = page
+    if (page) {
+      const active = document.activeElement
+      before.current = active instanceof HTMLElement && active !== document.body ? active : null
+      return
+    }
+    const target = before.current
+    before.current = null
+    const now = document.activeElement
+    const lost = !now || now === document.body || now.closest('[data-slot="destination-pages"]') !== null
+    if (target?.isConnected && lost && !target.closest('[inert]')) target.focus({ preventScroll: true })
+  }, [page])
+}
+
+/** Where a page takes the keyboard when it opens: a field it marks, else its title. */
+const PAGE_FOCUS = '[data-page-focus], h1'
+
+/**
+ * A page that opens takes the keyboard (#2396). Focus left on the body, or on
+ * the work the page now covers, made the next Tab start at the top of the
+ * window, and a screen reader said nothing about the change of page. A page
+ * that already put focus inside itself keeps it; one still loading is waited
+ * for, unless the person moves the focus first.
+ */
+const focusArrivingPage = (body: HTMLElement): (() => void) => {
+  const arrival = document.activeElement
+  const settle = (): boolean => {
+    const now = document.activeElement
+    if (body.contains(now)) return true
+    if (now !== arrival && now !== document.body && now !== null) return true
+    const target = [...body.querySelectorAll<HTMLElement>(PAGE_FOCUS)].find(node => !node.closest('[hidden], [inert]'))
+    if (!target) return false
+    if (!target.hasAttribute('tabindex') && !target.matches('input, textarea, select, button, a[href]')) target.tabIndex = -1
+    target.focus({ preventScroll: true })
+    return true
+  }
+  if (settle() || typeof MutationObserver === 'undefined') return () => {}
+  const observer = new MutationObserver(() => { if (settle()) observer.disconnect() })
+  observer.observe(body, { childList: true, subtree: true })
+  return () => observer.disconnect()
+}
+
 /** Each visited page owns one scroll element for the current project. */
 export const DestinationBody = ({ active, id, stableGutter = false, children }: {
   readonly active: boolean; readonly id: string; readonly children: ReactNode
   /** Keep a reading column in place when its pages alternate between short and scrolling content. */
   readonly stableGutter?: boolean
-}) => <div role="region" aria-label={id === 'changes-review' ? 'Changes review' : id.charAt(0).toUpperCase() + id.slice(1)} data-page-destination={id} hidden={!active} inert={!active} data-slot="destination-scroll" {...(stableGutter ? { 'data-stable-gutter': '' } : {})} className={styles.body}>{children}</div>
+}) => {
+  const body = useRef<HTMLDivElement>(null)
+  useEffect(() => { const element = body.current; return active && element ? focusArrivingPage(element) : undefined }, [active])
+  return <div ref={body} role="region" aria-label={id === 'changes-review' ? 'Changes review' : id.charAt(0).toUpperCase() + id.slice(1)} data-page-destination={id} hidden={!active} inert={!active} data-slot="destination-scroll" {...(stableGutter ? { 'data-stable-gutter': '' } : {})} className={styles.body}>{children}</div>
+}

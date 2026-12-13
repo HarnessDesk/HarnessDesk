@@ -45,3 +45,47 @@ const subscribe = (listener: () => void): (() => void) => {
 /** The latest Review for this conversation not yet acted on, or null. */
 export const useChangesReveal = (key: SessionKey | null | undefined): ChangesReveal | null =>
   useSyncExternalStore(subscribe, () => (key && current?.key === key && current.sequence > taken ? current : null), () => null)
+
+/**
+ * ⇧⌘D, asking the Changes tool it opens for the keyboard (#2398): focus goes
+ * to the file list rather than staying in the message box, and Escape from the
+ * list gives it back to `returnTo`. Held, like a Review, because the tool
+ * usually mounts after the key was pressed.
+ */
+export interface ChangesFocus {
+  readonly key: SessionKey
+  readonly returnTo: HTMLElement | null
+  readonly sequence: number
+}
+
+let focusAsk: ChangesFocus | null = null
+let focusTaken = 0
+const focusListeners = new Set<() => void>()
+const notifyFocus = (): void => { for (const listener of focusListeners) listener() }
+
+export const requestChangesFocus = (key: SessionKey, returnTo: HTMLElement | null): void => {
+  focusAsk = { key, returnTo, sequence: (focusAsk?.sequence ?? 0) + 1 }
+  notifyFocus()
+}
+
+/** Called by the view that moved the focus, once. */
+export const takeChangesFocus = (ask: ChangesFocus): void => {
+  if (ask.sequence <= focusTaken) return
+  focusTaken = ask.sequence
+  notifyFocus()
+}
+
+const subscribeFocus = (listener: () => void): (() => void) => {
+  focusListeners.add(listener)
+  return () => { focusListeners.delete(listener) }
+}
+
+/** The latest ⇧⌘D for this conversation not yet acted on, or null. */
+export const useChangesFocus = (key: SessionKey | null | undefined): ChangesFocus | null =>
+  useSyncExternalStore(subscribeFocus, () => (key && focusAsk?.key === key && focusAsk.sequence > focusTaken ? focusAsk : null), () => null)
+
+/** Where Escape from the list sends the keyboard: what held it when ⇧⌘D was pressed, while it is still there. */
+export const changesFocusReturn = (key: SessionKey | null | undefined): HTMLElement | null => {
+  const target = key && focusAsk?.key === key ? focusAsk.returnTo : null
+  return target?.isConnected && !target.closest('[inert]') ? target : null
+}

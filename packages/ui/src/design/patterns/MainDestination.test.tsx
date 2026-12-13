@@ -70,3 +70,43 @@ it('dismisses an anchored recipient picker when its retained work becomes inacti
   expect(draft.value).toBe('Remember this draft @')
   expect(host.querySelector('[data-slot="retained-work"]')?.hasAttribute('data-hidden')).toBe(true)
 })
+
+it('takes the keyboard into a page that opens and gives it back when the page closes (#2396)', () => {
+  const render = (page: boolean) => act(() => root.render(<MainDestination page={page}
+    work={<textarea aria-label="Draft" />}
+    pages={<DestinationBody active={page} id="settings"><h1>General</h1><button>Something</button></DestinationBody>} />))
+  render(false)
+  const draft = host.querySelector('textarea')!
+  draft.focus()
+  render(true)
+  const title = host.querySelector('h1')!
+  expect(document.activeElement).toBe(title)
+  expect(title.tabIndex).toBe(-1)
+  render(false)
+  expect(document.activeElement).toBe(draft)
+})
+
+it('waits for a page still loading, and keeps a focus the page or the person chose (#2396)', async () => {
+  const Page = ({ loaded, field }: { loaded: boolean; field?: boolean }) => <MainDestination page
+    work={<textarea aria-label="Draft" />}
+    pages={<DestinationBody active id="library">{loaded ? field ? <><h1>Library</h1><input aria-label="Search" data-page-focus autoFocus /></> : <h1>Library</h1> : <p>Loading page…</p>}</DestinationBody>} />
+  act(() => root.render(<Page loaded={false} />))
+  expect(document.activeElement).toBe(document.body)
+  // The page's title arrives later; the observer that waits for it runs as a microtask.
+  await act(async () => { root.render(<Page loaded />) })
+  expect(document.activeElement).toBe(host.querySelector('h1'))
+  act(() => root.unmount())
+  root = createRoot(host)
+  act(() => root.render(<Page loaded field />))
+  expect(document.activeElement).toBe(host.querySelector('input'))
+})
+
+it('names the work in front as the screen\'s level-one heading (#2400)', () => {
+  act(() => root.render(<MainDestination page={false} heading="Fix the checkout" work={<p>Transcript</p>} pages={null} />))
+  const heading = host.querySelector('[data-slot="retained-work"] h1')!
+  expect(heading.textContent).toBe('Fix the checkout')
+  expect(heading.className).toContain('sr-only')
+  // A page in front brings its own h1; the work's would be the first heading, ahead of it, and unseen.
+  act(() => root.render(<MainDestination page heading="Fix the checkout" work={<p>Transcript</p>} pages={<DestinationBody active id="settings"><h1>General</h1></DestinationBody>} />))
+  expect([...host.querySelectorAll('h1')].map(one => one.textContent)).toEqual(['General'])
+})

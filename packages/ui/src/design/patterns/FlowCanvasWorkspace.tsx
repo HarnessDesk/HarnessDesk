@@ -39,7 +39,8 @@ export const FlowCanvasWorkspace = ({ main, toolbar, rail, onCloseRail }: {
   }, [toolbar])
   return <div ref={element} data-slot="flow-canvas-workspace" data-rail-floating={floating} className={styles.workspace}
     onKeyDown={event => { if (floating && rail && event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); onCloseRail() } }}>
-    <main ref={mainElement} className={styles.main} aria-label="Flow editor" style={{ '--flow-toolbar-clearance': `${toolbarClearance}px` } as CSSProperties}>{toolbar}{main}</main>
+    {/* A named region, not a second `main`: the editor opens inside the shell's main column (#2400). */}
+    <section ref={mainElement} className={styles.main} aria-label="Flow editor" style={{ '--flow-toolbar-clearance': `${toolbarClearance}px` } as CSSProperties}>{toolbar}{main}</section>
     {rail && <>
       {floating && <WorkbenchScrim className={styles.scrim} onClick={onCloseRail} />}
       <aside className={styles.rail} aria-label="Flow details" style={{ width: FRAME.rightPanel.width }}>

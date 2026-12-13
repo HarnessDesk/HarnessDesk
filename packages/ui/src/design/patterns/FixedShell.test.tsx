@@ -11,6 +11,17 @@ it('has an independent rail below the shared bar and a full-height pane', () => 
   expect(css).toContain("'left top top right' 'left main rail right'")
 })
 
+it('names its regions as landmarks: navigation, one main, and complementary side regions (#2400)', () => {
+  const host = document.createElement('div')
+  host.innerHTML = renderToStaticMarkup(<FixedShell viewportWidth={1440} left="Left" top="Bar" main="Main" rail="Cards" right="Tool" bottom={null}
+    leftFloating={false} panelFloating={false} leftOpen rightOpen bottomOpen={false} railOpen railFloating={false} paneExpanded={false} />)
+  expect(host.querySelectorAll('main, [role="main"]')).toHaveLength(1)
+  expect(host.querySelector('[role="main"]')?.getAttribute('data-frame-region')).toBe('main')
+  expect(host.querySelector('[role="navigation"][aria-label="Sidebar"]')?.getAttribute('data-frame-region')).toBe('left')
+  expect(host.querySelector('[role="complementary"][aria-label="Details"]')?.getAttribute('data-frame-region')).toBe('rail')
+  expect(host.querySelector('[role="complementary"][aria-label="Side panel"]')?.getAttribute('data-frame-region')).toBe('right')
+})
+
 it('swaps the same region mounts and gives a floating rail the decided sheet geometry', () => {
   expect(css).toMatch(/data-pane-expanded='true'[\s\S]*grid-area:\s*right/)
   const html = renderToStaticMarkup(<FixedShell viewportWidth={720} left={null} top={null} main={null} rail="Cards" right={null} bottom={null} leftFloating panelFloating={false} leftOpen={false} rightOpen={false} bottomOpen={false} railOpen railFloating />)

@@ -22,6 +22,7 @@ import { shortcutFor } from '../lib/shortcuts'
 import { FIND_EVENT } from '../lib/transcript-find'
 import { effectiveWindowMode, requestAskInChat } from '../editor'
 import { fixedSubject } from '../state/workbench'
+import { requestChangesFocus } from '../lib/changes-reveal'
 import { Workbench } from '../panels/Workbench'
 import { ShellProvider } from '../panels/views'
 import { Toaster } from '../design'
@@ -213,9 +214,17 @@ export const App = () => {
         case 'nav-forward':
           if (workbench.navigation.current.kind !== 'settings') void store.navigateForward()
           return
-        case 'show-changes':
+        case 'show-changes': {
+          // Opening Changes by its key takes the keyboard to the file list; Escape there gives it back (#2398).
+          const held = document.activeElement
+          const returnTo = held instanceof HTMLElement && held !== document.body ? held : null
           store.setDetailsTab('changes')
+          const after = store.getSnapshot().workbench
+          const subject = fixedSubject(after.main)
+          const tool = subject ? after.frameTools[subject] : undefined
+          if (subject?.startsWith('session:') && tool?.open && tool.tool === 'changes') requestChangesFocus(subject.slice('session:'.length) as SessionKey, returnTo)
           return
+        }
         case 'settings':
           openSettingsAt('general', null)
           return

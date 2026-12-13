@@ -160,7 +160,9 @@ it('keeps one tab stop and moves row focus with arrows, Home, End, and type-ahea
   const bravo = rows.find((row) => row.textContent?.trim() === 'Bravo')!
   const charlie = rows.find((row) => row.textContent?.trim() === 'Charlie')!
   expect(bravo.tabIndex).toBe(-1)
-  expect(container.querySelector('[data-slot="sidebar-menu-action"]')?.getAttribute('tabindex')).toBe('-1')
+  // The project row holds the tree's one stop, so its New session (+) is the next Tab stop beside it (#2397).
+  const plus = rows[0]!.closest('[data-left-row]')!.querySelector('[data-slot="sidebar-menu-action"]')
+  expect(plus?.getAttribute('tabindex')).toBe('0')
 
   act(() => rows[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })))
   expect(document.activeElement).toBe(alpha)
@@ -169,6 +171,8 @@ it('keeps one tab stop and moves row focus with arrows, Home, End, and type-ahea
 
   act(() => alpha.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
   expect(document.activeElement).toBe(bravo)
+  // The stop moved to a conversation row, and the project's + left the Tab order with it.
+  expect(plus?.getAttribute('tabindex')).toBe('-1')
   act(() => bravo.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', bubbles: true })))
   expect(document.activeElement).toBe(charlie)
   act(() => charlie.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true })))

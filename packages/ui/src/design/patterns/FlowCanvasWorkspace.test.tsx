@@ -9,7 +9,7 @@ afterEach(() => { act(() => root.unmount()); host.remove(); vi.restoreAllMocks()
 it('keeps the canvas, floating tools and card rail in separate labelled regions', () => {
   expect(design.FlowCanvasWorkspace).toBeTypeOf('function')
   act(() => root.render(<design.FlowCanvasWorkspace toolbar={<button>Step</button>} main={<div>Canvas</div>} rail={<div>Selected step</div>} onCloseRail={vi.fn()} />))
-  expect(host.querySelector('main[aria-label="Flow editor"]')?.textContent).toContain('Canvas')
+  expect(host.querySelector('section[aria-label="Flow editor"]')?.textContent).toContain('Canvas')
   expect(host.querySelector('aside[aria-label="Flow details"]')?.textContent).toContain('Selected step')
 })
 it('floats the rail over a narrow canvas and returns Escape and outside clicks to its owner', () => {
@@ -41,7 +41,7 @@ it('reserves the measured toolbar bottom for text content and updates when its c
   act(() => root.render(<design.FlowCanvasWorkspace onCloseRail={() => {}}
     toolbar={<design.FlowCanvasToolbar actions={<button>Start a Team</button>}><button>File</button></design.FlowCanvasToolbar>}
     main={<design.FlowCanvasContent><div>Source starts here</div></design.FlowCanvasContent>} />))
-  const main = host.querySelector('main')!
+  const main = host.querySelector<HTMLElement>('section[aria-label="Flow editor"]')!
   const toolbar = host.querySelector('[data-slot="flow-canvas-toolbar"]')!
   expect(main.style.getPropertyValue('--flow-toolbar-clearance')).toBe('132px')
   const observer = observers.find(one => one.targets.includes(toolbar))!
@@ -61,6 +61,6 @@ it('a normal-flow toolbar does not reserve its height a second time', () => {
   act(() => root.render(<design.FlowCanvasWorkspace onCloseRail={() => {}}
     toolbar={<design.FlowCanvasToolbar placement="bar"><button>File</button></design.FlowCanvasToolbar>}
     main={<design.FlowCanvasContent>Source</design.FlowCanvasContent>} />))
-  expect(host.querySelector('main')!.style.getPropertyValue('--flow-toolbar-clearance')).toBe('0px')
+  expect(host.querySelector<HTMLElement>('section[aria-label="Flow editor"]')!.style.getPropertyValue('--flow-toolbar-clearance')).toBe('0px')
   expect(host.querySelector('[data-slot="flow-canvas-toolbar"]')?.getAttribute('data-placement')).toBe('bar')
 })

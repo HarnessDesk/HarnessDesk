@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 
 import { allItems, currentTurn, type GitFileStatus, type GitStatus, type ProjectRepositories, type ProjectRepository } from '@harnessdesk/protocol'
 
@@ -6,7 +6,7 @@ import { handOverToComposer } from '../lib/compose'
 import { LineNotes, useLineNoteTarget } from './LineNotes'
 import { landedEdits, useWorkingTree } from '../lib/tree-refresh'
 import { branchFailed, branchFiles, committedStatus, COMMITTED_FAILED, COMMITTED_TITLE, useBranchChanges } from '../lib/branch-changes'
-import { takeChangesReveal, useChangesReveal } from '../lib/changes-reveal'
+import { changesFocusReturn, takeChangesFocus, takeChangesReveal, useChangesFocus, useChangesReveal } from '../lib/changes-reveal'
 import { projectRootOf } from '../lib/projects'
 import { countChanges, isBinaryDiff, splitByFile, DiffView, DiffFilesView } from '../editor'
 import { isPathInside, knownOpenRoots, reportedAbsolutePath, reportedPathsLocation } from '../lib/paths'
@@ -626,6 +626,41 @@ const Changes = ({
     else rowRefs.current.delete(id)
   }
 
+  /*
+   * ⇧⌘D lands the keyboard on the file list (#2398): the open file, else the
+   * first one, so the list can be read at once instead of after Tabbing out of
+   * the composer and through the panel's header. Acted on once the tree is read;
+   * a list with no file leaves the focus where it was.
+   */
+  const focusAsk = useChangesFocus(sessionKey)
+  useEffect(() => {
+    if (!focusAsk || git === undefined) return
+    const rows = [...rowRefs.current.entries()].filter(([, row]) => row.isConnected && !row.closest('[hidden], [inert], [data-hidden]'))
+    const chosen = rows.find(([id]) => id === `tree:${selected}` || id === `merged:${selected}` || id === `committed:${committedOpen}`)?.[1]
+      ?? rows.map(([, row]) => row).sort((a, b) => a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1)[0]
+    const target = chosen?.querySelector<HTMLElement>('button, [tabindex]') ?? (turnFiles.length > 0 ? turnHeading.current : null)
+    if (!target) {
+      /* Nothing to land on here. A lone list says so once both reads are in; a linked repository leaves that to
+         `RepositoryChanges`, which answers for the whole panel once every repository has, so a clean one that
+         reads first cannot spend the press another repository's files are waiting for. A folded list tries again
+         as it unfolds: its rows mount in the same commit that lets `RepositoryChanges` spend the press, and a
+         child's effect runs before its parent's, so the files are offered the press first. */
+      if (!repository && branch !== undefined) takeChangesFocus(focusAsk)
+      return
+    }
+    takeChangesFocus(focusAsk)
+    target.scrollIntoView?.({ block: 'nearest' })
+    target.focus({ preventScroll: true })
+  }, [focusAsk, git, branch, files, stagedFiles, committedFiles, turnFiles.length, selected, committedOpen, repository, folded])
+  /** Escape from a row gives the keyboard back to what held it when ⇧⌘D was pressed. */
+  const backToComposer = (event: KeyboardEvent<HTMLDivElement>): void => {
+    if (event.key !== 'Escape' || event.defaultPrevented) return
+    const target = changesFocusReturn(sessionKey)
+    if (!target) return
+    event.preventDefault()
+    target.focus({ preventScroll: true })
+  }
+
   useEffect(() => { onEmptyChange(empty) }, [empty, onEmptyChange])
 
   useEffect(() => {
@@ -690,7 +725,7 @@ const Changes = ({
             const count = countOf(file.diff)
             const status = committedStatus(file.diff)
             return (
-              <div key={file.path} ref={rowRef(`committed:${file.path}`)}>
+              <div key={file.path} ref={rowRef(`committed:${file.path}`)} onKeyDown={backToComposer}>
                 <PanelRow
                   mark={<FileIcon size={13} />}
                   title={basename(file.path)}
@@ -760,7 +795,7 @@ const Changes = ({
         files.map((file) => {
           const count = counts.get(file.path)
           return (
-            <div key={file.path} ref={rowRef(`tree:${file.path}`)}>
+            <div key={file.path} ref={rowRef(`tree:${file.path}`)} onKeyDown={backToComposer}>
               <PanelRow
                 mark={<FileIcon size={13} />}
                 title={basename(file.path)}
@@ -830,7 +865,7 @@ const Changes = ({
         <>
           <GroupLine left={`${merging ? 'Staged for the merge' : 'Staged'} · ${stagedFiles.length}`} />
           {stagedFiles.map((file) => (
-            <div key={file.path}>
+            <div key={file.path} ref={rowRef(`merged:${file.path}`)} onKeyDown={backToComposer}>
               <PanelRow
                 mark={<FileIcon size={13} />}
                 title={basename(file.path)}
@@ -862,7 +897,7 @@ const Changes = ({
       {showTurn && <LineNotes sessionKey={noteKey} />}
       {showTurn && turnFiles.length > 0 && (
         <>
-          <GroupLine left={<span ref={turnHeading} tabIndex={-1}>{`This turn · ${turnFiles.length} file${turnFiles.length === 1 ? '' : 's'}`}</span>} right={outsideCount > 0 ? <Chip tone="neutral" size="sm" title="Reported path is outside the known open workspace and conversation roots.">{outsideCount} outside</Chip> : undefined} />
+          <GroupLine left={<span ref={turnHeading} tabIndex={-1} onKeyDown={backToComposer}>{`This turn · ${turnFiles.length} file${turnFiles.length === 1 ? '' : 's'}`}</span>} right={outsideCount > 0 ? <Chip tone="neutral" size="sm" title="Reported path is outside the known open workspace and conversation roots.">{outsideCount} outside</Chip> : undefined} />
           <DiffFilesView files={turnFiles} locationForPath={locationForTurnPath} />
         </>
       )}
@@ -966,6 +1001,11 @@ const RepositoryChanges = ({
   const [committed, setCommitted] = useState(0)
   const changed = members.filter((member) => (held[member.path] ?? 0) > 0)
   const total = changed.reduce((sum, member) => sum + (held[member.path] ?? 0), 0)
+  /* ⇧⌘D across linked repositories (#2398): a list with a file takes the press itself; once every repository has
+     been read and none did, the press is spent here, so it cannot land on a file that turns up later. */
+  const focusAsk = useChangesFocus(useSessionKey())
+  const allRead = members.every((member) => held[member.path] !== undefined)
+  useEffect(() => { if (focusAsk && allRead) takeChangesFocus(focusAsk) }, [focusAsk, allRead])
   useEffect(() => {
     onFoot(total > 0 ? `${total} file${total === 1 ? '' : 's'}` : '', `${members.length} ${members.length === 1 ? 'repository' : 'repositories'}`)
   }, [total, members.length, onFoot])
