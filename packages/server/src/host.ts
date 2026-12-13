@@ -7370,6 +7370,7 @@ export class Host {
         },
       },
       sessionIndex: {
+        worked: () => this.#sessionIndex.worked(),
         list: (params) => {
           const page = this.#listSessionIndex(params)
           if (params.archived === 'only') {
