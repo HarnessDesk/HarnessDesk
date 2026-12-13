@@ -33,9 +33,11 @@ export default function SettingsNewConversations() {
     ?? options.find(option => option.category === 'mode' && option.recommendedValue !== undefined)
   const model = options.find(option => option.category === 'model')
   const effort = options.find(option => option.category === 'thought_level')
+  // The default agent's saved picks, which are the draft's only while the draft runs that agent (#2421).
+  const saved = !runtime || runtime === snapshot.activeRuntime ? snapshot.draftValues : store.savedNewSessionDefaults?.(runtime) ?? {}
   const control = (option: ConfigOption, label: string) => <PageOptions choices={[{
     id: option.id, label, mode: 'menu',
-    value: Object.hasOwn(snapshot.draftValues, option.id) ? String(snapshot.draftValues[option.id]) : RECOMMENDED,
+    value: Object.hasOwn(saved, option.id) ? String(saved[option.id]) : RECOMMENDED,
     items: [
       { value: RECOMMENDED, label: 'Recommended', title: option.type === 'select'
         ? option.choices.find(choice => choice.value === option.recommendedValue)?.label : undefined },

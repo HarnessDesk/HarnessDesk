@@ -9622,6 +9622,11 @@ export class AppStore {
    * applied. The same question the composer asks for its pre-session
    * controls — Settings and the composer read one answer.
    */
+  /** The new-session picks saved for one agent — `draftValues` for whichever agent the draft is not on (#2421). */
+  savedNewSessionDefaults(runtime: RuntimeId): Readonly<Record<string, OptionValue>> {
+    return runtime === this.#snapshot.activeRuntime ? this.#snapshot.draftValues : this.#draftsByRuntime[runtime] ?? {}
+  }
+
   async newSessionDefaultsFor(runtime: RuntimeId, cwd: string | null | undefined = this.#snapshot.workspace?.path): Promise<readonly ConfigOption[]> {
     // A read must not invalidate a user pick whose answer is still in flight.
     while (this.#pendingDraftSetters[runtime]) await this.#pendingDraftSetters[runtime]
