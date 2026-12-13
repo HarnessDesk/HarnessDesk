@@ -71,7 +71,7 @@ export const mergeState = async (path: string, options: { readonly stateDir: str
   const merging = (await concluding(target)) === 'merge'
   const conflicts = merging ? await conflictedFiles(target) : []
   const counts = base && branch && base !== branch ? await divergence(main, base, branch) : { ahead: 0, behind: 0 }
-  return { base, branch, ...counts, uncommitted: pending.files, merging, mergeHead: underway?.mergeHead ?? null, conflicts }
+  return { base, branch, ...counts, uncommitted: pending.files, merging, mergeHead: underway?.mergeHead ?? null, mergeAttempt: underway?.attempt ?? null, conflicts }
 }
 
 /**
