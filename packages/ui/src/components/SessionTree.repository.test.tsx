@@ -595,7 +595,9 @@ const heading = (project: string): HTMLElement =>
 
 it('says how many repositories a project links on its own heading, and says nothing for a project that links one or none', async () => {
   const OTHER = '/acme/other', SOLO = '/acme/solo'
-  const request = vi.fn(async (method: string, params: { root: string }) => {
+  const request = vi.fn(async (method: string, params: { root: string; paths?: readonly string[] }) => {
+    // The heading asks the disk where its folder is before it asks anything else about it.
+    if (method === 'workspace/locate') return params.paths!.map(path => ({ path, state: 'present' }))
     if (method !== 'workspace/repositories/read') throw new Error(`unexpected ${method}`)
     return params.root === WIDGETS ? repositories(WIDGETS, ['/acme/web', '/acme/api'])
       : params.root === SOLO ? repositories(SOLO, ['/acme/solo']) : repositories(OTHER, [])
@@ -605,11 +607,12 @@ it('says how many repositories a project links on its own heading, and says noth
     row('b', OTHER, { repo: at(OTHER, 'github.com/acme/other') }),
     row('c', SOLO, { repo: at(SOLO, 'github.com/acme/solo') }),
   ], { listPrefs: { ...emptySnapshot().listPrefs, othersOpen: true } }, {}, { transport: { request } } as unknown as Partial<AppStore>)
-  await act(async () => {})
+  for (let step = 0; step < 4; step += 1) await act(async () => {})
   // The heading counts the linked ones; it has no use for a search of the folder, which is the host's walk of every child.
   expect(request).toHaveBeenCalledWith('workspace/repositories/read', { root: WIDGETS, discover: false })
   expect(request).toHaveBeenCalledWith('workspace/repositories/read', { root: OTHER, discover: false })
-  expect(request.mock.calls.every(([, params]) => (params as { discover?: boolean }).discover === false)).toBe(true)
+  expect(request.mock.calls.filter(([method]) => method === 'workspace/repositories/read')
+    .every(([, params]) => (params as { discover?: boolean }).discover === false)).toBe(true)
   const chip = heading(WIDGETS).querySelector('[data-slot="chip"]')
   expect(chip?.textContent).toBe('2 repos')
   // A sidebar state is a word in fact ink, not a pill beside the name.
@@ -626,7 +629,7 @@ it('says how many repositories a project links on its own heading, and says noth
 it('draws the same heading when the host cannot say which repositories a project links', async () => {
   const request = vi.fn(async () => { throw new Error('This folder is not open.') })
   mount([row('a', WIDGETS)], {}, {}, { transport: { request } } as unknown as Partial<AppStore>)
-  await act(async () => {})
+  for (let step = 0; step < 4; step += 1) await act(async () => {})
   expect(request).toHaveBeenCalledWith('workspace/repositories/read', { root: WIDGETS, discover: false })
   expect(heading(WIDGETS).querySelector('[data-slot="chip"]')).toBeNull()
   expect(projects()).toEqual(['widgets'])

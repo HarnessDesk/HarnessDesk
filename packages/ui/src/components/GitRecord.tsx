@@ -5,6 +5,7 @@ import { GlobeIcon, MergeIcon, PullRequestIcon, PushIcon } from './Icons'
 import { useStore } from '../state/context'
 import { useDestinationActive } from '../panels/destination-page'
 import { openExternal } from '../lib/desktop'
+import { retryWords } from '../lib/retry-words'
 
 type RecordPage = HostResult<'git/record/list'>
 type View = 'all' | 'outside' | 'refused'
@@ -15,7 +16,7 @@ const title = (row: ForgeGitEntry) => row.op === 'pr.merge' && row.outcome === '
 const mark = (row: ForgeGitEntry) => row.requester.kind === 'outside' ? <GlobeIcon size={16} /> : row.op === 'push' ? <PushIcon size={16} /> : row.op === 'pr.merge' ? <MergeIcon size={16} /> : <PullRequestIcon size={16} />
 const state = (row: ForgeGitEntry) => row.outcome === 'unknown' ? <Chip tone="warning">Needs inspection</Chip> : row.outcome === 'observed-merged' ? <Chip tone="neutral">Observed</Chip> : row.outcome === 'refused' || row.outcome === 'rejected' ? <Chip tone="danger">Refused</Chip> : row.outcome === 'failed' ? <Chip tone="danger">Failed</Chip> : row.requester.kind === 'outside' ? <Chip tone="warning">Outside</Chip> : row.outcome === 'intent' ? <Chip tone="neutral">Pending</Chip> : <Chip tone="success">Done</Chip>
 
-function useRecord(root: string, branch?: string, number?: number, view: View = 'all') {
+function useRecord(root: string, branch?: string, number?: number, view: View = 'all', attempt = 0) {
   const store = useStore(), active = useDestinationActive()
   const [page, setPage] = useState<RecordPage | null>(null), [problem, setProblem] = useState<string | null>(null), [earlier, setEarlier] = useState(false)
   const [cursor, setCursor] = useState<string | undefined>()
@@ -36,7 +37,7 @@ function useRecord(root: string, branch?: string, number?: number, view: View = 
     const off = store.onGitRecordChange?.(refresh)
     window.addEventListener('focus', refresh)
     return () => { live = false; off?.(); window.removeEventListener('focus', refresh) }
-  }, [store, active, root, branch, number, view, cursor])
+  }, [store, active, root, branch, number, view, cursor, attempt])
   return { page, problem, earlier, more: () => setCursor(page?.entries.at(-1)?.id) }
 }
 
@@ -54,14 +55,16 @@ export const PullRequestRecord = ({ root, reference, branch }: { readonly root: 
   return <><GitRecordRows entries={page.entries} />{earlier && <Button variant="ghost" onClick={more}>Show earlier</Button>}</>
 }
 export const ProjectGitRecord = ({ root, initialView = 'all' }: { readonly root: string; readonly initialView?: View }) => {
-  const store = useStore(), [view, setView] = useState<View>(initialView), { page, problem, earlier, more } = useRecord(root, undefined, undefined, view)
+  const [attempt, setAttempt] = useState(0)
+  const store = useStore(), [view, setView] = useState<View>(initialView), { page, problem, earlier, more } = useRecord(root, undefined, undefined, view, attempt)
+  const failed = problem ? retryWords(problem) : null
   const open = (row: ForgeGitEntry) => {
     if (row.requester.kind !== 'outside' && row.requester.conversation) { const conversation = row.requester.conversation; void store.openSession(sessionId(conversation.sessionId), { runtime: runtimeId(conversation.runtime) }); return }
     if (row.requester.kind === 'lead-goal') { store.openGoal(row.requester.id as GoalId); return }
     openExternal(`https://github.com/${row.repository}/${row.number ? `${row.op === 'issue.comment' ? 'issues' : 'pull'}/${row.number}` : `tree/${encodeURIComponent(row.branch ?? '')}`}`)
   }
   return <Section title="Git record" description={page?.repository ?? undefined}>
-    {problem ? <Note tone="bad">{problem}</Note> : !page ? <Rows><Row title="Reading…" /></Rows> : !page.repository ? <Note>No pushes yet. The first push you approve pins this project's repository.</Note> : <>
+    {failed ? <><Note tone="bad">{failed.text}</Note>{failed.retry && <Button variant="quiet" size="sm" onClick={() => setAttempt(value => value + 1)}>Try again</Button>}</> : !page ? <Rows><Row title="Reading…" /></Rows> : !page.repository ? <Note>No pushes yet. The first push you approve pins this project's repository.</Note> : <>
       <PageRecordViews label="Git record views" value={view} change={setView} choices={(['all', 'outside', 'refused'] as const).map(value => ({ value, label: { all: 'All', outside: 'Outside', refused: 'Refused' }[value], count: page.counts[value] }))} />
       {page.entries.length ? <PageRecords showGroupLabels={false} label="Git record" columns={[{ id: 'where', label: 'Where' }, { id: 'who', label: 'Who' }, { id: 'when', label: 'When' }]} groups={[{ id: 'record', label: page.repository, rows: page.entries.map(row => ({ id: row.id, title: title(row), description: row.reason, mark: mark(row), state: state(row), values: { where: where(row), who: who(row), when: when(row.at) }, compact: `${who(row)} · ${where(row)} · ${when(row.at)}`, open: () => open(row) })) }]} /> : <Note>No {view === 'all' ? '' : `${view} `}writes recorded.</Note>}
       {earlier && <Button variant="ghost" onClick={more}>Show earlier</Button>}

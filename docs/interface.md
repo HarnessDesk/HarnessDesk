@@ -2107,6 +2107,14 @@ citation's own retained detail — from here, or from a receipt's Citations
 row — is read-only: opening one starts no turn and grants nothing, and a
 missing source Goal or Git revision says so honestly beside the text that was
 retained.
+A folder that is no longer where the desk knows it (a new account's home, a
+move) is said to be gone, never blamed on Git: its Workspaces row and its
+sidebar group carry a *Folder not found* chip (*No access* for another
+account's folder), and its page, its project menu and the New Team sheet's
+*Open* say "<project> isn't at <path> anymore." and offer *Use <path>* when
+the same folder is found (renamed, or at the same place under the current
+home) or *Locate folder…* otherwise. Old Teams and conversations stay with the
+old path (`docs/decisions.md`).
 The page also lists the project's checks. Flows and Triggers live in the
 Flows destination, beside Teams in the left column; workspace preferences
 do not read either catalogue.

@@ -14,7 +14,14 @@ Object.assign(store.getSnapshot(), {
   health: { state: 'ready' },
   workspaces: query.has('alias') ? [{ path: '/work/link', realPath: path, name: 'storefront', lastOpenedAt: 1, git: { branch: 'main', sha: null } }] : [],
 })
-store.transport.request = (async () => ({ root: path, branch: 'main', headSha: committed ? 'c0ffee1234567890' : null, files: [], ahead: 0, behind: 0 })) as typeof store.transport.request
+// `&missing`: the project's folder is gone from this path; the menu says so and offers the folder found under the current home.
+const missing = query.has('missing')
+if (missing) Object.assign(store.getSnapshot(), { home: '/home/jane' })
+store.transport.request = (async (method: string, params: { paths?: readonly string[] }) => method === 'workspace/locate'
+  ? params.paths!.map(at => missing && at === path
+    ? { path: at, state: 'missing', message: `storefront isn't at ${path} anymore.`, found: '/home/jane/work/storefront' }
+    : { path: at, state: 'present' })
+  : ({ root: path, branch: 'main', headSha: committed ? 'c0ffee1234567890' : null, files: [], ahead: 0, behind: 0 })) as typeof store.transport.request
 
 const Preview = () => {
   useTheme()

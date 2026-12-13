@@ -3,9 +3,10 @@ import { useEffect, useState } from 'react'
 
 import type { ProjectChecks as Checks } from '@harnessdesk/protocol'
 
-import { Chip, CodeText, EmptyState, ListRow, ListRows, Note, Row, Rows, Section, Text } from '../design'
+import { Button, Chip, CodeText, EmptyState, ListRow, ListRows, Note, Row, Rows, Section, Text } from '../design'
 import { shortSha } from '../lib/evidence'
 import { shortPath } from '../lib/paths'
+import { retryWords } from '../lib/retry-words'
 import { useSnapshot, useStore } from '../state/context'
 
 export const ProjectChecks = ({ root }: { readonly root: string }) => {
@@ -17,6 +18,7 @@ export const ProjectChecks = ({ root }: { readonly root: string }) => {
     | { readonly root: string; readonly problem: string }
     | null
   >(null)
+  const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
     if (!destinationActive) return
@@ -33,14 +35,15 @@ export const ProjectChecks = ({ root }: { readonly root: string }) => {
     return () => {
       live = false
     }
-  }, [destinationActive, store, root])
+  }, [destinationActive, store, root, attempt])
 
   if (!read || read.root !== root) return null
   if ('problem' in read) {
     return (
       <Section title="Checks">
         <Rows>
-          <Row title="Its checks could not be read" desc={read.problem} />
+          <Row title="Its checks could not be read" desc={retryWords(read.problem).text} control={retryWords(read.problem).retry
+            ? <Button variant="quiet" size="sm" onClick={() => setAttempt(value => value + 1)}>Try again</Button> : undefined} />
         </Rows>
       </Section>
     )

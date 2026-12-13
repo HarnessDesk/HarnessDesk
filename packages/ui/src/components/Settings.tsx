@@ -93,6 +93,8 @@ import { GeneralSection, AppearanceSection, NotificationsSection, ShortcutsSecti
 import { shortPath } from '../lib/paths'
 import { NewSessionDefaults } from './SettingsAgents'
 import { ProjectPage } from './ProjectPage'
+import { useFolderWhereabouts } from './useFolderWhereabouts'
+import { absentFolder, absentFolderChip } from '../lib/folder-whereabouts'
 import { LaneSettings } from './LaneSettings'
 import { filterSettingsGroups, settingsGroups } from './settings-navigation'
 import type { Section as SettingsDoor } from '../app/settings-destination'
@@ -1229,6 +1231,8 @@ export const WorkspacesSection = ({focus=null,project,onProject}: {readonly focu
   const snapshot = useSnapshot()
   const workspaces = projectWorkspaces(snapshot.workspaces, snapshot.chatsFolderRoots)
   const open=project,setOpen=onProject
+  // Which of two rows for one project is real: the one whose folder is gone says so.
+  const whereabouts = useFolderWhereabouts(open ? [] : workspaces.map(workspace => workspace.path))
   if (open) return <ProjectPage key={open} root={open} onBack={() => setOpen(null)} />
 
   return (
@@ -1240,17 +1244,19 @@ export const WorkspacesSection = ({focus=null,project,onProject}: {readonly focu
         {workspaces.length === 0 && (
           <EmptyState variant="row" title="No folders opened yet" description="Open one from File › Open Folder, or ⌘O." />
         )}
-        {workspaces.map((workspace) => (
-          <RowButton
+        {workspaces.map((workspace) => {
+          const absent = absentFolder(whereabouts(workspace.path))
+          return <RowButton
             key={workspace.path}
             kind="record"
             mark={<FolderIcon size={16} />}
             title={workspace.name}
-            titleChip={workspace.path === snapshot.workspace?.path ? <Chip tone="neutral" size="sm">Current</Chip> : undefined}
+            titleChip={absent ? <Chip tone="warning" size="sm" title={absent.message}>{absentFolderChip(absent)}</Chip>
+              : workspace.path === snapshot.workspace?.path ? <Chip tone="neutral" size="sm">Current</Chip> : undefined}
             desc={shortPath(workspace.path, snapshot.home)} truncateDesc
             onClick={() => setOpen(workspace.path)}
           />
-        ))}
+        })}
       </Rows>
       </Section>
       <WorktreeRows />

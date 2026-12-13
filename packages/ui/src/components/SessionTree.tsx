@@ -87,6 +87,8 @@ import { DeleteSession } from './DeleteSession'
 import { WorkspaceMenu } from './WorkspaceMenu'
 import { useTeamActions } from './TeamActions'
 import { useProjectRepositories } from './useProjectRepositories'
+import { useFolderWhereabouts } from './useFolderWhereabouts'
+import { absentFolder, absentFolderChip } from '../lib/folder-whereabouts'
 
 /**
  * The session list, grouped by the folder each session belongs to.
@@ -546,7 +548,13 @@ const GroupHead = ({
      linked ones are counted, so the host is asked not to search the folder:
      that is a walk of every child, for every project in the list. A read that
      fails is a row without the word, as it was before there was one. */
-  const linked = useProjectRepositories(verified ? group.root : null, { discover: false }).repositories?.members.length ?? 0
+  /* A folder that is not where the desk recorded it says so on the label's line, and its
+     menu offers the way back (`WorkspaceMenu`). After a move to a new home the same project
+     can be listed twice, once per path: this is how the two tell apart. Nothing asks Git
+     about a folder that is gone. */
+  const located = useFolderWhereabouts([actualRoot])(actualRoot)
+  const absent = absentFolder(located)
+  const linked = useProjectRepositories(verified && located && !absent ? group.root : null, { discover: false }).repositories?.members.length ?? 0
   return (
     <div
       {...(menu.at ? { 'data-menu-open': '' } : {})}
@@ -558,15 +566,16 @@ const GroupHead = ({
       onDragLeave={drag.onLeave}
       onDrop={(event) => drag.onDrop(event, group.root)}
       onDragEnd={drag.onEnd}
-      onContextMenu={verified ? menu.open : undefined}
+      onContextMenu={verified || absent ? menu.open : undefined}
     >
       <LeftColumnRow project current={holdsOpen} dragging={drag.dragging === group.root} insertion={edge ?? undefined} label={group.name}
-        expanded={open} title={`${holdsOpen ? (current ? 'The folder this app is working in.\n' : 'Holds the folder this app is working in.\n') : ''}${displayedRoot}${!verified ? '\nThe original folder could not be verified.' : ''}${pinned ? '\nPinned' : ''}\n⌥-click to ${open ? 'collapse' : 'expand'} every project.${stopped ? `\n${stopped.reason} ${stopped.nextStep}` : ''}`}
+        expanded={open} title={`${holdsOpen ? (current ? 'The folder this app is working in.\n' : 'Holds the folder this app is working in.\n') : ''}${displayedRoot}${absent ? `\n${absent.message}` : !verified ? '\nThe original folder could not be verified.' : ''}${pinned ? '\nPinned' : ''}\n⌥-click to ${open ? 'collapse' : 'expand'} every project.${stopped ? `\n${stopped.reason} ${stopped.nextStep}` : ''}`}
         onClick={event => event.altKey ? onToggleAll() : onToggle()}
-        badge={linked > 1 ? <Chip tone="neutral" variant="quiet" size="sm" count={linked} label="repos" /> : undefined}
+        badge={absent ? <Chip tone="warning" variant="quiet" size="sm" label={absentFolderChip(absent)} />
+          : linked > 1 ? <Chip tone="neutral" variant="quiet" size="sm" count={linked} label="repos" /> : undefined}
         trailing={stopped ? { kind: 'mark', icon: <Dot variant="navigation" />, label: `${stopped.reason} ${stopped.nextStep}` }
           : undefined}
-        action={verified && !requiresWorkspaceOpen(snapshot, actualRoot) ? { kind: 'new', label: `New session in ${group.name}`,
+        action={verified && !absent && !requiresWorkspaceOpen(snapshot, actualRoot) ? { kind: 'new', label: `New session in ${group.name}`,
           onClick: () => { void store.startSessionIn(current ? newSessionRootOf(snapshot.workspace, actualRoot) : actualRoot) } } : undefined} />
       <WorkspaceMenu
         group={group}
