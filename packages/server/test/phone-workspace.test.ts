@@ -1440,3 +1440,35 @@ test('an agent that is ready on its plan names the deciding window, and an empty
   assert.deepEqual(Object.keys((await read([weekly])).lanes![0]!).sort(), ['deciding', 'label', 'left', 'resetsAt'])
   assert.equal((await read([credits])).lanes![0]!.note, undefined)
 })
+
+/*
+ * 12-12 tester finding: a Team whose card its seat released as waiting for a person showed Needs you on its board and
+ * on the phone's Team row, yet the Inbox (the bell and phone pushes) did not list it. Ordered by the Team's own edit
+ * time, a Team that just began to wait sorted under twenty older waits and was cut: counted, never listed.
+ */
+test('a Team whose card just began waiting on its person is listed first in the Inbox, with the card\'s own ask', async () => {
+  const f = await fixture()
+  try {
+    const older = Array.from({ length: 20 }, (_, n) => team(`older-${n}`, { activity: 'needs-you', updatedAt: NOW - HOUR - n }))
+    const tally = team('line-tally', { updatedAt: NOW - 3 * HOUR, sentence: 'Tally the lines' })
+    const cards = [
+      { id: 1, title: 'Count the lines', state: 'claimed', updatedAt: NOW - 2 * HOUR },
+      { id: 2, title: 'Write the release note', state: 'blocked', blockedBy: 'hand', updatedAt: NOW - 60_000,
+        blockedReason: `Need the release note text from the owner in ${HOSTILE.path}.`, blockedByAgent: { runtime: 'fake-agent', sessionId: 'seat-a', forPerson: true } },
+    ]
+    // The host's own stage for it: the card waiting on the person, while another seat still works (goal-plane.test.ts).
+    f.teams = [...older, { ...tally, view: { ...tally.view, activity: 'needs-you', stage: 'you-answer', stageReason: 'needs-you',
+      board: { ...tally.view.board, intents: cards } } as unknown as GoalView }]
+    const desk = await f.workspace.deskSummary({})
+    assert.equal(desk.needsYou[0]?.id, 'line-tally', 'the Team that just began to wait is the newest wait')
+    assert.match(desk.needsYou[0]?.detail ?? '', /^Card #2 is waiting for you: Need the release note text from the owner in /)
+    assert.equal(desk.needsYou.slice(1).some(item => item.detail !== undefined), false, 'a Team with nothing to say says nothing')
+    const { leadInbox } = await import('../src/lead/inbox.js')
+    const row = leadInbox({ window: null, desk, kept: [], now: NOW }).items.find(item => item.id === 'team:line-tally')
+    assert.match(row?.detail ?? '', /^Card #2 is waiting for you: /)
+    // The phone's own Team row says the same thing.
+    const item = (await f.workspace.workItems(100)).find(one => one.id === 'line-tally')
+    assert.match(item?.team?.waiting ?? '', /^Card #2 is waiting for you: /)
+    assert.deepEqual(leaks({ desk, row, item }), [])
+  } finally { await f.done() }
+})

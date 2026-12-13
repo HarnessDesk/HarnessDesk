@@ -1170,8 +1170,11 @@ export interface LeadDeskItem {
   readonly title: string
   readonly project: string | null
   readonly state: 'running' | 'needs-you' | 'idle'
+  /** For a Team: when its work last changed, its own edits or any card's. */
   readonly updatedAt: number
   readonly kind: 'chat' | 'team'
+  /** Why a Team that needs its person waits, in one scrubbed sentence; untrusted, drawn as plain text. */
+  readonly detail?: string
 }
 export interface LeadDeskSummary {
   /** Exact aggregate counts, independent of the bounded detail scan. */

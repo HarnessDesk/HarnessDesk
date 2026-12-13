@@ -715,7 +715,9 @@ number on the app's icon (optional, 0 to 9999; a phone older than the field igno
 conversation's or Team's name, or the Lead's name for the Lead and its questions (at most 80 characters); the body is
 one line (at most 120 characters) saying what it waits on: the Lead's question, how many things the Lead waits on, or
 for a conversation the request of its newest open approval (the command, scrubbed as the phone's transcript is; a
-single file's name or a count of files; a permission's summary; the question asked), otherwise "Waiting on you"; and
+single file's name or a count of files; a permission's summary; the question asked), for a Team why it waits as its
+phone row says it (a seat's approval or question, a stopped run's reason, or the ask of a card its seat released as
+waiting for a person, scrubbed as the phone's transcript is), otherwise "Waiting on you"; and
 `deep` is the Inbox's own id for the item (`ask:<id>`, `lead`, `chat:<agent>:<session>` or `team:<id>`). For a
 conversation with an open approval, `card` is that request's id as the phone's card for it carries it (a hash of the
 approval's id, not its words) and `risk` is `low` or `high`: `low` only when the phone's own card would offer Allow

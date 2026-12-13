@@ -123,6 +123,25 @@ interface LeadChats {
 const workTeamStage = (input: PhoneTeamInput) => input.view.stage === undefined
   ? teamLeadStage(input.view, input.execution) : { stage: input.view.stage, reason: input.view.stageReason ?? 'idle' }
 
+/**
+ * A card its seat released as waiting for a person, in the card's own words: what a Team with nothing else to say is
+ * waiting on. Its reason is the agent's text, so the caller scrubs it. Null when no card waits so.
+ */
+const cardAsk = (view: GoalView): string | null => {
+  const card = view.board.intents.find(one => one.state === 'blocked' && one.blockedBy === 'hand' && one.blockedByAgent?.forPerson)
+  if (!card) return null
+  const reason = card.blockedReason?.trim()
+  return reason ? `Card #${card.id} is waiting for you: ${reason}` : `Card #${card.id} is waiting for you, and its seat gave no reason.`
+}
+
+/**
+ * When a Team's work last changed: its own edits, or any card's. A card that starts waiting on the person moves only
+ * the card, so ordered by the Team's own time alone a Team that just began to wait sorted under older waits, and past
+ * the attention list's cut it was counted but never listed, so neither the bell nor a push named it (12-12).
+ */
+const teamChangedAt = (view: GoalView): number => Math.max(view.goal.updatedAt,
+  ...view.board.intents.map(card => card.updatedAt).filter((at): at is number => typeof at === 'number' && Number.isFinite(at)))
+
 const WEEK_MINUTES = 7 * 24 * 60
 const SCAN_LIMIT = 2000
 const WORK_ITEMS = 80
@@ -275,9 +294,13 @@ export class PhoneWorkspace {
       project: projectOf(summary), kind: 'chat', updatedAt: summary.updatedAt,
       state: stateOf(this.#sessionStage(live.get(keyOf(summary.runtime, summary.id))).stage),
     })
-    for (const input of inputs) items.push({ id: input.view.goal.id, title: scrub(input.view.goal.sentence) || 'Untitled',
-      project: folderName(input.view.goal.root), kind: 'team', updatedAt: input.view.goal.updatedAt,
-      state: stateOf(workTeamStage(input).stage) })
+    for (const input of inputs) {
+      const state = stateOf(workTeamStage(input).stage)
+      // Why it waits, as the phone's Team row says it: a seat asking first, else a card waiting on the person.
+      const detail = state === 'needs-you' ? scrub(this.#ports.teamWaiting?.(input.view.goal.id) ?? cardAsk(input.view) ?? '', 160) : ''
+      items.push({ id: input.view.goal.id, title: scrub(input.view.goal.sentence) || 'Untitled',
+        project: folderName(input.view.goal.root), kind: 'team', updatedAt: teamChangedAt(input.view), state, ...(detail ? { detail } : {}) })
+    }
     const empty = () => ({ chats: { running: 0, needsYou: 0, idle: 0 }, teams: { running: 0, needsYou: 0, idle: 0 } })
     const totals = empty(), projects = new Map<string | null, ReturnType<typeof empty>>()
     // Mutate only local counters: returned fields are readonly to consumers.
@@ -574,7 +597,7 @@ export class PhoneWorkspace {
     // The seat asking is named as its row names it ("Fixer 1" when the Team seated two fixers).
     const nameOf = (runtime: string, sessionId: string): string | undefined =>
       members.find(member => member.session.runtime === runtime && member.session.id === sessionId)?.name
-    const waiting = row.status === 'needs-you' ? scrub(this.#ports.teamWaiting?.(input.view.goal.id, nameOf) ?? '', 160) : ''
+    const waiting = row.status === 'needs-you' ? scrub(this.#ports.teamWaiting?.(input.view.goal.id, nameOf) ?? cardAsk(input.view) ?? '', 160) : ''
     return {
       stage, stageReason, id: row.id, kind: 'team', title: row.title, ...(row.project ? { project: row.project } : {}), phase, line,
       ...(owned && lead ? { by: lead.name } : {}),
