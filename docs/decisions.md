@@ -8068,3 +8068,38 @@ still reads as a grant, never as **Run this command?**.
 Rejected: a `Command` fact (#2278's design, from before `asks` existed), which
 would have meant a second way of telling a command apart, and patches to the
 Lead and the phone to tell such a fact from the others.
+
+## Agents finish after Quit in the same process, not a separate host daemon — 2026-12-05
+
+The goal was that Quit during a running Codex or Claude Code turn no longer
+stops it, and that reopening shows the finished work. The first design was a
+launchd agent running the host as its own process, with the app attaching to
+it over the loopback socket. It was set aside for this step for three reasons.
+The host's credential cipher is Electron's `safeStorage`, which only the app
+process can use, so a plain Node daemon would either store credentials
+unprotected or need its own Keychain access. A second process of the same app
+bundle is one macOS LaunchServices may activate instead of launching the
+window. And the shell reaches into the host directly for the browser pane,
+notifications and computer-use indicator, which would all need a wire first.
+
+So the switch keeps the one process: Quit with work under way closes the
+app's windows, hides the Dock icon and quits once `Host.workInProgress()`
+reaches zero, checked every two seconds. A computer-use indicator is not one of
+those windows: closing it takes control away and would stop the very agent the
+quit lets finish, so it stays until its lease ends. Reopening cancels that. Every forced path
+(Quit Now, an update install, shutdown or logout, SIGTERM or SIGINT) still
+disposes the host as before. The cost is the app's memory while it finishes,
+and that nothing survives a crash or restart. A standalone host process stays
+the plan for a remote Linux host, and resuming or recording interrupted work
+belongs with hot upgrade and tombstones. Rejected for now: keeping the Mac
+awake while agents finish (that should be its own visible choice), and
+counting a turn that waits on an approval as finished (the person answers it
+by opening the app again, or ends it with Quit Now).
+
+It sits beside "A turn the quit cut is recorded as cut, and Quit asks first",
+which landed after this was written: that entry's question is for a quit that
+stops running work, so a quit this switch will finish in the menu bar skips it
+(`finishesInBackground` in `quit-confirm.mjs` reads the same `quitPlan`), Quit
+Now and a shutdown or logout skip it as forced quits, and reopening the window
+re-arms it. With the switch off, the question and the recorded cut work as that
+entry says.

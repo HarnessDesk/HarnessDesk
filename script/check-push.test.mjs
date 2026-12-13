@@ -45,6 +45,7 @@ const fixture = async run => {
     put('docs/guide.md', 'Guide\n')
     put('script/check-secrets.mjs', '')
     put('script/check-doc-paths.mjs', '')
+    put('script/check-claims.mjs', '')
     git('add', '.')
     git('commit', '-qm', 'Fixture base')
     git('update-ref', 'refs/remotes/origin/main', 'HEAD')

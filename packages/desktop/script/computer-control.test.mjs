@@ -227,3 +227,15 @@ test('the indicator names its windows by their system numbers, and only the ones
   await r.control.show(null)
   assert.deepEqual(r.control.windowNumbers(), [])
 })
+
+test('the indicator claims its own windows, only while they are its own', async () => {
+  const r = rig()
+  assert.equal(r.control.owns({}), false)
+  await r.control.show(agent)
+  const [indicator] = r.windows
+  assert.equal(r.control.owns(indicator), true)
+  assert.equal(r.control.owns({}), false, 'an app window is not the indicator’s')
+  r.control.show(null)
+  assert.equal(r.control.owns(indicator), false, 'a released indicator is no longer claimed')
+  assert.equal(r.stopped(), 0)
+})

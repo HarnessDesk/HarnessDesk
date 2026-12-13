@@ -111,6 +111,7 @@ import {
   type SeatCeiling,
   flowStepOf,
   isBusy,
+  isStoppable,
   isNoticeTurn,
   isSessionBusy,
   isSessionGone,
@@ -937,6 +938,19 @@ export class Host {
     if (this.#browserProfileChecks.size >= 512) this.#browserProfileChecks.delete(this.#browserProfileChecks.keys().next().value!)
     this.#browserProfileChecks.set(key, { cwd: session.cwd, revision, until: now + 1000, profile })
     return profile
+  }
+
+  /**
+   * How many conversations and Lead runs still have work under way: a turn,
+   * a queued message, a background task, or a run that is not finished. The
+   * shell asks when the person quits with "Keep agents running" on, and quits
+   * for real once this reaches zero. A turn waiting on an approval counts.
+   */
+  workInProgress(): number {
+    // `isStoppable`, not `isBusy`: a conversation whose own turn ended while its sub-agents work is still working.
+    const conversations = this.registry.all().filter(record => record.running.size > 0 || isStoppable(record.session) ||
+      record.queue.messages.length > 0 || record.tasks.some(task => task.state === 'running')).length
+    return conversations + this.#flows.underway()
   }
 
   readonly registry = new SessionRegistry()

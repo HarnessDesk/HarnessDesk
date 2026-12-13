@@ -36,7 +36,7 @@ export const GATES = [
   gate('check-secrets', [/./], 'every publishable changed file'),
   gate('check-reachable', [/^packages\/(?:protocol|ui|desktop|client|cli)\//], 'wire declarations and their callers'),
   gate('check-data-boundaries', [packages, /^package\.json$/, /^pnpm-lock\.yaml$/], 'manifests, the lockfile and shipping source'),
-  gate('check-claims', [packages, /^script\/recorded-claims\.json$/], 'recorded claims and the tests they name'),
+  gate('check-claims', [packages, /^script\/(?:recorded|transport)-claims\.json$/, /^(?:docs\/.+|README|VISION|SECURITY)\.md$/], 'recorded claims, phone transports, the docs that describe them and the tests they name'),
   gate('check-doc-paths', [/./], 'documents and the paths they name'),
   gate('check-notices', [/^THIRD_PARTY_NOTICES\.md$/, /^licenses\//, /^packages\/[^/]+\/package\.json$/, /^package\.json$/, /^pnpm-lock\.yaml$/], 'licences and dependency manifests'),
   gate('check-design-tokens', [/^packages\/ui\/src\/(?:design\/|styles\/)/, /^packages\/desktop\/electron\/assets\/about-foundation\.css$/, /^script\/design-tokens\.mjs$/], 'token sources and snapshots'),

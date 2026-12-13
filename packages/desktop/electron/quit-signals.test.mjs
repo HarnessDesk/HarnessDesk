@@ -26,6 +26,20 @@ test('a signal does not overtake disposal already started by a menu quit', () =>
   assert.equal(quits, 0)
 })
 
+test('a quit that left the agents finishing in the background is re-armed, so a later signal still quits', () => {
+  const app = new EventEmitter()
+  const signals = new EventEmitter()
+  let quits = 0, signalled = 0
+  app.quit = () => { quits += 1 }
+  const quitSignals = attachQuitSignals(app, signals, { onSignal: () => { signalled += 1 } })
+  app.emit('before-quit')
+  signals.emit('SIGTERM')
+  assert.equal(signalled, 0, 'while that quit is under way a signal waits for it')
+  quitSignals.rearm()
+  signals.emit('SIGTERM')
+  assert.deepEqual([signalled, quits], [1, 1])
+})
+
 test('signal-driven quit can reap a detached runtime and exit naturally', { skip: process.platform === 'win32', timeout: 10_000 }, async t => {
   const { spawn } = await import('node:child_process')
   const { once } = await import('node:events')

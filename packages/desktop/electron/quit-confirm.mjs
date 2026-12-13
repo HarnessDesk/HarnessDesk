@@ -36,19 +36,33 @@ export const quitChosen = (response) => response === 0
  * the person is deciding on from one that is going ahead — without guessing
  * from `defaultPrevented`, which disposal sets on every normal quit.
  */
-export const attachQuitConfirmation = (app, { working, env = {}, ask, installing = () => false }) => {
+export const attachQuitConfirmation = (app, { working, env = {}, ask, installing = () => false, finishesInBackground = async () => false }) => {
   let answered = false, fromSignal = false, asking = false
   app.on('before-quit', (event) => {
     if (!shouldConfirmQuit({ working: working(), answered, fromSignal, installing: installing(), env })) return
     event.preventDefault()
     if (asking) return
     asking = true
-    void ask(quitPrompt(working())).then((response) => {
-      asking = false
-      if (!quitChosen(response)) return
+    const quit = () => {
       answered = true
       app.quit()
-    }, () => { asking = false })
+    }
+    // A quit that leaves the agents finishing in the menu bar stops nothing,
+    // so it goes ahead unasked; one whose plan cannot be read asks.
+    void Promise.resolve().then(finishesInBackground).catch(() => false).then(async (background) => {
+      if (background) {
+        asking = false
+        return quit()
+      }
+      // A signal (or a skip) that came while the plan was read already decided this quit.
+      if (fromSignal || answered) {
+        asking = false
+        return
+      }
+      const response = await ask(quitPrompt(working()))
+      asking = false
+      if (quitChosen(response)) quit()
+    }).catch(() => { asking = false })
   })
   return {
     /** The question is open: this quit is held, not under way. */
@@ -57,5 +71,7 @@ export const attachQuitConfirmation = (app, { working, env = {}, ask, installing
     signalled: () => { fromSignal = true },
     /** The quit is not the person's to decide (the last window closed where that quits). */
     skip: () => { answered = true },
+    /** The app is open again after a quit that let the agents finish: the next quit asks again. */
+    reset: () => { answered = false },
   }
 }
