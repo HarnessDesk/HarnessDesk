@@ -1746,6 +1746,12 @@ compares the committed table with the one at the branch's merge base and
 refuses a new or risen signature: a re-record is for a fall, and a part that
 renders a new misalignment is fixed in the part.
 
+The frames and boards it walks (and the glyph-centring and coverage sweeps
+with it) come from `e2e/ui-system/preview-page-items.json`, so a new default
+preview Frame or explorer board is measured only once it is listed there. Its
+own test names what is drawn but not listed; `pnpm design:page-items`
+re-records the list from the rendered pages. Commit it with the frame.
+
 ### What the audit refuses
 
 `pnpm design:audit --strict` holds every category at zero, except three

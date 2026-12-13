@@ -458,7 +458,7 @@ cataloguePageCases('the rendered frames and boards hold the alignment census cei
     const frames = await page.locator('#root > div > section').evaluateAll(nodes => nodes.filter(section => section.querySelector(':scope > h2') && section.querySelector(':scope > div')).map(section => ({ selector: `[data-frame-id="${section.getAttribute('data-frame-id')}"] > div`, id: section.getAttribute('data-frame-id'), title: section.querySelector(':scope > h2')?.textContent?.trim() || `Frame ${section.getAttribute('data-frame-id')}` })))
     expect(frames.length, 'preview.html exposes its default frames without opening dials').toBeGreaterThan(10)
     for (const frame of frames) expect(frame.id, 'each preview Frame has a stable data-frame-id').toMatch(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
-    expect(frames).toEqual(PAGE_ITEMS.frames)
+    expect(frames, 'preview.html draws other frames than preview-page-items.json lists; see the "preview-page-items.json lists" test').toEqual(PAGE_ITEMS.frames)
     const observed = await measure(page, frame.selector, 'preview.html', frame.id, frame.title)
     for (const [signature, title] of Object.entries(observed.diagnostics)) diagnostics.set(signature, title)
     for (const check of CHECKS) all[check].push(...observed.findings[check])
@@ -583,6 +583,46 @@ test('a page toolbar follows the pane gutter while its cards and centred facts k
   expect((await read()).findings['header-off-body']).toEqual([])
   await page.locator('header').evaluate(element => { element.style.paddingLeft = '36px' })
   expect((await read()).findings['header-off-body']).toHaveLength(1)
+})
+
+/**
+ * The census, glyph-centring and coverage sweeps make one test per frame and
+ * board listed in preview-page-items.json, so a frame drawn on preview.html
+ * but missing there is never measured, and every per-frame test fails with a
+ * bare list diff. This names what changed and how to re-record the list.
+ */
+const PAGE_ITEMS_FILE = fileURLToPath(new URL('./preview-page-items.json', import.meta.url))
+const ITEMS_HINT = 'run `pnpm design:page-items`, review the diff of e2e/ui-system/preview-page-items.json, and commit it with the change that added or removed the frame or board'
+test('preview-page-items.json lists the frames and boards the preview draws', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/preview.html')
+  await settle(page)
+  const frames = await page.locator('#root > div > section').evaluateAll(nodes => nodes.filter(section => section.querySelector(':scope > h2') && section.querySelector(':scope > div')).map(section => ({ selector: `[data-frame-id="${section.getAttribute('data-frame-id')}"] > div`, id: section.getAttribute('data-frame-id'), title: section.querySelector(':scope > h2')?.textContent?.trim() || `Frame ${section.getAttribute('data-frame-id')}` })))
+  await page.goto('/design.html')
+  await settle(page)
+  const boards = (await page.getByRole('navigation').filter({ has: page.getByText('Design system', { exact: true }) }).locator(':scope > button').allTextContents()).map(text => text.replace(/\s+/g, ' ').trim())
+  await page.goto('/preview.html?notice-placement')
+  await settle(page)
+  const placement = await page.locator('[data-frame-id^="coverage-notice-"]').evaluateAll(nodes => nodes.map(node => node.getAttribute('data-frame-id')))
+  const observed = { frames, boards, placement }
+  if (process.env.UPDATE_PAGE_ITEMS === '1') {
+    // Same escaping as the committed file, so a re-record diffs only what changed.
+    const text = JSON.stringify(observed, null, 2).replace(/[\u007f-\uffff]/g, char => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`)
+    writeFileSync(PAGE_ITEMS_FILE, `${text}\n`)
+    return
+  }
+  const differ = (name: string, drawn: string[], listed: string[]) => {
+    const added = drawn.filter(item => !listed.includes(item)), removed = listed.filter(item => !drawn.includes(item))
+    if (added.length || removed.length) return `${name}: drawn but not listed [${added.join(', ')}]; listed but not drawn [${removed.join(', ')}]`
+    return drawn.join('\n') === listed.join('\n') ? '' : `${name}: the same items in another order`
+  }
+  const problems = [
+    differ('frames', frames.map(frame => String(frame.id)), PAGE_ITEMS.frames.map(frame => frame.id)),
+    differ('boards', boards, PAGE_ITEMS.boards),
+    differ('placement', placement.map(String), PAGE_ITEMS.placement),
+  ].filter(Boolean)
+  expect(problems, `preview-page-items.json is out of date; ${ITEMS_HINT}`).toEqual([])
+  expect(observed, `preview-page-items.json has a stale selector or title; ${ITEMS_HINT}`).toEqual(PAGE_ITEMS)
 })
 
 for (const frameId of PAGE_ITEMS.placement) test(`placement frames are measured without exemptions: ${frameId}`, async ({ page }, testInfo) => {
