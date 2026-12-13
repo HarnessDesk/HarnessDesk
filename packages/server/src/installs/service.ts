@@ -1,7 +1,7 @@
 import { extendedArgs } from './args.js'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, isAbsolute, join, sep, win32 } from 'node:path'
+import { basename, isAbsolute, join, posix, sep, win32 } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 
 import type {
@@ -264,6 +264,13 @@ export class InstallService {
     // download was deferred still launches with its original home override.
     const launchBaseEnv = this.#registrations.get(config.id)?.launchBaseEnv
     const unified = known?.cli.unifiedAlias && isUnifiedGrokVersion(chosen?.version)
+    const rowEnv: AcpAgentConfig['env'] = {
+      ...(managed ? launchBaseEnv : config.env), ...managed?.env,
+      ...(chosen && known && !known.acp.bridge ? known.acp.env : undefined),
+    }
+    // The home the variable moves it to: the variable's own folder, or the agent's folder inside it.
+    const movedBase = known?.home.env ? rowEnv?.[known.home.env] || undefined : undefined
+    const movedTo = movedBase && known?.home.envSubpath ? posix.join(movedBase, known.home.envSubpath) : movedBase
     const info: InstallInfo = {
       copies,
       chosen,
@@ -274,16 +281,14 @@ export class InstallService {
       registryUpdate: advisory && provenance?.version && isNewer(advisory.version, provenance.version) ? advisory : null,
       ...(known ? {
         home: {
-          ...(unified ? { path: '~/.grok', env: 'GROK_HOME' } : {
+          ...(unified ? { path: '~/.grok', env: 'GROK_HOME', ...(rowEnv?.['GROK_HOME'] ? { movedTo: rowEnv['GROK_HOME'] } : {}) } : {
             path: known.home.path,
             ...(known.home.env ? { env: known.home.env } : {}),
+            ...(movedTo ? { movedTo } : {}),
             ...(known.home.note ? { note: known.home.note } : {}),
           }),
         },
-        signIn: unified ? { note: unifiedGrokSignIn } : signInFor(known, {
-          ...(managed ? launchBaseEnv : config.env), ...managed?.env,
-          ...(chosen && !known.acp.bridge ? known.acp.env : undefined),
-        }),
+        signIn: unified ? { note: unifiedGrokSignIn } : signInFor(known, rowEnv),
         installCommand: known.publish.installCommand,
       } : {}),
       checkedAt: (this.options.now ?? Date.now)(),

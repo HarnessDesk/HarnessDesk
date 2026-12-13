@@ -2,7 +2,7 @@ import { open, readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setImmediate } from 'node:timers/promises'
 
-import { openingOfContent, type RuntimeId, type SessionId, type SessionSummary, type UserContent } from '@harnessdesk/protocol'
+import { namingOpeningOf, type RuntimeId, type SessionId, type SessionSummary, type UserContent } from '@harnessdesk/protocol'
 
 const WINDOW = 64 * 1_024
 const BATCH = 32
@@ -193,7 +193,7 @@ const firstPreview = async (handle: Awaited<ReturnType<typeof open>>): Promise<s
         if (char === '}' && depth === 5 && collecting) {
           const value = JSON.parse(item) as { type?: unknown; content?: unknown }
           if (value.type === 'userMessage' && Array.isArray(value.content)) {
-            const opening = openingOfContent(value.content as UserContent[]).slice(0, 120)
+            const opening = namingOpeningOf(value.content as UserContent[]).slice(0, 120)
             if (opening) return opening
           }
           item = ''; collecting = false

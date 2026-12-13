@@ -14,7 +14,7 @@ import type {
   AgentItem,
   TurnInsightContext,
 } from '@harnessdesk/protocol'
-import { PendingTranscript, canonicalTranscriptBody, isNoticeTurn, openingOfContent, preserveDeskContext, preserveNoticeItems, reduceSession, typedUserText } from '@harnessdesk/protocol'
+import { PendingTranscript, canonicalTranscriptBody, isNoticeTurn, namingOpeningOf, preserveDeskContext, preserveNoticeItems, reduceSession, typedUserText } from '@harnessdesk/protocol'
 
 import { decodeBody, durableStateIdentity, InvalidTranscriptBodyError, NewerTranscriptFormatError, readTranscriptFacts, TranscriptDatabase, TOOL_INDEX_CAP } from './transcript-database.js'
 import { DailySessionSnapshots } from './session-snapshots.js'
@@ -1524,7 +1524,7 @@ const firstOpening = (turns: readonly Turn[]): string => {
   for (const turn of turns) {
     for (const item of turn.items) {
       if (item.type !== 'userMessage' || !Array.isArray(item.content)) continue
-      const opening = openingOfContent(item.content)
+      const opening = namingOpeningOf(item.content)
       if (opening) return opening
     }
   }

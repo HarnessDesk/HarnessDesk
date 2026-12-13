@@ -349,7 +349,7 @@ it('offers an agent installed on this Mac in the draft picker, and one Add start
 
   await act(async () => { offer!.dispatchEvent(new MouseEvent('click', { bubbles: true })); await new Promise(resolve => setTimeout(resolve, 0)) })
   expect(store.addAgent).toHaveBeenCalledWith({ template: 'other' })
-  expect(store.selectRuntime).toHaveBeenCalledWith('other')
+  expect(store.selectRuntime).toHaveBeenCalledWith('other', { thisChat: true })
   // The menu stayed open, and the offer became a runtime to start with.
   const rows = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].map(row => row.querySelector('[data-menu-label]')?.textContent)
   expect(rows).toEqual(['Current', 'Other'])

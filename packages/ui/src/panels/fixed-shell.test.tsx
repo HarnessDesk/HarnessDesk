@@ -855,7 +855,8 @@ it('Repository history opens the Changes pane and keeps its retained resource', 
   const snapshot = store.getSnapshot(), subject = store.workSubject()!
   expect(snapshot.workbench.frameTools[subject]).toMatchObject({ tool: 'changes', mode: 'git', open: true })
   expect(button('Changes')?.getAttribute('aria-pressed')).toBe('true')
-  expect(container.querySelector('[data-work-pane-header]')?.textContent).toContain('Changes')
+  // The tool is Changes; its tab names the view showing, the history (#2450).
+  expect(container.querySelector('[data-work-pane-header]')?.textContent).toContain('History')
   const resource = dockViews(snapshot.workbench.right).find(one => one.view.kind === 'git')!
   const layer = container.querySelector<HTMLElement>(`[data-tool-mount="${resource.id}"]`)!
   expect(layer.closest('[hidden], [data-hidden], [inert]')).toBeNull()

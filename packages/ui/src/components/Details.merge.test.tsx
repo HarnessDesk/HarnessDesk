@@ -34,7 +34,7 @@ const open = async (files: readonly GitFileStatus[], concluding: GitConclusion |
     if (method === 'git/status') return { root: pinned ?? '/fixture', branch: 'main', ahead: 0, behind: 0, files, concluding }
     if (method === 'git/concludingMessage') return { message: concluding ? "Merge branch 'feature' into main" : null }
     if (method === 'workspace/readFile') return { kind: 'text', content, hash: 'h0', truncated: false }
-    if (method === 'git/stage') return null
+    if (method === 'git/stage' || method === 'git/unstage') return null
     return { diff: '' }
   })
   const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, focusPane: vi.fn(), notice: vi.fn(), openFile: vi.fn(), transport: { request } } as unknown as AppStore
@@ -110,10 +110,27 @@ describe('Changes during a merge', () => {
     expect(view.store.openFile).toHaveBeenCalledWith('/fixture/README.md')
   })
 
-  it('keeps staged files out of the working-tree view with no merge underway', async () => {
+  it('lists staged-only files as Staged, not as staged for a merge, with no merge underway (#2384)', async () => {
     const view = await open([{ path: 'src/a.ts', status: 'modified', staged: false }, ...MERGED], null)
     expect(view.host.textContent).not.toContain('Staged for the merge')
-    expect(view.host.textContent).not.toContain('one.js')
+    expect(view.host.textContent).toContain('Staged · 3')
+    expect(view.host.textContent).toContain('one.js')
+  })
+
+  it('never says nothing is uncommitted while a change is staged, and lets it be unstaged (#2384)', async () => {
+    const view = await open([{ path: 'scratch.txt', status: 'deleted', staged: true }], null)
+    expect(view.host.textContent).not.toContain('No uncommitted changes.')
+    expect(view.host.textContent).toContain('Nothing unstaged.')
+    expect(view.host.textContent).toContain('Staged · 1')
+    await view.select('scratch.txt')
+    const buttons = [...view.host.querySelectorAll<HTMLButtonElement>('button')]
+    // A deleted file has nothing to open.
+    expect(buttons.some((item) => item.textContent === 'Open')).toBe(false)
+    const unstage = buttons.find((item) => item.textContent === 'Unstage')!
+    await act(async () => unstage.click())
+    expect(view.calls('git/unstage')).toEqual([{ root: '/fixture', paths: ['scratch.txt'] }])
+    // The row's diff is the staged one, which is the only one it has.
+    expect(view.calls('git/diff').filter((call) => (call as { path?: string }).path === 'scratch.txt')).toContainEqual({ root: '/fixture', path: 'scratch.txt', staged: true })
   })
 
   it('opens a conflicted file as its conflicts, named by branch', async () => {

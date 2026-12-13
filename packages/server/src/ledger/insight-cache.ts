@@ -13,6 +13,19 @@ interface Entry {
   readonly limited: boolean
 }
 
+/**
+ * The most samples the host-lifetime memory fallback keeps resident across
+ * every source (#1573). A source that does not fit the persistent cache used
+ * to stay in memory for the host's life, bounded only by a count of files: on
+ * a measured desk of twelve 40,000-sample sources that was 320 MiB of heap
+ * held after the read had ended. Past this many, the sources asked for least
+ * recently are dropped and read again when next asked for, inside the same
+ * per-request byte budget; the source read most recently is always kept, so
+ * a single large source still answers the request that read it. About
+ * 700 bytes a sample, so roughly 70 MiB.
+ */
+export const MEMORY_SAMPLE_LIMIT = 100_000
+
 export interface InsightReference { readonly target: ScanTarget; readonly generation?: string; readonly samples?: readonly UsageSample[] }
 /** Disposable source index; a legacy in-memory cache is used when its lease is unavailable. */
 export class InsightCache {
@@ -20,16 +33,31 @@ export class InsightCache {
   readonly #persistent: PersistentInsight
   #leased = false
   readonly #fileLimit: number
+  readonly #sampleLimit: number
+  #resident = 0
   readonly #stateDir: string
-  constructor(stateDir: string, limit?: number, fileLimit = 10_000) { this.#stateDir = stateDir; this.#persistent = new PersistentInsight(stateDir, limit); this.#fileLimit = fileLimit }
+  constructor(stateDir: string, limit?: number, fileLimit = 10_000, sampleLimit = MEMORY_SAMPLE_LIMIT) {
+    this.#stateDir = stateDir; this.#persistent = new PersistentInsight(stateDir, limit); this.#fileLimit = fileLimit; this.#sampleLimit = sampleLimit
+  }
+  /** Samples the memory fallback holds now, across every source. */
+  get residentSamples(): number { return this.#resident }
   snapshot(refs: readonly InsightReference[]): InsightSnapshot | null {
     if (!this.#leased || refs.length === 0 || refs.some((ref) => !ref.generation)) return null
     return new InsightSnapshot(join(this.#stateDir, 'insight-cache-v2.sqlite'), refs.map((ref) => ({ target: ref.target, generation: ref.generation! })))
   }
   #remember(key: string, entry: Entry): void {
-    this.#files.delete(key)
+    this.#forget(key)
     this.#files.set(key, entry)
-    while (this.#files.size > this.#fileLimit) this.#files.delete(this.#files.keys().next().value!)
+    this.#resident += entry.samples.length
+    while (this.#files.size > 1 && (this.#files.size > this.#fileLimit || this.#resident > this.#sampleLimit)) {
+      this.#forget(this.#files.keys().next().value!)
+    }
+  }
+  #forget(key: string): void {
+    const entry = this.#files.get(key)
+    if (!entry) return
+    this.#resident -= entry.samples.length
+    this.#files.delete(key)
   }
   async withLease<T>(run: () => Promise<T>): Promise<T> {
     this.#leased = this.#persistent.acquire()
@@ -80,7 +108,11 @@ export class InsightCache {
     const sameFile = prior?.target.identity === target.identity
     const unchanged = sameFile && prior?.target.size === target.size && prior.target.mtime === target.mtime && prior.target.changedAt === target.changedAt
     const priorSamples = fromMemory ? fromMemory.samples.filter((sample) => selected(sample.project)) : prior?.samples ?? []
-    if (unchanged && !prior.limited) return { samples: priorSamples, bytesRead: 0, limited: false, ...(priorRef ? { priorRef } : {}) }
+    if (unchanged && !prior.limited) {
+      // A hit keeps its place in the memory fallback: eviction drops the source asked for least recently.
+      if (fromMemory) { this.#files.delete(key); this.#files.set(key, fromMemory) }
+      return { samples: priorSamples, bytesRead: 0, limited: false, ...(priorRef ? { priorRef } : {}) }
+    }
     const resume = prior && sameFile && !wholeFile(target.kind) && (unchanged || target.size > prior.target.size) ? prior : undefined
     if (byteLimit <= 0) return { samples: resume ? priorSamples : [], bytesRead: 0, limited: true, ...(resume && priorRef ? { priorRef } : {}), ...(!resume ? { noData: true } : {}) }
     const samples: UsageSample[] = []
@@ -104,12 +136,12 @@ export class InsightCache {
         const merged = [...(resume?.samples ?? []), ...samples]
         const entry = { target, offset: result.offset, tail: result.tail, samples: merged, limited }
         this.#remember(key, entry)
-        if (this.#leased && this.#persistent.put(entry)) this.#files.delete(key)
+        if (this.#leased && this.#persistent.put(entry)) this.#forget(key)
       }
       return { samples: selectedSamples, bytesRead: result.bytesRead, limited }
     } catch (error) {
       if (error instanceof InsightBudgetExceededError) return { samples: [], bytesRead: byteLimit, limited: true, noData: true }
-      this.#files.delete(key)
+      this.#forget(key)
       throw error
     }
   }

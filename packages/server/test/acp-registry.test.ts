@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { promisify } from 'node:util'
 
-import { AcpRegistry, parseRegistryDocument, registryPlatform } from '../src/acp-registry.js'
+import { AcpRegistry, parseRegistryDocument, registryPlatform, storedAgentPaths } from '../src/acp-registry.js'
 
 /**
  * The public ACP registry, read and acted on. What these tests hold to: the
@@ -600,6 +600,45 @@ test('uninstall deletes only the named agent’s downloads', async (t) => {
   registry.uninstall('.')
   assert.deepEqual(await readdir(join(dir, 'acp-agents')), ['other'])
   assert.ok((await readdir(dir)).includes('acp-agents'), 'the install root itself is untouched')
+})
+
+test('superseded versions go; named, pinned and unnamed agents stay (#2401)', async (t) => {
+  const dir = await tempDir()
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const root = join(dir, 'acp-agents')
+  const version = async (id: string, v: string) => {
+    await mkdir(join(root, id, v, 'bin'), { recursive: true })
+    await writeFile(join(root, id, v, 'bin', 'agent'), 'x')
+  }
+  // `fast`: 1.0.0 and 1.1.0 superseded, 1.2.0 the row's command, 0.9.0 pinned by a second account.
+  for (const v of ['0.9.0', '1.0.0', '1.1.0', '1.2.0']) await version('fast', v)
+  // `managed`: the row runs through its registry fallback, which names 2.0.0.
+  for (const v of ['1.0.0', '2.0.0']) await version('managed', v)
+  // `orphan`: no row names any version, so nothing is touched.
+  for (const v of ['1.0.0', '2.0.0']) await version('orphan', v)
+  await mkdir(join(root, 'fast', '.staging-1.3.0-abc'), { recursive: true })
+  const rows = [
+    { id: 'fast', command: join(root, 'fast', '1.2.0', 'bin', 'agent'), cwd: join(root, 'fast', '1.2.0', 'bin'), registry: { id: 'fast', version: '1.2.0' } },
+    { id: 'fast-2', accountOf: 'fast', command: join(root, 'fast', '1.2.0', 'bin', 'agent'), install: { pin: join(root, 'fast', '0.9.0', 'bin', 'agent') } },
+    { id: 'managed', command: 'managed-agent', registry: { id: 'managed', version: '2.0.0' } },
+    { id: 'plain', command: '/usr/bin/plain' },
+  ]
+  const warned: string[] = []
+  const registry = new AcpRegistry({ stateDir: dir, fetchJson: async () => ({ agents: [] }), which: async () => null, warn: m => { warned.push(m) } })
+
+  const removed = registry.pruneSuperseded(storedAgentPaths(rows, root))
+
+  assert.deepEqual(removed.sort(), [join(root, 'fast', '1.0.0'), join(root, 'fast', '1.1.0'), join(root, 'managed', '1.0.0')].sort())
+  assert.deepEqual((await readdir(join(root, 'fast'))).sort(), ['.staging-1.3.0-abc', '0.9.0', '1.2.0'])
+  assert.deepEqual(await readdir(join(root, 'managed')), ['2.0.0'])
+  assert.deepEqual((await readdir(join(root, 'orphan'))).sort(), ['1.0.0', '2.0.0'])
+  assert.deepEqual(warned, [])
+
+  // An unreadable agents.json reads as no rows: nothing is removed.
+  assert.deepEqual(registry.pruneSuperseded(storedAgentPaths([], root)), [])
+  assert.deepEqual(await readdir(join(root, 'managed')), ['2.0.0'])
+  // A second pass has nothing left to do.
+  assert.deepEqual(registry.pruneSuperseded(storedAgentPaths(rows, root)), [])
 })
 
 test('binary install refuses command symlinks that resolve outside the install directory (#447)', async (t) => {

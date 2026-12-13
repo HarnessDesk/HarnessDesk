@@ -86,6 +86,7 @@ import {
   wrapContext,
   recordDeskInput,
   openingOfContent,
+  namingOpeningOf,
 } from '@harnessdesk/protocol'
 import {
   AcpConnection,
@@ -6032,7 +6033,7 @@ class AcpSession implements AgentSession {
     const model = declaredModel ? modelIn(this.#configOptions) : this.#models?.currentModelId
     return {
       cwd: this.#cwd,
-      model: model ?? this.#host.agentName,
+      model: model ?? '',
       ...(this.#workspaceRoots?.length ? { workspaceRoots: [...this.#workspaceRoots] } : {}),
     }
   }
@@ -6668,7 +6669,7 @@ class AcpSession implements AgentSession {
       .map((item) =>
         item.type === 'userMessage'
           ? // Named from the whole message, before the cut: a block cut short has no label to read (#186).
-            (openingOfContent(item.content) || openingOf((item.context ?? []).map(block => wrapContext(block.label, block.text)).join('\n'))).slice(0, 120)
+            (namingOpeningOf(item.content) || (openingOfContent(item.content) ? '' : openingOf((item.context ?? []).map(block => wrapContext(block.label, block.text)).join('\n')))).slice(0, 120)
           : '',
       )
       .find((line) => line !== '')

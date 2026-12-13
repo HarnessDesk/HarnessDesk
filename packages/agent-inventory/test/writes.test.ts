@@ -1715,3 +1715,56 @@ test('manifest drops invalid install dates and retains positive finite dates', a
     }
   } finally { await rm(libraryDir, { recursive: true, force: true }) }
 })
+
+test('mcp: OpenCode is an import target, written under mcp.servers in its own spelling (#2415)', async () => {
+  await withHome(async (home, libraryDir) => {
+    await writeFile(
+      join(home, '.claude.json'),
+      JSON.stringify({ mcpServers: { browser: { command: 'npx', args: ['-y', '@browser/mcp'], env: { DEBUG: '1' } } } }, null, 2),
+    )
+    const config = join(home, '.config/opencode/opencode.json')
+    await mkdir(join(home, '.config/opencode'), { recursive: true })
+    // A 1.x server and another setting, both left alone.
+    await writeFile(config, JSON.stringify({ theme: 'dark', mcp: { legacy: { type: 'local', command: ['old'], enabled: true } } }, null, 2))
+    const plan = await planLibrary([agent('claudecode'), agent('opencode')], [
+      { kind: 'installMcp', name: 'browser', sourcePath: join(home, '.claude.json'), targetRuntime: runtimeId('opencode') },
+    ], { libraryDir, home })
+    assert.equal(plan.ops[0]?.targetPath, config)
+    assert.notEqual(plan.ops[0]?.action, 'refuse', plan.ops[0]?.reason ?? '')
+    const results = await applyLibrary(plan.ops, { libraryDir, home })
+    assert.equal(results[0]?.outcome, 'done')
+    const written = JSON.parse(await readFile(config, 'utf8')) as Record<string, unknown>
+    assert.deepEqual(written, {
+      theme: 'dark',
+      mcp: {
+        legacy: { type: 'local', command: ['old'], enabled: true },
+        servers: { browser: { type: 'local', command: ['npx', '-y', '@browser/mcp'], environment: { DEBUG: '1' } } },
+      },
+    })
+  })
+})
+
+test('mcp: an import into OpenCode is refused while its opencode.jsonc is there (#2415)', async () => {
+  await withHome(async (home, libraryDir) => {
+    await writeFile(join(home, '.claude.json'), JSON.stringify({ mcpServers: { docs: { type: 'http', url: 'https://x.test/mcp' } } }))
+    await mkdir(join(home, '.config/opencode'), { recursive: true })
+    await writeFile(join(home, '.config/opencode/opencode.jsonc'), '{\n  // mine\n  "theme": "dark",\n}\n')
+    const plan = await planLibrary([agent('claudecode'), agent('opencode')], [
+      { kind: 'installMcp', name: 'docs', sourcePath: join(home, '.claude.json'), targetRuntime: runtimeId('opencode') },
+    ], { libraryDir, home })
+    assert.equal(plan.ops[0]?.action, 'refuse')
+    assert.match(plan.ops[0]?.reason ?? '', /opencode\.jsonc/)
+    assert.equal(existsSync(join(home, '.config/opencode/opencode.json')), false, 'nothing was written')
+  })
+})
+
+test('mcp: an SSE server cannot be spelled for OpenCode (#2415)', async () => {
+  await withHome(async (home, libraryDir) => {
+    await writeFile(join(home, '.claude.json'), JSON.stringify({ mcpServers: { events: { type: 'sse', url: 'https://x.test/sse' } } }))
+    const plan = await planLibrary([agent('claudecode'), agent('opencode')], [
+      { kind: 'installMcp', name: 'events', sourcePath: join(home, '.claude.json'), targetRuntime: runtimeId('opencode') },
+    ], { libraryDir, home })
+    assert.equal(plan.ops[0]?.action, 'refuse')
+    assert.match(plan.ops[0]?.reason ?? '', /SSE/)
+  })
+})
