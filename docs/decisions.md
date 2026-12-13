@@ -8039,3 +8039,32 @@ Rejected: opening a temporary file in the app (which file type, and a file left 
 - **The review page folds by rows drawn, context included,** and once a file is opened its hunks draw in full (`DiffView`'s `unfolded`).
 - **The Changes tool's tab reads History when it holds the repository's history** (a `git` view).
 - **A failed edit stays in the turn's file summary.** A tool call that wrote files and then reported failure does not roll them back; only pending and declined writes are left out.
+
+## A command permission shows its line without becoming facts — 2026-12-12
+
+An ACP agent's request to run a shell line is titled **Run this command?**
+(`asks: 'command'`) and, on purpose, carries no facts: a Lead reads a
+permission with facts as something other than one whole request, and policy,
+git steering and the phone read the summary. The card still needed the line
+itself, since an agent's title is a one-line description or the command
+flattened into backticks. So the adapter adds `command`, for the dialog
+alone, beside `asks`. Nothing that decides reads it.
+
+The dialog makes control and invisible characters in the line and its folder
+visible as `\u` escapes before sanitizing, which would otherwise drop a
+terminal sequence without a trace. Line breaks and tabs stay as layout. The
+folder is OpenCode's `workdir` when the input has one, because OpenCode runs
+the command there whatever `cwd` says. A `workdir` the desk cannot place
+(under the agent's own `~`, another platform's absolute path, or one a `cwd`
+beside it contradicts) is left unsaid, not shown as the session's folder.
+Each turn also keeps what every permission request said about its call, under
+the kind the card reads (the request's own, else its tool notice's), with
+any later tool notice's input folded in so it stays the newest word, for
+a later request on the same call that leaves its input out with no tool notice
+between them; a request that names another kind starts again. A hint of
+escalation in any of them sticks to the call, so a repeat that leaves it out
+still reads as a grant, never as **Run this command?**.
+
+Rejected: a `Command` fact (#2278's design, from before `asks` existed), which
+would have meant a second way of telling a command apart, and patches to the
+Lead and the phone to tell such a fact from the others.
