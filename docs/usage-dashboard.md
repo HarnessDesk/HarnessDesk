@@ -1300,10 +1300,18 @@ now naming cache as its own share so the split still adds to the figure:
 `{n}% input · {n}% output · {n}% cache` (plain input/output when there is no
 cache at all). Its delta is neutral.
 
-The arithmetic behind Value, Turns and Tokens — the percentage change against
-the previous period, the cache-hit rate, the coverage and split captions —
-lives in
-[`lib/overview-strip.ts`](../packages/ui/src/lib/overview-strip.ts) and is
+Each cell's figure and its change against the previous period come from
+`windowMeasure` in [`lib/ledger.ts`](../packages/ui/src/lib/ledger.ts), the
+same call the chart under the strip and the Spend page's chart make for their
+headline and their "vs the N days before". The strip and the chart once
+computed these apart, with different totals and different rules for when a
+change may be shown, and the strip showed a rising trend against a previous
+month a first scan had only half read while the chart beside it showed none.
+A change shows only when both windows were measured on the same basis
+(`comparableReports`), every day on screen has a reading, the previous window
+is wholly loaded, and, for turns, every runtime in it counts turns. The rest —
+the cache-hit rate, the coverage and split captions — lives in
+[`lib/overview-strip.ts`](../packages/ui/src/lib/overview-strip.ts). Both are
 tested without a browser, the same as everything else on this page.
 
 ## Will it last
