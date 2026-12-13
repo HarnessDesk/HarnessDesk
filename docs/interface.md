@@ -3267,7 +3267,7 @@ those words, and says to restart HarnessDesk after adding an agent: the Lead rea
 the desk's agents when it starts, and its instructions do not change while it runs.
 
 Settings › Lead always opens its enable control. Once enabled, its groups are Name,
-Provider key, Allowances, Permissions, Triggers and Memory. The chosen name saves immediately and changes
+Provider key, Mention assessments, Allowances, Permissions, Triggers and Memory. The chosen name saves immediately and changes
 no authority. A stored key written under another protection, or one the keychain
 has refused on repeated tries, reads **Can't be read on this computer** on the Key
 row, with **Enter again…**, never Configured; a keychain that refused once is not
@@ -3276,6 +3276,9 @@ including refusal; removing a key asks for confirmation. Changed authority group
 have a trailing Save. Tightening applies immediately; widening creates a decision
 message and shows Waiting for your approval in the conversation with an Open
 button that lands on that decision. Consent expiry remains a settings fact.
+Mention assessments have a separate daily dollar cap, Off until the person saves
+an amount. The section shows known spend, held funds, unconfirmed amounts and
+remaining funds, and can turn the budget off without changing past receipts.
 
 The followed PR row opens its pull request and shows number, checks, review and
 a branch-ownership chip. Your branch means automatic repairs are paused. Outside
