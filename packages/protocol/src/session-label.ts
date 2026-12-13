@@ -1,4 +1,4 @@
-import { openingOf, openingOfContent, opensEnvelope } from './context-envelope.js'
+import { openingOf, openingOfContent, opensEnvelope, splitContextContent } from './context-envelope.js'
 import type { UserContent } from './items.js'
 import type { Session } from './session.js'
 
@@ -18,10 +18,15 @@ import type { Session } from './session.js'
 export const isBareCommand = (line: string | null | undefined): boolean =>
   line != null && /^\/[A-Za-z0-9][\w:.-]*$/.test(line.trim())
 
-/** `openingOfContent`, for naming: a message that is only a command names nothing, and the next one may. */
+/**
+ * `openingOfContent`, for naming: a message that is only a command names nothing, and the next one may. Judged on the
+ * whole typed message, not its first line: `/review` with instructions under it says something.
+ */
 export const namingOpeningOf = (content: readonly UserContent[]): string => {
   const opening = openingOfContent(content)
-  return isBareCommand(opening) ? '' : opening
+  if (!isBareCommand(opening)) return opening
+  const typed = splitContextContent(content).text.trim()
+  return isBareCommand(typed) ? '' : opening
 }
 
 export const sessionLabel = (
@@ -29,7 +34,7 @@ export const sessionLabel = (
   preview: string | null | undefined,
   fallback = 'Untitled session',
 ): string => {
-  const firstLine = (raw: string, opening = false): string => {
+  const firstLine = (raw: string): string => {
     const text = openingOf(raw)
     // An agent's own title may be a truncated block with no closing tag —
     // the splitter leaves it whole: all envelope, no name. What counts as an
@@ -37,13 +42,11 @@ export const sessionLabel = (
     // here: words that only start with it, `<context-free grammars`, are a
     // name (review of #207, round 1; #224).
     const candidate = opensEnvelope(text) ? '' : text
-    const line = candidate.split('\n').find((one) => one.trim() !== '')?.trim() ?? ''
-    // An opening that is only a command names nothing (#2416); a title someone chose stands as written.
-    return opening && isBareCommand(line) ? '' : line
+    return candidate.split('\n').find((line) => line.trim() !== '')?.trim() ?? ''
   }
   const titled = firstLine(title?.trim() ?? '')
   if (titled) return titled
-  return firstLine(preview?.trim() ?? '', true) || fallback
+  return firstLine(preview?.trim() ?? '') || fallback
 }
 
 /**

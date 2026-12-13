@@ -15,10 +15,11 @@ test('a bare command is told apart from words and paths', () => {
   for (const words of ['/review fix the login', '/usr/local/bin', 'fix /compact', '/', '', null, undefined]) assert.equal(isBareCommand(words), false, String(words))
 })
 
-test('a preview that is only a command names nothing; a title stands as written', () => {
-  assert.equal(sessionLabel(null, '/pence-check'), 'Untitled session')
+test('a message is bare only when the whole of it is a command', () => {
+  assert.equal(namingOpeningOf([{ type: 'text', text: '/review\nCheck the login changes' }]), '/review')
+  assert.equal(namingOpeningOf([{ type: 'text', text: '  /review  \n\n' }]), '')
+  // A preview is shown as given: the producers above decide what a conversation is called.
   assert.equal(sessionLabel('/about', null), '/about')
-  assert.equal(sessionLabel(null, '/review fix the login'), '/review fix the login')
 })
 
 test('the first ask skips a message that is only a command', () => {

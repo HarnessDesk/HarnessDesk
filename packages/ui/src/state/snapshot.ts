@@ -1242,3 +1242,7 @@ export const emptySnapshot = (): AppSnapshot => ({
 export function draftIdOf(snapshot: Pick<AppSnapshot, 'draftIds' | 'layout'>, paneId?: string): number {
   return snapshot.draftIds.get(paneId ?? snapshot.layout.focused) ?? 0
 }
+
+/** The agent new sessions run as (#2421): the person's default, or the active agent before one is known. */
+export const defaultRuntimeOf = (snapshot: Pick<AppSnapshot, 'activeRuntime' | 'defaultRuntime'>): RuntimeId | null =>
+  snapshot.defaultRuntime ?? snapshot.activeRuntime

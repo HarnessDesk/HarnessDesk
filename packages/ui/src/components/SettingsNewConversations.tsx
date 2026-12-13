@@ -3,6 +3,7 @@ import { runtimeId, type ConfigOption, type OptionValue } from '@harnessdesk/pro
 import { Banner, PageOptions, Row, Rows, RowValue, Section } from '../design'
 import { useSnapshot, useStore } from '../state/context'
 import { explainedBySignIn } from '../lib/sign-in-refusal'
+import { defaultRuntimeOf } from '../state/snapshot'
 
 const RECOMMENDED = '\u0000recommended'
 
@@ -10,7 +11,8 @@ const RECOMMENDED = '\u0000recommended'
 export default function SettingsNewConversations() {
   const store = useStore()
   const snapshot = useSnapshot()
-  const runtime = snapshot.activeRuntime
+  // The default for new sessions, not a draft's own pick (#2421).
+  const runtime = defaultRuntimeOf(snapshot)
   const [options, setOptions] = useState<readonly ConfigOption[]>([])
   const [error, setError] = useState<string | null>(null)
   useEffect(() => {
@@ -45,14 +47,14 @@ export default function SettingsNewConversations() {
       const next = value === RECOMMENDED ? store.clearNewSessionDefault(runtime, option.id)
         : store.setNewSessionDefault(runtime, option.id, option.type === 'boolean' ? value === 'true' : value as OptionValue)
       void next.then(async answer => {
-        if (store.getSnapshot().activeRuntime !== runtime) return
+        if (defaultRuntimeOf(store.getSnapshot()) !== runtime) return
         setOptions(answer)
         // A refused recommendation stays visible until an explicit pick
         // makes the complete set of start values acceptable.
         if (error) await store.newSessionDefaultsFor(runtime)
-        if (store.getSnapshot().activeRuntime === runtime) setError(null)
+        if (defaultRuntimeOf(store.getSnapshot()) === runtime) setError(null)
       }).catch(failure => {
-        if (store.getSnapshot().activeRuntime === runtime) setError(failure instanceof Error
+        if (defaultRuntimeOf(store.getSnapshot()) === runtime) setError(failure instanceof Error
           ? failure.message : 'The runtime could not read its new-conversation defaults. Try again.')
       })
     },

@@ -1,4 +1,5 @@
 import { LeadSidebarEntry } from './LeadSidebarEntry'
+import { defaultRuntimeOf } from '../state/snapshot'
 import { describeStrip, type StripMeter } from '../lib/plan-strip'
 import { SidebarUpdate } from './SidebarUpdate'
 import { LeftColumnLayout, LeftColumnModeHead, DisclosureDivider } from '../design'
@@ -417,7 +418,7 @@ export const AccountFooter = ({
   // The default, not a draft's own pick: an agent chosen in one draft's
   // composer is for that chat, and new sessions still run as this (#2421).
   const activeInfo = useRuntime()
-  const defaultId = snapshot.defaultRuntime ?? snapshot.activeRuntime
+  const defaultId = defaultRuntimeOf(snapshot)
   const runtime = snapshot.runtimes.find((entry) => entry.id === defaultId) ?? activeInfo
   const quotaWarning = useAccountQuotaWarning()
   const accountRef = useRef<HTMLDivElement>(null)

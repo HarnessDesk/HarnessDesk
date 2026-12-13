@@ -2604,7 +2604,11 @@ export class AppStore {
     const thisChat = options.thisChat === true
     const remember = options.remember !== false && !thisChat
     if (remember) this.#runtimePicked = true
-    if (!thisChat && this.#snapshot.defaultRuntime !== runtime) this.#patch({ defaultRuntime: runtime })
+    // A draft's own pick keeps the default it leaves, even one never named
+    // before: a fresh desk's first agent is the default until someone moves it.
+    if (thisChat && this.#snapshot.defaultRuntime == null && this.#snapshot.activeRuntime) this.#patch({ defaultRuntime: this.#snapshot.activeRuntime })
+    const defaultMoves = !thisChat && this.#snapshot.defaultRuntime !== runtime
+    if (defaultMoves) this.#patch({ defaultRuntime: runtime })
     // An agent that crashed says "select the runtime again to restart it",
     // and this is the selecting. The catalogue refresh is the verb that
     // restarts it — and only a crash is restartable that way: an agent that
@@ -2614,6 +2618,9 @@ export class AppStore {
     const health = this.#snapshot.healthByRuntime[runtime]
     const crashed = health?.state === 'unavailable' && health.reason === 'crashed'
     if (runtime === this.#snapshot.activeRuntime) {
+      // The draft already runs it for itself; an explicit pick of it is still
+      // the new default, and is saved like any other (#2421).
+      if (remember && defaultMoves) void this.#writePreference({ activeRuntime: runtime }, 'The runtime you picked')
       if (crashed) await this.refreshCatalog()
       return
     }
@@ -10462,7 +10469,9 @@ export class AppStore {
       if (restored && restored.id !== this.#snapshot.activeRuntime) {
         this.#patch({ activeRuntime: restored.id })
       }
+      // With nothing saved, the agent the desk started on is the default until someone picks one.
       if (restored) this.#patch({ defaultRuntime: restored.id })
+      else if (this.#snapshot.defaultRuntime == null && this.#snapshot.activeRuntime) this.#patch({ defaultRuntime: this.#snapshot.activeRuntime })
       const layouts = preferences['layouts']
       this.#layouts =
         typeof layouts === 'object' && layouts !== null && !Array.isArray(layouts)

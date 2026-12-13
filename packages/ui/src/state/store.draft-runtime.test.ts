@@ -55,3 +55,20 @@ it('an explicit pick still moves the default, and is saved', async () => {
   await new Promise(resolve => setTimeout(resolve, 0))
   expect(store.getSnapshot().activeRuntime).toBe('beta')
 })
+
+it('a fresh desk with nothing saved keeps its first agent as the default through a draft’s own pick', async () => {
+  const { store, saved } = await connected({})
+  await store.selectRuntime('beta' as never, { thisChat: true })
+  expect(store.getSnapshot().defaultRuntime).toBe('alpha')
+  store.newDraft()
+  await vi.waitFor(() => expect(store.getSnapshot().activeRuntime).toBe('alpha'))
+  expect(saved()).toEqual([])
+})
+
+it('an explicit pick of the agent a draft already runs is still saved as the default', async () => {
+  const { store, saved } = await connected({ activeRuntime: 'alpha' })
+  await store.selectRuntime('beta' as never, { thisChat: true })
+  await store.selectRuntime('beta' as never)
+  expect(store.getSnapshot().defaultRuntime).toBe('beta')
+  await vi.waitFor(() => expect(saved()).toHaveLength(1))
+})
