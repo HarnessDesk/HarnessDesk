@@ -7,6 +7,10 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **A Flow whose writer loops back to itself counts its rounds right.** A six-round self-loop read **Round 3 of 3** while rounds 4 to 6 still ran; it now counts each of its rounds.
+- **Opening a Team whose Seats all name a model no longer wakes their agents.** The start form asked each agent what model it starts with even when the Seat already named one, which could leave an untitled conversation behind on an agent that cannot delete one. It now asks only for a Seat that names no model, once per agent and folder.
+- **A seat that moves twice gets a notice for each move.** When a seat's replacement also reached a limit and moved on, the second move replaced the first notice under the first seat's name, or stayed hidden if that notice was closed. Each move now has its own notice, under the seat that moved.
+- **Review again cannot cross a merge on the same card.** With the same review step open in two windows, **Review again** in one could set the card aside while the other was merging; it now waits for that decision to finish. Whether a review came after the approval is also read from the order reviews were recorded, so a clock change can no longer mark a reviewed head unreviewed.
 - **An approval's shortcut numbers follow its buttons.** A card numbered its choices in the agent's own order and drew them in another, so a plan approval read **5 · 2 · 3 · 4 · 1** across its row. The numbers now run 1, 2, 3 from the left.
 - **A plan to approve is titled as one.** Leaving plan mode asked **Grant additional access?** over **Approve Plan**. It now asks **Approve this plan?**
 - **An approval's keys work while a side panel has the focus.** With focus last in Changes, a terminal or another side panel, the conversation's approval dialog ignored its number keys and Esc, even after a click inside it. Those keys now answer it, and a key pressed inside the dialog always does. A conversation docked beside it still keeps its own keys.

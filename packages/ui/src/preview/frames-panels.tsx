@@ -53,7 +53,7 @@ const CARRY_ON_MOVED = {
 } as unknown as CarryOnIncidentView
 const carryOnStore = previewStore({
   // The host has let the moved incident go; the window keeps the move for its notice.
-  seatMoves: new Map([[CARRY_ON_MOVED.incidentId, { seat: sessionKey(runtimeId('codex'), 'c2'), incident: CARRY_ON_MOVED }]]),
+  seatMoves: new Map([[`${CARRY_ON_MOVED.incidentId}#0`, { key: `${CARRY_ON_MOVED.incidentId}#0`, seat: sessionKey(runtimeId('codex'), 'c2'), incident: CARRY_ON_MOVED }]]),
   seatCarryOn: new Map([[sessionKey(runtimeId('codex'), 'c1'), {
     incidentId: 'preview-carry-on', runtime: runtimeId('codex'), sessionId: 'c1', owner: 'seat', state: 'asked', cause: 'limit',
     from: { name: 'Alpha', account: 'account 1' }, openedAt: Date.now() - 2 * 60_000, resetsAt: Date.now() + 70 * 60_000,

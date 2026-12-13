@@ -272,6 +272,8 @@ it('shows pinned model and effort from the automatic winner without making the r
     roster: new Map(), vars: {}, onVar: () => {}, onReadingChange: () => {}, onPolicy,
   }} /></StoreProvider>))
   expect(container.querySelector('[aria-label="Configure Writes"]')?.textContent).toContain('Gamma · Pinned model')
+  // A Seat that names its model does not ask the agent what it starts with (#2524).
+  expect(theStore.startModelFor).not.toHaveBeenCalled()
   await openConfiguration('Writes')
   expect(document.querySelector('[aria-label="Model for Writes"]')?.textContent).toBe('Pinned model')
   expect(document.querySelector('[aria-label="Effort for Writes"]')?.textContent).toBe('High')

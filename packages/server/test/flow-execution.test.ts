@@ -2413,6 +2413,54 @@ rules:
   })
 }
 
+test('Review again waits for a person decision already holding the card (#2556)', async t => {
+  const rig = await goalRig(t)
+  const old = 'a'.repeat(40), moved = 'b'.repeat(40)
+  rig.heads.set('/repo', { at: old, dirty: false })
+  const entry = agent('reviewer', ['approve'])
+  const reviewer = { ...entry, definition: { ...entry.definition!, ceiling: 'read' as const, produces: ['review' as const] } }
+  const run = await rig.start(`
+version: 2
+name: Review again
+budget: { rounds: 7, without-progress: 7 }
+roles:
+  writer: { kind: agent, uses: writer, grant: edit }
+  reviewer: { kind: agent, uses: reviewer, grant: read }
+  referee: { kind: person, review: true, outcomes: [dropped] }
+seed: { role: writer, title: Write }
+rules:
+  - { id: review, on: writer, then: { role: reviewer, title: Read the committed work } }
+  - { id: decide, on: reviewer, when: { evidence: [{ review: approve }] }, then: { role: referee, title: Decide } }
+`, [agent('writer', ['done']), reviewer])
+  await rig.team.complete(1, { outcome: 'done' }, rig.sessionOf('seat-1'))
+  await rig.flows.flush()
+  const scope = rig.sessionOf('seat-2')
+  const [candidate] = await rig.review.candidates(2, scope)
+  await rig.review.record({ intent: 2, candidate: candidate!.id, verdict: 'approve' }, scope)
+  await rig.team.complete(2, { outcome: 'approve' }, scope)
+  await rig.flows.flush()
+  const referee = rig.board(run.goal).intents.find(card => card.role === 'referee')!
+  rig.heads.set('/repo', { at: moved, dirty: false })
+
+  // Stand in for a person's merge decision part-way through, holding the card.
+  let finish!: () => void
+  let entered!: () => void
+  const inside = new Promise<void>(resolve => { entered = resolve })
+  const deciding = rig.review.withPersonCard(run.goal, referee.id, async () => {
+    entered()
+    await new Promise<void>(resolve => { finish = resolve })
+  })
+  await inside
+  const again = rig.flows.reviewAgain(run.id, referee.id)
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.equal(rig.board(run.goal).intents.find(card => card.id === referee.id)?.state, 'open',
+    'Review again must not set the card aside while a decision holds it')
+  finish()
+  await deciding
+  await again
+  assert.equal(rig.board(run.goal).intents.find(card => card.id === referee.id)?.state, 'abandoned')
+})
+
 const LAND_END = `
 version: 2
 name: Successful landing
