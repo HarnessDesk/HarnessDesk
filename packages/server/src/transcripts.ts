@@ -1266,12 +1266,16 @@ export class TranscriptStore {
       const recordedResult = (id: string): AgentItem | undefined => kept.items.find(one => String(one.id) === id)
       const final = stopped?.size
         ? { ...overlaid, items: overlaid.items.map(item => {
-            if (!stopped.has(String(item.id)) || item.type !== 'toolCall') return item
-            const saved = recordedResult(String(item.id))
-            const result = saved?.type === 'toolCall' ? saved.result : undefined
-            if (result === item.result) return item
-            const { result: _replayed, ...rest } = item
-            return (result !== undefined ? { ...rest, result } : rest) as AgentItem
+            // A call is kept as a tool call (`result`) or, once projected, as
+            // a command (`output`): either way the recorded output stands.
+            const field = item.type === 'toolCall' ? 'result' : item.type === 'command' ? 'output' : null
+            if (!field || !stopped.has(String(item.id))) return item
+            const saved = recordedResult(String(item.id)) as Record<string, unknown> | undefined
+            const recorded = saved?.['type'] === item.type ? saved[field] : undefined
+            const replayed = (item as unknown as Record<string, unknown>)[field]
+            if (recorded === replayed) return item
+            const { [field]: _replayed, ...rest } = item as unknown as Record<string, unknown>
+            return (recorded !== undefined ? { ...rest, [field]: recorded } : rest) as unknown as AgentItem
           }) }
         : overlaid
       if (isDeepStrictEqual(final, turn)) return turn
